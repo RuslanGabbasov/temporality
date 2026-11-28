@@ -22,6 +22,7 @@ type conversationIngressStore interface {
 }
 
 const matrixDemoConfirmation = "Обращение принято. Это промежуточный демонстрационный режим: обработка задачи пока не запускается."
+const matrixDemoThreadReply = "Сообщение в этом разговоре принято"
 
 type matrixConversationOrigin struct {
 	RoomID      string `json:"matrix_room_id"`
@@ -45,10 +46,7 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 			continue
 		}
 		// Старый вопрос принимает только обычный Reply на сохранённое событие вопроса.
-		if message.SourceThreadID != "" {
-			continue
-		}
-		if message.ReplyTo != "" {
+		if message.SourceThreadID == "" && message.ReplyTo != "" {
 			var exact []agent.PendingAsk
 			for _, ask := range asks {
 				if !answered[ask.RequestID] && ask.UserID == owner && ask.SourceMessageRef == message.ReplyTo {
@@ -62,7 +60,7 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 			}
 			continue
 		}
-		if err := l.acceptMatrixRoot(ctx, message, owner); err != nil {
+		if err := l.acceptMatrixMessage(ctx, message, owner); err != nil {
 			l.log.Warn("matrix conversation persistence", "message", message.ID, "error", err)
 			return false
 		}
@@ -70,7 +68,7 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 	return true
 }
 
-func (l *channelInboundLoop) acceptMatrixRoot(ctx context.Context, message agent.InboundMessage, owner string) error {
+func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, message agent.InboundMessage, owner string) error {
 	store, ok := l.store.(interface {
 		CreateConversation(context.Context, *workspace.Conversation) error
 		GetConversation(context.Context, string) (workspace.Conversation, error)
@@ -79,24 +77,37 @@ func (l *channelInboundLoop) acceptMatrixRoot(ctx context.Context, message agent
 	if !ok || message.ID == "" || message.ChatID == "" || l.selfID == "" {
 		return errors.New("matrix conversation requires durable storage and stable transport identity")
 	}
-	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: message.ID}
-	metadata, err := json.Marshal(origin)
-	if err != nil {
-		return err
+	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: message.SourceThreadID}
+	isRoot := origin.RootEventID == ""
+	if isRoot {
+		origin.RootEventID = message.ID
 	}
-	conversation := &workspace.Conversation{ID: origin.conversationID(), OwnerID: owner, Metadata: metadata}
-	if err := store.CreateConversation(ctx, conversation); err != nil {
-		if !errors.Is(err, workspace.ErrConflict) {
-			return err
-		}
-		existing, err := store.GetConversation(ctx, conversation.ID)
+	conversationID := origin.conversationID()
+	replyText := matrixDemoThreadReply
+	eventID := stableConversationMessageID("matrix-reply", conversationID, message.ID)
+	if isRoot {
+		replyText = matrixDemoConfirmation
+		eventID = matrixConfirmationOutboxID(conversationID)
+		metadata, err := json.Marshal(origin)
 		if err != nil {
 			return err
 		}
-		var saved matrixConversationOrigin
-		if existing.OwnerID != owner || json.Unmarshal(existing.Metadata, &saved) != nil || saved != origin {
-			return nil
+		if err := store.CreateConversation(ctx, &workspace.Conversation{
+			ID: conversationID, OwnerID: owner, Metadata: metadata,
+		}); err != nil && !errors.Is(err, workspace.ErrConflict) {
+			return err
 		}
+	}
+	conversation, err := store.GetConversation(ctx, conversationID)
+	if !isRoot && errors.Is(err, workspace.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var saved matrixConversationOrigin
+	if conversation.OwnerID != owner || json.Unmarshal(conversation.Metadata, &saved) != nil || saved != origin {
+		return nil
 	}
 	content, err := json.Marshal(map[string]string{"text": message.Text})
 	if err != nil {
@@ -106,8 +117,13 @@ func (l *channelInboundLoop) acceptMatrixRoot(ctx context.Context, message agent
 	if err != nil {
 		return err
 	}
+	// Корень определяет разговор, а цель Reply хранится отдельно в реплике.
+	metadata, err := json.Marshal(map[string]string{"reply_to": message.ReplyTo})
+	if err != nil {
+		return err
+	}
 	payload, err := json.Marshal(conversationMessagePayload{
-		Text: matrixDemoConfirmation, Channel: "matrix", Address: message.ChatID, Thread: message.ID,
+		Text: replyText, Channel: "matrix", Address: message.ChatID, Thread: origin.RootEventID,
 		MatrixBotID: origin.BotID, MatrixOwnerID: owner, MatrixSender: message.Sender,
 	})
 	if err != nil {
@@ -116,11 +132,12 @@ func (l *channelInboundLoop) acceptMatrixRoot(ctx context.Context, message agent
 	// Сообщение и обещание доставки сохраняются одной транзакцией.
 	_, _, err = store.AppendConversationMessageWithOutbox(ctx, &workspace.ConversationMessage{
 		ID: stableConversationMessageID("matrix", conversation.ID, message.ID), ConversationID: conversation.ID,
+		OrganizationID: conversation.OrganizationID, Metadata: metadata,
 		SenderType: "human", SenderID: owner, Content: content, Attachments: files,
 		Source:          "matrix_thread:" + stableConversationKey(origin.BotID, origin.RoomID),
-		SourceMessageID: message.ID, SourceThreadID: message.ID, Status: "completed", CreatedAt: message.Timestamp,
+		SourceMessageID: message.ID, SourceThreadID: origin.RootEventID, Status: "completed", CreatedAt: message.Timestamp,
 	}, &workspace.ConversationOutboxEvent{
-		ID: matrixConfirmationOutboxID(conversation.ID), EventType: workspace.OutboxConversationMessage, Payload: payload,
+		ID: eventID, EventType: workspace.OutboxConversationMessage, Payload: payload,
 	})
 	return err
 }

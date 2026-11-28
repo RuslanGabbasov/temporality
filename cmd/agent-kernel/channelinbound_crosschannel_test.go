@@ -46,11 +46,23 @@ func (s *matrixTestConversationStore) ConversationOutboxStatus(_ context.Context
 // matrix loop's registry, and the deleted telegram transport must not stall
 // the shared settings loader for other channels.
 func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
+	// В ответе внутри ветки Matrix передаёт корень и цель Reply раздельно.
+	threadEvent := func(id, root, target, body string) map[string]any {
+		event := matrixReplyEvent(id, "!r1:hs", "@human:hs", body, target)
+		relation := event["content"].(map[string]any)["m.relates_to"].(map[string]any)
+		relation["rel_type"] = "m.thread"
+		relation["event_id"] = root
+		return event
+	}
 	var sent testSink
 	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
 		matrixTextEvent("$mx1", "!r1:hs", "@human:hs", "Смета А"),
 		matrixTextEvent("$mx2", "!r1:hs", "@human:hs", "Отчёт Б"),
 		matrixReplyEvent("$reply", "!r1:hs", "@human:hs", "да", "$unknown"),
+		threadEvent("$a1", "$mx1", "$mx1", "Уточнение А"),
+		threadEvent("$b1", "$mx2", "$mx2", "Уточнение Б"),
+		threadEvent("$a2", "$mx1", "$bot-reply", "Ответ боту в А"),
+		threadEvent("$ignored", "$unknown", "$mx1", "Чужой тред"),
 	}, &sent)
 	store := &fakeInboundStore{
 		users: []workspace.User{{
@@ -89,7 +101,7 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 	}
 	require.Zero(t, intake.count())
 	require.Len(t, conversations.conversations, 2)
-	require.Len(t, conversations.outbox, 2)
+	require.Len(t, conversations.outbox, 5)
 
 	gate, err := controlplane.NewGate("owner-token:u1:reader:*;other-token:u2:admin:*")
 	require.NoError(t, err)
@@ -97,10 +109,14 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 	RegisterConversationRoutes(mux, gate, conversations, nil, nil)
 	handler := gate.Authenticate(mux)
 
+	tails := map[string][]string{"$mx1": {"$a1", "$a2"}, "$mx2": {"$b1"}}
+	targets := map[string]string{"$a1": "$mx1", "$a2": "$bot-reply", "$b1": "$mx2"}
+	phrases := map[string]string{"$a1": "Уточнение А", "$a2": "Ответ боту в А", "$b1": "Уточнение Б"}
 	for _, root := range []string{"$mx1", "$mx2"} {
 		origin := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: root}
 		conversationID := origin.conversationID()
-		require.Len(t, conversations.messages[conversationID], 1)
+		messages := conversations.messages[conversationID]
+		require.Len(t, messages, 1+len(tails[root]))
 		event := conversations.outbox[matrixConfirmationOutboxID(conversationID)]
 		var payload conversationMessagePayload
 		require.NoError(t, json.Unmarshal(event.Payload, &payload))
@@ -109,6 +125,24 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 		step, err := loop.deliverOutboxConversationMessage(ctx, payload)
 		require.NoError(t, err)
 		require.Equal(t, outboxDone, step)
+
+		for index, id := range tails[root] {
+			message := messages[index+1]
+			require.Equal(t, int64(index+2), message.Sequence)
+			require.Equal(t, id, message.SourceMessageID)
+			require.Equal(t, root, message.SourceThreadID)
+			var metadata map[string]string
+			require.NoError(t, json.Unmarshal(message.Metadata, &metadata))
+			require.Equal(t, targets[id], metadata["reply_to"])
+			event := conversations.outbox[stableConversationMessageID("matrix-reply", conversationID, id)]
+			var reply conversationMessagePayload
+			require.NoError(t, json.Unmarshal(event.Payload, &reply))
+			require.Equal(t, root, reply.Thread)
+			require.Equal(t, matrixDemoThreadReply, reply.Text)
+			step, err := loop.deliverOutboxConversationMessage(ctx, reply)
+			require.NoError(t, err)
+			require.Equal(t, outboxDone, step)
+		}
 
 		query := url.Values{"room_id": {origin.RoomID}, "bot_id": {origin.BotID}, "root_event_id": {root}}
 		path := "/v1/matrix/conversations/diagnostics?" + query.Encode()
@@ -123,8 +157,15 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 			if status == http.StatusOK {
 				require.Contains(t, resp.Body.String(), conversationID)
 				require.Contains(t, resp.Body.String(), root)
+				for id, phrase := range phrases {
+					if targets[id] == root || id == "$a2" && root == "$mx1" {
+						require.Contains(t, resp.Body.String(), phrase)
+					} else {
+						require.NotContains(t, resp.Body.String(), phrase)
+					}
+				}
 			}
 		}
 	}
-	require.Equal(t, []string{matrixDemoConfirmation, matrixDemoConfirmation}, sent.all())
+	require.Equal(t, []string{matrixDemoConfirmation, matrixDemoThreadReply, matrixDemoThreadReply, matrixDemoConfirmation, matrixDemoThreadReply}, sent.all())
 }

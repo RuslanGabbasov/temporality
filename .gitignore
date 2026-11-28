@@ -18,3 +18,6 @@ __pycache__/
 
 node_modules/
 .tmp-probe/
+
+# AI
+.codex
