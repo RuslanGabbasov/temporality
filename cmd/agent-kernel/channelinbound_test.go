@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/workspace"
@@ -445,6 +447,39 @@ func newInboundLoop(t *testing.T, homeServer *httptest.Server, store *fakeInboun
 		log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		signal:   sig.record,
 	}
+}
+
+func TestMatrixCursorSurvivesTokenRotationAndResetsForAnotherBot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bot := "@bot:hs"
+		if r.Header.Get("Authorization") == "Bearer another-bot" {
+			bot = "@other:hs"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"user_id": bot})
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	store := &fakeInboundStore{}
+	loop := newInboundLoop(t, server, store, &recordedSignal{})
+	settings := map[string]string{"homeserver": server.URL, "access_token": "old-token"}
+	// Проверяем переход со старой сохранённой привязки и ротацию после перезапуска.
+	loop.cursor, loop.identityKey = "batch-1", agent.ChannelFingerprint(settings)
+	require.NoError(t, loop.refreshMatrixIdentity(ctx, settings))
+	require.Equal(t, "batch-1", store.cursor.Cursor)
+
+	restarted := newInboundLoop(t, server, store, &recordedSignal{})
+	restarted.cursor, restarted.identityKey = store.cursor.Cursor, store.cursor.Identity
+	settings["access_token"] = "new-token"
+	require.NoError(t, restarted.refreshMatrixIdentity(ctx, settings))
+	require.Equal(t, "batch-1", restarted.cursor)
+	require.Equal(t, "@bot:hs", restarted.selfID)
+
+	settings["access_token"] = "another-bot"
+	require.NoError(t, restarted.refreshMatrixIdentity(ctx, settings))
+	require.Empty(t, restarted.cursor)
+	require.Empty(t, store.cursor.Cursor)
+	require.Equal(t, "@other:hs", restarted.selfID)
 }
 
 func TestChannelInboundCycleRoutesReplyIntoRun(t *testing.T) {

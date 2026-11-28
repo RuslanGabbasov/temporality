@@ -260,6 +260,12 @@ func (l *channelInboundLoop) announceMatrixProgress(ctx context.Context, payload
 	if err != nil || !authorized {
 		return
 	}
+	if ws, ok := l.store.(*workspace.Store); ok {
+		allowed, err := matrixProjectAuthorized(ctx, ws, reply.MatrixOwnerID, payload.Project)
+		if err != nil || !allowed {
+			return
+		}
+	}
 	if !run.CreatedAt.IsZero() {
 		progress.startedAt = run.CreatedAt
 	}
@@ -597,6 +603,24 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 		authorized, err := l.matrixSenderAuthorized(ctx, payload.MatrixOwnerID, payload.Address, payload.MatrixSender)
 		if err != nil {
 			return outboxFailed, err
+		}
+		if ws, ok := l.store.(*workspace.Store); authorized && ok {
+			// Проверяем проект перед каждой отправкой, включая автоматический повтор.
+			origin := matrixConversationOrigin{RoomID: payload.Address, BotID: payload.MatrixBotID, RootEventID: payload.Thread}
+			conversation, err := ws.GetConversation(ctx, origin.conversationID())
+			if err != nil {
+				return outboxFailed, err
+			}
+			if conversation.OwnerID != payload.MatrixOwnerID {
+				return outboxFailed, workspace.ErrConflict
+			}
+			allowed, err := matrixConversationProjectAuthorized(ctx, ws, conversation)
+			if err != nil {
+				return outboxFailed, err
+			}
+			if !allowed {
+				return outboxFailed, fmt.Errorf("%w: %s", workspace.ErrConflict, matrixProjectAccessDenied)
+			}
 		}
 		if !authorized {
 			return outboxFailed, fmt.Errorf("%w: у владельца нет доступа к комнате Matrix", workspace.ErrConflict)

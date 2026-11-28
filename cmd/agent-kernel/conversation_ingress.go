@@ -25,7 +25,7 @@ type conversationIngressStore interface {
 const matrixModelUnavailable = "Для ответа в этом треде нужна настроенная модель. Попросите администратора настроить модель и отправьте сообщение ещё раз."
 const matrixDemoConfirmation = matrixModelUnavailable
 const matrixDemoThreadReply = matrixModelUnavailable
-const matrixUnknownReply = "Не удалось определить, к какому разговору относится ответ. Продолжите в нужном треде."
+const matrixUnknownReply = "Не удалось определить, к какому разговору относится ответ. Продолжите в нужном треде. На старый вопрос можно ответить в интерфейсе Temporality."
 const matrixUnknownThread = "Этот тред не зарегистрирован в Temporality. Чтобы начать разговор, отправьте новое сообщение в основном чате."
 
 type matrixConversationOrigin struct {
@@ -88,6 +88,18 @@ func (l *channelInboundLoop) routeLegacyMatrixReply(ctx context.Context, setting
 	matched := false
 	for _, reply := range agent.MatchChannelReplies([]agent.InboundMessage{message}, exact, users, l.selfID) {
 		matched = true
+		if ws, ok := l.store.(*workspace.Store); ok && reply.Ask.ProjectID != IntakeProjectID {
+			// Точный Reply подтверждает адрес вопроса, а право на проект проверяем заново.
+			allowed, err := matrixProjectAuthorized(ctx, ws, owner, reply.Ask.ProjectID)
+			if err != nil {
+				l.log.Warn("authorize legacy Matrix reply", "error", err)
+				continue
+			}
+			if !allowed {
+				l.sendRoomNotice(ctx, settings, message.ChatID, matrixProjectAccessDenied)
+				continue
+			}
+		}
 		if l.routeReply(ctx, settings, reply) {
 			answered[reply.Ask.RequestID] = true
 		}

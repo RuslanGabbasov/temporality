@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/temporality-project/temporality/controlplane"
 )
 
 // ConversationOutboxEvent is one outbound delivery unit
@@ -210,6 +213,19 @@ func (s *Store) CompleteConversationOutboxEvent(ctx context.Context, id string) 
 
 // ListMatrixInboxDiagnostics возвращает метаданные доставок только владельцу разговора.
 func (s *Store) ListMatrixInboxDiagnostics(ctx context.Context, owner string, limit int) (json.RawMessage, error) {
+	// Фильтруем по текущим правам до сортировки и ограничения выдачи.
+	var projectIDs []string
+	if principal, ok := s.PrincipalForUser(ctx, slog.Default(), owner); ok {
+		projects, err := s.ListProjectsForUser(ctx, owner, principal.Role >= controlplane.RoleAdmin, principal.VisibleUnits)
+		if err != nil {
+			return nil, err
+		}
+		for _, project := range projects {
+			if !project.Archived {
+				projectIDs = append(projectIDs, project.ID)
+			}
+		}
+	}
 	var result json.RawMessage
 	err := s.pool.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(inbox) ORDER BY updated_at DESC), '[]'::jsonb)
 		FROM (
@@ -231,8 +247,10 @@ func (s *Store) ListMatrixInboxDiagnostics(ctx context.Context, owner string, li
 			FROM conversation c
 			LEFT JOIN conversation_task t ON t.conversation_id=c.id
 			WHERE c.owner_id=$1 AND c.metadata ? 'matrix_room_id' AND c.metadata ? 'root_event_id'
+			AND (COALESCE(NULLIF(c.metadata->>'project_id', ''), t.project_id, '') = ''
+				OR COALESCE(NULLIF(c.metadata->>'project_id', ''), t.project_id) = ANY($3::text[]))
 			ORDER BY c.updated_at DESC, c.id LIMIT $2
-		) inbox`, owner, limit).Scan(&result)
+		) inbox`, owner, limit, projectIDs).Scan(&result)
 	return result, err
 }
 

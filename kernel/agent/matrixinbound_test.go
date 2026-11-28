@@ -51,6 +51,22 @@ func TestParseMatrixSyncKeepsTextMessagesOnly(t *testing.T) {
 	}
 }
 
+func TestParseMatrixSyncIgnoresEditsAndRedactions(t *testing.T) {
+	// Оригинал и отдельная реплика принимаются, правка и удаление не становятся сообщениями.
+	_, messages, err := ParseMatrixSync([]byte(`{"rooms":{"join":{"!room:hs":{"timeline":{"events":[
+		{"type":"m.room.message","event_id":"$root","sender":"@owner:hs","content":{"msgtype":"m.text","body":"original"}},
+		{"type":"m.room.message","event_id":"$edit","sender":"@owner:hs","content":{"msgtype":"m.text","body":"edited","m.relates_to":{"rel_type":"m.replace","event_id":"$root"}}},
+		{"type":"m.room.redaction","event_id":"$delete","sender":"@owner:hs","redacts":"$root","content":{}},
+		{"type":"m.room.message","event_id":"$new","origin_server_ts":1,"sender":"@owner:hs","content":{"msgtype":"m.text","body":"follow-up","m.relates_to":{"rel_type":"m.thread","event_id":"$root"}}}
+	]}}}}}`))
+	if err != nil || len(messages) != 2 {
+		t.Fatalf("messages=%+v err=%v", messages, err)
+	}
+	if messages[0].Body != "original" || messages[1].Body != "follow-up" || messages[1].SourceThreadID != "$root" {
+		t.Fatalf("unexpected accepted messages: %+v", messages)
+	}
+}
+
 func TestParseMatrixSyncCapturesFileMessages(t *testing.T) {
 	at := time.Now()
 	body := syncPayload(t, "s4", map[string][]matrixRoomEvent{

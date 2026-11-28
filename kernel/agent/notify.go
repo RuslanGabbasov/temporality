@@ -132,6 +132,17 @@ func (a *Activities) notifyMatrixHumanThread(ctx context.Context, request Notify
 		_, err := (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, delivery.Detail, thread.RootEventID, txnID)
 		return delivery, err
 	}
+	// Перед отправкой вопроса проверяем, что владелец по-прежнему зарегистрировал эту комнату.
+	roomEnabled := false
+	for _, channel := range target.Channels {
+		if channel.Type == "matrix" && channel.Enabled && channel.Address == thread.RoomID {
+			roomEnabled = true
+			break
+		}
+	}
+	if !roomEnabled {
+		return delivery, fmt.Errorf("Matrix room is no longer enabled for the thread owner")
+	}
 	if request.ExecutionIdentityID != "" {
 		if allowed, detail := a.identityAllowsHuman(ctx, request.ExecutionIdentityID, target.ID); !allowed {
 			delivery.Status, delivery.Detail = "rejected", detail

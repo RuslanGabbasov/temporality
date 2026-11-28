@@ -73,6 +73,13 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 				writeError(w, http.StatusUnauthorized, errors.New("authentication required"))
 				return
 			}
+			if ws, ok := store.(*workspace.Store); ok {
+				conversation, err := ws.GetConversation(r.Context(), r.PathValue("id"))
+				if err != nil || !canAccessConversationInStore(r, store, conversation) {
+					writeConversationError(w, workspace.ErrNotFound)
+					return
+				}
+			}
 			err := inbox.RequeueMatrixOutboxEvent(r.Context(), owner, r.PathValue("id"), r.PathValue("deliveryID"))
 			if errors.Is(err, workspace.ErrNotFound) {
 				writeError(w, http.StatusNotFound, errors.New("delivery unavailable for retry"))
@@ -112,7 +119,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 				writeConversationError(w, err)
 				return
 			}
-			if conversation.OwnerID != owner {
+			if conversation.OwnerID != owner || !canAccessConversationInStore(r, store, conversation) {
 				writeConversationError(w, workspace.ErrNotFound)
 				return
 			}
@@ -195,7 +202,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeSandboxLikeError(w, err)
 			return
 		}
-		if !canAccessConversation(r, conversation) {
+		if !canAccessConversationInStore(r, store, conversation) {
 			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
 			return
 		}
@@ -276,7 +283,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeSandboxLikeError(w, err)
 			return
 		}
-		if !canAccessConversation(r, conversation) {
+		if !canAccessConversationInStore(r, store, conversation) {
 			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
 			return
 		}
@@ -292,7 +299,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeSandboxLikeError(w, err)
 			return
 		}
-		if !canAccessConversation(r, conversation) {
+		if !canAccessConversationInStore(r, store, conversation) {
 			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
 			return
 		}
@@ -315,7 +322,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeSandboxLikeError(w, err)
 			return
 		}
-		if !canAccessConversation(r, conversation) {
+		if !canAccessConversationInStore(r, store, conversation) {
 			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
 			return
 		}
@@ -339,7 +346,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeSandboxLikeError(w, err)
 			return
 		}
-		if !canAccessConversation(r, conversation) {
+		if !canAccessConversationInStore(r, store, conversation) {
 			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
 			return
 		}
@@ -370,7 +377,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeSandboxLikeError(w, err)
 			return
 		}
-		if !canAccessConversation(r, conversation) {
+		if !canAccessConversationInStore(r, store, conversation) {
 			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
 			return
 		}
@@ -391,7 +398,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeSandboxLikeError(w, err)
 			return
 		}
-		if !canAccessConversation(r, conversation) {
+		if !canAccessConversationInStore(r, store, conversation) {
 			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
 			return
 		}
@@ -412,7 +419,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeSandboxLikeError(w, err)
 			return
 		}
-		if !canAccessConversation(r, conversation) {
+		if !canAccessConversationInStore(r, store, conversation) {
 			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
 			return
 		}
@@ -552,6 +559,18 @@ func writeConversationError(w http.ResponseWriter, err error) {
 	}
 }
 
+func canAccessConversationInStore(r *http.Request, store conversationStore, conversation workspace.Conversation) bool {
+	if !canAccessConversation(r, conversation) {
+		return false
+	}
+	ws, production := store.(*workspace.Store)
+	if _, matrix := matrixOriginForTurn(conversation, "matrix"); production && matrix {
+		allowed, err := matrixConversationProjectAuthorized(r.Context(), ws, conversation)
+		return err == nil && allowed
+	}
+	return true
+}
+
 func canAccessConversation(r *http.Request, conversation workspace.Conversation) bool {
 	if conversation.OwnerID != "" && conversation.OwnerID == requestUserID(r) {
 		return true
@@ -642,6 +661,43 @@ type conversationTurnDiagnostics struct {
 type matrixProjectSelection struct {
 	ProjectID    string `json:"project_id,omitempty"`
 	PendingAfter int64  `json:"project_pending_after"`
+}
+
+const matrixProjectAccessDenied = "Выбранный проект больше недоступен."
+
+func matrixConversationProjectAuthorized(ctx context.Context, store *workspace.Store, conversation workspace.Conversation) (bool, error) {
+	var selection matrixProjectSelection
+	if err := json.Unmarshal(conversation.Metadata, &selection); err != nil {
+		return false, err
+	}
+	if selection.ProjectID == "" {
+		// Задача может быть сохранена до обновления метаданных разговора.
+		tasks, err := store.ListConversationTasks(ctx, conversation.ID)
+		if err != nil {
+			return false, err
+		}
+		if len(tasks) > 0 {
+			selection.ProjectID = tasks[0].ProjectID
+		}
+	}
+	return matrixProjectAuthorized(ctx, store, conversation.OwnerID, selection.ProjectID)
+}
+
+// Проверяем актуальное членство перед чтением контекста и действиями в треде.
+func matrixProjectAuthorized(ctx context.Context, store *workspace.Store, owner, projectID string) (bool, error) {
+	if projectID == "" {
+		return true, nil
+	}
+	projects, err := matrixVisibleProjects(ctx, store, owner)
+	if err != nil {
+		return false, err
+	}
+	for _, project := range projects {
+		if project.ID == projectID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func matrixVisibleProjects(ctx context.Context, store *workspace.Store, owner string) ([]workspace.Project, error) {

@@ -102,9 +102,10 @@ type channelInboundLoop struct {
 	// webhook routing pass and must not copy a lock.
 	shadowBroken *atomic.Bool
 
-	cursor      string // opaque driver cursor; "" → fresh start (bounded history)
-	identityKey string // settings fingerprint the cursor and selfID belong to
-	selfID      string // the channel account's own identity; never matched
+	cursor            string // opaque driver cursor; "" → fresh start (bounded history)
+	identityKey       string // persisted cursor scope
+	matrixSettingsKey string // fingerprint of the credentials verified by whoami
+	selfID            string // the channel account's own identity; never matched
 }
 
 // interactionBudget is the per-sender sliding-window counter.
@@ -194,7 +195,11 @@ func (l *channelInboundLoop) cycle(ctx context.Context) (time.Duration, error) {
 	if !l.driver.IsConfigured(channelSettings) {
 		return 30 * time.Second, nil // channel not configured; the admin may enable it live
 	}
-	if key := agent.ChannelFingerprint(channelSettings); key != l.identityKey {
+	if l.driver.Type() == "matrix" {
+		if err := l.refreshMatrixIdentity(ctx, channelSettings); err != nil {
+			return 30 * time.Second, err
+		}
+	} else if key := agent.ChannelFingerprint(channelSettings); key != l.identityKey {
 		// Different account (credentials changed): the cursor belongs to
 		// another stream and the cached self identity is stale.
 		l.identityKey = key
@@ -231,6 +236,28 @@ func (l *channelInboundLoop) cycle(ctx context.Context) (time.Duration, error) {
 		l.saveCursor(ctx)
 	}
 	return 0, nil
+}
+
+func (l *channelInboundLoop) refreshMatrixIdentity(ctx context.Context, settings map[string]string) error {
+	key := agent.ChannelFingerprint(settings)
+	if l.selfID != "" && key == l.matrixSettingsKey {
+		return nil
+	}
+	botID, err := l.poller.Self(ctx, l.httpClient, settings)
+	if err != nil {
+		return fmt.Errorf("matrix self: %w", err)
+	}
+	homeserver := strings.TrimRight(strings.TrimSpace(settings["homeserver"]), "/")
+	scope := "matrix:" + stableConversationKey(homeserver, botID)
+	// Курсор относится к аккаунту на сервере. Старый fingerprint принимаем при первом запуске с прежними настройками.
+	if scope != l.identityKey && key != l.identityKey {
+		l.cursor = ""
+	}
+	l.poller = l.driver.Poller()
+	l.selfID, l.identityKey, l.matrixSettingsKey = botID, scope, key
+	l.saveCursor(ctx)
+	l.log.Info("channel inbound listening", "channel", l.driver.Type(), "self", botID)
+	return nil
 }
 
 // routeMessages sends one batch of normalized inbound messages through the
@@ -1493,7 +1520,21 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		// Пока реплика ждала блокировку, предыдущий ход мог выбрать проект.
 		conversation, err = store.GetConversation(ctx, conversation.ID)
 		if err == nil {
-			history, matrixEventID, err = matrixTurnHistory(ctx, store, conversation, messageID)
+			if ws, ok := l.store.(*workspace.Store); ok {
+				// Проверяем доступ после ожидания блокировки и до чтения истории или отправки сигналов.
+				allowed, accessErr := l.matrixSenderAuthorized(ctx, conversation.OwnerID, origin.RoomID, row.SenderRaw)
+				if accessErr == nil && allowed {
+					allowed, accessErr = matrixConversationProjectAuthorized(ctx, ws, conversation)
+				}
+				if accessErr == nil && !allowed {
+					_ = store.SetConversationMessageStatus(ctx, messageID, "permanent_failure")
+					return
+				}
+				err = accessErr
+			}
+			if err == nil {
+				history, matrixEventID, err = matrixTurnHistory(ctx, store, conversation, messageID)
+			}
 		}
 	} else {
 		history, err = store.ListConversationMessages(ctx, conversation.ID, 0, 50)

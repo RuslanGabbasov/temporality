@@ -7729,6 +7729,24 @@ func main() {
 				req.AgentVersion = a.DefinitionVersion
 			}
 		}
+		if req.MatrixConversationID != "" && req.Status == workspace.HumanStatusPending {
+			// Повтор отправки вопроса проходит через тот же контроль владельца и проекта.
+			conversation, err := ws.GetConversation(r.Context(), req.MatrixConversationID)
+			if err != nil || conversation.OwnerID != req.ResolvedUser {
+				writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+				return
+			}
+			origin, valid := matrixOriginForTurn(conversation, "matrix")
+			if !valid || origin.RootEventID != req.ThreadRef {
+				writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+				return
+			}
+			allowed, err := matrixProjectAuthorized(r.Context(), ws, conversation.OwnerID, req.ProjectID)
+			if err != nil || !allowed {
+				writeError(w, http.StatusForbidden, errors.New(matrixProjectAccessDenied))
+				return
+			}
+		}
 		if err := ws.CreateHumanRequest(r.Context(), &req); err != nil {
 			writeError(w, 500, err)
 			return
