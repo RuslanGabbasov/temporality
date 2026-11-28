@@ -50,6 +50,8 @@ type ConversationMessage struct {
 	CreatedAt       time.Time       `json:"created_at"`
 	ProcessedAt     *time.Time      `json:"processed_at,omitempty"`
 	Metadata        json.RawMessage `json:"metadata,omitempty"`
+	// Обновление метаданных разговора при сохранении ответа в outbox.
+	ConversationMetadataPatch json.RawMessage `json:"-"`
 }
 
 // ConversationInteraction is a routing projection of a domain operation.
@@ -415,6 +417,12 @@ func (s *Store) AppendConversationMessageWithOutbox(ctx context.Context, m *Conv
 	}
 	if event.OrganizationID == "" {
 		event.OrganizationID = m.OrganizationID
+	}
+	if len(m.ConversationMetadataPatch) != 0 {
+		if _, err := tx.Exec(ctx, `UPDATE conversation SET metadata=COALESCE(metadata, '{}'::jsonb) || $2::jsonb
+			WHERE id=$1`, m.ConversationID, []byte(m.ConversationMetadataPatch)); err != nil {
+			return ConversationMessage{}, false, err
+		}
 	}
 	if event.ConversationID == "" {
 		event.ConversationID = m.ConversationID

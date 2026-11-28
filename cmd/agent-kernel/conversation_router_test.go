@@ -12,6 +12,26 @@ import (
 	"github.com/temporality-project/temporality/workspace"
 )
 
+func TestMatrixProjectReply(t *testing.T) {
+	projects := []workspace.Project{
+		{ID: "alpha", Name: "Смета"},
+		{ID: "beta", Name: "Смета"},
+		{ID: "report", Name: "Отчёт"},
+	}
+	for _, test := range []struct{ reply, wantID string }{
+		{" alpha ", "alpha"},
+		{"ОТЧЁТ", "report"},
+		{"Смета", ""},
+		{"неизвестный", ""},
+	} {
+		t.Run(test.reply, func(t *testing.T) {
+			project, ok := matrixProjectReply(projects, test.reply)
+			require.Equal(t, test.wantID != "", ok)
+			require.Equal(t, test.wantID, project.ID)
+		})
+	}
+}
+
 // TestResolveConversationIntentDeterministicCorpus pins the level-1 routing
 // on a bilingual corpus (docs/conversational-runtime.md §20): the regression
 // corpus starts here, every future router change re-runs it.

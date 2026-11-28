@@ -1475,7 +1475,11 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	var matrixEventID string
 	var err error
 	if matrixThread {
-		history, matrixEventID, err = matrixTurnHistory(ctx, store, conversation, messageID)
+		// Пока реплика ждала блокировку, предыдущий ход мог выбрать проект.
+		conversation, err = store.GetConversation(ctx, conversation.ID)
+		if err == nil {
+			history, matrixEventID, err = matrixTurnHistory(ctx, store, conversation, messageID)
+		}
 	} else {
 		history, err = store.ListConversationMessages(ctx, conversation.ID, 0, 50)
 	}
@@ -1517,8 +1521,9 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		_ = store.SetConversationMessageStatus(ctx, messageID, "retryable_failure")
 		return
 	}
-	var responseMetadata json.RawMessage
+	var responseMetadata, conversationMetadataPatch json.RawMessage
 	if diagnostics != nil {
+		conversationMetadataPatch = diagnostics.metadataPatch
 		diagnostics.LatencyMs = time.Since(started).Milliseconds()
 		responseMetadata, err = json.Marshal(diagnostics)
 		if err != nil {
@@ -1556,19 +1561,20 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		return
 	}
 	response, _, err := store.AppendConversationMessageWithOutbox(ctx, &workspace.ConversationMessage{
-		ID:              stableConversationMessageID("response", conversation.ID, messageID),
-		OrganizationID:  conversation.OrganizationID,
-		ConversationID:  conversation.ID,
-		ParentMessageID: messageID,
-		SenderType:      "agent",
-		SenderID:        conversation.AgentID,
-		MessageType:     "text",
-		Content:         content,
-		Metadata:        responseMetadata,
-		Source:          "conversation_turn",
-		SourceMessageID: messageID,
-		SourceThreadID:  payload.Thread,
-		Status:          "completed",
+		ID:                        stableConversationMessageID("response", conversation.ID, messageID),
+		OrganizationID:            conversation.OrganizationID,
+		ConversationID:            conversation.ID,
+		ParentMessageID:           messageID,
+		SenderType:                "agent",
+		SenderID:                  conversation.AgentID,
+		MessageType:               "text",
+		Content:                   content,
+		Metadata:                  responseMetadata,
+		ConversationMetadataPatch: conversationMetadataPatch,
+		Source:                    "conversation_turn",
+		SourceMessageID:           messageID,
+		SourceThreadID:            payload.Thread,
+		Status:                    "completed",
 	}, &workspace.ConversationOutboxEvent{
 		ID:        eventID,
 		EventType: workspace.OutboxConversationMessage,
