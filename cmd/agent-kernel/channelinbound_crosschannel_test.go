@@ -180,7 +180,7 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 			}
 		}
 	}
-	require.Equal(t, []string{matrixUnknownReply, matrixDemoConfirmation, matrixDemoThreadReply, matrixDemoThreadReply, matrixDemoConfirmation, matrixDemoThreadReply}, sent.all())
+	require.Equal(t, []string{matrixUnknownReply, matrixUnknownThread, matrixDemoConfirmation, matrixDemoThreadReply, matrixDemoThreadReply, matrixDemoConfirmation, matrixDemoThreadReply}, sent.all())
 
 	originA := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$mx1"}
 	originB := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$mx2"}
@@ -216,5 +216,5 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 		require.Equal(t, event.ID, payload.MatrixTransactionID)
 	}
 	require.Equal(t, matrixUnknownReply, sent.all()[len(sent.all())-1])
-	require.Len(t, sent.all(), 7)
+	require.Len(t, sent.all(), 8)
 }

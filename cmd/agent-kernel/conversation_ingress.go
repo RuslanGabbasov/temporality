@@ -24,6 +24,7 @@ type conversationIngressStore interface {
 const matrixDemoConfirmation = "Обращение принято. Это промежуточный демонстрационный режим: обработка задачи пока не запускается."
 const matrixDemoThreadReply = "Сообщение в этом разговоре принято"
 const matrixUnknownReply = "Не удалось определить, к какому разговору относится ответ. Продолжите в нужном треде."
+const matrixUnknownThread = "Этот тред не зарегистрирован в Temporality. Чтобы начать разговор, отправьте новое сообщение в основном чате."
 
 type matrixConversationOrigin struct {
 	RoomID      string `json:"matrix_room_id"`
@@ -66,7 +67,7 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 				continue
 			}
 		}
-		if err := l.acceptMatrixMessage(ctx, message, owner); err != nil {
+		if err := l.acceptMatrixMessage(ctx, settings, message, owner); err != nil {
 			l.log.Warn("matrix conversation persistence", "message", message.ID, "error", err)
 			return false
 		}
@@ -125,7 +126,7 @@ func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message
 	return origin.RootEventID, nil
 }
 
-func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, message agent.InboundMessage, owner string) error {
+func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, settings map[string]string, message agent.InboundMessage, owner string) error {
 	store, ok := l.store.(interface {
 		CreateConversation(context.Context, *workspace.Conversation) error
 		GetConversation(context.Context, string) (workspace.Conversation, error)
@@ -157,7 +158,10 @@ func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, message ag
 	}
 	conversation, err := store.GetConversation(ctx, conversationID)
 	if !isRoot && errors.Is(err, workspace.ErrNotFound) {
-		return nil
+		// Один и тот же ID транзакции предотвращает повторный отказ при повторе события Matrix.
+		txnID := stableConversationMessageID("matrix-unknown-thread", conversationID, message.ID)
+		_, err := l.sendMatrixTextWithTransaction(ctx, settings, message.ChatID, matrixUnknownThread, origin.RootEventID, txnID)
+		return err
 	}
 	if err != nil {
 		return err

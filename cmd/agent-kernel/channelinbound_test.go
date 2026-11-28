@@ -883,9 +883,16 @@ func matrixIntakeHomeServer(t *testing.T, room string, events []any, sent *testS
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		case strings.Contains(r.URL.Path, "/send/"):
 			var payload struct {
-				Body string `json:"body"`
+				Body     string `json:"body"`
+				Relation struct {
+					Type string `json:"rel_type"`
+					Root string `json:"event_id"`
+				} `json:"m.relates_to"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if payload.Body == matrixUnknownThread && (payload.Relation.Type != "m.thread" || payload.Relation.Root != "$unknown") {
+				t.Errorf("unknown thread notice relation = %+v, want m.thread to $unknown", payload.Relation)
+			}
 			transactionMu.Lock()
 			if sent != nil && !transactions[r.URL.Path] {
 				sent.add(payload.Body)
