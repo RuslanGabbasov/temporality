@@ -657,22 +657,47 @@ func TestMatrixTaskResultStaysInOriginThreadOnRetry(t *testing.T) {
 	require.Equal(t, outboxRetrySoon, step)
 	require.Empty(t, sent.all())
 
-	run.Status, run.Answer = "completed", "Итог работы"
+	// Пока A работает, завершившийся B получает свой итог в той же комнате.
+	other := thread
+	other.RootEventID = "$b"
+	otherRun := workspace.Run{ID: "run-b", TaskID: "task-b", ProjectID: run.ProjectID, Status: "completed", Answer: "Готово", AgentID: run.AgentID}
+	require.NoError(t, store.LinkConversationTask(ctx, other.conversationID(), "origin-b", otherRun.TaskID, otherRun.ID, otherRun.ProjectID, "active"))
+	transport.resolveRun = func(_ context.Context, _, runID string) (workspace.Run, error) {
+		if runID == otherRun.ID {
+			return otherRun, nil
+		}
+		return run, nil
+	}
+	otherPayload := payload
+	otherPayload.RunID, otherPayload.ConversationID = otherRun.ID, other.conversationID()
+	otherReply := *payload.MatrixReply
+	otherReply.Thread, otherReply.MatrixTransactionID = other.RootEventID, "result-run-b"
+	otherPayload.MatrixReply = &otherReply
+	step, err = transport.deliverMatrixTaskResult(ctx, otherPayload)
+	require.NoError(t, err)
+	require.Equal(t, outboxDone, step)
+	require.Equal(t, []string{otherRun.Answer}, sent.all())
+	require.Empty(t, store.messages[id])
+
+	run.Status, run.Answer = "completed", otherRun.Answer
 	// Повтор после успешного запроса к Matrix должен использовать тот же ID транзакции.
 	for range 2 {
 		step, err := transport.deliverMatrixTaskResult(ctx, payload)
 		require.NoError(t, err)
 		require.Equal(t, outboxDone, step)
 	}
-	require.Equal(t, []string{run.Answer}, sent.all())
+	require.Equal(t, []string{otherRun.Answer, run.Answer}, sent.all())
 	messages, err := store.ListConversationMessages(ctx, id, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	require.Equal(t, "task_result", messages[0].Source)
 	require.Equal(t, run.Answer, conversationMessageText(messages[0].Content))
 	require.Equal(t, thread.RootEventID, messages[1].SourceThreadID)
-	thread.RootEventID = "$b"
-	require.Empty(t, store.messages[thread.conversationID()])
+	otherMessages, err := store.ListConversationMessages(ctx, other.conversationID(), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, otherMessages, 2)
+	require.Equal(t, otherRun.ID, otherMessages[0].SourceMessageID)
+	require.Equal(t, other.RootEventID, otherMessages[1].SourceThreadID)
 }
 
 func TestOutboxLoopGivesUpOnStaleRunAnswer(t *testing.T) {
@@ -777,9 +802,16 @@ func TestMatrixDirectTurnStaysInItsThread(t *testing.T) {
 		require.Equal(t, origin.BotID, payload.MatrixBotID)
 		require.Equal(t, "@human:hs", payload.MatrixSender)
 		require.NotEmpty(t, payload.MatrixTransactionID)
-		require.Empty(t, store.tasks[conversationID])
 	}
 	check("$a", "", "hello A", "answer: hello A", 1)
-	check("$b", "", "hello B", "answer: hello B", 2)
-	check("$a2", "$a", "continue A", "answer: hello A / answer: hello A / continue A", 3)
+	check("$a2", "$a", "continue A", "answer: hello A / answer: hello A / continue A", 2)
+	// Активный исполнитель A не перехватывает самостоятельное сообщение для B.
+	first := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: "$a"}
+	require.NoError(t, store.LinkConversationTask(ctx, first.conversationID(), "origin-a", "task-a", "run-a", "project", "active"))
+	check("$b", "", "hello B", "answer: hello B", 3)
+	second := first
+	second.RootEventID = "$b"
+	require.Empty(t, store.tasks[second.conversationID()])
+	require.Len(t, store.tasks[first.conversationID()], 1)
+	require.Equal(t, "run-a", store.tasks[first.conversationID()][0].RunID)
 }
