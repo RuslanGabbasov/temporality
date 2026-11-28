@@ -37,6 +37,73 @@ type fakeConversationInboundStore struct {
 	shadow        []*workspace.RouterShadowRow
 }
 
+type matrixAnswerStore struct {
+	*fakeConversationInboundStore
+	open  []workspace.HumanRequest
+	exact map[string]workspace.HumanRequest
+}
+
+func (s *matrixAnswerStore) FindMatrixHumanRequestByEvent(_ context.Context, owner, event string) (workspace.HumanRequest, error) {
+	ask, found := s.exact[event]
+	if !found || ask.ResolvedUser != owner {
+		return workspace.HumanRequest{}, workspace.ErrNotFound
+	}
+	return ask, nil
+}
+
+func (s *matrixAnswerStore) ListOpenMatrixHumanRequests(context.Context, string, string, string) ([]workspace.HumanRequest, error) {
+	return s.open, nil
+}
+
+func (s *matrixAnswerStore) AnswerHumanRequest(context.Context, string, string, string) (workspace.HumanRequest, bool, error) {
+	return workspace.HumanRequest{}, false, nil
+}
+
+func TestMatrixQuestionsRequireExactReplyWhenAmbiguousOrApproving(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conversation-a", OwnerID: "owner"}
+	task := workspace.ConversationTask{ConversationID: conversation.ID, RunID: "run-a", TaskID: "task-a", ProjectID: "project", Status: "active"}
+	store := &matrixAnswerStore{fakeConversationInboundStore: newFakeConversationInboundStore()}
+	store.tasks[conversation.ID] = []workspace.ConversationTask{task}
+	first := workspace.HumanRequest{ID: "first", MatrixConversationID: conversation.ID, RunID: task.RunID,
+		ProjectID: task.ProjectID, ResolvedUser: conversation.OwnerID, Status: workspace.HumanStatusDelivered}
+	second := first
+	second.ID, second.MatrixApprovalHash = "second", "version-2"
+	foreign := second
+	foreign.MatrixConversationID = "conversation-b"
+	stale := second
+	stale.Status = workspace.HumanStatusCancelled
+	store.open = []workspace.HumanRequest{first, second}
+	store.exact = map[string]workspace.HumanRequest{"$second": second, "$foreign": foreign, "$stale": stale}
+	var signals []agent.Approval
+	loop := &channelInboundLoop{
+		store: store,
+		resolveRun: func(context.Context, string, string) (workspace.Run, error) {
+			return workspace.Run{ID: task.RunID, TaskID: task.TaskID, ProjectID: task.ProjectID, Status: "running"}, nil
+		},
+		signal: func(_ context.Context, _ string, approval agent.Approval) error {
+			signals = append(signals, approval)
+			return nil
+		},
+	}
+	reply := func(replyTo string) string {
+		metadata, err := json.Marshal(map[string]string{"reply_to": replyTo})
+		require.NoError(t, err)
+		answer, err := loop.routeMatrixHumanAnswer(context.Background(), store, conversation, workspace.ConversationMessage{
+			SourceThreadID: "$root", Content: json.RawMessage(`{"text":"да"}`), Metadata: metadata,
+		})
+		require.NoError(t, err)
+		return answer
+	}
+	require.Contains(t, reply(""), "Укажите")
+	store.open = []workspace.HumanRequest{second}
+	require.Contains(t, reply("$root"), "Укажите")
+	require.Contains(t, reply("$foreign"), "том треде")
+	require.Contains(t, reply("$stale"), "недействителен")
+	require.Empty(t, signals)
+	require.Contains(t, reply("$second"), "передан")
+	require.Equal(t, []agent.Approval{{OperationID: "second", ArgumentsHash: "version-2", ActorID: "owner", Approved: true, Response: "да"}}, signals)
+}
+
 func newFakeConversationInboundStore() *fakeConversationInboundStore {
 	return &fakeConversationInboundStore{
 		fakeInboundStore: &fakeInboundStore{},

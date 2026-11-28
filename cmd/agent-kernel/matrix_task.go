@@ -200,6 +200,10 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	}
 	prompt += "\n\nПолная сохранённая переписка треда для контекста (JSON):\n" + string(snapshot)
 	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
+	input.MatrixHumanThread = &agent.MatrixHumanThread{
+		ConversationID: conversation.ID, RoomID: thread.RoomID, RootEventID: thread.RootEventID,
+		BotID: thread.BotID, OwnerID: conversation.OwnerID,
+	}
 	applyAgentConfig(ctx, r.ws, cfg, &input)
 	applyProjectModel(ctx, r.ws, project.ID, &input)
 	if err := applyRunPolicy(ctx, r.ws, r.costPrices, project.ID, sender.OrgUnitID, "", &input); err != nil {

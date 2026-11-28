@@ -24,7 +24,7 @@
 <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.e0502fd4.css">
 </head>
 <body class="docs-page">
 <header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/channels.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
@@ -103,7 +103,7 @@
 <div class="docs-eyebrow">Инженерные документы</div>
 <h1>Каналы коммуникации: единая абстракция (Channel Drivers)</h1>
 
-<h2 id="1-цель"><a class="anchor" href="#1-цель" aria-label="Section link">#</a>1. Цель</h2><p>Одна точка расширения для каналов. Matrix, Telegram, Slack, Mattermost,
+<h1 id="каналы-коммуникации-единая-абстракция-channel-drivers"><a class="anchor" href="#каналы-коммуникации-единая-абстракция-channel-drivers" aria-label="Section link">#</a>Каналы коммуникации: единая абстракция (Channel Drivers)</h1><h2 id="1-цель"><a class="anchor" href="#1-цель" aria-label="Section link">#</a>1. Цель</h2><p>Одна точка расширения для каналов. Matrix, Telegram, Slack, Mattermost,
 Teams, вебхуки — любые новые каналы добавляются реализацией драйвера, без
 правок в ядре доставки, inbound-конвейере, настройках, UI и модели данных.</p>
 <p>Принцип: <strong>ядро не знает каналов, драйверы не знают продукта.</strong> Всё, что
@@ -202,6 +202,34 @@ FetchFile(ctx context.Context, file InboundFile) ([]byte, error)
   → матчинг ответов                   -- открытые human requests с адресом этого чата
   → иначе intake                      -- docs/inbound-messages.md
 </code></pre>
+<p>В новых тредах Matrix Conversational Runtime отвечает в ветке исходного
+сообщения. До выбора проекта короткий ответ использует общую модель Kernel
+(<code>TEMPORALITY_MODEL_ID</code> и настройки её подключения). Если модель не настроена, бот
+сообщает об этом в треде. Доступная переписка передаётся модели только из
+этого разговора. Для прямого ответа задача и запуск Temporal не создаются.</p>
+<p>Для рабочего запроса бот определяет проект или уточняет его в треде. После
+выбора проекта сервер проверяет права владельца и настройки запуска из
+каналов. Исполнитель получает исходный запрос и переписку этого треда.
+Подтверждение приходит в тот же тред. Повтор обработки исходного запроса
+использует прежние ID задачи и запуска.</p>
+<p>Текстовый итог основного исполнителя сохраняется в разговоре и приходит в
+исходный тред. Повтор доставки использует ту же транзакцию Matrix, поэтому
+в треде появляется одно сообщение с итогом.</p>
+<p>Исполнитель задаёт вопросы в треде задачи. Если открыт один обычный вопрос,
+владелец может ответить сообщением в треде. Если вопросов несколько или
+исполнитель запрашивает разрешение на действие, ответьте через Reply на
+сообщение с нужным вопросом. Для разрешения отправьте «да», для отказа
+от вопроса отправьте <code>cancel</code>, <code>отмена</code> или <code>cancelled</code>.</p>
+<p>У вопросов в новых тредах нет таймаута ожидания. Поздний ответ на старое
+согласование сохраняется в разговоре. Для повторной попытки выполнить
+действие требуется новый запрос и явное согласие владельца. Запросить ответ
+у другого человека из треда задачи пока нельзя.</p>
+<p>В браузерной диагностике <code>GET /v1/matrix/conversations/diagnostics</code> результат
+turn хранится в <code>messages[].metadata</code>: <code>trace_id</code> связывает ответ с трассой,
+<code>model_calls</code> показывает число обращений к модели, <code>latency_ms</code> — время выполнения,
+<code>cost_usd</code> — стоимость по доступным токенам и настроенному тарифу (<code>null</code>, если
+стоимость недоступна).
+Поле <code>tasks</code> показывает связь разговора с проектом, задачей и запуском.</p>
 <p>Матчинг ответов (<code>MatchMatrixReplies</code>) обобщается без канальной логики:
 «сообщение в чате X отвечает старейшему открытому вопросу, доставленному в
 чат X» — правило про адреса и время, не про матрицу. Ответ на вопрос, чей

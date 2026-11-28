@@ -93,10 +93,12 @@ const (
 // back into the run. The id is the ask operation id, so the approval
 // endpoint closes the row atomically.
 type HumanRequest struct {
-	ID        string `json:"id"`
-	RunID     string `json:"run_id"`
-	ProjectID string `json:"project_id"`
-	AgentID   string `json:"agent_id,omitempty"`
+	MatrixConversationID string `json:"matrix_conversation_id,omitempty"`
+	MatrixApprovalHash   string `json:"matrix_approval_hash,omitempty"`
+	ID                   string `json:"id"`
+	RunID                string `json:"run_id"`
+	ProjectID            string `json:"project_id"`
+	AgentID              string `json:"agent_id,omitempty"`
 	// AgentVersion pins the agent definition snapshot the ask was created
 	// under (specs/quality-loop.md §3): filled from workspace_agent.
 	// definition_version at creation, immutable afterwards. 0 = unknown

@@ -16,11 +16,13 @@ func TestScanHumanRequestIncludesThreadRef(t *testing.T) {
 	now := time.Now()
 	values := sliceRow{"op-2", "run-2", "proj", "agent-a", 3, "user:ruslan", "ruslan",
 		"Ship?", "", []byte(`[]`), nil, "delivered", "slackbot", "1697000000.000100", "", "", "",
-		0, "fallback", "", now, nil, nil, nil}
+		0, "fallback", "", now, nil, nil, nil, "conversation-a", "version-a"}
 	request, err := scanHumanRequest(values)
 	require.NoError(t, err)
 	require.Equal(t, "1697000000.000100", request.ThreadRef)
 	require.Equal(t, "slackbot", request.Channel)
+	require.Equal(t, "conversation-a", request.MatrixConversationID)
+	require.Equal(t, "version-a", request.MatrixApprovalHash)
 }
 
 // TestThreadRefIsWrittenOnlyWhenEmpty guards the fill-when-empty contract of

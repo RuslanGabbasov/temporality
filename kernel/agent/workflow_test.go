@@ -565,6 +565,51 @@ func TestAgentRunAskHumanDeliversResponseAndRecordsTrajectory(t *testing.T) {
 	require.Equal(t, 1, closed, "the request row is closed exactly once")
 }
 
+func TestMatrixAskHumanWaitDoesNotSpendRunDeadline(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(AgentRun, workflow.RegisterOptions{Name: "AgentRun"})
+	registerExtractionChild(env)
+	registerExtraction(env, KnowledgeExtractResult{}, nil)
+	env.RegisterActivityWithOptions(func(context.Context, observation.Event) error { return nil }, activity.RegisterOptions{Name: ActivityRecordEvent})
+	env.RegisterActivityWithOptions(func(context.Context, HintRequest) ([]Hint, error) { return nil, nil }, activity.RegisterOptions{Name: ActivityKnowledgeHints})
+	env.RegisterActivityWithOptions(func(_ context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
+		require.Equal(t, 0, request.TimeoutSeconds)
+		require.Equal(t, "$root", request.MatrixThread.RootEventID)
+		return NotificationDelivery{Recipient: "owner", Channel: "matrix", Status: "delivered"}, nil
+	}, activity.RegisterOptions{Name: ActivityNotifyChannel})
+	env.RegisterActivityWithOptions(func(_ context.Context, input CloseHumanRequestInput) error {
+		require.Equal(t, "answer", input.Response)
+		return nil
+	}, activity.RegisterOptions{Name: ActivityCloseHumanRequest})
+	var calls int
+	env.RegisterActivityWithOptions(func(context.Context, ModelRequest) (llm.Completion, error) {
+		calls++
+		if calls == 1 {
+			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "ask", Name: "ask_human", Args: map[string]any{
+				"question": "Which version?", "timeout_sec": 2,
+			}}}}, nil
+		}
+		return llm.Completion{Content: "done"}, nil
+	}, activity.RegisterOptions{Name: ActivityCallModel})
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(ApprovalSignal, Approval{OperationID: "run-1/turn/01/ask", ActorID: "other", Approved: true, Response: "ignored"})
+	}, time.Second)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(ApprovalSignal, Approval{OperationID: "run-1/turn/01/ask", ActorID: "owner", Approved: true, Response: "answer"})
+	}, 48*time.Hour)
+	env.ExecuteWorkflow("AgentRun", RunInput{
+		RunID: "run-1", Project: "repo", TaskID: "task", ActorID: "owner", Prompt: "check version",
+		MaxTurns: 4, TimeoutSeconds: 30, ApprovalTimeoutSeconds: 5,
+		MatrixHumanThread: &MatrixHumanThread{OwnerID: "owner", RootEventID: "$root"},
+	})
+	require.NoError(t, env.GetWorkflowError())
+	var result RunResult
+	require.NoError(t, env.GetWorkflowResult(&result))
+	require.Equal(t, "completed", result.Status)
+	require.Equal(t, 2, calls)
+}
+
 func TestAgentRunTimesOutAnUnansweredApproval(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()

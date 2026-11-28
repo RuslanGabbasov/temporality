@@ -23,6 +23,7 @@ import (
 	"github.com/temporality-project/temporality/kernel/presentation"
 	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/workspace"
+	"go.temporal.io/api/serviceerror"
 )
 
 // channelInboundLoop turns a two-way channel driver into inbound routing: it
@@ -615,6 +616,9 @@ func (l *channelInboundLoop) openAsks(ctx context.Context) ([]agent.PendingAsk, 
 	chats := make([]agent.UserChats, 0, len(rows))
 	seen := map[string]bool{}
 	for _, row := range rows {
+		if row.MatrixConversationID != "" {
+			continue
+		}
 		if isTeamAsk[row.ID] {
 			// One ask per member copy: a reply from any member's chat answers the
 			// shared RequestID; MatchChannelReplies pairs messages latest-first and
@@ -1507,6 +1511,7 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	var diagnostics *conversationTurnDiagnostics
 	var amendmentTask workspace.ConversationTask
 	var statusTask workspace.ConversationTask
+	var answer string
 	if matrixThread {
 		diagnostics = &conversationTurnDiagnostics{TraceID: tokenKey}
 		if len(history) > 0 {
@@ -1517,8 +1522,11 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 			current := history[len(history)-1]
 			if current.ID == messageID && current.SenderType == "human" && current.SenderID == conversation.OwnerID &&
 				strings.TrimSpace(conversationMessageText(current.Content)) != "" {
-				statusTask, err = l.matrixStatusTask(ctx, store, conversation.ID)
-				if err == nil {
+				answer, err = l.routeMatrixHumanAnswer(ctx, store, conversation, current)
+				if err == nil && answer == "" {
+					statusTask, err = l.matrixStatusTask(ctx, store, conversation.ID)
+				}
+				if err == nil && answer == "" {
 					amendmentTask, err = l.matrixAmendmentTask(ctx, store, conversation.ID)
 					if amendmentTask.RunID != "" {
 						directives = append(directives, matrixTaskAmendmentDirective)
@@ -1536,8 +1544,7 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	}
 	started := time.Now()
 	l.log.Info("conversation turn started", "conversation", conversation.ID, "message", messageID, "trace", tokenKey)
-	var answer string
-	if err == nil {
+	if err == nil && answer == "" {
 		answer, err = l.turn(ctx, conversation, history, tokenKey, directives)
 	}
 	// Запрос на другую работу получает подсказку без изменения привязки треда.
@@ -1654,6 +1661,111 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		l.log.Warn("conversation turn complete", "conversation", conversation.ID, "error", err)
 	}
 	l.deliverChannelTurnRowAnswered(ctx, row)
+}
+
+func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store conversationTurnStore, conversation workspace.Conversation, message workspace.ConversationMessage) (string, error) {
+	asks, ok := l.store.(matrixHumanRequestStore)
+	if !ok || l.signal == nil {
+		return "", nil
+	}
+	const staleApproval = "Этот запрос на согласование уже недействителен. Дождитесь нового запроса."
+	const chooseQuestion = "Укажите, на какой вопрос вы отвечаете: используйте Reply на сообщении с вопросом."
+	var metadata struct {
+		ReplyTo string `json:"reply_to"`
+	}
+	if err := json.Unmarshal(message.Metadata, &metadata); err != nil {
+		return "", err
+	}
+	var ask workspace.HumanRequest
+	if metadata.ReplyTo != "" && metadata.ReplyTo != message.SourceThreadID {
+		var err error
+		ask, err = asks.FindMatrixHumanRequestByEvent(ctx, conversation.OwnerID, metadata.ReplyTo)
+		if err != nil && !errors.Is(err, workspace.ErrNotFound) {
+			return "", err
+		}
+		if ask.ID != "" && ask.MatrixConversationID != conversation.ID {
+			return "Ответьте на вопрос в том треде, где он был задан.", nil
+		}
+	}
+	exact := ask.ID != ""
+	tasks, err := store.ListConversationTasks(ctx, conversation.ID)
+	if err != nil {
+		return "", err
+	}
+	if len(tasks) == 0 || tasks[0].Status != "active" || (exact && ask.RunID != tasks[0].RunID) {
+		if ask.MatrixApprovalHash != "" {
+			return staleApproval, nil
+		}
+		return "", nil
+	}
+	task := tasks[0]
+	if !exact {
+		open, err := asks.ListOpenMatrixHumanRequests(ctx, conversation.ID, task.RunID, conversation.OwnerID)
+		if err != nil || len(open) == 0 {
+			return "", err
+		}
+		if len(open) != 1 || open[0].MatrixApprovalHash != "" || len(open[0].Options) > 0 || len(open[0].Schema) > 0 {
+			return chooseQuestion, nil
+		}
+		ask = open[0]
+	}
+	if ask.Status != workspace.HumanStatusDelivered {
+		if ask.Status == workspace.HumanStatusPending {
+			return chooseQuestion, nil
+		}
+		if ask.MatrixApprovalHash != "" {
+			return staleApproval, nil
+		}
+		return "", nil
+	}
+	run, err := l.currentRun(ctx, task.ProjectID, task.RunID)
+	if err != nil && !errors.Is(err, workspace.ErrNotFound) {
+		return "", err
+	}
+	if err != nil || run.TaskID != task.TaskID || run.ProjectID != ask.ProjectID || !liveRunStatus(run.Status) {
+		if ask.MatrixApprovalHash != "" {
+			return staleApproval, nil
+		}
+		return "", nil
+	}
+	response := strings.TrimSpace(conversationMessageText(message.Content))
+	decision := strings.ToLower(response)
+	cancelled := decision == "cancel" || decision == "отмена" || decision == "cancelled"
+	if ask.MatrixApprovalHash != "" && !cancelled && decision != "да" && decision != "yes" {
+		return "Чтобы согласовать действие, ответьте «да» через Reply на запрос. Для отказа ответьте «отмена».", nil
+	}
+	if len(ask.Schema) > 0 && !cancelled {
+		var values map[string]any
+		if json.Unmarshal([]byte(response), &values) != nil || workspace.ValidateFormValues(ask.Schema, values) != nil {
+			return "Ответьте на сообщение с вопросом JSON-объектом с указанными полями.", nil
+		}
+		response, err = workspace.CanonicalFormValues(values)
+		if err != nil {
+			return "", err
+		}
+	}
+	// Передаём ID вопроса и версию операции только из сохранённой записи.
+	if err := l.signal(ctx, workflowIDFor(l.sourceID, task.ProjectID, task.RunID), agent.Approval{
+		OperationID: ask.ID, ArgumentsHash: ask.MatrixApprovalHash, ActorID: conversation.OwnerID,
+		Approved: !cancelled, Response: response,
+	}); err != nil {
+		var gone *serviceerror.NotFound
+		if errors.As(err, &gone) {
+			if ask.MatrixApprovalHash != "" {
+				return staleApproval, nil
+			}
+			return "", nil
+		}
+		return "", err
+	}
+	if cancelled {
+		return "Вопрос отклонён.", l.store.CancelHumanRequest(ctx, ask.ID, conversation.OwnerID)
+	}
+	row, transitioned, err := l.store.AnswerHumanRequest(ctx, ask.ID, response, conversation.OwnerID)
+	if transitioned {
+		emitHitlVerdict(ctx, l.events, row)
+	}
+	return "Ответ передан исполнителю.", err
 }
 
 func (l *channelInboundLoop) matrixStatusTask(ctx context.Context, store conversationTurnStore, conversationID string) (workspace.ConversationTask, error) {

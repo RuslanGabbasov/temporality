@@ -1412,10 +1412,33 @@ func main() {
 		// resume the run, and the workflow must receive the payload, not an
 		// empty string. Tool approvals carry operation ids matching no row —
 		// values are then ignored.
+		var row workspace.HumanRequest
+		if strings.HasPrefix(childRunID, "matrix-task-") || (approval.Approved && len(approval.Values) > 0) {
+			var rowErr error
+			row, rowErr = ws.GetHumanRequest(r.Context(), approval.OperationID)
+			if rowErr != nil && !errors.Is(rowErr, workspace.ErrNotFound) {
+				writeError(w, 500, rowErr)
+				return
+			}
+		}
+		if row.MatrixConversationID != "" {
+			// Для вопроса из треда адресный ответ разрешён только его владельцу.
+			principal, ok := controlplane.FromContext(r.Context())
+			if !ok || principal.UserID == "" || principal.UserID != row.ResolvedUser {
+				writeError(w, 403, errors.New("only the Matrix thread owner may answer this request"))
+				return
+			}
+			if row.Status != workspace.HumanStatusDelivered || row.ProjectID != project || row.RunID != r.PathValue("runID") ||
+				(row.MatrixApprovalHash != "" && row.MatrixApprovalHash != approval.ArgumentsHash) {
+				writeError(w, 409, errors.New("the Matrix request or approval version is no longer current"))
+				return
+			}
+			approval.ActorID = principal.UserID
+			approval.ArgumentsHash = row.MatrixApprovalHash
+		}
 		if approval.Approved && len(approval.Values) > 0 {
-			row, rowErr := ws.GetHumanRequest(r.Context(), approval.OperationID)
 			switch {
-			case rowErr == nil && len(row.Schema) > 0:
+			case len(row.Schema) > 0:
 				if err := workspace.ValidateFormValues(row.Schema, approval.Values); err != nil {
 					writeError(w, 422, err)
 					return
@@ -1426,9 +1449,6 @@ func main() {
 					return
 				}
 				approval.Response = canonical
-			case rowErr != nil && !errors.Is(rowErr, workspace.ErrNotFound):
-				writeError(w, 500, rowErr)
-				return
 			}
 		}
 		// R1 (kernel-wedge-2026-10-21): the approval signal rides the temporal

@@ -70,9 +70,10 @@ type matrixEventContent struct {
 	// Modern Element sends threads as relates_to and keeps an m.in_reply_to
 	// fallback inside it for older clients.
 	RelatesTo struct {
-		RelType   string `json:"rel_type"`
-		EventID   string `json:"event_id"`
-		InReplyTo struct {
+		RelType       string `json:"rel_type"`
+		EventID       string `json:"event_id"`
+		IsFallingBack bool   `json:"is_falling_back"`
+		InReplyTo     struct {
 			EventID string `json:"event_id"`
 		} `json:"m.in_reply_to"`
 	} `json:"m.relates_to"`
@@ -123,8 +124,15 @@ func ParseMatrixSync(body []byte) (string, []MatrixInboundMessage, error) {
 			threadID := ""
 			if event.Content.RelatesTo.RelType == "m.thread" {
 				threadID = event.Content.RelatesTo.EventID
-				if replyTo == "" {
+				// Ссылка совместимости Matrix не означает явный Reply на вопрос.
+				if replyTo == "" || relation.IsFallingBack {
 					replyTo = threadID
+				}
+			}
+			if replyTo != "" && strings.HasPrefix(text, "> <") {
+				// Убираем протокольную цитату Matrix перед проверкой текста ответа.
+				if _, reply, ok := strings.Cut(text, "\n\n"); ok {
+					text = strings.TrimSpace(reply)
 				}
 			}
 			if event.Content.MsgType == "m.text" {

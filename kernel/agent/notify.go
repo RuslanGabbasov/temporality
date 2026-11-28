@@ -24,19 +24,25 @@ import (
 // renders pending questions from the event stream.
 const ActivityNotifyChannel = "kernel.notify_channel"
 
+type MatrixHumanThread struct {
+	ConversationID, RoomID, RootEventID, BotID, OwnerID string
+}
+
 // NotifyChannelRequest is the workflow-side input for one delivery attempt.
 type NotifyChannelRequest struct {
-	Project        string
-	RunID          string
-	OperationID    string
-	Recipient      string // logical recipient: user:id, role:x, org:unit, project_owner, or ''
-	ActorID        string // run actor, used when the agent named no recipient
-	AgentID        string
-	Question       string
-	Context        string
-	Options        []string
-	TimeoutSeconds int
-	TimeoutPolicy  string
+	MatrixThread       *MatrixHumanThread
+	MatrixApprovalHash string
+	Project            string
+	RunID              string
+	OperationID        string
+	Recipient          string // logical recipient: user:id, role:x, org:unit, project_owner, or ''
+	ActorID            string // run actor, used when the agent named no recipient
+	AgentID            string
+	Question           string
+	Context            string
+	Options            []string
+	TimeoutSeconds     int
+	TimeoutPolicy      string
 	// Schema is the optional form the human fills instead of free text
 	// (docs/interactive-HITL.md §7): a bounded JSON Schema object delivered
 	// with the question and enforced server-side on submission. nil = plain
@@ -100,7 +106,54 @@ type recipientChannel struct {
 // delivery failures are part of the result so a broken transport cannot
 // take the paused run down with it.
 func (a *Activities) NotifyChannel(ctx context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
+	if request.MatrixThread != nil {
+		return a.notifyMatrixHumanThread(ctx, request)
+	}
 	return a.deliverNotification(ctx, request), nil
+}
+
+func (a *Activities) notifyMatrixHumanThread(ctx context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
+	thread := request.MatrixThread
+	delivery := NotificationDelivery{Recipient: thread.OwnerID, Channel: "matrix", ThreadRef: thread.RootEventID, Status: "pending"}
+	settings := a.transports(ctx).Channels["matrix"]
+	botID, err := matrixBotID(ctx, a.HTTP, strings.TrimRight(setting(settings, "homeserver"), "/"), TrimBearerPrefix(setting(settings, "access_token")))
+	if err != nil || botID != thread.BotID {
+		return delivery, fmt.Errorf("could not verify the Matrix bot for this thread")
+	}
+	users, ok := a.fetchWorkspaceUsers(ctx)
+	if !ok {
+		return delivery, fmt.Errorf("workspace user list unavailable")
+	}
+	target, found := ResolveRecipient(request.Recipient, request.ActorID, users)
+	txnID := "temporality-ask-" + transactionFingerprint(thread.RoomID, request.OperationID)
+	if !found || target.ID != thread.OwnerID {
+		delivery.Status = "rejected"
+		delivery.Detail = "В этом треде ответ может дать только его владелец. Запросы другим людям пока не поддерживаются."
+		_, err := (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, delivery.Detail, thread.RootEventID, txnID)
+		return delivery, err
+	}
+	if request.ExecutionIdentityID != "" {
+		if allowed, detail := a.identityAllowsHuman(ctx, request.ExecutionIdentityID, target.ID); !allowed {
+			delivery.Status, delivery.Detail = "rejected", detail
+			return delivery, nil
+		}
+	}
+	// Сохраняем вопрос до отправки. Повтор использует тот же идентификатор Matrix.
+	if err := a.recordHumanRequest(ctx, request, delivery); err != nil {
+		return delivery, err
+	}
+	body := notificationText(request, "")
+	if request.MatrixApprovalHash != "" {
+		body += "\n\nОтветьте «да» через Reply на это сообщение или «отмена», чтобы отклонить запрос."
+	} else if len(request.Options) > 0 || len(request.Schema) > 0 {
+		body += "\n\nОтветьте через Reply на это сообщение."
+	}
+	receipt, err := (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, body, thread.RootEventID, txnID)
+	if err != nil {
+		return delivery, err
+	}
+	delivery.Status, delivery.SourceMessageRef = "delivered", receipt
+	return delivery, a.recordHumanRequest(ctx, request, delivery)
 }
 
 // validTimeoutPolicy reports whether s is one of the §33 policies. The
@@ -145,7 +198,7 @@ func (a *Activities) deliverNotification(ctx context.Context, request NotifyChan
 	// Persist the request as a first-class entity (§28): pending → delivered
 	// (or rejected when §30 forbids the recipient). Delivery problems never
 	// fail the run — they are part of the recorded outcome.
-	a.recordHumanRequest(ctx, request, delivery)
+	_ = a.recordHumanRequest(ctx, request, delivery)
 	return delivery
 }
 
@@ -419,7 +472,7 @@ func (a *Activities) deliverToUnit(ctx context.Context, request NotifyChannelReq
 // recordHumanRequest upserts the human_request row with the delivery
 // outcome. Best-effort: storage problems surface in logs but never break the
 // paused run — the entity tracks the question, not the delivery logistics.
-func (a *Activities) recordHumanRequest(ctx context.Context, request NotifyChannelRequest, delivery NotificationDelivery) {
+func (a *Activities) recordHumanRequest(ctx context.Context, request NotifyChannelRequest, delivery NotificationDelivery) error {
 	var expiresAt any
 	if request.TimeoutSeconds > 0 {
 		expiresAt = time.Now().UTC().Add(time.Duration(request.TimeoutSeconds) * time.Second)
@@ -480,17 +533,23 @@ func (a *Activities) recordHumanRequest(ctx context.Context, request NotifyChann
 	if len(request.Schema) > 0 {
 		body["schema"] = request.Schema
 	}
+	if request.MatrixThread != nil {
+		body["matrix_conversation_id"] = request.MatrixThread.ConversationID
+		body["matrix_approval_hash"] = request.MatrixApprovalHash
+	}
 	if deliveries != nil {
 		body["deliveries"] = deliveries
 	}
-	a.postHumanRequest(ctx, body)
+	return a.postHumanRequest(ctx, body)
 }
 
-func (a *Activities) postHumanRequest(ctx context.Context, body map[string]any) {
+func (a *Activities) postHumanRequest(ctx context.Context, body map[string]any) error {
 	endpoint := fmt.Sprintf("%s/v1/workspace/human-requests", a.WorkspaceURL)
-	if _, _, err := a.workspaceDo(ctx, http.MethodPost, endpoint, body); err != nil {
+	_, _, err := a.workspaceDo(ctx, http.MethodPost, endpoint, body)
+	if err != nil {
 		slog.Error("record human request", "operation", body["id"], "error", err)
 	}
+	return err
 }
 
 // WorkspaceUser is the resolution input: one user's identity, position and

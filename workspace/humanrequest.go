@@ -19,7 +19,7 @@ import (
 
 const humanRequestColumns = `id, run_id, project_id, agent_id, agent_version, recipient, resolved_user, question, context,
 options, schema, status, channel, thread_ref, source_message_ref, response, answered_by, timeout_seconds, timeout_policy,
-execution_identity_id, created_at, delivered_at, answered_at, expires_at`
+execution_identity_id, created_at, delivered_at, answered_at, expires_at, matrix_conversation_id, matrix_approval_hash`
 
 func scanHumanRequest(scanner interface{ Scan(dest ...any) error }) (HumanRequest, error) {
 	var r HumanRequest
@@ -28,7 +28,7 @@ func scanHumanRequest(scanner interface{ Scan(dest ...any) error }) (HumanReques
 	err := scanner.Scan(&r.ID, &r.RunID, &r.ProjectID, &r.AgentID, &r.AgentVersion, &r.Recipient, &r.ResolvedUser,
 		&r.Question, &r.Context, &options, &schema, &r.Status, &r.Channel, &r.ThreadRef, &r.SourceMessageRef, &r.Response, &r.AnsweredBy,
 		&r.TimeoutSeconds, &r.TimeoutPolicy, &r.ExecutionIdentityID,
-		&r.CreatedAt, &deliveredAt, &answeredAt, &expiresAt)
+		&r.CreatedAt, &deliveredAt, &answeredAt, &expiresAt, &r.MatrixConversationID, &r.MatrixApprovalHash)
 	if err != nil {
 		return r, err
 	}
@@ -66,13 +66,45 @@ func (s *Store) CreateHumanRequest(ctx context.Context, r *HumanRequest) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO human_request
 		 (id, run_id, project_id, agent_id, agent_version, recipient, resolved_user, question, context, options, schema,
-		  status, channel, thread_ref, source_message_ref, timeout_seconds, timeout_policy, execution_identity_id, created_at, expires_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now(),$19)
+		  status, channel, thread_ref, source_message_ref, timeout_seconds, timeout_policy, execution_identity_id, created_at, expires_at,
+		  matrix_conversation_id, matrix_approval_hash)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now(),$19,$20,$21)
 		 ON CONFLICT (id) DO NOTHING`,
 		r.ID, r.RunID, r.ProjectID, r.AgentID, r.AgentVersion, r.Recipient, r.ResolvedUser, r.Question, r.Context,
 		marshalStrings(r.Options), nullableJSON(r.Schema), r.Status, r.Channel, r.ThreadRef, r.SourceMessageRef, r.TimeoutSeconds, r.TimeoutPolicy,
-		r.ExecutionIdentityID, expiresAt)
+		r.ExecutionIdentityID, expiresAt, r.MatrixConversationID, r.MatrixApprovalHash)
 	return err
+}
+
+// FindMatrixHumanRequestByEvent ищет точное событие вопроса, в том числе закрытого.
+func (s *Store) FindMatrixHumanRequestByEvent(ctx context.Context, ownerID, eventID string) (HumanRequest, error) {
+	row, err := scanHumanRequest(s.pool.QueryRow(ctx, `SELECT `+humanRequestColumns+`
+		FROM human_request WHERE matrix_conversation_id <> '' AND source_message_ref <> ''
+		AND source_message_ref = $1 AND resolved_user = $2`, eventID, ownerID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, ErrNotFound
+	}
+	return row, err
+}
+
+// ListOpenMatrixHumanRequests ограничивает поиск вопросами текущего запуска треда.
+func (s *Store) ListOpenMatrixHumanRequests(ctx context.Context, conversationID, runID, ownerID string) ([]HumanRequest, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+humanRequestColumns+`
+		FROM human_request WHERE matrix_conversation_id = $1 AND run_id = $2
+		AND resolved_user = $3 AND status IN ('pending','delivered') LIMIT 2`, conversationID, runID, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var requests []HumanRequest
+	for rows.Next() {
+		row, err := scanHumanRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		requests = append(requests, row)
+	}
+	return requests, rows.Err()
 }
 
 // nullableJSON maps an empty raw message to SQL NULL — an absent form must

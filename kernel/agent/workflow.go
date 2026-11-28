@@ -185,10 +185,11 @@ func boundedActivationText(value string) string {
 }
 
 type RunInput struct {
-	RunID   string `json:"run_id"`
-	Project string `json:"project"`
-	TaskID  string `json:"task_id"`
-	ActorID string `json:"actor_id"`
+	MatrixHumanThread *MatrixHumanThread
+	RunID             string `json:"run_id"`
+	Project           string `json:"project"`
+	TaskID            string `json:"task_id"`
+	ActorID           string `json:"actor_id"`
 	// ActorName/ActorRole identify the interlocutor (resolved in PrepareRun
 	// from the actor id): without a visible name the model invents who it
 	// talks to — one asked «comu na review: vam ili Ruslanu Gabbasovu?» of
@@ -968,6 +969,15 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 	usedTokens := 0
 	usedCostUSD := 0.0
 	runStartedAt := workflow.Now(ctx)
+	waitForMatrixHuman := func(operationID, hash string) (bool, Approval, bool, error) {
+		// Время ожидания владельца не входит в срок выполнения задачи.
+		started := workflow.Now(ctx)
+		approved, answer, timedOut, err := awaitApproval(ctx, operationID, -1, func(answer Approval) bool {
+			return answer.ActorID == input.MatrixHumanThread.OwnerID && answer.ArgumentsHash == hash
+		})
+		runStartedAt = runStartedAt.Add(workflow.Now(ctx).Sub(started))
+		return approved, answer, timedOut, err
+	}
 	// Model-gate bookkeeping: time spent waiting at the memory gate does not
 	// consume the run's wall-clock budget — the run was honest about its
 	// planned work, the host just could not take it yet.
@@ -2684,6 +2694,9 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				if timeoutSeconds > 86400 {
 					timeoutSeconds = 86400
 				}
+				if input.MatrixHumanThread != nil {
+					timeoutSeconds = 0
+				}
 				// Timeout policy (§33): what happens when nobody answers. The policy
 				// lives here, in the execution model — never in the transport.
 				timeoutPolicy, _ := call.Args["timeout_policy"].(string)
@@ -2704,7 +2717,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				// problems are recorded, never fatal — the run keeps waiting.
 				notifyCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 45 * time.Second, RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, MaximumInterval: 10 * time.Second, MaximumAttempts: 2}})
 				var delivery NotificationDelivery
-				notifyReq := NotifyChannelRequest{Project: input.Project, RunID: input.RunID, OperationID: operationID, Recipient: recipient, ActorID: input.ActorID, AgentID: input.AgentID, Question: question, Context: humanContext, Options: options, TimeoutSeconds: timeoutSeconds, TimeoutPolicy: timeoutPolicy, Schema: formSchema, ExecutionIdentityID: input.ExecutionIdentityID}
+				notifyReq := NotifyChannelRequest{Project: input.Project, RunID: input.RunID, OperationID: operationID, Recipient: recipient, ActorID: input.ActorID, AgentID: input.AgentID, Question: question, Context: humanContext, Options: options, TimeoutSeconds: timeoutSeconds, TimeoutPolicy: timeoutPolicy, Schema: formSchema, ExecutionIdentityID: input.ExecutionIdentityID, MatrixThread: input.MatrixHumanThread}
 				if err := workflow.ExecuteActivity(notifyCtx, ActivityNotifyChannel, notifyReq).Get(ctx, &delivery); err != nil {
 					delivery = NotificationDelivery{Recipient: recipient, Channel: "web", Status: "failed", Detail: boundedFailureDetail(err)}
 				}
@@ -2718,7 +2731,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				// §30: the execution identity may not address this user. The tool
 				// call fails without pausing — the agent must re-ask an allowed
 				// recipient (the delivery detail names the constraint).
-				if delivery.Status == "rejected" {
+				if delivery.Status == "rejected" || (input.MatrixHumanThread != nil && delivery.Status != "delivered") {
 					if err := emit(activityCtx, state, "human.rejected", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "recipient": recipient, "reason": delivery.Detail}); err != nil {
 						return result, err
 					}
@@ -2762,7 +2775,11 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 							return result, err
 						}
 					}
-					approved, answer, timedOut, waitErr = awaitApproval(ctx, operationID, time.Duration(timeoutSeconds)*time.Second)
+					if input.MatrixHumanThread != nil {
+						approved, answer, timedOut, waitErr = waitForMatrixHuman(operationID, "")
+					} else {
+						approved, answer, timedOut, waitErr = awaitApproval(ctx, operationID, time.Duration(timeoutSeconds)*time.Second)
+					}
 					if waitErr != nil || !timedOut {
 						break
 					}
@@ -3201,7 +3218,39 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				if err := emit(activityCtx, state, "approval.requested", approvalData); err != nil {
 					return result, err
 				}
-				approved, approval, timedOut, waitErr := awaitApproval(ctx, operationID, time.Duration(input.ApprovalTimeoutSeconds)*time.Second)
+				var approved, timedOut bool
+				var approval Approval
+				var waitErr error
+				if input.MatrixHumanThread == nil {
+					approved, approval, timedOut, waitErr = awaitApproval(ctx, operationID, time.Duration(input.ApprovalTimeoutSeconds)*time.Second)
+				} else {
+					question := fmt.Sprintf("Разрешить действие «%s»?", approvalText(action))
+					if reason != "" {
+						question += "\n" + approvalText(reason)
+					}
+					notifyCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{
+						StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 45 * time.Second,
+						RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 2},
+					})
+					req := NotifyChannelRequest{
+						Project: input.Project, RunID: input.RunID, OperationID: operationID, ActorID: input.ActorID,
+						AgentID: input.AgentID, Question: question, ExecutionIdentityID: input.ExecutionIdentityID,
+						MatrixThread: input.MatrixHumanThread, MatrixApprovalHash: argumentsHash,
+					}
+					var delivery NotificationDelivery
+					if err := workflow.ExecuteActivity(notifyCtx, ActivityNotifyChannel, req).Get(ctx, &delivery); err == nil && delivery.Status == "delivered" {
+						approved, approval, timedOut, waitErr = waitForMatrixHuman(operationID, argumentsHash)
+						if waitErr == nil {
+							status := "cancelled"
+							if approved {
+								status = "answered"
+							}
+							_ = workflow.ExecuteActivity(notifyCtx, ActivityCloseHumanRequest, CloseHumanRequestInput{
+								OperationID: operationID, Status: status, Response: approval.Response, ActorID: approval.ActorID,
+							}).Get(ctx, nil)
+						}
+					}
+				}
 				if waitErr != nil {
 					return result, waitErr
 				}
@@ -5328,19 +5377,26 @@ func skillsPromptSection(refs []SkillRef) string {
 	return b.String()
 }
 
-func awaitApproval(ctx workflow.Context, operationID string, timeout time.Duration) (bool, Approval, bool, error) {
+func awaitApproval(ctx workflow.Context, operationID string, timeout time.Duration, validate ...func(Approval) bool) (bool, Approval, bool, error) {
 	channel := workflow.GetSignalChannel(ctx, ApprovalSignal)
 	var approval Approval
 	matched := false
-	ok, err := workflow.AwaitWithTimeout(ctx, timeout, func() bool {
+	receive := func() bool {
 		for channel.ReceiveAsync(&approval) {
-			if approval.OperationID == operationID {
+			if approval.OperationID == operationID && (len(validate) == 0 || validate[0](approval)) {
 				matched = true
 				return true
 			}
 		}
 		return false
-	})
+	}
+	ok := true
+	var err error
+	if timeout < 0 {
+		err = workflow.Await(ctx, receive)
+	} else {
+		ok, err = workflow.AwaitWithTimeout(ctx, timeout, receive)
+	}
 	if err != nil {
 		return false, approval, false, err
 	}

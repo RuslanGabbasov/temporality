@@ -98,6 +98,11 @@ func matrixThreadSource(botID, roomID string) string {
 	return "matrix_thread:" + stableConversationKey(botID, roomID)
 }
 
+type matrixHumanRequestStore interface {
+	FindMatrixHumanRequestByEvent(context.Context, string, string) (workspace.HumanRequest, error)
+	ListOpenMatrixHumanRequests(context.Context, string, string, string) ([]workspace.HumanRequest, error)
+}
+
 func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message agent.InboundMessage, owner string) (string, error) {
 	store, ok := l.store.(interface {
 		FindConversationMessageBySource(context.Context, string, string, string) (workspace.ConversationMessage, error)
@@ -105,6 +110,19 @@ func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message
 	})
 	if !ok {
 		return "", nil
+	}
+	if asks, ok := l.store.(matrixHumanRequestStore); ok {
+		ask, err := asks.FindMatrixHumanRequestByEvent(ctx, owner, message.ReplyTo)
+		if err == nil {
+			origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: ask.ThreadRef}
+			if origin.conversationID() == ask.MatrixConversationID {
+				return origin.RootEventID, nil
+			}
+			return "", nil
+		}
+		if !errors.Is(err, workspace.ErrNotFound) {
+			return "", err
+		}
 	}
 	// Ищем точное событие в пределах комнаты и бота, затем проверяем владельца разговора.
 	source, err := store.FindConversationMessageBySource(ctx, "", matrixThreadSource(l.selfID, message.ChatID), message.ReplyTo)
