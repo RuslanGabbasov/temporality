@@ -2472,10 +2472,16 @@ func (a *Activities) handleIntakeStartTask(ctx context.Context, request ToolRequ
 	projectID, _ := request.Arguments["project_id"].(string)
 	title, _ := request.Arguments["title"].(string)
 	prompt, _ := request.Arguments["prompt"].(string)
-	if projectID == "" || title == "" || prompt == "" {
-		return ToolResult{Content: "error: project_id, title and prompt are required"}, nil
+	amendRunID, _ := request.Arguments["amend_run_id"].(string)
+	amendRunID = strings.TrimSpace(amendRunID)
+	if strings.TrimSpace(prompt) == "" || (amendRunID == "" && (strings.TrimSpace(projectID) == "" || strings.TrimSpace(title) == "")) {
+		return ToolResult{Content: "error: prompt and either amend_run_id or project_id and title are required"}, nil
 	}
 	payload := map[string]any{"project_id": projectID, "title": title, "prompt": prompt}
+	if amendRunID != "" {
+		// Продолжение использует проект и задачу указанного запуска.
+		payload["amend_run_id"] = amendRunID
+	}
 	if agentID, ok := request.Arguments["agent_id"].(string); ok && agentID != "" {
 		payload["agent_id"] = agentID
 	}

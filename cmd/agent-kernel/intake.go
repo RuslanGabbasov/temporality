@@ -765,9 +765,9 @@ func registerIntakeRoutes(mux *http.ServeMux, gate *controlplane.Gate, r *intake
 			writeError(w, 400, err)
 			return
 		}
-		if strings.TrimSpace(body.ProjectID) == "" && strings.TrimSpace(body.AmendRunID) == "" ||
-			strings.TrimSpace(body.AmendRunID) == "" && (strings.TrimSpace(body.Title) == "" || strings.TrimSpace(body.Prompt) == "") {
-			writeError(w, 422, errors.New("project_id, title and prompt are required (amend_run_id replaces them for amendments)"))
+		if strings.TrimSpace(body.Prompt) == "" ||
+			(strings.TrimSpace(body.AmendRunID) == "" && (strings.TrimSpace(body.ProjectID) == "" || strings.TrimSpace(body.Title) == "")) {
+			writeError(w, 422, errors.New("prompt and either amend_run_id or project_id and title are required"))
 			return
 		}
 		row, err := r.ws.GetInboundMessageByIntakeRun(req.Context(), req.PathValue("runID"))

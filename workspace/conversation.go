@@ -352,7 +352,7 @@ const conversationMessageColumns = `id, organization_id, conversation_id, sequen
  source_thread_id, status, created_at, processed_at, metadata`
 
 // ReserveMatrixConversationTask сохраняет задачу и её привязку одной транзакцией перед запуском исполнителя.
-func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation Conversation, originMessageID string, task Task, runID string) error {
+func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation Conversation, originMessageID string, task Task, runID, amendRunID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -375,16 +375,41 @@ func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation 
 		return ErrConflict
 	}
 	var existingTaskID, projectID *string
-	err = tx.QueryRow(ctx, `SELECT task_id, project_id FROM conversation_task WHERE conversation_id=$1 LIMIT 1`,
-		conversation.ID).Scan(&existingTaskID, &projectID)
+	var existingRunID, status string
+	err = tx.QueryRow(ctx, `SELECT task_id, project_id, run_id, status FROM conversation_task WHERE conversation_id=$1 LIMIT 1`,
+		conversation.ID).Scan(&existingTaskID, &projectID, &existingRunID, &status)
 	if err == nil {
 		if existingTaskID == nil || *existingTaskID != task.ID || projectID == nil || *projectID != task.ProjectID {
 			return ErrConflict
+		}
+		if existingRunID != runID {
+			if amendRunID == "" || existingRunID != amendRunID || status != "completed" {
+				return ErrConflict
+			}
+			// Смена запуска сохраняет одну задачу и проверяет её последнюю привязку под блокировкой.
+			tag, err := tx.Exec(ctx, `UPDATE conversation_task SET run_id=$3, status='starting', completed_at=NULL
+				WHERE conversation_id=$1 AND task_id=$2 AND run_id=$4 AND status='completed'`,
+				conversation.ID, task.ID, runID, amendRunID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrConflict
+			}
+			// Сохраняем исходный run ID для повтора хода после сбоя.
+			if _, err := tx.Exec(ctx, `UPDATE conversation_message
+				SET metadata=jsonb_set(COALESCE(metadata,'{}'::jsonb), '{amend_run_id}', to_jsonb($2::text), true)
+				WHERE id=$1`, originMessageID, amendRunID); err != nil {
+				return err
+			}
 		}
 		return tx.Commit(ctx)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
+	}
+	if amendRunID != "" {
+		return ErrConflict
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO workspace_task (id, project_id, agent_id, title, prompt, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,now(),now())`, task.ID, task.ProjectID, nullString(task.AgentID), task.Title, task.Prompt); err != nil {

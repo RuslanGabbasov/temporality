@@ -656,6 +656,8 @@ func finishMatrixProjectSelection(ctx context.Context, diagnostics *conversation
 	return fmt.Sprintf("Выбран проект «%s» (%s).", project.Name, project.ID), nil
 }
 
+const matrixContinueTask = "CONTINUE_COMPLETED_TASK"
+
 func runConversationTurn(ctx context.Context, activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string, directives ...string) (string, error) {
 	if activities.Tokens != nil && tokenKey != "" {
 		defer activities.Tokens.Close(tokenKey)
@@ -679,6 +681,33 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		}
 		if !visible {
 			return "Выбранный для этого треда проект больше недоступен.", nil
+		}
+	}
+	var continuationProject workspace.Project
+	if matrixThread && projectID != "" && diagnostics != nil && diagnostics.startTask != nil && len(history) > 0 {
+		current := history[len(history)-1]
+		origin, _ := matrixOriginForTurn(conversation, "matrix")
+		if current.SenderType == "human" && current.SenderID == conversation.OwnerID &&
+			current.SourceMessageID != origin.RootEventID && strings.TrimSpace(conversationMessageText(current.Content)) != "" {
+			tasks, err := store.ListConversationTasks(ctx, conversation.ID)
+			if err != nil {
+				return "", err
+			}
+			if len(tasks) == 1 && tasks[0].ProjectID == projectID {
+				task := tasks[0]
+				replay := task.RunID == matrixContinuationRunID(task.TaskID, current.ID)
+				if replay || task.Status == "completed" {
+					continuationProject, err = store.GetProject(ctx, projectID)
+					if err != nil {
+						return "", err
+					}
+					// Повтор хода восстанавливает уже выбранный запуск без повторного вызова модели.
+					if replay {
+						answer, _, err := diagnostics.startTask(ctx, conversation, continuationProject, history, 0)
+						return answer, err
+					}
+				}
+			}
 		}
 	}
 	matrixProjectRouting := matrixThread && diagnostics != nil && projectID == "" && len(history) > 0
@@ -754,6 +783,9 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	if matrixProjectRouting {
 		systemPrompt += "\nIf the latest user message requests work that needs a project, respond only with PROJECT_REQUIRED. If the message explicitly names a project, respond only with PROJECT_REQUIRED: followed by the exact name or ID as written by the user. Otherwise reply normally. A greeting or a general informational question does not require a project."
 	}
+	if continuationProject.ID != "" {
+		systemPrompt += "\nIf the latest user message requests a change or addition to the completed task in this thread, respond only with CONTINUE_COMPLETED_TASK. For unrelated work, ask the user to start a separate message in the main chat. For status, cancellation, or ordinary questions, follow the usual instructions."
+	}
 	for _, directive := range directives {
 		if strings.TrimSpace(directive) == "" {
 			continue
@@ -813,6 +845,10 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	answer, err := resolveConversationTurnAnswer(ctx, call, kernelagent.ModelRequest{
 		Model: model, ProviderID: lead.Provider, Project: projectID, Messages: messages, RunID: tokenKey,
 	})
+	if err == nil && continuationProject.ID != "" && strings.TrimSpace(answer) == matrixContinueTask {
+		answer, _, err := diagnostics.startTask(ctx, conversation, continuationProject, history, 0)
+		return answer, err
+	}
 	directive, namedProject, explicit := strings.Cut(strings.TrimSpace(answer), ":")
 	if err != nil || !matrixProjectRouting || directive != "PROJECT_REQUIRED" {
 		return answer, err

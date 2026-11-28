@@ -85,3 +85,52 @@ func outboxRowByID(ctx context.Context, store *Store, id string) (ConversationOu
 	}
 	return scanOutboxEvent(rows)
 }
+
+func TestMatrixConversationTaskContinuationLive(t *testing.T) {
+	dsn := os.Getenv("TEMPORALITY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEMPORALITY_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	store, err := Open(ctx, dsn)
+	require.NoError(t, err)
+	defer store.Close()
+	require.NoError(t, store.MigrateAll(ctx, "../migrations/workspace", func(string, ...any) {}))
+
+	key := fmt.Sprintf("matrix-continuation-%d", time.Now().UnixNano())
+	conversation := Conversation{ID: key, OwnerID: key, Title: "Тред"}
+	project := Project{ID: key, Name: "Проект"}
+	require.NoError(t, store.CreateProject(ctx, &project))
+	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM workspace_project WHERE id=$1`, project.ID) }()
+	require.NoError(t, store.CreateConversation(ctx, &conversation))
+	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation WHERE id=$1`, conversation.ID) }()
+
+	for _, id := range []string{key + "-root", key + "-amend", key + "-other"} {
+		_, _, err := store.AppendConversationMessage(ctx, &ConversationMessage{
+			ID: id, ConversationID: conversation.ID, SenderType: "human", SenderID: conversation.OwnerID,
+			MessageType: "text", Source: "matrix", SourceMessageID: id,
+			Content: json.RawMessage(`{"text":"Запрос"}`),
+		})
+		require.NoError(t, err)
+	}
+	task := Task{ID: key, ProjectID: project.ID, Title: "Исходная задача"}
+	first, next := key+"-run", key+"-run-2"
+	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-root", task, first, ""))
+	require.ErrorIs(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-amend", task, next, first), ErrConflict)
+	require.NoError(t, store.LinkConversationTask(ctx, conversation.ID, key+"-root", task.ID, first, project.ID, "completed"))
+	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-amend", task, next, first))
+	// Повтор того же сообщения сохраняет запуск, а устаревшая цель отклоняется.
+	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-amend", task, next, first))
+	require.ErrorIs(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-other", task, key+"-run-3", first), ErrConflict)
+	require.NoError(t, store.ActivateMatrixConversationTask(ctx, conversation.ID, task.ID, next))
+	links, err := store.ListConversationTasks(ctx, conversation.ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	require.Equal(t, task.ID, links[0].TaskID)
+	require.Equal(t, next, links[0].RunID)
+	require.Equal(t, "active", links[0].Status)
+	messages, err := store.ListConversationMessages(ctx, conversation.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	require.Contains(t, string(messages[1].Metadata), first)
+}

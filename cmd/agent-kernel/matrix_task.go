@@ -15,6 +15,10 @@ import (
 	"go.temporal.io/sdk/client"
 )
 
+func matrixContinuationRunID(taskID, messageID string) string {
+	return taskID + "-run-" + stableConversationKey(messageID)
+}
+
 func (r *intakeRunner) matrixTaskStarter(quotas *quota.Limiter) func(context.Context, workspace.Conversation, workspace.Project, []workspace.ConversationMessage, int64) (string, bool, error) {
 	return func(ctx context.Context, conversation workspace.Conversation, project workspace.Project, history []workspace.ConversationMessage, originSequence int64) (string, bool, error) {
 		return r.startMatrixTask(ctx, quotas, conversation, project, history, originSequence)
@@ -44,6 +48,51 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	}
 	taskID := "matrix-task-" + stableConversationKey(conversation.ID, origin.ID)
 	runID := taskID + "-run"
+	var amendRunID string
+	var previous workspace.Run
+	var originalTask workspace.Task
+	var selection matrixProjectSelection
+	_ = json.Unmarshal(conversation.Metadata, &selection)
+	if selection.ProjectID != "" {
+		tasks, err := r.ws.ListConversationTasks(ctx, conversation.ID)
+		if err != nil {
+			return "", false, err
+		}
+		if len(tasks) != 1 || tasks[0].ProjectID != project.ID || selection.ProjectID != project.ID {
+			return "", false, workspace.ErrConflict
+		}
+		link := tasks[0]
+		taskID = link.TaskID
+		runID = matrixContinuationRunID(taskID, current.ID)
+		if link.RunID == runID {
+			var saved struct {
+				AmendRunID string `json:"amend_run_id"`
+			}
+			if err := json.Unmarshal(current.Metadata, &saved); err != nil {
+				return "", false, err
+			}
+			amendRunID = saved.AmendRunID
+		} else if link.Status == "completed" {
+			amendRunID = link.RunID
+		}
+		if amendRunID == "" {
+			return "Продолжение доступно после успешного завершения задачи и доставки её итога.", false, nil
+		}
+		previous, err = r.ws.GetRun(ctx, amendRunID)
+		if err != nil {
+			return "", false, err
+		}
+		if previous.TaskID != taskID || previous.ProjectID != project.ID {
+			return "", false, workspace.ErrConflict
+		}
+		if previous.Status != "completed" {
+			return "Продолжение доступно после успешного завершения задачи.", false, nil
+		}
+		originalTask, err = r.ws.GetTask(ctx, taskID)
+		if err != nil {
+			return "", false, err
+		}
+	}
 	var metadata struct {
 		MatrixSender string `json:"matrix_sender"`
 	}
@@ -57,6 +106,9 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 		return r.enqueueMatrixTaskResult(ctx, conversation, thread, metadata.MatrixSender, project.ID, runID)
 	}
 	confirmation := fmt.Sprintf("Задача запущена в проекте «%s».", project.Name)
+	if amendRunID != "" {
+		confirmation = fmt.Sprintf("Продолжение задачи запущено в проекте «%s».", project.Name)
+	}
 	existing, err := r.ws.GetRun(ctx, runID)
 	if err == nil {
 		if existing.TaskID != taskID || existing.ProjectID != project.ID {
@@ -100,7 +152,7 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	if policy.IntakeMode == "deny" {
 		return "Политика организации запрещает запуск задач из каналов для этого проекта.", false, nil
 	}
-	agentID, cfg, err := resolveRunAgent(ctx, r.ws, project.ID, "")
+	agentID, cfg, err := resolveRunAgent(ctx, r.ws, project.ID, previous.AgentID)
 	if errors.Is(err, workspace.ErrNotFound) {
 		return "В проекте нет доступного исполнителя.", false, nil
 	}
@@ -123,6 +175,10 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	}
 	prompt := "Выполни исходную задачу владельца треда:\n" + request +
 		"\n\nПереписка треда для контекста. Выбор проекта уже сделан:\n" + transcript.String()
+	if amendRunID != "" {
+		title = originalTask.Title
+		prompt = amendmentPrompt(originalTask, previous, request)
+	}
 	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
 	applyAgentConfig(ctx, r.ws, cfg, &input)
 	applyProjectModel(ctx, r.ws, project.ID, &input)
@@ -156,7 +212,7 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 		}
 	}
 	task := workspace.Task{ID: taskID, ProjectID: project.ID, AgentID: agentID, Title: title, Prompt: prompt}
-	if err := r.ws.ReserveMatrixConversationTask(ctx, conversation, origin.ID, task, runID); err != nil {
+	if err := r.ws.ReserveMatrixConversationTask(ctx, conversation, origin.ID, task, runID, amendRunID); err != nil {
 		return "", false, err
 	}
 	// Повтор с тем же ID восстанавливает запись запуска после сбоя, сохраняя один workflow.
@@ -172,6 +228,9 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	}
 	execContext := runExecContextFor(principal, &input, agentID, role)
 	execContext["conversation_id"] = conversation.ID
+	if amendRunID != "" {
+		execContext["amends_run"] = amendRunID
+	}
 	if err := r.ws.CreateRun(ctx, &workspace.Run{
 		ID: runID, RunID: runID, TaskID: taskID, ProjectID: project.ID, AgentID: agentID,
 		AgentVersion: input.AgentVersion, Status: "started", Model: input.Model, ExecContext: execContext,

@@ -112,6 +112,18 @@ func TestIntakeStartTaskPostsPayloadAndReportsAPIErrors(t *testing.T) {
 		t.Fatalf("unexpected content: %q", result.Content)
 	}
 
+	// Для продолжения достаточно прошлого запуска и текста дополнения.
+	result, err = activities.RunTool(context.Background(), ToolRequest{
+		RunID: "intake-m1", Project: IntakeProjectID, Name: "start_task",
+		Arguments: map[string]any{"amend_run_id": " prior-run ", "prompt": "Добавь раздел о рисках"},
+	})
+	if err != nil || !strings.Contains(result.Content, "inbound-matrix-m1") {
+		t.Fatalf("start_task amendment = %q, %v", result.Content, err)
+	}
+	if posted["amend_run_id"] != "prior-run" || posted["prompt"] != "Добавь раздел о рисках" {
+		t.Fatalf("amendment payload: %+v", posted)
+	}
+
 	// A 403 from the API (sender lacks rights) must reach the model as an
 	// error: it changes the dialog (ask the user for another project).
 	errorServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
