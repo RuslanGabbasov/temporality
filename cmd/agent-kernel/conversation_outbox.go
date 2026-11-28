@@ -36,13 +36,14 @@ type conversationTurnStore interface {
 // runAnswerPayload carries an outbox run_answer event: the durable promise to
 // deliver one agent run's final answer to the chat it was requested from.
 type runAnswerPayload struct {
-	RunID          string `json:"run_id"`
-	Project        string `json:"project,omitempty"`
-	Channel        string `json:"channel"`
-	Address        string `json:"address"`
-	InboundRowID   string `json:"inbound_row_id,omitempty"`
-	MarkAnswered   bool   `json:"mark_answered,omitempty"`
-	ConversationID string `json:"conversation_id,omitempty"`
+	RunID          string                      `json:"run_id"`
+	Project        string                      `json:"project,omitempty"`
+	Channel        string                      `json:"channel"`
+	Address        string                      `json:"address"`
+	InboundRowID   string                      `json:"inbound_row_id,omitempty"`
+	MarkAnswered   bool                        `json:"mark_answered,omitempty"`
+	ConversationID string                      `json:"conversation_id,omitempty"`
+	MatrixReply    *conversationMessagePayload `json:"matrix_reply,omitempty"`
 }
 
 // conversationMessagePayload carries an outbox conversation_message event:
@@ -221,6 +222,9 @@ var errOutboxChannelUnavailable = errors.New("no transport loop for channel")
 // file links, and the conversation record lands before the transport attempt
 // so the result is durable in the talk even when the chat hiccups.
 func (l *channelInboundLoop) deliverOutboxRunAnswer(ctx context.Context, payload runAnswerPayload) (outboxStep, error) {
+	if payload.MatrixReply != nil {
+		return l.deliverMatrixTaskResult(ctx, payload)
+	}
 	stored, sErr := l.settings(ctx)
 	if sErr != nil {
 		return outboxFailed, sErr
@@ -253,6 +257,67 @@ func (l *channelInboundLoop) deliverOutboxRunAnswer(ctx context.Context, payload
 		return outboxFailed, err
 	}
 	l.log.Info("run answer delivered", "channel", payload.Channel, "chat", address, "run", payload.RunID)
+	return outboxDone, nil
+}
+
+func (l *channelInboundLoop) deliverMatrixTaskResult(ctx context.Context, payload runAnswerPayload) (outboxStep, error) {
+	run, err := l.currentRun(ctx, payload.Project, payload.RunID)
+	if err != nil || liveRunStatus(run.Status) {
+		return outboxRetrySoon, nil
+	}
+	switch run.Status {
+	case "completed", "turn_limit", "time_limit", "token_limit", "budget_limit":
+		// Temporal может уже завершить workflow, пока чтение результата ещё требует повтора.
+		if run.Answer == "" {
+			return outboxRetrySoon, nil
+		}
+	default:
+		return outboxDone, nil
+	}
+	store, ok := l.store.(conversationTurnStore)
+	if !ok {
+		return outboxFailed, errors.New("matrix task result requires a conversation store")
+	}
+	task, err := store.FindConversationTaskByRunID(ctx, payload.RunID)
+	if err != nil {
+		return outboxFailed, err
+	}
+	if task.ConversationID != payload.ConversationID || task.ProjectID != payload.Project || task.TaskID != run.TaskID {
+		return outboxFailed, workspace.ErrConflict
+	}
+	conversation, err := store.GetConversation(ctx, task.ConversationID)
+	if err != nil {
+		return outboxFailed, err
+	}
+	reply := *payload.MatrixReply
+	thread, valid := matrixOriginForTurn(conversation, reply.Channel)
+	if !valid || thread.RoomID != reply.Address || thread.RootEventID != reply.Thread ||
+		thread.BotID != reply.MatrixBotID || conversation.OwnerID != reply.MatrixOwnerID || reply.MatrixTransactionID == "" {
+		return outboxFailed, workspace.ErrConflict
+	}
+	// Сохраняем тот же текст, который отобразится в треде, с ключом повтора по ID запуска.
+	content, err := json.Marshal(map[string]string{"text": run.Answer})
+	if err != nil {
+		return outboxFailed, err
+	}
+	if _, _, err := store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
+		ID:             stableConversationMessageID("task-result", conversation.ID, payload.RunID),
+		OrganizationID: conversation.OrganizationID, ConversationID: conversation.ID, ParentMessageID: task.OriginMessageID,
+		SenderType: "agent", SenderID: run.AgentID, MessageType: "text", Content: content,
+		Source: "task_result", SourceMessageID: payload.RunID, SourceThreadID: thread.RootEventID, Status: "completed",
+	}); err != nil {
+		return outboxFailed, err
+	}
+	reply.Text = run.Answer
+	step, err := l.deliverOutboxConversationMessage(ctx, reply)
+	if step != outboxDone || err != nil {
+		return step, err
+	}
+	if task.Status != "completed" {
+		if err := store.LinkConversationTask(ctx, task.ConversationID, task.OriginMessageID, task.TaskID, task.RunID, task.ProjectID, "completed"); err != nil {
+			return outboxFailed, err
+		}
+	}
 	return outboxDone, nil
 }
 

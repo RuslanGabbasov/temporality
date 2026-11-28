@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,7 +23,8 @@ func (r *intakeRunner) matrixTaskStarter(quotas *quota.Limiter) func(context.Con
 
 func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limiter, conversation workspace.Conversation, project workspace.Project, history []workspace.ConversationMessage, originSequence int64) (string, bool, error) {
 	// Владелец и исходное сообщение берутся из текущего хода. Модель может предложить только название проекта.
-	if _, ok := matrixOriginForTurn(conversation, "matrix"); !ok || len(history) == 0 {
+	thread, ok := matrixOriginForTurn(conversation, "matrix")
+	if !ok || len(history) == 0 {
 		return "", false, errors.New("start_task requires a Matrix conversation turn")
 	}
 	current := history[len(history)-1]
@@ -42,13 +44,25 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	}
 	taskID := "matrix-task-" + stableConversationKey(conversation.ID, origin.ID)
 	runID := taskID + "-run"
+	var metadata struct {
+		MatrixSender string `json:"matrix_sender"`
+	}
+	if err := json.Unmarshal(origin.Metadata, &metadata); err != nil || metadata.MatrixSender == "" {
+		return "", false, errors.New("start_task requires a saved Matrix sender")
+	}
+	queueResult := func() error {
+		if err := r.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID); err != nil {
+			return err
+		}
+		return r.enqueueMatrixTaskResult(ctx, conversation, thread, metadata.MatrixSender, project.ID, runID)
+	}
 	confirmation := fmt.Sprintf("Задача запущена в проекте «%s».", project.Name)
 	existing, err := r.ws.GetRun(ctx, runID)
 	if err == nil {
 		if existing.TaskID != taskID || existing.ProjectID != project.ID {
 			return "", false, workspace.ErrConflict
 		}
-		return confirmation, true, r.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID)
+		return confirmation, true, queueResult()
 	}
 	if !errors.Is(err, workspace.ErrNotFound) {
 		return "", false, err
@@ -167,5 +181,24 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 			return "", false, err
 		}
 	}
-	return confirmation, true, r.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID)
+	return confirmation, true, queueResult()
+}
+
+func (r *intakeRunner) enqueueMatrixTaskResult(ctx context.Context, conversation workspace.Conversation, thread matrixConversationOrigin, sender, projectID, runID string) error {
+	// Один идентификатор связывает итог запуска с записью outbox и транзакцией Matrix.
+	eventID := "matrix-task-result-" + runID
+	payload, err := json.Marshal(runAnswerPayload{
+		RunID: runID, Project: projectID, Channel: "matrix", Address: thread.RoomID, ConversationID: conversation.ID,
+		MatrixReply: &conversationMessagePayload{
+			Channel: "matrix", Address: thread.RoomID, Thread: thread.RootEventID,
+			MatrixBotID: thread.BotID, MatrixOwnerID: conversation.OwnerID, MatrixSender: sender, MatrixTransactionID: eventID,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	return r.ws.EnqueueConversationOutboxEvent(ctx, &workspace.ConversationOutboxEvent{
+		ID: eventID, OrganizationID: conversation.OrganizationID, ConversationID: conversation.ID,
+		EventType: workspace.OutboxRunAnswer, Payload: payload,
+	})
 }

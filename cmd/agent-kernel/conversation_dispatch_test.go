@@ -187,7 +187,7 @@ func (s *fakeConversationInboundStore) LinkConversationTask(_ context.Context, c
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tasks[conversationID] = append(s.tasks[conversationID], workspace.ConversationTask{
-		OriginMessageID: originMessageID, TaskID: taskID, RunID: runID, ProjectID: projectID, Status: status,
+		ConversationID: conversationID, OriginMessageID: originMessageID, TaskID: taskID, RunID: runID, ProjectID: projectID, Status: status,
 	})
 	return nil
 }
@@ -622,6 +622,57 @@ func TestOutboxLoopRunAnswerDeliversAndRecordsConversationResult(t *testing.T) {
 	if latest, _ := convStore.lastUpdate(row.ID); latest.Status != workspace.InboundStatusAnswered {
 		t.Fatalf("row not marked answered after run answer: %+v", latest)
 	}
+}
+
+func TestMatrixTaskResultStaysInOriginThreadOnRetry(t *testing.T) {
+	ctx := context.Background()
+	var sent testSink
+	thread := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$a"}
+	server := matrixIntakeHomeServer(t, thread.RoomID, nil, &sent)
+	store := newFakeConversationInboundStore()
+	store.users = []workspace.User{{ID: "owner", Channels: []workspace.UserChannel{{
+		Type: "matrix", Address: thread.RoomID, SenderID: "@human:hs", Enabled: true,
+	}}}}
+	for _, root := range []string{"$a", "$b"} {
+		origin := thread
+		origin.RootEventID = root
+		metadata, err := json.Marshal(origin)
+		require.NoError(t, err)
+		require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{
+			ID: origin.conversationID(), OwnerID: "owner", Metadata: metadata,
+		}))
+	}
+	id := thread.conversationID()
+	require.NoError(t, store.LinkConversationTask(ctx, id, "origin", "task", "run", "project", "active"))
+	transport := newOutboxTransportLoop(t, server, "matrix")
+	transport.store = store
+	run := workspace.Run{ID: "run", TaskID: "task", ProjectID: "project", Status: "running", AgentID: "agent"}
+	transport.resolveRun = func(context.Context, string, string) (workspace.Run, error) { return run, nil }
+	payload := runAnswerPayload{RunID: run.ID, Project: run.ProjectID, ConversationID: id, MatrixReply: &conversationMessagePayload{
+		Channel: "matrix", Address: thread.RoomID, Thread: thread.RootEventID, MatrixBotID: thread.BotID,
+		MatrixOwnerID: "owner", MatrixSender: "@human:hs", MatrixTransactionID: "result-run",
+	}}
+	step, err := transport.deliverMatrixTaskResult(ctx, payload)
+	require.NoError(t, err)
+	require.Equal(t, outboxRetrySoon, step)
+	require.Empty(t, sent.all())
+
+	run.Status, run.Answer = "completed", "Итог работы"
+	// Повтор после успешного запроса к Matrix должен использовать тот же ID транзакции.
+	for range 2 {
+		step, err := transport.deliverMatrixTaskResult(ctx, payload)
+		require.NoError(t, err)
+		require.Equal(t, outboxDone, step)
+	}
+	require.Equal(t, []string{run.Answer}, sent.all())
+	messages, err := store.ListConversationMessages(ctx, id, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	require.Equal(t, "task_result", messages[0].Source)
+	require.Equal(t, run.Answer, conversationMessageText(messages[0].Content))
+	require.Equal(t, thread.RootEventID, messages[1].SourceThreadID)
+	thread.RootEventID = "$b"
+	require.Empty(t, store.messages[thread.conversationID()])
 }
 
 func TestOutboxLoopGivesUpOnStaleRunAnswer(t *testing.T) {

@@ -235,7 +235,7 @@ func matrixTurnHistory(ctx context.Context, store conversationTurnStore, convers
 		}
 		for _, message := range page {
 			// Запись о доставке повторяет уже сохранённый ответ рантайма.
-			if message.SenderType == "human" || message.Source == "conversation_turn" {
+			if message.SenderType == "human" || message.Source == "conversation_turn" || message.Source == "task_result" {
 				history = append(history, message)
 			}
 			if message.ID == messageID {
