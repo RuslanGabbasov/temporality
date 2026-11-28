@@ -133,7 +133,11 @@ func (matrixDriver) SendText(ctx context.Context, client *http.Client, settings 
 // (empty on failure) — the thread anchor for follow-ups and reactions.
 func matrixSendText(ctx context.Context, client *http.Client, homeserver, accessToken, roomID, body, thread string) (string, error) {
 	txnID := "temporality-" + matrixMessageFingerprint(roomID, body, thread)
-	endpoint := fmt.Sprintf("%s/_matrix/client/v3/rooms/%s/send/m.room.message/%s", homeserver, url.PathEscape(roomID), txnID)
+	return matrixSendTextWithTransaction(ctx, client, homeserver, accessToken, roomID, body, thread, txnID)
+}
+
+func matrixSendTextWithTransaction(ctx context.Context, client *http.Client, homeserver, accessToken, roomID, body, thread, txnID string) (string, error) {
+	endpoint := fmt.Sprintf("%s/_matrix/client/v3/rooms/%s/send/m.room.message/%s", homeserver, url.PathEscape(roomID), url.PathEscape(txnID))
 	payload := map[string]any{"msgtype": "m.text", "body": body}
 	if thread != "" {
 		payload["m.relates_to"] = map[string]any{
@@ -300,6 +304,16 @@ func (matrixDriver) SendTextThreaded(ctx context.Context, client *http.Client, s
 		}
 	}
 	return matrixSendText(ctx, client, homeserver, accessToken, roomID, body, msg.Thread)
+}
+
+func (matrixDriver) SendTextWithTransaction(ctx context.Context, client *http.Client, settings map[string]string, roomID, body, thread, txnID string) (string, error) {
+	homeserver := strings.TrimRight(setting(settings, "homeserver"), "/")
+	accessToken := TrimBearerPrefix(setting(settings, "access_token"))
+	if homeserver == "" || accessToken == "" || roomID == "" {
+		return "", errors.New("matrix transport is not configured")
+	}
+	// Один входящий event задаёт транзакцию, даже если тексты ответов совпадают.
+	return matrixSendTextWithTransaction(ctx, client, homeserver, accessToken, roomID, body, thread, "temporality-event-"+txnID)
 }
 
 // SendFile uploads the bytes to the homeserver media store, then sends an

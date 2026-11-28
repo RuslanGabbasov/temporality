@@ -20,6 +20,19 @@ type matrixTestConversationStore struct {
 	outbox map[string]workspace.ConversationOutboxEvent
 }
 
+func (s *matrixTestConversationStore) FindConversationMessageBySource(_ context.Context, org, source, eventID string) (workspace.ConversationMessage, error) {
+	s.memoryConversationStore.mu.Lock()
+	defer s.memoryConversationStore.mu.Unlock()
+	for _, messages := range s.messages {
+		for _, message := range messages {
+			if message.OrganizationID == org && message.Source == source && message.SourceMessageID == eventID {
+				return message, nil
+			}
+		}
+	}
+	return workspace.ConversationMessage{}, workspace.ErrNotFound
+}
+
 func (s *matrixTestConversationStore) AppendConversationMessageWithOutbox(ctx context.Context, message *workspace.ConversationMessage, event *workspace.ConversationOutboxEvent) (workspace.ConversationMessage, bool, error) {
 	stored, duplicate, err := s.AppendConversationMessage(ctx, message)
 	if err == nil && !duplicate {
@@ -167,5 +180,41 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 			}
 		}
 	}
-	require.Equal(t, []string{matrixDemoConfirmation, matrixDemoThreadReply, matrixDemoThreadReply, matrixDemoConfirmation, matrixDemoThreadReply}, sent.all())
+	require.Equal(t, []string{matrixUnknownReply, matrixDemoConfirmation, matrixDemoThreadReply, matrixDemoThreadReply, matrixDemoConfirmation, matrixDemoThreadReply}, sent.all())
+
+	originA := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$mx1"}
+	originB := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$mx2"}
+	idA, idB := originA.conversationID(), originB.conversationID()
+	beforeA, beforeB := len(conversations.messages[idA]), len(conversations.messages[idB])
+	botEvent := conversations.messages[idA][beforeA-1]
+	require.Equal(t, "agent", botEvent.SenderType)
+	require.Equal(t, "$mx1", botEvent.SourceThreadID)
+
+	// У обычного Reply есть только конкретная цель. Проверяем Reply на корень и на ответ бота.
+	plainReplies := []agent.InboundMessage{
+		{ID: "$plain-root", Channel: "matrix", ChatID: originA.RoomID, Sender: "@human:hs", ReplyTo: "$mx1", Text: "Ответ на корень"},
+		{ID: "$plain-bot", Channel: "matrix", ChatID: originA.RoomID, Sender: "@human:hs", ReplyTo: botEvent.SourceMessageID, Text: "Ответ на сообщение бота"},
+		{ID: "$plain-other", Channel: "matrix", ChatID: originA.RoomID, Sender: "@human:hs", ReplyTo: "$unrelated", Text: "Ответ на постороннее событие"},
+		{ID: "$thread-again", Channel: "matrix", ChatID: originA.RoomID, Sender: "@human:hs", SourceThreadID: "$mx1", Text: "Снова в треде"},
+	}
+	for range 2 {
+		require.True(t, loop.routeMessages(ctx, plainReplies, map[string]string{"homeserver": server.URL, "access_token": "tok"}))
+	}
+	require.Len(t, conversations.conversations, 2)
+	require.Len(t, conversations.messages[idA], beforeA+3)
+	require.Len(t, conversations.messages[idB], beforeB)
+	require.Len(t, conversations.outbox, 8)
+	require.Zero(t, intake.count())
+	for i, index := range []int{0, 1, 3} {
+		inbound := plainReplies[index]
+		require.Equal(t, inbound.ID, conversations.messages[idA][beforeA+i].SourceMessageID)
+		event := conversations.outbox[stableConversationMessageID("matrix-reply", idA, inbound.ID)]
+		var payload conversationMessagePayload
+		require.NoError(t, json.Unmarshal(event.Payload, &payload))
+		require.Equal(t, "$mx1", payload.Thread)
+		require.Equal(t, matrixDemoThreadReply, payload.Text)
+		require.Equal(t, event.ID, payload.MatrixTransactionID)
+	}
+	require.Equal(t, matrixUnknownReply, sent.all()[len(sent.all())-1])
+	require.Len(t, sent.all(), 7)
 }

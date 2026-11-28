@@ -23,6 +23,7 @@ type conversationIngressStore interface {
 
 const matrixDemoConfirmation = "Обращение принято. Это промежуточный демонстрационный режим: обработка задачи пока не запускается."
 const matrixDemoThreadReply = "Сообщение в этом разговоре принято"
+const matrixUnknownReply = "Не удалось определить, к какому разговору относится ответ. Продолжите в нужном треде."
 
 type matrixConversationOrigin struct {
 	RoomID      string `json:"matrix_room_id"`
@@ -45,20 +46,25 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 			l.handleIntake(ctx, message, settings, senders)
 			continue
 		}
-		// Старый вопрос принимает только обычный Reply на сохранённое событие вопроса.
 		if message.SourceThreadID == "" && message.ReplyTo != "" {
-			var exact []agent.PendingAsk
-			for _, ask := range asks {
-				if !answered[ask.RequestID] && ask.UserID == owner && ask.SourceMessageRef == message.ReplyTo {
-					exact = append(exact, ask)
-				}
+			if l.routeLegacyMatrixReply(ctx, settings, message, owner, asks, users, answered) {
+				continue
 			}
-			for _, reply := range agent.MatchChannelReplies([]agent.InboundMessage{message}, exact, users, l.selfID) {
-				if l.routeReply(ctx, settings, reply) {
-					answered[reply.Ask.RequestID] = true
-				}
+			root, err := l.resolveMatrixReplyRoot(ctx, message, owner)
+			if err != nil {
+				l.log.Warn("resolve matrix reply", "message", message.ID, "error", err)
+				return false
 			}
-			continue
+			if root != "" {
+				message.SourceThreadID = root
+			} else {
+				txnID := stableConversationMessageID("matrix-unknown-reply", matrixThreadSource(l.selfID, message.ChatID), message.ID)
+				if _, err := l.sendMatrixTextWithTransaction(ctx, settings, message.ChatID, matrixUnknownReply, "", txnID); err != nil {
+					l.log.Warn("send matrix reply notice", "message", message.ID, "error", err)
+					return false
+				}
+				continue
+			}
 		}
 		if err := l.acceptMatrixMessage(ctx, message, owner); err != nil {
 			l.log.Warn("matrix conversation persistence", "message", message.ID, "error", err)
@@ -66,6 +72,57 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 		}
 	}
 	return true
+}
+
+func (l *channelInboundLoop) routeLegacyMatrixReply(ctx context.Context, settings map[string]string, message agent.InboundMessage, owner string, asks []agent.PendingAsk, users []agent.UserChats, answered map[string]bool) bool {
+	// Старый вопрос принимает только обычный Reply на сохранённое событие вопроса.
+	var exact []agent.PendingAsk
+	for _, ask := range asks {
+		if !answered[ask.RequestID] && ask.UserID == owner && ask.SourceMessageRef == message.ReplyTo {
+			exact = append(exact, ask)
+		}
+	}
+	matched := false
+	for _, reply := range agent.MatchChannelReplies([]agent.InboundMessage{message}, exact, users, l.selfID) {
+		matched = true
+		if l.routeReply(ctx, settings, reply) {
+			answered[reply.Ask.RequestID] = true
+		}
+	}
+	return matched
+}
+
+func matrixThreadSource(botID, roomID string) string {
+	return "matrix_thread:" + stableConversationKey(botID, roomID)
+}
+
+func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message agent.InboundMessage, owner string) (string, error) {
+	store, ok := l.store.(interface {
+		FindConversationMessageBySource(context.Context, string, string, string) (workspace.ConversationMessage, error)
+		GetConversation(context.Context, string) (workspace.Conversation, error)
+	})
+	if !ok {
+		return "", nil
+	}
+	// Ищем точное событие в пределах комнаты и бота, затем проверяем владельца разговора.
+	source, err := store.FindConversationMessageBySource(ctx, "", matrixThreadSource(l.selfID, message.ChatID), message.ReplyTo)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	conversation, err := store.GetConversation(ctx, source.ConversationID)
+	if err != nil {
+		return "", err
+	}
+	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: source.SourceThreadID}
+	var saved matrixConversationOrigin
+	if origin.RootEventID == "" || conversation.ID != origin.conversationID() || conversation.OwnerID != owner ||
+		json.Unmarshal(conversation.Metadata, &saved) != nil || saved != origin {
+		return "", nil
+	}
+	return origin.RootEventID, nil
 }
 
 func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, message agent.InboundMessage, owner string) error {
@@ -125,6 +182,7 @@ func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, message ag
 	payload, err := json.Marshal(conversationMessagePayload{
 		Text: replyText, Channel: "matrix", Address: message.ChatID, Thread: origin.RootEventID,
 		MatrixBotID: origin.BotID, MatrixOwnerID: owner, MatrixSender: message.Sender,
+		MatrixTransactionID: eventID,
 	})
 	if err != nil {
 		return err
@@ -134,7 +192,7 @@ func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, message ag
 		ID: stableConversationMessageID("matrix", conversation.ID, message.ID), ConversationID: conversation.ID,
 		OrganizationID: conversation.OrganizationID, Metadata: metadata,
 		SenderType: "human", SenderID: owner, Content: content, Attachments: files,
-		Source:          "matrix_thread:" + stableConversationKey(origin.BotID, origin.RoomID),
+		Source:          matrixThreadSource(origin.BotID, origin.RoomID),
 		SourceMessageID: message.ID, SourceThreadID: origin.RootEventID, Status: "completed", CreatedAt: message.Timestamp,
 	}, &workspace.ConversationOutboxEvent{
 		ID: eventID, EventType: workspace.OutboxConversationMessage, Payload: payload,

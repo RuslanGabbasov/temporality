@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
@@ -47,14 +48,15 @@ type runAnswerPayload struct {
 // conversationMessagePayload carries an outbox conversation_message event:
 // one lead-agent direct turn answer for the transport chat of the talk.
 type conversationMessagePayload struct {
-	Text            string `json:"text"`
-	Channel         string `json:"channel"`
-	Address         string `json:"address"`
-	Thread          string `json:"thread,omitempty"`
-	SourceMessageID string `json:"source_message_id,omitempty"`
-	MatrixBotID     string `json:"matrix_bot_id,omitempty"`
-	MatrixOwnerID   string `json:"matrix_owner_id,omitempty"`
-	MatrixSender    string `json:"matrix_sender,omitempty"`
+	Text                string `json:"text"`
+	Channel             string `json:"channel"`
+	Address             string `json:"address"`
+	Thread              string `json:"thread,omitempty"`
+	SourceMessageID     string `json:"source_message_id,omitempty"`
+	MatrixBotID         string `json:"matrix_bot_id,omitempty"`
+	MatrixOwnerID       string `json:"matrix_owner_id,omitempty"`
+	MatrixSender        string `json:"matrix_sender,omitempty"`
+	MatrixTransactionID string `json:"matrix_transaction_id,omitempty"`
 }
 
 // outboxStore is the delivery loop's persistence surface.
@@ -406,13 +408,59 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 			return outboxFailed, errors.New("matrix confirmation owner no longer has access to the room")
 		}
 	}
-	if poster, ok := l.driver.(agent.ThreadedTextPoster); ok {
-		if _, err := poster.SendTextThreaded(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text, Thread: payload.Thread}); err != nil {
+	var receipt string
+	var err error
+	if payload.MatrixTransactionID != "" {
+		receipt, err = l.sendMatrixTextWithTransaction(ctx, channelSettings, payload.Address, payload.Text, payload.Thread, payload.MatrixTransactionID)
+	} else if poster, ok := l.driver.(agent.ThreadedTextPoster); ok {
+		receipt, err = poster.SendTextThreaded(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text, Thread: payload.Thread})
+	} else {
+		err = l.driver.SendText(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text})
+	}
+	if err != nil {
+		return outboxFailed, err
+	}
+	if payload.MatrixBotID != "" {
+		if err := l.recordMatrixReplyReceipt(ctx, payload, receipt); err != nil {
 			return outboxFailed, err
 		}
-	} else if err := l.driver.SendText(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text}); err != nil {
-		return outboxFailed, err
 	}
 	l.log.Info("conversation message delivered", "channel", payload.Channel, "chat", payload.Address)
 	return outboxDone, nil
+}
+
+func (l *channelInboundLoop) sendMatrixTextWithTransaction(ctx context.Context, settings map[string]string, room, body, thread, txnID string) (string, error) {
+	poster, ok := l.driver.(interface {
+		SendTextWithTransaction(context.Context, *http.Client, map[string]string, string, string, string, string) (string, error)
+	})
+	if !ok {
+		return "", errors.New("matrix delivery requires a transaction ID")
+	}
+	receipt, err := poster.SendTextWithTransaction(ctx, l.httpClient, settings, room, body, thread, txnID)
+	if err == nil && receipt == "" {
+		return "", errors.New("matrix did not return an event ID")
+	}
+	return receipt, err
+}
+
+func (l *channelInboundLoop) recordMatrixReplyReceipt(ctx context.Context, payload conversationMessagePayload, receipt string) error {
+	store, ok := l.store.(interface {
+		AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
+	})
+	if !ok || receipt == "" {
+		return errors.New("matrix reply requires a durable event ID")
+	}
+	origin := matrixConversationOrigin{RoomID: payload.Address, BotID: payload.MatrixBotID, RootEventID: payload.Thread}
+	conversationID := origin.conversationID()
+	content, err := json.Marshal(map[string]string{"text": payload.Text})
+	if err != nil {
+		return err
+	}
+	// Сохраняем выданный Matrix ID до завершения доставки, чтобы принять обычный Reply на ответ бота.
+	_, _, err = store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
+		ID: stableConversationMessageID("matrix-bot", conversationID, receipt), ConversationID: conversationID,
+		SenderType: "agent", SenderID: origin.BotID, Content: content, Status: "completed",
+		Source: matrixThreadSource(origin.BotID, origin.RoomID), SourceMessageID: receipt, SourceThreadID: origin.RootEventID,
+	})
+	return err
 }

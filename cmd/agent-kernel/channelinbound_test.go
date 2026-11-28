@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -526,6 +527,10 @@ func TestChannelInboundCycleIdlesWhenUnconfigured(t *testing.T) {
 }
 
 func TestChannelInboundSkipsWebDeliveredAsks(t *testing.T) {
+	var sent testSink
+	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
+		matrixReplyEvent("$reply", "!r1:hs", "@human:hs", "yes, deploy", "$question"),
+	}, &sent)
 	store := &fakeInboundStore{
 		requests: []workspace.HumanRequest{{
 			ID: "op", RunID: "run", ProjectID: "proj", ResolvedUser: "u1",
@@ -534,12 +539,15 @@ func TestChannelInboundSkipsWebDeliveredAsks(t *testing.T) {
 		users: []workspace.User{{ID: "u1", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}}}},
 	}
 	sig := &recordedSignal{}
-	loop := newInboundLoop(t, matrixHomeServer(t, nil), store, sig)
+	loop := newInboundLoop(t, server, store, sig)
 	if _, err := loop.cycle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if sig.count() != 0 {
 		t.Fatalf("web-delivered ask must not match room replies: %+v", sig.calls)
+	}
+	if messages := sent.all(); len(messages) != 1 || messages[0] != matrixUnknownReply {
+		t.Fatalf("unmatched Matrix reply should receive a room notice: %v", messages)
 	}
 }
 
@@ -850,6 +858,8 @@ func exerciseLegacyIntake(t *testing.T, loop *channelInboundLoop) {
 func matrixIntakeHomeServer(t *testing.T, room string, events []any, sent *testSink, receipts ...*testSink) *httptest.Server {
 	t.Helper()
 	batch := 0
+	transactions := make(map[string]bool)
+	var transactionMu sync.Mutex
 	var receiptSink *testSink
 	if len(receipts) > 0 {
 		receiptSink = receipts[0]
@@ -876,10 +886,13 @@ func matrixIntakeHomeServer(t *testing.T, room string, events []any, sent *testS
 				Body string `json:"body"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&payload)
-			if sent != nil {
+			transactionMu.Lock()
+			if sent != nil && !transactions[r.URL.Path] {
 				sent.add(payload.Body)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"event_id": "$notice"})
+			transactions[r.URL.Path] = true
+			transactionMu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"event_id": "$" + path.Base(r.URL.Path)})
 		default:
 			http.NotFound(w, r)
 		}
