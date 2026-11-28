@@ -351,6 +351,59 @@ const conversationMessageColumns = `id, organization_id, conversation_id, sequen
  sender_type, sender_id, message_type, content, attachments, source, source_message_id,
  source_thread_id, status, created_at, processed_at, metadata`
 
+// ReserveMatrixConversationTask сохраняет задачу и её привязку одной транзакцией перед запуском исполнителя.
+func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation Conversation, originMessageID string, task Task, runID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var owner string
+	if err := tx.QueryRow(ctx, `SELECT owner_id FROM conversation WHERE id=$1 FOR UPDATE`, conversation.ID).Scan(&owner); err != nil {
+		return err
+	}
+	if owner == "" || owner != conversation.OwnerID {
+		return ErrConflict
+	}
+	var authorized bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM conversation_message
+		WHERE id=$1 AND conversation_id=$2 AND sender_type='human' AND sender_id=$3)`,
+		originMessageID, conversation.ID, owner).Scan(&authorized); err != nil {
+		return err
+	}
+	if !authorized {
+		return ErrConflict
+	}
+	var existingTaskID, projectID *string
+	err = tx.QueryRow(ctx, `SELECT task_id, project_id FROM conversation_task WHERE conversation_id=$1 LIMIT 1`,
+		conversation.ID).Scan(&existingTaskID, &projectID)
+	if err == nil {
+		if existingTaskID == nil || *existingTaskID != task.ID || projectID == nil || *projectID != task.ProjectID {
+			return ErrConflict
+		}
+		return tx.Commit(ctx)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO workspace_task (id, project_id, agent_id, title, prompt, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,now(),now())`, task.ID, task.ProjectID, nullString(task.AgentID), task.Title, task.Prompt); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO conversation_task (id, conversation_id, origin_message_id, task_id, run_id, project_id, status)
+		VALUES ($1,$2,$3,$4,$5,$6,'starting')`, "ctask-"+stableConversationKey(conversation.ID, task.ID),
+		conversation.ID, originMessageID, task.ID, runID, task.ProjectID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) ActivateMatrixConversationTask(ctx context.Context, conversationID, taskID, runID string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE conversation_task SET status='active'
+		WHERE conversation_id=$1 AND task_id=$2 AND run_id=$3 AND status='starting'`, conversationID, taskID, runID)
+	return err
+}
+
 func scanConversationMessage(row interface{ Scan(...any) error }) (ConversationMessage, error) {
 	var m ConversationMessage
 	var parent *string

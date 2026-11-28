@@ -1,0 +1,171 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/kernel/quota"
+	"github.com/temporality-project/temporality/workspace"
+	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/client"
+)
+
+func (r *intakeRunner) matrixTaskStarter(quotas *quota.Limiter) func(context.Context, workspace.Conversation, workspace.Project, []workspace.ConversationMessage, int64) (string, bool, error) {
+	return func(ctx context.Context, conversation workspace.Conversation, project workspace.Project, history []workspace.ConversationMessage, originSequence int64) (string, bool, error) {
+		return r.startMatrixTask(ctx, quotas, conversation, project, history, originSequence)
+	}
+}
+
+func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limiter, conversation workspace.Conversation, project workspace.Project, history []workspace.ConversationMessage, originSequence int64) (string, bool, error) {
+	// Владелец и исходное сообщение берутся из текущего хода. Модель может предложить только название проекта.
+	if _, ok := matrixOriginForTurn(conversation, "matrix"); !ok || len(history) == 0 {
+		return "", false, errors.New("start_task requires a Matrix conversation turn")
+	}
+	current := history[len(history)-1]
+	origin := current
+	if originSequence > 0 {
+		origin = workspace.ConversationMessage{}
+		for _, message := range history {
+			if message.Sequence == originSequence {
+				origin = message
+				break
+			}
+		}
+	}
+	if conversation.OwnerID == "" || current.SenderType != "human" || current.SenderID != conversation.OwnerID ||
+		origin.SenderType != "human" || origin.SenderID != conversation.OwnerID {
+		return "", false, errors.New("start_task requires a request from the conversation owner")
+	}
+	taskID := "matrix-task-" + stableConversationKey(conversation.ID, origin.ID)
+	runID := taskID + "-run"
+	confirmation := fmt.Sprintf("Задача запущена в проекте «%s».", project.Name)
+	existing, err := r.ws.GetRun(ctx, runID)
+	if err == nil {
+		if existing.TaskID != taskID || existing.ProjectID != project.ID {
+			return "", false, workspace.ErrConflict
+		}
+		return confirmation, true, r.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID)
+	}
+	if !errors.Is(err, workspace.ErrNotFound) {
+		return "", false, err
+	}
+	visible, err := matrixVisibleProjects(ctx, r.ws, conversation.OwnerID)
+	if err != nil {
+		return "", false, err
+	}
+	selected := false
+	for _, candidate := range visible {
+		if candidate.ID == project.ID {
+			project, selected = candidate, true
+			break
+		}
+	}
+	if !selected || !project.IntakeEnabled {
+		return "Проект недоступен или в нём отключён запуск задач из каналов.", false, nil
+	}
+	sender, err := senderUser(ctx, r.ws, conversation.OwnerID)
+	if err != nil {
+		return "", false, err
+	}
+	principal, ok := r.ws.PrincipalForUser(ctx, r.log, sender.ID)
+	if !ok {
+		return "Не удалось подтвердить права владельца треда.", false, nil
+	}
+	units, err := r.ws.ProjectOrgUnits(ctx, project.ID)
+	if err != nil {
+		return "", false, err
+	}
+	policy, _, err := r.ws.EffectivePolicy(ctx, append(units, sender.OrgUnitID)...)
+	if err != nil {
+		return "", false, err
+	}
+	if policy.IntakeMode == "deny" {
+		return "Политика организации запрещает запуск задач из каналов для этого проекта.", false, nil
+	}
+	agentID, cfg, err := resolveRunAgent(ctx, r.ws, project.ID, "")
+	if errors.Is(err, workspace.ErrNotFound) {
+		return "В проекте нет доступного исполнителя.", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	request := strings.TrimSpace(conversationMessageText(origin.Content))
+	if request == "" {
+		return "Для запуска задачи повторите описание работы в треде.", false, nil
+	}
+	title := strings.Join(strings.Fields(request), " ")
+	if chars := []rune(title); len(chars) > 100 {
+		title = string(chars[:100]) + "…"
+	}
+	var transcript strings.Builder
+	for _, message := range history {
+		if body := conversationMessageText(message.Content); body != "" {
+			fmt.Fprintf(&transcript, "\n%s: %s\n", message.SenderType, body)
+		}
+	}
+	prompt := "Выполни исходную задачу владельца треда:\n" + request +
+		"\n\nПереписка треда для контекста. Выбор проекта уже сделан:\n" + transcript.String()
+	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
+	applyAgentConfig(ctx, r.ws, cfg, &input)
+	applyProjectModel(ctx, r.ws, project.ID, &input)
+	if err := applyRunPolicy(ctx, r.ws, r.costPrices, project.ID, sender.OrgUnitID, "", &input); err != nil {
+		return "Настройки проекта или политика организации не позволяют запустить исполнителя.", false, nil
+	}
+	role, err := authorizeRunUseFor(ctx, r.ws, &principal, &input, agentID, cfg)
+	if err != nil {
+		return "У владельца треда нет прав на запуск исполнителя в этом проекте.", false, nil
+	}
+	if err := r.activities.PrepareRun(&input); err != nil {
+		return "Не удалось подготовить исполнителя с текущими настройками проекта.", false, nil
+	}
+	if quotas.Enabled() {
+		reservation, lookupErr := r.ws.FindConversationTaskByRunID(ctx, runID)
+		if lookupErr == nil && (reservation.ConversationID != conversation.ID || reservation.TaskID != taskID || reservation.ProjectID != project.ID) {
+			return "", false, workspace.ErrConflict
+		}
+		if lookupErr != nil {
+			if !errors.Is(lookupErr, workspace.ErrNotFound) {
+				return "", false, lookupErr
+			}
+			// При восстановлении зарезервированного запуска квоту повторно не списываем.
+			verdict, err := quotas.Allow(ctx, project.ID)
+			if err != nil {
+				return "", false, err
+			}
+			if !verdict.Allowed {
+				return "Достигнут дневной лимит запусков для проекта.", false, nil
+			}
+		}
+	}
+	task := workspace.Task{ID: taskID, ProjectID: project.ID, AgentID: agentID, Title: title, Prompt: prompt}
+	if err := r.ws.ReserveMatrixConversationTask(ctx, conversation, origin.ID, task, runID); err != nil {
+		return "", false, err
+	}
+	// Повтор с тем же ID восстанавливает запись запуска после сбоя, сохраняя один workflow.
+	rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
+	defer cancel()
+	_, err = r.temporal.ExecuteWorkflow(rpcCtx, client.StartWorkflowOptions{
+		ID: workflowIDFor(r.sourceID, project.ID, runID), TaskQueue: r.taskQueue,
+		WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
+	}, "AgentRun", input)
+	var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
+	if err != nil && !errors.As(err, &alreadyStarted) {
+		return "", false, err
+	}
+	execContext := runExecContextFor(principal, &input, agentID, role)
+	execContext["conversation_id"] = conversation.ID
+	if err := r.ws.CreateRun(ctx, &workspace.Run{
+		ID: runID, RunID: runID, TaskID: taskID, ProjectID: project.ID, AgentID: agentID,
+		AgentVersion: input.AgentVersion, Status: "started", Model: input.Model, ExecContext: execContext,
+	}); err != nil {
+		existing, lookupErr := r.ws.GetRun(ctx, runID)
+		if lookupErr != nil || existing.TaskID != taskID || existing.ProjectID != project.ID {
+			return "", false, err
+		}
+	}
+	return confirmation, true, r.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID)
+}

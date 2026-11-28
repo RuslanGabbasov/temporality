@@ -8489,6 +8489,7 @@ func main() {
 	channelTurn := func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string, directives []string) (string, error) {
 		if diagnostics, ok := turnCtx.Value(conversationTurnDiagnosticsKey{}).(*conversationTurnDiagnostics); ok {
 			diagnostics.prices = costPrices
+			diagnostics.startTask = intake.matrixTaskStarter(quotas)
 		}
 		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey, directives...)
 	}

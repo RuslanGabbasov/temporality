@@ -588,6 +588,7 @@ type conversationTurnDiagnostics struct {
 	CostUSD       *float64 `json:"cost_usd"`
 	prices        cost.Config
 	metadataPatch json.RawMessage
+	startTask     func(context.Context, workspace.Conversation, workspace.Project, []workspace.ConversationMessage, int64) (string, bool, error)
 }
 
 type matrixProjectSelection struct {
@@ -643,7 +644,14 @@ func matrixProjectReply(projects []workspace.Project, reply string) (workspace.P
 	return match, match.ID != ""
 }
 
-func finishMatrixProjectSelection(diagnostics *conversationTurnDiagnostics, project workspace.Project) (string, error) {
+func finishMatrixProjectSelection(ctx context.Context, diagnostics *conversationTurnDiagnostics, conversation workspace.Conversation, project workspace.Project, history []workspace.ConversationMessage, originSequence int64) (string, error) {
+	if diagnostics.startTask != nil {
+		answer, started, err := diagnostics.startTask(ctx, conversation, project, history, originSequence)
+		if started {
+			diagnostics.metadataPatch, _ = json.Marshal(matrixProjectSelection{ProjectID: project.ID})
+		}
+		return answer, err
+	}
 	diagnostics.metadataPatch, _ = json.Marshal(matrixProjectSelection{ProjectID: project.ID})
 	return fmt.Sprintf("Выбран проект «%s» (%s).", project.Name, project.ID), nil
 }
@@ -679,6 +687,19 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		_ = json.Unmarshal(conversation.Metadata, &selection)
 		current := history[len(history)-1]
 		matrixProjectRouting = current.SenderType == "human" && current.SenderID == conversation.OwnerID
+		if matrixProjectRouting && diagnostics.startTask != nil {
+			tasks, err := store.ListConversationTasks(ctx, conversation.ID)
+			if err != nil {
+				return "", err
+			}
+			if len(tasks) > 0 {
+				project, err := store.GetProject(ctx, tasks[0].ProjectID)
+				if err != nil {
+					return "", err
+				}
+				return finishMatrixProjectSelection(ctx, diagnostics, conversation, project, history, selection.PendingAfter)
+			}
+		}
 		// Уточнение хранится в разговоре бессрочно. Ответ принимается от владельца после исходной реплики.
 		if selection.PendingAfter > 0 && matrixProjectRouting {
 			if current.Sequence <= selection.PendingAfter {
@@ -689,7 +710,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 				return "", err
 			}
 			if project, ok := matrixProjectReply(projects, conversationMessageText(current.Content)); ok {
-				return finishMatrixProjectSelection(diagnostics, project)
+				return finishMatrixProjectSelection(ctx, diagnostics, conversation, project, history, selection.PendingAfter)
 			}
 			return matrixProjectQuestion(projects), nil
 		}
@@ -804,10 +825,10 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		original := conversationMessageText(history[len(history)-1].Content)
 		if project, ok := matrixProjectReply(projects, namedProject); ok &&
 			strings.Contains(strings.ToLower(original), strings.ToLower(strings.TrimSpace(namedProject))) {
-			return finishMatrixProjectSelection(diagnostics, project)
+			return finishMatrixProjectSelection(ctx, diagnostics, conversation, project, history, 0)
 		}
 	} else if len(projects) == 1 {
-		return finishMatrixProjectSelection(diagnostics, projects[0])
+		return finishMatrixProjectSelection(ctx, diagnostics, conversation, projects[0], history, 0)
 	}
 	diagnostics.metadataPatch, _ = json.Marshal(matrixProjectSelection{PendingAfter: history[len(history)-1].Sequence})
 	return matrixProjectQuestion(projects), nil
