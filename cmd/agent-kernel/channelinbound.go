@@ -1326,6 +1326,9 @@ const channelTurnTimeout = 8 * time.Minute
 // short question instead of guessing an ambiguous request.
 const conversationClarifyDirective = "The message is ambiguous. Reply with ONE short clarifying question in the user's language. Do not start any work, do not guess."
 
+const matrixTaskAmendment = "TASK_AMENDMENT"
+const matrixTaskAmendmentDirective = "A worker is currently running the task in this Matrix thread. If the latest user message adds or changes requirements for that task or its result, reply with exactly TASK_AMENDMENT. For status questions, cancellation, general discussion or requests for separate work, answer normally. Ask a short clarification if the intent is unclear."
+
 // dispatchConversationMessage routes an identified plain message into the
 // conversation runtime when the talk carries a bound lead agent (docs/
 // conversational-runtime.md Phase 7 — «перевести каналы»). Returns true when
@@ -1494,13 +1497,42 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	}
 	tokenKey := conversationTokenStreamKey(conversation.ID, messageID)
 	var diagnostics *conversationTurnDiagnostics
+	var amendmentTask workspace.ConversationTask
 	if matrixThread {
 		diagnostics = &conversationTurnDiagnostics{TraceID: tokenKey}
 		ctx = context.WithValue(ctx, conversationTurnDiagnosticsKey{}, diagnostics)
+		if matrixEventID != origin.RootEventID && len(history) > 0 {
+			current := history[len(history)-1]
+			if current.ID == messageID && current.SenderType == "human" && current.SenderID == conversation.OwnerID &&
+				strings.TrimSpace(conversationMessageText(current.Content)) != "" {
+				amendmentTask, err = l.matrixAmendmentTask(ctx, store, conversation.ID)
+				if err == nil && amendmentTask.RunID != "" {
+					directives = append(directives, matrixTaskAmendmentDirective)
+				}
+			}
+		}
 	}
 	started := time.Now()
 	l.log.Info("conversation turn started", "conversation", conversation.ID, "message", messageID, "trace", tokenKey)
-	answer, err := l.turn(ctx, conversation, history, tokenKey, directives)
+	var answer string
+	if err == nil {
+		answer, err = l.turn(ctx, conversation, history, tokenKey, directives)
+	}
+	if err == nil && amendmentTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskAmendment {
+		var currentTask workspace.ConversationTask
+		currentTask, err = l.matrixAmendmentTask(ctx, store, conversation.ID)
+		if err == nil {
+			answer = "Дополнение не передано: исполнитель уже завершил работу или ожидает ответа на открытый вопрос."
+			if currentTask == amendmentTask {
+				// Передаём исходный текст новой реплики без истории треда и ответа модели.
+				current := history[len(history)-1]
+				err = l.note(ctx, workflowIDFor(l.sourceID, currentTask.ProjectID, currentTask.RunID), agent.UserNote{
+					Text: conversationMessageText(current.Content), ActorID: current.SenderID,
+				})
+				answer = "Дополнение передано исполнителю."
+			}
+		}
+	}
 	if matrixThread && errors.Is(err, errConversationTurnPermanent) {
 		answer, err = matrixModelUnavailable, nil
 	}
@@ -1590,6 +1622,43 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		l.log.Warn("conversation turn complete", "conversation", conversation.ID, "error", err)
 	}
 	l.deliverChannelTurnRowAnswered(ctx, row)
+}
+
+func (l *channelInboundLoop) matrixAmendmentTask(ctx context.Context, store conversationTurnStore, conversationID string) (workspace.ConversationTask, error) {
+	if l.note == nil {
+		return workspace.ConversationTask{}, nil
+	}
+	tasks, err := store.ListConversationTasks(ctx, conversationID)
+	if err != nil {
+		return workspace.ConversationTask{}, err
+	}
+	for _, task := range tasks {
+		if task.Status != "active" || task.RunID == "" || task.ProjectID == "" {
+			continue
+		}
+		run, err := l.currentRun(ctx, task.ProjectID, task.RunID)
+		if errors.Is(err, workspace.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return workspace.ConversationTask{}, err
+		}
+		if run.TaskID != task.TaskID || run.ProjectID != task.ProjectID || !liveRunStatus(run.Status) {
+			continue
+		}
+		// Открытый вопрос запуска имеет приоритет перед дополнением.
+		requests, err := l.store.ListHumanRequests(ctx, task.ProjectID, "", "", true)
+		if err != nil {
+			return workspace.ConversationTask{}, err
+		}
+		for _, request := range requests {
+			if request.RunID == task.RunID {
+				return workspace.ConversationTask{}, nil
+			}
+		}
+		return task, nil
+	}
+	return workspace.ConversationTask{}, nil
 }
 
 // findExistingTurnResponse returns the durable response of a previous turn

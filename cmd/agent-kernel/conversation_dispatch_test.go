@@ -815,3 +815,77 @@ func TestMatrixDirectTurnStaysInItsThread(t *testing.T) {
 	require.Len(t, store.tasks[first.conversationID()], 1)
 	require.Equal(t, "run-a", store.tasks[first.conversationID()][0].RunID)
 }
+
+func TestMatrixTaskAmendmentSignalsOnlyItsRunningTask(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeConversationInboundStore()
+	store.runs = map[string]workspace.Run{
+		"run-a": {TaskID: "task-a", ProjectID: "project", Status: "running"},
+		"run-b": {TaskID: "task-b", ProjectID: "project", Status: "running"},
+	}
+	store.requests = []workspace.HumanRequest{{RunID: "run-b", ProjectID: "project", Status: "open"}}
+	type delivery struct {
+		workflowID string
+		note       agent.UserNote
+	}
+	deliveries := make(chan delivery, 4)
+	loop := &channelInboundLoop{
+		store: store, selfID: "@bot:hs", sourceID: "src", log: slog.Default(),
+		note: func(_ context.Context, workflowID string, note agent.UserNote) error {
+			deliveries <- delivery{workflowID: workflowID, note: note}
+			return nil
+		},
+		turn: func(_ context.Context, _ workspace.Conversation, _ []workspace.ConversationMessage, _ string, directives []string) (string, error) {
+			for _, directive := range directives {
+				if directive == matrixTaskAmendmentDirective {
+					return matrixTaskAmendment, nil
+				}
+			}
+			return "Ответ Lead", nil
+		},
+	}
+	send := func(event, root, body string, count int, expected string) {
+		t.Helper()
+		require.NoError(t, loop.acceptMatrixMessage(ctx, nil, agent.InboundMessage{
+			Channel: "matrix", ChatID: "!room:hs", Sender: "@human:hs", ID: event, SourceThreadID: root, Text: body,
+		}, "owner"))
+		if root == "" {
+			root = event
+		}
+		origin := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: root}
+		require.Eventually(t, func() bool {
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			messages := store.messages[origin.conversationID()]
+			return len(store.outbox) == count && len(messages) >= 2 && messages[len(messages)-2].Status == "completed"
+		}, time.Second, time.Millisecond)
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		var payload conversationMessagePayload
+		require.NoError(t, json.Unmarshal(store.outbox[count-1].Payload, &payload))
+		require.Equal(t, root, payload.Thread)
+		require.Equal(t, expected, payload.Text)
+	}
+	send("$a", "", "Задача A", 1, "Ответ Lead")
+	send("$b", "", "Задача B", 2, "Ответ Lead")
+	first := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: "$a"}
+	second := first
+	second.RootEventID = "$b"
+	require.NoError(t, store.LinkConversationTask(ctx, first.conversationID(), "origin-a", "task-a", "run-a", "project", "active"))
+	require.NoError(t, store.LinkConversationTask(ctx, second.conversationID(), "origin-b", "task-b", "run-b", "project", "active"))
+
+	// Открытый вопрос B блокирует дополнения только в B.
+	const amendment = "В итог добавь строку РЕЗЕРВ-10"
+	send("$a2", "$a", amendment, 3, "Дополнение передано исполнителю.")
+	send("$b2", "$b", "Ответ на открытый вопрос", 4, "Ответ Lead")
+	require.Len(t, deliveries, 1)
+	require.Equal(t, delivery{
+		workflowID: workflowIDFor("src", "project", "run-a"),
+		note:       agent.UserNote{Text: amendment, ActorID: "owner"},
+	}, <-deliveries)
+	tasks, err := store.ListConversationTasks(ctx, first.conversationID())
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	require.Equal(t, "task-a", tasks[0].TaskID)
+	require.Equal(t, "run-a", tasks[0].RunID)
+}
