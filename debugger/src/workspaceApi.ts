@@ -951,6 +951,27 @@ export interface ChannelTypeSpec {
 // One recorded channel-initiated message and its intake state machine
 // (docs/inbound-messages.md §4.1): received → classified/clarifying → routed,
 // or rejected/expired.
+// Диагностика Matrix содержит метаданные доставки без текста вопроса и ответа.
+export interface MatrixInboxConversation {
+  conversation_id: string
+  room_id: string
+  root_event_id: string
+  updated_at: string
+  task_id: string | null
+  run_id: string | null
+  project_id: string | null
+  deliveries: {
+    id: string
+    kind: string
+    status: string
+    attempts: number
+    last_error: string
+    created_at: string
+    delivered_at: string | null
+    next_attempt_at: string | null
+  }[]
+}
+
 export interface InboundMessage {
   id: string
   channel: string
@@ -2001,6 +2022,10 @@ export const workspaceApi = {
 
   // Intake inbox (docs/inbound-messages.md §11): channel-initiated messages
   // and where the intake pipeline routed them.
+  listMatrixInbox: (limit: number) => request<MatrixInboxConversation[]>(`/v1/matrix/inbox?limit=${limit}`),
+  retryMatrixDelivery: (conversation: string, delivery: string) => request<{ status: string }>(
+    `/v1/matrix/inbox/${encodeURIComponent(conversation)}/deliveries/${encodeURIComponent(delivery)}/retry`, { method: 'POST' },
+  ),
   listInboundMessages: (params?: { status?: string; channel?: string; limit?: number }) => {
     const query = new URLSearchParams()
     if (params?.status) query.set('status', params.status)

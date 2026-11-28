@@ -127,6 +127,18 @@ func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message
 	// Ищем точное событие в пределах комнаты и бота, затем проверяем владельца разговора.
 	source, err := store.FindConversationMessageBySource(ctx, "", matrixThreadSource(l.selfID, message.ChatID), message.ReplyTo)
 	if errors.Is(err, workspace.ErrNotFound) {
+		// Курсор sync останется перед ранним Reply до записи адреса вопроса.
+		if pending, ok := l.store.(interface {
+			HasQueuedMatrixQuestion(context.Context, string, string, string) (bool, error)
+		}); ok {
+			queued, err := pending.HasQueuedMatrixQuestion(ctx, owner, message.ChatID, l.selfID)
+			if err != nil {
+				return "", err
+			}
+			if queued {
+				return "", errMatrixQuestionReceiptPending
+			}
+		}
 		return "", nil
 	}
 	if err != nil {

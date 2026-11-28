@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Button, InlineNotification, Tag } from '@carbon/react'
 import { Renew } from '@carbon/icons-react'
-import { workspaceApi, type InboundMessage } from './workspaceApi'
+import { workspaceApi, type InboundMessage, type MatrixInboxConversation } from './workspaceApi'
 import { useT, useI18n } from './i18n'
 import { INTAKE_PROJECT_ID } from './kernelApi'
 
@@ -32,6 +32,9 @@ export default function InboundMessages() {
   const t = useT()
   const { locale } = useI18n()
   const [rows, setRows] = useState<InboundMessage[]>([])
+  const [matrixRows, setMatrixRows] = useState<MatrixInboxConversation[]>([])
+  const [matrixError, setMatrixError] = useState('')
+  const [retrying, setRetrying] = useState('')
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [userNames, setUserNames] = useState<Record<string, string>>({})
   const [status, setStatus] = useState('')
@@ -56,7 +59,30 @@ export default function InboundMessages() {
     }
   }
 
+  const loadMatrix = async (withLimit = limit) => {
+    try {
+      setMatrixRows(await workspaceApi.listMatrixInbox(withLimit))
+    } catch (e) {
+      setMatrixError(message(e))
+    }
+  }
+
+  // Кнопка только ставит доставку в очередь. Фактический статус приходит из API.
+  const retryDelivery = async (conversation: string, delivery: string) => {
+    setRetrying(delivery)
+    setMatrixError('')
+    try {
+      await workspaceApi.retryMatrixDelivery(conversation, delivery)
+      await loadMatrix()
+    } catch (e) {
+      setMatrixError(message(e))
+    } finally {
+      setRetrying('')
+    }
+  }
+
   useEffect(() => { void load('', PAGE_SIZE) }, [])
+  useEffect(() => { void loadMatrix(limit) }, [limit])
   // Sender logins → display names via the user directory (closed world); a
   // failure degrades to plain logins rather than breaking the inbox.
   useEffect(() => {
@@ -86,6 +112,10 @@ export default function InboundMessages() {
 
   const statusLabel = (s: string) => t(`inbound.status_${s}`) ?? s
   const classLabel = (c: string) => t(`inbound.class_${c}`) ?? c
+  const ru = locale === 'ru'
+  const deliveryStatuses: Record<string, string> = ru
+    ? { pending: 'В очереди', processing: 'В обработке', delivered: 'Доставлено', failed: 'Ошибка', cancelled: 'Отменено' }
+    : { pending: 'Queued', processing: 'Processing', delivered: 'Delivered', failed: 'Failed', cancelled: 'Cancelled' }
 
   const chipStyle = (active: boolean): CSSProperties => ({
     background: active ? 'var(--tm-teal)' : 'transparent',
@@ -112,10 +142,55 @@ export default function InboundMessages() {
             {t('inbound.intro') ?? 'Initiative messages from communication channels and where the intake pipeline routed them.'}
           </p>
         </div>
-        <Button size="sm" kind="secondary" renderIcon={Renew} onClick={() => void load()}>
+        <Button size="sm" kind="secondary" renderIcon={Renew} onClick={() => {
+          setMatrixError('')
+          void load()
+          void loadMatrix()
+        }}>
           {t('action.refresh') ?? 'Refresh'}
         </Button>
       </div>
+
+      {matrixError && <InlineNotification kind="error" title={t('common.error') ?? 'Error'} subtitle={matrixError} lowContrast />}
+      {status === '' && matrixRows.length > 0 && (
+        <section aria-label={ru ? 'Треды Matrix' : 'Matrix threads'} style={{ margin: '1rem 0' }}>
+          <h3>{ru ? 'Треды Matrix' : 'Matrix threads'}</h3>
+          {matrixRows.map((row) => (
+            <details key={row.conversation_id} style={{ borderBottom: '1px solid var(--tm-border)', padding: '0.5rem 0' }}>
+              <summary style={{ cursor: 'pointer' }}>
+                {time(row.updated_at)} · {row.conversation_id}
+                {row.task_id && <> · {row.task_id}</>}
+              </summary>
+              <div style={{ display: 'flex', gap: '0.75rem', margin: '0.5rem 0' }}>
+                <a href={`https://matrix.to/#/${encodeURIComponent(row.room_id)}/${encodeURIComponent(row.root_event_id)}`}
+                  target="_blank" rel="noreferrer">{ru ? 'Тред Matrix' : 'Matrix thread'}</a>
+                {row.project_id && row.run_id && (
+                  <a href={`/agents?${new URLSearchParams({ project: row.project_id, run: row.run_id })}`}>
+                    {t('inbound.open_task') ?? 'Task run'}
+                  </a>
+                )}
+              </div>
+              {row.deliveries.map((delivery) => (
+                <div key={delivery.id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span>{delivery.kind === 'question' ? (ru ? 'Вопрос' : 'Question')
+                    : delivery.kind === 'run_answer' ? (ru ? 'Итог' : 'Result') : (ru ? 'Ответ' : 'Reply')}</span>
+                  <Tag size="sm" type={delivery.status === 'failed' ? 'red' : 'gray'}>{deliveryStatuses[delivery.status] ?? delivery.status}</Tag>
+                  <span>{time(delivery.delivered_at ?? delivery.created_at)} · {ru ? 'Попыток' : 'Attempts'} {delivery.attempts}</span>
+                  {delivery.last_error && <span role="status">{delivery.last_error}</span>}
+                  {delivery.status === 'failed' && delivery.kind !== 'question' && (
+                    <Button size="sm" kind="ghost" disabled={retrying !== ''} onClick={() => void retryDelivery(row.conversation_id, delivery.id)}>
+                      {ru ? 'Повторить доставку' : 'Retry delivery'}
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </details>
+          ))}
+          {matrixRows.length === limit && limit < 500 && (
+            <Button size="sm" kind="ghost" onClick={showMore}>{t('inbound.show_more') ?? 'Show more'}</Button>
+          )}
+        </section>
+      )}
 
       <div style={{ display: 'flex', gap: '0.375rem', flexWrap: 'wrap', margin: '1rem 0' }}>
         <button type="button" data-active={status === '' ? 'true' : 'false'} onClick={() => selectStatus('')} style={chipStyle(status === '')}>
@@ -130,7 +205,7 @@ export default function InboundMessages() {
 
       {error && <InlineNotification kind="error" title={t('common.error') ?? 'Error'} subtitle={error} lowContrast style={{ marginBottom: '1rem' }} />}
       {loading && <p style={{ color: 'var(--tm-text-3)' }}>{t('common.loading') ?? 'Loading…'}</p>}
-      {!loading && rows.length === 0 && !error && (
+      {!loading && rows.length === 0 && (status !== '' || matrixRows.length === 0) && !error && (
         <p style={{ color: 'var(--tm-text-3)' }}>{t('inbound.empty') ?? 'No messages yet. Messages sent by users in registered channels appear here.'}</p>
       )}
 

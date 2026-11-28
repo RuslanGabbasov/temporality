@@ -151,7 +151,11 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 	case runAnswerPayload:
 		step, stepErr = loop.deliverOutboxRunAnswer(ctx, typed)
 	case conversationMessagePayload:
-		step, stepErr = loop.deliverOutboxConversationMessage(ctx, typed)
+		if typed.MatrixTransactionID != "" && time.Since(event.CreatedAt) >= 30*24*time.Hour {
+			step, stepErr = outboxFailed, errMatrixDeliveryExpired
+		} else {
+			step, stepErr = loop.deliverOutboxConversationMessage(ctx, typed)
+		}
 	default:
 		l.fail(ctx, event, fmt.Errorf("unknown outbox event payload for %s", event.EventType))
 		return
@@ -162,9 +166,9 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 			l.log.Warn("outbox complete", "event", event.ID, "error", err)
 		}
 	case outboxRetrySoon:
-		// A live run must not poll forever: the old in-process watcher gave up
-		// after two hours, and the durable path honors the same ceiling.
-		if time.Since(event.CreatedAt) > 2*time.Hour {
+		// Итог Matrix-треда ждём до завершения запуска, даже после перезапуска Kernel.
+		runAnswer, isRunAnswer := payload.(runAnswerPayload)
+		if (!isRunAnswer || runAnswer.MatrixReply == nil) && time.Since(event.CreatedAt) > 2*time.Hour {
 			l.fail(ctx, event, errors.New("run answer delivery gave up after 2h"))
 			return
 		}
@@ -207,16 +211,43 @@ func (l *conversationOutboxLoop) resolveEventTransport(event workspace.Conversat
 }
 
 func (l *conversationOutboxLoop) fail(ctx context.Context, event workspace.ConversationOutboxEvent, reason error) {
+	if store, ok := l.store.(interface {
+		FailMatrixOutboxEvent(context.Context, workspace.ConversationOutboxEvent, bool, string) error
+	}); ok && isMatrixOutboxEvent(event) {
+		var status agent.MatrixHTTPError
+		permanent := errors.Is(reason, workspace.ErrConflict) || errors.Is(reason, errMatrixDeliveryExpired)
+		detail := "Не удалось отправить сообщение или сохранить подтверждение Matrix."
+		if errors.As(reason, &status) {
+			detail = status.Error()
+			permanent = status >= 400 && status < 500 && status != http.StatusTooManyRequests && status != http.StatusRequestTimeout
+		} else if permanent {
+			detail = reason.Error()
+		}
+		if err := store.FailMatrixOutboxEvent(ctx, event, permanent, detail); err != nil {
+			l.log.Warn("matrix outbox fail", "event", event.ID, "error", err)
+		}
+		l.log.Warn("matrix delivery failed", "event", event.ID, "attempt", event.Attempts+1, "permanent", permanent, "detail", detail)
+		return
+	}
 	if err := l.store.FailConversationOutboxEvent(ctx, event.ID, event.Attempts+1, reason); err != nil {
 		l.log.Warn("outbox fail", "event", event.ID, "error", err)
 	}
 	l.log.Warn("outbox delivery attempt failed", "event", event.ID, "type", event.EventType, "attempt", event.Attempts+1, "error", reason)
 }
 
+func isMatrixOutboxEvent(event workspace.ConversationOutboxEvent) bool {
+	var payload struct {
+		MatrixTransactionID string `json:"matrix_transaction_id"`
+		MatrixReply *conversationMessagePayload `json:"matrix_reply"`
+	}
+	return json.Unmarshal(event.Payload, &payload) == nil && (payload.MatrixTransactionID != "" || payload.MatrixReply != nil)
+}
+
 // errOutboxChannelUnavailable marks a permanent transport gap; the retry
 // ladder still applies (a channel registered after the event was enqueued
 // must receive its backlog), but the error is logged distinctly.
 var errOutboxChannelUnavailable = errors.New("no transport loop for channel")
+var errMatrixDeliveryExpired = errors.New("Срок хранения сообщения Matrix истёк.")
 
 // deliverOutboxRunAnswer runs ONE poll/deliver cycle for a run_answer event.
 // A live run asks for a timed recheck; a terminal run delivers — the send is
@@ -316,15 +347,22 @@ func (l *channelInboundLoop) deliverMatrixTaskResult(ctx context.Context, payloa
 	if err != nil {
 		return outboxFailed, err
 	}
-	if _, _, err := store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
+	result, _, err := store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
 		ID:             stableConversationMessageID("task-result", conversation.ID, payload.RunID),
 		OrganizationID: conversation.OrganizationID, ConversationID: conversation.ID, ParentMessageID: task.OriginMessageID,
 		SenderType: "agent", SenderID: run.AgentID, MessageType: "text", Content: content,
 		Source: "task_result", SourceMessageID: payload.RunID, SourceThreadID: thread.RootEventID, Status: "completed",
-	}); err != nil {
+	})
+	if err != nil {
 		return outboxFailed, err
 	}
-	reply.Text = run.Answer
+	if !result.CreatedAt.IsZero() && time.Since(result.CreatedAt) >= 30*24*time.Hour {
+		return outboxFailed, errMatrixDeliveryExpired
+	}
+	reply.Text = conversationMessageText(result.Content)
+	if reply.Text == "" {
+		return outboxFailed, errMatrixDeliveryExpired
+	}
 	step, err := l.deliverOutboxConversationMessage(ctx, reply)
 	if step != outboxDone || err != nil {
 		return step, err
@@ -466,14 +504,14 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 			return outboxFailed, err
 		}
 		if botID != payload.MatrixBotID {
-			return outboxFailed, errors.New("matrix confirmation belongs to a different bot")
+			return outboxFailed, fmt.Errorf("%w: сообщение предназначено для другого бота Matrix", workspace.ErrConflict)
 		}
 		authorized, err := l.matrixSenderAuthorized(ctx, payload.MatrixOwnerID, payload.Address, payload.MatrixSender)
 		if err != nil {
 			return outboxFailed, err
 		}
 		if !authorized {
-			return outboxFailed, errors.New("matrix conversation owner no longer has access to the room")
+			return outboxFailed, fmt.Errorf("%w: у владельца нет доступа к комнате Matrix", workspace.ErrConflict)
 		}
 	}
 	var receipt string

@@ -87,6 +87,18 @@ func (s *Store) FindMatrixHumanRequestByEvent(ctx context.Context, ownerID, even
 	return row, err
 }
 
+// HasQueuedMatrixQuestion проверяет ожидающие подтверждения вопросы владельца в комнате бота.
+func (s *Store) HasQueuedMatrixQuestion(ctx context.Context, ownerID, roomID, botID string) (bool, error) {
+	var pending bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM human_request h JOIN conversation c ON c.id=h.matrix_conversation_id
+		WHERE h.resolved_user=$1 AND c.owner_id=$1 AND h.status='pending'
+		AND c.metadata->>'matrix_room_id'=$2 AND c.metadata->>'matrix_bot_id'=$3
+		AND h.created_at > now()-interval '30 days'
+	)`, ownerID, roomID, botID).Scan(&pending)
+	return pending, err
+}
+
 // ListOpenMatrixHumanRequests ограничивает поиск вопросами текущего запуска треда.
 func (s *Store) ListOpenMatrixHumanRequests(ctx context.Context, conversationID, runID, ownerID string) ([]HumanRequest, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+humanRequestColumns+`

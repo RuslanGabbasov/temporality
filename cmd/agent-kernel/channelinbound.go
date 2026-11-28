@@ -1663,6 +1663,8 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	l.deliverChannelTurnRowAnswered(ctx, row)
 }
 
+var errMatrixQuestionReceiptPending = errors.New("ожидается подтверждение доставки вопроса Matrix")
+
 func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store conversationTurnStore, conversation workspace.Conversation, message workspace.ConversationMessage) (string, error) {
 	asks, ok := l.store.(interface {
 		matrixHumanRequestStore
@@ -1726,6 +1728,15 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		if err != nil || len(open) == 0 {
 			return "", err
 		}
+		// До записи receipt точный Reply может указывать на ещё не связанный вопрос.
+		for _, pending := range open {
+			if pending.Status == workspace.HumanStatusPending && time.Since(pending.CreatedAt) < 30*24*time.Hour {
+				return "", errMatrixQuestionReceiptPending
+			}
+		}
+		if metadata.ReplyTo != "" && metadata.ReplyTo != message.SourceThreadID {
+			return chooseQuestion, nil
+		}
 		if len(open) != 1 || open[0].MatrixApprovalHash != "" || len(open[0].Options) > 0 || len(open[0].Schema) > 0 {
 			return chooseQuestion, nil
 		}
@@ -1733,7 +1744,7 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 	}
 	if ask.Status != workspace.HumanStatusDelivered {
 		if ask.Status == workspace.HumanStatusPending {
-			return chooseQuestion, nil
+			return "", errMatrixQuestionReceiptPending
 		}
 		if ask.MatrixApprovalHash != "" {
 			return staleApproval, nil

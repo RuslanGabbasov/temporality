@@ -239,6 +239,10 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	if err := r.ws.ReserveMatrixConversationTask(ctx, conversation, origin.ID, task, runID, amendRunID); err != nil {
 		return "", false, err
 	}
+	// Ставим итог в очередь до старта workflow, чтобы пережить сбой сразу после старта.
+	if err := r.enqueueMatrixTaskResult(ctx, conversation, thread, metadata.MatrixSender, project.ID, runID); err != nil {
+		return "", false, err
+	}
 	// Повтор с тем же ID восстанавливает запись запуска после сбоя, сохраняя один workflow.
 	rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
 	defer cancel()

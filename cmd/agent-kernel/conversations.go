@@ -38,6 +38,53 @@ type conversationTurnRunner func(context.Context, workspace.Conversation, []work
 // store. Processing and delivery are deliberately separate stages; this API
 // establishes the persistence contract used by subsequent runtime wiring.
 func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, store conversationStore, tokens *kernelagent.TokenBus, runTurn conversationTurnRunner) {
+	if inbox, ok := store.(interface {
+		ListMatrixInboxDiagnostics(context.Context, string, int) (json.RawMessage, error)
+		RequeueMatrixOutboxEvent(context.Context, string, string, string) error
+	}); ok {
+		// Оба маршрута ограничены владельцем, включая ручной повтор доставки.
+		mux.HandleFunc("GET /v1/matrix/inbox", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if !gate.Allow(w, r, controlplane.RoleReader) {
+				return
+			}
+			owner := requestUserID(r)
+			if owner == "" {
+				writeError(w, http.StatusUnauthorized, errors.New("authentication required"))
+				return
+			}
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			if limit < 1 || limit > 500 {
+				limit = 50
+			}
+			items, err := inbox.ListMatrixInboxDiagnostics(r.Context(), owner, limit)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, errors.New("matrix inbox unavailable"))
+				return
+			}
+			writeJSON(w, http.StatusOK, items)
+		})
+		mux.HandleFunc("POST /v1/matrix/inbox/{id}/deliveries/{deliveryID}/retry", func(w http.ResponseWriter, r *http.Request) {
+			if !gate.Allow(w, r, controlplane.RoleReader) {
+				return
+			}
+			owner := requestUserID(r)
+			if owner == "" {
+				writeError(w, http.StatusUnauthorized, errors.New("authentication required"))
+				return
+			}
+			err := inbox.RequeueMatrixOutboxEvent(r.Context(), owner, r.PathValue("id"), r.PathValue("deliveryID"))
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusNotFound, errors.New("delivery unavailable for retry"))
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, errors.New("matrix delivery retry unavailable"))
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending"})
+		})
+	}
 	if diagnostics, ok := store.(interface {
 		ConversationOutboxStatus(context.Context, string, string) (string, error)
 	}); ok {

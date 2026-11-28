@@ -22,6 +22,11 @@ import (
 	htmlrenderer "github.com/yuin/goldmark/renderer/html"
 )
 
+// MatrixHTTPError сохраняет код ответа без тела, которое может содержать секреты.
+type MatrixHTTPError int
+
+func (e MatrixHTTPError) Error() string { return fmt.Sprintf("Matrix HTTP %d", e) }
+
 // ReadMarker is the optional driver extension for marking an inbound message
 // as read (matrix m.read receipts): the sender sees the dialog's read mark
 // the moment the message enters the pipeline, not when the answer lands.
@@ -158,7 +163,7 @@ func matrixSendTextWithTransaction(ctx context.Context, client *http.Client, hom
 		return "", err
 	}
 	if status != http.StatusOK {
-		return "", fmt.Errorf("matrix returned %d: %s", status, truncate(body2, 200))
+		return "", MatrixHTTPError(status)
 	}
 	var receipt struct {
 		EventID string `json:"event_id"`
@@ -438,7 +443,7 @@ func matrixBotID(ctx context.Context, client *http.Client, homeserver, accessTok
 		return "", err
 	}
 	if status != http.StatusOK {
-		return "", fmt.Errorf("matrix whoami returned %d: %s", status, truncate(body, 200))
+		return "", MatrixHTTPError(status)
 	}
 	var who struct {
 		UserID string `json:"user_id"`
