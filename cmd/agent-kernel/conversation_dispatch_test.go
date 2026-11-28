@@ -75,6 +75,57 @@ func (s *matrixAnswerStore) AnswerHumanRequest(context.Context, string, string, 
 	return workspace.HumanRequest{}, false, nil
 }
 
+func TestMatrixExpiredQuestionRequiresRestatedContextAndNewApproval(t *testing.T) {
+	ctx := context.Background()
+	conversation := workspace.Conversation{ID: "conversation", OwnerID: "owner"}
+	task := workspace.ConversationTask{RunID: "run", TaskID: "task", ProjectID: "project", Status: "active"}
+	fake := newFakeConversationInboundStore()
+	fake.tasks[conversation.ID] = []workspace.ConversationTask{task}
+	old := workspace.HumanRequest{ID: "old", MatrixConversationID: conversation.ID, RunID: task.RunID,
+		ProjectID: task.ProjectID, ResolvedUser: conversation.OwnerID, Status: workspace.HumanStatusDelivered,
+		MatrixApprovalHash: "old-version", CreatedAt: time.Now().Add(-workspace.MatrixBodyRetention)}
+	store := &matrixAnswerStore{fakeConversationInboundStore: fake, exact: map[string]workspace.HumanRequest{"$old": old}}
+	var signals []agent.Approval
+	loop := &channelInboundLoop{
+		store: store,
+		resolveRun: func(context.Context, string, string) (workspace.Run, error) {
+			return workspace.Run{ID: task.RunID, TaskID: task.TaskID, ProjectID: task.ProjectID, Status: "running"}, nil
+		},
+		signal: func(_ context.Context, _ string, approval agent.Approval) error {
+			signals = append(signals, approval)
+			return nil
+		},
+	}
+	reply := func(event, body string) string {
+		t.Helper()
+		content, err := json.Marshal(map[string]string{"text": body})
+		require.NoError(t, err)
+		metadata, err := json.Marshal(map[string]string{"reply_to": event})
+		require.NoError(t, err)
+		answer, err := loop.routeMatrixHumanAnswer(ctx, store, conversation, workspace.ConversationMessage{
+			Content: content, Metadata: metadata, SourceThreadID: "$root",
+		})
+		require.NoError(t, err)
+		return answer
+	}
+	// Старое «да» не создаёт даже отрицательного сигнала.
+	require.Contains(t, reply("$old", "да"), "Текст старого вопроса удалён")
+	require.Empty(t, signals)
+	require.Contains(t, reply("$old", "Уточнение: выгрузить отчёт за октябрь"), "Прежний вопрос закрыт")
+	require.Len(t, signals, 1)
+	require.Equal(t, old.ID, signals[0].OperationID)
+	require.False(t, signals[0].Approved)
+	require.Contains(t, signals[0].Reason, "выгрузить отчёт за октябрь")
+
+	fresh := old
+	fresh.ID, fresh.MatrixApprovalHash, fresh.CreatedAt = "new", "new-version", time.Now()
+	store.exact["$new"] = fresh
+	require.Contains(t, reply("$new", "да"), "Ответ передан")
+	require.Len(t, signals, 2)
+	require.Equal(t, fresh.ID, signals[1].OperationID)
+	require.True(t, signals[1].Approved)
+}
+
 func TestMatrixQuestionsRequireExactReplyWhenAmbiguousOrApproving(t *testing.T) {
 	conversation := workspace.Conversation{ID: "conversation-a", OwnerID: "owner"}
 	task := workspace.ConversationTask{ConversationID: conversation.ID, RunID: "run-a", TaskID: "task-a", ProjectID: "project", Status: "active"}

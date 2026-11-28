@@ -145,3 +145,79 @@ func TestMatrixConversationTaskContinuationLive(t *testing.T) {
 	require.Contains(t, string(messages[2].Metadata), next)
 	require.Contains(t, string(messages[3].Metadata), cancelled)
 }
+
+func TestMatrixBodyRetentionLive(t *testing.T) {
+	dsn := os.Getenv("TEMPORALITY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEMPORALITY_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	store, err := Open(ctx, dsn)
+	require.NoError(t, err)
+	defer store.Close()
+	require.NoError(t, store.MigrateAll(ctx, "../migrations/workspace", func(string, ...any) {}))
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	cutoff := now.Add(-MatrixBodyRetention)
+	id := fmt.Sprintf("matrix-retention-%d", now.UnixNano())
+	conversation := Conversation{ID: id, OwnerID: id,
+		Metadata: json.RawMessage(`{"matrix_room_id":"!room","root_event_id":"$root","matrix_bot_id":"@bot"}`)}
+	require.NoError(t, store.CreateConversation(ctx, &conversation))
+	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation WHERE id=$1`, id) }()
+	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation_outbox WHERE id=$1`, id) }()
+	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM human_request WHERE id=$1`, id) }()
+	for _, message := range []ConversationMessage{
+		{ID: id + "-old", SenderType: "human", CreatedAt: cutoff,
+			Content: json.RawMessage(`{"text":"old"}`), Attachments: json.RawMessage(`[{"url":"mxc://file"}]`)},
+		{ID: id + "-fresh", SenderType: "human", CreatedAt: cutoff.Add(time.Minute), Content: json.RawMessage(`{"text":"fresh"}`)},
+	} {
+		message.ConversationID, message.SourceThreadID = id, "$root"
+		_, _, err := store.AppendConversationMessage(ctx, &message)
+		require.NoError(t, err)
+	}
+	require.NoError(t, store.LinkConversationTask(ctx, id, id+"-old", id, id, id, "active"))
+	ask := HumanRequest{ID: id, RunID: id, Recipient: id, ResolvedUser: id, Question: "old question",
+		Context: "old context", Options: []string{"option"}, MatrixConversationID: id, MatrixApprovalHash: "hash"}
+	require.NoError(t, store.CreateHumanRequest(ctx, &ask))
+	_, err = store.pool.Exec(ctx, `UPDATE human_request SET created_at=$2 WHERE id=$1`, id, cutoff)
+	require.NoError(t, err)
+	event := ConversationOutboxEvent{ID: id, ConversationID: id, EventType: OutboxConversationMessage, Status: "failed",
+		Payload: json.RawMessage(fmt.Sprintf(`{"text":"old delivery","address":"!room","thread":"$root",
+			"matrix_bot_id":"@bot","matrix_owner_id":%q,"matrix_transaction_id":"txn"}`, id))}
+	require.NoError(t, store.EnqueueConversationOutboxEvent(ctx, &event))
+	require.NoError(t, store.RequeueMatrixOutboxEvent(ctx, id, id, id))
+	_, err = store.pool.Exec(ctx, `UPDATE conversation_outbox SET created_at=$2 WHERE id=$1`, id, cutoff)
+	require.NoError(t, err)
+
+	// Ровно через 30 дней очищаем тела, включая ожидающий вопрос и запись на повторе.
+	require.NoError(t, store.PurgeMatrixBodies(ctx, now))
+	require.NoError(t, store.PurgeMatrixBodies(ctx, now))
+	messages, err := store.ListConversationMessages(ctx, id, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	require.JSONEq(t, `{}`, string(messages[0].Content))
+	require.JSONEq(t, `[]`, string(messages[0].Attachments))
+	require.Contains(t, string(messages[0].Metadata), "body_purged_at")
+	require.Equal(t, "$root", messages[0].SourceThreadID)
+	require.JSONEq(t, `{"text":"fresh"}`, string(messages[1].Content))
+	tasks, err := store.ListConversationTasks(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	require.Equal(t, id, tasks[0].TaskID)
+	saved, err := store.GetHumanRequest(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, HumanStatusPending, saved.Status)
+	require.Equal(t, "hash", saved.MatrixApprovalHash)
+	require.Empty(t, saved.Question)
+	require.Empty(t, saved.Context)
+	require.Empty(t, saved.Options)
+	delivery, err := outboxRowByID(ctx, store, id)
+	require.NoError(t, err)
+	require.Equal(t, MatrixPayloadExpired, delivery.LastError)
+	require.NotContains(t, string(delivery.Payload), "old delivery")
+	require.ErrorIs(t, store.RequeueMatrixOutboxEvent(ctx, id, id, id), ErrNotFound)
+	diagnostics, err := store.ListMatrixInboxDiagnostics(ctx, id, 10)
+	require.NoError(t, err)
+	require.Contains(t, string(diagnostics), MatrixPayloadExpired)
+	require.NotContains(t, string(diagnostics), "old delivery")
+}

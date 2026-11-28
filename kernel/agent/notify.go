@@ -545,7 +545,11 @@ func (a *Activities) recordHumanRequest(ctx context.Context, request NotifyChann
 
 func (a *Activities) postHumanRequest(ctx context.Context, body map[string]any) error {
 	endpoint := fmt.Sprintf("%s/v1/workspace/human-requests", a.WorkspaceURL)
-	_, _, err := a.workspaceDo(ctx, http.MethodPost, endpoint, body)
+	_, status, err := a.workspaceDo(ctx, http.MethodPost, endpoint, body)
+	// Для Matrix запись тела должна пройти до отправки, включая проверку срока.
+	if err == nil && body["matrix_conversation_id"] != nil && status != http.StatusCreated {
+		err = fmt.Errorf("workspace rejected Matrix human request: HTTP %d", status)
+	}
 	if err != nil {
 		slog.Error("record human request", "operation", body["id"], "error", err)
 	}

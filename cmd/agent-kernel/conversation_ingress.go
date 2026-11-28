@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/workspace"
@@ -266,6 +267,10 @@ func matrixTurnHistory(ctx context.Context, store conversationTurnStore, convers
 		for _, message := range page {
 			// Запись о доставке повторяет уже сохранённый ответ рантайма.
 			if message.SenderType == "human" || message.Source == "conversation_turn" || message.Source == "task_result" {
+				// Между фоновыми проходами просроченный текст уже исключён из контекста.
+				if matrixBodyExpired(message.CreatedAt) {
+					message.Content, message.Attachments = nil, nil
+				}
 				history = append(history, message)
 			}
 			if message.ID == messageID {
@@ -277,6 +282,10 @@ func matrixTurnHistory(ctx context.Context, store conversationTurnStore, convers
 			return nil, "", workspace.ErrNotFound
 		}
 	}
+}
+
+func matrixBodyExpired(createdAt time.Time) bool {
+	return !createdAt.IsZero() && time.Since(createdAt) >= workspace.MatrixBodyRetention
 }
 
 func matrixConfirmationOutboxID(conversationID string) string {

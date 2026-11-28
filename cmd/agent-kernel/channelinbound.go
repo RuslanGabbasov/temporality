@@ -1512,13 +1512,20 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	var amendmentTask workspace.ConversationTask
 	var statusTask workspace.ConversationTask
 	var answer string
+	var historyExpired bool
 	if matrixThread {
+		for _, message := range history {
+			historyExpired = historyExpired || matrixBodyExpired(message.CreatedAt)
+			if message.ID == messageID && matrixBodyExpired(message.CreatedAt) {
+				answer = "Срок хранения этой реплики истёк. Отправьте её заново в этом треде."
+			}
+		}
 		diagnostics = &conversationTurnDiagnostics{TraceID: tokenKey}
 		if len(history) > 0 {
 			diagnostics.ThroughSeq = history[len(history)-1].Sequence
 		}
 		ctx = context.WithValue(ctx, conversationTurnDiagnosticsKey{}, diagnostics)
-		if matrixEventID != origin.RootEventID && len(history) > 0 {
+		if answer == "" && matrixEventID != origin.RootEventID && len(history) > 0 {
 			current := history[len(history)-1]
 			if current.ID == messageID && current.SenderType == "human" && current.SenderID == conversation.OwnerID &&
 				strings.TrimSpace(conversationMessageText(current.Content)) != "" {
@@ -1586,6 +1593,9 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		_ = store.SetConversationMessageStatus(ctx, messageID, "retryable_failure")
 		l.log.Warn("conversation turn", "conversation", conversation.ID, "message", messageID, "error", err)
 		return
+	}
+	if historyExpired {
+		answer = "Часть истории этого треда удалена по истечении 30 дней.\n\n" + answer
 	}
 	content, err := json.Marshal(map[string]string{"text": answer})
 	if err != nil {
@@ -1730,19 +1740,21 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		}
 		// До записи receipt точный Reply может указывать на ещё не связанный вопрос.
 		for _, pending := range open {
-			if pending.Status == workspace.HumanStatusPending && time.Since(pending.CreatedAt) < 30*24*time.Hour {
+			if pending.Status == workspace.HumanStatusPending && !matrixBodyExpired(pending.CreatedAt) {
 				return "", errMatrixQuestionReceiptPending
 			}
 		}
 		if metadata.ReplyTo != "" && metadata.ReplyTo != message.SourceThreadID {
 			return chooseQuestion, nil
 		}
-		if len(open) != 1 || open[0].MatrixApprovalHash != "" || len(open[0].Options) > 0 || len(open[0].Schema) > 0 {
+		if len(open) != 1 || (!matrixBodyExpired(open[0].CreatedAt) &&
+			(open[0].MatrixApprovalHash != "" || len(open[0].Options) > 0 || len(open[0].Schema) > 0)) {
 			return chooseQuestion, nil
 		}
 		ask = open[0]
 	}
-	if ask.Status != workspace.HumanStatusDelivered {
+	expired := matrixBodyExpired(ask.CreatedAt)
+	if ask.Status != workspace.HumanStatusDelivered && !(expired && ask.Status == workspace.HumanStatusPending) {
 		if ask.Status == workspace.HumanStatusPending {
 			return "", errMatrixQuestionReceiptPending
 		}
@@ -1777,6 +1789,29 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		}
 	}
 	response := strings.TrimSpace(conversationMessageText(message.Content))
+	if expired {
+		const prefix = "Уточнение:"
+		contextText, restated := strings.CutPrefix(response, prefix)
+		contextText = strings.TrimSpace(contextText)
+		if !restated || contextText == "" {
+			return "Текст старого вопроса удалён. Заново опишите вопрос, действие и нужные детали сообщением «Уточнение: …». Если вопросов несколько, используйте Reply на нужном вопросе. Для действия потребуется новое согласование.", nil
+		}
+		// Закрываем старую операцию отказом только после явного восстановления контекста.
+		if err := asks.BindMatrixAnswerToQuestion(ctx, conversation.ID, message.ID, ask.ID); err != nil {
+			return "", err
+		}
+		if err := l.signal(ctx, workflowIDFor(l.sourceID, task.ProjectID, ask.RunID), agent.Approval{
+			OperationID: ask.ID, ArgumentsHash: ask.MatrixApprovalHash, ActorID: conversation.OwnerID,
+			Reason: "Контекст прежнего вопроса удалён. Владелец заново описал запрос: " + contextText +
+				"\nСформулируй новый вопрос и дождись отдельного ответа перед продолжением.",
+		}); err != nil {
+			var gone *serviceerror.NotFound
+			if !errors.As(err, &gone) {
+				return "", err
+			}
+		}
+		return "Прежний вопрос закрыт. Уточнение передано для нового запроса.", l.store.CancelHumanRequest(ctx, ask.ID, conversation.OwnerID)
+	}
 	decision := strings.ToLower(response)
 	cancelled := decision == "cancel" || decision == "отмена" || decision == "cancelled"
 	if ask.MatrixApprovalHash != "" && !cancelled && decision != "да" && decision != "yes" {

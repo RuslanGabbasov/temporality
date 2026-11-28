@@ -92,6 +92,7 @@ type conversationOutboxLoop struct {
 	onTurn         func(message workspace.ConversationMessage) // stale-turn recovery hook
 	log            *slog.Logger
 	matrixProgress map[string]*matrixProgressAttempt
+	nextBodyPurge  time.Time
 }
 
 type matrixProgressAttempt struct {
@@ -126,6 +127,19 @@ func (l *conversationOutboxLoop) run(ctx context.Context) {
 }
 
 func (l *conversationOutboxLoop) cycle(ctx context.Context) {
+	if store, ok := l.store.(interface {
+		PurgeMatrixBodies(context.Context, time.Time) error
+	}); ok {
+		now := time.Now()
+		if !now.Before(l.nextBodyPurge) {
+			// Проверяем срок перед разбором очереди, в том числе после перезапуска.
+			if err := store.PurgeMatrixBodies(ctx, now); err != nil {
+				l.log.Warn("matrix body purge", "error", err)
+			} else {
+				l.nextBodyPurge = now.Add(time.Minute)
+			}
+		}
+	}
 	events, err := l.store.ClaimDueConversationOutboxEvents(ctx, 10, outboxLease)
 	if err != nil {
 		l.log.Warn("outbox claim", "error", err)
@@ -162,7 +176,7 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 			step, stepErr = loop.deliverOutboxRunAnswer(ctx, typed)
 		}
 	case conversationMessagePayload:
-		if typed.MatrixTransactionID != "" && time.Since(event.CreatedAt) >= 30*24*time.Hour {
+		if typed.MatrixTransactionID != "" && time.Since(event.CreatedAt) >= workspace.MatrixBodyRetention {
 			step, stepErr = outboxFailed, errMatrixDeliveryExpired
 		} else {
 			step, stepErr = loop.deliverOutboxConversationMessage(ctx, typed)
@@ -319,7 +333,7 @@ func isMatrixOutboxEvent(event workspace.ConversationOutboxEvent) bool {
 // ladder still applies (a channel registered after the event was enqueued
 // must receive its backlog), but the error is logged distinctly.
 var errOutboxChannelUnavailable = errors.New("no transport loop for channel")
-var errMatrixDeliveryExpired = errors.New("Срок хранения сообщения Matrix истёк.")
+var errMatrixDeliveryExpired = errors.New(workspace.MatrixPayloadExpired)
 
 // deliverOutboxRunAnswer runs ONE poll/deliver cycle for a run_answer event.
 // A live run asks for a timed recheck; a terminal run delivers — the send is
@@ -428,11 +442,13 @@ func (l *channelInboundLoop) deliverMatrixTaskResult(ctx context.Context, payloa
 	if err != nil {
 		return outboxFailed, err
 	}
-	if !result.CreatedAt.IsZero() && time.Since(result.CreatedAt) >= 30*24*time.Hour {
-		return outboxFailed, errMatrixDeliveryExpired
-	}
 	reply.Text = conversationMessageText(result.Content)
-	if reply.Text == "" {
+	if matrixBodyExpired(result.CreatedAt) || reply.Text == "" {
+		if task.Status != taskStatus {
+			if err := store.FinishMatrixConversationTask(ctx, task.ConversationID, task.TaskID, task.RunID, taskStatus); err != nil {
+				return outboxFailed, err
+			}
+		}
 		return outboxFailed, errMatrixDeliveryExpired
 	}
 	step, err := l.deliverOutboxConversationMessage(ctx, reply)

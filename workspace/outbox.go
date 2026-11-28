@@ -29,6 +29,8 @@ type ConversationOutboxEvent struct {
 
 // Outbox event kinds. Each kind names the delivery step that consumes it.
 const (
+	MatrixBodyRetention  = 30 * 24 * time.Hour
+	MatrixPayloadExpired = "payload_expired"
 	// OutboxRunAnswer carries an agent run's final answer to the chat the
 	// work was requested from (intake verdicts and routed target runs).
 	OutboxRunAnswer = "run_answer"
@@ -36,6 +38,68 @@ const (
 	// agent's direct turn) to the transport chat of its conversation.
 	OutboxConversationMessage = "conversation_message"
 )
+
+// PurgeMatrixBodies удаляет содержимое, сохраняя адреса, связи и состояние обработки.
+func (s *Store) PurgeMatrixBodies(ctx context.Context, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	cutoff := now.Add(-MatrixBodyRetention)
+	// Просроченная доставка не должна мешать продолжению завершённой задачи.
+	if _, err := tx.Exec(ctx, `
+		UPDATE conversation_task t
+		SET status=CASE WHEN r.status='cancelled' THEN 'cancelled'
+			WHEN r.status IN ('completed','turn_limit','time_limit','token_limit','budget_limit')
+				AND btrim(r.answer) <> '' THEN 'completed' ELSE 'failed' END,
+			completed_at=$2
+		FROM workspace_run r, conversation_message m, conversation c
+		WHERE c.id=t.conversation_id AND c.metadata ? 'matrix_room_id' AND c.metadata ? 'root_event_id'
+		  AND r.id=t.run_id AND r.task_id=t.task_id AND r.project_id=t.project_id
+		  AND r.status NOT IN ('','pending','started','running') AND t.status IN ('starting','active')
+		  AND m.conversation_id=t.conversation_id AND m.source='task_result'
+		  AND m.source_message_id=t.run_id AND m.created_at <= $1`, cutoff, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE conversation_message m
+		SET content='{}', attachments='[]',
+			metadata=jsonb_set(m.metadata, '{body_purged_at}', to_jsonb($2::timestamptz))
+		FROM conversation c
+		WHERE c.id=m.conversation_id AND c.metadata ? 'matrix_room_id'
+		  AND c.metadata ? 'root_event_id' AND m.created_at <= $1
+		  AND NOT (m.metadata ? 'body_purged_at')`, cutoff, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE human_request SET question='', context='', options='[]', schema=NULL,
+			response=CASE WHEN answered_at IS NULL OR answered_at <= $1 THEN '' ELSE response END
+		WHERE matrix_conversation_id <> '' AND created_at <= $1
+		  AND (question <> '' OR (response <> '' AND answered_at <= $1))`, cutoff); err != nil {
+		return err
+	}
+	// Запись ожидания итога создаётся раньше самого текста. Срок итога берём из транскрипта.
+	if _, err := tx.Exec(ctx, `
+		UPDATE conversation_outbox o SET
+			payload=CASE WHEN o.payload ? 'matrix_reply'
+				THEN o.payload #- '{matrix_reply,text}' #- '{matrix_reply,file}'
+				ELSE o.payload - 'text' - 'file' END,
+			status=CASE WHEN o.status='delivered' THEN o.status ELSE 'failed' END,
+			last_error=CASE WHEN o.status='delivered' THEN '' ELSE $2 END
+		WHERE ((o.status <> 'delivered' AND o.last_error <> $2)
+		  OR o.payload ? 'text' OR o.payload ? 'file'
+		  OR (o.payload->'matrix_reply') ? 'text' OR (o.payload->'matrix_reply') ? 'file')
+		  AND ((o.payload ? 'matrix_transaction_id' AND o.created_at <= $1)
+			OR (o.payload ? 'matrix_reply' AND EXISTS (
+				SELECT 1 FROM conversation_message m WHERE m.conversation_id=o.conversation_id
+				AND m.source='task_result' AND m.source_message_id=o.payload->>'run_id'
+				AND m.created_at <= $1
+			)))`, cutoff, MatrixPayloadExpired); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
 const outboxColumns = `id, organization_id, conversation_id, event_type, payload, status, attempts,
 last_error, created_at, delivered_at, next_attempt_at`
@@ -158,7 +222,9 @@ func (s *Store) ListMatrixInboxDiagnostics(ctx context.Context, owner string, li
 						AND (o.payload ? 'matrix_transaction_id' OR o.payload ? 'matrix_reply')
 					UNION ALL
 					SELECT h.id, 'question', CASE WHEN h.delivered_at IS NOT NULL THEN 'delivered' ELSE h.status END,
-						CASE WHEN h.delivered_at IS NOT NULL THEN 1 ELSE 0 END, '', h.created_at, h.delivered_at, NULL
+						CASE WHEN h.delivered_at IS NOT NULL THEN 1 ELSE 0 END,
+						CASE WHEN h.delivered_at IS NULL AND h.question='' THEN 'payload_expired' ELSE '' END,
+						h.created_at, h.delivered_at, NULL
 					FROM human_request h WHERE h.matrix_conversation_id=c.id AND h.resolved_user=c.owner_id
 					ORDER BY created_at DESC LIMIT 50
 				) d) AS deliveries
@@ -179,6 +245,7 @@ func (s *Store) RequeueMatrixOutboxEvent(ctx context.Context, owner, conversatio
 		UPDATE conversation_outbox o SET status='pending', next_attempt_at=now()
 		FROM conversation c, d
 		WHERE c.id=$2 AND o.conversation_id=c.id AND c.owner_id=$1 AND o.id=$3 AND o.status='failed'
+			AND o.last_error <> 'payload_expired'
 			AND d.id=o.id
 			AND d.destination->>'address'=c.metadata->>'matrix_room_id'
 			AND d.destination->>'thread'=c.metadata->>'root_event_id'
@@ -188,9 +255,10 @@ func (s *Store) RequeueMatrixOutboxEvent(ctx context.Context, owner, conversatio
 			AND ((o.payload ? 'matrix_reply' AND EXISTS (
 				SELECT 1 FROM conversation_message m WHERE m.conversation_id=c.id AND m.source='task_result'
 					AND m.source_message_id=o.payload->>'run_id' AND COALESCE(m.content->>'text', '') <> ''
-					AND m.created_at > now()-interval '30 days'
-			)) OR (NOT (o.payload ? 'matrix_reply') AND COALESCE(d.destination->>'text', '') <> ''
-				AND o.created_at > now()-interval '30 days'))`, owner, conversationID, eventID)
+					AND m.created_at > now()-interval '720 hours'
+			)) OR (NOT (o.payload ? 'matrix_reply')
+				AND (COALESCE(d.destination->>'text', '') <> '' OR d.destination ? 'file')
+				AND o.created_at > now()-interval '720 hours'))`, owner, conversationID, eventID)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}

@@ -191,7 +191,9 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	transcript := make([]transcriptEntry, 0, len(history))
 	messageIDs := make([]string, 0, len(history))
 	// Сохраняем роли и границу снимка, а текст реплик передаём как данные JSON.
+	historyExpired := false
 	for _, message := range history {
+		historyExpired = historyExpired || matrixBodyExpired(message.CreatedAt)
 		body, files := conversationMessageText(message.Content), matrixTranscriptFiles(message.Attachments)
 		if body != "" || len(files) != 0 {
 			role := "assistant"
@@ -217,7 +219,10 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 			prompt += "\nThe earlier attempt may have left partial work. Verify the current state before resuming or repeating any action."
 		}
 	}
-	prompt += "\n\nПолная сохранённая переписка треда для контекста (JSON):\n" + string(snapshot)
+	if historyExpired {
+		prompt += "\nЧасть истории удалена по истечении 30 дней. Если для задачи не хватает деталей, запроси их у владельца."
+	}
+	prompt += "\n\nСохранённая переписка треда для контекста (JSON):\n" + string(snapshot)
 	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
 	input.MatrixHumanThread = &agent.MatrixHumanThread{
 		ConversationID: conversation.ID, RoomID: thread.RoomID, RootEventID: thread.RootEventID,

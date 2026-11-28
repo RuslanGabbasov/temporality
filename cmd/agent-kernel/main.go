@@ -7733,6 +7733,18 @@ func main() {
 			writeError(w, 500, err)
 			return
 		}
+		if req.MatrixConversationID != "" && req.Status == workspace.HumanStatusPending {
+			// Повтор активности может принести тело из Temporal после его удаления.
+			saved, err := ws.GetHumanRequest(r.Context(), req.ID)
+			if err != nil {
+				writeError(w, 500, err)
+				return
+			}
+			if matrixBodyExpired(saved.CreatedAt) || saved.Question == "" {
+				writeError(w, http.StatusGone, errors.New(workspace.MatrixPayloadExpired))
+				return
+			}
+		}
 		// The thread a retry re-posts into (activity replay after a partial
 		// failure) must still pin the conversation: create is a no-op on an
 		// existing row, so fill-when-empty here.
