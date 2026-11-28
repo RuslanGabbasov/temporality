@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -127,6 +128,84 @@ func TestMatrixQuestionsRequireExactReplyWhenAmbiguousOrApproving(t *testing.T) 
 	require.NoError(t, err)
 	require.Contains(t, answer, "закрыт")
 	require.Len(t, signals, 1)
+}
+
+func TestMatrixReplyTargetsChildWorkflow(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conversation-a", OwnerID: "owner"}
+	task := workspace.ConversationTask{ConversationID: conversation.ID, RunID: "run-a", TaskID: "task-a", ProjectID: "project", Status: "active"}
+	store := &matrixAnswerStore{fakeConversationInboundStore: newFakeConversationInboundStore()}
+	store.tasks[conversation.ID] = []workspace.ConversationTask{task}
+	child := workspace.HumanRequest{ID: "child-question", MatrixConversationID: conversation.ID, RunID: "run-a/delegate/01",
+		ProjectID: task.ProjectID, ResolvedUser: conversation.OwnerID, Status: workspace.HumanStatusDelivered}
+	store.exact = map[string]workspace.HumanRequest{"$question": child}
+	var target string
+	var response string
+	loop := &channelInboundLoop{
+		store: store,
+		resolveRun: func(_ context.Context, project, id string) (workspace.Run, error) {
+			return workspace.Run{ID: id, TaskID: task.TaskID, ProjectID: project, Status: "running"}, nil
+		},
+		signal: func(_ context.Context, workflowID string, approval agent.Approval) error {
+			target, response = workflowID, approval.Response
+			return nil
+		},
+	}
+	answer, err := loop.routeMatrixHumanAnswer(context.Background(), store, conversation, workspace.ConversationMessage{
+		SourceThreadID: "$root", Content: json.RawMessage(`{"text":"Файл приложен"}`),
+		Metadata: json.RawMessage(`{"reply_to":"$question"}`), Attachments: json.RawMessage(`[{"Ref":"mxc://hs/file-a","Name":"a.txt"}]`),
+	})
+	require.NoError(t, err)
+	require.Contains(t, answer, "передан")
+	require.Equal(t, workflowIDFor(loop.sourceID, task.ProjectID, child.RunID), target)
+	require.Contains(t, response, "mxc://hs/file-a")
+	require.Equal(t, child.ID, store.boundQuestion)
+}
+
+func TestMatrixFileKeepsThreadCaptionAndTransaction(t *testing.T) {
+	var sent testSink
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			payload, err := io.ReadAll(r.Body)
+			if err != nil || string(payload) != "report bytes" {
+				t.Errorf("uploaded payload = %q, error = %v", payload, err)
+			}
+			_, _ = io.WriteString(w, `{"content_uri":"mxc://hs/report"}`)
+		case http.MethodPut:
+			var message struct {
+				Body, Filename, URL string
+				Relation            struct {
+					Root string `json:"event_id"`
+					Type string `json:"rel_type"`
+				} `json:"m.relates_to"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
+				t.Error(err)
+			}
+			if message.Relation.Root != "$root-a" || message.Relation.Type != "m.thread" ||
+				message.Body != "Отчёт" || message.Filename != "report.txt" || message.URL != "mxc://hs/report" {
+				t.Errorf("unexpected file event: %+v", message)
+			}
+			sent.add(r.URL.Path)
+			_, _ = io.WriteString(w, `{"event_id":"$file"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	poster := agent.ChannelDriverByTypePublic("matrix").(interface {
+		SendFileWithTransaction(context.Context, *http.Client, map[string]string, string, string, string, agent.OutboundFile) (string, error)
+	})
+	settings := map[string]string{"homeserver": server.URL, "access_token": "test"}
+	file := agent.OutboundFile{Name: "report.txt", Note: "Отчёт", Payload: []byte("report bytes")}
+	for range 2 {
+		receipt, err := poster.SendFileWithTransaction(context.Background(), server.Client(), settings, "!room:hs", "$root-a", "file-a", file)
+		require.NoError(t, err)
+		require.Equal(t, "$file", receipt)
+	}
+	require.Len(t, sent.all(), 2)
+	require.Equal(t, sent.item(0), sent.item(1))
+	require.True(t, strings.HasSuffix(sent.item(0), "/file-a"))
 }
 
 func newFakeConversationInboundStore() *fakeConversationInboundStore {

@@ -329,34 +329,43 @@ func (matrixDriver) SendTextWithTransaction(ctx context.Context, client *http.Cl
 // screenshots must be pictures, not downloads (docs/presentation-engine.md
 // §9.3 Matrix row).
 func (matrixDriver) SendFile(ctx context.Context, client *http.Client, settings map[string]string, address string, file OutboundFile) error {
+	_, err := sendMatrixFile(ctx, client, settings, address, "", "", file)
+	return err
+}
+
+func (matrixDriver) SendFileWithTransaction(ctx context.Context, client *http.Client, settings map[string]string, address, thread, txnID string, file OutboundFile) (string, error) {
+	return sendMatrixFile(ctx, client, settings, address, thread, txnID, file)
+}
+
+func sendMatrixFile(ctx context.Context, client *http.Client, settings map[string]string, address, thread, txnID string, file OutboundFile) (string, error) {
 	homeserver := strings.TrimRight(setting(settings, "homeserver"), "/")
 	accessToken := TrimBearerPrefix(setting(settings, "access_token"))
 	roomID := address
 	if homeserver == "" || accessToken == "" || roomID == "" {
-		return errors.New("matrix transport is not configured")
+		return "", errors.New("matrix transport is not configured")
 	}
 	mimeType := fileContentType(file.Name)
 	uploadURL := fmt.Sprintf("%s/_matrix/media/v3/upload?filename=%s", homeserver, url.QueryEscape(file.Name))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uploadURL, strings.NewReader(string(file.Payload)))
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", mimeType)
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("matrix upload returned %d: %s", resp.StatusCode, truncate(string(body), 200))
+		return "", MatrixHTTPError(resp.StatusCode)
 	}
 	var uploaded struct {
 		ContentURI string `json:"content_uri"`
 	}
 	if err := json.Unmarshal(body, &uploaded); err != nil || uploaded.ContentURI == "" {
-		return errors.New("matrix upload returned no content_uri")
+		return "", errors.New("matrix upload returned no content_uri")
 	}
 	messageBody := file.Note
 	if strings.TrimSpace(messageBody) == "" {
@@ -375,28 +384,29 @@ func (matrixDriver) SendFile(ctx context.Context, client *http.Client, settings 
 	} else {
 		message["msgtype"] = "m.file"
 	}
-	txnID := "temporality-file-" + transactionFingerprint(roomID, file.Name+uploaded.ContentURI)
-	endpoint := fmt.Sprintf("%s/_matrix/client/v3/rooms/%s/send/m.room.message/%s", homeserver, url.PathEscape(roomID), txnID)
-	encoded, err := json.Marshal(message)
+	if thread != "" {
+		// Файл и его подпись идут одним событием в корень исходной задачи.
+		message["m.relates_to"] = map[string]any{
+			"rel_type": "m.thread", "event_id": thread, "is_falling_back": true,
+			"m.in_reply_to": map[string]any{"event_id": thread},
+		}
+	}
+	if txnID == "" {
+		txnID = "temporality-file-" + transactionFingerprint(roomID, file.Name+uploaded.ContentURI)
+	}
+	endpoint := fmt.Sprintf("%s/_matrix/client/v3/rooms/%s/send/m.room.message/%s", homeserver, url.PathEscape(roomID), url.PathEscape(txnID))
+	sent, status, err := postJSON(ctx, client, http.MethodPut, endpoint, message, map[string]string{"Authorization": "Bearer " + accessToken})
 	if err != nil {
-		return err
+		return "", err
 	}
-	sendReq, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, strings.NewReader(string(encoded)))
-	if err != nil {
-		return err
+	if status != http.StatusOK {
+		return "", MatrixHTTPError(status)
 	}
-	sendReq.Header.Set("Authorization", "Bearer "+accessToken)
-	sendReq.Header.Set("Content-Type", "application/json")
-	sendResp, err := client.Do(sendReq)
-	if err != nil {
-		return err
+	var receipt struct {
+		EventID string `json:"event_id"`
 	}
-	defer sendResp.Body.Close()
-	sendBody, _ := io.ReadAll(io.LimitReader(sendResp.Body, 4096))
-	if sendResp.StatusCode != http.StatusOK {
-		return fmt.Errorf("matrix returned %d: %s", sendResp.StatusCode, truncate(string(sendBody), 200))
-	}
-	return nil
+	_ = json.Unmarshal([]byte(sent), &receipt)
+	return receipt.EventID, nil
 }
 
 // transactionFingerprint derives a stable-but-unique Matrix txn id so retries

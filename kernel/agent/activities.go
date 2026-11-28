@@ -64,8 +64,9 @@ func sandboxConfigured(r SandboxRunner) bool {
 }
 
 type Activities struct {
-	Events EventOutbox
-	Model  *llm.Client
+	Events          EventOutbox
+	Model           *llm.Client
+	QueueMatrixFile func(ctx context.Context, thread MatrixHumanThread, sender, operationID string, file OutboundFile) error
 	// JudgeModel resolves the installation's supervisor/judge model — the
 	// fallback for background quality work (skill builder, area normalization)
 	// when the run/project carries no default model.

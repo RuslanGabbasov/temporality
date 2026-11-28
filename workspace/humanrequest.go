@@ -99,10 +99,10 @@ func (s *Store) HasQueuedMatrixQuestion(ctx context.Context, ownerID, roomID, bo
 	return pending, err
 }
 
-// ListOpenMatrixHumanRequests ограничивает поиск вопросами текущего запуска треда.
+// ListOpenMatrixHumanRequests ищет вопросы текущего запуска треда и его дочерних запусков.
 func (s *Store) ListOpenMatrixHumanRequests(ctx context.Context, conversationID, runID, ownerID string) ([]HumanRequest, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+humanRequestColumns+`
-		FROM human_request WHERE matrix_conversation_id = $1 AND run_id = $2
+		FROM human_request WHERE matrix_conversation_id = $1 AND (run_id = $2 OR starts_with(run_id, $2 || '/'))
 		AND resolved_user = $3 AND status IN ('pending','delivered') LIMIT 2`, conversationID, runID, ownerID)
 	if err != nil {
 		return nil, err

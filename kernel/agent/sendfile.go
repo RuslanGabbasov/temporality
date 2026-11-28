@@ -90,6 +90,22 @@ func (a *Activities) handleSendFile(ctx context.Context, request ToolRequest) (T
 	if !found {
 		return ToolResult{}, nonRetryable(fmt.Errorf("recipient %q could not be resolved", recipientArg))
 	}
+	if thread := request.MatrixThread; thread != nil && thread.OwnerID == recipient.ID {
+		// Файл владельцу отправляет очередь исходного треда по ID операции.
+		if a.QueueMatrixFile == nil {
+			return ToolResult{}, errors.New("Matrix file queue is unavailable")
+		}
+		for _, channel := range recipient.Channels {
+			if channel.Type != "matrix" || !channel.Enabled || channel.Address != thread.RoomID || channel.SenderID == "" {
+				continue
+			}
+			if err := a.QueueMatrixFile(ctx, *thread, channel.SenderID, request.OperationID, OutboundFile{Name: name, Note: note, Payload: payload}); err != nil {
+				return ToolResult{}, err
+			}
+			return ToolResult{Content: fmt.Sprintf("File %q queued for delivery in the owner's Matrix thread.", name)}, nil
+		}
+		return ToolResult{}, nonRetryable(errors.New("owner's Matrix room is unavailable"))
+	}
 	settings := a.transports(ctx)
 	deliveries := []sendFileDelivery{}
 	for _, channel := range recipient.Channels {

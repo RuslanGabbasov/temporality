@@ -1563,10 +1563,10 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		if err == nil {
 			answer = "Дополнение не передано: исполнитель уже завершил работу или ожидает ответа на открытый вопрос."
 			if currentTask == amendmentTask {
-				// Передаём исходный текст новой реплики без истории треда и ответа модели.
+				// Передаём текст и вложения только новой реплики.
 				current := history[len(history)-1]
 				err = l.note(ctx, workflowIDFor(l.sourceID, currentTask.ProjectID, currentTask.RunID), agent.UserNote{
-					MessageID: current.ID, Text: conversationMessageText(current.Content), ActorID: current.SenderID,
+					MessageID: current.ID, Text: matrixMessageWithFiles(current), ActorID: current.SenderID,
 				})
 				answer = "Дополнение передано исполнителю."
 			}
@@ -1713,7 +1713,7 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 	if err != nil {
 		return "", err
 	}
-	if len(tasks) == 0 || tasks[0].Status != "active" || (exact && ask.RunID != tasks[0].RunID) {
+	if len(tasks) == 0 || tasks[0].Status != "active" || (exact && !matrixTaskOwnsRun(tasks[0], ask.RunID)) {
 		if ask.MatrixApprovalHash != "" {
 			return staleApproval, nil
 		}
@@ -1767,6 +1767,15 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		}
 		return "", nil
 	}
+	if ask.RunID != task.RunID {
+		child, err := l.currentRun(ctx, task.ProjectID, ask.RunID)
+		if err != nil && !errors.Is(err, workspace.ErrNotFound) {
+			return "", err
+		}
+		if err != nil || child.TaskID != task.TaskID || child.ProjectID != task.ProjectID || !liveRunStatus(child.Status) {
+			return "Вопрос уже закрыт.", nil
+		}
+	}
 	response := strings.TrimSpace(conversationMessageText(message.Content))
 	decision := strings.ToLower(response)
 	cancelled := decision == "cancel" || decision == "отмена" || decision == "cancelled"
@@ -1783,11 +1792,14 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 			return "", err
 		}
 	}
+	if !cancelled && ask.MatrixApprovalHash == "" && len(ask.Schema) == 0 && len(ask.Options) == 0 {
+		response = strings.TrimSpace(matrixMessageWithFiles(message))
+	}
 	// Сохраняем адресата до сигнала, чтобы повтор не стал ответом на другой вопрос.
 	if err := asks.BindMatrixAnswerToQuestion(ctx, conversation.ID, message.ID, ask.ID); err != nil {
 		return "", err
 	}
-	if err := l.signal(ctx, workflowIDFor(l.sourceID, task.ProjectID, task.RunID), agent.Approval{
+	if err := l.signal(ctx, workflowIDFor(l.sourceID, task.ProjectID, ask.RunID), agent.Approval{
 		OperationID: ask.ID, ArgumentsHash: ask.MatrixApprovalHash, ActorID: conversation.OwnerID,
 		Approved: !cancelled, Response: response,
 	}); err != nil {
@@ -1808,6 +1820,11 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		emitHitlVerdict(ctx, l.events, row)
 	}
 	return "Ответ передан исполнителю.", err
+}
+
+func matrixTaskOwnsRun(task workspace.ConversationTask, runID string) bool {
+	// Делегирование строит ID дочернего запуска из ID родителя и сегмента пути.
+	return task.RunID != "" && (runID == task.RunID || strings.HasPrefix(runID, task.RunID+"/"))
 }
 
 func (l *channelInboundLoop) matrixStatusTask(ctx context.Context, store conversationTurnStore, conversationID string) (workspace.ConversationTask, error) {
@@ -1886,7 +1903,7 @@ func (l *channelInboundLoop) matrixTaskHasOpenQuestion(ctx context.Context, task
 		return false, err
 	}
 	for _, request := range requests {
-		if request.RunID == task.RunID {
+		if matrixTaskOwnsRun(task, request.RunID) {
 			return true, nil
 		}
 	}
@@ -2152,6 +2169,7 @@ func (l *channelInboundLoop) deliverRunPresentations(ctx context.Context, settin
 
 // runProgress carries the watcher's announcement state across polls.
 type runProgress struct {
+	thread       string
 	lastSeq      int       // highest journal sequence seen so far
 	lastPhase    string    // phase currently announced in the chat
 	pendingPhase string    // phase observed in the journal, not yet announced
@@ -2276,7 +2294,7 @@ func (l *channelInboundLoop) foldProgressEvent(event observation.Event, p *runPr
 func (l *channelInboundLoop) sendProgress(ctx context.Context, settings agent.ChannelSettings, address, line string, p *runProgress) {
 	sendCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := l.driver.SendText(sendCtx, l.httpClient, settings.Channels[l.driver.Type()], address, agent.OutboundText{Body: line, Lang: p.lang}); err != nil {
+	if err := l.driver.SendText(sendCtx, l.httpClient, settings.Channels[l.driver.Type()], address, agent.OutboundText{Body: line, Lang: p.lang, Thread: p.thread}); err != nil {
 		l.log.Warn("run progress line", "channel", l.driver.Type(), "chat", address, "error", err)
 		return
 	}

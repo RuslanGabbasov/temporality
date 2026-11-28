@@ -51,15 +51,16 @@ type runAnswerPayload struct {
 // conversationMessagePayload carries an outbox conversation_message event:
 // one lead-agent direct turn answer for the transport chat of the talk.
 type conversationMessagePayload struct {
-	Text                string `json:"text"`
-	Channel             string `json:"channel"`
-	Address             string `json:"address"`
-	Thread              string `json:"thread,omitempty"`
-	SourceMessageID     string `json:"source_message_id,omitempty"`
-	MatrixBotID         string `json:"matrix_bot_id,omitempty"`
-	MatrixOwnerID       string `json:"matrix_owner_id,omitempty"`
-	MatrixSender        string `json:"matrix_sender,omitempty"`
-	MatrixTransactionID string `json:"matrix_transaction_id,omitempty"`
+	File                *agent.OutboundFile `json:"file,omitempty"`
+	Text                string              `json:"text"`
+	Channel             string              `json:"channel"`
+	Address             string              `json:"address"`
+	Thread              string              `json:"thread,omitempty"`
+	SourceMessageID     string              `json:"source_message_id,omitempty"`
+	MatrixBotID         string              `json:"matrix_bot_id,omitempty"`
+	MatrixOwnerID       string              `json:"matrix_owner_id,omitempty"`
+	MatrixSender        string              `json:"matrix_sender,omitempty"`
+	MatrixTransactionID string              `json:"matrix_transaction_id,omitempty"`
 }
 
 // outboxStore is the delivery loop's persistence surface.
@@ -86,10 +87,16 @@ const (
 // and records how it went (docs/conversational-runtime.md §13.3 — повторная
 // доставка, идемпотентность, фиксация ошибок, восстановление).
 type conversationOutboxLoop struct {
-	store  outboxStore
-	lookup func(channel string) *channelInboundLoop
-	onTurn func(message workspace.ConversationMessage) // stale-turn recovery hook
-	log    *slog.Logger
+	store          outboxStore
+	lookup         func(channel string) *channelInboundLoop
+	onTurn         func(message workspace.ConversationMessage) // stale-turn recovery hook
+	log            *slog.Logger
+	matrixProgress map[string]*matrixProgressAttempt
+}
+
+type matrixProgressAttempt struct {
+	progress runProgress
+	done     chan struct{}
 }
 
 // outboxPollEvery paces both the delivery claims and the live-run rechecks:
@@ -149,7 +156,11 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 	var stepErr error
 	switch typed := payload.(type) {
 	case runAnswerPayload:
-		step, stepErr = loop.deliverOutboxRunAnswer(ctx, typed)
+		if typed.MatrixReply != nil && loop.journal != nil {
+			step, stepErr = l.deliverMatrixResultWithProgress(ctx, event.ID, loop, typed)
+		} else {
+			step, stepErr = loop.deliverOutboxRunAnswer(ctx, typed)
+		}
 	case conversationMessagePayload:
 		if typed.MatrixTransactionID != "" && time.Since(event.CreatedAt) >= 30*24*time.Hour {
 			step, stepErr = outboxFailed, errMatrixDeliveryExpired
@@ -178,6 +189,67 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 	case outboxFailed:
 		l.fail(ctx, event, stepErr)
 	}
+}
+
+func (l *conversationOutboxLoop) deliverMatrixResultWithProgress(ctx context.Context, eventID string, loop *channelInboundLoop, payload runAnswerPayload) (outboxStep, error) {
+	attempt := l.matrixProgress[eventID]
+	if attempt != nil {
+		// Итог обгоняет накопленный прогресс, но ждёт одну уже начатую отправку.
+		select {
+		case <-attempt.done:
+		default:
+			return outboxRetrySoon, nil
+		}
+	}
+	step, err := loop.deliverMatrixTaskResult(ctx, payload)
+	if step != outboxRetrySoon {
+		delete(l.matrixProgress, eventID)
+		return step, err
+	}
+	if attempt == nil {
+		attempt = &matrixProgressAttempt{progress: runProgress{thread: payload.MatrixReply.Thread, lang: "ru", startedAt: time.Now()}}
+		if l.matrixProgress == nil {
+			l.matrixProgress = make(map[string]*matrixProgressAttempt)
+		}
+		l.matrixProgress[eventID] = attempt
+	}
+	attempt.done = make(chan struct{})
+	go func() {
+		defer close(attempt.done)
+		progressCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		loop.announceMatrixProgress(progressCtx, payload, &attempt.progress)
+	}()
+	return step, err
+}
+
+func (l *channelInboundLoop) announceMatrixProgress(ctx context.Context, payload runAnswerPayload, progress *runProgress) {
+	reply := payload.MatrixReply
+	if reply.Thread == "" || reply.MatrixBotID == "" || l.settings == nil {
+		return
+	}
+	run, err := l.currentRun(ctx, payload.Project, payload.RunID)
+	if err != nil || !liveRunStatus(run.Status) {
+		return
+	}
+	stored, err := l.settings(ctx)
+	if err != nil {
+		return
+	}
+	settings := stored.OverlayEnv()
+	channelSettings := settings.Channels[reply.Channel]
+	botID, err := l.driver.Poller().Self(ctx, l.httpClient, channelSettings)
+	if err != nil || botID != reply.MatrixBotID {
+		return
+	}
+	authorized, err := l.matrixSenderAuthorized(ctx, reply.MatrixOwnerID, reply.Address, reply.MatrixSender)
+	if err != nil || !authorized {
+		return
+	}
+	if !run.CreatedAt.IsZero() {
+		progress.startedAt = run.CreatedAt
+	}
+	l.announceProgress(ctx, settings, reply.Address, payload.RunID, progress)
 }
 
 // resolveEventTransport finds the channel loop and decodes the payload for
@@ -237,8 +309,8 @@ func (l *conversationOutboxLoop) fail(ctx context.Context, event workspace.Conve
 
 func isMatrixOutboxEvent(event workspace.ConversationOutboxEvent) bool {
 	var payload struct {
-		MatrixTransactionID string `json:"matrix_transaction_id"`
-		MatrixReply *conversationMessagePayload `json:"matrix_reply"`
+		MatrixTransactionID string                      `json:"matrix_transaction_id"`
+		MatrixReply         *conversationMessagePayload `json:"matrix_reply"`
 	}
 	return json.Unmarshal(event.Payload, &payload) == nil && (payload.MatrixTransactionID != "" || payload.MatrixReply != nil)
 }
@@ -516,7 +588,15 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 	}
 	var receipt string
 	var err error
-	if payload.MatrixTransactionID != "" {
+	if payload.File != nil {
+		poster, ok := l.driver.(interface {
+			SendFileWithTransaction(context.Context, *http.Client, map[string]string, string, string, string, agent.OutboundFile) (string, error)
+		})
+		if !ok || payload.MatrixBotID == "" || payload.Thread == "" || payload.MatrixTransactionID == "" {
+			return outboxFailed, fmt.Errorf("%w: invalid Matrix file route", workspace.ErrConflict)
+		}
+		receipt, err = poster.SendFileWithTransaction(ctx, l.httpClient, channelSettings, payload.Address, payload.Thread, payload.MatrixTransactionID, *payload.File)
+	} else if payload.MatrixTransactionID != "" {
 		receipt, err = l.sendMatrixTextWithTransaction(ctx, channelSettings, payload.Address, payload.Text, payload.Thread, payload.MatrixTransactionID)
 	} else if poster, ok := l.driver.(agent.ThreadedTextPoster); ok {
 		receipt, err = poster.SendTextThreaded(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text, Thread: payload.Thread})
@@ -533,6 +613,32 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 	}
 	l.log.Info("conversation message delivered", "channel", payload.Channel, "chat", payload.Address)
 	return outboxDone, nil
+}
+
+func enqueueMatrixThreadFile(ctx context.Context, store *workspace.Store, thread agent.MatrixHumanThread, sender, operationID string, file agent.OutboundFile) error {
+	conversation, err := store.GetConversation(ctx, thread.ConversationID)
+	if err != nil {
+		return err
+	}
+	origin, ok := matrixOriginForTurn(conversation, "matrix")
+	if !ok || conversation.OwnerID != thread.OwnerID || origin.RoomID != thread.RoomID ||
+		origin.RootEventID != thread.RootEventID || origin.BotID != thread.BotID || sender == "" || operationID == "" {
+		return workspace.ErrConflict
+	}
+	// Объект доставки хранит снимок файла, чтобы повтор не читал изменённый workspace.
+	id := "matrix-file-" + stableConversationKey(conversation.ID, operationID)
+	payload, err := json.Marshal(conversationMessagePayload{
+		Channel: "matrix", Address: thread.RoomID, Thread: thread.RootEventID,
+		Text: file.Note, File: &file, MatrixBotID: thread.BotID, MatrixOwnerID: thread.OwnerID,
+		MatrixSender: sender, MatrixTransactionID: id,
+	})
+	if err != nil {
+		return err
+	}
+	return store.EnqueueConversationOutboxEvent(ctx, &workspace.ConversationOutboxEvent{
+		ID: id, OrganizationID: conversation.OrganizationID, ConversationID: conversation.ID,
+		EventType: workspace.OutboxConversationMessage, Payload: payload,
+	})
 }
 
 // Проверяем сохранённую пару владельца и Matrix-отправителя по текущим настройкам.

@@ -19,6 +19,23 @@ func matrixContinuationRunID(taskID, messageID string) string {
 	return taskID + "-run-" + stableConversationKey(messageID)
 }
 
+// В контекст треда попадают только ссылки и метаданные сохранённых вложений.
+func matrixTranscriptFiles(raw json.RawMessage) json.RawMessage {
+	var files []agent.InboundFile
+	if json.Unmarshal(raw, &files) != nil || len(files) == 0 {
+		return nil
+	}
+	return raw
+}
+
+func matrixMessageWithFiles(message workspace.ConversationMessage) string {
+	text := conversationMessageText(message.Content)
+	if files := matrixTranscriptFiles(message.Attachments); len(files) != 0 {
+		text += "\nВложения (JSON): " + string(files)
+	}
+	return text
+}
+
 func (r *intakeRunner) matrixTaskStarter(quotas *quota.Limiter) func(context.Context, workspace.Conversation, workspace.Project, []workspace.ConversationMessage, int64) (string, bool, error) {
 	return func(ctx context.Context, conversation workspace.Conversation, project workspace.Project, history []workspace.ConversationMessage, originSequence int64) (string, bool, error) {
 		return r.startMatrixTask(ctx, quotas, conversation, project, history, originSequence)
@@ -165,21 +182,23 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 		title = string(chars[:100]) + "…"
 	}
 	type transcriptEntry struct {
-		ID       string `json:"id"`
-		Sequence int64  `json:"seq"`
-		Role     string `json:"role"`
-		Body     string `json:"text"`
+		ID       string          `json:"id"`
+		Sequence int64           `json:"seq"`
+		Role     string          `json:"role"`
+		Body     string          `json:"text"`
+		Files    json.RawMessage `json:"attachments,omitempty"`
 	}
 	transcript := make([]transcriptEntry, 0, len(history))
 	messageIDs := make([]string, 0, len(history))
 	// Сохраняем роли и границу снимка, а текст реплик передаём как данные JSON.
 	for _, message := range history {
-		if body := conversationMessageText(message.Content); body != "" {
+		body, files := conversationMessageText(message.Content), matrixTranscriptFiles(message.Attachments)
+		if body != "" || len(files) != 0 {
 			role := "assistant"
 			if message.SenderType == "human" {
 				role = "user"
 			}
-			transcript = append(transcript, transcriptEntry{ID: message.ID, Sequence: message.Sequence, Role: role, Body: body})
+			transcript = append(transcript, transcriptEntry{ID: message.ID, Sequence: message.Sequence, Role: role, Body: body, Files: files})
 			messageIDs = append(messageIDs, message.ID)
 		}
 	}

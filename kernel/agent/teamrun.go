@@ -481,6 +481,10 @@ func runTeamLead(ctx workflow.Context, activityCtx workflow.Context, state *even
 		return RunResult{RunID: input.RunID}, err
 	}
 	childCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{WorkflowID: WorkflowID(input.SourceID, input.Project, childRunID)})
+	// Передаём маршрут треда вместе с входом дочернего workflow.
+	childInput.MatrixHumanThread = input.MatrixHumanThread
+	childInput.ParentRunID = input.RunID
+	childInput.TeamRootRunID = input.TeamRootRunID
 	future := workflow.ExecuteChildWorkflow(childCtx, "AgentRun", childInput)
 	var childExec workflow.Execution
 	if startErr := future.GetChildWorkflowExecution().Get(ctx, &childExec); startErr != nil {
@@ -489,8 +493,6 @@ func runTeamLead(ctx workflow.Context, activityCtx workflow.Context, state *even
 		}
 		return fail("lead run failed to start: "+boundedFailureDetail(startErr), lead.ID, childRunID)
 	}
-	childInput.ParentRunID = input.RunID
-	childInput.TeamRootRunID = input.TeamRootRunID
 	var child RunResult
 	childErr := future.Get(ctx, &child)
 	if childErr != nil {

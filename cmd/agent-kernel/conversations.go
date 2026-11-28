@@ -852,6 +852,9 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	for i := len(history) - 1; i >= 0; i-- {
 		message := history[i]
 		text := conversationMessageText(message.Content)
+		if matrixThread {
+			text = matrixMessageWithFiles(message)
+		}
 		if !matrixThread && len(text) > charsLeft {
 			text = text[len(text)-charsLeft:]
 		}
