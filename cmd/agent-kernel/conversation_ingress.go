@@ -21,8 +21,9 @@ type conversationIngressStore interface {
 	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
 }
 
-const matrixDemoConfirmation = "Обращение принято. Это промежуточный демонстрационный режим: обработка задачи пока не запускается."
-const matrixDemoThreadReply = "Сообщение в этом разговоре принято"
+const matrixModelUnavailable = "Для ответа в этом треде нужна настроенная модель. Попросите администратора настроить модель и отправьте сообщение ещё раз."
+const matrixDemoConfirmation = matrixModelUnavailable
+const matrixDemoThreadReply = matrixModelUnavailable
 const matrixUnknownReply = "Не удалось определить, к какому разговору относится ответ. Продолжите в нужном треде."
 const matrixUnknownThread = "Этот тред не зарегистрирован в Temporality. Чтобы начать разговор, отправьте новое сообщение в основном чате."
 
@@ -179,10 +180,28 @@ func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, settings m
 		return err
 	}
 	// Корень определяет разговор, а цель Reply хранится отдельно в реплике.
-	metadata, err := json.Marshal(map[string]string{"reply_to": message.ReplyTo})
+	metadata, err := json.Marshal(map[string]string{"reply_to": message.ReplyTo, "matrix_sender": message.Sender})
 	if err != nil {
 		return err
 	}
+	incoming := &workspace.ConversationMessage{
+		ID: stableConversationMessageID("matrix", conversation.ID, message.ID), ConversationID: conversation.ID,
+		OrganizationID: conversation.OrganizationID, Metadata: metadata,
+		SenderType: "human", SenderID: owner, Content: content, Attachments: files,
+		Source:          matrixThreadSource(origin.BotID, origin.RoomID),
+		SourceMessageID: message.ID, SourceThreadID: origin.RootEventID, Status: "completed", CreatedAt: message.Timestamp,
+	}
+	if turnStore, ok := l.store.(conversationTurnStore); ok && l.turn != nil {
+		// Сохраняем очередь до запуска, чтобы пережить перезапуск Kernel.
+		incoming.Status = "queued"
+		_, duplicate, err := turnStore.AppendConversationMessage(ctx, incoming)
+		if err == nil && !duplicate {
+			row := workspace.InboundMessage{Channel: "matrix", Room: origin.RoomID, SenderRaw: message.Sender}
+			go l.runChannelTurnByID(ctx, conversation, row, "matrix", incoming.ID, false)
+		}
+		return err
+	}
+
 	payload, err := json.Marshal(conversationMessagePayload{
 		Text: replyText, Channel: "matrix", Address: message.ChatID, Thread: origin.RootEventID,
 		MatrixBotID: origin.BotID, MatrixOwnerID: owner, MatrixSender: message.Sender,
@@ -192,16 +211,42 @@ func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, settings m
 		return err
 	}
 	// Сообщение и обещание доставки сохраняются одной транзакцией.
-	_, _, err = store.AppendConversationMessageWithOutbox(ctx, &workspace.ConversationMessage{
-		ID: stableConversationMessageID("matrix", conversation.ID, message.ID), ConversationID: conversation.ID,
-		OrganizationID: conversation.OrganizationID, Metadata: metadata,
-		SenderType: "human", SenderID: owner, Content: content, Attachments: files,
-		Source:          matrixThreadSource(origin.BotID, origin.RoomID),
-		SourceMessageID: message.ID, SourceThreadID: origin.RootEventID, Status: "completed", CreatedAt: message.Timestamp,
-	}, &workspace.ConversationOutboxEvent{
+	_, _, err = store.AppendConversationMessageWithOutbox(ctx, incoming, &workspace.ConversationOutboxEvent{
 		ID: eventID, EventType: workspace.OutboxConversationMessage, Payload: payload,
 	})
 	return err
+}
+
+func matrixOriginForTurn(conversation workspace.Conversation, channel string) (matrixConversationOrigin, bool) {
+	var origin matrixConversationOrigin
+	ok := channel == "matrix" && json.Unmarshal(conversation.Metadata, &origin) == nil &&
+		origin.RoomID != "" && origin.BotID != "" && origin.RootEventID != "" && origin.conversationID() == conversation.ID
+	return origin, ok
+}
+
+func matrixTurnHistory(ctx context.Context, store conversationTurnStore, conversation workspace.Conversation, messageID string) ([]workspace.ConversationMessage, string, error) {
+	const pageSize = 500
+	var history []workspace.ConversationMessage
+	var after int64
+	for {
+		page, err := store.ListConversationMessages(ctx, conversation.ID, after, pageSize)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, message := range page {
+			// Запись о доставке повторяет уже сохранённый ответ рантайма.
+			if message.SenderType == "human" || message.Source == "conversation_turn" {
+				history = append(history, message)
+			}
+			if message.ID == messageID {
+				return history, message.SourceMessageID, nil
+			}
+			after = message.Sequence
+		}
+		if len(page) < pageSize {
+			return nil, "", workspace.ErrNotFound
+		}
+	}
 }
 
 func matrixConfirmationOutboxID(conversationID string) string {

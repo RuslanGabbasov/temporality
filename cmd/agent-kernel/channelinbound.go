@@ -1457,10 +1457,13 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		}
 	}
 	defer releaseTurn()
+	origin, matrixThread := matrixOriginForTurn(conversation, channel)
 	// A retry after a crash may already have a durable response — deliver it
 	// instead of paying for another model call.
 	if response, found := l.findExistingTurnResponse(ctx, store, conversation.ID, messageID); found {
-		l.deliverChannelTurnResponse(ctx, conversation, row, channel, response)
+		if !matrixThread {
+			l.deliverChannelTurnResponse(ctx, conversation, row, channel, response)
+		}
 		_ = store.SetConversationMessageStatus(ctx, messageID, "completed")
 		return
 	}
@@ -1468,7 +1471,14 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		l.log.Warn("conversation turn processing mark", "conversation", conversation.ID, "error", err)
 		return
 	}
-	history, err := store.ListConversationMessages(ctx, conversation.ID, 0, 50)
+	var history []workspace.ConversationMessage
+	var matrixEventID string
+	var err error
+	if matrixThread {
+		history, matrixEventID, err = matrixTurnHistory(ctx, store, conversation, messageID)
+	} else {
+		history, err = store.ListConversationMessages(ctx, conversation.ID, 0, 50)
+	}
 	if err != nil {
 		_ = store.SetConversationMessageStatus(ctx, messageID, "retryable_failure")
 		l.log.Warn("conversation turn history", "conversation", conversation.ID, "error", err)
@@ -1479,7 +1489,17 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		directives = append(directives, conversationClarifyDirective)
 	}
 	tokenKey := conversationTokenStreamKey(conversation.ID, messageID)
+	var diagnostics *conversationTurnDiagnostics
+	if matrixThread {
+		diagnostics = &conversationTurnDiagnostics{TraceID: tokenKey}
+		ctx = context.WithValue(ctx, conversationTurnDiagnosticsKey{}, diagnostics)
+	}
+	started := time.Now()
+	l.log.Info("conversation turn started", "conversation", conversation.ID, "message", messageID, "trace", tokenKey)
 	answer, err := l.turn(ctx, conversation, history, tokenKey, directives)
+	if matrixThread && errors.Is(err, errConversationTurnPermanent) {
+		answer, err = matrixModelUnavailable, nil
+	}
 	if err != nil {
 		if errors.Is(err, errConversationTurnPermanent) {
 			// No retry can fix a missing/disabled lead — park the turn as
@@ -1497,6 +1517,15 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		_ = store.SetConversationMessageStatus(ctx, messageID, "retryable_failure")
 		return
 	}
+	var responseMetadata json.RawMessage
+	if diagnostics != nil {
+		diagnostics.LatencyMs = time.Since(started).Milliseconds()
+		responseMetadata, err = json.Marshal(diagnostics)
+		if err != nil {
+			_ = store.SetConversationMessageStatus(ctx, messageID, "retryable_failure")
+			return
+		}
+	}
 	var thread string
 	for i := len(history) - 1; i >= 0; i-- {
 		if history[i].SenderType == "human" && history[i].SourceThreadID != "" {
@@ -1508,10 +1537,20 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	if address == "" {
 		address = row.SenderRaw
 	}
-	deliveryPayload, err := json.Marshal(conversationMessagePayload{
+	eventID := "outbox-msg-" + stableConversationKey(channel, address, messageID)
+	payload := conversationMessagePayload{
 		Text: answer, Channel: channel, Address: address, Thread: thread,
 		SourceMessageID: messageID,
-	})
+	}
+	if matrixThread {
+		if matrixEventID == origin.RootEventID {
+			eventID = matrixConfirmationOutboxID(conversation.ID)
+		}
+		payload.Address, payload.Thread = origin.RoomID, origin.RootEventID
+		payload.MatrixBotID, payload.MatrixOwnerID = origin.BotID, conversation.OwnerID
+		payload.MatrixSender, payload.MatrixTransactionID = row.SenderRaw, eventID
+	}
+	deliveryPayload, err := json.Marshal(payload)
 	if err != nil {
 		_ = store.SetConversationMessageStatus(ctx, messageID, "retryable_failure")
 		return
@@ -1525,11 +1564,13 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		SenderID:        conversation.AgentID,
 		MessageType:     "text",
 		Content:         content,
+		Metadata:        responseMetadata,
 		Source:          "conversation_turn",
 		SourceMessageID: messageID,
+		SourceThreadID:  payload.Thread,
 		Status:          "completed",
 	}, &workspace.ConversationOutboxEvent{
-		ID:        "outbox-msg-" + stableConversationKey(channel, address, messageID),
+		ID:        eventID,
 		EventType: workspace.OutboxConversationMessage,
 		Payload:   deliveryPayload,
 	})
@@ -1625,7 +1666,29 @@ func (l *channelInboundLoop) redispatchStaleTurn(message workspace.ConversationM
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conversation, err := store.GetConversation(ctx, message.ConversationID)
-	if err != nil || conversation.AgentID == "" {
+	if err != nil {
+		return
+	}
+	if origin, ok := matrixOriginForTurn(conversation, l.driver.Type()); ok {
+		var metadata map[string]string
+		if json.Unmarshal(message.Metadata, &metadata) != nil || metadata["matrix_sender"] == "" ||
+			message.Source != matrixThreadSource(origin.BotID, origin.RoomID) || message.SourceThreadID != origin.RootEventID {
+			return
+		}
+		authorized, err := l.matrixSenderAuthorized(ctx, conversation.OwnerID, origin.RoomID, metadata["matrix_sender"])
+		if err != nil {
+			l.log.Warn("authorize Matrix turn recovery", "conversation", conversation.ID, "error", err)
+			return
+		}
+		if !authorized {
+			_ = store.SetConversationMessageStatus(ctx, message.ID, "failed")
+			return
+		}
+		row := workspace.InboundMessage{Channel: "matrix", Room: origin.RoomID, SenderRaw: metadata["matrix_sender"]}
+		go l.runChannelTurnByID(context.Background(), conversation, row, "matrix", message.ID, false)
+		return
+	}
+	if conversation.AgentID == "" {
 		return
 	}
 	channel, chatID, err := store.ConversationTransportSource(ctx, conversation.ID)

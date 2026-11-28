@@ -387,25 +387,12 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 		if botID != payload.MatrixBotID {
 			return outboxFailed, errors.New("matrix confirmation belongs to a different bot")
 		}
-		users, err := l.store.ListUsers(ctx)
+		authorized, err := l.matrixSenderAuthorized(ctx, payload.MatrixOwnerID, payload.Address, payload.MatrixSender)
 		if err != nil {
 			return outboxFailed, err
 		}
-		authorized := false
-		for _, user := range users {
-			if user.ID != payload.MatrixOwnerID {
-				continue
-			}
-			for _, channel := range user.Channels {
-				if channel.Type == "matrix" && channel.Enabled && channel.Address == payload.Address && channel.SenderID == payload.MatrixSender {
-					authorized = true
-					break
-				}
-			}
-			break
-		}
 		if !authorized {
-			return outboxFailed, errors.New("matrix confirmation owner no longer has access to the room")
+			return outboxFailed, errors.New("matrix conversation owner no longer has access to the room")
 		}
 	}
 	var receipt string
@@ -427,6 +414,26 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 	}
 	l.log.Info("conversation message delivered", "channel", payload.Channel, "chat", payload.Address)
 	return outboxDone, nil
+}
+
+// Проверяем сохранённую пару владельца и Matrix-отправителя по текущим настройкам.
+func (l *channelInboundLoop) matrixSenderAuthorized(ctx context.Context, owner, room, sender string) (bool, error) {
+	users, err := l.store.ListUsers(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, user := range users {
+		if user.ID != owner {
+			continue
+		}
+		for _, channel := range user.Channels {
+			if channel.Type == "matrix" && channel.Enabled && channel.Address == room && channel.SenderID == sender {
+				return true, nil
+			}
+		}
+		break
+	}
+	return false, nil
 }
 
 func (l *channelInboundLoop) sendMatrixTextWithTransaction(ctx context.Context, settings map[string]string, room, body, thread, txnID string) (string, error) {

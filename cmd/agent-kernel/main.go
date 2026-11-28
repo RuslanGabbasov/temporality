@@ -8487,6 +8487,9 @@ func main() {
 	// themselves so the delivery loop can find a live driver for any event.
 	outboxLoops := map[string]*channelInboundLoop{}
 	channelTurn := func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string, directives []string) (string, error) {
+		if diagnostics, ok := turnCtx.Value(conversationTurnDiagnosticsKey{}).(*conversationTurnDiagnostics); ok {
+			diagnostics.prices = costPrices
+		}
 		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey, directives...)
 	}
 	for _, driver := range agent.ChannelDrivers() {

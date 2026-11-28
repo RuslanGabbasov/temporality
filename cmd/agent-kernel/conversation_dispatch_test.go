@@ -119,23 +119,23 @@ func (s *fakeConversationInboundStore) AppendConversationMessage(_ context.Conte
 	list := s.messages[m.ConversationID]
 	for _, existing := range list {
 		if existing.Source == m.Source && existing.SourceMessageID == m.SourceMessageID && m.SourceMessageID != "" {
-			return existing, false, nil
+			return existing, true, nil
 		}
 	}
 	m.Sequence = int64(len(list) + 1)
 	list = append(list, *m)
 	s.messages[m.ConversationID] = list
-	return *m, true, nil
+	return *m, false, nil
 }
 
 func (s *fakeConversationInboundStore) AppendConversationMessageWithOutbox(_ context.Context, m *workspace.ConversationMessage, event *workspace.ConversationOutboxEvent) (workspace.ConversationMessage, bool, error) {
-	appended, inserted, err := s.AppendConversationMessage(context.Background(), m)
-	if err == nil && inserted && event != nil {
+	appended, duplicate, err := s.AppendConversationMessage(context.Background(), m)
+	if err == nil && !duplicate && event != nil {
 		s.mu.Lock()
 		s.outbox = append(s.outbox, event)
 		s.mu.Unlock()
 	}
-	return appended, inserted, err
+	return appended, duplicate, err
 }
 
 func (s *fakeConversationInboundStore) ListConversationMessages(_ context.Context, conversationID string, after int64, limit int) ([]workspace.ConversationMessage, error) {
@@ -683,4 +683,52 @@ func newOutboxTransportLoop(t *testing.T, server *httptest.Server, channel strin
 		sourceID: "src",
 		log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
+}
+
+func TestMatrixDirectTurnStaysInItsThread(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeConversationInboundStore()
+	loop := &channelInboundLoop{store: store, selfID: "@bot:hs", log: slog.Default()}
+	loop.turn = func(_ context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, trace string, _ []string) (string, error) {
+		require.NotEmpty(t, history)
+		require.Equal(t, conversationTokenStreamKey(conversation.ID, history[len(history)-1].ID), trace)
+		require.Empty(t, conversation.AgentID)
+		text := make([]string, 0, len(history))
+		for _, message := range history {
+			require.Equal(t, conversation.ID, message.ConversationID)
+			text = append(text, conversationMessageText(message.Content))
+		}
+		return "answer: " + strings.Join(text, " / "), nil
+	}
+
+	check := func(event, root, text, expected string, count int) {
+		t.Helper()
+		require.NoError(t, loop.acceptMatrixMessage(ctx, nil, agent.InboundMessage{
+			Channel: "matrix", ChatID: "!room:hs", Sender: "@human:hs", ID: event, SourceThreadID: root, Text: text,
+		}, "owner"))
+		if root == "" {
+			root = event
+		}
+		origin := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: root}
+		conversationID := origin.conversationID()
+		require.Eventually(t, func() bool {
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			messages := store.messages[conversationID]
+			return len(store.outbox) == count && len(messages) > 1 && messages[len(messages)-2].Status == "completed"
+		}, time.Second, time.Millisecond)
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		var payload conversationMessagePayload
+		require.NoError(t, json.Unmarshal(store.outbox[count-1].Payload, &payload))
+		require.Equal(t, expected, payload.Text)
+		require.Equal(t, root, payload.Thread)
+		require.Equal(t, origin.BotID, payload.MatrixBotID)
+		require.Equal(t, "@human:hs", payload.MatrixSender)
+		require.NotEmpty(t, payload.MatrixTransactionID)
+		require.Empty(t, store.tasks[conversationID])
+	}
+	check("$a", "", "hello A", "answer: hello A", 1)
+	check("$b", "", "hello B", "answer: hello B", 2)
+	check("$a2", "$a", "continue A", "answer: hello A / answer: hello A / continue A", 3)
 }
