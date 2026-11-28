@@ -351,6 +351,16 @@ const conversationMessageColumns = `id, organization_id, conversation_id, sequen
  sender_type, sender_id, message_type, content, attachments, source, source_message_id,
  source_thread_id, status, created_at, processed_at, metadata`
 
+// CanContinueMatrixTask проверяет, доставлен ли итог текущего запуска.
+func CanContinueMatrixTask(status string) bool {
+	switch status {
+	case "completed", "failed", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
 // ReserveMatrixConversationTask сохраняет задачу и её привязку одной транзакцией перед запуском исполнителя.
 func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation Conversation, originMessageID string, task Task, runID, amendRunID string) error {
 	tx, err := s.pool.Begin(ctx)
@@ -383,13 +393,13 @@ func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation 
 			return ErrConflict
 		}
 		if existingRunID != runID {
-			if amendRunID == "" || existingRunID != amendRunID || status != "completed" {
+			if amendRunID == "" || existingRunID != amendRunID || !CanContinueMatrixTask(status) {
 				return ErrConflict
 			}
 			// Смена запуска сохраняет одну задачу и проверяет её последнюю привязку под блокировкой.
 			tag, err := tx.Exec(ctx, `UPDATE conversation_task SET run_id=$3, status='starting', completed_at=NULL
-				WHERE conversation_id=$1 AND task_id=$2 AND run_id=$4 AND status='completed'`,
-				conversation.ID, task.ID, runID, amendRunID)
+				WHERE conversation_id=$1 AND task_id=$2 AND run_id=$4 AND status=$5`,
+				conversation.ID, task.ID, runID, amendRunID, status)
 			if err != nil {
 				return err
 			}
@@ -426,6 +436,14 @@ func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation 
 func (s *Store) ActivateMatrixConversationTask(ctx context.Context, conversationID, taskID, runID string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE conversation_task SET status='active'
 		WHERE conversation_id=$1 AND task_id=$2 AND run_id=$3 AND status='starting'`, conversationID, taskID, runID)
+	return err
+}
+
+// FinishMatrixConversationTask обновляет статус только у текущего запуска треда.
+func (s *Store) FinishMatrixConversationTask(ctx context.Context, conversationID, taskID, runID, status string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE conversation_task SET status=$4, completed_at=now()
+		WHERE conversation_id=$1 AND task_id=$2 AND run_id=$3 AND status IN ('starting','active')`,
+		conversationID, taskID, runID, status)
 	return err
 }
 

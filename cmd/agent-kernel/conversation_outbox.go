@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
@@ -28,6 +29,7 @@ type conversationTurnStore interface {
 	AppendConversationMessageWithOutbox(context.Context, *workspace.ConversationMessage, *workspace.ConversationOutboxEvent) (workspace.ConversationMessage, bool, error)
 	SetConversationMessageStatus(context.Context, string, string) error
 	LinkConversationTask(context.Context, string, string, string, string, string, string) error
+	FinishMatrixConversationTask(context.Context, string, string, string, string) error
 	FindConversationTaskByRunID(context.Context, string) (workspace.ConversationTask, error)
 	ListConversationTasks(context.Context, string) ([]workspace.ConversationTask, error)
 	AttachConversationLead(context.Context, string, string, string) error
@@ -271,18 +273,28 @@ func (l *channelInboundLoop) deliverMatrixTaskResult(ctx context.Context, payloa
 		taskStatus = "cancelled"
 		run.Answer = "Задача отменена."
 	case "completed", "turn_limit", "time_limit", "token_limit", "budget_limit":
-		// Temporal может уже завершить workflow, пока чтение результата ещё требует повтора.
-		if run.Answer == "" {
-			return outboxRetrySoon, nil
-		}
 	default:
-		return outboxDone, nil
+		taskStatus = "failed"
+	}
+	// Пустой итог завершённого запуска тоже доставляем в тред.
+	if strings.TrimSpace(run.Answer) == "" {
+		if taskStatus == "completed" {
+			run.Answer = "Запуск завершился без итогового ответа."
+		} else {
+			run.Answer = "Запуск завершился с ошибкой без итогового ответа."
+		}
+		taskStatus = "failed"
+	} else if taskStatus == "failed" {
+		run.Answer = "Запуск завершился с ошибкой.\n\n" + run.Answer
 	}
 	store, ok := l.store.(conversationTurnStore)
 	if !ok {
 		return outboxFailed, errors.New("matrix task result requires a conversation store")
 	}
 	task, err := store.FindConversationTaskByRunID(ctx, payload.RunID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return outboxDone, nil
+	}
 	if err != nil {
 		return outboxFailed, err
 	}
@@ -318,7 +330,7 @@ func (l *channelInboundLoop) deliverMatrixTaskResult(ctx context.Context, payloa
 		return step, err
 	}
 	if task.Status != taskStatus {
-		if err := store.LinkConversationTask(ctx, task.ConversationID, task.OriginMessageID, task.TaskID, task.RunID, task.ProjectID, taskStatus); err != nil {
+		if err := store.FinishMatrixConversationTask(ctx, task.ConversationID, task.TaskID, task.RunID, taskStatus); err != nil {
 			return outboxFailed, err
 		}
 	}

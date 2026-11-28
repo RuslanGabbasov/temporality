@@ -72,11 +72,11 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 				return "", false, err
 			}
 			amendRunID = saved.AmendRunID
-		} else if link.Status == "completed" {
+		} else if workspace.CanContinueMatrixTask(link.Status) {
 			amendRunID = link.RunID
 		}
 		if amendRunID == "" {
-			return "Продолжение доступно после успешного завершения задачи и доставки её итога.", false, nil
+			return "Продолжение доступно после доставки итога предыдущего запуска.", false, nil
 		}
 		previous, err = r.ws.GetRun(ctx, amendRunID)
 		if err != nil {
@@ -84,9 +84,6 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 		}
 		if previous.TaskID != taskID || previous.ProjectID != project.ID {
 			return "", false, workspace.ErrConflict
-		}
-		if previous.Status != "completed" {
-			return "Продолжение доступно после успешного завершения задачи.", false, nil
 		}
 		originalTask, err = r.ws.GetTask(ctx, taskID)
 		if err != nil {
@@ -178,6 +175,9 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	if amendRunID != "" {
 		title = originalTask.Title
 		prompt = amendmentPrompt(originalTask, previous, request)
+		if previous.Status != "completed" || strings.TrimSpace(previous.Answer) == "" {
+			prompt += "\nThe earlier attempt may have left partial work. Verify the current state before resuming or repeating any action."
+		}
 	}
 	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
 	applyAgentConfig(ctx, r.ws, cfg, &input)

@@ -3789,8 +3789,8 @@ func main() {
 		previousStatus := run.Status
 		run.Status = workflowStatusName(response.WorkflowExecutionInfo.Status)
 		if response.WorkflowExecutionInfo.Status != enums.WORKFLOW_EXECUTION_STATUS_COMPLETED {
-			// Карточка задачи читает сохранённый статус, поэтому фиксируем подтверждённую Temporal отмену.
-			if run.Status == "cancelled" && previousStatus != run.Status {
+			// Продолжение читает сохранённый итог предыдущего запуска.
+			if (run.Status == "cancelled" || run.Status == "failed") && previousStatus != run.Status {
 				_ = ws.UpdateRunStatus(ctx, run.ID, run.Status, run.Answer, run.Turns, run.Error)
 			}
 			return run, nil
@@ -3803,6 +3803,10 @@ func main() {
 			return run, temporalRPCDeadlineError(gErr)
 		}
 		if gErr != nil {
+			// Matrix отличает пустой итог от временной ошибки чтения результата.
+			if run.ExecContext["conversation_id"] != nil {
+				return run, gErr
+			}
 			return run, nil
 		}
 		run.Answer = result.Answer

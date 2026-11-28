@@ -199,6 +199,17 @@ func (s *fakeConversationInboundStore) LinkConversationTask(_ context.Context, c
 	return nil
 }
 
+func (s *fakeConversationInboundStore) FinishMatrixConversationTask(_ context.Context, conversationID, taskID, runID, status string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, task := range s.tasks[conversationID] {
+		if task.TaskID == taskID && task.RunID == runID && (task.Status == "starting" || task.Status == "active") {
+			s.tasks[conversationID][i].Status = status
+		}
+	}
+	return nil
+}
+
 func (s *fakeConversationInboundStore) FindConversationTaskByRunID(_ context.Context, runID string) (workspace.ConversationTask, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -632,6 +643,21 @@ func TestOutboxLoopRunAnswerDeliversAndRecordsConversationResult(t *testing.T) {
 }
 
 func TestMatrixTaskResultStaysInOriginThreadOnRetry(t *testing.T) {
+	for _, tc := range []struct {
+		status, answer, wantStatus, wantAnswer string
+	}{
+		{"cancelled", "", "cancelled", "Задача отменена."},
+		{"failed", "", "failed", "Запуск завершился с ошибкой без итогового ответа."},
+		{"failed", "Исчерпана очередь", "failed", "Запуск завершился с ошибкой.\n\nИсчерпана очередь"},
+		{"completed", " \n", "failed", "Запуск завершился без итогового ответа."},
+	} {
+		t.Run(tc.wantAnswer, func(t *testing.T) {
+			checkMatrixTaskResultStaysInOriginThreadOnRetry(t, tc.status, tc.answer, tc.wantStatus, tc.wantAnswer)
+		})
+	}
+}
+
+func checkMatrixTaskResultStaysInOriginThreadOnRetry(t *testing.T, status, answer, wantStatus, wantAnswer string) {
 	ctx := context.Background()
 	var sent testSink
 	thread := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$a"}
@@ -686,22 +712,21 @@ func TestMatrixTaskResultStaysInOriginThreadOnRetry(t *testing.T) {
 	require.Equal(t, []string{otherRun.Answer}, sent.all())
 	require.Empty(t, store.messages[id])
 
-	run.Status = "cancelled"
-	const cancelledAnswer = "Задача отменена."
+	run.Status, run.Answer = status, answer
 	// Повтор после успешного запроса к Matrix должен использовать тот же ID транзакции.
 	for range 2 {
 		step, err := transport.deliverMatrixTaskResult(ctx, payload)
 		require.NoError(t, err)
 		require.Equal(t, outboxDone, step)
 	}
-	require.Equal(t, []string{otherRun.Answer, cancelledAnswer}, sent.all())
-	require.Equal(t, "cancelled", store.tasks[id][0].Status)
+	require.Equal(t, []string{otherRun.Answer, wantAnswer}, sent.all())
+	require.Equal(t, wantStatus, store.tasks[id][0].Status)
 	require.Equal(t, "completed", store.tasks[other.conversationID()][0].Status)
 	messages, err := store.ListConversationMessages(ctx, id, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	require.Equal(t, "task_result", messages[0].Source)
-	require.Equal(t, cancelledAnswer, conversationMessageText(messages[0].Content))
+	require.Equal(t, wantAnswer, conversationMessageText(messages[0].Content))
 	require.Equal(t, thread.RootEventID, messages[1].SourceThreadID)
 	otherMessages, err := store.ListConversationMessages(ctx, other.conversationID(), 0, 10)
 	require.NoError(t, err)

@@ -105,7 +105,7 @@ func TestMatrixConversationTaskContinuationLive(t *testing.T) {
 	require.NoError(t, store.CreateConversation(ctx, &conversation))
 	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation WHERE id=$1`, conversation.ID) }()
 
-	for _, id := range []string{key + "-root", key + "-amend", key + "-other"} {
+	for _, id := range []string{key + "-root", key + "-amend", key + "-other", key + "-retry"} {
 		_, _, err := store.AppendConversationMessage(ctx, &ConversationMessage{
 			ID: id, ConversationID: conversation.ID, SenderType: "human", SenderID: conversation.OwnerID,
 			MessageType: "text", Source: "matrix", SourceMessageID: id,
@@ -123,14 +123,25 @@ func TestMatrixConversationTaskContinuationLive(t *testing.T) {
 	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-amend", task, next, first))
 	require.ErrorIs(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-other", task, key+"-run-3", first), ErrConflict)
 	require.NoError(t, store.ActivateMatrixConversationTask(ctx, conversation.ID, task.ID, next))
+	// Ошибка и отмена допускают новый запуск, а запоздалый итог старого не меняет привязку.
+	cancelled, resumed := key+"-run-3", key+"-run-4"
+	require.NoError(t, store.FinishMatrixConversationTask(ctx, conversation.ID, task.ID, next, "failed"))
+	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-other", task, cancelled, next))
+	require.NoError(t, store.ActivateMatrixConversationTask(ctx, conversation.ID, task.ID, cancelled))
+	require.NoError(t, store.FinishMatrixConversationTask(ctx, conversation.ID, task.ID, cancelled, "cancelled"))
+	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-retry", task, resumed, cancelled))
+	require.NoError(t, store.ActivateMatrixConversationTask(ctx, conversation.ID, task.ID, resumed))
+	require.NoError(t, store.FinishMatrixConversationTask(ctx, conversation.ID, task.ID, cancelled, "cancelled"))
 	links, err := store.ListConversationTasks(ctx, conversation.ID)
 	require.NoError(t, err)
 	require.Len(t, links, 1)
 	require.Equal(t, task.ID, links[0].TaskID)
-	require.Equal(t, next, links[0].RunID)
+	require.Equal(t, resumed, links[0].RunID)
 	require.Equal(t, "active", links[0].Status)
 	messages, err := store.ListConversationMessages(ctx, conversation.ID, 0, 10)
 	require.NoError(t, err)
-	require.Len(t, messages, 3)
+	require.Len(t, messages, 4)
 	require.Contains(t, string(messages[1].Metadata), first)
+	require.Contains(t, string(messages[2].Metadata), next)
+	require.Contains(t, string(messages[3].Metadata), cancelled)
 }
