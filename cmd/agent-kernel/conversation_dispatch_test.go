@@ -889,3 +889,62 @@ func TestMatrixTaskAmendmentSignalsOnlyItsRunningTask(t *testing.T) {
 	require.Equal(t, "task-a", tasks[0].TaskID)
 	require.Equal(t, "run-a", tasks[0].RunID)
 }
+
+func TestMatrixTaskStatusUsesOnlyItsThread(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeConversationInboundStore()
+	store.runs = map[string]workspace.Run{
+		"run-a": {TaskID: "task-a", ProjectID: "project", Status: "running"},
+		"run-b": {TaskID: "task-b", ProjectID: "project", Status: "completed"},
+	}
+	loop := &channelInboundLoop{
+		store: store, selfID: "@bot:hs", log: slog.Default(),
+		turn: func(_ context.Context, _ workspace.Conversation, _ []workspace.ConversationMessage, _ string, directives []string) (string, error) {
+			for _, directive := range directives {
+				if directive == matrixTaskStatusDirective {
+					return matrixTaskStatus, nil
+				}
+			}
+			return "Обычный ответ Lead", nil
+		},
+	}
+	send := func(event, root, body, expected string, count int) {
+		t.Helper()
+		require.NoError(t, loop.acceptMatrixMessage(ctx, nil, agent.InboundMessage{
+			Channel: "matrix", ChatID: "!room:hs", Sender: "@human:hs", ID: event, SourceThreadID: root, Text: body,
+		}, "owner"))
+		if root == "" {
+			root = event
+		}
+		origin := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: root}
+		messageID := stableConversationMessageID("matrix", origin.conversationID(), event)
+		require.Eventually(t, func() bool {
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			messages := store.messages[origin.conversationID()]
+			return len(messages) >= 2 && messages[len(messages)-2].ID == messageID && messages[len(messages)-2].Status == "completed"
+		}, time.Second, time.Millisecond)
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		require.Len(t, store.outbox, count)
+		require.Equal(t, workspace.OutboxConversationMessage, store.outbox[count-1].EventType)
+		var payload conversationMessagePayload
+		require.NoError(t, json.Unmarshal(store.outbox[count-1].Payload, &payload))
+		require.Equal(t, root, payload.Thread)
+		require.Equal(t, expected, payload.Text)
+	}
+	send("$a", "", "Задача A", "Обычный ответ Lead", 1)
+	send("$b", "", "Задача B", "Обычный ответ Lead", 2)
+	first := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: "$a"}
+	second := first
+	second.RootEventID = "$b"
+	require.NoError(t, store.LinkConversationTask(ctx, first.conversationID(), "origin-a", "task-a", "run-a", "project", "active"))
+	require.NoError(t, store.LinkConversationTask(ctx, second.conversationID(), "origin-b", "task-b", "run-b", "project", "completed"))
+	send("$a2", "$a", "Какой статус?", "Статус задачи task-a: running.", 3)
+	send("$b2", "$b", "Какой статус?", "Статус задачи task-b: completed.", 4)
+
+	// Открытый вопрос A сохраняет обычную обработку реплики в A.
+	store.requests = []workspace.HumanRequest{{RunID: "run-a", ProjectID: "project", Status: "open"}}
+	send("$a3", "$a", "Какой статус?", "Обычный ответ Lead", 5)
+	send("$b3", "$b", "Какой статус?", "Статус задачи task-b: completed.", 6)
+}

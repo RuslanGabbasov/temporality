@@ -1327,7 +1327,9 @@ const channelTurnTimeout = 8 * time.Minute
 const conversationClarifyDirective = "The message is ambiguous. Reply with ONE short clarifying question in the user's language. Do not start any work, do not guess."
 
 const matrixTaskAmendment = "TASK_AMENDMENT"
-const matrixTaskAmendmentDirective = "A worker is currently running the task in this Matrix thread. If the latest user message adds or changes requirements for that task or its result, reply with exactly TASK_AMENDMENT. For status questions, cancellation, general discussion or requests for separate work, answer normally. Ask a short clarification if the intent is unclear."
+const matrixTaskAmendmentDirective = "A worker is currently running the task in this Matrix thread. If the latest user message adds or changes requirements for that task or its result, reply with exactly TASK_AMENDMENT. For cancellation, general discussion or requests for separate work, answer normally. Ask a short clarification if the intent is unclear."
+const matrixTaskStatus = "TASK_STATUS"
+const matrixTaskStatusDirective = "If the latest user message asks for the status or progress of the task in this Matrix thread (for example, «Какой статус?»), reply with exactly TASK_STATUS so the runtime can read the run. For other intents, follow the usual instructions."
 
 // dispatchConversationMessage routes an identified plain message into the
 // conversation runtime when the talk carries a bound lead agent (docs/
@@ -1498,6 +1500,7 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	tokenKey := conversationTokenStreamKey(conversation.ID, messageID)
 	var diagnostics *conversationTurnDiagnostics
 	var amendmentTask workspace.ConversationTask
+	var statusTask workspace.ConversationTask
 	if matrixThread {
 		diagnostics = &conversationTurnDiagnostics{TraceID: tokenKey}
 		ctx = context.WithValue(ctx, conversationTurnDiagnosticsKey{}, diagnostics)
@@ -1505,9 +1508,15 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 			current := history[len(history)-1]
 			if current.ID == messageID && current.SenderType == "human" && current.SenderID == conversation.OwnerID &&
 				strings.TrimSpace(conversationMessageText(current.Content)) != "" {
-				amendmentTask, err = l.matrixAmendmentTask(ctx, store, conversation.ID)
-				if err == nil && amendmentTask.RunID != "" {
-					directives = append(directives, matrixTaskAmendmentDirective)
+				statusTask, err = l.matrixStatusTask(ctx, store, conversation.ID)
+				if err == nil {
+					amendmentTask, err = l.matrixAmendmentTask(ctx, store, conversation.ID)
+					if amendmentTask.RunID != "" {
+						directives = append(directives, matrixTaskAmendmentDirective)
+					}
+					if statusTask.RunID != "" {
+						directives = append(directives, matrixTaskStatusDirective)
+					}
 				}
 			}
 		}
@@ -1517,6 +1526,9 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	var answer string
 	if err == nil {
 		answer, err = l.turn(ctx, conversation, history, tokenKey, directives)
+	}
+	if err == nil && statusTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskStatus {
+		answer, err = l.matrixTaskStatusAnswer(ctx, statusTask)
 	}
 	if err == nil && amendmentTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskAmendment {
 		var currentTask workspace.ConversationTask
@@ -1624,6 +1636,61 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	l.deliverChannelTurnRowAnswered(ctx, row)
 }
 
+func (l *channelInboundLoop) matrixStatusTask(ctx context.Context, store conversationTurnStore, conversationID string) (workspace.ConversationTask, error) {
+	tasks, err := store.ListConversationTasks(ctx, conversationID)
+	if err != nil || len(tasks) == 0 {
+		return workspace.ConversationTask{}, err
+	}
+	// Берём последнюю связь этого треда, включая завершённую задачу.
+	task := tasks[0]
+	if task.RunID == "" || task.ProjectID == "" {
+		return workspace.ConversationTask{}, nil
+	}
+	open, err := l.matrixTaskHasOpenQuestion(ctx, task)
+	if err != nil || open {
+		return workspace.ConversationTask{}, err
+	}
+	return task, nil
+}
+
+func (l *channelInboundLoop) matrixTaskStatusAnswer(ctx context.Context, task workspace.ConversationTask) (string, error) {
+	open, err := l.matrixTaskHasOpenQuestion(ctx, task)
+	if err != nil {
+		return "", err
+	}
+	if open {
+		return "В этом треде появился открытый вопрос. Ответьте на него, чтобы продолжить.", nil
+	}
+	run, err := l.currentRun(ctx, task.ProjectID, task.RunID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return "Статус запуска в этом треде недоступен.", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if run.TaskID != task.TaskID || run.ProjectID != task.ProjectID {
+		return "Статус запуска в этом треде недоступен.", nil
+	}
+	status := run.Status
+	if status == "" {
+		status = "running"
+	}
+	return fmt.Sprintf("Статус задачи %s: %s.", task.TaskID, status), nil
+}
+
+func (l *channelInboundLoop) matrixTaskHasOpenQuestion(ctx context.Context, task workspace.ConversationTask) (bool, error) {
+	requests, err := l.store.ListHumanRequests(ctx, task.ProjectID, "", "", true)
+	if err != nil {
+		return false, err
+	}
+	for _, request := range requests {
+		if request.RunID == task.RunID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (l *channelInboundLoop) matrixAmendmentTask(ctx context.Context, store conversationTurnStore, conversationID string) (workspace.ConversationTask, error) {
 	if l.note == nil {
 		return workspace.ConversationTask{}, nil
@@ -1647,14 +1714,9 @@ func (l *channelInboundLoop) matrixAmendmentTask(ctx context.Context, store conv
 			continue
 		}
 		// Открытый вопрос запуска имеет приоритет перед дополнением.
-		requests, err := l.store.ListHumanRequests(ctx, task.ProjectID, "", "", true)
-		if err != nil {
+		open, err := l.matrixTaskHasOpenQuestion(ctx, task)
+		if err != nil || open {
 			return workspace.ConversationTask{}, err
-		}
-		for _, request := range requests {
-			if request.RunID == task.RunID {
-				return workspace.ConversationTask{}, nil
-			}
 		}
 		return task, nil
 	}
