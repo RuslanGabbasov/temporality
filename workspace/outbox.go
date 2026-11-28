@@ -40,6 +40,17 @@ const (
 const outboxColumns = `id, organization_id, conversation_id, event_type, payload, status, attempts,
 last_error, created_at, delivered_at, next_attempt_at`
 
+// ConversationOutboxStatus возвращает состояние доставки для диагностики разговора.
+func (s *Store) ConversationOutboxStatus(ctx context.Context, conversationID, eventID string) (string, error) {
+	var status string
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE((SELECT status FROM conversation_outbox WHERE conversation_id=$1 AND id=$2), '')`,
+		conversationID, eventID).Scan(&status)
+	if err == nil && status == "" {
+		err = ErrNotFound
+	}
+	return status, err
+}
+
 func scanOutboxEvent(scanner interface{ Scan(...any) error }) (ConversationOutboxEvent, error) {
 	var e ConversationOutboxEvent
 	var delivered *time.Time

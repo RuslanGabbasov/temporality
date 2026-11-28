@@ -312,9 +312,10 @@ func matrixKind(message InboundMessage) matrixMessageKind {
 // sees what arrived. Captioned files and plain texts never merge.
 func coalesceMatrixBatch(messages []InboundMessage) []InboundMessage {
 	type slot struct{ anchors, bare []int }
-	groups := map[[2]string]*slot{}
+	// Вложения объединяются только внутри одного маршрута и автора.
+	groups := map[[4]string]*slot{}
 	for i, message := range messages {
-		key := [2]string{message.ChatID, message.Sender}
+		key := [4]string{message.ChatID, message.Sender, message.SourceThreadID, message.ReplyTo}
 		s := groups[key]
 		if s == nil {
 			s = &slot{}
@@ -328,8 +329,11 @@ func coalesceMatrixBatch(messages []InboundMessage) []InboundMessage {
 		}
 	}
 	absorb := map[int][]int{}
-	var orphanBare []int
 	for _, s := range groups {
+		if len(s.anchors) == 0 && len(s.bare) > 1 {
+			absorb[s.bare[0]] = s.bare[1:]
+			continue
+		}
 		for _, bi := range s.bare {
 			target, best := -1, len(messages)+1
 			for _, ai := range s.anchors {
@@ -343,14 +347,8 @@ func coalesceMatrixBatch(messages []InboundMessage) []InboundMessage {
 			}
 			if target >= 0 {
 				absorb[target] = append(absorb[target], bi)
-			} else {
-				orphanBare = append(orphanBare, bi)
 			}
 		}
-	}
-	sort.Ints(orphanBare)
-	if len(orphanBare) > 1 {
-		absorb[orphanBare[0]] = append(absorb[orphanBare[0]], orphanBare[1:]...)
 	}
 	if len(absorb) == 0 {
 		return messages

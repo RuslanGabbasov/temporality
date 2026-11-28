@@ -21,6 +21,114 @@ type conversationIngressStore interface {
 	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
 }
 
+const matrixDemoConfirmation = "Обращение принято. Это промежуточный демонстрационный режим: обработка задачи пока не запускается."
+
+type matrixConversationOrigin struct {
+	RoomID      string `json:"matrix_room_id"`
+	BotID       string `json:"matrix_bot_id"`
+	RootEventID string `json:"root_event_id"`
+}
+
+func (o matrixConversationOrigin) conversationID() string {
+	return stableConversationID("matrix", stableConversationKey(o.BotID, o.RoomID, o.RootEventID))
+}
+
+func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages []agent.InboundMessage, settings map[string]string, asks []agent.PendingAsk, users []agent.UserChats, senders []agent.UserSenderChannels) bool {
+	answered := make(map[string]bool)
+	for _, message := range messages {
+		if message.Sender == "" || message.Sender == l.selfID {
+			continue
+		}
+		owner, _, disabled := agent.IdentifyInboundSender(message, senders)
+		if message.Encrypted || owner == "" || disabled {
+			l.handleIntake(ctx, message, settings, senders)
+			continue
+		}
+		// Старый вопрос принимает только обычный Reply на сохранённое событие вопроса.
+		if message.SourceThreadID != "" {
+			continue
+		}
+		if message.ReplyTo != "" {
+			var exact []agent.PendingAsk
+			for _, ask := range asks {
+				if !answered[ask.RequestID] && ask.UserID == owner && ask.SourceMessageRef == message.ReplyTo {
+					exact = append(exact, ask)
+				}
+			}
+			for _, reply := range agent.MatchChannelReplies([]agent.InboundMessage{message}, exact, users, l.selfID) {
+				if l.routeReply(ctx, settings, reply) {
+					answered[reply.Ask.RequestID] = true
+				}
+			}
+			continue
+		}
+		if err := l.acceptMatrixRoot(ctx, message, owner); err != nil {
+			l.log.Warn("matrix conversation persistence", "message", message.ID, "error", err)
+			return false
+		}
+	}
+	return true
+}
+
+func (l *channelInboundLoop) acceptMatrixRoot(ctx context.Context, message agent.InboundMessage, owner string) error {
+	store, ok := l.store.(interface {
+		CreateConversation(context.Context, *workspace.Conversation) error
+		GetConversation(context.Context, string) (workspace.Conversation, error)
+		AppendConversationMessageWithOutbox(context.Context, *workspace.ConversationMessage, *workspace.ConversationOutboxEvent) (workspace.ConversationMessage, bool, error)
+	})
+	if !ok || message.ID == "" || message.ChatID == "" || l.selfID == "" {
+		return errors.New("matrix conversation requires durable storage and stable transport identity")
+	}
+	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: message.ID}
+	metadata, err := json.Marshal(origin)
+	if err != nil {
+		return err
+	}
+	conversation := &workspace.Conversation{ID: origin.conversationID(), OwnerID: owner, Metadata: metadata}
+	if err := store.CreateConversation(ctx, conversation); err != nil {
+		if !errors.Is(err, workspace.ErrConflict) {
+			return err
+		}
+		existing, err := store.GetConversation(ctx, conversation.ID)
+		if err != nil {
+			return err
+		}
+		var saved matrixConversationOrigin
+		if existing.OwnerID != owner || json.Unmarshal(existing.Metadata, &saved) != nil || saved != origin {
+			return nil
+		}
+	}
+	content, err := json.Marshal(map[string]string{"text": message.Text})
+	if err != nil {
+		return err
+	}
+	files, err := json.Marshal(message.Files)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(conversationMessagePayload{
+		Text: matrixDemoConfirmation, Channel: "matrix", Address: message.ChatID, Thread: message.ID,
+		MatrixBotID: origin.BotID, MatrixOwnerID: owner, MatrixSender: message.Sender,
+	})
+	if err != nil {
+		return err
+	}
+	// Сообщение и обещание доставки сохраняются одной транзакцией.
+	_, _, err = store.AppendConversationMessageWithOutbox(ctx, &workspace.ConversationMessage{
+		ID: stableConversationMessageID("matrix", conversation.ID, message.ID), ConversationID: conversation.ID,
+		SenderType: "human", SenderID: owner, Content: content, Attachments: files,
+		Source:          "matrix_thread:" + stableConversationKey(origin.BotID, origin.RoomID),
+		SourceMessageID: message.ID, SourceThreadID: message.ID, Status: "completed", CreatedAt: message.Timestamp,
+	}, &workspace.ConversationOutboxEvent{
+		ID: matrixConfirmationOutboxID(conversation.ID), EventType: workspace.OutboxConversationMessage, Payload: payload,
+	})
+	return err
+}
+
+func matrixConfirmationOutboxID(conversationID string) string {
+	return "matrix-confirmation-" + conversationID
+}
+
 // persistChannelMessage puts a normalized channel event in the durable
 // conversation log before routing or side effects. The source room mapping
 // keeps one conversation per registered transport chat; message event IDs

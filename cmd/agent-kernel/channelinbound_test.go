@@ -399,7 +399,7 @@ func matrixHomeServer(t *testing.T, sinceParam *string) *httptest.Server {
 					"rooms": map[string]any{"join": map[string]any{
 						"!r1:hs": map[string]any{"timeline": map[string]any{"events": []any{
 							map[string]any{"type": "m.room.message", "sender": "@bot:hs", "origin_server_ts": askedAt.Add(-time.Minute).UnixMilli(), "content": map[string]any{"msgtype": "m.text", "body": "Temporality: an agent is waiting for your answer"}},
-							map[string]any{"type": "m.room.message", "sender": "@human:hs", "origin_server_ts": askedAt.UnixMilli(), "content": map[string]any{"msgtype": "m.text", "body": "yes, deploy"}},
+							map[string]any{"type": "m.room.message", "event_id": "$reply", "sender": "@human:hs", "origin_server_ts": askedAt.UnixMilli(), "content": map[string]any{"msgtype": "m.text", "body": "yes, deploy", "m.relates_to": map[string]any{"m.in_reply_to": map[string]string{"event_id": "$question"}}}},
 						}}},
 					}},
 				})
@@ -450,11 +450,11 @@ func TestChannelInboundCycleRoutesReplyIntoRun(t *testing.T) {
 	store := &fakeInboundStore{
 		requests: []workspace.HumanRequest{{
 			ID: "run/turn/02/call_x", RunID: "run", ProjectID: "proj", ResolvedUser: "u1",
-			Channel: "matrix", Status: "delivered", Question: "Deploy?",
+			Channel: "matrix", SourceMessageRef: "$question", Status: "delivered", Question: "Deploy?",
 			CreatedAt: time.Now().Add(-5 * time.Minute),
 		}},
 		users: []workspace.User{{
-			ID: "u1", Name: "Human", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", Enabled: true}},
+			ID: "u1", Name: "Human", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}},
 		}},
 	}
 	sig := &recordedSignal{}
@@ -531,7 +531,7 @@ func TestChannelInboundSkipsWebDeliveredAsks(t *testing.T) {
 			ID: "op", RunID: "run", ProjectID: "proj", ResolvedUser: "u1",
 			Channel: "web", Status: "delivered", CreatedAt: time.Now().Add(-time.Minute),
 		}},
-		users: []workspace.User{{ID: "u1", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", Enabled: true}}}},
+		users: []workspace.User{{ID: "u1", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}}}},
 	}
 	sig := &recordedSignal{}
 	loop := newInboundLoop(t, matrixHomeServer(t, nil), store, sig)
@@ -547,9 +547,9 @@ func TestChannelInboundKeepsRowOpenWhenSignalFails(t *testing.T) {
 	store := &fakeInboundStore{
 		requests: []workspace.HumanRequest{{
 			ID: "op", RunID: "run", ProjectID: "proj", ResolvedUser: "u1",
-			Channel: "matrix", Status: "delivered", CreatedAt: time.Now().Add(-time.Minute),
+			Channel: "matrix", SourceMessageRef: "$question", Status: "delivered", CreatedAt: time.Now().Add(-time.Minute),
 		}},
-		users: []workspace.User{{ID: "u1", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", Enabled: true}}}},
+		users: []workspace.User{{ID: "u1", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}}}},
 	}
 	sig := &recordedSignal{err: fmt.Errorf("temporal unavailable")}
 	loop := newInboundLoop(t, matrixHomeServer(t, nil), store, sig)
@@ -561,22 +561,15 @@ func TestChannelInboundKeepsRowOpenWhenSignalFails(t *testing.T) {
 	}
 }
 
-// TestChannelInboundZombieAskClosesAndFallsThroughToIntake: a reply matched to
-// an ask whose workflow is already gone must not die silently — the zombie row
-// is closed (or it would swallow every later message of the chat), the sender
-// is told the question is dead, and the message re-enters intake as a fresh
-// one. This is the “bot went quiet for one user while others get answers”
-// incident: a rebuild left the ask row open, and each new message matched it,
-// hit a dead workflow and vanished.
-func TestChannelInboundZombieAskClosesAndFallsThroughToIntake(t *testing.T) {
+func TestChannelInboundZombieAskClosesWithoutFallingThroughToIntake(t *testing.T) {
 	var sent testSink
 	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
-		matrixTextEvent("$m5", "!r1:hs", "@human:hs", "да, деплой"),
+		matrixReplyEvent("$m5", "!r1:hs", "@human:hs", "да, деплой", "$question"),
 	}, &sent)
 	store := &fakeInboundStore{
 		requests: []workspace.HumanRequest{{
 			ID: "op", RunID: "run", ProjectID: "proj", ResolvedUser: "u1",
-			Channel: "matrix", Status: "delivered", CreatedAt: time.Now().Add(-time.Minute),
+			Channel: "matrix", SourceMessageRef: "$question", Status: "delivered", CreatedAt: time.Now().Add(-time.Minute),
 		}},
 		users: []workspace.User{{
 			ID: "u1", Name: "Human",
@@ -601,8 +594,8 @@ func TestChannelInboundZombieAskClosesAndFallsThroughToIntake(t *testing.T) {
 	if len(store.answered) != 0 {
 		t.Fatalf("zombie ask must not be answered: %+v", store.answered)
 	}
-	if intake.count() != 1 || intake.messages[0].ID != "$m5" {
-		t.Fatalf("message must re-enter intake, calls: %v", intake.messages)
+	if intake.count() != 0 {
+		t.Fatalf("reply must stay out of intake, calls: %v", intake.messages)
 	}
 	if sent.len() != 1 || !strings.Contains(sent.item(0), "Temporality") {
 		t.Fatalf("expected one ask-dead notice, got %v", sent.all())
@@ -622,13 +615,13 @@ func TestChannelInboundTeamAskMatchesAnyMember(t *testing.T) {
 			CreatedAt: askedAt.Add(-time.Minute),
 		}},
 		deliveries: []workspace.HumanRequestDelivery{
-			{RequestID: "team-op", UserID: "u-head", Channel: "matrix", Status: "delivered", CreatedAt: askedAt.Add(-time.Minute)},
-			{RequestID: "team-op", UserID: "u-qa", Channel: "matrix", Status: "delivered", CreatedAt: askedAt.Add(-time.Minute)},
+			{RequestID: "team-op", UserID: "u-head", Channel: "matrix", SourceMessageRef: "$qa-question", Status: "delivered", CreatedAt: askedAt.Add(-time.Minute)},
+			{RequestID: "team-op", UserID: "u-qa", Channel: "matrix", SourceMessageRef: "$qa-question", Status: "delivered", CreatedAt: askedAt.Add(-time.Minute)},
 			{RequestID: "team-op", UserID: "u-web", Channel: "web", Status: "delivered", CreatedAt: askedAt.Add(-time.Minute)},
 		},
 		users: []workspace.User{
 			{ID: "u-head", Name: "Head", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!rhead:hs", Enabled: true}}},
-			{ID: "u-qa", Name: "QA", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!rqa:hs", Enabled: true}}},
+			{ID: "u-qa", Name: "QA", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!rqa:hs", SenderID: "@qa:hs", Enabled: true}}},
 			{ID: "u-web", Name: "WebOnly"},
 		},
 	}
@@ -638,7 +631,7 @@ func TestChannelInboundTeamAskMatchesAnyMember(t *testing.T) {
 	var sent testSink
 	server := matrixIntakeHomeServer(t, "!rqa:hs", []any{
 		map[string]any{"type": "m.room.message", "sender": "@bot:hs", "origin_server_ts": askedAt.Add(-2 * time.Minute).UnixMilli(), "content": map[string]any{"msgtype": "m.text", "body": "Temporality: an agent is waiting"}},
-		matrixTextEvent("$q1", "!rqa:hs", "@qa:hs", "approved by qa"),
+		matrixReplyEvent("$q1", "!rqa:hs", "@qa:hs", "approved by qa", "$qa-question"),
 	}, &sent)
 	sig := &recordedSignal{}
 	loop := newInboundLoop(t, server, store, sig)
@@ -658,17 +651,12 @@ func TestChannelInboundTeamAskMatchesAnyMember(t *testing.T) {
 	}
 }
 
-// TestChannelInboundPinsThreadOnThreadedReply covers the thread persistence
-// (docs/channels.md §9): an ask delivered with a pinned thread_ref matches a
-// reply in that thread exactly, and a threaded reply to an ask without a
-// ref pins the user's thread on the request row — the webhook and poll
-// feeds both land here through routeMessages.
-func TestChannelInboundPinsThreadOnThreadedReply(t *testing.T) {
+func TestChannelInboundRequiresExactLegacyReply(t *testing.T) {
 	store := &fakeInboundStore{
 		requests: []workspace.HumanRequest{
 			{
 				ID: "run/turn/01/ask_pinned", RunID: "run", ProjectID: "proj", ResolvedUser: "u1",
-				Channel: "matrix", Status: "delivered", Question: "Pinned?", ThreadRef: "1697000000.000100",
+				Channel: "matrix", Status: "delivered", Question: "Pinned?", SourceMessageRef: "1697000000.000100", ThreadRef: "1697000000.000100",
 				CreatedAt: time.Now().Add(-5 * time.Minute),
 			},
 			{
@@ -678,7 +666,7 @@ func TestChannelInboundPinsThreadOnThreadedReply(t *testing.T) {
 			},
 		},
 		users: []workspace.User{{
-			ID: "u1", Name: "Human", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", Enabled: true}},
+			ID: "u1", Name: "Human", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}},
 		}},
 	}
 	sig := &recordedSignal{}
@@ -687,22 +675,18 @@ func TestChannelInboundPinsThreadOnThreadedReply(t *testing.T) {
 		// Lands in the pinned ask's thread despite the other ask being older.
 		{ID: "m1", Channel: "matrix", ChatID: "!r1:hs", Sender: "@human:hs", Text: "pinned answer",
 			Timestamp: time.Now().Add(-time.Minute), ReplyTo: "1697000000.000100"},
-		// No thread pointer: falls back to the oldest open ask and — being
-		// threaded — pins that thread on it.
+		// Reply без сохранённой связи не отвечает на открытый вопрос.
 		{ID: "m2", Channel: "matrix", ChatID: "!r1:hs", Sender: "@human:hs", Text: "free answer",
 			Timestamp: time.Now(), ReplyTo: "1697000000.000900"},
 	}, nil)
 
-	if sig.count() != 2 {
-		t.Fatalf("expected two routed replies, got %d", sig.count())
+	if sig.count() != 1 {
+		t.Fatalf("expected one routed reply, got %d", sig.count())
 	}
 	if sig.calls[0].OperationID != "run/turn/01/ask_pinned" || sig.calls[0].Response != "pinned answer" {
 		t.Fatalf("exact thread match broken: %+v", sig.calls[0])
 	}
-	if sig.calls[1].OperationID != "run/turn/01/ask_free" || sig.calls[1].Response != "free answer" {
-		t.Fatalf("fallback match broken: %+v", sig.calls[1])
-	}
-	if store.requests[0].ThreadRef != "1697000000.000100" || store.requests[1].ThreadRef != "1697000000.000900" {
+	if store.requests[0].ThreadRef != "1697000000.000100" || store.requests[1].ThreadRef != "" {
 		t.Fatalf("thread refs not pinned: %+v", store.requests)
 	}
 }
@@ -834,6 +818,35 @@ func (s *testSink) all() []string {
 // events on every poll (the redelivery model) and records notices sent through
 // the room message route. The optional receipts sink records m.read receipt
 // posts (the dialog's read mark).
+func matrixReplyEvent(id, room, sender, body, target string) map[string]any {
+	event := matrixTextEvent(id, room, sender, body)
+	event["content"].(map[string]any)["m.relates_to"] = map[string]any{
+		"m.in_reply_to": map[string]string{"event_id": target},
+	}
+	return event
+}
+
+// Проверяем общий Intake отдельно от нового маршрута Matrix.
+func exerciseLegacyIntake(t *testing.T, loop *channelInboundLoop) {
+	t.Helper()
+	ctx := context.Background()
+	settings, err := loop.settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, _, err := loop.poller.Poll(ctx, loop.httpClient, settings.Channels["matrix"], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, senders, err := loop.openAsks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range messages {
+		loop.handleIntake(ctx, message, settings.Channels["matrix"], senders)
+	}
+}
+
 func matrixIntakeHomeServer(t *testing.T, room string, events []any, sent *testSink, receipts ...*testSink) *httptest.Server {
 	t.Helper()
 	batch := 0
@@ -1038,9 +1051,7 @@ func TestChannelInboundIntakeStartsRunForKnownSender(t *testing.T) {
 	loop.emit = emit.record
 	loop.intakeEnabled = true
 
-	if _, err := loop.cycle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	exerciseLegacyIntake(t, loop)
 	if intake.count() != 1 || intake.messages[0].ID != "$m3" || intake.senders[0] != "u1" {
 		t.Fatalf("intake calls: %v senders %v", intake.messages, intake.senders)
 	}
@@ -1077,9 +1088,7 @@ func TestChannelInboundIntakeMarksMessageRead(t *testing.T) {
 	loop.intake = (&recordedIntake{runID: "intake-m12"}).record
 	loop.intakeEnabled = true
 
-	if _, err := loop.cycle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	exerciseLegacyIntake(t, loop)
 	if receipts.len() != 1 || !strings.Contains(receipts.item(0), "/receipt/m.read/") || !strings.Contains(receipts.item(0), "!r1:hs") {
 		t.Fatalf("read receipt not posted: %v", receipts.all())
 	}
@@ -1111,9 +1120,7 @@ func TestChannelInboundIntakeDeduplicatesRedelivery(t *testing.T) {
 	loop.intakeEnabled = true
 
 	for i := 0; i < 2; i++ {
-		if _, err := loop.cycle(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		exerciseLegacyIntake(t, loop)
 	}
 	if intake.count() != 1 {
 		t.Fatalf("redelivery must not start a second intake run, got %d", intake.count())
@@ -1243,9 +1250,7 @@ func TestChannelInboundFollowUpSteersRunningRun(t *testing.T) {
 		return nil
 	}
 
-	if _, err := loop.cycle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	exerciseLegacyIntake(t, loop)
 	select {
 	case note := <-notes:
 		if note.Text != "и ещё проверь кэш" || note.ActorID != "u1" {
@@ -1305,9 +1310,7 @@ func TestChannelInboundFollowUpFallsBackToClassification(t *testing.T) {
 		return nil
 	}
 
-	if _, err := loop.cycle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	exerciseLegacyIntake(t, loop)
 	if intake.count() != 1 {
 		t.Fatalf("message must fall back to classification, got %d intake runs", intake.count())
 	}
@@ -1438,9 +1441,7 @@ func TestChannelInboundIntakeRateLimitsFloodingSender(t *testing.T) {
 	loop.intakeEnabled = true
 	loop.ratePerHour = 2
 
-	if _, err := loop.cycle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	exerciseLegacyIntake(t, loop)
 	row, ok := store.inboundRow("$m5")
 	if !ok {
 		t.Fatal("message not recorded")
@@ -1464,9 +1465,13 @@ func TestChannelInboundIntakeRateLimitsFloodingSender(t *testing.T) {
 
 // matrixFileHomeServer fakes whoami + sync with one m.file reply and serves the
 // media download on both the v1 and v3 routes.
-func matrixFileHomeServer(t *testing.T, payload string) *httptest.Server {
+func matrixFileHomeServer(t *testing.T, payload string, replyTo ...string) *httptest.Server {
 	t.Helper()
 	askedAt := time.Now()
+	content := map[string]any{"msgtype": "m.file", "body": "вот экспорт", "filename": "Навыки QA.zip", "url": "mxc://hs/media1"}
+	if len(replyTo) > 0 {
+		content["m.relates_to"] = map[string]any{"m.in_reply_to": map[string]string{"event_id": replyTo[0]}}
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/account/whoami"):
@@ -1476,7 +1481,7 @@ func matrixFileHomeServer(t *testing.T, payload string) *httptest.Server {
 				"next_batch": "batch-1",
 				"rooms": map[string]any{"join": map[string]any{
 					"!r1:hs": map[string]any{"timeline": map[string]any{"events": []any{
-						map[string]any{"type": "m.room.message", "sender": "@human:hs", "origin_server_ts": askedAt.UnixMilli(), "content": map[string]any{"msgtype": "m.file", "body": "вот экспорт", "filename": "Навыки QA.zip", "url": "mxc://hs/media1"}},
+						map[string]any{"type": "m.room.message", "event_id": "$file", "sender": "@human:hs", "origin_server_ts": askedAt.UnixMilli(), "content": content},
 					}}},
 				}},
 			})
@@ -1500,12 +1505,12 @@ func TestChannelInboundRoutesFileReplyIntoInbox(t *testing.T) {
 	store := &fakeInboundStore{
 		requests: []workspace.HumanRequest{{
 			ID: "run/turn/01/call_f", RunID: "run", ProjectID: "proj", ResolvedUser: "u1",
-			Channel: "matrix", Status: "delivered", CreatedAt: time.Now().Add(-time.Minute),
+			Channel: "matrix", SourceMessageRef: "$question", Status: "delivered", CreatedAt: time.Now().Add(-time.Minute),
 		}},
-		users: []workspace.User{{ID: "u1", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", Enabled: true}}}},
+		users: []workspace.User{{ID: "u1", Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}}}},
 	}
 	sig := &recordedSignal{}
-	loop := newInboundLoop(t, matrixFileHomeServer(t, "ZIPDATA"), store, sig)
+	loop := newInboundLoop(t, matrixFileHomeServer(t, "ZIPDATA", "$question"), store, sig)
 
 	if _, err := loop.cycle(context.Background()); err != nil {
 		t.Fatal(err)
@@ -1566,9 +1571,7 @@ func TestChannelInboundIntakeSavesInitiativeAttachments(t *testing.T) {
 	loop.emit = func(context.Context, string, agent.InboundMessage, string, map[string]any) {}
 	loop.intakeEnabled = true
 
-	if _, err := loop.cycle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	exerciseLegacyIntake(t, loop)
 	// The staged file exists under the message-scoped key and the row recorded it.
 	var latest workspace.InboundMessageUpdate
 	var found bool
@@ -1580,7 +1583,7 @@ func TestChannelInboundIntakeSavesInitiativeAttachments(t *testing.T) {
 	if !found {
 		t.Fatal("attachments update not recorded")
 	}
-	if len(latest.Attachments) != 1 || !strings.HasSuffix(latest.Attachments[0], "/smeta.xlsx") {
+	if len(latest.Attachments) != 1 || filepath.Base(latest.Attachments[0]) != "smeta.xlsx" {
 		t.Fatalf("attachments = %v", latest.Attachments)
 	}
 	payload, err := os.ReadFile(latest.Attachments[0])
@@ -1625,9 +1628,7 @@ func TestChannelInboundFollowUpDeliversFiles(t *testing.T) {
 		return nil
 	}
 
-	if _, err := loop.cycle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	exerciseLegacyIntake(t, loop)
 	select {
 	case note := <-notes:
 		want := "[Attached file: /workspace/inbox/navyki-qa.zip] вот экспорт"

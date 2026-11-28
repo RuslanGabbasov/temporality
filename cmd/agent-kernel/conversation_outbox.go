@@ -35,12 +35,12 @@ type conversationTurnStore interface {
 // runAnswerPayload carries an outbox run_answer event: the durable promise to
 // deliver one agent run's final answer to the chat it was requested from.
 type runAnswerPayload struct {
-	RunID         string `json:"run_id"`
-	Project       string `json:"project,omitempty"`
-	Channel       string `json:"channel"`
-	Address       string `json:"address"`
-	InboundRowID  string `json:"inbound_row_id,omitempty"`
-	MarkAnswered  bool   `json:"mark_answered,omitempty"`
+	RunID          string `json:"run_id"`
+	Project        string `json:"project,omitempty"`
+	Channel        string `json:"channel"`
+	Address        string `json:"address"`
+	InboundRowID   string `json:"inbound_row_id,omitempty"`
+	MarkAnswered   bool   `json:"mark_answered,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
 }
 
@@ -52,6 +52,9 @@ type conversationMessagePayload struct {
 	Address         string `json:"address"`
 	Thread          string `json:"thread,omitempty"`
 	SourceMessageID string `json:"source_message_id,omitempty"`
+	MatrixBotID     string `json:"matrix_bot_id,omitempty"`
+	MatrixOwnerID   string `json:"matrix_owner_id,omitempty"`
+	MatrixSender    string `json:"matrix_sender,omitempty"`
 }
 
 // outboxStore is the delivery loop's persistence surface.
@@ -369,6 +372,40 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 	}
 	settings := stored.OverlayEnv()
 	channelSettings := settings.Channels[payload.Channel]
+	if payload.MatrixBotID != "" {
+		// При повторе проверяем, что прежний бот и владелец всё ещё обслуживают комнату.
+		_, ok := l.driver.(agent.ThreadedTextPoster)
+		if !ok || payload.Thread == "" {
+			return outboxFailed, errors.New("matrix confirmation requires threaded delivery")
+		}
+		botID, err := l.driver.Poller().Self(ctx, l.httpClient, channelSettings)
+		if err != nil {
+			return outboxFailed, err
+		}
+		if botID != payload.MatrixBotID {
+			return outboxFailed, errors.New("matrix confirmation belongs to a different bot")
+		}
+		users, err := l.store.ListUsers(ctx)
+		if err != nil {
+			return outboxFailed, err
+		}
+		authorized := false
+		for _, user := range users {
+			if user.ID != payload.MatrixOwnerID {
+				continue
+			}
+			for _, channel := range user.Channels {
+				if channel.Type == "matrix" && channel.Enabled && channel.Address == payload.Address && channel.SenderID == payload.MatrixSender {
+					authorized = true
+					break
+				}
+			}
+			break
+		}
+		if !authorized {
+			return outboxFailed, errors.New("matrix confirmation owner no longer has access to the room")
+		}
+	}
 	if poster, ok := l.driver.(agent.ThreadedTextPoster); ok {
 		if _, err := poster.SendTextThreaded(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text, Thread: payload.Thread}); err != nil {
 			return outboxFailed, err

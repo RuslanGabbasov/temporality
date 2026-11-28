@@ -37,6 +37,59 @@ type conversationTurnRunner func(context.Context, workspace.Conversation, []work
 // store. Processing and delivery are deliberately separate stages; this API
 // establishes the persistence contract used by subsequent runtime wiring.
 func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, store conversationStore, tokens *kernelagent.TokenBus, runTurn conversationTurnRunner) {
+	if diagnostics, ok := store.(interface {
+		ConversationOutboxStatus(context.Context, string, string) (string, error)
+	}); ok {
+		mux.HandleFunc("GET /v1/matrix/conversations/diagnostics", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if !gate.Allow(w, r, controlplane.RoleReader) {
+				return
+			}
+			owner := requestUserID(r)
+			if owner == "" {
+				writeError(w, http.StatusUnauthorized, errors.New("authentication required"))
+				return
+			}
+			query := r.URL.Query()
+			origin := matrixConversationOrigin{
+				RoomID: query.Get("room_id"), BotID: query.Get("bot_id"), RootEventID: query.Get("root_event_id"),
+			}
+			if origin.RoomID == "" || origin.BotID == "" || origin.RootEventID == "" {
+				writeError(w, http.StatusBadRequest, errors.New("room_id, bot_id and root_event_id are required"))
+				return
+			}
+			ctx := r.Context()
+			conversation, err := store.GetConversation(ctx, origin.conversationID())
+			if err != nil {
+				writeConversationError(w, err)
+				return
+			}
+			if conversation.OwnerID != owner {
+				writeConversationError(w, workspace.ErrNotFound)
+				return
+			}
+			status, err := diagnostics.ConversationOutboxStatus(ctx, conversation.ID, matrixConfirmationOutboxID(conversation.ID))
+			if err != nil {
+				writeConversationError(w, err)
+				return
+			}
+			messages, err := store.ListConversationMessages(ctx, conversation.ID, 0, 50)
+			if err != nil {
+				writeConversationError(w, err)
+				return
+			}
+			tasks, err := store.ListConversationTasks(ctx, conversation.ID)
+			if err != nil {
+				writeConversationError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"conversation_id": conversation.ID, "root_event_id": origin.RootEventID,
+				"confirmation_status": status, "messages": messages, "tasks": tasks,
+			})
+		})
+	}
+
 	mux.HandleFunc("POST /v1/conversations", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleWriter) {
 			return
@@ -447,6 +500,11 @@ func writeConversationError(w http.ResponseWriter, err error) {
 func canAccessConversation(r *http.Request, conversation workspace.Conversation) bool {
 	if conversation.OwnerID != "" && conversation.OwnerID == requestUserID(r) {
 		return true
+	}
+	// Переписка Matrix доступна только владельцу, включая чтение через общий API.
+	var origin matrixConversationOrigin
+	if json.Unmarshal(conversation.Metadata, &origin) == nil && origin.RootEventID != "" && origin.conversationID() == conversation.ID {
+		return false
 	}
 	principal, ok := controlplane.FromContext(r.Context())
 	return ok && principal.Role >= controlplane.RoleAdmin

@@ -11,12 +11,12 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"sync/atomic"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
@@ -218,6 +218,10 @@ func (l *channelInboundLoop) cycle(ctx context.Context) (time.Duration, error) {
 		return 5 * time.Second, fmt.Errorf("%s poll: %w", l.driver.Type(), err)
 	}
 	if !l.routeMessages(ctx, messages, channelSettings) {
+		if l.driver.Type() == "matrix" {
+			// Poller продвигает внутренний курсор до сохранения сообщений.
+			l.poller = l.driver.Poller()
+		}
 		return 5 * time.Second, errors.New("channel messages were not durably routed; cursor retained for retry")
 	}
 	if next != l.cursor {
@@ -236,6 +240,9 @@ func (l *channelInboundLoop) routeMessages(ctx context.Context, messages []agent
 	if err != nil {
 		l.log.Warn("load open asks", "channel", l.driver.Type(), "error", err)
 		return false
+	}
+	if l.driver.Type() == "matrix" {
+		return l.routeMatrixMessages(ctx, messages, channelSettings, asks, users, senders)
 	}
 	// Interactive events route first and never touch the reply matching or
 	// the intake pipeline: a button press is not a dialog message (a group

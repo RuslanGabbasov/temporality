@@ -110,6 +110,11 @@ func ParseMatrixSync(body []byte) (string, []MatrixInboundMessage, error) {
 			if event.Type != "m.room.message" {
 				continue
 			}
+			// Редактирование и некорректная ссылка на тред не открывают новое обращение.
+			relation := event.Content.RelatesTo
+			if relation.RelType == "m.replace" || (relation.RelType == "m.thread" && relation.EventID == "") {
+				continue
+			}
 			text := strings.TrimSpace(event.Content.Body)
 			replyTo := event.Content.RelatesTo.InReplyTo.EventID
 			if replyTo == "" && event.Content.InReplyTo.EventID != "" {
