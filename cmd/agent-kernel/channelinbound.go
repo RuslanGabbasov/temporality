@@ -1332,6 +1332,9 @@ const matrixTaskAmendmentDirective = "A worker is currently running the task in 
 const matrixTaskStatus = "TASK_STATUS"
 const matrixTaskStatusDirective = "If the latest user message asks for the status or progress of the task in this Matrix thread (for example, «Какой статус?»), reply with exactly TASK_STATUS so the runtime can read the run. For other intents, follow the usual instructions."
 const matrixTaskCancel = "TASK_CANCEL"
+const matrixOtherTask = "TASK_REQUIRES_NEW_THREAD"
+const matrixOtherTaskDirective = "If the latest message explicitly asks to switch this Matrix thread to another project or to do independent work unrelated to the existing task, respond only with " + matrixOtherTask + ". Merely mentioning another project as context, or extending the current task, does not count."
+const matrixOtherTaskAnswer = "Этот тред закреплён за текущей задачей. Чтобы начать отдельную работу или выбрать другой проект, отправьте новое сообщение в основном чате."
 const matrixTaskCancelDirective = "If the latest user message explicitly asks to stop or cancel the task in this Matrix thread, reply with exactly TASK_CANCEL. Do not use it for another task, an ambiguous request or a question about cancellation."
 
 // dispatchConversationMessage routes an identified plain message into the
@@ -1506,6 +1509,9 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	var statusTask workspace.ConversationTask
 	if matrixThread {
 		diagnostics = &conversationTurnDiagnostics{TraceID: tokenKey}
+		if len(history) > 0 {
+			diagnostics.ThroughSeq = history[len(history)-1].Sequence
+		}
 		ctx = context.WithValue(ctx, conversationTurnDiagnosticsKey{}, diagnostics)
 		if matrixEventID != origin.RootEventID && len(history) > 0 {
 			current := history[len(history)-1]
@@ -1518,6 +1524,7 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 						directives = append(directives, matrixTaskAmendmentDirective)
 					}
 					if statusTask.RunID != "" {
+						directives = append(directives, matrixOtherTaskDirective)
 						directives = append(directives, matrixTaskStatusDirective)
 						if l.cancelRun != nil {
 							directives = append(directives, matrixTaskCancelDirective)
@@ -1532,6 +1539,10 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	var answer string
 	if err == nil {
 		answer, err = l.turn(ctx, conversation, history, tokenKey, directives)
+	}
+	// Запрос на другую работу получает подсказку без изменения привязки треда.
+	if err == nil && statusTask.RunID != "" && strings.TrimSpace(answer) == matrixOtherTask {
+		answer = matrixOtherTaskAnswer
 	}
 	if err == nil && statusTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskStatus {
 		answer, err = l.matrixTaskStatusAnswer(ctx, statusTask)

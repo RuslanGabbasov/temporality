@@ -583,6 +583,7 @@ type conversationTurnDiagnosticsKey struct{}
 
 type conversationTurnDiagnostics struct {
 	TraceID       string   `json:"trace_id"`
+	ThroughSeq    int64    `json:"through_seq,omitempty"`
 	Calls         int      `json:"model_calls"`
 	LatencyMs     int64    `json:"latency_ms"`
 	CostUSD       *float64 `json:"cost_usd"`
@@ -784,7 +785,8 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		systemPrompt += "\nIf the latest user message requests work that needs a project, respond only with PROJECT_REQUIRED. If the message explicitly names a project, respond only with PROJECT_REQUIRED: followed by the exact name or ID as written by the user. Otherwise reply normally. A greeting or a general informational question does not require a project."
 	}
 	if continuationProject.ID != "" {
-		systemPrompt += "\nIf the latest user message explicitly asks to resume, retry, change, or extend the task in this thread after success, failure, or cancellation, respond only with " + matrixContinueTask + ". For unrelated work, ask the user to start a separate message in the main chat. For status, cancellation, or ordinary questions, follow the usual instructions."
+		systemPrompt += "\n" + matrixOtherTaskDirective
+		systemPrompt += "\nIf the latest user message explicitly asks to resume, retry, change, or extend the same task in the same project after success, failure, or cancellation, respond only with " + matrixContinueTask + ". For status, cancellation, or ordinary questions, follow the usual instructions."
 	}
 	for _, directive := range directives {
 		if strings.TrimSpace(directive) == "" {
@@ -845,6 +847,13 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	answer, err := resolveConversationTurnAnswer(ctx, call, kernelagent.ModelRequest{
 		Model: model, ProviderID: lead.Provider, Project: projectID, Messages: messages, RunID: tokenKey,
 	})
+	// При отказе провайдера сохраняем ход и отвечаем в треде без повторного запроса с обрезанной историей.
+	if matrixThread && matrixModelContextExceeded(err) {
+		return "Сообщение сохранено. Полная переписка треда превышает допустимый размер запроса к модели. Исполнение не запущено.", nil
+	}
+	if err == nil && continuationProject.ID != "" && strings.TrimSpace(answer) == matrixOtherTask {
+		return matrixOtherTaskAnswer, nil
+	}
 	if err == nil && continuationProject.ID != "" && strings.TrimSpace(answer) == matrixContinueTask {
 		answer, _, err := diagnostics.startTask(ctx, conversation, continuationProject, history, 0)
 		return answer, err
@@ -868,6 +877,23 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	}
 	diagnostics.metadataPatch, _ = json.Marshal(matrixProjectSelection{PendingAfter: history[len(history)-1].Sequence})
 	return matrixProjectQuestion(projects), nil
+}
+
+func matrixModelContextExceeded(err error) bool {
+	status, ok := llm.StatusOf(err)
+	if !ok {
+		return false
+	}
+	if status == http.StatusRequestEntityTooLarge {
+		return true
+	}
+	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "context_length_exceeded") ||
+		strings.Contains(message, "maximum context length") ||
+		strings.Contains(message, "prompt is too long")
 }
 
 func buildConversationRoutingContext(ctx context.Context, activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey, agentID string) (string, error) {

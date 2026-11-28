@@ -164,21 +164,41 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	if chars := []rune(title); len(chars) > 100 {
 		title = string(chars[:100]) + "…"
 	}
-	var transcript strings.Builder
+	type transcriptEntry struct {
+		ID       string `json:"id"`
+		Sequence int64  `json:"seq"`
+		Role     string `json:"role"`
+		Body     string `json:"text"`
+	}
+	transcript := make([]transcriptEntry, 0, len(history))
+	messageIDs := make([]string, 0, len(history))
+	// Сохраняем роли и границу снимка, а текст реплик передаём как данные JSON.
 	for _, message := range history {
 		if body := conversationMessageText(message.Content); body != "" {
-			fmt.Fprintf(&transcript, "\n%s: %s\n", message.SenderType, body)
+			role := "assistant"
+			if message.SenderType == "human" {
+				role = "user"
+			}
+			transcript = append(transcript, transcriptEntry{ID: message.ID, Sequence: message.Sequence, Role: role, Body: body})
+			messageIDs = append(messageIDs, message.ID)
 		}
 	}
-	prompt := "Выполни исходную задачу владельца треда:\n" + request +
-		"\n\nПереписка треда для контекста. Выбор проекта уже сделан:\n" + transcript.String()
+	snapshot, err := json.Marshal(struct {
+		ThroughSeq int64             `json:"through_seq"`
+		Messages   []transcriptEntry `json:"messages"`
+	}{ThroughSeq: current.Sequence, Messages: transcript})
+	if err != nil {
+		return "", false, err
+	}
+	prompt := "Выполни исходную задачу владельца треда:\n" + request
 	if amendRunID != "" {
 		title = originalTask.Title
-		prompt = amendmentPrompt(originalTask, previous, request)
+		prompt = "Продолжи существующую задачу «" + title + "» по последней просьбе владельца:\n" + request
 		if previous.Status != "completed" || strings.TrimSpace(previous.Answer) == "" {
 			prompt += "\nThe earlier attempt may have left partial work. Verify the current state before resuming or repeating any action."
 		}
 	}
+	prompt += "\n\nПолная сохранённая переписка треда для контекста (JSON):\n" + string(snapshot)
 	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
 	applyAgentConfig(ctx, r.ws, cfg, &input)
 	applyProjectModel(ctx, r.ws, project.ID, &input)
@@ -228,6 +248,8 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	}
 	execContext := runExecContextFor(principal, &input, agentID, role)
 	execContext["conversation_id"] = conversation.ID
+	execContext["through_seq"] = current.Sequence
+	execContext["transcript_message_ids"] = messageIDs
 	if amendRunID != "" {
 		execContext["amends_run"] = amendRunID
 	}

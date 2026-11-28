@@ -940,8 +940,12 @@ func TestMatrixTaskStatusUsesOnlyItsThread(t *testing.T) {
 			return nil
 		},
 		turn: func(_ context.Context, _ workspace.Conversation, history []workspace.ConversationMessage, _ string, directives []string) (string, error) {
-			cancellation := conversationMessageText(history[len(history)-1].Content) == "Отмени задачу"
+			body := conversationMessageText(history[len(history)-1].Content)
+			cancellation := body == "Отмени задачу"
 			for _, directive := range directives {
+				if body == "Начни отдельную задачу в проекте Бета" && directive == matrixOtherTaskDirective {
+					return matrixOtherTask, nil
+				}
 				if cancellation && directive == matrixTaskCancelDirective {
 					return matrixTaskCancel, nil
 				}
@@ -1001,4 +1005,10 @@ func TestMatrixTaskStatusUsesOnlyItsThread(t *testing.T) {
 	send("$a5", "$a", "Отмени задачу", "Запрошена отмена задачи в этом треде.", 8)
 	require.Equal(t, []string{workflowIDFor(loop.sourceID, "project", "run-a")}, cancelled)
 	send("$b4", "$b", "Какой статус?", "Статус задачи task-b: running.", 9)
+	send("$b5", "$b", "Начни отдельную задачу в проекте Бета", matrixOtherTaskAnswer, 10)
+	tasks, err := store.ListConversationTasks(ctx, second.conversationID())
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	require.Equal(t, "task-b", tasks[0].TaskID)
+	require.Equal(t, "project", tasks[0].ProjectID)
 }
