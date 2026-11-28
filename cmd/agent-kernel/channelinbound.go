@@ -77,7 +77,8 @@ type channelInboundLoop struct {
 	// note routes a user note into a live run's workflow (the UI's
 	// "дополнение" mechanism); nil disables the follow-up-while-running path
 	// (tests).
-	note func(ctx context.Context, workflowID string, note agent.UserNote) error
+	note      func(ctx context.Context, workflowID string, note agent.UserNote) error
+	cancelRun func(ctx context.Context, workflowID string) error
 	// events receives hitl.verdict.recorded emissions when a channel reply
 	// answers a human request (specs/quality-loop.md §9); nil disables them
 	// (tests run without an outbox).
@@ -1330,6 +1331,8 @@ const matrixTaskAmendment = "TASK_AMENDMENT"
 const matrixTaskAmendmentDirective = "A worker is currently running the task in this Matrix thread. If the latest user message adds or changes requirements for that task or its result, reply with exactly TASK_AMENDMENT. For cancellation, general discussion or requests for separate work, answer normally. Ask a short clarification if the intent is unclear."
 const matrixTaskStatus = "TASK_STATUS"
 const matrixTaskStatusDirective = "If the latest user message asks for the status or progress of the task in this Matrix thread (for example, «Какой статус?»), reply with exactly TASK_STATUS so the runtime can read the run. For other intents, follow the usual instructions."
+const matrixTaskCancel = "TASK_CANCEL"
+const matrixTaskCancelDirective = "If the latest user message explicitly asks to stop or cancel the task in this Matrix thread, reply with exactly TASK_CANCEL. Do not use it for another task, an ambiguous request or a question about cancellation."
 
 // dispatchConversationMessage routes an identified plain message into the
 // conversation runtime when the talk carries a bound lead agent (docs/
@@ -1516,6 +1519,9 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 					}
 					if statusTask.RunID != "" {
 						directives = append(directives, matrixTaskStatusDirective)
+						if l.cancelRun != nil {
+							directives = append(directives, matrixTaskCancelDirective)
+						}
 					}
 				}
 			}
@@ -1529,6 +1535,9 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	}
 	if err == nil && statusTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskStatus {
 		answer, err = l.matrixTaskStatusAnswer(ctx, statusTask)
+	}
+	if err == nil && l.cancelRun != nil && statusTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskCancel {
+		answer, err = l.matrixCancelTask(ctx, store, conversation.ID, statusTask)
 	}
 	if err == nil && amendmentTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskAmendment {
 		var currentTask workspace.ConversationTask
@@ -1651,6 +1660,34 @@ func (l *channelInboundLoop) matrixStatusTask(ctx context.Context, store convers
 		return workspace.ConversationTask{}, err
 	}
 	return task, nil
+}
+
+func (l *channelInboundLoop) matrixCancelTask(ctx context.Context, store conversationTurnStore, conversationID string, task workspace.ConversationTask) (string, error) {
+	// Цель берём из связи треда и повторно проверяем её после ответа модели.
+	current, err := l.matrixStatusTask(ctx, store, conversationID)
+	if err != nil {
+		return "", err
+	}
+	if current.RunID != task.RunID || current.TaskID != task.TaskID || current.ProjectID != task.ProjectID {
+		return "Отмена недоступна: запуск изменился или в треде появился открытый вопрос.", nil
+	}
+	run, err := l.currentRun(ctx, task.ProjectID, task.RunID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return "Запуск в этом треде недоступен.", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if run.TaskID != task.TaskID || run.ProjectID != task.ProjectID {
+		return "Запуск в этом треде недоступен.", nil
+	}
+	if !liveRunStatus(run.Status) {
+		return fmt.Sprintf("Задача уже завершилась со статусом %s.", run.Status), nil
+	}
+	if err := l.cancelRun(ctx, workflowIDFor(l.sourceID, task.ProjectID, task.RunID)); err != nil {
+		return "", err
+	}
+	return "Запрошена отмена задачи в этом треде.", nil
 }
 
 func (l *channelInboundLoop) matrixTaskStatusAnswer(ctx context.Context, task workspace.ConversationTask) (string, error) {

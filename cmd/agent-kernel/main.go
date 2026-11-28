@@ -3786,8 +3786,13 @@ func main() {
 		if tErr != nil || response.WorkflowExecutionInfo == nil {
 			return run, nil
 		}
+		previousStatus := run.Status
 		run.Status = workflowStatusName(response.WorkflowExecutionInfo.Status)
 		if response.WorkflowExecutionInfo.Status != enums.WORKFLOW_EXECUTION_STATUS_COMPLETED {
+			// Карточка задачи читает сохранённый статус, поэтому фиксируем подтверждённую Temporal отмену.
+			if run.Status == "cancelled" && previousStatus != run.Status {
+				_ = ws.UpdateRunStatus(ctx, run.ID, run.Status, run.Answer, run.Turns, run.Error)
+			}
 			return run, nil
 		}
 		var result agent.RunResult
@@ -8486,6 +8491,11 @@ func main() {
 	// transport loop per channel: both construction paths below register
 	// themselves so the delivery loop can find a live driver for any event.
 	outboxLoops := map[string]*channelInboundLoop{}
+	channelCancelRun := func(ctx context.Context, workflowID string) error {
+		rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
+		defer cancel()
+		return temporalClient.CancelWorkflow(rpcCtx, workflowID, "")
+	}
 	channelTurn := func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string, directives []string) (string, error) {
 		if diagnostics, ok := turnCtx.Value(conversationTurnDiagnosticsKey{}).(*conversationTurnDiagnostics); ok {
 			diagnostics.prices = costPrices
@@ -8497,15 +8507,16 @@ func main() {
 		if hook := driver.Webhook(); hook != nil {
 			receiver := &channelWebhookReceiver{
 				loop: &channelInboundLoop{
-					driver:      driver,
-					httpClient:  activities.HTTP,
-					settings:    activities.ChannelSettings,
-					store:       ws,
-					resolveRun:  resolveRunState,
-					journal:     runJournal,
-					sourceID:    activities.SourceID,
-					log:         log,
-					turn:        channelTurn,
+					driver:     driver,
+					httpClient: activities.HTTP,
+					settings:   activities.ChannelSettings,
+					store:      ws,
+					resolveRun: resolveRunState,
+					journal:    runJournal,
+					sourceID:   activities.SourceID,
+					log:        log,
+					turn:       channelTurn,
+					cancelRun:  channelCancelRun,
 					classifyFor: func(conversation workspace.Conversation, lead workspace.Agent) ConversationMessageClassifier {
 						return modelConversationClassifier(activities, ws, conversation, lead)
 					},
@@ -8551,16 +8562,17 @@ func main() {
 			continue // outbound-only channel
 		}
 		loop := &channelInboundLoop{
-			driver:      driver,
-			poller:      poller,
-			httpClient:  activities.HTTP,
-			settings:    activities.ChannelSettings,
-			store:       ws,
-			resolveRun:  resolveRunState,
-			journal:     runJournal,
-			sourceID:    activities.SourceID,
-			log:         log,
-			turn:        channelTurn,
+			driver:     driver,
+			poller:     poller,
+			httpClient: activities.HTTP,
+			settings:   activities.ChannelSettings,
+			store:      ws,
+			resolveRun: resolveRunState,
+			journal:    runJournal,
+			sourceID:   activities.SourceID,
+			log:        log,
+			turn:       channelTurn,
+			cancelRun:  channelCancelRun,
 			classifyFor: func(conversation workspace.Conversation, lead workspace.Agent) ConversationMessageClassifier {
 				return modelConversationClassifier(activities, ws, conversation, lead)
 			},

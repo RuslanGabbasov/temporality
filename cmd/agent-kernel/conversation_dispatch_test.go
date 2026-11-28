@@ -186,6 +186,13 @@ func (s *fakeConversationInboundStore) GetAgent(_ context.Context, id string) (w
 func (s *fakeConversationInboundStore) LinkConversationTask(_ context.Context, conversationID, originMessageID, taskID, runID, projectID, status string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for i, task := range s.tasks[conversationID] {
+		if task.TaskID == taskID {
+			task.RunID, task.ProjectID, task.Status = runID, projectID, status
+			s.tasks[conversationID][i] = task
+			return nil
+		}
+	}
 	s.tasks[conversationID] = append(s.tasks[conversationID], workspace.ConversationTask{
 		ConversationID: conversationID, OriginMessageID: originMessageID, TaskID: taskID, RunID: runID, ProjectID: projectID, Status: status,
 	})
@@ -679,19 +686,22 @@ func TestMatrixTaskResultStaysInOriginThreadOnRetry(t *testing.T) {
 	require.Equal(t, []string{otherRun.Answer}, sent.all())
 	require.Empty(t, store.messages[id])
 
-	run.Status, run.Answer = "completed", otherRun.Answer
+	run.Status = "cancelled"
+	const cancelledAnswer = "Задача отменена."
 	// Повтор после успешного запроса к Matrix должен использовать тот же ID транзакции.
 	for range 2 {
 		step, err := transport.deliverMatrixTaskResult(ctx, payload)
 		require.NoError(t, err)
 		require.Equal(t, outboxDone, step)
 	}
-	require.Equal(t, []string{otherRun.Answer, run.Answer}, sent.all())
+	require.Equal(t, []string{otherRun.Answer, cancelledAnswer}, sent.all())
+	require.Equal(t, "cancelled", store.tasks[id][0].Status)
+	require.Equal(t, "completed", store.tasks[other.conversationID()][0].Status)
 	messages, err := store.ListConversationMessages(ctx, id, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	require.Equal(t, "task_result", messages[0].Source)
-	require.Equal(t, run.Answer, conversationMessageText(messages[0].Content))
+	require.Equal(t, cancelledAnswer, conversationMessageText(messages[0].Content))
 	require.Equal(t, thread.RootEventID, messages[1].SourceThreadID)
 	otherMessages, err := store.ListConversationMessages(ctx, other.conversationID(), 0, 10)
 	require.NoError(t, err)
@@ -897,11 +907,20 @@ func TestMatrixTaskStatusUsesOnlyItsThread(t *testing.T) {
 		"run-a": {TaskID: "task-a", ProjectID: "project", Status: "running"},
 		"run-b": {TaskID: "task-b", ProjectID: "project", Status: "completed"},
 	}
+	var cancelled []string
 	loop := &channelInboundLoop{
 		store: store, selfID: "@bot:hs", log: slog.Default(),
-		turn: func(_ context.Context, _ workspace.Conversation, _ []workspace.ConversationMessage, _ string, directives []string) (string, error) {
+		cancelRun: func(_ context.Context, workflowID string) error {
+			cancelled = append(cancelled, workflowID)
+			return nil
+		},
+		turn: func(_ context.Context, _ workspace.Conversation, history []workspace.ConversationMessage, _ string, directives []string) (string, error) {
+			cancellation := conversationMessageText(history[len(history)-1].Content) == "Отмени задачу"
 			for _, directive := range directives {
-				if directive == matrixTaskStatusDirective {
+				if cancellation && directive == matrixTaskCancelDirective {
+					return matrixTaskCancel, nil
+				}
+				if !cancellation && directive == matrixTaskStatusDirective {
 					return matrixTaskStatus, nil
 				}
 			}
@@ -947,4 +966,14 @@ func TestMatrixTaskStatusUsesOnlyItsThread(t *testing.T) {
 	store.requests = []workspace.HumanRequest{{RunID: "run-a", ProjectID: "project", Status: "open"}}
 	send("$a3", "$a", "Какой статус?", "Обычный ответ Lead", 5)
 	send("$b3", "$b", "Какой статус?", "Статус задачи task-b: completed.", 6)
+	send("$a4", "$a", "Отмени задачу", "Обычный ответ Lead", 7)
+	require.Empty(t, cancelled)
+
+	// При двух активных запусках отмена из A адресована только его workflow.
+	store.requests = nil
+	store.runs["run-b"] = workspace.Run{TaskID: "task-b", ProjectID: "project", Status: "running"}
+	require.NoError(t, store.LinkConversationTask(ctx, second.conversationID(), "origin-b", "task-b", "run-b", "project", "active"))
+	send("$a5", "$a", "Отмени задачу", "Запрошена отмена задачи в этом треде.", 8)
+	require.Equal(t, []string{workflowIDFor(loop.sourceID, "project", "run-a")}, cancelled)
+	send("$b4", "$b", "Какой статус?", "Статус задачи task-b: running.", 9)
 }

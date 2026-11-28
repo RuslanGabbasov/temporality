@@ -265,7 +265,11 @@ func (l *channelInboundLoop) deliverMatrixTaskResult(ctx context.Context, payloa
 	if err != nil || liveRunStatus(run.Status) {
 		return outboxRetrySoon, nil
 	}
+	taskStatus := "completed"
 	switch run.Status {
+	case "cancelled":
+		taskStatus = "cancelled"
+		run.Answer = "Задача отменена."
 	case "completed", "turn_limit", "time_limit", "token_limit", "budget_limit":
 		// Temporal может уже завершить workflow, пока чтение результата ещё требует повтора.
 		if run.Answer == "" {
@@ -313,8 +317,8 @@ func (l *channelInboundLoop) deliverMatrixTaskResult(ctx context.Context, payloa
 	if step != outboxDone || err != nil {
 		return step, err
 	}
-	if task.Status != "completed" {
-		if err := store.LinkConversationTask(ctx, task.ConversationID, task.OriginMessageID, task.TaskID, task.RunID, task.ProjectID, "completed"); err != nil {
+	if task.Status != taskStatus {
+		if err := store.LinkConversationTask(ctx, task.ConversationID, task.OriginMessageID, task.TaskID, task.RunID, task.ProjectID, taskStatus); err != nil {
 			return outboxFailed, err
 		}
 	}
