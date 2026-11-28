@@ -1434,13 +1434,13 @@ func (l *channelInboundLoop) dispatchConversationMessage(ctx context.Context, ch
 // the HTTP path, with the answer atomically coupled to its outbox delivery
 // (docs/conversational-runtime.md §7, §13.3).
 func (l *channelInboundLoop) runChannelConversationTurn(parent context.Context, conversation workspace.Conversation, row workspace.InboundMessage, message agent.InboundMessage, clarify bool) {
-	l.runChannelTurnByID(parent, conversation, row, message.Channel, stableConversationMessageID(message.Channel, message.ChatID, message.ID), clarify)
+	l.runChannelTurnByID(parent, conversation, row, message.Channel, stableConversationMessageID(message.Channel, message.ChatID, message.ID), 0, clarify)
 }
 
 // runChannelTurnByID is the message-id form of the channel turn: recovery
 // calls it with the id hashed in the original dispatch, which a sha256 id
 // cannot give back.
-func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversation workspace.Conversation, row workspace.InboundMessage, channel, messageID string, clarify bool) {
+func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversation workspace.Conversation, row workspace.InboundMessage, channel, messageID string, sequence int64, clarify bool) {
 	store, canTurn := l.store.(conversationTurnStore)
 	if !canTurn {
 		return
@@ -1450,7 +1450,7 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	var releaseTurn func()
 	deadline := time.Now().Add(90 * time.Second)
 	for {
-		release, acquired, lockErr := store.TryAcquireConversationTurn(ctx, conversation.ID, 0)
+		release, acquired, lockErr := store.TryAcquireConversationTurn(ctx, conversation.ID, sequence)
 		if lockErr != nil {
 			_ = store.SetConversationMessageStatus(ctx, messageID, "retryable_failure")
 			l.log.Warn("conversation turn lock", "conversation", conversation.ID, "error", lockErr)
@@ -1566,7 +1566,7 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 				// Передаём исходный текст новой реплики без истории треда и ответа модели.
 				current := history[len(history)-1]
 				err = l.note(ctx, workflowIDFor(l.sourceID, currentTask.ProjectID, currentTask.RunID), agent.UserNote{
-					Text: conversationMessageText(current.Content), ActorID: current.SenderID,
+					MessageID: current.ID, Text: conversationMessageText(current.Content), ActorID: current.SenderID,
 				})
 				answer = "Дополнение передано исполнителю."
 			}
@@ -1664,20 +1664,39 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 }
 
 func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store conversationTurnStore, conversation workspace.Conversation, message workspace.ConversationMessage) (string, error) {
-	asks, ok := l.store.(matrixHumanRequestStore)
+	asks, ok := l.store.(interface {
+		matrixHumanRequestStore
+		BindMatrixAnswerToQuestion(context.Context, string, string, string) error
+	})
 	if !ok || l.signal == nil {
 		return "", nil
 	}
 	const staleApproval = "Этот запрос на согласование уже недействителен. Дождитесь нового запроса."
 	const chooseQuestion = "Укажите, на какой вопрос вы отвечаете: используйте Reply на сообщении с вопросом."
 	var metadata struct {
-		ReplyTo string `json:"reply_to"`
+		ReplyTo    string `json:"reply_to"`
+		QuestionID string `json:"matrix_question_id"`
 	}
 	if err := json.Unmarshal(message.Metadata, &metadata); err != nil {
 		return "", err
 	}
 	var ask workspace.HumanRequest
-	if metadata.ReplyTo != "" && metadata.ReplyTo != message.SourceThreadID {
+	if metadata.QuestionID != "" {
+		var err error
+		ask, err = l.store.GetHumanRequest(ctx, metadata.QuestionID)
+		if errors.Is(err, workspace.ErrNotFound) {
+			return "Вопрос уже закрыт.", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if ask.MatrixConversationID != conversation.ID || ask.ResolvedUser != conversation.OwnerID {
+			return "Вопрос уже закрыт.", nil
+		}
+		if ask.Status == workspace.HumanStatusAnswered || ask.Status == workspace.HumanStatusCancelled {
+			return "Вопрос уже закрыт.", nil
+		}
+	} else if metadata.ReplyTo != "" && metadata.ReplyTo != message.SourceThreadID {
 		var err error
 		ask, err = asks.FindMatrixHumanRequestByEvent(ctx, conversation.OwnerID, metadata.ReplyTo)
 		if err != nil && !errors.Is(err, workspace.ErrNotFound) {
@@ -1695,6 +1714,9 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 	if len(tasks) == 0 || tasks[0].Status != "active" || (exact && ask.RunID != tasks[0].RunID) {
 		if ask.MatrixApprovalHash != "" {
 			return staleApproval, nil
+		}
+		if metadata.QuestionID != "" {
+			return "Вопрос уже закрыт.", nil
 		}
 		return "", nil
 	}
@@ -1716,6 +1738,9 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		if ask.MatrixApprovalHash != "" {
 			return staleApproval, nil
 		}
+		if metadata.QuestionID != "" {
+			return "Вопрос уже закрыт.", nil
+		}
 		return "", nil
 	}
 	run, err := l.currentRun(ctx, task.ProjectID, task.RunID)
@@ -1725,6 +1750,9 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 	if err != nil || run.TaskID != task.TaskID || run.ProjectID != ask.ProjectID || !liveRunStatus(run.Status) {
 		if ask.MatrixApprovalHash != "" {
 			return staleApproval, nil
+		}
+		if metadata.QuestionID != "" {
+			return "Вопрос уже закрыт.", nil
 		}
 		return "", nil
 	}
@@ -1744,7 +1772,10 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 			return "", err
 		}
 	}
-	// Передаём ID вопроса и версию операции только из сохранённой записи.
+	// Сохраняем адресата до сигнала, чтобы повтор не стал ответом на другой вопрос.
+	if err := asks.BindMatrixAnswerToQuestion(ctx, conversation.ID, message.ID, ask.ID); err != nil {
+		return "", err
+	}
 	if err := l.signal(ctx, workflowIDFor(l.sourceID, task.ProjectID, task.RunID), agent.Approval{
 		OperationID: ask.ID, ArgumentsHash: ask.MatrixApprovalHash, ActorID: conversation.OwnerID,
 		Approved: !cancelled, Response: response,
@@ -1754,7 +1785,7 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 			if ask.MatrixApprovalHash != "" {
 				return staleApproval, nil
 			}
-			return "", nil
+			return "Вопрос уже закрыт.", nil
 		}
 		return "", err
 	}
@@ -1982,7 +2013,7 @@ func (l *channelInboundLoop) redispatchStaleTurn(message workspace.ConversationM
 			return
 		}
 		row := workspace.InboundMessage{Channel: "matrix", Room: origin.RoomID, SenderRaw: metadata["matrix_sender"]}
-		go l.runChannelTurnByID(context.Background(), conversation, row, "matrix", message.ID, false)
+		go l.runChannelTurnByID(context.Background(), conversation, row, "matrix", message.ID, message.Sequence, false)
 		return
 	}
 	if conversation.AgentID == "" {
@@ -1993,7 +2024,7 @@ func (l *channelInboundLoop) redispatchStaleTurn(message workspace.ConversationM
 		return
 	}
 	row := workspace.InboundMessage{Channel: channel, Room: chatID, SenderRaw: chatID}
-	go l.runChannelTurnByID(context.Background(), conversation, row, channel, message.ID, false)
+	go l.runChannelTurnByID(context.Background(), conversation, row, channel, message.ID, 0, false)
 }
 
 // progressEvery paces the chat progress lines: a fast tool loop must not

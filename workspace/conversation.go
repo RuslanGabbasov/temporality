@@ -695,6 +695,18 @@ func (s *Store) ListConversationMessages(ctx context.Context, conversationID str
 	return messages, rows.Err()
 }
 
+func (s *Store) BindMatrixAnswerToQuestion(ctx context.Context, conversationID, messageID, questionID string) error {
+	// При повторе маршрутизации используем исходный вопрос, даже если уже появился следующий.
+	tag, err := s.pool.Exec(ctx, `UPDATE conversation_message
+		SET metadata=jsonb_set(metadata, '{matrix_question_id}', to_jsonb($3::text), true)
+		WHERE id=$2 AND conversation_id=$1 AND sender_type='human' AND starts_with(source, 'matrix_thread:')
+		  AND COALESCE(metadata->>'matrix_question_id', $3)=$3`, conversationID, messageID, questionID)
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrConflict
+	}
+	return err
+}
+
 func (s *Store) GetConversationMessage(ctx context.Context, conversationID, messageID string) (ConversationMessage, error) {
 	message, err := scanConversationMessage(s.pool.QueryRow(ctx,
 		`SELECT `+conversationMessageColumns+` FROM conversation_message WHERE conversation_id=$1 AND id=$2`, conversationID, messageID))
@@ -721,12 +733,14 @@ func (s *Store) TryAcquireConversationTurn(ctx context.Context, conversationID s
 		conn.Release()
 		return nil, false, nil
 	}
+	// Более ранняя Matrix-реплика сохраняет очередь и при повторной обработке.
 	var earlierPending bool
 	err = conn.QueryRow(ctx,
 		`SELECT EXISTS (
 		 SELECT 1 FROM conversation_message
-		 WHERE conversation_id=$1 AND sequence<$2 AND sender_type='human' AND source='workspace_chat'
-		   AND status IN ('persisted','queued','processing')
+		 WHERE conversation_id=$1 AND sequence<$2 AND sender_type='human'
+		   AND ((source='workspace_chat' AND status IN ('persisted','queued','processing'))
+		     OR (starts_with(source, 'matrix_thread:') AND status IN ('queued','processing','retryable_failure')))
 		)`, conversationID, sequence).Scan(&earlierPending)
 	if err != nil || earlierPending {
 		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1,0))`, conversationID)
@@ -774,6 +788,7 @@ func (s *Store) ListStaleConversationTurns(ctx context.Context, olderThan time.D
 	if limit <= 0 {
 		limit = 5
 	}
+	// Новый Matrix-тред может ожидать обработки ещё до назначения агента.
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.id, m.organization_id, m.conversation_id, m.sequence, m.parent_message_id,
 		 m.sender_type, m.sender_id, m.message_type, m.content, m.attachments, m.source, m.source_message_id,
@@ -782,7 +797,7 @@ func (s *Store) ListStaleConversationTurns(ctx context.Context, olderThan time.D
 		 JOIN conversation c ON c.id = m.conversation_id
 		 WHERE m.status IN ('queued','retryable_failure','processing')
 		   AND m.source NOT IN ('workspace_chat', 'workspace_chat_response')
-		 AND (c.agent_id <> '' OR (m.sender_type = 'human' AND m.source starts_with(m.source, 'matrix_thread:') AND c.metadata ? 'matrix_bot_id'))
+		   AND (c.agent_id <> '' OR (m.sender_type = 'human' AND starts_with(m.source, 'matrix_thread:') AND c.metadata ? 'matrix_bot_id'))
 		 AND COALESCE(m.processed_at, m.created_at) < now() - $1::interval
 		 ORDER BY COALESCE(m.processed_at, m.created_at)
 		 LIMIT $2`, olderThan, limit)

@@ -69,7 +69,9 @@ func TestUserNoteAppendedAtNextTurn(t *testing.T) {
 		return llm.Completion{Content: "done"}
 	})
 	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(UserNoteSignal, UserNote{Text: "use postgres", ActorID: "human-1"})
+		note := UserNote{MessageID: "matrix-note-1", Text: "use postgres", ActorID: "human-1"}
+		env.SignalWorkflow(UserNoteSignal, note)
+		env.SignalWorkflow(UserNoteSignal, note)
 	}, time.Second)
 	env.RegisterDelayedCallback(func() { close(release) }, 2*time.Second)
 	env.ExecuteWorkflow("AgentRun", RunInput{RunID: "run-note-1", Project: "repo-a", TaskID: "task-1", ActorID: "lead", Prompt: "pick a database", MaxTurns: 4})
@@ -85,6 +87,11 @@ func TestUserNoteAppendedAtNextTurn(t *testing.T) {
 	require.Equal(t, "user", last.Role, "the drained note must be the last message of turn 2")
 	require.True(t, strings.HasPrefix(last.Content, "User follow-up"), "note must be framed as a follow-up, got %q", last.Content)
 	require.Contains(t, last.Content, "use postgres")
+	appearances := 0
+	for _, message := range second.Messages {
+		appearances += strings.Count(message.Content, "use postgres")
+	}
+	require.Equal(t, 1, appearances)
 
 	counts := eventCounts(*recorded)
 	require.Equal(t, 1, counts["run.user_note"], "the drained note must be journaled exactly once")

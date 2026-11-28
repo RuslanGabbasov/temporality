@@ -631,8 +631,9 @@ type Nudge struct {
 // progress: the workflow appends it to the conversation at the nearest turn
 // boundary instead of letting the client start a parallel run.
 type UserNote struct {
-	Text    string `json:"text"`
-	ActorID string `json:"actor_id,omitempty"`
+	MessageID string `json:"message_id,omitempty"`
+	Text      string `json:"text"`
+	ActorID   string `json:"actor_id,omitempty"`
 }
 
 // Agent-to-agent collaboration (docs/temporality-agent-collaboration-spec.md):
@@ -1505,7 +1506,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					childErr = f.Get(ctx, &child)
 				})
 				selector.AddReceive(noteChannel, func(c workflow.ReceiveChannel, more bool) {
-					if notes := pendingUserNotes(ctx); len(notes) > 0 {
+					if notes := state.pendingUserNotes(ctx); len(notes) > 0 {
 						running := runningPlanChildren(inflightPlan, p)
 						// Best-effort: a journaling failure here must not fail the
 						// child (the callback's only error channel is childErr, and
@@ -2060,7 +2061,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 		// the history stays append-only, so the prompt-cache prefix keeps its
 		// byte-stability, and the addendum reaches the model at the earliest turn
 		// that has not been built yet.
-		if _, noteErr := appendUserNotes(activityCtx, state, turn, &messages, pendingUserNotes(ctx)); noteErr != nil {
+		if _, noteErr := appendUserNotes(activityCtx, state, turn, &messages, state.pendingUserNotes(ctx)); noteErr != nil {
 			return result, noteErr
 		}
 		// Agent collaboration messages and replies ride the same boundary: a
@@ -2211,7 +2212,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 			// matters — the draft was produced WITHOUT seeing the note, so it must
 			// land before the note, not after. At the turn-budget edge the loop
 			// simply falls through to the deterministic finale.
-			if notes := pendingUserNotes(ctx); len(notes) > 0 {
+			if notes := state.pendingUserNotes(ctx); len(notes) > 0 {
 				usedTokens += completion.Usage.TotalTokens
 				usedCostUSD += modelCallCostUSD(input, completion.Usage)
 				messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content})
@@ -2387,7 +2388,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					childErr = f.Get(ctx, &child)
 				})
 				selector.AddReceive(noteChannel, func(c workflow.ReceiveChannel, _ bool) {
-					if notes := pendingUserNotes(ctx); len(notes) > 0 {
+					if notes := state.pendingUserNotes(ctx); len(notes) > 0 {
 						// p is still in inflight here (the width gate awaits it before
 						// removing it), so inflight alone covers every running child.
 						running := make([]string, 0, len(inflight))
@@ -5532,16 +5533,29 @@ const forwardNotePrefix = "A user follow-up for the WHOLE delegation was receive
 // pendingUserNotes drains user notes (chat messages signalled via
 // kernel.user_note while the run was in progress) from the signal channel
 // without touching the conversation. Empty texts are skipped.
-func pendingUserNotes(ctx workflow.Context) []UserNote {
+func (s *eventState) pendingUserNotes(ctx workflow.Context) []UserNote {
 	channel := workflow.GetSignalChannel(ctx, UserNoteSignal)
 	var notes []UserNote
-	var note UserNote
-	for channel.ReceiveAsync(&note) {
-		if strings.TrimSpace(note.Text) != "" {
-			notes = append(notes, note)
+	for {
+		var note UserNote
+		if !channel.ReceiveAsync(&note) {
+			return notes
 		}
+		if strings.TrimSpace(note.Text) == "" {
+			continue
+		}
+		// Temporal воспроизводит сигналы по журналу и восстанавливает набор принятых реплик.
+		if note.MessageID != "" {
+			if _, seen := s.userNoteIDs[note.MessageID]; seen {
+				continue
+			}
+			if s.userNoteIDs == nil {
+				s.userNoteIDs = make(map[string]struct{})
+			}
+			s.userNoteIDs[note.MessageID] = struct{}{}
+		}
+		notes = append(notes, note)
 	}
-	return notes
 }
 
 // collabState carries the agent-collaboration bookkeeping a run needs to
@@ -6079,7 +6093,7 @@ func appendUserNotes(activityCtx workflow.Context, state *eventState, turn int, 
 // or policy budget is exhausted and no further turn will be built — as
 // run.note_dropped. Mid-run user input must never vanish silently.
 func dropUserNotes(ctx workflow.Context, activityCtx workflow.Context, state *eventState, turn int) error {
-	for _, note := range pendingUserNotes(ctx) {
+	for _, note := range state.pendingUserNotes(ctx) {
 		truncated := strings.TrimSpace(note.Text)
 		if len(truncated) > 4096 {
 			truncated = truncated[:4096]
@@ -6122,6 +6136,7 @@ func SetRecordEventLocal(f func(context.Context, observation.Event) error) {
 }
 
 type eventState struct {
+	userNoteIDs     map[string]struct{}
 	run             RunInput
 	frame           string
 	parentFrame     string

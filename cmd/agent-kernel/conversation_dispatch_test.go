@@ -39,8 +39,23 @@ type fakeConversationInboundStore struct {
 
 type matrixAnswerStore struct {
 	*fakeConversationInboundStore
-	open  []workspace.HumanRequest
-	exact map[string]workspace.HumanRequest
+	open          []workspace.HumanRequest
+	exact         map[string]workspace.HumanRequest
+	boundQuestion string
+}
+
+func (s *matrixAnswerStore) BindMatrixAnswerToQuestion(_ context.Context, _, _, questionID string) error {
+	s.boundQuestion = questionID
+	return nil
+}
+
+func (s *matrixAnswerStore) GetHumanRequest(_ context.Context, questionID string) (workspace.HumanRequest, error) {
+	for _, ask := range s.exact {
+		if ask.ID == questionID {
+			return ask, nil
+		}
+	}
+	return workspace.HumanRequest{}, workspace.ErrNotFound
 }
 
 func (s *matrixAnswerStore) FindMatrixHumanRequestByEvent(_ context.Context, owner, event string) (workspace.HumanRequest, error) {
@@ -102,6 +117,16 @@ func TestMatrixQuestionsRequireExactReplyWhenAmbiguousOrApproving(t *testing.T) 
 	require.Empty(t, signals)
 	require.Contains(t, reply("$second"), "передан")
 	require.Equal(t, []agent.Approval{{OperationID: "second", ArgumentsHash: "version-2", ActorID: "owner", Approved: true, Response: "да"}}, signals)
+	require.Equal(t, second.ID, store.boundQuestion)
+	second.Status = workspace.HumanStatusAnswered
+	store.exact = map[string]workspace.HumanRequest{"$second": second}
+	store.open = []workspace.HumanRequest{first}
+	answer, err := loop.routeMatrixHumanAnswer(context.Background(), store, conversation, workspace.ConversationMessage{
+		SourceThreadID: "$root", Content: json.RawMessage(`{"text":"да"}`), Metadata: json.RawMessage(`{"matrix_question_id":"second"}`),
+	})
+	require.NoError(t, err)
+	require.Contains(t, answer, "закрыт")
+	require.Len(t, signals, 1)
 }
 
 func newFakeConversationInboundStore() *fakeConversationInboundStore {
@@ -983,7 +1008,7 @@ func TestMatrixTaskAmendmentSignalsOnlyItsRunningTask(t *testing.T) {
 	require.Len(t, deliveries, 1)
 	require.Equal(t, delivery{
 		workflowID: workflowIDFor("src", "project", "run-a"),
-		note:       agent.UserNote{Text: amendment, ActorID: "owner"},
+		note:       agent.UserNote{MessageID: stableConversationMessageID("matrix", first.conversationID(), "$a2"), Text: amendment, ActorID: "owner"},
 	}, <-deliveries)
 	tasks, err := store.ListConversationTasks(ctx, first.conversationID())
 	require.NoError(t, err)

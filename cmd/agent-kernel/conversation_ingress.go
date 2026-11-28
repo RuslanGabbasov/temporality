@@ -212,10 +212,10 @@ func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, settings m
 	if turnStore, ok := l.store.(conversationTurnStore); ok && l.turn != nil {
 		// Сохраняем очередь до запуска, чтобы пережить перезапуск Kernel.
 		incoming.Status = "queued"
-		_, duplicate, err := turnStore.AppendConversationMessage(ctx, incoming)
+		savedMessage, duplicate, err := turnStore.AppendConversationMessage(ctx, incoming)
 		if err == nil && !duplicate {
 			row := workspace.InboundMessage{Channel: "matrix", Room: origin.RoomID, SenderRaw: message.Sender}
-			go l.runChannelTurnByID(ctx, conversation, row, "matrix", incoming.ID, false)
+			go l.runChannelTurnByID(ctx, conversation, row, "matrix", savedMessage.ID, savedMessage.Sequence, false)
 		}
 		return err
 	}
