@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/temporality-project/temporality/kernel/agent"
 	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/kernel/llm"
 	"github.com/temporality-project/temporality/workspace"
@@ -59,6 +60,47 @@ func TestResolveConversationThreadModelNoneIsPermanent(t *testing.T) {
 		&kernelagent.Activities{Model: llm.New(llm.Config{BaseURL: "http://unused", Model: "env-model"})})
 	require.NoError(t, err)
 	require.Equal(t, "env-model", model)
+}
+
+// TestApplySupervisorModelFillsExecutorRun: проект без default-агента и
+// default-модели даёт пустой ран-инпут — модель супервайзера из настроек
+// установки спасает запуск исполнителя без .env-правок.
+func TestApplySupervisorModelFillsExecutorRun(t *testing.T) {
+	store := &fakeJudgeConfigStore{config: workspace.JudgeConfig{Model: "glm-5.3-flash", ProviderID: "prov-zai", Configured: true}}
+	input := &agent.RunInput{Project: "rd"}
+	applySupervisorModel(context.Background(), store, input)
+	require.Equal(t, "glm-5.3-flash", input.Model)
+	require.Equal(t, "prov-zai", input.ProviderID)
+}
+
+// TestApplySupervisorModelRespectsExplicitConfig: агентская/проектная модель
+// сильнее фоллбэка; существующий провайдер-пин не перетирается judge-пином.
+func TestApplySupervisorModelRespectsExplicitConfig(t *testing.T) {
+	store := &fakeJudgeConfigStore{config: workspace.JudgeConfig{Model: "glm-5.3-flash", ProviderID: "prov-zai", Configured: true}}
+	withModel := &agent.RunInput{Model: "agent-model"}
+	applySupervisorModel(context.Background(), store, withModel)
+	require.Equal(t, "agent-model", withModel.Model)
+	require.Equal(t, "", withModel.ProviderID)
+
+	pinned := &agent.RunInput{ProviderID: "prov-agent"}
+	applySupervisorModel(context.Background(), store, pinned)
+	require.Equal(t, "glm-5.3-flash", pinned.Model)
+	require.Equal(t, "prov-agent", pinned.ProviderID)
+}
+
+// TestApplySupervisorModelUnconfiguredLeavesEmpty: без judge-модели инпут
+// остаётся пустым — env-дефолт ядра по-прежнему работает, а без него тред
+// получает дружелюбный отказ вместо падающего рана.
+func TestApplySupervisorModelUnconfiguredLeavesEmpty(t *testing.T) {
+	store := &fakeJudgeConfigStore{config: workspace.JudgeConfig{}}
+	input := &agent.RunInput{}
+	applySupervisorModel(context.Background(), store, input)
+	require.Equal(t, "", input.Model)
+	require.Equal(t, "", input.ProviderID)
+
+	broken := &fakeJudgeConfigStore{err: errors.New("db down")}
+	applySupervisorModel(context.Background(), broken, input)
+	require.Equal(t, "", input.Model)
 }
 
 // markupCompletion mimics what the transport rescue produces for a

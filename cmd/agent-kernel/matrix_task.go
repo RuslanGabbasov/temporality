@@ -230,6 +230,14 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	}
 	applyAgentConfig(ctx, r.ws, cfg, &input)
 	applyProjectModel(ctx, r.ws, project.ID, &input)
+	// Проект без default-агента и default-модели даёт пустой ран-инпут: ран
+	// упадёт на первом вызове модели («no model configured…») уже после того,
+	// как тред пообещал запуск. Тот же UI-каскад, что у lead-less тред-turn:
+	// модель супервайзера из настроек установки, .env правка не требуется.
+	applySupervisorModel(ctx, r.ws, &input)
+	if input.Model == "" && r.activities.Model == nil {
+		return "В проекте нет модели для запуска исполнителя — задайте модель по умолчанию в настройках проекта или выберите модель супервайзера в настройках качества.", false, nil
+	}
 	if err := applyRunPolicy(ctx, r.ws, r.costPrices, project.ID, sender.OrgUnitID, "", &input); err != nil {
 		return "Настройки проекта или политика организации не позволяют запустить исполнителя.", false, nil
 	}
@@ -314,4 +322,27 @@ func (r *intakeRunner) enqueueMatrixTaskResult(ctx context.Context, conversation
 		ID: eventID, OrganizationID: conversation.OrganizationID, ConversationID: conversation.ID,
 		EventType: workspace.OutboxRunAnswer, Payload: payload,
 	})
+}
+
+// applySupervisorModel fills an executor run's model from the installation's
+// supervisor (judge) settings — the same UI-configured fallback the lead-less
+// thread turn uses. Agent and project defaults win; the provider pin rides
+// along only when the input does not already carry one, so a judge model
+// resolved by name keeps CallModel's own provider lookup.
+func applySupervisorModel(ctx context.Context, ws conversationJudgeConfigStore, input *agent.RunInput) {
+	if input.Model != "" {
+		return
+	}
+	judge, err := ws.JudgeConfig(ctx)
+	if err != nil {
+		return
+	}
+	model := strings.TrimSpace(judge.Model)
+	if !judge.Configured || model == "" {
+		return
+	}
+	input.Model = model
+	if input.ProviderID == "" {
+		input.ProviderID = judge.ProviderID
+	}
 }
