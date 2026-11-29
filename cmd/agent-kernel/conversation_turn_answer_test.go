@@ -9,7 +9,57 @@ import (
 
 	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/kernel/llm"
+	"github.com/temporality-project/temporality/workspace"
 )
+
+// fakeJudgeConfigStore returns a canned JudgeConfig verdict.
+type fakeJudgeConfigStore struct {
+	config workspace.JudgeConfig
+	err    error
+}
+
+func (f *fakeJudgeConfigStore) JudgeConfig(context.Context) (workspace.JudgeConfig, error) {
+	return f.config, f.err
+}
+
+// TestResolveConversationThreadModelSupervisorFirst: the lead-less thread
+// rides the installation's supervisor (judge) model from workspace settings —
+// UI-configured, with its provider pin — so no .env edits are ever required.
+func TestResolveConversationThreadModelSupervisorFirst(t *testing.T) {
+	store := &fakeJudgeConfigStore{config: workspace.JudgeConfig{Model: "glm-5.3-flash", ProviderID: "prov-zai", Configured: true}}
+	// env-дефолт тоже задан — приоритет у модели супервайзера из настроек.
+	activities := &kernelagent.Activities{Model: llm.New(llm.Config{BaseURL: "http://unused", Model: "env-model"})}
+	model, providerID, err := resolveConversationThreadModel(context.Background(), store, activities)
+	require.NoError(t, err)
+	require.Equal(t, "glm-5.3-flash", model)
+	require.Equal(t, "prov-zai", providerID)
+}
+
+// TestResolveConversationThreadModelEnvFallback: judge не настроен — остаётся
+// env-дефолт ядра без провайдер-пина (CallModel роутит по имени сам).
+func TestResolveConversationThreadModelEnvFallback(t *testing.T) {
+	store := &fakeJudgeConfigStore{config: workspace.JudgeConfig{}}
+	activities := &kernelagent.Activities{Model: llm.New(llm.Config{BaseURL: "http://unused", Model: "env-model"})}
+	model, providerID, err := resolveConversationThreadModel(context.Background(), store, activities)
+	require.NoError(t, err)
+	require.Equal(t, "env-model", model)
+	require.Equal(t, "", providerID)
+}
+
+// TestResolveConversationThreadModelNoneIsPermanent: ни judge, ни env —
+// перманентная ошибка, канал покажет пользователю actionable-подсказку.
+func TestResolveConversationThreadModelNoneIsPermanent(t *testing.T) {
+	store := &fakeJudgeConfigStore{config: workspace.JudgeConfig{}}
+	_, _, err := resolveConversationThreadModel(context.Background(), store, &kernelagent.Activities{})
+	require.ErrorIs(t, err, errConversationTurnPermanent)
+
+	// Ошибка чтения настроек не должна маскировать env-фоллбэк.
+	broken := &fakeJudgeConfigStore{err: errors.New("db down")}
+	model, _, err := resolveConversationThreadModel(context.Background(), broken,
+		&kernelagent.Activities{Model: llm.New(llm.Config{BaseURL: "http://unused", Model: "env-model"})})
+	require.NoError(t, err)
+	require.Equal(t, "env-model", model)
+}
 
 // markupCompletion mimics what the transport rescue produces for a
 // markup-only answer: the tags move into ToolCalls and Content arrives empty.

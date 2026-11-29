@@ -606,6 +606,29 @@ const conversationToolMarkupFallback = "Не смог обработать со�
 // fallback is unit-testable without a live provider.
 type conversationTurnModelCall func(context.Context, kernelagent.ModelRequest) (llm.Completion, error)
 
+// conversationJudgeConfigStore narrows the store for supervisor-model
+// resolution (fakeable in unit tests).
+type conversationJudgeConfigStore interface {
+	JudgeConfig(context.Context) (workspace.JudgeConfig, error)
+}
+
+// resolveConversationThreadModel picks the model for a lead-less matrix
+// thread turn. Cascade: the installation's supervisor (judge) model from
+// workspace settings — admin-configured in the UI, no .env edits — then the
+// kernel env default (TEMPORALITY_MODEL_*), else a permanent error the
+// channel maps to the actionable matrixModelUnavailable notice.
+func resolveConversationThreadModel(ctx context.Context, store conversationJudgeConfigStore, activities *kernelagent.Activities) (model, providerID string, err error) {
+	if judge, judgeErr := store.JudgeConfig(ctx); judgeErr != nil {
+		slog.Warn("conversation thread supervisor model lookup failed", "error", judgeErr)
+	} else if judge.Configured && strings.TrimSpace(judge.Model) != "" {
+		return strings.TrimSpace(judge.Model), judge.ProviderID, nil
+	}
+	if activities.Model != nil && strings.TrimSpace(activities.Model.Model()) != "" {
+		return activities.Model.Model(), "", nil
+	}
+	return "", "", fmt.Errorf("%w: no default model for Matrix conversation", errConversationTurnPermanent)
+}
+
 // resolveConversationTurnAnswer turns a model completion into a user-visible
 // answer. Direct turns carry no tools: when the model answers with tool-call
 // markup as text, the transport rescue (kernel/llm toolcalldetect) extracts
@@ -849,13 +872,19 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		}
 	}
 	var lead workspace.Agent
+	model := ""
+	providerID := ""
 	if conversation.AgentID == "" {
 		if !matrixThread {
 			return "", fmt.Errorf("%w: conversation has no lead agent", errConversationTurnPermanent)
 		}
-		// До выбора проекта используем общую модель Kernel без доступа к проектному контексту.
-		if activities.Model == nil || strings.TrimSpace(activities.Model.Model()) == "" {
-			return "", fmt.Errorf("%w: no default model for Matrix conversation", errConversationTurnPermanent)
+		// До выбора проекта используем модель без доступа к проектному контексту:
+		// модель супервайзера из настроек установки (UI, не env), затем общий
+		// env-дефолт ядра — правка .env не требуется.
+		var resolveErr error
+		model, providerID, resolveErr = resolveConversationThreadModel(ctx, store, activities)
+		if resolveErr != nil {
+			return "", resolveErr
 		}
 	} else {
 		var err error
@@ -866,11 +895,12 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		if !lead.Enabled {
 			return "", fmt.Errorf("%w: conversation lead agent is disabled", errConversationTurnPermanent)
 		}
+		model = lead.Model
+		providerID = lead.Provider
 	}
 	if lead.ProjectID != "" && projectID != "" && lead.ProjectID != projectID {
 		return "", fmt.Errorf("%w: lead agent is outside the conversation project", errConversationTurnPermanent)
 	}
-	model := lead.Model
 	if model == "" && projectID != "" {
 		if project, projectErr := store.GetProject(ctx, projectID); projectErr == nil {
 			model = project.DefaultModel
@@ -951,7 +981,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		}
 	}
 	answer, err := resolveConversationTurnAnswer(ctx, call, kernelagent.ModelRequest{
-		Model: model, ProviderID: lead.Provider, Project: projectID, Messages: messages, RunID: tokenKey,
+		Model: model, ProviderID: providerID, Project: projectID, Messages: messages, RunID: tokenKey,
 	})
 	// При отказе провайдера сохраняем ход и отвечаем в треде без повторного запроса с обрезанной историей.
 	if matrixThread && matrixModelContextExceeded(err) {
