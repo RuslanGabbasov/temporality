@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Human request storage (docs/org-structure.md §28). Rows are created by the
@@ -50,6 +51,12 @@ func scanHumanRequest(scanner interface{ Scan(dest ...any) error }) (HumanReques
 // requests (artifact review rounds, docs/artifact-lifecycle.md §6 Phase 2)
 // are installation-scoped and carry only the orphan run marker.
 func (s *Store) CreateHumanRequest(ctx context.Context, r *HumanRequest) error {
+	return insertHumanRequest(ctx, s.pool, r)
+}
+
+func insertHumanRequest(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, r *HumanRequest) error {
 	if r.ID == "" || r.RunID == "" || r.Question == "" {
 		return errors.New("id, run_id and question are required")
 	}
@@ -63,7 +70,7 @@ func (s *Store) CreateHumanRequest(ctx context.Context, r *HumanRequest) error {
 	if r.ExpiresAt != nil {
 		expiresAt = *r.ExpiresAt
 	}
-	_, err := s.pool.Exec(ctx,
+	_, err := db.Exec(ctx,
 		`INSERT INTO human_request
 		 (id, run_id, project_id, agent_id, agent_version, recipient, resolved_user, question, context, options, schema,
 		  status, channel, thread_ref, source_message_ref, timeout_seconds, timeout_policy, execution_identity_id, created_at, expires_at,
@@ -74,6 +81,78 @@ func (s *Store) CreateHumanRequest(ctx context.Context, r *HumanRequest) error {
 		marshalStrings(r.Options), nullableJSON(r.Schema), r.Status, r.Channel, r.ThreadRef, r.SourceMessageRef, r.TimeoutSeconds, r.TimeoutPolicy,
 		r.ExecutionIdentityID, expiresAt, r.MatrixConversationID, r.MatrixApprovalHash)
 	return err
+}
+
+// QueueMatrixHumanRequest сохраняет вопрос вместе с адресом доставки.
+func (s *Store) QueueMatrixHumanRequest(ctx context.Context, r *HumanRequest, e ConversationOutboxEvent) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := insertHumanRequest(ctx, tx, r); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO conversation_outbox (id, organization_id, conversation_id, event_type, payload)
+		SELECT $1,$2,$3,$4,$5 FROM human_request h WHERE h.id=$6
+			AND h.matrix_conversation_id=$3 AND h.run_id=$7 AND h.resolved_user=$8
+			AND h.thread_ref=$9 AND h.matrix_approval_hash=$10 AND h.status='pending'
+			AND h.source_message_ref='' AND h.question<>''
+			AND h.created_at > now()-interval '720 hours'
+			AND (h.expires_at IS NULL OR h.expires_at > now())
+		ON CONFLICT (id) DO NOTHING`, e.ID, e.OrganizationID, e.ConversationID, e.EventType, e.Payload,
+		r.ID, r.RunID, r.ResolvedUser, r.ThreadRef, r.MatrixApprovalHash)
+	if err != nil {
+		return err
+	}
+	var queued bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM conversation_outbox WHERE id=$1 AND conversation_id=$2
+			AND event_type=$3 AND payload->>'human_request_id'=$4
+	) OR EXISTS (
+		SELECT 1 FROM human_request WHERE id=$4 AND matrix_conversation_id=$2
+			AND run_id=$5 AND resolved_user=$6 AND source_message_ref<>''
+	)`, e.ID, e.ConversationID, e.EventType, r.ID, r.RunID, r.ResolvedUser).Scan(&queued)
+	if err != nil {
+		return err
+	}
+	if !queued {
+		return ErrConflict
+	}
+	return tx.Commit(ctx)
+}
+
+// CompleteMatrixQuestionDelivery связывает ID события с вопросом и завершает доставку атомарно.
+func (s *Store) CompleteMatrixQuestionDelivery(ctx context.Context, e ConversationOutboxEvent, requestID, receipt string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// Как при очистке тел, блокируем сначала вопрос, затем запись доставки.
+	tag, err := tx.Exec(ctx, `
+		UPDATE human_request SET source_message_ref=$3, delivered_at=COALESCE(delivered_at,now()),
+			status=CASE WHEN status='pending' THEN 'delivered' ELSE status END
+		WHERE id=$1 AND matrix_conversation_id=$2 AND (source_message_ref='' OR source_message_ref=$3)
+	`, requestID, e.ConversationID, receipt)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrConflict
+	}
+	tag, err = tx.Exec(ctx, `
+		UPDATE conversation_outbox SET status='delivered', delivered_at=now(), attempts=attempts+1, last_error=''
+		WHERE id=$1 AND status='processing' AND next_attempt_at=$2
+	`, e.ID, e.NextAttemptAt)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrConflict
+	}
+	return tx.Commit(ctx)
 }
 
 // FindMatrixHumanRequestByEvent ищет точное событие вопроса, в том числе закрытого.
@@ -95,6 +174,7 @@ func (s *Store) HasQueuedMatrixQuestion(ctx context.Context, ownerID, roomID, bo
 		WHERE h.resolved_user=$1 AND c.owner_id=$1 AND h.status='pending'
 		AND c.metadata->>'matrix_room_id'=$2 AND c.metadata->>'matrix_bot_id'=$3
 		AND h.created_at > now()-interval '30 days'
+		AND (h.expires_at IS NULL OR h.expires_at > now())
 	)`, ownerID, roomID, botID).Scan(&pending)
 	return pending, err
 }

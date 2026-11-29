@@ -69,7 +69,10 @@ type NotificationDelivery struct {
 	// message id, or the thread a follow-up joined. Empty otherwise.
 	ThreadRef string `json:"thread_ref,omitempty"`
 	// SourceMessageRef is the exact message id of the posted interaction.
-	SourceMessageRef string `json:"source_message_ref,omitempty"`
+	SourceMessageRef   string `json:"source_message_ref,omitempty"`
+	matrixQuestionBody string
+	matrixSender       string
+	matrixTransaction  string
 	// DeliveredTo is the team fan-out breakdown (docs/inbound-messages.md §8):
 	// one entry per unit member. Empty for single-recipient requests.
 	DeliveredTo []DeliveryTarget `json:"delivered_to,omitempty"`
@@ -115,11 +118,6 @@ func (a *Activities) NotifyChannel(ctx context.Context, request NotifyChannelReq
 func (a *Activities) notifyMatrixHumanThread(ctx context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
 	thread := request.MatrixThread
 	delivery := NotificationDelivery{Recipient: thread.OwnerID, Channel: "matrix", ThreadRef: thread.RootEventID, Status: "pending"}
-	settings := a.transports(ctx).Channels["matrix"]
-	botID, err := matrixBotID(ctx, a.HTTP, strings.TrimRight(setting(settings, "homeserver"), "/"), TrimBearerPrefix(setting(settings, "access_token")))
-	if err != nil || botID != thread.BotID {
-		return delivery, fmt.Errorf("could not verify the Matrix bot for this thread")
-	}
 	users, ok := a.fetchWorkspaceUsers(ctx)
 	if !ok {
 		return delivery, fmt.Errorf("workspace user list unavailable")
@@ -129,18 +127,22 @@ func (a *Activities) notifyMatrixHumanThread(ctx context.Context, request Notify
 	if !found || target.ID != thread.OwnerID {
 		delivery.Status = "rejected"
 		delivery.Detail = "В этом треде ответ может дать только его владелец. Запросы другим людям пока не поддерживаются."
-		_, err := (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, delivery.Detail, thread.RootEventID, txnID)
+		settings := a.transports(ctx).Channels["matrix"]
+		botID, err := matrixBotID(ctx, a.HTTP, strings.TrimRight(setting(settings, "homeserver"), "/"), TrimBearerPrefix(setting(settings, "access_token")))
+		if err != nil || botID != thread.BotID {
+			return delivery, nil
+		}
+		_, err = (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, delivery.Detail, thread.RootEventID, txnID)
 		return delivery, err
 	}
 	// Перед отправкой вопроса проверяем, что владелец по-прежнему зарегистрировал эту комнату.
-	roomEnabled := false
 	for _, channel := range target.Channels {
-		if channel.Type == "matrix" && channel.Enabled && channel.Address == thread.RoomID {
-			roomEnabled = true
+		if channel.Type == "matrix" && channel.Enabled && channel.Address == thread.RoomID && channel.SenderID != "" {
+			delivery.matrixSender = channel.SenderID
 			break
 		}
 	}
-	if !roomEnabled {
+	if delivery.matrixSender == "" {
 		return delivery, fmt.Errorf("Matrix room is no longer enabled for the thread owner")
 	}
 	if request.ExecutionIdentityID != "" {
@@ -149,22 +151,19 @@ func (a *Activities) notifyMatrixHumanThread(ctx context.Context, request Notify
 			return delivery, nil
 		}
 	}
-	// Сохраняем вопрос до отправки. Повтор использует тот же идентификатор Matrix.
-	if err := a.recordHumanRequest(ctx, request, delivery); err != nil {
-		return delivery, err
-	}
 	body := notificationText(request, "")
 	if request.MatrixApprovalHash != "" {
 		body += "\n\nОтветьте «да» через Reply на это сообщение или «отмена», чтобы отклонить запрос."
 	} else if len(request.Options) > 0 || len(request.Schema) > 0 {
 		body += "\n\nОтветьте через Reply на это сообщение."
 	}
-	receipt, err := (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, body, thread.RootEventID, txnID)
-	if err != nil {
+	// Activity завершает только постановку. Matrix ID запишет обработчик Outbox.
+	delivery.matrixQuestionBody, delivery.matrixTransaction = body, txnID
+	if err := a.recordHumanRequest(ctx, request, delivery); err != nil {
 		return delivery, err
 	}
-	delivery.Status, delivery.SourceMessageRef = "delivered", receipt
-	return delivery, a.recordHumanRequest(ctx, request, delivery)
+	delivery.Status = "queued"
+	return delivery, nil
 }
 
 // validTimeoutPolicy reports whether s is one of the §33 policies. The
@@ -547,6 +546,10 @@ func (a *Activities) recordHumanRequest(ctx context.Context, request NotifyChann
 	if request.MatrixThread != nil {
 		body["matrix_conversation_id"] = request.MatrixThread.ConversationID
 		body["matrix_approval_hash"] = request.MatrixApprovalHash
+		body["matrix_question_body"] = delivery.matrixQuestionBody
+		body["matrix_sender"] = delivery.matrixSender
+		body["matrix_transaction_id"] = delivery.matrixTransaction
+		body["matrix_bot_id"] = request.MatrixThread.BotID
 	}
 	if deliveries != nil {
 		body["deliveries"] = deliveries

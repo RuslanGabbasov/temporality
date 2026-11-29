@@ -101,6 +101,17 @@ func (s *Store) PurgeMatrixBodies(ctx context.Context, now time.Time) error {
 			)))`, cutoff, MatrixPayloadExpired); err != nil {
 		return err
 	}
+	// У раннего Reply удаляем только тело и файлы. ID сохраняется для дедупликации.
+	if _, err := tx.Exec(ctx, `
+		UPDATE conversation_outbox SET payload=payload #- '{message,Text}' #- '{message,Files}',
+			status=CASE WHEN status='delivered' THEN status ELSE 'failed' END,
+			last_error=CASE WHEN status='delivered' THEN '' ELSE $2 END
+		WHERE event_type='matrix_pending_reply'
+			AND (created_at <= $1 OR NULLIF(payload->'message'->>'Timestamp','0001-01-01T00:00:00Z')::timestamptz <= $1)
+			AND ((payload->'message') ? 'Text' OR (payload->'message') ? 'Files')
+	`, cutoff, MatrixPayloadExpired); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
@@ -197,7 +208,7 @@ func (s *Store) ClaimDueConversationOutboxEvents(ctx context.Context, limit int,
 // FailMatrixOutboxEvent учитывает срок аренды, чтобы старый обработчик не перезаписал новый результат.
 func (s *Store) FailMatrixOutboxEvent(ctx context.Context, event ConversationOutboxEvent, permanent bool, detail string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE conversation_outbox SET status=CASE WHEN $3 THEN 'failed' ELSE 'pending' END,
-		attempts=attempts+1, last_error=$4, next_attempt_at=now()+$5::interval
+		attempts=attempts+1, last_error=$4, next_attempt_at=CASE WHEN $3 THEN now() ELSE now()+$5::interval END
 		WHERE id=$1 AND status='processing' AND next_attempt_at=$2`,
 		event.ID, event.NextAttemptAt, permanent, detail, outboxBackoff(event.Attempts+1))
 	return err
@@ -242,6 +253,8 @@ func (s *Store) ListMatrixInboxDiagnostics(ctx context.Context, owner string, li
 						CASE WHEN h.delivered_at IS NULL AND h.question='' THEN 'payload_expired' ELSE '' END,
 						h.created_at, h.delivered_at, NULL
 					FROM human_request h WHERE h.matrix_conversation_id=c.id AND h.resolved_user=c.owner_id
+						AND NOT EXISTS (SELECT 1 FROM conversation_outbox o WHERE o.conversation_id=c.id
+							AND o.event_type='question' AND o.payload->>'human_request_id'=h.id)
 					ORDER BY created_at DESC LIMIT 50
 				) d) AS deliveries
 			FROM conversation c
@@ -270,6 +283,22 @@ func (s *Store) RequeueMatrixOutboxEvent(ctx context.Context, owner, conversatio
 			AND d.destination->>'matrix_bot_id'=c.metadata->>'matrix_bot_id'
 			AND d.destination->>'matrix_owner_id'=c.owner_id
 			AND COALESCE(d.destination->>'matrix_transaction_id', '') <> ''
+			-- Для вопроса проверяем актуальность записи и версии согласования.
+			AND (o.event_type <> 'question' OR EXISTS (
+				SELECT 1 FROM human_request h
+				JOIN workspace_user u ON u.id=h.resolved_user AND u.active
+				WHERE h.id=o.payload->>'human_request_id'
+					AND h.matrix_conversation_id=c.id AND h.resolved_user=c.owner_id
+					AND h.thread_ref=d.destination->>'thread' AND h.status='pending'
+					AND h.source_message_ref='' AND btrim(h.question)<>''
+					AND h.matrix_approval_hash=COALESCE(o.payload->>'approval_hash','')
+					AND h.created_at > now()-interval '720 hours'
+					AND (h.expires_at IS NULL OR h.expires_at > now())
+					AND EXISTS (SELECT 1 FROM jsonb_array_elements(u.channels) AS configured(binding)
+						WHERE configured.binding->>'type'='matrix' AND configured.binding->>'enabled'='true'
+							AND configured.binding->>'address'=d.destination->>'address'
+							AND configured.binding->>'sender_id'=d.destination->>'matrix_sender')
+			))
 			AND ((o.payload ? 'matrix_reply' AND EXISTS (
 				SELECT 1 FROM conversation_message m WHERE m.conversation_id=c.id AND m.source='task_result'
 					AND m.source_message_id=o.payload->>'run_id' AND COALESCE(m.content->>'text', '') <> ''

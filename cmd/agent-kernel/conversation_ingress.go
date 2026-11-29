@@ -34,6 +34,14 @@ type matrixConversationOrigin struct {
 	RootEventID string `json:"root_event_id"`
 }
 
+const matrixPendingReplyEvent = "matrix_pending_reply"
+
+type matrixPendingReply struct {
+	BotID   string               `json:"bot_id"`
+	OwnerID string               `json:"owner_id"`
+	Message agent.InboundMessage `json:"message"`
+}
+
 func (o matrixConversationOrigin) conversationID() string {
 	return stableConversationID("matrix", stableConversationKey(o.BotID, o.RoomID, o.RootEventID))
 }
@@ -49,18 +57,26 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 			l.handleIntake(ctx, message, settings, senders)
 			continue
 		}
-		if message.SourceThreadID == "" && message.ReplyTo != "" {
-			if l.routeLegacyMatrixReply(ctx, settings, message, owner, asks, users, answered) {
+		if message.ReplyTo != "" && message.ReplyTo != message.SourceThreadID {
+			if message.SourceThreadID == "" && l.routeLegacyMatrixReply(ctx, settings, message, owner, asks, users, answered) {
 				continue
 			}
 			root, err := l.resolveMatrixReplyRoot(ctx, message, owner)
+			if errors.Is(err, errMatrixQuestionReceiptPending) {
+				// Продвигаем курсор только после сохранения Reply в базе.
+				if err := l.queueMatrixPendingReply(ctx, message, owner); err != nil {
+					l.log.Warn("queue early matrix reply", "message", message.ID, "error", err)
+					return false
+				}
+				continue
+			}
 			if err != nil {
 				l.log.Warn("resolve matrix reply", "message", message.ID, "error", err)
 				return false
 			}
-			if root != "" {
+			if message.SourceThreadID == "" && root != "" {
 				message.SourceThreadID = root
-			} else {
+			} else if message.SourceThreadID == "" {
 				txnID := stableConversationMessageID("matrix-unknown-reply", matrixThreadSource(l.selfID, message.ChatID), message.ID)
 				if _, err := l.sendMatrixTextWithTransaction(ctx, settings, message.ChatID, matrixUnknownReply, "", txnID); err != nil {
 					l.log.Warn("send matrix reply notice", "message", message.ID, "error", err)
@@ -75,6 +91,23 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 		}
 	}
 	return true
+}
+
+func (l *channelInboundLoop) queueMatrixPendingReply(ctx context.Context, message agent.InboundMessage, owner string) error {
+	store, ok := l.store.(interface {
+		EnqueueConversationOutboxEvent(context.Context, *workspace.ConversationOutboxEvent) error
+	})
+	if !ok || message.ID == "" || l.selfID == "" {
+		return errors.New("early Matrix reply requires durable storage and transport identity")
+	}
+	payload, err := json.Marshal(matrixPendingReply{BotID: l.selfID, OwnerID: owner, Message: message})
+	if err != nil {
+		return err
+	}
+	return store.EnqueueConversationOutboxEvent(ctx, &workspace.ConversationOutboxEvent{
+		ID:        stableConversationMessageID("matrix-pending-reply", l.selfID, message.ID),
+		EventType: matrixPendingReplyEvent, Payload: payload,
+	})
 }
 
 func (l *channelInboundLoop) routeLegacyMatrixReply(ctx context.Context, settings map[string]string, message agent.InboundMessage, owner string, asks []agent.PendingAsk, users []agent.UserChats, answered map[string]bool) bool {
@@ -124,23 +157,31 @@ func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message
 	if !ok {
 		return "", nil
 	}
-	if asks, ok := l.store.(matrixHumanRequestStore); ok {
+	findQuestionRoot := func() (string, bool, error) {
+		asks, ok := l.store.(matrixHumanRequestStore)
+		if !ok {
+			return "", false, nil
+		}
 		ask, err := asks.FindMatrixHumanRequestByEvent(ctx, owner, message.ReplyTo)
 		if err == nil {
 			origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: ask.ThreadRef}
 			if origin.conversationID() == ask.MatrixConversationID {
-				return origin.RootEventID, nil
+				return origin.RootEventID, true, nil
 			}
-			return "", nil
+			return "", true, nil
 		}
-		if !errors.Is(err, workspace.ErrNotFound) {
-			return "", err
+		if errors.Is(err, workspace.ErrNotFound) {
+			return "", false, nil
 		}
+		return "", false, err
+	}
+	if root, found, err := findQuestionRoot(); found || err != nil {
+		return root, err
 	}
 	// Ищем точное событие в пределах комнаты и бота, затем проверяем владельца разговора.
 	source, err := store.FindConversationMessageBySource(ctx, "", matrixThreadSource(l.selfID, message.ChatID), message.ReplyTo)
 	if errors.Is(err, workspace.ErrNotFound) {
-		// Курсор sync останется перед ранним Reply до записи адреса вопроса.
+		// Точный адрес ещё может появиться после подтверждения исходящей доставки.
 		if pending, ok := l.store.(interface {
 			HasQueuedMatrixQuestion(context.Context, string, string, string) (bool, error)
 		}); ok {
@@ -151,6 +192,9 @@ func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message
 			if queued {
 				return "", errMatrixQuestionReceiptPending
 			}
+			// Доставка могла завершиться между первым поиском и проверкой очереди.
+			root, _, err := findQuestionRoot()
+			return root, err
 		}
 		return "", nil
 	}
@@ -171,15 +215,19 @@ func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message
 }
 
 func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, settings map[string]string, message agent.InboundMessage, owner string) error {
+	return l.acceptMatrixMessageForBot(ctx, settings, message, owner, l.selfID, "")
+}
+
+func (l *channelInboundLoop) acceptMatrixMessageForBot(ctx context.Context, settings map[string]string, message agent.InboundMessage, owner, botID, questionID string) error {
 	store, ok := l.store.(interface {
 		CreateConversation(context.Context, *workspace.Conversation) error
 		GetConversation(context.Context, string) (workspace.Conversation, error)
 		AppendConversationMessageWithOutbox(context.Context, *workspace.ConversationMessage, *workspace.ConversationOutboxEvent) (workspace.ConversationMessage, bool, error)
 	})
-	if !ok || message.ID == "" || message.ChatID == "" || l.selfID == "" {
+	if !ok || message.ID == "" || message.ChatID == "" || botID == "" {
 		return errors.New("matrix conversation requires durable storage and stable transport identity")
 	}
-	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: message.SourceThreadID}
+	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: botID, RootEventID: message.SourceThreadID}
 	isRoot := origin.RootEventID == ""
 	if isRoot {
 		origin.RootEventID = message.ID
@@ -223,7 +271,11 @@ func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, settings m
 		return err
 	}
 	// Корень определяет разговор, а цель Reply хранится отдельно в реплике.
-	metadata, err := json.Marshal(map[string]string{"reply_to": message.ReplyTo, "matrix_sender": message.Sender})
+	links := map[string]string{"reply_to": message.ReplyTo, "matrix_sender": message.Sender}
+	if questionID != "" {
+		links["matrix_question_id"] = questionID
+	}
+	metadata, err := json.Marshal(links)
 	if err != nil {
 		return err
 	}

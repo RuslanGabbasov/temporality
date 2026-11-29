@@ -2736,7 +2736,8 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				// §30: the execution identity may not address this user. The tool
 				// call fails without pausing — the agent must re-ask an allowed
 				// recipient (the delivery detail names the constraint).
-				if delivery.Status == "rejected" || (input.MatrixHumanThread != nil && delivery.Status != "delivered") {
+				// Запись в очереди достаточна, чтобы начать ожидать ответ из Matrix.
+				if delivery.Status == "rejected" || (input.MatrixHumanThread != nil && delivery.Status != "delivered" && delivery.Status != "queued") {
 					if err := emit(activityCtx, state, "human.rejected", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "recipient": recipient, "reason": delivery.Detail}); err != nil {
 						return result, err
 					}
@@ -3243,7 +3244,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 						MatrixThread: input.MatrixHumanThread, MatrixApprovalHash: argumentsHash,
 					}
 					var delivery NotificationDelivery
-					if err := workflow.ExecuteActivity(notifyCtx, ActivityNotifyChannel, req).Get(ctx, &delivery); err == nil && delivery.Status == "delivered" {
+					if err := workflow.ExecuteActivity(notifyCtx, ActivityNotifyChannel, req).Get(ctx, &delivery); err == nil && (delivery.Status == "delivered" || delivery.Status == "queued") {
 						approved, approval, timedOut, waitErr = waitForMatrixHuman(operationID, argumentsHash)
 						if waitErr == nil {
 							status := "cancelled"

@@ -1568,8 +1568,7 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		ctx = context.WithValue(ctx, conversationTurnDiagnosticsKey{}, diagnostics)
 		if answer == "" && matrixEventID != origin.RootEventID && len(history) > 0 {
 			current := history[len(history)-1]
-			if current.ID == messageID && current.SenderType == "human" && current.SenderID == conversation.OwnerID &&
-				strings.TrimSpace(conversationMessageText(current.Content)) != "" {
+			if current.ID == messageID && current.SenderType == "human" && current.SenderID == conversation.OwnerID {
 				answer, err = l.routeMatrixHumanAnswer(ctx, store, conversation, current)
 				if err == nil && answer == "" {
 					statusTask, err = l.matrixStatusTask(ctx, store, conversation.ID)
@@ -1760,6 +1759,15 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		}
 	}
 	exact := ask.ID != ""
+	// Точный Reply к закрытому или просроченному вопросу не становится новым ходом.
+	if exact && (ask.Status == workspace.HumanStatusExpired ||
+		(ask.ExpiresAt != nil && !time.Now().Before(*ask.ExpiresAt)) ||
+		ask.Status == workspace.HumanStatusAnswered || ask.Status == workspace.HumanStatusCancelled) {
+		if ask.MatrixApprovalHash != "" && metadata.QuestionID == "" {
+			return staleApproval, nil
+		}
+		return "Вопрос уже закрыт.", nil
+	}
 	tasks, err := store.ListConversationTasks(ctx, conversation.ID)
 	if err != nil {
 		return "", err
@@ -1768,7 +1776,7 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		if ask.MatrixApprovalHash != "" {
 			return staleApproval, nil
 		}
-		if metadata.QuestionID != "" {
+		if exact {
 			return "Вопрос уже закрыт.", nil
 		}
 		return "", nil
@@ -1802,7 +1810,7 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		if ask.MatrixApprovalHash != "" {
 			return staleApproval, nil
 		}
-		if metadata.QuestionID != "" {
+		if exact {
 			return "Вопрос уже закрыт.", nil
 		}
 		return "", nil
@@ -1815,7 +1823,7 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		if ask.MatrixApprovalHash != "" {
 			return staleApproval, nil
 		}
-		if metadata.QuestionID != "" {
+		if exact {
 			return "Вопрос уже закрыт.", nil
 		}
 		return "", nil
@@ -1830,6 +1838,11 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		}
 	}
 	response := strings.TrimSpace(conversationMessageText(message.Content))
+	if response == "" && len(ask.Schema) == 0 && ask.MatrixApprovalHash == "" && len(ask.Options) == 0 {
+		if strings.TrimSpace(matrixMessageWithFiles(message)) == "" {
+			return chooseQuestion, nil
+		}
+	}
 	if expired {
 		const prefix = "Уточнение:"
 		contextText, restated := strings.CutPrefix(response, prefix)

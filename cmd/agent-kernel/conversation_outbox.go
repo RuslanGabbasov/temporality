@@ -51,6 +51,8 @@ type runAnswerPayload struct {
 // conversationMessagePayload carries an outbox conversation_message event:
 // one lead-agent direct turn answer for the transport chat of the talk.
 type conversationMessagePayload struct {
+	HumanRequestID      string              `json:"human_request_id,omitempty"`
+	ApprovalHash        string              `json:"approval_hash,omitempty"`
 	File                *agent.OutboundFile `json:"file,omitempty"`
 	Text                string              `json:"text"`
 	Channel             string              `json:"channel"`
@@ -169,6 +171,8 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 	var step outboxStep
 	var stepErr error
 	switch typed := payload.(type) {
+	case matrixPendingReply:
+		step, stepErr = loop.reconcileMatrixPendingReply(ctx, event, typed)
 	case runAnswerPayload:
 		if typed.MatrixReply != nil && loop.journal != nil {
 			step, stepErr = l.deliverMatrixResultWithProgress(ctx, event.ID, loop, typed)
@@ -178,6 +182,11 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 	case conversationMessagePayload:
 		if typed.MatrixTransactionID != "" && time.Since(event.CreatedAt) >= workspace.MatrixBodyRetention {
 			step, stepErr = outboxFailed, errMatrixDeliveryExpired
+		} else if typed.HumanRequestID != "" {
+			stepErr = loop.deliverMatrixQuestion(ctx, event, typed)
+			if stepErr != nil {
+				step = outboxFailed
+			}
 		} else {
 			step, stepErr = loop.deliverOutboxConversationMessage(ctx, typed)
 		}
@@ -193,7 +202,7 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 	case outboxRetrySoon:
 		// Итог Matrix-треда ждём до завершения запуска, даже после перезапуска Kernel.
 		runAnswer, isRunAnswer := payload.(runAnswerPayload)
-		if (!isRunAnswer || runAnswer.MatrixReply == nil) && time.Since(event.CreatedAt) > 2*time.Hour {
+		if event.EventType != matrixPendingReplyEvent && (!isRunAnswer || runAnswer.MatrixReply == nil) && time.Since(event.CreatedAt) > 2*time.Hour {
 			l.fail(ctx, event, errors.New("run answer delivery gave up after 2h"))
 			return
 		}
@@ -280,13 +289,19 @@ func (l *conversationOutboxLoop) resolveEventTransport(event workspace.Conversat
 	var channel string
 	var payload any
 	switch event.EventType {
+	case matrixPendingReplyEvent:
+		var p matrixPendingReply
+		if err := json.Unmarshal(event.Payload, &p); err != nil {
+			return nil, nil, err
+		}
+		channel, payload = "matrix", p
 	case workspace.OutboxRunAnswer:
 		var p runAnswerPayload
 		if err := json.Unmarshal(event.Payload, &p); err != nil {
 			return nil, nil, fmt.Errorf("decode run_answer payload: %w", err)
 		}
 		channel, payload = p.Channel, p
-	case workspace.OutboxConversationMessage:
+	case workspace.OutboxConversationMessage, "question":
 		var p conversationMessagePayload
 		if err := json.Unmarshal(event.Payload, &p); err != nil {
 			return nil, nil, fmt.Errorf("decode conversation_message payload: %w", err)
@@ -328,11 +343,82 @@ func (l *conversationOutboxLoop) fail(ctx context.Context, event workspace.Conve
 }
 
 func isMatrixOutboxEvent(event workspace.ConversationOutboxEvent) bool {
+	if event.EventType == matrixPendingReplyEvent {
+		return true
+	}
 	var payload struct {
 		MatrixTransactionID string                      `json:"matrix_transaction_id"`
 		MatrixReply         *conversationMessagePayload `json:"matrix_reply"`
 	}
 	return json.Unmarshal(event.Payload, &payload) == nil && (payload.MatrixTransactionID != "" || payload.MatrixReply != nil)
+}
+
+// reconcileMatrixPendingReply применяет сохранённый Reply только к точному событию вопроса.
+func (l *channelInboundLoop) reconcileMatrixPendingReply(ctx context.Context, event workspace.ConversationOutboxEvent, pending matrixPendingReply) (outboxStep, error) {
+	ws, ok := l.store.(*workspace.Store)
+	if !ok {
+		return outboxFailed, errors.New("early Matrix reply requires workspace storage")
+	}
+	message := pending.Message
+	if matrixBodyExpired(event.CreatedAt) || matrixBodyExpired(message.Timestamp) {
+		return outboxFailed, errMatrixDeliveryExpired
+	}
+	allowed, err := l.matrixSenderAuthorized(ctx, pending.OwnerID, message.ChatID, message.Sender)
+	if err != nil {
+		return outboxFailed, err
+	}
+	if !allowed {
+		return outboxFailed, workspace.ErrConflict
+	}
+	ask, err := ws.FindMatrixHumanRequestByEvent(ctx, pending.OwnerID, message.ReplyTo)
+	missing := errors.Is(err, workspace.ErrNotFound)
+	if err != nil && !missing {
+		return outboxFailed, err
+	}
+	if missing {
+		waiting, err := ws.HasQueuedMatrixQuestion(ctx, pending.OwnerID, message.ChatID, pending.BotID)
+		if err != nil {
+			return outboxFailed, err
+		}
+		if waiting {
+			return outboxRetrySoon, nil
+		}
+		// Подтверждение могло попасть в БД между двумя чтениями.
+		ask, err = ws.FindMatrixHumanRequestByEvent(ctx, pending.OwnerID, message.ReplyTo)
+		missing = errors.Is(err, workspace.ErrNotFound)
+		if err != nil && !missing {
+			return outboxFailed, err
+		}
+	}
+	stored, err := l.settings(ctx)
+	if err != nil {
+		return outboxFailed, err
+	}
+	settings := stored.OverlayEnv().Channels["matrix"]
+	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	botID, err := l.driver.Poller().Self(sendCtx, l.httpClient, settings)
+	if err != nil {
+		return outboxFailed, err
+	}
+	if botID != pending.BotID {
+		return outboxFailed, workspace.ErrConflict
+	}
+	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: botID, RootEventID: ask.ThreadRef}
+	if missing || origin.conversationID() != ask.MatrixConversationID ||
+		(message.SourceThreadID != "" && message.SourceThreadID != ask.ThreadRef) {
+		txn := stableConversationMessageID("matrix-unknown-reply", matrixThreadSource(botID, message.ChatID), message.ID)
+		if _, err := l.sendMatrixTextWithTransaction(sendCtx, settings, message.ChatID, matrixUnknownReply, message.SourceThreadID, txn); err != nil {
+			return outboxFailed, err
+		}
+		return outboxDone, nil
+	}
+	message.SourceThreadID = ask.ThreadRef
+	// Фоновый ход имеет собственный таймаут и переживает сбой после записи реплики.
+	if err := l.acceptMatrixMessageForBot(ctx, settings, message, pending.OwnerID, botID, ask.ID); err != nil {
+		return outboxFailed, err
+	}
+	return outboxDone, nil
 }
 
 // errOutboxChannelUnavailable marks a permanent transport gap; the retry
@@ -578,71 +664,58 @@ func (l *channelInboundLoop) recordConversationRunResult(ctx context.Context, pa
 	}
 }
 
+// deliverMatrixQuestion повторяет отправку с прежним ID до записи подтверждения Matrix.
+func (l *channelInboundLoop) deliverMatrixQuestion(ctx context.Context, event workspace.ConversationOutboxEvent, payload conversationMessagePayload) error {
+	ws, ok := l.store.(*workspace.Store)
+	if !ok {
+		return errors.New("matrix question requires workspace storage")
+	}
+	ask, err := ws.GetHumanRequest(ctx, payload.HumanRequestID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return workspace.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(ask.Question) == "" || strings.TrimSpace(payload.Text) == "" || matrixBodyExpired(ask.CreatedAt) {
+		return errMatrixDeliveryExpired
+	}
+	origin := matrixConversationOrigin{RoomID: payload.Address, BotID: payload.MatrixBotID, RootEventID: payload.Thread}
+	if ask.MatrixConversationID != event.ConversationID || event.ConversationID != origin.conversationID() ||
+		ask.ResolvedUser != payload.MatrixOwnerID || ask.ThreadRef != payload.Thread ||
+		ask.MatrixApprovalHash != payload.ApprovalHash || ask.Status != workspace.HumanStatusPending ||
+		ask.Channel != "matrix" || ask.SourceMessageRef != "" || payload.MatrixTransactionID == "" ||
+		(ask.ExpiresAt != nil && !time.Now().Before(*ask.ExpiresAt)) {
+		return fmt.Errorf("%w: вопрос уже закрыт или адрес доставки изменился", workspace.ErrConflict)
+	}
+	tasks, err := ws.ListConversationTasks(ctx, event.ConversationID)
+	if err != nil {
+		return err
+	}
+	if len(tasks) == 0 || tasks[0].ProjectID != ask.ProjectID || !matrixTaskOwnsRun(tasks[0], ask.RunID) ||
+		(tasks[0].Status != "starting" && tasks[0].Status != "active") {
+		return fmt.Errorf("%w: вопрос не относится к текущему запуску треда", workspace.ErrConflict)
+	}
+	allowed, err := matrixProjectAuthorized(ctx, ws, ask.ResolvedUser, ask.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return fmt.Errorf("%w: %s", workspace.ErrConflict, matrixProjectAccessDenied)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	receipt, err := l.sendOutboxConversationMessage(ctx, payload)
+	if err != nil {
+		return err
+	}
+	return ws.CompleteMatrixQuestionDelivery(ctx, event, ask.ID, receipt)
+}
+
 // deliverOutboxConversationMessage posts one lead-agent answer to the chat,
 // continuing the thread the human wrote in when the transport carries one.
 func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Context, payload conversationMessagePayload) (outboxStep, error) {
-	stored, sErr := l.settings(ctx)
-	if sErr != nil {
-		return outboxFailed, sErr
-	}
-	settings := stored.OverlayEnv()
-	channelSettings := settings.Channels[payload.Channel]
-	if payload.MatrixBotID != "" {
-		// При повторе проверяем, что прежний бот и владелец всё ещё обслуживают комнату.
-		_, ok := l.driver.(agent.ThreadedTextPoster)
-		if !ok || payload.Thread == "" {
-			return outboxFailed, errors.New("matrix confirmation requires threaded delivery")
-		}
-		botID, err := l.driver.Poller().Self(ctx, l.httpClient, channelSettings)
-		if err != nil {
-			return outboxFailed, err
-		}
-		if botID != payload.MatrixBotID {
-			return outboxFailed, fmt.Errorf("%w: сообщение предназначено для другого бота Matrix", workspace.ErrConflict)
-		}
-		authorized, err := l.matrixSenderAuthorized(ctx, payload.MatrixOwnerID, payload.Address, payload.MatrixSender)
-		if err != nil {
-			return outboxFailed, err
-		}
-		if ws, ok := l.store.(*workspace.Store); authorized && ok {
-			// Проверяем проект перед каждой отправкой, включая автоматический повтор.
-			origin := matrixConversationOrigin{RoomID: payload.Address, BotID: payload.MatrixBotID, RootEventID: payload.Thread}
-			conversation, err := ws.GetConversation(ctx, origin.conversationID())
-			if err != nil {
-				return outboxFailed, err
-			}
-			if conversation.OwnerID != payload.MatrixOwnerID {
-				return outboxFailed, workspace.ErrConflict
-			}
-			allowed, err := matrixConversationProjectAuthorized(ctx, ws, conversation)
-			if err != nil {
-				return outboxFailed, err
-			}
-			if !allowed {
-				return outboxFailed, fmt.Errorf("%w: %s", workspace.ErrConflict, matrixProjectAccessDenied)
-			}
-		}
-		if !authorized {
-			return outboxFailed, fmt.Errorf("%w: у владельца нет доступа к комнате Matrix", workspace.ErrConflict)
-		}
-	}
-	var receipt string
-	var err error
-	if payload.File != nil {
-		poster, ok := l.driver.(interface {
-			SendFileWithTransaction(context.Context, *http.Client, map[string]string, string, string, string, agent.OutboundFile) (string, error)
-		})
-		if !ok || payload.MatrixBotID == "" || payload.Thread == "" || payload.MatrixTransactionID == "" {
-			return outboxFailed, fmt.Errorf("%w: invalid Matrix file route", workspace.ErrConflict)
-		}
-		receipt, err = poster.SendFileWithTransaction(ctx, l.httpClient, channelSettings, payload.Address, payload.Thread, payload.MatrixTransactionID, *payload.File)
-	} else if payload.MatrixTransactionID != "" {
-		receipt, err = l.sendMatrixTextWithTransaction(ctx, channelSettings, payload.Address, payload.Text, payload.Thread, payload.MatrixTransactionID)
-	} else if poster, ok := l.driver.(agent.ThreadedTextPoster); ok {
-		receipt, err = poster.SendTextThreaded(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text, Thread: payload.Thread})
-	} else {
-		err = l.driver.SendText(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text})
-	}
+	receipt, err := l.sendOutboxConversationMessage(ctx, payload)
 	if err != nil {
 		return outboxFailed, err
 	}
@@ -653,6 +726,72 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 	}
 	l.log.Info("conversation message delivered", "channel", payload.Channel, "chat", payload.Address)
 	return outboxDone, nil
+}
+
+func (l *channelInboundLoop) sendOutboxConversationMessage(ctx context.Context, payload conversationMessagePayload) (string, error) {
+	stored, sErr := l.settings(ctx)
+	if sErr != nil {
+		return "", sErr
+	}
+	settings := stored.OverlayEnv()
+	channelSettings := settings.Channels[payload.Channel]
+	if payload.MatrixBotID != "" {
+		// При повторе проверяем, что прежний бот и владелец всё ещё обслуживают комнату.
+		_, ok := l.driver.(agent.ThreadedTextPoster)
+		if !ok || payload.Thread == "" {
+			return "", errors.New("matrix confirmation requires threaded delivery")
+		}
+		botID, err := l.driver.Poller().Self(ctx, l.httpClient, channelSettings)
+		if err != nil {
+			return "", err
+		}
+		if botID != payload.MatrixBotID {
+			return "", fmt.Errorf("%w: сообщение предназначено для другого бота Matrix", workspace.ErrConflict)
+		}
+		authorized, err := l.matrixSenderAuthorized(ctx, payload.MatrixOwnerID, payload.Address, payload.MatrixSender)
+		if err != nil {
+			return "", err
+		}
+		if ws, ok := l.store.(*workspace.Store); authorized && ok {
+			// Проверяем проект перед каждой отправкой, включая автоматический повтор.
+			origin := matrixConversationOrigin{RoomID: payload.Address, BotID: payload.MatrixBotID, RootEventID: payload.Thread}
+			conversation, err := ws.GetConversation(ctx, origin.conversationID())
+			if err != nil {
+				return "", err
+			}
+			if conversation.OwnerID != payload.MatrixOwnerID {
+				return "", workspace.ErrConflict
+			}
+			allowed, err := matrixConversationProjectAuthorized(ctx, ws, conversation)
+			if err != nil {
+				return "", err
+			}
+			if !allowed {
+				return "", fmt.Errorf("%w: %s", workspace.ErrConflict, matrixProjectAccessDenied)
+			}
+		}
+		if !authorized {
+			return "", fmt.Errorf("%w: у владельца нет доступа к комнате Matrix", workspace.ErrConflict)
+		}
+	}
+	var receipt string
+	var err error
+	if payload.File != nil {
+		poster, ok := l.driver.(interface {
+			SendFileWithTransaction(context.Context, *http.Client, map[string]string, string, string, string, agent.OutboundFile) (string, error)
+		})
+		if !ok || payload.MatrixBotID == "" || payload.Thread == "" || payload.MatrixTransactionID == "" {
+			return "", fmt.Errorf("%w: invalid Matrix file route", workspace.ErrConflict)
+		}
+		receipt, err = poster.SendFileWithTransaction(ctx, l.httpClient, channelSettings, payload.Address, payload.Thread, payload.MatrixTransactionID, *payload.File)
+	} else if payload.MatrixTransactionID != "" {
+		receipt, err = l.sendMatrixTextWithTransaction(ctx, channelSettings, payload.Address, payload.Text, payload.Thread, payload.MatrixTransactionID)
+	} else if poster, ok := l.driver.(agent.ThreadedTextPoster); ok {
+		receipt, err = poster.SendTextThreaded(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text, Thread: payload.Thread})
+	} else {
+		err = l.driver.SendText(ctx, l.httpClient, channelSettings, payload.Address, agent.OutboundText{Body: payload.Text})
+	}
+	return receipt, err
 }
 
 func enqueueMatrixThreadFile(ctx context.Context, store *workspace.Store, thread agent.MatrixHumanThread, sender, operationID string, file agent.OutboundFile) error {
@@ -690,6 +829,9 @@ func (l *channelInboundLoop) matrixSenderAuthorized(ctx context.Context, owner, 
 	for _, user := range users {
 		if user.ID != owner {
 			continue
+		}
+		if _, persisted := l.store.(*workspace.Store); persisted && !user.Active {
+			return false, nil
 		}
 		for _, channel := range user.Channels {
 			if channel.Type == "matrix" && channel.Enabled && channel.Address == room && channel.SenderID == sender {

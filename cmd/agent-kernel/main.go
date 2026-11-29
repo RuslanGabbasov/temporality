@@ -7707,11 +7707,18 @@ func main() {
 		if !gate.Allow(w, r, controlplane.RoleOperator) {
 			return
 		}
-		var req workspace.HumanRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<18)).Decode(&req); err != nil {
+		var body struct {
+			workspace.HumanRequest
+			QuestionBody  string `json:"matrix_question_body"`
+			Sender        string `json:"matrix_sender"`
+			TransactionID string `json:"matrix_transaction_id"`
+			BotID         string `json:"matrix_bot_id"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<18)).Decode(&body); err != nil {
 			writeError(w, 400, err)
 			return
 		}
+		req := body.HumanRequest
 		if req.ID == "" || req.RunID == "" || req.ProjectID == "" || req.Question == "" {
 			writeError(w, 400, errors.New("id, run_id, project_id and question are required"))
 			return
@@ -7744,6 +7751,33 @@ func main() {
 			allowed, err := matrixProjectAuthorized(r.Context(), ws, conversation.OwnerID, req.ProjectID)
 			if err != nil || !allowed {
 				writeError(w, http.StatusForbidden, errors.New(matrixProjectAccessDenied))
+				return
+			}
+			if body.TransactionID != "" {
+				if body.BotID != origin.BotID || body.Sender == "" || strings.TrimSpace(body.QuestionBody) == "" ||
+					req.SourceMessageRef != "" || req.Channel != "matrix" {
+					writeError(w, http.StatusBadRequest, workspace.ErrConflict)
+					return
+				}
+				// Фиксируем адрес и текст вместе с вопросом до возврата в workflow.
+				payload, err := json.Marshal(conversationMessagePayload{
+					Channel: "matrix", Address: origin.RoomID, Thread: origin.RootEventID,
+					Text: body.QuestionBody, MatrixBotID: origin.BotID, MatrixOwnerID: conversation.OwnerID,
+					MatrixSender: body.Sender, MatrixTransactionID: body.TransactionID,
+					HumanRequestID: req.ID, ApprovalHash: req.MatrixApprovalHash,
+				})
+				if err == nil {
+					err = ws.QueueMatrixHumanRequest(r.Context(), &req, workspace.ConversationOutboxEvent{
+						ID:             "matrix-question-" + stableConversationKey(conversation.ID, req.ID),
+						OrganizationID: conversation.OrganizationID, ConversationID: conversation.ID,
+						EventType: "question", Payload: payload,
+					})
+				}
+				if err != nil {
+					writeConversationError(w, err)
+					return
+				}
+				writeJSON(w, http.StatusCreated, req)
 				return
 			}
 		}

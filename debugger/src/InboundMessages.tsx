@@ -175,11 +175,14 @@ export default function InboundMessages() {
                   <span>{delivery.kind === 'question' ? (ru ? 'Вопрос' : 'Question')
                     : delivery.kind === 'run_answer' ? (ru ? 'Итог' : 'Result') : (ru ? 'Ответ' : 'Reply')}</span>
                   <Tag size="sm" type={delivery.status === 'failed' ? 'red' : 'gray'}>{deliveryStatuses[delivery.status] ?? delivery.status}</Tag>
-                  <span>{time(delivery.delivered_at ?? delivery.created_at)} · {ru ? 'Попыток' : 'Attempts'} {delivery.attempts}</span>
+                  <span>{time(delivery.delivered_at ?? (delivery.status === 'failed' && delivery.last_error !== 'payload_expired'
+                    ? delivery.next_attempt_at : null) ?? delivery.created_at)} · {ru ? 'Попыток' : 'Attempts'} {delivery.attempts}</span>
                   {delivery.last_error && <span role="status">{delivery.last_error === 'payload_expired'
                     ? (ru ? 'Срок хранения сообщения истёк.' : 'The message retention period has expired.')
                     : delivery.last_error}</span>}
-                  {delivery.status === 'failed' && delivery.kind !== 'question' && delivery.last_error !== 'payload_expired' && (
+                  {/* У старых вопросов без записи Outbox ручной повтор недоступен. */}
+                  {delivery.status === 'failed' && (delivery.kind !== 'question' || delivery.id.startsWith('matrix-question-'))
+                    && delivery.last_error !== 'payload_expired' && (
                     <Button size="sm" kind="ghost" disabled={retrying !== ''} onClick={() => void retryDelivery(row.conversation_id, delivery.id)}>
                       {ru ? 'Повторить доставку' : 'Retry delivery'}
                     </Button>
