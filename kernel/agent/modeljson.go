@@ -20,6 +20,20 @@ import (
 // restores the format on the second attempt.
 const jsonRepairInstruction = `Your previous reply was not the requested JSON object. Respond again with the single JSON object matching the schema — JSON only, no prose, no markdown fences.`
 
+// backgroundModelCallBudget caps every background structured call end to end.
+// The transports below deliberately have no total timeout: a slow-but-alive
+// generation must run to completion, and the three stream watchdogs only cut
+// SILENCE. That design has a blind spot the stand demonstrated every 4–6
+// hours: a reasoning model that ignores the requested max_tokens (16384 on
+// the wire, 131072 = 2^17 completion tokens delivered) and keeps DRIPPING
+// generated tokens for 20–33 minutes — progress() feeds all three watchdogs,
+// so nothing fires while one judge call blocks the sequential supervisor
+// pass. Normal background calls finish in seconds (p99 ≈ 37s measured over
+// three days of judge traffic), so five minutes is generous headroom; a
+// monster is cut with a named error and the caller's retry (next pass) picks
+// the case back up. A var so tests can shrink it.
+var backgroundModelCallBudget = 5 * time.Minute
+
 // streamOrComplete runs the structured call on the STREAMING transport
 // first. The background JSON calls (extraction, skill drafts, judge
 // verdicts) used to block on a gateway that accepts the request and then
@@ -63,14 +77,26 @@ func streamOrComplete(ctx context.Context, model *llm.Client, messages []llm.Mes
 // providers ignore response_format altogether).
 func completeParsed[T any](ctx context.Context, model *llm.Client, messages []llm.Message, parse func(string) (T, error)) (T, error) {
 	var zero T
-	completion, err := streamOrComplete(ctx, model, messages)
+	// One total budget for the whole ladder (stream, empty-completion retry,
+	// corrective retry): every transport below inherits it, and a caller with
+	// its own shorter deadline (Temporal StartToClose) keeps the tighter one —
+	// context.WithTimeout takes the minimum.
+	budgetCtx, cancel := context.WithTimeout(ctx, backgroundModelCallBudget)
+	defer cancel()
+	completion, err := streamOrComplete(budgetCtx, model, messages)
 	if err != nil {
+		// The budget died: nothing below can succeed against a spent context —
+		// name the budget instead of letting a bare «context deadline exceeded»
+		// wander into the judge logs.
+		if berr := budgetCtx.Err(); berr != nil {
+			return zero, fmt.Errorf("background model call exceeded its %s budget: %w", backgroundModelCallBudget, err)
+		}
 		// Some providers answer json_object-mode requests with an EMPTY
 		// completion (sporadically, mostly under long prompts). The retry
 		// ladder inside Complete exhausts itself on those; a plain call
 		// without response_format usually succeeds. One fallback round.
 		if strings.Contains(err.Error(), "empty completion") {
-			completion, err = model.Complete(ctx, messages, nil)
+			completion, err = model.Complete(budgetCtx, messages, nil)
 			if err != nil {
 				return zero, fmt.Errorf("model call failed (json mode and plain): %w", err)
 			}
@@ -109,8 +135,11 @@ func completeParsed[T any](ctx context.Context, model *llm.Client, messages []ll
 		llm.Message{Role: "assistant", Content: completion.Content},
 		llm.Message{Role: "user", Content: jsonRepairInstruction},
 	)
-	completion, err = model.Complete(ctx, retry, nil, llm.JSONMode())
+	completion, err = model.Complete(budgetCtx, retry, nil, llm.JSONMode())
 	if err != nil {
+		if berr := budgetCtx.Err(); berr != nil {
+			return zero, fmt.Errorf("background model call exceeded its %s budget: %w", backgroundModelCallBudget, err)
+		}
 		return zero, fmt.Errorf("model call failed: %w", err)
 	}
 	content = completion.Content

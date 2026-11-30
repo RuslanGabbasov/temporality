@@ -939,6 +939,13 @@ func auditIntakeClassifications(ctx context.Context, log *slog.Logger, activitie
 		}
 		// What the router actually dispatched for this message — resolved from
 		// the intake.routed link, not guessed by project proximity.
+		// The judge only needs to tell label-from-intent: cap the prompt side
+		// at the same 400 chars monitorTurns uses. The raw journal message is
+		// unbounded — a large inbound text would otherwise ride into the prompt
+		// whole, inflating the call's latency and token cost for no verdict
+		// quality gain (the completion-side monsters were provider behavior,
+		// but there is no reason to feed them a bigger prompt too).
+		messageText = truncateForMonitor(messageText)
 		startedRun := intakeDispatchSummary(routedByMessage, started, subject)
 		verdict, err := agent.IntakeAuditCase(ctx, client, agent.IntakeAuditCaseInput{
 			Classification: classification, MessageText: messageText, StartedRun: startedRun,
