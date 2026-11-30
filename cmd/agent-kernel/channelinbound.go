@@ -1793,11 +1793,11 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 				return "", errMatrixQuestionReceiptPending
 			}
 		}
-		if metadata.ReplyTo != "" && metadata.ReplyTo != message.SourceThreadID {
-			return chooseQuestion, nil
-		}
-		if len(open) != 1 || (!matrixBodyExpired(open[0].CreatedAt) &&
-			(open[0].MatrixApprovalHash != "" || len(open[0].Options) > 0 || len(open[0].Schema) > 0)) {
+		// Клиенты Matrix в Reply внутри треда указывают корень треда, а не сообщение
+		// вопроса, поэтому точная адресация там обычно недостижима. Единственный
+		// открытый вопрос треда однозначен — формат ответа всё равно проверит
+		// охрана ниже («да/отмена» для согласований, JSON для форм).
+		if len(open) != 1 || matrixBodyExpired(open[0].CreatedAt) {
 			return chooseQuestion, nil
 		}
 		ask = open[0]

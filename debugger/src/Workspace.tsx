@@ -2074,11 +2074,14 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     const runId = result.run_id
     const originMessage = [...conv.messages].reverse().find((m) => m.role === 'user')
     if (originMessage?.id) {
-      await workspaceApi.linkConversationTask(conv.id, {
+      // Best-effort: агентные раны не хранят историю чата на сервере, поэтому
+      // origin_message_id часто не существует в базе. Упавшая связь — потерянная
+      // проекция, а не провал отправки: ран уже стартовал, и ошибка линковки
+      // не должна превращать сообщение в «не доставлено» (дубли при resend).
+      void workspaceApi.linkConversationTask(conv.id, {
         origin_message_id: originMessage.id, task_id: taskId, run_id: runId,
         project_id: conv.projectId ?? project, status: 'active',
-      })
-      refreshConvTasks(conv.id)
+      }).then(() => refreshConvTasks(conv.id)).catch(() => { /* run state remains authoritative */ })
     }
 
     const assistantMsg: ChatMessage = { id: randomUUID(), role: 'assistant', content: '', timestamp: new Date(), status: 'running', runId, streamLines: [{ text: `${t('chat.run_started') ?? 'Run started'} · ${t('chat.streaming') ?? 'streaming…'}` }] }

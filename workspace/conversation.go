@@ -336,9 +336,12 @@ func (s *Store) LinkConversationTask(ctx context.Context, conversationID, origin
 		status = "active"
 	}
 	linkID := "ctask-" + stableConversationKey(conversationID, taskID)
+	// UI ведёт историю чата у себя и присылает origin_message_id, которого в
+	// базе нет (локальный id до запуска рана). Вместо нарушения FK такое
+	// сообщение просто не связывается: ссылка — проекция, а не факт.
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO conversation_task (id, conversation_id, origin_message_id, task_id, run_id, project_id, status)
-		 VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,$7)
+		 VALUES ($1,$2,(SELECT m.id FROM conversation_message m WHERE m.id = NULLIF($3,'') AND m.conversation_id = $2),$4,$5,$6,$7)
 		 ON CONFLICT (conversation_id, task_id) DO UPDATE SET
 		   origin_message_id = COALESCE(conversation_task.origin_message_id, EXCLUDED.origin_message_id),
 		   run_id = NULLIF(EXCLUDED.run_id,''), project_id = NULLIF(EXCLUDED.project_id,''), status = EXCLUDED.status,
