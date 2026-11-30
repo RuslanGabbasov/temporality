@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"time"
 
@@ -159,7 +160,7 @@ func foldSupervisorUsage(events []observation.Event, prices cost.Config) Supervi
 // registerSupervisorUsageRoutes serves GET /v1/workspace/supervisor/usage:
 // the token/cost aggregate of the supervisor model over one window, plus the
 // per-purpose and per-model breakdowns that answer «куда уходят токены».
-func registerSupervisorUsageRoutes(mux *http.ServeMux, gate *controlplane.Gate, observationURL, journalToken string, prices cost.Config) {
+func registerSupervisorUsageRoutes(mux *http.ServeMux, gate *controlplane.Gate, observationURL string, prices cost.Config) {
 	mux.HandleFunc("GET /v1/workspace/supervisor/usage", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleReader) {
 			return
@@ -169,6 +170,9 @@ func registerSupervisorUsageRoutes(mux *http.ServeMux, gate *controlplane.Gate, 
 			writeError(w, 400, err)
 			return
 		}
+		// Journal bearer read at request time — the re-resolver keeps the env
+		// current; a wiring-time snapshot would 401 after a token rotation.
+		journalToken := os.Getenv("TEMPORALITY_API_TOKEN")
 		// Bounded walk: supervisor passes are throttled by design (caps and
 		// cadences), so 40 pages of 500 is far beyond any real window.
 		events, err := userStatsJournalPages(r.Context(), observationURL, journalToken, supervisorUsageEventType, from, "", 40)

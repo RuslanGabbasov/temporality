@@ -26,6 +26,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -78,8 +79,11 @@ const orphanSweepInterval = 5 * time.Minute
 // Each pass is best-effort and idempotent: a run the journal already closed
 // is skipped, a live workflow is left alone, and only truly finished or
 // gone workflows get their derived terminal verdict.
-func runOrphanSweepLoop(ctx context.Context, store orphanStore, liveness clientSweeper, journalURL, token, sourceID string, log *slog.Logger) {
-	sweepOrphanedRuns(ctx, store, liveness, journalURL, token, sourceID, log)
+func runOrphanSweepLoop(ctx context.Context, store orphanStore, liveness clientSweeper, journalURL, sourceID string, log *slog.Logger) {
+	// Token read per pass: the boot snapshot can go stale mid-flight (journal
+	// token rotation), and the re-resolver refreshes the env within a minute —
+	// a sweep holding the old value would leave phantom runs stuck forever.
+	sweepOrphanedRuns(ctx, store, liveness, journalURL, os.Getenv("TEMPORALITY_API_TOKEN"), sourceID, log)
 	ticker := time.NewTicker(orphanSweepInterval)
 	defer ticker.Stop()
 	for {
@@ -87,7 +91,7 @@ func runOrphanSweepLoop(ctx context.Context, store orphanStore, liveness clientS
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			sweepOrphanedRuns(ctx, store, liveness, journalURL, token, sourceID, log)
+			sweepOrphanedRuns(ctx, store, liveness, journalURL, os.Getenv("TEMPORALITY_API_TOKEN"), sourceID, log)
 		}
 	}
 }

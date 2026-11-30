@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -454,7 +455,7 @@ func storeUserBrief(ctx context.Context, ws *workspace.Store, userID string, pay
 // lazily generated on first view) and the personal GTD todo CRUD under
 // /v1/dashboard/todos. Every path here is strictly self-scoped.
 func registerPersonalBriefRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *workspace.Store,
-	observationURL, journalToken string, prices cost.Config,
+	observationURL string, prices cost.Config,
 	modelClient func(context.Context) (*llm.Client, error), log *slog.Logger) {
 
 	mux.HandleFunc("GET /v1/dashboard/brief", func(w http.ResponseWriter, r *http.Request) {
@@ -490,7 +491,9 @@ func registerPersonalBriefRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws
 				}
 			}
 		}
-		payload, err := generateUserBrief(r.Context(), ws, userID, principal.Subject, now, observationURL, journalToken, prices, modelClient, log)
+		// Journal bearer read at request time — the re-resolver keeps the env
+		// current after a journal token rotation.
+		payload, err := generateUserBrief(r.Context(), ws, userID, principal.Subject, now, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), prices, modelClient, log)
 		if err != nil {
 			writeError(w, 500, err)
 			return
@@ -654,7 +657,7 @@ func registerPersonalBriefRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws
 // visit of the day generates lazily anyway — this loop just makes sure the
 // morning landing is instant for the people actually working.
 func StartPersonalBriefLoop(ctx context.Context, log *slog.Logger, ws *workspace.Store,
-	observationURL, journalToken string, prices cost.Config, modelClient func(context.Context) (*llm.Client, error)) {
+	observationURL string, prices cost.Config, modelClient func(context.Context) (*llm.Client, error)) {
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -669,7 +672,7 @@ func StartPersonalBriefLoop(ctx context.Context, log *slog.Logger, ws *workspace
 				return
 			case <-ticker.C:
 				runPassGuarded(log, "personal-brief", ctx, func(pctx context.Context) {
-					generateDailyBriefs(pctx, log, ws, observationURL, journalToken, prices, modelClient)
+					generateDailyBriefs(pctx, log, ws, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), prices, modelClient)
 				})
 			}
 		}

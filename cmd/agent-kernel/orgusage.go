@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/cost"
@@ -29,7 +30,7 @@ const (
 )
 
 // StartOrgUsageLoop runs the monthly usage sweep.
-func StartOrgUsageLoop(ctx context.Context, log *slog.Logger, ws *workspace.Store, observationURL, journalToken string, costConfig cost.Config) {
+func StartOrgUsageLoop(ctx context.Context, log *slog.Logger, ws *workspace.Store, observationURL string, costConfig cost.Config) {
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -44,14 +45,18 @@ func StartOrgUsageLoop(ctx context.Context, log *slog.Logger, ws *workspace.Stor
 				return
 			case <-ticker.C:
 				runPassGuarded(log, "org-usage", ctx, func(pctx context.Context) {
-					runOrgUsagePass(pctx, log, ws, observationURL, journalToken, costConfig)
+					runOrgUsagePass(pctx, log, ws, observationURL, costConfig)
 				})
 			}
 		}
 	}()
 }
 
-func runOrgUsagePass(ctx context.Context, log *slog.Logger, ws *workspace.Store, observationURL, journalToken string, costConfig cost.Config) {
+func runOrgUsagePass(ctx context.Context, log *slog.Logger, ws *workspace.Store, observationURL string, costConfig cost.Config) {
+	// Journal bearer read per pass — a wiring-time snapshot goes stale after a
+	// journal token rotation; the re-resolver refreshes the env within a
+	// minute and the next pass recovers on its own.
+	journalToken := os.Getenv("TEMPORALITY_API_TOKEN")
 	watermark, err := ws.OrgUsageWatermark(ctx)
 	if err != nil {
 		log.Warn("org usage: watermark", "error", err)

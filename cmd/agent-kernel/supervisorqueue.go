@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -55,7 +56,7 @@ var healthEventTypes = strings.Join([]string{
 
 // RegisterSupervisorQueueRoutes mounts the queue/rollup endpoints and starts
 // the feeding passes (async — never blocks request wiring).
-func RegisterSupervisorQueueRoutes(ctx context.Context, mux *http.ServeMux, ws *workspace.Store, gate *controlplane.Gate, observationURL, journalToken string, log *slog.Logger) {
+func RegisterSupervisorQueueRoutes(ctx context.Context, mux *http.ServeMux, ws *workspace.Store, gate *controlplane.Gate, observationURL string, log *slog.Logger) {
 	// The attention queue (§7): cases, facets and the badge count in one
 	// page. Operator, like the ack surface it replaces.
 	mux.HandleFunc("GET /v1/workspace/supervisor/queue", func(w http.ResponseWriter, r *http.Request) {
@@ -143,13 +144,16 @@ func RegisterSupervisorQueueRoutes(ctx context.Context, mux *http.ServeMux, ws *
 		writeJSON(w, 200, map[string]any{"rollups": rollups, "count": len(rollups)})
 	})
 
-	go runSupervisorQueueJob(ctx, ws, observationURL, journalToken, log)
+	go runSupervisorQueueJob(ctx, ws, observationURL, log)
 }
 
 // runSupervisorQueueJob: the case sync on its own cadence, the SRE rollup on
 // its (a startup pass covers restarts), both best-effort — a failed pass is
-// logged and retried by the next tick.
-func runSupervisorQueueJob(ctx context.Context, ws *workspace.Store, observationURL, journalToken string, log *slog.Logger) {
+// logged and retried by the next tick. The journal bearer is read per pass:
+// a boot-time snapshot goes stale when the journal rotates tokens, and the
+// re-resolver refreshes the env within a minute.
+func runSupervisorQueueJob(ctx context.Context, ws *workspace.Store, observationURL string, log *slog.Logger) {
+	journalToken := os.Getenv("TEMPORALITY_API_TOKEN")
 	syncSupervisorCases(ctx, ws, observationURL, journalToken, log)
 	rollupSre(ctx, ws, observationURL, journalToken, sreRollupStartup, log)
 	queueTicker := time.NewTicker(supervisorQueueTick)
@@ -161,9 +165,9 @@ func runSupervisorQueueJob(ctx context.Context, ws *workspace.Store, observation
 		case <-ctx.Done():
 			return
 		case <-queueTicker.C:
-			syncSupervisorCases(ctx, ws, observationURL, journalToken, log)
+			syncSupervisorCases(ctx, ws, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), log)
 		case <-sreTicker.C:
-			rollupSre(ctx, ws, observationURL, journalToken, sreRollupWindow, log)
+			rollupSre(ctx, ws, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), sreRollupWindow, log)
 		}
 	}
 }

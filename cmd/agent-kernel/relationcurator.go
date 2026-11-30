@@ -379,10 +379,12 @@ func (s relationCuratorSweep) curateContradictions(ctx context.Context, byID map
 }
 
 // relationConflictFetcher lists the explore surface's heuristic
-// contradiction candidates per project (basis candidate:*).
-func relationConflictFetcher(observationURL, journalToken string) func(ctx context.Context, project string) ([]conflictCandidatePair, error) {
+// contradiction candidates per project (basis candidate:*). The journal
+// bearer is read per call — the wiring-time env value goes stale after a
+// journal token rotation.
+func relationConflictFetcher(observationURL string) func(ctx context.Context, project string) ([]conflictCandidatePair, error) {
 	return func(ctx context.Context, project string) ([]conflictCandidatePair, error) {
-		body, err := journalPost(ctx, observationURL, journalToken, "/v1/observations/knowledge/explore", map[string]any{"project": project, "operation": "compare", "max_items": 100})
+		body, err := journalPost(ctx, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), "/v1/observations/knowledge/explore", map[string]any{"project": project, "operation": "compare", "max_items": 100})
 		if err != nil {
 			return nil, err
 		}
@@ -503,9 +505,12 @@ func jsonUnmarshal(body []byte, target any) error {
 
 // relationMetaFetcher loads the knowledge projection for every project the
 // installation has. The journal scopes per project, so this is one request
-// per project — fine at install scale, bounded by the 32 MiB read guard.
-func relationMetaFetcher(ctx context.Context, observationURL, journalToken string, ws workspaceProjectLister) func(ctx context.Context) ([]relationKnowledgeMeta, error) {
+// per project — fine at install scale, bounded by the 32 MiB read guard. The
+// journal bearer is read per call: the wiring-time env value goes stale
+// after a journal token rotation.
+func relationMetaFetcher(ctx context.Context, observationURL string, ws workspaceProjectLister) func(ctx context.Context) ([]relationKnowledgeMeta, error) {
 	return func(ctx context.Context) ([]relationKnowledgeMeta, error) {
+		journalToken := os.Getenv("TEMPORALITY_API_TOKEN")
 		projects, err := ws.ListProjects(ctx)
 		if err != nil {
 			return nil, err
@@ -545,8 +550,9 @@ func relationMetaFetcher(ctx context.Context, observationURL, journalToken strin
 // relationTelemetryFetcher loads hint offer and outcome events. Offer and
 // outcome ride separate event types; both come back through the same typed
 // event fetcher, normalized into one slice.
-func relationTelemetryFetcher(observationURL, journalToken string) func(ctx context.Context) ([]hintEvent, error) {
+func relationTelemetryFetcher(observationURL string) func(ctx context.Context) ([]hintEvent, error) {
 	return func(ctx context.Context) ([]hintEvent, error) {
+		journalToken := os.Getenv("TEMPORALITY_API_TOKEN")
 		var out []hintEvent
 		for eventType, outcome := range map[string]string{
 			"hint.offered": "offered",
@@ -578,8 +584,9 @@ func relationTelemetryFetcher(observationURL, journalToken string) func(ctx cont
 
 // relationVerdictFetcher loads already-recorded curator verdicts as order-
 // independent pair keys, so a restart never re-judges a settled pair.
-func relationVerdictFetcher(observationURL, journalToken string) func(ctx context.Context) (map[string]bool, error) {
+func relationVerdictFetcher(observationURL string) func(ctx context.Context) (map[string]bool, error) {
 	return func(ctx context.Context) (map[string]bool, error) {
+		journalToken := os.Getenv("TEMPORALITY_API_TOKEN")
 		verdicts := make(map[string]bool)
 		for _, eventType := range []string{"knowledge.relation_confirmed", "knowledge.relation_dismissed"} {
 			events, err := fetchJournalTypedEvents(ctx, observationURL, journalToken, eventType, 500)

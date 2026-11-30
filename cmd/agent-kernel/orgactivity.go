@@ -173,7 +173,6 @@ type OrgArtifactRef struct {
 // startOrgActivityLoop runs the fold pass every minute (spec §14: фоновые
 // процессы — проекция событий, snapshots, retention).
 func startOrgActivityLoop(ctx context.Context, log *slog.Logger, ws *workspace.Store, observationURL string) {
-	journalToken := os.Getenv("TEMPORALITY_API_TOKEN")
 	go func() {
 		// First pass after boot: let the journal settle.
 		select {
@@ -189,7 +188,7 @@ func startOrgActivityLoop(ctx context.Context, log *slog.Logger, ws *workspace.S
 		defer pruneTicker.Stop()
 		defer consumeTicker.Stop()
 		runPassGuarded(log, "org-activity", ctx, func(pctx context.Context) {
-			runOrgActivityPass(pctx, log, ws, observationURL, journalToken, pass)
+			runOrgActivityPass(pctx, log, ws, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), pass)
 		})
 		for {
 			select {
@@ -198,11 +197,11 @@ func startOrgActivityLoop(ctx context.Context, log *slog.Logger, ws *workspace.S
 			case <-ticker.C:
 				pass++
 				runPassGuarded(log, "org-activity", ctx, func(pctx context.Context) {
-					runOrgActivityPass(pctx, log, ws, observationURL, journalToken, pass)
+					runOrgActivityPass(pctx, log, ws, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), pass)
 				})
 			case <-consumeTicker.C:
 				runPassGuarded(log, "org-consumption", ctx, func(pctx context.Context) {
-					sweepOrgAwarenessConsumption(pctx, log, ws, observationURL, journalToken)
+					sweepOrgAwarenessConsumption(pctx, log, ws, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"))
 				})
 			case <-pruneTicker.C:
 				runPassGuarded(log, "org-prune", ctx, func(pctx context.Context) {
