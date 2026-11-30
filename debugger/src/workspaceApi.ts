@@ -1631,6 +1631,12 @@ export const workspaceApi = {
   postConversationMessage: (conversationId: string, data: { id: string; content: { text: string }; attachments?: UploadedFile[] }) =>
     request<{ message: { id: string; sequence: number }; response?: { id: string; content: { text?: string } | string }; duplicate: boolean }>(
       `/v1/conversations/${encodeURIComponent(conversationId)}/messages`, { method: 'POST', body: JSON.stringify(data) }),
+  // Нормализованное хранилище сообщений: после done стрима UI дозабирает
+  // durable-ответ хода (ответ и completed пишутся атомарно на бэке; стрим
+  // может закрыться на долю секунды раньше записи ответа).
+  getConversationMessages: (conversationId: string, afterSequence = 0, limit = 50) =>
+    request<{ messages: { id: string; sequence: number; parent_message_id?: string; sender_type: string; source?: string; status: string; content: { text?: string } | string; created_at?: string }[] }>(
+      `/v1/conversations/${encodeURIComponent(conversationId)}/messages?after_sequence=${afterSequence}&limit=${limit}`),
   routeConversationMessage: (conversationId: string, data: { text: string; has_attachments: boolean }) =>
     request<{ target: { type: string; id: string }; intent: string; operation: string; execution: string; confidence: number; requires_tools: boolean; requires_clarification: boolean }>(
       `/v1/conversations/${encodeURIComponent(conversationId)}/route`, { method: 'POST', body: JSON.stringify(data) }),

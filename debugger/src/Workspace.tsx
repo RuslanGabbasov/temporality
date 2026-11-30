@@ -2282,28 +2282,82 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             if (typeof tokenEvent.text === 'string') applyStreamText(tokenEvent.text, true)
           } catch { /* the durable response remains authoritative */ }
         })
-        directStream.addEventListener('done', () => directStream?.close())
+        // Асинхронный ход: POST вернёт 202 без ответа — модель исполняет
+        // горутина ядра (рестарт клиента больше не убивает вызов, а зомби-
+        // статусы подхватывает recovery-скан). Ответ приходит стримом; после
+        // done дозабираем durable-ответ: он и completed пишутся атомарно,
+        // но стрим может закрыться на долю секунды раньше записи — короткий
+        // поллинг это покрывает.
+        let resolveDirect: (() => void) | null = null
+        const directSettled = new Promise<void>((resolve) => { resolveDirect = resolve })
+        const fetchDurableDirectResponse = async (): Promise<{ id: string; text: string } | null> => {
+          for (let attempt = 0; attempt < 40; attempt++) {
+            try {
+              const afterSeq = Math.max(0, directSequence - 2)
+              const page = await workspaceApi.getConversationMessages(updatedConv.id, afterSeq, 50)
+              const found = page.messages.find((m) => m.parent_message_id === userMsg.id && m.sender_type === 'agent')
+              if (found) {
+                const body = found.content
+                const text = typeof body === 'string' ? body : body?.text ?? ''
+                if (text.trim()) return { id: found.id, text }
+              }
+            } catch { /* сеть моргнула — продолжаем поллить */ }
+            await new Promise((r) => setTimeout(r, 500))
+          }
+          return null
+        }
+        const finalizeDirect = async () => {
+          const rendered = await fetchDurableDirectResponse()
+          if (rendered) {
+            const answered = { ...updatedConv, messages: [...updatedConv.messages, {
+              id: rendered.id, role: 'assistant' as const, content: rendered.text, timestamp: new Date(), status: 'completed' as const,
+            }] }
+            setConversations((prev) => prev.map((c) => c.id === answered.id ? answered : c))
+            try {
+              await workspaceApi.putServerChat(answered.id, {
+                project_id: projectId, agent_id: answered.agentId, task_id: answered.taskId ?? '',
+                title: answered.title || 'Untitled', transcript: transcript(answered),
+              })
+            } catch { /* транскрипт-синк догонит при следующей отправке */ }
+            clearSendErrors(conv.id)
+          }
+          // Без durable-ответа остаётся спиннер хода: горутина ядра ещё
+          // работает или recovery её передёрнет — стрим переподключится
+          // (wake-heal) и дозаберёт. Ответ не теряется.
+          resolveDirect?.()
+        }
+        let directSequence = 0
+        directStream.addEventListener('done', () => { void finalizeDirect() })
         const result = await workspaceApi.postConversationMessage(updatedConv.id, {
           id: userMsg.id!, content: { text: content }, attachments: sendAttachments,
         })
-        directStream.close()
-        directStream = null
-        const responseBody = result.response?.content
-        const responseContent = typeof responseBody === 'string'
-          ? responseBody
-          : responseBody?.text ?? ''
-        if (!result.response || !responseContent.trim()) throw new Error('The lead agent returned no response.')
-        const assistantMsg: ChatMessage = {
-          id: result.response.id, role: 'assistant', content: responseContent,
-          timestamp: new Date(), status: 'completed',
+        directSequence = result.message?.sequence ?? 0
+        if (result.response?.id) {
+          // Duplicate-recovery fast path: durable-ответ уже был — рендерим сразу.
+          directStream.close()
+          directStream = null
+          const responseBody = result.response.content
+          const responseContent = typeof responseBody === 'string' ? responseBody : responseBody?.text ?? ''
+          if (responseContent.trim()) {
+            const assistantMsg: ChatMessage = {
+              id: result.response.id, role: 'assistant', content: responseContent,
+              timestamp: new Date(), status: 'completed',
+            }
+            const answeredConv = { ...updatedConv, messages: [...updatedConv.messages, assistantMsg] }
+            setConversations((prev) => prev.map((c) => c.id === answeredConv.id ? answeredConv : c))
+            await workspaceApi.putServerChat(answeredConv.id, {
+              project_id: projectId, agent_id: answeredConv.agentId, task_id: answeredConv.taskId ?? '',
+              title: answeredConv.title || 'Untitled', transcript: transcript(answeredConv),
+            })
+            clearSendErrors(conv.id)
+            directAssistantID = null
+            return
+          }
         }
-        const answeredConv = { ...updatedConv, messages: [...updatedConv.messages, assistantMsg] }
-        setConversations((prev) => prev.map((c) => c.id === answeredConv.id ? answeredConv : c))
-        await workspaceApi.putServerChat(answeredConv.id, {
-          project_id: projectId, agent_id: answeredConv.agentId, task_id: answeredConv.taskId ?? '',
-          title: answeredConv.title || 'Untitled', transcript: transcript(answeredConv),
-        })
-        clearSendErrors(conv.id)
+        // 202: ответ дозревает в горутине ядра — ждём done стрима и durable-дозабор.
+        await directSettled
+        directStream?.close()
+        directStream = null
         directAssistantID = null
         return
       }

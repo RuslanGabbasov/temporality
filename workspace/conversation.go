@@ -646,6 +646,44 @@ func (s *Store) appendConversationMessageTx(ctx context.Context, tx pgx.Tx, m *C
 	return created, false, nil
 }
 
+// AppendConversationTurnResponse commits the direct-turn answer and the human
+// message's completion in ONE transaction. Splitting them (append here, a
+// status stamp there) left a crash window between the two writes: the answer
+// was durable but the human message stayed 'processing' forever — and the
+// per-conversation queue (TryAcquireConversationTurn's earlierPending) treats
+// a processing/persisted message as a blocker, so the whole talk bricked with
+// «request timed out after 60s» on every later send, load or no load.
+func (s *Store) AppendConversationTurnResponse(ctx context.Context, turnID string, response *ConversationMessage) (ConversationMessage, bool, error) {
+	if err := prepareConversationMessage(response); err != nil {
+		return ConversationMessage{}, false, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ConversationMessage{}, false, err
+	}
+	created, duplicate, err := s.appendConversationMessageTx(ctx, tx, response)
+	if err != nil {
+		// The 23505 race already rolled the tx back inside the helper.
+		_ = tx.Rollback(ctx)
+		return ConversationMessage{}, false, err
+	}
+	if duplicate {
+		// The response committed earlier (a redo raced us to the same stable
+		// id): the tx is gone, so stamp the completion in its own statement.
+		return created, true, s.SetConversationMessageStatus(ctx, turnID, "completed")
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE conversation_message SET status='completed', processed_at=now()
+		 WHERE id=$1 AND sender_type='human' AND status <> 'completed'`, turnID); err != nil {
+		_ = tx.Rollback(ctx)
+		return ConversationMessage{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ConversationMessage{}, false, err
+	}
+	return created, false, nil
+}
+
 func validConversationParticipantType(value string) bool {
 	switch value {
 	case "human", "agent", "system", "external_identity":
@@ -780,11 +818,14 @@ func (s *Store) FindConversationTaskByRunID(ctx context.Context, runID string) (
 	return item, rows.Err()
 }
 
-// ListStaleConversationTurns returns channel turns that were dispatched but
-// never finished: a kernel restart between the dispatch and the turn
-// goroutine (or a crashed model call) leaves them in 'queued' or
-// 'retryable_failure'. Workspace-chat messages are excluded — the HTTP turn
-// path owns their lifecycle and surfaces errors to the user directly. The
+// ListStaleConversationTurns returns turns that were dispatched but never
+// finished: a kernel restart between the dispatch and the turn goroutine (or
+// a crashed model call) leaves them in 'persisted', 'queued' or
+// 'retryable_failure'.
+// Workspace-chat human turns are INCLUDED: the turn runs in a detached
+// goroutine since the async dispatch, and a restart mid-turn used to leave a
+// 'processing'/'persisted' zombie that the queue lock (earlierPending) treats
+// as a permanent blocker — the whole talk bricked on every later send. The
 // grace window keeps live turns (a model call can take minutes) out of the
 // recovery set.
 func (s *Store) ListStaleConversationTurns(ctx context.Context, olderThan time.Duration, limit int) ([]ConversationMessage, error) {
@@ -798,8 +839,9 @@ func (s *Store) ListStaleConversationTurns(ctx context.Context, olderThan time.D
 		 m.source_thread_id, m.status, m.created_at, m.processed_at, m.metadata
 		 FROM conversation_message m
 		 JOIN conversation c ON c.id = m.conversation_id
-		 WHERE m.status IN ('queued','retryable_failure','processing')
-		   AND m.source NOT IN ('workspace_chat', 'workspace_chat_response')
+		 WHERE m.status IN ('persisted','queued','retryable_failure','processing')
+		   AND (m.source NOT IN ('workspace_chat', 'workspace_chat_response')
+		        OR (m.sender_type = 'human' AND m.source = 'workspace_chat'))
 		   AND (c.agent_id <> '' OR (m.sender_type = 'human' AND starts_with(m.source, 'matrix_thread:') AND c.metadata ? 'matrix_bot_id'))
 		 AND COALESCE(m.processed_at, m.created_at) < now() - $1::interval
 		 ORDER BY COALESCE(m.processed_at, m.created_at)

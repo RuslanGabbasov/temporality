@@ -3364,7 +3364,7 @@ func main() {
 	// Server-side chat persistence (docs/resilience-and-scale.md §4).
 	RegisterChatRoutes(mux, gate, ws)
 	// Normalized durable conversation/message API (conversational-runtime Phase 2).
-	RegisterConversationRoutes(mux, gate, ws, activities.Tokens, func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string) (string, error) {
+	webTurns := RegisterConversationRoutes(mux, gate, ws, log, activities.Tokens, func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string) (string, error) {
 		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey)
 	})
 	// Presentation Engine (docs/presentation-engine.md §9–§15): structured
@@ -8718,6 +8718,14 @@ func main() {
 		store:  ws,
 		lookup: func(channel string) *channelInboundLoop { return outboxLoops[channel] },
 		onTurn: func(message workspace.ConversationMessage) {
+			if message.Source == "workspace_chat" {
+				// Веб-чат: зомби-ходы (рестарт между ответом и статусом) или
+				// оборванные горутины — тот же исполнитель, что и у POST.
+				if webTurns != nil {
+					webTurns.recoverStaleTurn(message)
+				}
+				return
+			}
 			if loop := outboxLoops[message.Source]; loop != nil {
 				loop.redispatchStaleTurn(message)
 			}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/controlplane"
@@ -86,6 +88,38 @@ func (s *memoryConversationStore) AppendConversationMessage(_ context.Context, m
 	return *m, false, nil
 }
 
+func (s *memoryConversationStore) AppendConversationTurnResponse(_ context.Context, turnID string, response *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.conversations[response.ConversationID]
+	if !ok {
+		return workspace.ConversationMessage{}, false, workspace.ErrNotFound
+	}
+	if response.Source != "" && response.SourceMessageID != "" {
+		key := response.OrganizationID + ":" + response.Source + ":" + response.SourceMessageID
+		if id := s.sources[key]; id != "" {
+			for _, existing := range s.messages[c.ID] {
+				if existing.ID == id {
+					return existing, true, nil
+				}
+			}
+			return workspace.ConversationMessage{}, false, workspace.ErrConflict
+		}
+		s.sources[key] = response.ID
+	}
+	c.LastMessageSequence++
+	s.conversations[c.ID] = c
+	response.Sequence = c.LastMessageSequence
+	response.Status = "completed"
+	s.messages[c.ID] = append(s.messages[c.ID], *response)
+	for i := range s.messages[c.ID] {
+		if s.messages[c.ID][i].ID == turnID {
+			s.messages[c.ID][i].Status = "completed"
+		}
+	}
+	return *response, false, nil
+}
+
 func (s *memoryConversationStore) ListConversationMessages(_ context.Context, conversationID string, after int64, limit int) ([]workspace.ConversationMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -150,7 +184,7 @@ func newConversationServer(t *testing.T, store *memoryConversationStore, runner 
 	gate, err := controlplane.NewGate("writer:alice:writer:*;other:bob:writer:*")
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	RegisterConversationRoutes(mux, gate, store, nil, runner)
+	RegisterConversationRoutes(mux, gate, store, nil, nil, runner)
 	return httptest.NewServer(gate.Authenticate(mux))
 }
 
@@ -182,23 +216,76 @@ func TestConversationAPIStoresAndAnswersDirectTurnIdempotently(t *testing.T) {
 		require.NoError(t, requestErr)
 		return response
 	}
+	// 202 приходит сразу: модель исполняется горутиной, не внутри запроса.
 	first := post()
 	defer first.Body.Close()
-	require.Equal(t, http.StatusCreated, first.StatusCode)
+	require.Equal(t, http.StatusAccepted, first.StatusCode)
 	var firstBody struct {
-		Message  workspace.ConversationMessage `json:"message"`
-		Response workspace.ConversationMessage `json:"response"`
+		Message workspace.ConversationMessage `json:"message"`
 	}
 	require.NoError(t, json.NewDecoder(first.Body).Decode(&firstBody))
 	require.Equal(t, int64(1), firstBody.Message.Sequence)
-	require.Equal(t, int64(2), firstBody.Response.Sequence)
-	require.Equal(t, "client-msg-1", firstBody.Response.ParentMessageID)
-	require.Equal(t, "Привет!", conversationMessageText(firstBody.Response.Content))
+	require.Equal(t, "queued", firstBody.Message.Status)
 
+	// Ответ дозревает асинхронно: опрашиваем durable-хранилище, как это
+	// делает UI после done стрима.
+	require.Eventually(t, func() bool {
+		messages, listErr := store.ListConversationMessages(context.Background(), "conv-1", 0, 50)
+		require.NoError(t, listErr)
+		for _, candidate := range messages {
+			if candidate.ParentMessageID == "client-msg-1" && candidate.SenderType == "agent" {
+				return candidate.Status == "completed" && conversationMessageText(candidate.Content) == "Привет!"
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "the detached turn must commit the answer")
+	turn, getErr := store.GetConversationMessage(context.Background(), "conv-1", "client-msg-1")
+	require.NoError(t, getErr)
+	require.Equal(t, "completed", turn.Status, "answer and completion commit atomically")
+
+	// Повтор POST видит durable-ответ и возвращает его без нового вызова модели.
 	second := post()
 	defer second.Body.Close()
 	require.Equal(t, http.StatusOK, second.StatusCode)
+	var secondBody struct {
+		Response workspace.ConversationMessage `json:"response"`
+	}
+	require.NoError(t, json.NewDecoder(second.Body).Decode(&secondBody))
+	require.Equal(t, "client-msg-1", secondBody.Response.ParentMessageID)
+	require.Equal(t, "Привет!", conversationMessageText(secondBody.Response.Content))
 	require.Equal(t, 1, runs, "a retry must reuse the committed response")
+}
+
+// Зомби-ход (рестарт процесса между записью ответа и штампом статуса: ответ
+// долговечен, human-сообщение навсегда 'processing') лечится recovery-сканом
+// без повторного вызова модели — ровно сценарий блокировки разговоров 30.11.
+func TestWebTurnRecoveryCompletesResponseBackedZombie(t *testing.T) {
+	store := newMemoryConversationStore()
+	runs := 0
+	require.NoError(t, store.CreateConversation(context.Background(), &workspace.Conversation{ID: "conv-z", OwnerID: "alice", AgentID: "lead"}))
+	_, _, err := store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: "zombie-1", ConversationID: "conv-z", SenderType: "human", Source: "workspace_chat",
+		Status: "processing", Content: json.RawMessage(`{"text":"вопрос"}`),
+	})
+	require.NoError(t, err)
+	_, _, err = store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: "resp-1", ConversationID: "conv-z", ParentMessageID: "zombie-1", SenderType: "agent",
+		Source: "workspace_chat_response", SourceMessageID: "zombie-1", Status: "completed",
+		Content: json.RawMessage(`{"text":"ответ"}`),
+	})
+	require.NoError(t, err)
+
+	dispatcher := &webTurnDispatcher{store: store, log: slog.Default(), turn: func(context.Context, workspace.Conversation, []workspace.ConversationMessage, string) (string, error) {
+		runs++
+		return "не должен вызываться", nil
+	}}
+	dispatcher.recoverStaleTurn(workspace.ConversationMessage{
+		ID: "zombie-1", ConversationID: "conv-z", Sequence: 1, SenderType: "human", Source: "workspace_chat",
+	})
+	turn, getErr := store.GetConversationMessage(context.Background(), "conv-z", "zombie-1")
+	require.NoError(t, getErr)
+	require.Equal(t, "completed", turn.Status, "the durable response heals the zombie status")
+	require.Equal(t, 0, runs, "recovery must not pay for a model call")
 }
 
 func TestResolveConversationIntentSeparatesDirectAndTaskExecution(t *testing.T) {
@@ -228,7 +315,7 @@ func TestConversationTokenStreamRequiresOwnedHumanMessageAndReplaysCompletion(t 
 	gate, err := controlplane.NewGate("writer:alice:writer:*")
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	RegisterConversationRoutes(mux, gate, store, tokens, nil)
+	RegisterConversationRoutes(mux, gate, store, nil, tokens, nil)
 	server := httptest.NewServer(gate.Authenticate(mux))
 	defer server.Close()
 
