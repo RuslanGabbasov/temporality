@@ -105,6 +105,7 @@ export default function Skills() {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [provenance, setProvenance] = useState<Record<string, SectionProvenance>>({})
   const [filter, setFilter] = useState('')
+  const [evolutionFilter, setEvolutionFilter] = useState('')
   // agentskills.io import (folder/archive → parsed draft): importWarnings ride
   // along into the edit form so the user sees what the importer dropped.
   const [importBusy, setImportBusy] = useState(false)
@@ -193,7 +194,11 @@ export default function Skills() {
     } catch { /* malformed handoff — ignore */ }
   }, [])
 
-  const visibleSkills = skills.filter((s) => matchesFilter(filter, s.name, s.id, s.description))
+  const visibleSkills = skills.filter((s) => {
+    const hasPending = (s.pending_drafts ?? 0) > 0
+    return matchesFilter(filter, s.name, s.id, s.description)
+      && (evolutionFilter === '' || (evolutionFilter === 'pending' ? hasPending : !hasPending))
+  })
 
   // Autosuggest values for the manifest editor: tools from builtins + MCP,
   // capabilities collected from existing skills, mcp from server names,
@@ -590,7 +595,15 @@ export default function Skills() {
           <div style={{ position: 'sticky', top: '3rem', maxHeight: 'calc(100vh - 4rem)', overflowY: 'auto' }}>
             <div style={{ position: 'sticky', top: 0, background: 'var(--tm-bg)', zIndex: 1, paddingBottom: '0.25rem' }}>
               <ListFilter value={filter} onChange={setFilter} placeholder={t('common.filter_skills') ?? 'Filter skills…'} />
+              <label className="toolbar-select" style={{ display: 'flex', marginBottom: '0.5rem' }}>
+                <select aria-label={t('skills.filter_evolution')} value={evolutionFilter} onChange={(e) => setEvolutionFilter(e.target.value)} style={{ width: '100%' }}>
+                  <option value="">{t('skills.filter_evolution_all')}</option>
+                  <option value="pending">{t('skills.filter_evolution_pending')}</option>
+                  <option value="none">{t('skills.filter_evolution_none')}</option>
+                </select>
+              </label>
             </div>
+            {visibleSkills.length === 0 && <p style={{ color: 'var(--tm-text-3)' }}>{t('skills.filter_empty')}</p>}
             {visibleSkills.map((skill) => (
               <Tile
                 key={skill.id}
