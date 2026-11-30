@@ -22,20 +22,35 @@ import (
 
 	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/kernel/llm"
+	"github.com/temporality-project/temporality/workspace"
 )
 
-const supervisorTriageIntervalDefault = 2 * time.Minute
+const supervisorTriageIntervalDefault = workspace.DefaultSupervisorIntervalSeconds
+
+// supervisorLoopInterval resolves the pass cadence at LOOP time, not boot
+// time: the operator's UI setting wins (saved without a restart), the env
+// override follows, the five-minute default last. A slow provider turned the
+// old two-minute boot-constant into a nearly continuous background load —
+// the cadence is now an operator-owned knob (Настройки → Модель-супервайзер).
+func supervisorLoopInterval(ctx context.Context, ws supervisorCaseStore) time.Duration {
+	if intervalStore, ok := ws.(interface {
+		SupervisorLoopInterval(ctx context.Context, envValue string) time.Duration
+	}); ok {
+		return intervalStore.SupervisorLoopInterval(ctx, os.Getenv("KERNEL_SUPERVISOR_TRIAGE_INTERVAL"))
+	}
+	// Test fakes and narrow stores: env, then the default.
+	if raw := strings.TrimSpace(os.Getenv("KERNEL_SUPERVISOR_TRIAGE_INTERVAL")); raw != "" {
+		if d, perr := time.ParseDuration(raw); perr == nil && d > 0 {
+			return d
+		}
+	}
+	return supervisorTriageIntervalDefault
+}
 
 // Bounded per pass so a burst of failures cannot burn the model budget.
 const supervisorTriagePassCap = 2
 
 func startSupervisorTriageLoop(ctx context.Context, log *slog.Logger, activities *agent.Activities, ws supervisorCaseStore, observationURL string, liveness agent.WorkflowLiveness, modelClient func(ctx context.Context) (*llm.Client, error)) {
-	interval := supervisorTriageIntervalDefault
-	if raw := strings.TrimSpace(os.Getenv("KERNEL_SUPERVISOR_TRIAGE_INTERVAL")); raw != "" {
-		if d, perr := time.ParseDuration(raw); perr == nil && d > 0 {
-			interval = d
-		}
-	}
 	go func() {
 		// First pass after boot: give in-flight runs a moment to terminate.
 		select {
@@ -57,6 +72,9 @@ func startSupervisorTriageLoop(ctx context.Context, log *slog.Logger, activities
 			// Reconciliation walls: a long run's pile of uncertain operations
 			// gets one integrated supervisor verdict instead of a human wall.
 			runSupervisorReconcilePass(ctx, log, activities, liveness, modelClient)
+			// The cadence re-resolves every cycle: a saved UI setting (or an
+			// env edit plus restart) lands without re-reading it at boot only.
+			interval := supervisorLoopInterval(ctx, ws)
 			select {
 			case <-ctx.Done():
 				return

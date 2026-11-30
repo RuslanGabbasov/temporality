@@ -290,6 +290,10 @@ export interface SupervisorSettings {
     answer_base_seconds: number
     reading_wpm: number
   }
+  /** Каденс фоновой супервайзерской лупы в секундах (Настройки →
+   *  Модель-супервайзер). 0 = не задано (env KERNEL_SUPERVISOR_TRIAGE_INTERVAL,
+   *  затем дефолт 5 минут). */
+  interval_seconds: number
 }
 
 /** PUT payload for the supervisor panel: the harness budget map uses
