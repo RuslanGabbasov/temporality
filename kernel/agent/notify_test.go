@@ -383,30 +383,29 @@ func TestNotifyChannelOneWaySkipsHumanRequestRow(t *testing.T) {
 	require.Empty(t, upsert, "one-way notice must not create a human_request row")
 }
 
-// TestNotifyMatrixThreadNoticeSendsDirectly: a one-way notice in a
-// matrix-thread run goes straight into the task thread (no outbox entry, no
-// entity row) and only the thread owner may be addressed.
-func TestNotifyMatrixThreadNoticeSendsDirectly(t *testing.T) {
-	var threadBody string
-	homeserver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/send/m.room.message/") {
-			require.Contains(t, r.URL.Path, "temporality-notify-", "idempotent transaction id")
-			raw, _ := io.ReadAll(r.Body)
-			var payload map[string]any
-			_ = json.Unmarshal(raw, &payload)
-			threadBody, _ = payload["body"].(string)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"event_id":"$notice"}`))
-	}))
-	defer homeserver.Close()
-	t.Setenv("KERNEL_MATRIX_HOMESERVER", homeserver.URL)
-	t.Setenv("KERNEL_MATRIX_ACCESS_TOKEN", "bot-token")
-
+// TestNotifyMatrixThreadNoticeQueuesDelivery: a one-way notice in a
+// matrix-thread run rides the thread's outbound queue (the Matrix receipt
+// will register the thread as a conversation), no human_request row is
+// recorded and only the thread owner may be addressed.
+func TestNotifyMatrixThreadNoticeQueuesDelivery(t *testing.T) {
+	// Прямой send недопустим: без homeserver любая попытка упадёт по сети.
 	var upsert string
 	workspace := workspaceStub(t, `{"users":[{"id":"sergey","name":"Сергей","active":true,"channels":[{"type":"matrix","address":"!task:hs","sender_id":"@sergey:hs","enabled":true}]}]}`, &upsert)
 
-	activities := &Activities{HTTP: homeserver.Client(), WorkspaceURL: workspace.URL, WorkspaceToken: "internal"}
+	activities := &Activities{HTTP: http.DefaultClient, WorkspaceURL: workspace.URL, WorkspaceToken: "internal"}
+	var queued struct {
+		thread  MatrixHumanThread
+		request NotifyChannelRequest
+		sender  string
+		body    string
+		txnID   string
+	}
+	hookCalls := 0
+	activities.QueueMatrixNotice = func(ctx context.Context, thread MatrixHumanThread, request NotifyChannelRequest, sender, body, txnID string) error {
+		hookCalls++
+		queued.thread, queued.request, queued.sender, queued.body, queued.txnID = thread, request, sender, body, txnID
+		return nil
+	}
 	delivery, err := activities.NotifyChannel(context.Background(), NotifyChannelRequest{
 		Recipient: "user:sergey", Question: "Ответа нет — продолжаю с вариантом A", OperationID: "run-1/turn/02/notify-1",
 		Project: "repo-a", RunID: "run-1", OneWay: true,
@@ -414,11 +413,26 @@ func TestNotifyMatrixThreadNoticeSendsDirectly(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "matrix", delivery.Channel)
-	require.Equal(t, "delivered", delivery.Status)
-	require.Contains(t, threadBody, "продолжаю с вариантом A")
+	require.Equal(t, "queued", delivery.Status)
+	require.Equal(t, "!task:hs", queued.thread.RoomID)
+	require.Equal(t, "$root", queued.thread.RootEventID)
+	require.Equal(t, "@sergey:hs", queued.sender)
+	require.Contains(t, queued.txnID, "temporality-notify-", "stable transaction id")
+	require.Contains(t, queued.body, "продолжаю с вариантом A")
+	require.Equal(t, "repo-a", queued.request.Project)
+	require.Equal(t, "run-1", queued.request.RunID)
 	require.Empty(t, upsert, "one-way notice must not create a human_request row")
 
-	// Не-владелец не адресуется: отказ видит модель, тред не спамится.
+	// Без очереди — честный сбой постановки, не молчаливая потеря.
+	bare := &Activities{HTTP: http.DefaultClient, WorkspaceURL: workspace.URL, WorkspaceToken: "internal"}
+	_, err = bare.NotifyChannel(context.Background(), NotifyChannelRequest{
+		Recipient: "user:sergey", Question: "некуда ставить", OperationID: "run-1/turn/02/notify-3",
+		Project: "repo-a", RunID: "run-1", OneWay: true,
+		MatrixThread: &MatrixHumanThread{ConversationID: "conv-1", RoomID: "!task:hs", RootEventID: "$root", BotID: "bot", OwnerID: "sergey"},
+	})
+	require.Error(t, err)
+
+	// Не-владелец не адресуется и в очередь не попадает: отказ видит модель, тред не спамится.
 	delivery, err = activities.NotifyChannel(context.Background(), NotifyChannelRequest{
 		Recipient: "user:ruslan", Question: "не тому", OperationID: "run-1/turn/02/notify-2",
 		Project: "repo-a", RunID: "run-1", OneWay: true,
@@ -426,6 +440,7 @@ func TestNotifyMatrixThreadNoticeSendsDirectly(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "rejected", delivery.Status)
+	require.Equal(t, 1, hookCalls, "не-владелец не доходит до очереди")
 }
 
 // TestNotifyChannelSlackBotThreadsFollowUps covers the thread lifecycle end

@@ -86,6 +86,11 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 			}
 		}
 		if err := l.acceptMatrixMessage(ctx, settings, message, owner); err != nil {
+			if errors.Is(err, errMatrixQuestionReceiptPending) {
+				// Комната ждёт подтверждение доставки вопроса или уведомления:
+				// реплика остаётся в Matrix до следующего опроса.
+				return false
+			}
 			l.log.Warn("matrix conversation persistence", "message", message.ID, "error", err)
 			return false
 		}
@@ -144,6 +149,27 @@ func matrixThreadSource(botID, roomID string) string {
 	return "matrix_thread:" + stableConversationKey(botID, roomID)
 }
 
+// matrixDeliveryPending сообщает, что в комнату ещё не доставлен вопрос или
+// однократное уведомление: реплика, адресованная в тред такого сообщения,
+// должна подождать подтверждения вместо мгновенного отказа «тред не
+// зарегистрирован».
+func (l *channelInboundLoop) matrixDeliveryPending(ctx context.Context, owner, room, bot string) (bool, error) {
+	if asks, ok := l.store.(interface {
+		HasQueuedMatrixQuestion(context.Context, string, string, string) (bool, error)
+	}); ok {
+		queued, err := asks.HasQueuedMatrixQuestion(ctx, owner, room, bot)
+		if err != nil || queued {
+			return queued, err
+		}
+	}
+	if notices, ok := l.store.(interface {
+		HasQueuedMatrixNotice(context.Context, string, string, string) (bool, error)
+	}); ok {
+		return notices.HasQueuedMatrixNotice(ctx, owner, room, bot)
+	}
+	return false, nil
+}
+
 type matrixHumanRequestStore interface {
 	FindMatrixHumanRequestByEvent(context.Context, string, string) (workspace.HumanRequest, error)
 	ListOpenMatrixHumanRequests(context.Context, string, string, string) ([]workspace.HumanRequest, error)
@@ -175,43 +201,50 @@ func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message
 		}
 		return "", false, err
 	}
+	// Подтверждение исходящего сообщения живёт в conversation_message: ищем
+	// точное событие в пределах комнаты и бота, затем проверяем владельца разговора.
+	receiptRoot := func() (string, bool, error) {
+		source, err := store.FindConversationMessageBySource(ctx, "", matrixThreadSource(l.selfID, message.ChatID), message.ReplyTo)
+		if errors.Is(err, workspace.ErrNotFound) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		conversation, err := store.GetConversation(ctx, source.ConversationID)
+		if err != nil {
+			return "", false, err
+		}
+		origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: source.SourceThreadID}
+		var saved matrixConversationOrigin
+		if origin.RootEventID == "" || conversation.ID != origin.conversationID() || conversation.OwnerID != owner ||
+			json.Unmarshal(conversation.Metadata, &saved) != nil || saved != origin {
+			return "", true, nil
+		}
+		return origin.RootEventID, true, nil
+	}
 	if root, found, err := findQuestionRoot(); found || err != nil {
 		return root, err
 	}
-	// Ищем точное событие в пределах комнаты и бота, затем проверяем владельца разговора.
-	source, err := store.FindConversationMessageBySource(ctx, "", matrixThreadSource(l.selfID, message.ChatID), message.ReplyTo)
-	if errors.Is(err, workspace.ErrNotFound) {
-		// Точный адрес ещё может появиться после подтверждения исходящей доставки.
-		if pending, ok := l.store.(interface {
-			HasQueuedMatrixQuestion(context.Context, string, string, string) (bool, error)
-		}); ok {
-			queued, err := pending.HasQueuedMatrixQuestion(ctx, owner, message.ChatID, l.selfID)
-			if err != nil {
-				return "", err
-			}
-			if queued {
-				return "", errMatrixQuestionReceiptPending
-			}
-			// Доставка могла завершиться между первым поиском и проверкой очереди.
-			root, _, err := findQuestionRoot()
-			return root, err
-		}
-		return "", nil
+	root, found, err := receiptRoot()
+	if found || err != nil {
+		return root, err
 	}
+	// Точный адрес ещё может появиться после подтверждения исходящей доставки:
+	// ждём вопрос или уведомление из очереди вместо мгновенного отказа.
+	waiting, err := l.matrixDeliveryPending(ctx, owner, message.ChatID, l.selfID)
 	if err != nil {
 		return "", err
 	}
-	conversation, err := store.GetConversation(ctx, source.ConversationID)
-	if err != nil {
-		return "", err
+	if waiting {
+		return "", errMatrixQuestionReceiptPending
 	}
-	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: source.SourceThreadID}
-	var saved matrixConversationOrigin
-	if origin.RootEventID == "" || conversation.ID != origin.conversationID() || conversation.OwnerID != owner ||
-		json.Unmarshal(conversation.Metadata, &saved) != nil || saved != origin {
-		return "", nil
+	// Доставка могла завершиться между двумя чтениями.
+	if root, found, err := findQuestionRoot(); found || err != nil {
+		return root, err
 	}
-	return origin.RootEventID, nil
+	root, _, err = receiptRoot()
+	return root, err
 }
 
 func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, settings map[string]string, message agent.InboundMessage, owner string) error {
@@ -250,6 +283,11 @@ func (l *channelInboundLoop) acceptMatrixMessageForBot(ctx context.Context, sett
 	}
 	conversation, err := store.GetConversation(ctx, conversationID)
 	if !isRoot && errors.Is(err, workspace.ErrNotFound) {
+		// Тред может регистрироваться прямо сейчас: в комнату ещё летит вопрос
+		// или однократное уведомление. Ждём вместо мгновенного отказа.
+		if pending, pendingErr := l.matrixDeliveryPending(ctx, owner, message.ChatID, botID); pendingErr == nil && pending {
+			return errMatrixQuestionReceiptPending
+		}
 		// Один и тот же ID транзакции предотвращает повторный отказ при повторе события Matrix.
 		txnID := stableConversationMessageID("matrix-unknown-thread", conversationID, message.ID)
 		_, err := l.sendMatrixTextWithTransaction(ctx, settings, message.ChatID, matrixUnknownThread, origin.RootEventID, txnID)

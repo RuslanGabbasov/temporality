@@ -71,6 +71,47 @@ func TestConversationOutboxLive(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestHasQueuedMatrixNoticeLive pins the payload-shaped predicate that parks
+// thread replies while a one-way notice is still in flight: only pending/
+// processing notices of the same owner/room/bot count, delivered and failed
+// ones must not stall the ingress.
+func TestHasQueuedMatrixNoticeLive(t *testing.T) {
+	dsn := os.Getenv("TEMPORALITY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEMPORALITY_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	store, err := Open(ctx, dsn)
+	require.NoError(t, err)
+	defer store.Close()
+	require.NoError(t, store.MigrateAll(ctx, "../migrations/workspace", func(string, ...any) {}))
+
+	suffix := fmt.Sprintf("notice-live-%d", time.Now().UnixNano())
+	event := &ConversationOutboxEvent{
+		ID: "notice-" + suffix, EventType: OutboxConversationMessage,
+		Payload: json.RawMessage(fmt.Sprintf(`{"text":"готово","notice":true,"channel":"matrix",
+			"address":"!room:hs","matrix_owner_id":%q,"matrix_bot_id":"@bot:hs",
+			"matrix_transaction_id":%q}`, suffix, suffix)),
+	}
+	require.NoError(t, store.EnqueueConversationOutboxEvent(ctx, event))
+	t.Cleanup(func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation_outbox WHERE id=$1`, event.ID) })
+
+	pending, err := store.HasQueuedMatrixNotice(ctx, suffix, "!room:hs", "@bot:hs")
+	require.NoError(t, err)
+	require.True(t, pending, "queued notice must park the ingress")
+
+	// Чужой владелец или комната — не повод ждать.
+	pending, err = store.HasQueuedMatrixNotice(ctx, "someone-else", "!room:hs", "@bot:hs")
+	require.NoError(t, err)
+	require.False(t, pending)
+
+	// Доставленное уведомление парковать не должно.
+	require.NoError(t, store.CompleteConversationOutboxEvent(ctx, event.ID))
+	pending, err = store.HasQueuedMatrixNotice(ctx, suffix, "!room:hs", "@bot:hs")
+	require.NoError(t, err)
+	require.False(t, pending, "delivered notice must not park the ingress")
+}
+
 func outboxRowByID(ctx context.Context, store *Store, id string) (ConversationOutboxEvent, error) {
 	rows, err := store.pool.Query(ctx, `
 		SELECT id, organization_id, conversation_id, event_type, payload, status, attempts,

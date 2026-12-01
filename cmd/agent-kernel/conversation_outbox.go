@@ -63,6 +63,26 @@ type conversationMessagePayload struct {
 	MatrixOwnerID       string              `json:"matrix_owner_id,omitempty"`
 	MatrixSender        string              `json:"matrix_sender,omitempty"`
 	MatrixTransactionID string              `json:"matrix_transaction_id,omitempty"`
+	// Notice marks a one-way notify_human delivery: no answer is expected,
+	// but the delivery receipt must register the thread as a conversation so
+	// replies in it resolve instead of bouncing as unknown.
+	Notice        bool   `json:"notice,omitempty"`
+	NoticeProject string `json:"notice_project,omitempty"`
+	NoticeAgentID string `json:"notice_agent_id,omitempty"`
+	NoticeRunID   string `json:"notice_run_id,omitempty"`
+}
+
+// noticeConversationStore is the delivery-side surface for a one-way notice:
+// the Matrix receipt must resolve-or-create the talk, stamp the lead voice
+// and pin the receipt message, so a later reply in the thread resolves like
+// any registered conversation.
+type noticeConversationStore interface {
+	GetConversation(context.Context, string) (workspace.Conversation, error)
+	CreateConversation(context.Context, *workspace.Conversation) error
+	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
+	AttachConversationLead(context.Context, string, string, string) error
+	FindConversationTaskByRunID(context.Context, string) (workspace.ConversationTask, error)
+	LinkConversationTask(context.Context, string, string, string, string, string, string) error
 }
 
 // outboxStore is the delivery loop's persistence surface.
@@ -187,6 +207,8 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 			if stepErr != nil {
 				step = outboxFailed
 			}
+		} else if typed.Notice {
+			step, stepErr = loop.deliverMatrixNotice(ctx, typed)
 		} else {
 			step, stepErr = loop.deliverOutboxConversationMessage(ctx, typed)
 		}
@@ -353,11 +375,11 @@ func isMatrixOutboxEvent(event workspace.ConversationOutboxEvent) bool {
 	return json.Unmarshal(event.Payload, &payload) == nil && (payload.MatrixTransactionID != "" || payload.MatrixReply != nil)
 }
 
-// reconcileMatrixPendingReply применяет сохранённый Reply только к точному событию вопроса.
+// reconcileMatrixPendingReply применяет сохранённый Reply только к точному событию вопроса или уведомления.
 func (l *channelInboundLoop) reconcileMatrixPendingReply(ctx context.Context, event workspace.ConversationOutboxEvent, pending matrixPendingReply) (outboxStep, error) {
-	ws, ok := l.store.(*workspace.Store)
+	ws, ok := l.store.(matrixHumanRequestStore)
 	if !ok {
-		return outboxFailed, errors.New("early Matrix reply requires workspace storage")
+		return outboxFailed, errors.New("early Matrix reply requires durable ask storage")
 	}
 	message := pending.Message
 	if matrixBodyExpired(event.CreatedAt) || matrixBodyExpired(message.Timestamp) {
@@ -376,7 +398,7 @@ func (l *channelInboundLoop) reconcileMatrixPendingReply(ctx context.Context, ev
 		return outboxFailed, err
 	}
 	if missing {
-		waiting, err := ws.HasQueuedMatrixQuestion(ctx, pending.OwnerID, message.ChatID, pending.BotID)
+		waiting, err := l.matrixDeliveryPending(ctx, pending.OwnerID, message.ChatID, pending.BotID)
 		if err != nil {
 			return outboxFailed, err
 		}
@@ -404,8 +426,32 @@ func (l *channelInboundLoop) reconcileMatrixPendingReply(ctx context.Context, ev
 	if botID != pending.BotID {
 		return outboxFailed, workspace.ErrConflict
 	}
+	if missing {
+		// Ответ мог адресовать однократное уведомление: его подтверждение
+		// живёт в conversation_message, а не в human_request.
+		root, err := l.resolveMatrixReplyRoot(ctx, message, pending.OwnerID)
+		if errors.Is(err, errMatrixQuestionReceiptPending) {
+			return outboxRetrySoon, nil
+		}
+		if err != nil {
+			return outboxFailed, err
+		}
+		if root != "" {
+			message.SourceThreadID = root
+			// Фоновый ход имеет собственный таймаут и переживает сбой после записи реплики.
+			if err := l.acceptMatrixMessageForBot(ctx, settings, message, pending.OwnerID, botID, ""); err != nil {
+				return outboxFailed, err
+			}
+			return outboxDone, nil
+		}
+		txn := stableConversationMessageID("matrix-unknown-reply", matrixThreadSource(botID, message.ChatID), message.ID)
+		if _, err := l.sendMatrixTextWithTransaction(sendCtx, settings, message.ChatID, matrixUnknownReply, message.SourceThreadID, txn); err != nil {
+			return outboxFailed, err
+		}
+		return outboxDone, nil
+	}
 	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: botID, RootEventID: ask.ThreadRef}
-	if missing || origin.conversationID() != ask.MatrixConversationID ||
+	if origin.conversationID() != ask.MatrixConversationID ||
 		(message.SourceThreadID != "" && message.SourceThreadID != ask.ThreadRef) {
 		txn := stableConversationMessageID("matrix-unknown-reply", matrixThreadSource(botID, message.ChatID), message.ID)
 		if _, err := l.sendMatrixTextWithTransaction(sendCtx, settings, message.ChatID, matrixUnknownReply, message.SourceThreadID, txn); err != nil {
@@ -728,6 +774,131 @@ func (l *channelInboundLoop) deliverOutboxConversationMessage(ctx context.Contex
 	return outboxDone, nil
 }
 
+// deliverMatrixNotice delivers a one-way notify_human notice and registers
+// its thread as a conversation: the receipt lands in conversation_message
+// and the conversation row appears even if the thread predates the
+// conversations system — a later reply in the thread resolves instead of
+// bouncing with «тред не зарегистрирован». Повтор после сбоя отправляет тот
+// же txn id, поэтому Matrix возвращает тот же event id и запись идемпотентна.
+func (l *channelInboundLoop) deliverMatrixNotice(ctx context.Context, payload conversationMessagePayload) (outboxStep, error) {
+	store, ok := l.store.(noticeConversationStore)
+	if !ok {
+		return outboxFailed, errors.New("matrix notice requires durable conversation storage")
+	}
+	if strings.TrimSpace(payload.Text) == "" || payload.MatrixTransactionID == "" || payload.MatrixBotID == "" || payload.MatrixOwnerID == "" {
+		return outboxFailed, fmt.Errorf("%w: незаполненный маршрут уведомления", workspace.ErrConflict)
+	}
+	stored, sErr := l.settings(ctx)
+	if sErr != nil {
+		return outboxFailed, sErr
+	}
+	settings := stored.OverlayEnv()
+	channelSettings := settings.Channels[payload.Channel]
+	// При повторе проверяем, что прежний бот и владелец всё ещё обслуживают комнату.
+	botID, err := l.driver.Poller().Self(ctx, l.httpClient, channelSettings)
+	if err != nil {
+		return outboxFailed, err
+	}
+	if botID != payload.MatrixBotID {
+		return outboxFailed, fmt.Errorf("%w: уведомление предназначено другому боту Matrix", workspace.ErrConflict)
+	}
+	authorized, err := l.matrixSenderAuthorized(ctx, payload.MatrixOwnerID, payload.Address, payload.MatrixSender)
+	if err != nil {
+		return outboxFailed, err
+	}
+	if !authorized {
+		return outboxFailed, fmt.Errorf("%w: у владельца нет доступа к комнате Matrix", workspace.ErrConflict)
+	}
+	if ws, ok := l.store.(*workspace.Store); ok {
+		// Штамп проекта из payload доверяется только после проверки прав владельца.
+		allowed, err := matrixProjectAuthorized(ctx, ws, payload.MatrixOwnerID, payload.NoticeProject)
+		if err != nil {
+			return outboxFailed, err
+		}
+		if !allowed {
+			return outboxFailed, fmt.Errorf("%w: %s", workspace.ErrConflict, matrixProjectAccessDenied)
+		}
+	}
+	deliverCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	receipt, err := l.sendMatrixTextWithTransaction(deliverCtx, channelSettings, payload.Address, payload.Text, payload.Thread, payload.MatrixTransactionID)
+	if err != nil {
+		return outboxFailed, err
+	}
+	root := payload.Thread
+	if root == "" {
+		// Уведомление создало новый тред: его корень — собственное событие.
+		root = receipt
+	}
+	origin := matrixConversationOrigin{RoomID: payload.Address, BotID: payload.MatrixBotID, RootEventID: root}
+	conversationID := origin.conversationID()
+	conversation, err := store.GetConversation(ctx, conversationID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		metadata, mErr := json.Marshal(origin)
+		if mErr != nil {
+			return outboxFailed, mErr
+		}
+		conversation = workspace.Conversation{ID: conversationID, OwnerID: payload.MatrixOwnerID, Metadata: metadata}
+		cErr := store.CreateConversation(ctx, &conversation)
+		if errors.Is(cErr, workspace.ErrConflict) {
+			// Тот же корень параллельно зарегистрировал повтор или ответ пользователя.
+			conversation, cErr = store.GetConversation(ctx, conversationID)
+		}
+		if cErr != nil {
+			return outboxFailed, cErr
+		}
+	} else if err != nil {
+		return outboxFailed, err
+	}
+	if conversation.OwnerID != payload.MatrixOwnerID {
+		return outboxFailed, fmt.Errorf("%w: разговор треда принадлежит другому владельцу", workspace.ErrConflict)
+	}
+	// Lead и проект заполняются только если пусты: тред с активной задачей
+	// сохраняет прежнего исполнителя и проект.
+	if payload.NoticeAgentID != "" {
+		if err := store.AttachConversationLead(ctx, conversationID, payload.NoticeAgentID, payload.NoticeProject); err != nil && !errors.Is(err, workspace.ErrNotFound) {
+			return outboxFailed, err
+		}
+	}
+	if payload.NoticeRunID != "" {
+		if task, err := store.FindConversationTaskByRunID(ctx, payload.NoticeRunID); err == nil {
+			if task.ConversationID != conversationID {
+				// Задача другого разговора продолжается и в треде уведомления:
+				// линк даёт треду статус, дополнение и отмену запуска.
+				if err := store.LinkConversationTask(ctx, conversationID, receipt, task.TaskID, task.RunID, task.ProjectID, task.Status); err != nil {
+					l.log.Warn("notice conversation task link", "conversation", conversationID, "run", payload.NoticeRunID, "error", err)
+				}
+			}
+		} else if !errors.Is(err, workspace.ErrNotFound) {
+			return outboxFailed, err
+		}
+	}
+	content, err := json.Marshal(map[string]string{"text": payload.Text})
+	if err != nil {
+		return outboxFailed, err
+	}
+	sender := payload.NoticeAgentID
+	if sender == "" {
+		sender = payload.MatrixBotID
+	}
+	if _, _, err := store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
+		ID:              stableConversationMessageID("matrix-bot", conversationID, receipt),
+		ConversationID:  conversationID,
+		SenderType:      "agent",
+		SenderID:        sender,
+		MessageType:     "text",
+		Content:         content,
+		Status:          "completed",
+		Source:          matrixThreadSource(payload.MatrixBotID, payload.Address),
+		SourceMessageID: receipt,
+		SourceThreadID:  root,
+	}); err != nil && !errors.Is(err, workspace.ErrConflict) {
+		return outboxFailed, err
+	}
+	l.log.Info("matrix notice delivered", "conversation", conversationID, "thread", root)
+	return outboxDone, nil
+}
+
 func (l *channelInboundLoop) sendOutboxConversationMessage(ctx context.Context, payload conversationMessagePayload) (string, error) {
 	stored, sErr := l.settings(ctx)
 	if sErr != nil {
@@ -816,6 +987,58 @@ func enqueueMatrixThreadFile(ctx context.Context, store *workspace.Store, thread
 	}
 	return store.EnqueueConversationOutboxEvent(ctx, &workspace.ConversationOutboxEvent{
 		ID: id, OrganizationID: conversation.OrganizationID, ConversationID: conversation.ID,
+		EventType: workspace.OutboxConversationMessage, Payload: payload,
+	})
+}
+
+// noticeEnqueueStore is the enqueue-side surface for a one-way notice: the
+// origin of a registered thread is validated before the delivery promise is
+// persisted.
+type noticeEnqueueStore interface {
+	GetConversation(context.Context, string) (workspace.Conversation, error)
+	EnqueueConversationOutboxEvent(context.Context, *workspace.ConversationOutboxEvent) error
+}
+
+// enqueueMatrixThreadNotice ставит однократное уведомление (notify_human) в
+// очередь исходящих треда вместо прямой отправки: доставка переживает
+// перезапуск Kernel, повтор уходит с тем же txn id (Matrix дедуплицирует), а
+// подтверждение доставки регистрирует тред как разговор. Для треда без
+// строки разговора (старее системы разговоров) корень известен заранее —
+// строку дозарегистрирует обработчик доставки.
+func enqueueMatrixThreadNotice(ctx context.Context, store noticeEnqueueStore, thread agent.MatrixHumanThread, request agent.NotifyChannelRequest, sender, body, txnID string) error {
+	if sender == "" || txnID == "" || thread.RoomID == "" || thread.BotID == "" || thread.OwnerID == "" || request.OperationID == "" {
+		return workspace.ErrConflict
+	}
+	conversationID, organizationID := thread.ConversationID, ""
+	if conversationID != "" {
+		conversation, err := store.GetConversation(ctx, conversationID)
+		switch {
+		case errors.Is(err, workspace.ErrNotFound):
+			// Строки нет — регистрация произойдёт при доставке по известному корню.
+			conversationID = ""
+		case err != nil:
+			return err
+		default:
+			origin, ok := matrixOriginForTurn(conversation, "matrix")
+			if !ok || conversation.OwnerID != thread.OwnerID || origin.RoomID != thread.RoomID ||
+				origin.RootEventID != thread.RootEventID || origin.BotID != thread.BotID {
+				return workspace.ErrConflict
+			}
+			organizationID = conversation.OrganizationID
+		}
+	}
+	payload, err := json.Marshal(conversationMessagePayload{
+		Text: body, Channel: "matrix", Address: thread.RoomID, Thread: thread.RootEventID,
+		MatrixBotID: thread.BotID, MatrixOwnerID: thread.OwnerID, MatrixSender: sender,
+		MatrixTransactionID: txnID, Notice: true,
+		NoticeProject: request.Project, NoticeAgentID: request.AgentID, NoticeRunID: request.RunID,
+	})
+	if err != nil {
+		return err
+	}
+	// Идемпотентность по txn id: повтор после неясного сбоя не создаёт вторую доставку.
+	return store.EnqueueConversationOutboxEvent(ctx, &workspace.ConversationOutboxEvent{
+		ID: txnID, OrganizationID: organizationID, ConversationID: conversationID,
 		EventType: workspace.OutboxConversationMessage, Payload: payload,
 	})
 }

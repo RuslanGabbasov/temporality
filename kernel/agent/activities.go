@@ -67,6 +67,11 @@ type Activities struct {
 	Events          EventOutbox
 	Model           *llm.Client
 	QueueMatrixFile func(ctx context.Context, thread MatrixHumanThread, sender, operationID string, file OutboundFile) error
+	// QueueMatrixNotice ставит однократное уведомление (notify_human) в
+	// очередь исходящих треда: доставка переживает перезапуск Kernel, а
+	// подтверждение Matrix регистрирует тред как разговор, чтобы ответ в
+	// нём резолвился вместо отказа «тред не зарегистрирован». Injected by main.
+	QueueMatrixNotice func(ctx context.Context, thread MatrixHumanThread, request NotifyChannelRequest, sender, body, txnID string) error
 	// JudgeModel resolves the installation's supervisor/judge model — the
 	// fallback for background quality work (skill builder, area normalization)
 	// when the run/project carries no default model.

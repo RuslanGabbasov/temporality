@@ -528,6 +528,9 @@ func main() {
 	activities.QueueMatrixFile = func(ctx context.Context, thread agent.MatrixHumanThread, sender, operationID string, file agent.OutboundFile) error {
 		return enqueueMatrixThreadFile(ctx, ws, thread, sender, operationID, file)
 	}
+	activities.QueueMatrixNotice = func(ctx context.Context, thread agent.MatrixHumanThread, request agent.NotifyChannelRequest, sender, body, txnID string) error {
+		return enqueueMatrixThreadNotice(ctx, ws, thread, request, sender, body, txnID)
+	}
 	// Memory budget gate (the OOM guard): every run declares its sandbox
 	// memory (the same --memory its container gets); the gate admits runs
 	// while the SUM of their requirements fits the host budget, and queues

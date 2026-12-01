@@ -118,6 +118,25 @@ func (s *Store) PurgeMatrixBodies(ctx context.Context, now time.Time) error {
 const outboxColumns = `id, organization_id, conversation_id, event_type, payload, status, attempts,
 last_error, created_at, delivered_at, next_attempt_at`
 
+// HasQueuedMatrixNotice проверяет недоставленные однократные уведомления
+// (notify_human) владельца в комнате бота: ответ в тред такого уведомления
+// должен подождать подтверждения доставки вместо отказа «тред не
+// зарегистрирован». Окно ограничено часом: уведомление, не доставленное за
+// час, означает сломанный транспорт — пользователю честнее отказ, чем
+// многочасовая тишина (вопросы живут дольше и ждут 30 дней).
+func (s *Store) HasQueuedMatrixNotice(ctx context.Context, ownerID, roomID, botID string) (bool, error) {
+	var pending bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM conversation_outbox
+		WHERE event_type='conversation_message' AND status IN ('pending','processing')
+		  AND payload->>'notice'='true'
+		  AND payload->>'matrix_owner_id'=$1 AND payload->>'address'=$2
+		  AND payload->>'matrix_bot_id'=$3
+		  AND created_at > now()-interval '1 hour'
+	)`, ownerID, roomID, botID).Scan(&pending)
+	return pending, err
+}
+
 // ConversationOutboxStatus возвращает состояние доставки для диагностики разговора.
 func (s *Store) ConversationOutboxStatus(ctx context.Context, conversationID, eventID string) (string, error) {
 	var status string

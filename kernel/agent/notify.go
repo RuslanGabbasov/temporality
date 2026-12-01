@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -135,9 +136,10 @@ func (a *Activities) NotifyChannel(ctx context.Context, request NotifyChannelReq
 
 // notifyMatrixThreadNotice delivers a one-way notice into the owner's Matrix
 // thread (notify_human). Unlike notifyMatrixHumanThread it records no
-// human_request row and expects no answer: the send is direct (no outbox
-// round-trip), so a broken transport surfaces to the model immediately
-// instead of parking a queue entry.
+// human_request row and expects no answer: the text rides the thread's
+// outbound queue, so delivery survives a kernel restart, and the Matrix
+// receipt registers the thread as a conversation — a reply in it resolves
+// instead of bouncing with «тред не зарегистрирован».
 func (a *Activities) notifyMatrixThreadNotice(ctx context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
 	thread := request.MatrixThread
 	delivery := NotificationDelivery{Recipient: thread.OwnerID, Channel: "matrix", ThreadRef: thread.RootEventID, Status: "failed"}
@@ -160,14 +162,19 @@ func (a *Activities) notifyMatrixThreadNotice(ctx context.Context, request Notif
 	}
 	for _, channel := range target.Channels {
 		if channel.Type == "matrix" && channel.Enabled && channel.Address == thread.RoomID && channel.SenderID != "" {
-			transports := a.transports(ctx)
-			settings := transports.Channels["matrix"]
-			txnID := "temporality-notify-" + transactionFingerprint(thread.RoomID, request.OperationID)
-			if _, err := (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, notificationNoticeText(request, transports.UIURL), thread.RootEventID, txnID); err != nil {
-				delivery.Detail = truncate(err.Error(), 300)
-				return delivery, nil
+			if a.QueueMatrixNotice == nil {
+				return delivery, errors.New("Matrix notice queue is unavailable")
 			}
-			delivery.Status = "delivered"
+			transports := a.transports(ctx)
+			body := notificationNoticeText(request, transports.UIURL)
+			txnID := "temporality-notify-" + transactionFingerprint(thread.RoomID, request.OperationID)
+			// Ставим в очередь, а не шлём напрямую: подтверждение доставки
+			// запишет обработчик Outbox и зарегистрирует тред как разговор.
+			if err := a.QueueMatrixNotice(ctx, *thread, request, channel.SenderID, body, txnID); err != nil {
+				delivery.Detail = truncate(err.Error(), 300)
+				return delivery, err
+			}
+			delivery.Status = "queued"
 			return delivery, nil
 		}
 	}
