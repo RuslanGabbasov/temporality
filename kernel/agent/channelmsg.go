@@ -58,15 +58,15 @@ var channelMessages = map[string][2]string{
 		"Temporality: вопрос, на который вы ответили, уже неактуален — его ран завершился. Сообщение передано как новое."},
 	"notice_channel_disabled": {"Temporality: this channel is disabled in your profile settings — no tasks are accepted from it. Enable it back there, or send tasks through the web app.",
 		"Temporality: этот канал отключён в настройках вашего профиля — задачи от него не принимаются. Включите его в настройках или отправляйте задачи через веб-приложение."},
-	"ask_header":      {"Temporality: an agent is waiting for your answer", "Temporality: агент ждёт вашего ответа"},
-	"ask_context":     {"Context:", "Контекст:"},
-	"ask_options":     {"Options:", "Варианты:"},
-	"ask_form":        {"Form fields (answer in the web UI): %s", "Поля формы (заполняются в веб-интерфейсе): %s"},
-	"ask_form_url":    {"Fill the form here:", "Заполнить форму здесь:"},
+	"ask_header":  {"Temporality: an agent is waiting for your answer", "Temporality: агент ждёт вашего ответа"},
+	"ask_context": {"Context:", "Контекст:"},
+	"ask_options": {"Options:", "Варианты:"},
+	// Forms answer in the chat (field:value replies, in-chat widgets) or via
+	// the hosted-form link — no web-UI detour is involved anymore.
+	"ask_form":        {"Form fields: %s", "Поля формы: %s"},
 	"ask_form_button": {"Open form", "Заполнить форму"},
 	"ask_project_run": {"Project %s · run %s", "Проект %s · ран %s"},
 	"ask_waiting":     {"waiting %ds", "ждёт %dс"},
-	"ask_answer_here": {"Answer here:", "Ответьте здесь:"},
 	"ask_cancel":      {"Cancel", "Отмена"},
 	"ask_resolved":    {"✅ Answered — the run continues.", "✅ Ответ принят — ран продолжается."},
 	"ask_cancelled":   {"✖ Question cancelled.", "✖ Вопрос отменён."},
@@ -88,9 +88,13 @@ var channelMessages = map[string][2]string{
 	"review_decided":    {"✅ %q (v%d) — approved%s", "✅ «%s» (v%d) — утверждено%s"},
 	"review_decided_re": {"❌ %q (v%d) — rejected%s", "❌ «%s» (v%d) — отклонено%s"},
 	"review_by":         {" by %s", " — %s"},
-	"review_already":    {"This review round is already resolved — see the Temporality artifacts page.", "Этот круг согласования уже закрыт — смотрите страницу артефактов Temporality."},
+	"review_already":    {"This review round is already resolved.", "Этот круг согласования уже закрыт."},
 	"review_not_yours":  {"You are not a reviewer of this review round.", "Вы не согласующий этого круга ревью."},
-	"review_left_open":  {"Noted — the review round stays open; decide in the Temporality artifacts page.", "Принято — круг согласования остаётся открытым; решение — на странице артефактов Temporality."},
+	// The link argument is a markdown link to the artifact's page — the only
+	// surface where a declined-in-chat round can still be decided. The plain
+	// variant covers installs without a public UI URL.
+	"review_left_open":       {"Noted — the review round stays open; decide on the artifact page: [open the artifact](%s).", "Принято — круг согласования остаётся открытым; решение — на странице артефакта: [открыть артефакт](%s)."},
+	"review_left_open_plain": {"Noted — the review round stays open; decide in the Temporality UI (Artifacts).", "Принято — круг согласования остаётся открытым; решение — в интерфейсе Temporality (Артефакты)."},
 }
 
 // ChannelText renders one canned line in the dialog language, English as the

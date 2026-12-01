@@ -24,7 +24,7 @@ func TestMatrixQuestionHTMLCard(t *testing.T) {
 	msg := OutboundText{
 		Question:  "Deploy <billing> now?",
 		Context:   "Versions & <window> matter",
-		AnswerURL: "https://ui.example/agents?project=p&x=1",
+		AnswerURL: "https://ui.example/agents?project=p&run=r1&view=trace",
 		Schema:    schema,
 	}
 	card := matrixQuestionHTML(msg)
@@ -44,8 +44,9 @@ func TestMatrixQuestionHTMLCard(t *testing.T) {
 	require.Contains(t, card, "Ticket <b>*</b>")
 	require.Contains(t, card, "matches ^[A-Z]{2,4}-[0-9]{3,6}$")
 
-	// The UI link is a real anchor with an escaped href.
-	require.Contains(t, card, `<a href="https://ui.example/agents?project=p&amp;x=1">open the form in the web UI</a>`)
+	// The fallback link is a real anchor with an escaped href, and it leads
+	// to the run's trace — it says so, it is not a form link.
+	require.Contains(t, card, `<a href="https://ui.example/agents?project=p&amp;run=r1&amp;view=trace">answer in the web UI, on the run's trace</a>`)
 
 	// The answer hint tells the room how to reply in text.
 	require.Contains(t, card, "<code>field: value</code>")

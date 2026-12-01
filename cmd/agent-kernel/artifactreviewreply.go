@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 
 	"github.com/temporality-project/temporality/kernel/agent"
@@ -65,7 +66,7 @@ func parseArtifactReviewDecision(text string) (approve bool, comment string, ok 
 // language (detected from the reply text); the row and the round stay
 // consistent: the row closes only when the round actually resolved (or the
 // reviewer explicitly declined to answer).
-func (l *channelInboundLoop) routeArtifactReviewReply(ctx context.Context, channelSettings map[string]string, reply agent.ChannelReply, reviewID string) bool {
+func (l *channelInboundLoop) routeArtifactReviewReply(ctx context.Context, channelSettings map[string]string, uiURL string, reply agent.ChannelReply, reviewID string) bool {
 	actor := reply.Ask.UserID // anyone in the chat answers as the chat owner (MVP)
 	lang := agent.DetectLang(reply.Message.Text)
 
@@ -77,7 +78,7 @@ func (l *channelInboundLoop) routeArtifactReviewReply(ctx context.Context, chann
 		_ = l.store.RecordAccessAudit(ctx, actor, workspace.AuditHumanCancelled, "human_request", artifactReviewRequestID(reviewID), map[string]any{
 			"review_id": reviewID, "channel": l.driver.Type(),
 		})
-		l.sendRoomNotice(ctx, channelSettings, reply.Message.ChatID, agent.ChannelText(lang, "review_left_open"))
+		l.sendRoomNotice(ctx, channelSettings, reply.Message.ChatID, l.reviewLeftOpenNotice(ctx, lang, uiURL, reviewID))
 		l.log.Info("artifact review reply declined", "review", reviewID, "sender", reply.Message.Sender)
 		return true
 	}
@@ -178,6 +179,21 @@ func (l *channelInboundLoop) routeArtifactReviewReply(ctx context.Context, chann
 	l.sendRoomNotice(ctx, channelSettings, reply.Message.ChatID, agent.ChannelText(lang, key, artifact.Title, resolved.ArtifactVersion, suffix))
 	l.log.Info("artifact review decided from channel", "review", reviewID, "artifact", review.ArtifactID, "decision", decision, "actor", actor, "channel", l.driver.Type())
 	return true
+}
+
+// reviewLeftOpenNotice renders the declined-decision reply. When the round is
+// still resolvable and the public UI URL is known, the notice deep-links to
+// the artifact's page — the only surface where a round declined in chat can
+// still be decided. Best-effort: a load failure or no public URL degrades to
+// the plain variant.
+func (l *channelInboundLoop) reviewLeftOpenNotice(ctx context.Context, lang, uiURL, reviewID string) string {
+	if trimmed := strings.TrimSpace(uiURL); trimmed != "" {
+		if review, err := l.store.GetArtifactReview(ctx, reviewID); err == nil {
+			link := strings.TrimRight(trimmed, "/") + "/artifacts?id=" + url.QueryEscape(review.ArtifactID)
+			return agent.ChannelText(lang, "review_left_open", link)
+		}
+	}
+	return agent.ChannelText(lang, "review_left_open_plain")
 }
 
 // cancelReviewRow closes a review round's channel row best-effort. ErrNotFound

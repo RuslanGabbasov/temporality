@@ -64,15 +64,19 @@ func TestAskEnvelopeFollowsQuestionLanguage(t *testing.T) {
 	text := notificationText(request, "http://ui")
 	require.Contains(t, text, "агент ждёт вашего ответа")
 	require.Contains(t, text, "Контекст: задача про миграции")
-	require.Contains(t, text, "Проект omni · ран run-1")
-	require.Contains(t, text, "Ответьте здесь:")
+	// The footer deep-links the run id to its trace — no bare project listing.
+	require.Contains(t, text, "Проект omni · ран [run-1](http://ui/agents?project=omni&run=run-1&view=trace)")
+	require.NotContains(t, text, "Ответьте здесь:")
 
 	request.Question = "Which database should we use, postgres or sqlite?"
 	text = notificationText(request, "http://ui")
 	require.Contains(t, text, "an agent is waiting for your answer")
 	require.Contains(t, text, "Context: задача про миграции")
+	require.Contains(t, text, "Project omni · run [run-1](http://ui/agents?project=omni&run=run-1&view=trace)")
+
+	// Without a UI URL the footer stays plain text.
+	text = notificationText(request, "")
 	require.Contains(t, text, "Project omni · run run-1")
-	require.Contains(t, text, "Answer here:")
 }
 
 // TestElapsedLabel: the run-progress timer speaks the dialog's language.

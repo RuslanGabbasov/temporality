@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -346,7 +347,8 @@ func reviewerDeliveryChannel(u workspace.User, settings agent.ChannelSettings) (
 
 // artifactReviewNoticeText renders the channel-neutral notice; same tone as
 // the intake room notices, plain text for every transport. Decisions are
-// accepted right here (Phase 2) or on the artifacts page.
+// accepted right here (Phase 2); the UI line is the secondary path and deep
+// links to the artifact's own page — never a bare artifacts listing.
 func artifactReviewNoticeText(a workspace.Artifact, r workspace.ArtifactReview, uiURL string) string {
 	var b strings.Builder
 	b.WriteString("Temporality: artifact review requested.\n")
@@ -355,10 +357,26 @@ func artifactReviewNoticeText(a workspace.Artifact, r workspace.ArtifactReview, 
 		fmt.Fprintf(&b, "\nNote: %s", r.Note)
 	}
 	b.WriteString("\nAnswer here: “approve [comment]” or “reject [comment]”.")
-	if uiURL != "" {
-		fmt.Fprintf(&b, "\nOr decide in the UI: %s/artifacts", strings.TrimRight(uiURL, "/"))
+	if link := artifactPageLink(uiURL, a.ID, a.ProjectID); link != "" {
+		fmt.Fprintf(&b, "\nOr decide in the UI: [open the artifact](%s).", link)
 	} else {
 		b.WriteString("\nOr decide in the Temporality UI (Artifacts).")
 	}
 	return b.String()
+}
+
+// artifactPageLink deep-links to one artifact's page (/artifacts?project=…&id=…
+// — the UI opens the linked artifact even from a narrow page). Empty when no
+// public UI URL is configured; the id alone is enough, the project just
+// narrows the catalog context.
+func artifactPageLink(uiURL, artifactID, projectID string) string {
+	trimmed := strings.TrimSpace(uiURL)
+	if trimmed == "" || strings.TrimSpace(artifactID) == "" {
+		return ""
+	}
+	link := strings.TrimRight(trimmed, "/") + "/artifacts?id=" + url.QueryEscape(artifactID)
+	if project := strings.TrimSpace(projectID); project != "" {
+		link = strings.TrimRight(trimmed, "/") + "/artifacts?project=" + url.QueryEscape(project) + "&id=" + url.QueryEscape(artifactID)
+	}
+	return link
 }

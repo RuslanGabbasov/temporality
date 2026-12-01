@@ -793,6 +793,19 @@ func (l *channelInboundLoop) setConversationInteractionStatus(ctx context.Contex
 // File replies are downloaded into the project workspace first, so the
 // resumed run — and every agent in the project — can read the attachment by
 // path.
+// uiURL resolves the public UI URL best-effort: a nil loader (tests) or a
+// store error leaves it empty and notices degrade to their plain variants.
+func (l *channelInboundLoop) uiURL(ctx context.Context) string {
+	if l.settings == nil {
+		return ""
+	}
+	stored, err := l.settings(ctx)
+	if err != nil {
+		return ""
+	}
+	return stored.UIURL
+}
+
 func (l *channelInboundLoop) routeReply(ctx context.Context, channelSettings map[string]string, reply agent.ChannelReply) bool {
 	// The reply is consumed — the sender gets the read mark now, not when the
 	// resumed run eventually answers.
@@ -825,7 +838,7 @@ func (l *channelInboundLoop) routeReply(ctx context.Context, channelSettings map
 	// explicit cancel) closes the round, any other text falls through to
 	// intake as ordinary chat.
 	if reviewID, ok := artifactReviewFromRequestRun(reply.Ask.RunID); ok {
-		return l.routeArtifactReviewReply(ctx, channelSettings, reply, reviewID)
+		return l.routeArtifactReviewReply(ctx, channelSettings, l.uiURL(ctx), reply, reviewID)
 	}
 	response := truncateForLog(reply.Message.Text, 4000)
 	if len(reply.Message.Files) > 0 {

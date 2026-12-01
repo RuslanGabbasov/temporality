@@ -377,7 +377,7 @@ localStorage (там живёт весь <code>ChatMessage</code>) и по tail-
 <li>схема хранится в <code>human_request.schema</code> (JSONB, миграция 0009), едет в
 карточку через журнальное событие <code>human.requested</code>;</li>
 <li>рендерер общий: карточка чата и тайлы Runs используют <code>HumanForm.tsx</code>;
-каналы без форм получают текстовую заглушку с перечнем полей и <code>answer_url</code>;</li>
+каналы без форм получают текстовую заглушку с перечнем полей и <code>answer_url</code> (ссылка в трейс рана);</li>
 <li>ответ: approval endpoint принимает <code>values</code> (map); серверная валидация —
 <code>workspace.ValidateFormValues</code> ДО сигнала воркфлоу (422 при нарушении,
 строка остаётся открытой); канонический JSON значений становится <code>Response</code>
@@ -468,7 +468,7 @@ v1.0 §3.2–3.4 остаются референсом для расширени
 доставка события канала отсекается дедупом, повторный ответ — закрытой
 строкой;</li>
 <li>аудит: <code>RecordAccessAudit</code> на ответ/отмену, вердикт — через durable outbox;</li>
-<li>ссылка <code>answer_url</code> ведёт в UI под логином, постоянных секретов в URL нет.</li>
+<li>ссылка <code>answer_url</code> — целевая: ведёт в трейс рана с вопросом (<code>/agents?project=…&amp;run=…&amp;view=trace</code>), не в общий список; постоянных секретов в URL нет.</li>
 </ul>
 <h2 id="9-вне-ближнего-скоупа"><a class="anchor" href="#9-вне-ближнего-скоупа" aria-label="Section link">#</a>9. Вне ближнего скоупа</h2><p>Перенесено из v1.0 в бэклог без сроков: Microsoft Teams, Mattermost Dialogs,
 Telegram Mini Apps, Matrix-кнопки, A2UI/MCP Apps как транспорт форм,

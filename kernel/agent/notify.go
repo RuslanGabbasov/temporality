@@ -160,9 +160,10 @@ func (a *Activities) notifyMatrixThreadNotice(ctx context.Context, request Notif
 	}
 	for _, channel := range target.Channels {
 		if channel.Type == "matrix" && channel.Enabled && channel.Address == thread.RoomID && channel.SenderID != "" {
-			settings := a.transports(ctx).Channels["matrix"]
+			transports := a.transports(ctx)
+			settings := transports.Channels["matrix"]
 			txnID := "temporality-notify-" + transactionFingerprint(thread.RoomID, request.OperationID)
-			if _, err := (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, notificationNoticeText(request), thread.RootEventID, txnID); err != nil {
+			if _, err := (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, notificationNoticeText(request, transports.UIURL), thread.RootEventID, txnID); err != nil {
 				delivery.Detail = truncate(err.Error(), 300)
 				return delivery, nil
 			}
@@ -1012,7 +1013,7 @@ func (a *Activities) channelThread(ctx context.Context, channelType string, requ
 func outboundText(request NotifyChannelRequest, uiURL string) OutboundText {
 	body := notificationText(request, uiURL)
 	if request.OneWay {
-		body = notificationNoticeText(request)
+		body = notificationNoticeText(request, uiURL)
 	}
 	msg := OutboundText{
 		Body:           body,
@@ -1028,8 +1029,11 @@ func outboundText(request NotifyChannelRequest, uiURL string) OutboundText {
 		Schema:         request.Schema,
 		FormURL:        request.FormURL,
 	}
-	if trimmed := strings.TrimSpace(uiURL); trimmed != "" {
-		msg.AnswerURL = strings.TrimRight(trimmed, "/") + "/agents?project=" + url.QueryEscape(request.Project)
+	// The answer link points at the run's trace — the ask, its form and the
+	// context live there — never at a bare project listing.
+	if trimmed := strings.TrimSpace(uiURL); trimmed != "" && request.RunID != "" {
+		msg.AnswerURL = strings.TrimRight(trimmed, "/") + "/agents?project=" + url.QueryEscape(request.Project) +
+			"&run=" + url.QueryEscape(request.RunID) + "&view=trace"
 	}
 	return msg
 }
@@ -1053,8 +1057,9 @@ func formFieldNames(schema json.RawMessage) []string {
 }
 
 // notificationText renders the human-facing message for external transports.
-// The answer itself always happens in the product UI; external channels
-// carry the question and a link. The envelope follows the question's
+// The answer happens right in the chat (reply, buttons, in-chat widget) or on
+// the hosted form; external channels carry the question, the targeted form
+// link and the targeted run link. The envelope follows the question's
 // language — the model writes it in the conversation's language.
 func notificationText(request NotifyChannelRequest, uiURL string) string {
 	lang := DetectLang(request.Question)
@@ -1079,39 +1084,47 @@ func notificationText(request NotifyChannelRequest, uiURL string) string {
 		builder.WriteString(ChannelText(lang, "ask_form", strings.Join(fields, ", ")))
 	}
 	// The hosted one-click form leads when present (docs/interactive-HITL.md
-	// §6.2): answerable from any browser without a harness account.
+	// §6.2): answerable from any browser without a harness account. Rendered
+	// as a markdown link — the raw address stays out of the chat, and every
+	// transport (matrix formatted_body, telegram HTML, rich markdown) turns
+	// it into a proper anchor.
 	if request.FormURL != "" {
 		builder.WriteString("\n")
-		builder.WriteString(ChannelText(lang, "ask_form_url"))
-		builder.WriteString(" ")
-		builder.WriteString(request.FormURL)
+		builder.WriteString("[" + ChannelText(lang, "ask_form_button") + "](" + request.FormURL + ")")
 	}
 	builder.WriteString("\n")
-	builder.WriteString(ChannelText(lang, "ask_project_run", request.Project, request.RunID))
+	builder.WriteString(askProjectRunLine(request, uiURL, lang))
 	if request.TimeoutSeconds > 0 {
 		builder.WriteString(" · ")
 		builder.WriteString(ChannelText(lang, "ask_waiting", request.TimeoutSeconds))
 	}
-	if trimmed := strings.TrimSpace(uiURL); trimmed != "" {
-		builder.WriteString("\n")
-		builder.WriteString(ChannelText(lang, "ask_answer_here"))
-		builder.WriteString(" ")
-		builder.WriteString(strings.TrimRight(trimmed, "/"))
-		builder.WriteString("/agents?project=")
-		builder.WriteString(url.QueryEscape(request.Project))
-	}
 	return builder.String()
 }
 
+// askProjectRunLine renders the context footer. When the public UI URL is
+// known, the run id becomes a markdown deep link to that run's trace — the
+// question, its form and the surrounding context all live there. Without the
+// URL the footer stays plain text (every transport already knows the chat
+// where the answer goes; no page link is invented).
+func askProjectRunLine(request NotifyChannelRequest, uiURL, lang string) string {
+	run := request.RunID
+	if trimmed := strings.TrimSpace(uiURL); trimmed != "" && request.RunID != "" {
+		link := strings.TrimRight(trimmed, "/") + "/agents?project=" + url.QueryEscape(request.Project) +
+			"&run=" + url.QueryEscape(request.RunID) + "&view=trace"
+		run = "[" + request.RunID + "](" + link + ")"
+	}
+	return ChannelText(lang, "ask_project_run", request.Project, run)
+}
+
 // notificationNoticeText renders a one-way notice (notify_human): the agent's
-// message plus the project · run footer for context. No answer hints, no
-// waiting hint — nothing is expected back; ask_human owns the conversational
-// contract.
-func notificationNoticeText(request NotifyChannelRequest) string {
+// message plus the project · run footer for context, the run id linked to its
+// trace when the public UI URL is known. No answer hints, no waiting hint —
+// nothing is expected back; ask_human owns the conversational contract.
+func notificationNoticeText(request NotifyChannelRequest, uiURL string) string {
 	lang := DetectLang(request.Question)
 	var builder strings.Builder
 	builder.WriteString(strings.TrimSpace(request.Question))
 	builder.WriteString("\n\n")
-	builder.WriteString(ChannelText(lang, "ask_project_run", request.Project, request.RunID))
+	builder.WriteString(askProjectRunLine(request, uiURL, lang))
 	return builder.String()
 }
