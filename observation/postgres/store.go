@@ -28,15 +28,22 @@ var observationEventsIndexes string
 //go:embed migrations/observation_events_retention.up.sql
 var observationEventsRetention string
 
+//go:embed migrations/observation_events_redact_repair.up.sql
+var observationEventsRedactRepair string
+
 // journalMigrations lists the boot-time migrations in application order. The
 // retention file must come after the baseline: it CREATE OR REPLACEs the
-// trigger function the baseline creates. All are idempotent and re-run on
+// trigger function the baseline creates. The redact-repair file must come
+// after the retention one: it DISABLEs the append-only trigger for the
+// duration of its one-time data pass and re-ENABLEs it in the same
+// transaction (a failure rolls both back). All are idempotent and re-run on
 // every boot (plain multi-statement Exec — PostgreSQL wraps each file in an
 // implicit transaction).
 var journalMigrations = []string{
 	observationEventsSchema,
 	observationEventsIndexes,
 	observationEventsRetention,
+	observationEventsRedactRepair,
 }
 
 type Store struct{ pool *pgxpool.Pool }

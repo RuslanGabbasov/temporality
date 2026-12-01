@@ -75,10 +75,12 @@ func TestObservationEventsRetentionMigration(t *testing.T) {
 }
 
 // The retention file must be registered in the boot migration list, after the
-// baseline that creates the trigger function it replaces.
+// baseline that creates the trigger function it replaces; the redact-repair
+// file runs last, after the retention one whose trigger semantics it relies
+// on (it disables and re-enables the append-only trigger).
 func TestJournalMigrationsRegistered(t *testing.T) {
-	if len(journalMigrations) != 3 {
-		t.Fatalf("journalMigrations = %d files, want 3", len(journalMigrations))
+	if len(journalMigrations) != 4 {
+		t.Fatalf("journalMigrations = %d files, want 4", len(journalMigrations))
 	}
 	if journalMigrations[0] != observationEventsSchema {
 		t.Fatal("baseline schema must run first")
@@ -87,7 +89,10 @@ func TestJournalMigrationsRegistered(t *testing.T) {
 		t.Fatal("index migration must run second")
 	}
 	if journalMigrations[2] != observationEventsRetention {
-		t.Fatal("retention migration must run last")
+		t.Fatal("retention migration must run third")
+	}
+	if journalMigrations[3] != observationEventsRedactRepair {
+		t.Fatal("redact repair migration must run last")
 	}
 	if !strings.Contains(observationEventsSchema, "CREATE TRIGGER observation_events_append_only") {
 		t.Fatal("baseline must create the trigger the retention migration replaces")
