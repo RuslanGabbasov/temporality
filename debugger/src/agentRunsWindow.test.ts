@@ -248,68 +248,121 @@ describe('delegation parents outside the loaded window', () => {
 
   it('keeps the child a root when its parent cannot be loaded', async () => {
     const page = [started('root/delegate/01', '2026-11-05T10:00:00Z', 'root')]
-    const { events, statuses } = await withParentRuns(page, 'proj-gone', async () => { throw new Error('gone') })
+    let rowCalls = 0
+    const { events, statuses } = await withParentRuns(
+      page, 'proj-gone',
+      async () => { throw new Error('gone') },
+      24,
+      async () => { rowCalls += 1; return {} },
+    )
     expect(events).toBe(page)
     expect(statuses.size).toBe(0)
+    // A journal failure never reaches the row fetch — the throw is the
+    // transient signal, the retry starts from the journal again.
+    expect(rowCalls).toBe(0)
     expect(buildRunRows(events, new Map()).map((row) => [row.id, row.depth])).toEqual([['root/delegate/01', 0]])
   })
 
-  it('folds children of an unresolvable parent under one phantom group row', async () => {
-    // The matrix-task shape: the children journaled, the parent never did —
-    // a dozen delegated runs used to flood the top level as roots.
+  it('pulls the parent row when the journal has no events for it', async () => {
+    // The v-penpot shape: the children journaled fine, the parent's events
+    // are gone — its workspace row still knows the honest status, agent and
+    // start time. Nothing is derived from the children.
     const page = [
       started('family/delegate/02', '2026-11-05T12:00:00Z', 'family'),
       started('family/delegate/01', '2026-11-05T09:00:00Z', 'family'),
     ]
-    page[1].context = { ...page[1].context, project: 'omni' }
-    const load = async () => ({}) // authoritative miss: no journal events at all
-    const { events, statuses } = await withParentRuns(page, 'proj-phantom', load)
+    let rowCalls = 0
+    const { events, statuses } = await withParentRuns(
+      page, 'proj-row',
+      async () => ({}), // authoritative journal miss
+      24,
+      async (run) => {
+        rowCalls += 1
+        expect(run).toBe('family')
+        return {
+          started: {
+            ...started(run, '2026-11-04T08:00:00Z'),
+            data: { phantom: true, role: 'agent', agent_id: 'reviewer' },
+          },
+          status: 'cancelled' as const,
+        }
+      },
+    )
     // The parent is spliced before its newest child, as a resolved one would be.
     expect(runsOf(events)).toEqual(['family', 'family/delegate/02', 'family/delegate/01'])
+    expect(rowCalls).toBe(1)
+    // Status and start time are the parent's own — not the oldest child's.
+    expect(statuses.get('family')).toBe('cancelled')
     const phantom = events[0]
     expect(phantom.type).toBe('run.started')
     expect(phantom.context?.run).toBe('family')
-    expect(phantom.context?.project).toBe(page[1].context?.project)
+    expect(phantom.occurred_at).toBe('2026-11-04T08:00:00Z')
     expect(phantom.data?.phantom).toBe(true)
     expect(phantom.context?.actor).toBeUndefined()
-    // The family's start time reads from its oldest child.
-    expect(phantom.occurred_at).toBe('2026-11-05T09:00:00Z')
-    expect(statuses.get('family')).toBe('unknown')
     const rows = buildRunRows(events, statuses)
     expect(rows.map((row) => [row.id, row.depth])).toEqual([['family', 0], ['family/delegate/01', 1], ['family/delegate/02', 1]])
     const group = rows.find((row) => row.id === 'family')
     expect(group?.phantom).toBe(true)
-    expect(group?.status).toBe('unknown')
+    expect(group?.status).toBe('cancelled')
     expect(rows[1].phantom).toBe(false)
   })
 
-  it('synthesizes one group per missing parent, not one per child', async () => {
+  it('keeps the child a root when neither the journal nor the row knows the parent', async () => {
+    // The matrix-task shape: no journal events, no workspace row — nothing
+    // is invented for it, and gluing the children under an invented row
+    // would hide more than it explains.
     const page = [
-      started('a/delegate/01', '2026-11-05T10:00:00Z', 'a'),
-      started('b/delegate/01', '2026-11-05T09:00:00Z', 'b'),
-      started('b/delegate/02', '2026-11-05T08:00:00Z', 'b'),
+      started('family/delegate/02', '2026-11-05T12:00:00Z', 'family'),
+      started('family/delegate/01', '2026-11-05T09:00:00Z', 'family'),
     ]
-    const { events, statuses } = await withParentRuns(page, 'proj-two-phantoms', async () => ({}))
-    expect(runsOf(events).filter((run) => run === 'a' || run === 'b')).toEqual(['a', 'b'])
-    expect(statuses.get('a')).toBe('unknown')
-    expect(statuses.get('b')).toBe('unknown')
-    const rows = buildRunRows(events, statuses)
-    expect(rows.filter((row) => row.phantom)).toHaveLength(2)
-    expect(rows.filter((row) => row.depth === 0)).toHaveLength(2)
+    const { events, statuses } = await withParentRuns(
+      page, 'proj-nowhere',
+      async () => ({}),
+      24,
+      async () => ({}),
+    )
+    expect(events).toBe(page)
+    expect(statuses.size).toBe(0)
+    expect(buildRunRows(events, statuses).map((row) => [row.id, row.depth])).toEqual([
+      ['family/delegate/02', 0], ['family/delegate/01', 0],
+    ])
   })
 
   it('caches an authoritative miss instead of re-requesting it on every poll', async () => {
     const page = [started('root/delegate/01', '2026-11-05T10:00:00Z', 'root')]
     let calls = 0
+    let rowCalls = 0
     const load = async () => { calls += 1; return {} }
-    const first = await withParentRuns(page, 'proj-miss', load)
-    const second = await withParentRuns(page, 'proj-miss', load)
+    const loadRow = async () => { rowCalls += 1; return {} }
+    const first = await withParentRuns(page, 'proj-miss', load, 24, loadRow)
+    const second = await withParentRuns(page, 'proj-miss', load, 24, loadRow)
+    // An empty journal pulls the row once; an empty row too is the miss the
+    // cache keeps — no refetch on the next pass, and nothing fabricated.
     expect(calls).toBe(1)
-    // The synthesis derives from the page each pass, but the miss itself is
-    // what the cache keeps — no refetch, and the group still folds.
+    expect(rowCalls).toBe(1)
+    expect(first.events).toBe(page)
+    expect(second.events).toBe(page)
+    expect(second.statuses.size).toBe(0)
+  })
+
+  it('a failed row fetch stays uncached and retries on the next pass', async () => {
+    const page = [started('root/delegate/01', '2026-11-05T10:00:00Z', 'root')]
+    let calls = 0
+    let rowCalls = 0
+    const load = async () => { calls += 1; return {} }
+    const loadRow = async () => {
+      rowCalls += 1
+      if (rowCalls === 1) throw new Error('503 upstream deadline')
+      return { started: started('root', '2026-11-01T00:00:00Z'), status: 'completed' as const }
+    }
+    const first = await withParentRuns(page, 'proj-transient', load, 24, loadRow)
+    expect(first.events).toBe(page)
+    const second = await withParentRuns(page, 'proj-transient', load, 24, loadRow)
+    // The throw cached nothing: the retry walks the journal and the row again.
+    expect(calls).toBe(2)
+    expect(rowCalls).toBe(2)
     expect(runsOf(second.events)).toEqual(['root', 'root/delegate/01'])
-    expect(second.statuses.get('root')).toBe('unknown')
-    expect(first.statuses.get('root')).toBe('unknown')
+    expect(second.statuses.get('root')).toBe('completed')
   })
 })
 

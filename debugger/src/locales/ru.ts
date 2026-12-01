@@ -1133,7 +1133,6 @@ export const ru: Record<string, string> = {
     'runs.collapse_children': 'Свернуть дочерние раны',
     'runs.hidden_live': 'Внутри выполняется {{count}} дочерних ранов — разверните цепочку',
     'runs.phantom_label': 'Родитель вне журнала',
-    'runs.phantom_tag': 'вне журнала',
     'runs.phantom_hint': 'Журнал не содержит событий этого запуска (вероятно, потеряны при сбое связи). Дочерние раны свернуты в эту группу — разверните цепочку.',
     'runs.knowledge_dossier': 'досье',
     'knowledge.evidence_open': 'Открыть ран-источник',

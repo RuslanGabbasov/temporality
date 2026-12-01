@@ -339,6 +339,30 @@ export function runCost(project: string, runID: string): Promise<RunCost> {
   return request(`/v1/agent/cost/run?project=${encodeURIComponent(project)}&run=${encodeURIComponent(runID)}`)
 }
 
+/** GET /v1/workspace/runs/{runID}: the run's own row merged with its live
+ *  workflow state (kernel resolveRunState). The runs list uses it as the
+ *  fallback source for a delegation parent whose journal events are all gone
+ *  — the row carries the honest status, agent and start time of the PARENT,
+ *  so the group row is the parent's own data, never derived from children.
+ *  404 (no row at all) surfaces through the thrown «404 …» error message. */
+export interface KernelRunState {
+  id: string
+  run_id?: string
+  task_id?: string
+  project_id?: string
+  agent_id?: string
+  agent_version?: number
+  status?: string
+  model?: string
+  turns?: number
+  created_at?: string
+  updated_at?: string
+}
+
+export function runState(runID: string): Promise<KernelRunState> {
+  return request(`/v1/workspace/runs/${encodeURIComponent(runID)}`)
+}
+
 // Task budget spans every run of the task — conversation follow-ups and the
 // full delegation tree — with summed time/tokens/cost (docs: long tasks that
 // cross runs and agents must total their spend at the end).
