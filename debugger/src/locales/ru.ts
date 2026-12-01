@@ -1,5 +1,9 @@
 /** Russian messages. Keep keys in sync with the other locales (see locales.test.ts). */
 export const ru: Record<string, string> = {
+    'modal.unsaved_title': 'Отменить несохранённые изменения?',
+    'modal.unsaved_body': 'Изменения не сохранены. Если закрыть окно, они будут потеряны.',
+    'modal.discard': 'Отменить изменения',
+    'modal.keep_editing': 'Продолжить редактирование',
     // Navigation
     'nav.timeline': 'Таймлайн',
     'nav.workspace': 'Главная',

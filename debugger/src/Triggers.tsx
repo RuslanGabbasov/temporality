@@ -25,6 +25,7 @@ import { useT, useI18n } from './i18n'
 import { localizedEventGroups, eventInfo } from './eventCatalog'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
+import { useUnsavedChanges } from './useUnsavedChanges'
 import { useConfirm } from './ConfirmDialog'
 import { useOrgUnits, OrgUnitSelect, OrgBadge } from './orgUnits'
 import { observationApi, type ObservationEvent } from './observationApi'
@@ -82,6 +83,10 @@ export default function Triggers({ project }: { project: string }) {
   // form.config.filter only on "Add", so a half-typed pair never reaches the API.
   const [eventDataField, setEventDataField] = useState('')
   const [eventDataValue, setEventDataValue] = useState('')
+  const { requestClose: closeForm, dialog: unsavedDialog } = useUnsavedChanges(
+    showForm, { form, eventDataField, eventDataValue },
+    () => { setShowForm(false); setEditing(null) },
+  )
   // "Other type…" mode for the event-type select: the raw input is shown
   // instead of a catalog pick (also auto-on when editing an unknown type).
   const [eventCustomType, setEventCustomType] = useState(false)
@@ -391,7 +396,7 @@ export default function Triggers({ project }: { project: string }) {
 
       {/* Create/Edit modal */}
       {showForm && (
-        <AppModal onClose={() => { setShowForm(false); setEditing(null) }} panelStyle={{ width: '600px' }}>
+        <AppModal onClose={() => void closeForm()} panelStyle={{ width: '600px' }}>
             <Heading>{editing ? (t('triggers.edit_trigger') ?? 'Edit Trigger') : (t('triggers.new_trigger') ?? 'New Trigger')}</Heading>
             <Select id="trigger-type" labelText={t('triggers.type') ?? 'Type'} value={form.type ?? 'schedule'} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
               const type = e.target.value as 'schedule' | 'webhook' | 'event'
@@ -580,7 +585,7 @@ export default function Triggers({ project }: { project: string }) {
             )}
 
             <div className="form-actions">
-              <Button kind="secondary" onClick={() => { setShowForm(false); setEditing(null) }}>{t('action.cancel') ?? 'Cancel'}</Button>
+              <Button kind="secondary" onClick={() => void closeForm()}>{t('action.cancel') ?? 'Cancel'}</Button>
               <Button onClick={() => void save()}>{editing ? (t('action.save') ?? 'Save') : (t('action.create') ?? 'Create')}</Button>
             </div>
         </AppModal>
@@ -602,6 +607,7 @@ export default function Triggers({ project }: { project: string }) {
           </div>
         </AppModal>
       )}
+      {unsavedDialog}
     </div>
   )
 }

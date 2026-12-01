@@ -19,6 +19,7 @@ import RichDiff from './RichDiff'
 import SkillManifestDiff, { previousVersion } from './SkillManifestDiff'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
+import { useUnsavedChanges } from './useUnsavedChanges'
 import { useConfirm } from './ConfirmDialog'
 import { useOrgUnits, OrgUnitSelect, OrgBadge, type OrgUnitsState } from './orgUnits'
 import Markdown from './Markdown'
@@ -103,6 +104,10 @@ export default function Skills() {
   const [wizardError, setWizardError] = useState('')
   const [draftQuestions, setDraftQuestions] = useState<SkillDraftQuestion[]>([])
   const [answers, setAnswers] = useState<Record<string, string>>({})
+  const { requestClose: closeForm, dialog: unsavedDialog } = useUnsavedChanges(
+    showForm, { form, formEnabled, answers },
+    () => { setShowForm(false); setEditing(null) },
+  )
   const [provenance, setProvenance] = useState<Record<string, SectionProvenance>>({})
   const [filter, setFilter] = useState('')
   const [evolutionFilter, setEvolutionFilter] = useState('')
@@ -1117,7 +1122,7 @@ export default function Skills() {
 
       {/* Create/Edit form (prefilled by the agent after the wizard) */}
       {showForm && (
-        <AppModal onClose={() => { setShowForm(false); setEditing(null) }} panelClassName="tabbed" panelStyle={{ width: 'min(960px, calc(100vw - 2rem))', maxHeight: '85vh', minHeight: '480px' }}>
+        <AppModal onClose={() => void closeForm()} panelClassName="tabbed" panelStyle={{ width: 'min(960px, calc(100vw - 2rem))', maxHeight: '85vh', minHeight: '480px' }}>
             <SkillFormFields
               form={form}
               setForm={setForm}
@@ -1131,7 +1136,7 @@ export default function Skills() {
               validation={validation}
               onValidate={() => void validate()}
               onSave={() => void save()}
-              onCancel={() => { setShowForm(false); setEditing(null) }}
+              onCancel={() => void closeForm()}
               questions={draftQuestions}
               answers={answers}
               setAnswers={setAnswers}
@@ -1151,6 +1156,7 @@ export default function Skills() {
       )}
 
       {loading && <PageLoading />}
+      {unsavedDialog}
     </div>
   )
 }

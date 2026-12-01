@@ -18,6 +18,7 @@ export default function AppModal({ onClose, children, panelClassName, panelStyle
   panelStyle?: CSSProperties
 }) {
   const closeRef = useRef(onClose)
+  const overlayPress = useRef(false)
   closeRef.current = onClose
   useEffect(() => {
     const entry = { close: () => closeRef.current() }
@@ -36,7 +37,14 @@ export default function AppModal({ onClose, children, panelClassName, panelStyle
     }
   }, [])
   return (
-    <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) closeRef.current() }}>
+    <div className="modal-overlay"
+      onPointerDown={(e) => { overlayPress.current = e.target === e.currentTarget }}
+      onPointerCancel={() => { overlayPress.current = false }}
+      onClick={(e) => {
+        const startedOnOverlay = overlayPress.current
+        overlayPress.current = false
+        if (startedOnOverlay && e.target === e.currentTarget) closeRef.current()
+      }}>
       <div className={`modal-panel ${panelClassName ?? ''}`.trimEnd()} style={panelStyle}>
         {children}
       </div>

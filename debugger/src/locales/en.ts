@@ -1,5 +1,9 @@
 /** English messages. Keep keys in sync with the other locales (see locales.test.ts). */
 export const en: Record<string, string> = {
+    'modal.unsaved_title': 'Discard unsaved changes?',
+    'modal.unsaved_body': 'Your changes have not been saved. Closing this window will discard them.',
+    'modal.discard': 'Discard changes',
+    'modal.keep_editing': 'Keep editing',
     // Navigation
     'nav.timeline': 'Timeline',
     'nav.workspace': 'Workspace',

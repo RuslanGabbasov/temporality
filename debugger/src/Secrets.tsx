@@ -20,6 +20,7 @@ import { workspaceApi, type Secret } from './workspaceApi'
 import { useT } from './i18n'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
+import { useUnsavedChanges } from './useUnsavedChanges'
 import { useConfirm } from './ConfirmDialog'
 import { useOrgUnits, OrgUnitSelect, OrgBadge } from './orgUnits'
 
@@ -75,6 +76,10 @@ export default function Secrets() {
   // The edit dialog's copy of the uniform switch: applied through the
   // /enabled endpoint after the metadata save (the PUT never carries it).
   const [formEnabled, setFormEnabled] = useState(true)
+  const { requestClose: closeForm, dialog: unsavedDialog } = useUnsavedChanges(
+    showForm, { form, formEnabled },
+    () => { setShowForm(false); setEditing(null) },
+  )
 
   const startEdit = (s: Secret) => {
     setEditing(s)
@@ -189,7 +194,7 @@ export default function Secrets() {
       </Grid>
 
       {showForm && (
-        <AppModal onClose={() => { setShowForm(false); setEditing(null) }} panelStyle={{ width: '560px' }}>
+        <AppModal onClose={() => void closeForm()} panelStyle={{ width: '560px' }}>
           <Heading>{editing ? (t('secrets.edit_secret') ?? 'Edit Secret') : (t('secrets.new_secret') ?? 'New Secret')}</Heading>
           <Stack gap={3}>
             <TextInput
@@ -244,13 +249,14 @@ export default function Secrets() {
                 <Toggle id="secret-form-enabled" labelText="" hideLabel aria-label={t('secrets.enabled_hint') ?? 'Enabled'} labelA={t('common.off') ?? 'Off'} labelB={t('common.on') ?? 'On'} toggled={formEnabled} onToggle={(v: boolean) => setFormEnabled(v)} size="sm" />
               </div>
               <Button onClick={() => void save()} disabled={!form.name?.trim()}>{t('action.save') ?? 'Save'}</Button>
-              <Button kind="secondary" onClick={() => { setShowForm(false); setEditing(null) }}>{t('action.cancel') ?? 'Cancel'}</Button>
+              <Button kind="secondary" onClick={() => void closeForm()}>{t('action.cancel') ?? 'Cancel'}</Button>
             </div>
           </Stack>
         </AppModal>
       )}
 
       {loading && <PageLoading />}
+      {unsavedDialog}
     </div>
   )
 }
