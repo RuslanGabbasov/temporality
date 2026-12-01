@@ -8,19 +8,26 @@ import (
 // line of defense after boundary resolution (docs/secrets-management.md §4.3).
 // Only well-known, high-confidence token shapes are rewritten: a broad
 // "looks secretish" heuristic would corrupt legitimate payloads.
+//
+// Word-initial patterns carry a \b guard: a secret starts at a token
+// boundary, never inside a longer word. Without it the openai pattern matched
+// the "sk-" inside ordinary run ids ("matrix-task-<hex>-run…") and ingest
+// rewrote parent_run_id/child_run_id into "matrix-ta<redacted:openai_key>",
+// severing the delegation links the runs list, cost breakdown and org
+// attribution build on.
 var secretPatterns = []struct {
 	kind   string
 	regexp *regexp.Regexp
 }{
-	{"github_token", regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}`)},
-	{"github_pat", regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`)},
-	{"aws_access_key", regexp.MustCompile(`AKIA[0-9A-Z]{16}`)},
-	{"slack_token", regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{10,}`)},
-	{"openai_key", regexp.MustCompile(`sk-[A-Za-z0-9_-]{20,}`)},
-	{"anthropic_key", regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{20,}`)},
-	{"google_api_key", regexp.MustCompile(`AIza[0-9A-Za-z_-]{30,}`)},
+	{"github_token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}`)},
+	{"github_pat", regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`)},
+	{"aws_access_key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}`)},
+	{"slack_token", regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}`)},
+	{"openai_key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)},
+	{"anthropic_key", regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
+	{"google_api_key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{30,}`)},
 	{"private_key_block", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
-	{"bearer_header", regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/-]{20,}={0,2}`)},
+	{"bearer_header", regexp.MustCompile(`\b(?i)bearer\s+[A-Za-z0-9._~+/-]{20,}={0,2}`)},
 }
 
 // RedactString rewrites every recognized secret-looking token in s with

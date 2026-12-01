@@ -26,6 +26,22 @@ func TestRedactStringRewritesKnownTokens(t *testing.T) {
 	}
 }
 
+// A run id is not a key: the openai pattern must not fire inside a longer
+// word ("matrix-ta…sk-…"), or ingest rewrites parent_run_id/child_run_id and
+// the delegation links they carry are severed.
+func TestRedactStringSparesRunIDs(t *testing.T) {
+	cases := []string{
+		"matrix-task-299fead2b3ffffedc2922413f0df242c-run-r1/delegate/03",
+		"parent_run_id=matrix-task-299fead2b3ffffedc2922413f0df242c-run",
+		"child_run_id=matrix-task-299fead2b3ffffedc2922413f0df242c-run-r1/delegate/01",
+	}
+	for _, input := range cases {
+		if got := RedactString(input); got != input {
+			t.Errorf("RedactString(%q) = %q, want unchanged", input, got)
+		}
+	}
+}
+
 func TestRedactStringIsDeterministic(t *testing.T) {
 	input := "key=ghp_abcdefghijklmnopqrst and AKIA1234567890ABCDEF"
 	first := RedactString(input)
