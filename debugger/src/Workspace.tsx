@@ -276,6 +276,26 @@ export function recoverDirectAnswers(messages: ChatMessage[], durable: DurableCh
 
 const STORAGE_KEY = 'temporality_chats'
 
+/** Agent bound to a conversation: its own lead, else the project default,
+ *  else any runnable agent of that project. Legacy chats carry none — server
+ *  rows with agent_id='' and localStorage copies from before conversations
+ *  had agents — and an unbound conversation must not block sending: runs
+ *  resolve the project default anyway (startRun), and direct turns need a
+ *  lead stamped server-side («conversation has no lead agent» is permanent).
+ *  The '' answer means even the fallbacks are empty — only then is the send
+ *  refused. */
+export function resolveConversationAgent(
+  convAgentId: string,
+  defaultAgentId: string | undefined,
+  agents: { id: string; provider?: string; project_id?: string }[],
+  projectId: string,
+): string {
+  if (convAgentId) return convAgentId
+  if (defaultAgentId) return defaultAgentId
+  const fallback = agents.find((a) => a.provider && (!a.project_id || a.project_id === projectId))
+  return fallback?.id ?? ''
+}
+
 // linkifyWorkspacePaths is a full regex pass over the message text; the
 // conversations state re-renders the whole chat on every coalesced stream
 // flush (~8×/s while a run streams, and burst after burst during the tail
@@ -2350,7 +2370,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     stickRef.current = true
     setAtBottom(true)
     setUnread(0)
-    const updatedConv = { ...activeConv, messages: [...conv.messages, userMsg] }
+    let updatedConv = { ...activeConv, messages: [...conv.messages, userMsg] }
     const firstLine = content || sentAttachments[0]?.name || ''
     if (updatedConv.messages.length === 1) {
       updatedConv.title = firstLine.slice(0, 60) + (firstLine.length > 60 ? '…' : '')
@@ -2362,7 +2382,22 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     let directAssistantID: string | null = null
     try {
       const projectId = updatedConv.projectId ?? project
-      if (!updatedConv.agentId) throw new Error('Choose a lead agent before starting a conversation.')
+      // Resolve INSTEAD of refusing: legacy chats (server rows with agent_id='',
+      // localStorage copies from before conversations carried agents) used to
+      // fail EVERY send right here — the guard used to gate only direct answers,
+      // the merge moved it above the route and started blocking task launches
+      // too, while «Повторить» worked precisely because retrySend bypasses it
+      // (startRun falls back to the project default). Direct turns do need a
+      // lead stamped server-side (kernel: «conversation has no lead agent" is
+      // permanent), so the resolution is written back onto the conversation —
+      // later sends and the durable row (chat sync, createConversation below)
+      // inherit it.
+      const resolvedAgentId = resolveConversationAgent(updatedConv.agentId, defaultAgentId, allAgents, projectId)
+      if (!resolvedAgentId) throw new Error('Choose a lead agent before starting a conversation.')
+      if (resolvedAgentId !== updatedConv.agentId) {
+        updatedConv = { ...updatedConv, agentId: resolvedAgentId }
+        setConversations((prev) => prev.map((c) => c.id === updatedConv.id ? updatedConv : c))
+      }
       // Routing needs a durable conversation even before the first debounced
       // transcript sync. A concurrent sync may create it between GET and POST.
       try {

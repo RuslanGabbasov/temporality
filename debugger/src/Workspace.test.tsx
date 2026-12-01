@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity, recoverDirectAnswers, readConversationMessageUpdates } from './Workspace'
+import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity, recoverDirectAnswers, readConversationMessageUpdates, resolveConversationAgent } from './Workspace'
 import { pluralT } from './i18n'
 import { en } from './locales/en'
 import { ru } from './locales/ru'
@@ -17,6 +17,38 @@ function translator(messages: Record<string, string>) {
 
 const enT = translator(en)
 const ruT = translator(ru)
+
+describe('resolveConversationAgent', () => {
+  const agents = [
+    { id: 'agent-a', provider: 'openai', project_id: 'omni' },
+    { id: 'agent-b', provider: undefined, project_id: 'omni' }, // provider-less: not runnable, skipped
+    { id: 'agent-c', provider: 'anthropic', project_id: 'other' }, // foreign project
+    { id: 'agent-d', provider: 'openai', project_id: undefined }, // shared
+  ]
+
+  it('keeps the conversation lead when one is bound', () => {
+    expect(resolveConversationAgent('agent-a', 'agent-d', agents, 'omni')).toBe('agent-a')
+  })
+
+  it('legacy unbound chat falls back to the project default agent', () => {
+    expect(resolveConversationAgent('', 'agent-d', agents, 'omni')).toBe('agent-d')
+  })
+
+  it('without a default picks the first runnable agent of the conversation project', () => {
+    expect(resolveConversationAgent('', undefined, agents, 'omni')).toBe('agent-a')
+    expect(resolveConversationAgent('', undefined, agents, 'other')).toBe('agent-c')
+  })
+
+  it('shared project-less agents serve conversations of any project', () => {
+    expect(resolveConversationAgent('', undefined, [agents[3]], 'omni')).toBe('agent-d')
+    expect(resolveConversationAgent('', undefined, [agents[1]], 'omni')).toBe('') // provider-less never resolves
+  })
+
+  it('empty everywhere stays empty — the send is refused, not silently misrouted', () => {
+    expect(resolveConversationAgent('', undefined, [], 'omni')).toBe('')
+    expect(resolveConversationAgent('', undefined, [agents[2]], 'omni')).toBe('')
+  })
+})
 
 describe('readConversationMessageUpdates', () => {
   const human = (sequence: number) => ({ id: `server-${sequence}`, source_message_id: `client-${sequence}`, sequence, sender_type: 'human', status: 'completed', content: { text: 'Question' } })
