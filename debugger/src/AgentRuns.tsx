@@ -498,10 +498,9 @@ export function attemptChain(rows: RunRow[], run: string): RunRow[] {
 interface ParentLifecycle { started?: ObservationEvent; status?: RunStatus }
 type ParentLifecycleLoader = (run: string, project: string) => Promise<ParentLifecycle>
 
-// v3: entries under the old key were written when a redacted parent id
-// ("matrix-ta<redacted:openai_key>" — the ingest secret scanner once ate the
-// "sk-" inside run ids) resolved to an authoritative miss: the heal below
-// recovers the clean id, and the bump retires the poisoned misses once.
+// v3: the bump retires entries written under earlier shapes of this cache —
+// misses keyed by ids the ingest secret scanner once mangled mid-word (fixed
+// at the ingest with \b-guards and repaired in place by a boot migration).
 const parentCacheKey = (scope: string | undefined) => `runs.parents:v3:${scope ?? 'all'}`
 
 /** Newest-first over the run's lifecycle types: a limit of 4 covers the
@@ -603,17 +602,6 @@ function rowStatusOf(status: string | undefined): RunStatus {
   return 'completed'
 }
 
-/** Point lookup of one journal event — the child's context.parent_event_id,
- *  the heal's only witness of a redacted parent's clean run id. A throw is the
- *  transient signal (the id stays uncached, retried next poll); undefined is
- *  the honest miss (event gone, retention). */
-type ParentEventLookup = (eventID: string, project: string | undefined) => Promise<ObservationEvent | undefined>
-
-const loadHealEvent: ParentEventLookup = async (eventID, project) => {
-  const { event } = await observationApi.eventById(eventID, { project: project || undefined })
-  return event
-}
-
 /** Resolve the missing parents of a page: fetch only what the cache lacks
  *  (bounded by `cap` per load, so a poll never fans out), keep the started
  *  events (immutable — cached for the scope) and their statuses. A status the
@@ -623,23 +611,13 @@ const loadHealEvent: ParentEventLookup = async (eventID, project) => {
  *  when the journal holds nothing. A failed lookup leaves the child a root,
  *  exactly as before — and nothing is fabricated for a run that exists
  *  nowhere: gluing the children under an invented row hides more than it
- *  explains.
- *
- *  A redacted parent id resolves nowhere: the ingest secret scanner once ate
- *  the "sk-" inside ordinary run ids ("matrix-task-<hex>-run…" →
- *  "matrix-ta<redacted:openai_key>"), so journal and row lookups 404. The
- *  child's context.parent_event_id still points into the parent's journal
- *  untouched (context is never redacted): one point lookup recovers the clean
- *  run id, the children's pointers are rewritten and the journal/row lookups
- *  run against the healed id — the tree assembles as if the id had never been
- *  mangled. Cached under the corrupted id the page keeps pointing at. */
+ *  explains. */
 export async function withParentRuns(
   page: ObservationEvent[],
   project: string | undefined,
   load: ParentLifecycleLoader = loadParentLifecycle,
   cap = 24,
   loadRow: ParentLifecycleLoader = loadParentRow,
-  resolveEvent: ParentEventLookup = loadHealEvent,
 ): Promise<{ events: ObservationEvent[]; statuses: Map<string, RunStatus> }> {
   const missing = missingParents(page)
   const statuses = new Map<string, RunStatus>()
@@ -656,30 +634,6 @@ export async function withParentRuns(
   const toFetch = missing.filter((id) => !(id in resolved)).slice(0, cap)
   await Promise.all(toFetch.map(async (id) => {
     try {
-      // The heal is a witness lookup, not the lifecycle: its throw must keep
-      // the whole id uncached (retry), its miss just leaves the mangled id to
-      // the ordinary journal/row chain, which will cache its own miss.
-      if (id.includes('<redacted:')) {
-        const witness = [...page].reverse().find((event) =>
-          String(event.data?.parent_run_id ?? '') === id && event.context?.parent_event_id)
-        if (witness) {
-          const event = await resolveEvent(witness.context!.parent_event_id!, witness.context?.project)
-          if (event?.context?.run) {
-            const target = event.context.run
-            const targetProject = event.context?.project ?? witness.context?.project ?? project ?? ''
-            let healed = await load(target, targetProject)
-            if (!healed.started) {
-              // The journal holds no events for this id: pull the parent's
-              // own row (a separate request, the parent's data — not the
-              // children's). An empty row too is the miss that gets cached.
-              healed = await loadRow(target, targetProject)
-            }
-            resolved[id] = healed.started ? healed : {}
-            changed = true
-            return
-          }
-        }
-      }
       let lifecycle = await load(id, project ?? '')
       if (!lifecycle.started) {
         // The journal holds no events for this id: pull the parent's own row
@@ -693,26 +647,14 @@ export async function withParentRuns(
   }))
   if (changed) cacheSet(key, resolved)
 
-  let events = page
   const parents: ObservationEvent[] = []
   for (const id of missing) {
     const lifecycle = resolved[id]
     if (!lifecycle?.started) continue
-    // The heal survives the cache through the started event itself: its
-    // context.run is the clean id, the missing key is the mangled one. The
-    // children's pointers are rewritten so the page, buildRunRows and
-    // attachParents all see the clean id from here on — and statuses key on
-    // it too, the id the parent's own rows and terminal events carry.
-    const clean = runID(lifecycle.started)
-    if (clean && clean !== id) {
-      events = events.map((event) => String(event.data?.parent_run_id ?? '') === id
-        ? { ...event, data: { ...event.data, parent_run_id: clean } }
-        : event)
-    }
     parents.push(lifecycle.started)
-    if (lifecycle.status) statuses.set(clean || id, lifecycle.status)
+    if (lifecycle.status) statuses.set(id, lifecycle.status)
   }
-  return { events: attachParents(events, parents), statuses }
+  return { events: attachParents(page, parents), statuses }
 }
 
 export default function AgentRuns({ project }: { project: string }) {
