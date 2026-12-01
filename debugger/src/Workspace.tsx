@@ -2333,7 +2333,10 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           }
           return null
         }
+        let directFinalized = false
         const finalizeDirect = async () => {
+          if (directFinalized) return
+          directFinalized = true
           const rendered = await fetchDurableDirectResponse()
           if (rendered) {
             const answered = { ...updatedConv, messages: [...updatedConv.messages, {
@@ -2355,6 +2358,17 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         }
         let directSequence = 0
         directStream.addEventListener('done', () => { void finalizeDirect() })
+        // A fatal stream failure (404/410 → readyState CLOSED) fires 'error'
+        // once and never reconnects. Without a listener the failure stayed
+        // silent: 'done' never fired, the send await hung forever and the
+        // bubble spun eternally even though the turn itself completed
+        // server-side (the stranded-stream incident). A fatal close falls
+        // through to the durable poll, which renders the answer if the turn
+        // already landed it; transient drops (readyState CONNECTING) keep
+        // EventSource's own reconnect.
+        directStream.addEventListener('error', () => {
+          if (directStream && directStream.readyState === EventSource.CLOSED) void finalizeDirect()
+        })
         const result = await workspaceApi.postConversationMessage(updatedConv.id, {
           id: userMsg.id!, content: { text: content }, attachments: sendAttachments,
         })

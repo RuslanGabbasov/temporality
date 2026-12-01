@@ -957,10 +957,20 @@ func (s *Store) SyncLegacyChat(ctx context.Context, chat Chat) error {
 			entry.Content = json.RawMessage(`""`)
 		}
 		sourceID := strings.TrimSpace(entry.ID)
+		messageID := sourceID
 		if sourceID == "" {
+			// True legacy entries carry no client id — derive a stable one.
 			sourceID = legacyConversationSourceID(chat.ID, i, entry.Role, string(entry.Content), entry.At)
+			messageID = "msg-" + stableConversationKey(chat.ID, sourceID)
 		}
-		messageID := "msg-" + stableConversationKey(chat.ID, sourceID)
+		// The row id MUST stay the client id when the transcript entry carries
+		// one: the workspace chat addresses the message by that exact id — the
+		// token stream subscribes to /messages/{clientID}/stream and the
+		// durable-response poll matches parent_message_id == clientID. The
+		// wave-1 import assigned a server-side msg-hash instead, so the POST
+		// /messages append deduped to a row the stream could never find — every
+		// direct-chat send 404'd its stream and spun forever (the 2026-12-01
+		// stand incident).
 		content, err := json.Marshal(map[string]json.RawMessage{"text": entry.Content, "addenda": nonNullJSON(entry.Addenda)})
 		if err != nil {
 			return err
