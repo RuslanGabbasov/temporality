@@ -365,9 +365,9 @@ export default function Triggers({ project }: { project: string }) {
           <div style={{ maxWidth: '260px', marginBottom: '0.75rem' }}>
             <Select id="trigger-history-source" labelText={t('triggers.history_source')} value={deliverySource} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setDeliverySource(e.target.value)}>
               <SelectItem value="" text={t('triggers.history_all')} />
-              <SelectItem value="webhook" text={t('triggers.webhook')} />
-              <SelectItem value="event" text={t('triggers.event')} />
-              <SelectItem value="schedule" text={t('triggers.schedule')} />
+              <SelectItem value="webhook" text={`${TYPE_INFO.webhook.icon} ${t('triggers.webhook')}`} />
+              <SelectItem value="event" text={`${TYPE_INFO.event.icon} ${t('triggers.event')}`} />
+              <SelectItem value="schedule" text={`${TYPE_INFO.schedule.icon} ${t('triggers.schedule')}`} />
             </Select>
           </div>
           {visibleDeliveries.length === 0 ? (

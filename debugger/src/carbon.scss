@@ -2592,6 +2592,10 @@ button.header-nav-link {
   margin: 0.5em 0;
 }
 
+.markdown-body ul { list-style-type: disc; }
+.markdown-body ol { list-style-type: decimal; }
+.markdown-body li.task-list-item { list-style-type: none; }
+
 .markdown-body li {
   margin: 0.25em 0;
 }
@@ -2723,11 +2727,26 @@ button.header-nav-link {
 
 .markdown-body th {
   background: var(--tm-surface);
+  color: var(--tm-text);
   font-weight: 600;
 }
 
 .markdown-body img { max-width: 100%; border-radius: 4px; }
 .markdown-image-link { color: var(--tm-teal); font-size: var(--tm-text-sm); }
+
+// User bubbles keep their teal surface in both themes. Prose must inherit
+// their white foreground; code and table surfaces retain their own colors.
+.chat-bubble-user .markdown-body,
+.chat-bubble-user .markdown-body :is(h1, h2, h3, h4, h5, h6, strong, blockquote),
+:root[data-theme="light"] .chat-bubble-user .markdown-body :is(strong, blockquote) {
+  color: inherit;
+}
+
+.chat-bubble-user .markdown-body blockquote,
+:root[data-theme="light"] .chat-bubble-user .markdown-body blockquote {
+  color: rgba(255, 255, 255, 0.8);
+  border-left-color: currentColor;
+}
 
 // Spinner
 .spinner {
