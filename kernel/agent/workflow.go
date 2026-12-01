@@ -971,10 +971,12 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 	usedTokens := 0
 	usedCostUSD := 0.0
 	runStartedAt := workflow.Now(ctx)
-	waitForMatrixHuman := func(operationID, hash string) (bool, Approval, bool, error) {
-		// Время ожидания владельца не входит в срок выполнения задачи.
+	waitForMatrixHuman := func(operationID, hash string, ttl time.Duration) (bool, Approval, bool, error) {
+		// Время ожидания владельца не входит в срок выполнения задачи — даже
+		// ограниченное TTL: дедлайн рана меряет работу агента, а не реакцию
+		// человека. ttl < 0 — вечное ожидание.
 		started := workflow.Now(ctx)
-		approved, answer, timedOut, err := awaitApproval(ctx, operationID, -1, func(answer Approval) bool {
+		approved, answer, timedOut, err := awaitApproval(ctx, operationID, ttl, func(answer Approval) bool {
 			return answer.ActorID == input.MatrixHumanThread.OwnerID && answer.ArgumentsHash == hash
 		})
 		runStartedAt = runStartedAt.Add(workflow.Now(ctx).Sub(started))
@@ -2693,13 +2695,20 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				recipient, _ := call.Args["recipient"].(string)
 				formSchema := boundedFormSchema(call.Args["schema"])
 				timeoutSeconds := input.ApprovalTimeoutSeconds
+				explicitTTL := false
 				if requested, ok := numericArg(call.Args["timeout_sec"]); ok && requested > 0 {
 					timeoutSeconds = int(requested)
+					explicitTTL = true
 				}
 				if timeoutSeconds > 86400 {
 					timeoutSeconds = 86400
 				}
-				if input.MatrixHumanThread != nil {
+				// Тредовая форма без явного TTL ждёт владельца сколько нужно:
+				// ответ приезжает в тред когда угодно, а время ожидания не тратит
+				// дедлайн рана. Явный timeout_sec даёт вопросу дедлайн — «ответь
+				// за N или я продолжу без тебя»; по истечении работает
+				// timeout_policy (§33), fallback продолжает работу.
+				if input.MatrixHumanThread != nil && !explicitTTL {
 					timeoutSeconds = 0
 				}
 				// Timeout policy (§33): what happens when nobody answers. The policy
@@ -2782,7 +2791,11 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 						}
 					}
 					if input.MatrixHumanThread != nil {
-						approved, answer, timedOut, waitErr = waitForMatrixHuman(operationID, "")
+						ttl := time.Duration(-1)
+						if timeoutSeconds > 0 {
+							ttl = time.Duration(timeoutSeconds) * time.Second
+						}
+						approved, answer, timedOut, waitErr = waitForMatrixHuman(operationID, "", ttl)
 					} else {
 						approved, answer, timedOut, waitErr = awaitApproval(ctx, operationID, time.Duration(timeoutSeconds)*time.Second)
 					}
@@ -2840,6 +2853,46 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					result.Status = "cancelled"
 					result.Answer = toolResult.Content
 					return result, nil
+				}
+				if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": call.Name}); err != nil {
+					return result, err
+				}
+			} else if call.Name == "notify_human" {
+				// Одностороннее уведомление (docs/interactive-HITL.md §13): сообщение
+				// в избранный канал получателя без паузы рана и без записи вопроса —
+				// «я продолжил без ответа» после TTL, прогресс, завершение. Ответ
+				// не ожидается и не маршрутизируется: для вопросов — ask_human.
+				noticeMessage, _ := call.Args["message"].(string)
+				noticeMessage = strings.TrimSpace(noticeMessage)
+				notifyRecipient, _ := call.Args["recipient"].(string)
+				if noticeMessage == "" {
+					if err := emit(activityCtx, state, "tool.failed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": call.Name, "error_type": "invalid_arguments", "effect": "none", "detail": "message is required"}); err != nil {
+						return result, err
+					}
+					messages = append(messages, llm.Message{Role: "tool", ToolCallID: call.ID, Content: "notify_human requires a non-empty message. Re-issue it with the notification text."})
+					continue
+				}
+				notifyCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 45 * time.Second, RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, MaximumAttempts: 2}})
+				notifyReq := NotifyChannelRequest{Project: input.Project, RunID: input.RunID, OperationID: operationID, Recipient: notifyRecipient, ActorID: input.ActorID, AgentID: input.AgentID, Question: noticeMessage, OneWay: true, ExecutionIdentityID: input.ExecutionIdentityID, MatrixThread: input.MatrixHumanThread}
+				var delivery NotificationDelivery
+				if err := workflow.ExecuteActivity(notifyCtx, ActivityNotifyChannel, notifyReq).Get(ctx, &delivery); err != nil {
+					delivery = NotificationDelivery{Recipient: notifyRecipient, Channel: "web", Status: "failed", Detail: boundedFailureDetail(err)}
+				}
+				noticeSent := map[string]any{"kind": "notify_human", "operation_id": operationID, "recipient": delivery.Recipient, "channel": delivery.Channel, "status": delivery.Status, "detail": delivery.Detail}
+				if len(delivery.DeliveredTo) > 0 {
+					noticeSent["delivered_to"] = delivery.DeliveredTo
+				}
+				if err := emit(activityCtx, state, "notification.sent", noticeSent); err != nil {
+					return result, err
+				}
+				switch delivery.Status {
+				case "delivered", "queued":
+					toolResult.Content = fmt.Sprintf("Notification delivered to %s via %s. No reply is expected or routed back — for a question use ask_human.", delivery.Recipient, delivery.Channel)
+				case "rejected":
+					toolResult.Content = "The notification was rejected before delivery: " + delivery.Detail + " Mention the update in your reply instead."
+					toolBlocked = true
+				default: // failed, pending
+					toolResult.Content = "The notification could not be delivered (" + delivery.Channel + ": " + delivery.Detail + ") Mention the update in your reply instead."
 				}
 				if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": call.Name}); err != nil {
 					return result, err
@@ -3245,7 +3298,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					}
 					var delivery NotificationDelivery
 					if err := workflow.ExecuteActivity(notifyCtx, ActivityNotifyChannel, req).Get(ctx, &delivery); err == nil && (delivery.Status == "delivered" || delivery.Status == "queued") {
-						approved, approval, timedOut, waitErr = waitForMatrixHuman(operationID, argumentsHash)
+						approved, approval, timedOut, waitErr = waitForMatrixHuman(operationID, argumentsHash, -1)
 						if waitErr == nil {
 							status := "cancelled"
 							if approved {
@@ -5262,6 +5315,9 @@ var intakeDialogTools = map[string]bool{
 var policySafeTools = map[string]bool{
 	"echo": true, "remember": true, "remember_many": true, "request_approval": true, "ask_human": true,
 	"human_contacts": true, "list_triggers": true, "agents": true,
+	// Односторонее уведомление — коммуникация как ask_human (строго слабее:
+	// ничего не прерывает и ничего не ждёт), не эффект над workspace.
+	"notify_human": true,
 	// Managing this run's own background operations is bookkeeping, not a side
 	// effect on the workspace (docs/agent-async-operations.md).
 	"kill_operation": true,
@@ -6617,9 +6673,10 @@ func KernelTools() []llm.ToolDef {
 		{Name: "remember", Description: "Record a high-confidence durable conclusion with optional evidence refs. Verification and build outcomes are recorded automatically; use this only for conclusions you are confident in and can ground in evidence. If the conclusion came from applying a skill, include skill_id and capability", Parameters: map[string]any{"type": "object", "properties": map[string]any{"proposition": map[string]any{"type": "string"}, "evidence": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "skill_id": map[string]any{"type": "string", "description": "Skill this knowledge came from, e.g. deploy-service"}, "capability": map[string]any{"type": "string", "description": "Specific capability of the skill, e.g. verify"}}, "required": []string{"proposition"}}},
 		{Name: "remember_many", Description: "Record MANY atomic conclusions in one call — the way to memorize a document, a map, a spec or a domain area. Decompose the material yourself: one self-contained, verifiable fact per item (a hint surfaces one item, not a chapter). Submit batches of up to 50 items; call repeatedly for larger material and report the total to the user", Parameters: map[string]any{"type": "object", "properties": map[string]any{"items": map[string]any{"type": "array", "description": "Atomic facts, one per item", "items": map[string]any{"type": "object", "properties": map[string]any{"proposition": map[string]any{"type": "string", "description": "One self-contained fact, e.g. 'The billing domain is covered by tests A, B, C in e2e/billing/'"}, "evidence": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}, "required": []string{"proposition"}}}}, "required": []string{"items"}}},
 		{Name: "request_approval", Description: "Pause this run and request a human decision before a consequential action", Parameters: map[string]any{"type": "object", "properties": map[string]any{"action": map[string]any{"type": "string"}, "reason": map[string]any{"type": "string"}}, "required": []string{"action"}}},
-		{Name: "ask_human", Description: "Ask a human a question when you cannot proceed without additional context or a decision. The question must be self-contained: what task you are running, what you have established, what exactly is missing and which options exist. Prefer short structured options over open-ended questions; for structured input beyond one choice, attach a form schema — the human gets a real form to fill. The run pauses until an answer arrives or the timeout expires.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"question": map[string]any{"type": "string", "description": "The exact question for the human, self-contained"}, "recipient": map[string]any{"type": "string", "description": "Logical recipient: a workspace user id/name (user:alice), role:admin, org:<unit-id>, or project_owner. Defaults to the operator who started this run"}, "context": map[string]any{"type": "string", "description": "Brief human-facing background: what you are doing and what you already established"}, "options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Short answer variants to choose from"}, "schema": map[string]any{"type": "object", "description": "Optional form definition (JSON Schema subset) the human fills instead of free text: {type:'object', properties:{name:{type:'string',minLength:3},priority:{type:'string',enum:['high','normal']},count:{type:'integer',minimum:1,maximum:100},confirm:{type:'boolean'}}, required:['name']}. Supported field types: string (+enum, pattern RE2, minLength/maxLength, format: date/date-time/time/email/url/password), integer/number (+minimum/maximum), boolean, array (+enum = multi-select choices, minItems/maxItems, items format date with minItems=maxItems=2 = date range). Use it to build surveys and structured intake forms. A pattern field MUST carry a title (or description) saying what to enter — the human cannot read regexes. Max 20 fields; the answer arrives as JSON in the response", "properties": map[string]any{}}, "timeout_sec": map[string]any{"type": "integer", "description": "How long to wait for the answer"}, "timeout_policy": map[string]any{"type": "string", "enum": []string{"fallback", "fail", "retry", "escalate", "cancel"}, "description": "What happens on timeout: fallback (default) proceeds with the safest option, fail aborts the tool call, retry asks once more, escalate re-asks the project owner, cancel stops the run"}}, "required": []string{"question"}}},
+		{Name: "ask_human", Description: "Ask a human a question when you cannot proceed without additional context or a decision. The question must be self-contained: what task you are running, what you have established, what exactly is missing and which options exist. Prefer short structured options over open-ended questions; for structured input beyond one choice, attach a form schema — the human gets a real form to fill. The run pauses until an answer arrives or the timeout expires.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"question": map[string]any{"type": "string", "description": "The exact question for the human, self-contained"}, "recipient": map[string]any{"type": "string", "description": "Logical recipient: a workspace user id/name (user:alice), role:admin, org:<unit-id>, or project_owner. Defaults to the operator who started this run"}, "context": map[string]any{"type": "string", "description": "Brief human-facing background: what you are doing and what you already established"}, "options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Short answer variants to choose from"}, "schema": map[string]any{"type": "object", "description": "Optional form definition (JSON Schema subset) the human fills instead of free text: {type:'object', properties:{name:{type:'string',minLength:3},priority:{type:'string',enum:['high','normal']},count:{type:'integer',minimum:1,maximum:100},confirm:{type:'boolean'}}, required:['name']}. Supported field types: string (+enum, pattern RE2, minLength/maxLength, format: date/date-time/time/email/url/password), integer/number (+minimum/maximum), boolean, array (+enum = multi-select choices, minItems/maxItems, items format date with minItems=maxItems=2 = date range). Use it to build surveys and structured intake forms. A pattern field MUST carry a title (or description) saying what to enter — the human cannot read regexes. Max 20 fields; the answer arrives as JSON in the response", "properties": map[string]any{}}, "timeout_sec": map[string]any{"type": "integer", "description": "How long to wait for the answer, seconds (max 86400). Runs started from a Matrix thread wait INDEFINITELY unless you set this — pass a TTL whenever you can proceed without the answer; on timeout the timeout_policy applies (fallback = proceed with the safest option, then tell the human via notify_human)"}, "timeout_policy": map[string]any{"type": "string", "enum": []string{"fallback", "fail", "retry", "escalate", "cancel"}, "description": "What happens on timeout: fallback (default) proceeds with the safest option, fail aborts the tool call, retry asks once more, escalate re-asks the project owner, cancel stops the run"}}, "required": []string{"question"}}},
 		{Name: "human_contacts", Description: "Find who to ask before ask_human: search workspace users by name, role, job title or org unit, or resolve an escalation target with escalate_for (the nearest org level above that user with active people, falling back to installation admins). Returns contact cards with user_id, job_title, role, org unit and enabled channel types — channel addresses are never exposed, delivery is automatic", Parameters: map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string", "description": "Optional substring matched against user name or id"}, "role": map[string]any{"type": "string", "description": "Filter by workspace role: admin, operator, writer, reader"}, "org_unit_id": map[string]any{"type": "string", "description": "Filter by org unit id (the exact unit, not its subtree)"}, "job_title": map[string]any{"type": "string", "description": "Filter by job title substring (QA engineer, разработчик) — group address: ask_human recipient title:<job title> fans out to everyone matching"}, "escalate_for": map[string]any{"type": "string", "description": "User id or name: resolve who to escalate to when that user cannot answer"}}}},
 		{Name: "send_file", Description: "Deliver a file you produced in the workspace to a human: it is uploaded to their enabled messaging channels (Matrix, Telegram) and appears as a download in the product UI. Use it to hand over reports, archives, generated documents — not for files the user can already find in the repo", Parameters: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string", "description": "Workspace path of the file, e.g. /workspace/report.md"}, "note": map[string]any{"type": "string", "description": "One-line human-facing caption for the file"}, "recipient": map[string]any{"type": "string", "description": "Logical recipient like ask_human: user id/name, role:admin, org:<unit>, project_owner. Defaults to the operator who started this run"}}, "required": []string{"path"}}},
+		{Name: "notify_human", Description: "Send a one-way notification to a person's preferred channel (Matrix, Telegram) WITHOUT pausing the run: progress updates, «no answer arrived within the TTL — I proceeded with the safest option», completion notices. Nothing is expected back and no reply is routed back; the run continues immediately. Use ask_human when you need an answer. In a Matrix-thread run the notice lands in the task thread and only the thread owner may be addressed", Parameters: map[string]any{"type": "object", "properties": map[string]any{"message": map[string]any{"type": "string", "description": "The notification text, self-contained: what happened and what you will do next"}, "recipient": map[string]any{"type": "string", "description": "Logical recipient like ask_human: user id/name (user:alice) or project_owner. Defaults to the operator who started this run"}}, "required": []string{"message"}}},
 		{Name: "list_triggers", Description: "List all configured triggers (schedules, webhooks, event listeners) for this project", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}},
 		{Name: "agents", Description: "List agents available for delegation in this project: exact agent_id values, display names, purpose and capabilities. Ids are not always derivable from display names, so call this before delegate/plan and use the reported agent_id verbatim", Parameters: map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string", "description": "Optional substring matched against agent id or name"}}}},
 		{Name: "create_trigger", Description: "Create a new trigger to automatically launch agent runs. Types: schedule (cron-based), webhook (HTTP endpoint), event (reacts to journal events).", Parameters: map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "type": map[string]any{"type": "string", "enum": []string{"schedule", "webhook", "event"}}, "cron": map[string]any{"type": "string", "description": "Cron expression for schedule triggers, e.g. '0 9 * * 1-5'"}, "prompt": map[string]any{"type": "string", "description": "The prompt sent to the agent when the trigger fires"}, "path": map[string]any{"type": "string", "description": "URL path for webhook triggers"}, "event_type": map[string]any{"type": "string", "description": "Event type to react to for event triggers, e.g. 'tool.failed', 'artifact.review.requested', 'secret.issued'. Fires only on events observed after creation"}, "filter": map[string]any{"type": "object", "description": "Event trigger filters, all must match: actor_id, actor_type, project, data.<field> (exact string match on the event payload)", "additionalProperties": map[string]any{"type": "string"}}, "agent_id": map[string]any{"type": "string", "description": "Agent to use (optional, uses default if empty)"}}, "required": []string{"name", "type", "prompt"}}},

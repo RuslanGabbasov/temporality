@@ -32,17 +32,21 @@ type MatrixHumanThread struct {
 type NotifyChannelRequest struct {
 	MatrixThread       *MatrixHumanThread
 	MatrixApprovalHash string
-	Project            string
-	RunID              string
-	OperationID        string
-	Recipient          string // logical recipient: user:id, role:x, org:unit, project_owner, or ''
-	ActorID            string // run actor, used when the agent named no recipient
-	AgentID            string
-	Question           string
-	Context            string
-	Options            []string
-	TimeoutSeconds     int
-	TimeoutPolicy      string
+	// OneWay marks a notification (notify_human): a message with no answer
+	// expected — no human_request row, no buttons/forms, honest failures when
+	// the recipient has no outbound channel. Question carries the text.
+	OneWay         bool
+	Project        string
+	RunID          string
+	OperationID    string
+	Recipient      string // logical recipient: user:id, role:x, org:unit, project_owner, or ''
+	ActorID        string // run actor, used when the agent named no recipient
+	AgentID        string
+	Question       string
+	Context        string
+	Options        []string
+	TimeoutSeconds int
+	TimeoutPolicy  string
 	// Schema is the optional form the human fills instead of free text
 	// (docs/interactive-HITL.md §7): a bounded JSON Schema object delivered
 	// with the question and enforced server-side on submission. nil = plain
@@ -110,9 +114,64 @@ type recipientChannel struct {
 // take the paused run down with it.
 func (a *Activities) NotifyChannel(ctx context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
 	if request.MatrixThread != nil {
+		if request.OneWay {
+			return a.notifyMatrixThreadNotice(ctx, request)
+		}
 		return a.notifyMatrixHumanThread(ctx, request)
 	}
-	return a.deliverNotification(ctx, request), nil
+	// Одностороннее уведомление адресует одного человека: fan-out по org-unit
+	// и должности — контракт вопроса (ask_human), там и остаётся.
+	if request.OneWay && (strings.HasPrefix(request.Recipient, "org:") || strings.HasPrefix(request.Recipient, "title:")) {
+		return NotificationDelivery{Recipient: strings.TrimPrefix(request.Recipient, "org:"), Channel: "web", Status: "rejected", Detail: "one-way notices address one person; group asks go through ask_human"}, nil
+	}
+	delivery := a.resolveAndDeliver(ctx, request)
+	// One-way notices carry no answerable question — no entity row; the inbox
+	// lists asks only.
+	if !request.OneWay {
+		_ = a.recordHumanRequest(ctx, request, delivery)
+	}
+	return delivery, nil
+}
+
+// notifyMatrixThreadNotice delivers a one-way notice into the owner's Matrix
+// thread (notify_human). Unlike notifyMatrixHumanThread it records no
+// human_request row and expects no answer: the send is direct (no outbox
+// round-trip), so a broken transport surfaces to the model immediately
+// instead of parking a queue entry.
+func (a *Activities) notifyMatrixThreadNotice(ctx context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
+	thread := request.MatrixThread
+	delivery := NotificationDelivery{Recipient: thread.OwnerID, Channel: "matrix", ThreadRef: thread.RootEventID, Status: "failed"}
+	users, ok := a.fetchWorkspaceUsers(ctx)
+	if !ok {
+		return delivery, fmt.Errorf("workspace user list unavailable")
+	}
+	target, found := ResolveRecipient(request.Recipient, request.ActorID, users)
+	if !found || target.ID != thread.OwnerID {
+		// Тред не спамим: отказ видит модель — она упомянет обновление в ответе.
+		delivery.Status = "rejected"
+		delivery.Detail = "Уведомление в треде может быть адресовано только его владельцу."
+		return delivery, nil
+	}
+	if request.ExecutionIdentityID != "" {
+		if allowed, detail := a.identityAllowsHuman(ctx, request.ExecutionIdentityID, target.ID); !allowed {
+			delivery.Status, delivery.Detail = "rejected", detail
+			return delivery, nil
+		}
+	}
+	for _, channel := range target.Channels {
+		if channel.Type == "matrix" && channel.Enabled && channel.Address == thread.RoomID && channel.SenderID != "" {
+			settings := a.transports(ctx).Channels["matrix"]
+			txnID := "temporality-notify-" + transactionFingerprint(thread.RoomID, request.OperationID)
+			if _, err := (matrixDriver{}).SendTextWithTransaction(ctx, a.HTTP, settings, thread.RoomID, notificationNoticeText(request), thread.RootEventID, txnID); err != nil {
+				delivery.Detail = truncate(err.Error(), 300)
+				return delivery, nil
+			}
+			delivery.Status = "delivered"
+			return delivery, nil
+		}
+	}
+	delivery.Detail = "Matrix room is no longer enabled for the thread owner"
+	return delivery, nil
 }
 
 func (a *Activities) notifyMatrixHumanThread(ctx context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
@@ -255,6 +314,12 @@ func (a *Activities) resolveAndDeliver(ctx context.Context, request NotifyChanne
 	// report that motivated this). Skips name each enabled channel and its
 	// reason.
 	if mode == "web" {
+		// One-way notices have no web surface: the inbox lists answerable asks
+		// only. An honest failure beats a fake «delivered» the model would
+		// report to a user who never saw anything.
+		if request.OneWay {
+			return NotificationDelivery{Recipient: target.ID, Channel: "web", Status: "failed", Detail: "recipient has no outbound channel; a one-way notice has no web surface — mention this update in the run's reply instead"}
+		}
 		if detail := channelSkipDetail(target.Channels, settings.Configured); detail != "" {
 			slog.Warn("notify: all channels unavailable, falling back to web inbox", "recipient", target.ID, "skips", detail)
 			if target.Preferred != "" && target.Preferred != "web" {
@@ -299,6 +364,9 @@ func (a *Activities) resolveAndDeliver(ctx context.Context, request NotifyChanne
 	detail := "web inbox"
 	if target.Preferred != "" && target.Preferred != "web" {
 		detail = fmt.Sprintf("preferred channel %s unavailable, fell back to web inbox", target.Preferred)
+	}
+	if request.OneWay {
+		return NotificationDelivery{Recipient: target.ID, Channel: "web", Status: "failed", Detail: "recipient has no outbound channel; a one-way notice has no web surface — mention this update in the run's reply instead"}
 	}
 	return NotificationDelivery{Recipient: target.ID, Channel: "web", Status: "delivered", Detail: detail}
 }
@@ -942,8 +1010,12 @@ func (a *Activities) channelThread(ctx context.Context, channelType string, requ
 // outboundText renders the channel-neutral payload: Body is what text
 // transports deliver, the envelope fields feed structured ones (webhook).
 func outboundText(request NotifyChannelRequest, uiURL string) OutboundText {
+	body := notificationText(request, uiURL)
+	if request.OneWay {
+		body = notificationNoticeText(request)
+	}
 	msg := OutboundText{
-		Body:           notificationText(request, uiURL),
+		Body:           body,
 		Question:       request.Question,
 		Context:        request.Context,
 		Options:        request.Options,
@@ -1028,5 +1100,18 @@ func notificationText(request NotifyChannelRequest, uiURL string) string {
 		builder.WriteString("/agents?project=")
 		builder.WriteString(url.QueryEscape(request.Project))
 	}
+	return builder.String()
+}
+
+// notificationNoticeText renders a one-way notice (notify_human): the agent's
+// message plus the project · run footer for context. No answer hints, no
+// waiting hint — nothing is expected back; ask_human owns the conversational
+// contract.
+func notificationNoticeText(request NotifyChannelRequest) string {
+	lang := DetectLang(request.Question)
+	var builder strings.Builder
+	builder.WriteString(strings.TrimSpace(request.Question))
+	builder.WriteString("\n\n")
+	builder.WriteString(ChannelText(lang, "ask_project_run", request.Project, request.RunID))
 	return builder.String()
 }

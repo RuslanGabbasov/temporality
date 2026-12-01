@@ -78,9 +78,9 @@ func TestPickChannelDMResolvableRowWithoutAddress(t *testing.T) {
 // always carries its reason (the deleted-transport report).
 func TestChannelSkipDetail(t *testing.T) {
 	channels := []recipientChannel{
-		{Type: "telegram", Address: "424242", Enabled: true},  // transport gone
-		{Type: "webhook", Address: "", Enabled: true},         // no address, no DM
-		{Type: "matrix", Address: "", Enabled: false},         // disabled — not reported
+		{Type: "telegram", Address: "424242", Enabled: true}, // transport gone
+		{Type: "webhook", Address: "", Enabled: true},        // no address, no DM
+		{Type: "matrix", Address: "", Enabled: false},        // disabled — not reported
 	}
 	require.Equal(t,
 		"telegram: transport not configured; webhook: no address registered",
@@ -347,6 +347,85 @@ func TestNotifyChannelDeliversViaMatrix(t *testing.T) {
 	require.Equal(t, "ruslan", row["resolved_user"])
 	require.Equal(t, "delivered", row["status"])
 	require.Equal(t, "matrix", row["channel"])
+}
+
+// TestNotifyChannelOneWaySkipsHumanRequestRow: notify_human is a notice, not
+// an ask — the message goes to the recipient's channel, no human_request row
+// is recorded and the body renders without answer hints (buttons would lie).
+func TestNotifyChannelOneWaySkipsHumanRequestRow(t *testing.T) {
+	homeserver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var payload map[string]any
+		_ = json.Unmarshal(raw, &payload)
+		if payload["msgtype"] != nil {
+			require.Equal(t, "m.text", payload["msgtype"])
+			require.Contains(t, payload["body"], "Продолжаю с вариантом A")
+			require.NotContains(t, payload["body"], "Ответьте")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"event_id":"$1"}`))
+	}))
+	defer homeserver.Close()
+	t.Setenv("KERNEL_MATRIX_HOMESERVER", homeserver.URL)
+	t.Setenv("KERNEL_MATRIX_ACCESS_TOKEN", "bot-token")
+
+	var upsert string
+	workspace := workspaceStub(t, `{"users":[{"id":"ruslan","name":"Ruslan","active":true,"channels":[{"type":"matrix","address":"!room:matrix.org","enabled":true}],"preferred_channel":"matrix"}]}`, &upsert)
+
+	activities := &Activities{HTTP: homeserver.Client(), WorkspaceURL: workspace.URL, WorkspaceToken: "internal"}
+	delivery, err := activities.NotifyChannel(context.Background(), NotifyChannelRequest{
+		Recipient: "user:ruslan", Question: "Продолжаю с вариантом A", OperationID: "run-1/turn/02/notify-1",
+		Project: "repo-a", RunID: "run-1", OneWay: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "matrix", delivery.Channel)
+	require.Equal(t, "delivered", delivery.Status)
+	require.Empty(t, upsert, "one-way notice must not create a human_request row")
+}
+
+// TestNotifyMatrixThreadNoticeSendsDirectly: a one-way notice in a
+// matrix-thread run goes straight into the task thread (no outbox entry, no
+// entity row) and only the thread owner may be addressed.
+func TestNotifyMatrixThreadNoticeSendsDirectly(t *testing.T) {
+	var threadBody string
+	homeserver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/send/m.room.message/") {
+			require.Contains(t, r.URL.Path, "temporality-notify-", "idempotent transaction id")
+			raw, _ := io.ReadAll(r.Body)
+			var payload map[string]any
+			_ = json.Unmarshal(raw, &payload)
+			threadBody, _ = payload["body"].(string)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"event_id":"$notice"}`))
+	}))
+	defer homeserver.Close()
+	t.Setenv("KERNEL_MATRIX_HOMESERVER", homeserver.URL)
+	t.Setenv("KERNEL_MATRIX_ACCESS_TOKEN", "bot-token")
+
+	var upsert string
+	workspace := workspaceStub(t, `{"users":[{"id":"sergey","name":"Сергей","active":true,"channels":[{"type":"matrix","address":"!task:hs","sender_id":"@sergey:hs","enabled":true}]}]}`, &upsert)
+
+	activities := &Activities{HTTP: homeserver.Client(), WorkspaceURL: workspace.URL, WorkspaceToken: "internal"}
+	delivery, err := activities.NotifyChannel(context.Background(), NotifyChannelRequest{
+		Recipient: "user:sergey", Question: "Ответа нет — продолжаю с вариантом A", OperationID: "run-1/turn/02/notify-1",
+		Project: "repo-a", RunID: "run-1", OneWay: true,
+		MatrixThread: &MatrixHumanThread{ConversationID: "conv-1", RoomID: "!task:hs", RootEventID: "$root", BotID: "bot", OwnerID: "sergey"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "matrix", delivery.Channel)
+	require.Equal(t, "delivered", delivery.Status)
+	require.Contains(t, threadBody, "продолжаю с вариантом A")
+	require.Empty(t, upsert, "one-way notice must not create a human_request row")
+
+	// Не-владелец не адресуется: отказ видит модель, тред не спамится.
+	delivery, err = activities.NotifyChannel(context.Background(), NotifyChannelRequest{
+		Recipient: "user:ruslan", Question: "не тому", OperationID: "run-1/turn/02/notify-2",
+		Project: "repo-a", RunID: "run-1", OneWay: true,
+		MatrixThread: &MatrixHumanThread{ConversationID: "conv-1", RoomID: "!task:hs", RootEventID: "$root", BotID: "bot", OwnerID: "sergey"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "rejected", delivery.Status)
 }
 
 // TestNotifyChannelSlackBotThreadsFollowUps covers the thread lifecycle end

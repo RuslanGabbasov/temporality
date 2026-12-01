@@ -587,7 +587,8 @@ func TestMatrixAskHumanWaitDoesNotSpendRunDeadline(t *testing.T) {
 		calls++
 		if calls == 1 {
 			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "ask", Name: "ask_human", Args: map[string]any{
-				"question": "Which version?", "timeout_sec": 2,
+				// Без timeout_sec: тредовый вопрос ждёт владельца без дедлайна.
+				"question": "Which version?",
 			}}}}, nil
 		}
 		return llm.Completion{Content: "done"}, nil
@@ -608,6 +609,112 @@ func TestMatrixAskHumanWaitDoesNotSpendRunDeadline(t *testing.T) {
 	require.NoError(t, env.GetWorkflowResult(&result))
 	require.Equal(t, "completed", result.Status)
 	require.Equal(t, 2, calls)
+}
+
+// Явный timeout_sec в тредовом вопросе даёт дедлайн: по истечении срабатывает
+// timeout_policy (fallback) и ран продолжается вместо вечного ожидания.
+func TestMatrixAskHumanExplicitTTLTimesOutAndContinues(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(AgentRun, workflow.RegisterOptions{Name: "AgentRun"})
+	registerExtractionChild(env)
+	recorder := newEventRecorder()
+	env.RegisterActivityWithOptions(func(_ context.Context, event observation.Event) error {
+		recorder.record(event)
+		return nil
+	}, activity.RegisterOptions{Name: ActivityRecordEvent})
+	env.RegisterActivityWithOptions(func(context.Context, HintRequest) ([]Hint, error) { return nil, nil }, activity.RegisterOptions{Name: ActivityKnowledgeHints})
+	env.RegisterActivityWithOptions(func(_ context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
+		require.Equal(t, 1, request.TimeoutSeconds, "explicit TTL must reach the delivery (waiting hint + expires_at)")
+		return NotificationDelivery{Recipient: "owner", Channel: "matrix", Status: "delivered"}, nil
+	}, activity.RegisterOptions{Name: ActivityNotifyChannel})
+	closed := ""
+	env.RegisterActivityWithOptions(func(_ context.Context, input CloseHumanRequestInput) error {
+		closed = input.Status
+		return nil
+	}, activity.RegisterOptions{Name: ActivityCloseHumanRequest})
+	var calls int
+	env.RegisterActivityWithOptions(func(context.Context, ModelRequest) (llm.Completion, error) {
+		calls++
+		if calls == 1 {
+			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "ask", Name: "ask_human", Args: map[string]any{
+				"question": "Which variant?", "timeout_sec": 1, "timeout_policy": "fallback",
+			}}}}, nil
+		}
+		return llm.Completion{Content: "done"}, nil
+	}, activity.RegisterOptions{Name: ActivityCallModel})
+	registerExtraction(env, KnowledgeExtractResult{}, nil)
+	env.ExecuteWorkflow("AgentRun", RunInput{
+		RunID: "run-ttl", Project: "repo", TaskID: "task", ActorID: "owner", Prompt: "work",
+		MaxTurns: 4, TimeoutSeconds: 30, ApprovalTimeoutSeconds: 3600,
+		MatrixHumanThread: &MatrixHumanThread{OwnerID: "owner", RootEventID: "$root"},
+	})
+	require.NoError(t, env.GetWorkflowError())
+	var result RunResult
+	require.NoError(t, env.GetWorkflowResult(&result))
+	require.Equal(t, "completed", result.Status, "TTL timeout with fallback must not park the run forever")
+	require.Equal(t, 2, calls, "the run continues after the TTL timeout")
+	require.Equal(t, "expired", closed)
+	types := map[string]bool{}
+	for _, event := range recorder.snapshot() {
+		types[event.Type] = true
+	}
+	require.True(t, types["human.timed_out"], "missing human.timed_out")
+}
+
+// notify_human: односторонее уведомление в тред владельца — доставка без
+// записи вопроса, ран не паркуется.
+func TestAgentRunNotifyHumanDeliversWithoutPausing(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(AgentRun, workflow.RegisterOptions{Name: "AgentRun"})
+	registerExtractionChild(env)
+	recorder := newEventRecorder()
+	env.RegisterActivityWithOptions(func(_ context.Context, event observation.Event) error {
+		recorder.record(event)
+		return nil
+	}, activity.RegisterOptions{Name: ActivityRecordEvent})
+	env.RegisterActivityWithOptions(func(context.Context, HintRequest) ([]Hint, error) { return nil, nil }, activity.RegisterOptions{Name: ActivityKnowledgeHints})
+	notices := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
+		if strings.Contains(request.Question, "продолжаю с вариантом A") {
+			require.True(t, request.OneWay, "notify_human must ride the one-way path")
+			require.Empty(t, request.Recipient, "raw recipient passes through; the activity resolves the actor")
+			notices++
+		}
+		return NotificationDelivery{Recipient: "owner", Channel: "matrix", Status: "delivered"}, nil
+	}, activity.RegisterOptions{Name: ActivityNotifyChannel})
+	var calls int
+	env.RegisterActivityWithOptions(func(context.Context, ModelRequest) (llm.Completion, error) {
+		calls++
+		if calls == 1 {
+			return llm.Completion{ToolCalls: []llm.ToolCall{
+				{ID: "ask", Name: "ask_human", Args: map[string]any{
+					"question": "Which variant?", "timeout_sec": 1, "timeout_policy": "fallback",
+				}},
+				{ID: "note", Name: "notify_human", Args: map[string]any{
+					"message": "Ответа нет — продолжаю с вариантом A",
+				}},
+			}}, nil
+		}
+		return llm.Completion{Content: "done"}, nil
+	}, activity.RegisterOptions{Name: ActivityCallModel})
+	registerExtraction(env, KnowledgeExtractResult{}, nil)
+	env.ExecuteWorkflow("AgentRun", RunInput{
+		RunID: "run-note", Project: "repo", TaskID: "task", ActorID: "owner", Prompt: "work",
+		MaxTurns: 4, MatrixHumanThread: &MatrixHumanThread{OwnerID: "owner", RootEventID: "$root"},
+	})
+	require.NoError(t, env.GetWorkflowError())
+	var result RunResult
+	require.NoError(t, env.GetWorkflowResult(&result))
+	require.Equal(t, "completed", result.Status)
+	require.Equal(t, 2, calls)
+	require.Equal(t, 1, notices, "exactly one one-way notice")
+	types := map[string]bool{}
+	for _, event := range recorder.snapshot() {
+		types[event.Type] = true
+	}
+	require.True(t, types["notification.sent"], "missing notification.sent")
 }
 
 func TestAgentRunTimesOutAnUnansweredApproval(t *testing.T) {
