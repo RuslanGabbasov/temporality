@@ -2286,6 +2286,34 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         }
         setConversations((prev) => prev.map((c) => c.id === updatedConv.id
           ? { ...c, messages: [...updatedConv.messages, assistantPlaceholder] } : c))
+        // POST first: the stream handler polls for the message row for only
+        // one second, so the row must exist before the stream opens. Tokens
+        // published before the subscribe are covered by the bus snapshot, and
+        // a turn that already finished replays an immediate done (closed key).
+        const result = await workspaceApi.postConversationMessage(updatedConv.id, {
+          id: userMsg.id!, content: { text: content }, attachments: sendAttachments,
+        })
+        const directSequence = result.message?.sequence ?? 0
+        if (result.response?.id) {
+          // Duplicate-recovery fast path: durable-ответ уже был — рендерим сразу.
+          const responseBody = result.response.content
+          const responseContent = typeof responseBody === 'string' ? responseBody : responseBody?.text ?? ''
+          if (responseContent.trim()) {
+            const assistantMsg: ChatMessage = {
+              id: result.response.id, role: 'assistant', content: responseContent,
+              timestamp: new Date(), status: 'completed',
+            }
+            const answeredConv = { ...updatedConv, messages: [...updatedConv.messages, assistantMsg] }
+            setConversations((prev) => prev.map((c) => c.id === answeredConv.id ? answeredConv : c))
+            await workspaceApi.putServerChat(answeredConv.id, {
+              project_id: projectId, agent_id: answeredConv.agentId, task_id: answeredConv.taskId ?? '',
+              title: answeredConv.title || 'Untitled', transcript: transcript(answeredConv),
+            })
+            clearSendErrors(conv.id)
+            directAssistantID = null
+            return
+          }
+        }
         const token = localStorage.getItem('temporality_token') ?? ''
         const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : ''
         directStream = new EventSource(`/kernel-api/v1/conversations/${encodeURIComponent(updatedConv.id)}/messages/${encodeURIComponent(userMsg.id!)}/stream${tokenQuery}`)
@@ -2309,16 +2337,27 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             if (typeof tokenEvent.text === 'string') applyStreamText(tokenEvent.text, true)
           } catch { /* the durable response remains authoritative */ }
         })
-        // Асинхронный ход: POST вернёт 202 без ответа — модель исполняет
+        // Асинхронный ход: POST вернул 202 без ответа — модель исполняет
         // горутина ядра (рестарт клиента больше не убивает вызов, а зомби-
-        // статусы подхватывает recovery-скан). Ответ приходит стримом; после
-        // done дозабираем durable-ответ: он и completed пишутся атомарно,
-        // но стрим может закрыться на долю секунды раньше записи — короткий
-        // поллинг это покрывает.
+        // статусы подхватывает recovery-скан). Стрим — быстрый путь (живые
+        // дельты и done), но единственный наблюдатель ответа — durable-поллинг
+        // ниже: он живёт весь срок хода, потому что фатально закрытый стрим
+        // (proxy-таймаут, рестарт ядра) EventSource сам не переподключит.
         let resolveDirect: (() => void) | null = null
         const directSettled = new Promise<void>((resolve) => { resolveDirect = resolve })
-        const fetchDurableDirectResponse = async (): Promise<{ id: string; text: string } | null> => {
-          for (let attempt = 0; attempt < 40; attempt++) {
+        let directFinalized = false
+        const finalizeDirect = async () => {
+          if (directFinalized) return
+          directFinalized = true
+          // Ждём ответ весь срок хода (11 мин — с запасом за webTurnTimeout
+          // ядра в 10 мин и grace recovery-скана): модель может идти минуты,
+          // и ответ, приземлившийся после короткого поллинга, раньше
+          // навсегда оставался невостребованным — вечный спиннер при живом
+          // бэкенде (инцидент 2026-12-01, ход длился 97 с).
+          const deadline = Date.now() + 11 * 60_000
+          let reason = 'timeout'
+          let passes = 0
+          poll: while (Date.now() < deadline) {
             try {
               const afterSeq = Math.max(0, directSequence - 2)
               const page = await workspaceApi.getConversationMessages(updatedConv.id, afterSeq, 50)
@@ -2326,76 +2365,57 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
               if (found) {
                 const body = found.content
                 const text = typeof body === 'string' ? body : body?.text ?? ''
-                if (text.trim()) return { id: found.id, text }
+                if (text.trim()) {
+                  const answered = { ...updatedConv, messages: [...updatedConv.messages, {
+                    id: found.id, role: 'assistant' as const, content: text, timestamp: new Date(), status: 'completed' as const,
+                  }] }
+                  setConversations((prev) => prev.map((c) => c.id === answered.id ? answered : c))
+                  try {
+                    await workspaceApi.putServerChat(answered.id, {
+                      project_id: projectId, agent_id: answered.agentId, task_id: answered.taskId ?? '',
+                      title: answered.title || 'Untitled', transcript: transcript(answered),
+                    })
+                  } catch { /* транскрипт-синк догонит при следующей отправке */ }
+                  clearSendErrors(conv.id)
+                  resolveDirect?.()
+                  return
+                }
+              }
+              // Терминальный провал строки хода: recovery его не передёрнет —
+              // ждать дальше бессмысленно. retryable_failure ждём: скан его
+              // редрайвит, и ответ всё ещё может приземлиться.
+              const human = page.messages.find((m) => m.id === userMsg.id)
+              if (human && (human.status === 'failed' || human.status === 'cancelled')) {
+                reason = 'failed'
+                break poll
               }
             } catch { /* сеть моргнула — продолжаем поллить */ }
-            await new Promise((r) => setTimeout(r, 500))
+            passes += 1
+            await new Promise((r) => setTimeout(r, passes < 5 ? 500 : 2000))
           }
-          return null
-        }
-        let directFinalized = false
-        const finalizeDirect = async () => {
-          if (directFinalized) return
-          directFinalized = true
-          const rendered = await fetchDurableDirectResponse()
-          if (rendered) {
-            const answered = { ...updatedConv, messages: [...updatedConv.messages, {
-              id: rendered.id, role: 'assistant' as const, content: rendered.text, timestamp: new Date(), status: 'completed' as const,
-            }] }
-            setConversations((prev) => prev.map((c) => c.id === answered.id ? answered : c))
-            try {
-              await workspaceApi.putServerChat(answered.id, {
-                project_id: projectId, agent_id: answered.agentId, task_id: answered.taskId ?? '',
-                title: answered.title || 'Untitled', transcript: transcript(answered),
-              })
-            } catch { /* транскрипт-синк догонит при следующей отправке */ }
-            clearSendErrors(conv.id)
-          }
-          // Без durable-ответа остаётся спиннер хода: горутина ядра ещё
-          // работает или recovery её передёрнет — стрим переподключится
-          // (wake-heal) и дозаберёт. Ответ не теряется.
+          // Ответ не приземлился: убираем вечный спиннер и ставим плашку
+          // доставки — как у не отправленного сообщения.
+          setConversations((prev) => prev.map((c) => c.id !== updatedConv.id ? c : ({
+            ...c, messages: c.messages.filter((m) => m.id !== directAssistantID),
+          })))
+          markSendError(conv.id, failedIdx, reason === 'failed'
+            ? 'Ход завершился ошибкой на сервере — ответ не сформирован.'
+            : 'Ход не завершился за 11 минут — обнови страницу позже, ответ догонит recovery-скан.')
           resolveDirect?.()
         }
-        let directSequence = 0
         directStream.addEventListener('done', () => { void finalizeDirect() })
         // A fatal stream failure (404/410 → readyState CLOSED) fires 'error'
         // once and never reconnects. Without a listener the failure stayed
-        // silent: 'done' never fired, the send await hung forever and the
-        // bubble spun eternally even though the turn itself completed
-        // server-side (the stranded-stream incident). A fatal close falls
-        // through to the durable poll, which renders the answer if the turn
-        // already landed it; transient drops (readyState CONNECTING) keep
-        // EventSource's own reconnect.
+        // silent: 'done' never fired and the bubble spun eternally even
+        // though the turn itself completed server-side (the stranded-stream
+        // incident). The fatal close hands over to finalizeDirect, whose
+        // durable poll lives for the whole turn now; transient drops
+        // (readyState CONNECTING) keep EventSource's own reconnect.
         directStream.addEventListener('error', () => {
           if (directStream && directStream.readyState === EventSource.CLOSED) void finalizeDirect()
         })
-        const result = await workspaceApi.postConversationMessage(updatedConv.id, {
-          id: userMsg.id!, content: { text: content }, attachments: sendAttachments,
-        })
-        directSequence = result.message?.sequence ?? 0
-        if (result.response?.id) {
-          // Duplicate-recovery fast path: durable-ответ уже был — рендерим сразу.
-          directStream.close()
-          directStream = null
-          const responseBody = result.response.content
-          const responseContent = typeof responseBody === 'string' ? responseBody : responseBody?.text ?? ''
-          if (responseContent.trim()) {
-            const assistantMsg: ChatMessage = {
-              id: result.response.id, role: 'assistant', content: responseContent,
-              timestamp: new Date(), status: 'completed',
-            }
-            const answeredConv = { ...updatedConv, messages: [...updatedConv.messages, assistantMsg] }
-            setConversations((prev) => prev.map((c) => c.id === answeredConv.id ? answeredConv : c))
-            await workspaceApi.putServerChat(answeredConv.id, {
-              project_id: projectId, agent_id: answeredConv.agentId, task_id: answeredConv.taskId ?? '',
-              title: answeredConv.title || 'Untitled', transcript: transcript(answeredConv),
-            })
-            clearSendErrors(conv.id)
-            directAssistantID = null
-            return
-          }
-        }
-        // 202: ответ дозревает в горутине ядра — ждём done стрима и durable-дозабор.
+        // 202: ответ дозревает в горутине ядра — ждём done стрима (быстрый
+        // путь) или durable-поллинг (весь срок хода).
         await directSettled
         directStream?.close()
         directStream = null
