@@ -1181,7 +1181,7 @@ export default function ExperienceTimeline({ project }: { project: string }) {
                 <g key={sourceEventID} className="awareness-spread">
                   <line x1={spread.at} x2={spread.at} y1={top} y2={bottom} stroke="#73daca" strokeWidth={1.2} opacity={0.4} strokeDasharray="2 3" />
                   <path d={`M${spread.at} ${top - 4} l4 5 l-4 5 l-4 -5 z`} fill="#73daca" opacity={0.55} />
-                  <title>{t('timeline.awareness_spread', { count: String(spread.count) })}</title>
+                  <title>{pluralT(t, locale, 'timeline.awareness_spread', spread.count)}</title>
                 </g>,
               )
             }
