@@ -254,6 +254,50 @@ describe('delegation parents outside the loaded window', () => {
     expect(buildRunRows(events, new Map()).map((row) => [row.id, row.depth])).toEqual([['root/delegate/01', 0]])
   })
 
+  it('folds children of an unresolvable parent under one phantom group row', async () => {
+    // The matrix-task shape: the children journaled, the parent never did —
+    // a dozen delegated runs used to flood the top level as roots.
+    const page = [
+      started('family/delegate/02', '2026-11-05T12:00:00Z', 'family'),
+      started('family/delegate/01', '2026-11-05T09:00:00Z', 'family'),
+    ]
+    page[1].context = { ...page[1].context, project: 'omni' }
+    const load = async () => ({}) // authoritative miss: no journal events at all
+    const { events, statuses } = await withParentRuns(page, 'proj-phantom', load)
+    // The parent is spliced before its newest child, as a resolved one would be.
+    expect(runsOf(events)).toEqual(['family', 'family/delegate/02', 'family/delegate/01'])
+    const phantom = events[0]
+    expect(phantom.type).toBe('run.started')
+    expect(phantom.context?.run).toBe('family')
+    expect(phantom.context?.project).toBe(page[1].context?.project)
+    expect(phantom.data?.phantom).toBe(true)
+    expect(phantom.context?.actor).toBeUndefined()
+    // The family's start time reads from its oldest child.
+    expect(phantom.occurred_at).toBe('2026-11-05T09:00:00Z')
+    expect(statuses.get('family')).toBe('unknown')
+    const rows = buildRunRows(events, statuses)
+    expect(rows.map((row) => [row.id, row.depth])).toEqual([['family', 0], ['family/delegate/01', 1], ['family/delegate/02', 1]])
+    const group = rows.find((row) => row.id === 'family')
+    expect(group?.phantom).toBe(true)
+    expect(group?.status).toBe('unknown')
+    expect(rows[1].phantom).toBe(false)
+  })
+
+  it('synthesizes one group per missing parent, not one per child', async () => {
+    const page = [
+      started('a/delegate/01', '2026-11-05T10:00:00Z', 'a'),
+      started('b/delegate/01', '2026-11-05T09:00:00Z', 'b'),
+      started('b/delegate/02', '2026-11-05T08:00:00Z', 'b'),
+    ]
+    const { events, statuses } = await withParentRuns(page, 'proj-two-phantoms', async () => ({}))
+    expect(runsOf(events).filter((run) => run === 'a' || run === 'b')).toEqual(['a', 'b'])
+    expect(statuses.get('a')).toBe('unknown')
+    expect(statuses.get('b')).toBe('unknown')
+    const rows = buildRunRows(events, statuses)
+    expect(rows.filter((row) => row.phantom)).toHaveLength(2)
+    expect(rows.filter((row) => row.depth === 0)).toHaveLength(2)
+  })
+
   it('caches an authoritative miss instead of re-requesting it on every poll', async () => {
     const page = [started('root/delegate/01', '2026-11-05T10:00:00Z', 'root')]
     let calls = 0
@@ -261,9 +305,11 @@ describe('delegation parents outside the loaded window', () => {
     const first = await withParentRuns(page, 'proj-miss', load)
     const second = await withParentRuns(page, 'proj-miss', load)
     expect(calls).toBe(1)
-    expect(first.events).toBe(page)
-    expect(second.events).toBe(page)
-    expect(second.statuses.size).toBe(0)
+    // The synthesis derives from the page each pass, but the miss itself is
+    // what the cache keeps — no refetch, and the group still folds.
+    expect(runsOf(second.events)).toEqual(['root', 'root/delegate/01'])
+    expect(second.statuses.get('root')).toBe('unknown')
+    expect(first.statuses.get('root')).toBe('unknown')
   })
 })
 

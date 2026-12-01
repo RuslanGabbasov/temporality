@@ -60,7 +60,10 @@ function pendingApprovals(events: ObservationEvent[]) {
   return events.filter((event) => (event.type === 'approval.requested' || event.type === 'human.requested') && !ended.has(event.data?.operation_id))
 }
 
-type RunStatus = 'completed' | 'failed' | 'running' | 'cancelled'
+// 'unknown' belongs to synthesized phantom parents (withParentRuns): the
+// journal holds no events for the run at all, so its real status cannot be
+// known — the row renders a neutral tag and no action buttons.
+type RunStatus = 'completed' | 'failed' | 'running' | 'cancelled' | 'unknown'
 
 type RunView = 'overview' | 'trace' | 'trajectory' | 'budget'
 const RUN_VIEWS: RunView[] = ['overview', 'trace', 'trajectory', 'budget']
@@ -240,6 +243,10 @@ interface RunRow {
   /** A folded attempt: kept in the array with its parent link intact (the
    *  ops/cost subtree walks still need it) but never rendered as a row. */
   folded: boolean
+  /** Stand-in group row for a parent the journal cannot resolve at all
+   *  (withParentRuns synthesized it, data.phantom): not clickable — there is
+   *  no trace behind it — and labeled with a dedicated placeholder. */
+  phantom: boolean
   /** Project attribution of the run (docs/activity-scoping.md §4): global
    *  listings span projects, so every row carries its own project — detail
    *  calls (result, cost, nudge) must use it, not the header filter. */
@@ -311,6 +318,7 @@ export function buildRunRows(started: ObservationEvent[], statuses: Map<string, 
       origin: runOrigin(event),
       continuations: 0,
       folded: false,
+      phantom: event.data?.phantom === true,
       project: event.context?.project || undefined,
       actor: event.context?.actor?.id || undefined,
       taskId: event.context?.task || undefined,
@@ -553,12 +561,42 @@ export function attachParents(page: ObservationEvent[], parents: ObservationEven
   return out
 }
 
+/** Build the stand-in run.started for a parent the journal cannot resolve —
+ *  not one event of its run ever landed (a flaky-connection window ate some
+ *  run.started events while the runs they launched journaled fine, the
+ *  matrix-task family of 2026-11-30). The children carry everything the group
+ *  row needs: project, source, and the family's start time (the oldest
+ *  child's). data.phantom marks the row — the render keeps it unclickable and
+ *  labels it with a placeholder, and the actor/task of the child are stripped:
+ *  the family owner is not known. */
+function phantomParent(page: ObservationEvent[], parent: string): ObservationEvent | undefined {
+  let oldest: ObservationEvent | undefined
+  for (const event of page) {
+    if (String(event.data?.parent_run_id ?? '') !== parent) continue
+    if (!oldest || Date.parse(event.occurred_at) < Date.parse(oldest.occurred_at)) oldest = event
+  }
+  if (!oldest) return undefined
+  return {
+    schema: oldest.schema,
+    event_id: `phantom/${parent}`,
+    occurred_at: oldest.occurred_at,
+    received_at: oldest.received_at,
+    source: { ...oldest.source },
+    context: { ...oldest.context, run: parent, actor: undefined, task: undefined },
+    type: 'run.started',
+    data: { phantom: true, role: 'agent' },
+  }
+}
+
 /** Resolve the missing parents of a page: fetch only what the cache lacks
  *  (bounded by `cap` per load, so a poll never fans out), keep the started
  *  events (immutable — cached for the scope) and their statuses. A status the
  *  fresh terminal window also carries wins at the call site; the cached one
  *  covers the parents that fell out of it. A failed lookup leaves the child a
- *  root, exactly as before. */
+ *  root, exactly as before. A lookup that answers EMPTY is a parent with no
+ *  journal events at all: its children still fold — under a synthesized
+ *  phantom group row (status unknown) instead of flooding the top level as
+ *  independent-looking roots. */
 export async function withParentRuns(
   page: ObservationEvent[],
   project: string | undefined,
@@ -590,9 +628,20 @@ export async function withParentRuns(
   const parents: ObservationEvent[] = []
   for (const id of missing) {
     const lifecycle = resolved[id]
-    if (!lifecycle?.started) continue
-    parents.push(lifecycle.started)
-    if (lifecycle.status) statuses.set(id, lifecycle.status)
+    if (!lifecycle) continue // fetch deferred (cap) or failed — stays a root until a later pass
+    if (lifecycle.started) {
+      parents.push(lifecycle.started)
+      if (lifecycle.status) statuses.set(id, lifecycle.status)
+      continue
+    }
+    // Confirmed miss: synthesis is derived from the page each pass (cheap,
+    // and the {} miss is what the cache keeps), so a backfilled journal event
+    // would win on the next poll after a cache clear.
+    const synthetic = phantomParent(page, id)
+    if (synthetic) {
+      parents.push(synthetic)
+      statuses.set(id, 'unknown')
+    }
   }
   return { events: attachParents(page, parents), statuses }
 }
@@ -1673,14 +1722,18 @@ export default function AgentRuns({ project }: { project: string }) {
               ))}
               {visibleRuns.map((row) => {
                 const agentName = row.agentId ? agents.find((a) => a.id === row.agentId)?.name : undefined
-                const label = row.title || agentName || (row.depth > 0 ? `#${row.id.split('/').pop() ?? ''}` : row.id)
+                // A phantom group has no trace behind it — a dedicated label
+                // instead of the raw id, and no selection.
+                const label = row.phantom
+                  ? (t('runs.phantom_label') ?? 'Родитель вне журнала')
+                  : row.title || agentName || (row.depth > 0 ? `#${row.id.split('/').pop() ?? ''}` : row.id)
                 return (
                 <Tile
                   key={row.id}
                   data-run-id={row.id}
-                  onClick={() => setSelected(row.id)}
+                  onClick={() => { if (!row.phantom) setSelected(row.id) }}
                   className={`workspace-tile ${selected === row.id ? 'selected' : ''}`}
-                  style={{ padding: '0.5rem 0.75rem', cursor: 'pointer', minWidth: 0, overflow: 'hidden', marginLeft: row.depth > 0 ? `${row.depth * 0.75}rem` : undefined }}
+                  style={{ padding: '0.5rem 0.75rem', cursor: row.phantom ? 'default' : 'pointer', minWidth: 0, overflow: 'hidden', marginLeft: row.depth > 0 ? `${row.depth * 0.75}rem` : undefined }}
                 >
                   <div style={{ fontWeight: 500, fontSize: '0.8rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {(() => {
@@ -1763,6 +1816,16 @@ export default function AgentRuns({ project }: { project: string }) {
                       >{restarting === row.id ? '…' : '↻'}</button>
                     )}
                     {row.status === 'cancelled' && <Tag type="warm-gray" size="sm">{t('status.cancelled')}</Tag>}
+                    {/* A phantom group's status is unknowable (no journal events
+                        for the parent at all) — a neutral tag instead of a
+                        fake «running» that would spin forever. */}
+                    {row.status === 'unknown' && (
+                      <Tag
+                        type="warm-gray"
+                        size="sm"
+                        title={t('runs.phantom_hint') ?? 'Журнал не содержит событий этого запуска — дочерние раны свернуты в группу'}
+                      >{t('runs.phantom_tag') ?? 'вне журнала'}</Tag>
+                    )}
                     {/* The ask badge only on a still-running row: a terminal run's
                         open ask row is a ghost the sweep cancels (the old
                         26-asks badge was exactly this graveyard). */}
