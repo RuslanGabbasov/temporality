@@ -498,7 +498,11 @@ export function attemptChain(rows: RunRow[], run: string): RunRow[] {
 interface ParentLifecycle { started?: ObservationEvent; status?: RunStatus }
 type ParentLifecycleLoader = (run: string, project: string) => Promise<ParentLifecycle>
 
-const parentCacheKey = (scope: string | undefined) => `runs.parents:${scope ?? 'all'}`
+// v2: entries under the old key were written by the build that cached a miss
+// without consulting the workspace row — a long-lived tab (sessionStorage
+// survives F5) would pin those children as roots forever, never re-fetching.
+// The bump retires the poisoned misses once.
+const parentCacheKey = (scope: string | undefined) => `runs.parents:v2:${scope ?? 'all'}`
 
 /** Newest-first over the run's lifecycle types: a limit of 4 covers the
  *  started event and the single terminal event a run can have, so one request
