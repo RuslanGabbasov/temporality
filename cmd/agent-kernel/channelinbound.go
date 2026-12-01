@@ -755,7 +755,16 @@ func (l *channelInboundLoop) projectPendingInteractions(ctx context.Context, row
 				continue
 			}
 			interaction := workspace.ConversationInteraction{
-				ID: "interaction-" + stableConversationKey(interactionType, objectID), ConversationID: conversation.ID,
+				// The id hashes the SAME natural key the upsert conflicts on
+				// (type, object, conversation) — not just (type, object). The
+				// shorter hash made the same ask in a second chat of the same
+				// user arrive with an id that already exists under another
+				// conversation: the triple conflicts never fire, the primary
+				// key does, and the inbound loop re-projected the failure on
+				// every pass — the postgres container wrote a 92G json log in
+				// a day and a half (the «disk is melting» incident).
+				ID: "interaction-" + stableConversationKey(interactionType, objectID, conversation.ID),
+				ConversationID: conversation.ID,
 				InteractionType: interactionType, DomainObjectType: objectType, DomainObjectID: objectID,
 				TargetVersion: targetVersion, AssignedTo: ask.UserID, Status: "pending", SourceMessageID: ask.SourceMessageRef,
 			}

@@ -6,8 +6,21 @@
 # This file never builds: compose pulls the images and fails loudly if a tag
 # is missing. Local source builds live in docker-compose.dev.yml
 # (see docs/user/quickstart.md).
+
+# Cap every container's json log: the default is UNBOUNDED, and one chatty
+# service can melt the host's disk — the postgres container wrote a 92G
+# json log in a day and a half (the conversation_interaction upsert retry
+# loop of 2026-11-30..12-01) before anyone noticed. 50m × 3 files per
+# container bounds the worst service at ~150M.
+x-default-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "50m"
+    max-file: "3"
+
 services:
   postgres:
+    logging: *default-logging
     image: pgvector/pgvector:pg17
     # pg_stat_statements: the load-test attribution source — which query
     # melts the database under a campaign (the journal melt-down of the
@@ -32,6 +45,7 @@ services:
       - temporality-postgres:/var/lib/postgresql/data
 
   journal:
+    logging: *default-logging
     # Prebuilt image from GHCR; TEMPORALITY_VERSION pins it.
     image: ghcr.io/ruslangabbasov/temporality/journal:${TEMPORALITY_VERSION:-latest}
     environment:
@@ -58,6 +72,7 @@ services:
     restart: unless-stopped
 
   debugger:
+    logging: *default-logging
     image: ghcr.io/ruslangabbasov/temporality/debugger:${TEMPORALITY_VERSION:-latest}
     ports:
       - "${UI_PORT:-3000}:80"
@@ -79,6 +94,7 @@ services:
     stop_grace_period: 40s
 
   temporal:
+    logging: *default-logging
     # Real Temporal server over the SAME Postgres instance the kernel uses
     # (dedicated databases temporal + temporal_visibility, auto-created by
     # auto-setup on first boot) — the dev-server SQLite (`server start-dev
@@ -131,6 +147,7 @@ services:
   # Web UI over the same server: the start-dev mode used to serve one itself
   # on :8233, so the published port stays the same for muscle memory.
   temporal-ui:
+    logging: *default-logging
     image: temporalio/ui:${TEMPORALITY_TEMPORAL_UI_VERSION:-latest}
     environment:
       TEMPORAL_ADDRESS: temporal:7233
@@ -145,6 +162,7 @@ services:
   # must stay enabled in the searxng-settings config (bottom of this file) —
   # the kernel parses format=json.
   searxng:
+    logging: *default-logging
     image: searxng/searxng:latest
     configs:
       - source: searxng-settings
@@ -163,6 +181,7 @@ services:
   # kernel, journal or database — the network-level SSRF answer for a browser
   # that fetches URLs on its own. The kernel joins both networks.
   lightpanda:
+    logging: *default-logging
     image: lightpanda/browser:latest
     # advertise-host whitelists the docker-dns name for the CDP websocket
     # Host check (DNS-rebinding protection): the kernel dials lightpanda:9222.
@@ -176,6 +195,7 @@ services:
     restart: unless-stopped
 
   agent-kernel:
+    logging: *default-logging
     image: ghcr.io/ruslangabbasov/temporality/agent-kernel:${TEMPORALITY_VERSION:-latest}
     # The container starts as root only so docker-entrypoint.sh can pick up
     # the Docker socket's group at runtime (root:docker on Linux, root:root on
@@ -359,6 +379,7 @@ services:
   # without a restart. Sandboxes receive HTTP(S)_PROXY pointing at their
   # dedicated port; the port is the policy.
   egress-proxy:
+    logging: *default-logging
     image: ubuntu/squid:latest
     container_name: temporality-egress-proxy
     # The kernel writes the config a moment after boot; wait for it instead
@@ -381,6 +402,7 @@ services:
   # sandbox root into ./backups, keeping 14 of each. Restore with
   # scripts/restore.sh <db-dump> <sandbox.tar.gz>.
   backup:
+    logging: *default-logging
     image: pgvector/pgvector:pg17
     profiles: [backup]
     depends_on:
