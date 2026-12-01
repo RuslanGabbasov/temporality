@@ -66,6 +66,25 @@ func TestKnowledgeHintsRuntimeRequestIsBoundedAndCarriesActivation(t *testing.T)
 	}
 }
 
+// A deadline-free caller (web-chat turn, knowledge search) must not inherit
+// the Activities HTTP client's model-sized timeout (180s): hints are advisory
+// context, and a journal busy recomputing a cold projection may hold the
+// call for its whole recompute.
+func TestKnowledgeHintsBoundsDeadlineFreeCall(t *testing.T) {
+	bounded := false
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		_, bounded = request.Context().Deadline()
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"hints":[]}`)), Header: make(http.Header)}, nil
+	})}
+	activities := &Activities{HTTP: client, TemporalityURL: "http://observation.invalid"}
+	if _, err := activities.KnowledgeHints(context.Background(), HintRequest{Project: "demo", Query: "the task"}); err != nil {
+		t.Fatalf("KnowledgeHints: %v", err)
+	}
+	if !bounded {
+		t.Fatal("deadline-free caller: the hints request carries no deadline")
+	}
+}
+
 // The hint query is bounded to what the journal accepts, and both ends carry
 // signal: a task brief states the assignment at the head, a chat transcript
 // appends the NEW request at the tail. A head-only trim dropped the request a

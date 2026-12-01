@@ -3469,7 +3469,22 @@ func boundedHintQuery(query string, limit int) string {
 	return string(runes[:head]) + sep + string(runes[len(runes)-tail:])
 }
 
+// knowledgeHintsCallTimeout bounds a hints call made by a deadline-free
+// caller: hints are advisory context, losing them costs retrieval quality,
+// not correctness — a journal busy recomputing a cold projection (minutes on
+// a long event history) must not hold a chat turn for its full recompute
+// (the Activities HTTP client inherits the model timeout, 180s).
+const knowledgeHintsCallTimeout = 10 * time.Second
+
 func (a *Activities) KnowledgeHints(ctx context.Context, request HintRequest) ([]Hint, error) {
+	// Temporal activities already carry their own activity timeout; direct
+	// callers (web-chat turns, knowledge search) often pass none and would
+	// otherwise ride the model client's minutes-long timeout.
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, knowledgeHintsCallTimeout)
+		defer cancel()
+	}
 	// The journal caps query at 4096 runes; long prompts (a pasted document,
 	// a big task brief, a whole chat transcript) are truncated — and an
 	// unhandled 422 would silently strip the run of hints. Both ends carry

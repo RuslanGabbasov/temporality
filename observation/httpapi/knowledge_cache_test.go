@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -251,4 +253,83 @@ func equalStrings(got, want []string) bool {
 		}
 	}
 	return true
+}
+
+// flakyListStore serves real reads until it is told to fail — the stale-on-
+// failure tests need a projection that warmed once and then lost its storage
+// (the stand mode: a long event history re-projects for minutes while the
+// store hiccups).
+type flakyListStore struct {
+	observation.Store
+	mu   sync.Mutex
+	fail bool
+}
+
+func (f *flakyListStore) setFail(fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = fail
+}
+
+func (f *flakyListStore) ListObservationPage(ctx context.Context, filter observation.Filter, cursor string) (observation.Page, error) {
+	f.mu.Lock()
+	fail := f.fail
+	f.mu.Unlock()
+	if fail {
+		return observation.Page{}, errors.New("boom: storage unavailable")
+	}
+	return f.Store.ListObservationPage(ctx, filter, cursor)
+}
+
+// A failed recompute must serve the stale projection instead of a 500: the
+// listing stays usable while a long history keeps failing to re-project. The
+// entry is only stale because its TTL elapsed — invalidation on writes
+// deletes it — so this never serves data older than the last write.
+func TestKnowledgeRecomputeFailureServesStale(t *testing.T) {
+	store := &flakyListStore{Store: memory.New()}
+	s := NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{
+		"events": []observation.Event{proposedEvent("lighthouse", "evt-stale-1", "K-stale", "the one rule")},
+	}); res.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status = %d, body = %v", res.StatusCode, body)
+	}
+	if res, body := doJSON(t, s, "GET", "/v1/observations/knowledge?project=lighthouse", nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("warm list status = %d, body = %v", res.StatusCode, body)
+	}
+	store.setFail(true)
+	// Within the TTL the cache answers without touching the store at all.
+	if res, body := doJSON(t, s, "GET", "/v1/observations/knowledge?project=lighthouse", nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("fresh cache hit status = %d, body = %v", res.StatusCode, body)
+	}
+	// Age the entry past the TTL: the recompute fails, the stale projection
+	// is served. Before this contract the request 500-ed.
+	s.knowledgeMu.Lock()
+	entry := s.knowledgeCache["lighthouse"]
+	entry.computed = time.Now().Add(-knowledgeCacheTTL - time.Minute)
+	s.knowledgeCache["lighthouse"] = entry
+	s.knowledgeMu.Unlock()
+	if res, body := doJSON(t, s, "GET", "/v1/observations/knowledge?project=lighthouse", nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("stale serve status = %d, want 200, body = %v", res.StatusCode, body)
+	}
+}
+
+// A project that was never projected cannot serve stale data: the listing
+// still fails honestly — but the hints endpoint degrades to empty instead of
+// a 500, because the kernel only turns a hints error into a failed chat turn.
+func TestHintsDegradeToEmptyWhenProjectionUnavailable(t *testing.T) {
+	store := &flakyListStore{Store: memory.New()}
+	s := NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	store.setFail(true)
+	if res, _ := doJSON(t, s, "GET", "/v1/observations/knowledge?project=lighthouse", nil); res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("cold listing with dead storage status = %d, want 500", res.StatusCode)
+	}
+	res, body := doJSON(t, s, "POST", "/v1/observations/hints", map[string]any{
+		"project": "lighthouse", "query": "how do I authenticate to gatekeeper v2",
+	})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("hints status = %d, want 200, body = %v", res.StatusCode, body)
+	}
+	if count, _ := body["count"].(float64); count != 0 {
+		t.Fatalf("hints count = %v, want 0", body["count"])
+	}
 }

@@ -57,10 +57,13 @@ type Server struct {
 	// mutex: the projection is the journal's most expensive read path.
 	knowledgeMu    sync.Mutex
 	knowledgeCache map[string]knowledgeCacheEntry
-	// knowledgeComputeMu serializes projection recomputes across ALL
-	// projects: parallel computes of the same corpus multiply the scan cost
-	// and saturate the journal (see cachedKnowledge).
-	knowledgeComputeMu sync.Mutex
+	// knowledgeLocks serializes projection recomputes PER PROJECT: parallel
+	// computes of the same corpus multiply the scan cost and saturate the
+	// journal (see cachedKnowledge). Per project, not global: the global lock
+	// let one pathological project's minutes-long recompute hold every other
+	// project's hints and listings hostage — every web chat priming queues
+	// behind a corpus it never shares.
+	knowledgeLocks map[string]*sync.Mutex
 }
 
 // Option customizes the journal server.
@@ -765,12 +768,15 @@ func (s *Server) cachedKnowledge(ctx context.Context, project string, asOf, know
 	if asOf != nil || knownAt != nil {
 		return s.computeKnowledge(ctx, project, asOf, knownAt)
 	}
-	// Serialize projection recomputes GLOBALLY (singleflight): every waiting
+	// Serialize projection recomputes PER PROJECT (singleflight): every waiting
 	// request used to spawn its own full scan of the project's events, and a
 	// burst of them (map + list + explore + supervisor queue) piled up into
-	// CPU saturation of the journal — the «everything hangs» mode.
-	s.knowledgeComputeMu.Lock()
-	defer s.knowledgeComputeMu.Unlock()
+	// CPU saturation of the journal — the «everything hangs» mode. The lock is
+	// per project: one project's slow recompute must not block another
+	// project's chat priming behind a corpus it never shares.
+	lock := s.knowledgeProjectLock(project)
+	lock.Lock()
+	defer lock.Unlock()
 	// Another goroutine may have finished the compute while we waited for
 	// the mutex: re-check the cache before paying for the scan again.
 	s.knowledgeMu.Lock()
@@ -780,10 +786,27 @@ func (s *Server) cachedKnowledge(ctx context.Context, project string, asOf, know
 		return entry.items, entry.chain, nil
 	}
 	computeStarted := time.Now()
-	computeCtx, cancel := context.WithTimeout(ctx, knowledgeComputeTimeout)
+	// The recompute survives its requester: the scan rode the request context,
+	// so a client that disconnected (proxy timeout, page reload) aborted it
+	// mid-flight, the cache never filled, and every new request re-paid the
+	// full minutes-long history scan — a cold projection stayed cold forever.
+	// WithoutCancel keeps request-scoped values but drops the disconnect.
+	computeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), knowledgeComputeTimeout)
 	defer cancel()
 	items, chain, err := s.computeKnowledge(computeCtx, project, nil, nil)
 	if err != nil {
+		// A failed recompute serves the stale projection instead of failing:
+		// the listing and the advisory hints stay usable while a long history
+		// keeps failing to re-project. invalidateKnowledge deletes the entry on
+		// every knowledge-mutating call, so this is never data older than the
+		// last write — stale here means «TTL elapsed, recompute failed».
+		if ok {
+			if s.log != nil {
+				s.log.Warn("knowledge projection recompute failed; serving stale", "project", project,
+					"age", time.Since(entry.computed).Round(time.Second), "error", err)
+			}
+			return entry.items, entry.chain, nil
+		}
 		return nil, nil, err
 	}
 	// The recompute duration is the number one remote-diagnosis datum for
@@ -803,6 +826,24 @@ func (s *Server) cachedKnowledge(ctx context.Context, project string, asOf, know
 	s.knowledgeCache[project] = knowledgeCacheEntry{items: items, chain: chain, computed: time.Now()}
 	s.knowledgeMu.Unlock()
 	return items, chain, nil
+}
+
+// knowledgeProjectLock returns the recompute lock of one project, creating it
+// on first use. The map grows with the number of distinct projects ever
+// projected — a few pointers each, bounded in practice by the same install
+// size as the cache itself.
+func (s *Server) knowledgeProjectLock(project string) *sync.Mutex {
+	s.knowledgeMu.Lock()
+	defer s.knowledgeMu.Unlock()
+	if s.knowledgeLocks == nil {
+		s.knowledgeLocks = make(map[string]*sync.Mutex)
+	}
+	lock, ok := s.knowledgeLocks[project]
+	if !ok {
+		lock = &sync.Mutex{}
+		s.knowledgeLocks[project] = lock
+	}
+	return lock
 }
 
 // knowledgeProjectionTypes is the exact event vocabulary the knowledge
@@ -2232,10 +2273,16 @@ func (s *Server) activateObservationHints(w http.ResponseWriter, r *http.Request
 	} else {
 		cached, _, err := s.cachedKnowledge(r.Context(), input.Project, nil, nil)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
-			return
+			// Hints are advisory: the kernel degrades to an empty context block
+			// on any error, so a 500 here only converts a sick projection into
+			// a failed chat turn. Answer honestly empty instead — the same
+			// contract a brand-new project already gets.
+			if s.log != nil {
+				s.log.Warn("knowledge projection unavailable; hints degrade to empty", "project", input.Project, "error", err)
+			}
+		} else {
+			knowledge = cached
 		}
-		knowledge = cached
 	}
 	// Semantic tier inputs: the query embedding rides the request; knowledge
 	// vectors come from the store when it supports them (postgres journal),

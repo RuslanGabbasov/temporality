@@ -793,11 +793,17 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           if (e.type !== 'run.started') ended.add(e.context?.run ?? '')
         }
         const live = new Set<string>()
+        // «Plausibly alive» cap: a run.started with no terminal event is live
+        // only within a day of its start. A leaked detached run (crashed
+        // workflow, lost terminal) used to pin the chat-list spinner forever —
+        // every refresh kept resurrecting it. Real runs the badge is for
+        // finish within hours; the kernel reconciles the zombies on its own.
+        const liveCutoff = Date.now() - 24 * 60 * 60 * 1000
         for (const e of events) {
           if (e.type !== 'run.started') continue
           const run = e.context?.run ?? ''
           const task = typeof e.data?.task_id === 'string' ? e.data.task_id : ''
-          if (run && task && !ended.has(run)) live.add(task)
+          if (run && task && !ended.has(run) && Date.parse(e.occurred_at) > liveCutoff) live.add(task)
         }
         if (alive) setLiveTaskRuns((prev) => prev.size === live.size && [...live].every((id) => prev.has(id)) ? prev : live)
       } catch { /* journal unreachable — keep the last map */ } finally { busy = false }
