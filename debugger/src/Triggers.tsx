@@ -363,12 +363,14 @@ export default function Triggers({ project }: { project: string }) {
         <section aria-label={t('triggers.deliveries_title')} style={{ marginTop: '1.5rem' }}>
           <div style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.25rem' }}>{t('triggers.deliveries_title')}</div>
           <div style={{ maxWidth: '260px', marginBottom: '0.75rem' }}>
-            <Select id="trigger-history-source" labelText={t('triggers.history_source')} value={deliverySource} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setDeliverySource(e.target.value)}>
-              <SelectItem value="" text={t('triggers.history_all')} />
-              <SelectItem value="webhook" text={`${TYPE_INFO.webhook.icon} ${t('triggers.webhook')}`} />
-              <SelectItem value="event" text={`${TYPE_INFO.event.icon} ${t('triggers.event')}`} />
-              <SelectItem value="schedule" text={`${TYPE_INFO.schedule.icon} ${t('triggers.schedule')}`} />
-            </Select>
+            <label className="toolbar-select" title={t('triggers.history_source')} style={{ display: 'flex' }}>
+              <select id="trigger-history-source" aria-label={t('triggers.history_source')} value={deliverySource} onChange={(e) => setDeliverySource(e.target.value)} style={{ width: '100%' }}>
+                <option value="">{t('triggers.history_all')}</option>
+                <option value="webhook">{`${TYPE_INFO.webhook.icon} ${t('triggers.webhook')}`}</option>
+                <option value="event">{`${TYPE_INFO.event.icon} ${t('triggers.event')}`}</option>
+                <option value="schedule">{`${TYPE_INFO.schedule.icon} ${t('triggers.schedule')}`}</option>
+              </select>
+            </label>
           </div>
           {visibleDeliveries.length === 0 ? (
             <p style={{ fontSize: '0.8rem', color: 'var(--tm-text-3)', margin: 0 }}>{t('triggers.delivery_empty')}</p>
