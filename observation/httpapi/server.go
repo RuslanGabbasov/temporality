@@ -911,7 +911,14 @@ func (s *Server) computeKnowledge(ctx context.Context, project string, asOf, kno
 	if err != nil {
 		return nil, nil, err
 	}
-	knowledge, err := observation.ProjectKnowledge(events)
+	// Lenient projection: one poisoned event in months of history (the omni
+	// relation_dismissed to a never-proposed id) must not brick the listing
+	// and, through the hints call, every chat turn. Skips land in the log.
+	knowledge, err := observation.ProjectKnowledgeLenient(events, func(msg string) {
+		if s.log != nil {
+			s.log.Warn("knowledge projection skipped events", "project", project, "detail", msg)
+		}
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1182,12 +1189,17 @@ func (s *Server) diffKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, errors.New("could not load knowledge at to"))
 		return
 	}
-	knowledgeFrom, err := observation.ProjectKnowledge(eventsFrom)
+	projectLog := func(msg string) {
+		if s.log != nil {
+			s.log.Warn("knowledge projection skipped events", "project", project, "detail", msg)
+		}
+	}
+	knowledgeFrom, err := observation.ProjectKnowledgeLenient(eventsFrom, projectLog)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
 	}
-	knowledgeTo, err := observation.ProjectKnowledge(eventsTo)
+	knowledgeTo, err := observation.ProjectKnowledgeLenient(eventsTo, projectLog)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
@@ -1248,7 +1260,11 @@ func (s *Server) knowledgeChain(w http.ResponseWriter, r *http.Request) {
 	}
 	// The chain must not leak knowledge the project cannot see: verify the
 	// target projects into the visible set before walking its events.
-	knowledgeAll, err := observation.ProjectKnowledge(allEvents)
+	knowledgeAll, err := observation.ProjectKnowledgeLenient(allEvents, func(msg string) {
+		if s.log != nil {
+			s.log.Warn("knowledge projection skipped events", "project", project, "detail", msg)
+		}
+	})
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
@@ -2248,7 +2264,13 @@ func (s *Server) activateObservationHints(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
 			return
 		}
-		projected, err := observation.ProjectKnowledge(events)
+		// Lenient, как и в computeKnowledge: team-run hints идут по полной
+		// истории проекта — одна отравленная ссылка не должна ронять ход чата.
+		projected, err := observation.ProjectKnowledgeLenient(events, func(msg string) {
+			if s.log != nil {
+				s.log.Warn("knowledge projection skipped events", "project", input.Project, "detail", msg)
+			}
+		})
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err)
 			return

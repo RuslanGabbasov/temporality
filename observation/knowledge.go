@@ -69,14 +69,40 @@ type KnowledgeRelation struct {
 }
 
 func ProjectKnowledge(events []Event) ([]Knowledge, error) {
+	return projectKnowledge(events, nil, false)
+}
+
+// ProjectKnowledgeLenient projects the same stream but, instead of failing,
+// skips poisoned events — a relation to a knowledge that was never proposed,
+// an orphaned lifecycle reference, a conflicting re-proposal, an invalid
+// transition — reporting each skip through observe (nil discards). The
+// full-history paths (listing, hints, diff, chain) must survive one bad event
+// in months of history: the 2026-12-01 omni incident had a single
+// relation_dismissed to a never-proposed id bricking the whole projection —
+// the 500 on the knowledge listing and, through the hints call, every chat
+// turn. Hard invariants stay hard in both modes: a project-boundary crossing
+// still fails. The operator action validators (invalidate, challenge, promote)
+// deliberately keep the strict variant: their event window is short, and a
+// manual action on a visibly corrupted stream deserves the loud 422.
+func ProjectKnowledgeLenient(events []Event, observe func(msg string)) ([]Knowledge, error) {
+	return projectKnowledge(events, observe, true)
+}
+
+func projectKnowledge(events []Event, observe func(msg string), lenient bool) ([]Knowledge, error) {
+	note := func(format string, args ...any) {
+		if observe != nil {
+			observe(fmt.Sprintf(format, args...))
+		}
+	}
 	byID := make(map[string]*Knowledge)
 	hintKnowledge := make(map[string]string)
 	// The journal emits promotions, manual invalidations, and hint telemetry
 	// on its own clock while proposals come from kernels: skew between the two
 	// (or a backdated proposal) can sort a journal event before the proposal
 	// it targets in a merged stream. Any event referencing a not-yet-proposed
-	// knowledge defers until the proposal lands, replaying in stream order
-	// (and still failing loudly at the end if it never does).
+	// knowledge defers until the proposal lands, replaying in stream order.
+	// Strict mode (ProjectKnowledge) still fails at the end if it never does;
+	// lenient mode drops the leftovers with a note.
 	pending := make(map[string][]Event)
 	applyPromoted := func(item *Knowledge, event Event) {
 		// Scope widening is not a lifecycle state change: it re-targets
@@ -162,6 +188,10 @@ func ProjectKnowledge(events []Event) ([]Knowledge, error) {
 			targetID := stringValue(event.Data, "target_id")
 			target := byID[targetID]
 			if target == nil {
+				if lenient {
+					note("%s event %s skipped: unknown target %q", event.Type, event.EventID, targetID)
+					return nil
+				}
 				return fmt.Errorf("%s event %s refers to unknown target %q", event.Type, event.EventID, targetID)
 			}
 			if target.Project != "" && item.Project != "" && target.Project != item.Project {
@@ -178,6 +208,10 @@ func ProjectKnowledge(events []Event) ([]Knowledge, error) {
 			// suppressed whichever side an expand/compare starts from.
 			targetID := stringValue(event.Data, "target_id")
 			if byID[targetID] == nil {
+				if lenient {
+					note("knowledge.relation_dismissed event %s skipped: unknown target %q", event.EventID, targetID)
+					return nil
+				}
 				return fmt.Errorf("knowledge.relation_dismissed event %s refers to unknown target %q", event.EventID, targetID)
 			}
 			relation := KnowledgeRelation{Type: stringValue(event.Data, "relation"), TargetID: targetID, EventID: event.EventID}
@@ -196,9 +230,20 @@ func ProjectKnowledge(events []Event) ([]Knowledge, error) {
 			return fmt.Errorf("knowledge %q event crosses project boundary", item.ID)
 		}
 		if !deferred && event.OccurredAt.Before(item.CreatedAt) {
-			return fmt.Errorf("knowledge %q transition precedes creation", item.ID)
+			if lenient {
+				// A clock skew the deferral window did not cover: the transition
+				// really happened, its timestamp is just wrong — apply it, say so.
+				note("knowledge %q transition %s predates creation by %s; applying anyway",
+					item.ID, event.Type, item.CreatedAt.Sub(event.OccurredAt).Round(time.Second))
+			} else {
+				return fmt.Errorf("knowledge %q transition precedes creation", item.ID)
+			}
 		}
 		if event.Type != "knowledge.used" && !canTransitionKnowledge(item.State, event.Type) {
+			if lenient {
+				note("knowledge %q transition skipped: cannot transition from %s via %s", item.ID, item.State, event.Type)
+				return nil
+			}
 			return fmt.Errorf("knowledge %q cannot transition from %s via %s", item.ID, item.State, event.Type)
 		}
 		item.UpdatedAt = event.OccurredAt
@@ -227,6 +272,10 @@ func ProjectKnowledge(events []Event) ([]Knowledge, error) {
 			item.State = "superseded"
 			item.Replacement = stringValue(event.Data, "replacement_id")
 		default:
+			if lenient {
+				note("unsupported knowledge lifecycle event %q skipped", event.Type)
+				return nil
+			}
 			return fmt.Errorf("unsupported knowledge lifecycle event %q", event.Type)
 		}
 		item.Evidence = appendUniqueEvidence(item.Evidence, event.Evidence...)
@@ -268,6 +317,10 @@ func ProjectKnowledge(events []Event) ([]Knowledge, error) {
 		}
 		id := stringValue(event.Data, "knowledge_id")
 		if id == "" {
+			if lenient {
+				note("event %s skipped: no knowledge_id", event.EventID)
+				continue
+			}
 			return nil, fmt.Errorf("event %s has no knowledge_id", event.EventID)
 		}
 		item := byID[id]
@@ -275,6 +328,13 @@ func ProjectKnowledge(events []Event) ([]Knowledge, error) {
 			proposition := stringValue(event.Data, "proposition")
 			if item != nil {
 				if item.Proposition != proposition {
+					if lenient {
+						// First wins: a re-proposal with a different text reuses a
+						// live id (producer bug), rewriting mid-stream would make
+						// the projection order-dependent.
+						note("knowledge %q re-proposed with a different proposition; keeping the first", id)
+						continue
+					}
 					return nil, fmt.Errorf("knowledge %q was proposed twice with different propositions", id)
 				}
 				// An identical re-proposal is idempotent: concurrent producers may
@@ -286,6 +346,11 @@ func ProjectKnowledge(events []Event) ([]Knowledge, error) {
 				continue
 			}
 			if proposition == "" {
+				if lenient {
+					note("knowledge %q proposal skipped: empty proposition (%d deferred events dropped)", id, len(pending[id]))
+					delete(pending, id)
+					continue
+				}
 				return nil, fmt.Errorf("knowledge %q has an empty proposition", id)
 			}
 			item = &Knowledge{ID: id, Proposition: proposition, Kind: knowledgeKind(event.Data), Topics: stringList(event.Data["topics"]), Entities: stringList(event.Data["entities"]), State: "proposed", Project: event.Context.Project, ScopeKind: knowledgeScopeKind(event.Data), ScopeID: knowledgeScopeID(event.Data), CreatedAt: event.OccurredAt, UpdatedAt: event.OccurredAt, CreatedBy: event.Context.Actor, Evidence: append([]Evidence(nil), event.Evidence...)}
@@ -315,7 +380,13 @@ func ProjectKnowledge(events []Event) ([]Knowledge, error) {
 			unknown = append(unknown, id)
 		}
 		sort.Strings(unknown)
-		return nil, fmt.Errorf("knowledge events refer to unknown knowledge %v", unknown)
+		if lenient {
+			note("events referencing never-proposed knowledge dropped: %v", unknown)
+			// The healthy items still project; the unresolved references die here
+			// instead of taking the whole corpus down.
+		} else {
+			return nil, fmt.Errorf("knowledge events refer to unknown knowledge %v", unknown)
+		}
 	}
 	result := make([]Knowledge, 0, len(byID))
 	for _, item := range byID {
