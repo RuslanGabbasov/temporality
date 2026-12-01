@@ -38,8 +38,7 @@ const TYPE_INFO: Record<string, { icon: string; label: string; color: 'blue' | '
   event: { icon: '📡', label: 'triggers.event', color: 'green' },
 }
 
-// Delivery outcomes (trigger.accepted/rejected/duplicate journal events):
-// what a webhook call actually did — the UI answer to "did it fire?".
+// Outcomes shared by webhook, event and schedule triggers.
 const DELIVERY_INFO: Record<string, { label: string; tag: 'green' | 'gray' | 'red' }> = {
   'trigger.accepted': { label: 'triggers.delivery_accepted', tag: 'green' },
   'trigger.duplicate': { label: 'triggers.delivery_duplicate', tag: 'gray' },
@@ -95,9 +94,10 @@ export default function Triggers({ project }: { project: string }) {
   const [generatedToken, setGeneratedToken] = useState<string | null>(null)
   const [tokenBusy, setTokenBusy] = useState(false)
   const [tokenError, setTokenError] = useState('')
-  // Recent webhook deliveries (trigger.accepted/rejected/duplicate journal
-  // events): the answer to "did the webhook actually start anything?".
+  // Keep the fetched window so filtering precedes the 20-row display limit.
   const [deliveries, setDeliveries] = useState<ObservationEvent[]>([])
+  const [deliverySource, setDeliverySource] = useState('')
+  const visibleDeliveries = deliveries.filter((e) => !deliverySource || e.data?.source === deliverySource).slice(0, 20)
 
   const visibleTriggers = triggers.filter((tr) => matchesFilter(filter, tr.name, tr.type, tr.id))
 
@@ -127,7 +127,7 @@ export default function Triggers({ project }: { project: string }) {
     try {
       const scope = project.trim() || undefined
       const page = await observationApi.events(scope, undefined, undefined, undefined, { types: ['trigger.accepted', 'trigger.rejected', 'trigger.duplicate'], limit: 100, order: 'desc' })
-      setDeliveries((page.events ?? []).slice(0, 20))
+      setDeliveries(page.events ?? [])
     } catch { setDeliveries([]) } finally { loadBusy.current = false }
   }, [project])
 
@@ -358,17 +358,24 @@ export default function Triggers({ project }: { project: string }) {
         })}
       </Grid>
 
-      {/* Delivery history: journal outcome events for the project's webhook
-          triggers, so a fired webhook is never a black box — accepted /
-          duplicate / rejected, with the reason and a link to the run. */}
-      {(triggers.some((tr) => tr.type === 'webhook') || deliveries.length > 0) && (
-        <div style={{ marginTop: '1.5rem' }}>
-          <div style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.25rem' }}>{t('triggers.deliveries_title') ?? 'Recent webhook deliveries'}</div>
-          {deliveries.length === 0 ? (
-            <p style={{ fontSize: '0.8rem', color: 'var(--tm-text-3)', margin: 0 }}>{t('triggers.delivery_empty') ?? 'No deliveries yet.'}</p>
+      {/* Outcome history is independent of the configured-trigger text filter. */}
+      {(triggers.length > 0 || deliveries.length > 0) && (
+        <section aria-label={t('triggers.deliveries_title')} style={{ marginTop: '1.5rem' }}>
+          <div style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.25rem' }}>{t('triggers.deliveries_title')}</div>
+          <div style={{ maxWidth: '260px', marginBottom: '0.75rem' }}>
+            <Select id="trigger-history-source" labelText={t('triggers.history_source')} value={deliverySource} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setDeliverySource(e.target.value)}>
+              <SelectItem value="" text={t('triggers.history_all')} />
+              <SelectItem value="webhook" text={t('triggers.webhook')} />
+              <SelectItem value="event" text={t('triggers.event')} />
+              <SelectItem value="schedule" text={t('triggers.schedule')} />
+            </Select>
+          </div>
+          {visibleDeliveries.length === 0 ? (
+            <p style={{ fontSize: '0.8rem', color: 'var(--tm-text-3)', margin: 0 }}>{t('triggers.delivery_empty')}</p>
           ) : (
-            deliveries.map((e) => {
+            visibleDeliveries.map((e) => {
               const info = DELIVERY_INFO[e.type] ?? DELIVERY_INFO['trigger.rejected']
+              const sourceInfo = typeof e.data?.source === 'string' ? TYPE_INFO[e.data.source] : undefined
               const reason = typeof e.data?.reason === 'string' ? e.data.reason : ''
               // Accepted events carry the run in the context; duplicates — in
               // data.run_id; rejected deliveries have no run to link to.
@@ -380,6 +387,7 @@ export default function Triggers({ project }: { project: string }) {
                 <div key={e.event_id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', padding: '0.4rem 0', borderBottom: '1px solid var(--tm-border)', fontSize: '0.8rem' }}>
                   <span style={{ color: 'var(--tm-text-3)', fontVariantNumeric: 'tabular-nums' }}>{deliveryTime(e.occurred_at)}</span>
                   <span style={{ fontWeight: 600 }}>{name}</span>
+                  {sourceInfo && <Tag type={sourceInfo.color} size="sm">{t(sourceInfo.label)}</Tag>}
                   <Tag type={info.tag} size="sm">{t(info.label) ?? info.label}</Tag>
                   {reason && <span style={{ color: 'var(--tm-text-3)', flexBasis: '100%', wordBreak: 'break-word' }}>{reason}</span>}
                   {runID && (
@@ -389,7 +397,7 @@ export default function Triggers({ project }: { project: string }) {
               )
             })
           )}
-        </div>
+        </section>
       )}
 
       {loading && <PageLoading />}
