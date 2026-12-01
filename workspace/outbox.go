@@ -342,9 +342,12 @@ func (s *Store) FailConversationOutboxEvent(ctx context.Context, id string, atte
 	if len(message) > 500 {
 		message = message[:500]
 	}
+	// $2/$3 пиннуты к int явно: голые параметры в CASE-сравнении Postgres
+	// резолвит в text, и тогда attempts=$2 валит весь UPDATE с 42804 — тот
+	// же класс вывода типов, что 42883/interval в claim (b9bd1d58).
 	_, err := s.pool.Exec(ctx,
-		`UPDATE conversation_outbox SET status=CASE WHEN $2 >= $3 THEN 'failed' ELSE 'pending' END,
-		 attempts=$2, last_error=$4, next_attempt_at=now()+$5::interval
+		`UPDATE conversation_outbox SET status=CASE WHEN $2::int >= $3::int THEN 'failed' ELSE 'pending' END,
+		 attempts=$2::int, last_error=$4, next_attempt_at=now()+$5::interval
 		 WHERE id=$1`, id, attempt, MaxOutboxAttempts, message, outboxBackoff(attempt))
 	return err
 }

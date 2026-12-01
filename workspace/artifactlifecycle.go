@@ -523,7 +523,12 @@ func (s *Store) DelegateArtifactReview(ctx context.Context, reviewID string, tar
 	kept := make([]string, 0, len(review.Reviewers))
 	resigned := false
 	for _, who := range review.Reviewers {
-		personal := strings.EqualFold(strings.TrimPrefix(who, "user:"), by) && who != "project_owner" && !strings.Contains(who, ":")
+		trimmed := strings.TrimPrefix(who, "user:")
+		// Личное место — «bob» или «user:bob»: двоеточие проверяем по имени
+		// без префикса, иначе гвард отсекал и сам префикс user: (в записи
+		// всегда есть «:»), и увольнение места не работало никогда.
+		personal := who != "project_owner" && !strings.Contains(trimmed, ":") &&
+			(strings.EqualFold(who, by) || strings.EqualFold(trimmed, by))
 		_, decided := review.Decisions[who]
 		if personal && !decided {
 			resigned = true
@@ -841,10 +846,14 @@ func (s *Store) closeArtifactRound(ctx context.Context, tx pgx.Tx, review Artifa
 	default:
 		return Artifact{}, draftErr
 	}
-	artifact, err := s.GetArtifactRange(ctx, review.ArtifactID, 0, 0)
+	// Читаем в той же транзакции: GetArtifactRange ходит в пул и до коммита
+	// увидел бы предзакрытое состояние (например in_review вместо approved).
+	artifact, err := scanArtifact(tx.QueryRow(ctx,
+		`SELECT `+artifactColumns+` FROM workspace_artifact WHERE id = $1`, review.ArtifactID))
 	if err != nil {
 		return Artifact{}, err
 	}
+	artifact.chunk(0, 0)
 	return artifact, nil
 }
 

@@ -28,8 +28,8 @@ func TestConversationOutboxLive(t *testing.T) {
 	}
 	store, err := Open(context.Background(), dsn)
 	require.NoError(t, err)
-	require.NoError(t, store.MigrateAll(context.Background(), "../../migrations/workspace", func(string, ...any) {}))
-	defer store.Close()
+	// Путь от каталога пакета workspace/, как во всех live-тестах файла.
+	require.NoError(t, store.MigrateAll(context.Background(), "../migrations/workspace", func(string, ...any) {}))
 	ctx := context.Background()
 	run := fmt.Sprintf("outbox-live-%d", time.Now().UnixNano())
 
@@ -38,7 +38,11 @@ func TestConversationOutboxLive(t *testing.T) {
 		Payload: json.RawMessage(`{"run_id":"` + run + `","channel":"matrix","address":"!live:hs"}`),
 	}
 	require.NoError(t, store.EnqueueConversationOutboxEvent(ctx, event))
-	t.Cleanup(func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation_outbox WHERE id=$1`, event.ID) })
+	// Уборка defer'ом, а не t.Cleanup: cleanup выполняется после defer'ов,
+	// то есть после store.Close(), когда пул уже закрыт — DELETE молча
+	// подыхал и pending-строка утекала в общую БД, отравляя следующие
+	// запуски (чужой claim поднимал её вместе со своей).
+	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation_outbox WHERE id=$1`, event.ID) }()
 
 	// Due immediately: the claim must take it (the broken shape claimed NOTHING).
 	claimed, err := store.ClaimDueConversationOutboxEvents(ctx, 10, time.Minute)
@@ -94,7 +98,9 @@ func TestHasQueuedMatrixNoticeLive(t *testing.T) {
 			"matrix_transaction_id":%q}`, suffix, suffix)),
 	}
 	require.NoError(t, store.EnqueueConversationOutboxEvent(ctx, event))
-	t.Cleanup(func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation_outbox WHERE id=$1`, event.ID) })
+	// Уборка defer'ом, а не t.Cleanup — cleanup идёт после store.Close()
+	// и молча не удалял строку (см. TestConversationOutboxLive).
+	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation_outbox WHERE id=$1`, event.ID) }()
 
 	pending, err := store.HasQueuedMatrixNotice(ctx, suffix, "!room:hs", "@bot:hs")
 	require.NoError(t, err)
@@ -105,7 +111,20 @@ func TestHasQueuedMatrixNoticeLive(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, pending)
 
-	// Доставленное уведомление парковать не должно.
+	// Доставленное уведомление парковать не должно. Терминальный статус
+	// выставляет только держатель lease (WHERE status='processing'), поэтому
+	// завершаем через настоящий путь claim → complete, как это делает
+	// delivery-цикл, — Complete из pending был бы no-op и строка осталась бы
+	// парковать ingress.
+	claimed, err := store.ClaimDueConversationOutboxEvents(ctx, 10, time.Minute)
+	require.NoError(t, err)
+	var claimedOurs bool
+	for _, c := range claimed {
+		if c.ID == event.ID {
+			claimedOurs = true
+		}
+	}
+	require.True(t, claimedOurs, "queued notice must be claimable")
 	require.NoError(t, store.CompleteConversationOutboxEvent(ctx, event.ID))
 	pending, err = store.HasQueuedMatrixNotice(ctx, suffix, "!room:hs", "@bot:hs")
 	require.NoError(t, err)
@@ -203,6 +222,17 @@ func TestMatrixBodyRetentionLive(t *testing.T) {
 	id := fmt.Sprintf("matrix-retention-%d", now.UnixNano())
 	conversation := Conversation{ID: id, OwnerID: id,
 		Metadata: json.RawMessage(`{"matrix_room_id":"!room","root_event_id":"$root","matrix_bot_id":"@bot"}`)}
+	// Диагностика доставки видна только владельцу с видимым проектом
+	// (f31b3430): линковка таска привязывает разговор к проекту, поэтому
+	// нужен настоящий активный владелец с ролью admin — иначе фильтр
+	// видимости честно прячет разговор и диагностический assert в конце
+	// увидит пустой список.
+	user := User{ID: id, Name: id, Role: "admin"}
+	require.NoError(t, store.CreateUser(ctx, &user))
+	defer func() { _ = store.DeleteUser(ctx, user.ID) }()
+	project := Project{ID: id, Name: id}
+	require.NoError(t, store.CreateProject(ctx, &project))
+	defer func() { _ = store.DeleteProject(ctx, project.ID) }()
 	require.NoError(t, store.CreateConversation(ctx, &conversation))
 	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation WHERE id=$1`, id) }()
 	defer func() { _, _ = store.pool.Exec(ctx, `DELETE FROM conversation_outbox WHERE id=$1`, id) }()

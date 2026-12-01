@@ -59,7 +59,9 @@ func TestAgentEvolutionV2Live(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "agent", got.Source)
 		require.Equal(t, "answers become one paragraph", got.ChangeSummary)
-		require.Equal(t, json.RawMessage(`{"run_id":"run-1","project":"proj-1"}`), got.Context)
+		// jsonb возвращается в canonical-форме Postgres (с пробелами после
+		// «:»), поэтому сравниваем семантически, а не побайтово.
+		require.JSONEq(t, `{"run_id":"run-1","project":"proj-1"}`, string(got.Context))
 		require.Zero(t, got.AppliedVersion)
 
 		list, err := store.ListAgentProposals(ctx, agentID, "pending", 50)
