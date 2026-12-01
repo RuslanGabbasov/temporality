@@ -939,6 +939,9 @@ type StaleArtifactReview struct {
 	Review        ArtifactReview
 	ArtifactTitle string
 	OrgUnitID     string
+	// ProjectID feeds the reminder/escalation deep links to the artifact's
+	// page; empty = registry-global artifact.
+	ProjectID string
 }
 
 // ArtifactInboxEntry is one open review round addressed to the caller, with
@@ -1030,7 +1033,7 @@ func (s *Store) ListOpenArtifactReviews(ctx context.Context) ([]StaleArtifactRev
 	rows, err := s.pool.Query(ctx,
 		// r. prefix — same ambiguity as the inbox (id/status exist in both
 		// joined tables, SQLSTATE 42702).
-		`SELECT r.id, r.artifact_id, r.artifact_version, r.reviewers, r.mode, r.status, r.note, r.requested_by, r.requested_at, r.decisions, r.resolved_by, r.resolved_at, r.reminded_at, r.escalated_at, a.title, COALESCE(a.org_unit_id, '')
+		`SELECT r.id, r.artifact_id, r.artifact_version, r.reviewers, r.mode, r.status, r.note, r.requested_by, r.requested_at, r.decisions, r.resolved_by, r.resolved_at, r.reminded_at, r.escalated_at, a.title, COALESCE(a.org_unit_id, ''), COALESCE(a.project_id, '')
 			 FROM workspace_artifact_review r
 			 JOIN workspace_artifact a ON a.id = r.artifact_id
 			 WHERE r.status = 'open'
@@ -1042,7 +1045,7 @@ func (s *Store) ListOpenArtifactReviews(ctx context.Context) ([]StaleArtifactRev
 	result := []StaleArtifactReview{}
 	for rows.Next() {
 		var stale StaleArtifactReview
-		review, err := scanArtifactReviewInto(rows, []any{&stale.ArtifactTitle, &stale.OrgUnitID})
+		review, err := scanArtifactReviewInto(rows, []any{&stale.ArtifactTitle, &stale.OrgUnitID, &stale.ProjectID})
 		if err != nil {
 			return nil, err
 		}

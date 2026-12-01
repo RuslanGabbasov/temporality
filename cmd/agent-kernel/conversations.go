@@ -34,10 +34,209 @@ type conversationStore interface {
 
 type conversationTurnRunner func(context.Context, workspace.Conversation, []workspace.ConversationMessage, string) (string, error)
 
+// webTurnStore is the persistence surface the detached web-chat turn needs:
+// the same turn lifecycle the channel path uses plus the atomic
+// answer+completion commit.
+type webTurnStore interface {
+	GetConversation(context.Context, string) (workspace.Conversation, error)
+	TryAcquireConversationTurn(context.Context, string, int64) (func(), bool, error)
+	ListConversationMessages(context.Context, string, int64, int) ([]workspace.ConversationMessage, error)
+	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
+	AppendConversationTurnResponse(context.Context, string, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
+	SetConversationMessageStatus(context.Context, string, string) error
+}
+
+// webTurnTimeout bounds one detached turn. The model retry chain (stream
+// retries, the blocking Complete fallback, nudges) legitimately runs minutes;
+// the turn no longer rides the HTTP request, so the client's 60s disconnect
+// cannot cancel the model call mid-flight anymore.
+const webTurnTimeout = 10 * time.Minute
+
+// webTurnDispatcher executes direct web-chat turns off the HTTP request path
+// (the channel loops' dispatch contract, docs/conversational-runtime.md):
+// POST accepts with 202 immediately, a goroutine owns the turn lock, the
+// model call and the final status. The same executor serves crash recovery —
+// a restart mid-turn used to leave a 'processing'/'persisted' zombie that
+// the queue lock treated as a permanent blocker and bricked the whole talk.
+type webTurnDispatcher struct {
+	store conversationStore
+	log   *slog.Logger
+	turn  conversationTurnRunner
+}
+
+func (d *webTurnDispatcher) webStore() (webTurnStore, bool) {
+	if d == nil || d.turn == nil {
+		return nil, false
+	}
+	store, ok := d.store.(webTurnStore)
+	return store, ok
+}
+
+// dispatch hands one accepted turn to a detached goroutine.
+func (d *webTurnDispatcher) dispatch(conversation workspace.Conversation, message workspace.ConversationMessage) {
+	go d.runTurn(conversation, message)
+}
+
+// runTurn is the detached executor: acquire the per-conversation turn lock
+// (bounded — a live turn means ours stays queued for the recovery scan),
+// reuse a durable response after a crash, run the model, commit the answer
+// and the completion atomically.
+func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message workspace.ConversationMessage) {
+	store, ok := d.webStore()
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), webTurnTimeout)
+	defer cancel()
+	var release func()
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		var (
+			acquired bool
+			lockErr  error
+		)
+		release, acquired, lockErr = store.TryAcquireConversationTurn(ctx, conversation.ID, message.Sequence)
+		if lockErr != nil {
+			_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
+			d.log.Warn("web conversation turn lock", "conversation", conversation.ID, "message", message.ID, "error", lockErr)
+			return
+		}
+		if acquired {
+			break
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			// Ещё живой ход в этом разговоре: остаёмся queued — recovery-скан
+			// передёрнет после grace-окна, как у канальных ходов.
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	defer release()
+	// A retry after a crash may already have a durable response — do not pay
+	// for another model call.
+	if _, found := findWebTurnResponse(ctx, store, conversation.ID, message.ID); found {
+		_ = store.SetConversationMessageStatus(ctx, message.ID, "completed")
+		return
+	}
+	if err := store.SetConversationMessageStatus(ctx, message.ID, "processing"); err != nil {
+		d.log.Warn("web conversation turn processing mark", "conversation", conversation.ID, "message", message.ID, "error", err)
+		return
+	}
+	history, err := store.ListConversationMessages(ctx, conversation.ID, max(int64(0), message.Sequence-20), 21)
+	if err != nil {
+		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
+		d.log.Warn("web conversation turn history", "conversation", conversation.ID, "message", message.ID, "error", err)
+		return
+	}
+	tokenKey := conversationTokenStreamKey(conversation.ID, message.ID)
+	started := time.Now()
+	d.log.Info("web conversation turn started", "conversation", conversation.ID, "message", message.ID, "trace", tokenKey)
+	answer, err := d.turn(ctx, conversation, history, tokenKey)
+	if err != nil {
+		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
+		d.log.Warn("web conversation turn", "conversation", conversation.ID, "message", message.ID, "error", err)
+		return
+	}
+	content, err := json.Marshal(map[string]string{"text": answer})
+	if err != nil {
+		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
+		return
+	}
+	response := &workspace.ConversationMessage{
+		ID:              stableConversationMessageID("response", conversation.ID, message.ID),
+		ConversationID:  conversation.ID,
+		ParentMessageID: message.ID, SenderType: "agent", SenderID: conversation.AgentID,
+		MessageType: "text", Content: content, Source: "workspace_chat_response",
+		SourceMessageID: message.ID,
+	}
+	// Ответ и completed — одной транзакцией: разрыв между ними и был корнем
+	// вечных зомби-«processing», блокировавших разговор через earlierPending.
+	if _, _, err := store.AppendConversationTurnResponse(ctx, message.ID, response); err != nil {
+		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
+		d.log.Warn("web conversation turn response", "conversation", conversation.ID, "message", message.ID, "error", err)
+		return
+	}
+	d.log.Info("web conversation turn completed", "conversation", conversation.ID, "message", message.ID, "latency_ms", time.Since(started).Milliseconds())
+}
+
+// recoverStaleTurn redrives one orphaned web-chat turn — dispatched, then
+// lost to a restart or a hung model call. A durable response only needs its
+// status stamp (the crash hit between the answer and the completion — the
+// exact zombie that bricked talks on 30.11); a conversation that moved on
+// without the answer gets a terminal stamp instead of a stale redo.
+func (d *webTurnDispatcher) recoverStaleTurn(message workspace.ConversationMessage) {
+	store, ok := d.webStore()
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conversation, err := store.GetConversation(ctx, message.ConversationID)
+	if err != nil {
+		return
+	}
+	if _, found := findWebTurnResponse(ctx, store, conversation.ID, message.ID); found {
+		_ = store.SetConversationMessageStatus(ctx, message.ID, "completed")
+		d.log.Info("web conversation turn recovered", "conversation", conversation.ID, "message", message.ID)
+		return
+	}
+	// Разговор ушёл дальше без этого ответа (retry через ран переносит
+	// ответы transcript-синком): перезапуск старого хода внёс бы ответ задним
+	// числом — закрываем ход терминально, снимая блокировку очереди.
+	if following, listErr := store.ListConversationMessages(ctx, conversation.ID, message.Sequence, 50); listErr == nil {
+		for _, candidate := range following {
+			if candidate.SenderType == "human" && candidate.Source == "workspace_chat" {
+				_ = store.SetConversationMessageStatus(ctx, message.ID, "failed")
+				d.log.Info("web conversation turn stale skipped", "conversation", conversation.ID, "message", message.ID)
+				return
+			}
+		}
+	}
+	d.dispatch(conversation, message)
+}
+
+// findWebTurnResponse resolves the durable answer of one direct turn (the
+// stable response id makes it idempotent across restarts and redrives).
+func findWebTurnResponse(ctx context.Context, store webTurnStore, conversationID, messageID string) (workspace.ConversationMessage, bool) {
+	after := int64(0)
+	if conversation, err := store.GetConversation(ctx, conversationID); err == nil && conversation.LastMessageSequence > 100 {
+		after = conversation.LastMessageSequence - 100
+	}
+	following, err := store.ListConversationMessages(ctx, conversationID, after, 100)
+	if err != nil {
+		return workspace.ConversationMessage{}, false
+	}
+	for i := len(following) - 1; i >= 0; i-- {
+		candidate := following[i]
+		// Любой agent-ребёнок считается ответом — без фильтра по source:
+		// ответ, перенесённый transcript-синком из рана, приезжает с source
+		// "workspace_chat" и run-идентичностью только в metadata (30.11 фильтр
+		// его не узнал, recovery-скан перезапустил ход и дописал фантомное
+		// сообщение). Семантика повторяет duplicate-путь POST /messages.
+		if candidate.ParentMessageID == messageID && candidate.SenderType == "agent" {
+			return candidate, true
+		}
+	}
+	return workspace.ConversationMessage{}, false
+}
+
 // RegisterConversationRoutes exposes the normalized durable conversation
 // store. Processing and delivery are deliberately separate stages; this API
 // establishes the persistence contract used by subsequent runtime wiring.
-func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, store conversationStore, tokens *kernelagent.TokenBus, runTurn conversationTurnRunner) {
+// The returned dispatcher (nil without a turn runner) also serves the
+// stale-turn recovery scan in main.
+func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, store conversationStore, log *slog.Logger, tokens *kernelagent.TokenBus, runTurn conversationTurnRunner) *webTurnDispatcher {
+	var turns *webTurnDispatcher
+	if runTurn != nil {
+		if log == nil {
+			log = slog.Default()
+		}
+		turns = &webTurnDispatcher{store: store, log: log, turn: runTurn}
+	}
 	if inbox, ok := store.(interface {
 		ListMatrixInboxDiagnostics(context.Context, string, int) (json.RawMessage, error)
 		RequeueMatrixOutboxEvent(context.Context, string, string, string) error
@@ -442,7 +641,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeConversationError(w, err)
 			return
 		}
-		if runTurn == nil {
+		if turns == nil {
 			status := http.StatusCreated
 			if duplicate {
 				status = http.StatusOK
@@ -465,83 +664,29 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 					return
 				}
 			}
-		}
-		var releaseTurn func()
-		for {
-			release, acquired, lockErr := store.TryAcquireConversationTurn(r.Context(), conversation.ID, created.Sequence)
-			if lockErr != nil {
-				_ = store.SetConversationMessageStatus(r.Context(), created.ID, "retryable_failure")
-				writeError(w, http.StatusServiceUnavailable, lockErr)
+			// In flight (queued/processing) — its detached executor owns the
+			// outcome; anything else (retryable_failure, a persisted zombie
+			// after a restart) redrives off-request.
+			if created.Status == "queued" || created.Status == "processing" {
+				writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "duplicate": true})
 				return
 			}
-			if acquired {
-				releaseTurn = release
-				break
-			}
-			select {
-			case <-r.Context().Done():
-				_ = store.SetConversationMessageStatus(context.Background(), created.ID, "retryable_failure")
-				return
-			case <-time.After(25 * time.Millisecond):
-			}
+			turns.dispatch(conversation, created)
+			writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "duplicate": true})
+			return
 		}
-		defer releaseTurn()
-		// Another retry may have finished while this request waited for its
-		// sequence slot. Re-read the committed response under the turn lock.
-		if duplicate {
-			following, listErr := store.ListConversationMessages(r.Context(), conversation.ID, created.Sequence, 20)
-			if listErr != nil {
-				writeError(w, http.StatusInternalServerError, listErr)
-				return
-			}
-			for _, candidate := range following {
-				if candidate.ParentMessageID == created.ID && candidate.SenderType == "agent" {
-					_ = store.SetConversationMessageStatus(r.Context(), created.ID, "completed")
-					writeJSON(w, http.StatusOK, map[string]any{"message": created, "response": candidate, "duplicate": true})
-					return
-				}
-			}
-		}
-		if err := store.SetConversationMessageStatus(r.Context(), created.ID, "processing"); err != nil {
+		// Асинхронный ход (как канальный диспетч): сообщение сразу queued и
+		// уходит горутине; 202 уходит клиенту немедленно — модель больше не
+		// держится внутри HTTP-запроса, и 60s-таймаут UI не убивает вызов.
+		if err := store.SetConversationMessageStatus(r.Context(), created.ID, "queued"); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		contextMessages, err := store.ListConversationMessages(r.Context(), conversation.ID, max(int64(0), created.Sequence-20), 21)
-		if err != nil {
-			_ = store.SetConversationMessageStatus(r.Context(), created.ID, "retryable_failure")
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		tokenKey := conversationTokenStreamKey(conversation.ID, created.ID)
-		answer, err := runTurn(r.Context(), conversation, contextMessages, tokenKey)
-		if err != nil {
-			_ = store.SetConversationMessageStatus(r.Context(), created.ID, "retryable_failure")
-			writeError(w, http.StatusServiceUnavailable, err)
-			return
-		}
-		responseContent, _ := json.Marshal(map[string]string{"text": answer})
-		response, _, err := store.AppendConversationMessage(r.Context(), &workspace.ConversationMessage{
-			ID:             stableConversationMessageID("response", conversation.ID, created.ID),
-			OrganizationID: conversation.OrganizationID, ConversationID: conversation.ID,
-			ParentMessageID: created.ID, SenderType: "agent", SenderID: conversation.AgentID,
-			MessageType: "text", Content: responseContent, Source: "workspace_chat_response",
-			SourceMessageID: created.ID,
-		})
-		if err != nil {
-			_ = store.SetConversationMessageStatus(r.Context(), created.ID, "retryable_failure")
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if err := store.SetConversationMessageStatus(r.Context(), created.ID, "completed"); err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		status := http.StatusCreated
-		if duplicate {
-			status = http.StatusOK
-		}
-		writeJSON(w, status, map[string]any{"message": created, "response": response, "duplicate": duplicate})
+		created.Status = "queued"
+		turns.dispatch(conversation, created)
+		writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "duplicate": false})
 	})
+	return turns
 }
 
 func conversationTokenStreamKey(conversationID, messageID string) string {

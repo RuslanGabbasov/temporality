@@ -8,6 +8,7 @@ import {
   linkDialogPlugin,
   tablePlugin,
   thematicBreakPlugin,
+  quotePlugin,
   markdownShortcutPlugin,
   codeBlockPlugin,
   toolbarPlugin,
@@ -43,6 +44,12 @@ export function artifactEditorPlugins(withToolbar = true) {
     linkDialogPlugin(),
     tablePlugin(),
     thematicBreakPlugin(),
+    // Without it any `> blockquote` in an artifact body is an unknown mdast
+    // node: mdxeditor swallows the UnrecognizedMarkdownConstructError, echoes
+    // the raw markdown back and flips into its error UI — the artifact
+    // becomes permanently uneditable (the «Parsing of the following markdown
+    // structure failed: {"type":"blockquote"}» report).
+    quotePlugin(),
     markdownShortcutPlugin(),
     codeBlockPlugin({ defaultCodeBlockLanguage: 'md' }),
     codeMirrorPlugin({ codeBlockLanguages: { md: 'markdown', text: 'text', js: 'JavaScript', ts: 'TypeScript', go: 'Go', sql: 'SQL', bash: 'Bash', json: 'JSON', yaml: 'YAML', mermaid: 'mermaid', presentation: 'presentation' } }),

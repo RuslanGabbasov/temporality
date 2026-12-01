@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,7 +50,7 @@ func journalEventFields(event map[string]any) (runID, project, actorID, title st
 	return runID, project, actorID, title
 }
 
-func registerRunSearchRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *workspace.Store, observationURL string, visibleUnits func(*http.Request) []string, journalToken string) {
+func registerRunSearchRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *workspace.Store, observationURL string, visibleUnits func(*http.Request) []string) {
 	allowedActors := func(r *http.Request, actor string) ([]string, error) {
 		users, err := ws.ListUsers(r.Context())
 		if err != nil {
@@ -139,6 +140,13 @@ func registerRunSearchRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *wo
 		}
 		since := time.Now().UTC().Add(-time.Duration(sinceDays) * 24 * time.Hour).Format(time.RFC3339Nano)
 
+		// Journal bearer read at request time: the boot-resolved token can go
+		// stale mid-flight (journal token rotation), and the background
+		// re-resolver refreshes TEMPORALITY_API_TOKEN within a minute — a
+		// snapshot captured at wiring would 401 forever (the omni trace_read
+		// incident: run_search/trace_read 401'd for hours while runs kept
+		// publishing, because only the env readers had healed).
+		journalToken := os.Getenv("TEMPORALITY_API_TOKEN")
 		started, err := fetchJournalEvents(r.Context(), observationURL, journalToken, url.Values{
 			"type": {"run.started"}, "since": {since}, "limit": {strconv.Itoa(runSearchEventsPage)},
 		})
@@ -213,6 +221,7 @@ func registerRunSearchRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *wo
 		for _, id := range allowed {
 			allowedSet[strings.ToLower(id)] = true
 		}
+		journalToken := os.Getenv("TEMPORALITY_API_TOKEN")
 		started, err := fetchJournalEvents(r.Context(), observationURL, journalToken, url.Values{
 			"run": {runID}, "type": {"run.started"}, "limit": {"1"},
 		})

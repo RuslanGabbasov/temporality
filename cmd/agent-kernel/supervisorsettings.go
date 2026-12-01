@@ -45,11 +45,14 @@ func RegisterSupervisorRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *w
 			CompactionModel *string `json:"compaction_model"`
 			TitleModel      *string `json:"title_model"`
 			ExtractionModel *string `json:"extraction_model"`
-			HAB             struct {
+			HAB struct {
 				ApprovalSeconds   *int `json:"approval_seconds,omitempty"`
 				AnswerBaseSeconds *int `json:"answer_base_seconds,omitempty"`
 				ReadingWPM        *int `json:"reading_wpm,omitempty"`
 			} `json:"hab"`
+			// The loop cadence: an omitted field keeps the stored value, 0
+			// clears it (follow env, then the default), otherwise 60..86400 s.
+			IntervalSeconds *int `json:"interval_seconds"`
 			// Harness budget overrides (docs/harness-settings.md §6): a number
 			// saves an override, null resets the knob to env/default, an omitted
 			// key is untouched.
@@ -108,6 +111,16 @@ func RegisterSupervisorRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *w
 		if req.HAB.ReadingWPM != nil {
 			next.HAB.ReadingWPM = *req.HAB.ReadingWPM
 		}
+		// The loop cadence: validate before writing — a typo must not slow or
+		// stall the supervisor loop silently.
+		if req.IntervalSeconds != nil {
+			value := *req.IntervalSeconds
+			if value != 0 && (value < 60 || value > 86400) {
+				writeError(w, 422, fmt.Errorf("interval_seconds: %d out of range (60..86400, or 0 to follow env/default)", value))
+				return
+			}
+			next.IntervalSeconds = value
+		}
 		// Harness budget edits validate BEFORE anything is written: a bad
 		// payload must change nothing.
 		sets, resets, err := harnessBudgetEdits(req.Harness)
@@ -163,6 +176,7 @@ func RegisterSupervisorRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *w
 		_ = ws.RecordAccessAudit(r.Context(), requestUserID(r), workspace.AuditSettingChanged, "supervisor_settings", "installation", map[string]any{
 			"judge_model": saved.JudgeModel, "vision_model": saved.VisionModel,
 			"compaction_model": saved.CompactionModel, "title_model": saved.TitleModel, "extraction_model": saved.ExtractionModel,
+			"interval_seconds": saved.IntervalSeconds,
 			"harness_saved": savedKeys, "harness_reset": resetKeys,
 		})
 		writeSupervisorPayload(r.Context(), w, ws, activities)
@@ -297,6 +311,7 @@ func writeSupervisorPayload(ctx context.Context, w http.ResponseWriter, ws *work
 		"title_model":      settings.TitleModel,
 		"extraction_model": settings.ExtractionModel,
 		"hab":              settings.HAB,
+		"interval_seconds": settings.IntervalSeconds,
 		// Semantic-layer health rides along (docs/supervisor-model.md §6.5):
 		// the operator sees degradation without digging kernel logs.
 		"embeddings": activities.EmbeddingsStatus(),

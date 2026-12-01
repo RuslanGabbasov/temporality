@@ -126,7 +126,7 @@ func TestMatrixExpiredQuestionRequiresRestatedContextAndNewApproval(t *testing.T
 	require.True(t, signals[1].Approved)
 }
 
-func TestMatrixQuestionsRequireExactReplyWhenAmbiguousOrApproving(t *testing.T) {
+func TestMatrixQuestionsBindSingleOpenAndRequireExactReplyWhenAmbiguous(t *testing.T) {
 	conversation := workspace.Conversation{ID: "conversation-a", OwnerID: "owner"}
 	task := workspace.ConversationTask{ConversationID: conversation.ID, RunID: "run-a", TaskID: "task-a", ProjectID: "project", Status: "active"}
 	store := &matrixAnswerStore{fakeConversationInboundStore: newFakeConversationInboundStore()}
@@ -139,7 +139,6 @@ func TestMatrixQuestionsRequireExactReplyWhenAmbiguousOrApproving(t *testing.T) 
 	foreign.MatrixConversationID = "conversation-b"
 	stale := second
 	stale.Status = workspace.HumanStatusCancelled
-	store.open = []workspace.HumanRequest{first, second}
 	store.exact = map[string]workspace.HumanRequest{"$second": second, "$foreign": foreign, "$stale": stale}
 	var signals []agent.Approval
 	loop := &channelInboundLoop{
@@ -152,7 +151,8 @@ func TestMatrixQuestionsRequireExactReplyWhenAmbiguousOrApproving(t *testing.T) 
 			return nil
 		},
 	}
-	reply := func(replyTo string) string {
+	reply := func(replyTo string, open []workspace.HumanRequest) string {
+		store.open = open
 		metadata, err := json.Marshal(map[string]string{"reply_to": replyTo})
 		require.NoError(t, err)
 		answer, err := loop.routeMatrixHumanAnswer(context.Background(), store, conversation, workspace.ConversationMessage{
@@ -161,23 +161,73 @@ func TestMatrixQuestionsRequireExactReplyWhenAmbiguousOrApproving(t *testing.T) 
 		require.NoError(t, err)
 		return answer
 	}
-	require.Contains(t, reply(""), "Укажите")
-	store.open = []workspace.HumanRequest{second}
-	require.Contains(t, reply("$root"), "Укажите")
-	require.Contains(t, reply("$foreign"), "том треде")
-	require.Contains(t, reply("$stale"), "недействителен")
+	// Два открытых вопроса: ответ без точного адреса неоднозначен.
+	require.Contains(t, reply("", []workspace.HumanRequest{first, second}), "Укажите")
+	require.Contains(t, reply("$root", []workspace.HumanRequest{first, second}), "Укажите")
+	// Чужой тред и закрытый вопрос различаются точным поиском события.
+	require.Contains(t, reply("$foreign", nil), "том треде")
+	require.Contains(t, reply("$stale", nil), "недействителен")
 	require.Empty(t, signals)
-	require.Contains(t, reply("$second"), "передан")
+	// Один открытый вопрос треда отвечает без точного Reply: клиенты Matrix
+	// в fallback указывают корень треда, а не сообщение вопроса.
+	require.Contains(t, reply("$root", []workspace.HumanRequest{second}), "передан")
 	require.Equal(t, []agent.Approval{{OperationID: "second", ArgumentsHash: "version-2", ActorID: "owner", Approved: true, Response: "да"}}, signals)
 	require.Equal(t, second.ID, store.boundQuestion)
+	// Прямой Reply на закрытый вопрос не становится новым ходом.
 	second.Status = workspace.HumanStatusAnswered
 	store.exact = map[string]workspace.HumanRequest{"$second": second}
-	store.open = []workspace.HumanRequest{first}
 	answer, err := loop.routeMatrixHumanAnswer(context.Background(), store, conversation, workspace.ConversationMessage{
 		SourceThreadID: "$root", Content: json.RawMessage(`{"text":"да"}`), Metadata: json.RawMessage(`{"matrix_question_id":"second"}`),
 	})
 	require.NoError(t, err)
 	require.Contains(t, answer, "закрыт")
+	require.Len(t, signals, 1)
+}
+
+// Инцидент 30.11: вопрос-форма (options + schema) доставлен в тред, клиент
+// Matrix ставит в Reply fallback на корень треда — точная адресация недостижима.
+// Ответ на корень доходит до единственного открытого вопроса: JSON по схеме
+// передаётся, свободный текст получает инструкцию вместо отказа в адресации.
+func TestMatrixFormQuestionAnswersAtThreadRoot(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conversation-f", OwnerID: "owner"}
+	task := workspace.ConversationTask{ConversationID: conversation.ID, RunID: "run-f", TaskID: "task-f", ProjectID: "project", Status: "active"}
+	store := &matrixAnswerStore{fakeConversationInboundStore: newFakeConversationInboundStore()}
+	store.tasks[conversation.ID] = []workspace.ConversationTask{task}
+	ask := workspace.HumanRequest{ID: "form", MatrixConversationID: conversation.ID, RunID: task.RunID,
+		ProjectID: task.ProjectID, ResolvedUser: conversation.OwnerID, Status: workspace.HumanStatusDelivered,
+		Options: []string{"Только отчёт", "Полная чистка"},
+		Schema:  json.RawMessage(`{"type":"object","required":["scope"],"properties":{"scope":{"enum":["report-only","full-cleanup"],"type":"string"}}}`)}
+	store.exact = map[string]workspace.HumanRequest{"$form": ask}
+	var signals []agent.Approval
+	loop := &channelInboundLoop{
+		store: store,
+		resolveRun: func(context.Context, string, string) (workspace.Run, error) {
+			return workspace.Run{ID: task.RunID, TaskID: task.TaskID, ProjectID: task.ProjectID, Status: "running"}, nil
+		},
+		signal: func(_ context.Context, _ string, approval agent.Approval) error {
+			signals = append(signals, approval)
+			return nil
+		},
+	}
+	send := func(text string) string {
+		store.open = []workspace.HumanRequest{ask}
+		metadata, err := json.Marshal(map[string]string{"reply_to": "$root"})
+		require.NoError(t, err)
+		content, err := json.Marshal(map[string]string{"text": text})
+		require.NoError(t, err)
+		answer, err := loop.routeMatrixHumanAnswer(context.Background(), store, conversation, workspace.ConversationMessage{
+			SourceThreadID: "$root", Content: content, Metadata: metadata,
+		})
+		require.NoError(t, err)
+		return answer
+	}
+	require.Contains(t, send(`{"scope":"full-cleanup"}`), "передан")
+	require.Equal(t, ask.ID, store.boundQuestion)
+	require.Len(t, signals, 1)
+	require.Contains(t, signals[0].Response, "full-cleanup")
+	store.boundQuestion = ""
+	require.Contains(t, send("не понял вопроса"), "JSON-объектом")
+	require.Empty(t, store.boundQuestion)
 	require.Len(t, signals, 1)
 }
 

@@ -25,7 +25,7 @@ type conversationIngressStore interface {
 const matrixModelUnavailable = "Для ответа в этом треде нужна настроенная модель. Попросите администратора настроить модель и отправьте сообщение ещё раз."
 const matrixDemoConfirmation = matrixModelUnavailable
 const matrixDemoThreadReply = matrixModelUnavailable
-const matrixUnknownReply = "Не удалось определить, к какому разговору относится ответ. Продолжите в нужном треде. На старый вопрос можно ответить в интерфейсе Temporality."
+const matrixUnknownReply = "Не удалось определить, к какому разговору относится ответ. Продолжите в нужном треде."
 const matrixUnknownThread = "Этот тред не зарегистрирован в Temporality. Чтобы начать разговор, отправьте новое сообщение в основном чате."
 
 type matrixConversationOrigin struct {

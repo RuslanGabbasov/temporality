@@ -158,7 +158,7 @@ func TestUserStatsRoutesRegister(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	registerUserMetricsRoutes(mux, gate, nil, cost.DefaultHumanFactors)
-	registerUserStatsRoutes(mux, gate, nil, cost.DefaultHumanFactors, "http://localhost:8080", "", prices)
+	registerUserStatsRoutes(mux, gate, nil, cost.DefaultHumanFactors, "http://localhost:8080", prices)
 }
 
 // The dossier must serialise every list as `[]`, never `null` — the UI

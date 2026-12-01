@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -190,7 +191,7 @@ func emptyUserStats() UserStats {
 // registerUserStatsRoutes mounts the expanded-row dossier next to the row
 // metrics. Reader gate only: it reads the same tables and journal the row
 // metrics already expose, just folded per period.
-func registerUserStatsRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *workspace.Store, factors cost.HumanFactors, observationURL, journalToken string, prices cost.Config) {
+func registerUserStatsRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *workspace.Store, factors cost.HumanFactors, observationURL string, prices cost.Config) {
 	mux.HandleFunc("GET /v1/workspace/users/{userID}/stats", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleReader) {
 			return
@@ -201,7 +202,9 @@ func registerUserStatsRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *wo
 			return
 		}
 		userID := r.PathValue("userID")
-		stats, err := buildUserStats(r.Context(), ws, userID, from, observationURL, journalToken, prices, factors)
+		// Journal bearer read at request time — the re-resolver keeps the env
+		// current after a journal token rotation.
+		stats, err := buildUserStats(r.Context(), ws, userID, from, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), prices, factors)
 		if err != nil {
 			writeError(w, 500, err)
 			return

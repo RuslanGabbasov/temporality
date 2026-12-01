@@ -102,5 +102,8 @@ func TestNotifyArtifactReviewRequestedDelivers(t *testing.T) {
 	defer mu.Unlock()
 	require.Len(t, bodies, 1) // hooked delivered; broken failed and was skipped, webonly has no channel
 	require.Contains(t, bodies[0], "Requirements spec")
-	require.Contains(t, bodies[0], "http://ui.local/artifacts")
+	// The UI link targets the artifact's own page and hides the address
+	// inside a markdown link — never a bare artifacts listing.
+	require.Contains(t, bodies[0], "[open the artifact](http://ui.local/artifacts?id=req-spec)")
+	require.NotContains(t, bodies[0], "] http")
 }

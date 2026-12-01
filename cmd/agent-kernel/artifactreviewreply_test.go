@@ -144,7 +144,7 @@ func TestRouteArtifactReviewReplyApproves(t *testing.T) {
 	var notices []string
 	loop := reviewReplyLoop(store, &notices)
 
-	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, reply, "art-1-v1-1"))
+	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, "", reply, "art-1-v1-1"))
 
 	// The round closed as approved, the row closed as answered, the chat got
 	// a confirmation, the audit trail carries the artifact action.
@@ -169,7 +169,7 @@ func TestRouteArtifactReviewReplyRejects(t *testing.T) {
 	var notices []string
 	loop := reviewReplyLoop(store, &notices)
 
-	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, reply, "art-1-v1-1"))
+	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, "", reply, "art-1-v1-1"))
 
 	require.Equal(t, workspace.ArtifactRejected, store.reviews[0].Status)
 	require.Contains(t, store.answered[artifactReviewRequestID("art-1-v1-1")], "слишком сыро")
@@ -192,7 +192,7 @@ func TestRouteArtifactReviewReplyUnknownKeywordFallsThrough(t *testing.T) {
 	var notices []string
 	loop := reviewReplyLoop(store, &notices)
 
-	require.False(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, reply, "art-1-v1-1"))
+	require.False(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, "", reply, "art-1-v1-1"))
 	require.Empty(t, store.resolvedIDs) // round stays open
 	require.Empty(t, store.answered)
 	require.Empty(t, notices)           // no how-to spam — intake answers instead
@@ -207,7 +207,7 @@ func TestRouteArtifactReviewReplyMissingRoundClosesRowAndFallsThrough(t *testing
 	var notices []string
 	loop := reviewReplyLoop(store, &notices)
 
-	require.False(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, reply, "art-1-v1-1"))
+	require.False(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, "", reply, "art-1-v1-1"))
 	require.Contains(t, store.cancelled, artifactReviewRequestID("art-1-v1-1"))
 	require.Empty(t, notices)
 }
@@ -218,7 +218,7 @@ func TestRouteArtifactReviewReplyNonReviewerRefused(t *testing.T) {
 	var notices []string
 	loop := reviewReplyLoop(store, &notices)
 
-	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, reply, "art-1-v1-1"))
+	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, "", reply, "art-1-v1-1"))
 
 	require.Empty(t, store.resolvedIDs)
 	require.Len(t, notices, 1)
@@ -231,7 +231,7 @@ func TestRouteArtifactReviewReplyAlreadyResolvedClosesRow(t *testing.T) {
 	var notices []string
 	loop := reviewReplyLoop(store, &notices)
 
-	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, reply, "art-1-v1-1"))
+	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, "", reply, "art-1-v1-1"))
 
 	require.Contains(t, store.cancelled, artifactReviewRequestID("art-1-v1-1"))
 	require.Contains(t, notices[0], "already resolved")
@@ -243,7 +243,7 @@ func TestRouteArtifactReviewReplyCancelKeepsRoundOpen(t *testing.T) {
 	var notices []string
 	loop := reviewReplyLoop(store, &notices)
 
-	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, reply, "art-1-v1-1"))
+	require.True(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, "", reply, "art-1-v1-1"))
 
 	require.Empty(t, store.resolvedIDs) // the round itself is untouched
 	require.Contains(t, store.cancelled, artifactReviewRequestID("art-1-v1-1"))

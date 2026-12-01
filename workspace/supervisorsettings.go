@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Supervisor settings (docs/supervisor-model.md): the installation-wide
@@ -32,7 +33,22 @@ const (
 	SettingCompactionModel = "harness.compaction.model"
 	SettingTitleModel      = "harness.title.model"
 	SettingExtractionModel = "harness.extraction.model"
+
+	// SettingSupervisorIntervalSeconds: the cadence of the background
+	// supervisor loop (triage of failed runs, knowledge cases, friction,
+	// monitoring — one pass per interval). 0/unset = KERNEL_SUPERVISOR_TRIAGE_INTERVAL,
+	// then DefaultSupervisorIntervalSeconds. Every model call of the pass
+	// competes with interactive chat at the provider, so the operator — not a
+	// compile-time constant — owns how often that happens.
+	SettingSupervisorIntervalSeconds = "supervisor.interval_seconds"
 )
+
+// DefaultSupervisorIntervalSeconds is the pass cadence when neither the UI
+// setting nor the env override says otherwise. Raised from the original
+// two minutes: with a dozen case types per pass the loop was re-entering
+// back-to-back and the provider was busy well over half the wall clock,
+// pushing interactive model calls past the client timeout.
+const DefaultSupervisorIntervalSeconds = 300
 
 // Defaults for the human-attention estimate. An approval decision (reading
 // the operation summary, deciding) lands around 45 seconds; an ask_human
@@ -53,6 +69,28 @@ type SupervisorSettings struct {
 	TitleModel      string       `json:"title_model"`
 	ExtractionModel string       `json:"extraction_model"`
 	HAB             HumanFactors `json:"hab"`
+	// IntervalSeconds is the background-loop cadence; 0 = unset (env, then
+	// DefaultSupervisorIntervalSeconds). See SettingSupervisorIntervalSeconds.
+	IntervalSeconds int `json:"interval_seconds"`
+}
+
+// SupervisorLoopInterval resolves the background-loop cadence: the stored UI
+// setting first, the env override second, the default last. Read per pass so
+// a saved change lands on the next cycle without a kernel restart.
+func (s *Store) SupervisorLoopInterval(ctx context.Context, envValue string) time.Duration {
+	if s != nil {
+		if raw, err := s.GetSetting(ctx, SettingSupervisorIntervalSeconds); err == nil {
+			if seconds, perr := strconv.Atoi(strings.TrimSpace(raw)); perr == nil && seconds > 0 {
+				return time.Duration(seconds) * time.Second
+			}
+		}
+	}
+	if strings.TrimSpace(envValue) != "" {
+		if d, perr := time.ParseDuration(envValue); perr == nil && d > 0 {
+			return d
+		}
+	}
+	return time.Duration(DefaultSupervisorIntervalSeconds) * time.Second
 }
 
 // HumanFactors carries the human-attention estimate coefficients (HAB) and is
@@ -112,6 +150,12 @@ func (s *Store) SupervisorSettings(ctx context.Context) (SupervisorSettings, err
 	if err != nil {
 		return SupervisorSettings{}, err
 	}
+	intervalSeconds := 0
+	if raw, err := s.GetSetting(ctx, SettingSupervisorIntervalSeconds); err == nil {
+		if value, perr := strconv.Atoi(strings.TrimSpace(raw)); perr == nil && value > 0 {
+			intervalSeconds = value
+		}
+	}
 	return SupervisorSettings{
 		JudgeModel:      judge,
 		VisionModel:     vision,
@@ -119,6 +163,7 @@ func (s *Store) SupervisorSettings(ctx context.Context) (SupervisorSettings, err
 		TitleModel:      title,
 		ExtractionModel: extraction,
 		HAB:             hab,
+		IntervalSeconds: intervalSeconds,
 	}, nil
 }
 
@@ -163,7 +208,16 @@ func (s *Store) SaveSupervisorSettings(ctx context.Context, settings SupervisorS
 	if err := write(SettingHabAnswerBaseSeconds, strconv.Itoa(hab.AnswerBaseSeconds)); err != nil {
 		return err
 	}
-	return write(SettingHabReadingWPM, strconv.Itoa(hab.ReadingWPM))
+	if err := write(SettingHabReadingWPM, strconv.Itoa(hab.ReadingWPM)); err != nil {
+		return err
+	}
+	// The interval stores as-is: >0 = explicit cadence, 0 = clear the row
+	// semantics (follow env, then the default). DeleteSetting keeps the KV
+	// tidy instead of parking an empty value.
+	if settings.IntervalSeconds > 0 {
+		return write(SettingSupervisorIntervalSeconds, strconv.Itoa(settings.IntervalSeconds))
+	}
+	return s.DeleteSetting(ctx, SettingSupervisorIntervalSeconds)
 }
 
 // JudgeModelSettingValue returns the stored judge model setting ("" = unset).

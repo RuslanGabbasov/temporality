@@ -793,6 +793,19 @@ func (l *channelInboundLoop) setConversationInteractionStatus(ctx context.Contex
 // File replies are downloaded into the project workspace first, so the
 // resumed run — and every agent in the project — can read the attachment by
 // path.
+// uiURL resolves the public UI URL best-effort: a nil loader (tests) or a
+// store error leaves it empty and notices degrade to their plain variants.
+func (l *channelInboundLoop) uiURL(ctx context.Context) string {
+	if l.settings == nil {
+		return ""
+	}
+	stored, err := l.settings(ctx)
+	if err != nil {
+		return ""
+	}
+	return stored.UIURL
+}
+
 func (l *channelInboundLoop) routeReply(ctx context.Context, channelSettings map[string]string, reply agent.ChannelReply) bool {
 	// The reply is consumed — the sender gets the read mark now, not when the
 	// resumed run eventually answers.
@@ -825,7 +838,7 @@ func (l *channelInboundLoop) routeReply(ctx context.Context, channelSettings map
 	// explicit cancel) closes the round, any other text falls through to
 	// intake as ordinary chat.
 	if reviewID, ok := artifactReviewFromRequestRun(reply.Ask.RunID); ok {
-		return l.routeArtifactReviewReply(ctx, channelSettings, reply, reviewID)
+		return l.routeArtifactReviewReply(ctx, channelSettings, l.uiURL(ctx), reply, reviewID)
 	}
 	response := truncateForLog(reply.Message.Text, 4000)
 	if len(reply.Message.Files) > 0 {
@@ -1793,11 +1806,11 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 				return "", errMatrixQuestionReceiptPending
 			}
 		}
-		if metadata.ReplyTo != "" && metadata.ReplyTo != message.SourceThreadID {
-			return chooseQuestion, nil
-		}
-		if len(open) != 1 || (!matrixBodyExpired(open[0].CreatedAt) &&
-			(open[0].MatrixApprovalHash != "" || len(open[0].Options) > 0 || len(open[0].Schema) > 0)) {
+		// Клиенты Matrix в Reply внутри треда указывают корень треда, а не сообщение
+		// вопроса, поэтому точная адресация там обычно недостижима. Единственный
+		// открытый вопрос треда однозначен — формат ответа всё равно проверит
+		// охрана ниже («да/отмена» для согласований, JSON для форм).
+		if len(open) != 1 || matrixBodyExpired(open[0].CreatedAt) {
 			return chooseQuestion, nil
 		}
 		ask = open[0]

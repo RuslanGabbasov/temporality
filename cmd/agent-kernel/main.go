@@ -414,12 +414,26 @@ func main() {
 			log.Info("kernel journal auth: journal unreachable at boot; the re-resolver self-heals within a minute once it is up")
 		}
 	}
+	// runJournalBearer resolves the journal bearer at call time for the
+	// request-time readers (run visibility guards, the prior-attempt tail):
+	// the env carries the re-resolver's live value, the boot snapshot covers
+	// the anonymous-open journal where the env stays empty. Request-time reads
+	// replaced the wiring-time snapshots that 401'd forever after a journal
+	// token rotation while the re-resolver had already healed the env readers
+	// (the omni trace_read incident, 2026-11-30).
+	runJournalBearer := func() string {
+		if t := strings.TrimSpace(os.Getenv("TEMPORALITY_API_TOKEN")); t != "" {
+			return t
+		}
+		return journalToken
+	}
 	// Journal auth re-resolver (docs/resilience-and-scale.md §4): a boot-order
 	// race (the journal comes up after the kernel) used to leave the kernel
 	// without a working token until a manual restart — runs published nothing
-	// and every journal consumer 401'd. All journal consumers read the env
-	// lazily now, so a periodic re-resolution self-heals them: runs become
-	// visible and the supervisor/embedding passes recover without a restart.
+	// and every journal consumer 401'd. All journal consumers read the env or
+	// the captured variable at use time now, so a periodic re-resolution
+	// self-heals them: runs become visible and the supervisor/embedding passes
+	// recover without a restart.
 	go func() {
 		lastSource := journalTokenSource
 		lastToken := os.Getenv("TEMPORALITY_API_TOKEN")
@@ -1649,10 +1663,10 @@ func main() {
 		// Run visibility: terminating someone else's run must read as missing.
 		// Row-less children resolve through the journal fallback.
 		if run, gErr := ws.GetRun(r.Context(), runID); gErr == nil {
-			if !guardRunVisibility(w, r, ws, log, &run, observationURL, journalToken, runID) {
+			if !guardRunVisibility(w, r, ws, log, &run, observationURL, runJournalBearer(), runID) {
 				return
 			}
-		} else if !guardRunVisibility(w, r, ws, log, nil, observationURL, journalToken, runID) {
+		} else if !guardRunVisibility(w, r, ws, log, nil, observationURL, runJournalBearer(), runID) {
 			return
 		}
 		workflowID := workflowIDFor(sourceID, project, runID)
@@ -1900,7 +1914,7 @@ func main() {
 	// restart. A short cycle bounds that window to minutes (the incident:
 	// delegate/01 at omni, turn 99 «waiting for first token» for hours after
 	// the workflow was terminated).
-	go runOrphanSweepLoop(ctx, ws, liveness, observationURL, journalToken, activities.SourceID, log)
+	go runOrphanSweepLoop(ctx, ws, liveness, observationURL, activities.SourceID, log)
 	mux.HandleFunc("GET /v1/agent/operations", func(w http.ResponseWriter, r *http.Request) {
 		project := r.URL.Query().Get("project")
 		// Empty project = global listing constrained to the principal's visible
@@ -1959,7 +1973,7 @@ func main() {
 		return principal.VisibleUnits
 	}
 	registerEntityEnabledRoutes(mux, gate, ws, visibleUnits)
-	registerRunSearchRoutes(mux, gate, ws, observationURL, visibleUnits, journalToken)
+	registerRunSearchRoutes(mux, gate, ws, observationURL, visibleUnits)
 
 	// wizardModelClient serves the description→draft wizards (agent, skill,
 	// team) with qualityModelClient — the shared background-quality chain (env
@@ -3350,7 +3364,7 @@ func main() {
 	// Server-side chat persistence (docs/resilience-and-scale.md §4).
 	RegisterChatRoutes(mux, gate, ws)
 	// Normalized durable conversation/message API (conversational-runtime Phase 2).
-	RegisterConversationRoutes(mux, gate, ws, activities.Tokens, func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string) (string, error) {
+	webTurns := RegisterConversationRoutes(mux, gate, ws, log, activities.Tokens, func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string) (string, error) {
 		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey)
 	})
 	// Presentation Engine (docs/presentation-engine.md §9–§15): structured
@@ -3688,7 +3702,7 @@ func main() {
 		// «Давай продолжим» after a broken run: the new attempt gets the tail
 		// of the interrupted run's journal as a system block, so it continues
 		// from where the previous one stopped instead of starting blind.
-		if tail := fetchPriorAttemptTail(r.Context(), observationURL, journalToken, task.ID, ws); tail != "" {
+		if tail := fetchPriorAttemptTail(r.Context(), observationURL, runJournalBearer(), task.ID, ws); tail != "" {
 			input.PriorTail = tail
 		}
 		if cfgErr := applyAgentConfig(r.Context(), ws, agentCfg, &input); cfgErr != nil {
@@ -3887,7 +3901,7 @@ func main() {
 		}
 		// Run visibility (docs/activity-scoping.md): someone else's run reads
 		// as missing — no existence oracle.
-		if !guardRunVisibility(w, r, ws, log, &run, observationURL, journalToken, r.PathValue("runID")) {
+		if !guardRunVisibility(w, r, ws, log, &run, observationURL, runJournalBearer(), r.PathValue("runID")) {
 			return
 		}
 		writeJSON(w, 200, run)
@@ -3906,7 +3920,7 @@ func main() {
 			return
 		}
 		// Run visibility: stopping someone else's run must read as missing too.
-		if !guardRunVisibility(w, r, ws, log, &run, observationURL, journalToken, run.ID) {
+		if !guardRunVisibility(w, r, ws, log, &run, observationURL, runJournalBearer(), run.ID) {
 			return
 		}
 		workflowID := workflowIDFor(activities.SourceID, run.ProjectID, run.RunID)
@@ -3946,7 +3960,7 @@ func main() {
 		if err == nil {
 			rowPtr = &run
 		}
-		if !guardRunVisibility(w, r, ws, log, rowPtr, observationURL, journalToken, runID) {
+		if !guardRunVisibility(w, r, ws, log, rowPtr, observationURL, runJournalBearer(), runID) {
 			return
 		}
 		project := ""
@@ -4074,7 +4088,7 @@ func main() {
 		if err == nil {
 			rowPtr = &run
 		}
-		if !guardRunVisibility(w, r, ws, log, rowPtr, observationURL, journalToken, runID) {
+		if !guardRunVisibility(w, r, ws, log, rowPtr, observationURL, runJournalBearer(), runID) {
 			return
 		}
 		project := ""
@@ -4241,13 +4255,13 @@ func main() {
 		if run, err := ws.GetRun(r.Context(), runID); err == nil {
 			// Run visibility for the row-backed case; row-less children resolve
 			// through the journal below (they share this guard).
-			if !guardRunVisibility(w, r, ws, log, &run, observationURL, journalToken, runID) {
+			if !guardRunVisibility(w, r, ws, log, &run, observationURL, runJournalBearer(), runID) {
 				return
 			}
 			project = run.ProjectID
 		} else if errors.Is(err, workspace.ErrNotFound) {
 			// Row-less (delegated) run: the same guard, with the journal fallback.
-			if !guardRunVisibility(w, r, ws, log, nil, observationURL, journalToken, runID) {
+			if !guardRunVisibility(w, r, ws, log, nil, observationURL, runJournalBearer(), runID) {
 				return
 			}
 			if project == "" {
@@ -7936,7 +7950,7 @@ func main() {
 	registerUserMetricsRoutes(mux, gate, ws, habFactors)
 	// The Users tab's expanded-row dossier (per-period runs, spend, sagas,
 	// knowledge, asks and problems) rides the same gate and the same folds.
-	registerUserStatsRoutes(mux, gate, ws, habFactors, observationURL, journalToken, costPrices)
+	registerUserStatsRoutes(mux, gate, ws, habFactors, observationURL, costPrices)
 	// User facts (docs/inbound-messages.md §4.3): the explicit half of the
 	// per-user picture — preferences and durable facts the dialogs work with.
 	mux.HandleFunc("GET /v1/workspace/users/{userID}/facts", func(w http.ResponseWriter, r *http.Request) {
@@ -8475,10 +8489,10 @@ func main() {
 	// Supervisor settings (docs/supervisor-model.md): judge/vision/embedding
 	// models and the human-attention coefficients.
 	RegisterSupervisorRoutes(mux, gate, ws, activities)
-	RegisterSupervisorQueueRoutes(ctx, mux, ws, gate, observationURL, journalToken, log)
+	RegisterSupervisorQueueRoutes(ctx, mux, ws, gate, observationURL, log)
 	// Supervisor model spend (docs/supervisor-model.md §7): the token/cost
 	// aggregate behind the dashboard's supervisor tab card.
-	registerSupervisorUsageRoutes(mux, gate, observationURL, journalToken, costPrices)
+	registerSupervisorUsageRoutes(mux, gate, observationURL, costPrices)
 	// Organizational Operations (docs/temporality-organizational-operations-
 	// spec.md): the org activity projection, the per-node supervisor batches,
 	// the awareness steer delivery and the board APIs. ORG_OPERATIONS=off
@@ -8489,12 +8503,12 @@ func main() {
 	RegisterLearningRoutes(mux, gate, ws, visibleUnits, supervisorUsageClient, log)
 	RegisterOrgOperationsRoutes(ctx, orgRoutesDeps{
 		mux: mux, gate: gate, ws: ws, visibleUnits: visibleUnits,
-		observationURL: observationURL, journalToken: func() string { return journalToken }, log: log,
+		observationURL: observationURL, journalToken: runJournalBearer, log: log,
 	}, activities, temporalClient, supervisorUsageClient)
 	// Monthly org usage accounting (policy monthly caps): folds model.completed
 	// into org_month_usage — the policy admission gate and the usage stats
 	// read the same rows.
-	StartOrgUsageLoop(ctx, log, ws, observationURL, journalToken, costPrices)
+	StartOrgUsageLoop(ctx, log, ws, observationURL, costPrices)
 	// Automatic monthly usage reports (docs/usage-report.md): fold every
 	// uncovered closed calendar month through the usage aggregates and
 	// journal usage.monthly_report — no more manual copies out of the UI.
@@ -8502,13 +8516,13 @@ func main() {
 	// Personal daily brief («Мой день») + the personal GTD todos: the landing
 	// surface for users without the full dashboard, pre-built hourly for
 	// users with recent activity (lazily on first GET for everybody else).
-	registerPersonalBriefRoutes(mux, gate, ws, observationURL, journalToken, costPrices, supervisorUsageClient, log)
+	registerPersonalBriefRoutes(mux, gate, ws, observationURL, costPrices, supervisorUsageClient, log)
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every
 	// call), so an agent plans and executes the starter's tasks on their
 	// «Мой день» board without ever touching another user's list.
 	registerInternalTodoRoutes(mux, ws)
-	StartPersonalBriefLoop(ctx, log, ws, observationURL, journalToken, costPrices, supervisorUsageClient)
+	StartPersonalBriefLoop(ctx, log, ws, observationURL, costPrices, supervisorUsageClient)
 	// Semantic knowledge layer (docs/supervisor-model.md §6): preload the
 	// in-process embedding model, then backfill knowledge missing a vector.
 	activities.StartEmbeddingPreload()
@@ -8534,11 +8548,11 @@ func main() {
 	// thousands of topic pairs was never a plan.
 	go runRelationCurator(ctx, relationCuratorDeps{
 		activities: activities, log: log,
-		fetchMeta:      relationMetaFetcher(ctx, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"), ws),
-		fetchTelemetry: relationTelemetryFetcher(observationURL, os.Getenv("TEMPORALITY_API_TOKEN")),
-		fetchVerdicts:  relationVerdictFetcher(observationURL, os.Getenv("TEMPORALITY_API_TOKEN")),
+		fetchMeta:      relationMetaFetcher(ctx, observationURL, ws),
+		fetchTelemetry: relationTelemetryFetcher(observationURL),
+		fetchVerdicts:  relationVerdictFetcher(observationURL),
 		judge:          relationJudgeAdapter(ctx, supervisorUsageClient),
-		fetchConflicts: relationConflictFetcher(observationURL, os.Getenv("TEMPORALITY_API_TOKEN")),
+		fetchConflicts: relationConflictFetcher(observationURL),
 		judgeConflict:  relationConflictJudgeAdapter(ctx, supervisorUsageClient),
 	})
 	registerExampleRoutes(mux, temporalClient, taskQueue, activities, gate)
@@ -8704,6 +8718,14 @@ func main() {
 		store:  ws,
 		lookup: func(channel string) *channelInboundLoop { return outboxLoops[channel] },
 		onTurn: func(message workspace.ConversationMessage) {
+			if message.Source == "workspace_chat" {
+				// Веб-чат: зомби-ходы (рестарт между ответом и статусом) или
+				// оборванные горутины — тот же исполнитель, что и у POST.
+				if webTurns != nil {
+					webTurns.recoverStaleTurn(message)
+				}
+				return
+			}
 			if loop := outboxLoops[message.Source]; loop != nil {
 				loop.redispatchStaleTurn(message)
 			}

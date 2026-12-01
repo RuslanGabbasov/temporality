@@ -149,15 +149,17 @@ func artifactReviewEscalationTargets(ctx context.Context, store artifactReviewSw
 }
 
 // artifactReviewReminderText is the reviewer-facing nudge: same facts as the
-// original notice, one extra line saying how long the round has waited.
+// original notice, one extra line saying how long the round has waited. The
+// UI path deep-links to the artifact's page — the round lives there, not on
+// a bare artifacts listing.
 func artifactReviewReminderText(round workspace.StaleArtifactReview, timeout time.Duration, uiURL string) string {
 	var b strings.Builder
 	b.WriteString("Temporality: artifact review reminder.\n")
 	waited := time.Since(round.Review.RequestedAt).Round(time.Hour)
 	fmt.Fprintf(&b, "%q (v%d) still awaits your decision — open for %s (deadline %s).",
 		round.ArtifactTitle, round.Review.ArtifactVersion, waited, timeout)
-	if uiURL != "" {
-		fmt.Fprintf(&b, "\nDecide in the UI or reply in this chat: %s/artifacts", strings.TrimRight(uiURL, "/"))
+	if link := artifactPageLink(uiURL, round.Review.ArtifactID, round.ProjectID); link != "" {
+		fmt.Fprintf(&b, "\nReply in this chat, or decide in the UI: [open the artifact](%s).", link)
 	} else {
 		b.WriteString("\nDecide in the Temporality UI (Artifacts) or reply in this chat.")
 	}
@@ -176,8 +178,8 @@ func artifactReviewEscalationText(round workspace.StaleArtifactReview, timeout t
 	if round.Review.RequestedBy != "" {
 		fmt.Fprintf(&b, "\nRequested by %s.", round.Review.RequestedBy)
 	}
-	if uiURL != "" {
-		fmt.Fprintf(&b, "\nReview: %s/artifacts", strings.TrimRight(uiURL, "/"))
+	if link := artifactPageLink(uiURL, round.Review.ArtifactID, round.ProjectID); link != "" {
+		fmt.Fprintf(&b, "\nReview the artifact: [open the artifact](%s).", link)
 	} else {
 		b.WriteString("\nOpen the Temporality UI (Artifacts) to decide.")
 	}

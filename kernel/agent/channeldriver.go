@@ -130,7 +130,9 @@ type OutboundText struct {
 	AgentID        string
 	TimeoutSeconds int
 	TimeoutPolicy  string
-	// AnswerURL is the ready answer link ("" when the UI URL is unset).
+	// AnswerURL deep-links to the run's trace ("" when the UI URL or the run
+	// id is unset) — the ask, its form and the context live there; it never
+	// points at a bare project listing.
 	AnswerURL string
 	// Thread posts this message into an existing conversation thread when
 	// the transport carries threads (Capabilities.Threads); "" = top-level.

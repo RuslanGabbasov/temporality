@@ -18,6 +18,9 @@ export default function SupervisorModel() {
   const [providers, setProviders] = useState<Provider[]>([])
   const [judgeDraft, setJudgeDraft] = useState('')
   const [habDraft, setHabDraft] = useState({ approval: 45, answerBase: 20, readingWpm: 180 })
+  // Строкой, а не числом: пустой ввод = «не задано» (env/дефолт), и не надо
+  // выдумывать sentinel вроде -1.
+  const [intervalDraft, setIntervalDraft] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -39,6 +42,7 @@ export default function SupervisorModel() {
         answerBase: sup.hab.answer_base_seconds,
         readingWpm: sup.hab.reading_wpm,
       })
+      setIntervalDraft(sup.interval_seconds > 0 ? String(sup.interval_seconds) : '')
       setProviders(providersData.providers ?? [])
     } catch (e) { setError(message(e)) }
     finally { setLoading(false) }
@@ -64,9 +68,13 @@ export default function SupervisorModel() {
           answer_base_seconds: Number(habDraft.answerBase) || 20,
           reading_wpm: Number(habDraft.readingWpm) || 180,
         },
+        // Пустое поле = 0 = снять сохранённое значение (env/дефолт снова
+        // вступают в силу); число вне 60..86400 бэкенд отклонит с 422.
+        interval_seconds: Math.trunc(Number(intervalDraft)) || 0,
       })
       setSupervisor(sup)
       setJudgeDraft(sup.judge_model ?? '')
+      setIntervalDraft(sup.interval_seconds > 0 ? String(sup.interval_seconds) : '')
       setSaved(true)
     } catch (e) { setError(message(e)) }
     finally { setBusy(false) }
@@ -107,6 +115,22 @@ export default function SupervisorModel() {
             <TextInput id="hab-answer" labelText={t('quality.hab_answer') ?? 'Answer base, sec'} value={String(habDraft.answerBase)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setHabDraft({ ...habDraft, answerBase: Number(e.target.value) })} />
             <TextInput id="hab-wpm" labelText={t('quality.hab_wpm') ?? 'Reading, wpm'} value={String(habDraft.readingWpm)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setHabDraft({ ...habDraft, readingWpm: Number(e.target.value) })} />
           </div>
+        </section>
+
+        {/* Каденс фоновой лупы (supervisor triage/cases passes): медленный
+            провайдер превратил дефолтные 2 минуты в почти непрерывный фон —
+            теперь это операторская ручка. Пусто = env KERNEL_SUPERVISOR_TRIAGE_INTERVAL,
+            затем дефолт 5 минут. */}
+        <section style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+          <div style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.35rem' }}>{t('quality.interval_title') ?? 'Background passes'}</div>
+          <p style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)', margin: '0 0 0.5rem' }}>{t('quality.interval_hint') ?? ''}</p>
+          <TextInput
+            id="supervisor-interval"
+            labelText={t('quality.interval_label') ?? 'Pass interval, sec'}
+            placeholder={t('quality.interval_placeholder') ?? '300'}
+            value={intervalDraft}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setIntervalDraft(e.target.value.replace(/[^0-9]/g, ''))}
+          />
         </section>
       </div>
 

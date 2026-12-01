@@ -206,3 +206,74 @@ func TestStreamOrCompleteRateLimitFailsFast(t *testing.T) {
 		t.Fatalf("stream requests = %d, want 1", streamReqs)
 	}
 }
+
+// The stand's monster shape: a reasoning model that ignores max_tokens and
+// keeps DRIPPING generated tokens for tens of minutes. Every silence watchdog
+// stays fed — this is generation, not silence — so only a total budget can cut
+// it. completeParsed must wrap the ladder in that budget: the error comes back
+// fast and NAMED, the dead context must not fall into the blocking transport,
+// and the caller (the supervisor pass) moves on and retries next round.
+func TestCompleteParsedBudgetCutsRunawayGeneration(t *testing.T) {
+	var streamReqs, blockReqs int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := make([]byte, 4096)
+		n, _ := r.Body.Read(body)
+		if !strings.Contains(string(body[:n]), `"stream":true`) {
+			blockReqs++
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"{}"},"finish_reason":"stop"}]}`)
+			return
+		}
+		streamReqs++
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher.Flush()
+		// Never finishes, never goes silent: real content deltas keep progress()
+		// fed forever — the watchdogs cannot fire, the budget must.
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(30 * time.Millisecond):
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n")
+				flusher.Flush()
+			}
+		}
+	}))
+	defer server.Close()
+
+	model := llm.New(llm.Config{
+		BaseURL: server.URL, Model: "m", Timeout: 30 * time.Second,
+		// Deliberately LARGER than the budget: if anything fires here, it can
+		// only be the budget — the error identity proves the mechanism.
+		StreamFirstTokenTimeout: 30 * time.Second, StreamIdleTimeout: 30 * time.Second,
+		MaxOutputTokens: 1024,
+	})
+	prevBudget := backgroundModelCallBudget
+	backgroundModelCallBudget = 300 * time.Millisecond
+	defer func() { backgroundModelCallBudget = prevBudget }()
+
+	started := time.Now()
+	_, err := completeParsed(context.Background(), model, []llm.Message{{Role: "user", Content: "judge this case"}}, func(content string) (struct{}, error) {
+		return struct{}{}, fmt.Errorf("model returned invalid JSON")
+	})
+	if err == nil {
+		t.Fatal("expected the budget to cut the runaway stream")
+	}
+	if !strings.Contains(err.Error(), "budget") {
+		t.Fatalf("error must name the budget, got: %v", err)
+	}
+	if blockReqs != 0 {
+		t.Fatalf("a budget-cut stream must not fall back to blocking (blocked calls: %d)", blockReqs)
+	}
+	if streamReqs < 1 {
+		t.Fatalf("stream request never arrived: %d", streamReqs)
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("the budget must fail fast, took %s", elapsed)
+	}
+}
