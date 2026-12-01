@@ -7343,13 +7343,35 @@ func main() {
 				// created only after fire-time authorization succeeds.
 				taskID := "trigger-" + t.ID + "-" + now.Format("20060102-150405")
 				input := agent.RunInput{RunID: taskID + "-" + now.Format("150405"), Project: t.ProjectID, TaskID: taskID, Prompt: cfg.Prompt}
+				input.ActorID = "schedule-" + t.ID
+				emitOutcome := func(kind string, cause error) {
+					data := map[string]any{"trigger_id": t.ID, "trigger_name": t.Name, "source": "schedule"}
+					if cause != nil {
+						data["reason"] = cause.Error()
+					} else {
+						data["run_id"] = input.RunID
+						data["execution_identity_id"] = input.ExecutionIdentityID
+					}
+					item := observation.Event{
+						Schema: observation.Schema, EventID: "trigger/" + agent.EventScope(activities.SourceID, t.ProjectID, input.RunID) + "/" + kind,
+						OccurredAt: time.Now().UTC(),
+						Source:     observation.Source{ID: activities.SourceID, Integration: "temporality-agent-kernel", Version: "0.1"},
+						Context:    observation.Context{Project: t.ProjectID, Run: input.RunID, Task: taskID, Actor: observation.Actor{ID: input.ActorID, Type: "trigger"}},
+						Type:       "trigger." + kind, Data: data,
+					}
+					if err := events.Enqueue(context.Background(), item); err != nil {
+						slog.Error("emit schedule trigger outcome", "trigger", t.ID, "kind", kind, "error", err)
+					}
+				}
 				effectiveAgentID, triggerAgent, aErr := resolveRunAgent(context.Background(), ws, t.ProjectID, t.AgentID)
 				if aErr != nil {
 					slog.Error("resolve trigger agent", "trigger", t.ID, "error", aErr)
+					emitOutcome("rejected", aErr)
 					continue
 				}
 				if cfgErr := applyAgentConfig(context.Background(), ws, triggerAgent, &input); cfgErr != nil {
 					slog.Error("trigger agent has no provider", "trigger", t.ID, "agent", triggerAgent.Name, "error", cfgErr)
+					emitOutcome("rejected", cfgErr)
 					continue
 				}
 				applyProjectModel(context.Background(), ws, t.ProjectID, &input)
@@ -7357,9 +7379,9 @@ func main() {
 				policyErr := applyRunPolicy(context.Background(), ws, costPrices, t.ProjectID, "", t.OrgUnitID, &input)
 				if err := activities.PrepareRun(&input); err != nil {
 					slog.Error("prepare trigger run", "trigger", t.ID, "error", err)
+					emitOutcome("rejected", err)
 					continue
 				}
-				input.ActorID = "schedule-" + t.ID
 				// Fire-time re-authorization (§21): the identity's allowed-lists are
 				// re-checked on every scheduled fire; a revoked permission stops
 				// future runs instead of silently failing mid-workflow.
@@ -7369,11 +7391,13 @@ func main() {
 				}
 				if authErr != nil {
 					slog.Warn("scheduled trigger rejected", "trigger", t.ID, "name", t.Name, "error", authErr)
+					emitOutcome("rejected", authErr)
 					continue
 				}
 				task := &workspace.Task{ID: taskID, ProjectID: t.ProjectID, AgentID: t.AgentID, Title: "Scheduled: " + t.Name, Prompt: cfg.Prompt}
 				if err := ws.CreateTask(context.Background(), task); err != nil {
 					slog.Error("create trigger task", "trigger", t.ID, "error", err)
+					emitOutcome("rejected", err)
 					continue
 				}
 				input.Title = task.Title
@@ -7389,11 +7413,13 @@ func main() {
 				cancelAttempt()
 				if wfErr != nil {
 					slog.Error("start trigger run", "trigger", t.ID, "error", wfErr)
+					emitOutcome("rejected", wfErr)
 					continue
 				}
 				wsRun := &workspace.Run{ID: input.RunID, TaskID: taskID, ProjectID: t.ProjectID, AgentID: effectiveAgentID, AgentVersion: input.AgentVersion, RunID: input.RunID, Status: "started", Model: input.Model, ExecContext: runExecContext(context.Background(), &input, effectiveAgentID, controlplane.RoleNone)}
 				wsRun.ExecContext["execution_identity_id"] = identityID
 				_ = ws.CreateRun(context.Background(), wsRun)
+				emitOutcome("accepted", nil)
 				slog.Info("scheduled trigger fired", "trigger", t.ID, "name", t.Name, "run", input.RunID)
 			}
 		}

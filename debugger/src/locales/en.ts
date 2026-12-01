@@ -1,5 +1,9 @@
 /** English messages. Keep keys in sync with the other locales (see locales.test.ts). */
 export const en: Record<string, string> = {
+    'modal.unsaved_title': 'Discard unsaved changes?',
+    'modal.unsaved_body': 'Your changes have not been saved. Closing this window will discard them.',
+    'modal.discard': 'Discard changes',
+    'modal.keep_editing': 'Keep editing',
     // Navigation
     'nav.timeline': 'Timeline',
     'nav.workspace': 'Workspace',
@@ -1981,6 +1985,11 @@ export const en: Record<string, string> = {
     'skills.draft': 'draft',
     'skills.enabled_hint': 'Disabled skills are never served to agents',
     'skills.pending_count': '{{count}} pending',
+    'skills.filter_evolution': 'Evolution',
+    'skills.filter_evolution_all': 'Evolution — all',
+    'skills.filter_evolution_pending': 'With proposals',
+    'skills.filter_evolution_none': 'Without proposals',
+    'skills.filter_empty': 'No skills match the filters.',
     'skills.pending_hint': '{{count}} agent proposal(s) awaiting review, newest {{version}} — open the Evolution tab to read and apply',
     'skills.proposed': 'proposed',
     'skills.apply': 'Apply',
@@ -2616,11 +2625,13 @@ export const en: Record<string, string> = {
     'triggers.execution_identity': 'Execution identity',
     'triggers.no_identity': 'Without identity (not recommended)',
     'triggers.identity_helper': 'The permissions the fired run acts under: agents, MCP servers, providers and projects it may touch. Without an identity the run is not permission-scoped.',
-    'triggers.deliveries_title': 'Recent webhook deliveries',
+    'triggers.deliveries_title': 'Trigger history',
+    'triggers.history_source': 'Trigger source',
+    'triggers.history_all': 'All',
     'triggers.delivery_accepted': 'started',
     'triggers.delivery_duplicate': 'duplicate',
     'triggers.delivery_rejected': 'rejected',
-    'triggers.delivery_empty': 'No deliveries yet: fired webhooks will appear here.',
+    'triggers.delivery_empty': 'No matching trigger outcomes in the latest 100 records.',
     'triggers.open_run': 'Open run →',
 
     // Projects

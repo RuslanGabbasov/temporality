@@ -19,6 +19,7 @@ import RichDiff from './RichDiff'
 import SkillManifestDiff, { previousVersion } from './SkillManifestDiff'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
+import { useUnsavedChanges } from './useUnsavedChanges'
 import { useConfirm } from './ConfirmDialog'
 import { useOrgUnits, OrgUnitSelect, OrgBadge, type OrgUnitsState } from './orgUnits'
 import Markdown from './Markdown'
@@ -103,8 +104,13 @@ export default function Skills() {
   const [wizardError, setWizardError] = useState('')
   const [draftQuestions, setDraftQuestions] = useState<SkillDraftQuestion[]>([])
   const [answers, setAnswers] = useState<Record<string, string>>({})
+  const { requestClose: closeForm, dialog: unsavedDialog } = useUnsavedChanges(
+    showForm, { form, formEnabled, answers },
+    () => { setShowForm(false); setEditing(null) },
+  )
   const [provenance, setProvenance] = useState<Record<string, SectionProvenance>>({})
   const [filter, setFilter] = useState('')
+  const [evolutionFilter, setEvolutionFilter] = useState('')
   // agentskills.io import (folder/archive → parsed draft): importWarnings ride
   // along into the edit form so the user sees what the importer dropped.
   const [importBusy, setImportBusy] = useState(false)
@@ -193,7 +199,11 @@ export default function Skills() {
     } catch { /* malformed handoff — ignore */ }
   }, [])
 
-  const visibleSkills = skills.filter((s) => matchesFilter(filter, s.name, s.id, s.description))
+  const visibleSkills = skills.filter((s) => {
+    const hasPending = (s.pending_drafts ?? 0) > 0
+    return matchesFilter(filter, s.name, s.id, s.description)
+      && (evolutionFilter === '' || (evolutionFilter === 'pending' ? hasPending : !hasPending))
+  })
 
   // Autosuggest values for the manifest editor: tools from builtins + MCP,
   // capabilities collected from existing skills, mcp from server names,
@@ -590,7 +600,15 @@ export default function Skills() {
           <div style={{ position: 'sticky', top: '3rem', maxHeight: 'calc(100vh - 4rem)', overflowY: 'auto' }}>
             <div style={{ position: 'sticky', top: 0, background: 'var(--tm-bg)', zIndex: 1, paddingBottom: '0.25rem' }}>
               <ListFilter value={filter} onChange={setFilter} placeholder={t('common.filter_skills') ?? 'Filter skills…'} />
+              <label className="toolbar-select" style={{ display: 'flex', marginBottom: '0.5rem' }}>
+                <select aria-label={t('skills.filter_evolution')} value={evolutionFilter} onChange={(e) => setEvolutionFilter(e.target.value)} style={{ width: '100%' }}>
+                  <option value="">{t('skills.filter_evolution_all')}</option>
+                  <option value="pending">{t('skills.filter_evolution_pending')}</option>
+                  <option value="none">{t('skills.filter_evolution_none')}</option>
+                </select>
+              </label>
             </div>
+            {visibleSkills.length === 0 && <p style={{ color: 'var(--tm-text-3)' }}>{t('skills.filter_empty')}</p>}
             {visibleSkills.map((skill) => (
               <Tile
                 key={skill.id}
@@ -1104,7 +1122,7 @@ export default function Skills() {
 
       {/* Create/Edit form (prefilled by the agent after the wizard) */}
       {showForm && (
-        <AppModal onClose={() => { setShowForm(false); setEditing(null) }} panelClassName="tabbed" panelStyle={{ width: 'min(960px, calc(100vw - 2rem))', maxHeight: '85vh', minHeight: '480px' }}>
+        <AppModal onClose={() => void closeForm()} panelClassName="tabbed" panelStyle={{ width: 'min(960px, calc(100vw - 2rem))', maxHeight: '85vh', minHeight: '480px' }}>
             <SkillFormFields
               form={form}
               setForm={setForm}
@@ -1118,7 +1136,7 @@ export default function Skills() {
               validation={validation}
               onValidate={() => void validate()}
               onSave={() => void save()}
-              onCancel={() => { setShowForm(false); setEditing(null) }}
+              onCancel={() => void closeForm()}
               questions={draftQuestions}
               answers={answers}
               setAnswers={setAnswers}
@@ -1138,6 +1156,7 @@ export default function Skills() {
       )}
 
       {loading && <PageLoading />}
+      {unsavedDialog}
     </div>
   )
 }

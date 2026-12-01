@@ -22,6 +22,7 @@ import { shortTime } from './eventSummary'
 import { TimeHint, fullDateTime, briefDateTime } from './timeHint'
 import ListFilter from './ListFilter'
 import AppModal from './Modal'
+import { useUnsavedChanges } from './useUnsavedChanges'
 import { FloatingComboBox } from './FloatingComboBox'
 import { useConfirm } from './ConfirmDialog'
 import { useOrgUnits, OrgUnitSelect, OrgBadge } from './orgUnits'
@@ -144,6 +145,11 @@ export default function Artifacts({ project }: { project?: string }) {
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState<Artifact | null>(null)
   const [form, setForm] = useState<ArtifactForm>({})
+  const [createTagDraft, setCreateTagDraft] = useState('')
+  const { requestClose: closeForm, dialog: unsavedFormDialog } = useUnsavedChanges(
+    showForm, { form, createTagDraft },
+    () => { setShowForm(false); setEditing(null) },
+  )
   const [filter, setFilter] = useState('')
   const [providerFilter, setProviderFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -301,6 +307,10 @@ export default function Artifacts({ project }: { project?: string }) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsDraft, setSettingsDraft] = useState<ArtifactForm>({})
   const [sagaTouched, setSagaTouched] = useState(false)
+  const { requestClose: closeSettings, dialog: unsavedSettingsDialog } = useUnsavedChanges(
+    settingsOpen, settingsDraft,
+    () => { setSettingsOpen(false); setTagDraft('') },
+  )
 
   const openSettings = useCallback((a: Artifact) => {
     setSettingsDraft({
@@ -876,6 +886,7 @@ export default function Artifacts({ project }: { project?: string }) {
   }
 
   const startCreate = () => {
+    setCreateTagDraft('')
     setForm({ id: '', title: '', description: '', provider: 'builtin', content: '', mime_type: '', kind: 'reference', tags: [] })
     setEditing(null)
     setShowForm(true)
@@ -993,6 +1004,7 @@ export default function Artifacts({ project }: { project?: string }) {
       if ((settingsDraft.provider ?? 'builtin') === 'builtin') payload.mime_type = settingsDraft.mime_type ?? ''
       const updated = await workspaceApi.updateArtifact(selected.id, payload)
       setArtifacts((current) => current.map((a) => (a.id === selected.id ? { ...updated, content: a.content } : a)))
+      setSettingsOpen(false)
     } catch (f) { setError(message(f)) }
     finally { setSettingsBusy(false) }
   }
@@ -2356,7 +2368,7 @@ export default function Artifacts({ project }: { project?: string }) {
       </div>
 
       {showForm && (
-        <AppModal onClose={() => { setShowForm(false); setEditing(null) }} panelStyle={{ width: '560px' }}>
+        <AppModal onClose={() => void closeForm()} panelStyle={{ width: '560px' }}>
           <Heading>{t('artifacts.new') ?? 'New Artifact'}</Heading>
           <Stack gap={3}>
             <TextInput
@@ -2442,6 +2454,8 @@ export default function Artifacts({ project }: { project?: string }) {
                 ))}
                 <input
                   id="artifact-tags"
+                  value={createTagDraft}
+                  onChange={(e) => setCreateTagDraft(e.target.value)}
                   placeholder={t('artifacts.tags_placeholder') ?? 'Add a tag and press Enter…'}
                   onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
                     if (e.key !== 'Enter') return
@@ -2449,7 +2463,7 @@ export default function Artifacts({ project }: { project?: string }) {
                     const raw = e.currentTarget.value.trim().toLowerCase()
                     if (!raw) return
                     if (!(form.tags ?? []).includes(raw)) setForm({ ...form, tags: [...(form.tags ?? []), raw] })
-                    e.currentTarget.value = ''
+                    setCreateTagDraft('')
                   }}
                   style={{ flex: 1, minWidth: '9rem', border: 0, outline: 0, background: 'transparent', color: 'inherit', fontSize: '0.85rem', padding: '0.2rem 0' }}
                 />
@@ -2477,14 +2491,14 @@ export default function Artifacts({ project }: { project?: string }) {
             )}
             <div className="form-actions">
               <Button onClick={() => void save()} disabled={busy || !form.title?.trim() || (!editing && !form.id?.trim()) || ((form.provider ?? 'builtin') === 'url' && !form.external_ref?.trim())}>{t('action.save') ?? 'Save'}</Button>
-              <Button kind="secondary" onClick={() => { setShowForm(false); setEditing(null) }}>{t('action.cancel') ?? 'Cancel'}</Button>
+              <Button kind="secondary" onClick={() => void closeForm()}>{t('action.cancel') ?? 'Cancel'}</Button>
             </div>
           </Stack>
         </AppModal>
       )}
 
       {settingsOpen && selected && (
-        <AppModal onClose={() => { setSettingsOpen(false); setTagDraft('') }} panelStyle={{ width: '560px' }}>
+        <AppModal onClose={() => void closeSettings()} panelStyle={{ width: '560px' }}>
           <Heading>{t('artifacts.settings_title', { name: selected.title }) ?? `Атрибуты: ${selected.title}`}</Heading>
           {/* Version-free attributes only: the body and its mime sibling live
               on the Document tab; tags are edited right on the card. org_unit
@@ -2564,8 +2578,8 @@ export default function Artifacts({ project }: { project?: string }) {
               </p>
             )}
             <div className="form-actions">
-              <Button disabled={settingsBusy || !(settingsDraft.title ?? '').trim()} onClick={async () => { await saveSettings(); setSettingsOpen(false) }}>{t('action.save') ?? 'Save'}</Button>
-              <Button kind="secondary" disabled={settingsBusy} onClick={() => setSettingsOpen(false)}>{t('action.cancel') ?? 'Cancel'}</Button>
+              <Button disabled={settingsBusy || !(settingsDraft.title ?? '').trim()} onClick={() => void saveSettings()}>{t('action.save') ?? 'Save'}</Button>
+              <Button kind="secondary" disabled={settingsBusy} onClick={() => void closeSettings()}>{t('action.cancel') ?? 'Cancel'}</Button>
             </div>
           </Stack>
         </AppModal>
@@ -2669,6 +2683,8 @@ export default function Artifacts({ project }: { project?: string }) {
 
       {/* Inline workspace file preview (file-path links in the artifact body) */}
       {fileViewer && <MediaViewer payload={fileViewer} onClose={closeFileViewer} project={project} />}
+      {unsavedFormDialog}
+      {unsavedSettingsDialog}
     </div>
   )
 }

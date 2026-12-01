@@ -1,5 +1,9 @@
 /** Russian messages. Keep keys in sync with the other locales (see locales.test.ts). */
 export const ru: Record<string, string> = {
+    'modal.unsaved_title': 'Отменить несохранённые изменения?',
+    'modal.unsaved_body': 'Изменения не сохранены. Если закрыть окно, они будут потеряны.',
+    'modal.discard': 'Отменить изменения',
+    'modal.keep_editing': 'Продолжить редактирование',
     // Navigation
     'nav.timeline': 'Таймлайн',
     'nav.workspace': 'Главная',
@@ -1981,6 +1985,11 @@ export const ru: Record<string, string> = {
     'skills.draft': 'черновик',
     'skills.enabled_hint': 'Выключенные скилы не отдаются агентам',
     'skills.pending_count': '{{count}} предложений',
+    'skills.filter_evolution': 'Эволюция',
+    'skills.filter_evolution_all': 'Эволюция — все',
+    'skills.filter_evolution_pending': 'Есть предложения',
+    'skills.filter_evolution_none': 'Нет предложений',
+    'skills.filter_empty': 'Нет навыков, соответствующих фильтрам.',
     'skills.pending_hint': '{{count}} предложений агентов ждут ревью, новейшая {{version}} — откройте вкладку «Эволюция», чтобы прочитать и утвердить',
     'skills.proposed': 'предложена',
     'skills.apply': 'Применить',
@@ -2616,11 +2625,13 @@ export const ru: Record<string, string> = {
     'triggers.execution_identity': 'Идентификатор исполнения',
     'triggers.no_identity': 'Без идентификатора (не рекомендуется)',
     'triggers.identity_helper': 'Права, с которыми работает запуск: агенты, MCP-серверы, провайдеры и проекты, которые он может затрагивать. Без идентификатора запуск не ограничен правами.',
-    'triggers.deliveries_title': 'Последние вызовы вебхуков',
+    'triggers.deliveries_title': 'История срабатываний',
+    'triggers.history_source': 'Источник срабатывания',
+    'triggers.history_all': 'Все',
     'triggers.delivery_accepted': 'запущено',
     'triggers.delivery_duplicate': 'дубль',
     'triggers.delivery_rejected': 'отклонено',
-    'triggers.delivery_empty': 'Вызовов пока не было: сработавшие вебхуки появятся здесь.',
+    'triggers.delivery_empty': 'В последних 100 записях нет срабатываний выбранного типа.',
     'triggers.open_run': 'Открыть запуск →',
 
     // Projects

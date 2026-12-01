@@ -44,6 +44,7 @@ import {
 } from './kernelApi'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
+import { useUnsavedChanges } from './useUnsavedChanges'
 import { useConfirm } from './ConfirmDialog'
 import {
   workspaceApi,
@@ -882,6 +883,11 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
   const egressLevel = egressLevelOverride
     ?? (form.network_access ? 'public' : (form.egress_allowlist ?? []).length > 0 ? 'allowlist' : 'off')
 
+  const { requestClose: closeForm, dialog: unsavedDialog } = useUnsavedChanges(
+    showForm, { form, formEnabled, egressDraft, egressLevel, answers },
+    () => { setShowForm(false); setEditing(null); setPromptPreview(null) },
+  )
+
   return (
     <div data-learn="page.agent-config" style={{ padding: '1rem' }}>
       {confirmDialogNode}
@@ -1649,7 +1655,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
 
       {/* Edit/Create modal */}
       {showForm && (
-        <AppModal onClose={() => { setShowForm(false); setEditing(null); setPromptPreview(null) }} panelClassName="tabbed" panelStyle={{ width: '760px', maxWidth: 'calc(100vw - 2rem)', maxHeight: '85vh', minHeight: '480px' }}>
+        <AppModal onClose={() => void closeForm()} panelClassName="tabbed" panelStyle={{ width: '760px', maxWidth: 'calc(100vw - 2rem)', maxHeight: '85vh', minHeight: '480px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
               <Heading>{editing ? (t('agents.edit_agent') ?? 'Edit Agent') : (t('agents.new_agent') ?? 'New Agent')}</Heading>
               {editing?.definition_version ? <Tag type="purple" size="sm">{t('agents.def_version', { count: String(editing.definition_version) }) ?? `Definition v${editing.definition_version}`}</Tag> : null}
@@ -2169,7 +2175,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
               <div style={{ marginRight: 'auto', display: 'flex', alignItems: 'center' }} title={t('agents.enabled_hint') ?? 'Disabled agents cannot start new runs'}>
                 <Toggle id="agent-form-enabled" labelText="" hideLabel aria-label={t('agents.enabled_hint') ?? 'Enabled'} labelA={t('common.off') ?? 'Off'} labelB={t('common.on') ?? 'On'} toggled={formEnabled} onToggle={(v: boolean) => setFormEnabled(v)} size="sm" />
               </div>
-              <Button kind="secondary" onClick={() => { setShowForm(false); setEditing(null); setPromptPreview(null) }}>{t('action.cancel') ?? 'Cancel'}</Button>
+              <Button kind="secondary" onClick={() => void closeForm()}>{t('action.cancel') ?? 'Cancel'}</Button>
               <Button onClick={() => void saveAgent()}>{editing ? (t('action.save') ?? 'Save') : (t('action.create') ?? 'Create')}</Button>
             </div>
             </>
@@ -2257,6 +2263,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
             </div>
         </AppModal>
       )}
+      {unsavedDialog}
     </div>
   )
 }
