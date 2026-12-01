@@ -212,7 +212,12 @@ func findWebTurnResponse(ctx context.Context, store webTurnStore, conversationID
 	}
 	for i := len(following) - 1; i >= 0; i-- {
 		candidate := following[i]
-		if candidate.ParentMessageID == messageID && candidate.SenderType == "agent" && candidate.Source == "workspace_chat_response" {
+		// Любой agent-ребёнок считается ответом — без фильтра по source:
+		// ответ, перенесённый transcript-синком из рана, приезжает с source
+		// "workspace_chat" и run-идентичностью только в metadata (30.11 фильтр
+		// его не узнал, recovery-скан перезапустил ход и дописал фантомное
+		// сообщение). Семантика повторяет duplicate-путь POST /messages.
+		if candidate.ParentMessageID == messageID && candidate.SenderType == "agent" {
 			return candidate, true
 		}
 	}

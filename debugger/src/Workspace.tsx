@@ -914,7 +914,13 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         // project as the best available attribution.
         const projectId = c.projectId ?? (c.syncedFromServer ? '' : project)
         if (!projectId) continue
-        const transcript = c.messages.map((m) => ({
+        // Осиротевшая заглушка direct-хода (assistant, status running, без
+        // runId) — мусор от упавшей отправки старого кода: пушить её нельзя,
+        // каждый пуш снова взводил вечный спиннер после восстановления.
+        // Живая заглушка пересоздаётся стримом, durable-ответ приходит
+        // уже со статусом completed — фильтр живым ходам не мешает.
+        const pushable = c.messages.filter((m) => !(m.role === 'assistant' && m.status === 'running' && !m.runId))
+        const transcript = pushable.map((m) => ({
           id: m.id, role: m.role, content: m.content, at: m.timestamp,
           addenda: m.addenda ?? [], attachments: m.attachments ?? [],
           // Live-run identity: without these a restored transcript (another
@@ -969,9 +975,19 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             id: typeof m.id === 'string' ? m.id : undefined,
             role: m.role, content: m.content ?? '', timestamp: new Date(m.at ?? chat.updated_at),
             addenda: m.addenda ?? [], attachments: m.attachments ?? [],
-            runId: typeof m.runId === 'string' ? m.runId : undefined,
+            runId: typeof m.runId === 'string' && m.runId ? m.runId : undefined,
             status: typeof m.status === 'string' ? m.status : undefined,
-          }))
+          })).flatMap((m) => {
+            // Осиротевшая заглушка direct-хода (running без runId): хилеры
+            // требуют runId, заглушка навсегда крутила спиннер чата в списке.
+            // Видимый текст сохраняем как failed (рендерится обычным
+            // сообщением — плашки и кнопки завязаны на runId), пустую
+            // заглушку выбрасываем целиком.
+            if (m.role === 'assistant' && m.status === 'running' && !m.runId) {
+              return m.content.trim() ? [{ ...m, status: 'failed' }] : []
+            }
+            return [m]
+          })
           if (messages.length === 0) continue
           next.push({
             id: chat.id, title: chat.title || 'Chat', messages,
@@ -2228,7 +2244,12 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
       if (!dispatchTask) {
         const projectId = updatedConv.projectId ?? project
         if (!updatedConv.agentId) throw new Error('Choose a lead agent before starting a conversation.')
-        const transcript = (conversation: Conversation) => conversation.messages.map((m) => ({
+        // Тот же фильтр осиротевших заглушек, что и в дебаунс-пуше: отправка
+        // здесь пишет транскрипт ДО POST — заглушка ещё не создана, но фильтр
+        // страхует ретрай и промежуточные вызовы на живом ходе.
+        const transcript = (conversation: Conversation) => conversation.messages
+          .filter((m) => !(m.role === 'assistant' && m.status === 'running' && !m.runId))
+          .map((m) => ({
           id: m.id, role: m.role, content: m.content, at: m.timestamp,
           addenda: m.addenda ?? [], attachments: m.attachments ?? [],
           runId: m.runId, status: m.status,
