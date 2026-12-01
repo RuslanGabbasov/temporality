@@ -211,6 +211,69 @@ interface Conversation {
   syncedFromServer?: boolean
 }
 
+type DurableChatMessage = Awaited<ReturnType<typeof workspaceApi.getConversationMessages>>['messages'][number]
+
+interface ConversationMessageCursor {
+  afterSequence: number
+  parentSourceIDs: Map<string, string>
+}
+
+// Commit the cursor only after every page succeeds, so a failed request can
+// retry the same batch. Keep only human ID aliases across batches, not history.
+export async function readConversationMessageUpdates(
+  cursor: ConversationMessageCursor,
+  readPage: (afterSequence: number, limit: number) => Promise<{ messages: DurableChatMessage[] }>,
+): Promise<DurableChatMessage[]> {
+  const updates: DurableChatMessage[] = []
+  let after = cursor.afterSequence
+  for (;;) {
+    const page = await readPage(after, 100)
+    if (page.messages.length === 0) break
+    const lastSequence = page.messages[page.messages.length - 1].sequence
+    if (lastSequence <= after) break
+    updates.push(...page.messages)
+    after = lastSequence
+    if (page.messages.length < 100) break
+  }
+  for (const message of updates) {
+    if (message.sender_type === 'human') {
+      cursor.parentSourceIDs.set(message.id, message.source_message_id ?? message.id)
+    }
+  }
+  cursor.afterSequence = after
+  return updates
+}
+
+// Direct answers are durable independently of the UI transcript. Recover them
+// after navigation/reload without repeating the model call or dropping local work.
+export function recoverDirectAnswers(messages: ChatMessage[], durable: DurableChatMessage[], parentSourceIDs?: ReadonlyMap<string, string>): ChatMessage[] {
+  let next = messages
+  for (const response of durable) {
+    if (response.sender_type !== 'agent' || response.source !== 'workspace_chat_response') continue
+    const text = typeof response.content === 'string' ? response.content : response.content.text ?? ''
+    if (!text.trim() || next.some(m => m.id === response.id)) continue
+    const parent = durable.find(m => m.id === response.parent_message_id && m.sender_type === 'human')
+    const parentID = response.parent_message_id
+    if (!parentID) continue
+    const sourceID = parent?.source_message_id ?? parentSourceIDs?.get(parentID)
+    const parentIndex = next.findIndex(m => m.role === 'user' && (m.id === parentID || (sourceID !== undefined && m.id === sourceID)))
+    if (parentIndex < 0) continue
+    if (next === messages) next = [...messages]
+    next[parentIndex] = { ...next[parentIndex], sendError: undefined }
+    let index = parentIndex + 1
+    while (index < next.length && next[index].role !== 'user') {
+      if (next[index].role === 'assistant' && next[index].status === 'running' && !next[index].runId) break
+      index++
+    }
+    const placeholder = next[index]?.role === 'assistant' && next[index].status === 'running' && !next[index].runId
+    next.splice(index, placeholder ? 1 : 0, {
+      id: response.id, role: 'assistant', content: text, status: 'completed',
+      timestamp: new Date(response.created_at ?? next[parentIndex].timestamp),
+    })
+  }
+  return next
+}
+
 const STORAGE_KEY = 'temporality_chats'
 
 // linkifyWorkspacePaths is a full regex pass over the message text; the
@@ -760,8 +823,49 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   const sendingRef = useRef(false)
   // Live token streams (ephemeral /runs/{id}/tokens SSE), one per conversation.
   const tokenStreamRef = useRef<Map<string, EventSource>>(new Map())
+  const conversationMessageCursors = useRef(new Map<string, ConversationMessageCursor>())
 
   const activeConv = conversations.find((c) => c.id === activeConvId) ?? null
+
+  useEffect(() => {
+    if (!activeConvId || loading) return
+    let cursor = conversationMessageCursors.current.get(activeConvId)
+    if (!cursor) {
+      cursor = { afterSequence: 0, parentSourceIDs: new Map() }
+      conversationMessageCursors.current.set(activeConvId, cursor)
+    }
+    const messageCursor = cursor
+    let alive = true
+    let refreshing = false
+    const refresh = async () => {
+      if (refreshing || document.visibilityState !== 'visible') return
+      refreshing = true
+      try {
+        const durable = await readConversationMessageUpdates(messageCursor, async (after, limit) => {
+          const page = await workspaceApi.getConversationMessages(activeConvId, after, limit)
+          // A cancelled effect must not advance the shared cursor and hide
+          // unread messages from the next selection or send completion.
+          if (!alive) throw new Error('Conversation polling stopped')
+          return page
+        })
+        if (!alive || durable.length === 0) return
+        setConversations(prev => prev.map(c => {
+          if (c.id !== activeConvId) return c
+          const messages = recoverDirectAnswers(c.messages, durable, messageCursor.parentSourceIDs)
+          return messages === c.messages ? c : { ...c, messages }
+        }))
+      } catch { /* Keep the local transcript while the server is unavailable. */ }
+      finally { refreshing = false }
+    }
+    void refresh()
+    const timer = window.setInterval(() => { void refresh() }, 5000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [activeConvId, loading])
 
   // Header task chips follow the open conversation; each conversation keeps
   // its own cached list so switching back doesn't flash empty.
@@ -905,11 +1009,22 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   // cache, but a browser wipe (or a second device) restores from here.
   // Push is debounced: conversations change on every streamed token batch.
   const chatSyncTimer = useRef<number | null>(null)
+  const chatSyncSnapshots = useRef(new Map(conversations.map(c => [c.id, c])))
   useEffect(() => {
     if (!project || conversations.length === 0) return
     if (chatSyncTimer.current) window.clearTimeout(chatSyncTimer.current)
     chatSyncTimer.current = window.setTimeout(() => {
       for (const c of conversations) {
+        const previous = chatSyncSnapshots.current.get(c.id)
+        if (!previous && c.syncedFromServer) {
+          chatSyncSnapshots.current.set(c.id, c)
+          continue
+        }
+        // Changing one chat must not publish stale copies of every other chat
+        // loaded by this tab. Restoring metadata alone is not a transcript edit.
+        if (previous && previous.messages === c.messages && previous.title === c.title
+          && previous.agentId === c.agentId && previous.taskId === c.taskId
+          && previous.projectId === c.projectId) continue
         // Each chat pushes its OWN project, never the selector: this loop
         // walks every stored conversation across projects, and keying the
         // payload to the selected project re-attributed them all on every
@@ -935,10 +1050,13 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           // «was still executing when this copy was pushed».
           runId: m.runId, status: m.status,
         }))
+        chatSyncSnapshots.current.set(c.id, c)
         workspaceApi.putServerChat(c.id, {
           project_id: projectId, agent_id: c.agentId ?? '', task_id: c.taskId ?? '',
           title: c.title || 'Untitled', transcript,
-        }).catch(() => { /* server sync is best-effort; localStorage stays the cache */ })
+        }).catch(() => {
+          if (chatSyncSnapshots.current.get(c.id) === c) chatSyncSnapshots.current.delete(c.id)
+        })
       }
     }, 2000)
     return () => { if (chatSyncTimer.current) window.clearTimeout(chatSyncTimer.current) }
@@ -2243,13 +2361,28 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     let directStream: EventSource | null = null
     let directAssistantID: string | null = null
     try {
+      const projectId = updatedConv.projectId ?? project
+      if (!updatedConv.agentId) throw new Error('Choose a lead agent before starting a conversation.')
+      // Routing needs a durable conversation even before the first debounced
+      // transcript sync. A concurrent sync may create it between GET and POST.
+      try {
+        await workspaceApi.getConversation(updatedConv.id)
+      } catch (f) {
+        if (!(f instanceof ApiError && f.status === 404)) throw f
+        try {
+          await workspaceApi.createConversation({
+            id: updatedConv.id, agent_id: updatedConv.agentId, project_id: projectId,
+            title: updatedConv.title || 'Untitled',
+          })
+        } catch (createError) {
+          if (!(createError instanceof ApiError && createError.status === 409)) throw createError
+        }
+      }
       const route = await workspaceApi.routeConversationMessage(updatedConv.id, {
         text: content, has_attachments: sentAttachments.length > 0,
       })
       const dispatchTask = route.execution === 'agent_execution' || route.execution === 'delegated_execution'
       if (!dispatchTask) {
-        const projectId = updatedConv.projectId ?? project
-        if (!updatedConv.agentId) throw new Error('Choose a lead agent before starting a conversation.')
         // Тот же фильтр осиротевших заглушек, что и в дебаунс-пуше: отправка
         // здесь пишет транскрипт ДО POST — заглушка ещё не создана, но фильтр
         // страхует ретрай и промежуточные вызовы на живом ходе.
@@ -2267,19 +2400,6 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           project_id: projectId, agent_id: updatedConv.agentId, task_id: updatedConv.taskId ?? '',
           title: updatedConv.title || 'Untitled', transcript: transcript(updatedConv),
         })
-        try {
-          await workspaceApi.getConversation(updatedConv.id)
-        } catch (f) {
-          if (!(f instanceof ApiError && f.status === 404)) throw f
-          try {
-            await workspaceApi.createConversation({
-              id: updatedConv.id, agent_id: updatedConv.agentId, project_id: projectId,
-              title: updatedConv.title || 'Untitled',
-            })
-          } catch (createError) {
-            if (!(createError instanceof ApiError && createError.status === 409)) throw createError
-          }
-        }
         directAssistantID = randomUUID()
         const assistantPlaceholder: ChatMessage = {
           id: directAssistantID, role: 'assistant', content: '', timestamp: new Date(), status: 'running',
@@ -2293,7 +2413,10 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         const result = await workspaceApi.postConversationMessage(updatedConv.id, {
           id: userMsg.id!, content: { text: content }, attachments: sendAttachments,
         })
-        const directSequence = result.message?.sequence ?? 0
+        // Legacy transcript import can replace the client UUID with a stable
+        // server ID. Both SSE and parent_message_id use that returned ID.
+        const directMessageID = result.message.id
+        const directSequence = result.message.sequence
         if (result.response?.id) {
           // Duplicate-recovery fast path: durable-ответ уже был — рендерим сразу.
           const responseBody = result.response.content
@@ -2316,7 +2439,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         }
         const token = localStorage.getItem('temporality_token') ?? ''
         const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : ''
-        directStream = new EventSource(`/kernel-api/v1/conversations/${encodeURIComponent(updatedConv.id)}/messages/${encodeURIComponent(userMsg.id!)}/stream${tokenQuery}`)
+        directStream = new EventSource(`/kernel-api/v1/conversations/${encodeURIComponent(updatedConv.id)}/messages/${encodeURIComponent(directMessageID)}/stream${tokenQuery}`)
         const applyStreamText = (text: string, snapshot: boolean) => {
           setConversations((prev) => prev.map((c) => c.id !== updatedConv.id ? c : ({
             ...c,
@@ -2361,7 +2484,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             try {
               const afterSeq = Math.max(0, directSequence - 2)
               const page = await workspaceApi.getConversationMessages(updatedConv.id, afterSeq, 50)
-              const found = page.messages.find((m) => m.parent_message_id === userMsg.id && m.sender_type === 'agent')
+              const found = page.messages.find((m) => m.parent_message_id === directMessageID && m.sender_type === 'agent')
               if (found) {
                 const body = found.content
                 const text = typeof body === 'string' ? body : body?.text ?? ''

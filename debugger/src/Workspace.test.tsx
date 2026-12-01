@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity } from './Workspace'
+import { describe, expect, it, vi } from 'vitest'
+import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity, recoverDirectAnswers, readConversationMessageUpdates } from './Workspace'
 import { pluralT } from './i18n'
 import { en } from './locales/en'
 import { ru } from './locales/ru'
@@ -17,6 +17,84 @@ function translator(messages: Record<string, string>) {
 
 const enT = translator(en)
 const ruT = translator(ru)
+
+describe('readConversationMessageUpdates', () => {
+  const human = (sequence: number) => ({ id: `server-${sequence}`, source_message_id: `client-${sequence}`, sequence, sender_type: 'human', status: 'completed', content: { text: 'Question' } })
+  const cursor = () => ({ afterSequence: 0, parentSourceIDs: new Map<string, string>() })
+
+  it('paginates once, then polls after the last sequence and restores a response to an earlier parent', async () => {
+    const state = cursor()
+    const read = vi.fn()
+      .mockResolvedValueOnce({ messages: Array.from({ length: 100 }, (_, i) => human(i + 1)) })
+      .mockResolvedValueOnce({ messages: [human(101)] })
+      .mockResolvedValueOnce({ messages: [{ id: 'answer', parent_message_id: 'server-1', sequence: 102, sender_type: 'agent', source: 'workspace_chat_response', status: 'persisted', content: { text: 'Answer' } }] })
+      .mockResolvedValueOnce({ messages: [] })
+    expect(await readConversationMessageUpdates(state, read)).toHaveLength(101)
+    const updates = await readConversationMessageUpdates(state, read)
+    const local = [{ id: 'client-1', role: 'user' as const, content: 'Question', timestamp: new Date() }]
+    expect(recoverDirectAnswers(local, updates, state.parentSourceIDs).map(m => m.id)).toEqual(['client-1', 'answer'])
+    expect(await readConversationMessageUpdates(state, read)).toEqual([])
+    expect(read.mock.calls).toEqual([[0, 100], [100, 100], [101, 100], [102, 100]])
+    expect(state.afterSequence).toBe(102)
+  })
+
+  it('does not advance the cursor or aliases when a later page fails, allowing a complete retry', async () => {
+    const state = cursor()
+    const firstPage = { messages: Array.from({ length: 100 }, (_, i) => human(i + 1)) }
+    const read = vi.fn().mockResolvedValueOnce(firstPage).mockRejectedValueOnce(new Error('network error'))
+    await expect(readConversationMessageUpdates(state, read)).rejects.toThrow('network error')
+    expect(state.afterSequence).toBe(0)
+    expect(state.parentSourceIDs.size).toBe(0)
+    read.mockResolvedValueOnce(firstPage).mockResolvedValueOnce({ messages: [] })
+    expect(await readConversationMessageUpdates(state, read)).toHaveLength(100)
+    expect(read.mock.calls).toEqual([[0, 100], [100, 100], [0, 100], [100, 100]])
+  })
+
+  it('keeps independent cursors when switching conversations', async () => {
+    const first = cursor()
+    const second = cursor()
+    const read = vi.fn().mockResolvedValueOnce({ messages: [human(7)] })
+      .mockResolvedValueOnce({ messages: [human(3)] }).mockResolvedValueOnce({ messages: [] })
+    await readConversationMessageUpdates(first, read)
+    await readConversationMessageUpdates(second, read)
+    await readConversationMessageUpdates(first, read)
+    expect(read.mock.calls).toEqual([[0, 100], [0, 100], [7, 100]])
+    expect(second.afterSequence).toBe(3)
+  })
+})
+
+describe('recoverDirectAnswers', () => {
+  const user = { id: 'client-id', role: 'user' as const, content: 'A / B / C?', timestamp: new Date('2026-12-01T10:00:00Z'), sendError: 'not found' }
+  const durable = [
+    { id: 'server-id', source_message_id: user.id, sequence: 1, sender_type: 'human', status: 'completed', content: { text: user.content } },
+    { id: 'answer-id', parent_message_id: 'server-id', sequence: 2, sender_type: 'agent', source: 'workspace_chat_response', status: 'persisted', content: { text: 'Choose A, B or C.' }, created_at: '2026-12-01T10:00:05Z' },
+  ]
+
+  it('restores an answer missing from a stale transcript using the parent source ID', () => {
+    const later = { ...user, id: 'later-id', content: 'B' }
+    const restored = recoverDirectAnswers([user, later], durable)
+    expect(restored.map(m => m.id)).toEqual(['client-id', 'answer-id', 'later-id'])
+    expect(restored[0].sendError).toBeUndefined()
+    expect(restored[1].content).toBe('Choose A, B or C.')
+    expect(restored[1].status).toBe('completed')
+    expect(user.sendError).toBe('not found')
+    expect(recoverDirectAnswers(restored, durable)).toBe(restored)
+  })
+
+  it('replaces an orphaned direct spinner instead of duplicating the answer', () => {
+    const placeholder = { id: 'placeholder', role: 'assistant' as const, content: '', timestamp: new Date(), status: 'running' as const }
+    const restored = recoverDirectAnswers([user, placeholder], durable)
+    expect(restored.map(m => m.id)).toEqual(['client-id', 'answer-id'])
+  })
+
+  it('keeps task runs, local messages and unrelated responses intact', () => {
+    const run = { id: 'run', role: 'assistant' as const, content: 'Working', timestamp: new Date(), status: 'running' as const, runId: 'run-1' }
+    const original = [user, run]
+    expect(recoverDirectAnswers(original, durable.slice(1))).toBe(original)
+    expect(recoverDirectAnswers(original, durable.map(m => ({ ...m, source: 'workspace_chat' })))).toBe(original)
+    expect(recoverDirectAnswers(original, durable).find(m => m.id === run.id)).toBe(run)
+  })
+})
 
 describe('runTraceUrl', () => {
   it('points at the run\'s trace view; project and run id are URL-encoded', () => {
