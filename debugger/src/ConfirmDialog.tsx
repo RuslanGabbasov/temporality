@@ -39,14 +39,17 @@ export function useConfirm(): { confirmDialog: (request: ConfirmRequest) => Prom
     setPending(next)
   }), [])
   const dialog = pending && (
-    <AppModal onClose={() => settle(false)} panelStyle={{ width: '420px' }}>
+    // 480px + nowrap: long keep-editing labels (ru «Продолжить
+    // редактирование») wrapped onto a second line at 420px and the actions
+    // stacked vertically — the row must stay on one line.
+    <AppModal onClose={() => settle(false)} panelStyle={{ width: '480px' }}>
       <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>{pending.request.title}</h2>
       {pending.request.body && (
         <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--tm-text-2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
           {pending.request.body}
         </p>
       )}
-      <div className="form-actions" style={{ marginTop: 0 }}>
+      <div className="form-actions" style={{ marginTop: 0, flexWrap: 'nowrap' }}>
         <Button size="sm" kind="secondary" onClick={() => settle(false)}>{pending.request.cancelLabel ?? t('action.cancel') ?? 'Cancel'}</Button>
         <Button size="sm" kind={pending.request.danger ? 'danger' : 'primary'} onClick={() => settle(true)}>{pending.request.confirmLabel ?? t('action.confirm') ?? 'Confirm'}</Button>
       </div>

@@ -600,13 +600,20 @@ export default function Skills() {
           <div style={{ position: 'sticky', top: '3rem', maxHeight: 'calc(100vh - 4rem)', overflowY: 'auto' }}>
             <div style={{ position: 'sticky', top: 0, background: 'var(--tm-bg)', zIndex: 1, paddingBottom: '0.25rem' }}>
               <ListFilter value={filter} onChange={setFilter} placeholder={t('common.filter_skills') ?? 'Filter skills…'} />
-              <label className="toolbar-select" style={{ display: 'flex', marginBottom: '0.5rem' }}>
-                <select aria-label={t('skills.filter_evolution')} value={evolutionFilter} onChange={(e) => setEvolutionFilter(e.target.value)} style={{ width: '100%' }}>
-                  <option value="">{t('skills.filter_evolution_all')}</option>
-                  <option value="pending">{t('skills.filter_evolution_pending')}</option>
-                  <option value="none">{t('skills.filter_evolution_none')}</option>
-                </select>
-              </label>
+              {/* Compact run-style select (AgentRuns statuses/age combos), not
+                  the toolbar-select wrapper — the wide sidebar filter read as
+                  a form control, not a list toolbar. */}
+              <select
+                aria-label={t('skills.filter_evolution')}
+                title={t('skills.filter_evolution')}
+                value={evolutionFilter}
+                onChange={(e) => setEvolutionFilter(e.target.value)}
+                style={{ display: 'block', width: '100%', marginBottom: '0.5rem', background: 'var(--tm-bg)', border: '1px solid var(--tm-border)', borderRadius: '6px', color: 'var(--tm-text)', fontSize: '0.72rem', padding: '0.35rem 0.25rem', outline: 'none' }}
+              >
+                <option value="">{t('skills.filter_evolution_all')}</option>
+                <option value="pending">{t('skills.filter_evolution_pending')}</option>
+                <option value="none">{t('skills.filter_evolution_none')}</option>
+              </select>
             </div>
             {visibleSkills.length === 0 && <p style={{ color: 'var(--tm-text-3)' }}>{t('skills.filter_empty')}</p>}
             {visibleSkills.map((skill) => (
