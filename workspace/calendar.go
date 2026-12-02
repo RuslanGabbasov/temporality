@@ -26,6 +26,7 @@ const (
 	CalendarProviderICS    = "ics"    // iCalendar subscription URL — universal fallback
 
 	CalendarAuthBasic  = "basic"
+	CalendarAuthNTLM   = "ntlm"   // on-prem Exchange in an AD domain: «DOMAIN\\user»
 	CalendarAuthOAuth2 = "oauth2"
 )
 
@@ -46,10 +47,14 @@ func NormalizeCalendarProvider(s string) string {
 }
 
 // NormalizeCalendarAuth folds unknown values to basic. OAuth2 is the M365
-// path (client credentials); everything else is Basic/Digest.
+// path (client credentials); NTLM is the on-prem AD-domain path; everything
+// else is Basic/Digest.
 func NormalizeCalendarAuth(s string) string {
-	if strings.EqualFold(strings.TrimSpace(s), CalendarAuthOAuth2) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case CalendarAuthOAuth2:
 		return CalendarAuthOAuth2
+	case CalendarAuthNTLM:
+		return CalendarAuthNTLM
 	}
 	return CalendarAuthBasic
 }
@@ -64,7 +69,7 @@ type WorkspaceCalendar struct {
 	Provider            string     `json:"provider"` // caldav | ews | ics
 	URL                 string     `json:"url"`
 	Username            string     `json:"username,omitempty"`
-	AuthKind            string     `json:"auth_kind"` // basic | oauth2
+	AuthKind            string     `json:"auth_kind"` // basic | ntlm | oauth2
 	OAuthTenant         string     `json:"oauth_tenant,omitempty"`
 	OAuthClientID       string     `json:"oauth_client_id,omitempty"`
 	PasswordCiphertext  []byte     `json:"-"`

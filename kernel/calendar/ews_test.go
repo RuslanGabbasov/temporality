@@ -2,14 +2,18 @@ package calendar
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 func cannedCalendarItem(uid, subject, start, end, allDay, fbt, calType, location string) string {
@@ -46,6 +50,103 @@ func cannedFindItemResponse(items string, includesLast string) string {
 
 func emptyFindItemResponse() string {
 	return cannedFindItemResponse("", "true")
+}
+
+func TestEWSNTLMHandshake(t *testing.T) {
+	// An on-prem Exchange in an AD domain answers Basic with 401 and only
+	// offers NTLM (what mail.directum.ru does): the Negotiator must run the
+	// Type1/Type2/Type3 handshake and never leak the Basic header on the wire.
+	challenge := ntlmType2Challenge("DIRECTUM")
+	var mu sync.Mutex
+	var seenAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		mu.Lock()
+		seenAuth = append(seenAuth, auth)
+		mu.Unlock()
+		switch {
+		case strings.HasPrefix(auth, "NTLM "):
+			raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(auth, "NTLM "))
+			if err != nil || len(raw) < 12 {
+				t.Errorf("bad NTLM message %q", auth)
+			}
+			// Type 1 (negotiate) → return the challenge; Type 3 (authenticate) → in.
+			if len(raw) >= 12 && binary.LittleEndian.Uint32(raw[8:12]) == 1 {
+				w.Header().Set("WWW-Authenticate", "NTLM "+base64.StdEncoding.EncodeToString(challenge))
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = io.ReadAll(r.Body)
+			_, _ = w.Write([]byte(cannedFindItemResponse(
+				cannedCalendarItem("ews-ntlm", "Встреча", "2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z", "false", "Busy", "Single", ""), "true")))
+		default:
+			// No/Basic auth: 401 offering NTLM only — Basic is NOT accepted.
+			w.Header().Set("WWW-Authenticate", "NTLM")
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+
+	p, err := New(Config{
+		Provider: "ews", URL: srv.URL, AuthKind: "ntlm",
+		Username: `DIRECTUM\\gabbasov_ri`, Password: "s3cret",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	events, err := p.Fetch(context.Background(), icsWindowFrom, icsWindowTo)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(events) != 1 || events[0].Title != "Встреча" {
+		t.Fatalf("got %+v, want the one meeting", events)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	// Anonymous → NTLM Type1 → NTLM Type3. No Basic header ever.
+	if len(seenAuth) != 3 {
+		t.Fatalf("requests seen = %d (%q), want 3 (anon, negotiate, authenticate)", len(seenAuth), seenAuth)
+	}
+	if seenAuth[0] != "" {
+		t.Errorf("first request must be anonymous, got %q", seenAuth[0])
+	}
+	for _, a := range seenAuth[1:] {
+		if !strings.HasPrefix(a, "NTLM ") {
+			t.Errorf("expected NTLM authorization, got %q", a)
+		}
+	}
+}
+
+// ntlmType2Challenge builds a minimal valid NTLMSSP CHALLENGE (Type 2) with a
+// UTF-16LE target name — enough for the client to answer with Type 3.
+func ntlmType2Challenge(target string) []byte {
+	name := utf16.Encode([]rune(target))
+	nameBytes := make([]byte, len(name)*2)
+	for i, u := range name {
+			binary.LittleEndian.PutUint16(nameBytes[i*2:], u)
+	}
+	const flags = 0x00000001 // NTLMSSP_NEGOTIATE_UNICODE
+	buf := make([]byte, 48, 48+len(nameBytes))
+	copy(buf, "NTLMSSP\x00")
+	binary.LittleEndian.PutUint32(buf[8:], 2) // MessageType: CHALLENGE
+	putVarField(buf[12:], len(nameBytes), 48)
+	binary.LittleEndian.PutUint32(buf[20:], flags)
+	copy(buf[24:32], []byte("chalng01")) // ServerChallenge
+	// buf[32:40] reserved; buf[40:48] TargetInfo varField stays zero (none)
+	return append(buf, nameBytes...)
+}
+
+func putVarField(b []byte, n int, offset uint32) {
+	binary.LittleEndian.PutUint16(b[0:], uint16(n))
+	binary.LittleEndian.PutUint16(b[2:], uint16(n))
+	binary.LittleEndian.PutUint32(b[4:], offset)
+}
+
+func TestEWSNTLMRefusesEmptyUsername(t *testing.T) {
+	if _, err := New(Config{Provider: "ews", URL: "https://mail.example.com/EWS/Exchange.asmx", AuthKind: "ntlm"}); err == nil {
+		t.Fatal("ntlm without a username must fail at New")
+	}
 }
 
 func TestEWSFetchBasic(t *testing.T) {

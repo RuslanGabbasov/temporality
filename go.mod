@@ -3,6 +3,7 @@ module github.com/temporality-project/temporality
 go 1.26.1
 
 require (
+	github.com/Azure/go-ntlmssp v0.1.1
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
 	github.com/coder/websocket v1.8.15
 	github.com/coreos/go-oidc/v3 v3.21.0

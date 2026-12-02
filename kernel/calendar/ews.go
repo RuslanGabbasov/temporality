@@ -2,9 +2,10 @@ package calendar
 
 // Exchange Web Services provider: SOAP 1.2 FindItem with a CalendarView
 // (UTC [from, to)) — Exchange expands recurrences server-side, so items map
-// 1:1 to concrete occurrences. Auth: HTTP Basic for on-prem Exchange, OAuth2
-// client credentials for M365 (token cached in memory until ~2 min before
-// expiry).
+// 1:1 to concrete occurrences. Auth: HTTP Basic for on-prem Exchange, NTLM
+// (Negotiate) for on-prem Exchange in an Active Directory domain — the
+// «DOMAIN\\user» login; Basic is typically disabled there — or OAuth2 client
+// credentials for M365 (token cached in memory until ~2 min before expiry).
 //
 // Paging note: the EWS schema treats IndexedPageItemView and CalendarView as
 // a choice — offset paging cannot be combined with server-side recurrence
@@ -27,6 +28,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Azure/go-ntlmssp"
 )
 
 const (
@@ -50,9 +53,9 @@ type ewsProvider struct {
 	loc      *time.Location
 	client   *http.Client
 
-	authKind      string // "basic" | "oauth2"
+	authKind      string // "basic" | "ntlm" | "oauth2"
 	username      string
-	password      string // basic password or oauth2 client secret
+	password      string // basic/ntlm password or oauth2 client secret
 	tokenURL      string
 	oauthClientID string
 }
@@ -83,7 +86,7 @@ func newEWSProvider(cfg Config) (Provider, error) {
 	switch kind {
 	case "":
 		kind = "basic"
-	case "basic", "oauth2":
+	case "basic", "ntlm", "oauth2":
 	default:
 		return nil, fmt.Errorf("ews: неподдерживаемый auth_kind %q", cfg.AuthKind)
 	}
@@ -96,6 +99,16 @@ func newEWSProvider(cfg Config) (Provider, error) {
 		username:      cfg.Username,
 		password:      cfg.Password,
 		oauthClientID: cfg.OAuthClientID,
+	}
+	if kind == "ntlm" {
+		if cfg.Username == "" {
+			return nil, errors.New("ews: для ntlm нужно имя пользователя (DOMAIN\\user)")
+		}
+		// The Negotiator reads the credentials from SetBasicAuth (never sends
+		// Basic unless the server asks and AllowBasicAuth is on), buffers the
+		// SOAP body and runs the Type1/Type2/Type3 handshake itself. The
+		// "DOMAIN\\user" form is split into user + domain by the library.
+		p.client.Transport = ntlmssp.Negotiator{}
 	}
 	if kind == "oauth2" {
 		if strings.TrimSpace(cfg.OAuthTenant) == "" || cfg.OAuthClientID == "" {
@@ -216,6 +229,8 @@ func (p *ewsProvider) authorize(ctx context.Context, req *http.Request) error {
 		req.Header.Set("Authorization", "Bearer "+tok)
 		return nil
 	}
+	// basic: sent as-is. ntlm: the Negotiator transport strips this header on
+	// the wire and runs the NTLM handshake with these credentials instead.
 	req.SetBasicAuth(p.username, p.password)
 	return nil
 }

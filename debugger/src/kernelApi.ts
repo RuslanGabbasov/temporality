@@ -908,7 +908,7 @@ export function workNotifications(): Promise<{ notifications: WorkNotification[]
 // ---- Calendar connections (§8.3) — workspace_calendar CRUD + test + sync ----
 
 export type CalendarProvider = 'caldav' | 'ews' | 'ics'
-export type CalendarAuthKind = 'basic' | 'oauth2'
+export type CalendarAuthKind = 'basic' | 'ntlm' | 'oauth2'
 
 /** A calendar connection (§8.3 GET /v1/dashboard/calendars row). Credentials
  *  are write-only — the server never serializes them back; `has_password`

@@ -441,7 +441,14 @@ func (r *calendarRoutes) testCalendar(ctx context.Context, cal *workspace.Worksp
 	now := time.Now().UTC()
 	events, err := provider.Fetch(ctx, now.Add(-24*time.Hour), now.Add(48*time.Hour))
 	if err != nil {
-		return calendarTestMessage(err), 0, false
+		msg := calendarTestMessage(err)
+		// The most common EWS misconfiguration: an on-prem Exchange in an AD
+		// domain (login «DOMAIN\\user») answers 401 to Basic because only
+		// NTLM/Negotiate is enabled for EWS. Name the fix, not just the symptom.
+		if cfg.Provider == workspace.CalendarProviderEWS && cfg.AuthKind == workspace.CalendarAuthBasic && strings.Contains(strings.ToLower(err.Error()), "401") {
+			msg += " — сервер не принимает Basic: для доменного логина (DOMAIN\\user) выберите авторизацию NTLM"
+		}
+		return msg, 0, false
 	}
 	return "подключение успешно", len(events), true
 }

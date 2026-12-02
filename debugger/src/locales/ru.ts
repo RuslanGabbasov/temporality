@@ -4173,6 +4173,7 @@ export const ru: Record<string, string> = {
     'workday.cal_ics_auth': 'Нужна авторизация',
     'workday.cal_field_auth_kind': 'Авторизация',
     'workday.cal_auth_basic': 'Basic',
+    'workday.cal_auth_ntlm': 'NTLM (домен AD)',
     'workday.cal_auth_oauth2': 'OAuth2 (M365)',
     'workday.cal_field_oauth_tenant': 'Tenant (ID каталога)',
     'workday.cal_field_oauth_client_id': 'Client ID',

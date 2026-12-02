@@ -195,6 +195,7 @@ export default function CalendarDialog({ calendar, onClose, onSaved }: {
               style={inputStyle}
             >
               <option value="basic">{t('workday.cal_auth_basic')}</option>
+              <option value="ntlm">{t('workday.cal_auth_ntlm')}</option>
               <option value="oauth2">{t('workday.cal_auth_oauth2')}</option>
             </select>
           </label>

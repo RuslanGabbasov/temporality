@@ -601,6 +601,37 @@ func TestCalendarTestEndpoint(t *testing.T) {
 	// Unknown id with no body fields to test → 404 (never a probe oracle).
 	status, _ = workPost(t, server, "readertoken", "/v1/dashboard/calendars/cal-unknown/test", "")
 	require.Equal(t, 404, status)
+
+	// EWS + Basic + 401 is the on-prem AD-domain case (the server only takes
+	// NTLM): the message names the fix. Other providers/auths get the plain
+	// mapping — no misleading NTLM advice. The auth kind must also reach the
+	// provider factory as given (ntlm is not folded to basic on the way).
+	for _, tc := range []struct {
+		provider, authKind string
+		body               string
+		wantNTLMHint       bool
+	}{
+		{provider: "ews", authKind: "basic", body: `{"provider":"ews","url":"https://mail.example.com/EWS/Exchange.asmx","username":"CORP\\ivan","password":"x","auth_kind":"basic"}`, wantNTLMHint: true},
+		{provider: "ews", authKind: "ntlm", body: `{"provider":"ews","url":"https://mail.example.com/EWS/Exchange.asmx","username":"CORP\\ivan","password":"x","auth_kind":"ntlm"}`},
+		{provider: "caldav", authKind: "basic", body: `{"provider":"caldav","url":"https://cal.example/dav","password":"x"}`},
+	} {
+		provider.mu.Lock()
+		provider.err = fmt.Errorf("ews: доступ запрещён (HTTP 401 unauthorized)")
+		provider.mu.Unlock()
+		status, body = workPost(t, server, "readertoken", "/v1/dashboard/calendars/cal-unsaved/test", tc.body)
+		require.Equal(t, 200, status, body)
+		require.NoError(t, json.Unmarshal([]byte(body), &result))
+		require.False(t, result.OK)
+		require.Contains(t, result.Message, "неверные учётные данные или нет доступа")
+		if tc.wantNTLMHint {
+			require.Contains(t, result.Message, "выберите авторизацию NTLM")
+		} else {
+			require.NotContains(t, result.Message, "NTLM")
+		}
+		factory.mu.Lock()
+		require.Equal(t, tc.authKind, factory.configs[len(factory.configs)-1].AuthKind)
+		factory.mu.Unlock()
+	}
 }
 
 // fakeCalendarWorkOSStore layers the calendar surface on the Work OS test
