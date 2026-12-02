@@ -77,9 +77,14 @@ export const rowCompactStyle: CSSProperties = {
   borderBottom: '1px solid var(--tm-border)',
 }
 
+/** The row's title. Element-agnostic: on a <span> it is just text, on a
+ *  <button> (the expand toggle) it must also shed the browser's button chrome —
+ *  otherwise the grey background, border and non-inherited font leak through. */
 export const rowTitleStyle: CSSProperties = {
   flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
   textAlign: 'left', cursor: 'pointer',
+  background: 'none', border: 'none', padding: 0, margin: 0,
+  font: 'inherit', color: 'inherit', lineHeight: 'inherit',
 }
 
 /** The single per-row affordance that opens the settings popover. */

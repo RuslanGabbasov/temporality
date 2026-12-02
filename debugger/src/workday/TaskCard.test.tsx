@@ -134,6 +134,22 @@ describe('TaskCard quick ops', () => {
     return body
   }
 
+  it('the title button sheds the browser button chrome (no grey box around the row title)', async () => {
+    await mountCard(makeTask())
+    const titleButton = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.getAttribute('title')?.match(/card|карточк/i))!
+    expect(titleButton).toBeTruthy()
+    // rowTitleStyle is element-agnostic: on a <button> it must reset the chrome,
+    // otherwise the UA default background/border/font leak through.
+    expect(titleButton.style.backgroundColor).toBe('transparent')
+    expect(titleButton.style.borderStyle).toBe('none')
+    expect(titleButton.style.padding).toBe('0px')
+    // `font: inherit` — the title uses the row's font, not the UA button font
+    // (jsdom keeps the shorthand verbatim; the browser resolves it).
+    expect(titleButton.style.font).toContain('inherit')
+    expect(titleButton.textContent).toContain('Разобрать производительность базы знаний')
+  })
+
   it('sends a PATCH on a quick status change', async () => {
     await mountCard(makeTask())
     const body = await openMenu()
