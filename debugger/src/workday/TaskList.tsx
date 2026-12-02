@@ -39,6 +39,10 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [limit, setLimit] = useState(50)
+  // Cards with an open inline editor. While any is open the body stops being a
+  // scroll box: the full-size TaskDetail would otherwise be squeezed into
+  // 20rem. The page grows instead — the editor is the thing the user does now.
+  const [openIDs, setOpenIDs] = useState<Set<string>>(() => new Set())
   const q = useDebouncedValue(filters.q)
 
   const load = useCallback(async () => {
@@ -105,6 +109,16 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
     return out
   }, [filters, t, selectedProject, users])
 
+  const onExpandChange = useCallback((taskID: string, expanded: boolean) => {
+    setOpenIDs((prev) => {
+      if (prev.has(taskID) === expanded) return prev
+      const next = new Set(prev)
+      if (expanded) next.add(taskID)
+      else next.delete(taskID)
+      return next
+    })
+  }, [])
+
   const renderCard = (task: WorkTask) => (
     <TaskCard
       key={task.id}
@@ -112,6 +126,7 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
       projects={projects}
       today={today}
       autoExpand={expandTaskID === task.id}
+      onExpandChange={onExpandChange}
       onUpdated={(next) => setTasks((prev) => prev.map((x) => (x.id === next.id ? next : x)))}
       onDeleted={(id) => {
         setTasks((prev) => prev.filter((x) => x.id !== id))
@@ -244,7 +259,7 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
       {loading && tasks.length === 0 && <SkeletonTiles rows={4} height="2.2rem" />}
       {!loading && tasks.length === 0 && !error && <div style={mutedStyle}>{t('workday.tasks_empty')}</div>}
 
-      <div style={scrollBodyStyle('20rem')} data-testid="task-list-body">
+      <div style={openIDs.size > 0 ? { ...scrollBodyStyle('none'), overflowY: 'visible' } : scrollBodyStyle('20rem')} data-testid="task-list-body" data-expanded={openIDs.size > 0 || undefined}>
         {filters.group === 'participant'
           ? groupTasksByParticipant(tasks, myUserID || undefined).map((group) => (
             <div key={group.user_id || group.name} data-testid={`participant-group-${group.user_id}`} style={{ marginBottom: '0.55rem' }}>

@@ -1,9 +1,10 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { chipStyle, type ChipTone } from './styles'
-import { deadlineState, formatHM, normalizeDeadlineType, normalizePriority, normalizeStatus } from './helpers'
+import { deadlineState, formatHM, normalizeDeadlineType, normalizePriority, normalizeStatus, todayKey } from './helpers'
+import { describeDay } from './smartInput'
 import { BLOCK_COLOR } from './blocks'
 import type { WorkdayLoad } from './types'
-import { useT } from '../i18n'
+import { useI18n, useT } from '../i18n'
 
 // Compact chip vocabulary shared by FocusDay, DayPlan, Inbox, TaskCard.
 
@@ -62,8 +63,8 @@ export function PriorityChip({ priority }: { priority: string }) {
   return <Chip tone={PRIORITY_TONE[normalizePriority(priority)] ?? 'neutral'}>{t(priorityLabelKey(priority))}</Chip>
 }
 
-/** Deadline chip: the date + the deadline_type marker (жёсткий/целевой/…);
- *  overdue turns red, due today teal. */
+/** Deadline chip: the date in the UI culture («пт, 5 дек») + the
+ *  deadline_type marker (жёсткий/целевой/…); overdue turns red, due today teal. */
 export function DeadlineChip({ deadline, deadlineType, done, today }: {
   deadline: string | null | undefined
   deadlineType?: string
@@ -71,19 +72,23 @@ export function DeadlineChip({ deadline, deadlineType, done, today }: {
   today: string
 }) {
   const t = useT()
+  const { locale } = useI18n()
   if (!deadline) return null
   const state = deadlineState(deadline, !!done, today)
   const type = normalizeDeadlineType(deadlineType)
+  const day = deadline.slice(0, 10)
   return (
     <Chip
       tone={state === 'overdue' ? 'danger' : state === 'today' ? 'teal' : 'neutral'}
-      title={`${t('workday.field_deadline')} — ${t(deadlineTypeLabelKey(type))}`}
+      title={`${t('workday.field_deadline')} — ${day}${type !== 'none' ? ` · ${t(deadlineTypeLabelKey(type))}` : ''}`}
     >
-      {deadline.slice(0, 10)}
+      {DAY_KEY_RE.test(day) ? describeDay(day, today || todayKey(), locale) : day}
       {type !== 'none' && <span style={{ marginLeft: '0.25rem', opacity: 0.75 }}>{type === 'hard' ? '⚠' : type === 'target' ? '◎' : '~'}</span>}
     </Chip>
   )
 }
+
+const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 export function ClassChip({ classification }: { classification: string }) {
   const t = useT()

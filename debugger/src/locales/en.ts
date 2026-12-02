@@ -3933,6 +3933,7 @@ export const en: Record<string, string> = {
     // TaskDetail (expanded card)
     'workday.detail_description': 'Description',
     'workday.detail_schedule': 'Time block',
+    'workday.detail_schedule_end': 'Time block end',
     'workday.detail_estimate': 'Estimate, min',
     'workday.detail_owner': 'Owner',
     'workday.detail_expectation': 'Expectation',

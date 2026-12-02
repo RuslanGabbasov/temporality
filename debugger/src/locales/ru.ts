@@ -3933,6 +3933,7 @@ export const ru: Record<string, string> = {
     // TaskDetail (expanded card)
     'workday.detail_description': 'Описание',
     'workday.detail_schedule': 'Временной блок',
+    'workday.detail_schedule_end': 'Конец временного блока',
     'workday.detail_estimate': 'Оценка, мин',
     'workday.detail_owner': 'Ответственный',
     'workday.detail_expectation': 'Ожидание',

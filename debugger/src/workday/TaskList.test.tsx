@@ -20,6 +20,9 @@ vi.mock('../kernelApi', async (importOriginal) => {
     workProjects: vi.fn(async () => ({ projects: [] })),
     whoami: vi.fn(async () => ({ subject: 'u1', role: 'reader', projects: [], auth_enabled: false, user_id: 'u1' })),
     workTaskTags: vi.fn(async () => ({ tags: [{ tag: 'perf', count: 3 }, { tag: 'kb', count: 1 }] })),
+    // Read by the expanded TaskDetail.
+    workTask: vi.fn(async () => ({ task: {}, participants: [], dependencies: [] })),
+    workTaskEvents: vi.fn(async () => ({ events: [] })),
   }
 })
 
@@ -87,6 +90,7 @@ async function setSelect(select: HTMLSelectElement, value: string) {
 beforeAll(() => {
   class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
   ;(window as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub
+  localStorage.setItem('temporality_locale', 'en')
 })
 
 afterEach(() => {
@@ -130,6 +134,36 @@ describe('tag filter', () => {
     const call = vi.mocked(workTasks).mock.calls.at(-1)![0] as Record<string, unknown>
     expect(call.tag).toBeUndefined()
     expect(call.participant).toBeUndefined()
+  })
+})
+
+describe('expanded card is not squeezed into the scroll box', () => {
+  it('drops the body maxHeight while a card editor is open and restores it on collapse', async () => {
+    vi.mocked(workTasks).mockResolvedValue({ tasks: rows, total: rows.length })
+    await mountList()
+
+    const body = () => container.querySelector('[data-testid="task-list-body"]') as HTMLElement
+    expect(body().style.maxHeight).toBe('20rem')
+
+    const titleButton = () => [...container.querySelectorAll('[data-testid="task-card"] button')]
+      .find((b) => (b.textContent ?? '').includes('Задача t1')) as HTMLButtonElement
+    await act(async () => { titleButton().click() })
+    await settle()
+
+    expect(container.querySelector('[data-testid="task-detail"]')).toBeTruthy()
+    expect(body().style.maxHeight).toBe('none')
+    expect(body().getAttribute('data-expanded')).toBe('true')
+
+    // The «Collapse» action at the bottom of the editor closes it too.
+    const collapse = [...container.querySelectorAll('[data-testid="task-detail"] button')]
+      .find((b) => (b.textContent ?? '').trim() === 'Collapse card') as HTMLButtonElement
+    expect(collapse).toBeTruthy()
+    await act(async () => { collapse.click() })
+    await settle()
+
+    expect(container.querySelector('[data-testid="task-detail"]')).toBeNull()
+    expect(body().style.maxHeight).toBe('20rem')
+    expect(body().getAttribute('data-expanded')).toBeNull()
   })
 })
 

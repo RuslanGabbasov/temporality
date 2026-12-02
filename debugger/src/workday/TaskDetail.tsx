@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Add, Close, TrashCan } from '@carbon/icons-react'
+import { Add, ChevronUp, Close, TrashCan } from '@carbon/icons-react'
 import {
   addWorkTaskDependency, addWorkTaskParticipant, deleteWorkTask,
   removeWorkTaskDependency, removeWorkTaskParticipant, updateWorkTask,
@@ -16,6 +16,7 @@ import { inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
 import TaskPicker from './TaskPicker'
 import TagEditor from './TagEditor'
 import Delegate from './Delegate'
+import DateInput from './DateInput'
 import ParticipantSuggestions from './ParticipantSuggestions'
 
 // TaskDetail (ТЗ §12.2): the expanded inline card — every attribute editable
@@ -28,14 +29,15 @@ import ParticipantSuggestions from './ParticipantSuggestions'
 const PARTICIPANT_ROLES = ['owner', 'contributor', 'reviewer', 'stakeholder', 'requester']
 const DEPENDENCY_KINDS = ['blocks', 'depends_on', 'related', 'duplicate']
 
-const toStampInput = (iso: string | null | undefined): string => (iso ? iso.slice(0, 16) : '')
-const fromStampInput = (value: string): string | null => (value ? new Date(`${value}:00Z`).toISOString() : null)
 
-export default function TaskDetail({ task, projects, onUpdated, onDeleted }: {
+
+export default function TaskDetail({ task, projects, onUpdated, onDeleted, onClose }: {
   task: WorkTask
   projects: { id: string; name: string }[]
   onUpdated: (task: WorkTask) => void
   onDeleted: (id: string) => void
+  /** Collapses the card (the list is not a scroll box while a card is open). */
+  onClose?: () => void
 }) {
   const { t, locale } = useI18n()
   const { confirmDialog, dialog } = useConfirm()
@@ -45,8 +47,8 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted }: {
     description: task.description ?? '',
     deadline: (task.deadline ?? '').slice(0, 10),
     deadline_type: normalizeDeadlineType(task.deadline_type),
-    scheduled_start: toStampInput(task.scheduled_start),
-    scheduled_end: toStampInput(task.scheduled_end),
+    scheduled_start: task.scheduled_start ? task.scheduled_start.slice(0, 16) : '',
+    scheduled_end: task.scheduled_end ? task.scheduled_end.slice(0, 16) : '',
     estimated_minutes: task.estimated_minutes ?? 0,
     project_id: task.project_id ?? '',
     saga_id: task.saga_id ?? '',
@@ -101,8 +103,10 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted }: {
         description: draft.description,
         deadline: draft.deadline ? `${draft.deadline}T18:00:00Z` : null,
         deadline_type: draft.deadline ? draft.deadline_type : 'none',
-        scheduled_start: fromStampInput(draft.scheduled_start),
-        scheduled_end: fromStampInput(draft.scheduled_end),
+        // The time block keeps the app's UTC clock contract (the timeline is
+        // laid out in UTC, see helpers.timelineSlot).
+        scheduled_start: draft.scheduled_start ? new Date(`${draft.scheduled_start}:00Z`).toISOString() : null,
+        scheduled_end: draft.scheduled_end ? new Date(`${draft.scheduled_end}:00Z`).toISOString() : null,
         estimated_minutes: draft.estimated_minutes > 0 ? draft.estimated_minutes : null,
         project_id: draft.project_id,
         saga_id: draft.saga_id,
@@ -143,7 +147,7 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted }: {
         {row(t('workday.detail_description'), <textarea value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} rows={2} style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />)}
         {row(t('workday.field_deadline'), (
           <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <input type="date" value={draft.deadline} onChange={(e) => setDraft({ ...draft, deadline: e.target.value })} style={tinyInputStyle} />
+            <DateInput value={draft.deadline} onChange={(deadline) => setDraft({ ...draft, deadline })} ariaLabel={t('workday.field_deadline')} testId="detail-deadline" />
             <select value={draft.deadline_type} onChange={(e) => setDraft({ ...draft, deadline_type: e.target.value as typeof draft.deadline_type })} style={tinyInputStyle}>
               {DEADLINE_TYPES.map((d) => <option key={d} value={d}>{t(`workday.deadline_type_${d}`)}</option>)}
             </select>
@@ -151,8 +155,9 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted }: {
         ))}
         {row(t('workday.detail_schedule'), (
           <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <input type="datetime-local" value={draft.scheduled_start} onChange={(e) => setDraft({ ...draft, scheduled_start: e.target.value })} style={tinyInputStyle} />
-            <input type="datetime-local" value={draft.scheduled_end} onChange={(e) => setDraft({ ...draft, scheduled_end: e.target.value })} style={tinyInputStyle} />
+            <DateInput withTime value={draft.scheduled_start} onChange={(scheduled_start) => setDraft({ ...draft, scheduled_start })} ariaLabel={t('workday.plan_start')} testId="detail-scheduled-start" />
+            <span style={mutedStyle}>–</span>
+            <DateInput withTime value={draft.scheduled_end} onChange={(scheduled_end) => setDraft({ ...draft, scheduled_end })} ariaLabel={t('workday.detail_schedule_end')} testId="detail-scheduled-end" />
           </span>
         ))}
         {row(t('workday.detail_estimate'), (
@@ -191,7 +196,7 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted }: {
       <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.55rem 0 0.25rem' }}>{t('workday.detail_expectation')}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.35rem 0.6rem', alignItems: 'center' }}>
         {row(t('workday.expect_result'), <input value={draft.expected_result} onChange={(e) => setDraft({ ...draft, expected_result: e.target.value })} style={inputStyle} />)}
-        {row(t('workday.expect_at'), <input value={draft.expected_at} onChange={(e) => setDraft({ ...draft, expected_at: e.target.value })} placeholder="YYYY-MM-DD" style={inputStyle} />)}
+        {row(t('workday.expect_at'), <DateInput withTime value={draft.expected_at.slice(0, 16)} onChange={(expected_at) => setDraft({ ...draft, expected_at: expected_at ? new Date(`${expected_at}:00Z`).toISOString() : '' })} ariaLabel={t('workday.expect_at')} testId="detail-expected-at" />)}
         {row(t('workday.expect_next'), <input value={draft.next_event} onChange={(e) => setDraft({ ...draft, next_event: e.target.value })} style={inputStyle} />)}
         {row(t('workday.expect_blocker'), <input value={draft.blocker} onChange={(e) => setDraft({ ...draft, blocker: e.target.value })} style={inputStyle} />)}
       </div>
@@ -315,6 +320,12 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted }: {
         <button type="button" onClick={() => void remove()} style={{ ...linkStyle, color: 'var(--tm-danger)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
           <TrashCan size={13} /> {t('action.delete')}
         </button>
+        <span style={{ flex: 1 }} />
+        {onClose && (
+          <button type="button" onClick={onClose} title={t('workday.task_collapse')} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: 'var(--tm-text-3)' }}>
+            <ChevronUp size={13} /> {t('workday.task_collapse')}
+          </button>
+        )}
       </div>
       {dialog}
     </div>

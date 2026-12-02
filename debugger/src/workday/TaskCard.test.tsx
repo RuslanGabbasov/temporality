@@ -113,6 +113,8 @@ async function typeInto(input: HTMLInputElement, value: string) {
 beforeAll(() => {
   class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
   ;(window as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub
+  // Pin the UI culture: DateInput formats follow the locale (en → DD/MM/YYYY).
+  localStorage.setItem('temporality_locale', 'en')
 })
 
 afterEach(() => {
@@ -184,8 +186,13 @@ describe('TaskCard expanded editor', () => {
     expect(detail).toBeTruthy()
     expect(vi.mocked(workTask)).toHaveBeenCalledWith('task-1')
 
-    const dateInput = detail.querySelector('input[type="date"]') as HTMLInputElement
-    await typeInto(dateInput, '2026-12-10')
+    // The locale-aware DateInput (a text field following the UI locale — jsdom's
+    // default is en, so DD/MM/YYYY), not the browser-locale <input type="date">.
+    const dateInput = detail.querySelector('[data-testid="detail-deadline"]') as HTMLInputElement
+    expect(dateInput.tagName).toBe('INPUT')
+    expect(dateInput.getAttribute('placeholder')).toBe('DD/MM/YYYY')
+    // en is month-first: 12/10/2026 → 10 December.
+    await typeInto(dateInput, '12/10/2026')
     const deadlineTypeSelect = detail.querySelectorAll('select')[0]
     await setSelect(deadlineTypeSelect, 'hard')
 

@@ -14,7 +14,7 @@ import { checkboxStyle, rowCompactStyle, rowTitleStyle } from './styles'
 // deep links expand it via autoExpand. The quick-op selects and buttons that
 // used to sit on every row live in the menu now.
 
-export default function TaskCard({ task, projects, today, onUpdated, onDeleted, autoExpand }: {
+export default function TaskCard({ task, projects, today, onUpdated, onDeleted, autoExpand, onExpandChange }: {
   task: WorkTask
   projects: { id: string; name: string }[]
   today: string
@@ -22,6 +22,10 @@ export default function TaskCard({ task, projects, today, onUpdated, onDeleted, 
   onDeleted: (id: string) => void
   /** Deep-link expansion (notification / conflict links). */
   autoExpand?: boolean
+  /** Tells the list that an inline editor is open so it can stop clipping
+   *  the body (the full-size TaskDetail must not be squeezed into the list's
+   *  scroll box). */
+  onExpandChange?: (taskID: string, expanded: boolean) => void
 }) {
   const t = useT()
   const [expanded, setExpanded] = useState(false)
@@ -32,6 +36,11 @@ export default function TaskCard({ task, projects, today, onUpdated, onDeleted, 
   useEffect(() => {
     if (autoExpand) setExpanded(true)
   }, [autoExpand])
+
+  useEffect(() => {
+    onExpandChange?.(task.id, expanded)
+    return () => { onExpandChange?.(task.id, false) }
+  }, [expanded, task.id, onExpandChange])
 
   const patch = useCallback(async (body: WorkTaskPatch) => {
     setBusy(true)
@@ -77,7 +86,7 @@ export default function TaskCard({ task, projects, today, onUpdated, onDeleted, 
       {error && <div style={{ color: 'var(--tm-danger)', fontSize: '0.74rem', padding: '0.1rem 0 0.25rem 1.6rem' }}>{error}</div>}
 
       {expanded && (
-        <TaskDetail task={task} projects={projects} onUpdated={onUpdated} onDeleted={onDeleted} />
+        <TaskDetail task={task} projects={projects} onUpdated={onUpdated} onDeleted={onDeleted} onClose={() => setExpanded(false)} />
       )}
     </div>
   )

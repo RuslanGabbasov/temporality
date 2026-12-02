@@ -7,6 +7,7 @@ import {
 import { workspaceApi } from '../workspaceApi'
 import { useT } from '../i18n'
 import { DelegationStatusChip } from './Chips'
+import DateInput from './DateInput'
 import { inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
 
 // Делегирование (ТЗ §7, audit §7.4): two paths from the task card.
@@ -82,6 +83,8 @@ export default function Delegate({ task, users, onUpdated }: {
   // Human path.
   const [humanUser, setHumanUser] = useState('')
   const [humanResult, setHumanResult] = useState('')
+  // «YYYY-MM-DDTHH:MM» — sent as RFC3339 (the kernel accepts RFC3339 or
+  // YYYY-MM-DD only; the old datetime-local value parsed as neither).
   const [humanAt, setHumanAt] = useState('')
   const [humanNote, setHumanNote] = useState('')
 
@@ -133,7 +136,7 @@ export default function Delegate({ task, users, onUpdated }: {
       const { task: next } = await delegateHuman(task.id, {
         user_id: humanUser,
         expected_result: humanResult.trim() || undefined,
-        expected_at: humanAt.trim() || undefined,
+        expected_at: humanAt.trim() ? new Date(`${humanAt}:00Z`).toISOString() : undefined,
         note: humanNote.trim() || undefined,
       })
       onUpdated(next)
@@ -233,7 +236,7 @@ export default function Delegate({ task, users, onUpdated }: {
               <span style={mutedStyle}>{t('workday.expect_result')}</span>
               <input value={humanResult} onChange={(e) => setHumanResult(e.target.value)} placeholder={t('workday.delegate_expected_ph')} style={inputStyle} data-testid="delegate-human-result" />
               <span style={mutedStyle}>{t('workday.expect_at')}</span>
-              <input type="datetime-local" value={humanAt} onChange={(e) => setHumanAt(e.target.value)} style={tinyInputStyle} data-testid="delegate-human-at" />
+              <DateInput withTime value={humanAt} onChange={setHumanAt} ariaLabel={t('workday.expect_at')} testId="delegate-human-at" />
               <span style={mutedStyle}>{t('workday.delegate_note')}</span>
               <input value={humanNote} onChange={(e) => setHumanNote(e.target.value)} style={inputStyle} />
               <span />

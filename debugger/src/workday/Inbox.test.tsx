@@ -112,6 +112,8 @@ beforeAll(() => {
   class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
   ;(window as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  // Pin the UI culture: the deadline chip formats the date with Intl.
+  localStorage.setItem('temporality_locale', 'en')
 })
 
 afterEach(() => {
@@ -138,8 +140,10 @@ describe('inbox proposal rendering', () => {
     expect(heading.textContent).toContain('Разобрать производительность базы знаний')
 
     // Every suggested attribute is a chip; nothing renders as a label:value grid.
+    // The deadline chip shows the date in the UI culture (jsdom → en: «Dec 5»),
+    // not the raw ISO key.
     expect(chip('chip-project-trigger').textContent).toContain('proj-kb')
-    expect(chip('chip-deadline-trigger').textContent).toContain('2026-12-05')
+    expect(chip('chip-deadline-trigger').textContent).toContain('Dec 5')
     expect(chip('chip-estimate-trigger').textContent).toBeTruthy()
     expect(chip('chip-priority-trigger').textContent).toBeTruthy()
     expect(container.querySelectorAll('[data-testid="chip-tag"]')).toHaveLength(1)
@@ -150,7 +154,7 @@ describe('inbox proposal rendering', () => {
 
     // Provenance: the user-named deadline is a fact, the rest is AI guesswork.
     const badges = [...container.querySelectorAll('[data-ai]')]
-    const fact = badges.find((b) => b.getAttribute('data-ai') === 'user' && (b.textContent ?? '').includes('2026-12-05'))
+    const fact = badges.find((b) => b.getAttribute('data-ai') === 'user' && (b.textContent ?? '').includes('Dec 5'))
     expect(fact, 'deadline provenance badge').toBeTruthy()
     const guess = badges.find((b) => b.getAttribute('data-ai') === 'model' && (b.textContent ?? '').includes('Разобрать производительность'))
     expect(guess, 'title provenance badge').toBeTruthy()

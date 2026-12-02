@@ -5,11 +5,13 @@ import {
   WORK_TASK_PRIORITIES, type AcceptParticipant, type InboxItem, type InboxProposal, type ProposalField, type WorkProject,
   type WorkTask, type WorkTaskPatch,
 } from '../kernelApi'
-import { useT } from '../i18n'
-import { findFieldMeta, formatHM } from './helpers'
+import { useI18n, useT } from '../i18n'
+import { findFieldMeta, formatHM, todayKey } from './helpers'
+import { describeDay } from './smartInput'
 import AiBadge from './AiBadge'
 import { ClassChip, StateChip, priorityLabelKey, deadlineTypeLabelKey } from './Chips'
 import TaskPicker from './TaskPicker'
+import DateInput from './DateInput'
 import Popover, { MenuDivider, MenuField, MenuRow } from './Popover'
 import { chipStyle, errorStyle, inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
 
@@ -23,6 +25,7 @@ import { chipStyle, errorStyle, inputStyle, linkStyle, mutedStyle, tinyInputStyl
 // state (accept, reject, defer, merge, clarify, retry).
 
 const PARTICIPANT_ROLES = ['contributor', 'reviewer', 'stakeholder', 'requester'] as const
+const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 interface FieldMeta {
   source: string
@@ -171,7 +174,10 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
   }, [projects, editable])
 
   const state = item.state
+  const { locale } = useI18n()
   const deadlineValue = (overrides.deadline ?? task.deadline ?? '').slice(0, 10)
+  // The chip shows the date in the UI culture («пт, 5 дек»), not the raw ISO key.
+  const deadlineLabel = deadlineValue && DAY_KEY_RE.test(deadlineValue) ? describeDay(deadlineValue, todayKey(), locale) : deadlineValue
 
   return (
     <div
@@ -323,7 +329,7 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
                 align="start"
                 testId="chip-deadline"
                 trigger={(props) => (
-                  <Chip label={t('workday.field_deadline')} value={`${deadlineValue}${task.deadline_type && task.deadline_type !== 'none' ? ` · ${t(deadlineTypeLabelKey(task.deadline_type))}` : ''}`} meta={metaOf(proposal, 'deadline')} low={metaOf(proposal, 'deadline').confidence === 'low'} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} onRemove={editable ? () => remove('deadline') : undefined} testId="chip-deadline-trigger">
+                  <Chip label={t('workday.field_deadline')} value={`${deadlineLabel}${task.deadline_type && task.deadline_type !== 'none' ? ` · ${t(deadlineTypeLabelKey(task.deadline_type))}` : ''}`} meta={metaOf(proposal, 'deadline')} low={metaOf(proposal, 'deadline').confidence === 'low'} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} onRemove={editable ? () => remove('deadline') : undefined} testId="chip-deadline-trigger">
                     <ChevronDown size={11} style={{ opacity: 0.6 }} />
                   </Chip>
                 )}
@@ -335,7 +341,18 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
                       <>
                         <MenuDivider />
                         <MenuField label={t('workday.field_deadline')}>
-                          <input type="date" value={deadlineValue} onChange={(e) => { set('deadline', e.target.value ? `${e.target.value}T18:00:00Z` : undefined); close() }} style={tinyInputStyle} />
+                          <DateInput
+                            value={deadlineValue}
+                            autoFocus
+                            ariaLabel={t('workday.field_deadline')}
+                            testId="chip-deadline-input"
+                            // Commit on Enter / blur — a per-keystroke patch would
+                            // close the popover after the first character.
+                            onCommit={(value) => {
+                              if (value !== deadlineValue) set('deadline', value ? `${value}T18:00:00Z` : undefined)
+                              close()
+                            }}
+                          />
                         </MenuField>
                       </>
                     )}

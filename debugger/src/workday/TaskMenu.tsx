@@ -7,6 +7,7 @@ import {
 import { useT } from '../i18n'
 import { normalizeDeadlineType, normalizePriority, normalizeStatus, shiftDeadline } from './helpers'
 import { tinyInputStyle } from './styles'
+import DateInput from './DateInput'
 import Popover, { MenuDivider, MenuField, MenuRow } from './Popover'
 
 // TaskMenu (ТЗ §12.3): the ONE per-row affordance. The «⋯» button opens a
@@ -101,12 +102,15 @@ export default function TaskMenu({ task, today, onUpdated, extra }: {
             </select>
           </MenuField>
           <MenuField label={t('workday.field_deadline')}>
-            <input
-              type="date"
+            <DateInput
               value={(task.deadline ?? '').slice(0, 10)}
               disabled={busy}
-              onChange={(e) => {
-                const value = e.target.value
+              autoFocus
+              ariaLabel={t('workday.field_deadline')}
+              testId={`task-menu-deadline-${task.id}`}
+              // Commit (Enter / blur), not per keystroke: one PATCH per edit.
+              onCommit={(value) => {
+                if (value === (task.deadline ?? '').slice(0, 10)) return
                 const hadType = task.deadline_type
                 // A user-set date is a commitment («target»), never silently
                 // «hard»; clearing the date drops the type to «none».
@@ -115,7 +119,6 @@ export default function TaskMenu({ task, today, onUpdated, extra }: {
                   deadline_type: !value ? 'none' : (hadType === 'none' || hadType === 'suggested') ? 'target' : hadType,
                 })
               }}
-              style={{ ...tinyInputStyle, width: '100%' }}
             />
           </MenuField>
           {task.deadline && (
