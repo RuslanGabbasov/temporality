@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Personal Work OS — аудит кодовой базы и план реализации — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/personal-work-os-audit.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/personal-work-os-audit.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/personal-work-os-audit.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Personal Work OS — аудит кодовой базы и план реализации — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/personal-work-os-audit.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Personal Work OS — аудит кодовой базы и план реализации — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/personal-work-os-audit.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row active" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Personal Work OS — аудит кодовой базы и план реализации</h1>
+
+<p><strong>Статус:</strong> Этап 0 (аудит) выполнен; ниже — принятые решения, модель данных и
+REST-контракт, по которым реализуются Этапы 1–2 и MVP-часть Этапа 3 ТЗ
+<a href="personal-work-os.html"><code>personal-work-os.md</code></a>.</p>
+<p>Связанные документы: <code>system-dashboard.md</code> («Мой день» — персональный лендинг
+дашборда), <code>supervisor-model.md</code> (модель-супервайзер), <code>sagas.md</code> (саги),
+<code>org-structure.md</code> (люди и роли), <code>artifact-lifecycle.md</code> (согласования).</p>
+<hr>
+<h2 id="1-карта-существующих-механизмов-результат-аудита"><a class="anchor" href="#1-карта-существующих-механизмов-результат-аудита" aria-label="Section link">#</a>1. Карта существующих механизмов (результат аудита)</h2><table>
+<thead>
+<tr>
+<th>Понятие ТЗ</th>
+<th>Что существует в Temporality</th>
+<th>Путь</th>
+<th>Решение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Dashboard → «Мой день»</td>
+<td>Персональный лендинг: бриф супервайзера + факты (запуски, согласования, обучение, метрики) + TickTick-lite GTD-доска</td>
+<td><code>debugger/src/brief/PersonalBrief.tsx</code>, <code>cmd/agent-kernel/personalbrief.go</code>, <code>workspace/userbrief.go</code>, миграции 0040–0041</td>
+<td><strong>Расширить</strong>: доска todo заменяется областями Personal Work OS (фокус/план/inbox/ожидания/обзор), бриф-нарратив остаётся частью «Фокуса дня»</td>
+</tr>
+<tr>
+<td>Task (личное обязательство)</td>
+<td><code>user_todo</code> — примитивный GTD-список (id, user_id, grp, text, note, due, sort)</td>
+<td><code>workspace/userbrief.go</code>, <code>/v1/dashboard/todos</code>, <code>/v1/internal/todos</code> (агентские инструменты)</td>
+<td><strong>Расширить и переименовать</strong> в <code>work_task</code> (одна модель деятельности, без параллельной сущности). Старые todo-эндпоинты сохраняются как адаптеры над <code>work_task</code></td>
+</tr>
+<tr>
+<td>Task (единица исполнения агента)</td>
+<td><code>workspace_task</code> + <code>workspace_run</code> (поручение агенту, запуски, делегирование)</td>
+<td><code>workspace/models.go</code>, <code>kernel/harness</code></td>
+<td><strong>Не трогать</strong> — это контур исполнения («не создавать параллельную инфраструктуру исполнения», §11.1). Персональная задача связывается с запуском через <code>work_task.delegation</code></td>
+</tr>
+<tr>
+<td>Project</td>
+<td><code>workspace_project</code> (name, description, archived, org_units, default_agent) + <code>workspace_project_member</code> (участники с ролями)</td>
+<td><code>workspace/models.go</code></td>
+<td><strong>Расширить</strong> минимумом полей ТЗ 4.2: <code>owner_id</code>, <code>status</code>, <code>tags</code>, <code>context_refs</code>, <code>related_projects</code>. Новые колонки nullable/default — существующие компоненты не затрагиваются</td>
+</tr>
+<tr>
+<td>Saga</td>
+<td>Журнальные события <code>saga.registered</code>/<code>saga.attached</code>, проекция при чтении, инструменты <code>saga_register</code>/<code>saga_attach</code>, роуты привязки задач</td>
+<td><code>docs/sagas.md</code>, <code>cmd/agent-kernel/sagalifecycle.go</code>, <code>sagacurate.go</code></td>
+<td><strong>Переиспользовать как есть</strong>: <code>work_task.saga_id</code> ссылается на существующую сагу; новые саги создаются существующим механизмом</td>
+</tr>
+<tr>
+<td>Agent Runs / делегирование агентам</td>
+<td><code>workspace_run</code>, delegate/plan, дерева делегирования, доказательства выполнения</td>
+<td><code>kernel/harness</code>, <code>DelegationTree.tsx</code>, <code>agent-delegation.md</code></td>
+<td><strong>Переиспользовать</strong>: делегирование из карточки задачи создаёт связь <code>work_task.delegation</code> → run/workspace_task (Этап 4 углубляет)</td>
+</tr>
+<tr>
+<td>Делегирование людям / ожидания</td>
+<td><code>HumanRequest</code> (ask_human: pending/delivered/answered/expired), доставка в каналы</td>
+<td><code>workspace/humanrequest.go</code>, <code>org-structure.md</code> §28</td>
+<td><strong>Переиспользовать как транспорт вопросов</strong>; ожидания в органайзере — состояние <code>waiting</code>/<code>blocked</code> + <code>work_task.expectation</code></td>
+</tr>
+<tr>
+<td>Journal</td>
+<td>append-only события, <code>schemas/temporality.event.v1.schema.json</code>, чтение с курсорами</td>
+<td><code>observation/</code>, <code>cmd/temporality-journal</code></td>
+<td><strong>Переиспользовать</strong> для источников контекста (<code>source_refs</code>) и (следующая поставка) эмиссии событий <code>task.*</code></td>
+</tr>
+<tr>
+<td>Супервайзер</td>
+<td>Installation-wide судья/наблюдатель: кейсы, очередь, вердикты; личный бриф пишет модель-супервайзер (<code>withSupervisorPurpose</code>)</td>
+<td><code>cmd/agent-kernel/personalbrief.go</code>, <code>supervisorcases.go</code>, <code>supervisorusage.go</code>, <code>Supervisor.tsx</code></td>
+<td><strong>Переиспользовать</strong> модель-супервайзер (<code>supervisorUsageClient</code>) для разбора входящих и обогащения задач; личный супервайзер — новый продуктовый слой поверх той же модели</td>
+</tr>
+<tr>
+<td>Inbox / входящие</td>
+<td><code>InboundMessages</code>, intake-классификация (task/amendment), чаты/конверсации, результаты агентов</td>
+<td><code>cmd/agent-kernel/intake.go</code>, <code>inboundmessage.go</code>, <code>channels.md</code></td>
+<td><strong>Новый</strong> <code>work_inbox_item</code> как единый поток предложений; источники подключаются постепенно (сначала ручной ввод и быстрое добавление)</td>
+</tr>
+<tr>
+<td>Календарь</td>
+<td>Отсутствует (только scheduled-поля задач)</td>
+<td>—</td>
+<td>Контракт: <code>GET /v1/dashboard/workday</code> отдаёт <code>calendar: []</code>; интеграция подключается позже без изменения модели</td>
+</tr>
+<tr>
+<td>Пользователи/участники</td>
+<td><code>workspace_user</code> (id, name, email, role, org_unit, job_title), ProjectMember, OrgUnitRole</td>
+<td><code>workspace/models.go</code></td>
+<td><strong>Переиспользовать</strong> для owner/участников задач</td>
+</tr>
+<tr>
+<td>История/события</td>
+<td>Journal + access audit (<code>RecordAccessAudit</code>)</td>
+<td><code>observation/</code>, <code>workspace/audit.go</code></td>
+<td><strong>Новый</strong> <code>work_task_event</code> — доменная история задач (§8, §11.3); эмиссия в Journal — следующая поставка</td>
+</tr>
+</tbody></table>
+<h3 id="что-явно-не-делается-в-этой-поставке-16"><a class="anchor" href="#что-явно-не-делается-в-этой-поставке-16" aria-label="Section link">#</a>Что явно НЕ делается в этой поставке (§16)</h3><p>Портфель проектов, оргструктура, BPM-процессы, бюджеты, компетенции, корпоративные
+роли доступа, авто-назначение обязательств людям без подтверждения, замена
+календаря.</p>
+<hr>
+<h2 id="2-принятые-архитектурные-решения"><a class="anchor" href="#2-принятые-архитектурные-решения" aria-label="Section link">#</a>2. Принятые архитектурные решения</h2><ol>
+<li><strong>Единая модель деятельности.</strong> <code>user_todo</code> → <code>work_task</code> (rename + расширение).
+Старые <code>/v1/dashboard/todos</code> и <code>/v1/internal/todos</code> (инструменты агентов)
+продолжают работать как адаптеры: GTD-группы ↔ статусы, text ↔ title,
+note ↔ description, due ↔ deadline. Параллельной таблицы задач нет.</li>
+<li><strong>Задача ≠ запуск.</strong> <code>work_task</code> — обязательство пользователя; <code>workspace_run</code> —
+исполнение. Завершение Agent Run не закрывает задачу автоматически (§7.2):
+связь через <code>work_task.delegation</code>, результат требует проверки → статус <code>review</code>.</li>
+<li><strong>Project</strong> — существующий <code>workspace_project</code> + минимум персональных полей.
+Одна и та же работа видна «в контексте проекта» рядом с агентской работой.</li>
+<li><strong>Saga</strong> — только существующие журнальные саги; <code>work_task.saga_id</code> хранит id.</li>
+<li><strong>Супервайзер работает асинхронно</strong> (§11.4): POST входящего → строка
+<code>work_inbox_item</code> в состоянии <code>processing</code> → фоновый разбор моделью →
+<code>proposal_ready</code> / <code>needs_clarification</code> / <code>failed</code>. Исходное сообщение не
+теряется ни при каком сбое. Стейл-<code>processing</code> доразбирается лениво при чтении.</li>
+<li><strong>Предложение ≠ факт</strong> (§12.4): каждый атрибут предложения несёт
+<code>source</code> (user|context|model), <code>confidence</code> (high|medium|low), <code>justification</code>,
+<code>needs_confirmation</code>. UI различает факты и предположения визуально.</li>
+<li><strong>Идемпотентность и дедупликация</strong> (§11.6): принятие предложения переводит
+строку в <code>applied</code> атомарно (повторное принятие ничего не создаёт); детерминированный
+поиск дубликатов + подсказка модели; при обнаружении дубликата предложение
+рекомендует обновить существующую задачу.</li>
+<li><strong>Производительность</strong> (§11.5): списки — серверная фильтрация + limit/offset;
+«Мой день» не читает журнал и всю историю; агрегаты загрузки считаются на
+лету из дневного среза.</li>
+</ol>
+<hr>
+<h2 id="3-модель-данных-миграция-0048workos"><a class="anchor" href="#3-модель-данных-миграция-0048workos" aria-label="Section link">#</a>3. Модель данных (миграция <code>0048_work_os</code>)</h2><h3 id="worktask-переименованный-и-расширенный-usertodo"><a class="anchor" href="#worktask-переименованный-и-расширенный-usertodo" aria-label="Section link">#</a>work_task (переименованный и расширенный <code>user_todo</code>)</h3><table>
+<thead>
+<tr>
+<th>Поле</th>
+<th>Тип</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>id</td>
+<td>TEXT PK</td>
+<td><code>task-&lt;hex&gt;</code></td>
+</tr>
+<tr>
+<td>owner_id</td>
+<td>TEXT NOT NULL</td>
+<td>ответственный (backfill: user_id)</td>
+</tr>
+<tr>
+<td>created_by</td>
+<td>TEXT NOT NULL</td>
+<td>инициатор (backfill: user_id)</td>
+</tr>
+<tr>
+<td>title</td>
+<td>TEXT NOT NULL</td>
+<td>краткое название (backfill: text)</td>
+</tr>
+<tr>
+<td>description</td>
+<td>TEXT NOT NULL</td>
+<td>описание результата (backfill: note)</td>
+</tr>
+<tr>
+<td>intent</td>
+<td>TEXT NOT NULL</td>
+<td>исходное намерение</td>
+</tr>
+<tr>
+<td>status</td>
+<td>TEXT NOT NULL</td>
+<td>inbox, proposed, ready, scheduled, in_progress, waiting, blocked, review, done, cancelled, archived</td>
+</tr>
+<tr>
+<td>priority</td>
+<td>TEXT NOT NULL</td>
+<td>critical, high, medium, low</td>
+</tr>
+<tr>
+<td>deadline</td>
+<td>TIMESTAMPTZ</td>
+<td>срок (backfill: due)</td>
+</tr>
+<tr>
+<td>deadline_type</td>
+<td>TEXT NOT NULL</td>
+<td>hard, target, suggested, none — рекомендованный срок не становится обязательством автоматически</td>
+</tr>
+<tr>
+<td>scheduled_start / scheduled_end</td>
+<td>TIMESTAMPTZ</td>
+<td>временной блок работы</td>
+</tr>
+<tr>
+<td>estimated_minutes / actual_minutes</td>
+<td>INT</td>
+<td>трудоёмкость (длительности в минутах)</td>
+</tr>
+<tr>
+<td>project_id</td>
+<td>TEXT</td>
+<td>→ workspace_project.id</td>
+</tr>
+<tr>
+<td>saga_id</td>
+<td>TEXT</td>
+<td>→ существующая сага</td>
+</tr>
+<tr>
+<td>parent_task_id</td>
+<td>TEXT</td>
+<td>родительская задача (иерархия)</td>
+</tr>
+<tr>
+<td>tags</td>
+<td>JSONB <code>[]</code></td>
+<td>теги</td>
+</tr>
+<tr>
+<td>context_refs</td>
+<td>JSONB <code>[]</code></td>
+<td><code>[{kind, ref, title, url}]</code> — ссылки на контекст (§4.5)</td>
+</tr>
+<tr>
+<td>source_refs</td>
+<td>JSONB <code>[]</code></td>
+<td>источники возникновения</td>
+</tr>
+<tr>
+<td>expectation</td>
+<td>JSONB | null</td>
+<td><code>{expected_result, expected_at, next_event, blocker}</code> — ожидания (§3.4)</td>
+</tr>
+<tr>
+<td>delegation</td>
+<td>JSONB | null</td>
+<td><code>{kind: agent|human, agent_id, run_id, workspace_task_id, requested_at, expected_result}</code> (§7)</td>
+</tr>
+<tr>
+<td>sort</td>
+<td>INT</td>
+<td>ручной порядок</td>
+</tr>
+<tr>
+<td>created_at / updated_at / completed_at</td>
+<td>TIMESTAMPTZ</td>
+<td></td>
+</tr>
+</tbody></table>
+<p>Старые колонки <code>user_id</code>, <code>text</code>, <code>note</code>, <code>grp</code>, <code>due</code> после миграции отсутствуют
+(обратная миграция восстанавливает форму <code>user_todo</code>).</p>
+<h3 id="связанные-таблицы"><a class="anchor" href="#связанные-таблицы" aria-label="Section link">#</a>Связанные таблицы</h3><ul>
+<li><code>work_task_participant (task_id, user_id, role, created_at, created_by)</code> —
+роли: owner, contributor, reviewer, stakeholder, requester (MVP: первые три).</li>
+<li><code>work_task_dependency (task_id, linked_task_id, kind, created_at, created_by)</code> —
+kind: blocks, depends_on, related, duplicate (parent/child — через parent_task_id).</li>
+<li><code>work_task_event (id, task_id, actor, kind, payload JSONB, created_at)</code> —
+история изменений; kind из перечня §11.3: task.created, task.updated,
+task.status_changed, task.deadline_changed, task.assigned, task.participant_added,
+task.delegated, task.blocked, task.unblocked, task.completed, task.cancelled,
+task.review_requested, task.dependency_created, project.created, project.updated,
+agent.result_available.</li>
+<li><code>work_inbox_item</code> — входящие предложения (§3.3, §11.4):</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Поле</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>id</td>
+<td><code>wi-&lt;hex&gt;</code></td>
+</tr>
+<tr>
+<td>user_id</td>
+<td>владелец потока</td>
+</tr>
+<tr>
+<td>text</td>
+<td>исходное сообщение (сохраняется всегда)</td>
+</tr>
+<tr>
+<td>classification</td>
+<td>task, commitment, idea, info, reminder, request, delegation_offer, decision, agent_result</td>
+</tr>
+<tr>
+<td>state</td>
+<td>processing, proposal_ready, needs_clarification, failed, applied, rejected, deferred</td>
+</tr>
+<tr>
+<td>source_kind / source_ref / source_title</td>
+<td>источник (message, chat, meeting, agent, journal, document, note)</td>
+</tr>
+<tr>
+<td>group_key</td>
+<td>группировка связанных предложений (одно обсуждение — одна пачка)</td>
+</tr>
+<tr>
+<td>proposal</td>
+<td>JSONB: <code>task</code> (предлагаемые атрибуты), <code>fields[]</code> (source/confidence/justification/needs_confirmation), <code>links</code> (project/saga/duplicates/participants с обоснованиями), <code>question</code>, <code>clarifications[]</code></td>
+</tr>
+<tr>
+<td>applied_task_id</td>
+<td>созданная/обновлённая задача</td>
+</tr>
+<tr>
+<td>error</td>
+<td>причина failed (исходный текст не теряется)</td>
+</tr>
+<tr>
+<td>created_at / updated_at / decided_at</td>
+<td></td>
+</tr>
+</tbody></table>
+<h3 id="расширение-workspaceproject"><a class="anchor" href="#расширение-workspaceproject" aria-label="Section link">#</a>Расширение workspace_project</h3><p><code>ADD COLUMN IF NOT EXISTS owner_id TEXT NOT NULL DEFAULT &#39;&#39;</code>,
+<code>status TEXT NOT NULL DEFAULT &#39;active&#39;</code> (active, paused, done),
+<code>tags JSONB NOT NULL DEFAULT &#39;[]&#39;</code>,
+<code>context_refs JSONB NOT NULL DEFAULT &#39;[]&#39;</code>,
+<code>related_projects JSONB NOT NULL DEFAULT &#39;[]&#39;</code>.
+Участники проекта — существующие <code>workspace_project_member</code>.</p>
+<hr>
+<h2 id="4-rest-контракт-kernel-api-самоскоуплено-на-пользователя"><a class="anchor" href="#4-rest-контракт-kernel-api-самоскоуплено-на-пользователя" aria-label="Section link">#</a>4. REST-контракт (kernel API, самоскоуплено на пользователя)</h2><p>Все пути ниже монтируются в <code>cmd/agent-kernel</code> (префикс прокси <code>/kernel-api</code>).
+Чтение — <code>RoleReader</code>, изменение персональных объектов — как и у todo
+(самоскоуп через <code>requestUserID</code>), изменение проектов — <code>RoleWriter</code>.</p>
+<h3 id="задачи"><a class="anchor" href="#задачи" aria-label="Section link">#</a>Задачи</h3><ul>
+<li><code>GET /v1/dashboard/tasks</code> — фильтры: <code>status</code> (CSV), <code>project</code>, <code>saga</code>, <code>tag</code>,
+<code>q</code> (поиск по title/description/intent), <code>due</code> (<code>overdue|today|week|none|any</code>),
+<code>scope</code> (<code>mine|all</code> — mine: owner/участник/инициатор), <code>sort</code>
+(<code>deadline|priority|updated|created</code>), <code>limit</code>, <code>offset</code>.
+→ <code>{&quot;tasks&quot;: [Task], &quot;total&quot;: N}</code>.</li>
+<li><code>POST /v1/dashboard/tasks</code> — быстрое создание; тело — любое подмножество полей
+Task (title обязателен). → 201 <code>{&quot;task&quot;: Task}</code>.</li>
+<li><code>GET /v1/dashboard/tasks/{id}</code> → <code>{&quot;task&quot;: Task, &quot;participants&quot;: [...], &quot;dependencies&quot;: [...]}</code>.</li>
+<li><code>PATCH /v1/dashboard/tasks/{id}</code> — частичное обновление любых полей; диффы
+порождают события истории (status_changed, deadline_changed, assigned, …).
+Статус→done проставляет completed_at=now; уход с done сбрасывает.
+→ <code>{&quot;task&quot;: Task}</code>.</li>
+<li><code>DELETE /v1/dashboard/tasks/{id}</code> → <code>{&quot;deleted&quot;: true}</code> (отмена/архив — через PATCH).</li>
+<li><code>GET /v1/dashboard/tasks/{id}/events</code> → <code>{&quot;events&quot;: [{id, kind, actor, payload, created_at}]}</code>.</li>
+<li><code>GET|POST /v1/dashboard/tasks/{id}/participants</code>,
+<code>DELETE /v1/dashboard/tasks/{id}/participants/{user_id}</code> (role в query).</li>
+<li><code>GET|POST /v1/dashboard/tasks/{id}/dependencies</code>,
+<code>DELETE /v1/dashboard/tasks/{id}/dependencies/{linked_task_id}</code> (kind в query).</li>
+</ul>
+<p>Task JSON (финальный):</p>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;task-…&quot;, &quot;title&quot;: &quot;…&quot;, &quot;description&quot;: &quot;…&quot;, &quot;intent&quot;: &quot;…&quot;,
+  &quot;status&quot;: &quot;ready&quot;, &quot;priority&quot;: &quot;high&quot;,
+  &quot;owner_id&quot;: &quot;u1&quot;, &quot;owner_name&quot;: &quot;…&quot;, &quot;created_by&quot;: &quot;u1&quot;,
+  &quot;deadline&quot;: &quot;2026-12-05T18:00:00Z&quot;, &quot;deadline_type&quot;: &quot;target&quot;,
+  &quot;scheduled_start&quot;: null, &quot;scheduled_end&quot;: null,
+  &quot;estimated_minutes&quot;: 90, &quot;actual_minutes&quot;: null,
+  &quot;project_id&quot;: &quot;&quot;, &quot;saga_id&quot;: &quot;&quot;, &quot;parent_task_id&quot;: &quot;&quot;,
+  &quot;tags&quot;: [&quot;…&quot;],
+  &quot;context_refs&quot;: [{&quot;kind&quot;: &quot;message&quot;, &quot;ref&quot;: &quot;…&quot;, &quot;title&quot;: &quot;…&quot;, &quot;url&quot;: &quot;…&quot;}],
+  &quot;source_refs&quot;: [{&quot;kind&quot;: &quot;user&quot;, &quot;ref&quot;: &quot;…&quot;, &quot;title&quot;: &quot;…&quot;}],
+  &quot;expectation&quot;: {&quot;expected_result&quot;: &quot;…&quot;, &quot;expected_at&quot;: &quot;…&quot;, &quot;next_event&quot;: &quot;…&quot;, &quot;blocker&quot;: &quot;…&quot;},
+  &quot;delegation&quot;: {&quot;kind&quot;: &quot;agent&quot;, &quot;agent_id&quot;: &quot;…&quot;, &quot;run_id&quot;: &quot;…&quot;, &quot;workspace_task_id&quot;: &quot;…&quot;,
+                 &quot;requested_at&quot;: &quot;…&quot;, &quot;expected_result&quot;: &quot;…&quot;},
+  &quot;sort&quot;: 0, &quot;created_at&quot;: &quot;…&quot;, &quot;updated_at&quot;: &quot;…&quot;, &quot;completed_at&quot;: null
+}
+</code></pre>
+<h3 id="проекты"><a class="anchor" href="#проекты" aria-label="Section link">#</a>Проекты</h3><ul>
+<li><code>GET /v1/dashboard/projects</code> → <code>{&quot;projects&quot;: [{id, name, description, owner_id, owner_name, status, tags, context_refs, related_projects, archived, created_at, updated_at}]}</code>.</li>
+<li><code>POST /v1/dashboard/projects</code> <code>{name, description?, owner_id?, tags?}</code> → 201 <code>{&quot;project&quot;}</code>.</li>
+<li><code>PATCH /v1/dashboard/projects/{id}</code> → <code>{&quot;project&quot;}</code>.</li>
+</ul>
+<h3 id="inbox-входящие-предложения"><a class="anchor" href="#inbox-входящие-предложения" aria-label="Section link">#</a>Inbox (входящие предложения)</h3><ul>
+<li><code>POST /v1/dashboard/inbox</code> <code>{text, source_kind?, source_ref?, source_title?, group_key?}</code>
+→ 202 <code>{&quot;item&quot;: InboxItem}</code> (state=processing, разбор асинхронный).</li>
+<li><code>GET /v1/dashboard/inbox?state=open|processing|proposal_ready|needs_clarification|failed|applied|rejected|deferred|all&amp;group=…</code>
+→ <code>{&quot;items&quot;: [InboxItem]}</code>.</li>
+<li><code>POST /v1/dashboard/inbox/{id}/accept</code> <code>{&quot;task&quot;: {… переопределения …}, &quot;create_new&quot;: bool}</code> → <code>{&quot;item&quot;, &quot;task&quot;}</code> —
+создаёт задачу (или обновляет найденный дубликат, если proposal рекомендовал
+<code>dedupe_task_id</code>; <code>create_new: true</code> — явное согласие на новую задачу вопреки
+дедупликации); state=applied, источник сохраняется в source_refs.</li>
+<li><code>POST /v1/dashboard/inbox/{id}/reject</code> <code>{&quot;reason&quot;?}</code> → <code>{&quot;item&quot;}</code> (причина сохраняется в item).</li>
+<li><code>POST /v1/dashboard/inbox/{id}/defer</code> <code>{&quot;until&quot;?}</code> → <code>{&quot;item&quot;}</code> (state=deferred).</li>
+<li><code>POST /v1/dashboard/inbox/{id}/merge</code> <code>{&quot;task_id&quot;}</code> → <code>{&quot;item&quot;, &quot;task&quot;}</code> (контекст
+приклеивается к существующей задаче).</li>
+<li><code>POST /v1/dashboard/inbox/{id}/clarify</code> <code>{&quot;answer&quot;}</code> → <code>{&quot;item&quot;}</code> (повторный разбор
+с учётом ответа; вопрос и ответ сохраняются в proposal.clarifications).</li>
+<li><code>POST /v1/dashboard/inbox/{id}/retry</code> → <code>{&quot;item&quot;}</code> (повторный асинхронный разбор
+failed/залипших элементов; исходный текст неизменен).</li>
+</ul>
+<p>InboxItem / Proposal JSON:</p>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;wi-…&quot;, &quot;user_id&quot;: &quot;u1&quot;, &quot;text&quot;: &quot;до пятницы разобраться с производительностью базы знаний&quot;,
+  &quot;classification&quot;: &quot;task&quot;, &quot;state&quot;: &quot;proposal_ready&quot;,
+  &quot;source_kind&quot;: &quot;message&quot;, &quot;source_ref&quot;: &quot;&quot;, &quot;source_title&quot;: &quot;&quot;,
+  &quot;group_key&quot;: &quot;&quot;,
+  &quot;proposal&quot;: {
+    &quot;task&quot;: {&quot;title&quot;: &quot;…&quot;, &quot;description&quot;: &quot;…&quot;, &quot;intent&quot;: &quot;…&quot;, &quot;priority&quot;: &quot;high&quot;,
+             &quot;deadline&quot;: &quot;…&quot;, &quot;deadline_type&quot;: &quot;target&quot;, &quot;estimated_minutes&quot;: 120,
+             &quot;tags&quot;: [&quot;…&quot;], &quot;project_id&quot;: &quot;&quot;, &quot;saga_id&quot;: &quot;&quot;, &quot;parent_task_id&quot;: &quot;&quot;},
+    &quot;fields&quot;: [{&quot;field&quot;: &quot;deadline&quot;, &quot;value&quot;: &quot;…&quot;, &quot;source&quot;: &quot;user&quot;,
+                &quot;confidence&quot;: &quot;high&quot;, &quot;justification&quot;: &quot;срок назван пользователем&quot;,
+                &quot;needs_confirmation&quot;: false}],
+    &quot;links&quot;: {&quot;project_id&quot;: &quot;&quot;, &quot;project_reason&quot;: &quot;&quot;, &quot;saga_id&quot;: &quot;&quot;, &quot;saga_reason&quot;: &quot;&quot;,
+              &quot;duplicates&quot;: [{&quot;task_id&quot;: &quot;&quot;, &quot;title&quot;: &quot;&quot;, &quot;reason&quot;: &quot;&quot;}],
+              &quot;participants&quot;: [{&quot;user_id&quot;: &quot;&quot;, &quot;name&quot;: &quot;&quot;, &quot;role&quot;: &quot;contributor&quot;,
+                                &quot;reason&quot;: &quot;&quot;, &quot;confidence&quot;: &quot;medium&quot;}]},
+    &quot;question&quot;: &quot;&quot;,
+    &quot;clarifications&quot;: [{&quot;question&quot;: &quot;&quot;, &quot;answer&quot;: &quot;&quot;}],
+    &quot;dedupe_task_id&quot;: &quot;&quot;
+  },
+  &quot;applied_task_id&quot;: &quot;&quot;, &quot;error&quot;: &quot;&quot;,
+  &quot;created_at&quot;: &quot;…&quot;, &quot;updated_at&quot;: &quot;…&quot;, &quot;decided_at&quot;: null
+}
+</code></pre>
+<h3 id="мой-день-фокус-план-загрузка-ожидания"><a class="anchor" href="#мой-день-фокус-план-загрузка-ожидания" aria-label="Section link">#</a>«Мой день» (фокус, план, загрузка, ожидания)</h3><ul>
+<li><code>GET /v1/dashboard/workday?date=YYYY-MM-DD</code> →</li>
+</ul>
+<pre><code class="language-json">{
+  &quot;date&quot;: &quot;2026-12-02&quot;,
+  &quot;focus&quot;: [{&quot;task_id&quot;: &quot;&quot;, &quot;title&quot;: &quot;&quot;, &quot;reason&quot;: &quot;жёсткий срок сегодня&quot;, 
+             &quot;status&quot;: &quot;&quot;, &quot;priority&quot;: &quot;&quot;, &quot;deadline&quot;: null, &quot;estimated_minutes&quot;: null}],
+  &quot;today&quot;: [Task], &quot;unscheduled&quot;: [Task], &quot;overdue&quot;: [Task], &quot;expectations&quot;: [Task],
+  &quot;blocks&quot;: [{&quot;task_id&quot;: &quot;&quot;, &quot;title&quot;: &quot;&quot;, &quot;start&quot;: &quot;…&quot;, &quot;end&quot;: &quot;…&quot;, &quot;kind&quot;: &quot;task|meeting|focus|buffer&quot;}],
+  &quot;free&quot;: [{&quot;start&quot;: &quot;…&quot;, &quot;end&quot;: &quot;…&quot;}],
+  &quot;load&quot;: {&quot;capacity_minutes&quot;: 480, &quot;scheduled_minutes&quot;: 0, &quot;estimated_minutes&quot;: 0,
+           &quot;committed_minutes&quot;: 0, &quot;overloaded&quot;: false},
+  &quot;calendar&quot;: []
+}
+</code></pre>
+<p>Фокус — 3–5 задач с детерминированными обоснованиями (просрочка, жёсткий срок,
+зависимости, загрузка); порядок — по последствиям невыполнения, не только по
+приоритету (§3.1). Рабочее окно: 09:00–18:00 UTC (контракт для календаря).</p>
+<ul>
+<li><code>POST /v1/dashboard/workday/replan</code> <code>{&quot;date&quot;}</code> → <code>{&quot;proposals&quot;: [{&quot;id&quot;, &quot;task_id&quot;, &quot;title&quot;, &quot;action&quot;: &quot;move|schedule|defer&quot;, &quot;to_date&quot;, &quot;to_start&quot;, &quot;to_end&quot;, &quot;reason&quot;}]}</code> —
+предложение перепланирования при перегрузке/конфликтах (§6.3).</li>
+<li><code>POST /v1/dashboard/workday/replan/apply</code> <code>{&quot;proposals&quot;: [ … ]}</code> → <code>{&quot;updated&quot;: [Task]}</code> —
+принять все или отдельные (idempotent; клиент выбирает, что применять).</li>
+</ul>
+<h3 id="служебное"><a class="anchor" href="#служебное" aria-label="Section link">#</a>Служебное</h3><ul>
+<li>Старые <code>/v1/dashboard/todos</code> и <code>/v1/internal/todos</code> сохранены (адаптеры над
+work_task: group ↔ status, text ↔ title, note ↔ description, due ↔ deadline).</li>
+<li><code>POST /v1/dashboard/tasks/{id}/participants</code> тело <code>{user_id, role}</code> → <code>{&quot;participant&quot;}</code>;
+<code>POST /v1/dashboard/tasks/{id}/dependencies</code> тело <code>{linked_task_id, kind}</code> → <code>{&quot;dependency&quot;}</code>.</li>
+<li>Даты: <code>YYYY-MM-DD</code> в deadline трактуется как 18:00 UTC этого дня; дедлайн,
+заданный пользователем без типа, получает <code>target</code>; предложенный моделью —
+<code>suggested</code> (никогда не становится обязательством автоматически, §4.1).</li>
+<li>Область видимости «Мой день» (workday) — задачи, где пользователь owner или
+создатель (день планирует его ёмкость); списки задач — owner/создатель/участник.</li>
+<li>Проекты: id — slug названия (конвенция существующего создания проектов),
+конфликт названия → 409.</li>
+</ul>
+<hr>
+<h2 id="5-сценарии-супервайзера-этап-2-в-этой-поставке"><a class="anchor" href="#5-сценарии-супервайзера-этап-2-в-этой-поставке" aria-label="Section link">#</a>5. Сценарии супервайзера (Этап 2, в этой поставке)</h2><ol>
+<li><strong>Быстрое добавление</strong> (§9.1): текст → <code>POST /v1/dashboard/inbox</code> → предложение
+с обогащением → Принять/Изменить/Отклонить/Отложить. Кнопка «создать как
+есть» — мгновенный <code>POST /v1/dashboard/tasks</code> без ожидания модели.</li>
+<li><strong>Разбор входящих</strong> (§5.2): извлечение намерения, срока (тип срока), приоритета,
+тегов, оценки; поиск проекта/саги/дубликатов; предложение участников; каждый
+атрибут — с источником, уверенностью и обоснованием (§5.2 «Обогащение»).</li>
+<li><strong>Уточнение</strong> (§5.2): при низкой уверенности — вопрос вместо необоснованного
+обязательства; ответ возвращается в разбор (<code>clarify</code>).</li>
+<li><strong>Дедупликация</strong> (§5.3): детерминированное сходство заголовков + подсказка
+модели; предложение «обновить существующую задачу» вместо новой.</li>
+<li><strong>Перепланирование</strong> (§6.3): перегрузка дня → предложения переносов с
+обоснованием; пользователь применяет выборочно.</li>
+</ol>
+<p>Необоснованные обязательства не создаются автоматически: любая значимая
+мутация — только после явного принятия предложения (уровень автономности 1–2,
+§10; уровни 3–4 — следующие поставки).</p>
+<h2 id="6-статус-реализации-итог-поставки"><a class="anchor" href="#6-статус-реализации-итог-поставки" aria-label="Section link">#</a>6. Статус реализации (итог поставки)</h2><p>Реализовано: <strong>Этап 0</strong> (этот документ), <strong>Этап 1</strong> целиком (модель, участники,
+зависимости, context/source refs, история, Inbox, новый «Мой день», быстрое
+добавление и редактирование), <strong>Этап 2</strong> в основном (разбор входящих, обогащение
+с обоснованиями и уровнями уверенности, дубликаты, участники, уточнения,
+асинхронность), <strong>Этап 3</strong> (дневное и недельное планирование, временная шкала с
+drag-and-drop и сессиями, оценка загрузки, контроль конфликтов, переносы,
+предложения перепланирования, ежедневные обзоры), <strong>Этап 4</strong> (участники,
+совместные представления, делегирование людям через Inbox с подтверждением,
+делегирование агентам через существующий контур исполнения, проверка
+результатов Agent Runs свипом, контроль зависимостей, уведомления) и критерии
+§15 целиком.</p>
+<p>Код: миграции <code>migrations/workspace/0048_work_os.*</code>, <code>0049_work_task_block</code>,
+модель и хранилище <code>workspace/workos.go</code> (+ адаптеры <code>workspace/userbrief.go</code>),
+роуты и супервайзер <code>cmd/agent-kernel/workos.go</code>, <code>workos_supervisor.go</code>,
+<code>workos_delegation.go</code>, UI <code>debugger/src/workday/*</code> (+ <code>kernelApi.ts</code>,
+<code>brief/PersonalBrief.tsx</code>, локали). Тесты: <code>workspace/workos_test.go</code>,
+<code>workspace/workos_live_test.go</code> (по <code>TEMPORALITY_TEST_DATABASE_URL</code>),
+<code>cmd/agent-kernel/workos*_test.go</code>, <code>debugger/src/workday/*.test.*</code>.</p>
+<h2 id="7-контракт-этапов-34-и-системы-меток-вторая-поставка-реализована"><a class="anchor" href="#7-контракт-этапов-34-и-системы-меток-вторая-поставка-реализована" aria-label="Section link">#</a>7. Контракт Этапов 3–4 и системы меток (вторая поставка — реализована)</h2><p>Хранилище и роуты готовы: миграции <code>0048</code> (метки — <code>text[]</code>, семантика каталога
+артефактов) и <code>0049_work_task_block</code> (сессии на таймлайне), методы
+<code>workspace/workos.go</code> (блоки CRUD, <code>ListWorkTaskTags</code>, фильтр <code>Tags</code>
+с AND-семантикой, <code>ParticipantID</code>), live-тест <code>workspace/workos_live_test.go</code>
+(прогоняется по <code>TEMPORALITY_TEST_DATABASE_URL</code>, включая пустые коллекции и
+пересборку схемы). Замечания к wire-форме: <code>delegation.status</code>/<code>user_id</code>
+выводятся производным полем поверх событий (источник — история задачи),
+строки обзора дня — <code>{id, title, status, deadline}</code>.</p>
+<h3 id="71-метки-единая-система-с-артефактами"><a class="anchor" href="#71-метки-единая-система-с-артефактами" aria-label="Section link">#</a>7.1. Метки (единая система с артефактами)</h3><ul>
+<li>Семантика ровно как в <code>docs/artifact-registry.md</code>: lowercase, trim, дедуп,
+сортировка; фильтр — AND (<code>tag=a,b</code>); каталог — top-200 по частотности.</li>
+<li><code>GET /v1/dashboard/tasks/tags</code> → <code>{&quot;tags&quot;: [{&quot;tag&quot;: &quot;…&quot;, &quot;count&quot;: N}]}</code> —
+каталог по видимым задачам. Подсказки в UI сливают его с существующим
+<code>GET /v1/workspace/artifacts/tags</code>.</li>
+<li>Теги задач/проектов нормализуются на любой записи (POST/PATCH).</li>
+</ul>
+<h3 id="72-блоки-времени-time-blocking-32"><a class="anchor" href="#72-блоки-времени-time-blocking-32" aria-label="Section link">#</a>7.2. Блоки времени (time blocking, §3.2)</h3><p>Блок = рабочая сессия задачи; таблица <code>work_task_block</code> — источник истины для
+таймлайна и загрузки; <code>scheduled_start/scheduled_end</code> задачи зеркалят ПЕРВЫЙ
+блок (для списков/фильтров); задача со scheduled без блоков рисуется одним
+синтетическим блоком.</p>
+<ul>
+<li><code>GET /v1/dashboard/tasks/{id}/blocks</code> → <code>{&quot;blocks&quot;: [Block]}</code></li>
+<li><code>POST /v1/dashboard/tasks/{id}/blocks</code> <code>{start, end, kind?, note?}</code> → 201 <code>{&quot;block&quot;}</code></li>
+<li><code>PATCH /v1/dashboard/blocks/{id}</code> <code>{start?, end?, kind?, note?}</code> → <code>{&quot;block&quot;}</code></li>
+<li><code>DELETE /v1/dashboard/blocks/{id}</code> → <code>{&quot;deleted&quot;: true}</code></li>
+<li>Block: <code>{id, task_id, start, end, kind: task|focus|buffer|meeting, note, created_by, created_at}</code>.
+Разделение на сессии — несколько POST; объединение — PATCH одного + DELETE
+второго (UI-экшены «Разделить»/«Объединить»).</li>
+</ul>
+<h3 id="73-неделя-конфликты-обзор-дня-этап-3"><a class="anchor" href="#73-неделя-конфликты-обзор-дня-этап-3" aria-label="Section link">#</a>7.3. Неделя, конфликты, обзор дня (Этап 3)</h3><ul>
+<li><code>GET /v1/dashboard/workday?date=D&amp;span=day|week</code>: span=day — прежний ответ +
+<code>load.actual_minutes</code> + <code>conflicts: [{kind: overlap|deadline|capacity, message, task_ids}]</code>;
+span=week — <code>{date, span: &quot;week&quot;, days: [dayView × 7 (пн–вс)]}</code>, где dayView —
+дневной объект без focus.</li>
+<li><code>GET /v1/dashboard/workday/review?date=D</code> → <code>{date, done, remaining, to_move, new_commitments, needs_confirmation: [{kind: inbox|review, id, title, text}], changed: [{kind, count}], summary: [string]}</code> — ежедневный обзор (§9.4):
+детерминированный дайджест + опциональный нарратив модели (degrade как у
+брифа).</li>
+</ul>
+<h3 id="74-делегирование-этап-4"><a class="anchor" href="#74-делегирование-этап-4" aria-label="Section link">#</a>7.4. Делегирование (Этап 4)</h3><ul>
+<li><strong>Людям (§7.3):</strong> <code>POST /v1/dashboard/tasks/{id}/delegate-human</code>
+<code>{user_id, expected_result?, expected_at?, note?}</code> → <code>{&quot;item&quot;, &quot;task&quot;}</code> —
+получателю уходит inbox-элемент <code>delegation_offer</code> (proposal.dedupe_task_id =
+id задачи), задача: status=waiting, expectation заполнен,
+delegation={kind: human, user_id, status: pending}. Принятие предложения
+(accept) переводит owner_id на получателя (created_by остаётся инициатор),
+status=ready, delegation.status=accepted, события <code>task.assigned</code> +
+<code>task.delegated</code>. Отклонение: delegation.status=rejected, задача возвращается
+в ready (обе стороны видят исход через уведомления).</li>
+<li><strong>Агентам (§7.2):</strong> <code>POST /v1/dashboard/tasks/{id}/delegate-agent</code>
+<code>{agent_id, project_id?, mode: execute|research|decide|part|review, prompt?, expected_result?}</code> → <code>{&quot;delegation&quot;, &quot;workspace_task_id&quot;, &quot;project_id&quot;, &quot;agent_id&quot;}</code> — создаётся существующий <code>workspace_task</code> (контур исполнения),
+work_task.delegation={kind: agent, agent_id, workspace_task_id, …},
+status=in_progress, событие <code>task.delegated</code>. Запуск рана — СУЩЕСТВУЮЩИЙ
+<code>POST /v1/workspace/tasks/{taskID}/runs</code> (frontend вызывает текущий
+<code>workspaceApi.startRun</code>) — политики/квоты/HITL переиспользуются без изменений.</li>
+<li><strong>Проверка результатов (§7.2):</strong> фоновый свип <code>StartWorkDelegationSweep</code>
+(≈3 мин + ленивый проход на GET workday): ран делегации завершился успешно →
+status=review + expectation «проверить результат агента» + событие
+<code>agent.result_available</code>; все раны упали → status=blocked + blocker=ошибка +
+<code>task.blocked</code>. Прогресс рана в карточке — через существующие run-эндпоинты.</li>
+<li><strong>Участники (§7.1):</strong> <code>POST /v1/dashboard/tasks/{id}/suggest-participants</code> →
+<code>{&quot;proposal&quot;: {participants: [{user_id, name, role, reason, confidence}]}}</code> —
+подсказка супервайзера; применение — существующий POST participants.</li>
+</ul>
+<h3 id="75-контроль-зависимостей-и-уведомления-этап-4"><a class="anchor" href="#75-контроль-зависимостей-и-уведомления-этап-4" aria-label="Section link">#</a>7.5. Контроль зависимостей и уведомления (Этап 4)</h3><ul>
+<li>Завершение/отмена задачи T: зависимые (linked_task_id=T, kind∈{blocks,
+depends_on}) в blocked → ready + событие <code>task.unblocked</code>.</li>
+<li>Перевод в blocked: expectation.blocker заполняется незавершёнными
+зависимостями (заголовки).</li>
+<li><code>GET /v1/dashboard/notifications</code> → <code>{&quot;notifications&quot;: [{id, kind: delegation_offer|delegation_result|review_ready|unblocked|overdue|proposal, title, text, task_id?, item_id?, created_at}]}</code> — производная лента за 7 дней
+(без read-состояния; бейдж — количество). Канальные уведомления (Matrix и
+пр.) — следующая поставка поверх существующих каналов.</li>
+</ul>
+<h3 id="76-совместные-представления-35-71"><a class="anchor" href="#76-совместные-представления-35-71" aria-label="Section link">#</a>7.6. Совместные представления (§3.5, §7.1)</h3><ul>
+<li><code>GET /v1/dashboard/tasks?participant=&lt;user_id&gt;</code> — задачи одного участника
+(включая owner); UI: группировка «По участникам» + фильтр в списке.</li>
+</ul>
+<h2 id="8-интеграция-с-календарём-третья-поставка-реализована"><a class="anchor" href="#8-интеграция-с-календарём-третья-поставка-реализована" aria-label="Section link">#</a>8. Интеграция с календарём (третья поставка — реализована)</h2><p>Ответ на выбор технологии: <strong>CalDAV (RFC 4791)</strong> — универсальный протокол для
+iCloud, Google Calendar, Nextcloud, Zimbra, SOGo, Fastmail и большинства
+корпоративных серверов; <strong>Exchange CalDAV не поддерживает</strong> — для on-prem
+Exchange/M365 нужен <strong>EWS</strong> (<code>FindItem</code> + <code>CalendarView</code>; для M365 — OAuth2
+client credentials); универсальный запасной путь для чего угодно — <strong>ICS-подписка</strong>
+(секретная ссылка в iCal есть у любого сервера). Реализуются все три
+провайдера в режиме read-only («занятые слоты»). Повторяемые события
+разворачиваются в конкретные вхождения (EWS — сервером, CalDAV/ICS —
+<code>kernel/calendar</code> через rrule-go).</p>
+<h3 id="81-модель-миграция-0050workcalendar"><a class="anchor" href="#81-модель-миграция-0050workcalendar" aria-label="Section link">#</a>8.1. Модель (миграция <code>0050_work_calendar</code>)</h3><ul>
+<li><code>workspace_calendar</code> — подключение: provider (<code>caldav|ews|ics</code>), url,
+username, auth_kind (<code>basic|oauth2</code>), oauth_tenant/client_id, запечатанные
+креденшелы (<code>password_ciphertext/nonce</code> через <code>workspace.SealSecret</code>,
+мастер-ключ <code>KERNEL_SECRET_MASTER_KEY</code>; ICS без пароля работает без ключа),
+timezone, enabled, sync_interval_minutes, last_sync_at/error.</li>
+<li><code>workspace_calendar_event</code> — кэш конкретных вхождений в скользящем окне
+(события — только занятость, никогда не задачи, §6.4).</li>
+</ul>
+<h3 id="82-пакет-kernelcalendar"><a class="anchor" href="#82-пакет-kernelcalendar" aria-label="Section link">#</a>8.2. Пакет <code>kernel/calendar</code></h3><p><code>Config{Provider, URL, Username, Password, AuthKind, OAuthTenant, OAuthClientID, Timezone}</code> → <code>New(cfg) (Provider, error)</code>;
+<code>Provider.Fetch(ctx, from, to) ([]Event, error)</code>;
+<code>Event{UID, Title, Location, Start, End, AllDay, Busy, Recurring}</code>.
+Провайдеры: <code>caldav.go</code> (go-webdav, REPORT calendar-query), <code>ews.go</code> (SOAP
+FindItem/CalendarView, Basic + OAuth2), <code>ics.go</code> (GET + парсер iCalendar +
+RRULE/EXDATE). <code>Busy=false</code> для TRANSPARENT/Free — рисуется как свободное
+время.</p>
+<h3 id="83-синхронизация-и-rest"><a class="anchor" href="#83-синхронизация-и-rest" aria-label="Section link">#</a>8.3. Синхронизация и REST</h3><p>Свип <code>StartCalendarSyncLoop</code> (тик ~5 мин, окно now−7д..now+30д, интервал на
+календарь, ошибка → last_sync_error) + «Синхронизировать сейчас».</p>
+<ul>
+<li><code>GET /v1/dashboard/calendars</code> → <code>{&quot;calendars&quot;: [{id, name, provider, url, username, auth_kind, oauth_tenant, oauth_client_id, timezone, enabled, sync_interval_minutes, last_sync_at, last_sync_error, has_password}]}</code>
+(креденшелы никогда не сериализуются).</li>
+<li><code>POST /v1/dashboard/calendars</code> <code>{name, provider, url, username?, password?, auth_kind?, oauth_tenant?, oauth_client_id?, timezone?, enabled?, sync_interval_minutes?}</code> → 201 <code>{&quot;calendar&quot;}</code>.</li>
+<li><code>PATCH /v1/dashboard/calendars/{id}</code> — частичное (password write-only:
+отсутствует в запросе → не меняется) → <code>{&quot;calendar&quot;}</code>.</li>
+<li><code>DELETE /v1/dashboard/calendars/{id}</code> → <code>{&quot;deleted&quot;: true}</code> (с кэшем событий).</li>
+<li><code>POST /v1/dashboard/calendars/{id}/test</code> → <code>{&quot;ok&quot;, &quot;message&quot;, &quot;sample&quot;: N}</code> —
+проверка подключения без сохранения (маленькое окно).</li>
+<li><code>POST /v1/dashboard/calendars/{id}/sync</code> → <code>{&quot;calendar&quot;}</code> — синхронизация
+по требованию.</li>
+</ul>
+<p>Все маршруты самоскоуплены (свой календарь — свой user_id; чужой id = 404).</p>
+<h3 id="84-влияние-на-мой-день"><a class="anchor" href="#84-влияние-на-мой-день" aria-label="Section link">#</a>8.4. Влияние на «Мой день»</h3><ul>
+<li><code>calendar</code> в workday-ответе заполняется: <code>[{id, calendar_id, title, start, end, all_day, busy, location}]</code> (только занятые/прозрачные события окна).</li>
+<li><code>blocks</code> пополняются блоками <code>kind: &quot;meeting&quot;</code> (read-only: без drag/resize),
+свободные интервалы считаются с учётом встреч, <code>load</code> получает
+<code>meeting_minutes</code>, перегрузка = scheduled + estimated + meetings &gt; capacity.</li>
+<li>Конфликты получают вид <code>meeting</code> (блок задачи перекрывает занятый слот).</li>
+</ul>
+<h3 id="85-ui"><a class="anchor" href="#85-ui" aria-label="Section link">#</a>8.5. UI</h3><p>Панель «Календарь» в «Мой день»: список подключений (провайдер, последняя
+синхронизация, ошибка), добавление (CalDAV / Exchange (EWS) / ICS-подписка с
+полями по провайдеру), «Проверить подключение», вкл/выкл, «Синхронизировать»,
+удаление (с подтверждением). Встречи — на дневной/недельной шкале отдельным
+цветом (только чтение).</p>
+<h3 id="86-примечания-реализации"><a class="anchor" href="#86-примечания-реализации" aria-label="Section link">#</a>8.6. Примечания реализации</h3><ul>
+<li>CalDAV-клиент (go-webdav v0.8) не умеет Digest — добавлен минимальный
+RFC 2617-переговорщик (Basic → Digest на 401).</li>
+<li>EWS-пагинация через дробление окна при <code>IncludesLastIncompleteRange=false</code>
+(классический offset-пейджинг несовместим с серверным разворотом
+повторов); токен OAuth2 кэшируется в памяти до истечения.</li>
+<li>Разворот повторов (CalDAV/ICS): rrule-go + EXDATE/RDATE/RECURRENCE-ID,
+лимиты 1000 вхождений на событие и 200 000 шагов генератора.</li>
+<li>TZID: IANA → таблица Windows-имён (20 зон) → фиксированный оффсет
+VTIMEZONE (сезонный дрейф ±1ч принят) → timezone календаря → UTC.</li>
+<li>Всё-день события попадают в список <code>calendar</code>, но не участвуют в
+free/загрузке/конфликтах; блоки встреч идентифицируются <code>task_id</code> с
+префиксом <code>cal-</code> и read-only на шкале.</li>
+<li>Очистка пароля хранится как пустое значение (не NULL): SQL-обновление
+использует COALESCE, «отсутствует в запросе → не меняется».</li>
+</ul>
+<h2 id="9-что-остаётся-на-следующие-поставки"><a class="anchor" href="#9-что-остаётся-на-следующие-поставки" aria-label="Section link">#</a>9. Что остаётся на следующие поставки</h2><ul>
+<li><strong>Этап 2 доработки:</strong> разбор сообщений из чатов/каналов автоматически
+(подключение к intake/conversation), инициативный периодический анализ
+(§5.5) с механизмом подавления повторных рекомендаций, эмиссия событий
+<code>task.*</code> в Journal.</li>
+<li><strong>Интерактивность (§9.3):</strong> разговорное планирование — команды текстом
+(«перенеси всё, что можно», «освободи три часа») поверх операций
+перепланирования.</li>
+<li><strong>Канальные уведомления:</strong> доставка важных изменений через существующие
+каналы (Matrix и пр.) и глубокая интеграция HumanRequest для согласований.</li>
+<li><strong>Этап 5:</strong> периодический анализ, уровни автономности 3–4, метрики качества
+(§13): <code>work_task_event</code> + решения по inbox — готовая база для метрик
+классификации, обогащения, планирования и полезности инициатив.</li>
+</ul>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="organizational-operations-survey.html"><small>← Назад</small><strong>Техническое обследование: Organizational Operations</strong></a>
+    <a class="pager-next" href="personal-work-os.html"><small>Далее →</small><strong>Техническое задание</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
