@@ -38,7 +38,7 @@ vi.mock('../workspaceApi', async (importOriginal) => {
   }
 })
 
-function workTaskRow(id: string, ownerID: string, ownerName: string): WorkTask {
+function workTaskRow(id: string, ownerID: string, ownerName: string, patch: Partial<WorkTask> = {}): WorkTask {
   return {
     id, title: `Задача ${id}`, description: '', intent: '', status: 'ready', priority: 'medium',
     owner_id: ownerID, owner_name: ownerName, created_by: ownerID,
@@ -46,6 +46,7 @@ function workTaskRow(id: string, ownerID: string, ownerName: string): WorkTask {
     estimated_minutes: null, actual_minutes: null, project_id: '', saga_id: '', parent_task_id: '',
     tags: [], context_refs: [], source_refs: [], expectation: null, delegation: null, sort: 0,
     created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z', completed_at: null,
+    ...patch,
   }
 }
 
@@ -64,14 +65,14 @@ async function settle() {
   }
 }
 
-async function mountList() {
+async function mountList(props: { expandTaskID?: string } = {}) {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
   act(() => {
     root.render(
       <I18nProvider>
-        <TaskList />
+        <TaskList {...props} />
       </I18nProvider>,
     )
   })
@@ -187,5 +188,60 @@ describe('«По участникам» grouping', () => {
     expect(group2.textContent).toContain('Задача t1')
     expect(group2.textContent).toContain('Задача t3')
     expect(group2.querySelectorAll('[data-testid="task-card"]').length).toBe(2)
+  })
+})
+
+describe('completed tasks are folded', () => {
+  const mixed = [
+    workTaskRow('a', 'u1', 'Ann', { status: 'inbox' }),
+    workTaskRow('b', 'u1', 'Ann', { status: 'in_progress' }),
+    workTaskRow('c', 'u1', 'Ann', { status: 'ready', deadline: '2026-12-10T18:00:00Z' }),
+    workTaskRow('d', 'u1', 'Ann', { status: 'ready', deadline: '2026-12-03T18:00:00Z' }),
+    workTaskRow('e', 'u1', 'Ann', { status: 'done' }),
+    workTaskRow('f', 'u1', 'Ann', { status: 'cancelled' }),
+  ]
+  const cardIDs = () => [...container.querySelectorAll('[data-testid="task-card"]')].map((c) => c.id)
+
+  it('shows only active tasks sorted (status → deadline), completed behind «Показать завершённые»', async () => {
+    vi.mocked(workTasks).mockResolvedValue({ tasks: mixed, total: mixed.length })
+    await mountList()
+
+    // The header reads «Задачи · N активных · M завершённых» while folded.
+    const header = container.querySelector('[data-testid="task-list"] > div')!
+    expect(header.textContent).toContain('4 active')
+    expect(header.textContent).toContain('2 completed')
+
+    // Actives first: in_progress, then ready by deadline, then the rest.
+    expect(cardIDs()).toEqual(['task-b', 'task-d', 'task-c', 'task-a'])
+
+    // Completed fold behind the expander; the header count stays.
+    const toggle = container.querySelector('[data-testid="task-done-toggle"]') as HTMLButtonElement
+    expect(toggle.textContent).toContain('Show completed (2)')
+    await act(async () => { toggle.click() })
+    await settle()
+    expect(cardIDs()).toEqual(['task-b', 'task-d', 'task-c', 'task-a', 'task-e', 'task-f'])
+    expect((container.querySelector('[data-testid="task-done-toggle"]') as HTMLButtonElement).textContent).toContain('Hide completed')
+  })
+
+  it('a deep link to a completed task unfolds the completed list', async () => {
+    vi.mocked(workTasks).mockResolvedValue({ tasks: mixed, total: mixed.length })
+    await mountList({ expandTaskID: 'e' })
+    expect(container.querySelector('#task-e')).toBeTruthy()
+  })
+
+  it('a done-status filter shows completed rows directly — no dead empty list', async () => {
+    vi.mocked(workTasks).mockImplementation(async (query) => {
+      const q = (query ?? {}) as { status?: string }
+      return q.status === 'done'
+        ? { tasks: mixed.filter((t) => t.status === 'done'), total: 1 }
+        : { tasks: mixed, total: mixed.length }
+    })
+    await mountList()
+    await openFilters()
+    await act(async () => { (container.querySelector('[data-testid="filter-status-done"]') as HTMLButtonElement).click() })
+    await settle()
+
+    expect(cardIDs()).toEqual(['task-e'])
+    expect(container.querySelector('[data-testid="task-done-toggle"]')).toBeNull()
   })
 })

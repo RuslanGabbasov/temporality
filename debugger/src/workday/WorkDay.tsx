@@ -17,13 +17,15 @@ import { cardStyle, columnsStyle, columnStyle, errorStyle, iconButtonStyle, link
 import { SkeletonLines } from '../Skeleton'
 import { shiftDateKey } from './helpers'
 
-// «Мой день» (ТЗ §3), two columns: the PLAN on the left (Фокус дня, План дня
-// with the timeline and «Не распределено»), the CONTEXT on the right (Входящие,
-// Ожидания, Задачи). One compact header: the date with ◀ ▶, the load chip, the
-// smart QuickAdd line, «Обзор дня» and the notifications bell. Calendar
-// connections sit behind a gear popover. Every list stays reachable — nothing
-// is removed, everything that used to be a permanent block is now a section
-// with a count, so the page fits a screen instead of scrolling forever.
+// «Мой день» (ТЗ §3), two columns ordered by importance. LEFT (the plan, ~3fr):
+// Фокус дня → План дня → Задачи — the task list lives in the long column so the
+// columns end at roughly the same height. RIGHT (the context, ~2fr): Входящие →
+// Ожидания → the fact cards (Согласования / Запуски / Обучение / Метрики,
+// passed in as `aside` by brief/PersonalBrief). One compact header: the date
+// with ◄ ►, the load chip, the supervisor summary, «Обзор дня», the calendar
+// gear and the notifications bell; QuickAdd sits right under it (capture
+// first). Обзор дня (DayReview) is the end-of-day ritual: full-width at the
+// very bottom, collapsed until the header toggle opens it.
 // Notification / conflict links land here and jump to the task card (expanded)
 // or the inbox item.
 
@@ -33,7 +35,7 @@ function scrollTo(selector: string) {
   }, 60)
 }
 
-export default function WorkDay({ summary, headerExtra }: { summary?: string[]; headerExtra?: ReactNode }) {
+export default function WorkDay({ summary, headerExtra, aside }: { summary?: string[]; headerExtra?: ReactNode; aside?: ReactNode }) {
   const { t, locale } = useI18n()
   const [date, setDate] = useState('')
   const [day, setDay] = useState<Workday | null>(null)
@@ -102,7 +104,7 @@ export default function WorkDay({ summary, headerExtra }: { summary?: string[]; 
       {/* One header: date navigation + load + smart add + day-level actions.
           `headerExtra` lets the «Мой день» tab fold its own line (the brief's
           source label and «Обновить») into this row — one heading, not two. */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.8rem' }}>
         <span style={{ fontSize: '0.95rem', color: 'var(--tm-text-2)', textTransform: 'capitalize' }}>{dayTitle}</span>
         <span style={{ display: 'inline-flex', gap: '0.1rem' }}>
           <button type="button" data-testid="day-prev" title={t('workday.prev_day')} onClick={() => setDate(shiftDateKey(shownDate, -1))} style={iconButtonStyle}><ChevronLeft size={15} /></button>
@@ -149,10 +151,8 @@ export default function WorkDay({ summary, headerExtra }: { summary?: string[]; 
         </div>
       )}
 
-      {reviewOpen && <DayReview date={shownDate} onOpenTask={openTask} onOpenItem={openItem} />}
-
       <div style={columnsStyle}>
-        {/* Left: the plan. */}
+        {/* Left: the plan — focus first, then the timeline, then the tasks. */}
         <div style={columnStyle}>
           {day && (
             <>
@@ -172,15 +172,20 @@ export default function WorkDay({ summary, headerExtra }: { summary?: string[]; 
               />
             </>
           )}
+          <TaskList refreshSignal={tasksSignal} expandTaskID={expandTaskID} />
         </div>
 
-        {/* Right: the context. */}
+        {/* Right: the context — inbox, expectations, then the fact cards. */}
         <div style={columnStyle}>
           <Inbox refreshSignal={inboxSignal} highlightItemID={highlightItemID} onTaskCreated={() => setTasksSignal((n) => n + 1)} onOpenTask={openTask} />
           {day && <Expectations expectations={day.expectations ?? []} />}
-          <TaskList refreshSignal={tasksSignal} expandTaskID={expandTaskID} />
+          {aside}
         </div>
       </div>
+
+      {/* Обзор дня — the end-of-day ritual, full-width at the very bottom,
+          collapsed until the header toggle opens it. */}
+      {reviewOpen && <DayReview date={shownDate} onOpenTask={openTask} onOpenItem={openItem} />}
 
       {!day && !loading && !error && <div style={mutedStyle}>{t('workday.empty')}</div>}
     </div>

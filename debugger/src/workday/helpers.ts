@@ -93,6 +93,42 @@ export function isDoneStatus(value: string | undefined): boolean {
   return s === 'done' || s === 'cancelled' || s === 'archived'
 }
 
+// ---- Task folding & sorting (the «Задачи» section) ----
+
+/** Active-first display order: what the user does now floats to the top. */
+export const ACTIVE_STATUS_ORDER: WorkTaskStatus[] = [
+  'in_progress', 'ready', 'scheduled', 'waiting', 'blocked', 'review', 'inbox', 'proposed',
+]
+
+const PRIORITY_ORDER: WorkTaskPriority[] = ['critical', 'high', 'medium', 'low']
+
+/** Split the loaded rows into active and completed (done / cancelled /
+ *  archived) — completed fold behind an expander in the list. Client-side
+ *  only: the server query semantics stay untouched. */
+export function splitDoneTasks(tasks: WorkTask[] | null | undefined): { active: WorkTask[]; done: WorkTask[] } {
+  const active: WorkTask[] = []
+  const done: WorkTask[] = []
+  for (const task of tasks ?? []) (isDoneStatus(task.status) ? done : active).push(task)
+  return { active, done }
+}
+
+/** Active tasks sorted for display: first by the status order above, then by
+ *  the earliest deadline (undated last), then by priority. Ties keep the
+ *  server order (the sort is stable). */
+export function sortActiveTasks(tasks: WorkTask[]): WorkTask[] {
+  return [...tasks].sort((a, b) => {
+    const sa = ACTIVE_STATUS_ORDER.indexOf(normalizeStatus(a.status))
+    const sb = ACTIVE_STATUS_ORDER.indexOf(normalizeStatus(b.status))
+    if (sa !== sb) return (sa < 0 ? ACTIVE_STATUS_ORDER.length : sa) - (sb < 0 ? ACTIVE_STATUS_ORDER.length : sb)
+    const da = a.deadline ? new Date(a.deadline).getTime() : Number.POSITIVE_INFINITY
+    const db = b.deadline ? new Date(b.deadline).getTime() : Number.POSITIVE_INFINITY
+    if (da !== db) return da - db
+    const pa = PRIORITY_ORDER.indexOf(normalizePriority(a.priority))
+    const pb = PRIORITY_ORDER.indexOf(normalizePriority(b.priority))
+    return (pa < 0 ? PRIORITY_ORDER.length : pa) - (pb < 0 ? PRIORITY_ORDER.length : pb)
+  })
+}
+
 // ---- Deadlines ----
 
 export type DeadlineState = 'overdue' | 'today' | 'future'

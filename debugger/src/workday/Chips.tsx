@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { chipStyle, type ChipTone } from './styles'
+import { chipInListStyle, chipStyle, type ChipTone } from './styles'
 import { deadlineState, formatHM, normalizeDeadlineType, normalizePriority, normalizeStatus, todayKey } from './helpers'
 import { describeDay } from './smartInput'
 import { BLOCK_COLOR } from './blocks'
@@ -55,7 +55,9 @@ export function Chip({ tone, children, title, style }: { tone?: ChipTone; childr
 
 export function StatusChip({ status }: { status: string }) {
   const t = useT()
-  return <Chip tone={STATUS_TONE[normalizeStatus(status)] ?? 'neutral'}>{t(statusLabelKey(status))}</Chip>
+  // Status chips keep their semantic colors at a smaller visual weight in
+  // lists — the row's content must out-shine its metadata.
+  return <Chip tone={STATUS_TONE[normalizeStatus(status)] ?? 'neutral'} style={chipInListStyle}>{t(statusLabelKey(status))}</Chip>
 }
 
 export function PriorityChip({ priority }: { priority: string }) {
@@ -163,16 +165,16 @@ export function LoadBar({ load }: { load: WorkdayLoad }) {
 export function DelegationStatusChip({ status }: { status: string | undefined }) {
   const t = useT()
   const tone: ChipTone = status === 'accepted' ? 'teal' : status === 'rejected' ? 'danger' : 'warn'
-  return <Chip tone={tone}>{t(`workday.delegation_status_${status || 'pending'}`)}</Chip>
+  return <Chip tone={tone} style={chipInListStyle}>{t(`workday.delegation_status_${status || 'pending'}`)}</Chip>
 }
 
 /** «делегирована» / «заблокирована» row indicators (§12.2). */
 export function DelegatedChip() {
   const t = useT()
-  return <Chip tone="teal">{t('workday.delegated')}</Chip>
+  return <Chip tone="teal" style={chipInListStyle}>{t('workday.delegated')}</Chip>
 }
 
 export function BlockedChip() {
   const t = useT()
-  return <Chip tone="danger">{t('workday.blocked')}</Chip>
+  return <Chip tone="danger" style={chipInListStyle}>{t('workday.blocked')}</Chip>
 }

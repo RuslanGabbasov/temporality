@@ -5,7 +5,7 @@ import { useT } from '../i18n'
 import { reviewSection } from './helpers'
 import AiBadge from './AiBadge'
 import { Chip, StatusChip } from './Chips'
-import { cardStyle, linkStyle, mutedStyle, sectionHeadStyle, sectionIconStyle } from './styles'
+import { cardStyle, linkStyle, mutedStyle, sectionHeadStyle, sectionIconStyle, subHeadStyle } from './styles'
 import { SkeletonLines } from '../Skeleton'
 
 // Обзор дня (ТЗ §9.4, §7.3): the inline review panel — six fact sections with
@@ -23,7 +23,7 @@ const SECTIONS: { key: 'done' | 'remaining' | 'to_move' | 'new_commitments'; lab
 
 function ReviewRowItem({ row, onOpenTask }: { row: ReviewRow; onOpenTask?: (taskID: string) => void }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.12rem 0', fontSize: '0.8rem' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.12rem 0', fontSize: '0.82rem', color: 'var(--tm-text)' }}>
       {row.task_id ? (
         <button type="button" onClick={() => onOpenTask?.(row.task_id)} style={{ ...linkStyle, color: 'var(--tm-text)', textAlign: 'left' }}>
           {row.title || row.task_id}
@@ -78,21 +78,24 @@ export default function DayReview({ date, onOpenTask, onOpenItem }: {
         <>
           {/* Model narrative on top — the only AI-written part (AiBadge). */}
           {(digest.summary ?? []).length > 0 && (
-            <div data-testid="review-summary" style={{ marginBottom: '0.55rem' }}>
+            <div data-testid="review-summary" style={{ marginBottom: '0.8rem' }}>
               {(digest.summary ?? []).map((line, i) => (
-                <div key={i} style={{ padding: '0.12rem 0', fontSize: '0.84rem' }}>
+                <div key={i} style={{ padding: '0.12rem 0', fontSize: '0.84rem', color: 'var(--tm-text)' }}>
                   <AiBadge source="model">{line}</AiBadge>
                 </div>
               ))}
             </div>
           )}
-          {(digest.summary ?? []).length === 0 && <div style={{ ...mutedStyle, marginBottom: '0.55rem' }}>{t('workday.review_summary_empty')}</div>}
+          {(digest.summary ?? []).length === 0 && <div style={{ ...mutedStyle, marginBottom: '0.8rem' }}>{t('workday.review_summary_empty')}</div>}
 
+          {/* Only non-empty sections render — a zero-count section is noise.
+              A section with a count but no rows keeps just its count badge. */}
           {SECTIONS.map(({ key, labelKey }) => {
             const section = reviewSection(digest[key])
+            if (section.count === 0) return null
             return (
-              <div key={key} data-testid={`review-section-${key}`} style={{ marginBottom: '0.45rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)' }}>
+              <div key={key} data-testid={`review-section-${key}`} style={{ marginBottom: '0.55rem' }}>
+                <div style={{ ...subHeadStyle, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                   <ListChecked size={13} />
                   {t(labelKey)}
                   <Chip tone="muted">{String(section.count)}</Chip>
@@ -105,41 +108,45 @@ export default function DayReview({ date, onOpenTask, onOpenItem }: {
           })}
 
           {/* Требуют подтверждения — inbox items and reviews needing a decision. */}
-          <div data-testid="review-section-needs_confirmation" style={{ marginBottom: '0.45rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)' }}>
-              <ListChecked size={13} />
-              {t('workday.review_confirm')}
-              <Chip tone="muted">{String((digest.needs_confirmation ?? []).length)}</Chip>
-            </div>
-            {(digest.needs_confirmation ?? []).map((row: ReviewNeedsConfirmation) => (
-              <div key={`${row.kind}-${row.id}`} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.12rem 0', fontSize: '0.8rem', flexWrap: 'wrap' }}>
-                <Chip tone="warn">{t(`workday.review_confirm_kind_${row.kind}`)}</Chip>
-                <button
-                  type="button"
-                  onClick={() => (row.kind === 'inbox' ? onOpenItem?.(row.id) : onOpenTask?.(row.id))}
-                  style={{ ...linkStyle, color: 'var(--tm-text)', textAlign: 'left' }}
-                >
-                  {row.title || row.id}
-                </button>
-                {row.text && <span style={mutedStyle}>{row.text}</span>}
+          {(digest.needs_confirmation ?? []).length > 0 && (
+            <div data-testid="review-section-needs_confirmation" style={{ marginBottom: '0.55rem' }}>
+              <div style={{ ...subHeadStyle, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <ListChecked size={13} />
+                {t('workday.review_confirm')}
+                <Chip tone="muted">{String((digest.needs_confirmation ?? []).length)}</Chip>
               </div>
-            ))}
-          </div>
+              {(digest.needs_confirmation ?? []).map((row: ReviewNeedsConfirmation) => (
+                <div key={`${row.kind}-${row.id}`} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.12rem 0', fontSize: '0.82rem', flexWrap: 'wrap', color: 'var(--tm-text)' }}>
+                  <Chip tone="warn">{t(`workday.review_confirm_kind_${row.kind}`)}</Chip>
+                  <button
+                    type="button"
+                    onClick={() => (row.kind === 'inbox' ? onOpenItem?.(row.id) : onOpenTask?.(row.id))}
+                    style={{ ...linkStyle, color: 'var(--tm-text)', textAlign: 'left' }}
+                  >
+                    {row.title || row.id}
+                  </button>
+                  {row.text && <span style={mutedStyle}>{row.text}</span>}
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Изменения — deterministic change counts. */}
-          <div data-testid="review-section-changed" style={{ marginBottom: '0.45rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)' }}>
-              <ListChecked size={13} />
-              {t('workday.review_changed')}
-              <Chip tone="muted">{String((digest.changed ?? []).length)}</Chip>
-            </div>
-            {(digest.changed ?? []).map((row) => (
-              <div key={row.kind} data-testid={`review-changed-${row.kind}`} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.12rem 0', fontSize: '0.8rem' }}>
-                <span>{row.kind}</span>
-                <Chip tone="teal">{String(row.count)}</Chip>
+          {(digest.changed ?? []).some((row) => row.count > 0) && (
+            <div data-testid="review-section-changed" style={{ marginBottom: '0.55rem' }}>
+              <div style={{ ...subHeadStyle, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <ListChecked size={13} />
+                {t('workday.review_changed')}
+                <Chip tone="muted">{String((digest.changed ?? []).filter((row) => row.count > 0).length)}</Chip>
               </div>
-            ))}
-          </div>
+              {(digest.changed ?? []).filter((row) => row.count > 0).map((row) => (
+                <div key={row.kind} data-testid={`review-changed-${row.kind}`} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.12rem 0', fontSize: '0.82rem', color: 'var(--tm-text)' }}>
+                  <span>{row.kind}</span>
+                  <Chip tone="teal">{String(row.count)}</Chip>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       )}
     </section>

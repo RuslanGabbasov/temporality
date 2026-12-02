@@ -72,7 +72,7 @@ export default function NotificationsBell({ onOpenTask, onOpenItem }: {
         {unread.length > 0 && (
           <span
             data-testid="notif-badge"
-            style={{ position: 'absolute', top: -4, right: -6, background: 'var(--tm-danger)', color: '#fff', borderRadius: 999, fontSize: '0.6rem', fontWeight: 700, minWidth: '1rem', height: '1rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 0.22rem' }}
+            style={{ position: 'absolute', top: -4, right: -6, background: 'var(--tm-danger)', color: 'var(--tm-white)', borderRadius: 999, fontSize: '0.6rem', fontWeight: 700, minWidth: '1rem', height: '1rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 0.22rem' }}
           >
             {unread.length}
           </span>

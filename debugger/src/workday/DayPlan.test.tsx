@@ -18,6 +18,7 @@ vi.mock('../kernelApi', async (importOriginal) => {
     workdayReplanApply: vi.fn(async () => ({ updated: [] })),
     updateWorkTask: vi.fn(async () => ({ task: {} })),
     workTasks: vi.fn(async () => ({ tasks: [], total: 0 })),
+    workday: vi.fn(async () => ({ date: '2026-12-02', span: 'week', days: [] })),
   }
 })
 
@@ -64,6 +65,21 @@ async function mountPlan() {
     root.render(
       <I18nProvider>
         <DayPlan date="2026-12-02" blocks={blocks} free={free} unscheduled={unscheduled} load={load} onChanged={() => {}} />
+      </I18nProvider>,
+    )
+  })
+  await settle()
+}
+
+/** Mount with overridden day data (an empty day, a specific calendar, …). */
+async function mountPlanWith(props: Partial<Parameters<typeof DayPlan>[0]>) {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  act(() => {
+    root.render(
+      <I18nProvider>
+        <DayPlan date="2026-12-02" blocks={[]} free={[]} unscheduled={[]} load={load} onChanged={() => {}} {...props} />
       </I18nProvider>,
     )
   })
@@ -157,5 +173,39 @@ describe('DayPlan replan flow', () => {
 
     expect(vi.mocked(workdayReplanApply)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(workdayReplanApply).mock.calls[0][0].map((p) => p.id)).toEqual(['rp-1'])
+  })
+})
+
+describe('DayPlan span default & empty day', () => {
+  it('opens on «День», not the empty week grid', async () => {
+    await mountPlan()
+    // The day timeline is the default span; the week grid only mounts on click.
+    expect(container.querySelector('[data-testid="day-timeline"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="week-view"]')).toBeNull()
+    await act(async () => { (container.querySelector('[data-testid="span-week"]') as HTMLButtonElement).click() })
+    await settle()
+    expect(container.querySelector('[data-testid="week-view"]')).toBeTruthy()
+  })
+
+  it('an empty day swaps the timeline for one compact line and keeps replan reachable', async () => {
+    vi.mocked(workdayReplan).mockResolvedValue({ proposals })
+    await mountPlanWith({ unscheduled })
+
+    // No 09:00–18:00 timeline and no zeroed load bar — one cheap line.
+    expect(container.querySelector('[data-testid="day-timeline"]')).toBeNull()
+    expect(container.textContent ?? '').not.toMatch(/(загрузка дня|day load)/)
+    const line = container.querySelector('[data-testid="plan-empty"]') as HTMLElement
+    expect(line).toBeTruthy()
+    expect(line.textContent).toMatch(/(План пуст|The plan is empty)/)
+    expect(line.style.padding).toBe('0.42rem 0.6rem')
+
+    // «Не распределено» keeps the drag source (and inline scheduling) around.
+    expect(container.textContent).toContain('Написать отчёт')
+
+    // «Перепланировать» runs right from the empty line.
+    await act(async () => { (container.querySelector('[data-testid="replan-empty"]') as HTMLButtonElement).click() })
+    await settle()
+    expect(vi.mocked(workdayReplan)).toHaveBeenCalledWith('2026-12-02')
+    expect(container.textContent).toContain('Сдвинуть синхрон')
   })
 })

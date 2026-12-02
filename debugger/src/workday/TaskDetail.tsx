@@ -307,11 +307,11 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted, onClo
             {(refs ?? []).map((ref, i) => (
               <div key={`${ref.ref}-${i}`} style={{ padding: '0.1rem 0' }}>
                 {ref.url ? (
-                  <a href={ref.url} target="_blank" rel="noreferrer" style={{ ...linkStyle, fontSize: '0.78rem' }}>
+                  <a href={ref.url} target="_blank" rel="noreferrer" style={{ ...linkStyle, fontSize: '0.82rem' }}>
                     {ref.title || ref.ref} <span style={mutedStyle}>{ref.kind}</span>
                   </a>
                 ) : (
-                  <span style={{ fontSize: '0.78rem', color: 'var(--tm-text-2)' }}>{ref.title || ref.ref} <span style={mutedStyle}>{ref.kind}</span></span>
+                  <span style={{ fontSize: '0.82rem', color: 'var(--tm-text)' }}>{ref.title || ref.ref} <span style={mutedStyle}>{ref.kind}</span></span>
                 )}
               </div>
             ))}

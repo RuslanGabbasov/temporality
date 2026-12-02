@@ -18,7 +18,7 @@ import { Chip, LoadBar } from './Chips'
 import Conflicts from './Conflicts'
 import WeekView from './WeekView'
 import Popover, { MenuField, MenuRow } from './Popover'
-import { cardStyle, checkboxStyle, errorStyle, iconButtonStyle, linkStyle, mutedStyle, rowCompactStyle, rowTitleStyle, sectionHeadStyle, sectionIconStyle, tinyInputStyle } from './styles'
+import { cardStyle, checkboxStyle, errorStyle, iconButtonStyle, linkStyle, mutedStyle, rowCompactStyle, rowTitleStyle, sectionHeadStyle, sectionIconStyle, subHeadStyle, tinyInputStyle } from './styles'
 
 // План дня (ТЗ §3.2/§6.3/§7.2/§7.3): the 09:00–18:00 UTC timeline of the task
 // blocks and free intervals with drag & drop (create / move / resize), block
@@ -300,6 +300,10 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
         .filter((b) => b.task_id === selected.task_id && b.id && b.id !== selected.id && new Date(b.start).getTime() >= new Date(selected.end).getTime())
         .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())[0]
     : undefined
+  // An empty day (no blocks, no meetings) swaps the 09:00–18:00 timeline for
+  // ONE compact line — the line stays a drop target, so dragging a task out of
+  // «Не распределено» still creates its block.
+  const dayEmpty = blocks.length === 0 && extraMeetings.length === 0
 
   return (
     <section style={cardStyle}>
@@ -354,7 +358,25 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
               ))}
             </div>
           )}
-          {/* The working window timeline: hour lines, free intervals, blocks. */}
+          {/* The working window timeline: hour lines, free intervals, blocks —
+              or the one-line empty state (still a drop target). */}
+          {dayEmpty ? (
+            <div
+              ref={timelineRef}
+              data-testid="plan-empty"
+              onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={onTimelineDrop}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', padding: '0.42rem 0.6rem', border: `1px solid ${dragOver ? 'var(--tm-teal, #4fbdba)' : 'var(--tm-border)'}`, borderRadius: 8, background: 'var(--tm-raised)', fontSize: '0.78rem' }}
+            >
+              <span style={{ color: 'var(--tm-text-3)' }}>{t('workday.plan_empty')}</span>
+              <span style={{ flex: 1 }} />
+              <button type="button" data-testid="replan-empty" disabled={busy !== ''} onClick={() => void runReplan()} style={linkStyle}>
+                {t('workday.replan')}
+              </button>
+            </div>
+          ) : (
+          <>
           <div
             ref={timelineRef}
             data-testid="day-timeline"
@@ -431,7 +453,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                     position: 'absolute', ...slot, left: 44, right: 6,
                     background: BLOCK_COLOR[block.kind] ?? 'var(--tm-info)',
                     opacity: 0.85, borderRadius: 4, padding: '0.12rem 0.35rem',
-                    fontSize: '0.68rem', color: '#fff', overflow: 'hidden',
+                    fontSize: '0.68rem', color: 'var(--tm-white)', overflow: 'hidden',
                     whiteSpace: 'nowrap', textOverflow: 'ellipsis',
                     cursor: meeting ? 'default' : 'grab',
                     outline: !meeting && selectedBlock === i ? '2px solid var(--tm-text)' : undefined,
@@ -440,7 +462,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                   <span style={{ opacity: 0.85, marginRight: '0.3rem' }}>{clockLabel(block.start)}</span>
                   {block.title}
                   {meeting && (
-                    <span style={{ marginLeft: '0.35rem', fontSize: '0.58rem', fontWeight: 600, borderRadius: 999, padding: '0.02rem 0.4rem', background: 'rgba(255,255,255,0.28)', color: '#fff' }}>
+                    <span style={{ marginLeft: '0.35rem', fontSize: '0.58rem', fontWeight: 600, borderRadius: 999, padding: '0.02rem 0.4rem', background: 'rgba(255,255,255,0.28)', color: 'var(--tm-white)' }}>
                       {t('workday.meeting_chip')}
                     </span>
                   )}
@@ -495,13 +517,13 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                     position: 'absolute', ...slot, left: 44, right: 6,
                     background: BLOCK_COLOR.meeting,
                     opacity: 0.85, borderRadius: 4, padding: '0.12rem 0.35rem',
-                    fontSize: '0.68rem', color: '#fff', overflow: 'hidden',
+                    fontSize: '0.68rem', color: 'var(--tm-white)', overflow: 'hidden',
                     whiteSpace: 'nowrap', textOverflow: 'ellipsis', cursor: 'default',
                   }}
                 >
                   <span style={{ opacity: 0.85, marginRight: '0.3rem' }}>{clockLabel(ev.start)}</span>
                   {ev.title}
-                  <span style={{ marginLeft: '0.35rem', fontSize: '0.58rem', fontWeight: 600, borderRadius: 999, padding: '0.02rem 0.4rem', background: 'rgba(255,255,255,0.28)', color: '#fff' }}>
+                  <span style={{ marginLeft: '0.35rem', fontSize: '0.58rem', fontWeight: 600, borderRadius: 999, padding: '0.02rem 0.4rem', background: 'rgba(255,255,255,0.28)', color: 'var(--tm-white)' }}>
                     {t('workday.meeting_chip')}
                   </span>
                   {ev.location && <span style={{ opacity: 0.85, marginLeft: '0.35rem' }}>{ev.location}</span>}
@@ -593,10 +615,12 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
               </button>
             </div>
           )}
+          </>
+          )}
 
           {/* Unscheduled work: drag a row onto the timeline, or schedule inline. */}
-          <div style={{ marginTop: '0.6rem' }}>
-            <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)', marginBottom: '0.25rem' }}>
+          <div style={{ marginTop: '0.8rem' }}>
+            <div style={{ ...subHeadStyle, marginBottom: '0.25rem' }}>
               {t('workday.plan_unscheduled')}
               {unscheduled.length > 0 && <span style={{ color: 'var(--tm-text-2)' }}> {unscheduled.length}</span>}
             </div>
@@ -666,7 +690,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
               </div>
             ))}
             {unscheduled.length > UNSCHEDULED_LIMIT && (
-              <button type="button" onClick={() => setUnscheduledLimit((n) => n + UNSCHEDULED_LIMIT)} style={{ ...linkStyle, color: 'var(--tm-text-3)', fontSize: '0.74rem', padding: '0.15rem 0' }}>
+              <button type="button" onClick={() => setUnscheduledLimit((n) => n + UNSCHEDULED_LIMIT)} style={{ ...linkStyle, color: 'var(--tm-text-3)', fontSize: '0.78rem', padding: '0.15rem 0' }}>
                 {t('workday.show_more_n', { n: String(unscheduled.length - unscheduledLimit) })}
               </button>
             )}
@@ -674,10 +698,11 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
         </>
       )}
 
-      {/* Replan proposals: apply individually or all the chosen ones. */}
+      {/* Replan proposals: apply individually or all the chosen ones — a plain
+          section with spacing, never a card inside the card. */}
       {proposals && proposals.length === 0 && <div style={{ ...mutedStyle, marginTop: '0.55rem' }}>{t('workday.replan_empty')}</div>}
       {proposals && proposals.length > 0 && (
-        <div data-testid="replan-proposals" style={{ marginTop: '0.55rem', border: '1px solid var(--tm-border)', borderRadius: 6, padding: '0.45rem 0.6rem', background: 'var(--tm-raised)' }}>
+        <div data-testid="replan-proposals" style={{ marginTop: '0.55rem', paddingTop: '0.55rem', borderTop: '1px solid var(--tm-border)' }}>
           {proposals.map((proposal) => (
             <div key={proposal.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '0.45rem', padding: '0.22rem 0', fontSize: '0.8rem' }}>
               <button

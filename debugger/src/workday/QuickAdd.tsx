@@ -141,7 +141,7 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
   const drop = (key: keyof ParsedDraft) => setDrops((prev) => new Set(prev).add(key))
 
   return (
-    <div style={{ marginBottom: '0.6rem', position: 'relative' }} data-testid="quickadd">
+    <div style={{ marginBottom: '0.8rem', position: 'relative' }} data-testid="quickadd">
       <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'center' }}>
         <input
           ref={inputRef}
@@ -201,7 +201,7 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
               <Calendar size={11} />
               {describeDay(applied.deadline.slice(0, 10), today, locale)}
               {applied.deadline.slice(11, 16) !== '18:00' && <>{applied.deadline.slice(11, 16)}</>}
-              <button type="button" onClick={() => drop('deadline')} aria-label={t('action.cancel')} style={{ background: 'none', border: 'none', padding: 0, color: '#fff', cursor: 'pointer', lineHeight: 1 }}>✕</button>
+              <button type="button" onClick={() => drop('deadline')} aria-label={t('action.cancel')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--tm-white)', cursor: 'pointer', lineHeight: 1 }}>✕</button>
             </span>
           )}
           {applied.minutes != null && !drops.has('minutes') && (

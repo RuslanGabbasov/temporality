@@ -4,7 +4,7 @@ import { whoami, workProjects, workTasks, type WorkProject, type WorkTask } from
 import { workspaceApi } from '../workspaceApi'
 import { useT } from '../i18n'
 import { useDebouncedValue } from '../useDebouncedValue'
-import { buildTaskQuery, groupTasksByParticipant, todayKey } from './helpers'
+import { buildTaskQuery, groupTasksByParticipant, isDoneStatus, sortActiveTasks, splitDoneTasks, todayKey } from './helpers'
 import { EMPTY_TASK_FILTERS, type TaskFilters } from './types'
 import { loadTagCatalog } from './TagEditor'
 import ProjectTags from './ProjectTags'
@@ -43,6 +43,8 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
   // scroll box: the full-size TaskDetail would otherwise be squeezed into
   // 20rem. The page grows instead — the editor is the thing the user does now.
   const [openIDs, setOpenIDs] = useState<Set<string>>(() => new Set())
+  // Completed tasks fold behind an expander — the list shows active work first.
+  const [showDone, setShowDone] = useState(false)
   const q = useDebouncedValue(filters.q)
 
   const load = useCallback(async () => {
@@ -97,6 +99,17 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
   const selectedProject = projects.find((p) => p.id === filters.project)
   const hasFilters = filters.statuses.length > 0 || !!filters.quick || !!filters.project || !!filters.q || filters.tags.length > 0 || !!filters.participant
 
+  // Actives sort first (status order → deadline → priority); completed fold
+  // behind the expander unless the filter explicitly asks for them.
+  const { active, done } = splitDoneTasks(tasks)
+  const activeSorted = useMemo(() => sortActiveTasks(active), [active])
+  const foldDone = !(filters.statuses.length > 0 && filters.statuses.every((s) => isDoneStatus(s)))
+
+  // A deep link to a completed task must find it — unfold first.
+  useEffect(() => {
+    if (expandTaskID && done.some((task) => task.id === expandTaskID)) setShowDone(true)
+  }, [expandTaskID, done])
+
   // Active filter summary in the header (status chips stay compact: «3»).
   const activeSummary = useMemo(() => {
     const out: string[] = []
@@ -140,7 +153,10 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
       <div style={sectionHeadStyle}>
         <TaskIcon size={15} style={sectionIconStyle} />
         {t('workday.tasks_title')}
-        <span style={{ color: 'var(--tm-text-2)', fontSize: '0.75rem' }}>{t('workday.tasks_total', { total: String(total) })}</span>
+        <span style={{ color: 'var(--tm-text-2)', fontSize: '0.75rem' }}>
+          · {t('workday.tasks_active_n', { n: String(activeSorted.length) })}
+          {foldDone && !showDone && done.length > 0 && ` · ${t('workday.tasks_done_n', { n: String(done.length) })}`}
+        </span>
         <span style={{ flex: 1 }} />
         <input
           value={filters.q}
@@ -261,7 +277,7 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
 
       <div style={openIDs.size > 0 ? { ...scrollBodyStyle('none'), overflowY: 'visible' } : scrollBodyStyle('20rem')} data-testid="task-list-body" data-expanded={openIDs.size > 0 || undefined}>
         {filters.group === 'participant'
-          ? groupTasksByParticipant(tasks, myUserID || undefined).map((group) => (
+          ? groupTasksByParticipant(activeSorted, myUserID || undefined).map((group) => (
             <div key={group.user_id || group.name} data-testid={`participant-group-${group.user_id}`} style={{ marginBottom: '0.55rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)', padding: '0.25rem 0' }}>
                 {t('workday.group_participant')}
@@ -271,7 +287,20 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
               {group.tasks.map(renderCard)}
             </div>
           ))
-          : tasks.map(renderCard)}
+          : activeSorted.map(renderCard)}
+        {/* Completed work folds away from the active list; «Показать завершённые»
+            unfolds it, and a done-status filter shows it directly. */}
+        {foldDone && done.length > 0 && (
+          <button
+            type="button"
+            data-testid="task-done-toggle"
+            onClick={() => setShowDone((prev) => !prev)}
+            style={{ ...linkStyle, color: 'var(--tm-text-3)', marginTop: '0.4rem', display: 'inline-block' }}
+          >
+            {showDone ? t('workday.tasks_hide_done') : t('workday.tasks_show_done', { n: String(done.length) })}
+          </button>
+        )}
+        {(showDone || !foldDone) && done.map(renderCard)}
         {!loading && total > tasks.length && (
           <button type="button" onClick={() => setLimit((l) => l + 50)} style={{ ...linkStyle, marginTop: '0.4rem', display: 'inline-block' }}>
             {t('workday.show_more_n', { n: String(total - tasks.length) })}

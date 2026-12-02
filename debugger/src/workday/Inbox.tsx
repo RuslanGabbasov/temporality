@@ -4,7 +4,7 @@ import { workInbox, type InboxItem, type WorkTask } from '../kernelApi'
 import { useT } from '../i18n'
 import { groupInboxItems } from './helpers'
 import InboxItemCard from './InboxItemCard'
-import { cardStyle, linkStyle, mutedStyle, sectionHeadStyle, sectionIconStyle } from './styles'
+import { cardStyle, emptyLineCardStyle, emptyLineLabelStyle, linkStyle, mutedStyle, sectionHeadStyle, sectionIconStyle } from './styles'
 import { SkeletonLines } from '../Skeleton'
 
 // Inbox (ТЗ §3.3): the single stream of supervisor proposals. Items with a
@@ -29,7 +29,7 @@ function GroupHeader({ title, count, open, onToggle, children }: {
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        style={{ background: 'none', border: 'none', padding: '0.1rem 0', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', color: 'var(--tm-text-3)', fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.04em', width: '100%', textAlign: 'left' }}
+        style={{ background: 'none', border: 'none', padding: '0.1rem 0', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', color: 'var(--tm-text-2)', fontSize: '0.76rem', textTransform: 'uppercase', letterSpacing: '0.04em', width: '100%', textAlign: 'left' }}
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         {title}
@@ -95,49 +95,61 @@ export default function Inbox({ refreshSignal = 0, highlightItemID = '', onTaskC
   )
 
   return (
-    <section style={cardStyle}>
-      <div style={sectionHeadStyle}>
-        <MessageQueue size={15} style={sectionIconStyle} />
-        {t('workday.inbox_title')}
-        {items.length > 0 && <span style={{ color: 'var(--tm-text-2)', fontSize: '0.75rem' }}>{items.length}</span>}
-        <span style={{ flex: 1 }} />
-        <button type="button" onClick={() => void load()} style={{ ...linkStyle, color: 'var(--tm-text-3)' }}>
-          {t('common.refresh')}
-        </button>
-      </div>
-
-      {error && <div style={{ ...mutedStyle, color: 'var(--tm-danger)' }}>{t('common.error')}: {error}</div>}
-      {loading && <SkeletonLines lines={3} />}
-
-      {!loading && items.length === 0 && !error && <div style={mutedStyle}>{t('workday.inbox_empty')}</div>}
-
-      {groups.map((group) => {
-        const open = openGroups[group.key] ?? true
-        const isSplit = group.key.startsWith(SPLIT_PREFIX)
-        const toggle = () => setOpenGroups((prev) => ({ ...prev, [group.key]: !open }))
-        if (!isSplit) {
-          return (
-            <div key={group.key} style={{ marginBottom: '0.45rem' }}>
-              <GroupHeader title={group.key} count={group.items.length} open={open} onToggle={toggle} />
-              {open && group.items.map((item) => renderItem(item, false))}
-            </div>
-          )
-        }
-        // The root carries the original message; siblings repeat it only as
-        // their intent link, so the header shows it once and the rows start
-        // with their proposals.
-        const root = group.items.find((item) => item.source_kind !== 'split') ?? group.items[0]
-        const ordered = [root, ...group.items.filter((item) => item.id !== root.id)]
-        return (
-          <div key={group.key} data-testid="inbox-split" style={{ marginBottom: '0.45rem' }}>
-            <GroupHeader title={t('workday.inbox_split_n', { n: String(group.items.length) })} count={group.items.length} open={open} onToggle={toggle} />
-            {open && <SplitOriginal text={root.text} />}
-            {open && ordered.map((item) => renderItem(item, true))}
+    <>
+      {!loading && items.length === 0 && !error ? (
+        // Cheap empty state: ONE compact line, no tall card, no icon.
+        <section style={emptyLineCardStyle} data-testid="inbox-empty">
+          <span style={emptyLineLabelStyle}>{t('workday.inbox_title')}</span>
+          <span style={mutedStyle}>{t('workday.inbox_empty')}</span>
+          <span style={{ flex: 1 }} />
+          <button type="button" onClick={() => void load()} style={{ ...linkStyle, color: 'var(--tm-text-3)' }}>
+            {t('common.refresh')}
+          </button>
+        </section>
+      ) : (
+        <section style={cardStyle}>
+          <div style={sectionHeadStyle}>
+            <MessageQueue size={15} style={sectionIconStyle} />
+            {t('workday.inbox_title')}
+            {items.length > 0 && <span style={{ color: 'var(--tm-text-2)', fontSize: '0.75rem' }}>{items.length}</span>}
+            <span style={{ flex: 1 }} />
+            <button type="button" onClick={() => void load()} style={{ ...linkStyle, color: 'var(--tm-text-3)' }}>
+              {t('common.refresh')}
+            </button>
           </div>
-        )
-      })}
 
-      {flat.map((item) => renderItem(item, false))}
-    </section>
+          {error && <div style={{ ...mutedStyle, color: 'var(--tm-danger)' }}>{t('common.error')}: {error}</div>}
+          {loading && <SkeletonLines lines={3} />}
+
+          {groups.map((group) => {
+            const open = openGroups[group.key] ?? true
+            const isSplit = group.key.startsWith(SPLIT_PREFIX)
+            const toggle = () => setOpenGroups((prev) => ({ ...prev, [group.key]: !open }))
+            if (!isSplit) {
+              return (
+                <div key={group.key} style={{ marginBottom: '0.45rem' }}>
+                  <GroupHeader title={group.key} count={group.items.length} open={open} onToggle={toggle} />
+                  {open && group.items.map((item) => renderItem(item, false))}
+                </div>
+              )
+            }
+            // The root carries the original message; siblings repeat it only as
+            // their intent link, so the header shows it once and the rows start
+            // with their proposals.
+            const root = group.items.find((item) => item.source_kind !== 'split') ?? group.items[0]
+            const ordered = [root, ...group.items.filter((item) => item.id !== root.id)]
+            return (
+              <div key={group.key} data-testid="inbox-split" style={{ marginBottom: '0.45rem' }}>
+                <GroupHeader title={t('workday.inbox_split_n', { n: String(group.items.length) })} count={group.items.length} open={open} onToggle={toggle} />
+                {open && <SplitOriginal text={root.text} />}
+                {open && ordered.map((item) => renderItem(item, true))}
+              </div>
+            )
+          })}
+
+          {flat.map((item) => renderItem(item, false))}
+        </section>
+      )}
+    </>
   )
 }

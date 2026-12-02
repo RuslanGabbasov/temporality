@@ -3,7 +3,8 @@ import {
   buildTaskQuery, clockLabel, deadlineState, findFieldMeta, formatHM, groupInboxItems,
   groupTasksByParticipant, isDoneStatus, mergeTagCatalogs, normalizeDeadlineType,
   normalizePriority, normalizeStatus, reviewSection, scheduledEndISO, shiftDateKey,
-  shiftDeadline, timelineSlot, todayKey, weekDays, windowHours,
+  shiftDeadline, sortActiveTasks, splitDoneTasks, timelineSlot, todayKey, weekDays,
+  windowHours,
 } from './helpers'
 import type { InboxItem, InboxProposal, WorkTask } from '../kernelApi'
 import { EMPTY_TASK_FILTERS } from './types'
@@ -235,5 +236,40 @@ describe('WorkTask shape sanity', () => {
   it('never crashes deadlineState on a plain task', () => {
     const task = { deadline: null, status: 'ready' } as unknown as WorkTask
     expect(deadlineState(task.deadline, isDoneStatus(task.status), '2026-12-02')).toBeNull()
+  })
+})
+
+describe('task folding & sorting («Задачи»)', () => {
+  const task = (id: string, status: string, deadline: string | null = null, priority = 'medium'): WorkTask =>
+    ({ id, title: id, status, deadline, priority }) as unknown as WorkTask
+
+  it('splits completed (done / cancelled / archived) from active work', () => {
+    const { active, done } = splitDoneTasks([
+      task('a', 'ready'), task('b', 'done'), task('c', 'cancelled'), task('d', 'archived'), task('e', 'in_progress'),
+    ])
+    expect(active.map((t) => t.id)).toEqual(['a', 'e'])
+    expect(done.map((t) => t.id)).toEqual(['b', 'c', 'd'])
+    expect(splitDoneTasks(null)).toEqual({ active: [], done: [] })
+  })
+
+  it('sorts actives by status order, then deadline, then priority', () => {
+    const sorted = sortActiveTasks([
+      task('inbox-1', 'inbox'),
+      task('ready-late', 'ready', '2026-12-10T18:00:00Z'),
+      task('progress', 'in_progress'),
+      task('ready-soon', 'ready', '2026-12-03T18:00:00Z'),
+      task('ready-undated-low', 'ready', null, 'low'),
+      task('ready-undated-critical', 'ready', null, 'critical'),
+      task('blocked', 'blocked'),
+      task('waiting', 'waiting'),
+      task('scheduled', 'scheduled'),
+      task('review', 'review'),
+      task('proposed', 'proposed'),
+    ])
+    expect(sorted.map((t) => t.id)).toEqual([
+      'progress',
+      'ready-soon', 'ready-late', 'ready-undated-critical', 'ready-undated-low',
+      'scheduled', 'waiting', 'blocked', 'review', 'inbox-1', 'proposed',
+    ])
   })
 })

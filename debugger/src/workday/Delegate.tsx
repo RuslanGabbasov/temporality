@@ -53,7 +53,7 @@ function RunProgress({ workspaceTaskID }: { workspaceTaskID: string }) {
       </div>
       {runs.length === 0 && <div style={mutedStyle}>{t('workday.delegate_runs_empty')}</div>}
       {runs.map((run) => (
-        <div key={run.id} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.12rem 0', fontSize: '0.78rem' }}>
+        <div key={run.id} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.12rem 0', fontSize: '0.82rem' }}>
           <button
             type="button"
             onClick={() => navigate(`/agents?project=${encodeURIComponent(run.project_id ?? '')}&run=${encodeURIComponent(run.id)}`)}

@@ -179,6 +179,21 @@ describe('inbox proposal rendering', () => {
   })
 })
 
+describe('cheap empty state', () => {
+  it('an empty inbox is ONE compact line — no tall card, no icon, refresh stays reachable', async () => {
+    await mountInbox([])
+    const line = container.querySelector('[data-testid="inbox-empty"]') as HTMLElement
+    expect(line).toBeTruthy()
+    expect(line.textContent).toContain('Inbox is empty')
+    expect(container.querySelectorAll('[data-testid="inbox-item"]')).toHaveLength(0)
+    // One line: the card chrome shrinks to a single row instead of a padded box.
+    expect(container.querySelectorAll('section')).toHaveLength(1)
+    expect(line.style.padding).toBe('0.42rem 1rem')
+    expect(line.querySelector('svg')).toBeNull()
+    expect([...line.querySelectorAll('button')].some((b) => /refresh|обнов/i.test(b.textContent ?? ''))).toBe(true)
+  })
+})
+
 describe('inbox actions', () => {
   it('accept sends the chip edits as overrides', async () => {
     await mountInbox([makeItem('wi-1', {})])

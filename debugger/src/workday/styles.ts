@@ -3,12 +3,19 @@ import type { CSSProperties } from 'react'
 // Shared inline-style vocabulary for the workday areas — the same CSS-variable
 // skin the brief cards use (see brief/PersonalBrief.tsx), kept here so the
 // area components stay about behaviour.
+//
+// Text hierarchy (the «мутный» fix): primary content paints with the theme's
+// strongest token (--tm-text), structural labels with --tm-text-2, secondary
+// meta (timestamps, hints, counts) with --tm-text-3 — nothing important lives
+// in the faintest tone. Spacing rides the 0.4 / 0.8 / 1.2rem rhythm with
+// section headers keeping one consistent 0.9rem gap below and cards keeping
+// ≥ 1rem to the next section.
 
 export const cardStyle: CSSProperties = {
   border: '1px solid var(--tm-border)',
   borderRadius: '8px',
   padding: '0.9rem 1rem',
-  marginBottom: '0.8rem',
+  marginBottom: '1rem',
   background: 'var(--tm-surface)',
 }
 
@@ -17,8 +24,8 @@ export const sectionTitleStyle: CSSProperties = {
   fontWeight: 600,
   textTransform: 'uppercase',
   letterSpacing: '0.04em',
-  color: 'var(--tm-text-3)',
-  marginBottom: '0.45rem',
+  color: 'var(--tm-text-2)',
+  marginBottom: '0.9rem',
 }
 
 export const sectionHeadStyle: CSSProperties = {
@@ -28,7 +35,19 @@ export const sectionHeadStyle: CSSProperties = {
   gap: '0.4rem',
 }
 
-export const sectionIconStyle: CSSProperties = { color: 'var(--tm-teal, #4fbdba)', flexShrink: 0 }
+/** Icons ride the label tone — the accent is for actions and active state. */
+export const sectionIconStyle: CSSProperties = { color: 'var(--tm-text-2)', flexShrink: 0 }
+
+/** Compact sub-headers inside a card (DayReview rows, «Не распределено») —
+ *  the same uppercase pattern, a smaller gap below. */
+export const subHeadStyle: CSSProperties = {
+  fontSize: '0.76rem',
+  fontWeight: 600,
+  textTransform: 'uppercase',
+  letterSpacing: '0.04em',
+  color: 'var(--tm-text-2)',
+  marginBottom: '0.4rem',
+}
 
 export const rowStyle: CSSProperties = {
   display: 'flex',
@@ -37,6 +56,7 @@ export const rowStyle: CSSProperties = {
   gap: '0.5rem',
   padding: '0.28rem 0',
   fontSize: '0.84rem',
+  color: 'var(--tm-text)',
 }
 
 export const linkStyle: CSSProperties = {
@@ -45,23 +65,49 @@ export const linkStyle: CSSProperties = {
   background: 'none',
   border: 'none',
   padding: 0,
-  fontSize: '0.78rem',
+  fontSize: '0.8rem',
 }
 
 export const mutedStyle: CSSProperties = { color: 'var(--tm-text-3)', fontSize: '0.76rem' }
 
+/** A cheap empty state: ONE compact line — the section label and the hint on
+ *  the same row. No tall padding, no decorative icon on emptiness. */
+export const emptyLineCardStyle: CSSProperties = {
+  border: '1px solid var(--tm-border)',
+  borderRadius: '8px',
+  padding: '0.42rem 1rem',
+  marginBottom: '1rem',
+  background: 'var(--tm-surface)',
+  display: 'flex',
+  alignItems: 'center',
+  gap: '0.6rem',
+  flexWrap: 'wrap',
+  fontSize: '0.78rem',
+}
+
+export const emptyLineLabelStyle: CSSProperties = {
+  fontSize: '0.78rem',
+  fontWeight: 600,
+  textTransform: 'uppercase',
+  letterSpacing: '0.04em',
+  color: 'var(--tm-text-2)',
+  flexShrink: 0,
+}
+
 // ---- Two-column «Мой день» composition ----
 
-/** The two columns: plan on the left, context on the right. Stacks on
+/** The two columns: the plan on the left, the context on the right. Stacks on
  *  narrow screens. */
 export const columnsStyle: CSSProperties = {
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)',
-  gap: '0.8rem',
+  gap: '1rem',
   alignItems: 'start',
 }
 
-export const columnStyle: CSSProperties = { minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.8rem' }
+/** Cards carry their own section-to-section margin (cardStyle), so the column
+ *  only needs to avoid double gaps. */
+export const columnStyle: CSSProperties = { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0 }
 
 /** A section whose header is a full-width toggle; the body only mounts
  *  while open. */
@@ -73,7 +119,8 @@ export const rowCompactStyle: CSSProperties = {
   alignItems: 'center',
   gap: '0.4rem',
   padding: '0.28rem 0',
-  fontSize: '0.82rem',
+  fontSize: '0.84rem',
+  color: 'var(--tm-text)',
   borderBottom: '1px solid var(--tm-border)',
 }
 
@@ -99,7 +146,7 @@ export const scrollBodyStyle = (maxHeight: string): CSSProperties => ({
 })
 
 export const errorStyle: CSSProperties = {
-  color: 'var(--tm-danger)', fontSize: '0.76rem', padding: '0.2rem 0',
+  color: 'var(--tm-danger)', fontSize: '0.78rem', padding: '0.2rem 0',
 }
 
 export const inputStyle: CSSProperties = {
@@ -114,7 +161,7 @@ export const inputStyle: CSSProperties = {
 export const tinyInputStyle: CSSProperties = {
   ...inputStyle,
   padding: '0.15rem 0.3rem',
-  fontSize: '0.74rem',
+  fontSize: '0.76rem',
 }
 
 export const checkboxStyle = (done: boolean): CSSProperties => ({
@@ -127,7 +174,7 @@ export const checkboxStyle = (done: boolean): CSSProperties => ({
   border: done ? 'none' : '1px solid var(--tm-border)',
   borderRadius: 4,
   background: done ? 'var(--tm-teal, #4fbdba)' : 'transparent',
-  color: '#fff',
+  color: 'var(--tm-white)',
   cursor: 'pointer',
   padding: 0,
 })
@@ -136,9 +183,9 @@ export type ChipTone = 'neutral' | 'teal' | 'danger' | 'warn' | 'muted'
 
 const CHIP_FG: Record<ChipTone, string> = {
   neutral: 'var(--tm-text-2)',
-  teal: '#fff',
-  danger: '#fff',
-  warn: '#fff',
+  teal: 'var(--tm-white)',
+  danger: 'var(--tm-white)',
+  warn: 'var(--tm-white)',
   muted: 'var(--tm-text-3)',
 }
 
@@ -161,3 +208,12 @@ export const chipStyle = (tone: ChipTone = 'neutral'): CSSProperties => ({
   whiteSpace: 'nowrap',
   flexShrink: 0,
 })
+
+/** The same semantic colors at a smaller visual weight — for status chips
+ *  riding inside dense list rows. */
+export const chipInListStyle: CSSProperties = {
+  fontSize: '0.63rem',
+  fontWeight: 500,
+  padding: '0.02rem 0.42rem',
+  opacity: 0.92,
+}

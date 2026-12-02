@@ -258,7 +258,7 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
             <AiBadge {...metaOf(proposal, 'title')}>{(overrides.title as string) ?? task.title}</AiBadge>
           </div>
           {task.description && task.description !== task.title && (
-            <div style={{ ...mutedStyle, marginTop: '0.15rem', fontSize: '0.78rem', whiteSpace: 'pre-wrap' }}>{task.description}</div>
+            <div style={{ ...mutedStyle, marginTop: '0.15rem', fontSize: '0.82rem', color: 'var(--tm-text)', whiteSpace: 'pre-wrap' }}>{task.description}</div>
           )}
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.4rem', alignItems: 'center' }}>
@@ -467,7 +467,7 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
           </div>
 
           {(proposal.clarifications ?? []).map((qa, i) => (
-            <div key={i} style={{ marginTop: '0.35rem', fontSize: '0.78rem', color: 'var(--tm-text-2)' }}>
+            <div key={i} style={{ marginTop: '0.35rem', fontSize: '0.82rem', color: 'var(--tm-text)' }}>
               <div><AiBadge source="model">{qa.question}</AiBadge></div>
               <div><AiBadge source="user">{qa.answer}</AiBadge></div>
             </div>

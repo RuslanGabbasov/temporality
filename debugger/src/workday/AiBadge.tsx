@@ -49,7 +49,7 @@ export default function AiBadge({ source, confidence, justification, children }:
         display: 'inline-flex',
         alignItems: 'baseline',
         gap: '0.2rem',
-        borderBottom: ai ? '1px dashed var(--tm-teal, #4fbdba)' : '1px dotted var(--tm-text-3)',
+        borderBottom: '1px solid var(--tm-border)',
         cursor: 'help',
       }}
     >

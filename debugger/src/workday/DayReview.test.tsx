@@ -115,4 +115,44 @@ describe('DayReview panel', () => {
     await settle()
     expect(onOpenTask).toHaveBeenCalledWith('t-6')
   })
+
+  it('hides zero-count sections — only non-empty ones render', async () => {
+    vi.mocked(workdayReview).mockResolvedValue({
+      date: '2026-12-02',
+      done: [{ task_id: 't-1', title: 'Разобрать отчёт', status: 'done' }],
+      remaining: [], to_move: [], new_commitments: [],
+      needs_confirmation: [],
+      changed: [
+        { kind: 'task.status_changed', count: 0 },
+        { kind: 'task.deadline_changed', count: 2 },
+      ],
+      summary: [],
+    })
+    await mountReview()
+
+    expect(container.querySelector('[data-testid="review-section-done"]')).toBeTruthy()
+    for (const key of ['remaining', 'to_move', 'new_commitments', 'needs_confirmation']) {
+      expect(container.querySelector(`[data-testid="review-section-${key}"]`), key).toBeNull()
+    }
+    // «Изменения» hides its zero-count rows too.
+    expect(container.querySelector('[data-testid="review-section-changed"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="review-changed-task.status_changed"]')).toBeNull()
+    expect(container.querySelector('[data-testid="review-changed-task.deadline_changed"]')).toBeTruthy()
+  })
+
+  it('a count-only section renders just its count badge, no empty rows', async () => {
+    vi.mocked(workdayReview).mockResolvedValue({
+      date: '2026-12-02',
+      remaining: 3,
+      done: [], to_move: [], new_commitments: [], needs_confirmation: [], changed: [],
+      summary: [],
+    } as never)
+    await mountReview()
+
+    const section = container.querySelector('[data-testid="review-section-remaining"]')!
+    expect(section).toBeTruthy()
+    expect(section.textContent).toContain('3')
+    // Only the label row (with the badge) — no row lines under it.
+    expect(section.querySelectorAll(':scope > div')).toHaveLength(1)
+  })
 })
