@@ -792,13 +792,15 @@ O(N log K). Floor `min_score` (0.35) и порядок «лучшие первы
 **Чего шаг 6 не делает:** четыре ~16 M-вызовов/мес poll-запроса (`conversation_*`,
 artifact review) — это отдельный пункт (бэкофф поллинга), не пул и не транспорт.
 
-**Инфраструктурный нюанс, пойманный первой же Docker-сборкой:** `Dockerfile` копирует
-исходники в build-контекст **явным списком каталогов** (`COPY cmd`, `controlplane`,
-`observation`, `kernel`, `skills`, `workspace`, `examples`) — новой директории верхнего
-уровня `internal/` в этом списке не было, и сборка падала с `no required module provides
-package …/internal/pgpool`, хотя локально всё собиралось. Исправлено: `COPY internal ./internal`
-в build-stage. Правило на будущее: новый пакет верхнего уровня = строка в `Dockerfile`;
-проверять не `go build ./...` в репозитории, а сборку в контексте из одних `COPY`-каталогов.
+**Инфраструктурный нюанс, пойманный Docker-сборкой (дважды):** `Dockerfile`
+копирует исходники в build-контекст **явным списком каталогов**, а `.dockerignore` — это
+**allowlist** (`*` исключает всё, `!path` возвращает). Новая директория верхнего уровня
+`internal/` нуждается в **обеих** строках: без `COPY internal` сборка падала с `no required
+module provides package …/internal/pgpool`, а с ней, но без `!internal` в `.dockerignore` —
+с `"/internal": not found` (тот же класс, что уже был с LICENSE в dccd187d). Исправлены
+обе. Правило на будущее: новый пакет верхнего уровня = `COPY` в `Dockerfile` **и** `!path`
+в `.dockerignore`; проверять не `go build ./...` в репозитории, а сборкой в контексте,
+собранном по allowlist (`grep '^!' .dockerignore`).
 
 ### 9.7. Шаг 8 — дроп мёртвых индексов: только доказанные
 

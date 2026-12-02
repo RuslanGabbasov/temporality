@@ -7,6 +7,7 @@
 !go.sum
 !cmd
 !controlplane
+!internal
 !observation
 !kernel
 !skills
