@@ -302,6 +302,141 @@ func sagaRenames(events []sagaEvent) map[string]sagaEvent {
 	return renames
 }
 
+// sagaMerge is one merge event edge: source saga folded into target at `at`.
+type sagaMerge struct {
+	source, target string
+	at             time.Time
+}
+
+// sagaProjection is the event-log fold behind saga_list and LiveSagas: the live
+// sagas (registered, not deleted, not merged away, human renames applied) and
+// the timelines the task→saga binding rewrite needs.
+type sagaProjection struct {
+	sagas            map[string]*sagaSummary
+	registrationTime map[string]time.Time
+	deletedAt        map[string]time.Time
+	mergedAt         map[string]time.Time
+	mergeTargets     map[string]string
+	mergeTimeline    []sagaMerge
+}
+
+// projectSagas folds saga.* events into the live-saga set. Time comparisons
+// decide survival because the per-type journal queries are not globally
+// chronological: a saga registered BEFORE it was merged away or deleted stays
+// gone, a later re-registration revives it.
+func projectSagas(events []sagaEvent) *sagaProjection {
+	proj := &sagaProjection{
+		sagas:            map[string]*sagaSummary{},
+		registrationTime: map[string]time.Time{},
+		deletedAt:        map[string]time.Time{},
+		mergedAt:         map[string]time.Time{},
+		mergeTargets:     map[string]string{},
+	}
+	for _, ev := range events {
+		switch ev.Type {
+		case "saga.registered":
+			if prev, ok := proj.mergedAt[ev.SagaID]; ok && !ev.OccurredAt.After(prev) {
+				continue // registered before it was merged away: not a revival
+			}
+			if existing, ok := proj.sagas[ev.SagaID]; ok {
+				if existing.Title == "" {
+					existing.Title = ev.Title
+				}
+				continue
+			}
+			proj.sagas[ev.SagaID] = &sagaSummary{SagaID: ev.SagaID, Title: ev.Title, Goal: ev.Goal, Tasks: []string{}, Registered: ev.OccurredAt.Format(time.RFC3339), ByRun: ev.RunID}
+			proj.registrationTime[ev.SagaID] = ev.OccurredAt
+		case "saga.renamed":
+			// Folded by sagaRenames below — nothing to do here.
+			_ = ev
+		case "saga.deleted":
+			if prev, ok := proj.deletedAt[ev.SagaID]; ok && prev.After(ev.OccurredAt) {
+				continue
+			}
+			proj.deletedAt[ev.SagaID] = ev.OccurredAt
+		case "saga.merged":
+			// ev.SagaID is the TARGET; the sources ride in ev.Sources.
+			target := ev.SagaID
+			if target == "" {
+				continue
+			}
+			for _, source := range ev.Sources {
+				if prev, ok := proj.mergedAt[source]; ok && !prev.After(ev.OccurredAt) {
+					continue
+				}
+				proj.mergedAt[source] = ev.OccurredAt
+				proj.mergeTargets[source] = target
+				proj.mergeTimeline = append(proj.mergeTimeline, sagaMerge{source, target, ev.OccurredAt})
+			}
+		}
+	}
+	// The saga list: registered-and-alive sagas only. Deleted or merged-away
+	// sources are not rows at all; a post-merge re-registration revives.
+	for sagaID := range proj.sagas {
+		if deleted, ok := proj.deletedAt[sagaID]; ok && !proj.registrationTime[sagaID].After(deleted) {
+			delete(proj.sagas, sagaID)
+		}
+		if merged, ok := proj.mergedAt[sagaID]; ok && !proj.registrationTime[sagaID].After(merged) {
+			delete(proj.sagas, sagaID)
+		}
+	}
+	// Human renames override the registered title/goal.
+	for sagaID, ev := range sagaRenames(events) {
+		if saga := proj.sagas[sagaID]; saga != nil {
+			if ev.Title != "" {
+				saga.Title = ev.Title
+			}
+			if ev.Goal != "" {
+				saga.Goal = ev.Goal
+			}
+		}
+	}
+	return proj
+}
+
+// list returns the live sagas newest registration first (the order saga_list
+// has always rendered; ties break on id for determinism).
+func (p *sagaProjection) list() []sagaSummary {
+	list := make([]sagaSummary, 0, len(p.sagas))
+	for _, saga := range p.sagas {
+		list = append(list, *saga)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Registered != list[j].Registered {
+			return list[i].Registered > list[j].Registered
+		}
+		return list[i].SagaID < list[j].SagaID
+	})
+	return list
+}
+
+// SagaBrief is the id/title/goal line of one live saga, for readers outside
+// this package (the Work OS supervisor shows them to the model as context).
+type SagaBrief struct {
+	ID    string
+	Title string
+	Goal  string
+}
+
+// LiveSagas is the read side of the saga projection for other packages: the
+// live sagas of a project, newest registration first — the same fold saga_list
+// renders. Only the six saga.* event types are read from the journal.
+func (a *Activities) LiveSagas(ctx context.Context, project string) ([]SagaBrief, error) {
+	if project == "" {
+		return nil, fmt.Errorf("project is required")
+	}
+	events, err := a.fetchSagaEvents(ctx, project, "")
+	if err != nil {
+		return nil, err
+	}
+	live := projectSagas(events).list()
+	out := make([]SagaBrief, 0, len(live))
+	for _, s := range live {
+		out = append(out, SagaBrief{ID: s.SagaID, Title: s.Title, Goal: s.Goal})
+	}
+	return out, nil
+}
+
 func (a *Activities) handleSagaList(ctx context.Context, request ToolRequest) (ToolResult, error) {
 	if request.Project == "" {
 		return ToolResult{Content: "error: project not set"}, nil
@@ -314,78 +449,8 @@ func (a *Activities) handleSagaList(ctx context.Context, request ToolRequest) (T
 	// target at merge time and each source ceases to exist — no redirect rows.
 	// The journal's per-type queries are not globally chronological, so both
 	// the survival rule and the binding rewrite compare by timestamps.
-	mergedAt := map[string]time.Time{}  // source → when it was merged away
-	mergeTargets := map[string]string{} // source → surviving target
-	mergeTimeline := []struct {
-		source, target string
-		at             time.Time
-	}{}
-	renames := sagaRenames(events)
-	deletedAt := map[string]time.Time{}
-	sagas := map[string]*sagaSummary{}
-	registrationTime := map[string]time.Time{}
-	for _, ev := range events {
-		switch ev.Type {
-		case "saga.registered":
-			if prev, ok := mergedAt[ev.SagaID]; ok && !ev.OccurredAt.After(prev) {
-				continue // registered before it was merged away: not a revival
-			}
-			if existing, ok := sagas[ev.SagaID]; ok {
-				if existing.Title == "" {
-					existing.Title = ev.Title
-				}
-				continue
-			}
-			sagas[ev.SagaID] = &sagaSummary{SagaID: ev.SagaID, Title: ev.Title, Goal: ev.Goal, Tasks: []string{}, Registered: ev.OccurredAt.Format(time.RFC3339), ByRun: ev.RunID}
-			registrationTime[ev.SagaID] = ev.OccurredAt
-		case "saga.renamed":
-			// Folded by sagaRenames below — nothing to do here.
-			_ = ev
-		case "saga.deleted":
-			if prev, ok := deletedAt[ev.SagaID]; ok && prev.After(ev.OccurredAt) {
-				continue
-			}
-			deletedAt[ev.SagaID] = ev.OccurredAt
-		case "saga.merged":
-			// ev.SagaID is the TARGET; the sources ride in ev.Sources.
-			target := ev.SagaID
-			if target == "" {
-				continue
-			}
-			for _, source := range ev.Sources {
-				if prev, ok := mergedAt[source]; ok && !prev.After(ev.OccurredAt) {
-					continue
-				}
-				mergedAt[source] = ev.OccurredAt
-				mergeTargets[source] = target
-				mergeTimeline = append(mergeTimeline, struct {
-					source, target string
-					at             time.Time
-				}{source, target, ev.OccurredAt})
-			}
-		}
-	}
-	// The saga list: registered-and-alive sagas only. Deleted or merged-away
-	// sources are not rows at all; a post-merge re-registration revives.
-	for sagaID := range sagas {
-		if deleted, ok := deletedAt[sagaID]; ok && !registrationTime[sagaID].After(deleted) {
-			delete(sagas, sagaID)
-		}
-		if merged, ok := mergedAt[sagaID]; ok && !registrationTime[sagaID].After(merged) {
-			delete(sagas, sagaID)
-		}
-	}
-	// Human renames override the registered title/goal.
-	for sagaID, ev := range renames {
-		if saga := sagas[sagaID]; saga != nil {
-			if ev.Title != "" {
-				saga.Title = ev.Title
-			}
-			if ev.Goal != "" {
-				saga.Goal = ev.Goal
-			}
-		}
-	}
+	proj := projectSagas(events)
+	sagas := proj.sagas
 	// The task→saga projection: the latest binding per task wins (a re-attach
 	// moves the task, a detach unbinds it), mirroring the cost rollup.
 	// Comparison is by time — the merged event list is not globally
@@ -405,7 +470,7 @@ func (a *Activities) handleSagaList(ctx context.Context, request ToolRequest) (T
 				if prev.sagaID != ev.SagaID || prev.at.After(ev.OccurredAt) {
 					continue
 				}
-				if target, ok := mergeTargets[ev.SagaID]; ok && target != ev.SagaID {
+				if target, ok := proj.mergeTargets[ev.SagaID]; ok && target != ev.SagaID {
 					latest[taskID] = taskBinding{sagaID: target, at: ev.OccurredAt}
 				} else {
 					delete(latest, taskID)
@@ -421,7 +486,7 @@ func (a *Activities) handleSagaList(ctx context.Context, request ToolRequest) (T
 		}
 		binding := taskBinding{sagaID: ev.SagaID, at: ev.OccurredAt}
 		if ev.Type != "saga.detached" {
-			if _, registered := registrationTime[ev.SagaID]; !registered {
+			if _, registered := proj.registrationTime[ev.SagaID]; !registered {
 				continue // a binding to an unknown saga has no effect
 			}
 		} else {
@@ -432,12 +497,9 @@ func (a *Activities) handleSagaList(ctx context.Context, request ToolRequest) (T
 	// Merge rebinds, oldest merge first: every binding that points at a
 	// source (or at a source merged earlier in the same pass) and whose
 	// binding time predates the merge moves onto the target.
-	mergePass := make([]struct {
-		source, target string
-		at             time.Time
-	}, 0, len(mergeTimeline))
+	mergePass := make([]sagaMerge, 0, len(proj.mergeTimeline))
 	seenMerge := map[string]bool{}
-	for _, m := range mergeTimeline {
+	for _, m := range proj.mergeTimeline {
 		key := m.source + "→" + m.target
 		if seenMerge[key] {
 			continue
@@ -463,17 +525,13 @@ func (a *Activities) handleSagaList(ctx context.Context, request ToolRequest) (T
 			saga.Tasks = append(saga.Tasks, taskID)
 		}
 	}
-	list := make([]sagaSummary, 0, len(sagas))
+	list := proj.list()
 	for _, saga := range sagas {
 		sort.Strings(saga.Tasks)
-		list = append(list, *saga)
 	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].Registered != list[j].Registered {
-			return list[i].Registered > list[j].Registered
-		}
-		return list[i].SagaID < list[j].SagaID
-	})
+	for i := range list {
+		list[i].Tasks = sagas[list[i].SagaID].Tasks
+	}
 	if len(list) == 0 {
 		return ToolResult{Content: `{"sagas":[],"note":"no sagas registered in this project yet"}`}, nil
 	}

@@ -792,8 +792,19 @@ export function createWorkInbox(input: { text: string; source_kind?: string; sou
   return request('/v1/dashboard/inbox', { method: 'POST', body: JSON.stringify(input) })
 }
 
-export function acceptWorkInbox(id: string, task?: WorkTaskPatch): Promise<{ item: InboxItem; task: WorkTask }> {
-  return request(`/v1/dashboard/inbox/${encodeURIComponent(id)}/accept`, { method: 'POST', body: JSON.stringify({ task: task ?? {} }) })
+/** A participant the user confirmed on accept (redesign §4.4): the chip
+ *  row sends back the proposed names the user kept; `role` overrides the
+ *  proposed one. The body only gates what the proposal offers. */
+export interface AcceptParticipant {
+  user_id: string
+  role?: string
+}
+
+export function acceptWorkInbox(id: string, task?: WorkTaskPatch, participants?: AcceptParticipant[]): Promise<{ item: InboxItem; task: WorkTask }> {
+  return request(`/v1/dashboard/inbox/${encodeURIComponent(id)}/accept`, {
+    method: 'POST',
+    body: JSON.stringify({ task: task ?? {}, ...(participants && participants.length > 0 ? { participants } : {}) }),
+  })
 }
 
 export function rejectWorkInbox(id: string, reason?: string): Promise<{ item: InboxItem }> {

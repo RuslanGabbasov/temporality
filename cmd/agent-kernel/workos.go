@@ -87,7 +87,8 @@ type workOSRoutesDeps struct {
 	gate        *controlplane.Gate
 	store       workOSStore
 	modelClient func(context.Context) (*llm.Client, error)
-	analyzer    workOSAnalyzer // optional; nil → default supervisor-model analyzer
+	analyzer    workOSAnalyzer   // optional; nil → default supervisor-model analyzer
+	sagas       workOSSagaLister // optional; nil → the model is shown no sagas
 	log         *slog.Logger
 }
 
@@ -95,6 +96,7 @@ type workOSRoutes struct {
 	store       workOSStore
 	analyzer    workOSAnalyzer
 	modelClient func(context.Context) (*llm.Client, error)
+	sagas       workOSSagaLister
 	log         *slog.Logger
 
 	// mu serializes inbox state flips (accept/merge vs. async analysis) and
@@ -107,17 +109,17 @@ type workOSRoutes struct {
 // registerWorkOSRoutes mounts the Personal Work OS API next to the personal
 // brief routes: same gate, same self-scope.
 func registerWorkOSRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws workOSStore,
-	modelClient func(context.Context) (*llm.Client, error), log *slog.Logger) {
+	modelClient func(context.Context) (*llm.Client, error), sagas workOSSagaLister, log *slog.Logger) {
 	registerWorkOSRoutesWith(workOSRoutesDeps{
-		mux: mux, gate: gate, store: ws, modelClient: modelClient, log: log,
+		mux: mux, gate: gate, store: ws, modelClient: modelClient, sagas: sagas, log: log,
 	})
 }
 
 func registerWorkOSRoutesWith(deps workOSRoutesDeps) {
-	r := &workOSRoutes{store: deps.store, modelClient: deps.modelClient, log: deps.log, inflight: map[string]bool{}}
+	r := &workOSRoutes{store: deps.store, modelClient: deps.modelClient, sagas: deps.sagas, log: deps.log, inflight: map[string]bool{}}
 	r.analyzer = deps.analyzer
 	if r.analyzer == nil {
-		r.analyzer = defaultWorkOSAnalyzer(deps.store, deps.modelClient, deps.log)
+		r.analyzer = defaultWorkOSAnalyzer(deps.store, deps.modelClient, deps.log, deps.sagas)
 	}
 	mux, gate := deps.mux, deps.gate
 	r.registerWorkOSDelegationRoutes(mux, gate)
@@ -1048,14 +1050,15 @@ func registerWorkOSRoutesWith(deps workOSRoutesDeps) {
 			return
 		}
 		var body struct {
-			Task      *workTaskInput `json:"task"`
-			CreateNew bool           `json:"create_new"`
+			Task         *workTaskInput          `json:"task"`
+			CreateNew    bool                    `json:"create_new"`
+			Participants *[]workParticipantInput `json:"participants"`
 		}
 		if err := decodeJSON(w, req, &body); err != nil {
 			writeError(w, 400, err)
 			return
 		}
-		item, task, status, err := r.doAccept(req.Context(), userID, req.PathValue("id"), body.Task, body.CreateNew)
+		item, task, status, err := r.doAccept(req.Context(), userID, req.PathValue("id"), body.Task, body.Participants, body.CreateNew)
 		if err != nil {
 			writeError(w, status, err)
 			return
@@ -1418,6 +1421,15 @@ type workTaskInput struct {
 	Expectation      *workExpectationInput       `json:"expectation"`
 	Delegation       *workDelegationInput        `json:"delegation"`
 	Sort             *int                        `json:"sort"`
+}
+
+// workParticipantInput is one participant the user confirmed on accept
+// (redesign §4.4): the chip row sends back the proposed names the user kept.
+// It only gates what the proposal already offers — it never adds a person the
+// model did not suggest — and may override the proposed role.
+type workParticipantInput struct {
+	UserID string `json:"user_id"`
+	Role   string `json:"role"`
 }
 
 // applyWorkTaskInput writes the input onto the row. Status→done stamps
@@ -1980,11 +1992,25 @@ func appendUniqueRef(refs []workspace.WorkContextRef, add workspace.WorkContextR
 	return append(refs, add)
 }
 
+// workItemProvenanceRef is the source_refs entry an accept leaves on the task.
+// A split sibling points at the inbox item it was derived from, not at the
+// user's original message — resolving it through the root keeps the task's
+// provenance on the real intent (redesign §4.3: the link to the original
+// intent survives the split).
+func (r *workOSRoutes) workItemProvenanceRef(ctx context.Context, item *workspace.WorkInboxItem) workspace.WorkContextRef {
+	if item.SourceKind == "split" && item.SourceRef != "" {
+		if root, err := r.store.GetWorkInboxItem(ctx, item.SourceRef); err == nil && root != nil {
+			return workItemSourceRef(root)
+		}
+	}
+	return workItemSourceRef(item)
+}
+
 // doAccept creates exactly ONE task from the proposal (with optional
 // overrides) — or updates the dedupe target instead. The state flip is
 // atomic under the inbox lock: the second accept is a no-op that returns the
 // same task (§11.6 idempotency). Never auto-creates: accept IS the decision.
-func (r *workOSRoutes) doAccept(ctx context.Context, userID, itemID string, in *workTaskInput, createNew bool) (*workspace.WorkInboxItem, *workspace.WorkTask, int, error) {
+func (r *workOSRoutes) doAccept(ctx context.Context, userID, itemID string, in *workTaskInput, confirmed *[]workParticipantInput, createNew bool) (*workspace.WorkInboxItem, *workspace.WorkTask, int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	item, err := r.store.GetWorkInboxItem(ctx, itemID)
@@ -2018,7 +2044,7 @@ func (r *workOSRoutes) doAccept(ctx context.Context, userID, itemID string, in *
 			// before accept the task is not yet visible to them.
 			if visible, _ := r.visibleTask(ctx, task.ID, userID); visible != nil || delegationOffer {
 				old := *task
-				task.SourceRefs = appendUniqueRef(task.SourceRefs, workItemSourceRef(item))
+				task.SourceRefs = appendUniqueRef(task.SourceRefs, r.workItemProvenanceRef(ctx, item))
 				if delegationOffer {
 					// Proposal overrides: the target takes the task (§7.4).
 					applyDelegationAccept(task, proposal)
@@ -2064,12 +2090,51 @@ func (r *workOSRoutes) doAccept(ctx context.Context, userID, itemID string, in *
 	if task.Status == workspace.WorkStatusProposed {
 		task.Status = workspace.WorkStatusReady
 	}
-	task.SourceRefs = appendUniqueRef(task.SourceRefs, workItemSourceRef(item))
+	task.SourceRefs = appendUniqueRef(task.SourceRefs, r.workItemProvenanceRef(ctx, item))
 	if err := r.store.CreateWorkTask(ctx, task); err != nil {
 		return nil, nil, 500, err
 	}
 	r.recordEvent(ctx, userID, task.ID, "task.created",
 		map[string]any{"title": task.Title, "inbox": item.ID})
+	// Proposed participants land on the row (redesign §4.4): a confident
+	// suggestion (high/medium) is applied outright, a low one only when the
+	// user confirmed it by sending it back in the body — the UI's chip ✕
+	// is «do not add», so an unconfirmed low-confidence name never sneaks in.
+	confirmedIDs := map[string]string{} // user_id → role the user chose
+	if confirmed != nil {
+		for _, p := range *confirmed {
+			if id := strings.TrimSpace(p.UserID); id != "" {
+				confirmedIDs[id] = strings.TrimSpace(p.Role)
+			}
+		}
+	}
+	for _, p := range proposal.Links.Participants {
+		id := strings.TrimSpace(p.UserID)
+		if id == "" {
+			continue
+		}
+		if !(p.Confidence == "high" || p.Confidence == "medium") {
+			if _, kept := confirmedIDs[id]; !kept {
+				continue
+			}
+		}
+		role := p.Role
+		if chosen := confirmedIDs[id]; chosen != "" {
+			role = chosen
+		}
+		participant := &workspace.WorkTaskParticipant{
+			TaskID: task.ID, UserID: id, Role: workspace.NormalizeParticipantRole(role),
+			CreatedAt: now, CreatedBy: userID,
+		}
+		if err := r.store.AddWorkTaskParticipant(ctx, participant); err != nil {
+			if r.log != nil {
+				r.log.Warn("work inbox accept: participant", "task", task.ID, "user", id, "error", err)
+			}
+			continue
+		}
+		r.recordEvent(ctx, userID, task.ID, "task.participant_added",
+			map[string]any{"user_id": id, "role": participant.Role, "proposed_by": "supervisor"})
+	}
 	item.State = workspace.WorkInboxApplied
 	item.AppliedTaskID = task.ID
 	item.DecidedAt = &now
@@ -2183,7 +2248,7 @@ func (r *workOSRoutes) doMerge(ctx context.Context, userID, itemID, taskID strin
 	if item.State == workspace.WorkInboxRejected {
 		return nil, nil, 409, fmt.Errorf("%w: item is rejected", workspace.ErrConflict)
 	}
-	task.SourceRefs = appendUniqueRef(task.SourceRefs, workItemSourceRef(item))
+	task.SourceRefs = appendUniqueRef(task.SourceRefs, r.workItemProvenanceRef(ctx, item))
 	if err := r.store.UpdateWorkTask(ctx, task); err != nil {
 		return nil, nil, 500, err
 	}

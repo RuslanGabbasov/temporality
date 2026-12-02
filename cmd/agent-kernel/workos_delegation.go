@@ -362,10 +362,19 @@ func (r *workOSRoutes) registerWorkOSDelegationRoutes(mux *http.ServeMux, gate *
 			SourceKind: "task", SourceRef: task.ID,
 			SourceTitle: workTruncate(task.Title, workCapTitle),
 		}
-		_, proposal, err := r.analyzer(req.Context(), item, r.workOSUser(req.Context(), userID))
+		// The suggestion prompt asks for ONE answer; the split shape still comes
+		// back as a slice — the first (only) element is the proposal.
+		items, err := r.analyzer(req.Context(), item, r.workOSUser(req.Context(), userID))
 		if err != nil {
 			writeError(w, 500, err)
 			return
+		}
+		var proposal *WorkProposal
+		if len(items) > 0 {
+			proposal = items[0].Proposal
+		}
+		if proposal == nil {
+			proposal = &WorkProposal{}
 		}
 		names := r.userNames(req.Context())
 		participants := []WorkProposalParticipant{}

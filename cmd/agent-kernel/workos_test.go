@@ -62,6 +62,7 @@ func newFakeWorkOSStore() *fakeWorkOSStore {
 		users: []workspace.User{
 			{ID: "reader", Name: "Иван"},
 			{ID: "writer", Name: "Мария"},
+			{ID: "writer2", Name: "Пётр"},
 		},
 	}
 }
@@ -291,6 +292,17 @@ func (f *fakeWorkOSStore) ListWorkTaskParticipants(_ context.Context, taskID str
 	defer f.mu.Unlock()
 	out := append([]workspace.WorkTaskParticipant{}, f.participants[taskID]...)
 	return out, nil
+}
+
+// inboxList is a test-only snapshot of every stored inbox item.
+func (f *fakeWorkOSStore) inboxList() []*workspace.WorkInboxItem {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]*workspace.WorkInboxItem, 0, len(f.inbox))
+	for _, item := range f.inbox {
+		out = append(out, item)
+	}
+	return out
 }
 
 func (f *fakeWorkOSStore) AddWorkTaskParticipant(_ context.Context, p *workspace.WorkTaskParticipant) error {
@@ -986,8 +998,19 @@ func waitInboxState(t *testing.T, store *fakeWorkOSStore, itemID, state string) 
 }
 
 func stubAnalyzer(proposal *WorkProposal, classification string, err error) workOSAnalyzer {
-	return func(_ context.Context, _ *workspace.WorkInboxItem, _ *workspace.User) (string, *WorkProposal, error) {
-		return classification, proposal, err
+	return func(context.Context, *workspace.WorkInboxItem, *workspace.User) ([]workProposalItem, error) {
+		if err != nil {
+			return nil, err
+		}
+		return []workProposalItem{{Classification: classification, Proposal: proposal}}, nil
+	}
+}
+
+// stubMultiAnalyzer answers with several proposals — what the supervisor model
+// returns for one message carrying several commitments.
+func stubMultiAnalyzer(items ...workProposalItem) workOSAnalyzer {
+	return func(context.Context, *workspace.WorkInboxItem, *workspace.User) ([]workProposalItem, error) {
+		return items, nil
 	}
 }
 
@@ -2034,3 +2057,183 @@ func TestWorkNotificationsKinds(t *testing.T) {
 }
 
 func timePtr(t time.Time) *time.Time { return &t }
+
+// One message carrying several commitments (redesign §4.3, the acceptance
+// test): the analysis lands on the submitted item AND creates one sibling per
+// extra commitment, all sharing a split: group key and the original text, so
+// the Inbox shows them as one batch and each keeps the link to the intent.
+func TestWorkInboxSplitCreatesSiblings(t *testing.T) {
+	store := newFakeWorkOSStore()
+	// The analyzer answers per message: three commitments for the long one,
+	// one for the short one — the same model would.
+	server := newWorkOSServer(t, store, func(_ context.Context, item *workspace.WorkInboxItem, _ *workspace.User) ([]workProposalItem, error) {
+		if item.Text == "купить молоко" {
+			return []workProposalItem{{Classification: "task", Proposal: &WorkProposal{Task: WorkProposalTask{Title: "Купить молоко"}}}}, nil
+		}
+		return []workProposalItem{
+			{Classification: "task", Proposal: &WorkProposal{Task: WorkProposalTask{Title: "Закончить концепцию Personal Work OS"}}},
+			{Classification: "task", Proposal: &WorkProposal{Task: WorkProposalTask{Title: "Продолжить работу над Omni"}}},
+			{Classification: "delegation_offer", Proposal: &WorkProposal{Task: WorkProposalTask{Title: "Попросить Эльдара проверить архитектуру"}}},
+		}, nil
+	})
+	defer server.Close()
+
+	text := "На следующей неделе нужно закончить концепцию Personal Work OS, продолжить работу над Omni, попросить Эльдара проверить архитектуру"
+	status, body := workPost(t, server, "readertoken", "/v1/dashboard/inbox",
+		`{"text":`+fmt.Sprintf("%q", text)+`,"source_kind":"message","source_ref":"msg-7","source_title":"чат"}`)
+	require.Equal(t, 202, status, body)
+	var posted struct {
+		Item workspace.WorkInboxItem `json:"item"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &posted))
+	rootID := posted.Item.ID
+
+	root := waitInboxState(t, store, rootID, workspace.WorkInboxProposalReady)
+	group := "split:" + rootID
+	require.Equal(t, group, root.GroupKey)
+	require.Equal(t, "Закончить концепцию Personal Work OS", decodeWorkProposal(root.Proposal).Task.Title)
+
+	// Siblings are created right after the root flips (same goroutine, a
+	// store write apart) — poll briefly rather than assume ordering.
+	var siblings []*workspace.WorkInboxItem
+	require.Eventually(t, func() bool {
+		siblings = siblings[:0]
+		for _, item := range store.inboxList() {
+			if item.SourceKind == "split" && item.SourceRef == rootID {
+				siblings = append(siblings, item)
+			}
+		}
+		return len(siblings) == 2
+	}, 3*time.Second, 10*time.Millisecond, "two siblings, one per extra commitment")
+	for _, s := range siblings {
+		require.Equal(t, group, s.GroupKey)
+		require.Equal(t, text, s.Text, "a sibling keeps the original text as its intent link")
+		require.Equal(t, root.UserID, s.UserID)
+		require.Equal(t, workspace.WorkInboxProposalReady, s.State)
+	}
+	titles := []string{decodeWorkProposal(siblings[0].Proposal).Task.Title, decodeWorkProposal(siblings[1].Proposal).Task.Title}
+	require.ElementsMatch(t, []string{"Продолжить работу над Omni", "Попросить Эльдара проверить архитектуру"}, titles)
+	require.ElementsMatch(t, []string{"Продолжить работу над Omni", "Попросить Эльдара проверить архитектуру"},
+		[]string{siblings[0].SourceTitle, siblings[1].SourceTitle})
+
+	// The group filter returns the whole batch.
+	status, body = workGet(t, server, "readertoken", "/v1/dashboard/inbox?state=all&group="+group)
+	require.Equal(t, 200, status, body)
+	var listed struct {
+		Items []workspace.WorkInboxItem `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &listed))
+	require.Len(t, listed.Items, 3)
+
+	// Accepting a sibling creates a task from ITS proposal, not the root's.
+	var target *workspace.WorkInboxItem
+	for _, s := range siblings {
+		if decodeWorkProposal(s.Proposal).Task.Title == "Продолжить работу над Omni" {
+			target = s
+		}
+	}
+	require.NotNil(t, target)
+	status, body = workPost(t, server, "readertoken", "/v1/dashboard/inbox/"+target.ID+"/accept", `{}`)
+	require.Equal(t, 200, status, body)
+	var accepted struct {
+		Task workspace.WorkTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &accepted))
+	require.Equal(t, "Продолжить работу над Omni", accepted.Task.Title)
+	require.Contains(t, accepted.Task.SourceRefs[0].Ref, "msg-7")
+
+	// A single-commitment answer stays a lone item — no group, no siblings.
+	status, body = workPost(t, server, "readertoken", "/v1/dashboard/inbox", `{"text":"купить молоко"}`)
+	require.Equal(t, 202, status, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &posted))
+	lone := waitInboxState(t, store, posted.Item.ID, workspace.WorkInboxProposalReady)
+	require.Empty(t, lone.GroupKey)
+	count := 0
+	for _, item := range store.inboxList() {
+		if item.SourceKind == "split" {
+			count++
+		}
+	}
+	require.Equal(t, 2, count, "the second message added no siblings")
+}
+
+// Proposed participants land on the task on accept (redesign §4.4): a
+// confident suggestion is applied outright, a low-confidence one only when the
+// user confirmed it by sending it back in the body.
+func TestWorkInboxAcceptAddsProposedParticipants(t *testing.T) {
+	store := newFakeWorkOSStore()
+	// Two people proposed: a confident one and a low-confidence one. A fresh
+	// proposal per message (the title carries the counter) so the second
+	// accept is a new task, not a dedupe hit on the first.
+	proposals := make(chan *WorkProposal, 4)
+	server := newWorkOSServer(t, store, stubQueueAnalyzer(proposals))
+	defer server.Close()
+
+	post := func(title string) string {
+		proposals <- &WorkProposal{
+			Task: WorkProposalTask{Title: title},
+			Links: WorkProposalLinks{Participants: []WorkProposalParticipant{
+				{UserID: "writer", Name: "Мария", Role: "contributor", Confidence: "high", Reason: "ведёт архитектуру"},
+				{UserID: "writer2", Name: "Пётр", Role: "reviewer", Confidence: "low", Reason: "может быть"},
+			}},
+		}
+		status, body := workPost(t, server, "readertoken", "/v1/dashboard/inbox", `{"text":"`+title+`"}`)
+		require.Equal(t, 202, status, body)
+		var posted struct {
+			Item workspace.WorkInboxItem `json:"item"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &posted))
+		waitInboxState(t, store, posted.Item.ID, workspace.WorkInboxProposalReady)
+		return posted.Item.ID
+	}
+
+	// Plain accept: the high-confidence participant only; the low-confidence
+	// one waits for the user.
+	status, body := workPost(t, server, "readertoken", "/v1/dashboard/inbox/"+post("Проверить архитектуру")+"/accept", `{}`)
+	require.Equal(t, 200, status, body)
+	var accepted struct {
+		Task workspace.WorkTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &accepted))
+	participants, err := store.ListWorkTaskParticipants(context.Background(), accepted.Task.ID)
+	require.NoError(t, err)
+	require.Len(t, participants, 1)
+	require.Equal(t, "writer", participants[0].UserID)
+	require.Equal(t, "contributor", participants[0].Role)
+	require.Contains(t, store.eventKinds(accepted.Task.ID), "task.participant_added")
+
+	// Confirmed override: the user kept the low-confidence name and chose a
+	// role for the confident one.
+	status, body = workPost(t, server, "readertoken", "/v1/dashboard/inbox/"+post("Заказать кофе")+"/accept",
+		`{"participants":[{"user_id":"writer","role":"reviewer"},{"user_id":"writer2","role":"stakeholder"}]}`)
+	require.Equal(t, 200, status, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &accepted))
+	participants, err = store.ListWorkTaskParticipants(context.Background(), accepted.Task.ID)
+	require.NoError(t, err)
+	require.Len(t, participants, 2)
+	byUser := map[string]string{}
+	for _, p := range participants {
+		byUser[p.UserID] = p.Role
+	}
+	require.Equal(t, "reviewer", byUser["writer"], "the user's role wins over the proposal")
+	require.Equal(t, "stakeholder", byUser["writer2"], "a confirmed low-confidence name lands with the chosen role")
+
+	// A confirmed name the model never proposed is not added: the body gates
+	// the proposal, it does not extend it.
+	status, body = workPost(t, server, "readertoken", "/v1/dashboard/inbox/"+post("Полить цветы")+"/accept",
+		`{"participants":[{"user_id":"someone-else","role":"reviewer"}]}`)
+	require.Equal(t, 200, status, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &accepted))
+	participants, err = store.ListWorkTaskParticipants(context.Background(), accepted.Task.ID)
+	require.NoError(t, err)
+	require.Len(t, participants, 1)
+	require.Equal(t, "writer", participants[0].UserID)
+}
+
+// stubQueueAnalyzer hands out the queued proposals one per analysis.
+func stubQueueAnalyzer(queue <-chan *WorkProposal) workOSAnalyzer {
+	return func(context.Context, *workspace.WorkInboxItem, *workspace.User) ([]workProposalItem, error) {
+		proposal := <-queue
+		return []workProposalItem{{Classification: "delegation_offer", Proposal: proposal}}, nil
+	}
+}

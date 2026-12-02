@@ -25,8 +25,10 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/kernel/llm"
 	"github.com/temporality-project/temporality/workspace"
 )
@@ -113,10 +115,11 @@ type WorkProposal struct {
 	DedupeTaskID   string                      `json:"dedupe_task_id,omitempty"`
 }
 
-// workOSAnalyzer turns one inbox item into a classification and a proposal.
-// The engine (not the analyzer) owns dedupe and the state flip, so a stub in
-// tests only needs to return the proposal.
-type workOSAnalyzer func(ctx context.Context, item *workspace.WorkInboxItem, user *workspace.User) (classification string, proposal *WorkProposal, err error)
+// workOSAnalyzer turns one inbox item into one or more proposals. A message
+// carrying several commitments yields several items (redesign §4.3). The
+// engine (not the analyzer) owns dedupe, the split into sibling rows and the
+// state flip, so a stub in tests only needs to return the proposals.
+type workOSAnalyzer func(ctx context.Context, item *workspace.WorkInboxItem, user *workspace.User) ([]workProposalItem, error)
 
 // Proposal sanitizer caps (malformed output must never panic or smuggle
 // unbounded text into the UI).
@@ -159,12 +162,35 @@ func workTruncate(s string, max int) string {
 	return s
 }
 
-// sanitizeWorkProposal parses the model answer into a WorkProposal: strict
-// JSON (de-fenced), normalized vocabularies and hard caps. Anything that is
-// not JSON is an error — the caller marks the item failed and keeps the
-// original text. A suggested deadline stays suggested; a deadline without a
-// stated type degrades to suggested, never to an obligation.
+// sanitizeWorkProposal parses ONE proposal out of a model answer (the legacy
+// `{"task": ...}` shape, or the first element of `items[]`). See
+// sanitizeWorkProposals for the multi-commitment form.
 func sanitizeWorkProposal(content string) (string, *WorkProposal, error) {
+	proposals, err := sanitizeWorkProposals(content)
+	if err != nil {
+		return "", nil, err
+	}
+	return proposals[0].Classification, proposals[0].Proposal, nil
+}
+
+// workProposalItem is one element of the split: the classification is per
+// element (a message may carry a task AND an idea), the proposal is the
+// element's own.
+type workProposalItem struct {
+	Classification string        `json:"-"`
+	Proposal       *WorkProposal `json:"-"`
+}
+
+const workCapItems = 8
+
+// sanitizeWorkProposals parses the model answer into one or more proposals.
+// Multi-commitment input answers with `items[]` (each element carries its own
+// classification, defaults to the top-level one); a single `task` object is
+// the one-element form. Strict JSON (de-fenced), normalized vocabularies and
+// hard caps. Anything that is not JSON is an error — the caller marks the
+// item failed and keeps the original text. A suggested deadline stays
+// suggested; a deadline without a type never becomes an obligation.
+func sanitizeWorkProposals(content string) ([]workProposalItem, error) {
 	raw := strings.TrimSpace(content)
 	if start := strings.Index(raw, "{"); start >= 0 {
 		if end := strings.LastIndex(raw, "}"); end > start {
@@ -174,6 +200,52 @@ func sanitizeWorkProposal(content string) (string, *WorkProposal, error) {
 	raw = strings.TrimPrefix(raw, "```json")
 	raw = strings.TrimPrefix(raw, "```")
 	raw = strings.TrimSuffix(raw, "```")
+	var parsed struct {
+		Classification string                      `json:"classification"`
+		Task           WorkProposalTask            `json:"task"`
+		Fields         []WorkProposalField         `json:"fields"`
+		Links          WorkProposalLinks           `json:"links"`
+		Question       string                      `json:"question"`
+		Clarifications []WorkProposalClarification `json:"clarifications"`
+		DedupeTaskID   string                      `json:"dedupe_task_id"`
+		Items          []json.RawMessage           `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return nil, fmt.Errorf("model answer is not valid JSON: %w", err)
+	}
+	if len(parsed.Items) == 0 {
+		// Legacy / single shape: the whole object is the one proposal.
+		classification, proposal, err := sanitizeWorkProposalElement(raw, "")
+		if err != nil {
+			return nil, err
+		}
+		return []workProposalItem{{Classification: classification, Proposal: proposal}}, nil
+	}
+	items := make([]workProposalItem, 0, len(parsed.Items))
+	for i, element := range parsed.Items {
+		if i == workCapItems {
+			break
+		}
+		classification, proposal, err := sanitizeWorkProposalElement(string(element), parsed.Classification)
+		if err != nil {
+			return nil, fmt.Errorf("items[%d]: %w", i, err)
+		}
+		// A title-less element is a stray fragment, not a commitment — skip it.
+		if strings.TrimSpace(proposal.Task.Title) == "" {
+			continue
+		}
+		items = append(items, workProposalItem{Classification: classification, Proposal: proposal})
+	}
+	if len(items) == 0 {
+		return nil, errors.New("model answer has no usable items")
+	}
+	return items, nil
+}
+
+// sanitizeWorkProposalElement sanitizes one element (the whole answer for the
+// single shape, one `items[]` entry for the split). `topClassification` is the
+// answer-level classification the element inherits when it has none of its own.
+func sanitizeWorkProposalElement(raw, topClassification string) (string, *WorkProposal, error) {
 	var parsed struct {
 		Classification string                      `json:"classification"`
 		Task           WorkProposalTask            `json:"task"`
@@ -315,7 +387,11 @@ func sanitizeWorkProposal(content string) (string, *WorkProposal, error) {
 		})
 	}
 
-	return normalizeWorkClassification(parsed.Classification), &WorkProposal{
+	classification := strings.TrimSpace(parsed.Classification)
+	if classification == "" {
+		classification = topClassification
+	}
+	return normalizeWorkClassification(classification), &WorkProposal{
 		Task: task, Fields: fields, Links: links,
 		Question:       workTruncate(parsed.Question, workCapQuestion),
 		Clarifications: clarifications,
@@ -548,6 +624,13 @@ func workOSApplyDedupe(p *WorkProposal, candidates []workspace.WorkTask) {
 // workOSSystemPrompt implements §5.2 of docs/personal-work-os.md: extraction,
 // classification, link search in the supplied context, enrichment metadata
 // and a question instead of an unjustified obligation.
+//
+// Multi-commitment input (docs/personal-work-os-ui-ux-redesing.md §4.3, the
+// «контрольный эксперимент»): one message may carry several distinct
+// obligations. The model answers with `items[]` — one element per commitment,
+// each a complete proposal sharing the original text as its intent link. A
+// single commitment is still one element; the legacy `{"task": ...}` shape is
+// accepted too (sanitizer folds it into a one-element slice).
 const workOSSystemPrompt = `Ты — супервайзер персональной рабочей системы (Personal Work OS). Разбираешь входящие сообщения пользователя и готовишь предложение задачи. Правила (docs/personal-work-os.md §5.2):
 - Извлеки намерение (intent), краткий заголовок (title), описание ожидаемого результата (description), срок (deadline, RFC3339) и тип срока (deadline_type: hard — жёсткое обязательство, target — целевой срок, suggested — рекомендация; рекомендованный срок никогда не повышай до обязательства), приоритет (critical|high|medium|low), трудоёмкость в минутах (estimated_minutes), теги (tags).
 - Классифицируй сообщение: task, commitment, idea, info, reminder, request, delegation_offer, decision, agent_result.
@@ -556,13 +639,71 @@ const workOSSystemPrompt = `Ты — супервайзер персональн
 - Проверь, нет ли дубликата среди открытых задач пользователя (links.duplicates: task_id, title, reason; dedupe_task_id — задача, которую лучше обновить, а не создавать новую).
 - КАЖДЫЙ предложенный атрибут задачи добавь в fields[]: field, value, source (user — прямо названо пользователем; context — из контекста; model — предположение модели), confidence (high|medium|low), justification (обоснование по-русски), needs_confirmation (true, если пользователь должен подтвердить).
 - Не выдавай предположения за установленные факты. Если уверенности мало или данных не хватает — задай уточняющий вопрос (question) вместо необоснованного обязательства.
+- СРОК ставь только если он действительно известен из текста или контекста; «на следующей неделе» — это конкретная дата следующей недели (например ближайший рабочий день), а не «когда-нибудь». Не выдумывай срок для того, у кого его нет.
+- Если в сообщении НЕСКОЛЬКО отдельных обязательств (перечислены через запятую/«и»/точки) — раздели их на отдельные элементы items[], по одному на каждое обязательство. Личные действия («закончить», «подготовить») и действия для других («попросить X», «делегировать», «согласовать с командой») — РАЗНЫЕ элементы; для чужого действия предложи исполнителя из людей контекста (links.participants). У каждого элемента свой заголовок, срок (если назван — «до пятницы» относится к ближайшему предшествующему действию), участники. Не разделяй одно обязательство с уточнением на части.
 - Ответь СТРОГО одним JSON-объектом без markdown-разметки и пояснений:
-{"classification": "task", "task": {"title": "", "description": "", "intent": "", "priority": "medium", "deadline": "", "deadline_type": "none", "estimated_minutes": 0, "tags": [], "project_id": "", "saga_id": "", "parent_task_id": ""}, "fields": [{"field": "", "value": "", "source": "model", "confidence": "low", "justification": "", "needs_confirmation": false}], "links": {"project_id": "", "project_reason": "", "saga_id": "", "saga_reason": "", "duplicates": [], "participants": []}, "question": "", "clarifications": []}`
+{"classification": "task", "items": [{"task": {"title": "", "description": "", "intent": "", "priority": "medium", "deadline": "", "deadline_type": "none", "estimated_minutes": 0, "tags": [], "project_id": "", "saga_id": "", "parent_task_id": ""}, "fields": [{"field": "", "value": "", "source": "model", "confidence": "low", "justification": "", "needs_confirmation": false}], "links": {"project_id": "", "project_reason": "", "saga_id": "", "saga_reason": "", "duplicates": [], "participants": []}, "question": ""}]}
+- question на верхнем уровне ставь только если не можешь разобрать сообщение ВООБЩЕ (какое из обязательств имеется в виду и т.п.); уточнения внутри конкретного элемента пиши в его собственный question.`
+
+// workOSSagaLister names the live sagas of a project (id, title, goal) for the
+// analysis context. It is optional: without it the model simply never links
+// a saga (same as before this hook existed). The real one reads only the six
+// saga.* event types from the journal (kernel/agent.fetchSagaEvents) — a
+// narrow query, not a project-wide aggregate.
+type workOSSagaLister func(ctx context.Context, projectID string) []WorkOSSaga
+
+// WorkOSSaga is the context line of one saga offered to the model.
+type WorkOSSaga struct {
+	ID    string
+	Title string
+	Goal  string
+}
+
+// newWorkOSSagaLister adapts the kernel's saga projection to the analyzer's
+// context hook. One inbox analysis asks for up to ten projects and each read
+// is six paged journal queries, so results are memoized per project for a
+// short TTL — the model is shown a slightly stale saga title far more often
+// than it is shown a wrong one. A failed read is cached as «no sagas» too, so a
+// flaky journal does not turn one message into ten retries.
+func newWorkOSSagaLister(activities *agent.Activities, ttl time.Duration) workOSSagaLister {
+	type entry struct {
+		sagas    []WorkOSSaga
+		expireAt time.Time
+	}
+	var mu sync.Mutex
+	cache := map[string]entry{}
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	return func(ctx context.Context, projectID string) []WorkOSSaga {
+		if activities == nil || projectID == "" {
+			return nil
+		}
+		now := time.Now()
+		mu.Lock()
+		if hit, ok := cache[projectID]; ok && now.Before(hit.expireAt) {
+			mu.Unlock()
+			return hit.sagas
+		}
+		mu.Unlock()
+		live, err := activities.LiveSagas(ctx, projectID)
+		sagas := make([]WorkOSSaga, 0, len(live))
+		if err == nil {
+			for _, s := range live {
+				sagas = append(sagas, WorkOSSaga{ID: s.ID, Title: s.Title, Goal: s.Goal})
+			}
+		}
+		mu.Lock()
+		cache[projectID] = entry{sagas: sagas, expireAt: now.Add(ttl)}
+		mu.Unlock()
+		return sagas
+	}
+}
 
 // workOSAnalysisContext renders the context the model may reference: the user,
-// today's date, open projects, the viewer's open tasks and the people list.
-// The model cannot hallucinate a link it was never shown.
-func workOSAnalysisContext(ctx context.Context, store workOSStore, user *workspace.User) string {
+// today's date, open projects, their live sagas, the viewer's open tasks and
+// the people list. The model cannot hallucinate a link it was never shown.
+func workOSAnalysisContext(ctx context.Context, store workOSStore, user *workspace.User, sagas workOSSagaLister) string {
 	var b strings.Builder
 	name := strings.TrimSpace(user.Name)
 	if name == "" {
@@ -581,6 +722,36 @@ func workOSAnalysisContext(ctx context.Context, store workOSStore, user *workspa
 				fmt.Fprintf(&b, " | %s", d)
 			}
 			b.WriteString("\n")
+		}
+	}
+
+	// Live sagas per project: the model may only link a saga it was shown.
+	// Only the most recently active projects are asked (the list is ordered by
+	// updated_at), and the lister itself is cached — see newWorkOSSagaLister.
+	if sagas != nil {
+		if projects, err := store.ListWorkProjects(ctx); err == nil {
+			shown := 0
+			for _, p := range projects {
+				if shown == 10 {
+					break
+				}
+				list := sagas(ctx, p.ID)
+				if len(list) == 0 {
+					continue
+				}
+				fmt.Fprintf(&b, "Саги проекта %s (id: %s):\n", workTruncate(p.Name, 60), p.ID)
+				for i, s := range list {
+					if i == 15 {
+						break
+					}
+					fmt.Fprintf(&b, "- id: %s | %s", s.ID, workTruncate(s.Title, 100))
+					if g := workTruncate(s.Goal, 100); g != "" {
+						fmt.Fprintf(&b, " | %s", g)
+					}
+					b.WriteString("\n")
+				}
+				shown++
+			}
 		}
 	}
 
@@ -636,18 +807,18 @@ func workOSClarificationsText(p *WorkProposal) string {
 
 // defaultWorkOSAnalyzer is the supervisor-model analyzer: it only extracts
 // and proposes — dedupe and the state flip stay deterministic in the engine.
-func defaultWorkOSAnalyzer(store workOSStore, modelClient func(context.Context) (*llm.Client, error), log *slog.Logger) workOSAnalyzer {
-	return func(ctx context.Context, item *workspace.WorkInboxItem, user *workspace.User) (string, *WorkProposal, error) {
+func defaultWorkOSAnalyzer(store workOSStore, modelClient func(context.Context) (*llm.Client, error), log *slog.Logger, sagas workOSSagaLister) workOSAnalyzer {
+	return func(ctx context.Context, item *workspace.WorkInboxItem, user *workspace.User) ([]workProposalItem, error) {
 		if modelClient == nil {
-			return "", nil, errors.New("supervisor model is not configured")
+			return nil, errors.New("supervisor model is not configured")
 		}
 		modelCtx := withSupervisorPurpose(ctx, "work")
 		client, err := modelClient(modelCtx)
 		if err != nil {
-			return "", nil, fmt.Errorf("supervisor model unavailable: %w", err)
+			return nil, fmt.Errorf("supervisor model unavailable: %w", err)
 		}
 		var message strings.Builder
-		message.WriteString(workOSAnalysisContext(modelCtx, store, user))
+		message.WriteString(workOSAnalysisContext(modelCtx, store, user, sagas))
 		message.WriteString("\nСообщение пользователя:\n" + item.Text + "\n")
 		if item.SourceKind != "" || item.SourceTitle != "" {
 			fmt.Fprintf(&message, "\nИсточник: %s %s\n", item.SourceKind, item.SourceTitle)
@@ -660,16 +831,16 @@ func defaultWorkOSAnalyzer(store workOSStore, modelClient func(context.Context) 
 			{Role: "user", Content: message.String()},
 		}, nil)
 		if err != nil {
-			return "", nil, fmt.Errorf("supervisor model call failed: %w", err)
+			return nil, fmt.Errorf("supervisor model call failed: %w", err)
 		}
-		classification, proposal, err := sanitizeWorkProposal(completion.Content)
+		items, err := sanitizeWorkProposals(completion.Content)
 		if err != nil {
 			if log != nil {
 				log.Warn("work inbox proposal rejected", "item", item.ID, "error", err)
 			}
-			return "", nil, err
+			return nil, err
 		}
-		return classification, proposal, nil
+		return items, nil
 	}
 }
 
@@ -713,7 +884,7 @@ func (r *workOSRoutes) analyzeInboxNow(ctx context.Context, itemID string) {
 		return
 	}
 	user := r.workOSUser(ctx, item.UserID)
-	classification, proposal, err := r.analyzer(ctx, item, user)
+	items, err := r.analyzer(ctx, item, user)
 	if err != nil {
 		r.finishInboxAnalysis(ctx, itemID, func(it *workspace.WorkInboxItem) {
 			it.State = workspace.WorkInboxFailed
@@ -721,30 +892,79 @@ func (r *workOSRoutes) analyzeInboxNow(ctx context.Context, itemID string) {
 		})
 		return
 	}
-	if proposal == nil {
-		proposal = &WorkProposal{}
+	if len(items) == 0 {
+		items = []workProposalItem{{Classification: "info", Proposal: &WorkProposal{}}}
 	}
-	proposal.Clarifications = mergeWorkClarifications(decodeWorkProposal(item.Proposal).Clarifications, proposal.Clarifications)
-	workOSApplyDedupe(proposal, r.openWorkTasks(ctx, item.UserID))
-	ensureWorkProposalFields(proposal)
-	raw, err := json.Marshal(proposal)
-	if err != nil {
-		r.finishInboxAnalysis(ctx, itemID, func(it *workspace.WorkInboxItem) {
-			it.State = workspace.WorkInboxFailed
-			it.Error = err.Error()
-		})
-		return
+	// One message, several commitments (redesign §4.3): the first proposal
+	// lands on the item the user submitted (the root); every next one becomes
+	// a sibling row sharing the root's group_key and original text, so the
+	// Inbox shows them as one batch and each keeps the link to the intent.
+	group := ""
+	if len(items) > 1 {
+		group = workSplitGroupPrefix + item.ID
 	}
-	state := workspace.WorkInboxProposalReady
-	if strings.TrimSpace(proposal.Question) != "" {
-		state = workspace.WorkInboxNeedsClarification
+	openTasks := r.openWorkTasks(ctx, item.UserID)
+	for i, element := range items {
+		proposal := element.Proposal
+		if proposal == nil {
+			proposal = &WorkProposal{}
+		}
+		if i == 0 {
+			// The root keeps the clarification history: a re-run after `clarify`
+			// continues the conversation instead of restarting it.
+			proposal.Clarifications = mergeWorkClarifications(decodeWorkProposal(item.Proposal).Clarifications, proposal.Clarifications)
+		}
+		workOSApplyDedupe(proposal, openTasks)
+		ensureWorkProposalFields(proposal)
+		raw, err := json.Marshal(proposal)
+		if err != nil {
+			if i == 0 {
+				r.finishInboxAnalysis(ctx, itemID, func(it *workspace.WorkInboxItem) {
+					it.State = workspace.WorkInboxFailed
+					it.Error = err.Error()
+				})
+			}
+			continue
+		}
+		state := workspace.WorkInboxProposalReady
+		if strings.TrimSpace(proposal.Question) != "" {
+			state = workspace.WorkInboxNeedsClarification
+		}
+		if i == 0 {
+			r.finishInboxAnalysis(ctx, itemID, func(it *workspace.WorkInboxItem) {
+				it.Classification = element.Classification
+				it.Proposal = raw
+				it.State = state
+				it.Error = ""
+				if group != "" {
+					it.GroupKey = group
+				}
+			})
+			continue
+		}
+		sibling := &workspace.WorkInboxItem{
+			ID: "wi-" + shortID(), UserID: item.UserID, Text: item.Text,
+			Classification: element.Classification, State: state,
+			SourceKind: "split", SourceRef: item.ID, SourceTitle: workSplitTitle(proposal, workCapTitle),
+			GroupKey: group, Proposal: raw,
+		}
+		if err := r.store.CreateWorkInboxItem(ctx, sibling); err != nil && r.log != nil {
+			r.log.Warn("work inbox analysis: sibling", "item", item.ID, "error", err)
+		}
 	}
-	r.finishInboxAnalysis(ctx, itemID, func(it *workspace.WorkInboxItem) {
-		it.Classification = normalizeWorkClassification(classification)
-		it.Proposal = raw
-		it.State = state
-		it.Error = ""
-	})
+}
+
+// workSplitGroupPrefix marks a group of inbox items that came out of ONE
+// multi-commitment message (redesign §4.3): the root plus its siblings.
+const workSplitGroupPrefix = "split:"
+
+// workSplitTitle is the sibling's source_title: its proposed title, or the
+// first words of the original text when the model gave none.
+func workSplitTitle(p *WorkProposal, max int) string {
+	if t := strings.TrimSpace(p.Task.Title); t != "" {
+		return t
+	}
+	return p.Task.Description
 }
 
 // finishInboxAnalysis applies the analysis result under the state lock and

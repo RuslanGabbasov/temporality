@@ -8547,8 +8547,9 @@ func main() {
 	// users with recent activity (lazily on first GET for everybody else).
 	registerPersonalBriefRoutes(mux, gate, ws, observationURL, costPrices, supervisorUsageClient, log)
 	// Personal Work OS (docs/personal-work-os-audit.md §4): self-scoped tasks,
-	// projects, the supervisor inbox and «Мой день» next to the brief.
-	registerWorkOSRoutes(mux, gate, ws, supervisorUsageClient, log)
+	// projects, the supervisor inbox and «Мой день» next to the brief. The saga
+	// lister feeds live sagas into the supervisor's analysis context.
+	registerWorkOSRoutes(mux, gate, ws, supervisorUsageClient, newWorkOSSagaLister(activities, 0), log)
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every
 	// call), so an agent plans and executes the starter's tasks on their

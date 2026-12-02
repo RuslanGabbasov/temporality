@@ -198,3 +198,36 @@ func TestMergeWorkClarificationsKeepsHistory(t *testing.T) {
 	require.Len(t, merged, 2)
 	require.Equal(t, "Приоритет?", merged[1].Question)
 }
+
+// One message, several commitments (redesign §4.3): the model answers with
+// items[], each element carrying its own classification and proposal.
+func TestSanitizeWorkProposalsSplit(t *testing.T) {
+	items, err := sanitizeWorkProposals(`{"classification":"task","items":[
+		{"task":{"title":"Закончить концепцию Personal Work OS","priority":"high"},
+		 "fields":[{"field":"title","value":"Закончить концепцию Personal Work OS","source":"user","confidence":"high","justification":"названо"}]},
+		{"classification":"idea","task":{"title":"Согласовать сроки с командой"},
+		 "fields":[{"field":"title","value":"Согласовать сроки с командой","source":"user","confidence":"high","justification":"названо"}]},
+		{"task":{"title":"   "},"fields":[]}
+	]}`)
+	require.NoError(t, err)
+	require.Len(t, items, 2, "a title-less element is a stray fragment, not a commitment")
+	require.Equal(t, "task", items[0].Classification, "inherits the answer-level classification")
+	require.Equal(t, "idea", items[1].Classification, "an element's own classification wins")
+	require.Equal(t, "Закончить концепцию Personal Work OS", items[0].Proposal.Task.Title)
+	require.Equal(t, "Согласовать сроки с командой", items[1].Proposal.Task.Title)
+
+	// The legacy single shape is the one-element form.
+	single, err := sanitizeWorkProposals(`{"classification":"task","task":{"title":"Одна задача"},"fields":[]}`)
+	require.NoError(t, err)
+	require.Len(t, single, 1)
+	require.Equal(t, "Одна задача", single[0].Proposal.Task.Title)
+
+	// A bad element is reported by index so the log says which one.
+	_, err = sanitizeWorkProposals(`{"items":[{"task":{"title":"A"}},{"task":{"title":"B","deadline":"not-a-date"}}]}`)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "items[1]")
+
+	// Only unusable elements → nothing to show.
+	_, err = sanitizeWorkProposals(`{"items":[{"task":{"title":""}}]}`)
+	require.Error(t, err)
+}

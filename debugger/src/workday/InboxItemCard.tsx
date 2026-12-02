@@ -1,179 +1,177 @@
-import { useCallback, useState } from 'react'
-import { Add, Checkmark, Close, Renew, Warning } from '@carbon/icons-react'
+import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { Add, Checkmark, ChevronDown, Close, Renew, Warning } from '@carbon/icons-react'
 import {
-  acceptWorkInbox, clarifyWorkInbox, deferWorkInbox, mergeWorkInbox, rejectWorkInbox, retryWorkInbox,
-  WORK_TASK_PRIORITIES, type InboxItem, type InboxProposal, type ProposalField, type WorkTask, type WorkTaskPatch,
+  acceptWorkInbox, clarifyWorkInbox, deferWorkInbox, mergeWorkInbox, rejectWorkInbox, retryWorkInbox, workProjects,
+  WORK_TASK_PRIORITIES, type AcceptParticipant, type InboxItem, type InboxProposal, type ProposalField, type WorkProject,
+  type WorkTask, type WorkTaskPatch,
 } from '../kernelApi'
 import { useT } from '../i18n'
 import { findFieldMeta, formatHM } from './helpers'
 import AiBadge from './AiBadge'
-import { ClassChip, PriorityChip, StateChip } from './Chips'
+import { ClassChip, StateChip, priorityLabelKey, deadlineTypeLabelKey } from './Chips'
 import TaskPicker from './TaskPicker'
-import { inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
+import Popover, { MenuDivider, MenuField, MenuRow } from './Popover'
+import { chipStyle, errorStyle, inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
 
 // One inbox entry (ТЗ §3.3, audit §4 «Inbox»): the original text is always
-// visible; the supervisor proposal renders every suggested attribute through
-// AiBadge (факт / из контекста / предположение AI — §12.4); actions run
-// inline per state (accept w/ overrides, reject, defer, merge, clarify, retry).
+// visible; the proposal renders as a TITLE plus a row of chips (redesign
+// §4.4) — one chip per suggested attribute, marked by AiBadge provenance
+// (факт / из контекста / предположение AI — §12.4), low-confidence ones
+// dashed. A chip is a popover: change the value, pick an alternative, drop
+// it, or read «почему». No attribute grid, no edit form: what the user
+// changes goes into the accept body as overrides; actions run inline per
+// state (accept, reject, defer, merge, clarify, retry).
 
-interface ProposalRow {
-  key: string
-  labelKey: string
+const PARTICIPANT_ROLES = ['contributor', 'reviewer', 'stakeholder', 'requester'] as const
+
+interface FieldMeta {
+  source: string
+  confidence?: string
+  justification?: string
+}
+
+function metaOf(proposal: InboxProposal, key: string): FieldMeta {
+  const field: ProposalField | undefined = findFieldMeta(proposal, key)
+  return { source: field?.source ?? 'model', confidence: field?.confidence, justification: field?.justification }
+}
+
+/** One suggested attribute as a chip. `low` = needs the user's eye (dashed). */
+function Chip({ label, value, meta, low, onClick, ariaExpanded, onRemove, children, testId }: {
+  label: string
   value: string
-  meta: { source: string; confidence?: string; justification?: string }
-  raw?: unknown
-}
-
-function proposalRows(proposal: InboxProposal, t: (key: string) => string): ProposalRow[] {
-  const task = proposal.task ?? {}
-  const rows: ProposalRow[] = []
-  const add = (key: string, labelKey: string, value: string, raw?: unknown) => {
-    if (value === '' || value == null) return
-    const field: ProposalField | undefined = findFieldMeta(proposal, key)
-    rows.push({
-      key,
-      labelKey,
-      value,
-      raw,
-      meta: { source: field?.source ?? 'model', confidence: field?.confidence, justification: field?.justification },
-    })
-  }
-  add('title', 'workday.field_title', task.title ?? '')
-  add('description', 'workday.field_description', task.description ?? '')
-  add('intent', 'workday.field_intent', task.intent ?? '')
-  add('priority', 'workday.field_priority', task.priority ? t(`workday.priority_${task.priority}`) : '', task.priority)
-  add('deadline', 'workday.field_deadline', task.deadline ? task.deadline.slice(0, 10) + (task.deadline_type ? ` (${t(`workday.deadline_type_${task.deadline_type}`)})` : '') : '')
-  add('estimated_minutes', 'workday.field_estimate', task.estimated_minutes != null ? formatHM(task.estimated_minutes) : '')
-  add('tags', 'workday.field_tags', (task.tags ?? []).join(', '))
-  add('project_id', 'workday.field_project', task.project_id ?? '')
-  add('saga_id', 'workday.field_saga', task.saga_id ?? '')
-  add('parent_task_id', 'workday.field_parent', task.parent_task_id ?? '')
-  return rows
-}
-
-function ProposalCard({ proposal }: { proposal: InboxProposal }) {
+  meta: FieldMeta
+  low?: boolean
+  onClick?: (e: MouseEvent) => void
+  ariaExpanded?: boolean
+  onRemove?: () => void
+  children?: ReactNode
+  testId?: string
+}) {
   const t = useT()
-  const rows = proposalRows(proposal, t)
-  const links = proposal.links ?? { project_id: '', project_reason: '', saga_id: '', saga_reason: '', duplicates: [], participants: [] }
-
+  const dashed = low || meta.confidence === 'low'
+  const tip = [label, t(meta.source === 'user' ? 'workday.ai_fact' : meta.source === 'context' ? 'workday.ai_context' : 'workday.ai_model')]
+  if (meta.source === 'model' && meta.confidence) tip.push(t(`workday.ai_conf_${meta.confidence}`))
+  if (meta.justification) tip.push(meta.justification)
   return (
-    <div style={{ border: '1px solid var(--tm-border)', borderRadius: 6, padding: '0.45rem 0.6rem', margin: '0.35rem 0', background: 'var(--tm-raised)' }}>
-      <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)', marginBottom: '0.3rem' }}>
-        {t('workday.proposal_title')}
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.15rem 0.6rem', fontSize: '0.8rem' }}>
-        {rows.map((row) => (
-          <div key={row.key} style={{ display: 'contents' }}>
-            <span style={mutedStyle}>{t(row.labelKey)}</span>
-            <span>
-              <AiBadge source={row.meta.source} confidence={row.meta.confidence} justification={row.meta.justification}>
-                {row.value}
-              </AiBadge>
-            </span>
-          </div>
-        ))}
-      </div>
-
-      {(links.project_id || links.saga_id || links.duplicates.length > 0 || links.participants.length > 0) && (
-        <div style={{ marginTop: '0.45rem', fontSize: '0.8rem' }}>
-          <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)', marginBottom: '0.2rem' }}>
-            {t('workday.proposal_links')}
-          </div>
-          {links.project_id && (
-            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'baseline' }}>
-              <span style={mutedStyle}>{t('workday.proposal_project')}</span>
-              <AiBadge source="model" justification={links.project_reason || undefined}>{links.project_id}</AiBadge>
-              {links.project_reason && <span style={mutedStyle}>{links.project_reason}</span>}
-            </div>
-          )}
-          {links.saga_id && (
-            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'baseline' }}>
-              <span style={mutedStyle}>{t('workday.proposal_saga')}</span>
-              <AiBadge source="model" justification={links.saga_reason || undefined}>{links.saga_id}</AiBadge>
-              {links.saga_reason && <span style={mutedStyle}>{links.saga_reason}</span>}
-            </div>
-          )}
-          {links.duplicates.map((dup) => (
-            <div key={dup.task_id} style={{ display: 'flex', gap: '0.35rem', alignItems: 'baseline' }}>
-              <span style={mutedStyle}>{t('workday.proposal_duplicates')}</span>
-              <AiBadge source="model" justification={dup.reason || undefined}>{dup.title || dup.task_id}</AiBadge>
-              {dup.reason && <span style={mutedStyle}>{dup.reason}</span>}
-            </div>
-          ))}
-          {links.participants.map((p) => (
-            <div key={p.user_id} style={{ display: 'flex', gap: '0.35rem', alignItems: 'baseline' }}>
-              <span style={mutedStyle}>{t('workday.proposal_participants')}</span>
-              <AiBadge source="model" confidence={p.confidence} justification={p.reason || undefined}>
-                {p.name || p.user_id} · {p.role}
-              </AiBadge>
-              {p.reason && <span style={mutedStyle}>{p.reason}</span>}
-            </div>
-          ))}
-        </div>
+    <span
+      data-testid={testId}
+      data-chip-low={dashed ? 'true' : undefined}
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      aria-expanded={ariaExpanded}
+      style={{
+        ...chipStyle('neutral'),
+        display: 'inline-flex', alignItems: 'center', gap: '0.25rem',
+        border: dashed ? '1px dashed var(--tm-teal, #4fbdba)' : '1px solid var(--tm-border)',
+        background: 'transparent', fontWeight: 500, cursor: onClick ? 'pointer' : 'default',
+      }}
+      title={tip.join(' — ')}
+    >
+      <AiBadge source={meta.source} confidence={meta.confidence} justification={undefined}>{value}</AiBadge>
+      {children}
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={t('workday.chip_remove')}
+          data-testid={testId ? `${testId}-remove` : undefined}
+          onClick={(e) => { e.stopPropagation(); onRemove() }}
+          style={{ background: 'none', border: 'none', padding: 0, margin: 0, lineHeight: 1, cursor: 'pointer', color: 'var(--tm-text-3)', display: 'inline-flex' }}
+        >
+          <Close size={11} />
+        </button>
       )}
-
-      {(proposal.clarifications ?? []).map((qa, i) => (
-        <div key={i} style={{ marginTop: '0.35rem', fontSize: '0.78rem', color: 'var(--tm-text-2)' }}>
-          <div><AiBadge source="model">{qa.question}</AiBadge></div>
-          <div><AiBadge source="user">{qa.answer}</AiBadge></div>
-        </div>
-      ))}
-    </div>
+    </span>
   )
 }
 
-export default function InboxItemCard({ item, highlight, onChanged, onTaskCreated, onOpenTask }: {
+export default function InboxItemCard({ item, highlight, hideText, onChanged, onTaskCreated, onOpenTask }: {
   item: InboxItem
   /** Deep-link highlight (notification navigation). */
   highlight?: boolean
+  /** A split sibling (redesign §4.3): the group header already shows the
+   *  original message, so the row starts with its own proposal. */
+  hideText?: boolean
   onChanged: () => void
   onTaskCreated?: (task: WorkTask) => void
   onOpenTask?: (taskID: string) => void
 }) {
   const t = useT()
   const [busy, setBusy] = useState('')
-  const [editing, setEditing] = useState(false)
-  const [title, setTitle] = useState(item.proposal?.task?.title ?? '')
-  const [priority, setPriority] = useState(item.proposal?.task?.priority ?? 'medium')
-  const [deadline, setDeadline] = useState((item.proposal?.task?.deadline ?? '').slice(0, 10))
-  const [tags, setTags] = useState((item.proposal?.task?.tags ?? []).join(', '))
-  const [project, setProject] = useState(item.proposal?.task?.project_id ?? '')
+  const [error, setError] = useState('')
   const [rejecting, setRejecting] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
   const [merging, setMerging] = useState(false)
   const [mergeTaskID, setMergeTaskID] = useState('')
   const [answer, setAnswer] = useState('')
 
+  // Accept overrides (redesign §4.4): every chip edit lands here; the
+  // backend's `explicit overrides win` rule applies them on top of the
+  // proposal. `removed` remembers what the user dropped so a removed chip
+  // disappears and its value is not sent.
+  const [overrides, setOverrides] = useState<WorkTaskPatch>({})
+  const [removed, setRemoved] = useState<Set<string>>(new Set())
+  const [participantRoles, setParticipantRoles] = useState<Record<string, string>>({})
+  const [participantRemoved, setParticipantRemoved] = useState<Set<string>>(new Set())
+  const [participantsConfirmed, setParticipantsConfirmed] = useState<Set<string>>(new Set())
+  const [projects, setProjects] = useState<WorkProject[] | null>(null)
+
+  const proposal = item.proposal
+  const task = proposal?.task ?? {}
+  const links = proposal?.links ?? { project_id: '', project_reason: '', saga_id: '', saga_reason: '', duplicates: [], participants: [] }
+  const editable = item.state === 'proposal_ready'
+
   const run = useCallback(async (action: string, fn: () => Promise<unknown>) => {
     setBusy(action)
+    setError('')
     try {
       await fn()
       onChanged()
-    } catch {
-      // State chip stays; the row can be retried.
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy('')
     }
-  }, [onChanged])
+  }, [onChanged, setBusy, setError])
+
+  const set = useCallback((key: string, value: unknown) => {
+    setOverrides((prev) => {
+      const next: Record<string, unknown> = { ...prev }
+      if (value === undefined || value === '' || value === null || (Array.isArray(value) && value.length === 0)) delete next[key]
+      else next[key] = value
+      return next as WorkTaskPatch
+    })
+    setRemoved((prev) => { const n = new Set(prev); n.delete(key); return n })
+  }, [])
+
+  const remove = useCallback((key: string) => {
+    setRemoved((prev) => new Set(prev).add(key))
+    setOverrides((prev) => { const n: Record<string, unknown> = { ...prev }; delete n[key]; return n as WorkTaskPatch })
+  }, [])
 
   const accept = useCallback(() => {
-    const overrides: WorkTaskPatch = {}
-    if (editing) {
-      if (title.trim()) overrides.title = title.trim()
-      if (priority) overrides.priority = priority as WorkTaskPatch['priority']
-      if (deadline) overrides.deadline = `${deadline}T18:00:00Z`
-      const tagList = tags.split(',').map((s) => s.trim()).filter(Boolean)
-      if (tagList.length > 0) overrides.tags = tagList
-      if (project.trim()) overrides.project_id = project.trim()
+    const participants: AcceptParticipant[] = []
+    for (const p of links.participants ?? []) {
+      if (participantRemoved.has(p.user_id)) continue
+      if (participantRoles[p.user_id]) participants.push({ user_id: p.user_id, role: participantRoles[p.user_id] })
+      else if (participantsConfirmed.has(p.user_id)) participants.push({ user_id: p.user_id })
     }
     void run('accept', async () => {
-      const { task } = await acceptWorkInbox(item.id, overrides)
+      const { task } = await acceptWorkInbox(item.id, overrides, participants)
       if (task) onTaskCreated?.(task)
     })
-  }, [editing, title, priority, deadline, tags, project, run, item.id, onTaskCreated])
+  }, [links.participants, participantRemoved, participantRoles, participantsConfirmed, run, item.id, overrides, onTaskCreated])
 
-  const proposal = item.proposal
+  // Project alternatives: loaded on the first project popover, then reused.
+  useEffect(() => {
+    if (projects !== null || !editable) return
+    let cancelled = false
+    void workProjects().then((page) => { if (!cancelled) setProjects(page.projects ?? []) }).catch(() => { if (!cancelled) setProjects([]) })
+    return () => { cancelled = true }
+  }, [projects, editable])
+
   const state = item.state
+  const deadlineValue = (overrides.deadline ?? task.deadline ?? '').slice(0, 10)
 
   return (
     <div
@@ -182,10 +180,11 @@ export default function InboxItemCard({ item, highlight, onChanged, onTaskCreate
       style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--tm-border)', outline: highlight ? '2px solid var(--tm-teal, #4fbdba)' : undefined, outlineOffset: 2 }}
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.4rem', fontSize: '0.84rem' }}>
-        <span style={{ flex: 1, minWidth: 0 }}>{item.text}</span>
+        {!hideText && <span style={{ flex: 1, minWidth: 0 }}>{item.text}</span>}
+        {hideText && <span style={{ flex: 1 }} />}
         <ClassChip classification={item.classification} />
         <StateChip state={state} />
-        {item.source_title && <span style={{ ...mutedStyle, flexShrink: 0 }}>{item.source_title}</span>}
+        {item.source_title && !hideText && <span style={{ ...mutedStyle, flexShrink: 0 }}>{item.source_title}</span>}
       </div>
 
       {/* Передача делегирования (§7.4): who / what / expected result / by when —
@@ -194,10 +193,10 @@ export default function InboxItemCard({ item, highlight, onChanged, onTaskCreate
       {item.classification === 'delegation_offer' && (
         <div data-testid="delegation-offer" style={{ margin: '0.35rem 0', padding: '0.45rem 0.6rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-raised)', fontSize: '0.8rem' }}>
           <div style={{ ...mutedStyle, marginBottom: '0.25rem' }}>{t('workday.inbox_delegation_hint')}</div>
-          {proposal?.task?.title && (
+          {task.title && (
             <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'baseline' }}>
               <span style={mutedStyle}>{t('workday.inbox_delegation_what')}</span>
-              <AiBadge source="model">{proposal.task.title}</AiBadge>
+              <AiBadge source="model">{task.title}</AiBadge>
             </div>
           )}
           {(proposal?.fields ?? [])
@@ -208,11 +207,11 @@ export default function InboxItemCard({ item, highlight, onChanged, onTaskCreate
                 <AiBadge source={f.source} confidence={f.confidence} justification={f.justification || undefined}>{f.value}</AiBadge>
               </div>
             ))}
-          {item.proposal?.dedupe_task_id && (
+          {proposal?.dedupe_task_id && (
             <button
               type="button"
               data-testid="delegation-offer-open"
-              onClick={() => onOpenTask?.(item.proposal!.dedupe_task_id!)}
+              onClick={() => onOpenTask?.(proposal.dedupe_task_id!)}
               style={{ ...linkStyle, marginTop: '0.25rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
             >
               {t('workday.inbox_delegation_open')}
@@ -246,7 +245,218 @@ export default function InboxItemCard({ item, highlight, onChanged, onTaskCreate
         </div>
       )}
 
-      {proposal && state !== 'processing' && state !== 'failed' && <ProposalCard proposal={proposal} />}
+      {proposal && state !== 'processing' && state !== 'failed' && (
+        <div data-testid="proposal" style={{ margin: '0.35rem 0', padding: '0.45rem 0.6rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-raised)' }}>
+          {/* Title is the heading; everything else is a chip. */}
+          <div style={{ fontSize: '0.86rem', fontWeight: 600, lineHeight: 1.35 }}>
+            <AiBadge {...metaOf(proposal, 'title')}>{(overrides.title as string) ?? task.title}</AiBadge>
+          </div>
+          {task.description && task.description !== task.title && (
+            <div style={{ ...mutedStyle, marginTop: '0.15rem', fontSize: '0.78rem', whiteSpace: 'pre-wrap' }}>{task.description}</div>
+          )}
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.4rem', alignItems: 'center' }}>
+            {/* Project */}
+            {(overrides.project_id as string) ?? links.project_id ? (
+              !removed.has('project_id') && (
+                <Popover
+                  key="project"
+                  disabled={!editable}
+                  align="start"
+                  testId="chip-project"
+                  trigger={(props) => (
+                    <Chip label={t('workday.field_project')} value={(overrides.project_id as string) ?? links.project_id} meta={metaOf(proposal, 'project_id')} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} onRemove={editable ? () => remove('project_id') : undefined} testId="chip-project-trigger">
+                      <ChevronDown size={11} style={{ opacity: 0.6 }} />
+                    </Chip>
+                  )}
+                >
+                  {(close) => (
+                    <div>
+                      {links.project_reason && <div style={{ ...mutedStyle, padding: '0.2rem 0.45rem', fontSize: '0.76rem' }}>{links.project_reason}</div>}
+                      {editable && (
+                        <>
+                          <MenuDivider />
+                          <MenuField label={t('workday.field_project')}>
+                            <select
+                              value={(overrides.project_id as string) ?? links.project_id}
+                              onChange={(e) => { set('project_id', e.target.value); close() }}
+                              style={tinyInputStyle}
+                            >
+                              {(projects ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                            </select>
+                          </MenuField>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </Popover>
+              )
+            ) : null}
+
+            {/* Saga */}
+            {links.saga_id && !removed.has('saga_id') && (
+              <Popover
+                key="saga"
+                disabled={!editable}
+                align="start"
+                testId="chip-saga"
+                trigger={(props) => (
+                  <Chip label={t('workday.field_saga')} value={links.saga_id} meta={{ source: 'model', justification: links.saga_reason }} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} onRemove={editable ? () => remove('saga_id') : undefined} testId="chip-saga-trigger">
+                    <ChevronDown size={11} style={{ opacity: 0.6 }} />
+                  </Chip>
+                )}
+              >
+                {(close) => (
+                  <div>
+                    {links.saga_reason && <div style={{ ...mutedStyle, padding: '0.2rem 0.45rem', fontSize: '0.76rem' }}>{links.saga_reason}</div>}
+                    {editable && <MenuRow onClick={() => { remove('saga_id'); close() }} danger>{t('workday.chip_unlink_saga')}</MenuRow>}
+                  </div>
+                )}
+              </Popover>
+            )}
+
+            {/* Deadline */}
+            {deadlineValue && !removed.has('deadline') && (
+              <Popover
+                key="deadline"
+                disabled={!editable}
+                align="start"
+                testId="chip-deadline"
+                trigger={(props) => (
+                  <Chip label={t('workday.field_deadline')} value={`${deadlineValue}${task.deadline_type && task.deadline_type !== 'none' ? ` · ${t(deadlineTypeLabelKey(task.deadline_type))}` : ''}`} meta={metaOf(proposal, 'deadline')} low={metaOf(proposal, 'deadline').confidence === 'low'} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} onRemove={editable ? () => remove('deadline') : undefined} testId="chip-deadline-trigger">
+                    <ChevronDown size={11} style={{ opacity: 0.6 }} />
+                  </Chip>
+                )}
+              >
+                {(close) => (
+                  <div>
+                    {metaOf(proposal, 'deadline').justification && <div style={{ ...mutedStyle, padding: '0.2rem 0.45rem', fontSize: '0.76rem' }}>{metaOf(proposal, 'deadline').justification}</div>}
+                    {editable && (
+                      <>
+                        <MenuDivider />
+                        <MenuField label={t('workday.field_deadline')}>
+                          <input type="date" value={deadlineValue} onChange={(e) => { set('deadline', e.target.value ? `${e.target.value}T18:00:00Z` : undefined); close() }} style={tinyInputStyle} />
+                        </MenuField>
+                      </>
+                    )}
+                  </div>
+                )}
+              </Popover>
+            )}
+
+            {/* Estimate */}
+            {task.estimated_minutes != null && !removed.has('estimated_minutes') && (
+              <Popover
+                key="estimate"
+                disabled={!editable}
+                align="start"
+                trigger={(props) => (
+                  <Chip label={t('workday.field_estimate')} value={formatHM(task.estimated_minutes as number)} meta={metaOf(proposal, 'estimated_minutes')} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} onRemove={editable ? () => remove('estimated_minutes') : undefined} testId="chip-estimate-trigger">
+                    <ChevronDown size={11} style={{ opacity: 0.6 }} />
+                  </Chip>
+                )}
+              >
+                {(close) => (
+                  <div>
+                    {metaOf(proposal, 'estimated_minutes').justification && <div style={{ ...mutedStyle, padding: '0.2rem 0.45rem', fontSize: '0.76rem' }}>{metaOf(proposal, 'estimated_minutes').justification}</div>}
+                    {editable && (
+                      <MenuField label={t('workday.field_estimate')}>
+                        <select value={String(overrides.estimated_minutes ?? task.estimated_minutes)} onChange={(e) => { set('estimated_minutes', Number(e.target.value)); close() }} style={tinyInputStyle}>
+                          {[15, 30, 45, 60, 90, 120, 180, 240].map((m) => <option key={m} value={m}>{formatHM(m)}</option>)}
+                        </select>
+                      </MenuField>
+                    )}
+                  </div>
+                )}
+              </Popover>
+            )}
+
+            {/* Priority */}
+            {task.priority && !removed.has('priority') && (
+              <Popover
+                key="priority"
+                disabled={!editable}
+                align="start"
+                trigger={(props) => (
+                  <Chip label={t('workday.field_priority')} value={t(priorityLabelKey(task.priority as string))} meta={metaOf(proposal, 'priority')} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} testId="chip-priority-trigger">
+                    <ChevronDown size={11} style={{ opacity: 0.6 }} />
+                  </Chip>
+                )}
+              >
+                {(close) => (
+                  <div>
+                    {WORK_TASK_PRIORITIES.map((p) => (
+                      <MenuRow key={p} onClick={() => { set('priority', p); close() }}>{t(priorityLabelKey(p))}</MenuRow>
+                    ))}
+                  </div>
+                )}
+              </Popover>
+            )}
+
+            {/* Tags */}
+            {(task.tags ?? []).map((tag) => (
+              <Chip
+                key={`tag-${tag}`}
+                label={t('workday.field_tags')}
+                value={`#${tag}`}
+                meta={metaOf(proposal, 'tags')}
+                onRemove={editable ? () => set('tags', ((overrides.tags as string[] | undefined) ?? task.tags ?? []).filter((x) => x !== tag)) : undefined}
+                testId="chip-tag"
+              />
+            ))}
+
+            {/* Participants */}
+            {(links.participants ?? []).map((p) => {
+              if (participantRemoved.has(p.user_id)) return null
+              const low = p.confidence === 'low' && !participantsConfirmed.has(p.user_id)
+              return (
+                <Popover
+                  key={`participant-${p.user_id}`}
+                  disabled={!editable}
+                  align="start"
+                  testId="chip-participant"
+                  trigger={(props) => (
+                    <Chip label={t('workday.proposal_participants')} value={`${p.name || p.user_id}${participantRoles[p.user_id] ? ` · ${participantRoles[p.user_id]}` : p.role && p.role !== 'contributor' ? ` · ${p.role}` : ''}`} meta={{ source: 'model', confidence: p.confidence, justification: p.reason }} low={low} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} onRemove={editable ? () => setParticipantRemoved((prev) => new Set(prev).add(p.user_id)) : undefined} testId="chip-participant-trigger">
+                      <ChevronDown size={11} style={{ opacity: 0.6 }} />
+                    </Chip>
+                  )}
+                >
+                  {(close) => (
+                    <div>
+                      {p.reason && <div style={{ ...mutedStyle, padding: '0.2rem 0.45rem', fontSize: '0.76rem' }}>{p.reason}</div>}
+                      {editable && (
+                        <>
+                          <MenuDivider />
+                          {low && <MenuRow onClick={() => { setParticipantsConfirmed((prev) => new Set(prev).add(p.user_id)); close() }}>{t('workday.participant_confirm')}</MenuRow>}
+                          {PARTICIPANT_ROLES.map((role) => (
+                            <MenuRow key={role} onClick={() => { setParticipantRoles((prev) => ({ ...prev, [p.user_id]: role })); setParticipantsConfirmed((prev) => new Set(prev).add(p.user_id)); close() }}>
+                              {t(`workday.role_${role}`)}
+                            </MenuRow>
+                          ))}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </Popover>
+              )
+            })}
+
+            {/* Duplicates are advice, not an attribute: a line under the chips. */}
+            {(links.duplicates ?? []).map((dup) => (
+              <span key={dup.task_id} data-testid="proposal-duplicate" style={{ ...mutedStyle, fontSize: '0.76rem' }}>
+                {t('workday.proposal_duplicates')}: <AiBadge source="model" justification={dup.reason || undefined}>{dup.title || dup.task_id}</AiBadge>
+              </span>
+            ))}
+          </div>
+
+          {(proposal.clarifications ?? []).map((qa, i) => (
+            <div key={i} style={{ marginTop: '0.35rem', fontSize: '0.78rem', color: 'var(--tm-text-2)' }}>
+              <div><AiBadge source="model">{qa.question}</AiBadge></div>
+              <div><AiBadge source="user">{qa.answer}</AiBadge></div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {state === 'needs_clarification' && proposal?.question && (
         <div style={{ margin: '0.35rem 0', padding: '0.45rem 0.6rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-raised)', fontSize: '0.82rem' }}>
@@ -274,23 +484,20 @@ export default function InboxItemCard({ item, highlight, onChanged, onTaskCreate
         </div>
       )}
 
+      {error && <div role="alert" style={{ ...errorStyle, marginTop: '0.3rem' }}>{error}</div>}
+
       {(state === 'proposal_ready' || state === 'needs_clarification') && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', marginTop: '0.35rem', flexWrap: 'wrap' }}>
           {state === 'proposal_ready' && (
-            <>
-              <button
-                type="button"
-                disabled={busy !== ''}
-                onClick={accept}
-                style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-              >
-                {busy === 'accept' ? <span className="spinner spinner-sm" /> : <Checkmark size={13} />}
-                {t('workday.inbox_accept')}
-              </button>
-              <button type="button" onClick={() => setEditing((prev) => !prev)} style={{ ...linkStyle, color: 'var(--tm-text-2)' }}>
-                {editing ? t('workday.inbox_edit_hide') : t('workday.inbox_edit')}
-              </button>
-            </>
+            <button
+              type="button"
+              disabled={busy !== ''}
+              onClick={accept}
+              style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+            >
+              {busy === 'accept' ? <span className="spinner spinner-sm" /> : <Checkmark size={13} />}
+              {t('workday.inbox_accept')}
+            </button>
           )}
           <button type="button" onClick={() => setRejecting((prev) => !prev)} style={{ ...linkStyle, color: 'var(--tm-danger)' }}>
             {t('workday.inbox_reject')}
@@ -313,22 +520,32 @@ export default function InboxItemCard({ item, highlight, onChanged, onTaskCreate
         </div>
       )}
 
-      {/* Accept overrides: plain inputs — user-entered values are facts (§12.4). */}
-      {editing && state === 'proposal_ready' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.25rem 0.5rem', alignItems: 'center', margin: '0.35rem 0', fontSize: '0.78rem' }}>
-          <span style={mutedStyle}>{t('workday.field_title')}</span>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} style={inputStyle} />
-          <span style={mutedStyle}>{t('workday.field_priority')}</span>
-          <select value={priority} onChange={(e) => setPriority(e.target.value)} style={tinyInputStyle}>
-            {WORK_TASK_PRIORITIES.map((p) => <option key={p} value={p}>{t(`workday.priority_${p}`)}</option>)}
-          </select>
-          <span style={mutedStyle}>{t('workday.field_deadline')}</span>
-          <input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} style={tinyInputStyle} />
-          <span style={mutedStyle}>{t('workday.field_tags')}</span>
-          <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder={t('workday.field_tags_ph')} style={inputStyle} />
-          <span style={mutedStyle}>{t('workday.field_project')}</span>
-          <input value={project} onChange={(e) => setProject(e.target.value)} style={inputStyle} />
-        </div>
+      {/* Title edit: the heading itself — a click on the title opens a
+          one-field popover (redesign §5.3 inline editing), not a form. */}
+      {editable && proposal && (
+        <Popover
+          align="start"
+          testId="title-edit"
+          trigger={(props) => (
+            <button type="button" onClick={props.onClick} aria-expanded={props['aria-expanded']} style={{ ...linkStyle, color: 'var(--tm-text-3)', fontSize: '0.74rem', marginTop: '0.2rem' }}>
+              {t('workday.inbox_edit_title')}
+            </button>
+          )}
+        >
+          {(close) => (
+            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+              <input
+                autoFocus
+                value={(overrides.title as string) ?? task.title ?? ''}
+                onChange={(e) => set('title', e.target.value.trim() ? e.target.value : undefined)}
+                placeholder={t('workday.field_title')}
+                aria-label={t('workday.field_title')}
+                style={{ ...inputStyle, flex: 1, minWidth: '8rem' }}
+              />
+              <button type="button" onClick={close} style={linkStyle}>{t('workday.inbox_edit_done')}</button>
+            </div>
+          )}
+        </Popover>
       )}
 
       {rejecting && (
