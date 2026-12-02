@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
+import { ChevronLeft, ChevronRight, Settings } from '@carbon/icons-react'
 import { workday as fetchWorkday, type Workday } from '../kernelApi'
-import { useT } from '../i18n'
+import { useI18n } from '../i18n'
 import QuickAdd from './QuickAdd'
 import FocusDay from './FocusDay'
 import CalendarPanel from './CalendarPanel'
@@ -10,14 +11,19 @@ import Inbox from './Inbox'
 import Expectations from './Expectations'
 import TaskList from './TaskList'
 import NotificationsBell from './NotificationsBell'
-import { cardStyle, linkStyle, mutedStyle } from './styles'
+import { LoadChip } from './Chips'
+import Popover from './Popover'
+import { cardStyle, columnsStyle, columnStyle, errorStyle, iconButtonStyle, linkStyle, mutedStyle } from './styles'
 import { SkeletonLines } from '../Skeleton'
+import { shiftDateKey } from './helpers'
 
-// «Мой день» composition (ТЗ §3): QuickAdd on top (with the notifications
-// bell and the «Обзор дня» action in the header row), then Фокус дня, План дня
-// (day/week, time blocks, conflicts), the inline day review panel, Inbox,
-// Ожидания and Задачи. The workday aggregate feeds focus/plan/expectations;
-// the task list and inbox own their fetches and signal back on mutations.
+// «Мой день» (ТЗ §3), two columns: the PLAN on the left (Фокус дня, План дня
+// with the timeline and «Не распределено»), the CONTEXT on the right (Входящие,
+// Ожидания, Задачи). One compact header: the date with ◀ ▶, the load chip, the
+// smart QuickAdd line, «Обзор дня» and the notifications bell. Calendar
+// connections sit behind a gear popover. Every list stays reachable — nothing
+// is removed, everything that used to be a permanent block is now a section
+// with a count, so the page fits a screen instead of scrolling forever.
 // Notification / conflict links land here and jump to the task card (expanded)
 // or the inbox item.
 
@@ -28,7 +34,7 @@ function scrollTo(selector: string) {
 }
 
 export default function WorkDay({ summary }: { summary?: string[] }) {
-  const t = useT()
+  const { t, locale } = useI18n()
   const [date, setDate] = useState('')
   const [day, setDay] = useState<Workday | null>(null)
   const [loading, setLoading] = useState(true)
@@ -84,67 +90,94 @@ export default function WorkDay({ summary }: { summary?: string[] }) {
     return undefined
   }, [day])
 
+  const shownDate = day?.date ?? date
+  const dayTitle = (() => {
+    if (!shownDate) return ''
+    const d = new Date(`${shownDate}T00:00:00Z`)
+    return Number.isNaN(d.getTime()) ? shownDate : new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(d)
+  })()
+
   return (
     <div data-testid="work-day">
+      {/* One header: date navigation + load + smart add + day-level actions. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+        <span style={{ fontSize: '0.95rem', color: 'var(--tm-text-2)', textTransform: 'capitalize' }}>{dayTitle}</span>
+        <span style={{ display: 'inline-flex', gap: '0.1rem' }}>
+          <button type="button" data-testid="day-prev" title={t('workday.prev_day')} onClick={() => setDate(shiftDateKey(shownDate, -1))} style={iconButtonStyle}><ChevronLeft size={15} /></button>
+          <button type="button" data-testid="day-next" title={t('workday.next_day')} onClick={() => setDate(shiftDateKey(shownDate, 1))} style={iconButtonStyle}><ChevronRight size={15} /></button>
+        </span>
+        {day && <LoadChip load={day.load} />}
+        <span style={{ flex: 1 }} />
+        <button
+          type="button"
+          data-testid="workday-review-toggle"
+          onClick={() => setReviewOpen((prev) => !prev)}
+          style={{ ...linkStyle, color: reviewOpen ? 'var(--tm-teal, #4fbdba)' : 'var(--tm-text-2)', whiteSpace: 'nowrap' }}
+        >
+          {t('workday.review_title')}
+        </button>
+        <Popover
+          testId="calendar-popover"
+          trigger={({ onClick, 'aria-expanded': open }) => (
+            <button type="button" data-testid="calendar-toggle" aria-expanded={open} onClick={onClick} title={t('workday.calendar_open_hint')} style={{ ...iconButtonStyle, color: open ? 'var(--tm-teal, #4fbdba)' : undefined }}>
+              <Settings size={15} />
+            </button>
+          )}
+        >
+          {() => (
+            <div onClick={(e) => e.stopPropagation()} style={{ minWidth: '20rem' }}>
+              <CalendarPanel onChanged={onDayChanged} bare />
+            </div>
+          )}
+        </Popover>
+        <NotificationsBell onOpenTask={openTask} onOpenItem={openItem} />
+      </div>
+
       <QuickAdd
         onInboxAdded={() => setInboxSignal((n) => n + 1)}
         onTaskCreated={() => setTasksSignal((n) => n + 1)}
-        trailing={(
-          <>
-            <button
-              type="button"
-              data-testid="workday-review-toggle"
-              onClick={() => setReviewOpen((prev) => !prev)}
-              style={{ ...linkStyle, color: 'var(--tm-text-2)', whiteSpace: 'nowrap' }}
-            >
-              {t('workday.review_title')}
-            </button>
-            <NotificationsBell onOpenTask={openTask} onOpenItem={openItem} />
-          </>
-        )}
+        onOpenTask={openTask}
       />
 
-      {error && (
-        <div style={{ ...cardStyle, borderColor: 'var(--tm-danger)', color: 'var(--tm-danger)', fontSize: '0.82rem' }}>
-          {t('workday.error')}: {error}
-        </div>
-      )}
+      {error && <div style={{ ...errorStyle, marginBottom: '0.4rem' }}>{t('workday.error')}: {error}</div>}
       {loading && !day && (
-        <div style={{ ...cardStyle }}>
+        <div style={cardStyle}>
           <SkeletonLines lines={4} />
         </div>
       )}
 
-      {reviewOpen && <DayReview date={day?.date ?? date} onOpenTask={openTask} onOpenItem={openItem} />}
+      {reviewOpen && <DayReview date={shownDate} onOpenTask={openTask} onOpenItem={openItem} />}
 
-      {day && (
-        <>
-          <FocusDay date={day.date} summary={summary} focus={day.focus ?? []} load={day.load} onChanged={onDayChanged} />
-          {/* «Календарь» (§8.5): the collapsible connections panel — a sync or
-              an edit refetches the day aggregate below. */}
-          <CalendarPanel onChanged={onDayChanged} />
-          <DayPlan
-            date={day.date}
-            blocks={day.blocks ?? []}
-            free={day.free ?? []}
-            unscheduled={day.unscheduled ?? []}
-            load={day.load}
-            conflicts={day.conflicts ?? []}
-            calendar={day.calendar ?? []}
-            onChanged={onDayChanged}
-            onSelectDate={(next) => setDate(next)}
-            onOpenTask={openTask}
-            onReview={() => setReviewOpen(true)}
-            titleOf={titleOf}
-          />
-        </>
-      )}
+      <div style={columnsStyle}>
+        {/* Left: the plan. */}
+        <div style={columnStyle}>
+          {day && (
+            <>
+              <FocusDay date={day.date} summary={summary} focus={day.focus ?? []} load={day.load} onChanged={onDayChanged} />
+              <DayPlan
+                date={day.date}
+                blocks={day.blocks ?? []}
+                free={day.free ?? []}
+                unscheduled={day.unscheduled ?? []}
+                load={day.load}
+                conflicts={day.conflicts ?? []}
+                calendar={day.calendar ?? []}
+                onChanged={onDayChanged}
+                onSelectDate={(next) => setDate(next)}
+                onOpenTask={openTask}
+                titleOf={titleOf}
+              />
+            </>
+          )}
+        </div>
 
-      <Inbox refreshSignal={inboxSignal} highlightItemID={highlightItemID} onTaskCreated={() => setTasksSignal((n) => n + 1)} onOpenTask={openTask} />
-
-      {day && <Expectations expectations={day.expectations ?? []} />}
-
-      <TaskList refreshSignal={tasksSignal} expandTaskID={expandTaskID} />
+        {/* Right: the context. */}
+        <div style={columnStyle}>
+          <Inbox refreshSignal={inboxSignal} highlightItemID={highlightItemID} onTaskCreated={() => setTasksSignal((n) => n + 1)} onOpenTask={openTask} />
+          {day && <Expectations expectations={day.expectations ?? []} />}
+          <TaskList refreshSignal={tasksSignal} expandTaskID={expandTaskID} />
+        </div>
+      </div>
 
       {!day && !loading && !error && <div style={mutedStyle}>{t('workday.empty')}</div>}
     </div>

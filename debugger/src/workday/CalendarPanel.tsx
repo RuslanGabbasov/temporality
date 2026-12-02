@@ -27,10 +27,10 @@ function stampLabel(iso: string | null | undefined): string {
   return (iso ?? '').slice(0, 16).replace('T', ' ')
 }
 
-export default function CalendarPanel({ onChanged }: { onChanged?: () => void }) {
+export default function CalendarPanel({ onChanged, bare = false }: { onChanged?: () => void; bare?: boolean }) {
   const t = useT()
   const { confirmDialog, dialog } = useConfirm()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(bare)
   const [calendars, setCalendars] = useState<WorkspaceCalendar[]>([])
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
@@ -105,45 +105,17 @@ export default function CalendarPanel({ onChanged }: { onChanged?: () => void })
     onChanged?.()
   }, [load, onChanged])
 
-  return (
-    <section style={cardStyle} data-testid="calendar-panel">
-      <div style={sectionHeadStyle}>
-        <button
-          type="button"
-          data-testid="calendar-toggle"
-          onClick={() => setOpen((prev) => !prev)}
-          title={t('workday.calendar_open_hint')}
-          style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)' }}
-        >
-          <Settings size={15} style={sectionIconStyle} />
-          {t('workday.calendar_title')}
-          <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-        </button>
-        <span style={{ flex: 1 }} />
-        {open && (
-          <button
-            type="button"
-            data-testid="calendar-add"
-            onClick={() => setDialogCal({ cal: null })}
-            style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-          >
-            <Add size={13} />
-            {t('workday.calendar_add')}
-          </button>
-        )}
-      </div>
-
-      {open && (
-        <div data-testid="calendar-panel-body">
-          {error && (
-            <div style={{ ...mutedStyle, color: 'var(--tm-danger)' }}>
-              {t('workday.error')}: {error}
-            </div>
-          )}
-          {!error && loaded && calendars.length === 0 && (
-            <div style={mutedStyle}>{t('workday.calendar_empty')}</div>
-          )}
-          {calendars.map((cal) => (
+  const body = (
+    <div data-testid="calendar-panel-body">
+      {error && (
+        <div style={{ ...mutedStyle, color: 'var(--tm-danger)' }}>
+          {t('workday.error')}: {error}
+        </div>
+      )}
+      {!error && loaded && calendars.length === 0 && (
+        <div style={mutedStyle}>{t('workday.calendar_empty')}</div>
+      )}
+      {calendars.map((cal) => (
             <div
               key={cal.id}
               data-testid={`calendar-row-${cal.id}`}
@@ -205,8 +177,38 @@ export default function CalendarPanel({ onChanged }: { onChanged?: () => void })
               </button>
             </div>
           ))}
+          <div style={{ marginTop: '0.35rem' }}>
+            <button
+              type="button"
+              data-testid="calendar-add"
+              onClick={() => setDialogCal({ cal: null })}
+              style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+            >
+              <Add size={13} />
+              {t('workday.calendar_add')}
+            </button>
+          </div>
+        </div>
+  )
+
+  return (
+    <section style={bare ? undefined : cardStyle} data-testid="calendar-panel">
+      {!bare && (
+        <div style={sectionHeadStyle}>
+          <button
+            type="button"
+            data-testid="calendar-toggle"
+            onClick={() => setOpen((prev) => !prev)}
+            title={t('workday.calendar_open_hint')}
+            style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)' }}
+          >
+            <Settings size={15} style={sectionIconStyle} />
+            {t('workday.calendar_title')}
+            <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+          </button>
         </div>
       )}
+      {open && body}
 
       {dialogCal && (
         <CalendarDialog

@@ -158,12 +158,15 @@ describe('block quick actions', () => {
   it('переносы shift the block dates', async () => {
     await mountPlan()
     await click(container.querySelector('[data-testid="timeline-block-0"]'))
+    // The postpones sit behind the calendar toggle; the popover closes after a pick.
+    await click(button('block-postpone-toggle'))
     await click(button('block-tomorrow'))
     expect(vi.mocked(updateWorkTaskBlock)).toHaveBeenCalledWith('b1', {
       start: '2026-12-03T09:00:00.000Z', end: '2026-12-03T11:00:00.000Z',
     })
 
     await click(container.querySelector('[data-testid="timeline-block-0"]'))
+    await click(button('block-postpone-toggle'))
     await click(button('block-next-week'))
     expect(vi.mocked(updateWorkTaskBlock)).toHaveBeenCalledWith('b1', {
       start: '2026-12-09T09:00:00.000Z', end: '2026-12-09T11:00:00.000Z',

@@ -95,18 +95,31 @@ afterEach(() => {
   vi.mocked(workTasks).mockClear()
 })
 
+async function openFilters(): Promise<HTMLElement> {
+  const toggle = container.querySelector('[data-testid="task-filters-toggle"]') as HTMLButtonElement
+  expect(toggle).toBeTruthy()
+  await act(async () => { toggle.click() })
+  await settle()
+  const body = container.querySelector('[data-testid="task-filters-body"]') as HTMLElement
+  expect(body).toBeTruthy()
+  return body
+}
+
 describe('tag filter', () => {
   it('narrows the query with AND semantics (tag=a,b)', async () => {
     await mountList()
-    const tagSelect = container.querySelector('select[aria-label="Tags"]') as HTMLSelectElement
+    const body = await openFilters()
+    const tagSelect = body.querySelector('select[data-testid="filter-tag-add"]') as HTMLSelectElement
     expect(tagSelect).toBeTruthy()
     await setSelect(tagSelect, 'perf')
     await setSelect(tagSelect, 'kb')
 
     expect(vi.mocked(workTasks)).toHaveBeenLastCalledWith(expect.objectContaining({ tag: 'perf,kb' }))
 
-    // Removing one chip relaxes the conjunction.
-    const chip = container.querySelector('[data-testid="tag-filter-perf"]') as HTMLButtonElement
+    // Removing one chip relaxes the conjunction. The popover stays open on
+    // clicks inside it, so the chip is still in the body.
+    const chip = body.querySelector('[data-testid="tag-filter-perf"]') as HTMLButtonElement
+    expect(chip).toBeTruthy()
     await act(async () => { chip.click() })
     await settle()
     expect(vi.mocked(workTasks)).toHaveBeenLastCalledWith(expect.objectContaining({ tag: 'kb' }))
@@ -124,6 +137,7 @@ describe('«По участникам» grouping', () => {
   it('groups rows under participant headers with the viewer group first', async () => {
     vi.mocked(workTasks).mockResolvedValue({ tasks: rows, total: rows.length })
     await mountList()
+    await openFilters()
 
     await act(async () => { (container.querySelector('[data-testid="group-toggle"]') as HTMLButtonElement).click() })
     await settle()

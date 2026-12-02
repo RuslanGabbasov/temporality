@@ -1,14 +1,16 @@
 import { useCallback, useState } from 'react'
-import { Calendar, Checkmark, Target, Warning } from '@carbon/icons-react'
-import { updateWorkTask, WORK_TASK_STATUSES, type WorkTaskStatus, type WorkdayFocusItem, type WorkdayLoad } from '../kernelApi'
+import { Checkmark, Target, Warning } from '@carbon/icons-react'
+import { updateWorkTask, type WorkTaskStatus, type WorkdayFocusItem, type WorkdayLoad } from '../kernelApi'
 import { useI18n } from '../i18n'
-import { deadlineState, formatHM, isDoneStatus, normalizeStatus } from './helpers'
-import { Chip, DeadlineChip, LoadChip, PriorityChip, StatusChip } from './Chips'
-import { cardStyle, checkboxStyle, mutedStyle, sectionHeadStyle, sectionIconStyle, tinyInputStyle } from './styles'
+import { formatHM, isDoneStatus } from './helpers'
+import { Chip, DeadlineChip } from './Chips'
+import TaskMenu, { PriorityDot } from './TaskMenu'
+import { cardStyle, checkboxStyle, errorStyle, mutedStyle, rowCompactStyle, rowTitleStyle, sectionHeadStyle, sectionIconStyle } from './styles'
 
-// Фокус дня (ТЗ §3.1): the date header, the brief narrative bullets (passed
-// in — they render exactly as the old «Мой день» summary), then the 3–5 focus
-// items with their deterministic reasons, plus the load summary chip.
+// Фокус дня (ТЗ §3.1): the brief narrative bullets (passed in), then the 3–5
+// focus items — each a compact row (complete, title, deadline, «⋯» menu) with
+// its deterministic reason underneath. The date header and load chip moved to
+// the «Мой день» header; the overload warning stays with the list.
 
 export default function FocusDay({ date, summary, focus, load, onChanged }: {
   date: string
@@ -17,92 +19,89 @@ export default function FocusDay({ date, summary, focus, load, onChanged }: {
   load: WorkdayLoad
   onChanged?: () => void
 }) {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const [busy, setBusy] = useState('')
-
-  const dayTitle = (() => {
-    const d = new Date(date + 'T00:00:00Z')
-    return Number.isNaN(d.getTime()) ? date : new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(d)
-  })()
+  const [error, setError] = useState('')
 
   const patchStatus = useCallback(async (taskID: string, status: WorkTaskStatus) => {
     if (!taskID || busy) return
     setBusy(taskID)
+    setError('')
     try {
       await updateWorkTask(taskID, { status })
       onChanged?.()
-    } catch {
-      // Keep the previous chip; the user can retry.
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy('')
     }
   }, [busy, onChanged])
 
   return (
-    <section style={cardStyle}>
-      <div style={{ ...sectionHeadStyle, textTransform: 'none', fontSize: '0.95rem', color: 'var(--tm-text-2)', marginBottom: '0.55rem' }}>
+    <section style={cardStyle} data-testid="focus-day">
+      <div style={sectionHeadStyle}>
         <Target size={15} style={sectionIconStyle} />
-        <span style={{ textTransform: 'capitalize' }}>{dayTitle}</span>
-        <span style={{ flex: 1 }} />
-        <LoadChip load={load} />
+        {t('workday.focus_title')}
       </div>
 
       {summary && summary.length > 0 && (
-        <ul style={{ margin: '0 0 0.6rem', padding: 0, listStyle: 'none', fontSize: '0.88rem', lineHeight: 1.55 }}>
+        <ul style={{ margin: '0 0 0.5rem', padding: 0, listStyle: 'none', fontSize: '0.84rem', lineHeight: 1.5 }}>
           {summary.map((line, i) => (
-            <li key={i} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.3rem' }}>
+            <li key={i} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.25rem' }}>
               <span style={{ color: 'var(--tm-teal, #4fbdba)', flexShrink: 0, lineHeight: 'inherit' }}>•</span>
               <span>{line}</span>
             </li>
           ))}
         </ul>
       )}
-      {summary && summary.length === 0 && <div style={{ ...mutedStyle, marginBottom: '0.55rem' }}>{t('myday.summary_empty')}</div>}
 
       {focus.length === 0 && <div style={mutedStyle}>{t('workday.focus_empty')}</div>}
       {focus.map((item) => {
         const done = isDoneStatus(item.status)
-        const state = deadlineState(item.deadline, done, date)
+        const asTask = {
+          id: item.task_id, title: item.title, status: item.status, priority: item.priority,
+          deadline: item.deadline, deadline_type: 'target',
+        } as unknown as Parameters<typeof TaskMenu>[0]['task']
         return (
-          <div key={item.task_id || item.title} style={{ display: 'flex', alignItems: 'flex-start', gap: '0.45rem', padding: '0.22rem 0', fontSize: '0.82rem' }}>
-            <button
-              type="button"
-              style={{ ...checkboxStyle(done), marginTop: '0.15rem' }}
-              title={done ? t('workday.task_reopen') : t('workday.task_complete')}
-              onClick={() => void patchStatus(item.task_id, done ? 'ready' : 'done')}
-            >
-              {done && <Checkmark size={12} />}
-            </button>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                <span style={{ textDecoration: done ? 'line-through' : undefined, color: done ? 'var(--tm-text-3)' : 'var(--tm-text)' }}>{item.title}</span>
-                <StatusChip status={item.status} />
-                <PriorityChip priority={item.priority} />
-                {item.deadline && (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
-                    <Calendar size={11} style={{ color: state === 'overdue' ? 'var(--tm-danger)' : 'var(--tm-text-3)' }} />
-                    <DeadlineChip deadline={item.deadline} done={done} today={date} />
-                  </span>
-                )}
+          <div key={item.task_id || item.title}>
+            <div style={rowCompactStyle}>
+              <button
+                type="button"
+                disabled={busy === item.task_id}
+                style={checkboxStyle(done)}
+                title={done ? t('workday.task_reopen') : t('workday.task_complete')}
+                onClick={() => void patchStatus(item.task_id, done ? 'ready' : 'done')}
+              >
+                {done && <Checkmark size={12} />}
+              </button>
+              <PriorityDot priority={item.priority} />
+              <span
+                style={{
+                  ...rowTitleStyle, cursor: 'default',
+                  color: done ? 'var(--tm-text-3)' : 'var(--tm-text)',
+                  textDecoration: done ? 'line-through' : undefined,
+                  display: 'inline-flex', alignItems: 'center', gap: '0.35rem',
+                }}
+              >
+                {item.title}
                 {item.estimated_minutes != null && <Chip tone="muted">{formatHM(item.estimated_minutes)}</Chip>}
-              </div>
-              {item.reason && <div style={{ ...mutedStyle, marginTop: '0.1rem' }}>{item.reason}</div>}
+              </span>
+              {item.deadline && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                  <DeadlineChip deadline={item.deadline} done={done} today={date} />
+                </span>
+              )}
+              <TaskMenu task={asTask} today={date} onUpdated={() => onChanged?.()} />
             </div>
-            <select
-              value={normalizeStatus(item.status)}
-              disabled={busy === item.task_id}
-              title={t('workday.field_status')}
-              onChange={(e) => { void patchStatus(item.task_id, e.target.value as WorkTaskStatus) }}
-              style={{ ...tinyInputStyle, flexShrink: 0 }}
-            >
-              {WORK_TASK_STATUSES.map((s) => <option key={s} value={s}>{t(`workday.status_${s}`)}</option>)}
-            </select>
+            {item.reason && <div style={{ ...mutedStyle, padding: '0 0 0.25rem 1.5rem', marginTop: '-0.1rem' }}>{item.reason}</div>}
           </div>
         )
       })}
 
+      {error && <div style={errorStyle}>{error}</div>}
+
       {load.overloaded && (
-        <div style={{ ...mutedStyle, color: 'var(--tm-danger)', marginTop: '0.45rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+        <div style={{ ...mutedStyle, color: 'var(--tm-danger)', marginTop: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
           <Warning size={13} />
           {t('workday.load_overloaded_hint', { used: formatHM(load.scheduled_minutes), cap: t('workday.hours', { h: String(Math.round(load.capacity_minutes / 60)) }) })}
         </div>

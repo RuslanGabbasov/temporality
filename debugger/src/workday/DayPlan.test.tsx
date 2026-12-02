@@ -115,7 +115,10 @@ describe('DayPlan replan flow', () => {
     vi.mocked(workdayReplan).mockResolvedValue({ proposals })
     await mountPlan()
 
-    await act(async () => { findButton(/^(Replan|Перепланировать)$/).click() })
+    // «Перепланировать» is an icon button in the header now.
+    const run = container.querySelector('[data-testid="replan-run"]') as HTMLButtonElement
+    expect(run).toBeTruthy()
+    await act(async () => { run.click() })
     await settle()
 
     const text = container.textContent ?? ''
@@ -141,7 +144,9 @@ describe('DayPlan replan flow', () => {
   it('applies a single proposal from its row', async () => {
     vi.mocked(workdayReplan).mockResolvedValue({ proposals })
     await mountPlan()
-    await act(async () => { findButton(/^(Replan|Перепланировать)$/).click() })
+    const run = container.querySelector('[data-testid="replan-run"]') as HTMLButtonElement
+    expect(run).toBeTruthy()
+    await act(async () => { run.click() })
     await settle()
 
     const applyOne = [...container.querySelectorAll('button')]

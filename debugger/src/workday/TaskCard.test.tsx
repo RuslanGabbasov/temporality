@@ -123,9 +123,21 @@ afterEach(() => {
 })
 
 describe('TaskCard quick ops', () => {
+  // The quick ops live behind the row's «⋯» menu (TaskMenu): open it first.
+  async function openMenu() {
+    const trigger = container.querySelector('[data-testid="task-menu-task-1"]') as HTMLButtonElement
+    expect(trigger).toBeTruthy()
+    await act(async () => { trigger.click() })
+    await settle()
+    const body = container.querySelector('[data-testid="task-menu-body-task-1"]') as HTMLElement
+    expect(body).toBeTruthy()
+    return body
+  }
+
   it('sends a PATCH on a quick status change', async () => {
     await mountCard(makeTask())
-    const statusSelect = container.querySelectorAll('select')[0]
+    const body = await openMenu()
+    const statusSelect = body.querySelectorAll('select')[0]
     expect(statusSelect).toBeTruthy()
     await setSelect(statusSelect, 'done')
 
@@ -134,7 +146,8 @@ describe('TaskCard quick ops', () => {
 
   it('sends a PATCH on a quick priority change', async () => {
     await mountCard(makeTask())
-    const prioritySelect = container.querySelectorAll('select')[1]
+    const body = await openMenu()
+    const prioritySelect = body.querySelectorAll('select')[1]
     await setSelect(prioritySelect, 'low')
 
     expect(vi.mocked(updateWorkTask)).toHaveBeenCalledWith('task-1', { priority: 'low' })

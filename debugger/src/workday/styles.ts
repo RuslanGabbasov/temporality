@@ -50,6 +50,53 @@ export const linkStyle: CSSProperties = {
 
 export const mutedStyle: CSSProperties = { color: 'var(--tm-text-3)', fontSize: '0.76rem' }
 
+// ---- Two-column «Мой день» composition ----
+
+/** The two columns: plan on the left, context on the right. Stacks on
+ *  narrow screens. */
+export const columnsStyle: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)',
+  gap: '0.8rem',
+  alignItems: 'start',
+}
+
+export const columnStyle: CSSProperties = { minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.8rem' }
+
+/** A section whose header is a full-width toggle; the body only mounts
+ *  while open. */
+export const sectionBodyStyle: CSSProperties = { marginTop: '0.45rem' }
+
+/** A compact list row: checkbox, title, chips, one «⋯» menu. */
+export const rowCompactStyle: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: '0.4rem',
+  padding: '0.28rem 0',
+  fontSize: '0.82rem',
+  borderBottom: '1px solid var(--tm-border)',
+}
+
+export const rowTitleStyle: CSSProperties = {
+  flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  textAlign: 'left', cursor: 'pointer',
+}
+
+/** The single per-row affordance that opens the settings popover. */
+export const iconButtonStyle: CSSProperties = {
+  background: 'none', border: 'none', padding: '0.1rem 0.3rem', borderRadius: 4,
+  color: 'var(--tm-text-3)', cursor: 'pointer', fontSize: '0.9rem', lineHeight: 1, flexShrink: 0,
+}
+
+/** Scrollable list body (tasks / inbox) — keeps the page to one screen. */
+export const scrollBodyStyle = (maxHeight: string): CSSProperties => ({
+  maxHeight, overflowY: 'auto', marginTop: '0.35rem',
+})
+
+export const errorStyle: CSSProperties = {
+  color: 'var(--tm-danger)', fontSize: '0.76rem', padding: '0.2rem 0',
+}
+
 export const inputStyle: CSSProperties = {
   fontSize: '0.8rem',
   padding: '0.3rem 0.5rem',

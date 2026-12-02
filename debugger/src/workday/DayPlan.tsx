@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Calendar, CheckmarkOutline, Close, Renew, Timeline as TimelineIcon } from '@carbon/icons-react'
+import { Calendar, CheckmarkOutline, Close, Connect, OverflowMenuVertical, Renew, SplitScreen, Timeline as TimelineIcon, TrashCan } from '@carbon/icons-react'
 import {
   createWorkTaskBlock, deleteWorkTaskBlock, updateWorkTask, updateWorkTaskBlock,
   workday as fetchWorkday, workdayReplan, workdayReplanApply,
@@ -17,7 +17,8 @@ import { allDayEvents, busyEventsMissingFromBlocks, eventForBlock, freeEvents, i
 import { Chip, LoadBar } from './Chips'
 import Conflicts from './Conflicts'
 import WeekView from './WeekView'
-import { cardStyle, checkboxStyle, linkStyle, mutedStyle, sectionHeadStyle, sectionIconStyle, tinyInputStyle } from './styles'
+import Popover, { MenuField, MenuRow } from './Popover'
+import { cardStyle, checkboxStyle, errorStyle, iconButtonStyle, linkStyle, mutedStyle, rowCompactStyle, rowTitleStyle, sectionHeadStyle, sectionIconStyle, tinyInputStyle } from './styles'
 
 // План дня (ТЗ §3.2/§6.3/§7.2/§7.3): the 09:00–18:00 UTC timeline of the task
 // blocks and free intervals with drag & drop (create / move / resize), block
@@ -39,7 +40,10 @@ function minutesBetween(start: string, end: string): number {
   return Math.max(SNAP_MINUTES, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 60000))
 }
 
-export default function DayPlan({ date, blocks, free, unscheduled, load, conflicts, calendar, onChanged, onSelectDate, onOpenTask, onReview, titleOf }: {
+/** Rows shown in «Не распределено» before «ещё N». */
+const UNSCHEDULED_LIMIT = 5
+
+export default function DayPlan({ date, blocks, free, unscheduled, load, conflicts, calendar, onChanged, onSelectDate, onOpenTask, titleOf }: {
   date: string
   blocks: WorkdayBlock[]
   free: WorkdayFree[]
@@ -54,8 +58,6 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
   onSelectDate?: (date: string) => void
   /** Conflict / review links → scroll to + expand the task card. */
   onOpenTask?: (taskID: string) => void
-  /** End-of-day affordance for «Обзор дня». */
-  onReview?: () => void
   titleOf?: (taskID: string) => string | undefined
 }) {
   const { t } = useI18n()
@@ -70,6 +72,8 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
   const [selectedBlock, setSelectedBlock] = useState(-1)
   const [durationDraft, setDurationDraft] = useState(0)
   const [dragOver, setDragOver] = useState(false)
+  const [error, setError] = useState('')
+  const [unscheduledLimit, setUnscheduledLimit] = useState(UNSCHEDULED_LIMIT)
   const timelineRef = useRef<HTMLDivElement | null>(null)
 
   // Week grid data (пн–вс) — fetched lazily when the «Неделя» chip opens.
@@ -102,8 +106,9 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
       })
       setSchedulingId('')
       onChanged?.()
-    } catch {
-      // Inline control stays open for a retry.
+    } catch (e) {
+      // Inline control stays open for a retry; the reason is shown.
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy('')
     }
@@ -113,12 +118,15 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
 
   const runBlockOp = useCallback(async (fn: () => Promise<void>) => {
     setBusy('block')
+    setError('')
     try {
       await fn()
       setSelectedBlock(-1)
       onChanged?.()
-    } catch {
-      // The timeline keeps the previous truth; retry is a new click.
+    } catch (e) {
+      // The timeline keeps the previous truth; the reason is shown so the
+      // click does not look ignored (retry is a new click).
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy('')
     }
@@ -255,7 +263,8 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
       const { proposals: next } = await workdayReplan(date)
       setProposals(next ?? [])
       setChecked(Object.fromEntries((next ?? []).map((p) => [p.id, true])))
-    } catch {
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
       setProposals([])
     } finally {
       setBusy('')
@@ -269,12 +278,13 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
       await workdayReplanApply(chosen)
       setProposals((prev) => (prev ?? []).filter((p) => !chosen.some((c) => c.id === p.id)))
       onChanged?.()
-    } catch {
+    } catch (e) {
       // Keep the proposals listed — apply is idempotent, retry is safe.
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy('')
     }
-  }, [onChanged])
+  }, [])
 
   const hours = windowHours()
   const spanH = hours.length - 1
@@ -307,14 +317,17 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
         <span style={{ flex: 1 }} />
         <button
           type="button"
+          data-testid="replan-run"
           disabled={busy !== ''}
+          title={t('workday.replan')}
           onClick={() => void runReplan()}
-          style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+          style={iconButtonStyle}
         >
-          {busy === 'replan' ? <span className="spinner spinner-sm" /> : <Renew size={13} />}
-          {t('workday.replan')}
+          {busy === 'replan' ? <span className="spinner spinner-sm" /> : <Renew size={14} />}
         </button>
       </div>
+
+      {error && <div style={errorStyle}>{error}</div>}
 
       {/* Conflicts (§7.3) — warnings above the timeline with task links. */}
       <Conflicts conflicts={conflicts ?? []} onOpenTask={onOpenTask} titleOf={titleOf} />
@@ -498,20 +511,23 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
           </div>
           <LoadBar load={load} />
 
-          {/* Block quick actions (§7.2): split / merge / remove / duration / переносы. */}
+          {/* Block quick actions (§7.2): one compact strip — title, clock,
+              icon buttons (split / merge / duration / remove) and the переносы
+              in a «⋯» popover. Tooltips carry the labels. */}
           {selected && (
-            <div data-testid="block-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap', margin: '0.45rem 0', padding: '0.35rem 0.55rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-raised)', fontSize: '0.78rem' }}>
-              <span style={{ fontWeight: 600 }}>{selected.title}</span>
-              <span style={mutedStyle}>{clockLabel(selected.start)}–{clockLabel(selected.end)}</span>
+            <div data-testid="block-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', margin: '0.45rem 0', padding: '0.3rem 0.5rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-raised)', fontSize: '0.78rem' }}>
+              <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{selected.title}</span>
+              <span style={{ ...mutedStyle, flexShrink: 0 }}>{clockLabel(selected.start)}–{clockLabel(selected.end)}</span>
+              <span style={{ flex: 1 }} />
               <button
                 type="button"
                 data-testid="block-split"
                 disabled={busy !== '' || !selected.id || minutesBetween(selected.start, selected.end) < SNAP_MINUTES * 2}
                 title={t('workday.block_split_hint')}
                 onClick={() => splitBlock(selected)}
-                style={{ ...linkStyle, opacity: !selected.id ? 0.5 : 1 }}
+                style={iconButtonStyle}
               >
-                {t('workday.block_split')}
+                <SplitScreen size={15} />
               </button>
               <button
                 type="button"
@@ -519,26 +535,18 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                 disabled={busy !== '' || !selected.id || !selectedNext?.id}
                 title={t('workday.block_merge_hint')}
                 onClick={() => mergeBlock(selected)}
-                style={{ ...linkStyle, opacity: !selectedNext?.id ? 0.5 : 1 }}
+                style={iconButtonStyle}
               >
-                {t('workday.block_merge')}
+                <Connect size={15} />
               </button>
-              <button
-                type="button"
-                data-testid="block-remove"
-                disabled={busy !== ''}
-                onClick={() => removeBlock(selected)}
-                style={{ ...linkStyle, color: 'var(--tm-danger)' }}
-              >
-                {t('workday.block_remove')}
-              </button>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
                 <input
                   type="number" min={5} step={5}
                   value={durationDraft}
                   onChange={(e) => setDurationDraft(Number(e.target.value))}
                   aria-label={t('workday.plan_duration')}
-                  style={{ ...tinyInputStyle, width: '4.2rem' }}
+                  title={t('workday.plan_duration')}
+                  style={{ ...tinyInputStyle, width: '3.6rem', padding: '0.1rem 0.25rem' }}
                 />
                 <button
                   type="button"
@@ -546,22 +554,42 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                   disabled={busy !== '' || durationDraft <= 0}
                   title={t('workday.block_duration_apply')}
                   onClick={() => applyBlockDuration(selected, durationDraft)}
-                  style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center' }}
+                  style={iconButtonStyle}
                 >
-                  {busy === 'block' ? <span className="spinner spinner-sm" /> : <CheckmarkOutline size={14} />}
+                  {busy === 'block' ? <span className="spinner spinner-sm" /> : <CheckmarkOutline size={15} />}
                 </button>
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                <button type="button" data-testid="block-tomorrow" disabled={busy !== ''} onClick={() => postponeBlock(selected, 1)} style={{ ...linkStyle, color: 'var(--tm-text-2)' }}>
-                  {t('workday.postpone_tomorrow')}
-                </button>
-                <button type="button" data-testid="block-next-week" disabled={busy !== ''} onClick={() => postponeBlock(selected, 7)} style={{ ...linkStyle, color: 'var(--tm-text-2)' }}>
-                  {t('workday.postpone_week')}
-                </button>
-              </span>
-              <span style={{ flex: 1 }} />
-              <button type="button" title={t('action.cancel')} onClick={() => setSelectedBlock(-1)} style={{ ...linkStyle, color: 'var(--tm-text-3)', display: 'inline-flex', alignItems: 'center' }}>
-                <Close size={13} />
+              <Popover
+                testId="block-postpone"
+                trigger={({ onClick }) => (
+                  <button type="button" data-testid="block-postpone-toggle" disabled={busy !== ''} title={t('workday.task_postpone')} onClick={onClick} style={iconButtonStyle}>
+                    <Calendar size={15} />
+                  </button>
+                )}
+              >
+                {(close) => (
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <MenuRow testId="block-tomorrow" disabled={busy !== ''} onClick={() => { postponeBlock(selected, 1); close() }}>
+                      <Calendar size={13} /> {t('workday.postpone_tomorrow')}
+                    </MenuRow>
+                    <MenuRow testId="block-next-week" disabled={busy !== ''} onClick={() => { postponeBlock(selected, 7); close() }}>
+                      <Renew size={13} /> {t('workday.postpone_week')}
+                    </MenuRow>
+                  </div>
+                )}
+              </Popover>
+              <button
+                type="button"
+                data-testid="block-remove"
+                disabled={busy !== ''}
+                title={t('workday.block_remove')}
+                onClick={() => removeBlock(selected)}
+                style={{ ...iconButtonStyle, color: 'var(--tm-danger)' }}
+              >
+                <TrashCan size={15} />
+              </button>
+              <button type="button" title={t('action.cancel')} onClick={() => setSelectedBlock(-1)} style={iconButtonStyle}>
+                <Close size={15} />
               </button>
             </div>
           )}
@@ -573,71 +601,75 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
               {unscheduled.length > 0 && <span style={{ color: 'var(--tm-text-2)' }}> {unscheduled.length}</span>}
             </div>
             {unscheduled.length === 0 && <div style={mutedStyle}>{t('workday.plan_scheduled_all')}</div>}
-            {unscheduled.map((task) => (
+            {unscheduled.slice(0, UNSCHEDULED_LIMIT).map((task) => (
               <div
                 key={task.id}
-                draggable
+                draggable={schedulingId !== task.id}
                 onDragStart={(e) => {
                   e.dataTransfer.setData('text/plain', encodeDrag({
                     kind: 'task', taskId: task.id, durationMinutes: dropDurationMinutes(task),
                   }))
                 }}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.2rem 0', fontSize: '0.8rem', flexWrap: 'wrap', cursor: 'grab' }}
+                style={{ ...rowCompactStyle, cursor: schedulingId === task.id ? 'default' : 'grab', borderBottom: 'none', padding: '0.18rem 0' }}
               >
                 <Calendar size={13} style={{ color: 'var(--tm-text-3)', flexShrink: 0 }} />
-                <span style={{ flex: 1, minWidth: '6rem' }}>{task.title}</span>
+                <span style={{ ...rowTitleStyle, cursor: 'inherit' }}>{task.title}</span>
                 {task.estimated_minutes != null && <Chip tone="muted">{formatHM(task.estimated_minutes)}</Chip>}
                 {schedulingId === task.id ? (
                   <>
-                    <input type="time" value={startClock} onChange={(e) => setStartClock(e.target.value)} aria-label={t('workday.plan_start')} style={tinyInputStyle} />
+                    <input type="time" value={startClock} onChange={(e) => setStartClock(e.target.value)} aria-label={t('workday.plan_start')} style={{ ...tinyInputStyle, width: '4.5rem' }} />
                     <input
                       type="number" min={5} step={5} value={minutes}
                       onChange={(e) => setMinutes(Number(e.target.value))}
                       aria-label={t('workday.plan_duration')}
-                      style={{ ...tinyInputStyle, width: '4.2rem' }}
+                      title={t('workday.plan_duration')}
+                      style={{ ...tinyInputStyle, width: '3.6rem' }}
                     />
                     <button
                       type="button"
+                      data-testid="unscheduled-apply"
                       disabled={busy === task.id}
                       title={t('workday.plan_apply')}
                       onClick={() => void applySchedule(task)}
-                      style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center' }}
+                      style={iconButtonStyle}
                     >
-                      {busy === task.id ? <span className="spinner spinner-sm" /> : <CheckmarkOutline size={14} />}
+                      {busy === task.id ? <span className="spinner spinner-sm" /> : <CheckmarkOutline size={15} />}
                     </button>
-                    <button type="button" title={t('action.cancel')} onClick={() => setSchedulingId('')} style={{ ...linkStyle, color: 'var(--tm-text-3)', display: 'inline-flex', alignItems: 'center' }}>
-                      <Close size={13} />
+                    <button type="button" title={t('action.cancel')} onClick={() => setSchedulingId('')} style={iconButtonStyle}>
+                      <Close size={15} />
                     </button>
                   </>
                 ) : (
-                  <>
-                    <button type="button" onClick={() => openSchedule(task)} style={{ ...linkStyle, color: 'var(--tm-text-2)' }}>
-                      {t('workday.plan_schedule')}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`task-tomorrow-${task.id}`}
-                      disabled={busy !== ''}
-                      title={t('workday.postpone_tomorrow_hint')}
-                      onClick={() => postponeTask(task, 1)}
-                      style={{ ...linkStyle, color: 'var(--tm-text-3)' }}
-                    >
-                      {t('workday.postpone_tomorrow')}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`task-next-week-${task.id}`}
-                      disabled={busy !== ''}
-                      title={t('workday.postpone_week_hint')}
-                      onClick={() => postponeTask(task, 7)}
-                      style={{ ...linkStyle, color: 'var(--tm-text-3)' }}
-                    >
-                      {t('workday.postpone_week')}
-                    </button>
-                  </>
+                  <Popover
+                    testId={`unscheduled-menu-${task.id}`}
+                    trigger={({ onClick }) => (
+                      <button type="button" data-testid={`unscheduled-menu-${task.id}`} aria-label={t('workday.task_settings')} onClick={onClick} style={iconButtonStyle}>
+                        <OverflowMenuVertical size={15} />
+                      </button>
+                    )}
+                  >
+                    {(close) => (
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <MenuRow testId="unscheduled-schedule" onClick={() => { openSchedule(task); close() }}>
+                          <Calendar size={13} /> {t('workday.plan_schedule')}
+                        </MenuRow>
+                        <MenuRow testId={`task-tomorrow-${task.id}`} disabled={busy !== ''} onClick={() => { postponeTask(task, 1); close() }}>
+                          <Calendar size={13} /> {t('workday.postpone_tomorrow')}
+                        </MenuRow>
+                        <MenuRow testId={`task-next-week-${task.id}`} disabled={busy !== ''} onClick={() => { postponeTask(task, 7); close() }}>
+                          <Renew size={13} /> {t('workday.postpone_week')}
+                        </MenuRow>
+                      </div>
+                    )}
+                  </Popover>
                 )}
               </div>
             ))}
+            {unscheduled.length > UNSCHEDULED_LIMIT && (
+              <button type="button" onClick={() => setUnscheduledLimit((n) => n + UNSCHEDULED_LIMIT)} style={{ ...linkStyle, color: 'var(--tm-text-3)', fontSize: '0.74rem', padding: '0.15rem 0' }}>
+                {t('workday.show_more_n', { n: String(unscheduled.length - unscheduledLimit) })}
+              </button>
+            )}
           </div>
         </>
       )}
@@ -682,15 +714,6 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
           >
             {busy === 'apply' && <span className="spinner spinner-sm" />}
             {t('workday.replan_apply_all')}
-          </button>
-        </div>
-      )}
-
-      {/* End-of-day affordance (§9.4): open the daily review from here too. */}
-      {onReview && (
-        <div style={{ marginTop: '0.55rem' }}>
-          <button type="button" data-testid="day-review-open" onClick={onReview} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-            {t('workday.review_title')}
           </button>
         </div>
       )}
