@@ -1,0 +1,699 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Calendar, CheckmarkOutline, Close, Renew, Timeline as TimelineIcon } from '@carbon/icons-react'
+import {
+  createWorkTaskBlock, deleteWorkTaskBlock, updateWorkTask, updateWorkTaskBlock,
+  workday as fetchWorkday, workdayReplan, workdayReplanApply,
+  type ReplanProposal, type WorkConflict, type WorkTask, type WorkdayBlock,
+  type WorkdayCalendarEvent, type WorkdayDayView, type WorkdayFree, type WorkdayLoad,
+} from '../kernelApi'
+import { useI18n } from '../i18n'
+import { clockLabel, formatHM, scheduledEndISO, scheduledStartClock, shiftDateKey, shiftDeadline, timelineSlot, windowHours } from './helpers'
+import {
+  dayDropWindow, decodeDrag, dropDurationMinutes, dropWindow, encodeDrag, mergeWindows,
+  ratioFromOffset, resizeWindow, shiftWindow, splitWindow, SNAP_MINUTES, BLOCK_COLOR,
+  type DragPayload,
+} from './blocks'
+import { allDayEvents, busyEventsMissingFromBlocks, eventForBlock, freeEvents, isMeetingBlock } from './calendarView'
+import { Chip, LoadBar } from './Chips'
+import Conflicts from './Conflicts'
+import WeekView from './WeekView'
+import { cardStyle, checkboxStyle, linkStyle, mutedStyle, sectionHeadStyle, sectionIconStyle, tinyInputStyle } from './styles'
+
+// План дня (ТЗ §3.2/§6.3/§7.2/§7.3): the 09:00–18:00 UTC timeline of the task
+// blocks and free intervals with drag & drop (create / move / resize), block
+// quick actions («Разделить»/«Объединить»/«Убрать», duration, переносы), the
+// conflicts card, the day/week toggle, the load panel and the replan
+// proposals. Blocks come from work_task_block (§7.2); a task scheduled
+// without blocks renders one synthetic block (no id — its moves go through
+// the task's scheduled_* mirror).
+
+function actionLabelKey(action: string): string {
+  return `workday.replan_action_${action}`
+}
+
+function replanTarget(proposal: ReplanProposal): string {
+  return [proposal.to_date, proposal.to_start, proposal.to_end].filter(Boolean).join(' ')
+}
+
+function minutesBetween(start: string, end: string): number {
+  return Math.max(SNAP_MINUTES, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 60000))
+}
+
+export default function DayPlan({ date, blocks, free, unscheduled, load, conflicts, calendar, onChanged, onSelectDate, onOpenTask, onReview, titleOf }: {
+  date: string
+  blocks: WorkdayBlock[]
+  free: WorkdayFree[]
+  unscheduled: WorkTask[]
+  load: WorkdayLoad
+  conflicts?: WorkConflict[]
+  /** Calendar events of the day (§8.4): busy ones render as read-only meeting
+   *  blocks, free ones as hatched markers, all-day ones as a banner. */
+  calendar?: WorkdayCalendarEvent[]
+  onChanged?: () => void
+  /** Week-grid day click → switch the day view to that date. */
+  onSelectDate?: (date: string) => void
+  /** Conflict / review links → scroll to + expand the task card. */
+  onOpenTask?: (taskID: string) => void
+  /** End-of-day affordance for «Обзор дня». */
+  onReview?: () => void
+  titleOf?: (taskID: string) => string | undefined
+}) {
+  const { t } = useI18n()
+  const [span, setSpan] = useState<'day' | 'week'>('day')
+  const [weekDaysData, setWeekDaysData] = useState<WorkdayDayView[]>([])
+  const [schedulingId, setSchedulingId] = useState('')
+  const [startClock, setStartClock] = useState('09:00')
+  const [minutes, setMinutes] = useState(60)
+  const [proposals, setProposals] = useState<ReplanProposal[] | null>(null)
+  const [checked, setChecked] = useState<Record<string, boolean>>({})
+  const [busy, setBusy] = useState('')
+  const [selectedBlock, setSelectedBlock] = useState(-1)
+  const [durationDraft, setDurationDraft] = useState(0)
+  const [dragOver, setDragOver] = useState(false)
+  const timelineRef = useRef<HTMLDivElement | null>(null)
+
+  // Week grid data (пн–вс) — fetched lazily when the «Неделя» chip opens.
+  useEffect(() => {
+    if (span !== 'week') return
+    let alive = true
+    fetchWorkday(date, 'week')
+      .then((page) => { if (alive) setWeekDaysData(page.days ?? []) })
+      .catch(() => { if (alive) setWeekDaysData([]) })
+    return () => { alive = false }
+  }, [span, date])
+
+  const openSchedule = useCallback((task: WorkTask) => {
+    setSchedulingId(task.id)
+    setStartClock(scheduledStartClock(task))
+    setMinutes(task.estimated_minutes && task.estimated_minutes > 0 ? task.estimated_minutes : 60)
+  }, [])
+
+  const applySchedule = useCallback(async (task: WorkTask) => {
+    const end = scheduledEndISO(date, startClock, minutes)
+    if (!end) return
+    setBusy(task.id)
+    try {
+      // Blocks are the source of truth (§7.2) — scheduling creates one; the
+      // task's scheduled_* mirror follows the first block server-side.
+      await createWorkTaskBlock(task.id, {
+        start: `${date}T${startClock || '09:00'}:00Z`,
+        end,
+        kind: 'task',
+      })
+      setSchedulingId('')
+      onChanged?.()
+    } catch {
+      // Inline control stays open for a retry.
+    } finally {
+      setBusy('')
+    }
+  }, [date, startClock, minutes, onChanged])
+
+  // ---- Block quick actions (§7.2) ----
+
+  const runBlockOp = useCallback(async (fn: () => Promise<void>) => {
+    setBusy('block')
+    try {
+      await fn()
+      setSelectedBlock(-1)
+      onChanged?.()
+    } catch {
+      // The timeline keeps the previous truth; retry is a new click.
+    } finally {
+      setBusy('')
+    }
+  }, [onChanged])
+
+  const selectBlock = useCallback((index: number) => {
+    setSelectedBlock(index)
+    const block = blocks[index]
+    if (block) setDurationDraft(minutesBetween(block.start, block.end))
+  }, [blocks])
+
+  /** «Разделить»: PATCH the first half onto this block + POST the second. */
+  const splitBlock = useCallback((block: WorkdayBlock) => {
+    if (!block.id) return
+    void runBlockOp(async () => {
+      const halves = splitWindow({ start: block.start, end: block.end })
+      if (!halves) return
+      await updateWorkTaskBlock(block.id!, { start: halves[0].start, end: halves[0].end })
+      await createWorkTaskBlock(block.task_id, { start: halves[1].start, end: halves[1].end, kind: block.kind, note: block.note })
+    })
+  }, [runBlockOp])
+
+  /** «Объединить»: union with the task's next block — PATCH one + DELETE other. */
+  const mergeBlock = useCallback((block: WorkdayBlock) => {
+    if (!block.id) return
+    const next = blocks
+      .filter((b) => b.task_id === block.task_id && b.id && b.id !== block.id && new Date(b.start).getTime() >= new Date(block.end).getTime())
+      .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())[0]
+    if (!next?.id) return
+    void runBlockOp(async () => {
+      const union = mergeWindows({ start: block.start, end: block.end }, { start: next.start, end: next.end })
+      await updateWorkTaskBlock(block.id!, { start: union.start, end: union.end })
+      await deleteWorkTaskBlock(next.id!)
+    })
+  }, [blocks, runBlockOp])
+
+  /** «Убрать»: DELETE the block; a synthetic block clears the task mirror. */
+  const removeBlock = useCallback((block: WorkdayBlock) => {
+    void runBlockOp(async () => {
+      if (block.id) await deleteWorkTaskBlock(block.id)
+      else await updateWorkTask(block.task_id, { scheduled_start: null, scheduled_end: null })
+    })
+  }, [runBlockOp])
+
+  /** Duration edit: PATCH the block's end (task mirror for synthetic). */
+  const applyBlockDuration = useCallback((block: WorkdayBlock, mins: number) => {
+    if (!Number.isFinite(mins) || mins <= 0) return
+    const end = new Date(new Date(block.start).getTime() + mins * 60000).toISOString()
+    void runBlockOp(async () => {
+      if (block.id) await updateWorkTaskBlock(block.id, { end })
+      else await updateWorkTask(block.task_id, { scheduled_start: block.start, scheduled_end: end })
+    })
+  }, [runBlockOp])
+
+  /** Переносы for a block: «На завтра» / «+1 неделя» — block dates shift. */
+  const postponeBlock = useCallback((block: WorkdayBlock, days: number) => {
+    const win = shiftWindow({ start: block.start, end: block.end }, days)
+    void runBlockOp(async () => {
+      if (block.id) await updateWorkTaskBlock(block.id, { start: win.start, end: win.end })
+      else await updateWorkTask(block.task_id, { scheduled_start: win.start, scheduled_end: win.end })
+    })
+  }, [runBlockOp])
+
+  /** Переносы for a task row: deadline (and only the deadline) moves. */
+  const postponeTask = useCallback((task: WorkTask, days: number) => {
+    const deadline = shiftDeadline(task.deadline, days) ?? `${shiftDateKey(date, days)}T18:00:00Z`
+    const keepType = task.deadline_type && task.deadline_type !== 'none' && task.deadline_type !== 'suggested'
+    void runBlockOp(() => updateWorkTask(task.id, {
+      deadline,
+      deadline_type: keepType ? task.deadline_type : 'target',
+    }).then(() => undefined))
+  }, [date, runBlockOp])
+
+  // ---- Drag & drop (native HTML5) ----
+
+  const dropAt = useCallback(async (payload: DragPayload, targetDate: string, ratio: number) => {
+    setBusy('drop')
+    try {
+      if (payload.kind === 'task') {
+        const win = dropWindow(targetDate, ratio, payload.durationMinutes)
+        await createWorkTaskBlock(payload.taskId, { start: win.start, end: win.end, kind: 'task' })
+      } else if (payload.kind === 'move') {
+        const win = dropWindow(targetDate, ratio, minutesBetween(payload.start, payload.end))
+        if (payload.blockId) await updateWorkTaskBlock(payload.blockId, { start: win.start, end: win.end })
+        else await updateWorkTask(payload.taskId, { scheduled_start: win.start, scheduled_end: win.end })
+      } else if (payload.kind === 'resize') {
+        const to = dropWindow(targetDate, ratio, SNAP_MINUTES).start
+        const win = resizeWindow({ start: payload.start, end: payload.end }, payload.edge, to)
+        if (payload.blockId) await updateWorkTaskBlock(payload.blockId, { start: win.start, end: win.end })
+        else await updateWorkTask(payload.taskId, { scheduled_start: win.start, scheduled_end: win.end })
+      }
+      onChanged?.()
+    } catch {
+      // The row keeps its old slot; the drag can be retried.
+    } finally {
+      setBusy('')
+    }
+  }, [onChanged])
+
+  const onTimelineDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault()
+    setDragOver(false)
+    const payload = decodeDrag(e.dataTransfer.getData('text/plain'))
+    if (!payload) return
+    const rect = timelineRef.current?.getBoundingClientRect()
+    const ratio = ratioFromOffset(e.clientY, rect?.top ?? 0, rect?.height ?? 1)
+    void dropAt(payload, date, ratio)
+  }, [dropAt, date])
+
+  const onDropDay = useCallback((dayDate: string, payload: DragPayload) => {
+    void (async () => {
+      setBusy('drop')
+      try {
+        if (payload.kind === 'resize') return
+        const win = dayDropWindow(dayDate, payload.kind === 'task' ? payload.durationMinutes : minutesBetween(payload.start, payload.end))
+        if (payload.kind === 'task') {
+          await createWorkTaskBlock(payload.taskId, { start: win.start, end: win.end, kind: 'task' })
+        } else {
+          if (payload.blockId) await updateWorkTaskBlock(payload.blockId, { start: win.start, end: win.end })
+          else await updateWorkTask(payload.taskId, { scheduled_start: win.start, scheduled_end: win.end })
+        }
+        onChanged?.()
+      } catch {
+        // Retry is a new drop.
+      } finally {
+        setBusy('')
+      }
+    })()
+  }, [onChanged])
+
+  const runReplan = useCallback(async () => {
+    setBusy('replan')
+    try {
+      const { proposals: next } = await workdayReplan(date)
+      setProposals(next ?? [])
+      setChecked(Object.fromEntries((next ?? []).map((p) => [p.id, true])))
+    } catch {
+      setProposals([])
+    } finally {
+      setBusy('')
+    }
+  }, [date])
+
+  const applyProposals = useCallback(async (chosen: ReplanProposal[]) => {
+    if (chosen.length === 0) return
+    setBusy('apply')
+    try {
+      await workdayReplanApply(chosen)
+      setProposals((prev) => (prev ?? []).filter((p) => !chosen.some((c) => c.id === p.id)))
+      onChanged?.()
+    } catch {
+      // Keep the proposals listed — apply is idempotent, retry is safe.
+    } finally {
+      setBusy('')
+    }
+  }, [onChanged])
+
+  const hours = windowHours()
+  const spanH = hours.length - 1
+  const calEvents = calendar ?? []
+  const allDay = allDayEvents(calEvents)
+  const freeEv = freeEvents(calEvents)
+  // Busy events the aggregate did not mirror as blocks — rendered read-only
+  // too (deduped), so occupancy never disappears from the timeline.
+  const extraMeetings = busyEventsMissingFromBlocks(blocks, calEvents)
+  const selected = selectedBlock >= 0 ? blocks[selectedBlock] : undefined
+  const selectedNext = selected
+    ? blocks
+        .filter((b) => b.task_id === selected.task_id && b.id && b.id !== selected.id && new Date(b.start).getTime() >= new Date(selected.end).getTime())
+        .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())[0]
+    : undefined
+
+  return (
+    <section style={cardStyle}>
+      <div style={sectionHeadStyle}>
+        <TimelineIcon size={15} style={sectionIconStyle} />
+        {t('workday.plan_title')}
+        <span style={{ display: 'inline-flex', gap: '0.3rem', marginLeft: '0.45rem' }}>
+          <button type="button" data-testid="span-day" onClick={() => setSpan('day')} style={linkStyle}>
+            <Chip tone={span === 'day' ? 'teal' : 'muted'}>{t('workday.plan_day')}</Chip>
+          </button>
+          <button type="button" data-testid="span-week" onClick={() => setSpan('week')} style={linkStyle}>
+            <Chip tone={span === 'week' ? 'teal' : 'muted'}>{t('workday.plan_week')}</Chip>
+          </button>
+        </span>
+        <span style={{ flex: 1 }} />
+        <button
+          type="button"
+          disabled={busy !== ''}
+          onClick={() => void runReplan()}
+          style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+        >
+          {busy === 'replan' ? <span className="spinner spinner-sm" /> : <Renew size={13} />}
+          {t('workday.replan')}
+        </button>
+      </div>
+
+      {/* Conflicts (§7.3) — warnings above the timeline with task links. */}
+      <Conflicts conflicts={conflicts ?? []} onOpenTask={onOpenTask} titleOf={titleOf} />
+
+      {span === 'week' ? (
+        <WeekView
+          days={weekDaysData}
+          selectedDate={date}
+          onSelectDate={(d) => onSelectDate?.(d)}
+          onDropDay={onDropDay}
+        />
+      ) : (
+        <>
+          {/* All-day events (§8.4): a slim banner above the timeline — outside
+              the free/busy math. */}
+          {allDay.length > 0 && (
+            <div
+              data-testid="all-day-banner"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '0.35rem', padding: '0.2rem 0.5rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-raised)', fontSize: '0.72rem' }}
+            >
+              <Chip tone="muted">{t('workday.all_day')}</Chip>
+              {allDay.map((ev) => (
+                <span key={ev.id} data-testid="all-day-event" style={{ color: 'var(--tm-text-2)' }}>{ev.title}</span>
+              ))}
+            </div>
+          )}
+          {/* The working window timeline: hour lines, free intervals, blocks. */}
+          <div
+            ref={timelineRef}
+            data-testid="day-timeline"
+            onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={onTimelineDrop}
+            style={{ position: 'relative', height: 320, border: `1px solid ${dragOver ? 'var(--tm-teal, #4fbdba)' : 'var(--tm-border)'}`, borderRadius: 8, background: 'var(--tm-raised)', overflow: 'hidden' }}
+          >
+            {hours.map((h) => (
+              <div key={h} style={{ position: 'absolute', top: `${((h - hours[0]) / spanH) * 100}%`, left: 0, right: 0, borderTop: '1px solid var(--tm-border)' }}>
+                <span style={{ fontSize: '0.62rem', color: 'var(--tm-text-3)', marginLeft: 4 }}>{String(h).padStart(2, '0')}:00</span>
+              </div>
+            ))}
+            {free.map((interval, i) => {
+              const slot = timelineSlot(interval.start, interval.end)
+              if (!slot) return null
+              return (
+                <div
+                  key={`free-${i}`}
+                  title={`${t('workday.plan_free')} ${clockLabel(interval.start)}–${clockLabel(interval.end)}`}
+                  style={{ position: 'absolute', ...slot, left: 44, right: 6, border: '1px dashed var(--tm-border)', borderRadius: 4, background: 'var(--tm-surface-2)' }}
+                />
+              )
+            })}
+            {/* Free calendar events (busy: false, §8.2): hatched markers in
+                the gap — clearly not occupancy. */}
+            {freeEv.map((ev, i) => {
+              const slot = timelineSlot(ev.start, ev.end)
+              if (!slot) return null
+              return (
+                <div
+                  key={`cal-free-${ev.id || i}`}
+                  data-testid={`free-event-${i}`}
+                  data-free-event="true"
+                  title={`${ev.title} · ${clockLabel(ev.start)}–${clockLabel(ev.end)} · ${t('workday.calendar_free_event')}`}
+                  style={{
+                    position: 'absolute', ...slot, left: 44, right: 6,
+                    border: '1px dashed var(--tm-text-3)', borderRadius: 4,
+                    background: 'repeating-linear-gradient(45deg, transparent, transparent 4px, var(--tm-surface-2) 4px, var(--tm-surface-2) 8px)',
+                    display: 'flex', alignItems: 'center', padding: '0 0.35rem',
+                    fontSize: '0.62rem', color: 'var(--tm-text-3)', opacity: 0.75,
+                    overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+                  }}
+                >
+                  {ev.title}
+                </div>
+              )
+            })}
+            {blocks.map((block, i) => {
+              const slot = timelineSlot(block.start, block.end)
+              if (!slot) return null
+              // Calendar meetings (§8.4) are read-only: no drag, no resize,
+              // no delete — just the accent block, the «встреча» chip and the
+              // location of the underlying calendar event.
+              const meeting = isMeetingBlock(block)
+              const location = meeting ? eventForBlock(block, calEvents)?.location : undefined
+              return (
+                <div
+                  key={block.id || block.task_id || `block-${i}`}
+                  data-testid={`timeline-block-${i}`}
+                  {...(meeting ? { 'data-meeting': 'true' } : {
+                    draggable: true,
+                    onDragStart: (e: React.DragEvent) => {
+                      e.dataTransfer.setData('text/plain', encodeDrag({
+                        kind: 'move', blockId: block.id, taskId: block.task_id, start: block.start, end: block.end,
+                      }))
+                    },
+                    onClick: () => selectBlock(i),
+                  })}
+                  title={meeting
+                    ? `${block.title} · ${clockLabel(block.start)}–${clockLabel(block.end)} · ${t('workday.meeting_readonly')}`
+                    : `${block.title} · ${clockLabel(block.start)}–${clockLabel(block.end)}`}
+                  style={{
+                    position: 'absolute', ...slot, left: 44, right: 6,
+                    background: BLOCK_COLOR[block.kind] ?? 'var(--tm-info)',
+                    opacity: 0.85, borderRadius: 4, padding: '0.12rem 0.35rem',
+                    fontSize: '0.68rem', color: '#fff', overflow: 'hidden',
+                    whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+                    cursor: meeting ? 'default' : 'grab',
+                    outline: !meeting && selectedBlock === i ? '2px solid var(--tm-text)' : undefined,
+                  }}
+                >
+                  <span style={{ opacity: 0.85, marginRight: '0.3rem' }}>{clockLabel(block.start)}</span>
+                  {block.title}
+                  {meeting && (
+                    <span style={{ marginLeft: '0.35rem', fontSize: '0.58rem', fontWeight: 600, borderRadius: 999, padding: '0.02rem 0.4rem', background: 'rgba(255,255,255,0.28)', color: '#fff' }}>
+                      {t('workday.meeting_chip')}
+                    </span>
+                  )}
+                  {meeting && location && (
+                    <span style={{ opacity: 0.85, marginLeft: '0.35rem' }}>{location}</span>
+                  )}
+                  {/* Edge resize handles (§7.2: PATCH start / end) — task
+                      blocks only, meetings are read-only. */}
+                  {!meeting && (
+                    <>
+                      <div
+                        data-testid="resize-handle"
+                        draggable
+                        onDragStart={(e) => {
+                          e.stopPropagation()
+                          e.dataTransfer.setData('text/plain', encodeDrag({
+                            kind: 'resize', blockId: block.id, taskId: block.task_id, start: block.start, end: block.end, edge: 'start',
+                          }))
+                        }}
+                        title={t('workday.block_resize')}
+                        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 5, cursor: 'ns-resize' }}
+                      />
+                      <div
+                        data-testid="resize-handle"
+                        draggable
+                        onDragStart={(e) => {
+                          e.stopPropagation()
+                          e.dataTransfer.setData('text/plain', encodeDrag({
+                            kind: 'resize', blockId: block.id, taskId: block.task_id, start: block.start, end: block.end, edge: 'end',
+                          }))
+                        }}
+                        title={t('workday.block_resize')}
+                        style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 5, cursor: 'ns-resize' }}
+                      />
+                    </>
+                  )}
+                </div>
+              )
+            })}
+            {/* Busy calendar events with no meeting block yet (§8.4) — the
+                same read-only meeting material. */}
+            {extraMeetings.map((ev) => {
+              const slot = timelineSlot(ev.start, ev.end)
+              if (!slot) return null
+              return (
+                <div
+                  key={`cal-${ev.id}`}
+                  data-testid={`timeline-meeting-${ev.id}`}
+                  data-meeting="true"
+                  title={`${ev.title} · ${clockLabel(ev.start)}–${clockLabel(ev.end)} · ${t('workday.meeting_readonly')}`}
+                  style={{
+                    position: 'absolute', ...slot, left: 44, right: 6,
+                    background: BLOCK_COLOR.meeting,
+                    opacity: 0.85, borderRadius: 4, padding: '0.12rem 0.35rem',
+                    fontSize: '0.68rem', color: '#fff', overflow: 'hidden',
+                    whiteSpace: 'nowrap', textOverflow: 'ellipsis', cursor: 'default',
+                  }}
+                >
+                  <span style={{ opacity: 0.85, marginRight: '0.3rem' }}>{clockLabel(ev.start)}</span>
+                  {ev.title}
+                  <span style={{ marginLeft: '0.35rem', fontSize: '0.58rem', fontWeight: 600, borderRadius: 999, padding: '0.02rem 0.4rem', background: 'rgba(255,255,255,0.28)', color: '#fff' }}>
+                    {t('workday.meeting_chip')}
+                  </span>
+                  {ev.location && <span style={{ opacity: 0.85, marginLeft: '0.35rem' }}>{ev.location}</span>}
+                </div>
+              )
+            })}
+          </div>
+          <LoadBar load={load} />
+
+          {/* Block quick actions (§7.2): split / merge / remove / duration / переносы. */}
+          {selected && (
+            <div data-testid="block-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap', margin: '0.45rem 0', padding: '0.35rem 0.55rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-raised)', fontSize: '0.78rem' }}>
+              <span style={{ fontWeight: 600 }}>{selected.title}</span>
+              <span style={mutedStyle}>{clockLabel(selected.start)}–{clockLabel(selected.end)}</span>
+              <button
+                type="button"
+                data-testid="block-split"
+                disabled={busy !== '' || !selected.id || minutesBetween(selected.start, selected.end) < SNAP_MINUTES * 2}
+                title={t('workday.block_split_hint')}
+                onClick={() => splitBlock(selected)}
+                style={{ ...linkStyle, opacity: !selected.id ? 0.5 : 1 }}
+              >
+                {t('workday.block_split')}
+              </button>
+              <button
+                type="button"
+                data-testid="block-merge"
+                disabled={busy !== '' || !selected.id || !selectedNext?.id}
+                title={t('workday.block_merge_hint')}
+                onClick={() => mergeBlock(selected)}
+                style={{ ...linkStyle, opacity: !selectedNext?.id ? 0.5 : 1 }}
+              >
+                {t('workday.block_merge')}
+              </button>
+              <button
+                type="button"
+                data-testid="block-remove"
+                disabled={busy !== ''}
+                onClick={() => removeBlock(selected)}
+                style={{ ...linkStyle, color: 'var(--tm-danger)' }}
+              >
+                {t('workday.block_remove')}
+              </button>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                <input
+                  type="number" min={5} step={5}
+                  value={durationDraft}
+                  onChange={(e) => setDurationDraft(Number(e.target.value))}
+                  aria-label={t('workday.plan_duration')}
+                  style={{ ...tinyInputStyle, width: '4.2rem' }}
+                />
+                <button
+                  type="button"
+                  data-testid="block-duration"
+                  disabled={busy !== '' || durationDraft <= 0}
+                  title={t('workday.block_duration_apply')}
+                  onClick={() => applyBlockDuration(selected, durationDraft)}
+                  style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center' }}
+                >
+                  {busy === 'block' ? <span className="spinner spinner-sm" /> : <CheckmarkOutline size={14} />}
+                </button>
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                <button type="button" data-testid="block-tomorrow" disabled={busy !== ''} onClick={() => postponeBlock(selected, 1)} style={{ ...linkStyle, color: 'var(--tm-text-2)' }}>
+                  {t('workday.postpone_tomorrow')}
+                </button>
+                <button type="button" data-testid="block-next-week" disabled={busy !== ''} onClick={() => postponeBlock(selected, 7)} style={{ ...linkStyle, color: 'var(--tm-text-2)' }}>
+                  {t('workday.postpone_week')}
+                </button>
+              </span>
+              <span style={{ flex: 1 }} />
+              <button type="button" title={t('action.cancel')} onClick={() => setSelectedBlock(-1)} style={{ ...linkStyle, color: 'var(--tm-text-3)', display: 'inline-flex', alignItems: 'center' }}>
+                <Close size={13} />
+              </button>
+            </div>
+          )}
+
+          {/* Unscheduled work: drag a row onto the timeline, or schedule inline. */}
+          <div style={{ marginTop: '0.6rem' }}>
+            <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--tm-text-3)', marginBottom: '0.25rem' }}>
+              {t('workday.plan_unscheduled')}
+              {unscheduled.length > 0 && <span style={{ color: 'var(--tm-text-2)' }}> {unscheduled.length}</span>}
+            </div>
+            {unscheduled.length === 0 && <div style={mutedStyle}>{t('workday.plan_scheduled_all')}</div>}
+            {unscheduled.map((task) => (
+              <div
+                key={task.id}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('text/plain', encodeDrag({
+                    kind: 'task', taskId: task.id, durationMinutes: dropDurationMinutes(task),
+                  }))
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.2rem 0', fontSize: '0.8rem', flexWrap: 'wrap', cursor: 'grab' }}
+              >
+                <Calendar size={13} style={{ color: 'var(--tm-text-3)', flexShrink: 0 }} />
+                <span style={{ flex: 1, minWidth: '6rem' }}>{task.title}</span>
+                {task.estimated_minutes != null && <Chip tone="muted">{formatHM(task.estimated_minutes)}</Chip>}
+                {schedulingId === task.id ? (
+                  <>
+                    <input type="time" value={startClock} onChange={(e) => setStartClock(e.target.value)} aria-label={t('workday.plan_start')} style={tinyInputStyle} />
+                    <input
+                      type="number" min={5} step={5} value={minutes}
+                      onChange={(e) => setMinutes(Number(e.target.value))}
+                      aria-label={t('workday.plan_duration')}
+                      style={{ ...tinyInputStyle, width: '4.2rem' }}
+                    />
+                    <button
+                      type="button"
+                      disabled={busy === task.id}
+                      title={t('workday.plan_apply')}
+                      onClick={() => void applySchedule(task)}
+                      style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center' }}
+                    >
+                      {busy === task.id ? <span className="spinner spinner-sm" /> : <CheckmarkOutline size={14} />}
+                    </button>
+                    <button type="button" title={t('action.cancel')} onClick={() => setSchedulingId('')} style={{ ...linkStyle, color: 'var(--tm-text-3)', display: 'inline-flex', alignItems: 'center' }}>
+                      <Close size={13} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" onClick={() => openSchedule(task)} style={{ ...linkStyle, color: 'var(--tm-text-2)' }}>
+                      {t('workday.plan_schedule')}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`task-tomorrow-${task.id}`}
+                      disabled={busy !== ''}
+                      title={t('workday.postpone_tomorrow_hint')}
+                      onClick={() => postponeTask(task, 1)}
+                      style={{ ...linkStyle, color: 'var(--tm-text-3)' }}
+                    >
+                      {t('workday.postpone_tomorrow')}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`task-next-week-${task.id}`}
+                      disabled={busy !== ''}
+                      title={t('workday.postpone_week_hint')}
+                      onClick={() => postponeTask(task, 7)}
+                      style={{ ...linkStyle, color: 'var(--tm-text-3)' }}
+                    >
+                      {t('workday.postpone_week')}
+                    </button>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Replan proposals: apply individually or all the chosen ones. */}
+      {proposals && proposals.length === 0 && <div style={{ ...mutedStyle, marginTop: '0.55rem' }}>{t('workday.replan_empty')}</div>}
+      {proposals && proposals.length > 0 && (
+        <div data-testid="replan-proposals" style={{ marginTop: '0.55rem', border: '1px solid var(--tm-border)', borderRadius: 6, padding: '0.45rem 0.6rem', background: 'var(--tm-raised)' }}>
+          {proposals.map((proposal) => (
+            <div key={proposal.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '0.45rem', padding: '0.22rem 0', fontSize: '0.8rem' }}>
+              <button
+                type="button"
+                style={{ ...checkboxStyle(checked[proposal.id] !== false), marginTop: '0.15rem' }}
+                title={t('workday.replan_pick')}
+                onClick={() => setChecked((prev) => ({ ...prev, [proposal.id]: prev[proposal.id] === false }))}
+              >
+                {checked[proposal.id] !== false && <CheckmarkOutline size={11} />}
+              </button>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                  <span>{proposal.title || proposal.task_id}</span>
+                  <Chip tone="teal">{t(actionLabelKey(proposal.action))}</Chip>
+                  {replanTarget(proposal) && <Chip tone="muted">{replanTarget(proposal)}</Chip>}
+                </div>
+                {proposal.reason && <div style={{ ...mutedStyle, marginTop: '0.1rem' }}>{proposal.reason}</div>}
+              </div>
+              <button
+                type="button"
+                disabled={busy !== ''}
+                onClick={() => void applyProposals([proposal])}
+                style={{ ...linkStyle, flexShrink: 0 }}
+              >
+                {t('workday.replan_apply')}
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            disabled={busy !== '' || proposals.every((p) => checked[p.id] === false)}
+            onClick={() => void applyProposals(proposals.filter((p) => checked[p.id] !== false))}
+            style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', marginTop: '0.3rem' }}
+          >
+            {busy === 'apply' && <span className="spinner spinner-sm" />}
+            {t('workday.replan_apply_all')}
+          </button>
+        </div>
+      )}
+
+      {/* End-of-day affordance (§9.4): open the daily review from here too. */}
+      {onReview && (
+        <div style={{ marginTop: '0.55rem' }}>
+          <button type="button" data-testid="day-review-open" onClick={onReview} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+            {t('workday.review_title')}
+          </button>
+        </div>
+      )}
+    </section>
+  )
+}

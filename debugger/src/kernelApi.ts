@@ -235,6 +235,754 @@ export function deleteDashboardTodo(id: string): Promise<{ ok: boolean }> {
   return request(`/v1/dashboard/todos/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
+// ---- Personal Work OS: work tasks, projects, inbox proposals, «Мой день»
+// (docs/personal-work-os-audit.md §4 — the frozen REST contract). All routes
+// are self-scoped to the requesting user behind the /kernel-api proxy.
+
+export type WorkTaskStatus =
+  | 'inbox' | 'proposed' | 'ready' | 'scheduled' | 'in_progress'
+  | 'waiting' | 'blocked' | 'review' | 'done' | 'cancelled' | 'archived'
+
+export const WORK_TASK_STATUSES: WorkTaskStatus[] = [
+  'inbox', 'proposed', 'ready', 'scheduled', 'in_progress',
+  'waiting', 'blocked', 'review', 'done', 'cancelled', 'archived',
+]
+
+export type WorkTaskPriority = 'critical' | 'high' | 'medium' | 'low'
+
+export const WORK_TASK_PRIORITIES: WorkTaskPriority[] = ['critical', 'high', 'medium', 'low']
+
+export type DeadlineType = 'hard' | 'target' | 'suggested' | 'none'
+
+export const DEADLINE_TYPES: DeadlineType[] = ['hard', 'target', 'suggested', 'none']
+
+export type InboxClassification =
+  | 'task' | 'commitment' | 'idea' | 'info' | 'reminder'
+  | 'request' | 'delegation_offer' | 'decision' | 'agent_result'
+
+export type InboxItemState =
+  | 'processing' | 'proposal_ready' | 'needs_clarification'
+  | 'failed' | 'applied' | 'rejected' | 'deferred'
+
+/** {kind, ref, title, url} — context_refs rows; source_refs carry no url. */
+export interface WorkTaskRef {
+  kind: string
+  ref: string
+  title?: string
+  url?: string
+}
+
+export interface WorkTaskExpectation {
+  expected_result?: string
+  expected_at?: string
+  next_event?: string
+  blocker?: string
+}
+
+export interface WorkTaskDelegation {
+  kind: 'agent' | 'human'
+  agent_id?: string
+  run_id?: string
+  workspace_task_id?: string
+  requested_at?: string
+  expected_result?: string
+  /** Human target identity (not spelled out in the contract — optional). */
+  user_id?: string
+  name?: string
+  /** Human-delegation lifecycle (§7.4): pending → accepted | rejected. */
+  status?: 'pending' | 'accepted' | 'rejected' | string
+  /** Agent-delegation mode (§7.4 delegate-agent). */
+  mode?: string
+}
+
+export interface WorkTask {
+  id: string
+  title: string
+  description: string
+  intent: string
+  status: WorkTaskStatus
+  priority: WorkTaskPriority
+  owner_id: string
+  owner_name?: string
+  created_by: string
+  deadline: string | null
+  deadline_type: DeadlineType
+  scheduled_start: string | null
+  scheduled_end: string | null
+  estimated_minutes: number | null
+  actual_minutes: number | null
+  project_id: string
+  saga_id: string
+  parent_task_id: string
+  tags: string[]
+  context_refs: WorkTaskRef[]
+  source_refs: WorkTaskRef[]
+  expectation: WorkTaskExpectation | null
+  delegation: WorkTaskDelegation | null
+  sort: number
+  created_at: string
+  updated_at: string
+  completed_at: string | null
+}
+
+/** Writable task fields — the POST body subset (title required) and the
+ *  PATCH body (any subset). */
+export interface WorkTaskInput {
+  title: string
+  description?: string
+  intent?: string
+  status?: WorkTaskStatus
+  priority?: WorkTaskPriority
+  owner_id?: string
+  deadline?: string | null
+  deadline_type?: DeadlineType
+  scheduled_start?: string | null
+  scheduled_end?: string | null
+  estimated_minutes?: number | null
+  actual_minutes?: number | null
+  project_id?: string
+  saga_id?: string
+  parent_task_id?: string
+  tags?: string[]
+  context_refs?: WorkTaskRef[]
+  source_refs?: WorkTaskRef[]
+  expectation?: WorkTaskExpectation | null
+  delegation?: WorkTaskDelegation | null
+  sort?: number
+}
+
+export type WorkTaskPatch = Partial<Omit<WorkTaskInput, 'title'>> & { title?: string }
+
+export interface WorkTaskParticipant {
+  task_id?: string
+  user_id: string
+  name?: string
+  role: string
+  created_at?: string
+  created_by?: string
+}
+
+export interface WorkTaskDependency {
+  task_id?: string
+  linked_task_id: string
+  title?: string
+  kind: string
+  created_at?: string
+  created_by?: string
+}
+
+export interface WorkTaskEvent {
+  id: string
+  kind: string
+  actor: string
+  payload?: unknown
+  created_at: string
+}
+
+export interface WorkProject {
+  id: string
+  name: string
+  description: string
+  owner_id: string
+  owner_name?: string
+  status: string
+  tags: string[]
+  context_refs: WorkTaskRef[]
+  related_projects: string[]
+  archived: boolean
+  created_at: string
+  updated_at: string
+}
+
+// Inbox proposals: every suggested attribute carries provenance in
+// proposal.fields[] («факт» / «из контекста» / «предположение AI» — §12.4).
+export type InboxProposalSource = 'user' | 'context' | 'model'
+export type ProposalConfidence = 'high' | 'medium' | 'low'
+
+export interface ProposalField {
+  field: string
+  value: string
+  source: InboxProposalSource | string
+  confidence: ProposalConfidence | string
+  justification: string
+  needs_confirmation: boolean
+}
+
+export interface ProposalDuplicate {
+  task_id: string
+  title: string
+  reason: string
+}
+
+export interface ProposalParticipant {
+  user_id: string
+  name: string
+  role: string
+  reason: string
+  confidence: ProposalConfidence | string
+}
+
+export interface ProposalLinks {
+  project_id: string
+  project_reason: string
+  saga_id: string
+  saga_reason: string
+  duplicates: ProposalDuplicate[]
+  participants: ProposalParticipant[]
+}
+
+export interface ProposalTask {
+  title?: string
+  description?: string
+  intent?: string
+  priority?: string
+  deadline?: string
+  deadline_type?: string
+  estimated_minutes?: number
+  tags?: string[]
+  project_id?: string
+  saga_id?: string
+  parent_task_id?: string
+}
+
+export interface InboxProposal {
+  task: ProposalTask
+  fields: ProposalField[]
+  links: ProposalLinks
+  question: string
+  clarifications: { question: string; answer: string }[]
+  /** Existing task the proposal recommends deduplicating into on accept. */
+  dedupe_task_id?: string
+}
+
+export interface InboxItem {
+  id: string
+  user_id: string
+  text: string
+  classification: string
+  state: InboxItemState
+  source_kind: string
+  source_ref: string
+  source_title: string
+  group_key: string
+  proposal: InboxProposal | null
+  applied_task_id: string
+  error: string
+  created_at: string
+  updated_at: string
+  decided_at: string | null
+}
+
+// «Мой день» (workday) aggregates.
+export interface WorkdayFocusItem {
+  task_id: string
+  title: string
+  reason: string
+  status: string
+  priority: string
+  deadline: string | null
+  estimated_minutes: number | null
+}
+
+export type WorkBlockKind = 'task' | 'meeting' | 'focus' | 'buffer' | string
+
+export interface WorkdayBlock {
+  task_id: string
+  title: string
+  start: string
+  end: string
+  kind: WorkBlockKind
+  /** work_task_block id (§7.2); absent for the synthetic block rendered for a
+   *  task whose scheduled_* mirror is set without persisted blocks. */
+  id?: string
+  note?: string
+  created_by?: string
+  created_at?: string
+}
+
+export interface WorkdayFree {
+  start: string
+  end: string
+}
+
+/** A cached calendar occurrence inside the workday window (§8.4 `calendar`):
+ *  busy events also surface as read-only meeting blocks, `busy: false` is
+ *  drawn as free time, `all_day` as a banner above the timeline. */
+export interface WorkdayCalendarEvent {
+  id: string
+  calendar_id: string
+  title: string
+  start: string
+  end: string
+  all_day: boolean
+  busy: boolean
+  location?: string
+}
+
+export interface WorkdayLoad {
+  capacity_minutes: number
+  scheduled_minutes: number
+  estimated_minutes: number
+  committed_minutes: number
+  overloaded: boolean
+  /** Actual logged time (§7.3 load.actual_minutes); optional so day views
+   *  from before the field landed keep rendering. */
+  actual_minutes?: number | null
+  /** Minutes in busy meetings (§8.4); optional so day views from before the
+   *  calendar integration landed keep rendering. */
+  meeting_minutes?: number | null
+}
+
+/** A day-view conflict (§7.3): overlap of blocks, a deadline squeeze, a
+ *  capacity overload or a task block over a busy meeting slot (§8.4 kind
+ *  "meeting") — with the affected task ids for linking. */
+export interface WorkConflict {
+  kind: 'overlap' | 'deadline' | 'capacity' | 'meeting' | string
+  message: string
+  task_ids: string[]
+}
+
+/** The span=day / span=week day row — the day object without focus (§7.3). */
+export interface WorkdayDayView {
+  date: string
+  today: WorkTask[]
+  unscheduled: WorkTask[]
+  overdue: WorkTask[]
+  expectations: WorkTask[]
+  blocks: WorkdayBlock[]
+  free: WorkdayFree[]
+  load: WorkdayLoad
+  conflicts?: WorkConflict[]
+  /** Calendar events of the day window (§8.4): busy ones are mirrored as
+   *  read-only `kind: "meeting"` blocks with «cal-…» ids. */
+  calendar?: WorkdayCalendarEvent[]
+}
+
+export interface Workday extends WorkdayDayView {
+  focus: WorkdayFocusItem[]
+}
+
+/** GET /v1/dashboard/workday?span=week — {date, span, days: [dayView × 7 (пн–вс)]}. */
+export interface WorkdayWeek {
+  date: string
+  span: 'week'
+  days: WorkdayDayView[]
+}
+
+export interface ReplanProposal {
+  id: string
+  task_id: string
+  title: string
+  action: 'move' | 'schedule' | 'defer' | string
+  to_date: string
+  to_start: string
+  to_end: string
+  reason: string
+}
+
+// ---- Этапы 3–4 contract additions (audit §7) ----
+
+/** work_task_block (§7.2) — the source of truth for the timeline; the task's
+ *  scheduled_start/scheduled_end mirror the FIRST block. */
+export interface WorkTaskBlock {
+  id: string
+  task_id: string
+  start: string
+  end: string
+  kind: WorkBlockKind
+  note?: string
+  created_by?: string
+  created_at?: string
+}
+
+export interface WorkTaskBlockInput {
+  start: string
+  end: string
+  kind?: string
+  note?: string
+}
+
+/** Tag catalog row (§7.1): GET /v1/dashboard/tasks/tags, top-200 by frequency. */
+export interface WorkTag {
+  tag: string
+  count: number
+}
+
+/** Review digest row (§7.3 done/remaining/to_move/new_commitments). The
+ *  contract does not spell the row shape out; task_id + title are the stable
+ *  minimum and the rest degrades gracefully. */
+export interface ReviewRow {
+  task_id: string
+  title: string
+  status?: string
+  priority?: string
+  deadline?: string | null
+  reason?: string
+}
+
+export interface ReviewNeedsConfirmation {
+  kind: 'inbox' | 'review' | string
+  id: string
+  title: string
+  text: string
+}
+
+export interface ReviewChange {
+  kind: string
+  count: number
+}
+
+/** GET /v1/dashboard/workday/review?date= (§7.3) — deterministic digest +
+ *  optional model narrative in summary. */
+export interface ReviewDigest {
+  date: string
+  done: ReviewRow[]
+  remaining: ReviewRow[]
+  to_move: ReviewRow[]
+  new_commitments: ReviewRow[]
+  needs_confirmation: ReviewNeedsConfirmation[]
+  changed: ReviewChange[]
+  summary: string[]
+}
+
+export type WorkNotificationKind =
+  | 'delegation_offer' | 'delegation_result' | 'review_ready'
+  | 'unblocked' | 'overdue' | 'proposal' | string
+
+/** Derived notification feed row (§7.5) — 7 days, no read-state server-side. */
+export interface WorkNotification {
+  id: string
+  kind: WorkNotificationKind
+  title: string
+  text: string
+  task_id?: string
+  item_id?: string
+  created_at: string
+}
+
+export interface DelegateHumanInput {
+  user_id: string
+  expected_result?: string
+  expected_at?: string
+  note?: string
+}
+
+export type DelegateAgentMode = 'execute' | 'research' | 'decide' | 'part' | 'review'
+
+export const DELEGATE_AGENT_MODES: DelegateAgentMode[] = ['execute', 'research', 'decide', 'part', 'review']
+
+export interface DelegateAgentInput {
+  agent_id: string
+  project_id?: string
+  mode: DelegateAgentMode | string
+  prompt?: string
+  expected_result?: string
+}
+
+/** delegate-agent response (§7.4) — the run is started separately via the
+ *  existing workspaceApi.startRun(workspace_task_id, {agent_id}). */
+export interface DelegateAgentResult {
+  delegation: WorkTaskDelegation
+  workspace_task_id: string
+  project_id: string
+  agent_id: string
+}
+
+// ---- Work tasks ----
+
+export interface WorkTaskQuery {
+  /** CSV of statuses. */
+  status?: string
+  project?: string
+  saga?: string
+  /** CSV of tags — AND semantics (§7.1): every listed tag must be present. */
+  tag?: string
+  q?: string
+  due?: 'overdue' | 'today' | 'week' | 'none' | 'any'
+  scope?: 'mine' | 'all'
+  /** One participant's tasks, owner included (§7.6). */
+  participant?: string
+  sort?: 'deadline' | 'priority' | 'updated' | 'created'
+  limit?: number
+  offset?: number
+}
+
+export function workTasks(query?: WorkTaskQuery): Promise<{ tasks: WorkTask[]; total: number }> {
+  const params = new URLSearchParams()
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== '') params.set(key, String(value))
+    }
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : ''
+  return request(`/v1/dashboard/tasks${suffix}`)
+}
+
+export function createWorkTask(input: WorkTaskInput): Promise<{ task: WorkTask }> {
+  return request('/v1/dashboard/tasks', { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function workTask(id: string): Promise<{ task: WorkTask; participants: WorkTaskParticipant[]; dependencies: WorkTaskDependency[] }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}`)
+}
+
+export function updateWorkTask(id: string, patch: WorkTaskPatch): Promise<{ task: WorkTask }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+}
+
+export function deleteWorkTask(id: string): Promise<{ deleted: boolean }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export function workTaskEvents(id: string): Promise<{ events: WorkTaskEvent[] }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}/events`)
+}
+
+export function workTaskParticipants(id: string): Promise<{ participants: WorkTaskParticipant[] }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}/participants`)
+}
+
+export function addWorkTaskParticipant(id: string, input: { user_id: string; role: string }): Promise<{ participant: WorkTaskParticipant }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}/participants`, { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function removeWorkTaskParticipant(id: string, userID: string, role?: string): Promise<{ deleted: boolean }> {
+  const suffix = role ? `?role=${encodeURIComponent(role)}` : ''
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}/participants/${encodeURIComponent(userID)}${suffix}`, { method: 'DELETE' })
+}
+
+export function workTaskDependencies(id: string): Promise<{ dependencies: WorkTaskDependency[] }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}/dependencies`)
+}
+
+export function addWorkTaskDependency(id: string, input: { linked_task_id: string; kind: string }): Promise<{ dependency: WorkTaskDependency }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}/dependencies`, { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function removeWorkTaskDependency(id: string, linkedTaskID: string, kind?: string): Promise<{ deleted: boolean }> {
+  const suffix = kind ? `?kind=${encodeURIComponent(kind)}` : ''
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(id)}/dependencies/${encodeURIComponent(linkedTaskID)}${suffix}`, { method: 'DELETE' })
+}
+
+// ---- Work projects ----
+
+export function workProjects(): Promise<{ projects: WorkProject[] }> {
+  return request('/v1/dashboard/projects')
+}
+
+export function createWorkProject(input: { name: string; description?: string; owner_id?: string; tags?: string[] }): Promise<{ project: WorkProject }> {
+  return request('/v1/dashboard/projects', { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function updateWorkProject(id: string, patch: Partial<Pick<WorkProject, 'name' | 'description' | 'owner_id' | 'status' | 'tags' | 'context_refs' | 'related_projects'>>): Promise<{ project: WorkProject }> {
+  return request(`/v1/dashboard/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+}
+
+// ---- Inbox (async supervisor proposals) ----
+
+export function workInbox(state?: string, group?: string): Promise<{ items: InboxItem[] }> {
+  const params = new URLSearchParams()
+  if (state) params.set('state', state)
+  if (group) params.set('group', group)
+  const suffix = params.size > 0 ? `?${params.toString()}` : ''
+  return request(`/v1/dashboard/inbox${suffix}`)
+}
+
+export function createWorkInbox(input: { text: string; source_kind?: string; source_ref?: string; source_title?: string; group_key?: string }): Promise<{ item: InboxItem }> {
+  return request('/v1/dashboard/inbox', { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function acceptWorkInbox(id: string, task?: WorkTaskPatch): Promise<{ item: InboxItem; task: WorkTask }> {
+  return request(`/v1/dashboard/inbox/${encodeURIComponent(id)}/accept`, { method: 'POST', body: JSON.stringify({ task: task ?? {} }) })
+}
+
+export function rejectWorkInbox(id: string, reason?: string): Promise<{ item: InboxItem }> {
+  return request(`/v1/dashboard/inbox/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({ reason: reason ?? '' }) })
+}
+
+export function deferWorkInbox(id: string, until?: string): Promise<{ item: InboxItem }> {
+  return request(`/v1/dashboard/inbox/${encodeURIComponent(id)}/defer`, { method: 'POST', body: JSON.stringify({ until: until ?? '' }) })
+}
+
+export function mergeWorkInbox(id: string, taskID: string): Promise<{ item: InboxItem; task: WorkTask }> {
+  return request(`/v1/dashboard/inbox/${encodeURIComponent(id)}/merge`, { method: 'POST', body: JSON.stringify({ task_id: taskID }) })
+}
+
+export function clarifyWorkInbox(id: string, answer: string): Promise<{ item: InboxItem }> {
+  return request(`/v1/dashboard/inbox/${encodeURIComponent(id)}/clarify`, { method: 'POST', body: JSON.stringify({ answer }) })
+}
+
+/** Re-run the async parse of a failed item. NOTE: the frozen contract lists no
+ *  retry endpoint (only accept/reject/defer/merge/clarify) — the «Повторить»
+ *  affordance of §12 needs one, so this posts to the conventional
+ *  /inbox/{id}/retry; swap it if the kernel folds retry into clarify. */
+export function retryWorkInbox(id: string): Promise<{ item: InboxItem }> {
+  return request(`/v1/dashboard/inbox/${encodeURIComponent(id)}/retry`, { method: 'POST' })
+}
+
+// ---- «Мой день» (focus / plan / load / expectations) ----
+
+export function workday(date?: string, span?: 'day'): Promise<Workday>
+export function workday(date: string | undefined, span: 'week'): Promise<WorkdayWeek>
+export function workday(date?: string, span: 'day' | 'week' = 'day'): Promise<Workday | WorkdayWeek> {
+  const params = new URLSearchParams()
+  if (date) params.set('date', date)
+  if (span !== 'day') params.set('span', span)
+  const suffix = params.size > 0 ? `?${params.toString()}` : ''
+  return request(`/v1/dashboard/workday${suffix}`)
+}
+
+/** Ежедневный обзор (§7.3): deterministic digest + optional model narrative. */
+export function workdayReview(date: string): Promise<ReviewDigest> {
+  return request(`/v1/dashboard/workday/review?date=${encodeURIComponent(date)}`)
+}
+
+export function workdayReplan(date: string): Promise<{ proposals: ReplanProposal[] }> {
+  return request('/v1/dashboard/workday/replan', { method: 'POST', body: JSON.stringify({ date }) })
+}
+
+export function workdayReplanApply(proposals: ReplanProposal[]): Promise<{ updated: WorkTask[] }> {
+  return request('/v1/dashboard/workday/replan/apply', { method: 'POST', body: JSON.stringify({ proposals }) })
+}
+
+// ---- Tags catalog (§7.1) — merged with workspaceApi.artifactTags() in the UI ----
+
+export function workTaskTags(): Promise<{ tags: WorkTag[] }> {
+  return request('/v1/dashboard/tasks/tags')
+}
+
+// ---- Time blocks (§7.2) — work_task_block CRUD ----
+
+export function workTaskBlocks(taskID: string): Promise<{ blocks: WorkTaskBlock[] }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(taskID)}/blocks`)
+}
+
+export function createWorkTaskBlock(taskID: string, input: WorkTaskBlockInput): Promise<{ block: WorkTaskBlock }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(taskID)}/blocks`, { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function updateWorkTaskBlock(blockID: string, patch: Partial<WorkTaskBlockInput>): Promise<{ block: WorkTaskBlock }> {
+  return request(`/v1/dashboard/blocks/${encodeURIComponent(blockID)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+}
+
+export function deleteWorkTaskBlock(blockID: string): Promise<{ deleted: boolean }> {
+  return request(`/v1/dashboard/blocks/${encodeURIComponent(blockID)}`, { method: 'DELETE' })
+}
+
+// ---- Delegation (§7.4) ----
+
+/** Передача человеку: the recipient gets a delegation_offer inbox item, the
+ *  task goes waiting with the expectation filled. */
+export function delegateHuman(taskID: string, input: DelegateHumanInput): Promise<{ item: InboxItem; task: WorkTask }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(taskID)}/delegate-human`, { method: 'POST', body: JSON.stringify(input) })
+}
+
+/** Делегирование агенту: creates the workspace_task execution shell only —
+ *  the run is started via the existing workspaceApi.startRun call. */
+export function delegateAgent(taskID: string, input: DelegateAgentInput): Promise<DelegateAgentResult> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(taskID)}/delegate-agent`, { method: 'POST', body: JSON.stringify(input) })
+}
+
+/** Supervisor participant suggestions; applied via addWorkTaskParticipant. */
+export function suggestParticipants(taskID: string): Promise<{ proposal: { participants: ProposalParticipant[] } }> {
+  return request(`/v1/dashboard/tasks/${encodeURIComponent(taskID)}/suggest-participants`, { method: 'POST' })
+}
+
+// ---- Notifications (§7.5) — derived feed for the last 7 days ----
+
+export function workNotifications(): Promise<{ notifications: WorkNotification[] }> {
+  return request('/v1/dashboard/notifications')
+}
+
+// ---- Calendar connections (§8.3) — workspace_calendar CRUD + test + sync ----
+
+export type CalendarProvider = 'caldav' | 'ews' | 'ics'
+export type CalendarAuthKind = 'basic' | 'oauth2'
+
+/** A calendar connection (§8.3 GET /v1/dashboard/calendars row). Credentials
+ *  are write-only — the server never serializes them back; `has_password`
+ *  reports the stored secret's presence instead. */
+export interface WorkspaceCalendar {
+  id: string
+  name: string
+  provider: CalendarProvider | string
+  url: string
+  username?: string
+  auth_kind: CalendarAuthKind | string
+  oauth_tenant?: string
+  oauth_client_id?: string
+  timezone: string
+  enabled: boolean
+  sync_interval_minutes: number
+  last_sync_at?: string | null
+  last_sync_error?: string | null
+  has_password: boolean
+}
+
+/** POST /v1/dashboard/calendars body (also the optional {id}/test body); the
+ *  PATCH variant is partial. `password` is write-only (§8.3): omitted =
+ *  unchanged, "" = clear, non-empty = replace. */
+export interface WorkspaceCalendarInput {
+  name: string
+  provider: CalendarProvider | string
+  url: string
+  username?: string
+  password?: string
+  auth_kind?: CalendarAuthKind | string
+  oauth_tenant?: string
+  oauth_client_id?: string
+  timezone?: string
+  enabled?: boolean
+  sync_interval_minutes?: number
+}
+
+/** POST /v1/dashboard/calendars/{id}/test — connection check over a small
+ *  window without saving. */
+export interface CalendarTestResult {
+  ok: boolean
+  message: string
+  sample: number
+}
+
+export function workCalendars(): Promise<{ calendars: WorkspaceCalendar[] }> {
+  return request('/v1/dashboard/calendars')
+}
+
+export function createWorkCalendar(input: WorkspaceCalendarInput): Promise<{ calendar: WorkspaceCalendar }> {
+  return request('/v1/dashboard/calendars', { method: 'POST', body: JSON.stringify(input) })
+}
+
+/** PATCH is partial; the password follows the write-only rule (omitted =
+ *  unchanged, "" = clear, non-empty = replace). */
+export function updateWorkCalendar(id: string, patch: Partial<WorkspaceCalendarInput>): Promise<{ calendar: WorkspaceCalendar }> {
+  return request(`/v1/dashboard/calendars/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+}
+
+export function deleteWorkCalendar(id: string): Promise<{ deleted: boolean }> {
+  return request(`/v1/dashboard/calendars/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** The `{id}` sentinel for a pre-save «Проверить подключение»: the frozen
+ *  contract has no id-less test route and its "optional body = same fields as
+ *  POST" clause makes the body the source of truth, so an unsaved connection
+ *  is tested under this id with the full draft as the body. */
+export const CALENDAR_PRE_SAVE_ID = 'new'
+
+/** POST /v1/dashboard/calendars/{id}/test — with a body it checks the supplied
+ *  fields without saving (pre-save testing), without one the stored config. */
+export function testWorkCalendar(id: string, input?: Partial<WorkspaceCalendarInput>): Promise<CalendarTestResult> {
+  return request(`/v1/dashboard/calendars/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+    ...(input ? { body: JSON.stringify(input) } : {}),
+  })
+}
+
+/** POST /v1/dashboard/calendars/{id}/sync — «Синхронизировать сейчас» (§8.3):
+ *  returns the refreshed row (last_sync_at / last_sync_error). */
+export function syncWorkCalendar(id: string): Promise<{ calendar: WorkspaceCalendar }> {
+  return request(`/v1/dashboard/calendars/${encodeURIComponent(id)}/sync`, { method: 'POST' })
+}
+
 // Federation login surface (docs/auth-federation.md §8-§9): which buttons the
 // login screen may offer. Fetched without credentials — before any exist.
 export interface AuthMethods {

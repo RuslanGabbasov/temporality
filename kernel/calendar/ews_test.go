@@ -1,0 +1,397 @@
+package calendar
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func cannedCalendarItem(uid, subject, start, end, allDay, fbt, calType, location string) string {
+	return `<t:CalendarItem>
+<t:ItemId Id="` + uid + `-id"/>
+<t:Subject>` + subject + `</t:Subject>
+<t:Start>` + start + `</t:Start>
+<t:End>` + end + `</t:End>
+<t:Location><t:DisplayName>` + location + `</t:DisplayName></t:Location>
+<t:IsAllDayEvent>` + allDay + `</t:IsAllDayEvent>
+<t:LegacyFreeBusyStatus>` + fbt + `</t:LegacyFreeBusyStatus>
+<t:CalendarItemType>` + calType + `</t:CalendarItemType>
+<t:UID>` + uid + `</t:UID>
+</t:CalendarItem>`
+}
+
+func cannedFindItemResponse(items string, includesLast string) string {
+	return `<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+<soap:Body>
+<m:FindItemResponse>
+<m:ResponseMessages>
+<m:FindItemResponseMessage ResponseClass="Success">
+<m:ResponseCode>NoError</m:ResponseCode>
+<m:RootFolder TotalItemsInView="1" IncludesLastIncompleteRange="` + includesLast + `">
+<t:Items>` + items + `</t:Items>
+</m:RootFolder>
+</m:FindItemResponseMessage>
+</m:ResponseMessages>
+</m:FindItemResponse>
+</soap:Body>
+</soap:Envelope>`
+}
+
+func emptyFindItemResponse() string {
+	return cannedFindItemResponse("", "true")
+}
+
+func TestEWSFetchBasic(t *testing.T) {
+	var gotPath, gotCT, gotAction, gotAuth, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotCT = r.Header.Get("Content-Type")
+		gotAction = r.Header.Get("SOAPAction")
+		gotAuth = r.Header.Get("Authorization")
+		raw, _ := io.ReadAll(r.Body)
+		gotBody = string(raw)
+
+		items :=
+			cannedCalendarItem("ews-rec", "Еженедельная встреча", "2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z", "false", "Busy", "Occurrence", "Переговорная 1") +
+				cannedCalendarItem("ews-free", "Свободное окно", "2026-03-03T12:00:00Z", "2026-03-03T13:00:00Z", "false", "Free", "Single", "") +
+				cannedCalendarItem("ews-day", "День без планов", "2026-03-05T00:00:00Z", "2026-03-06T00:00:00Z", "true", "NoData", "Single", "")
+		_, _ = w.Write([]byte(cannedFindItemResponse(items, "true")))
+	}))
+	defer srv.Close()
+
+	// Bare host: /EWS/Exchange.asmx must be appended.
+	p, err := New(Config{
+		Provider: "ews", URL: srv.URL,
+		Username: `CORP\alice`, Password: "s3cret",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	events, err := p.Fetch(context.Background(), icsWindowFrom, icsWindowTo)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+
+	if gotPath != "/EWS/Exchange.asmx" {
+		t.Errorf("path = %q, want /EWS/Exchange.asmx", gotPath)
+	}
+	if !strings.Contains(gotCT, "application/soap+xml") {
+		t.Errorf("Content-Type = %q, want SOAP 1.2", gotCT)
+	}
+	if !strings.Contains(gotAction, "FindItem") {
+		t.Errorf("SOAPAction = %q, want FindItem", gotAction)
+	}
+	if user, pass, ok := parseBasicAuthForTest(gotAuth); !ok || user != `CORP\alice` || pass != "s3cret" {
+		t.Errorf("Authorization = %q, want Basic for CORP\\alice", gotAuth)
+	}
+	for _, want := range []string{
+		`Traversal="Shallow"`,
+		`<BaseShape`,
+		`Default`,
+		`FieldURI="calendar:Start"`,
+		`FieldURI="calendar:LegacyFreeBusyStatus"`,
+		`FieldURI="calendar:UID"`,
+		`CalendarView`,
+		`StartDate="2026-03-01T00:00:00Z"`,
+		`EndDate="2026-03-10T00:00:00Z"`,
+		`MaxEntriesReturned="2000"`,
+		`DistinguishedFolderId`,
+		`Id="calendar"`,
+	} {
+		if !strings.Contains(gotBody, want) {
+			t.Errorf("SOAP body missing %q:\n%s", want, gotBody)
+		}
+	}
+
+	if len(events) != 3 {
+		t.Fatalf("got %d events, want 3: %+v", len(events), events)
+	}
+	assertStarts(t, events, []string{
+		"2026-03-02T09:00:00Z",
+		"2026-03-03T12:00:00Z",
+		"2026-03-05T00:00:00Z",
+	})
+	if !events[0].Recurring || events[0].Title != "Еженедельная встреча" ||
+		events[0].Location != "Переговорная 1" || !events[0].Busy {
+		t.Errorf("recurring item mapped wrong: %+v", events[0])
+	}
+	if events[1].Busy || events[1].Recurring {
+		t.Errorf("Free/Single item must be non-busy, non-recurring: %+v", events[1])
+	}
+	if !events[2].AllDay || events[2].Busy {
+		t.Errorf("all-day NoData item mapped wrong: %+v", events[2])
+	}
+	if want := mustTime(t, "2026-03-06T00:00:00Z"); !events[2].End.Equal(want) {
+		t.Errorf("all-day end = %s, want exclusive %s", events[2].End, want)
+	}
+}
+
+func TestEWSUnqualifiedTimesUseConfigZone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		items := cannedCalendarItem("mailwall", "Стена почтового ящика", "2026-03-02T09:00:00", "", "false", "Busy", "Single", "")
+		_, _ = w.Write([]byte(cannedFindItemResponse(items, "true")))
+	}))
+	defer srv.Close()
+
+	p, err := New(Config{
+		Provider: "ews", URL: srv.URL + "/EWS/Exchange.asmx",
+		AuthKind: "basic", Timezone: "Europe/Moscow",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	events, err := p.Fetch(context.Background(), icsWindowFrom, icsWindowTo)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1", len(events))
+	}
+	if want := mustTime(t, "2026-03-02T06:00:00Z"); !events[0].Start.Equal(want) {
+		t.Errorf("start = %s, want %s (Moscow wall 09:00)", events[0].Start, want)
+	}
+	// End missing → +1h timed fallback.
+	if want := mustTime(t, "2026-03-02T07:00:00Z"); !events[0].End.Equal(want) {
+		t.Errorf("end = %s, want %s (+1h fallback)", events[0].End, want)
+	}
+}
+
+func TestEWSOAuth2TokenCached(t *testing.T) {
+	restoreTokenEndpoint(t)
+
+	var tokenHits atomic.Int32
+	tokSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenHits.Add(1)
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("token form: %v", err)
+		}
+		if got := r.PostForm.Get("grant_type"); got != "client_credentials" {
+			t.Errorf("grant_type = %q", got)
+		}
+		if got := r.PostForm.Get("client_id"); got != "cid-1" {
+			t.Errorf("client_id = %q", got)
+		}
+		if got := r.PostForm.Get("client_secret"); got != "shhh" {
+			t.Errorf("client_secret = %q", got)
+		}
+		if got := r.PostForm.Get("scope"); got != "https://outlook.office365.com/.default" {
+			t.Errorf("scope = %q", got)
+		}
+		_, _ = w.Write([]byte(`{"access_token":"tok-1","expires_in":3600}`))
+	}))
+	defer tokSrv.Close()
+	ewsTokenEndpoint = func(tenant string) string {
+		if tenant != "contoso.onmicrosoft.com" {
+			t.Errorf("tenant = %q", tenant)
+		}
+		return tokSrv.URL + "/token"
+	}
+
+	var bearerHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer tok-1" {
+			t.Errorf("Authorization = %q, want Bearer tok-1", got)
+		}
+		bearerHits.Add(1)
+		_, _ = w.Write([]byte(emptyFindItemResponse()))
+	}))
+	defer srv.Close()
+
+	p, err := New(Config{
+		Provider: "ews", URL: srv.URL,
+		AuthKind: "oauth2", OAuthTenant: "contoso.onmicrosoft.com",
+		OAuthClientID: "cid-1", Password: "shhh",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := p.Fetch(context.Background(), icsWindowFrom, icsWindowTo); err != nil {
+			t.Fatalf("Fetch %d: %v", i, err)
+		}
+	}
+	if got := tokenHits.Load(); got != 1 {
+		t.Errorf("token endpoint hits = %d, want 1 (cached across Fetch calls)", got)
+	}
+	if got := bearerHits.Load(); got != 2 {
+		t.Errorf("EWS requests = %d, want 2", got)
+	}
+}
+
+func TestEWSOAuth2RetryOn401(t *testing.T) {
+	restoreTokenEndpoint(t)
+
+	var tokenHits atomic.Int32
+	tokSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := tokenHits.Add(1)
+		_, _ = w.Write([]byte(`{"access_token":"tok-` + string(rune('0'+n)) + `","expires_in":3600}`))
+	}))
+	defer tokSrv.Close()
+	ewsTokenEndpoint = func(tenant string) string { return tokSrv.URL + "/token" }
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer tok-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(emptyFindItemResponse()))
+	}))
+	defer srv.Close()
+
+	p, err := New(Config{
+		Provider: "ews", URL: srv.URL,
+		AuthKind: "oauth2", OAuthTenant: "t",
+		OAuthClientID: "cid-1", Password: "shhh",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := p.Fetch(context.Background(), icsWindowFrom, icsWindowTo); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if got := tokenHits.Load(); got != 2 {
+		t.Errorf("token hits = %d, want 2 (invalidate + retry on 401)", got)
+	}
+}
+
+func TestEWSFaultAndHTTPErrors(t *testing.T) {
+	t.Run("soap-fault", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+<soap:Body><soap:Fault>
+<soap:Code><soap:Value>soap:Sender</soap:Value><soap:Subcode><soap:Value>m:ErrorInvalidRequest</soap:Value></soap:Subcode></soap:Code>
+<soap:Reason><soap:Text xml:lang="en-US">The specified request is invalid.</soap:Text></soap:Reason>
+<soap:Detail><m:ResponseCode>ErrorInvalidRequest</m:ResponseCode></soap:Detail>
+</soap:Fault></soap:Body></soap:Envelope>`))
+		}))
+		defer srv.Close()
+
+		p, err := New(Config{Provider: "ews", URL: srv.URL})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		_, err = p.Fetch(context.Background(), icsWindowFrom, icsWindowTo)
+		if err == nil || !strings.Contains(err.Error(), "ErrorInvalidRequest") ||
+			!strings.Contains(err.Error(), "The specified request is invalid.") {
+			t.Fatalf("want SOAP fault error, got %v", err)
+		}
+	})
+
+	t.Run("http-401-mapped", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+		p, err := New(Config{Provider: "ews", URL: srv.URL})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		_, err = p.Fetch(context.Background(), icsWindowFrom, icsWindowTo)
+		if err == nil || !strings.Contains(err.Error(), "401") || !strings.Contains(err.Error(), "доступ запрещён") {
+			t.Fatalf("want access-denied error, got %v", err)
+		}
+	})
+
+	t.Run("response-message-error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+<soap:Body><m:FindItemResponse><m:ResponseMessages>
+<m:FindItemResponseMessage ResponseClass="Error">
+<m:ResponseCode>ErrorCalendarFolderNotFound</m:ResponseCode>
+<m:MessageText>The specified calendar folder was not found.</m:MessageText>
+</m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse></soap:Body></soap:Envelope>`))
+		}))
+		defer srv.Close()
+		p, err := New(Config{Provider: "ews", URL: srv.URL})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		_, err = p.Fetch(context.Background(), icsWindowFrom, icsWindowTo)
+		if err == nil || !strings.Contains(err.Error(), "ErrorCalendarFolderNotFound") {
+			t.Fatalf("want response-code error, got %v", err)
+		}
+	})
+}
+
+// TestEWSTruncationSplit exercises the truncation-driven window splitting:
+// the server reports IncludesLastIncompleteRange=false for spans over 2h and
+// serves complete data only for ≤2h spans.
+func TestEWSTruncationSplit(t *testing.T) {
+	viewRe := regexp.MustCompile(`(StartDate|EndDate)="([^"]+)"`)
+	var requests atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		raw, _ := io.ReadAll(r.Body)
+		m := viewRe.FindAllStringSubmatch(string(raw), -1)
+		var start, end time.Time
+		for _, g := range m {
+			v, err := time.Parse("2006-01-02T15:04:05Z", g[2])
+			if err != nil {
+				t.Errorf("bad view bound %q: %v", g[2], err)
+				continue
+			}
+			if g[1] == "StartDate" {
+				start = v
+			} else {
+				end = v
+			}
+		}
+		item := func(at time.Time) string {
+			return cannedCalendarItem(
+				"split-"+at.Format("1504"), "Элемент",
+				at.Format("2006-01-02T15:04:05Z"), at.Add(30*time.Minute).Format("2006-01-02T15:04:05Z"),
+				"false", "Busy", "Single", "")
+		}
+		if end.Sub(start) > 2*time.Hour {
+			_, _ = w.Write([]byte(cannedFindItemResponse(item(start.Add(15*time.Minute)), "false")))
+			return
+		}
+		_, _ = w.Write([]byte(cannedFindItemResponse(
+			item(start.Add(15*time.Minute))+item(start.Add(45*time.Minute)), "true")))
+	}))
+	defer srv.Close()
+
+	p, err := New(Config{Provider: "ews", URL: srv.URL})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	from := mustTime(t, "2026-03-02T10:00:00Z")
+	to := mustTime(t, "2026-03-02T18:00:00Z")
+	events, err := p.Fetch(context.Background(), from, to)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	// 8h → 2 × 4h → 4 × 2h complete windows, two items each.
+	if len(events) != 8 {
+		t.Fatalf("got %d events, want 8 from split pagination: %+v", len(events), events)
+	}
+	if got := requests.Load(); got != 7 {
+		t.Errorf("FindItem requests = %d, want 7 (3 truncated + 4 complete)", got)
+	}
+}
+
+func restoreTokenEndpoint(t *testing.T) {
+	t.Helper()
+	old := ewsTokenEndpoint
+	t.Cleanup(func() { ewsTokenEndpoint = old })
+	// The package-level cache must not leak between tests.
+	ewsOAuthTokens.mu.Lock()
+	ewsOAuthTokens.entries = map[string]ewsTokenEntry{}
+	ewsOAuthTokens.mu.Unlock()
+	t.Cleanup(func() {
+		ewsOAuthTokens.mu.Lock()
+		ewsOAuthTokens.entries = map[string]ewsTokenEntry{}
+		ewsOAuthTokens.mu.Unlock()
+	})
+}

@@ -7,6 +7,13 @@ import {
   reconcile,
   whoami,
   KERNEL_API,
+  CALENDAR_PRE_SAVE_ID,
+  createWorkCalendar,
+  deleteWorkCalendar,
+  syncWorkCalendar,
+  testWorkCalendar,
+  updateWorkCalendar,
+  workCalendars,
 } from './kernelApi'
 
 const sampleOp = {
@@ -119,5 +126,51 @@ describe('operations UI helpers', () => {
     expect(reasonText('crash_window')).toContain('terminal event')
     expect(reasonText('failed_uncertain')).toContain('execution boundary')
     expect(reasonText('something-new')).toBe('something-new')
+  })
+})
+
+describe('calendar connections (§8.3)', () => {
+  it('lists the connections without ever round-tripping credentials', async () => {
+    const calls = stubFetch(() => ({ body: { calendars: [{ id: 'c1', name: 'iCloud', has_password: true }] } }))
+    const page = await workCalendars()
+    expect(calls[0].url).toBe(`${KERNEL_API}/v1/dashboard/calendars`)
+    expect(page.calendars[0].has_password).toBe(true)
+  })
+
+  it('creates, patches (write-only password) and deletes a connection', async () => {
+    const calls = stubFetch(() => ({ status: 201, body: { calendar: { id: 'c1' } } }))
+    await createWorkCalendar({ name: 'iCloud', provider: 'caldav', url: 'https://caldav.example.com/', password: 'secret' })
+    expect(calls[0].url).toBe(`${KERNEL_API}/v1/dashboard/calendars`)
+    expect(calls[0].init?.method).toBe('POST')
+    expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({ provider: 'caldav', password: 'secret' })
+
+    await updateWorkCalendar('c1', { enabled: false })
+    expect(calls[1].url).toBe(`${KERNEL_API}/v1/dashboard/calendars/c1`)
+    expect(calls[1].init?.method).toBe('PATCH')
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({ enabled: false })
+
+    await deleteWorkCalendar('c1')
+    expect(calls[2].url).toBe(`${KERNEL_API}/v1/dashboard/calendars/c1`)
+    expect(calls[2].init?.method).toBe('DELETE')
+  })
+
+  it('tests a connection pre-save under the sentinel id with the draft body', async () => {
+    const calls = stubFetch(() => ({ body: { ok: true, message: 'found 3 events', sample: 3 } }))
+    const result = await testWorkCalendar(CALENDAR_PRE_SAVE_ID, { name: 'New', provider: 'ics', url: 'https://cal.example.com/secret.ics' })
+    expect(calls[0].url).toBe(`${KERNEL_API}/v1/dashboard/calendars/new/test`)
+    expect(calls[0].init?.method).toBe('POST')
+    expect(result).toEqual({ ok: true, message: 'found 3 events', sample: 3 })
+
+    await testWorkCalendar('c1')
+    expect(calls[1].url).toBe(`${KERNEL_API}/v1/dashboard/calendars/c1/test`)
+    expect(calls[1].init?.body).toBeUndefined()
+  })
+
+  it('syncs on demand and returns the refreshed row', async () => {
+    const calls = stubFetch(() => ({ body: { calendar: { id: 'c1', last_sync_at: '2026-12-02T08:00:00Z', last_sync_error: null } } }))
+    const res = await syncWorkCalendar('c1')
+    expect(calls[0].url).toBe(`${KERNEL_API}/v1/dashboard/calendars/c1/sync`)
+    expect(calls[0].init?.method).toBe('POST')
+    expect(res.calendar.last_sync_at).toBe('2026-12-02T08:00:00Z')
   })
 })

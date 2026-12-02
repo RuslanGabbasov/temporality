@@ -8546,12 +8546,25 @@ func main() {
 	// surface for users without the full dashboard, pre-built hourly for
 	// users with recent activity (lazily on first GET for everybody else).
 	registerPersonalBriefRoutes(mux, gate, ws, observationURL, costPrices, supervisorUsageClient, log)
+	// Personal Work OS (docs/personal-work-os-audit.md §4): self-scoped tasks,
+	// projects, the supervisor inbox and «Мой день» next to the brief.
+	registerWorkOSRoutes(mux, gate, ws, supervisorUsageClient, log)
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every
 	// call), so an agent plans and executes the starter's tasks on their
 	// «Мой день» board without ever touching another user's list.
 	registerInternalTodoRoutes(mux, ws)
 	StartPersonalBriefLoop(ctx, log, ws, observationURL, costPrices, supervisorUsageClient)
+	// Delegation result sweep (docs/personal-work-os-audit.md §7.4): reconcile
+	// agent delegations with their runs every ~3 minutes.
+	StartWorkDelegationSweep(ctx, log, ws)
+	// Calendar integration (docs/personal-work-os-audit.md §8): self-scoped
+	// calendar connections (CalDAV / Exchange EWS / ICS) with sealed
+	// credentials — same master key as the secrets routes.
+	registerCalendarRoutes(mux, gate, ws, secretMasterKey, log)
+	// Calendar sync sweep (audit §8.3): refresh the busy-occurrence cache of
+	// every enabled calendar whose interval elapsed, every ~5 minutes.
+	StartCalendarSyncLoop(ctx, log, ws, secretMasterKey, nil)
 	// Semantic knowledge layer (docs/supervisor-model.md §6): preload the
 	// in-process embedding model, then backfill knowledge missing a vector.
 	activities.StartEmbeddingPreload()

@@ -51,10 +51,11 @@ func (s *Store) GetUserDailyBrief(ctx context.Context, userID, day string) (*Use
 	return &b, nil
 }
 
-// UserTodo is one personal todo note, clustered by a GTD group. Due is the
-// optional due date (UTC midnight from the DATE column) feeding the «Сегодня»
-// section and the brief's focus; ReturnGroup remembers where a todo lived
-// before the checkbox moved it to done, so unchecking restores it.
+// UserTodo is one personal todo note, clustered by a GTD group — the legacy
+// compat shape (docs/personal-work-os-audit.md §2.1) over the work_task model:
+// text maps to title, note to description, due to the deadline, group to the
+// status vocabulary and back. Only the deprecated todo endpoints and agent
+// tools speak it; the organizer uses WorkTask directly.
 type UserTodo struct {
 	ID          string     `json:"id"`
 	UserID      string     `json:"user_id"`
@@ -69,11 +70,12 @@ type UserTodo struct {
 }
 
 // ListUserTodos returns the caller's todos ordered for the widget: GTD group
-// first, then manual sort, then newest.
+// first, then manual sort, then newest. The legacy columns (user_id, grp) are
+// kept in sync by every work-task write.
 func (s *Store) ListUserTodos(ctx context.Context, userID string) ([]UserTodo, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, user_id, grp, text, note, due, return_grp, sort, created_at, updated_at
-		 FROM user_todo WHERE user_id = $1
+		`SELECT id, user_id, grp, title, description, deadline, return_grp, sort, created_at, updated_at
+		 FROM work_task WHERE user_id = $1
 		 ORDER BY grp, sort, created_at`, userID)
 	if err != nil {
 		return nil, err
@@ -90,26 +92,40 @@ func (s *Store) ListUserTodos(ctx context.Context, userID string) ([]UserTodo, e
 	return result, rows.Err()
 }
 
-// CreateUserTodo stores a new todo. The row must carry its id (the kernel
-// generates one), owner and a non-empty text.
+// CreateUserTodo stores a new todo (a work task in the group's status). The
+// row must carry its id (the kernel generates one), owner and a non-empty text.
 func (s *Store) CreateUserTodo(ctx context.Context, t *UserTodo) error {
 	now := time.Now().UTC()
 	t.CreatedAt, t.UpdatedAt = now, now
+	deadlineType := "none"
+	if t.Due != nil {
+		deadlineType = "target"
+	}
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO user_todo (id, user_id, grp, text, note, due, return_grp, sort, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		t.ID, t.UserID, t.Group, t.Text, t.Note, t.Due, t.ReturnGroup, t.Sort, t.CreatedAt, t.UpdatedAt)
+		`INSERT INTO work_task (id, title, description, status, priority, owner_id, created_by,
+			deadline, deadline_type, user_id, grp, due, return_grp, sort, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, 'medium', $5, $5, $6, $7, $5, $8, $6, $9, $10, $11, $12)`,
+		t.ID, t.Text, t.Note, WorkStatusFromGroup(t.Group), t.UserID, t.Due,
+		deadlineType, t.Group, t.ReturnGroup, t.Sort, t.CreatedAt, t.UpdatedAt)
 	return err
 }
 
 // UpdateUserTodo rewrites group/text/note/due/sort of one OWN todo: the WHERE
-// keeps user_id, so a forged id of another user's row updates nothing.
+// keeps user_id, so a forged id of another user's row updates nothing. The
+// group folds into the status vocabulary on the way in.
 func (s *Store) UpdateUserTodo(ctx context.Context, t *UserTodo) error {
 	t.UpdatedAt = time.Now().UTC()
+	deadlineType := "none"
+	if t.Due != nil {
+		deadlineType = "target"
+	}
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE user_todo SET grp = $3, text = $4, note = $5, due = $6, return_grp = $7, sort = $8, updated_at = $9
+		`UPDATE work_task SET grp = $3, title = $4, description = $5, deadline = $6, due = $6,
+			return_grp = $7, sort = $8, updated_at = $9, status = $10, deadline_type = $11,
+			user_id = $2, owner_id = $2
 		 WHERE id = $1 AND user_id = $2`,
-		t.ID, t.UserID, t.Group, t.Text, t.Note, t.Due, t.ReturnGroup, t.Sort, t.UpdatedAt)
+		t.ID, t.UserID, t.Group, t.Text, t.Note, t.Due, t.ReturnGroup, t.Sort, t.UpdatedAt,
+		WorkStatusFromGroup(t.Group), deadlineType)
 	if err != nil {
 		return err
 	}
@@ -119,15 +135,29 @@ func (s *Store) UpdateUserTodo(ctx context.Context, t *UserTodo) error {
 	return nil
 }
 
-// DeleteUserTodo removes one OWN todo; another user's id deletes nothing.
+// DeleteUserTodo removes one OWN todo and its satellites; another user's id
+// deletes nothing.
 func (s *Store) DeleteUserTodo(ctx context.Context, userID, id string) error {
-	tag, err := s.pool.Exec(ctx,
-		`DELETE FROM user_todo WHERE id = $1 AND user_id = $2`, id, userID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `DELETE FROM work_task WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	for _, q := range []string{
+		`DELETE FROM work_task_participant WHERE task_id = $1`,
+		`DELETE FROM work_task_dependency WHERE task_id = $1 OR linked_task_id = $1`,
+		`DELETE FROM work_task_event WHERE task_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
