@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/temporality-project/temporality/internal/pgpool"
 	"github.com/temporality-project/temporality/observation"
 )
 
@@ -34,22 +35,31 @@ var observationEventsRetention string
 //go:embed migrations/observation_events_redact_repair.up.sql
 var observationEventsRedactRepair string
 
+//go:embed migrations/observation_events_dead_indexes.up.sql
+var observationEventsDeadIndexes string
+
 // journalMigrations lists the boot-time SQL migrations in application order.
 // The retention file must come after the baseline: it CREATE OR REPLACEs the
 // trigger function the baseline creates. The redact-repair file must come
 // after the retention one: it DISABLEs the append-only trigger for the
 // duration of its one-time data pass and re-ENABLEs it in the same
-// transaction (a failure rolls both back). All are idempotent and re-run on
-// every boot (plain multi-statement Exec — PostgreSQL wraps each file in an
-// implicit transaction). The knowledge-embedding column conversion runs
-// after them in Go (migrateKnowledgeEmbeddingBytea): its data pass needs the
-// same little-endian float32 codec the runtime uses, so there is one encoding
-// in the codebase rather than a SQL re-implementation.
+// transaction (a failure rolls both back). The dead-index file must come
+// LAST: the baseline no longer builds observation_events_project_time_idx
+// itself, but a database migrated before that change still has it, and the
+// indexes file must have built its twin (project_occurred_idx) before the
+// duplicate is dropped — so the projection never loses its index. All are
+// idempotent and re-run on every boot (plain multi-statement Exec —
+// PostgreSQL wraps each file in an implicit transaction). The
+// knowledge-embedding column conversion runs after them in Go
+// (migrateKnowledgeEmbeddingBytea): its data pass needs the same
+// little-endian float32 codec the runtime uses, so there is one encoding in
+// the codebase rather than a SQL re-implementation.
 var journalMigrations = []string{
 	observationEventsSchema,
 	observationEventsIndexes,
 	observationEventsRetention,
 	observationEventsRedactRepair,
+	observationEventsDeadIndexes,
 }
 
 type Store struct{ pool *pgxpool.Pool }
@@ -75,9 +85,9 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	if cfg.ConnConfig.RuntimeParams == nil {
 		cfg.ConnConfig.RuntimeParams = map[string]string{}
 	}
-	if _, set := cfg.ConnConfig.RuntimeParams["work_mem"]; !set {
-		cfg.ConnConfig.RuntimeParams["work_mem"] = journalWorkMem
-	}
+	// SetDefault honours both ways an operator may pin work_mem in the URL: a
+	// bare `work_mem=` query parameter and `options=-c work_mem=`.
+	pgpool.SetDefault(cfg.ConnConfig.RuntimeParams, "work_mem", journalWorkMem)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err

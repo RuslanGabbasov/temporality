@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/temporality-project/temporality/internal/httpx"
+	"github.com/temporality-project/temporality/internal/pgpool"
 	"github.com/temporality-project/temporality/observation"
 )
 
@@ -23,19 +25,18 @@ type Store struct {
 }
 
 func Open(ctx context.Context, databaseURL, temporalityURL string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	// The kernel side-pools share the database with the journal and the
+	// workspace store; explicit bounds keep this one accountable (see
+	// internal/pgpool) instead of the pgx default of max(4, NumCPU) per pool.
+	pool, err := pgpool.New(ctx, databaseURL, pgpool.Default())
 	if err != nil {
-		return nil, err
-	}
-	if err = pool.Ping(ctx); err != nil {
-		pool.Close()
 		return nil, err
 	}
 	// The journal may require bearer auth (JOURNAL_AUTH_TOKENS); the kernel
 	// publisher authenticates with TEMPORALITY_API_TOKEN. The token is read
 	// per delivery, not captured: the background re-resolver may fill it long
 	// after boot (journal boot-order race recovery).
-	return &Store{pool: pool, url: temporalityURL, client: &http.Client{Timeout: 5 * time.Second}}, nil
+	return &Store{pool: pool, url: temporalityURL, client: &http.Client{Timeout: 5 * time.Second, Transport: httpx.SharedTransport()}}, nil
 }
 
 func (s *Store) Close() { s.pool.Close() }

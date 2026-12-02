@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"container/heap"
 	"context"
 	"errors"
 	"fmt"
@@ -363,6 +364,64 @@ type neighborStore interface {
 	ListKnowledgeEmbeddings(ctx context.Context, model string, knowledgeIDs []string) (map[string][]float32, error)
 }
 
+// neighborLimit caps the neighbor answer so a dense cluster still answers
+// cheaply.
+const neighborLimit = 10
+
+// neighbor is one scored neighbor of the queried knowledge item.
+type neighbor struct {
+	ID    string  `json:"id"`
+	Score float32 `json:"score"`
+}
+
+// neighborMinHeap is a container.Heap holding the K best-scoring neighbors seen
+// so far, rooted at the WORST of them: a candidate replaces the root only when
+// it beats it. That is O(N log K) over the corpus instead of a full O(N²)
+// insertion sort of every passing candidate — the old sort walked ~96 K
+// candidates on the production stand and most of that work was thrown away by
+// the cut to 10.
+type neighborMinHeap []neighbor
+
+func (h neighborMinHeap) Len() int           { return len(h) }
+func (h neighborMinHeap) Less(i, j int) bool { return h[i].Score < h[j].Score }
+func (h neighborMinHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+
+func (h *neighborMinHeap) Push(x any) { *h = append(*h, x.(neighbor)) }
+
+func (h *neighborMinHeap) Pop() any {
+	old := *h
+	last := len(old) - 1
+	item := old[last]
+	*h = old[:last]
+	return item
+}
+
+// topNeighbors returns up to neighborLimit candidates with score ≥ minScore,
+// best first. Ties keep insertion order: on an equal score the earlier-seen
+// candidate wins, so the answer is stable for identical inputs.
+func topNeighbors(candidates []neighbor, minScore float64) []neighbor {
+	h := &neighborMinHeap{}
+	for _, item := range candidates {
+		if float64(item.Score) < minScore {
+			continue
+		}
+		if h.Len() < neighborLimit {
+			heap.Push(h, item)
+			continue
+		}
+		if item.Score > (*h)[0].Score {
+			(*h)[0] = item
+			heap.Fix(h, 0)
+		}
+	}
+	// Min-heap pops worst first; reverse into best-first order.
+	out := make([]neighbor, h.Len())
+	for i := len(out) - 1; i >= 0; i-- {
+		out[i] = heap.Pop(h).(neighbor)
+	}
+	return out
+}
+
 // getKnowledgeEmbeddingNeighbors returns the nearest stored vectors for one
 // knowledge item (wave C5 conflict prediction, docs/supervisor-model.md
 // §3): id + cosine, nearest first, above a floor so quiet payloads stay
@@ -402,29 +461,19 @@ func (s *Server) getKnowledgeEmbeddingNeighbors(w http.ResponseWriter, r *http.R
 		writeJSON(w, 200, map[string]any{"neighbors": []any{}, "model": model, "id": id})
 		return
 	}
-	type neighbor struct {
-		ID    string  `json:"id"`
-		Score float32 `json:"score"`
-	}
-	neighbors := []neighbor{}
+	// Only vectors of the query's dimension can score; the store may hold
+	// several models side by side when the request comes without a model.
+	candidates := make([]neighbor, 0, len(vectors))
 	for otherID, vector := range vectors {
 		if otherID == id {
 			continue
 		}
 		score, ok := observation.CosineSimilarity(query, vector)
-		if !ok || float64(score) < minScore {
+		if !ok {
 			continue
 		}
-		neighbors = append(neighbors, neighbor{ID: otherID, Score: score})
+		candidates = append(candidates, neighbor{ID: otherID, Score: score})
 	}
-	// Nearest first; cap at 10 so a dense cluster still answers cheaply.
-	for i := 1; i < len(neighbors); i++ {
-		for j := i; j > 0 && neighbors[j].Score > neighbors[j-1].Score; j-- {
-			neighbors[j], neighbors[j-1] = neighbors[j-1], neighbors[j]
-		}
-	}
-	if len(neighbors) > 10 {
-		neighbors = neighbors[:10]
-	}
+	neighbors := topNeighbors(candidates, minScore)
 	writeJSON(w, 200, map[string]any{"neighbors": neighbors, "model": model, "id": id})
 }

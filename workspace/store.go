@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/temporality-project/temporality/internal/pgpool"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -50,12 +51,12 @@ type Store struct {
 const journalProjectsTTL = 30 * time.Second
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	// Explicit pool bounds (internal/pgpool): the workspace store shares the
+	// database with the journal and the kernel side-pools under one role on the
+	// production stand, and 27 backends with no per-pool ceiling is how a
+	// polling burst turns into connection pressure for everyone.
+	pool, err := pgpool.New(ctx, databaseURL, pgpool.Default())
 	if err != nil {
-		return nil, err
-	}
-	if err = pool.Ping(ctx); err != nil {
-		pool.Close()
 		return nil, err
 	}
 	return &Store{pool: pool}, nil

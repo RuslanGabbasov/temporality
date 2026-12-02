@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/temporality-project/temporality/internal/pgpool"
 )
 
 // Unlimited means no cap is configured for the project.
@@ -29,12 +30,8 @@ type Limiter struct {
 // Open connects its own pool to the kernel database and parses the quota
 // config. An empty config yields a disabled limiter, never an error.
 func Open(ctx context.Context, databaseURL, config string) (*Limiter, error) {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := pgpool.New(ctx, databaseURL, pgpool.Default())
 	if err != nil {
-		return nil, err
-	}
-	if err = pool.Ping(ctx); err != nil {
-		pool.Close()
 		return nil, err
 	}
 	limiter, err := FromConfig(pool, config)

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/temporality-project/temporality/internal/httpx"
 	"github.com/temporality-project/temporality/kernel/cost"
 	"github.com/temporality-project/temporality/kernel/harness"
 	"github.com/temporality-project/temporality/kernel/llm"
@@ -283,7 +284,7 @@ func NewActivities(events EventOutbox) (*Activities, error) {
 	// and pinned through POST /v1/setup/sandbox/build) after startup; with no
 	// image configured it stays transparently inert — sandboxConfigured checks
 	// the root, not the wrapper.
-	activities := &Activities{Events: events, Model: model, HTTP: &http.Client{Timeout: config.Timeout}, TemporalityURL: strings.TrimRight(env("TEMPORALITY_URL", "http://localhost:8080"), "/"), WorkspaceURL: strings.TrimRight(env("KERNEL_WORKSPACE_URL", "http://localhost:8090"), "/"), APIToken: strings.TrimSpace(os.Getenv("TEMPORALITY_API_TOKEN")), MCP: registry, SourceID: env("KERNEL_SOURCE_ID", "temporality-agent-kernel"), Sandbox: sandbox.NewSwappable(sandboxRunner)}
+	activities := &Activities{Events: events, Model: model, HTTP: &http.Client{Timeout: config.Timeout, Transport: httpx.SharedTransport()}, TemporalityURL: strings.TrimRight(env("TEMPORALITY_URL", "http://localhost:8080"), "/"), WorkspaceURL: strings.TrimRight(env("KERNEL_WORKSPACE_URL", "http://localhost:8090"), "/"), APIToken: strings.TrimSpace(os.Getenv("TEMPORALITY_API_TOKEN")), MCP: registry, SourceID: env("KERNEL_SOURCE_ID", "temporality-agent-kernel"), Sandbox: sandbox.NewSwappable(sandboxRunner)}
 	// The operations listing window keeps journal scans bounded (see
 	// reconcile.go defaultOperationsWindow); a bad value must fail loudly at
 	// boot instead of silently unbounding the scan.
