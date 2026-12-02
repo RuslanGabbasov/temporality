@@ -2430,11 +2430,17 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         }))
         // The compatibility write imports any old transcript first. The
         // normalized message API uses the same stable message id, so this
-        // import and the direct send collapse to one durable event.
-        await workspaceApi.putServerChat(updatedConv.id, {
-          project_id: projectId, agent_id: updatedConv.agentId, task_id: updatedConv.taskId ?? '',
-          title: updatedConv.title || 'Untitled', transcript: transcript(updatedConv),
-        })
+        // import and the direct send collapse to one durable event. Best-effort
+        // like every other transcript sync (the debounced push re-states it):
+        // a sync failure must never fail the SEND — the unwrapped await used to
+        // park the user's message behind a «Повторить» plaque whenever the
+        // server refused the transcript.
+        try {
+          await workspaceApi.putServerChat(updatedConv.id, {
+            project_id: projectId, agent_id: updatedConv.agentId, task_id: updatedConv.taskId ?? '',
+            title: updatedConv.title || 'Untitled', transcript: transcript(updatedConv),
+          })
+        } catch { /* транскрипт-синк догонит дебаунс-пушем */ }
         directAssistantID = randomUUID()
         const assistantPlaceholder: ChatMessage = {
           id: directAssistantID, role: 'assistant', content: '', timestamp: new Date(), status: 'running',
@@ -2463,10 +2469,12 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             }
             const answeredConv = { ...updatedConv, messages: [...updatedConv.messages, assistantMsg] }
             setConversations((prev) => prev.map((c) => c.id === answeredConv.id ? answeredConv : c))
-            await workspaceApi.putServerChat(answeredConv.id, {
-              project_id: projectId, agent_id: answeredConv.agentId, task_id: answeredConv.taskId ?? '',
-              title: answeredConv.title || 'Untitled', transcript: transcript(answeredConv),
-            })
+            try {
+              await workspaceApi.putServerChat(answeredConv.id, {
+                project_id: projectId, agent_id: answeredConv.agentId, task_id: answeredConv.taskId ?? '',
+                title: answeredConv.title || 'Untitled', transcript: transcript(answeredConv),
+              })
+            } catch { /* транскрипт-синк догонит дебаунс-пушем */ }
             clearSendErrors(conv.id)
             directAssistantID = null
             return

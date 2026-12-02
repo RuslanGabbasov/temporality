@@ -629,6 +629,23 @@ func (s *Store) appendConversationMessageTx(ctx context.Context, tx pgx.Tx, m *C
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			_ = tx.Rollback(ctx)
+			// Two dedup keys can name the same message. The id IS the message
+			// identity: the workspace chat adopts the durable response's server id
+			// (msg-hash, source=workspace_chat_response) as its transcript entry id,
+			// so the transcript import re-states an existing row under its OWN
+			// source key. The source lookup below matches only on
+			// (source, source_message_id) and misses exactly this case — every chat
+			// sync after the first direct answer 500'd on the PK hit (2026-12-02).
+			// Resolve by id first; the source-key lookup stays for the pure
+			// duplicate-delivery race.
+			if existing, lookupErr := s.getConversationMessageByID(ctx, m.ID); lookupErr == nil {
+				if existing.ConversationID != m.ConversationID {
+					return ConversationMessage{}, false, ErrConflict
+				}
+				return existing, true, nil
+			} else if !errors.Is(lookupErr, ErrNotFound) {
+				return ConversationMessage{}, false, lookupErr
+			}
 			if m.Source == "" || m.SourceMessageID == "" {
 				return ConversationMessage{}, false, ErrConflict
 			}
@@ -699,6 +716,18 @@ func (s *Store) getConversationMessageBySource(ctx context.Context, organization
 		 WHERE organization_id=$1 AND source=$2 AND source_message_id=$3`, organizationID, source, sourceMessageID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return m, ErrNotFound
+	}
+	return m, err
+}
+
+// getConversationMessageByID resolves a duplicate by the primary key alone —
+// the case where the caller re-states a row under a different source key (the
+// workspace chat transcript adopts the durable response's server id).
+func (s *Store) getConversationMessageByID(ctx context.Context, id string) (ConversationMessage, error) {
+	m, err := scanConversationMessage(s.pool.QueryRow(ctx,
+		`SELECT `+conversationMessageColumns+` FROM conversation_message WHERE id=$1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ConversationMessage{}, ErrNotFound
 	}
 	return m, err
 }
