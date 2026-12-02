@@ -120,7 +120,7 @@ export function LoadChip({ load }: { load: WorkdayLoad }) {
       })}
       style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem', color: load.overloaded ? 'var(--tm-danger)' : 'var(--tm-text-3)' }}
     >
-      {t('workday.load_chip', { used: formatHM(load.scheduled_minutes), cap: t('workday.hours', { h: String(Math.round(load.capacity_minutes / 60)) }) })}
+      {t('workday.load_chip', { used: formatHM(load.committed_minutes), cap: t('workday.hours', { h: String(Math.round(load.capacity_minutes / 60)) }) })}
       {load.overloaded && <Chip tone="danger">{t('workday.load_overloaded')}</Chip>}
     </span>
   )
@@ -128,7 +128,9 @@ export function LoadChip({ load }: { load: WorkdayLoad }) {
 
 /** Day-load bar (DayPlan): planned / estimated / actual vs capacity, red when
  *  overloaded, with the meeting segment (§8.4 meeting_minutes) in the meeting
- *  accent. The committed minutes stay on the chip above (LoadChip). */
+ *  accent. The headline and the chip above (LoadChip) show the COMMITTED
+ *  minutes — sessions + busy meetings + due-work estimates — so a day full of
+ *  meetings reads as loaded and every surface shows the same number. */
 export function LoadBar({ load }: { load: WorkdayLoad }) {
   const t = useT()
   const meeting = load.meeting_minutes ?? 0
@@ -136,8 +138,8 @@ export function LoadBar({ load }: { load: WorkdayLoad }) {
   const meetingPct = load.capacity_minutes > 0 ? Math.min(100, Math.round((100 * meeting) / load.capacity_minutes)) : 0
   return (
     <div style={{ marginTop: '0.45rem' }}>
-      <div style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)', marginBottom: '0.2rem' }}>
-        {t('workday.load_bar', { used: formatHM(load.scheduled_minutes), cap: t('workday.hours', { h: String(Math.round(load.capacity_minutes / 60)) }) })}
+      <div data-testid="load-headline" style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)', marginBottom: '0.2rem' }}>
+        {t('workday.load_bar', { used: formatHM(load.committed_minutes), cap: t('workday.hours', { h: String(Math.round(load.capacity_minutes / 60)) }) })}
       </div>
       <div style={{ height: 6, borderRadius: 999, background: 'var(--tm-raised)', overflow: 'hidden', display: 'flex' }}>
         <div style={{ height: '100%', width: `${pct}%`, borderRadius: 999, background: load.overloaded ? 'var(--tm-danger)' : 'var(--tm-teal, #4fbdba)' }} />

@@ -45,7 +45,7 @@ export default function FocusDay({ date, summary, focus, load, onChanged }: {
   const overload = load.overloaded && (
     <div style={{ ...mutedStyle, color: 'var(--tm-danger)', marginTop: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
       <Warning size={13} />
-      {t('workday.load_overloaded_hint', { used: formatHM(load.scheduled_minutes), cap: t('workday.hours', { h: String(Math.round(load.capacity_minutes / 60)) }) })}
+      {t('workday.load_overloaded_hint', { used: formatHM(load.committed_minutes), cap: t('workday.hours', { h: String(Math.round(load.capacity_minutes / 60)) }) })}
     </div>
   )
 

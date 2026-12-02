@@ -93,6 +93,7 @@ func TestWorkdayCalendarMeetingsInTimeline(t *testing.T) {
 		Load struct {
 			ScheduledMinutes int  `json:"scheduled_minutes"`
 			MeetingMinutes   int  `json:"meeting_minutes"`
+			CommittedMinutes int  `json:"committed_minutes"`
 			Overloaded       bool `json:"overloaded"`
 		} `json:"load"`
 		Conflicts []struct {
@@ -144,6 +145,9 @@ func TestWorkdayCalendarMeetingsInTimeline(t *testing.T) {
 	// load: the busy meeting's overlap with 09:00–18:00.
 	require.Zero(t, view.Load.ScheduledMinutes)
 	require.Equal(t, 60, view.Load.MeetingMinutes)
+	// …and committed carries it: the load chips read committed_minutes, and a
+	// meetings-only day used to render «загрузка дня: 0:00 / 8ч» everywhere.
+	require.Equal(t, 60, view.Load.CommittedMinutes, "meetings are commitments of the day")
 	require.False(t, view.Load.Overloaded)
 	for _, c := range view.Conflicts {
 		require.NotEqual(t, "meeting", c.Kind) // nothing overlaps the meeting
@@ -187,6 +191,7 @@ func TestWorkdayMeetingConflictAndOverload(t *testing.T) {
 		Load struct {
 			ScheduledMinutes int  `json:"scheduled_minutes"`
 			MeetingMinutes   int  `json:"meeting_minutes"`
+			CommittedMinutes int  `json:"committed_minutes"`
 			Overloaded       bool `json:"overloaded"`
 		} `json:"load"`
 		Conflicts []struct {
@@ -236,6 +241,8 @@ func TestWorkdayMeetingConflictAndOverload(t *testing.T) {
 	// load: task block 60 + meetings clamped to 09:00–18:00 (60+60+360 = 480).
 	require.Equal(t, 60, view.Load.ScheduledMinutes)
 	require.Equal(t, 480, view.Load.MeetingMinutes)
+	// Committed = sessions + meetings: 540 for the chips and the week cells.
+	require.Equal(t, 540, view.Load.CommittedMinutes)
 	// 60 + 0 + 480 > 480 → overloaded.
 	require.True(t, view.Load.Overloaded)
 }

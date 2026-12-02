@@ -2820,7 +2820,11 @@ func buildWorkdayView(userID string, tasks []workspace.WorkTask, blocks []worksp
 			view.Load.CommittedMinutes += *t.EstimatedMinutes
 		}
 	}
-	view.Load.CommittedMinutes += view.Load.ScheduledMinutes
+	// Committed = what the day owes: task sessions, busy meetings and the
+	// due-work estimates collected above. Meetings ARE commitments (spec §6.1
+	// counts them first) — without them a meetings-only day read as «0:00 / 8ч»
+	// in every load chip while the timeline was full.
+	view.Load.CommittedMinutes += view.Load.ScheduledMinutes + view.Load.MeetingMinutes
 	view.Load.Overloaded = view.Load.ScheduledMinutes+view.Load.EstimatedMinutes+view.Load.MeetingMinutes > workdayCapacityMinutes
 
 	// Conflicts (§7.3): overlapping sessions of different tasks, blocks that
