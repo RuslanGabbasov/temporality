@@ -411,18 +411,24 @@ func observationFilterSQL(filter observation.Filter, cursorCmp string, cursorOcc
 		AND ($8::timestamptz IS NULL OR occurred_at >= $8) AND ($9::timestamptz IS NULL OR occurred_at <= $9)
 		AND ($10::timestamptz IS NULL OR received_at <= $10)
 		` + cursorPred + `
-		AND ($16='' OR data->>'scope_kind'=$16)
-		AND (cardinality($17::text[]) = 0 OR data->>'scope_id' = ANY($17))
-		AND (cardinality($18::text[]) = 0 OR data->>'knowledge_id' = ANY($18))
-		AND (cardinality($19::text[]) = 0 OR project_id = ANY($19))
-		AND (cardinality($20::text[]) = 0 OR type = ANY($20))
-		AND ($21::text[] IS NULL OR run_id = '' OR actor_id = ANY($21) OR EXISTS (
+		AND ($15='' OR data->>'scope_kind'=$15)
+		AND (cardinality($16::text[]) = 0 OR data->>'scope_id' = ANY($16))
+		AND (cardinality($17::text[]) = 0 OR data->>'knowledge_id' = ANY($17))
+		AND (cardinality($18::text[]) = 0 OR project_id = ANY($18))
+		AND (cardinality($19::text[]) = 0 OR type = ANY($19))
+		AND ($20::text[] IS NULL OR run_id = '' OR actor_id = ANY($20) OR EXISTS (
 		    SELECT 1 FROM workspace_run vr
 		    WHERE vr.id = observation_events.run_id
-		      AND (vr.exec_context->>'actor' = ANY($21) OR vr.exec_context->'authorized_by'->>'user_id' = ANY($21))))
-		AND ($22='' OR data->>'path'=$22)`
+		      AND (vr.exec_context->>'actor' = ANY($20) OR vr.exec_context->'authorized_by'->>'user_id' = ANY($20))))
+		AND ($21='' OR data->>'path'=$21)`
 	return where, args
 }
+
+// NOTE (2026-12-02): the block above is numbered by hand and callers append
+// their own arg AFTER these 21 (ListObservationPage puts the page LIMIT at
+// $22). An off-by-one here once sent LIMIT into the path filter's slot — every
+// events listing died with «argument of LIMIT must be type bigint, not type
+// text». TestObservationFilterSQLPlaceholders pins the numbering contract.
 
 func argPlaceholder(n int) string { return "$" + strconv.Itoa(n) }
 
