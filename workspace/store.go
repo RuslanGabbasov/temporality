@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,7 +25,29 @@ var ErrConflict = errors.New("already exists")
 
 type Store struct {
 	pool *pgxpool.Pool
+	// journalProjects caches the journal-only project ids (events exist, no
+	// workspace_project row) for journalProjectsTTL. ListAllProjects sits under
+	// VisibleProjectIDs in the auth gate and under the project listing polled
+	// from every open tab — on the production stand 88k calls/month, and the
+	// `SELECT DISTINCT project_id` behind it seq-scans the whole event table
+	// (469 ms, 1.4 GB): 83% of all database time for a list that changes only
+	// when a project is created. A recursive-CTE skip scan was tried and does
+	// NOT work here — one project holds ~1.2 M of the rows, so every "jump to
+	// the next id" is a full index walk and the planner correctly picks the
+	// seq scan (3.7 s, 5 GB read — 8× worse). Caching is the fix: the scan runs
+	// once per TTL, every other call answers from memory. Guarded by
+	// journalProjectsMu; zero value is a valid empty cache, so &Store{} in tests
+	// keeps working.
+	journalProjectsMu    sync.Mutex
+	journalProjects      []string
+	journalProjectsAt    time.Time
+	journalProjectsValid bool
 }
+
+// journalProjectsTTL bounds how stale the journal-only project list may be.
+// A new project shows up within this window; the UI already polls on a slower
+// cadence, so the delay is invisible.
+const journalProjectsTTL = 30 * time.Second
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	pool, err := pgxpool.New(ctx, databaseURL)
@@ -1329,16 +1352,14 @@ func (s *Store) ListAllProjects(ctx context.Context) ([]Project, error) {
 			byID[p.ID] = p
 		}
 	}
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT project_id FROM observation_events WHERE project_id != '' ORDER BY project_id`)
+	// Journal-only projects (events exist, no workspace_project row yet) ride
+	// in as bare ids — see Store.journalProjects for why this is cached rather
+	// than re-scanned per call.
+	journalOnly, err := s.journalProjectIDs(ctx)
 	if err != nil {
 		return wp, nil
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var pid string
-		if err := rows.Scan(&pid); err != nil {
-			continue
-		}
+	for _, pid := range journalOnly {
 		if _, exists := byID[pid]; !exists && !archived[pid] {
 			byID[pid] = Project{ID: pid, Name: pid}
 		}
@@ -1349,6 +1370,44 @@ func (s *Store) ListAllProjects(ctx context.Context) ([]Project, error) {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result, nil
+}
+
+// journalProjectIDs returns the distinct project ids seen in the event journal,
+// served from Store.journalProjects inside journalProjectsTTL. On a recompute
+// error the previous list is served (stale beats a failed project listing —
+// an empty list here would hide every journal-only project from the gate).
+func (s *Store) journalProjectIDs(ctx context.Context) ([]string, error) {
+	s.journalProjectsMu.Lock()
+	defer s.journalProjectsMu.Unlock()
+	if s.journalProjectsValid && time.Since(s.journalProjectsAt) < journalProjectsTTL {
+		return s.journalProjects, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT project_id FROM observation_events WHERE project_id != '' ORDER BY project_id`)
+	if err != nil {
+		if s.journalProjectsValid {
+			return s.journalProjects, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]string, 0, 16)
+	for rows.Next() {
+		var pid string
+		if err := rows.Scan(&pid); err != nil {
+			continue
+		}
+		ids = append(ids, pid)
+	}
+	if err := rows.Err(); err != nil {
+		if s.journalProjectsValid {
+			return s.journalProjects, nil
+		}
+		return nil, err
+	}
+	s.journalProjects = ids
+	s.journalProjectsAt = time.Now()
+	s.journalProjectsValid = true
+	return ids, nil
 }
 
 // ListProjectsForUser returns projects visible to a specific user
