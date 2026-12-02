@@ -3965,6 +3965,10 @@ export const en: Record<string, string> = {
     'workday.field_tags_ph': 'tag, another tag…',
     'workday.field_project': 'Project',
     'workday.field_saga': 'Saga',
+    'workday.saga_ph': 'pick a Saga…',
+    'workday.saga_empty': 'This project has no Sagas yet.',
+    'workday.saga_no_match': 'No match — pick from the list or clear the field.',
+    'workday.saga_pick_project_first': 'pick a project first',
     'workday.field_parent': 'Parent task',
     // Task statuses
     'workday.status_inbox': 'inbox',
@@ -4058,6 +4062,7 @@ export const en: Record<string, string> = {
     'workday.review_title': 'Daily review',
     'workday.prev_day': 'Previous day',
     'workday.next_day': 'Next day',
+    'workday.date_pick': 'Pick from the calendar',
     'workday.review_summary_empty': 'No summary yet.',
     'workday.review_done': 'Done',
     'workday.review_remaining': 'Remaining',

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Settings } from '@carbon/icons-react'
 import { workday as fetchWorkday, type Workday } from '../kernelApi'
 import { useI18n } from '../i18n'
@@ -33,7 +33,7 @@ function scrollTo(selector: string) {
   }, 60)
 }
 
-export default function WorkDay({ summary }: { summary?: string[] }) {
+export default function WorkDay({ summary, headerExtra }: { summary?: string[]; headerExtra?: ReactNode }) {
   const { t, locale } = useI18n()
   const [date, setDate] = useState('')
   const [day, setDay] = useState<Workday | null>(null)
@@ -99,7 +99,9 @@ export default function WorkDay({ summary }: { summary?: string[] }) {
 
   return (
     <div data-testid="work-day">
-      {/* One header: date navigation + load + smart add + day-level actions. */}
+      {/* One header: date navigation + load + smart add + day-level actions.
+          `headerExtra` lets the «Мой день» tab fold its own line (the brief's
+          source label and «Обновить») into this row — one heading, not two. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
         <span style={{ fontSize: '0.95rem', color: 'var(--tm-text-2)', textTransform: 'capitalize' }}>{dayTitle}</span>
         <span style={{ display: 'inline-flex', gap: '0.1rem' }}>
@@ -107,6 +109,7 @@ export default function WorkDay({ summary }: { summary?: string[] }) {
           <button type="button" data-testid="day-next" title={t('workday.next_day')} onClick={() => setDate(shiftDateKey(shownDate, 1))} style={iconButtonStyle}><ChevronRight size={15} /></button>
         </span>
         {day && <LoadChip load={day.load} />}
+        {headerExtra}
         <span style={{ flex: 1 }} />
         <button
           type="button"

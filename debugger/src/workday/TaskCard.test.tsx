@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import TaskCard from './TaskCard'
 import { I18nProvider } from '../i18n'
 import type { WorkTask } from '../kernelApi'
-import { updateWorkTask, workTask, workTaskEvents } from '../kernelApi'
+import { listSagas, updateWorkTask, workTask, workTaskEvents } from '../kernelApi'
 import { workspaceApi } from '../workspaceApi'
 
 // TaskCard (ТЗ §12.3): quick ops patch inline — no edit page. The expanded
@@ -20,6 +20,7 @@ vi.mock('../kernelApi', async (importOriginal) => {
     workTaskEvents: vi.fn(async () => ({ events: [] })),
     workTasks: vi.fn(async () => ({ tasks: [], total: 0 })),
     deleteWorkTask: vi.fn(async () => ({ deleted: true })),
+    listSagas: vi.fn(async (project: string) => ({ project, sagas: [{ saga_id: 'saga-intake-1', title: 'Intake Refactoring', goal: 'убрать дубли' }] })),
   }
 })
 
@@ -225,5 +226,66 @@ describe('TaskCard expanded editor', () => {
     expect(text).toContain('task.status_changed')
     expect(text).toContain('task.created')
     expect(text.indexOf('task.status_changed')).toBeLessThan(text.indexOf('task.created'))
+  })
+})
+
+describe('TaskDetail compact layout', () => {
+  async function openDetail(task: WorkTask = makeTask({ project_id: 'p1', saga_id: 'saga-intake-1' })) {
+    await mountCard(task)
+    const titleButton = [...container.querySelectorAll('button')]
+      .find((b) => (b.textContent ?? '').includes(task.title))!
+    await act(async () => { titleButton.click() })
+    await settle()
+    return container.querySelector('[data-testid="task-detail"]') as HTMLElement
+  }
+
+  // A grid row of the editor: its label texts, in DOM order.
+  const rowLabels = (row: HTMLElement) => [...row.querySelectorAll(':scope > span')].map((s) => s.textContent?.trim())
+
+  it('Срок and Оценка share one row; Проект and Ответственный share one row (no fifty-field form)', async () => {
+    const detail = await openDetail()
+    const grids = [...detail.querySelectorAll('div')].filter((d) => getComputedStyle(d).display === 'grid')
+    const rows = grids.map(rowLabels)
+    // The two pairs are each on ONE row…
+    expect(rows.some((labels) => labels.includes('Deadline') && labels.includes('Estimate, min'))).toBe(true)
+    expect(rows.some((labels) => labels.includes('Project') && labels.includes('Owner'))).toBe(true)
+    // …and never split: no row carries the estimate without the deadline, or
+    // the owner without the project.
+    expect(rows.some((labels) => labels.includes('Estimate, min') && !labels.includes('Deadline'))).toBe(false)
+    expect(rows.some((labels) => labels.includes('Owner') && !labels.includes('Project'))).toBe(false)
+  })
+
+  it('the estimate shows a «≈ h:mm» preview next to the minutes', async () => {
+    const detail = await openDetail(makeTask({ estimated_minutes: 90, project_id: 'p1' }))
+    expect(detail.textContent).toContain('≈ 1:30')
+  })
+
+  it('the saga field is a combobox showing the saga title for a bound id, and picks by title', async () => {
+    const detail = await openDetail()
+    const saga = detail.querySelector('[data-testid="detail-saga"]') as HTMLInputElement
+    expect(saga.getAttribute('role')).toBe('combobox')
+    // Not loaded until focus: the raw id is what is shown first.
+    expect(saga.value).toBe('saga-intake-1')
+    await act(async () => { saga.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    await settle()
+    expect(listSagas).toHaveBeenCalledWith('p1')
+    expect(saga.value).toBe('Intake Refactoring')
+    expect(saga.getAttribute('title')).toBe('saga-intake-1')
+
+    // A pick goes through the same save as the rest of the draft.
+    const option = detail.querySelector('[data-testid="detail-saga-option"]') as HTMLButtonElement
+    await act(async () => { option.click() })
+    await settle()
+    const save = [...detail.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save')!
+    await act(async () => { save.click() })
+    await settle()
+    expect(vi.mocked(updateWorkTask)).toHaveBeenCalledWith('task-1', expect.objectContaining({ project_id: 'p1', saga_id: 'saga-intake-1' }))
+  })
+
+  it('the deadline field has a calendar button that opens the platform picker', async () => {
+    const detail = await openDetail()
+    const button = detail.querySelector('[data-testid="detail-deadline-picker"]') as HTMLButtonElement
+    expect(button).toBeTruthy()
+    expect(button.getAttribute('title')).toBe('Pick from the calendar')
   })
 })

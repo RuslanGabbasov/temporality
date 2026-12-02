@@ -1,19 +1,24 @@
-import { useCallback, useEffect, useId, useMemo, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type KeyboardEvent } from 'react'
 import { Calendar } from '@carbon/icons-react'
 import { useI18n } from '../i18n'
 import { todayKey } from './helpers'
 import { describeDay, parseNaturalDate } from './smartInput'
-import { tinyInputStyle } from './styles'
+import { iconButtonStyle, tinyInputStyle } from './styles'
 
 // DateInput: a locale-aware replacement for <input type="date"> /
 // <input type="datetime-local">. The native controls render in the BROWSER's
 // locale (mm/dd/yyyy on an English Chrome under a Russian UI) and offer no
-// way to follow the app's i18n locale — so the control is a plain text field
-// whose format follows `locale` instead:
+// way to follow the app's i18n locale — so the field the user types in is a
+// plain text input whose format follows `locale`:
 //   ru  «ДД.ММ.ГГГГ»   en  «DD/MM/YYYY»   (ISO «YYYY-MM-DD» is accepted too)
 // Natural words («завтра», «friday», «через 3 дня») parse through the same
 // smartInput parser the composer uses. Whatever the user typed, a preview
 // («пт, 5 дек») shows how the field understood it.
+//
+// The picker is still the browser's own calendar: the calendar-icon button
+// calls showPicker() on a visually hidden native input of the matching type,
+// so the popup is the platform one (and its own locale), while the text the
+// field shows after a pick stays in the app's locale.
 //
 // The value contract is unchanged: a date is «YYYY-MM-DD», with `withTime`
 // «YYYY-MM-DDTHH:MM» — exactly what datetime-local produced, so the callers
@@ -107,6 +112,13 @@ export function dateInputText(value: string, locale: 'ru' | 'en', withTime: bool
   return time ? `${date} ${time}` : date
 }
 
+/** Keeps the native picker input «rendered» (showPicker() refuses a
+ *  display:none element) while taking no room and catching no clicks. */
+const hiddenNativeStyle: CSSProperties = {
+  position: 'absolute', width: 1, height: 1, opacity: 0, padding: 0, margin: 0,
+  border: 0, overflow: 'hidden', pointerEvents: 'none',
+}
+
 export default function DateInput({ value, onChange, onCommit, withTime = false, disabled, style, testId, ariaLabel, autoFocus }: {
   /** Canonical value: «YYYY-MM-DD» or «YYYY-MM-DDTHH:MM». */
   value: string
@@ -122,11 +134,12 @@ export default function DateInput({ value, onChange, onCommit, withTime = false,
   ariaLabel?: string
   autoFocus?: boolean
 }) {
-  const { locale } = useI18n()
+  const { locale, t } = useI18n()
   const lang: 'ru' | 'en' = locale === 'ru' ? 'ru' : 'en'
   const [text, setText] = useState(() => dateInputText(value, lang, withTime))
   const [touched, setTouched] = useState(false)
   const previewId = useId()
+  const nativeRef = useRef<HTMLInputElement>(null)
 
   const parsed = useMemo(() => parseDateInput(text, lang, withTime), [text, lang, withTime])
   const canonical = formatDateInputValue(parsed, withTime)
@@ -154,9 +167,39 @@ export default function DateInput({ value, onChange, onCommit, withTime = false,
     if (parsed.day || text.trim() === '') onCommit?.(canonical)
   }
 
+  // The platform calendar popup. showPicker() needs a user gesture and a
+  // rendered input; where it is missing (older browsers, jsdom) focusing the
+  // native input is the fallback — browsers without showPicker open their
+  // picker on focus/click.
+  const openPicker = () => {
+    const native = nativeRef.current
+    if (!native || disabled) return
+    const picker = (native as HTMLInputElement & { showPicker?: () => void }).showPicker
+    if (typeof picker === 'function') {
+      try {
+        picker.call(native)
+        return
+      } catch {
+        // NotAllowedError / SecurityError — fall through to focus.
+      }
+    }
+    native.focus()
+    native.click?.()
+  }
+
+  // A pick in the native popup arrives as the native value (already the
+  // canonical form); it is shown in the app's locale and committed at once —
+  // the user chose a complete date, there is nothing left to type.
+  const onNativeChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const next = e.target.value
+    setText(dateInputText(next, lang, withTime))
+    setTouched(false)
+    onChange?.(next)
+    onCommit?.(next)
+  }
+
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', minWidth: 0, ...style }}>
-      <Calendar size={12} style={{ color: 'var(--tm-text-3)', flexShrink: 0 }} />
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', minWidth: 0, position: 'relative', ...style }}>
       <input
         type="text"
         data-testid={testId}
@@ -174,6 +217,31 @@ export default function DateInput({ value, onChange, onCommit, withTime = false,
         spellCheck={false}
         autoComplete="off"
         style={{ ...tinyInputStyle, width: withTime ? '9.5rem' : '7.2rem', ...(invalid ? { borderColor: 'var(--tm-danger)' } : {}) }}
+      />
+      <button
+        type="button"
+        data-testid={testId ? `${testId}-picker` : undefined}
+        disabled={disabled}
+        onClick={openPicker}
+        onMouseDown={(e) => e.preventDefault()}
+        title={t('workday.date_pick')}
+        aria-label={t('workday.date_pick')}
+        style={iconButtonStyle}
+      >
+        <Calendar size={12} style={{ color: 'var(--tm-text-3)', display: 'block' }} />
+      </button>
+      {/* The platform picker's own input: rendered (showPicker() refuses a
+          display:none element) but invisible, unfocusable by Tab and outside
+          the tab order. Last in the DOM so «the input» is the text field. */}
+      <input
+        type={withTime ? 'datetime-local' : 'date'}
+        ref={nativeRef}
+        tabIndex={-1}
+        aria-hidden="true"
+        disabled={disabled}
+        value={canonical}
+        onChange={onNativeChange}
+        style={hiddenNativeStyle}
       />
       {parsed.day && (
         <span id={previewId} title={canonical} style={{ color: 'var(--tm-text-3)', fontSize: '0.72rem', whiteSpace: 'nowrap' }}>

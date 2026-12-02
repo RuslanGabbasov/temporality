@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { Add, ChevronUp, Close, TrashCan } from '@carbon/icons-react'
 import {
   addWorkTaskDependency, addWorkTaskParticipant, deleteWorkTask,
@@ -11,13 +11,14 @@ import { workspaceApi } from '../workspaceApi'
 import { useConfirm } from '../ConfirmDialog'
 import { useI18n } from '../i18n'
 import { DEADLINE_TYPES, WORK_TASK_PRIORITIES } from '../kernelApi'
-import { normalizeDeadlineType, normalizePriority } from './helpers'
+import { formatHM, normalizeDeadlineType, normalizePriority } from './helpers'
 import { inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
 import TaskPicker from './TaskPicker'
 import TagEditor from './TagEditor'
 import Delegate from './Delegate'
 import DateInput from './DateInput'
 import ParticipantSuggestions from './ParticipantSuggestions'
+import SagaField from './SagaField'
 
 // TaskDetail (ТЗ §12.2): the expanded inline card — every attribute editable
 // in place (one save), participants & dependencies managed live, context &
@@ -139,38 +140,69 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted, onClo
       {control}
     </>
   )
+  // One grid row of one or two label/control pairs — «Срок | Оценка»,
+  // «Проект | Ответственный» — so the card stays compact instead of a
+  // fifty-field form (ТЗ §5.1).
+  const pairs = (...cells: Array<[string, React.ReactNode]>) => (
+    <div style={{ display: 'grid', gridTemplateColumns: cells.length === 2 ? 'auto minmax(0, 1fr) auto minmax(0, 1fr)' : 'auto minmax(0, 1fr)', gap: '0.35rem 0.6rem', alignItems: 'center' }}>
+      {cells.map(([label, control], i) => (
+        <Fragment key={i}>
+          <span style={{ ...mutedStyle, whiteSpace: 'nowrap' }}>{label}</span>
+          {control}
+        </Fragment>
+      ))}
+    </div>
+  )
 
   return (
-    <div data-testid="task-detail" style={{ border: '1px solid var(--tm-border)', borderRadius: 6, padding: '0.55rem 0.7rem', margin: '0.35rem 0 0.55rem', background: 'var(--tm-raised)', fontSize: '0.8rem' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.35rem 0.6rem', alignItems: 'center' }}>
-        {row(t('workday.field_title'), <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} style={inputStyle} />)}
-        {row(t('workday.detail_description'), <textarea value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} rows={2} style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />)}
-        {row(t('workday.field_deadline'), (
+    <div data-testid="task-detail" style={{ border: '1px solid var(--tm-border)', borderRadius: 6, padding: '0.55rem 0.7rem', margin: '0.35rem 0 0.55rem', background: 'var(--tm-raised)', fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+      {pairs([t('workday.field_title'), <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} style={inputStyle} />])}
+      {pairs([t('workday.detail_description'), <textarea value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} rows={2} style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />])}
+      {pairs(
+        [t('workday.field_deadline'), (
           <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
             <DateInput value={draft.deadline} onChange={(deadline) => setDraft({ ...draft, deadline })} ariaLabel={t('workday.field_deadline')} testId="detail-deadline" />
             <select value={draft.deadline_type} onChange={(e) => setDraft({ ...draft, deadline_type: e.target.value as typeof draft.deadline_type })} style={tinyInputStyle}>
               {DEADLINE_TYPES.map((d) => <option key={d} value={d}>{t(`workday.deadline_type_${d}`)}</option>)}
             </select>
           </span>
-        ))}
-        {row(t('workday.detail_schedule'), (
-          <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <DateInput withTime value={draft.scheduled_start} onChange={(scheduled_start) => setDraft({ ...draft, scheduled_start })} ariaLabel={t('workday.plan_start')} testId="detail-scheduled-start" />
-            <span style={mutedStyle}>–</span>
-            <DateInput withTime value={draft.scheduled_end} onChange={(scheduled_end) => setDraft({ ...draft, scheduled_end })} ariaLabel={t('workday.detail_schedule_end')} testId="detail-scheduled-end" />
+        )],
+        [t('workday.detail_estimate'), (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+            <input type="number" min={0} step={5} value={draft.estimated_minutes} onChange={(e) => setDraft({ ...draft, estimated_minutes: Number(e.target.value) })} style={{ ...tinyInputStyle, width: '5rem' }} aria-label={t('workday.detail_estimate')} />
+            {draft.estimated_minutes > 0 && <span style={mutedStyle}>≈ {formatHM(draft.estimated_minutes)}</span>}
           </span>
-        ))}
-        {row(t('workday.detail_estimate'), (
-          <input type="number" min={0} step={5} value={draft.estimated_minutes} onChange={(e) => setDraft({ ...draft, estimated_minutes: Number(e.target.value) })} style={{ ...tinyInputStyle, width: '5.5rem' }} />
-        ))}
-        {row(t('workday.field_project'), (
-          <select value={draft.project_id} onChange={(e) => setDraft({ ...draft, project_id: e.target.value })} style={tinyInputStyle}>
+        )],
+      )}
+      {pairs([t('workday.detail_schedule'), (
+        <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <DateInput withTime value={draft.scheduled_start} onChange={(scheduled_start) => setDraft({ ...draft, scheduled_start })} ariaLabel={t('workday.plan_start')} testId="detail-scheduled-start" />
+          <span style={mutedStyle}>–</span>
+          <DateInput withTime value={draft.scheduled_end} onChange={(scheduled_end) => setDraft({ ...draft, scheduled_end })} ariaLabel={t('workday.detail_schedule_end')} testId="detail-scheduled-end" />
+        </span>
+      )])}
+      {pairs(
+        [t('workday.field_project'), (
+          <select value={draft.project_id} onChange={(e) => setDraft({ ...draft, project_id: e.target.value })} style={{ ...tinyInputStyle, width: '100%' }}>
             <option value="">{t('workday.filter_project_all')}</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-        ))}
-        {row(t('workday.field_saga'), <input value={draft.saga_id} onChange={(e) => setDraft({ ...draft, saga_id: e.target.value })} style={inputStyle} />)}
-        {row(t('workday.field_tags'), (
+        )],
+        [t('workday.detail_owner'), users.length > 0 ? (
+          <select value={draft.owner_id} onChange={(e) => setDraft({ ...draft, owner_id: e.target.value })} style={{ ...tinyInputStyle, width: '100%' }}>
+            {(users.some((u) => u.id === draft.owner_id) ? users : [...users, { id: draft.owner_id, name: task.owner_name || draft.owner_id }]).map((u) => (
+              <option key={u.id} value={u.id}>{u.name || u.id}</option>
+            ))}
+          </select>
+        ) : (
+          <input value={draft.owner_id} onChange={(e) => setDraft({ ...draft, owner_id: e.target.value })} placeholder={task.owner_name || task.owner_id} style={inputStyle} />
+        )],
+      )}
+      {pairs(
+        [t('workday.field_saga'), (
+          <SagaField value={draft.saga_id} project={draft.project_id} onChange={(saga_id) => setDraft({ ...draft, saga_id })} style={{ width: '100%' }} testId="detail-saga" />
+        )],
+        [t('workday.field_tags'), (
           <TagEditor
             id={`tags-${task.id}`}
             value={task.tags ?? []}
@@ -178,37 +210,28 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted, onClo
             placeholder={t('workday.field_tags_ph')}
             onCommit={(tags) => { void updateWorkTask(task.id, { tags }).then(({ task: next }) => onUpdated(next)).catch(() => {}) }}
           />
-        ))}
-        {row(t('workday.detail_owner'), (
-          users.length > 0 ? (
-            <select value={draft.owner_id} onChange={(e) => setDraft({ ...draft, owner_id: e.target.value })} style={tinyInputStyle}>
-              {(users.some((u) => u.id === draft.owner_id) ? users : [...users, { id: draft.owner_id, name: task.owner_name || draft.owner_id }]).map((u) => (
-                <option key={u.id} value={u.id}>{u.name || u.id}</option>
-              ))}
-            </select>
-          ) : (
-            <input value={draft.owner_id} onChange={(e) => setDraft({ ...draft, owner_id: e.target.value })} placeholder={task.owner_name || task.owner_id} style={inputStyle} />
-          )
-        ))}
-      </div>
+        )],
+      )}
 
-      {/* Expectation (§3.4) — what we wait for and what blocks it. */}
-      <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.55rem 0 0.25rem' }}>{t('workday.detail_expectation')}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.35rem 0.6rem', alignItems: 'center' }}>
-        {row(t('workday.expect_result'), <input value={draft.expected_result} onChange={(e) => setDraft({ ...draft, expected_result: e.target.value })} style={inputStyle} />)}
-        {row(t('workday.expect_at'), <DateInput withTime value={draft.expected_at.slice(0, 16)} onChange={(expected_at) => setDraft({ ...draft, expected_at: expected_at ? new Date(`${expected_at}:00Z`).toISOString() : '' })} ariaLabel={t('workday.expect_at')} testId="detail-expected-at" />)}
-        {row(t('workday.expect_next'), <input value={draft.next_event} onChange={(e) => setDraft({ ...draft, next_event: e.target.value })} style={inputStyle} />)}
-        {row(t('workday.expect_blocker'), <input value={draft.blocker} onChange={(e) => setDraft({ ...draft, blocker: e.target.value })} style={inputStyle} />)}
-      </div>
+      {/* Expectation (§3.4) — what we wait for and what blocks it; 2×2. */}
+      <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.35rem 0 0' }}>{t('workday.detail_expectation')}</div>
+      {pairs(
+        [t('workday.expect_result'), <input value={draft.expected_result} onChange={(e) => setDraft({ ...draft, expected_result: e.target.value })} style={inputStyle} />],
+        [t('workday.expect_at'), <DateInput withTime value={draft.expected_at.slice(0, 16)} onChange={(expected_at) => setDraft({ ...draft, expected_at: expected_at ? new Date(`${expected_at}:00Z`).toISOString() : '' })} ariaLabel={t('workday.expect_at')} testId="detail-expected-at" />],
+      )}
+      {pairs(
+        [t('workday.expect_next'), <input value={draft.next_event} onChange={(e) => setDraft({ ...draft, next_event: e.target.value })} style={inputStyle} />],
+        [t('workday.expect_blocker'), <input value={draft.blocker} onChange={(e) => setDraft({ ...draft, blocker: e.target.value })} style={inputStyle} />],
+      )}
 
       {/* Delegation (§7.4) — «Делегировать» to a human or an agent, state chip,
           run progress; expectation fields live in the Ожидания area above. */}
-      <div style={{ marginTop: '0.55rem' }}>
+      <div style={{ marginTop: '0.25rem' }}>
         <Delegate task={task} users={users} onUpdated={onUpdated} />
       </div>
 
       {/* Participants (§4.3). */}
-      <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.55rem 0 0.25rem' }}>{t('workday.detail_participants')}</div>
+      <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.25rem 0 0.15rem' }}>{t('workday.detail_participants')}</div>
       {participants.map((p) => (
         <div key={`${p.user_id}:${p.role}`} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.12rem 0' }}>
           <span>{p.name || p.user_id}</span>
@@ -246,7 +269,7 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted, onClo
       </div>
 
       {/* Dependencies (§4.4). */}
-      <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.55rem 0 0.25rem' }}>{t('workday.detail_dependencies')}</div>
+      <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.25rem 0 0.15rem' }}>{t('workday.detail_dependencies')}</div>
       {dependencies.map((d) => (
         <div key={`${d.linked_task_id}:${d.kind}`} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.12rem 0' }}>
           <span>{d.title || d.linked_task_id}</span>
@@ -279,7 +302,7 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted, onClo
       {/* Context & source references (§4.5) — clickable rows to the origin. */}
       {([['workday.detail_context_refs', task.context_refs], ['workday.detail_source_refs', task.source_refs]] as const).map(([labelKey, refs]) => (
         (refs ?? []).length > 0 && (
-          <div key={labelKey} style={{ marginTop: '0.55rem' }}>
+          <div key={labelKey} style={{ marginTop: '0.25rem' }}>
             <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.2rem' }}>{t(labelKey)}</div>
             {(refs ?? []).map((ref, i) => (
               <div key={`${ref.ref}-${i}`} style={{ padding: '0.1rem 0' }}>
@@ -297,7 +320,7 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted, onClo
       ))}
 
       {/* Change history (§11.3) — newest first. */}
-      <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.55rem 0 0.25rem' }}>{t('workday.detail_history')}</div>
+      <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.25rem 0 0.15rem' }}>{t('workday.detail_history')}</div>
       {events.length === 0 && <div style={mutedStyle}>{t('workday.detail_history_empty')}</div>}
       {events.map((event) => (
         <div key={event.id} style={{ display: 'flex', gap: '0.45rem', alignItems: 'baseline', padding: '0.1rem 0', fontSize: '0.76rem' }}>

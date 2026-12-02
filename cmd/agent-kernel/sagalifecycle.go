@@ -23,6 +23,7 @@ import (
 // event-sourced — no tables — so these routes only validate against the
 // journal and emit events through the durable outbox:
 //
+//	GET  /v1/workspace/sagas?project=…          live sagas (id, title, goal)
 //	POST /v1/workspace/sagas                    {title, goal?, task_id?}
 //	POST /v1/workspace/sagas/{id}/rename        {title?, goal?}
 //	POST /v1/workspace/sagas/{id}/merge         {source_saga_ids: [...]}
@@ -31,6 +32,11 @@ import (
 // Every event carries origin "human-ui" and the acting user, so the
 // projections (kernel/cost sagaBindings, agent saga_list) replay the same
 // history the agent tools write into.
+
+// sagaLister names the live sagas of a project — the same fold the agent's
+// saga_list tool renders (kernel/agent LiveSagas). The GET route exists so the
+// UI can offer a saga by TITLE instead of making a human type a slug-hash id.
+type sagaLister func(ctx context.Context, project string) ([]agent.SagaBrief, error)
 
 // sagaLifecycleOutbox is the durable-outbox surface for saga events.
 type sagaLifecycleOutbox interface {
@@ -184,9 +190,10 @@ type taskSagaBindRequest struct {
 	SagaID string `json:"saga_id"`
 }
 
-// RegisterSagaRoutes mounts the manual saga management endpoints. Writer-only:
-// renaming, merging and re-binding change how a project's spend is accounted.
-func RegisterSagaRoutes(mux *http.ServeMux, gate *controlplane.Gate, events sagaLifecycleOutbox, journalURL string) {
+// RegisterSagaRoutes mounts the manual saga management endpoints. The
+// mutations are writer-only (renaming, merging and re-binding change how a
+// project's spend is accounted); listing is a reader's read.
+func RegisterSagaRoutes(mux *http.ServeMux, gate *controlplane.Gate, events sagaLifecycleOutbox, journalURL string, listSagas sagaLister) {
 	requireProject := func(w http.ResponseWriter, r *http.Request) (string, bool) {
 		project := r.URL.Query().Get("project")
 		if project == "" {
@@ -198,6 +205,29 @@ func RegisterSagaRoutes(mux *http.ServeMux, gate *controlplane.Gate, events saga
 		}
 		return project, true
 	}
+
+	// Live sagas of a project for the task editor's saga suggester. A nil
+	// lister is a misconfiguration, not an empty project.
+	mux.HandleFunc("GET /v1/workspace/sagas", func(w http.ResponseWriter, r *http.Request) {
+		project := strings.TrimSpace(r.URL.Query().Get("project"))
+		if project == "" {
+			writeError(w, 400, errors.New("project is required"))
+			return
+		}
+		if !gate.Allow(w, r, controlplane.RoleReader, project) {
+			return
+		}
+		if listSagas == nil {
+			writeError(w, 502, errors.New("saga lister is not configured"))
+			return
+		}
+		live, err := listSagas(r.Context(), project)
+		if err != nil {
+			writeError(w, 502, fmt.Errorf("journal query failed: %w", err))
+			return
+		}
+		writeJSON(w, 200, map[string]any{"sagas": live, "project": project})
+	})
 
 	// Create a saga by hand, optionally binding a task to it right away (the
 	// "account this run's work" entry point of docs/sagas.md §8).

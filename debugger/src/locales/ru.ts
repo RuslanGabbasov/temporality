@@ -3965,6 +3965,10 @@ export const ru: Record<string, string> = {
     'workday.field_tags_ph': 'тег, ещё тег…',
     'workday.field_project': 'Проект',
     'workday.field_saga': 'Saga',
+    'workday.saga_ph': 'выберите Saga…',
+    'workday.saga_empty': 'В этом проекте пока нет Saga.',
+    'workday.saga_no_match': 'Совпадений нет — выберите из списка или очистите поле.',
+    'workday.saga_pick_project_first': 'сначала выберите проект',
     'workday.field_parent': 'Родительская задача',
     // Task statuses
     'workday.status_inbox': 'входящая',
@@ -4058,6 +4062,7 @@ export const ru: Record<string, string> = {
     'workday.review_title': 'Обзор дня',
     'workday.prev_day': 'Предыдущий день',
     'workday.next_day': 'Следующий день',
+    'workday.date_pick': 'Выбрать в календаре',
     'workday.review_summary_empty': 'Кратких итогов нет.',
     'workday.review_done': 'Выполнено',
     'workday.review_remaining': 'Осталось',

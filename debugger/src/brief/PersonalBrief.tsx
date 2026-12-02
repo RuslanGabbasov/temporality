@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   dashboardBrief,
   type UserBrief, type UserBriefRun,
@@ -19,8 +19,11 @@ import {
 // artifact links, runs, learning, month tiles). The former TickTick-lite
 // todo board is replaced by the Personal Work OS areas (workday/*): QuickAdd,
 // Фокус дня (with the brief narrative bullets on top), План дня, Inbox,
-// Ожидания and Задачи. All lists render from the kernel-collected facts;
-// only the narrative bullets are written by the model.
+// Ожидания and Задачи — all under ONE header (the brief's source label and
+// «Обновить» are passed into WorkDay as `headerExtra`). The fact sections sit
+// in one auto-fitting row below, so the page reads top-to-bottom without a
+// second heading. All lists render from the kernel-collected facts; only the
+// narrative bullets are written by the model.
 
 function navigate(path: string) {
   window.history.pushState(null, '', path)
@@ -126,32 +129,28 @@ export default function PersonalBrief() {
 
   useEffect(() => { void loadBrief() }, [loadBrief])
 
-  const dayTitle = useMemo(() => {
-    if (!brief?.day) return ''
-    const d = new Date(brief.day + 'T00:00:00Z')
-    return Number.isNaN(d.getTime()) ? brief.day : new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(d)
-  }, [brief?.day, locale])
-
   const learning = brief?.learning
   const metrics = brief?.metrics
   const approvalCount = brief?.approvals?.length ?? 0
   const failedCount = brief?.failed?.length ?? 0
 
+  // The brief's own line (source label + «Обновить») is folded into the
+  // «Мой день» header instead of stacking a second heading on top of it.
+  const headerExtra = (
+    <>
+      {brief && (
+        <span style={{ fontSize: '0.7rem', color: 'var(--tm-text-3)' }}>
+          {brief.source === 'model' ? t('myday.source_model') : t('myday.source_fallback')}
+        </span>
+      )}
+      <button type="button" style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }} disabled={refreshing} onClick={() => void loadBrief(true)}>
+        <Renew size={13} /> {refreshing || loading ? t('common.loading') : t('myday.refresh')}
+      </button>
+    </>
+  )
+
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.6rem', marginBottom: '0.9rem', flexWrap: 'wrap' }}>
-        {dayTitle && <span style={{ color: 'var(--tm-text-2)', fontSize: '0.95rem', textTransform: 'capitalize' }}>{dayTitle}</span>}
-        {brief && (
-          <span style={{ fontSize: '0.7rem', color: 'var(--tm-text-3)' }}>
-            {brief.source === 'model' ? t('myday.source_model') : t('myday.source_fallback')}
-          </span>
-        )}
-        <span style={{ flex: 1 }} />
-        <button type="button" style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }} disabled={refreshing} onClick={() => void loadBrief(true)}>
-          <Renew size={13} /> {refreshing || loading ? t('common.loading') : t('myday.refresh')}
-        </button>
-      </div>
-
       {error && (
         <div style={{ ...cardStyle, borderColor: 'var(--tm-danger)', color: 'var(--tm-danger)', fontSize: '0.82rem' }}>
           {t('myday.error')}: {error}
@@ -161,129 +160,124 @@ export default function PersonalBrief() {
       {/* The Personal Work OS areas (replacing the old todo board): the brief
           narrative bullets feed Фокус дня («passed in» — rendered on top of the
           focus items, exactly as the old summary card). */}
-      <WorkDay summary={brief?.summary} />
+      <WorkDay summary={brief?.summary} headerExtra={headerExtra} />
 
-      {/* The fact sections, rendering as today. */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(300px, 1fr)', gap: '1rem', alignItems: 'start' }}>
-        {/* Left column: what the brief points at. */}
-        <div style={{ minWidth: 0 }}>
-          <section style={cardStyle}>
-            <div style={sectionHeadStyle}>
-              <CheckmarkOutline size={15} style={sectionIconStyle} />
-              {t('myday.approvals')}
-              {approvalCount > 0 && <span style={badgeStyle(false)}>{approvalCount}</span>}
+      {/* The fact sections in one row: approvals next to runs, learning next
+          to spend — four tiles on a wide screen, 2×2 on a narrower one. */}
+      <div data-testid="myday-facts" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(17rem, 1fr))', gap: '0.8rem', alignItems: 'start' }}>
+        <section style={cardStyle}>
+          <div style={sectionHeadStyle}>
+            <CheckmarkOutline size={15} style={sectionIconStyle} />
+            {t('myday.approvals')}
+            {approvalCount > 0 && <span style={badgeStyle(false)}>{approvalCount}</span>}
+          </div>
+          {approvalCount === 0 && <div style={{ color: 'var(--tm-text-3)', fontSize: '0.82rem' }}>{t('myday.approvals_empty')}</div>}
+          {(brief?.approvals ?? []).slice(0, 6).map((a) => (
+            <div key={a.review_id} style={{ ...rowStyle, alignItems: 'center' }}>
+              <span style={{ overflow: 'hidden', minWidth: 0 }}>
+                <button
+                  type="button"
+                  style={{ ...linkStyle, color: 'var(--tm-text)', fontSize: '0.84rem' }}
+                  onClick={() => navigate(`/artifacts?id=${encodeURIComponent(a.artifact_id)}`)}
+                  title={t('myday.approvals_open_artifact')}
+                >
+                  {a.artifact_title}
+                </button>
+                {(a.origin_user || a.mode) && (
+                  <span style={{ marginLeft: '0.45rem', fontSize: '0.7rem', color: 'var(--tm-text-3)' }}>
+                    {[a.origin_user, a.mode].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+              </span>
+              <span style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)', flexShrink: 0 }}>{formatStamp(a.requested_at, locale)}</span>
             </div>
-            {approvalCount === 0 && <div style={{ color: 'var(--tm-text-3)', fontSize: '0.82rem' }}>{t('myday.approvals_empty')}</div>}
-            {(brief?.approvals ?? []).slice(0, 6).map((a) => (
-              <div key={a.review_id} style={{ ...rowStyle, alignItems: 'center' }}>
-                <span style={{ overflow: 'hidden', minWidth: 0 }}>
-                  <button
-                    type="button"
-                    style={{ ...linkStyle, color: 'var(--tm-text)', fontSize: '0.84rem' }}
-                    onClick={() => navigate(`/artifacts?id=${encodeURIComponent(a.artifact_id)}`)}
-                    title={t('myday.approvals_open_artifact')}
-                  >
-                    {a.artifact_title}
-                  </button>
-                  {(a.origin_user || a.mode) && (
-                    <span style={{ marginLeft: '0.45rem', fontSize: '0.7rem', color: 'var(--tm-text-3)' }}>
-                      {[a.origin_user, a.mode].filter(Boolean).join(' · ')}
-                    </span>
-                  )}
-                </span>
-                <span style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)', flexShrink: 0 }}>{formatStamp(a.requested_at, locale)}</span>
+          ))}
+          {approvalCount > 6 && <div style={{ fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>+{approvalCount - 6}</div>}
+          <button type="button" style={{ ...linkStyle, marginTop: '0.35rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }} onClick={() => navigate('/artifacts')}>
+            {t('myday.approvals_open')} <ArrowRight size={13} />
+          </button>
+        </section>
+
+        <section style={cardStyle}>
+          <div style={sectionHeadStyle}>
+            <Renew size={15} style={sectionIconStyle} />
+            {t('myday.runs')}
+          </div>
+          <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--tm-text-2)', margin: '0.3rem 0 0.15rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+            <InProgress size={14} />
+            {t('myday.runs_running')} {(brief?.running?.length ?? 0) > 0 && <span style={badgeStyle(false)}>{brief!.running.length}</span>}
+          </div>
+          {(brief?.running?.length ?? 0) === 0 && <div style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem' }}>{t('myday.runs_empty')}</div>}
+          {(brief?.running ?? []).map((r) => <RunRow key={r.run_id} run={r} locale={locale} />)}
+
+          {failedCount > 0 && (
+            <>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--tm-danger)', margin: '0.5rem 0 0.15rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <Warning size={14} />
+                {t('myday.runs_failed')} <span style={badgeStyle(true)}>{failedCount}</span>
               </div>
-            ))}
-            {approvalCount > 6 && <div style={{ fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>+{approvalCount - 6}</div>}
-            <button type="button" style={{ ...linkStyle, marginTop: '0.35rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }} onClick={() => navigate('/artifacts')}>
-              {t('myday.approvals_open')} <ArrowRight size={13} />
-            </button>
-          </section>
+              {brief!.failed.map((r) => <RunRow key={r.run_id} run={r} locale={locale} />)}
+            </>
+          )}
 
-          <section style={cardStyle}>
-            <div style={sectionHeadStyle}>
-              <Renew size={15} style={sectionIconStyle} />
-              {t('myday.runs')}
-            </div>
-            <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--tm-text-2)', margin: '0.3rem 0 0.15rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <InProgress size={14} />
-              {t('myday.runs_running')} {(brief?.running?.length ?? 0) > 0 && <span style={badgeStyle(false)}>{brief!.running.length}</span>}
-            </div>
-            {(brief?.running?.length ?? 0) === 0 && <div style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem' }}>{t('myday.runs_empty')}</div>}
-            {(brief?.running ?? []).map((r) => <RunRow key={r.run_id} run={r} locale={locale} />)}
+          <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--tm-text-2)', margin: '0.5rem 0 0.15rem' }}>{t('myday.runs_recent')}</div>
+          {(brief?.recent?.length ?? 0) === 0 && <div style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem' }}>{t('myday.runs_empty')}</div>}
+          {(brief?.recent ?? []).map((r) => <RunRow key={r.run_id} run={r} locale={locale} showStatus />)}
+        </section>
 
-            {failedCount > 0 && (
-              <>
-                <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--tm-danger)', margin: '0.5rem 0 0.15rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                  <Warning size={14} />
-                  {t('myday.runs_failed')} <span style={badgeStyle(true)}>{failedCount}</span>
-                </div>
-                {brief!.failed.map((r) => <RunRow key={r.run_id} run={r} locale={locale} />)}
-              </>
-            )}
-
-            <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--tm-text-2)', margin: '0.5rem 0 0.15rem' }}>{t('myday.runs_recent')}</div>
-            {(brief?.recent?.length ?? 0) === 0 && <div style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem' }}>{t('myday.runs_empty')}</div>}
-            {(brief?.recent ?? []).map((r) => <RunRow key={r.run_id} run={r} locale={locale} showStatus />)}
-          </section>
-        </div>
-
-        {/* Right column: learning and spend. */}
-        <div style={{ minWidth: 0 }}>
-          <section style={cardStyle}>
-            <div style={sectionHeadStyle}>
-              <Education size={15} style={sectionIconStyle} />
-              {t('myday.learning')}
-            </div>
-            {learning?.active ? (
-              <>
-                <div style={{ fontSize: '0.84rem' }}>
-                  {t('myday.learning_progress', { done: String(learning.done), total: String(learning.total) })}
-                </div>
-                <div style={{ ...meterTrackStyle, margin: '0.4rem 0' }}>
-                  <div style={{ ...meterFillStyle, width: `${learning.total > 0 ? Math.round((100 * learning.done) / learning.total) : 0}%` }} />
-                </div>
-                {learning.next_id && <div style={{ fontSize: '0.78rem', color: 'var(--tm-text-3)' }}>{t('myday.learning_next')}: {learning.next_id}</div>}
-              </>
-            ) : (
-              <div style={{ color: 'var(--tm-text-3)', fontSize: '0.82rem' }}>{t('myday.learning_empty')}</div>
-            )}
-            <button type="button" style={{ ...linkStyle, marginTop: '0.35rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }} onClick={() => navigate('/learning')}>
-              {t('myday.learning_open')} <ArrowRight size={13} />
-            </button>
-          </section>
-
-          <section style={cardStyle}>
-            <div style={sectionHeadStyle}>
-              <Calendar size={15} style={sectionIconStyle} />
-              {t('myday.metrics', { month: metrics?.month ?? '' })}
-            </div>
-            {metrics ? (
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <div style={tileStyle}>
-                  <div style={{ fontSize: '1.05rem', fontWeight: 600 }}>{metrics.runs}</div>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('myday.tile_runs')}</div>
-                </div>
-                <div style={tileStyle}>
-                  <div style={{ fontSize: '1.05rem', fontWeight: 600, color: metrics.failed_runs > 0 ? 'var(--tm-danger)' : undefined }}>
-                    {metrics.runs > 0 ? `${Math.max(0, Math.round((100 * (metrics.runs - metrics.failed_runs)) / metrics.runs))}%` : '—'}
-                  </div>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('myday.tile_success')}</div>
-                </div>
-                <div style={tileStyle}>
-                  <div style={{ fontSize: '1.05rem', fontWeight: 600 }}>{formatTokens(metrics.tokens)}</div>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('myday.tile_tokens')}</div>
-                </div>
-                <div style={tileStyle}>
-                  <div style={{ fontSize: '1.05rem', fontWeight: 600 }}>{formatCost(metrics.cost_usd)}</div>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('myday.tile_cost')}</div>
-                </div>
+        <section style={cardStyle}>
+          <div style={sectionHeadStyle}>
+            <Education size={15} style={sectionIconStyle} />
+            {t('myday.learning')}
+          </div>
+          {learning?.active ? (
+            <>
+              <div style={{ fontSize: '0.84rem' }}>
+                {t('myday.learning_progress', { done: String(learning.done), total: String(learning.total) })}
               </div>
-            ) : (
-              <div style={{ color: 'var(--tm-text-3)', fontSize: '0.82rem' }}>{t('common.loading')}</div>
-            )}
-          </section>
-        </div>
+              <div style={{ ...meterTrackStyle, margin: '0.4rem 0' }}>
+                <div style={{ ...meterFillStyle, width: `${learning.total > 0 ? Math.round((100 * learning.done) / learning.total) : 0}%` }} />
+              </div>
+              {learning.next_id && <div style={{ fontSize: '0.78rem', color: 'var(--tm-text-3)' }}>{t('myday.learning_next')}: {learning.next_id}</div>}
+            </>
+          ) : (
+            <div style={{ color: 'var(--tm-text-3)', fontSize: '0.82rem' }}>{t('myday.learning_empty')}</div>
+          )}
+          <button type="button" style={{ ...linkStyle, marginTop: '0.35rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }} onClick={() => navigate('/learning')}>
+            {t('myday.learning_open')} <ArrowRight size={13} />
+          </button>
+        </section>
+
+        <section style={cardStyle}>
+          <div style={sectionHeadStyle}>
+            <Calendar size={15} style={sectionIconStyle} />
+            {t('myday.metrics', { month: metrics?.month ?? '' })}
+          </div>
+          {metrics ? (
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div style={tileStyle}>
+                <div style={{ fontSize: '1.05rem', fontWeight: 600 }}>{metrics.runs}</div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('myday.tile_runs')}</div>
+              </div>
+              <div style={tileStyle}>
+                <div style={{ fontSize: '1.05rem', fontWeight: 600, color: metrics.failed_runs > 0 ? 'var(--tm-danger)' : undefined }}>
+                  {metrics.runs > 0 ? `${Math.max(0, Math.round((100 * (metrics.runs - metrics.failed_runs)) / metrics.runs))}%` : '—'}
+                </div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('myday.tile_success')}</div>
+              </div>
+              <div style={tileStyle}>
+                <div style={{ fontSize: '1.05rem', fontWeight: 600 }}>{formatTokens(metrics.tokens)}</div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('myday.tile_tokens')}</div>
+              </div>
+              <div style={tileStyle}>
+                <div style={{ fontSize: '1.05rem', fontWeight: 600 }}>{formatCost(metrics.cost_usd)}</div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('myday.tile_cost')}</div>
+              </div>
+            </div>
+          ) : (
+            <div style={{ color: 'var(--tm-text-3)', fontSize: '0.82rem' }}>{t('common.loading')}</div>
+          )}
+        </section>
       </div>
     </div>
   )

@@ -195,3 +195,125 @@ describe('DateInput', () => {
     expect(onChange).toHaveBeenLastCalledWith('2026-12-05T15:30')
   })
 })
+
+describe('DateInput picker', () => {
+  beforeEach(() => { localStorage.clear() })
+  afterEach(() => {
+    act(() => root?.unmount())
+    container?.remove()
+  })
+
+  const textInput = () => container.querySelector('input[type="text"]') as HTMLInputElement
+  const nativeInput = () => container.querySelector('input:not([type="text"])') as HTMLInputElement
+  const pickerButton = () => container.querySelector('[data-testid="date-picker"]') as HTMLButtonElement
+
+  // jsdom has no showPicker: install a spy on the instance the way a browser
+  // exposes it (HTMLInputElement.prototype), then restore.
+  function installShowPicker() {
+    const spy = vi.fn()
+    Object.defineProperty(HTMLInputElement.prototype, 'showPicker', { configurable: true, writable: true, value: spy })
+    return spy
+  }
+  function removeShowPicker() {
+    delete (HTMLInputElement.prototype as { showPicker?: unknown }).showPicker
+  }
+
+  it('the calendar button opens the platform picker on a hidden native input of the matching type', async () => {
+    const spy = installShowPicker()
+    mount('ru')
+    expect(nativeInput().type).toBe('date')
+    expect(nativeInput().tabIndex).toBe(-1)
+    await act(async () => { pickerButton().click() })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.instances[0]).toBe(nativeInput())
+    removeShowPicker()
+
+    act(() => root.unmount())
+    mount('ru', { withTime: true })
+    expect(nativeInput().type).toBe('datetime-local')
+    removeShowPicker()
+  })
+
+  it('the button does not steal focus from the text field (no premature blur-commit)', async () => {
+    const { onCommit } = mount('ru')
+    const input = textInput()
+    await type(input, '05.12.2026')
+    expect(onCommit).not.toHaveBeenCalled()
+    // mousedown on the button is prevented, like on a native date control's
+    // icon — only the click reaches the handler.
+    const btnDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    pickerButton().dispatchEvent(btnDown)
+    expect(btnDown.defaultPrevented).toBe(true)
+    await act(async () => { pickerButton().click() })
+    expect(onCommit).not.toHaveBeenCalled()
+  })
+
+  it('a pick in the native popup lands in the text field in the app locale and commits at once', async () => {
+    installShowPicker()
+    const { onChange, onCommit } = mount('ru')
+    const native = nativeInput()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(native, '2026-12-05')
+      native.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(textInput().value).toBe('05.12.2026')
+    expect(onChange).toHaveBeenLastCalledWith('2026-12-05')
+    expect(onCommit).toHaveBeenLastCalledWith('2026-12-05')
+    // The preview shows how it was understood.
+    const previewId = textInput().getAttribute('aria-describedby')
+    expect(previewId).toBeTruthy()
+    removeShowPicker()
+  })
+
+  it('withTime: the pick carries the clock (datetime-local contract)', async () => {
+    installShowPicker()
+    const { onChange } = mount('en', { withTime: true })
+    const native = nativeInput()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(native, '2026-12-05T15:30')
+      native.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(textInput().value).toBe('05/12/2026 15:30')
+    expect(onChange).toHaveBeenLastCalledWith('2026-12-05T15:30')
+    removeShowPicker()
+  })
+
+  it('without showPicker the button still works (focus fallback, no throw)', async () => {
+    removeShowPicker()
+    mount('ru')
+    const native = nativeInput()
+    const focus = vi.spyOn(native, 'focus')
+    await act(async () => { pickerButton().click() })
+    expect(focus).toHaveBeenCalled()
+    expect(textInput().value).toBe('')
+  })
+
+  it('showPicker throwing (NotAllowedError) falls back to focus instead of crashing', async () => {
+    Object.defineProperty(HTMLInputElement.prototype, 'showPicker', {
+      configurable: true, writable: true,
+      value: function (this: HTMLInputElement) { throw new DOMException('not allowed', 'NotAllowedError') },
+    })
+    mount('ru')
+    const focus = vi.spyOn(nativeInput(), 'focus')
+    await act(async () => { pickerButton().click() })
+    expect(focus).toHaveBeenCalledTimes(1)
+    removeShowPicker()
+  })
+
+  it('the native input mirrors the parsed text so the picker opens on the typed day', async () => {
+    mount('ru')
+    await type(textInput(), '05.12.2026')
+    expect(nativeInput().value).toBe('2026-12-05')
+  })
+
+  it('disabled: the button is disabled and opens nothing', async () => {
+    const spy = installShowPicker()
+    mount('ru', { disabled: true })
+    expect(pickerButton().disabled).toBe(true)
+    await act(async () => { pickerButton().click() })
+    expect(spy).not.toHaveBeenCalled()
+    removeShowPicker()
+  })
+})

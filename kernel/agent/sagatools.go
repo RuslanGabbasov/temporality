@@ -413,9 +413,9 @@ func (p *sagaProjection) list() []sagaSummary {
 // SagaBrief is the id/title/goal line of one live saga, for readers outside
 // this package (the Work OS supervisor shows them to the model as context).
 type SagaBrief struct {
-	ID    string
-	Title string
-	Goal  string
+	ID    string `json:"saga_id"`
+	Title string `json:"title"`
+	Goal  string `json:"goal,omitempty"`
 }
 
 // LiveSagas is the read side of the saga projection for other packages: the

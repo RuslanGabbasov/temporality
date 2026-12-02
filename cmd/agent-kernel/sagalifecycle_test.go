@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/observation"
 )
 
@@ -95,13 +96,46 @@ func startFakeSagaJournal(t *testing.T) *fakeSagaJournal {
 
 // newSagaLifecycleServer mounts the saga router the way main wires it: real
 // RBAC gate, capture outbox and a fake journal behind its real HTTP shape.
+// The saga lister is a static fake (the kernel's LiveSagas fold is tested in
+// kernel/agent); a test can swap it through `listSagas`.
 func newSagaLifecycleServer(t *testing.T, outbox sagaLifecycleOutbox, journal *fakeSagaJournal) *httptest.Server {
+	t.Helper()
+	return newSagaLifecycleServerWithLister(t, outbox, journal, staticSagaLister("p", agent.SagaBrief{ID: "saga-smeta-1", Title: "Смета на разработку", Goal: "согласовать"}))
+}
+
+func newSagaLifecycleServerWithLister(t *testing.T, outbox sagaLifecycleOutbox, journal *fakeSagaJournal, listSagas sagaLister) *httptest.Server {
 	t.Helper()
 	gate, err := controlplane.NewGate("readertoken:reader:reader:*\nwritertoken:writer:writer:*\nadmintoken:admin:admin:*")
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	RegisterSagaRoutes(mux, gate, outbox, journal.url)
+	RegisterSagaRoutes(mux, gate, outbox, journal.url, listSagas)
 	return httptest.NewServer(gate.Authenticate(mux))
+}
+
+// staticSagaLister answers with the given sagas for one project and nothing
+// for the others, recording the projects it was asked for.
+func staticSagaLister(project string, sagas ...agent.SagaBrief) sagaLister {
+	return func(_ context.Context, asked string) ([]agent.SagaBrief, error) {
+		if asked != project {
+			return []agent.SagaBrief{}, nil
+		}
+		return sagas, nil
+	}
+}
+
+func sagaGet(t *testing.T, server *httptest.Server, token, path string) (int, string) {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
+	require.NoError(t, err)
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := server.Client().Do(request)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	raw, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	return response.StatusCode, string(raw)
 }
 
 func sagaPost(t *testing.T, server *httptest.Server, token, path, body string) (int, string) {
@@ -224,7 +258,7 @@ func TestTaskSagaBindAndDetach(t *testing.T) {
 	require.Equal(t, 404, status)
 }
 
-// Reader tokens cannot rewrite accounting: every route is writer-only.
+// Reader tokens cannot rewrite accounting: every mutation is writer-only.
 func TestSagaRoutesReaderForbidden(t *testing.T) {
 	outbox := &captureArtifactOutbox{}
 	server := newSagaLifecycleServer(t, outbox, startFakeSagaJournal(t))
@@ -250,7 +284,43 @@ func TestSagaRoutesRequireProject(t *testing.T) {
 
 	status, _ := sagaPost(t, server, "writertoken", "/v1/workspace/sagas", `{"title":"X"}`)
 	require.Equal(t, 400, status)
+	status, _ = sagaGet(t, server, "writertoken", "/v1/workspace/sagas")
+	require.Equal(t, 400, status)
 	require.Zero(t, len(outbox.events))
+}
+
+// GET /v1/workspace/sagas is the task editor's suggester feed: a reader may
+// list the live sagas (id + title + goal, JSON-tagged), and nothing is emitted.
+func TestSagaListForReaders(t *testing.T) {
+	outbox := &captureArtifactOutbox{}
+	server := newSagaLifecycleServer(t, outbox, startFakeSagaJournal(t))
+	defer server.Close()
+
+	status, body := sagaGet(t, server, "readertoken", "/v1/workspace/sagas?project=p")
+	require.Equal(t, 200, status, body)
+	require.JSONEq(t, `{"project":"p","sagas":[{"saga_id":"saga-smeta-1","title":"Смета на разработку","goal":"согласовать"}]}`, body)
+	require.Zero(t, len(outbox.events))
+
+	// Another project is simply empty — no cross-project leak, no error.
+	status, body = sagaGet(t, server, "readertoken", "/v1/workspace/sagas?project=other")
+	require.Equal(t, 200, status, body)
+	require.JSONEq(t, `{"project":"other","sagas":[]}`, body)
+
+	// No token: the gate answers before the handler runs.
+	status, _ = sagaGet(t, server, "", "/v1/workspace/sagas?project=p")
+	require.Equal(t, 401, status)
+}
+
+// A journal failure is a 502, not an empty list: an empty answer would make
+// the suggester silently offer nothing for a project that has sagas.
+func TestSagaListJournalFailureIs502(t *testing.T) {
+	server := newSagaLifecycleServerWithLister(t, &captureArtifactOutbox{}, startFakeSagaJournal(t),
+		func(context.Context, string) ([]agent.SagaBrief, error) { return nil, errors.New("journal down") })
+	defer server.Close()
+
+	status, body := sagaGet(t, server, "readertoken", "/v1/workspace/sagas?project=p")
+	require.Equal(t, 502, status, body)
+	require.Contains(t, body, "journal down")
 }
 
 // A deleted saga is gone: the tombstone retracts its registration in every

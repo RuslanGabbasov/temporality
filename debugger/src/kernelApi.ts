@@ -1298,6 +1298,19 @@ export function projectBudget(project: string, opts?: { refresh?: '1' }): Promis
 }
 
 // ── Manual saga management (docs/sagas.md §8) ──────────────────────────────────
+
+/** One live saga as the task editor's suggester sees it (GET /v1/workspace/sagas). */
+export interface WorkSaga {
+  saga_id: string
+  title: string
+  goal?: string
+}
+
+/** Live sagas of a project (reader access) — the same fold the agent's
+ *  saga_list tool renders. Feeds the saga suggester in the task editor. */
+export function listSagas(project: string): Promise<{ sagas: WorkSaga[]; project: string }> {
+  return request(`/v1/workspace/sagas?project=${encodeURIComponent(project)}`)
+}
 // Event-sourced on the server: these calls only emit journal events, the
 // projection (rename/merge/detach replay) happens on read.
 
