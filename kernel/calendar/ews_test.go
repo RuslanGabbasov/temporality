@@ -34,7 +34,7 @@ func cannedCalendarItem(uid, subject, start, end, allDay, fbt, calType, location
 
 func cannedFindItemResponse(items string, includesLast string) string {
 	return `<?xml version="1.0" encoding="utf-8"?>
-<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
 <soap:Body>
 <m:FindItemResponse>
 <m:ResponseMessages>
@@ -126,7 +126,7 @@ func ntlmType2Challenge(target string) []byte {
 	name := utf16.Encode([]rune(target))
 	nameBytes := make([]byte, len(name)*2)
 	for i, u := range name {
-			binary.LittleEndian.PutUint16(nameBytes[i*2:], u)
+		binary.LittleEndian.PutUint16(nameBytes[i*2:], u)
 	}
 	const flags = 0x00000001 // NTLMSSP_NEGOTIATE_UNICODE
 	buf := make([]byte, 48, 48+len(nameBytes))
@@ -273,11 +273,16 @@ func TestEWSFetchBasic(t *testing.T) {
 	if gotPath != "/EWS/Exchange.asmx" {
 		t.Errorf("path = %q, want /EWS/Exchange.asmx", gotPath)
 	}
-	if !strings.Contains(gotCT, "application/soap+xml") {
-		t.Errorf("Content-Type = %q, want SOAP 1.2", gotCT)
+	// EWS is SOAP 1.1 only: an application/soap+xml request is answered with
+	// HTTP 415 after a successful logon.
+	if !strings.HasPrefix(gotCT, "text/xml") {
+		t.Errorf("Content-Type = %q, want text/xml (SOAP 1.1)", gotCT)
 	}
 	if !strings.Contains(gotAction, "FindItem") {
 		t.Errorf("SOAPAction = %q, want FindItem", gotAction)
+	}
+	if !strings.Contains(gotBody, `<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"`) {
+		t.Errorf("request is not a SOAP 1.1 envelope:\n%s", gotBody)
 	}
 	if user, pass, ok := parseBasicAuthForTest(gotAuth); !ok || user != `CORP\alice` || pass != "s3cret" {
 		t.Errorf("Authorization = %q, want Basic for CORP\\alice", gotAuth)
@@ -474,6 +479,32 @@ func TestEWSFaultAndHTTPErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "ErrorInvalidRequest") ||
 			!strings.Contains(err.Error(), "The specified request is invalid.") {
 			t.Fatalf("want SOAP fault error, got %v", err)
+		}
+	})
+
+	t.Run("soap11-fault", func(t *testing.T) {
+		// What Exchange answers to a SOAP 1.1 request it dislikes (HTTP 500):
+		// the 1.1 fault layout — faultcode/faultstring/detail, no Code/Reason.
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:e="http://schemas.microsoft.com/exchange/services/2006/types">
+<soap:Body><soap:Fault>
+<faultcode>soap:Client</faultcode>
+<faultstring>The request failed schema validation.</faultstring>
+<detail><e:ResponseCode>ErrorSchemaValidation</e:ResponseCode><e:Message>The request failed schema validation: location.</e:Message></detail>
+</soap:Fault></soap:Body></soap:Envelope>`))
+		}))
+		defer srv.Close()
+
+		p, err := New(Config{Provider: "ews", URL: srv.URL})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		_, err = p.Fetch(context.Background(), icsWindowFrom, icsWindowTo)
+		if err == nil || !strings.Contains(err.Error(), "ErrorSchemaValidation") ||
+			!strings.Contains(err.Error(), "schema validation") {
+			t.Fatalf("want SOAP 1.1 fault error, got %v", err)
 		}
 	})
 

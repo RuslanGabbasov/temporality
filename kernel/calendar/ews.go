@@ -1,8 +1,11 @@
 package calendar
 
-// Exchange Web Services provider: SOAP 1.2 FindItem with a CalendarView
+// Exchange Web Services provider: SOAP 1.1 FindItem with a CalendarView
 // (UTC [from, to)) — Exchange expands recurrences server-side, so items map
-// 1:1 to concrete occurrences. Auth: HTTP Basic for on-prem Exchange, NTLM
+// 1:1 to concrete occurrences. EWS speaks SOAP 1.1 only: an
+// application/soap+xml request is answered with HTTP 415 «…was not the expected
+// type 'text/xml'» — after a successful logon, so it looks like an auth
+// problem when the two bugs stack. Auth: HTTP Basic for on-prem Exchange, NTLM
 // (Negotiate) for on-prem Exchange in an Active Directory domain — the
 // «DOMAIN\\user» login; Basic is typically disabled there — or OAuth2 client
 // credentials for M365 (token cached in memory until ~2 min before expiry).
@@ -34,7 +37,7 @@ import (
 )
 
 const (
-	ewsSOAPNS  = "http://www.w3.org/2003/05/soap-envelope"
+	ewsSOAPNS  = "http://schemas.xmlsoap.org/soap/envelope/" // SOAP 1.1 — EWS rejects SOAP 1.2 with HTTP 415
 	ewsMsgNS   = "http://schemas.microsoft.com/exchange/services/2006/messages"
 	ewsTypesNS = "http://schemas.microsoft.com/exchange/services/2006/types"
 
@@ -203,7 +206,7 @@ func (p *ewsProvider) findItems(ctx context.Context, from, to time.Time) (items 
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Content-Type", `application/soap+xml; charset=utf-8`)
+		req.Header.Set("Content-Type", "text/xml; charset=utf-8")
 		req.Header.Set("SOAPAction", `"http://schemas.microsoft.com/exchange/services/2006/messages/FindItem"`)
 		if err := p.authorize(ctx, req); err != nil {
 			return nil, err
@@ -261,11 +264,11 @@ func (p *ewsProvider) authorize(ctx context.Context, req *http.Request) error {
 }
 
 // ---------------------------------------------------------------------------
-// SOAP 1.2 request
+// SOAP 1.1 request
 
 type ewsEnvelope struct {
-	XMLName xml.Name `xml:"http://www.w3.org/2003/05/soap-envelope Envelope"`
-	Body    ewsBody  `xml:"http://www.w3.org/2003/05/soap-envelope Body"`
+	XMLName xml.Name `xml:"http://schemas.xmlsoap.org/soap/envelope/ Envelope"`
+	Body    ewsBody  `xml:"http://schemas.xmlsoap.org/soap/envelope/ Body"`
 }
 
 type ewsBody struct {
@@ -413,13 +416,21 @@ type ewsFault struct {
 	Reason *struct {
 		Text string `xml:"Text"`
 	} `xml:"Reason"`
-	Detail *struct {
-		ResponseCode string `xml:"ResponseCode"`
-		MessageText  string `xml:"MessageText"`
-	} `xml:"Detail"`
+	// Fault detail in both shapes: SOAP 1.2 <soap:Detail> and the SOAP 1.1
+	// <detail> (lower-case in the spec). encoding/xml matches the local name
+	// case-sensitively, so one field cannot cover both.
+	Detail   *ewsFaultDetail `xml:"Detail"`
+	Detail11 *ewsFaultDetail `xml:"detail"`
 	// SOAP 1.1 fallbacks.
 	FaultCode   string `xml:"faultcode"`
 	FaultString string `xml:"faultstring"`
+}
+
+type ewsFaultDetail struct {
+	ResponseCode string `xml:"ResponseCode"`
+	MessageText  string `xml:"MessageText"`
+	// SOAP 1.1 faults carry e:Message instead of MessageText.
+	Message string `xml:"Message"`
 }
 
 func parseFindItemResponse(body []byte) (items []ewsCalendarItem, truncated bool, err error) {
@@ -477,12 +488,19 @@ func parseSOAPFault(body []byte) error {
 			code += "/" + f.Code.Subcode.Value
 		}
 	}
-	if f.Detail != nil {
-		if f.Detail.ResponseCode != "" {
-			code += " " + f.Detail.ResponseCode
+	detail := f.Detail
+	if detail == nil {
+		// Same payload, different SOAP version: fold the 1.1 detail into one shape.
+		detail = f.Detail11
+	}
+	if detail != nil {
+		if detail.ResponseCode != "" {
+			code += " " + detail.ResponseCode
 		}
-		if f.Detail.MessageText != "" {
-			reason = f.Detail.MessageText
+		if detail.MessageText != "" {
+			reason = detail.MessageText
+		} else if detail.Message != "" {
+			reason = detail.Message
 		}
 	}
 	if reason == "" {
