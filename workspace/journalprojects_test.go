@@ -64,7 +64,17 @@ func TestJournalProjectIDsRefreshAfterTTL(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, refreshed, project)
 
-	_, err = store.pool.Exec(ctx, `DELETE FROM observation_events WHERE source_id='cache-test' AND project_id=$1`, project)
+	// observation_events is append-only (trigger rejects DELETE); the only
+	// legal way out is the retention sweeper's session GUC on the ONE
+	// connection that runs the DELETE, reset before it goes back to the pool
+	// so the escape hatch never leaks to another caller.
+	conn, err := store.pool.Acquire(ctx)
+	require.NoError(t, err)
+	defer conn.Release()
+	_, err = conn.Exec(ctx, `SET temporality.retention_sweep = 'on'`)
+	require.NoError(t, err)
+	defer conn.Exec(ctx, `RESET temporality.retention_sweep`) //nolint:errcheck // best effort; the session ends anyway
+	_, err = conn.Exec(ctx, `DELETE FROM observation_events WHERE source_id='cache-test' AND project_id=$1`, project)
 	require.NoError(t, err)
 }
 

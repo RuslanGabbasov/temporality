@@ -445,15 +445,15 @@ Backlog доставки чист: 718 MB — целиком audit-хвост de
 
 | # | Статус | Что | Где | Ожидаемый эффект |
 |---|---|---|---|---|
-| 1 | ✅ код, тесты | `ListAllProjects`: TTL-кеш (30 s) journal-only проектов вместо `SELECT DISTINCT` на каждый вызов | `workspace/store.go` | −83% времени БД (469 ms × 88 K вызов); один Seq Scan / 30 s вместо ~1 000 |
+| 1 | ✅ код, тесты, **live-БД** | `ListAllProjects`: TTL-кеш (30 s) journal-only проектов вместо `SELECT DISTINCT` на каждый вызов | `workspace/store.go` | −83% времени БД (469 ms × 88 K вызов); один Seq Scan / 30 s вместо ~1 000 |
 | 2 | ❌ **отменён** | Индекс под projection scan / skip scan | — | опровергнут стендом (9.3 в–д); вместо него шаг 2a |
 | 2a | ✅ код, тесты, **стенд** | `work_mem = 64MB` на сессиях journal-пула через `pgxpool.RuntimeParams` | `observation/postgres/store.go` `Open` | **−100 MB записи на диск на каждый replay проекции** (подтверждено: external merge → quicksort in-memory)
 | 3 | ✅ код, тесты | Debounce инвалидации кеша проекции для hint-телеметрии | `observation/httpapi/server.go` | ~70% recompute-цикла проекции на активном проекте |
-| 4 | ✅ код, тесты, ⏳ стенд | `bytea` (little-endian float32) вместо JSONB для векторов; миграция in-place при boot, legacy-строки читаются | `observation/postgres/store.go`, `migrations/observation_events.up.sql`, `…_bytea.down.sql` | −1.8 s JSON-decode на каждый `ListKnowledgeEmbeddings`; 41 MB → 23 MB на corpus |
+| 4 | ✅ код, тесты, **live-БД** | `bytea` (little-endian float32) вместо JSONB для векторов; миграция in-place при boot, legacy-строки читаются. **На первой же выкатке журнал уходит в crash-loop — баг миграции, починен (9.5)** | `observation/postgres/store.go`, `migrations/observation_events.up.sql`, `…_bytea.down.sql` | −1.8 s JSON-decode на каждый `ListKnowledgeEmbeddings`; 41 MB → 23 MB на corpus |
 | 5 | ✅ код, тесты, ⏳ стенд | Непагинированный `ProjectionEvents` (один запрос на фильтр) вместо постраничного `loadEvents` в проекции знаний | `observation/store.go`, `observation/postgres/store.go`, `observation/memory/store.go`, `observation/httpapi/server.go` | cold projection `omni`: 8.8 s → ~1–2 s (пейджинг был ~90%: ~190 страниц × до 4 проходов; один проход тех же строк — 0.5 s) |
-| 6 | ✅ код, тесты, ⏳ стенд | Общий `http.Transport` (`internal/httpx`), явный конфиг `pgxpool` (`internal/pgpool`), min-heap top-K в `knowledge_embeddings.go`; outbox cleanup уже был в коде — диагностика на стенде (9.6) | `kernel/agent/activities.go`, `kernel/outbox/store.go`, `kernel/quota/quota.go`, `workspace/store.go`, `observation/postgres/store.go` | `MaxIdleConnsPerHost` 2 → 32 (нет TCP/TLS-handshake на каждый вызов сверх 2-х параллельных); до 4×8 = 32 → суммарно ≤ 48 коннектов с лимитом на пул; `statement_timeout` 120 s как страховка; neighbors O(N²) → O(N log K) |
+| 6 | ✅ код, тесты, **live-БД** | Общий `http.Transport` (`internal/httpx`), явный конфиг `pgxpool` (`internal/pgpool`), min-heap top-K в `knowledge_embeddings.go`; outbox cleanup уже был в коде — диагностика на стенде (9.6) | `kernel/agent/activities.go`, `kernel/outbox/store.go`, `kernel/quota/quota.go`, `workspace/store.go`, `observation/postgres/store.go` | `MaxIdleConnsPerHost` 2 → 32 (нет TCP/TLS-handshake на каждый вызов сверх 2-х параллельных); до 4×8 = 32 → суммарно ≤ 48 коннектов с лимитом на пул; `statement_timeout` 120 s как страховка; neighbors O(N²) → O(N log K) |
 | 7 | ⏳ вне области | `React.lazy` + `manualChunks` | `debugger/` | 3.8 MB main chunk → route-split |
-| 8 | ✅ код, тесты, ⏳ стенд | Дроп точного дубликата `observation_events_project_time_idx` (219 MB, `idx_scan = 0`); baseline больше его не строит | `migrations/observation_events_dead_indexes.up.sql`, `observation_events.up.sql` | −219 MB индексов, −1 запись на INSERT; мёртвые-но-недоказанные (`knowledge_id`, `scope_*`) **оставлены** (9.7) |
+| 8 | ✅ код, тесты, **стенд** | Дроп точного дубликата `observation_events_project_time_idx` (219 MB, `idx_scan = 0`); baseline больше его не строит. **Применён на стенде** (подтверждено: индекса в `pg_stat_user_indexes` нет) | `migrations/observation_events_dead_indexes.up.sql`, `observation_events.up.sql` | −219 MB индексов, −1 запись на INSERT; мёртвые-но-недоказанные (`knowledge_id`, `scope_*`) **оставлены** (9.7) |
 
 ### 9.1. Шаг 3 — чем реализация отличается от плана
 
@@ -734,6 +734,28 @@ binary не читает bytea-строки (skip → пустые вектор�
 Tests: `vector_codec_test.go` (round-trip bit-exact, specials NaN/Inf, layout, legacy JSON,
 `[`-байт fallback, corrupt-строки); `embedding_bytea_live_test.go` (legacy-схема → `Migrate` →
 тип/NOT NULL/векторы/corrupt удалён/idempotentность/запись после миграции; скип без БД).
+
+**Дефект, пойманный первой выкаткой на стенд (2026-12-02).** Журнал ушёл в crash-loop:
+`journal migration knowledge_embedding bytea: ERROR: syntax error at or near "RENAME"
+(SQLSTATE 42601)` — 7 секунд после старта, каждый рестарт заново. Финальный `ALTER TABLE` был
+одним statement'ом с тремя действиями: `DROP COLUMN embedding, RENAME COLUMN embedding_bytea
+TO embedding, ALTER COLUMN embedding SET NOT NULL`. PostgreSQL резолвит все имена колонок
+multi-action `ALTER TABLE` **до** выполнения любого из действий — третье действие смотрит на
+отсутствующую ещё `embedding` (и на дропаемую jsonb), и парсер падает на `RENAME`. Миграция
+честно откатывалась: на стенде `n_tup_del = 0`, колонка осталась jsonb, 15 320 строк целы
+(виден только `n_tup_upd = 153 200` = 10 рестартов × полный прогон батчей). Фикс — три
+отдельных `Exec` в той же транзакции (атомарность не меняется). Живой тест
+`TestKnowledgeEmbeddingByteaMigrationLive` ловил бы это, но **всегда скипался**: до этого дня
+локального Postgres не было. Воспроизведено и проверено на `postgres:17` с legacy-таблицей
+15 320 × 384-d JSON: `jsonb → bytea`, все строки на месте, 2.8 s; повторный `Migrate` — no-op.
+
+**Попутно поймано live-прогоном (не продукт, тест):** уборка `TestJournalProjectIDsRefreshAfterTTL`
+делала `DELETE FROM observation_events` мимо append-only-триггера (P0001) — тест из шага 1
+тоже никогда не бежал на БД. Уборка переведена на retention-GUC на одном соединении.
+
+**Правило, которое стоило выучить раньше:** live-тесты, которые скипаются без БД, — это не
+тесты. Каждая миграция и каждый `Open` должны хотя бы раз выполниться против настоящего
+Postgres до выкатки; на этой машине теперь есть Docker → `postgres:17` поднимается за 5 s.
 
 ### 9.6. Шаг 6 — пулы, транспорт, heap, outbox: что сделано и где границы
 

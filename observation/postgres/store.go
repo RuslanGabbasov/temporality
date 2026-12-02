@@ -695,11 +695,22 @@ func (s *Store) migrateKnowledgeEmbeddingBytea(ctx context.Context) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM observation_knowledge_embedding WHERE embedding_bytea IS NULL`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `ALTER TABLE observation_knowledge_embedding
-		DROP COLUMN embedding,
-		RENAME COLUMN embedding_bytea TO embedding,
-		ALTER COLUMN embedding SET NOT NULL`); err != nil {
-		return err
+	// Three statements, not one: PostgreSQL resolves every column name in a
+	// multi-action ALTER TABLE before executing any of them, so
+	// `ALTER COLUMN embedding SET NOT NULL` cannot name the column that
+	// `RENAME COLUMN embedding_bytea TO embedding` produces in the same
+	// statement — it resolves to the dropped jsonb column and the parse fails
+	// (42601 syntax error at or near "RENAME"; the stand's journal crash-looped
+	// on this after rewriting every row, 10 restarts × 15 K updates). Same
+	// transaction, so the atomicity guarantee below is unchanged.
+	for _, stmt := range []string{
+		`ALTER TABLE observation_knowledge_embedding DROP COLUMN embedding`,
+		`ALTER TABLE observation_knowledge_embedding RENAME COLUMN embedding_bytea TO embedding`,
+		`ALTER TABLE observation_knowledge_embedding ALTER COLUMN embedding SET NOT NULL`,
+	} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }
