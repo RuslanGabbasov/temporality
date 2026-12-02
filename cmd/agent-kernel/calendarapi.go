@@ -445,8 +445,16 @@ func (r *calendarRoutes) testCalendar(ctx context.Context, cal *workspace.Worksp
 		// The most common EWS misconfiguration: an on-prem Exchange in an AD
 		// domain (login «DOMAIN\\user») answers 401 to Basic because only
 		// NTLM/Negotiate is enabled for EWS. Name the fix, not just the symptom.
-		if cfg.Provider == workspace.CalendarProviderEWS && cfg.AuthKind == workspace.CalendarAuthBasic && strings.Contains(strings.ToLower(err.Error()), "401") {
-			msg += " — сервер не принимает Basic: для доменного логина (DOMAIN\\user) выберите авторизацию NTLM"
+		if cfg.Provider == workspace.CalendarProviderEWS && strings.Contains(strings.ToLower(err.Error()), "401") {
+			switch cfg.AuthKind {
+			case workspace.CalendarAuthBasic:
+				msg += " — сервер не принимает Basic: для доменного логина (DOMAIN\\user) выберите авторизацию NTLM"
+			case workspace.CalendarAuthNTLM:
+				// go-ntlmssp folds every internal handshake failure into the server's
+				// bare 401, so a wrong password and an unresolvable domain look the
+				// same from here. The domain part of the login is the usual culprit.
+				msg += " — NTLM отклонил вход. Проверьте домен в логине (DOMAIN\\user): это домен AD сервера Exchange, он может отличаться от домена входа ADFS; попробуйте также UPN (user@домен). Не пробуйте много раз подряд — учётку заблокирует AD"
+			}
 		}
 		return msg, 0, false
 	}

@@ -17,6 +17,7 @@ package calendar
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -108,7 +109,7 @@ func newEWSProvider(cfg Config) (Provider, error) {
 		// Basic unless the server asks and AllowBasicAuth is on), buffers the
 		// SOAP body and runs the Type1/Type2/Type3 handshake itself. The
 		// "DOMAIN\\user" form is split into user + domain by the library.
-		p.client.Transport = ntlmssp.Negotiator{}
+		p.client.Transport = ntlmssp.Negotiator{RoundTripper: ewsNTLMTransport()}
 	}
 	if kind == "oauth2" {
 		if strings.TrimSpace(cfg.OAuthTenant) == "" || cfg.OAuthClientID == "" {
@@ -117,6 +118,30 @@ func newEWSProvider(cfg Config) (Provider, error) {
 		p.tokenURL = ewsTokenEndpoint(strings.TrimSpace(cfg.OAuthTenant))
 	}
 	return p, nil
+}
+
+// ewsNTLMTransport is the default transport with HTTP/2 switched off.
+//
+// NTLM is a connection-bound handshake: the server keeps the half-done
+// negotiation per TCP connection, so Type 3 must arrive on the very
+// connection that carried Type 2. Over HTTP/2 every request is a new stream
+// and a front-end that speaks h2 to the client and HTTP/1.1 to Exchange
+// (mail.directum.ru: IIS 8.5 behind an h2 terminator) may route them to
+// different backends — the NTLM state is lost and every attempt ends in 401,
+// indistinguishable from a wrong password. Browsers and curl --ntlm insist on
+// HTTP/1.1 for the same reason.
+//
+// Disabling h2 on a Clone of http.DefaultTransport takes two steps: the clone
+// already carries "h2" in TLSClientConfig.NextProtos, and an empty
+// TLSNextProto only removes the h2 handler, not the ALPN offer. Left as is, the
+// client negotiates h2 over ALPN and then writes HTTP/1.1 into an h2
+// connection — the server closes it and the caller sees a bare "EOF".
+func ewsNTLMTransport() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ForceAttemptHTTP2 = false
+	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	tr.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	return tr
 }
 
 // ewsTokenEndpoint builds the OAuth2 v2 token endpoint for a tenant.

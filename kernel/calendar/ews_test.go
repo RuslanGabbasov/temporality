@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	"github.com/Azure/go-ntlmssp"
 )
 
 func cannedCalendarItem(uid, subject, start, end, allDay, fbt, calType, location string) string {
@@ -146,6 +148,94 @@ func putVarField(b []byte, n int, offset uint32) {
 func TestEWSNTLMRefusesEmptyUsername(t *testing.T) {
 	if _, err := New(Config{Provider: "ews", URL: "https://mail.example.com/EWS/Exchange.asmx", AuthKind: "ntlm"}); err == nil {
 		t.Fatal("ntlm without a username must fail at New")
+	}
+}
+
+// NTLM needs HTTP/1.1 end to end. Both halves matter: the Clone of the default
+// transport still advertises h2 via ALPN, and dropping only the h2 handler
+// makes the client write HTTP/1.1 into an h2 connection (EOF on the wire).
+func TestEWSNTLMTransportDisablesHTTP2(t *testing.T) {
+	tr := ewsNTLMTransport()
+	if tr.ForceAttemptHTTP2 {
+		t.Error("ForceAttemptHTTP2 must be off")
+	}
+	if _, ok := tr.TLSNextProto["h2"]; ok {
+		t.Error("TLSNextProto must not have an h2 handler")
+	}
+	for _, p := range tr.TLSClientConfig.NextProtos {
+		if p == "h2" {
+			t.Fatalf("ALPN still offers h2: %v", tr.TLSClientConfig.NextProtos)
+		}
+	}
+	// The provider must actually use it, not a bare Negotiator.
+	p, err := New(Config{Provider: "ews", URL: "https://mail.example.com/EWS/Exchange.asmx", AuthKind: "ntlm", Username: `DOM\u`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	neg, ok := p.(*ewsProvider).client.Transport.(ntlmssp.Negotiator)
+	if !ok {
+		t.Fatalf("transport is %T, want ntlmssp.Negotiator", p.(*ewsProvider).client.Transport)
+	}
+	if _, ok := neg.RoundTripper.(*http.Transport); !ok {
+		t.Fatalf("Negotiator.RoundTripper is %T, want *http.Transport — nil falls back to h2-enabled http.DefaultTransport", neg.RoundTripper)
+	}
+	if neg.AllowBasicAuth {
+		t.Error("Basic must stay off: the password must not be sent in clear")
+	}
+}
+
+// An h2-capable front end (what mail.directum.ru is) must see the whole NTLM
+// handshake over HTTP/1.1 — the server binds the negotiation to the connection.
+func TestEWSNTLMHandshakeForcesHTTP11(t *testing.T) {
+	challenge := ntlmType2Challenge("DIRECTUM")
+	var mu sync.Mutex
+	var protos []string
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		protos = append(protos, r.Proto)
+		mu.Unlock()
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "NTLM ") {
+			w.Header().Set("WWW-Authenticate", "NTLM")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(r.Header.Get("Authorization"), "NTLM "))
+		if err != nil || len(raw) < 12 {
+			http.Error(w, "bad ntlm", http.StatusBadRequest)
+			return
+		}
+		if binary.LittleEndian.Uint32(raw[8:12]) == 1 { // Type 1 → challenge
+			w.Header().Set("WWW-Authenticate", "NTLM "+base64.StdEncoding.EncodeToString(challenge))
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = w.Write([]byte(emptyFindItemResponse()))
+	}))
+	srv.EnableHTTP2 = true // the server WOULD speak h2 if the client offered it
+	srv.StartTLS()
+	defer srv.Close()
+
+	p, err := New(Config{Provider: "ews", URL: srv.URL, AuthKind: "ntlm", Username: `DIRECTUM\gabbasov_ri`, Password: "s3cret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Trust the self-signed test certificate; the h2 settings stay untouched.
+	neg := p.(*ewsProvider).client.Transport.(ntlmssp.Negotiator)
+	neg.RoundTripper.(*http.Transport).TLSClientConfig.RootCAs = srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+
+	if _, err := p.Fetch(context.Background(), icsWindowFrom, icsWindowTo); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(protos) != 3 {
+		t.Fatalf("requests seen = %d (%v), want 3 (anon, negotiate, authenticate)", len(protos), protos)
+	}
+	for _, pr := range protos {
+		if pr != "HTTP/1.1" {
+			t.Fatalf("handshake ran over %s, want HTTP/1.1 only (%v)", pr, protos)
+		}
 	}
 }
 

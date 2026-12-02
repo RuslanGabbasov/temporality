@@ -603,16 +603,19 @@ func TestCalendarTestEndpoint(t *testing.T) {
 	require.Equal(t, 404, status)
 
 	// EWS + Basic + 401 is the on-prem AD-domain case (the server only takes
-	// NTLM): the message names the fix. Other providers/auths get the plain
-	// mapping — no misleading NTLM advice. The auth kind must also reach the
-	// provider factory as given (ntlm is not folded to basic on the way).
+	// NTLM): the message names the fix. EWS + NTLM + 401 looks the same for a
+	// wrong password and for a domain the DC cannot resolve (go-ntlmssp folds
+	// both into the bare 401), so the message points at the DOMAIN\\user
+	// domain. Other providers get the plain mapping — no misleading NTLM
+	// advice. The auth kind must also reach the provider factory as given
+	// (ntlm is not folded to basic on the way).
 	for _, tc := range []struct {
 		provider, authKind string
 		body               string
-		wantNTLMHint       bool
+		wantHint           string
 	}{
-		{provider: "ews", authKind: "basic", body: `{"provider":"ews","url":"https://mail.example.com/EWS/Exchange.asmx","username":"CORP\\ivan","password":"x","auth_kind":"basic"}`, wantNTLMHint: true},
-		{provider: "ews", authKind: "ntlm", body: `{"provider":"ews","url":"https://mail.example.com/EWS/Exchange.asmx","username":"CORP\\ivan","password":"x","auth_kind":"ntlm"}`},
+		{provider: "ews", authKind: "basic", body: `{"provider":"ews","url":"https://mail.example.com/EWS/Exchange.asmx","username":"CORP\\ivan","password":"x","auth_kind":"basic"}`, wantHint: "выберите авторизацию NTLM"},
+		{provider: "ews", authKind: "ntlm", body: `{"provider":"ews","url":"https://mail.example.com/EWS/Exchange.asmx","username":"CORP\\ivan","password":"x","auth_kind":"ntlm"}`, wantHint: "Проверьте домен в логине"},
 		{provider: "caldav", authKind: "basic", body: `{"provider":"caldav","url":"https://cal.example/dav","password":"x"}`},
 	} {
 		provider.mu.Lock()
@@ -623,10 +626,14 @@ func TestCalendarTestEndpoint(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(body), &result))
 		require.False(t, result.OK)
 		require.Contains(t, result.Message, "неверные учётные данные или нет доступа")
-		if tc.wantNTLMHint {
-			require.Contains(t, result.Message, "выберите авторизацию NTLM")
+		if tc.wantHint != "" {
+			require.Contains(t, result.Message, tc.wantHint)
 		} else {
 			require.NotContains(t, result.Message, "NTLM")
+		}
+		// Nothing suggests switching TO NTLM when it is already on.
+		if tc.authKind == "ntlm" {
+			require.NotContains(t, result.Message, "выберите авторизацию NTLM")
 		}
 		factory.mu.Lock()
 		require.Equal(t, tc.authKind, factory.configs[len(factory.configs)-1].AuthKind)
