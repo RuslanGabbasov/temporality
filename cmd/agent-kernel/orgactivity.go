@@ -29,18 +29,18 @@ import (
 )
 
 const (
-	orgActivityTick          = time.Minute
-	orgActivityLookback      = 24 * time.Hour
-	orgActivityPage          = 500
-	orgActivityMaxPages      = 40
-	orgActivitySlack         = time.Second
-	orgActivityGraceWindow   = 30 * time.Minute
-	orgActivityGraceEvery    = 10 // every Nth pass re-folds the grace window
-	orgConsumptionTick       = 2 * time.Minute
-	orgConsumptionLookback   = 15 * time.Minute
-	orgPruneTick             = time.Hour
-	orgFinishedRunRetention  = 7 * 24 * time.Hour
-	orgAttributionMaxDepth   = 4
+	orgActivityTick         = time.Minute
+	orgActivityLookback     = 24 * time.Hour
+	orgActivityPage         = 500
+	orgActivityMaxPages     = 40
+	orgActivitySlack        = time.Second
+	orgActivityGraceWindow  = 30 * time.Minute
+	orgActivityGraceEvery   = 10 // every Nth pass re-folds the grace window
+	orgConsumptionTick      = 2 * time.Minute
+	orgConsumptionLookback  = 15 * time.Minute
+	orgPruneTick            = time.Hour
+	orgFinishedRunRetention = 7 * 24 * time.Hour
+	orgAttributionMaxDepth  = 4
 )
 
 // orgActivityCategories maps journal event types to the §4.2 categories.
@@ -65,33 +65,33 @@ var orgActivityCategories = map[string]string{
 
 // orgActivityTypeGates keys each category to its §5 publish toggle.
 var orgActivityTypeGates = map[string]func(workspace.OrgActivitySettings) bool{
-	"run.started":          func(s workspace.OrgActivitySettings) bool { return s.PublishRunStarts },
-	"run.restarted":        func(s workspace.OrgActivitySettings) bool { return s.PublishRunStarts },
-	"run.completed":        func(s workspace.OrgActivitySettings) bool { return s.PublishRunCompletions },
-	"run.failed":           func(s workspace.OrgActivitySettings) bool { return s.PublishRunFailures },
-	"run.cancelled":        func(s workspace.OrgActivitySettings) bool { return s.PublishRunFailures },
-	"plan.started":         publishProgressGate,
-	"plan.completed":       publishProgressGate,
-	"plan.aborted":         publishProgressGate,
-	"plan.stopped":         publishProgressGate,
-	"delegation.started":   publishProgressGate,
-	"delegation.completed": publishProgressGate,
-	"delegation.failed":    publishProgressGate,
-	"plan.task.started":    publishProgressGate,
-	"plan.task.completed":  publishProgressGate,
-	"plan.task.failed":     publishProgressGate,
-	"plan.task.skipped":    publishProgressGate,
-	"saga.registered":      publishProgressGate,
-	"saga.attached":        publishProgressGate,
-	"saga.renamed":         publishProgressGate,
-	"saga.merged":          publishProgressGate,
-	"saga.deleted":         publishProgressGate,
-	"human.requested":      publishProgressGate,
-	"human.answered":       publishProgressGate,
-	"human.timed_out":      publishProgressGate,
-	"approval.requested":   publishProgressGate,
-	"approval.granted":     publishProgressGate,
-	"approval.rejected":    publishProgressGate,
+	"run.started":           func(s workspace.OrgActivitySettings) bool { return s.PublishRunStarts },
+	"run.restarted":         func(s workspace.OrgActivitySettings) bool { return s.PublishRunStarts },
+	"run.completed":         func(s workspace.OrgActivitySettings) bool { return s.PublishRunCompletions },
+	"run.failed":            func(s workspace.OrgActivitySettings) bool { return s.PublishRunFailures },
+	"run.cancelled":         func(s workspace.OrgActivitySettings) bool { return s.PublishRunFailures },
+	"plan.started":          publishProgressGate,
+	"plan.completed":        publishProgressGate,
+	"plan.aborted":          publishProgressGate,
+	"plan.stopped":          publishProgressGate,
+	"delegation.started":    publishProgressGate,
+	"delegation.completed":  publishProgressGate,
+	"delegation.failed":     publishProgressGate,
+	"plan.task.started":     publishProgressGate,
+	"plan.task.completed":   publishProgressGate,
+	"plan.task.failed":      publishProgressGate,
+	"plan.task.skipped":     publishProgressGate,
+	"saga.registered":       publishProgressGate,
+	"saga.attached":         publishProgressGate,
+	"saga.renamed":          publishProgressGate,
+	"saga.merged":           publishProgressGate,
+	"saga.deleted":          publishProgressGate,
+	"human.requested":       publishProgressGate,
+	"human.answered":        publishProgressGate,
+	"human.timed_out":       publishProgressGate,
+	"approval.requested":    publishProgressGate,
+	"approval.granted":      publishProgressGate,
+	"approval.rejected":     publishProgressGate,
 	"approval.auto_granted": publishProgressGate,
 }
 
@@ -513,6 +513,7 @@ func updateOrgActiveRun(ctx context.Context, deps *orgFoldDeps, event *observati
 	}
 	return nil
 }
+
 // resolveAttribution returns the launch-time org position for a run (or an
 // actor-scoped event), caching per pass. Resolution order: existing snapshot
 // → parent run → exec_context → user unit → project binding → root. The
@@ -647,7 +648,7 @@ func sweepOrgAwarenessConsumption(ctx context.Context, log *slog.Logger, ws *wor
 	cursor := ""
 	for page := 0; page < 10; page++ {
 		params := url.Values{
-			"type":  {"run.user_note"}, "order": {"asc"},
+			"type": {"run.user_note"}, "order": {"asc"},
 			"since": {since.Format(time.RFC3339Nano)}, "limit": {"500"},
 		}
 		if cursor != "" {

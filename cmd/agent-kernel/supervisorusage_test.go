@@ -92,7 +92,7 @@ func TestJournalSupervisorUsage(t *testing.T) {
 	}
 	event := llm.UsageEvent{
 		Model: "judge-model", Provider: "api.example.com",
-		Usage: llm.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+		Usage:     llm.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
 		LatencyMs: 42,
 	}
 	if err := journalSupervisorUsage(context.Background(), outbox, event, "triage"); err != nil {

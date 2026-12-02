@@ -73,14 +73,14 @@ func journalSupervisorUsage(ctx context.Context, outbox func(context.Context, ob
 
 // SupervisorUsage is the aggregate the dashboard's supervisor tab renders.
 type SupervisorUsage struct {
-	Window           string                `json:"window"`
-	From             *time.Time            `json:"from,omitempty"`
-	Calls            int                   `json:"calls"`
-	PromptTokens     int64                 `json:"prompt_tokens"`
-	CompletionTokens int64                 `json:"completion_tokens"`
-	CachedTokens     int64                 `json:"cached_tokens"`
-	Tokens           int64                 `json:"tokens"`
-	CostUSD          float64               `json:"cost_usd"`
+	Window           string                 `json:"window"`
+	From             *time.Time             `json:"from,omitempty"`
+	Calls            int                    `json:"calls"`
+	PromptTokens     int64                  `json:"prompt_tokens"`
+	CompletionTokens int64                  `json:"completion_tokens"`
+	CachedTokens     int64                  `json:"cached_tokens"`
+	Tokens           int64                  `json:"tokens"`
+	CostUSD          float64                `json:"cost_usd"`
 	ByPurpose        []SupervisorUsageSlice `json:"by_purpose"`
 	ByModel          []SupervisorUsageSlice `json:"by_model"`
 }

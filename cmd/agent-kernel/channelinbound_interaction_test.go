@@ -22,7 +22,9 @@ func (p *recordingProjector) ResolveConversationSource(_ context.Context, _, _, 
 	return workspace.Conversation{ID: "conv-" + address}, nil
 }
 
-func (p *recordingProjector) CreateConversation(context.Context, *workspace.Conversation) error { return nil }
+func (p *recordingProjector) CreateConversation(context.Context, *workspace.Conversation) error {
+	return nil
+}
 
 func (p *recordingProjector) BindConversationSource(context.Context, string, string, string, string) error {
 	return nil

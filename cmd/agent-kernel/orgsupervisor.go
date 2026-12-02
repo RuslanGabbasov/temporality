@@ -444,17 +444,17 @@ func validateOrgDecisions(
 				sourceRunID = raw.SuggestedLookup.RunID
 			}
 			out = append(out, workspace.OrgAwarenessDecision{
-				ID: fmt.Sprintf("orgdec-%d-%s", now.UnixNano(), raw.TargetRunID),
+				ID:      fmt.Sprintf("orgdec-%d-%s", now.UnixNano(), raw.TargetRunID),
 				BatchID: batchID, OrgNodeID: nodeID,
-				SourceEventID: source.SourceID + "/" + source.EventID,
-				SourceRunID:   sourceRunID,
-				TargetRunID:   raw.TargetRunID,
-				Decision:      raw.Decision,
-				Relevance:     relevance,
-				Reason:        raw.Reason,
-				Message:       raw.Message,
-				SuggestedLookup: lookup,
-				Urgency:       urgency,
+				SourceEventID:    source.SourceID + "/" + source.EventID,
+				SourceRunID:      sourceRunID,
+				TargetRunID:      raw.TargetRunID,
+				Decision:         raw.Decision,
+				Relevance:        relevance,
+				Reason:           raw.Reason,
+				Message:          raw.Message,
+				SuggestedLookup:  lookup,
+				Urgency:          urgency,
 				DeduplicationKey: dedupKey,
 				// The executable steer survives only on urgent_steer: any other
 				// decision kind is informational by contract.
@@ -464,14 +464,14 @@ func validateOrgDecisions(
 					}
 					return ""
 				}(),
-				Model:         modelName,
-				CreatedAt:     now,
+				Model:     modelName,
+				CreatedAt: now,
 			})
 		} else {
 			out = append(out, workspace.OrgAwarenessDecision{
-				ID: fmt.Sprintf("orgdec-%d-ign-%d", now.UnixNano(), len(out)),
+				ID:      fmt.Sprintf("orgdec-%d-ign-%d", now.UnixNano(), len(out)),
 				BatchID: batchID, OrgNodeID: nodeID,
-				Decision: workspace.OrgDecisionIgnore,
+				Decision:  workspace.OrgDecisionIgnore,
 				Relevance: "low", Urgency: "normal",
 				Model: modelName, CreatedAt: now,
 			})
@@ -516,17 +516,17 @@ func (deps *orgSupervisorDeps) createOrgDelivery(ctx context.Context, decision w
 	sourceEvent := decision.SourceEventID
 	modelMessage := decision.Message
 	delivery := workspace.OrgAwarenessDelivery{
-		ID: fmt.Sprintf("orgdlv-%d-%s", now.UnixNano(), decision.TargetRunID),
+		ID:         fmt.Sprintf("orgdlv-%d-%s", now.UnixNano(), decision.TargetRunID),
 		DecisionID: decision.ID, BatchID: decision.BatchID, OrgNodeID: decision.OrgNodeID,
 		ProjectID: project, SourceEventID: sourceEvent, SourceRunID: decision.SourceRunID,
 		SourceSummary: sourceSummary, TargetRunID: decision.TargetRunID, TargetActorID: actor,
 		Decision: decision.Decision, Relevance: decision.Relevance, Urgency: urgency,
 		Reason: decision.Reason, Message: modelMessage,
-		DetailLevel: orgSuggestedDetailLevel(decision.SuggestedLookup),
-		Action: decision.Action,
-		Status:      workspace.OrgDeliverySelected,
+		DetailLevel:      orgSuggestedDetailLevel(decision.SuggestedLookup),
+		Action:           decision.Action,
+		Status:           workspace.OrgDeliverySelected,
 		DeduplicationKey: decision.DeduplicationKey,
-		FollowUpRefs: json.RawMessage("[]"), RelatedActionRefs: json.RawMessage("[]"),
+		FollowUpRefs:     json.RawMessage("[]"), RelatedActionRefs: json.RawMessage("[]"),
 		CreatedAt: now,
 	}
 	if err := deps.ws.CreateOrgAwarenessDelivery(ctx, delivery); err != nil {
@@ -558,7 +558,7 @@ func (deps *orgSupervisorDeps) publishBatchEvent(ctx context.Context, batchID, n
 		Schema:     observation.Schema,
 		EventID:    fmt.Sprintf("org-supervisor-batch/%s/%d", batchID, time.Now().UnixNano()),
 		OccurredAt: time.Now().UTC(),
-		Source: observation.Source{ID: deps.activities.SourceID, Integration: "temporality-agent-kernel", Version: "1"},
+		Source:     observation.Source{ID: deps.activities.SourceID, Integration: "temporality-agent-kernel", Version: "1"},
 		Context:    observation.Context{Actor: observation.Actor{ID: "org-supervisor", Type: "system"}},
 		Type:       "org.supervisor.batch",
 		Data: map[string]any{
@@ -726,51 +726,51 @@ func deliverOrgAwarenessRow(ctx context.Context, log *slog.Logger, ws *workspace
 		return false, nil
 	}
 	messageRef := "user_note/" + workflowID
-		return false, ws.MarkOrgAwarenessDeliveryDelivered(ctx, delivery.ID, messageRef)
-	}
+	return false, ws.MarkOrgAwarenessDeliveryDelivered(ctx, delivery.ID, messageRef)
+}
 
-	// executeOrgSteerCancel performs the executable urgent_steer: terminate the
-	// target run (cancel_run) or the target plus its live subtree (cancel_subtree),
-	// then close the delivery as delivered — the action IS the message. Every
-	// child termination is audited by the canceler with the supervisor's reason.
-	func executeOrgSteerCancel(ctx context.Context, log *slog.Logger, ws *workspace.Store, canceler orgSteerCanceler, delivery workspace.OrgAwarenessDelivery) error {
-		project := delivery.ProjectID
-		if project == "" {
-			var err error
-			project, err = ws.RunProjectID(ctx, delivery.TargetRunID)
-			if err != nil {
-				return err
-			}
+// executeOrgSteerCancel performs the executable urgent_steer: terminate the
+// target run (cancel_run) or the target plus its live subtree (cancel_subtree),
+// then close the delivery as delivered — the action IS the message. Every
+// child termination is audited by the canceler with the supervisor's reason.
+func executeOrgSteerCancel(ctx context.Context, log *slog.Logger, ws *workspace.Store, canceler orgSteerCanceler, delivery workspace.OrgAwarenessDelivery) error {
+	project := delivery.ProjectID
+	if project == "" {
+		var err error
+		project, err = ws.RunProjectID(ctx, delivery.TargetRunID)
+		if err != nil {
+			return err
 		}
-		reason := "cancelled by the organizational supervisor (urgent_steer)"
-		if delivery.Reason != "" {
-			reason += ": " + delivery.Reason
-		}
-		targets := []string{delivery.TargetRunID}
-		if delivery.Action == "cancel_subtree" {
-			runs, _, listErr := ws.ListOrgActiveRuns(ctx, workspace.OrgActiveRunFilter{ProjectID: project, Limit: 500})
-			if listErr != nil {
-				return listErr
-			}
-			prefix := delivery.TargetRunID + "/"
-			for _, run := range runs {
-				if strings.HasPrefix(run.RunID, prefix) && run.Status == "running" {
-					targets = append(targets, run.RunID)
-				}
-			}
-		}
-		var firstErr error
-		for _, runID := range targets {
-			if err := canceler.Cancel(ctx, project, runID, reason); err != nil {
-				log.Warn("org steer cancel: terminate", "run", runID, "error", err)
-				if firstErr == nil {
-					firstErr = err
-				}
-			}
-		}
-		if firstErr != nil {
-			return firstErr
-		}
-		log.Info("org steer cancel executed", "target", delivery.TargetRunID, "action", delivery.Action, "runs", len(targets))
-		return ws.MarkOrgAwarenessDeliveryDelivered(ctx, delivery.ID, "steer-cancel/"+delivery.TargetRunID)
 	}
+	reason := "cancelled by the organizational supervisor (urgent_steer)"
+	if delivery.Reason != "" {
+		reason += ": " + delivery.Reason
+	}
+	targets := []string{delivery.TargetRunID}
+	if delivery.Action == "cancel_subtree" {
+		runs, _, listErr := ws.ListOrgActiveRuns(ctx, workspace.OrgActiveRunFilter{ProjectID: project, Limit: 500})
+		if listErr != nil {
+			return listErr
+		}
+		prefix := delivery.TargetRunID + "/"
+		for _, run := range runs {
+			if strings.HasPrefix(run.RunID, prefix) && run.Status == "running" {
+				targets = append(targets, run.RunID)
+			}
+		}
+	}
+	var firstErr error
+	for _, runID := range targets {
+		if err := canceler.Cancel(ctx, project, runID, reason); err != nil {
+			log.Warn("org steer cancel: terminate", "run", runID, "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	log.Info("org steer cancel executed", "target", delivery.TargetRunID, "action", delivery.Action, "runs", len(targets))
+	return ws.MarkOrgAwarenessDeliveryDelivered(ctx, delivery.ID, "steer-cancel/"+delivery.TargetRunID)
+}

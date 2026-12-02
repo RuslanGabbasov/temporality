@@ -195,7 +195,7 @@ func TestRouteArtifactReviewReplyUnknownKeywordFallsThrough(t *testing.T) {
 	require.False(t, loop.routeArtifactReviewReply(context.Background(), map[string]string{}, "", reply, "art-1-v1-1"))
 	require.Empty(t, store.resolvedIDs) // round stays open
 	require.Empty(t, store.answered)
-	require.Empty(t, notices)           // no how-to spam — intake answers instead
+	require.Empty(t, notices) // no how-to spam — intake answers instead
 }
 
 // A decision word when the round is GONE still closes the stale channel row

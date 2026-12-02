@@ -21,10 +21,10 @@ import (
 // that LIMITS a unit is the number the unit SEES.
 
 const (
-	orgUsageFirstDelay  = 10 * time.Minute
-	orgUsageEvery       = time.Minute
-	orgUsageMaxPages    = 20
-	orgUsagePage        = 500
+	orgUsageFirstDelay = 10 * time.Minute
+	orgUsageEvery      = time.Minute
+	orgUsageMaxPages   = 20
+	orgUsagePage       = 500
 	// Cost computation rides the kernel's price config: the same numbers the
 	// dashboard shows.
 )

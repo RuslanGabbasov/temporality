@@ -19,7 +19,7 @@ type corpusCase struct {
 	Text        string `json:"text"`
 	ActiveTask  bool   `json:"active_task"`
 	Attachments bool   `json:"attachments"`
-	Classifier *struct {
+	Classifier  *struct {
 		Intent                string  `json:"intent"`
 		Execution             string  `json:"execution"`
 		Confidence            float64 `json:"confidence"`

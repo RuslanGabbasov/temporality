@@ -763,8 +763,8 @@ func (l *channelInboundLoop) projectPendingInteractions(ctx context.Context, row
 				// key does, and the inbound loop re-projected the failure on
 				// every pass — the postgres container wrote a 92G json log in
 				// a day and a half (the «disk is melting» incident).
-				ID: "interaction-" + stableConversationKey(interactionType, objectID, conversation.ID),
-				ConversationID: conversation.ID,
+				ID:              "interaction-" + stableConversationKey(interactionType, objectID, conversation.ID),
+				ConversationID:  conversation.ID,
 				InteractionType: interactionType, DomainObjectType: objectType, DomainObjectID: objectID,
 				TargetVersion: targetVersion, AssignedTo: ask.UserID, Status: "pending", SourceMessageID: ask.SourceMessageRef,
 			}

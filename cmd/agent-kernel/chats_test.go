@@ -224,7 +224,7 @@ func TestChatOwnershipScoping(t *testing.T) {
 	require.Len(t, list("othertoken"), 1)
 }
 
-// Ownerless legacy rows (owner_user_id = '' — env-token clients of the
+// Ownerless legacy rows (owner_user_id = "" — env-token clients of the
 // pre-fallback era) used to fold into EVERY admin's sidebar, re-importing
 // foreign conversations after the ownership fix. An admin's default listing
 // is own chats only; the unattributed pool is reachable through ?all=1.

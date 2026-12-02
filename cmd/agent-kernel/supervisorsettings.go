@@ -45,7 +45,7 @@ func RegisterSupervisorRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *w
 			CompactionModel *string `json:"compaction_model"`
 			TitleModel      *string `json:"title_model"`
 			ExtractionModel *string `json:"extraction_model"`
-			HAB struct {
+			HAB             struct {
 				ApprovalSeconds   *int `json:"approval_seconds,omitempty"`
 				AnswerBaseSeconds *int `json:"answer_base_seconds,omitempty"`
 				ReadingWPM        *int `json:"reading_wpm,omitempty"`
@@ -177,7 +177,7 @@ func RegisterSupervisorRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws *w
 			"judge_model": saved.JudgeModel, "vision_model": saved.VisionModel,
 			"compaction_model": saved.CompactionModel, "title_model": saved.TitleModel, "extraction_model": saved.ExtractionModel,
 			"interval_seconds": saved.IntervalSeconds,
-			"harness_saved": savedKeys, "harness_reset": resetKeys,
+			"harness_saved":    savedKeys, "harness_reset": resetKeys,
 		})
 		writeSupervisorPayload(r.Context(), w, ws, activities)
 	})

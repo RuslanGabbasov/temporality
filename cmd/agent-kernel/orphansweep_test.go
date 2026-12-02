@@ -165,10 +165,10 @@ func TestSweepOrphanedRunsEmitsVerdictForJournalOnlyRuns(t *testing.T) {
 	defer journal.Close()
 
 	store := &sweepStore{
-		missing: []workspace.RunRef{{RunID: "root/delegate/01", ProjectID: "proj"}},
+		missing:  []workspace.RunRef{{RunID: "root/delegate/01", ProjectID: "proj"}},
 		terminal: map[string]string{},
-		sources: map[string]string{"root/delegate/01": "kernel-source"},
-		updated: map[string]string{},
+		sources:  map[string]string{"root/delegate/01": "kernel-source"},
+		updated:  map[string]string{},
 		// The row is missing: UpdateRunStatus answers ErrNotFound.
 		updateErrOn: map[string]error{"root/delegate/01": workspace.ErrNotFound},
 	}

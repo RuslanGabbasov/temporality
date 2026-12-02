@@ -57,7 +57,7 @@ func startAgentMetricsRollup(ctx context.Context, log *slog.Logger, ws *workspac
 // observation verdicts of every agent with data. The startup pass (backfill)
 // covers the whole default observation window (7 days), not just
 // yesterday+today: it heals history written by an older kernel — e.g. the
-// anonymous-attribution bug that merged every agent's runs into agent_id=''
+// anonymous-attribution bug that merged every agent's runs into agent_id=""
 // rows. The hourly tick keeps re-rolling only yesterday and today (cheap,
 // stays live).
 func runAgentMetricsRollup(ctx context.Context, log *slog.Logger, ws *workspace.Store, observationURL string, backfill bool) {
