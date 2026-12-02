@@ -122,6 +122,12 @@ type Theme struct {
 	Warning       string
 	Danger        string
 	Neutral       string
+	Purple        string // categorical chart color 5 (--tm-chart-5): mindmap branch bands
+	Cyan          string // categorical chart color 6 (--tm-chart-6): mindmap branch bands
+	// MindmapRoot is the mindmap root circle fill: the client paints the root
+	// from its git0 theme variable — the brand teal (--tm-teal) in both
+	// themes, with a readable-on-teal label.
+	MindmapRoot string
 }
 
 // LightTheme is the default static palette.
@@ -138,6 +144,9 @@ func LightTheme() Theme {
 		Warning:       "#d09900",
 		Danger:        "#da1e28",
 		Neutral:       "#8d8d8d",
+		Purple:        "#8a3ffc",
+		Cyan:          "#0e7c86",
+		MindmapRoot:   "#2A6B63",
 	}
 }
 
@@ -155,6 +164,9 @@ func DarkTheme() Theme {
 		Warning:       "#f1c21b",
 		Danger:        "#fa4d56",
 		Neutral:       "#8d8d8d",
+		Purple:        "#be95ff",
+		Cyan:          "#0891a2",
+		MindmapRoot:   "#2A6B63",
 	}
 }
 

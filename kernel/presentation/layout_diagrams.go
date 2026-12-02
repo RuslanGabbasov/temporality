@@ -1,50 +1,15 @@
 package presentation
 
 import (
-	"fmt"
 	"strings"
 )
 
 // Static renders for the extended diagram catalog (docs/presentation-engine.md
-// §6.4, P3): mindmap, state-diagram, er-diagram, class-diagram and the
-// dependency graph all convert into the flow layout — one layered graph
-// engine serves every node-edge diagram, so the multi-format contract stays
-// cheap to hold (§7.1).
-
-func (l *layout) drawMindmapBlock(c Component, x, y, width float64) float64 {
-	var data MindmapData
-	_ = decodeStrict(c.Data, &data)
-	flow, _ := mindmapToFlow(data.Root)
-	frag := layoutFlow(flow, "LR", width, l.theme)
-	return l.drawFragmentWithOptionalTitle("", frag, x, y)
-}
-
-// mindmapToFlow flattens the mindmap tree into a flow graph: every node
-// becomes a rounded box, every parent-child link a plain edge, laid out
-// left-to-right (the reading direction of a mind map).
-func mindmapToFlow(root MindNode) (FlowData, string) {
-	data := FlowData{Nodes: []FlowNode{}, Edges: []FlowEdge{}}
-	counter := 0
-	var walk func(node MindNode, parent string) string
-	walk = func(node MindNode, parent string) string {
-		id := fmt.Sprintf("m%d", counter)
-		counter++
-		label := node.Label
-		if node.Note != "" {
-			label += "\n" + node.Note
-		}
-		data.Nodes = append(data.Nodes, FlowNode{ID: id, Label: label, Shape: "round"})
-		if parent != "" {
-			data.Edges = append(data.Edges, FlowEdge{From: parent, To: id})
-		}
-		for _, child := range node.Children {
-			walk(child, id)
-		}
-		return id
-	}
-	walk(root, "")
-	return data, "LR"
-}
+// §6.4, P3): state-diagram, er-diagram, class-diagram and the dependency graph
+// convert into the flow layout — one layered graph engine serves every
+// node-edge diagram, so the multi-format contract stays cheap to hold (§7.1).
+// The mindmap has its own two-sided radial renderer (layout_mindmap.go): the
+// flow conversion made exports look nothing like the client's mind map.
 
 func (l *layout) drawStateBlock(c Component, x, y, width float64) float64 {
 	var data StateData
