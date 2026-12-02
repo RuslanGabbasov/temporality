@@ -6,6 +6,7 @@ import {
   mentionInsertText,
   mentionTokenAt,
   mentionTokenKey,
+  mergeMentionOptions,
   parseMentionRefs,
   splitMentionQuery,
   type MentionOption,
@@ -126,5 +127,31 @@ describe('parseMentionRefs', () => {
 
   it('skips e-mail-like and unknown-kind mentions', () => {
     expect(parseMentionRefs('напиши user@example-com про @see:docs')).toEqual([])
+  })
+})
+
+describe('mergeMentionOptions', () => {
+  it('folds batches by kind:id — the later row wins, the order stays by title', () => {
+    const cached: MentionOption[] = [
+      { kind: 'skill', id: 'deploy-skill', title: 'Cached skill' },
+      { kind: 'artifact', id: 'runbook', title: 'Runbook' },
+    ]
+    const fresh: MentionOption[] = [
+      { kind: 'skill', id: 'deploy-skill', title: 'Fresh skill' },
+      { kind: 'task', id: 'task-1', title: 'Alpha task' },
+    ]
+    expect(mergeMentionOptions(cached, fresh)).toEqual([
+      { kind: 'task', id: 'task-1', title: 'Alpha task' },
+      { kind: 'skill', id: 'deploy-skill', title: 'Fresh skill' },
+      { kind: 'artifact', id: 'runbook', title: 'Runbook' },
+    ])
+  })
+
+  it('de-duplicates within one batch too', () => {
+    const merged = mergeMentionOptions([], [
+      { kind: 'saga', id: 'saga-1', title: 'Старая' },
+      { kind: 'saga', id: 'saga-1', title: 'Новая' },
+    ])
+    expect(merged).toEqual([{ kind: 'saga', id: 'saga-1', title: 'Новая' }])
   })
 })

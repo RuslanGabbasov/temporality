@@ -80,6 +80,8 @@ Documentation is available in Russian and English; every link below points at th
 - [Каналы коммуникации: единая абстракция (Channel Drivers)](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/channels.md)
 - [Упоминания сущностей в чате (@-mentions)](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/chat-mentions.md)
 - [Компакция контекста: карточка состояния для длинных ранов](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/context-compaction.md)
+- [Conversational Runtime: repository audit](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/conversational-runtime-audit.md)
+- [Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/conversational-runtime.md)
 - [Dev-стек: живучесть ранов при пересборках](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/dev-stack-runs.md)
 - [Формирование системного промта агента](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/evaluable-agent.md)
 - [Event model audit (Phase 2)](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/event-model.md)
@@ -103,6 +105,7 @@ Documentation is available in Russian and English; every link below points at th
 - [План работ: Evaluable Agent — определение агента и компиляция системного промта](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/plan-evaluable-agent.md)
 - [Персональные подсказки: фактор B6 «работало именно у этого пользователя»](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/plan-hint-personalization.md)
 - [Priming v2: от каталога знаний к полезным рекомендациям](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/plan-priming-relevance.md)
+- [ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/presentation-engine-ext.md)
 - [Техническое задание: Presentation Engine для Temporality](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/presentation-engine.md)
 - [Replay model (Phase 2 audit)](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/replay-model.md)
 - [Отказоустойчивость и масштабируемость](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/resilience-and-scale.md)
@@ -122,6 +125,7 @@ Documentation is available in Russian and English; every link below points at th
 - [Temporality event contract](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/temporality-contract.md)
 - [Техническое задание: Organizational Operations для Temporality](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/temporality-organizational-operations-spec.md)
 - [Триггеры запуска операций и обращение агента к человеку](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/triggers-and-escalations.md)
+- [Usage aggregates and monthly reports](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/usage-report.md)
 - [Веб-исследования агентов (Web Research)](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/web-research.md)
 
 ## Project

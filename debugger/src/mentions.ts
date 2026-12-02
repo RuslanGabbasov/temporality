@@ -99,6 +99,17 @@ export function filterMentionOptions(options: MentionOption[], filter: string, l
   return scored.slice(0, limit).map((s) => s.option)
 }
 
+/** Merge registry batches into one de-duplicated list keyed by `kind:id` — a
+ *  later batch wins (a network refresh row replaces its cached twin), the
+ *  result keeps the menu's title order. The mention session cache replays the
+ *  cached registry and then folds the fresh batches through this, so cached
+ *  rows of failed sources survive while refreshed rows update in place. */
+export function mergeMentionOptions(current: MentionOption[], batch: MentionOption[]): MentionOption[] {
+  const byKey = new Map<string, MentionOption>()
+  for (const option of [...current, ...batch]) byKey.set(`${option.kind}:${option.id}`, option)
+  return [...byKey.values()].sort((a, b) => a.title.localeCompare(b.title))
+}
+
 /** Build the dropdown rows for the token query. Kind scaffolds lead (they are
  *  the narrowing move), entities follow. An explicit-but-unknown kind closes
  *  the menu — `@see:docs` is plain text, not a broken mention. */

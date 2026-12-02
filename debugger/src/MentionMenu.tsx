@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { workspaceApi } from './workspaceApi'
-import { observationApi } from './observationApi'
+import { observationApi, type ObservationEvent } from './observationApi'
+import { cacheGet, cacheSet } from './tabCache'
 import { useT } from './i18n'
 import {
   buildMentionRows,
@@ -8,6 +9,7 @@ import {
   mentionInsertText,
   mentionTokenAt,
   mentionTokenKey,
+  mergeMentionOptions,
   type MentionOption,
   type MentionRow,
   type MentionToken,
@@ -19,29 +21,82 @@ const OPTIONS_PER_SOURCE = 200
 
 const clip = (text: string, n = 120) => (text.length > n ? text.slice(0, n - 1) + '…' : text)
 
-// Sagas from the bounded journal query (registered + renamed, oldest first so
-// the latest rename wins): the project-budget rollup is the right endpoint for
-// cost accounting but rescans the whole project — a picker needs id/title.
-async function loadSagaOptions(project: string): Promise<MentionOption[]> {
-  const page = await observationApi.events(project, undefined, undefined, undefined, {
-    types: ['saga.registered', 'saga.renamed'], limit: 500, order: 'asc',
-  })
-  const titles = new Map<string, string>()
-  for (const event of page.events ?? []) {
+// Saga lifecycle events feed the live-registry fold below. The journal pages
+// from the oldest event, so cursors are followed like the kernel's
+// fetchSagaEvents (kernel/agent/sagatools.go); the cap only bounds a
+// pathological stream — it cannot stall the menu forever.
+const SAGA_EVENT_CAP = 5000
+
+async function sagaLifecycleEvents(project: string): Promise<ObservationEvent[]> {
+  const collected: ObservationEvent[] = []
+  let cursor: string | undefined
+  do {
+    const page = await observationApi.events(project, cursor, undefined, undefined, {
+      types: ['saga.registered', 'saga.renamed', 'saga.merged', 'saga.deleted'], limit: 500,
+    })
+    collected.push(...(page.events ?? []))
+    cursor = page.next_cursor
+  } while (cursor && collected.length < SAGA_EVENT_CAP)
+  return collected
+}
+
+// Sagas: the LIVE registry only (docs/sagas.md §8). A merged-into-another saga
+// is a retraction (its rows are redirect rows the UI keeps out of every list),
+// and a deleted one is a tombstone — the kernel resolves only live sagas, so
+// the picker offering them would insert dead references. The fold mirrors the
+// kernel's own (liveSagas): compared by event timestamps, because journal
+// pages are not globally chronological; a re-registration after a delete or a
+// merge revives the saga. Source stays the bounded journal query — not the
+// project cost rollup, which rescans the whole project.
+export async function loadSagaOptions(project: string): Promise<MentionOption[]> {
+  const titles = new Map<string, { title: string; at: number }>()
+  const registeredAt = new Map<string, number>()
+  const retractedAt = new Map<string, number>()
+  const stamp = (event: ObservationEvent) => Date.parse(event.occurred_at) || 0
+  for (const event of await sagaLifecycleEvents(project)) {
     const sagaID = typeof event.data?.saga_id === 'string' ? event.data.saga_id : ''
-    const title = typeof event.data?.title === 'string' ? event.data.title : ''
-    if (sagaID && title) titles.set(sagaID, title)
+    if (!sagaID) continue
+    const at = stamp(event)
+    if (event.type === 'saga.registered' || event.type === 'saga.renamed') {
+      registeredAt.set(sagaID, Math.max(registeredAt.get(sagaID) ?? 0, event.type === 'saga.registered' ? at : 0))
+      const title = typeof event.data?.title === 'string' ? event.data.title : ''
+      const prev = titles.get(sagaID)
+      if (title && (!prev || at > prev.at)) titles.set(sagaID, { title, at })
+      continue
+    }
+    if (event.type === 'saga.deleted') {
+      retractedAt.set(sagaID, Math.max(retractedAt.get(sagaID) ?? 0, at))
+      continue
+    }
+    // saga.merged: data.saga_id is the TARGET, the retired sagas ride in
+    // source_saga_ids — exactly what the kernel's sagaEvent fold reads.
+    const sources = Array.isArray(event.data?.source_saga_ids) ? event.data.source_saga_ids : []
+    for (const source of sources) {
+      if (typeof source === 'string' && source) retractedAt.set(source, Math.max(retractedAt.get(source) ?? 0, at))
+    }
   }
-  return [...titles].map(([id, title]) => ({ kind: 'saga' as const, id, title }))
+  const options: MentionOption[] = []
+  for (const [sagaID, registered] of registeredAt) {
+    const retracted = retractedAt.get(sagaID) ?? 0
+    if (retracted && registered <= retracted) continue // deleted or merged away after the last registration
+    options.push({ kind: 'saga', id: sagaID, title: titles.get(sagaID)?.title || sagaID })
+  }
+  return options
 }
 
 /** Lazy, streaming registry load: every source emits its batch the moment it
  *  lands, so the menu never waits for the slowest one — a slow source simply
  *  shows up later. All sources are metadata-only and bounded (docs/chat-
  *  mentions.md): tasks take brief rows (prompts carry whole chat transcripts),
- *  sagas take a bounded journal query instead of the project cost rollup. */
-async function loadMentionOptions(project: string, onBatch: (options: MentionOption[]) => void): Promise<void> {
-  const emit = (options: MentionOption[]) => { if (options.length) onBatch(options) }
+ *  sagas take the live slice of the bounded saga lifecycle query. Returns the
+ *  union of all batches so the caller can stamp the session cache. */
+async function loadMentionOptions(project: string, onBatch: (options: MentionOption[]) => void): Promise<MentionOption[]> {
+  const fetched: MentionOption[] = []
+  const emit = (options: MentionOption[]) => {
+    if (!options.length) return
+    fetched.push(...options)
+    onBatch(options)
+  }
   await Promise.allSettled([
     workspaceApi.listArtifacts({ limit: OPTIONS_PER_SOURCE }).then((page) => emit((page.artifacts ?? []).map((a) => ({
       kind: 'artifact' as const, id: a.id, title: a.title || a.id, detail: a.status,
@@ -63,6 +118,23 @@ async function loadMentionOptions(project: string, onBatch: (options: MentionOpt
       kind: 'knowledge' as const, id: k.id, title: clip(k.proposition || k.id), detail: k.state,
     })))),
   ])
+  return fetched
+}
+
+const mentionCacheKey = (project: string) => `mention-registry:${project}`
+
+/** Session-cached registry load (the tabCache pattern — pages remount on every
+ *  tab switch and each registry fetch takes seconds): the cached registry
+ *  paints instantly, the network refresh streams in as merged batches (the
+ *  fresh row wins over the cached one) and the merged result stamps the cache.
+ *  A source that fails the refresh keeps its cached rows — the refresh only
+ *  updates what it actually fetched. Display state, not a source of truth. */
+export function loadMentionRegistry(project: string, onBatch: (options: MentionOption[]) => void): Promise<void> {
+  const cached = cacheGet<MentionOption[]>(mentionCacheKey(project)) ?? []
+  if (cached.length) onBatch(cached)
+  return loadMentionOptions(project, onBatch).then((fetched) => {
+    if (fetched.length) cacheSet(mentionCacheKey(project), mergeMentionOptions(cached, fetched))
+  })
 }
 
 export interface MentionComposer {
@@ -118,12 +190,8 @@ export function useMentionMenu({ value, textareaRef, setValue, project }: {
     if (usable && usable.query !== '' && !startedRef.current) {
       startedRef.current = true
       setLoading(true)
-      void loadMentionOptions(project, (batch) => {
-        setOptions((prev) => {
-          const next = [...(prev ?? []), ...batch]
-          next.sort((a, b) => a.title.localeCompare(b.title))
-          return next
-        })
+      void loadMentionRegistry(project, (batch) => {
+        setOptions((prev) => mergeMentionOptions(prev ?? [], batch))
       }).finally(() => setLoading(false))
     }
   }, [project, textareaRef])
