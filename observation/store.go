@@ -79,4 +79,12 @@ type Store interface {
 	GetObservation(context.Context, string, string) (Event, error)
 	ListObservations(context.Context, Filter) ([]Event, error)
 	ListObservationPage(context.Context, Filter, string) (Page, error)
+	// ProjectionEvents loads a whole filter in ONE query, in cursor order,
+	// with no page limit — for the knowledge projection's full replay. The
+	// paginated path costs one round trip (plus planning, plus the cursor
+	// index's overscan) per 500 rows; on the production stand that was ~190
+	// pages × up to 4 scans per recompute ≈ 8 of the 8.8 s cold projection,
+	// against 0.5 s for the same rows in a single pass. Implementations apply
+	// the same Filter semantics as ListObservationPage minus Order/cursor.
+	ProjectionEvents(context.Context, Filter) ([]Event, error)
 }

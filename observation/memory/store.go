@@ -97,6 +97,14 @@ func (s *Store) ListObservations(ctx context.Context, filter observation.Filter)
 	return page.Events, err
 }
 
+// ProjectionEvents is the single-pass listing for the knowledge projection
+// (see observation.Store): the in-memory store has no paging cost, so it is
+// the full filtered walk in cursor order, Order forced ascending.
+func (s *Store) ProjectionEvents(_ context.Context, filter observation.Filter) ([]observation.Event, error) {
+	filter.Order = ""
+	return s.listObservationsAll(filter), nil
+}
+
 func (s *Store) listObservationsAll(filter observation.Filter) []observation.Event {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

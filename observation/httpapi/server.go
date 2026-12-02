@@ -288,11 +288,19 @@ func (s *Server) appendObservations(w http.ResponseWriter, r *http.Request) {
 	result := observationIngestResult{Results: make([]observationEventResult, 0, len(input.Events))}
 	partialFailure := false
 	knowledgeProjects := map[string]bool{}
+	// hintTelemetryProjects collects the debounced events' projects; the two
+	// maps partition the projection-relevant ingest by invalidation mode
+	// (see debouncedKnowledgeInvalidation).
+	hintTelemetryProjects := map[string]bool{}
 	for _, event := range input.Events {
 		event.ReceivedAt = s.now().UTC()
 		inserted, err := s.store.AppendObservation(r.Context(), event)
 		if inserted && err == nil && event.Context.Project != "" && affectsKnowledgeProjection(event.Type) {
-			knowledgeProjects[event.Context.Project] = true
+			if debouncedKnowledgeInvalidation(event.Type) {
+				hintTelemetryProjects[event.Context.Project] = true
+			} else {
+				knowledgeProjects[event.Context.Project] = true
+			}
 		}
 		entry := observationEventResult{SourceID: event.Source.ID, EventID: event.EventID}
 		switch {
@@ -317,15 +325,21 @@ func (s *Server) appendObservations(w http.ResponseWriter, r *http.Request) {
 	if partialFailure {
 		status = http.StatusMultiStatus
 	}
-	// Only batches carrying projection-relevant events drop the project's
+	// Only batches carrying projection-relevant events touch the project's
 	// cache (affectsKnowledgeProjection): during an active run most batches
 	// are tool/run telemetry the projection never reads, and a per-batch drop
-	// kept the cache permanently cold.
+	// kept the cache permanently cold. Within the relevant ones, state changes
+	// (knowledge.*, hint.outcome) are read-your-writes and drop the entry at
+	// once; only the hint telemetry stream is debounced.
 	for project := range knowledgeProjects {
+		s.invalidateKnowledgeNow(project)
+	}
+	for project := range hintTelemetryProjects {
 		s.invalidateKnowledge(project)
 	}
 	// Shared-scope events (proposals born shared, promotions) change what
-	// every project sees — a per-project drop would leave stale neighbors.
+	// every project sees — a per-project debounce would leave stale neighbors,
+	// so these drop the whole map at once.
 	for _, event := range input.Events {
 		if strings.HasPrefix(event.Type, "knowledge.") && (event.Data["scope_kind"] == "organization" || event.Data["scope_kind"] == "org_unit" || event.Type == "knowledge.promoted") {
 			s.invalidateAllKnowledge()
@@ -577,28 +591,6 @@ type invalidateObservationRequest struct {
 	Evidence      []observation.Evidence `json:"evidence,omitempty"`
 }
 
-func (s *Server) projectKnowledge(r *http.Request, project string, asOf, knownAt *time.Time) ([]observation.Event, error) {
-	return s.loadEvents(r.Context(), observation.Filter{Project: project, Until: asOf, KnownAt: knownAt, Limit: 500})
-}
-
-// loadEvents pages a single filter to exhaustion.
-func (s *Server) loadEvents(ctx context.Context, filter observation.Filter) ([]observation.Event, error) {
-	filter.Limit = 500
-	var result []observation.Event
-	cursor := ""
-	for {
-		page, err := s.store.ListObservationPage(ctx, filter, cursor)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, page.Events...)
-		if page.NextCursor == "" {
-			return result, nil
-		}
-		cursor = page.NextCursor
-	}
-}
-
 // visibleKnowledgeEvents loads everything the knowledge projection for a
 // project needs: the project's own event stream, plus shared knowledge —
 // events whose data carries an org_unit/organization scope (proposed directly
@@ -608,12 +600,16 @@ func (s *Server) loadEvents(ctx context.Context, filter observation.Filter) ([]o
 //
 // Every load is limited to knowledgeProjectionTypes (the projection's exact
 // vocabulary): without the allow-list the scan walks every event of the
-// project — including model.text_delta streams — at 500 per page, which made
-// a cold projection take tens of seconds of round trips. The type filter
-// rides the type_time index, so the store reads only the events the
-// projection actually consumes.
+// project — including model.text_delta streams. The type filter rides the
+// type_time index, so the store reads only the events the projection actually
+// consumes.
+//
+// Each filter is read in ONE unpaginated query (Store.ProjectionEvents): the
+// paged walk cost a round trip per 500 rows — ~190 pages × up to 4 scans per
+// recompute ≈ 8 of the 8.8 s cold projection on the stand, against ~0.5 s for
+// the same rows in a single pass.
 func (s *Server) visibleKnowledgeEvents(ctx context.Context, project string, asOf, knownAt *time.Time) ([]observation.Event, []string, error) {
-	projectEvents, err := s.loadEvents(ctx, observation.Filter{Project: project, Until: asOf, KnownAt: knownAt, Types: knowledgeProjectionTypes})
+	projectEvents, err := s.store.ProjectionEvents(ctx, observation.Filter{Project: project, Until: asOf, KnownAt: knownAt, Types: knowledgeProjectionTypes})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -627,13 +623,13 @@ func (s *Server) visibleKnowledgeEvents(ctx context.Context, project string, asO
 	}
 	// Shared-scope markers: knowledge.proposed born shared plus every
 	// knowledge.promoted event (they restate the target scope in data).
-	globalShared, err := s.loadEvents(ctx, observation.Filter{ScopeKind: "organization", Until: asOf, KnownAt: knownAt, Types: knowledgeProjectionTypes})
+	globalShared, err := s.store.ProjectionEvents(ctx, observation.Filter{ScopeKind: "organization", Until: asOf, KnownAt: knownAt, Types: knowledgeProjectionTypes})
 	if err != nil {
 		return nil, nil, err
 	}
 	merged := mergeObservationEvents(projectEvents, globalShared)
 	if len(chain) > 0 {
-		unitShared, err := s.loadEvents(ctx, observation.Filter{ScopeKind: "org_unit", ScopeIDs: chain, Until: asOf, KnownAt: knownAt, Types: knowledgeProjectionTypes})
+		unitShared, err := s.store.ProjectionEvents(ctx, observation.Filter{ScopeKind: "org_unit", ScopeIDs: chain, Until: asOf, KnownAt: knownAt, Types: knowledgeProjectionTypes})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -656,7 +652,7 @@ func (s *Server) visibleKnowledgeEvents(ctx context.Context, project string, asO
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
-		related, err := s.loadEvents(ctx, observation.Filter{KnowledgeIDs: ids, Until: asOf, KnownAt: knownAt, Types: knowledgeProjectionTypes})
+		related, err := s.store.ProjectionEvents(ctx, observation.Filter{KnowledgeIDs: ids, Until: asOf, KnownAt: knownAt, Types: knowledgeProjectionTypes})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -745,17 +741,38 @@ const knowledgeComputeTimeout = 5 * time.Minute
 // knowledgeCacheTTL bounds how long a projected knowledge listing stays
 // warm. The projection is rebuilt from the knowledgeProjectionTypes allow-list
 // scan — cheap — so the TTL is only a backstop for changes that arrive
-// outside the invalidating paths. Any knowledge-mutating call drops the
-// project's entry immediately (invalidateKnowledge), so live data is never
-// staler than the write that changed it; the TTL exists so a journal restart
-// or a missed invalidation cannot pin a wrong projection forever.
+// outside the invalidating paths. Every projection-relevant write goes through
+// one of them (ingested hint telemetry marks the entry dirty for at most
+// knowledgeInvalidateDebounce; everything else drops it via
+// invalidateKnowledgeNow), so live data is never much staler than the write
+// that changed it; the TTL exists so a journal restart or a missed
+// invalidation cannot pin a wrong projection forever.
 const knowledgeCacheTTL = 2 * time.Minute
 
 type knowledgeCacheEntry struct {
 	items    []observation.Knowledge
 	chain    []string
 	computed time.Time
+	// dirty marks a projection that debounced hint telemetry has touched
+	// since the last compute. Instead of dropping the entry on every such event
+	// (on the production stand: ~1 300 hint.offered/used/ignored ingests/day on
+	// one project — every turn of every run — each one costing an 8.8 s full
+	// replay, so the cache never lived to be warm), the entry is kept and
+	// served stale for up to knowledgeInvalidateDebounce; the first read past
+	// that window pays one recompute for the whole batch of events.
+	dirty      bool
+	dirtySince time.Time
 }
+
+// knowledgeInvalidateDebounce bounds how long a dirty projection is served
+// stale before a read recomputes it. Visibility delay of at most this window
+// for hint telemetry (hint.offered/used/ignored arriving through ingest —
+// counters and the listing's updated_at key, no lifecycle state) — well
+// inside the 2-minute TTL the cache already tolerates, and far shorter than
+// the queueing a cold cache caused. State changes (knowledge.*, hint.outcome)
+// and human actions (challenge, promote, invalidate…) bypass the debounce
+// entirely via invalidateKnowledgeNow.
+const knowledgeInvalidateDebounce = 30 * time.Second
 
 // cachedKnowledge returns the project's visible, alias-normalized knowledge —
 // the projection the listing (and every filter/pagination on top of it)
@@ -777,13 +794,18 @@ func (s *Server) cachedKnowledge(ctx context.Context, project string, asOf, know
 	lock := s.knowledgeProjectLock(project)
 	lock.Lock()
 	defer lock.Unlock()
-	// Another goroutine may have finished the compute while we waited for
-	// the mutex: re-check the cache before paying for the scan again.
+	// Another goroutine may have finished the compute while we waited for the
+	// mutex: re-check the cache before paying for the scan again.
 	s.knowledgeMu.Lock()
 	entry, ok := s.knowledgeCache[project]
 	s.knowledgeMu.Unlock()
 	if ok && time.Since(entry.computed) < knowledgeCacheTTL {
-		return entry.items, entry.chain, nil
+		// A dirty entry inside the debounce window is served as-is: the
+		// events that marked it will be folded in by one recompute once the
+		// window closes, instead of one recompute each.
+		if !entry.dirty || time.Since(entry.dirtySince) < knowledgeInvalidateDebounce {
+			return entry.items, entry.chain, nil
+		}
 	}
 	computeStarted := time.Now()
 	// The recompute survives its requester: the scan rode the request context,
@@ -797,9 +819,10 @@ func (s *Server) cachedKnowledge(ctx context.Context, project string, asOf, know
 	if err != nil {
 		// A failed recompute serves the stale projection instead of failing:
 		// the listing and the advisory hints stay usable while a long history
-		// keeps failing to re-project. invalidateKnowledge deletes the entry on
-		// every knowledge-mutating call, so this is never data older than the
-		// last write — stale here means «TTL elapsed, recompute failed».
+		// keeps failing to re-project. State changes delete the entry
+		// (invalidateKnowledgeNow) and hint telemetry only marks it dirty, so
+		// this is never data from before the last state change — stale here
+		// means «TTL elapsed or debounce passed, recompute failed».
 		if ok {
 			if s.log != nil {
 				s.log.Warn("knowledge projection recompute failed; serving stale", "project", project,
@@ -866,7 +889,8 @@ var knowledgeProjectionTypes = []string{
 
 // affectsKnowledgeProjection reports whether an ingested event type can
 // change the ProjectKnowledge output (observation/knowledge.go), and therefore
-// whether the ingest batch must drop the projection cache. The projection
+// whether the ingest batch must invalidate the projection cache (immediately,
+// or debounced — see debouncedKnowledgeInvalidation). The projection
 // consumes exactly knowledgeProjectionTypes:
 //   - hint.offered / hint.used / hint.ignored / hint.outcome (applyHint:
 //     HintOffers/ReuseCount/LastUsedAt and UpdatedAt — the listing order key);
@@ -886,11 +910,50 @@ func affectsKnowledgeProjection(eventType string) bool {
 	return strings.HasPrefix(eventType, "knowledge.") && !strings.HasPrefix(eventType, "knowledge.extraction.")
 }
 
-// invalidateKnowledge drops the project's cached projection. Called from the
-// knowledge-mutating handlers (ingest of projection-relevant events,
-// invalidate, challenge, promote) so a manual action is visible without
-// waiting the TTL.
+// debouncedKnowledgeInvalidation reports whether an ingested projection-
+// relevant event may invalidate the knowledge cache lazily (invalidateKnowledge)
+// instead of at once (invalidateKnowledgeNow). Only the hint telemetry stream
+// qualifies: it is emitted on every turn of an active run and only moves
+// counters (HintOffers/HintUses/HintIgnores, ReuseCount, LastUsedAt) and the
+// listing's updated_at key. Everything that changes lifecycle state — every
+// knowledge.* transition, and hint.outcome (helpful → confirmed, harmful →
+// challenged) — stays read-your-writes: a client that just recorded a
+// transition must see it on the next read, be it a test, a batch tool or the
+// kernel replaying its own outbox into the journal.
+func debouncedKnowledgeInvalidation(eventType string) bool {
+	switch eventType {
+	case "hint.offered", "hint.used", "hint.ignored":
+		return true
+	}
+	return false
+}
+
+// invalidateKnowledge marks the project's projection dirty. Called from the
+// ingest handler for debounced hint telemetry (debouncedKnowledgeInvalidation):
+// during an active run that is a steady stream (every turn's hint.offered/
+// used/ignored, see knowledgeCacheEntry), and an immediate drop kept the cache
+// permanently cold. The read path serves the stale entry for up to
+// knowledgeInvalidateDebounce and then recomputes once. State changes and
+// human-initiated mutations use invalidateKnowledgeNow instead — a person who
+// just challenged an item expects to see it now.
 func (s *Server) invalidateKnowledge(project string) {
+	s.knowledgeMu.Lock()
+	if entry, ok := s.knowledgeCache[project]; ok {
+		if !entry.dirty {
+			entry.dirty = true
+			entry.dirtySince = time.Now()
+			s.knowledgeCache[project] = entry
+		}
+	}
+	s.knowledgeMu.Unlock()
+}
+
+// invalidateKnowledgeNow drops the project's cached projection immediately:
+// the next read recomputes it. For every knowledge-mutating path a reader may
+// expect to see at once — ingested state changes (knowledge.*, hint.outcome)
+// and the handlers a human drives (invalidate, challenge, bulk, relation
+// dismiss) — so the write is visible without waiting out the debounce.
+func (s *Server) invalidateKnowledgeNow(project string) {
 	s.knowledgeMu.Lock()
 	delete(s.knowledgeCache, project)
 	s.knowledgeMu.Unlock()
@@ -1580,7 +1643,7 @@ func (s *Server) invalidateObservationKnowledge(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, errors.New("could not record invalidation"))
 		return
 	}
-	s.invalidateKnowledge(input.Project)
+	s.invalidateKnowledgeNow(input.Project)
 	writeJSON(w, http.StatusCreated, event)
 }
 
@@ -1675,7 +1738,7 @@ func (s *Server) challengeObservationKnowledge(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, errors.New("could not record challenge"))
 		return
 	}
-	s.invalidateKnowledge(input.Project)
+	s.invalidateKnowledgeNow(input.Project)
 	writeJSON(w, http.StatusCreated, event)
 }
 
@@ -1772,10 +1835,10 @@ func (s *Server) bulkObservationKnowledge(w http.ResponseWriter, r *http.Request
 			}
 			event := observation.Event{
 				Schema: observation.Schema, EventID: newUUID(), OccurredAt: s.now().UTC(),
-				Source:   observation.Source{ID: "temporality-manual", Integration: "temporality", Version: "1"},
-				Context:  observation.Context{Project: input.Project, Run: input.Run, Actor: input.Actor},
-				Type:     eventType,
-				Data:     map[string]any{"knowledge_id": id, "reason": reason, "method": "manual"},
+				Source:  observation.Source{ID: "temporality-manual", Integration: "temporality", Version: "1"},
+				Context: observation.Context{Project: input.Project, Run: input.Run, Actor: input.Actor},
+				Type:    eventType,
+				Data:    map[string]any{"knowledge_id": id, "reason": reason, "method": "manual"},
 			}
 			if err := event.Validate(); err != nil {
 				result.Error = err.Error()
@@ -1792,7 +1855,7 @@ func (s *Server) bulkObservationKnowledge(w http.ResponseWriter, r *http.Request
 		results = append(results, result)
 	}
 	if recorded > 0 {
-		s.invalidateKnowledge(input.Project)
+		s.invalidateKnowledgeNow(input.Project)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results, "recorded": recorded})
 }
@@ -1882,7 +1945,7 @@ func (s *Server) dismissKnowledgeRelation(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, errors.New("could not record the relation verdict"))
 		return
 	}
-	s.invalidateKnowledge(input.Project)
+	s.invalidateKnowledgeNow(input.Project)
 	writeJSON(w, http.StatusCreated, event)
 }
 

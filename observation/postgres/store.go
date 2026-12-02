@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,8 +49,31 @@ var journalMigrations = []string{
 
 type Store struct{ pool *pgxpool.Pool }
 
+// journalWorkMem is the per-session work_mem the journal asks PostgreSQL for.
+// The server default (4 MB) is far below what the knowledge projection needs:
+// loadEvents replays the whole knowledge/hint corpus of a project (~96 K rows
+// × ~800 B on the production stand) and the planner serves it as a bitmap scan
+// + sort, so every recompute spilled ~100 MB of external merge onto disk across
+// three workers (488 ms, measured). 64 MB keeps that sort in memory. It is set
+// per connection via RuntimeParams — not ALTER ROLE or postgresql.conf — so it
+// applies to this pool only: work_mem is per sort/hash node per connection, and
+// a server-wide raise would multiply across every pool and every concurrent
+// query. A `options=-c work_mem=…` in the URL still wins: pgx merges URL
+// parameters after these defaults.
+const journalWorkMem = "64MB"
+
 func Open(ctx context.Context, url string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, url)
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ConnConfig.RuntimeParams == nil {
+		cfg.ConnConfig.RuntimeParams = map[string]string{}
+	}
+	if _, set := cfg.ConnConfig.RuntimeParams["work_mem"]; !set {
+		cfg.ConnConfig.RuntimeParams["work_mem"] = journalWorkMem
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -319,28 +343,12 @@ func (s *Store) ListObservationPage(ctx context.Context, filter observation.Filt
 		order = "DESC"
 		cursorCmp = "<"
 	}
+	where, whereArgs := observationFilterSQL(filter, cursorCmp, cursorOccurred, cursorReceived, cursorSource, cursorEvent)
 	rows, err := s.pool.Query(ctx, `SELECT source_id,event_id,schema,occurred_at,received_at,integration,source_version,project_id,run_id,task_id,actor_id,actor_type,parent_event_id,type,data,evidence
 		FROM observation_events
-		WHERE ($1='' OR project_id=$1) AND ($2='' OR source_id=$2) AND ($3='' OR event_id=$3)
-		AND ($4='' OR run_id=$4) AND ($5='' OR task_id=$5) AND ($6='' OR actor_id=$6) AND ($7='' OR type=$7)
-		AND ($8::timestamptz IS NULL OR occurred_at >= $8) AND ($9::timestamptz IS NULL OR occurred_at <= $9)
-		AND ($10::timestamptz IS NULL OR received_at <= $10)
-		AND ($11::timestamptz IS NULL OR (occurred_at,received_at,source_id,event_id) `+cursorCmp+` ($11,$12,$13,$14))
-		AND ($16='' OR data->>'scope_kind'=$16)
-		AND (cardinality($17::text[]) = 0 OR data->>'scope_id' = ANY($17))
-		AND (cardinality($18::text[]) = 0 OR data->>'knowledge_id' = ANY($18))
-		AND (cardinality($19::text[]) = 0 OR project_id = ANY($19))
-		AND (cardinality($20::text[]) = 0 OR type = ANY($20))
-		AND ($21::text[] IS NULL OR run_id = '' OR actor_id = ANY($21) OR EXISTS (
-		    SELECT 1 FROM workspace_run vr
-		    WHERE vr.id = observation_events.run_id
-		      AND (vr.exec_context->>'actor' = ANY($21) OR vr.exec_context->'authorized_by'->>'user_id' = ANY($21))))
-		AND ($22='' OR data->>'path'=$22)
-		ORDER BY occurred_at `+order+`,received_at `+order+`,source_id `+order+`,event_id `+order+` LIMIT $15`,
-		filter.Project, filter.SourceID, filter.EventID, filter.Run, filter.Task, filter.Actor, filter.Type,
-		filter.Since, filter.Until, filter.KnownAt, cursorOccurred, cursorReceived, cursorSource, cursorEvent, limit+1,
-		filter.ScopeKind, textList(filter.ScopeIDs), textList(filter.KnowledgeIDs), textList(filter.Projects), textList(filter.Types),
-		actorScopeArg(filter.ActorScope), filter.Path)
+		`+where+`
+		ORDER BY occurred_at `+order+`,received_at `+order+`,source_id `+order+`,event_id `+order+` LIMIT `+argPlaceholder(len(whereArgs)+1),
+		append(whereArgs, limit+1)...)
 	if err != nil {
 		return observation.Page{}, err
 	}
@@ -362,6 +370,67 @@ func (s *Store) ListObservationPage(ctx context.Context, filter observation.Filt
 		page.NextCursor = observation.EncodeCursor(page.Events[len(page.Events)-1])
 	}
 	return page, nil
+}
+
+// observationFilterSQL builds the catch-all WHERE clause shared by
+// ListObservationPage and ProjectionEvents — one source of truth for the filter
+// semantics, so the paginated and the single-pass listings can never drift.
+// The cursor predicate is emitted only when cursorCmp is non-empty (the
+// paginated path); ProjectionEvents passes "" and nil cursor values.
+func observationFilterSQL(filter observation.Filter, cursorCmp string, cursorOccurred, cursorReceived, cursorSource, cursorEvent any) (string, []any) {
+	args := []any{
+		filter.Project, filter.SourceID, filter.EventID, filter.Run, filter.Task, filter.Actor, filter.Type,
+		filter.Since, filter.Until, filter.KnownAt, cursorOccurred, cursorReceived, cursorSource, cursorEvent,
+		filter.ScopeKind, textList(filter.ScopeIDs), textList(filter.KnowledgeIDs), textList(filter.Projects), textList(filter.Types),
+		actorScopeArg(filter.ActorScope), filter.Path,
+	}
+	cursorPred := ""
+	if cursorCmp != "" {
+		cursorPred = `AND ($11::timestamptz IS NULL OR (occurred_at,received_at,source_id,event_id) ` + cursorCmp + ` ($11,$12,$13,$14))`
+	}
+	where := `WHERE ($1='' OR project_id=$1) AND ($2='' OR source_id=$2) AND ($3='' OR event_id=$3)
+		AND ($4='' OR run_id=$4) AND ($5='' OR task_id=$5) AND ($6='' OR actor_id=$6) AND ($7='' OR type=$7)
+		AND ($8::timestamptz IS NULL OR occurred_at >= $8) AND ($9::timestamptz IS NULL OR occurred_at <= $9)
+		AND ($10::timestamptz IS NULL OR received_at <= $10)
+		` + cursorPred + `
+		AND ($16='' OR data->>'scope_kind'=$16)
+		AND (cardinality($17::text[]) = 0 OR data->>'scope_id' = ANY($17))
+		AND (cardinality($18::text[]) = 0 OR data->>'knowledge_id' = ANY($18))
+		AND (cardinality($19::text[]) = 0 OR project_id = ANY($19))
+		AND (cardinality($20::text[]) = 0 OR type = ANY($20))
+		AND ($21::text[] IS NULL OR run_id = '' OR actor_id = ANY($21) OR EXISTS (
+		    SELECT 1 FROM workspace_run vr
+		    WHERE vr.id = observation_events.run_id
+		      AND (vr.exec_context->>'actor' = ANY($21) OR vr.exec_context->'authorized_by'->>'user_id' = ANY($21))))
+		AND ($22='' OR data->>'path'=$22)`
+	return where, args
+}
+
+func argPlaceholder(n int) string { return "$" + strconv.Itoa(n) }
+
+// ProjectionEvents loads the whole filter in a single pass for the knowledge
+// projection's full replay — the same WHERE as ListObservationPage, no LIMIT
+// and no cursor. See the Store interface doc for why: ~190 pages per replay,
+// up to 4 replays per recompute, made paging 90% of the 8.8 s cold projection.
+func (s *Store) ProjectionEvents(ctx context.Context, filter observation.Filter) ([]observation.Event, error) {
+	where, args := observationFilterSQL(filter, "", nil, nil, nil, nil)
+	rows, err := s.pool.Query(ctx, `SELECT source_id,event_id,schema,occurred_at,received_at,integration,source_version,project_id,run_id,task_id,actor_id,actor_type,parent_event_id,type,data,evidence
+		FROM observation_events
+		`+where+`
+		ORDER BY occurred_at ASC,received_at ASC,source_id ASC,event_id ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := make([]observation.Event, 0, 1024)
+	for rows.Next() {
+		event, scanErr := scanObservation(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		events = append(events, event)
+	}
+	return events, rows.Err()
 }
 
 type observationScanner interface{ Scan(...any) error }
