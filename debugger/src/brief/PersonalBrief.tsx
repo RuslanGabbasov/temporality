@@ -24,7 +24,7 @@ import {
 // (workday/*) form the page: QuickAdd under ONE header (the brief's source
 // label and «Обновить» are passed into WorkDay as `headerExtra`), the plan on
 // the left, the context on the right — and the fact cards ride the right rail
-// through WorkDay's `aside` slot (Согласования → Запуски → Обучение → Метрики),
+// through WorkDay's `aside` slot (Согласования → Запуски → Метрики → Обучение),
 // so the tab reads as ONE coherent two-column page. All lists render from the
 // kernel-collected facts; only the narrative bullets are written by the model.
 
@@ -116,7 +116,7 @@ export default function PersonalBrief() {
   )
 
   // The fact cards ride WorkDay's right rail (`aside`): approvals (≤3 with a
-  // link to the full list), runs, learning and the month tiles — same
+  // link to the full list), runs, the month tiles and learning — same
   // behaviour as before, one coherent page instead of a second grid below.
   const facts = (
     <div data-testid="myday-facts">
@@ -132,15 +132,17 @@ export default function PersonalBrief() {
             <span style={{ overflow: 'hidden', minWidth: 0 }}>
               <button
                 type="button"
-                style={{ ...linkStyle, color: 'var(--tm-text)', fontSize: '0.84rem' }}
+                style={{ ...linkStyle, color: 'var(--tm-text)', fontSize: '0.84rem', textAlign: 'left' }}
                 onClick={() => navigate(`/artifacts?id=${encodeURIComponent(a.artifact_id)}`)}
                 title={t('myday.approvals_open_artifact')}
               >
                 {a.artifact_title}
               </button>
-              {(a.origin_user || a.mode) && (
+              {/* Only who asked: the reviewer-mode marker («all») wrapped to a
+                  line of its own and told the reader nothing actionable. */}
+              {a.origin_user && (
                 <span style={{ marginLeft: '0.45rem', fontSize: '0.72rem', color: 'var(--tm-text-3)' }}>
-                  {[a.origin_user, a.mode].filter(Boolean).join(' · ')}
+                  {a.origin_user}
                 </span>
               )}
             </span>
@@ -187,31 +189,6 @@ export default function PersonalBrief() {
         {(brief?.recent ?? []).map((r) => <RunRow key={r.run_id} run={r} locale={locale} showStatus />)}
       </section>
 
-      <section style={cardStyle} data-testid="facts-learning">
-        <div style={sectionHeadStyle}>
-          <Education size={15} style={sectionIconStyle} />
-          {t('myday.learning')}
-        </div>
-        {learning?.active ? (
-          <>
-            <div style={{ fontSize: '0.84rem', color: 'var(--tm-text)' }}>
-              {t('myday.learning_progress', { done: String(learning.done), total: String(learning.total) })}
-            </div>
-            <div style={{ ...meterTrackStyle, margin: '0.4rem 0' }}>
-              <div style={{ ...meterFillStyle, width: `${learning.total > 0 ? Math.round((100 * learning.done) / learning.total) : 0}%` }} />
-            </div>
-            {learning.next_id && <div style={{ fontSize: '0.78rem', color: 'var(--tm-text-3)' }}>{t('myday.learning_next')}: {learning.next_id}</div>}
-          </>
-        ) : (
-          <div style={mutedStyle}>{t('myday.learning_empty')}</div>
-        )}
-        <div>
-          <button type="button" style={{ ...linkStyle, marginTop: '0.35rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }} onClick={() => navigate('/learning')}>
-            {t('myday.learning_open')} <ArrowRight size={13} />
-          </button>
-        </div>
-      </section>
-
       <section style={cardStyle} data-testid="facts-metrics">
         <div style={sectionHeadStyle}>
           <Calendar size={15} style={sectionIconStyle} />
@@ -241,6 +218,31 @@ export default function PersonalBrief() {
         ) : (
           <div style={mutedStyle}>{t('common.loading')}</div>
         )}
+      </section>
+
+      <section style={cardStyle} data-testid="facts-learning">
+        <div style={sectionHeadStyle}>
+          <Education size={15} style={sectionIconStyle} />
+          {t('myday.learning')}
+        </div>
+        {learning?.active ? (
+          <>
+            <div style={{ fontSize: '0.84rem', color: 'var(--tm-text)' }}>
+              {t('myday.learning_progress', { done: String(learning.done), total: String(learning.total) })}
+            </div>
+            <div style={{ ...meterTrackStyle, margin: '0.4rem 0' }}>
+              <div style={{ ...meterFillStyle, width: `${learning.total > 0 ? Math.round((100 * learning.done) / learning.total) : 0}%` }} />
+            </div>
+            {learning.next_id && <div style={{ fontSize: '0.78rem', color: 'var(--tm-text-3)' }}>{t('myday.learning_next')}: {learning.next_id}</div>}
+          </>
+        ) : (
+          <div style={mutedStyle}>{t('myday.learning_empty')}</div>
+        )}
+        <div>
+          <button type="button" style={{ ...linkStyle, marginTop: '0.35rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }} onClick={() => navigate('/learning')}>
+            {t('myday.learning_open')} <ArrowRight size={13} />
+          </button>
+        </div>
       </section>
     </div>
   )

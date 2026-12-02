@@ -18,14 +18,14 @@ import { SkeletonLines } from '../Skeleton'
 import { shiftDateKey } from './helpers'
 
 // «Мой день» (ТЗ §3), two columns ordered by importance. LEFT (the plan, ~3fr):
-// Фокус дня → План дня → Задачи — the task list lives in the long column so the
-// columns end at roughly the same height. RIGHT (the context, ~2fr): Входящие →
-// Ожидания → the fact cards (Согласования / Запуски / Обучение / Метрики,
-// passed in as `aside` by brief/PersonalBrief). One compact header: the date
-// with ◄ ►, the load chip, the supervisor summary, «Обзор дня», the calendar
-// gear and the notifications bell; QuickAdd sits right under it (capture
-// first). Обзор дня (DayReview) is the end-of-day ritual: full-width at the
-// very bottom, collapsed until the header toggle opens it.
+// Фокус дня → Задачи → План дня — the task list sits ABOVE the calendar (the
+// day timeline / week grid), the plan card closes the column. RIGHT (the
+// context, ~2fr): Входящие → Ожидания → the fact cards (Согласования / Запуски /
+// Метрики / Обучение, passed in as `aside` by brief/PersonalBrief). One compact
+// header: the date with ◄ ►, the load chip, the supervisor summary, «Обзор
+// дня», the calendar gear and the notifications bell; QuickAdd sits right under
+// it (capture first). Обзор дня (DayReview) is the end-of-day ritual: full-width
+// at the very bottom, collapsed until the header toggle opens it.
 // Notification / conflict links land here and jump to the task card (expanded)
 // or the inbox item.
 
@@ -152,27 +152,28 @@ export default function WorkDay({ summary, headerExtra, aside }: { summary?: str
       )}
 
       <div style={columnsStyle}>
-        {/* Left: the plan — focus first, then the timeline, then the tasks. */}
+        {/* Left: the plan — focus first, then the TASK LIST above the calendar
+            (the day timeline / week grid): work list before the time grid. */}
         <div style={columnStyle}>
           {day && (
-            <>
-              <FocusDay date={day.date} summary={summary} focus={day.focus ?? []} load={day.load} onChanged={onDayChanged} />
-              <DayPlan
-                date={day.date}
-                blocks={day.blocks ?? []}
-                free={day.free ?? []}
-                unscheduled={day.unscheduled ?? []}
-                load={day.load}
-                conflicts={day.conflicts ?? []}
-                calendar={day.calendar ?? []}
-                onChanged={onDayChanged}
-                onSelectDate={(next) => setDate(next)}
-                onOpenTask={openTask}
-                titleOf={titleOf}
-              />
-            </>
+            <FocusDay date={day.date} summary={summary} focus={day.focus ?? []} load={day.load} onChanged={onDayChanged} />
           )}
           <TaskList refreshSignal={tasksSignal} expandTaskID={expandTaskID} />
+          {day && (
+            <DayPlan
+              date={day.date}
+              blocks={day.blocks ?? []}
+              free={day.free ?? []}
+              unscheduled={day.unscheduled ?? []}
+              load={day.load}
+              conflicts={day.conflicts ?? []}
+              calendar={day.calendar ?? []}
+              onChanged={onDayChanged}
+              onSelectDate={(next) => setDate(next)}
+              onOpenTask={openTask}
+              titleOf={titleOf}
+            />
+          )}
         </div>
 
         {/* Right: the context — inbox, expectations, then the fact cards. */}

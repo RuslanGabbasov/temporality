@@ -80,9 +80,9 @@ describe('«Мой день» two-column layout', () => {
     // Header → QuickAdd (capture first) → the columns.
     orderBefore('quickadd', 'focus-day')
 
-    // LEFT (the long column): Фокус дня → План дня → Задачи.
-    orderBefore('focus-day', 'day-plan')
-    orderBefore('day-plan', 'task-list')
+    // LEFT (the long column): Фокус дня → Задачи → План дня (the calendar).
+    orderBefore('focus-day', 'task-list')
+    orderBefore('task-list', 'day-plan')
 
     // RIGHT: Входящие → Ожидания → the fact cards (aside).
     orderBefore('inbox', 'expectations')

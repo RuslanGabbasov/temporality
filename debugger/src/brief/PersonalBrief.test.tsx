@@ -106,9 +106,10 @@ describe('PersonalBrief', () => {
     expect(facts).toBeTruthy()
     expect(container.querySelector('[data-testid="workday-header"] > [data-testid="myday-facts"]')).toBeNull()
 
-    // Order = importance: Согласования → Запуски → Обучение → Метрики.
+    // Order = importance: Согласования → Запуски → Метрики (сводка за месяц) →
+    // Обучение.
     const ids = [...facts.querySelectorAll(':scope > section')].map((s) => s.getAttribute('data-testid'))
-    expect(ids).toEqual(['facts-approvals', 'facts-runs', 'facts-learning', 'facts-metrics'])
+    expect(ids).toEqual(['facts-approvals', 'facts-runs', 'facts-metrics', 'facts-learning'])
   })
 
   it('caps the approvals list at three rows and links to the full list', async () => {
