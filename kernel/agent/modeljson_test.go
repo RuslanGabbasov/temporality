@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,11 +66,13 @@ func TestExtractJSONObject(t *testing.T) {
 }
 
 func TestCompleteParsedRetriesOnProse(t *testing.T) {
-	var requests int
+	// The handler runs on the server's goroutine and the test reads the count
+	// after Close: a plain int is a data race under -race.
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
+		first := requests.Add(1) == 1
 		w.Header().Set("Content-Type", "application/json")
-		if requests == 1 {
+		if first {
 			// The flaky small-model failure mode: conversational prose.
 			fmt.Fprintf(w, `{"choices":[{"message":{"content":"Waiting for the human answer was the whole point. Done."},"finish_reason":"stop"}]}`)
 			return
@@ -99,8 +102,8 @@ func TestCompleteParsedRetriesOnProse(t *testing.T) {
 	if parsed.Name != "Deploy" {
 		t.Fatalf("name = %q, want Deploy", parsed.Name)
 	}
-	if requests != 2 {
-		t.Errorf("model calls = %d, want 2 (prose first, JSON on retry)", requests)
+	if requests.Load() != 2 {
+		t.Errorf("model calls = %d, want 2 (prose first, JSON on retry)", requests.Load())
 	}
 }
 
@@ -126,19 +129,22 @@ func TestCompleteParsedFailsAfterRetry(t *testing.T) {
 // until the activity's StartToClose masks the cause (the production incident:
 // knowledge.extraction and skill_propose failing with bare StartToClose).
 func TestStreamOrCompleteWatchdogSkipsBlockingFallback(t *testing.T) {
-	var streamReqs, blockReqs int
+	// Counters are touched from the handler goroutine while the parked stream
+	// handler outlives Close (it blocks on r.Context().Done()): atomics, not a
+	// plain int, or the test itself races under -race.
+	var streamReqs, blockReqs atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := make([]byte, 4096)
 		n, _ := r.Body.Read(body)
 		if strings.Contains(string(body[:n]), `"stream":true`) {
-			streamReqs++
+			streamReqs.Add(1)
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			// Park: no bytes ever — the first-token watchdog must cut it.
 			<-r.Context().Done()
 			return
 		}
-		blockReqs++
+		blockReqs.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"choices":[{"message":{"content":"{}"},"finish_reason":"stop"}]}`)
 	}))
@@ -156,11 +162,11 @@ func TestStreamOrCompleteWatchdogSkipsBlockingFallback(t *testing.T) {
 	if !llm.StreamTimedOut(err) {
 		t.Fatalf("error must be the stream watchdog, got: %v", err)
 	}
-	if streamReqs < 1 {
-		t.Fatalf("stream request never arrived: %d", streamReqs)
+	if streamReqs.Load() < 1 {
+		t.Fatalf("stream request never arrived: %d", streamReqs.Load())
 	}
-	if blockReqs != 0 {
-		t.Fatalf("a parked stream must not fall back to blocking (blocked calls: %d)", blockReqs)
+	if blockReqs.Load() != 0 {
+		t.Fatalf("a parked stream must not fall back to blocking (blocked calls: %d)", blockReqs.Load())
 	}
 }
 
