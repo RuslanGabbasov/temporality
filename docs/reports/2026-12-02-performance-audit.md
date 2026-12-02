@@ -451,9 +451,9 @@ Backlog доставки чист: 718 MB — целиком audit-хвост de
 | 3 | ✅ код, тесты | Debounce инвалидации кеша проекции для hint-телеметрии | `observation/httpapi/server.go` | ~70% recompute-цикла проекции на активном проекте |
 | 4 | ✅ код, тесты, ⏳ стенд | `bytea` (little-endian float32) вместо JSONB для векторов; миграция in-place при boot, legacy-строки читаются | `observation/postgres/store.go`, `migrations/observation_events.up.sql`, `…_bytea.down.sql` | −1.8 s JSON-decode на каждый `ListKnowledgeEmbeddings`; 41 MB → 23 MB на corpus |
 | 5 | ✅ код, тесты, ⏳ стенд | Непагинированный `ProjectionEvents` (один запрос на фильтр) вместо постраничного `loadEvents` в проекции знаний | `observation/store.go`, `observation/postgres/store.go`, `observation/memory/store.go`, `observation/httpapi/server.go` | cold projection `omni`: 8.8 s → ~1–2 s (пейджинг был ~90%: ~190 страниц × до 4 проходов; один проход тех же строк — 0.5 s) |
-| 6 | ⏳ | Общий `http.Transport`, явный конфиг `pgxpool`, heap в `knowledge_embeddings.go`, частый outbox cleanup | несколько файлов | меньше pool-pressure, стоп bloat |
-| 7 | ⏳ | `React.lazy` + `manualChunks` | `debugger/` | 3.8 MB main chunk → route-split |
-| 8 | ⏳ | Удалить мёртвые/дублирующие индексы (236 MB+) | миграция | write amplification −1/3 на INSERT |
+| 6 | ✅ код, тесты, ⏳ стенд | Общий `http.Transport` (`internal/httpx`), явный конфиг `pgxpool` (`internal/pgpool`), min-heap top-K в `knowledge_embeddings.go`; outbox cleanup уже был в коде — диагностика на стенде (9.6) | `kernel/agent/activities.go`, `kernel/outbox/store.go`, `kernel/quota/quota.go`, `workspace/store.go`, `observation/postgres/store.go` | `MaxIdleConnsPerHost` 2 → 32 (нет TCP/TLS-handshake на каждый вызов сверх 2-х параллельных); до 4×8 = 32 → суммарно ≤ 48 коннектов с лимитом на пул; `statement_timeout` 120 s как страховка; neighbors O(N²) → O(N log K) |
+| 7 | ⏳ вне области | `React.lazy` + `manualChunks` | `debugger/` | 3.8 MB main chunk → route-split |
+| 8 | ✅ код, тесты, ⏳ стенд | Дроп точного дубликата `observation_events_project_time_idx` (219 MB, `idx_scan = 0`); baseline больше его не строит | `migrations/observation_events_dead_indexes.up.sql`, `observation_events.up.sql` | −219 MB индексов, −1 запись на INSERT; мёртвые-но-недоказанные (`knowledge_id`, `scope_*`) **оставлены** (9.7) |
 
 ### 9.1. Шаг 3 — чем реализация отличается от плана
 
@@ -489,7 +489,7 @@ ingest-эндпоинт и сразу читает карту — read-your-writ
 окна → `invalidateKnowledgeNow` сразу), `TestIngestInvalidatesKnowledgeCacheOnlyOnRelevantTypes`
 разбит на матрицы immediate / debounced; `./observation/...` зелёный под `-race`.
 
-### 9.2. Проверка шагов 1, 2a, 3 на стенде
+### 9.2. Проверка шагов 1, 2a, 3, 4, 6, 8 на стенде
 
 ```sql
 -- Шаг 1 (кеш): проверить нечего до выкатки — SQL остался прежним.
@@ -535,6 +535,37 @@ SELECT count(*) FROM observation_knowledge_embedding WHERE octet_length(embeddin
 -- Ожидание: 0.
 -- Эффект: mean_exec_time у 'SELECT knowledge_id, dim, embedding FROM observation_knowledge_embedding'
 -- в pg_stat_statements должен упасть с ~1832 ms до ~50–100 ms (перенос 23 MB + binary-декод).
+
+-- Шаг 8 (дроп дубля): применяется при boot journal. Индекс должен исчезнуть, близнец — остаться:
+SELECT indexrelname, idx_scan FROM pg_stat_user_indexes
+WHERE relname = 'observation_events' AND indexrelname IN
+  ('observation_events_project_time_idx','observation_events_project_occurred_idx');
+-- Ожидание: одна строка, project_occurred_idx. Плюс:
+SELECT pg_size_pretty(pg_indexes_size('observation_events'));
+-- Ожидание: ~1 760 MB − 219 MB ≈ 1 540 MB (цифра до — из 8.1).
+
+-- Шаг 6b (пулы): после выкатки каждый пул должен держать свои лимиты на сессии.
+-- все четыре сервиса ходят под одной ролью, поэтому смотрим по application_name
+-- (если пустой — по client_addr/числу), а не по usename:
+SELECT coalesce(nullif(application_name,''),'<none>') AS app, count(*) AS conns,
+       max(now()-state_change) AS oldest_state_change
+FROM pg_stat_activity WHERE datname = current_database() AND usename = current_user
+GROUP BY 1 ORDER BY 2 DESC;
+-- Ожидание: journal + workspace + kernel-outbox + kernel-quota суммарно ≤ 48
+-- (3 пула по 16 через internal/pgpool + journal-пул), а не «сколько получилось».
+SHOW statement_timeout;  -- в psql это сессия psql, НЕ пул; для пула смотреть на клиенте
+-- (pgxpool.Pool.Stat().MaxConns) или в логе postgres при срабатывании таймаута:
+--   canceling statement due to statement timeout
+
+-- Шаг 6d (outbox): cleanup уже есть в коде (часовой тикер, retention 7 дней).
+-- 308 555 delivered-строк на 718 MB — либо код ещё не выкатан, либо строки моложе 7 дней:
+SELECT count(*) FILTER (WHERE delivered_at < now() - interval '7 days') AS deletable,
+       count(*) FILTER (WHERE delivered_at IS NOT NULL)              AS delivered_rows,
+       min(delivered_at), max(delivered_at)
+FROM kernel_event_outbox;
+-- Ожидание после выкатки: deletable = 0 (тикер всё убрал), delivered_rows — только
+-- за последнюю неделю. Если deletable > 0 держится часами — тикер не работает,
+-- смотреть 'outbox delivered cleanup' в логе kernel.
 ```
 
 Для шага 1 `pg_stat_statements` до выкатки: `calls` у `SELECT DISTINCT project_id …`
@@ -596,12 +627,13 @@ Seq Scan / 30 s, без зависимости от планировщика и 
 | `file_changed_path_idx` | 0.5 MB | 0 | мёртвый на стенде (может быть живым на других инсталлах) |
 | `type_time_idx` | 93 MB | **1 610 161** | рабочий, но это bitmap-движок, уводящий проекцию в disk sort |
 | `cursor_idx` | 148 MB | **901 371** | рабочий план проекции |
-| `project_id_idx` (создан в ходе проверки, шаг 1) | 8.8 MB | 90 (все — Seq Scan) | мёртвый, удалить |
+| `project_id_idx` (создан в ходе проверки, шаг 1) | 8.8 MB | 90 (все — Seq Scan) | мёртвый, удалить вручную (`DROP INDEX CONCURRENTLY`); в коде его нет |
 
 Два идентичных 5-колоночных индекса по 219 MB — это ~440 MB и **2× write amplification
-на каждый INSERT** (12 K событий/день). Один из них надо удалить (шаг 8). Мёртвые
-JSONB-expression индексы (`knowledge_id_idx`, `scope_*`) — либо удалить, либо найти
-запрос, для которого они были созданы; на стенде не используются ни разу.
+на каждый INSERT** (12 K событий/день). Один из них удалён миграцией (шаг 8, 9.7).
+Мёртвые на стенде JSONB-expression индексы (`knowledge_id_idx`, `scope_*`) **оставлены**:
+они обслуживают фильтры shared-knowledge, которых на стенде может просто не быть — 0 сканов
+без живого близнеца ничего не доказывает (правило из 9.7).
 
 **е) `work_mem = 4 MB` — причина disk sort (12c).** Default. Сортировка полного replay
 проекции — 95 K строк × ~800 байт ≈ 76 MB — не влезает, и каждый recompute пишет ~100 MB
@@ -702,3 +734,89 @@ binary не читает bytea-строки (skip → пустые вектор�
 Tests: `vector_codec_test.go` (round-trip bit-exact, specials NaN/Inf, layout, legacy JSON,
 `[`-байт fallback, corrupt-строки); `embedding_bytea_live_test.go` (legacy-схема → `Migrate` →
 тип/NOT NULL/векторы/corrupt удалён/idempotentность/запись после миграции; скип без БД).
+
+### 9.6. Шаг 6 — пулы, транспорт, heap, outbox: что сделано и где границы
+
+**6a. `http.Transport` (`internal/httpx`).** Проблема находки №6 — не «дефолтный
+транспорт плох», а одна его цифра: `http.DefaultMaxIdleConnsPerHost = 2`. Каждый запрос
+сверх двух параллельных к одному хосту заканчивается, находит idle-пул полным и закрывает
+соединение — следующий вызов платит за новый TCP + TLS handshake. Горячий путь kernel
+(модель, hints, paging журнала, канальные драйверы) ходит на 2–3 хоста на каждый ход
+каждого run — ровно этот паттерн. `SharedTransport()` — это `http.DefaultTransport.Clone()`
+с `MaxIdleConnsPerHost = 32`: динамик, keep-alive, TLS и HTTP/2-согласование остаются
+байтово как у обычного `http.Client` (h2 мультиплексирует и лимита вообще не касается;
+поднятый лимит важен для http/1.1-целей, как сервисы адресуют друг друга в compose-сети).
+Применён в `kernel/agent.NewActivities` (самый горячий клиент) и в `kernel/outbox.Open`
+(publisher → journal). **Границы:** почти все остальные `http.DefaultClient` живут в
+`cmd/agent-kernel/` — это незакоммиченный WIP пользователя, там не трогали; при следующем
+проходе их стоит перевести на тот же `httpx.SharedTransport()`.
+
+**6b. Явный конфиг `pgxpool` (`internal/pgpool`).** Четыре пула на дефолтах к одной БД —
+при том, что на стенде **одна роль на все сервисы** (27 бекендов): серверный `ALTER ROLE`
+или `postgresql.conf` ударил бы по всем сразу и умножился. Поэтому лимиты — на клиенте,
+per-pool: `MaxConns = 16`, `MinConns = 2`, `MaxConnLifetime = 30m`, `MaxConnIdleTime = 5m`
+(`pgpool.Default()`), применено в `kernel/outbox.Open`, `kernel/quota.Open`, `workspace.Open`.
+Плюс два сессионных дефолта через `RuntimeParams` (startup packet): `statement_timeout = 120 s`
+и `idle_in_transaction_session_timeout = 60 s`. Первый — страховка от зависшего запроса,
+который вечно держит слот пула (и от случайного seq scan в poll-цикле на 1.3 GB таблицы);
+120 s — **намеренно щедро**, потому что через те же пулы идут миграции, и backfill на
+большой таблице легитимно занимает минуты (redact_repair на 1.3 M строк — секунды, все
+замеренные statement-ы стенда — короче). Второй закрывает бекенд, брошенный в открытой
+транзакции: он держит локи и снапшот (блокирует vacuum), а для pooled-соединения в
+долгоживущем процессе клиент «уйдёт» может быть никогда.
+
+Нюанс, который всплыл при тестировании: pgx кладёт `options=-c statement_timeout=…` из URL
+в `RuntimeParams["options"]` одной строкой, а **не** разворачивает в отдельный ключ. Наивный
+`if _, set := params[name]` добавил бы дефолт вторым экземпляром того же GUC — и исход
+решился бы порядком применения на сервере, а не намерением оператора. `pgpool.SetDefault`
+разбирает `options` (`-c n=v`, `-cn=v`, `--n=v`) и считает такие имена уже заданными.
+Тот же хелпер теперь используется в `observation/postgres.Open` для `work_mem` (шаг 2a) —
+контракт `work_mem_test.go` («URL выигрывает») сохранён, а дыра с `options=-c work_mem`
+закрыта. Пул journal остаётся с дефолтами pgx по размеру (у него свой профиль нагрузки —
+`work_mem`, а не лимит соединений); при желании его тоже можно провести через `pgpool.New`.
+
+**6c. min-heap top-K (`observation/httpapi/knowledge_embeddings.go`).** `neighbors` грузил
+все векторы, считал cosine для каждого, затем **insertion sort O(N²)** по всем прошедшим
+floor и обрезал до 10. Теперь — `container.Heap` размером ≤ 10 (min-heap с худшим в корне):
+O(N log K). Floor `min_score` (0.35) и порядок «лучшие первыми» сохранены; при равном score
+выигрывает ранее встреченный (стабильно для одинакового входа). Кандидаты другой
+размерности отфильтровываются до кучи. Тесты: 1 000 случайных векторов → top-10 совпадает с
+наивной стабильной сортировкой; floor/короткий корпус; end-to-end через handler.
+
+**6d. Outbox cleanup — кода менять не нужно.** Он уже есть: часовой тикер в
+`cmd/agent-kernel/main.go` → `CleanupDelivered(ctx, 7×24h)` батчами по 1000. На стенде
+308 555 delivered-строк / 718 MB — это значит либо «код ещё не выкатан», либо «строки
+моложе 7 дней». Диагностика — в §9.2 (`deletable`). Сокращать retention (7 d → 24 h) —
+решение оператора, и оно в `main.go` (WIP-файл), поэтому здесь только предложено.
+
+**Чего шаг 6 не делает:** четыре ~16 M-вызовов/мес poll-запроса (`conversation_*`,
+artifact review) — это отдельный пункт (бэкофф поллинга), не пул и не транспорт.
+
+### 9.7. Шаг 8 — дроп мёртвых индексов: только доказанные
+
+Правило из этого аудита: **не дропать и не создавать индекс без EXPLAIN на реальных
+данных**. Три индексные гипотезы в ходе аудита были опровергнуты стендом (9.3) — каждая
+стоила пользователю времени. Поэтому критерий «мёртвый» строгий: `idx_scan = 0` на стенде
+с 1.16 M событий и неделями аптайма **И** живой близнец с теми же колонками.
+
+| Индекс | Решение | Почему |
+|---|---|---|
+| `observation_events_project_time_idx` — 219 MB, 0 сканов | **дропнут** | точный дубликат `project_occurred_idx` (те же 5 колонок в том же порядке; 26 678 сканов) |
+| `knowledge_id_idx`, `scope_kind_idx`, `scope_unit_idx` — 0 сканов | **оставлены** | обслуживают фильтры `knowledge_id` / `scope_kind` / `scope_id` (shared knowledge); на стенде этих данных может просто не быть — 0 сканов ничего не доказывает |
+| `file_changed_path_idx` — 0 сканов | **оставлен** | то же: история файла нужна только при наличии `file.changed`-событий |
+| `observation_events_project_id_idx` — 8.8 MB | **дропнуть вручную** | создан в ходе проверки шага 1, в коде его нет — `DROP INDEX CONCURRENTLY` (9.3) |
+
+**Реализация.** Baseline `observation_events.up.sql` пересоздаёт свои индексы с
+`IF NOT EXISTS` **на каждый boot**, поэтому просто `DROP INDEX` в новой миграции был бы
+бессмысленным — следующий boot вернул бы 219 MB обратно. Отсюда три части:
+(1) `CREATE INDEX … project_time_idx` убран из baseline (свежая установка его не строит);
+(2) новый файл `observation_events_dead_indexes.up.sql` — `DROP INDEX IF EXISTS` (идемпотентен,
+на следующих boot — no-op); (3) `.down.sql` для полноты. Файл зарегистрирован в
+`journalMigrations` **последним**: на БД, migrated до этого изменения, близнец должен быть
+построен файлом `indexes` раньше, чем дропнется дубль — проекция ни на один boot не
+остаётся без индекса. `DROP INDEX` — обычный, не `CONCURRENTLY`: runner выполняет файл
+multi-statement `Exec` в неявной транзакции, где `CONCURRENTLY` нелегален. Lock: ACCESS
+EXCLUSIVE на `observation_events` на миллисекунды catalog-update (файлы индекса unlink-аются,
+не сканируются) — на boot journal, до приёма трафика. Страховка от регресса —
+`TestDeadDuplicateIndexDroppedNotRebuilt` (baseline не строит, близнец существует, дроп есть,
+`CONCURRENTLY` только в комментариях, недоказанные индексы не затронуты).

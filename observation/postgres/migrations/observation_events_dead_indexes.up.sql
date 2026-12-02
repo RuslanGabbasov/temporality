@@ -1,0 +1,26 @@
+-- Drop indexes the production stand proved dead (perf audit 2026-12-02 §9.3,
+-- §9.7). The journal runner applies this file with a plain multi-statement
+-- Exec inside an implicit transaction, so these are plain DROP INDEX
+-- statements (CONCURRENTLY cannot run in a transaction block); DROP INDEX
+-- IF EXISTS is idempotent and the file re-runs on every boot as a no-op.
+--
+-- Dead means measured, not guessed: every index here had idx_scan = 0 in
+-- pg_stat_user_indexes on a stand with 1.16 M events and weeks of uptime,
+-- AND a live twin serving the same columns. Indexes that merely showed 0
+-- scans without a twin (knowledge_id, scope_kind, scope_unit) are NOT here —
+-- a stand without shared knowledge proves nothing about an installation with
+-- it. Rule: never drop or create an index without an EXPLAIN on real data.
+--
+-- observation_events_project_time_idx (project_id, occurred_at, received_at,
+-- source_id, event_id) is an exact duplicate of
+-- observation_events_project_occurred_idx (same five columns, same order),
+-- which the knowledge projection scans ~27 K times. The duplicate was built
+-- by the baseline schema before the indexes file introduced the twin under a
+-- second name; it cost 219 MB of index storage and a write on every insert
+-- for nothing.
+--
+-- Lock note: DROP INDEX takes ACCESS EXCLUSIVE on observation_events for the
+-- few milliseconds the catalog update needs (the index files are unlinked,
+-- not scanned). It runs at journal boot, before the server accepts traffic.
+
+DROP INDEX IF EXISTS observation_events_project_time_idx;

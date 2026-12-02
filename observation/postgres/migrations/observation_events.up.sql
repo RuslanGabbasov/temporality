@@ -18,8 +18,12 @@ CREATE TABLE IF NOT EXISTS observation_events (
     PRIMARY KEY (source_id, event_id)
 );
 
-CREATE INDEX IF NOT EXISTS observation_events_project_time_idx
-    ON observation_events (project_id, occurred_at, received_at, source_id, event_id);
+-- observation_events_project_time_idx (project_id, occurred_at, received_at,
+-- source_id, event_id) used to be created here; it was an exact duplicate of
+-- observation_events_project_occurred_idx in observation_events_indexes.up.sql
+-- (same five columns) and the production stand never scanned it once
+-- (idx_scan = 0, 219 MB). It is dropped by
+-- observation_events_dead_indexes.up.sql; a fresh install must not build it.
 CREATE INDEX IF NOT EXISTS observation_events_run_time_idx
     ON observation_events (project_id, run_id, occurred_at, received_at, source_id, event_id);
 CREATE INDEX IF NOT EXISTS observation_events_type_time_idx
