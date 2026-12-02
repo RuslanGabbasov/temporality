@@ -25,6 +25,7 @@ RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     go mod download
 COPY cmd ./cmd
 COPY controlplane ./controlplane
+COPY internal ./internal
 COPY observation ./observation
 COPY kernel ./kernel
 COPY skills ./skills
