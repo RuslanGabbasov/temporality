@@ -11,6 +11,7 @@ import {
   type CalendarDraft,
 } from './calendarForm'
 import { inputStyle, linkStyle, mutedStyle } from './styles'
+import { isUnknownTimezone, timezoneLabel, timezoneOptions } from './timezones'
 
 // Подключение календаря (ТЗ §8.3/§8.5): the add/edit dialog — provider radio
 // (CalDAV / Exchange (EWS) / ICS-подписка) with per-provider fields, OAuth2
@@ -34,7 +35,7 @@ const actionButtonStyle: CSSProperties = {
 }
 
 const primaryButtonStyle: CSSProperties = {
-  ...actionButtonStyle, border: 'none', background: 'var(--tm-teal, #4fbdba)', color: '#fff', fontWeight: 600,
+  ...actionButtonStyle, border: 'none', background: 'var(--tm-teal, #4fbdba)', color: 'var(--tm-white)', fontWeight: 600,
 }
 
 export default function CalendarDialog({ calendar, onClose, onSaved }: {
@@ -58,6 +59,10 @@ export default function CalendarDialog({ calendar, onClose, onSaved }: {
   const credsVisible = credentialsVisible(draft)
   const oauthVisible = draft.provider === 'ews' && draft.authKind === 'oauth2'
   const canSave = draft.name.trim() !== '' && draft.url.trim() !== ''
+  // The stored zone leads the list even when it is not among the common ones;
+  // a zone unknown to Intl is kept so an edit never silently replaces it.
+  const timezoneOpts = timezoneOptions([draft.timezone])
+  const timezoneKnown = !isUnknownTimezone(draft.timezone)
 
   const runTest = useCallback(async () => {
     setTesting(true)
@@ -227,13 +232,19 @@ export default function CalendarDialog({ calendar, onClose, onSaved }: {
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
           <label style={{ ...labelStyle, flex: 1, minWidth: '9rem' }}>
             {t('workday.cal_field_timezone')}
-            <input
+            <select
               data-testid="cal-timezone"
-              value={draft.timezone}
-              placeholder="UTC"
+              value={timezoneKnown ? draft.timezone : ''}
               onChange={(e) => set('timezone', e.target.value)}
               style={inputStyle}
-            />
+            >
+              {!timezoneKnown && (
+                <option value="" disabled>{t('workday.cal_timezone_unknown', { tz: draft.timezone })}</option>
+              )}
+              {timezoneOpts.map((opt) => (
+                <option key={opt.name} value={opt.name}>{timezoneLabel(opt)}</option>
+              ))}
+            </select>
             <span style={mutedStyle}>{t('workday.cal_timezone_hint')}</span>
           </label>
           <label style={{ ...labelStyle, width: '8.5rem' }}>

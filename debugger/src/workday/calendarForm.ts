@@ -1,4 +1,5 @@
 import type { CalendarAuthKind, CalendarProvider, WorkspaceCalendar, WorkspaceCalendarInput } from '../kernelApi'
+import { browserTimeZone } from './timezones'
 
 // Add/Edit calendar connection dialog state → API payload (audit §8.3).
 // Pure and unit-tested: the write-only password rule lives here —
@@ -26,7 +27,7 @@ export interface CalendarDraft {
 export function emptyCalendarDraft(): CalendarDraft {
   return {
     name: '', provider: 'caldav', url: '', username: '', password: '', clearPassword: false,
-    authKind: 'basic', oauthTenant: '', oauthClientId: '', timezone: 'UTC', enabled: true,
+    authKind: 'basic', oauthTenant: '', oauthClientId: '', timezone: browserTimeZone(), enabled: true,
     syncIntervalMinutes: 15, icsAuth: false,
   }
 }
@@ -44,7 +45,7 @@ export function draftFromCalendar(cal: WorkspaceCalendar): CalendarDraft {
     authKind: cal.auth_kind ?? 'basic',
     oauthTenant: cal.oauth_tenant ?? '',
     oauthClientId: cal.oauth_client_id ?? '',
-    timezone: cal.timezone || 'UTC',
+    timezone: cal.timezone || browserTimeZone(),
     enabled: cal.enabled !== false,
     syncIntervalMinutes: cal.sync_interval_minutes || 15,
     // ICS with stored credentials shows them again — otherwise the opt-in
@@ -71,7 +72,7 @@ export function calendarPayload(draft: CalendarDraft): WorkspaceCalendarInput {
     provider,
     url: draft.url.trim(),
     auth_kind: authKind,
-    timezone: draft.timezone.trim() || 'UTC',
+    timezone: draft.timezone.trim() || browserTimeZone(),
     enabled: draft.enabled !== false,
     sync_interval_minutes: Math.max(1, Math.round(Number(draft.syncIntervalMinutes) || 15)),
   }

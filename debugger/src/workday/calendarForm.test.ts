@@ -4,6 +4,7 @@ import {
   calendarPayload, credentialsVisible, draftFromCalendar, emptyCalendarDraft,
   type CalendarDraft,
 } from './calendarForm'
+import { browserTimeZone } from './timezones'
 
 // The write-only password rule of §8.3 lives in calendarPayload: `password`
 // omitted = unchanged, "" = clear, non-empty = replace — plus the per-provider
@@ -21,11 +22,11 @@ const stored: WorkspaceCalendar = {
 }
 
 describe('calendarPayload', () => {
-  it('create defaults: basic auth, UTC, 15 min interval, no credentials keys', () => {
+  it('create defaults: basic auth, the browser zone, 15 min interval, no credentials keys', () => {
     const payload = calendarPayload(draft())
     expect(payload).toEqual({
       name: 'Рабочий', provider: 'caldav', url: 'https://cal.example.com/',
-      auth_kind: 'basic', timezone: 'UTC', enabled: true, sync_interval_minutes: 15,
+      auth_kind: 'basic', timezone: browserTimeZone(), enabled: true, sync_interval_minutes: 15,
     })
     expect('password' in payload).toBe(false)
     expect('username' in payload).toBe(false)
@@ -68,9 +69,10 @@ describe('calendarPayload', () => {
     expect('oauth_tenant' in caldav).toBe(false)
   })
 
-  it('timezone falls back to UTC and the interval clamps to ≥1 minute', () => {
-    expect(calendarPayload(draft({ timezone: '  ' })).timezone).toBe('UTC')
-    expect(calendarPayload(draft({ timezone: 'Europe/Moscow' })).timezone).toBe('Europe/Moscow')
+  it('an empty timezone falls back to the browser zone; the interval clamps to ≥1 minute', () => {
+    expect(calendarPayload(draft({ timezone: '  ' })).timezone).toBe(browserTimeZone())
+    expect(calendarPayload(draft({ timezone: 'Asia/Yekaterinburg' })).timezone).toBe('Asia/Yekaterinburg')
+    expect(emptyCalendarDraft().timezone).toBe(browserTimeZone())
     expect(calendarPayload(draft({ syncIntervalMinutes: 0 })).sync_interval_minutes).toBe(15)
     expect(calendarPayload(draft({ syncIntervalMinutes: 30 })).sync_interval_minutes).toBe(30)
   })

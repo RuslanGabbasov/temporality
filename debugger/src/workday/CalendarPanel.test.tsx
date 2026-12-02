@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import CalendarPanel from './CalendarPanel'
 import { I18nProvider } from '../i18n'
+import { browserTimeZone } from './timezones'
 import type { WorkspaceCalendar } from '../kernelApi'
 import {
   createWorkCalendar, deleteWorkCalendar, syncWorkCalendar, testWorkCalendar,
@@ -184,9 +185,26 @@ describe('add/edit dialog field visibility', () => {
     expect(container.querySelector('[data-testid="cal-username"]')).toBeTruthy()
     expect(container.querySelector('[data-testid="cal-password"]')).toBeTruthy()
 
-    // Timezone + interval defaults.
-    expect(input('cal-timezone').value).toBe('UTC')
+    // Timezone is a select defaulting to the browser zone; the interval stays 15.
+    const tz = byTestID('cal-timezone') as HTMLSelectElement
+    expect(tz.tagName).toBe('SELECT')
+    expect(tz.value).toBe(browserTimeZone())
     expect(input('cal-interval').value).toBe('15')
+
+    // GMT+5 is findable by offset: pick Yekaterinburg and save — the IANA name
+    // goes on the wire, never a «GMT+5» literal the Go side cannot resolve.
+    await act(async () => setSelect(tz, 'Asia/Yekaterinburg'))
+    await settle()
+    expect(tz.value).toBe('Asia/Yekaterinburg')
+    const opt = [...tz.options].find((o) => o.value === 'Asia/Yekaterinburg')
+    expect(opt?.textContent).toContain('UTC+05:00')
+
+    await act(async () => setInput(input('cal-name'), 'Exchange'))
+    await settle()
+    await act(async () => setInput(input('cal-url'), 'https://mail.example.com/EWS/Exchange.asmx'))
+    await settle()
+    await click('[data-testid="cal-save"]')
+    expect(vi.mocked(createWorkCalendar).mock.calls.at(-1)?.[0].timezone).toBe('Asia/Yekaterinburg')
   })
 })
 
