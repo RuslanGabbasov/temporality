@@ -74,6 +74,7 @@
 <a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
 <a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
 <a class="docs-nav-row active" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
 <a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
 <a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
 <a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
@@ -763,6 +764,60 @@ free/загрузке/конфликтах; блоки встреч иденти
 открытый), <code>TaskMenu.tsx</code>, <code>smartInput.ts</code>. ТЗ (<code>personal-work-os.md</code> §12.2–12.3:
 «в компактном представлении — только важнейшее», «без отдельной страницы») —
 соответствует этой редакции.</p>
+<h3 id="88-интеллектуальный-композер-редакция-3-одно-сообщение-n-предложений"><a class="anchor" href="#88-интеллектуальный-композер-редакция-3-одно-сообщение-n-предложений" aria-label="Section link">#</a>8.8. Интеллектуальный композер (редакция 3 — одно сообщение → N предложений)</h3><p>ТЗ редизайна (<code>personal-work-os-ui-ux-redesing.md</code> §4.3–4.4, §13.3) и его
+контрольный эксперимент: одно сообщение с несколькими обязательствами должно
+распадаться на несколько готовых предложений, каждый атрибут — с источником и
+уверенностью, правка — в один клик по чипу, и ни одной формы с десятком полей.
+Что было до: один текст → одно предложение, саги модель не видела (и не могла
+предложить), участники из <code>links.participants</code> терялись при принятии, карточка
+предложения — таблица «метка: значение» плюс форма «Изменить» на пять инпутов.</p>
+<p><strong>Backend (<code>cmd/agent-kernel/workos_supervisor.go</code>, <code>workos.go</code>).</strong></p>
+<ul>
+<li>Промпт супервайзера (<code>workOSSystemPrompt</code>) теперь отвечает <code>items[]</code> — по
+элементу на каждое обязательство: личные действия («закончить», «подготовить»)
+и действия для других («попросить X», «согласовать с командой») — разные
+элементы, для чужого действия предлагается исполнитель из людей контекста.
+Срок ставится только если он назван; <code>question</code> на верхнем уровне — только
+если сообщение не разобрано вовсе. Легковесная форма <code>{&quot;task&quot;: …}</code> по-прежнему
+принимается (<code>sanitizeWorkProposals</code> сворачивает её в один элемент).</li>
+<li><code>analyzeInboxNow</code>: первый элемент ложится на отправленный item (root — он
+хранит историю уточнений), каждый следующий — новой строкой <code>WorkInboxItem</code>
+с <code>source_kind=&quot;split&quot;</code>, <code>source_ref=root.ID</code>, тем же текстом (связь с
+исходным намерением) и общим <code>group_key=&quot;split:&lt;root id&gt;</code>. Фильтр
+<code>GET /v1/dashboard/inbox?group=</code> отдаёт всю партию.</li>
+<li>Саги в контексте: <code>workOSSagaLister</code> (<code>newWorkOSSagaLister</code> в <code>main.go</code>)
+читает живые саги до 10 недавних проектов через <code>agent.Activities.LiveSagas</code>
+— ту же проекцию <code>saga.registered/renamed/merged/deleted</code>, что рендерит
+<code>saga_list</code> (рефакторинг <code>kernel/agent/sagatools.go</code>: <code>projectSagas</code> +
+<code>list()</code>), с TTL-кэшем 5 минут на проект. Модель может linkage только ту сагу,
+которую ей показали.</li>
+<li>При принятии (<code>doAccept</code>) <code>links.participants</code> попадают в задачу: high/medium
+confidence — автоматически, low — только если пользователь подтвердил,
+отправив его в теле <code>POST …/accept</code> (<code>participants: [{user_id, role}]</code>); роль
+из тела побеждает предложенную. Тело только фильтрует предложение, но не
+добавляет людей, которых модель не называла. Provenance задачи, созданной из
+sibling, резолвится через root (<code>workItemProvenanceRef</code>) — в <code>source_refs</code>
+попадает исходное сообщение, а не <code>wi-…</code>.</li>
+</ul>
+<p><strong>Frontend (<code>debugger/src/workday/</code>).</strong></p>
+<ul>
+<li><code>InboxItemCard.tsx</code>: заголовок предложения — heading с <code>AiBadge</code>; под ним ряд
+чипов — проект, Saga, срок, оценка, приоритет, <code>#теги</code>, участники. Каждый чип —
+<code>AiBadge</code> (факт / из контекста / предположение, confidence и «почему» в title),
+low-confidence — пунктир. Клик по чипу открывает <code>Popover</code>: обоснование,
+смена значения (проект — select из каталога, приоритет — меню, срок — дата,
+оценка — меню), «убрать» (✕). Участник с low confidence — «Добавить участника»
+и выбор роли. Формы «Изменить» нет; переименование — поповер «переименовать».
+Правки собираются в <code>overrides</code> и уходят в <code>acceptWorkInbox(id, overrides, participants)</code>; ошибки показываются в строке (<code>role=&quot;alert&quot;</code>), а не гасятся.</li>
+<li><code>Inbox.tsx</code>: группа <code>split:*</code> рендерится как «Разобрано на N предложений» с
+исходным текстом один раз (свёрнутым, клик — развернуть) и N карточек без
+дублирования текста; обычные группы — как раньше.</li>
+<li><code>QuickAdd.tsx</code> не менялся: голый текст уже уходит в Inbox, супервайзер
+разбивает его, Inbox перечитывается по <code>refreshSignal</code>.</li>
+</ul>
+<p>Тесты: Go — <code>TestSanitizeWorkProposalsSplit</code>, <code>TestWorkInboxSplitCreatesSiblings</code>,
+<code>TestWorkInboxAcceptAddsProposedParticipants</code>; vitest — <code>Inbox.test.tsx</code>
+(рендер чипов и provenance, overrides, участники, split-группа, ошибка accept).</p>
 <h2 id="9-что-остаётся-на-следующие-поставки"><a class="anchor" href="#9-что-остаётся-на-следующие-поставки" aria-label="Section link">#</a>9. Что остаётся на следующие поставки</h2><ul>
 <li><strong>Этап 2 доработки:</strong> разбор сообщений из чатов/каналов автоматически
 (подключение к intake/conversation), инициативный периодический анализ
@@ -781,7 +836,7 @@ free/загрузке/конфликтах; блоки встреч иденти
 
   <nav class="docs-pager">
     <a class="pager-prev" href="organizational-operations-survey.html"><small>← Назад</small><strong>Техническое обследование: Organizational Operations</strong></a>
-    <a class="pager-next" href="personal-work-os.html"><small>Далее →</small><strong>Техническое задание</strong></a>
+    <a class="pager-next" href="personal-work-os-ui-ux-redesing.html"><small>Далее →</small><strong>Техническое задание</strong></a>
   </nav>
 </article>
 </main>
