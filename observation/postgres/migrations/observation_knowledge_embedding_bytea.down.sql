@@ -1,0 +1,20 @@
+-- Rollback of the knowledge-embedding bytea conversion (done in Go by
+-- migrateKnowledgeEmbeddingBytea, observation/postgres/store.go — the data
+-- pass needs the same little-endian float32 codec the runtime uses, so there
+-- is no SQL copy of the encoding). The boot runner never executes this file;
+-- it documents the manual rollback and runs by hand against the journal
+-- database.
+--
+-- Bytea → JSONB has no in-database float32 decoder, so a faithful conversion
+-- is not possible in SQL. The honest rollback is to let the kernel re-embed
+-- the corpus: the vectors are derived data (knowledge text → model), the
+-- kernel's gap poller (ListKnowledgeEmbeddingGaps) re-creates every missing
+-- row through its embeddings provider, and a 15 K-item corpus re-embeds in
+-- the background in minutes. Only do this together with a code rollback —
+-- a bytea-writing binary against a JSONB column fails every upsert.
+--
+-- BEGIN;
+-- DELETE FROM observation_knowledge_embedding;
+-- ALTER TABLE observation_knowledge_embedding
+--     ALTER COLUMN embedding TYPE jsonb USING '[]'::jsonb;
+-- COMMIT;

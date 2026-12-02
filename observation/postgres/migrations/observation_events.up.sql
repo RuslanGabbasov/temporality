@@ -48,16 +48,24 @@ BEFORE UPDATE OR DELETE ON observation_events
 FOR EACH ROW EXECUTE FUNCTION reject_observation_event_mutation();
 
 -- Semantic knowledge layer (docs/supervisor-model.md §6): one vector per
--- knowledge item per embeddings model. Vectors are stored as JSON float
--- arrays — dimension-agnostic, cosine is computed in-process during hint
--- matching (per-project volumes are bounded; a pgvector column + index is the
--- scale-up path once needed). knowledge_id is global across sources: one
--- kernel owns the knowledge stream in practice.
+-- knowledge item per embeddings model. Vectors are stored as bytea in the
+-- little-endian float32 layout the journal's Go codec writes (encodeVector in
+-- observation/postgres/store.go): 4 bytes per component, no JSON parsing on
+-- read. The dimension stays a column, not a type parameter, so one table
+-- serves several embeddings models (dim is per row); cosine is computed
+-- in-process during hint matching — per-project volumes are bounded, and at
+-- the measured 15 K × 384 corpus a brute-force pass is milliseconds while
+-- an ANN index would only approximate it. A pgvector column + HNSW index is
+-- the scale-up path once the corpus outgrows that (docs/reports/
+-- 2026-12-02-performance-audit.md §3.1). knowledge_id is global across
+-- sources: one kernel owns the knowledge stream in practice.
+-- Databases created before this column type carry JSONB here; the boot-time
+-- migrateKnowledgeEmbeddingBytea converts them in place.
 CREATE TABLE IF NOT EXISTS observation_knowledge_embedding (
     knowledge_id TEXT NOT NULL,
     model        TEXT NOT NULL,
     dim          INT  NOT NULL,
-    embedding    JSONB NOT NULL,
+    embedding    BYTEA NOT NULL,
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (knowledge_id, model)
 );

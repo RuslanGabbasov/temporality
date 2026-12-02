@@ -7,10 +7,12 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -32,14 +34,17 @@ var observationEventsRetention string
 //go:embed migrations/observation_events_redact_repair.up.sql
 var observationEventsRedactRepair string
 
-// journalMigrations lists the boot-time migrations in application order. The
-// retention file must come after the baseline: it CREATE OR REPLACEs the
+// journalMigrations lists the boot-time SQL migrations in application order.
+// The retention file must come after the baseline: it CREATE OR REPLACEs the
 // trigger function the baseline creates. The redact-repair file must come
 // after the retention one: it DISABLEs the append-only trigger for the
 // duration of its one-time data pass and re-ENABLEs it in the same
 // transaction (a failure rolls both back). All are idempotent and re-run on
 // every boot (plain multi-statement Exec — PostgreSQL wraps each file in an
-// implicit transaction).
+// implicit transaction). The knowledge-embedding column conversion runs
+// after them in Go (migrateKnowledgeEmbeddingBytea): its data pass needs the
+// same little-endian float32 codec the runtime uses, so there is one encoding
+// in the codebase rather than a SQL re-implementation.
 var journalMigrations = []string{
 	observationEventsSchema,
 	observationEventsIndexes,
@@ -94,6 +99,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if _, err := s.pool.Exec(ctx, migration); err != nil {
 			return fmt.Errorf("journal migration %d: %w", i, err)
 		}
+	}
+	if err := s.migrateKnowledgeEmbeddingBytea(ctx); err != nil {
+		return fmt.Errorf("journal migration knowledge_embedding bytea: %w", err)
 	}
 	return nil
 }
@@ -545,19 +553,156 @@ type KnowledgeEmbedding struct {
 	Vector      []float32
 }
 
+// encodeVector packs a vector as little-endian float32 — the on-disk shape of
+// observation_knowledge_embedding.embedding (bytea). 4 bytes per component:
+// a 384-dim vector is 1.5 KB against ~2.8 KB as a JSON float array, and the
+// decode is a plain binary read with no JSON parsing (that parsing was 1.8 s
+// per full-corpus load on the production stand — the whole cost of the
+// semantic tier's storage reads, the Seq Scan itself was 5 ms).
+func encodeVector(vector []float32) []byte {
+	raw := make([]byte, 4*len(vector))
+	for i, v := range vector {
+		binary.LittleEndian.PutUint32(raw[4*i:], math.Float32bits(v))
+	}
+	return raw
+}
+
+// decodeStoredVector unpacks one stored vector. Rows written before the bytea
+// migration are JSON float arrays and still read: a JSON array is always
+// longer than 4*dim bytes (each component costs at least a digit and a
+// separator), and always starts with '[' — so a row of exactly the binary
+// length is binary unless it opens like JSON. A float32 whose first byte happens
+// to be '[' (1 in 256) still lands on the binary path: the JSON parse of raw
+// binary fails and the length check is the fallback. Corrupt rows of either
+// shape return false.
+func decodeStoredVector(raw []byte, dim int) ([]float32, bool) {
+	if dim <= 0 || len(raw) != 4*dim {
+		return decodeJSONVector(raw, dim)
+	}
+	if len(raw) > 0 && raw[0] == '[' {
+		if vector, ok := decodeJSONVector(raw, dim); ok {
+			return vector, true
+		}
+	}
+	vector := make([]float32, dim)
+	for i := range vector {
+		vector[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:]))
+	}
+	return vector, true
+}
+
+func decodeJSONVector(raw []byte, dim int) ([]float32, bool) {
+	var vector []float32
+	if err := json.Unmarshal(raw, &vector); err != nil || len(vector) != dim {
+		return nil, false
+	}
+	return vector, true
+}
+
+// migrateKnowledgeEmbeddingBytea converts observation_knowledge_embedding.embedding
+// from the original JSONB float arrays to bytea (little-endian float32). It is
+// a one-time data pass guarded by the column type: once the column is bytea
+// every later boot pays one catalog lookup. The pass runs in a single
+// transaction — the column swap and the rewritten rows commit together or not
+// at all, so an interrupted boot simply retries. Rows are streamed in
+// primary-key order and rewritten in batches, so memory stays bounded for any
+// corpus size. Decode uses the runtime codec (decodeStoredVector) so the
+// conversion cannot invent a second, drifting encoding.
+func (s *Store) migrateKnowledgeEmbeddingBytea(ctx context.Context) error {
+	var columnType string
+	err := s.pool.QueryRow(ctx, `SELECT atttypid::regtype::text
+		FROM pg_attribute
+		WHERE attrelid = 'observation_knowledge_embedding'::regclass
+		  AND attname = 'embedding' AND NOT attisdropped`).Scan(&columnType)
+	if err != nil {
+		return err
+	}
+	if columnType == "bytea" {
+		return nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after Commit
+	if _, err := tx.Exec(ctx, `ALTER TABLE observation_knowledge_embedding
+		ADD COLUMN embedding_bytea bytea`); err != nil {
+		return err
+	}
+	const batch = 500
+	var lastID, lastModel string
+	for {
+		rows, err := tx.Query(ctx, `SELECT knowledge_id, model, dim, embedding::text
+			FROM observation_knowledge_embedding
+			WHERE (knowledge_id, model) > ($1, $2)
+			ORDER BY knowledge_id, model LIMIT $3`, lastID, lastModel, batch)
+		if err != nil {
+			return err
+		}
+		type pending struct {
+			id, model string
+			raw       []byte
+		}
+		var buffer []pending
+		read := 0
+		for rows.Next() {
+			var id, model string
+			var dim int
+			var text string
+			if err := rows.Scan(&id, &model, &dim, &text); err != nil {
+				rows.Close()
+				return err
+			}
+			read++
+			lastID, lastModel = id, model
+			vector, ok := decodeStoredVector([]byte(text), dim)
+			if !ok {
+				// A corrupt legacy row: keep it out of the new column and let
+				// the kernel re-embed it (ListKnowledgeEmbeddingGaps lists the
+				// item as missing a vector once the row is gone).
+				continue
+			}
+			buffer = append(buffer, pending{id: id, model: model, raw: encodeVector(vector)})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, item := range buffer {
+			if _, err := tx.Exec(ctx, `UPDATE observation_knowledge_embedding
+				SET embedding_bytea = $3 WHERE knowledge_id = $1 AND model = $2`,
+				item.id, item.model, item.raw); err != nil {
+				return err
+			}
+		}
+		if read < batch {
+			break
+		}
+	}
+	// Corrupt legacy rows have no bytea copy: drop them instead of failing the
+	// NOT NULL constraint, so the kernel's gap poller re-embeds them.
+	if _, err := tx.Exec(ctx, `DELETE FROM observation_knowledge_embedding WHERE embedding_bytea IS NULL`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `ALTER TABLE observation_knowledge_embedding
+		DROP COLUMN embedding,
+		RENAME COLUMN embedding_bytea TO embedding,
+		ALTER COLUMN embedding SET NOT NULL`); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // UpsertKnowledgeEmbeddings replaces vectors in one batch. All vectors in a
 // batch must share the model and dimension (validated by the caller).
 func (s *Store) UpsertKnowledgeEmbeddings(ctx context.Context, model string, items map[string][]float32) error {
 	batch := &pgx.Batch{}
 	for id, vector := range items {
-		encoded, err := json.Marshal(vector)
-		if err != nil {
-			return fmt.Errorf("encode embedding for %q: %w", id, err)
-		}
 		batch.Queue(`INSERT INTO observation_knowledge_embedding (knowledge_id, model, dim, embedding, updated_at)
-			VALUES ($1, $2, $3, $4::jsonb, clock_timestamp())
+			VALUES ($1, $2, $3, $4, clock_timestamp())
 			ON CONFLICT (knowledge_id, model) DO UPDATE SET dim = EXCLUDED.dim, embedding = EXCLUDED.embedding, updated_at = clock_timestamp()`,
-			id, model, len(vector), string(encoded))
+			id, model, len(vector), encodeVector(vector))
 	}
 	if batch.Len() == 0 {
 		return nil
@@ -644,8 +789,8 @@ func scanKnowledgeEmbeddings(rows pgx.Rows, out map[string][]float32) error {
 		if err := rows.Scan(&id, &dim, &raw); err != nil {
 			return err
 		}
-		vector := make([]float32, 0, dim)
-		if err := json.Unmarshal(raw, &vector); err != nil {
+		vector, ok := decodeStoredVector(raw, dim)
+		if !ok {
 			continue // corrupt row: skip rather than break matching
 		}
 		out[id] = vector

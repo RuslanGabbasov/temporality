@@ -85,11 +85,13 @@ scale-up path once needed)». Расширений PostgreSQL в проекте 
 - **Semantic tier в hints** (`server.go:2314-2333`, `observation/hints.go:117`) — тот же
   brute-force, вызывается из `ActivityKnowledgeHints` на каждый hint-trigger каждого рана.
 
-Рекомендация: миграция на `pgvector` (`halfvec(1536)` + HNSW, оператор `<=>`) с fallback
-на brute-force при отсутствии расширения. Промежуточный шаг без расширения: хранить
-`bytea` (little-endian float32) — в пять раз меньше, без JSON-парсинга; векторный кеш в
-памяти по `(model, project)` с инвалидацией по `max(updated_at)`; top-K через
-`container.Heap`.
+Рекомендация (скорректирована после разбора в 9.5 — почему pgvector не первый шаг):
+сначала `bytea` (little-endian float32) — **сделано, шаг 4** — снимает те самые 1.8 s JSON-decode
+и 5× объём без расширений и без loss of recall; векторный кеш в памяти по `(model, project)`
+с инвалидацией по `max(updated_at)`; top-K через `container.Heap`. `pgvector` (`halfvec` +
+HNSW, `<=>`) с fallback на brute-force — следующий этап, когда brute-force станет заметным
+(ориентировочно 100–500 K векторов): на текущих 15 K сам Seq Scan стоит 5 мс, а ANN даёт
+приближённый результат и требует rebuild при смене модели.
 
 ### 3.2. Проекция знаний (P0)
 
@@ -447,7 +449,7 @@ Backlog доставки чист: 718 MB — целиком audit-хвост de
 | 2 | ❌ **отменён** | Индекс под projection scan / skip scan | — | опровергнут стендом (9.3 в–д); вместо него шаг 2a |
 | 2a | ✅ код, тесты, **стенд** | `work_mem = 64MB` на сессиях journal-пула через `pgxpool.RuntimeParams` | `observation/postgres/store.go` `Open` | **−100 MB записи на диск на каждый replay проекции** (подтверждено: external merge → quicksort in-memory)
 | 3 | ✅ код, тесты | Debounce инвалидации кеша проекции для hint-телеметрии | `observation/httpapi/server.go` | ~70% recompute-цикла проекции на активном проекте |
-| 4 | ⏳ | `bytea` вместо JSONB для векторов | `observation_knowledge_embedding`, `knowledge_embeddings.go` | −1.8 s JSON-decode на `ListKnowledgeEmbeddings` |
+| 4 | ✅ код, тесты, ⏳ стенд | `bytea` (little-endian float32) вместо JSONB для векторов; миграция in-place при boot, legacy-строки читаются | `observation/postgres/store.go`, `migrations/observation_events.up.sql`, `…_bytea.down.sql` | −1.8 s JSON-decode на каждый `ListKnowledgeEmbeddings`; 41 MB → 23 MB на corpus |
 | 5 | ✅ код, тесты, ⏳ стенд | Непагинированный `ProjectionEvents` (один запрос на фильтр) вместо постраничного `loadEvents` в проекции знаний | `observation/store.go`, `observation/postgres/store.go`, `observation/memory/store.go`, `observation/httpapi/server.go` | cold projection `omni`: 8.8 s → ~1–2 s (пейджинг был ~90%: ~190 страниц × до 4 проходов; один проход тех же строк — 0.5 s) |
 | 6 | ⏳ | Общий `http.Transport`, явный конфиг `pgxpool`, heap в `knowledge_embeddings.go`, частый outbox cleanup | несколько файлов | меньше pool-pressure, стоп bloat |
 | 7 | ⏳ | `React.lazy` + `manualChunks` | `debugger/` | 3.8 MB main chunk → route-split |
@@ -517,11 +519,22 @@ ORDER BY occurred_at, received_at, source_id, event_id;
 -- до 4 фильтров на recompute; SQL каждого — 0.5 s, см. 9.3 б).
 -- Побочная проверка в БД: в pg_stat_statements должен появиться новый запрос
 -- (тот же catch-all, но БЕЗ "LIMIT $23" в хвосте) с calls ≈ 2–4 на каждый recompute.
-SELECT calls, round(mean_exec_time::numeric, 1) AS mean_ms,
-       left(regexp_replace(query, '\s+', ' ', 'g'), 90) AS query
-FROM pg_stat_statements
-WHERE query ILIKE '%FROM observation_events%' AND query NOT ILIKE '%LIMIT%'
-ORDER BY total_exec_time DESC LIMIT 5;
+-- Шаг 4 (bytea): миграция выполняется при boot journal (Migrate). В БД после:
+-- тип колонки, NOT NULL и размер хранилища (до: 41 MB embedding_bytes, ~2.8 KB/вектор):
+SELECT atttypid::regtype::text AS embedding_type, attnotnull
+FROM pg_attribute
+WHERE attrelid = 'observation_knowledge_embedding'::regclass
+  AND attname = 'embedding' AND NOT attisdropped;
+
+SELECT count(*), pg_size_pretty(sum(pg_column_size(embedding))::bigint) AS embedding_bytes,
+       pg_size_pretty(avg(pg_column_size(embedding))::bigint) AS avg_row
+FROM observation_knowledge_embedding;
+-- Ожидание: bytea, t; avg_row ≈ 1544 bytes (384×4 + заголовок), сумма ≈ 23 MB.
+-- Корrupt-строк нет (миграция их удалила; kernel пере-эмбеддит через gaps):
+SELECT count(*) FROM observation_knowledge_embedding WHERE octet_length(embedding) <> 4*dim;
+-- Ожидание: 0.
+-- Эффект: mean_exec_time у 'SELECT knowledge_id, dim, embedding FROM observation_knowledge_embedding'
+-- в pg_stat_statements должен упасть с ~1832 ms до ~50–100 ms (перенос 23 MB + binary-декод).
 ```
 
 Для шага 1 `pg_stat_statements` до выкатки: `calls` у `SELECT DISTINCT project_id …`
@@ -653,3 +666,39 @@ random heap access для 95 K tuple, bitmap читает heap последов�
 replay, ~0.3 s на страницу листинга 500 строк). Если после шагов 2a и 5 проекция всё ещё
 дорогая — материализация (отдельная таблица / incremental view), но это уже не
 оптимизация, а смена модели.
+
+### 9.5. Шаг 4 — `bytea` для векторов: что сделано и почему не pgvector
+
+Вопрос «образ `pgvector/pgvector:pg17` уже стоит — почему нет HNSW?» разобран по коду:
+расширение в БД **не подключено** (`CREATE EXTENSION vector` в репозитории нет ни разу;
+ревизия 2026-10-16 это фиксирует), а векторы лежали как JSONB по осознанному решению
+из миграции («dimension-agnostic, cosine in-process, pgvector is the scale-up path»). Индекс
+пока ничего не дал бы: на стенде `Seq Scan` 14 763 векторов стоит **5 мс**, а 1 832 ms
+mean — это `json.Unmarshal` 41 MB JSON-массивов в Go. HNSW ускорил бы этап за 5 мс и не
+тронул этап за 1.8 с; на N = 15 K brute-force — единицы миллисекунд, а ANN вдобавок даёт
+приближённый результат (recall < 100%) и требует rebuild при смене модели. Плюс у нас
+одна таблица на несколько моделей (`dim` — колонка, не `vector(N)`), а neighbors/explore
+грузят **весь** корпус — индексу нечего сужать. Порог для pgvector — когда brute-force
+станет заметным (ориентировочно 100–500 K × 384), а не «как только появились векторы».
+
+**Что сделано.** `embedding` → `bytea` в layout little-endian float32 (`encodeVector` /
+`decodeStoredVector`): 1.5 KB на 384-dim вектор вместо ~2.8 KB, декодинг — `binary.Uint32`
+без JSON. Миграция — **в Go, не в SQL** (`migrateKnowledgeEmbeddingBytea` после SQL-файлов
+в `Migrate`): в SQL нет float32-декодера для bytea→jsonb и наоборот, а тут тот же кодек, что
+в runtime — одна реализация формата вместо двух. Guard — тип колонки в каталоге (один
+метазапрос на boot после конвертации). Сама конвертация — одна транзакция: `ADD COLUMN
+embedding_bytea` → keyset-стриминг по PK батчами по 500 (память ограничена при любом размере) →
+`DELETE` corrupt-строк (kernel пере-эмбеддит через `ListKnowledgeEmbeddingGaps`) →
+`DROP`/`RENAME`/`SET NOT NULL`. Прерванный boot — rollback и повтор.
+
+**Совместимость.** Чтение dual: JSON-строки (старые записи в окне rolling-deploy) читаются
+всегда — JSON-массив всегда длиннее `4×dim` и начинается с `[`, поэтому двусмысленности нет
+(покрыто тестом, включая float32 с первым байтом `[`). Откат кода без отката схемы — старый
+binary не читает bytea-строки (skip → пустые векторы, hints деградируют до не-семантических,
+не падают) и **не может писать** (`$4::jsonb` в bytea → ошибка upsert). Честный откат
+схемы — `migrations/observation_knowledge_embedding_bytea.down.sql`: только вручную, через
+`DELETE` + `ALTER TYPE jsonb` и пере-эмбеддинг силами kernel (векторы — производные данные).
+
+Tests: `vector_codec_test.go` (round-trip bit-exact, specials NaN/Inf, layout, legacy JSON,
+`[`-байт fallback, corrupt-строки); `embedding_bytea_live_test.go` (legacy-схема → `Migrate` →
+тип/NOT NULL/векторы/corrupt удалён/idempotentность/запись после миграции; скип без БД).
