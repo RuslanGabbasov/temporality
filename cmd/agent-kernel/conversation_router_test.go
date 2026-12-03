@@ -94,7 +94,7 @@ func TestIntentCascadeAdoptsConfidentClassifier(t *testing.T) {
 		calls++
 		return ConversationMessageClassifyOutput{Intent: "task_request", Execution: "agent_execution", Confidence: 0.9}, nil
 	}
-	decision := resolveConversationIntentCascade(context.Background(), classifier, "c-1", "сделай отчёт по инциденту", false, false)
+	decision := resolveConversationIntentCascade(context.Background(), classifier, "c-1", "сделай отчёт по инциденту", false, false, nil)
 	// «сделай» сознательно не детерминистский глагол (корпус §20 пиннит
 	// «ну сделай как-нибудь» как ambiguous) — решение должна принять модель.
 	require.Equal(t, "task_request", decision.Intent)
@@ -108,7 +108,7 @@ func TestIntentCascadeAdoptsConfidentClassifier(t *testing.T) {
 func TestIntentCascadeKeepsDeterministicWhenConfidenceMidBand(t *testing.T) {
 	decision := resolveConversationIntentCascade(context.Background(),
 		classifyOnce(ConversationMessageClassifyOutput{Intent: "question", Execution: "direct", Confidence: 0.65}, nil),
-		"c-1", "what about the deploy?", false, false)
+		"c-1", "what about the deploy?", false, false, nil)
 	require.Equal(t, "question", decision.Intent, "mid-band must not override the default")
 	require.Equal(t, "direct", decision.Execution)
 	require.Equal(t, "fast_model", decision.RouterLevel)
@@ -118,7 +118,7 @@ func TestIntentCascadeKeepsDeterministicWhenConfidenceMidBand(t *testing.T) {
 func TestIntentCascadeAsksClarificationOnLowConfidence(t *testing.T) {
 	decision := resolveConversationIntentCascade(context.Background(),
 		classifyOnce(ConversationMessageClassifyOutput{Intent: "unknown", Execution: "clarification", Confidence: 0.4}, nil),
-		"c-1", "ну это самое", false, false)
+		"c-1", "ну это самое", false, false, nil)
 	require.Equal(t, "unknown", decision.Intent)
 	require.Equal(t, "clarification", decision.Execution)
 	require.True(t, decision.RequiresClarification)
@@ -128,7 +128,7 @@ func TestIntentCascadeAsksClarificationOnLowConfidence(t *testing.T) {
 func TestIntentCascadeAsksClarificationWhenModelRequestsIt(t *testing.T) {
 	decision := resolveConversationIntentCascade(context.Background(),
 		classifyOnce(ConversationMessageClassifyOutput{Intent: "task_request", Execution: "agent_execution", Confidence: 0.95, RequiresClarification: true}, nil),
-		"c-1", "сделай как обычно", false, false)
+		"c-1", "сделай как обычно", false, false, nil)
 	require.Equal(t, "clarification", decision.Execution, "requires_clarification wins even over a confident task verdict")
 	require.True(t, decision.RequiresClarification)
 }
@@ -136,7 +136,7 @@ func TestIntentCascadeAsksClarificationWhenModelRequestsIt(t *testing.T) {
 func TestIntentCascadeDegradesOnClassifierFailure(t *testing.T) {
 	decision := resolveConversationIntentCascade(context.Background(),
 		classifyOnce(ConversationMessageClassifyOutput{}, errors.New("timeout")),
-		"c-1", "что там по задаче?", false, false)
+		"c-1", "что там по задаче?", false, false, nil)
 	require.Equal(t, "question", decision.Intent, "deterministic default stands")
 	require.Equal(t, "direct", decision.Execution)
 	require.Equal(t, "fallback", decision.RouterLevel)
@@ -145,13 +145,13 @@ func TestIntentCascadeDegradesOnClassifierFailure(t *testing.T) {
 func TestIntentCascadeIgnoresMalformedClassifierOutput(t *testing.T) {
 	decision := resolveConversationIntentCascade(context.Background(),
 		classifyOnce(ConversationMessageClassifyOutput{Intent: "hallucinated", Execution: "direct", Confidence: 0.99}, nil),
-		"c-1", "any message", false, false)
+		"c-1", "any message", false, false, nil)
 	require.Equal(t, "fallback", decision.RouterLevel)
 	require.Equal(t, "direct", decision.Execution)
 
 	badConfidence := resolveConversationIntentCascade(context.Background(),
 		classifyOnce(ConversationMessageClassifyOutput{Intent: "question", Execution: "direct", Confidence: 1.7}, nil),
-		"c-1", "any message", false, false)
+		"c-1", "any message", false, false, nil)
 	require.Equal(t, "fallback", badConfidence.RouterLevel)
 }
 
@@ -161,7 +161,7 @@ func TestIntentCascadeLeadFirstSkipsClassifier(t *testing.T) {
 		calls++
 		return ConversationMessageClassifyOutput{Intent: "task_request", Execution: "agent_execution", Confidence: 0.99}, nil
 	}
-	decision := resolveConversationIntentCascade(context.Background(), classifier, "c-1", "а теперь ещё вот это", false, true)
+	decision := resolveConversationIntentCascade(context.Background(), classifier, "c-1", "а теперь ещё вот это", false, true, nil)
 	require.Equal(t, "lead_first", decision.RouterLevel)
 	require.Equal(t, "direct", decision.Execution)
 	require.Equal(t, 0, calls, "active work in the talk must not pay for a classification round")
@@ -173,7 +173,7 @@ func TestIntentCascadeDeterministicTaskSkipsClassifier(t *testing.T) {
 		calls++
 		return ConversationMessageClassifyOutput{Intent: "question", Execution: "direct", Confidence: 0.99}, nil
 	}
-	decision := resolveConversationIntentCascade(context.Background(), classifier, "c-1", "реализуй фичу X", false, false)
+	decision := resolveConversationIntentCascade(context.Background(), classifier, "c-1", "реализуй фичу X", false, false, nil)
 	require.Equal(t, "agent_execution", decision.Execution)
 	require.Equal(t, "deterministic", decision.RouterLevel)
 	require.Equal(t, 0, calls)
@@ -189,7 +189,7 @@ func TestIntentCascadeClassifierTimeoutDoesNotRoute(t *testing.T) {
 		}
 	}
 	started := time.Now()
-	decision := resolveConversationIntentCascade(context.Background(), slow, "c-1", "опрос", false, false)
+	decision := resolveConversationIntentCascade(context.Background(), slow, "c-1", "опрос", false, false, nil)
 	require.Less(t, time.Since(started), classifierTimeout+time.Second, "the cascade must not wait past its own timeout")
 	require.Equal(t, "fallback", decision.RouterLevel)
 }
@@ -200,6 +200,47 @@ func TestValidIntentClassificationPinsEnums(t *testing.T) {
 	require.False(t, validIntentClassification(ConversationMessageClassifyOutput{Intent: "question", Execution: "teleport", Confidence: 0.5}))
 	require.False(t, validIntentClassification(ConversationMessageClassifyOutput{Intent: "question", Execution: "direct", Confidence: -0.1}))
 	require.False(t, validIntentClassification(ConversationMessageClassifyOutput{Intent: "question", Execution: "direct", Confidence: 1.1}))
+}
+
+// TestIntentCascadePassesHistoryToClassifier: продолжения («конечно,
+// исключаем») маршрутизируются только с историей — каскад обязан доставить её
+// в классификатор и срезать хвостовую реплику, дублирующую само сообщение
+// (matrix персистит inbound-строку до роутинга).
+func TestIntentCascadePassesHistoryToClassifier(t *testing.T) {
+	var seen []ConversationMessageClassifyTurn
+	classifier := func(_ context.Context, input ConversationMessageClassifyInput) (ConversationMessageClassifyOutput, error) {
+		seen = input.History
+		return ConversationMessageClassifyOutput{Intent: "instruction", Execution: "lightweight_tools", Confidence: 0.85}, nil
+	}
+	history := []ConversationMessageClassifyTurn{
+		{Role: "user", Text: "давай настроим прокси, а не костыли"},
+		{Role: "agent", Text: "согласен, штатный путь — пробросить admin-media маршруты"},
+		{Role: "user", Text: "ну конечно надо прокси настраивать"},
+	}
+	decision := resolveConversationIntentCascade(context.Background(), classifier, "c-1", "Конечно исключаем", false, false, history)
+	require.Equal(t, history, seen, "the classifier must see the recent conversation")
+	require.Len(t, seen, 3)
+
+	// Хвост, повторяющий текст сообщения (уже персистенный inbound), срезается.
+	withTail := append(history, ConversationMessageClassifyTurn{Role: "user", Text: "Конечно исключаем"})
+	_ = resolveConversationIntentCascade(context.Background(), classifier, "c-1", "Конечно исключаем", false, false, withTail)
+	require.Equal(t, history, seen, "the persisted inbound row must not double in the prompt")
+	require.Equal(t, "agent_execution", decision.Execution)
+}
+
+// TestIntentCascadeNormalizesLightweightTools: ярус lightweight_tools задуман
+// (§6.5), но рантайм не реализован — без нормализации классификация тихо
+// превращалась в direct без инструментов, и модель отчитывалась о
+// несделанных действиях (инцидент 2026-12-03).
+func TestIntentCascadeNormalizesLightweightTools(t *testing.T) {
+	decision := resolveConversationIntentCascade(context.Background(),
+		classifyOnce(ConversationMessageClassifyOutput{Intent: "instruction", Execution: "lightweight_tools", Confidence: 0.85}, nil),
+		"c-1", "давай как правило запомним", false, false, nil)
+	require.Equal(t, "instruction", decision.Intent)
+	require.Equal(t, "agent_execution", decision.Execution, "lightweight_tools has no runtime yet — route to full run, not silent direct")
+	require.Equal(t, "start", decision.Operation)
+	require.True(t, decision.RequiresTools)
+	require.Equal(t, "fast_model", decision.RouterLevel)
 }
 
 // TestRunConversationTurnWrapsPermanentFailure: the no-lead failure carries

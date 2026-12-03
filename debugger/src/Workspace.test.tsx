@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity, recoverDirectAnswers, readConversationMessageUpdates, resolveConversationAgent } from './Workspace'
+import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity, recoverDirectAnswers, readConversationMessageUpdates, resolveConversationAgent, presentationFromContent } from './Workspace'
 import { pluralT } from './i18n'
 import { en } from './locales/en'
 import { ru } from './locales/ru'
@@ -359,5 +359,33 @@ describe('sortConversationsByActivity', () => {
       conv('empty-friday', '2026-10-31T08:00:00Z'),
     ])
     expect(sorted.map((c) => c.id)).toEqual(['empty-monday', 'empty-friday'])
+  })
+})
+
+// Direct turns never publish through the kernel: their Presentation IR lives
+// inline in the answer as a ```presentation fence. The renderer falls back to
+// extracting it — the pin keeps the fence parser strict: only a terminated
+// fence parses (a stream mid-write must not), and broken JSON renders nothing.
+describe('presentationFromContent', () => {
+  const ir = { id: 'p1', title: 'Plan', content: [{ id: 'c1', type: 'markdown' }] }
+
+  it('parses a terminated presentation fence', () => {
+    const content = `Ответ агента.\n\n\`\`\`presentation\n${JSON.stringify(ir)}\n\`\`\`\n\nХвост текста.`
+    expect(presentationFromContent(content)).toEqual(ir)
+  })
+
+  it('ignores an unterminated fence (stream mid-write)', () => {
+    const content = `Ответ агента.\n\n\`\`\`presentation\n${JSON.stringify(ir)}`
+    expect(presentationFromContent(content)).toBeUndefined()
+  })
+
+  it('returns nothing on broken JSON inside the fence', () => {
+    const content = '```presentation\n{not json}\n```'
+    expect(presentationFromContent(content)).toBeUndefined()
+  })
+
+  it('ignores foreign fences', () => {
+    const content = '```json\n{"id":"p1"}\n```'
+    expect(presentationFromContent(content)).toBeUndefined()
   })
 })

@@ -1453,7 +1453,11 @@ func (l *channelInboundLoop) dispatchConversationMessage(ctx context.Context, ch
 	if l.classifyFor != nil {
 		classifier = l.classifyFor(conversation, lead)
 	}
-	decision := resolveConversationIntentCascade(ctx, classifier, conversation.ID, message.Text, len(message.Files) > 0, hasActiveTask)
+	// Хвост беседы для классификатора: продолжения без контекста не различимы
+	// от болтовни (инцидент 2026-12-03). Каскад сам выкинет хвостовую реплику,
+	// если это уже персистированный текст текущего сообщения.
+	decision := resolveConversationIntentCascade(ctx, classifier, conversation.ID, message.Text, len(message.Files) > 0, hasActiveTask,
+		conversationClassifyHistory(ctx, store, conversation))
 	switch decision.Execution {
 	case "agent_execution", "delegated_execution":
 		// Consequential work goes through the Task Runtime dispatch; the

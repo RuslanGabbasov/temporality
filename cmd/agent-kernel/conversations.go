@@ -557,11 +557,16 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 		// стартовать ран или отвечать напрямую, и раньше неоднозначные запросы
 		// («@saga:… Разберись…») всегда падали в прямой ответ без инструментов —
 		// работа не начиналась, пока пользователь не писал «запусти задачу».
+		// Классификатор получает хвост беседы: продолжения («конечно, исключаем»,
+		// «давай как правило запомним») без контекста не различимы от болтовни —
+		// инцидент 2026-12-03 (правило не записано, модель отчиталась «записано»). /route вызывается до POST сообщения, так что хвост
+		// заведомо не содержит текущего текста.
 		var classifier ConversationMessageClassifier
 		if classifierFor != nil {
 			classifier = classifierFor(r.Context(), conversation)
 		}
-		decision := resolveConversationIntentCascade(r.Context(), classifier, conversation.ID, req.Text, req.HasAttachments, conversationHasActiveTask(r.Context(), store, conversation.ID))
+		decision := resolveConversationIntentCascade(r.Context(), classifier, conversation.ID, req.Text, req.HasAttachments,
+			conversationHasActiveTask(r.Context(), store, conversation.ID), conversationClassifyHistory(r.Context(), store, conversation))
 		writeJSON(w, http.StatusOK, decision)
 	})
 
@@ -1090,8 +1095,10 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	} else {
 		// Прямой веб-ход не умеет исполнять инструменты и стартовать раны:
 		// модель изображала работу («начинаю разведку окружения») и ничего
-		// не делала — инцидент 2026-12-02.
-		systemPrompt += "\nThis turn is a direct chat answer with no tools and no task execution. Never claim that you started or are performing work, an investigation, or a run, and never promise to do it later. If the request needs real work, briefly say it should be sent as a task."
+		// не делала — инцидент 2026-12-02. Позже она врала и о данных:
+		// «правило записано в базу знаний» без единого инструмента в ходе —
+		// инцидент 2026-12-03.
+		systemPrompt += "\nThis turn is a direct chat answer with no tools and no task execution. Never claim that you started or are performing work, an investigation, or a run, and never promise to do it later. If the request needs real work, briefly say it should be sent as a task. If the answer needs data you cannot see from this conversation (statuses, records, knowledge-base entries, search results), say so plainly and suggest dispatching a task — never fabricate facts or claim actions you did not take."
 	}
 	if matrixProjectRouting {
 		systemPrompt += "\nIf the latest user message requests work that needs a project, respond only with PROJECT_REQUIRED. If the message explicitly names a project, respond only with PROJECT_REQUIRED: followed by the exact name or ID as written by the user. Otherwise reply normally. A greeting or a general informational question does not require a project."

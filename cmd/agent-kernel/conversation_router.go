@@ -81,13 +81,27 @@ func resolveConversationIntent(conversationID, text string, hasAttachments bool)
 	return decision
 }
 
+// ConversationMessageClassifyTurn is one compact history line the level-2
+// classifier sees. Продолжения («конечно, исключаем», «давай как правило
+// запомним») не несут интента в собственном тексте — без preceding контекста
+// классификатор задних числом видит «обсуждение» и отпускает ход в прямой
+// ответ без инструментов: правило не записано, а модель отчиталась
+// «записано в базу знаний» (инцидент 2026-12-03, сага cf89c1).
+type ConversationMessageClassifyTurn struct {
+	Role string // "user" | "agent"
+	Text string
+}
+
 // ConversationMessageClassifyInput is all the fast-model classifier sees:
-// limited context by design (docs/conversational-runtime.md §11.1 level 2 —
-// низкая задержка, ограниченный контекст, никакого исполнения инструментов).
+// the message plus a compact recent-history tail — by design ограниченный
+// контекст (docs/conversational-runtime.md §11.1 level 2 — низкая задержка,
+// никакого исполнения инструментов), но НЕ нулевой: голый текст продолжения
+// плохо маршрутизируется (см. ConversationMessageClassifyTurn).
 type ConversationMessageClassifyInput struct {
 	Text           string
 	HasAttachments bool
 	HasActiveTask  bool
+	History        []ConversationMessageClassifyTurn
 }
 
 // ConversationMessageClassifyOutput is the strict classification schema.
@@ -125,7 +139,7 @@ const (
 //	Level 2 fast model — everything ambiguous left by the first two stages,
 //	       with the strict schema and a hard timeout. No tools, no side
 //	       effects: the decision selects a route, it never executes one.
-func resolveConversationIntentCascade(ctx context.Context, classifier ConversationMessageClassifier, conversationID, text string, hasAttachments, hasActiveTask bool) ConversationIntentDecision {
+func resolveConversationIntentCascade(ctx context.Context, classifier ConversationMessageClassifier, conversationID, text string, hasAttachments, hasActiveTask bool, history []ConversationMessageClassifyTurn) ConversationIntentDecision {
 	decision := resolveConversationIntent(conversationID, text, hasAttachments)
 	if decision.Execution != "direct" {
 		return decision // high-confidence deterministic outcome: no model call
@@ -135,13 +149,19 @@ func resolveConversationIntentCascade(ctx context.Context, classifier Conversati
 		decision.RouterLevel = "lead_first"
 		return decision
 	}
+	// The tail turn repeating the message itself is the already-persisted
+	// inbound row (matrix persists before routing) — it would double the
+	// message in the prompt.
+	if n := len(history); n > 0 && strings.TrimSpace(history[n-1].Text) == strings.TrimSpace(text) {
+		history = history[:n-1]
+	}
 	if classifier == nil || strings.TrimSpace(text) == "" {
 		return decision
 	}
 	classifyCtx, cancel := context.WithTimeout(ctx, classifierTimeout)
 	defer cancel()
 	output, err := classifier(classifyCtx, ConversationMessageClassifyInput{
-		Text: text, HasAttachments: hasAttachments, HasActiveTask: hasActiveTask,
+		Text: text, HasAttachments: hasAttachments, HasActiveTask: hasActiveTask, History: history,
 	})
 	if err != nil {
 		// Degrade openly: the deterministic default answers, the log-level
@@ -165,16 +185,27 @@ func resolveConversationIntentCascade(ctx context.Context, classifier Conversati
 	if output.Confidence >= classifierAdoptConfidence {
 		decision.Intent = output.Intent
 		switch output.Execution {
-		case "agent_execution", "delegated_execution":
+		case "agent_execution", "delegated_execution", "lightweight_tools":
 			decision.Operation = "start"
 			decision.RequiresTools = true
+			// lightweight_tools — задуманный ярус (§6.5), но рантайм его так и
+			// не реализовал: классификация тихо превращалась в direct без
+			// инструментов, и модель отчитывалась о несделанных действиях
+			// («правило записано в базу знаний» — инцидент 2026-12-03). До
+			// появления лёгкого яруса такие сообщения едут в полный ран,
+			// где инструменты настоящие (дороже, но честно).
+			if output.Execution == "lightweight_tools" {
+				decision.Execution = "agent_execution"
+			} else {
+				decision.Execution = output.Execution
+			}
 		case "clarification":
 			decision.Operation = "clarify"
 			decision.RequiresClarification = true
 		default:
 			decision.Operation = "respond"
+			decision.Execution = output.Execution
 		}
-		decision.Execution = output.Execution
 		decision.Confidence = output.Confidence
 	}
 	decision.RouterLevel = "fast_model"
@@ -201,7 +232,7 @@ func validIntentClassification(output ConversationMessageClassifyOutput) bool {
 
 // classifierSystemPrompt is the complete level-2 contract: structured JSON
 // only, no tool execution, no consequential actions.
-const classifierSystemPrompt = `You classify one user message for a workspace assistant. Reply with ONLY minified JSON, no prose: {"intent":string,"execution":string,"confidence":number,"requires_clarification":boolean}. intent is one of discussion|question|information_request|task_request|task_amendment|task_status|cancellation|approval|feedback|instruction|greeting|unknown. execution is one of direct|lightweight_tools|agent_execution|delegated_execution|clarification. Use agent_execution only when the message clearly asks for work that needs tools or long-running effort (research, code changes, deployment, analysis); use clarification when the message is too ambiguous to act on safely; otherwise direct. confidence in [0,1] reflects classification certainty. You never execute anything and never decide permissions.`
+const classifierSystemPrompt = `You classify one user message for a workspace assistant. Reply with ONLY minified JSON, no prose: {"intent":string,"execution":string,"confidence":number,"requires_clarification":boolean}. intent is one of discussion|question|information_request|task_request|task_amendment|task_status|cancellation|approval|feedback|instruction|greeting|unknown. execution is one of direct|lightweight_tools|agent_execution|delegated_execution|clarification. Use agent_execution only when the message clearly asks for work that needs tools or long-running effort (research, code changes, deployment, analysis); use lightweight_tools only when the message asks for a small concrete action that needs a tool (record a rule or fact, update a knowledge-base entry, write an artifact, a lookup the conversation depends on); use clarification when the message is too ambiguous to act on safely; otherwise direct. Judge the message AGAINST the recent conversation when it is provided: bare confirmations, amendments, decisions and «remember this rule» continuations inherit the intent of the work they reply to — never classify them as bare discussion. confidence in [0,1] reflects classification certainty. You never execute anything and never decide permissions.`
 
 // modelConversationClassifier wires the level-2 stage to the shared model
 // gateway. The lead agent's own model serves the classification: routing must
@@ -221,8 +252,8 @@ func modelConversationClassifier(activities *kernelagent.Activities, store *work
 		if model == "" {
 			return ConversationMessageClassifyOutput{}, errors.New("no model available for intent classification")
 		}
-		prompt := fmt.Sprintf("Active task in this conversation: %v. Message has attachments: %v.\nMessage:\n%s",
-			input.HasActiveTask, input.HasAttachments, truncateClassifyText(input.Text))
+		prompt := fmt.Sprintf("Active task in this conversation: %v. Message has attachments: %v.\n%s\nMessage:\n%s",
+			input.HasActiveTask, input.HasAttachments, formatClassifyHistory(input.History), truncateClassifyText(input.Text))
 		completion, err := activities.CallModel(ctx, kernelagent.ModelRequest{
 			Model: model, ProviderID: lead.Provider, Project: projectID,
 			Messages: []llm.Message{{Role: "system", Content: classifierSystemPrompt}, {Role: "user", Content: prompt}},
@@ -245,4 +276,73 @@ func truncateClassifyText(text string) string {
 		return string(runes[:max])
 	}
 	return string(runes)
+}
+
+// formatClassifyHistory renders the recent-conversation tail for the level-2
+// prompt. Compact by design: last turns only, each line truncated, the whole
+// block capped — the classifier must stay a fast cheap call (§11.1).
+func formatClassifyHistory(history []ConversationMessageClassifyTurn) string {
+	const maxTurns = 8
+	const maxTurnChars = 400
+	const maxTotalChars = 4000
+	if len(history) == 0 {
+		return ""
+	}
+	if len(history) > maxTurns {
+		history = history[len(history)-maxTurns:]
+	}
+	var b strings.Builder
+	b.WriteString("Recent conversation (oldest first):\n")
+	for _, turn := range history {
+		role := turn.Role
+		if role != "agent" {
+			role = "user"
+		}
+		text := strings.Join(strings.Fields(turn.Text), " ")
+		runes := []rune(text)
+		if len(runes) > maxTurnChars {
+			text = string(runes[:maxTurnChars]) + "…"
+		}
+		line := role + ": " + text
+		if b.Len()+len(line) > maxTotalChars {
+			break
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// conversationHistoryStore is the minimal surface conversationClassifyHistory
+// needs — и production *workspace.Store, и канальные narrow-fake интерфейсы
+// (conversationTurnStore) удовлетворяют ему структурно.
+type conversationHistoryStore interface {
+	ListConversationMessages(context.Context, string, int64, int) ([]workspace.ConversationMessage, error)
+}
+
+// conversationClassifyHistory loads the recent durable tail of a conversation
+// for the classifier. Best-effort: routing must never fail because its
+// optional context lookup did.
+func conversationClassifyHistory(ctx context.Context, store conversationHistoryStore, conversation workspace.Conversation) []ConversationMessageClassifyTurn {
+	after := conversation.LastMessageSequence - 12
+	if after < 0 {
+		after = 0
+	}
+	rows, err := store.ListConversationMessages(ctx, conversation.ID, after, 12)
+	if err != nil {
+		return nil
+	}
+	history := make([]ConversationMessageClassifyTurn, 0, len(rows))
+	for _, row := range rows {
+		text := strings.TrimSpace(conversationMessageText(row.Content))
+		if text == "" {
+			continue
+		}
+		role := "user"
+		if row.SenderType == "agent" {
+			role = "agent"
+		}
+		history = append(history, ConversationMessageClassifyTurn{Role: role, Text: text})
+	}
+	return history
 }

@@ -14,7 +14,7 @@ import { workspaceApi, type Agent, type UploadedFile, ApiError } from './workspa
 import { runCost, taskCost, KERNEL_API, whoami, interactWithPresentation, type Whoami } from './kernelApi'
 import { authHeaders } from './api'
 import Markdown, { linkifyWorkspacePaths } from './Markdown'
-import PresentationView from './PresentationView'
+import PresentationView, { type PresentationInteract } from './PresentationView'
 
 // stripPresentationFences removes ```presentation fenced blocks from an
 // answer before rendering: the IR arrives separately (presentation.published
@@ -40,6 +40,44 @@ function stripPresentationFences(content: string): string {
     out.push(line)
   }
   return out.join('\n')
+}
+
+// presentationFromContent extracts a Presentation IR from the FIRST
+// terminated ```presentation fence inside an answer body. Direct turns (chat
+// answers without a run behind them) never publish through the kernel — the
+// fence in the durable answer is all there is, and the IR is plain data that
+// PresentationView renders untrusted. An unterminated fence (a stream
+// mid-write) parses nothing, the first terminated fence decides: broken JSON
+// inside it renders nothing rather than silently swapping in a later fence.
+const presentationFromContentCache = new Map<string, unknown | null>()
+export function presentationFromContent(content: string): unknown | undefined {
+  const hit = presentationFromContentCache.get(content)
+  if (hit !== undefined) return hit ?? undefined
+  const value = extractPresentationFence(content)
+  if (presentationFromContentCache.size > 400) presentationFromContentCache.clear()
+  presentationFromContentCache.set(content, value ?? null)
+  return value
+}
+
+function extractPresentationFence(content: string): unknown | undefined {
+  const lines = content.split('\n')
+  let collecting: string[] | null = null
+  for (const line of lines) {
+    if (collecting === null) {
+      if (line.startsWith('```') && line.slice(3).trim().split(/\s+/)[0] === 'presentation') collecting = []
+      continue
+    }
+    if (line.startsWith('```')) {
+      try {
+        const doc: unknown = JSON.parse(collecting.join('\n'))
+        return doc && typeof doc === 'object' ? doc : undefined
+      } catch {
+        return undefined
+      }
+    }
+    collecting.push(line)
+  }
+  return undefined
 }
 import { CallReportView } from './AgentRuns'
 import { observationApi, type ObservationEvent } from './observationApi'
@@ -182,8 +220,12 @@ interface ChatMessage {
   question?: ChatQuestion
   /** Structured presentation (docs/presentation-engine.md): the Presentation
    *  IR published by the run (present tool or a ```presentation answer block),
-   *  rendered by PresentationView below the answer text. The raw IR is plain
-   *  data — PresentationView treats it as untrusted. */
+   *  rendered by PresentationView below the answer text. Runs deliver it via
+   *  presentation.published; direct turns never publish, so the renderer also
+   *  falls back to the first terminated ```presentation fence in `content` —
+   *  the model mimicking the fence from history produced the dangling
+   *  «📊 [structured answer rendered below]» marker with no visual under it.
+   *  The raw IR is plain data — PresentationView treats it as untrusted. */
   presentation?: unknown
 }
 
@@ -313,6 +355,31 @@ function linkifyCached(content: string, project: string): string {
   if (linkifyCache.size > 400) linkifyCache.clear()
   linkifyCache.set(key, value)
   return value
+}
+
+// BubblePresentation renders the structured visual of an assistant answer.
+// A run delivers the IR via presentation.published (msg.presentation); a
+// direct turn never publishes — its IR arrives inline in the answer body as
+// a ```presentation fence (the model mimics the fence it saw in run answers),
+// so the renderer falls back to extracting it from the content. Without the
+// fallback the fence-strip marker «📊 [structured answer rendered below]»
+// hung under the answer with nothing beneath it.
+function BubblePresentation(props: {
+  msg: { presentation?: unknown; content: string }
+  project: string
+  onFile: (path: string) => void
+  onInteract: PresentationInteract
+}) {
+  const doc = props.msg.presentation ?? presentationFromContent(props.msg.content)
+  if (!doc) return null
+  return (
+    <PresentationView
+      document={doc}
+      project={props.project}
+      onFile={props.onFile}
+      onInteract={props.onInteract}
+    />
+  )
 }
 
 function loadConversations(): Conversation[] {
@@ -2955,12 +3022,14 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                     )}
 
                     {/* Presentation Engine (docs/presentation-engine.md): the
-                        structured visual attached to this answer. Actions
-                        (§11) land in the interaction handler, which resumes
-                        the paused run through the HITL signal. */}
-                    {msg.role === 'assistant' && msg.presentation
-                      ? <PresentationView
-                          document={msg.presentation}
+                        structured visual attached to this answer — from the
+                        run's published IR or, on direct turns, extracted from
+                        the answer's own ```presentation fence. Actions (§11)
+                        land in the interaction handler, which resumes the
+                        paused run through the HITL signal. */}
+                    {msg.role === 'assistant'
+                      ? <BubblePresentation
+                          msg={msg}
                           project={project}
                           onFile={(path) => void onFileLink(path)}
                           onInteract={async (presentationID, componentID, target, payload) => {

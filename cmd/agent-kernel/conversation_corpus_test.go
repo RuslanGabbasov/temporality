@@ -19,6 +19,12 @@ type corpusCase struct {
 	Text        string `json:"text"`
 	ActiveTask  bool   `json:"active_task"`
 	Attachments bool   `json:"attachments"`
+	// History is the recent-conversation tail the classifier sees (oldest
+	// first) — continuation pins («конечно, исключаем») без него не различимы.
+	History []struct {
+		Role string `json:"role"`
+		Text string `json:"text"`
+	} `json:"history"`
 	Classifier  *struct {
 		Intent                string  `json:"intent"`
 		Execution             string  `json:"execution"`
@@ -87,8 +93,22 @@ func scoreCase(tc corpusCase, withModel bool) (ConversationIntentDecision, int) 
 			}, nil
 		}
 	}
-	decision := resolveConversationIntentCascade(context.Background(), classifier, "corpus", tc.Text, tc.Attachments, tc.ActiveTask)
+	decision := resolveConversationIntentCascade(context.Background(), classifier, "corpus", tc.Text, tc.Attachments, tc.ActiveTask, classifyHistoryFromCorpus(tc.History))
 	return decision, calls
+}
+
+func classifyHistoryFromCorpus(rows []struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}) []ConversationMessageClassifyTurn {
+	if len(rows) == 0 {
+		return nil
+	}
+	history := make([]ConversationMessageClassifyTurn, 0, len(rows))
+	for _, row := range rows {
+		history = append(history, ConversationMessageClassifyTurn{Role: row.Role, Text: row.Text})
+	}
+	return history
 }
 
 // TestRegressionCorpus is the §20 evaluation: the corpus pins what the

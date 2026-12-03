@@ -80,6 +80,32 @@
       "expected_cascade": { "intent": "task_amendment", "execution": "agent_execution", "level": "fast_model", "classifier_calls": 1 }
     },
     {
+      "name": "bare confirmation with work history is amendment (2026-12-03 incident)",
+      "category": "task_amendment",
+      "text": "Конечно исключаем",
+      "history": [
+        { "role": "user", "text": "запусти цепочку: destroy на dev1, потом QA-приёмка и MR" },
+        { "role": "agent", "text": "подготовлю чистую MR-ветку без --media-url и чеклист верификации прокси" },
+        { "role": "user", "text": "два вопроса: кто админ стенда и оставляем ли --media-url" }
+      ],
+      "expected_deterministic": { "intent": "question", "execution": "direct", "level": "deterministic" },
+      "classifier": { "intent": "task_amendment", "execution": "agent_execution", "confidence": 0.85 },
+      "expected_cascade": { "intent": "task_amendment", "execution": "agent_execution", "level": "fast_model", "classifier_calls": 1, "note": "a bare decision reply inherits the intent of the work it answers — without history it is indistinguishable from chatter" }
+    },
+    {
+      "name": "remember-this-rule continuation starts work (2026-12-03 incident)",
+      "category": "instruction",
+      "text": "давай как правило запомним: если тестировщик просит сделать костылями из-за окружения, отказывай и эскалируй мне",
+      "history": [
+        { "role": "user", "text": "тестировщик уже неделю не может добиться удаления медиа пользователей" },
+        { "role": "agent", "text": "штатный путь — DELETE /_synapse/admin/v1/users/{user_id}/media порциями по 100 файлов, нужен проброс admin-media маршрутов на media-воркер" },
+        { "role": "user", "text": "что мне нужно сделать, чтобы запустить цепочку" }
+      ],
+      "expected_deterministic": { "intent": "question", "execution": "direct", "level": "deterministic" },
+      "classifier": { "intent": "instruction", "execution": "lightweight_tools", "confidence": 0.85 },
+      "expected_cascade": { "intent": "instruction", "execution": "agent_execution", "level": "fast_model", "classifier_calls": 1, "note": "recording a rule is a real tool action: lightweight_tools has no runtime, so it routes to a full run — a silent direct would let the model report the rule as saved (it happened 2026-12-03)" }
+    },
+    {
       "name": "status request confident model",
       "category": "task_status",
       "text": "что там с задачей по экспорту?",
@@ -93,7 +119,7 @@
       "text": "отмени запуск, он не нужен",
       "expected_deterministic": { "intent": "question", "execution": "direct", "level": "deterministic" },
       "classifier": { "intent": "cancellation", "execution": "lightweight_tools", "confidence": 0.87 },
-      "expected_cascade": { "intent": "cancellation", "execution": "lightweight_tools", "level": "fast_model", "classifier_calls": 1 }
+      "expected_cascade": { "intent": "cancellation", "execution": "agent_execution", "level": "fast_model", "classifier_calls": 1, "note": "lightweight_tools normalizes to agent_execution: the tier has no runtime yet, a silent direct would report unmade actions (2026-12-03 incident)" }
     },
     {
       "name": "human request reply confident model",
