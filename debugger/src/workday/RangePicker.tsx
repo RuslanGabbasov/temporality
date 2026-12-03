@@ -138,14 +138,14 @@ export default function RangePicker({ start, end, onChange, testId, ariaLabel }:
             })}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.72rem', color: 'var(--tm-text-3)' }}>
               {t('workday.form_range_start')}
               <input
                 type="text" value={startTime} placeholder="09:00" disabled={!startDay}
                 data-testid={testId ? `${testId}-start-time` : undefined}
                 onChange={(e) => setTime('start', e.target.value.trim())}
-                style={{ ...tinyInputStyle, width: '3.6rem' }}
+                style={{ ...tinyInputStyle, width: '3.2rem' }}
               />
             </label>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.72rem', color: 'var(--tm-text-3)' }}>
@@ -154,10 +154,12 @@ export default function RangePicker({ start, end, onChange, testId, ariaLabel }:
                 type="text" value={endTime} placeholder="10:00" disabled={!endDay}
                 data-testid={testId ? `${testId}-end-time` : undefined}
                 onChange={(e) => setTime('end', e.target.value.trim())}
-                style={{ ...tinyInputStyle, width: '3.6rem' }}
+                style={{ ...tinyInputStyle, width: '3.2rem' }}
               />
             </label>
-            <span style={{ flex: 1 }} />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <button type="button" onClick={() => { onChange('', ''); setHover(null) }} style={{ ...linkStyle, color: 'var(--tm-text-2)' }}>
               {t('workday.form_clear')}
             </button>
