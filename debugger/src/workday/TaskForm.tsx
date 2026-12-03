@@ -669,8 +669,8 @@ export default function TaskForm({
                           })()
                         }}
                       />
-                      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={d.title || d.linked_task_id}>
-                        {d.title || d.linked_task_id}
+                      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={d.linked_title || d.linked_task_id}>
+                        {d.linked_title || d.linked_task_id}
                       </span>
                       <button
                         type="button"

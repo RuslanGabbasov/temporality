@@ -365,7 +365,8 @@ export interface WorkTaskParticipant {
 export interface WorkTaskDependency {
   task_id?: string
   linked_task_id: string
-  title?: string
+  /** The linked task's title, resolved by the store's JOIN. */
+  linked_title?: string
   kind: string
   created_at?: string
   created_by?: string

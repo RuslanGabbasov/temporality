@@ -318,7 +318,7 @@ describe('TaskDetail compact layout', () => {
 
   it('the dependency table shows the kind icon per row and adds from the bottom row', async () => {
     vi.mocked(workTasks).mockResolvedValue({ tasks: [makeTask({ id: 'task-3', title: 'Третья' })], total: 1 })
-    await mountCard(makeTask(), [{ linked_task_id: 'task-2', kind: 'blocks', title: 'Другая задача' }])
+    await mountCard(makeTask(), [{ linked_task_id: 'task-2', kind: 'blocks', linked_title: 'Другая задача' }])
     const titleButton = [...container.querySelectorAll('button')]
       .find((b) => (b.textContent ?? '').includes('Разобрать производительность'))!
     await act(async () => { titleButton.click() })
