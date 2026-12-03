@@ -593,7 +593,7 @@ export default function TaskForm({
                   title={t('action.delete')}
                   onClick={() => {
                     if (mode === 'edit' && task) {
-                      void removeWorkTaskParticipant(task.id, p.user_id, p.role).then(reload).catch(() => {})
+                      void removeWorkTaskParticipant(task.id, p.user_id, p.role).then(reload).catch((e) => { setError(e instanceof Error ? e.message : String(e)) })
                     } else {
                       setQueued((prev) => prev.filter((q) => !(q.user_id === p.user_id && q.role === p.role)))
                     }
@@ -623,7 +623,10 @@ export default function TaskForm({
                 disabled={!newUserID}
                 onClick={() => {
                   if (mode === 'edit' && task) {
-                    void addWorkTaskParticipant(task.id, { user_id: newUserID, role: newRole }).then(() => { setNewUserID(''); reload() }).catch(() => {})
+                    setError('')
+                    void addWorkTaskParticipant(task.id, { user_id: newUserID, role: newRole })
+                      .then(() => { setNewUserID(''); reload() })
+                      .catch((e) => { setError(e instanceof Error ? e.message : String(e)) })
                   } else {
                     const name = users.find((u) => u.id === newUserID)?.name || newUserID
                     setQueued((prev) => [...prev.filter((q) => !(q.user_id === newUserID && q.role === newRole)), { user_id: newUserID, role: newRole, name }])
