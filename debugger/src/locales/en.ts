@@ -4206,6 +4206,7 @@ export const en: Record<string, string> = {
     'workday.tags_none': 'no tags',
     // Delegation (§7.4)
     'workday.delegate_title': 'Delegate',
+    'workday.delegate_dialog_title': 'Delegate the task',
     'workday.delegate_human': 'To a human',
     'workday.delegate_agent': 'To an agent',
     'workday.delegate_user': 'To whom',
