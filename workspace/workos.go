@@ -52,8 +52,12 @@ var workDeadlineTypes = map[string]bool{
 	"hard": true, "target": true, "suggested": true, "none": true,
 }
 
+// Participant roles (§4.3): collaboration functions only. Responsibility is
+// the task row's owner_id — a participant row never carries an owner role
+// (that would be a second, disagreeing source of truth), so «owner» folds to
+// contributor exactly like an unknown value.
 var workParticipantRoles = map[string]bool{
-	"owner": true, "contributor": true, "reviewer": true,
+	"contributor": true, "reviewer": true,
 	"stakeholder": true, "requester": true,
 }
 
@@ -90,8 +94,9 @@ func NormalizeDeadlineType(s string) string {
 	return "none"
 }
 
-// NormalizeParticipantRole folds unknown values to contributor (MVP roles are
-// owner/contributor/reviewer; the rest is reserved for §4.3 extension).
+// NormalizeParticipantRole folds unknown values — and the legacy «owner»,
+// which is the task field, not a participant role — to contributor (MVP roles
+// are contributor/reviewer; the rest is reserved for §4.3 extension).
 func NormalizeParticipantRole(s string) string {
 	v := strings.ToLower(strings.TrimSpace(s))
 	if workParticipantRoles[v] {

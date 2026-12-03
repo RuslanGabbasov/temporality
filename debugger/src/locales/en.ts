@@ -3849,6 +3849,8 @@ export const en: Record<string, string> = {
     'learning.runner.resume': 'Resume',
     'learning.runner.abort': 'Abort',
     'learning.runner.open_page': 'Open the page',
+    'learning.runner.you_are_at': 'You are on:',
+    'learning.runner.come_back': 'Back to the step',
     'learning.runner.show': 'Show',
     'learning.runner.minimize': 'Minimize',
     'learning.runner.waiting_hint': 'Do the action, then press «Done».',
@@ -4238,6 +4240,7 @@ export const en: Record<string, string> = {
     'workday.suggest_add': 'Add',
     'workday.suggest_added': 'added',
     'workday.suggest_add_all': 'Accept all',
+    'workday.suggest_assign_owner': 'Assign as owner',
     // Time blocks (§7.2)
     'workday.block_resize': 'Resize the block',
     'workday.block_split': 'Split',

@@ -33,6 +33,11 @@ func TestNormalizeWorkVocabularies(t *testing.T) {
 	if got := NormalizeParticipantRole("Reviewer"); got != "reviewer" {
 		t.Fatalf("role fold = %q", got)
 	}
+	// The legacy «owner» is the task field, not a participant role — the row
+	// folds to contributor (§4.3, one responsible on the task row).
+	if got := NormalizeParticipantRole("owner"); got != "contributor" {
+		t.Fatalf("owner role fold = %q, want contributor", got)
+	}
 	if got := NormalizeDependencyKind("depends_on"); got != "depends_on" {
 		t.Fatalf("kind fold = %q", got)
 	}

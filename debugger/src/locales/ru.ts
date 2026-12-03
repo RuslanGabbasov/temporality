@@ -3849,6 +3849,8 @@ export const ru: Record<string, string> = {
     'learning.runner.resume': 'Продолжить',
     'learning.runner.abort': 'Прервать',
     'learning.runner.open_page': 'Открыть страницу',
+    'learning.runner.you_are_at': 'Вы на странице:',
+    'learning.runner.come_back': 'Вернуться к шагу',
     'learning.runner.show': 'Показать',
     'learning.runner.minimize': 'Свернуть',
     'learning.runner.waiting_hint': 'Выполните действие и нажмите «Готово».',
@@ -4238,6 +4240,7 @@ export const ru: Record<string, string> = {
     'workday.suggest_add': 'Добавить',
     'workday.suggest_added': 'добавлен',
     'workday.suggest_add_all': 'Принять всех',
+    'workday.suggest_assign_owner': 'Назначить ответственным',
     // Time blocks (§7.2)
     'workday.block_resize': 'Изменить границу блока',
     'workday.block_split': 'Разделить',

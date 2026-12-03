@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { Add, CheckmarkOutline, UserFollow } from '@carbon/icons-react'
-import { addWorkTaskParticipant, suggestParticipants, type ProposalParticipant } from '../kernelApi'
+import { addWorkTaskParticipant, suggestParticipants, updateWorkTask, type ProposalParticipant } from '../kernelApi'
 import { useT } from '../i18n'
 import AiBadge from './AiBadge'
 import { Chip } from './Chips'
@@ -49,6 +49,25 @@ export default function ParticipantSuggestions({ taskID, onAdded }: {
     }
   }, [taskID, onAdded])
 
+  // Unified responsibility scheme (§4.3): an owner suggestion assigns the
+  // task's owner_id — it never lands as a participant row (the backend folds
+  // that role away, the suggestion's intent must not be lost).
+  const assignOwner = useCallback(async (rows: ProposalParticipant[]) => {
+    if (rows.length === 0) return
+    setBusy('owner')
+    try {
+      for (const row of rows) {
+        await updateWorkTask(taskID, { owner_id: row.user_id })
+        setAdded((prev) => new Set(prev).add(row.user_id))
+      }
+      onAdded?.()
+    } catch {
+      // Same retry semantics as add.
+    } finally {
+      setBusy('')
+    }
+  }, [taskID, onAdded])
+
   return (
     <div data-testid="participant-suggestions">
       <button
@@ -77,6 +96,16 @@ export default function ParticipantSuggestions({ taskID, onAdded }: {
                 <span style={{ flex: 1 }} />
                 {isAdded ? (
                   <Chip tone="teal">{t('workday.suggest_added')}</Chip>
+                ) : row.role === 'owner' ? (
+                  <button
+                    type="button"
+                    disabled={busy !== ''}
+                    onClick={() => void assignOwner([row])}
+                    style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
+                  >
+                    {busy === 'owner' ? <span className="spinner spinner-sm" /> : <UserFollow size={12} />}
+                    {t('workday.suggest_assign_owner')}
+                  </button>
                 ) : (
                   <button
                     type="button"
@@ -93,7 +122,11 @@ export default function ParticipantSuggestions({ taskID, onAdded }: {
           <button
             type="button"
             disabled={busy !== '' || suggestions.every((row) => added.has(row.user_id))}
-            onClick={() => void add(suggestions.filter((row) => !added.has(row.user_id)))}
+            onClick={() => {
+              const rest = suggestions.filter((row) => !added.has(row.user_id))
+              void add(rest.filter((row) => row.role !== 'owner'))
+              void assignOwner(rest.filter((row) => row.role === 'owner'))
+            }}
             style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', marginTop: '0.25rem' }}
           >
             {busy === 'add' ? <span className="spinner spinner-sm" /> : <CheckmarkOutline size={13} />}

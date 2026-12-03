@@ -154,13 +154,23 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
 
   const accept = useCallback(() => {
     const participants: AcceptParticipant[] = []
+    // Unified responsibility scheme (§4.3): the task row's owner_id is the
+    // single source of truth. A participant proposed/overridden with the
+    // legacy owner role becomes the owner_id override instead of a participant
+    // row — the backend folds owner roles away, the intent must not be lost.
+    const patch: WorkTaskPatch = { ...overrides }
     for (const p of links.participants ?? []) {
       if (participantRemoved.has(p.user_id)) continue
-      if (participantRoles[p.user_id]) participants.push({ user_id: p.user_id, role: participantRoles[p.user_id] })
+      const chosen = participantRoles[p.user_id]
+      if (chosen === 'owner' || (!chosen && p.role === 'owner')) {
+        patch.owner_id = p.user_id
+        continue
+      }
+      if (chosen) participants.push({ user_id: p.user_id, role: chosen })
       else if (participantsConfirmed.has(p.user_id)) participants.push({ user_id: p.user_id })
     }
     void run('accept', async () => {
-      const { task } = await acceptWorkInbox(item.id, overrides, participants)
+      const { task } = await acceptWorkInbox(item.id, patch, participants)
       if (task) onTaskCreated?.(task)
     })
   }, [links.participants, participantRemoved, participantRoles, participantsConfirmed, run, item.id, overrides, onTaskCreated])
@@ -433,7 +443,7 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
                   align="start"
                   testId="chip-participant"
                   trigger={(props) => (
-                    <Chip label={t('workday.proposal_participants')} value={`${p.name || p.user_id}${participantRoles[p.user_id] ? ` · ${participantRoles[p.user_id]}` : p.role && p.role !== 'contributor' ? ` · ${p.role}` : ''}`} meta={{ source: 'model', confidence: p.confidence, justification: p.reason }} low={low} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} onRemove={editable ? () => setParticipantRemoved((prev) => new Set(prev).add(p.user_id)) : undefined} testId="chip-participant-trigger">
+                    <Chip label={t('workday.proposal_participants')} value={`${p.name || p.user_id}${participantRoles[p.user_id] ? ` · ${t(`workday.role_${participantRoles[p.user_id]}`)}` : p.role && p.role !== 'contributor' ? ` · ${t(`workday.role_${p.role}`)}` : ''}`} meta={{ source: 'model', confidence: p.confidence, justification: p.reason }} low={low} onClick={editable ? props.onClick : undefined} ariaExpanded={props['aria-expanded']} onRemove={editable ? () => setParticipantRemoved((prev) => new Set(prev).add(p.user_id)) : undefined} testId="chip-participant-trigger">
                       <ChevronDown size={11} style={{ opacity: 0.6 }} />
                     </Chip>
                   )}
@@ -445,7 +455,7 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
                         <>
                           <MenuDivider />
                           {low && <MenuRow onClick={() => { setParticipantsConfirmed((prev) => new Set(prev).add(p.user_id)); close() }}>{t('workday.participant_confirm')}</MenuRow>}
-                          {PARTICIPANT_ROLES.map((role) => (
+                          {PARTICIPANT_ROLES.filter((role) => role !== 'owner').map((role) => (
                             <MenuRow key={role} onClick={() => { setParticipantRoles((prev) => ({ ...prev, [p.user_id]: role })); setParticipantsConfirmed((prev) => new Set(prev).add(p.user_id)); close() }}>
                               {t(`workday.role_${role}`)}
                             </MenuRow>
