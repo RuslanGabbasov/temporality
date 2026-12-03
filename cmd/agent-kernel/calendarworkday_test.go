@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
@@ -313,8 +312,9 @@ func TestWorkdayMeetingConflictAndOverload(t *testing.T) {
 	for _, m := range meetings {
 		messages[m.message] = true
 		require.Contains(t, m.message, "«Подготовить отчёт» перекрывает встречу")
-		require.Equal(t, "t-1", m.taskIDs[0])
-		require.True(t, strings.HasPrefix(m.taskIDs[1], "cal-"))
+		// Только настоящая задача: id встречи (cal-…) в ссылках задач рендерился
+		// сырым айдишником; название встречи живёт в сообщении.
+		require.Equal(t, []string{"t-1"}, m.taskIDs)
 	}
 	require.True(t, messages["«Подготовить отчёт» перекрывает встречу «Совет»"])
 	require.True(t, messages["«Подготовить отчёт» перекрывает встречу «Разбор»"])

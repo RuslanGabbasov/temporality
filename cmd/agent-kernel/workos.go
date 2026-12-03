@@ -2906,7 +2906,10 @@ func buildWorkdayView(userID string, tasks []workspace.WorkTask, blocks []worksp
 			view.Conflicts = append(view.Conflicts, workdayConflict{
 				Kind:    "meeting",
 				Message: fmt.Sprintf("«%s» перекрывает встречу «%s»", b.Title, m.Title),
-				TaskIDs: []string{b.TaskID, m.TaskID},
+				// Только настоящая задача: id встречи (cal-…) в task_ids рендерился
+				// сырым айдишником и предлагал «открыть задачу», которой нет;
+				// название встречи уже в сообщении.
+				TaskIDs: []string{b.TaskID},
 			})
 		}
 	}
