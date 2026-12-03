@@ -128,9 +128,15 @@ func staleInFlightBound(tool, argsJSON string) time.Duration {
 const defaultOperationsWindow = 7 * 24 * time.Hour
 
 // toolEventsMaxPages caps pagination per event type. 40 pages × 500 events =
-// 20k events of one type inside the window is far beyond any healthy project;
-// stopping there keeps a pathological journal (or a cursor bug) from turning
-// one listing call into an endless walk.
+// 20k events of one type inside the window is far beyond any healthy PROJECT,
+// but the GLOBAL listing (empty project — what the supervisor reconcile pass
+// reads) crossed it as run volume grew: the journal pages forward from the
+// oldest event, so the capped ASC walk returned the oldest 20k and every
+// fresh wall below the cut vanished — the supervisor reconcile pass saw no
+// walls at all and stayed silent while the runs page kept showing them
+// (per-project listings never overflow, so the UI disagreed). When the walk
+// truncates now, the scan narrows its window to the reachable NEWEST slice
+// (see scanUncertainOperations) instead of silently serving the stale prefix.
 const toolEventsMaxPages = 40
 
 // isOrchestrationTool marks tools that never run as a tool activity: plan
@@ -208,9 +214,28 @@ func (a *Activities) scanUncertainOperations(ctx context.Context, project string
 		window = defaultOperationsWindow
 	}
 	since := time.Now().UTC().Add(-window)
-	started, err := a.toolEvents(ctx, project, "tool.started", since)
+	started, truncated, err := a.toolEvents(ctx, project, "tool.started", since)
 	if err != nil {
 		return nil, err
+	}
+	if truncated {
+		// The capped walk read the OLDEST prefix of the window — for this
+		// listing exactly the wrong half: an uncertain operation is an operator
+		// question while it is fresh, so the reachable slice must be the newest
+		// one. Narrow the window to the newest reachable boundary and re-walk
+		// every type from it — the same `since` for started, terminals and run
+		// headers keeps the join consistent (a terminal always follows its
+		// started, so both sit inside the narrowed window).
+		if floor, narrowed := a.recentOperationsFloor(ctx, project, since); narrowed {
+			since = floor
+			if a.OnOperationsWindowNarrowed != nil {
+				a.OnOperationsWindowNarrowed(project, floor)
+			}
+			started, truncated, err = a.toolEvents(ctx, project, "tool.started", since)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	// Run headers give each operation its "who": the agent that executed the
 	// call, the parent run for delegated work, and the human-readable task
@@ -221,7 +246,7 @@ func (a *Activities) scanUncertainOperations(ctx context.Context, project string
 	// terminal event always follows its tool.started, so anything that started
 	// inside the window has its terminals inside the window too — windowing
 	// never marks a settled operation as uncertain.
-	runStarted, err := a.toolEvents(ctx, project, "run.started", since)
+	runStarted, _, err := a.toolEvents(ctx, project, "run.started", since)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +266,7 @@ func (a *Activities) scanUncertainOperations(ctx context.Context, project string
 	// verdict (including effect=unknown), the operation is settled and must
 	// not resurface in the uncertain listing on every scan.
 	for _, terminalType := range []string{"tool.completed", "tool.failed", "tool.blocked", "operation.reconciled"} {
-		events, err := a.toolEvents(ctx, project, terminalType, since)
+		events, _, err := a.toolEvents(ctx, project, terminalType, since)
 		if err != nil {
 			return nil, err
 		}
@@ -333,11 +358,19 @@ func (a *Activities) RunEvents(ctx context.Context, project, runID string) ([]ob
 // toolEvents pages through the journal's event listing for one event type.
 // since bounds the scan (empty time.Time = unbounded); the operations listing
 // always passes one, other callers may not.
-func (a *Activities) toolEvents(ctx context.Context, project, eventType string, since time.Time) ([]observation.Event, error) {
+// toolEvents pages one event type over the window, oldest-first (the
+// journal's default ASC order). The second return reports whether the page
+// cap cut the walk short — the caller decides whether a bounded oldest prefix
+// is usable or must be replaced with the newest slice.
+func (a *Activities) toolEvents(ctx context.Context, project, eventType string, since time.Time) ([]observation.Event, bool, error) {
+	return a.toolEventsOrdered(ctx, project, eventType, since, "asc")
+}
+
+func (a *Activities) toolEventsOrdered(ctx context.Context, project, eventType string, since time.Time, order string) ([]observation.Event, bool, error) {
 	var collected []observation.Event
 	cursor := ""
 	for page := 0; page < toolEventsMaxPages; page++ {
-		query := fmt.Sprintf("project=%s&type=%s&limit=500", urlQueryEscape(project), eventType)
+		query := fmt.Sprintf("project=%s&type=%s&limit=500&order=%s", urlQueryEscape(project), eventType, order)
 		if !since.IsZero() {
 			query += "&since=" + urlQueryEscape(since.Format(time.RFC3339Nano))
 		}
@@ -346,14 +379,14 @@ func (a *Activities) toolEvents(ctx context.Context, project, eventType string, 
 		}
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, a.TemporalityURL+"/v1/observations/events?"+query, nil)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if a.apiToken() != "" {
 			request.Header.Set("Authorization", "Bearer "+a.apiToken())
 		}
 		response, err := a.HTTP.Do(request)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if response.StatusCode != http.StatusOK {
 			// Carry the journal's own error body (e.g. "could not list
@@ -361,27 +394,43 @@ func (a *Activities) toolEvents(ctx context.Context, project, eventType string, 
 			// from the operations panel's error banner.
 			body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 			response.Body.Close()
-			return nil, fmt.Errorf("journal event listing (type=%s project=%s) returned HTTP %d: %s", eventType, project, response.StatusCode, strings.TrimSpace(string(body)))
+			return nil, false, fmt.Errorf("journal event listing (type=%s project=%s) returned HTTP %d: %s", eventType, project, response.StatusCode, strings.TrimSpace(string(body)))
 		}
-		var page struct {
+		var pageData struct {
 			Events     []observation.Event `json:"events"`
 			NextCursor string              `json:"next_cursor"`
 		}
-		err = json.NewDecoder(response.Body).Decode(&page)
+		err = json.NewDecoder(response.Body).Decode(&pageData)
 		response.Body.Close()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		collected = append(collected, page.Events...)
-		if page.NextCursor == "" {
-			return collected, nil
+		collected = append(collected, pageData.Events...)
+		if pageData.NextCursor == "" {
+			return collected, false, nil
 		}
-		cursor = page.NextCursor
+		cursor = pageData.NextCursor
 	}
 	// Page cap reached: return what was collected rather than erroring — the
-	// listing stays useful (a bounded prefix) and a pathological journal cannot
-	// hang the endpoint. The cap is far beyond any healthy project's volume.
-	return collected, nil
+	// listing stays useful (a bounded slice) and a pathological journal cannot
+	// hang the endpoint. Callers that need the RECENT slice narrow the window
+	// instead (recentOperationsFloor).
+	return collected, true, nil
+}
+
+// recentOperationsFloor probes the window newest-first (desc order) and, when
+// even that overflows the page cap, returns the boundary time of the reachable
+// slice — the newest events the pagination budget can actually read. A scan
+// that takes this floor as its `since` sees every event from the boundary
+// forward instead of the stale oldest prefix the ASC cap leaves behind. The
+// bool reports whether the window must narrow; a probe error (or a window
+// that fits) keeps the caller's original window.
+func (a *Activities) recentOperationsFloor(ctx context.Context, project string, since time.Time) (time.Time, bool) {
+	collected, truncated, err := a.toolEventsOrdered(ctx, project, "tool.started", since, "desc")
+	if err != nil || !truncated || len(collected) == 0 {
+		return since, false
+	}
+	return collected[len(collected)-1].OccurredAt.UTC(), true
 }
 
 // eventKey identifies one operation across its lifecycle events. The identity

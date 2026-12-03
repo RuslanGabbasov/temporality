@@ -196,6 +196,15 @@ type Activities struct {
 	// back to the default at call time so directly-constructed Activities
 	// (tests) need no init step.
 	OperationsWindow time.Duration
+	// OnOperationsWindowNarrowed, when set, is called when the uncertain-
+	// operations scan narrowed its window because even the NEWEST slice of the
+	// configured window overflows the pagination cap — the global listing (the
+	// supervisor reconcile pass reads it with an empty project) on a busy
+	// installation. Silent narrowing used to be the oldest-prefix cap instead,
+	// which hid every fresh wall from the reconcile pass while the per-project
+	// listings kept working (the December 2026 silent triage outage). Wired to
+	// a warn log in main so degradation stays visible in operations.
+	OnOperationsWindowNarrowed func(project string, floor time.Time)
 	// secretIssuedMu + secretIssued dedupe secret.issued per run: every
 	// run_command with a granted secret re-resolves it at the execution
 	// boundary (the agent never holds values), so without the gate each

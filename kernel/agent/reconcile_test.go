@@ -522,9 +522,10 @@ func TestToolEventsStopsAtPageCap(t *testing.T) {
 	t.Cleanup(server.Close)
 	activities := &Activities{HTTP: server.Client(), TemporalityURL: server.URL, APIToken: "operator"}
 
-	events, err := activities.toolEvents(context.Background(), "omni", "tool.started", time.Now().UTC().Add(-time.Hour))
+	events, truncated, err := activities.toolEvents(context.Background(), "omni", "tool.started", time.Now().UTC().Add(-time.Hour))
 	require.NoError(t, err)
 	require.Empty(t, events)
+	require.True(t, truncated)
 	require.Equal(t, toolEventsMaxPages, requests)
 }
 

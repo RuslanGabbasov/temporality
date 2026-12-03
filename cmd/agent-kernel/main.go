@@ -525,6 +525,14 @@ func main() {
 		os.Exit(1)
 	}
 	activities.UsageReport = costAPI.UsageReport
+	// The uncertain-operations scan narrows its window when even the newest
+	// slice of it overflows the pagination cap (busy-installation global
+	// listing). Make the narrowing loud: a silently degraded scan reads as
+	// "supervisor stopped reconciling" while everything else looks healthy.
+	activities.OnOperationsWindowNarrowed = func(project string, floor time.Time) {
+		log.Warn("operations scan window narrowed to the reachable newest slice — uncertain operations older than the floor are dropped from the listing",
+			"project", project, "floor", floor.Format(time.RFC3339))
+	}
 	activities.QueueMatrixFile = func(ctx context.Context, thread agent.MatrixHumanThread, sender, operationID string, file agent.OutboundFile) error {
 		return enqueueMatrixThreadFile(ctx, ws, thread, sender, operationID, file)
 	}
