@@ -410,3 +410,81 @@ describe('TaskForm create card', () => {
     expect(vi.mocked(addWorkTaskParticipant)).not.toHaveBeenCalled()
   })
 })
+
+describe('TaskForm workflow buttons', () => {
+  const editTask = (status: string) => ({
+    id: 't-live', title: 't', description: '', intent: '', status, priority: 'medium',
+    owner_id: 'me-1', created_by: 'me-1', tags: [], context_refs: [], source_refs: [],
+    sort: 0, created_at: '', updated_at: '',
+  } as never)
+
+  async function mountEdit(task: ReturnType<typeof editTask>, participants: unknown[] = []) {
+    vi.mocked(workTask).mockImplementation(async () => ({ task, participants, dependencies: [] } as never))
+    vi.mocked(updateWorkTask).mockResolvedValue({ task: { id: 't-live' } } as never)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    const saved = vi.fn()
+    act(() => {
+      root.render(
+        <I18nProvider>
+          <TaskForm mode="edit" task={task} projects={[]} onSaved={saved} />
+        </I18nProvider>,
+      )
+    })
+    await settle()
+    return saved
+  }
+
+  it('edit: a dated «отобрана» task saves as «запланирована», a dateless one back as «отобрана»', async () => {
+    await mountEdit(editTask('ready'))
+    const save = () => act(async () => { (container.querySelector('[data-testid="task-form-save"]') as HTMLButtonElement).click() })
+
+    // No deadline yet — the status stays as it is.
+    await save()
+    await settle()
+    expect(vi.mocked(updateWorkTask)).toHaveBeenCalledWith('t-live', expect.objectContaining({ status: 'ready' }))
+
+    // A date is a plan: the pick-up becomes scheduled.
+    const dateInput = container.querySelector('[data-testid="detail-deadline"]') as HTMLInputElement
+    await typeInto(dateInput, '12/05/2026') // en parses month-first → 5 December
+    await save()
+    await settle()
+    expect(vi.mocked(updateWorkTask)).toHaveBeenLastCalledWith('t-live', expect.objectContaining({ status: 'scheduled' }))
+
+    // Clearing the date un-plans it back to «отобрана».
+    await typeInto(dateInput, '')
+    await save()
+    await settle()
+    expect(vi.mocked(updateWorkTask)).toHaveBeenLastCalledWith('t-live', expect.objectContaining({ status: 'ready' }))
+  })
+
+  it('«Взять в работу» PATCHes in_progress live, then пауза/блок/завершить appear', async () => {
+    const saved = await mountEdit(editTask('scheduled'))
+    const start = container.querySelector('[data-testid="task-action-start"]') as HTMLButtonElement
+    expect(start.textContent).toContain('Take on')
+    await act(async () => { start.click() })
+    await settle()
+    expect(vi.mocked(updateWorkTask)).toHaveBeenCalledWith('t-live', { status: 'in_progress' })
+    expect(saved).toHaveBeenCalledWith(expect.objectContaining({ id: 't-live' }))
+    // The same footer now offers the in-progress step of the lifecycle.
+    expect(container.querySelector('[data-testid="task-action-pause"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="task-action-block"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="task-action-finish"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="task-action-start"]')).toBeFalsy()
+  })
+
+  it('«Завершить» routes to the reviewer when one participates', async () => {
+    await mountEdit(editTask('in_progress'), [{ user_id: 'u3', role: 'reviewer', name: 'Пётр' }])
+    await act(async () => { (container.querySelector('[data-testid="task-action-finish"]') as HTMLButtonElement).click() })
+    await settle()
+    expect(vi.mocked(updateWorkTask)).toHaveBeenCalledWith('t-live', { status: 'review' })
+  })
+
+  it('«Завершить» without a reviewer closes the task outright', async () => {
+    await mountEdit(editTask('in_progress'))
+    await act(async () => { (container.querySelector('[data-testid="task-action-finish"]') as HTMLButtonElement).click() })
+    await settle()
+    expect(vi.mocked(updateWorkTask)).toHaveBeenCalledWith('t-live', { status: 'done' })
+  })
+})

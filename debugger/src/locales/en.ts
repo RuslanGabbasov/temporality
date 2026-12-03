@@ -4101,6 +4101,12 @@ export const en: Record<string, string> = {
     'workday.status_done': 'done',
     'workday.status_cancelled': 'cancelled',
     'workday.status_archived': 'archived',
+    // Workflow quick actions (task card footer)
+    'workday.action_start': 'Take on',
+    'workday.action_resume': 'Resume',
+    'workday.action_pause': 'Pause',
+    'workday.action_block': 'Block',
+    'workday.action_finish': 'Finish',
     // Priorities
     'workday.priority_critical': 'critical',
     'workday.priority_high': 'high',

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  Ai, ArrowDownRight, ArrowUpRight, Calendar, ChevronDown, ChevronUp, CircleDash, Close, Copy, Flag, Folder, Link, Renew, Tag, ThumbsUp, Time,
+  Ai, ArrowDownRight, ArrowUpRight, Calendar, Checkmark, ChevronDown, ChevronUp, CircleDash, Close, Copy, Flag, Folder, Link, Pause, Play, Renew, Tag, ThumbsUp, Time,
   TrashCan, UserMultiple, Warning,
 } from '@carbon/icons-react'
 import {
@@ -8,12 +8,12 @@ import {
   removeWorkTaskDependency, updateWorkTask, whoami,
   workTask, workTaskEvents, WORK_TASK_PRIORITIES,
   type DeadlineType, type WorkTask, type WorkTaskDependency, type WorkTaskEvent,
-  type WorkTaskInput, type WorkTaskParticipant, type WorkTaskPatch, type WorkTaskPriority,
+  type WorkTaskInput, type WorkTaskParticipant, type WorkTaskPatch, type WorkTaskPriority, type WorkTaskStatus,
 } from '../kernelApi'
 import { workspaceApi } from '../workspaceApi'
 import { useConfirm } from '../ConfirmDialog'
 import { useI18n } from '../i18n'
-import { formatHM, normalizeDeadlineType, normalizePriority, todayKey } from './helpers'
+import { formatHM, normalizeDeadlineType, normalizePriority, normalizeStatus, todayKey } from './helpers'
 import { wallToISO, zonedWallOf } from './dayTime'
 import { browserTimeZone } from './timezones'
 import { eventActor, taskEventText } from './taskEvents'
@@ -45,6 +45,9 @@ import { iconButtonStyle, inputStyle, linkStyle, mutedStyle, tinyInputStyle } fr
 
 const PARTICIPANT_ROLES = ['owner', 'contributor', 'reviewer', 'stakeholder', 'requester']
 const DEPENDENCY_KINDS = ['blocks', 'depends_on', 'related', 'duplicate']
+// Statuses the «взять в работу» button is offered from (everything open but
+// in_progress itself, which gets пауза/блок/завершить instead).
+const STARTABLE_STATUSES: readonly string[] = ['inbox', 'proposed', 'ready', 'scheduled', 'waiting', 'blocked']
 
 // The dependency kind shows as an icon at the left edge of every row — the
 // arrow direction reads the relation (up = blocks it, down = depends on it).
@@ -161,6 +164,7 @@ interface FormDraft {
   saga_id: string
   owner_id: string
   priority: WorkTaskPriority
+  status: WorkTaskStatus
   scheduled_start: string
   scheduled_end: string
   expected_result: string
@@ -171,7 +175,7 @@ interface FormDraft {
 
 const emptyDraft: FormDraft = {
   title: '', description: '', deadline: '', deadline_type: 'none', estimated_minutes: 0,
-  project_id: '', saga_id: '', owner_id: '', priority: 'medium',
+  project_id: '', saga_id: '', owner_id: '', priority: 'medium', status: 'ready',
   scheduled_start: '', scheduled_end: '',
   expected_result: '', expected_at: '', next_event: '', blocker: '',
 }
@@ -202,6 +206,7 @@ export function taskPatchOf(values: TaskFormValues, tz = 'UTC', participants?: {
     saga_id: values.saga_id,
     ...(values.owner_id ? { owner_id: values.owner_id } : {}),
     priority: values.priority,
+    status: values.status,
     expectation,
     tags: values.tags,
     ...(participants ? { participants } : {}),
@@ -253,6 +258,7 @@ export default function TaskForm({
         saga_id: task.saga_id ?? '',
         owner_id: task.owner_id ?? '',
         priority: normalizePriority(task.priority),
+        status: normalizeStatus(task.status),
         scheduled_start: task.scheduled_start ? zonedWallOf(task.scheduled_start, tz) : '',
         scheduled_end: task.scheduled_end ? zonedWallOf(task.scheduled_end, tz) : '',
         expected_result: task.expectation?.expected_result ?? '',
@@ -272,6 +278,9 @@ export default function TaskForm({
   })
   const [tags, setTags] = useState<string[]>(() => [...(task?.tags ?? []), ...(initial?.tags ?? [])])
   const [busy, setBusy] = useState(false)
+  // The workflow quick action in flight (its target status) — the clicked
+  // button shows the spinner, the others stay disabled.
+  const [busyStatus, setBusyStatus] = useState<'' | WorkTaskStatus>('')
   const [error, setError] = useState('')
   const [moreOpen, setMoreOpen] = useState(false)
   const [sugOpen, setSugOpen] = useState(true)
@@ -361,6 +370,45 @@ export default function TaskForm({
   }, [mode])
 
   const set = <K extends keyof FormDraft>(key: K, value: FormDraft[K]) => setDraft((prev) => ({ ...prev, [key]: value }))
+
+  // Workflow quick actions (edit): one PATCH per click, the returned task goes
+  // to the parent and the local draft status follows — the footer buttons
+  // re-render for the next step of the same lifecycle.
+  const setLiveStatus = useCallback(async (status: WorkTaskStatus) => {
+    if (!task || busyStatus !== '') return
+    setBusyStatus(status)
+    setError('')
+    try {
+      const { task: next } = await updateWorkTask(task.id, { status })
+      setDraft((prev) => ({ ...prev, status }))
+      if (next && next.id) onSaved?.(next)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusyStatus('')
+    }
+  }, [task, busyStatus, onSaved])
+
+  // The lifecycle the footer buttons offer: «взять в работу» from any open
+  // status (waiting/blocked say «продолжить»), then пауза/блок/завершить
+  // while in progress; on review only «завершить» remains. «Завершить»
+  // routes to the reviewer when one participates — otherwise straight to
+  // done. Closed tasks (done/cancelled/archived) get no buttons at all.
+  const liveStatus = normalizeStatus(draft.status)
+  const startable = STARTABLE_STATUSES.includes(liveStatus)
+  const hasReviewer = participants.some((p) => p.role === 'reviewer')
+  const wfButton = (testId: string, label: string, icon: ReactNode, target: WorkTaskStatus) => (
+    <button
+      type="button"
+      data-testid={testId}
+      disabled={busyStatus !== ''}
+      onClick={() => void setLiveStatus(target)}
+      style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+    >
+      {busyStatus === target ? <span className="spinner spinner-sm" /> : icon}
+      {label}
+    </button>
+  )
 
   // «Предложить участников» lives in the Участники header; its result list is
   // rendered in the body — one hook, one shared state (edit mode only: the
@@ -515,6 +563,13 @@ export default function TaskForm({
                   // A fresh date starts soft («рекомендован») — strictness is
                   // a deliberate escalation, not an accident of typing.
                   if (deadline && draft.deadline_type === 'none') set('deadline_type', 'suggested')
+                  // A date is a plan: a picked-up («отобрана») task becomes
+                  // «запланирована» the moment it gets a deadline — and back
+                  // to «отобрана» when the date is cleared. Other statuses
+                  // (в работе, на проверке, …) tell a story that must not be
+                  // rewritten by the date field.
+                  if (deadline && draft.status === 'ready') set('status', 'scheduled')
+                  if (!deadline && draft.status === 'scheduled') set('status', 'ready')
                 }}
                 ariaLabel={t('workday.field_deadline')} testId="detail-deadline"
               />
@@ -1022,6 +1077,22 @@ export default function TaskForm({
               <TrashCan size={13} /> {t('action.delete')}
             </button>
             <span style={{ flex: 1 }} />
+            {(startable || liveStatus === 'in_progress' || liveStatus === 'review') && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.75rem' }}>
+                {startable && wfButton(
+                  'task-action-start',
+                  liveStatus === 'waiting' || liveStatus === 'blocked' ? t('workday.action_resume') : t('workday.action_start'),
+                  <Play size={13} />,
+                  'in_progress',
+                )}
+                {liveStatus === 'in_progress' && <>
+                  {wfButton('task-action-pause', t('workday.action_pause'), <Pause size={13} />, 'waiting')}
+                  {wfButton('task-action-block', t('workday.action_block'), <Warning size={13} />, 'blocked')}
+                  {wfButton('task-action-finish', t('workday.action_finish'), <Checkmark size={13} />, hasReviewer ? 'review' : 'done')}
+                </>}
+                {liveStatus === 'review' && wfButton('task-action-finish', t('workday.action_finish'), <Checkmark size={13} />, 'done')}
+              </span>
+            )}
             <DelegateToggle onClick={() => setDelegateOpen(true)} />
             <button type="button" data-testid="task-form-save" disabled={busy || !draft.title.trim()} onClick={() => void submit()} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
               {busy && <span className="spinner spinner-sm" />}

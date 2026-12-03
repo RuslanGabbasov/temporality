@@ -4101,6 +4101,12 @@ export const ru: Record<string, string> = {
     'workday.status_done': 'завершена',
     'workday.status_cancelled': 'отменена',
     'workday.status_archived': 'в архиве',
+    // Workflow quick actions (task card footer)
+    'workday.action_start': 'Взять в работу',
+    'workday.action_resume': 'Продолжить',
+    'workday.action_pause': 'Пауза',
+    'workday.action_block': 'Заблокировать',
+    'workday.action_finish': 'Завершить',
     // Priorities
     'workday.priority_critical': 'критический',
     'workday.priority_high': 'высокий',
