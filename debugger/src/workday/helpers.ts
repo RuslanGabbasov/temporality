@@ -61,6 +61,19 @@ export function timelineSlot(startISO: string | null | undefined, endISO: string
   return { top: `${top.toFixed(2)}%`, height: `${height.toFixed(2)}%` }
 }
 
+/** Vertical position (%) of the «now» line inside the 09:00–18:00 UTC window,
+ *  or null when `now` is outside the window or on another day — a line pinned
+ *  to an edge would lie about «сейчас». The day key is the UTC one, matching
+ *  the timeline's UTC grid (not the local todayKey). */
+export function nowLineTop(now: Date, dateKey: string): number | null {
+  if (dateKey !== now.toISOString().slice(0, 10)) return null
+  const min = now.getUTCHours() * 60 + now.getUTCMinutes()
+  const winStart = WORK_WINDOW_START_H * 60
+  const winSpan = (WORK_WINDOW_END_H - WORK_WINDOW_START_H) * 60
+  if (min < winStart || min > winStart + winSpan) return null
+  return ((min - winStart) / winSpan) * 100
+}
+
 /** Hour gutter labels for the timeline (09..18). */
 export function windowHours(): number[] {
   const out: number[] = []

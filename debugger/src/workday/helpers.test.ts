@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildTaskQuery, clockLabel, deadlineState, findFieldMeta, formatHM, groupInboxItems,
   groupTasksByParticipant, isDoneStatus, mergeTagCatalogs, normalizeDeadlineType,
-  normalizePriority, normalizeStatus, reviewSection, scheduledEndISO, shiftDateKey,
+  normalizePriority, normalizeStatus, nowLineTop, reviewSection, scheduledEndISO, shiftDateKey,
   shiftDeadline, sortActiveTasks, splitDoneTasks, timelineSlot, todayKey, weekDays,
   windowHours,
 } from './helpers'
@@ -47,6 +47,22 @@ describe('timelineSlot', () => {
 
   it('lists the window hours 9..18', () => {
     expect(windowHours()).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
+  })
+})
+
+describe('nowLineTop', () => {
+  const now = (iso: string) => new Date(iso)
+
+  it('maps «now» onto the 09:00–18:00 UTC window', () => {
+    expect(nowLineTop(now('2026-12-02T09:00:00Z'), '2026-12-02')).toBe(0)
+    expect(nowLineTop(now('2026-12-02T13:30:00Z'), '2026-12-02')).toBe(50)
+    expect(nowLineTop(now('2026-12-02T18:00:00Z'), '2026-12-02')).toBe(100)
+  })
+
+  it('hides the line outside the window and on another day', () => {
+    expect(nowLineTop(now('2026-12-02T08:00:00Z'), '2026-12-02')).toBeNull()
+    expect(nowLineTop(now('2026-12-02T18:30:00Z'), '2026-12-02')).toBeNull()
+    expect(nowLineTop(now('2026-12-03T12:00:00Z'), '2026-12-02')).toBeNull()
   })
 })
 

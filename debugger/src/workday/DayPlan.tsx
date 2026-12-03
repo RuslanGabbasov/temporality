@@ -7,7 +7,7 @@ import {
   type WorkdayCalendarEvent, type WorkdayDayView, type WorkdayFree, type WorkdayLoad,
 } from '../kernelApi'
 import { useI18n } from '../i18n'
-import { clockLabel, formatHM, scheduledEndISO, scheduledStartClock, shiftDateKey, shiftDeadline, timelineSlot, windowHours } from './helpers'
+import { clockLabel, formatHM, nowLineTop, scheduledEndISO, scheduledStartClock, shiftDateKey, shiftDeadline, timelineSlot, windowHours } from './helpers'
 import {
   dayDropWindow, decodeDrag, dropDurationMinutes, dropWindow, encodeDrag, mergeWindows,
   ratioFromOffset, resizeWindow, shiftWindow, splitWindow, SNAP_MINUTES, BLOCK_COLOR,
@@ -74,7 +74,14 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
   const [dragOver, setDragOver] = useState(false)
   const [error, setError] = useState('')
   const [unscheduledLimit, setUnscheduledLimit] = useState(UNSCHEDULED_LIMIT)
+  const [now, setNow] = useState(() => new Date())
   const timelineRef = useRef<HTMLDivElement | null>(null)
+
+  // The «now» line ticks every 30 s so the marker never goes stale mid-session.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30000)
+    return () => { clearInterval(timer) }
+  }, [])
 
   // Week grid data (пн–вс) — fetched lazily when the «Неделя» chip opens.
   useEffect(() => {
@@ -288,6 +295,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
 
   const hours = windowHours()
   const spanH = hours.length - 1
+  const nowTop = nowLineTop(now, date)
   const calEvents = calendar ?? []
   const allDay = allDayEvents(calEvents)
   const freeEv = freeEvents(calEvents)
@@ -530,6 +538,20 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                 </div>
               )
             })}
+            {/* «Сейчас» (Google-Calendar style): a red line + time chip over
+                the gutter, so it's clear what should be happening right now.
+                Hidden outside the shown day / working window; click/drag-safe
+                (pointerEvents: none). */}
+            {nowTop !== null && (
+              <div
+                data-testid="now-line"
+                style={{ position: 'absolute', top: `${nowTop.toFixed(2)}%`, left: 0, right: 0, borderTop: '2px solid var(--tm-danger, #da1e28)', pointerEvents: 'none' }}
+              >
+                <span style={{ position: 'absolute', left: 2, top: 0, transform: 'translateY(-50%)', fontSize: '0.58rem', fontWeight: 600, color: 'var(--tm-white)', background: 'var(--tm-danger, #da1e28)', borderRadius: 999, padding: '0 0.3rem', lineHeight: 1.4 }}>
+                  {clockLabel(now.toISOString())}
+                </span>
+              </div>
+            )}
           </div>
           <LoadBar load={load} />
 

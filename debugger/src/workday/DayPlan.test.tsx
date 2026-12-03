@@ -209,3 +209,37 @@ describe('DayPlan span default & empty day', () => {
     expect(container.textContent).toContain('Сдвинуть синхрон')
   })
 })
+
+describe('DayPlan now line', () => {
+  it('renders the «now» line with the UTC clock chip inside the working window', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-02T11:30:00Z'))
+    try {
+      await mountPlan()
+      const line = container.querySelector('[data-testid="now-line"]') as HTMLElement
+      expect(line).toBeTruthy()
+      // 11:30 UTC = 90 min into the 540-min window → 27.78%.
+      expect(line.style.top).toBe('27.78%')
+      expect(line.textContent).toBe('11:30')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hides the «now» line outside the window and on another day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-02T07:30:00Z'))
+      await mountPlan()
+      expect(container.querySelector('[data-testid="now-line"]')).toBeNull()
+
+      act(() => root.unmount())
+      container.remove()
+      vi.setSystemTime(new Date('2026-12-03T12:00:00Z'))
+      await mountPlan()
+      expect(container.querySelector('[data-testid="now-line"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
