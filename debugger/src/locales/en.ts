@@ -4216,6 +4216,7 @@ export const en: Record<string, string> = {
     'workday.delegate_agent': 'To an agent',
     'workday.delegate_user': 'To whom',
     'workday.delegate_user_no_match': 'No one matches — try another search.',
+    'workday.participant_no_match': 'No match — try another name.',
     'workday.delegate_expected_ph': 'expected result…',
     'workday.delegate_note': 'Note',
     'workday.delegate_human_submit': 'Hand over',

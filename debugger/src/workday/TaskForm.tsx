@@ -26,6 +26,7 @@ import TagEditor from './TagEditor'
 import TaskPicker from './TaskPicker'
 import ParticipantSuggestions from './ParticipantSuggestions'
 import Delegate, { DelegateDialog, DelegateToggle, useDelegateLaunch } from './Delegate'
+import UserSuggestField from './UserSuggestField'
 import { describeDay, type ParsedDraft } from './smartInput'
 import Popover, { MenuRow } from './Popover'
 import { iconButtonStyle, inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
@@ -605,10 +606,14 @@ export default function TaskForm({
               </div>
             ))}
             <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.15rem' }}>
-              <select value={newUserID} onChange={(e) => setNewUserID(e.target.value)} style={tinyInputStyle}>
-                <option value="">{t('workday.detail_user_pick')}</option>
-                {users.map((u) => <option key={u.id} value={u.id}>{u.name || u.id}</option>)}
-              </select>
+              <UserSuggestField
+                users={users}
+                value={newUserID}
+                onChange={setNewUserID}
+                testId="form-participant-user"
+                excludeIDs={(mode === 'edit' ? participants : queued).map((p) => p.user_id)}
+                placeholder={t('workday.detail_user_pick')}
+              />
               <select value={newRole} onChange={(e) => setNewRole(e.target.value)} style={tinyInputStyle}>
                 {PARTICIPANT_ROLES.filter((r) => r !== 'owner').map((r) => <option key={r} value={r}>{t(`workday.role_${r}`)}</option>)}
               </select>

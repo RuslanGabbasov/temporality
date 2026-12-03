@@ -4216,6 +4216,7 @@ export const ru: Record<string, string> = {
     'workday.delegate_agent': 'Агенту',
     'workday.delegate_user': 'Кому',
     'workday.delegate_user_no_match': 'Никого не нашлось — попробуйте другой запрос.',
+    'workday.participant_no_match': 'Совпадений нет — попробуйте другое имя.',
     'workday.delegate_expected_ph': 'ожидаемый результат…',
     'workday.delegate_note': 'Заметка',
     'workday.delegate_human_submit': 'Передать',
