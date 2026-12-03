@@ -25,6 +25,14 @@ import (
 	"syscall"
 	"time"
 
+	// Встроенная база таймзон IANA: рантайм — alpine без пакета tzdata
+	// (нет /usr/share/zoneinfo), CGO_ENABLED=0 убирает fallback в GOROOT,
+	// и time.LoadLocation падала на любой зоне кроме UTC — синхронизация
+	// календаря отвечала «неизвестная часовая зона "Asia/Tashkent"» на
+	// любую настройку кроме UTC+0. ~450 КБ в бинаре против неработающих
+	// таймзон во всех deployment-режимах (docker, bare metal, тесты).
+	_ "time/tzdata"
+
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
