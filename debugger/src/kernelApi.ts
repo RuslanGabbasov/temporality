@@ -1845,6 +1845,58 @@ export function proposalFromText(agentID: string, data: { problem: string; conte
   return request(`${agentPath(agentID)}/proposals/from-text`, { method: 'POST', body: JSON.stringify(data) })
 }
 
+/** One concrete problem the supervisor saw in a run's trace, with the
+ * hypothesis about why the agent did it and where in the trace to look. */
+export interface RunReviewFinding {
+  title: string
+  what: string
+  where: string
+  likely_cause: string
+  severity: 'high' | 'medium' | 'low' | string
+  fix: string
+  evidence?: string[]
+}
+
+/** Proposed definition change for the agent (same contract as agent_propose:
+ * constraints and completion as full replacement lists; empty = no change). */
+export interface RunReviewAgentChange {
+  problem: string
+  change: string
+  effect: string
+  change_summary: string
+  constraints: string[]
+  completion: string[]
+}
+
+/** Proposed new SKILL.md body for a skill the run's agent was bound to. */
+export interface RunReviewSkillChange {
+  skill_id: string
+  observed_problem: string
+  proposed_change: string
+  expected_effect: string
+  markdown: string
+}
+
+/** The supervisor's review of one run (docs/agent-evolution.md §6.3,
+ * «Изучить и предложить улучшения»): what to fix in the agent, in a bound
+ * skill, and what no definition can fix. Report only — saving goes through
+ * the regular proposal / skill-version endpoints. */
+export interface RunReview {
+  run_id: string
+  agent_id: string
+  outcome: string
+  summary: string
+  agent: RunReviewAgentChange
+  skills: RunReviewSkillChange[]
+  findings: RunReviewFinding[]
+}
+
+/** Supervisor reads the run's trace and reports improvements. `focus` is the
+ * optional human note the judge prioritises. Slow (one long model call). */
+export function reviewRun(agentID: string, data: { run_id: string; focus?: string }): Promise<RunReview> {
+  return request(`${agentPath(agentID)}/proposals/from-run`, { method: 'POST', body: JSON.stringify(data) })
+}
+
 export function evolutionProposalDiff(agentID: string, proposalID: number): Promise<VersionDiff> {
   return request(`${agentPath(agentID)}/proposals/${proposalID}/diff`)
 }

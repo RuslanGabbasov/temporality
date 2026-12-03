@@ -3340,6 +3340,10 @@ func main() {
 	// agents, gateless apply, per-version agentSRE metrics, rollback and
 	// control examples. Drafting and smoke runs use the wizard model chain.
 	RegisterAgentEvolutionRoutes(mux, gate, ws, wizardModelClient, visibleUnits, observationURL, func() string { return os.Getenv("TEMPORALITY_API_TOKEN") }, log)
+	// «Изучить и предложить улучшения» on a run: the supervisor reads the
+	// run's trace and reports what to fix in the agent, in a bound skill, or
+	// in the tooling — report only, saves go through the regular endpoints.
+	registerRunReviewRoute(mux, gate, ws, wizardModelClient, visibleUnits, observationURL, activities.ToolsSummary(), func() string { return os.Getenv("TEMPORALITY_API_TOKEN") })
 	// Artifact lifecycle routes (docs/artifact-lifecycle.md §6): submit a
 	// draft to review, list review rounds, resolve them by human decision —
 	// in the UI or by channel reply (Phase 2). Reviewer notices ride the

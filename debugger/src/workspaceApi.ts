@@ -1767,6 +1767,15 @@ export const workspaceApi = {
     request<{ status: string }>(`/v1/workspace/skills/${id}`, { method: 'DELETE' }),
   listSkillVersions: (id: string) =>
     request<{ versions: SkillVersion[] }>(`/v1/workspace/skills/${id}/versions`),
+  /** Propose a new draft version without touching the current revision (the
+   * draft goes live only via applySkillVersion). manifest is the skill's
+   * stored manifest object as-is; the server validates it and picks the
+   * next free patch when the manifest version is taken. */
+  proposeSkillVersion: (id: string, data: { markdown: string; manifest: Record<string, unknown>; origin?: string; source_runs?: string[]; change_summary?: string; observed_problem?: string; proposed_change?: string; expected_effect?: string }) => {
+    // JSON is valid YAML: the stored manifest object travels as-is.
+    const { manifest, ...rest } = data
+    return request<SkillVersion>(`/v1/workspace/skills/${id}/versions`, { method: 'POST', body: JSON.stringify({ ...rest, manifest_yaml: JSON.stringify(manifest) }) })
+  },
   applySkillVersion: (id: string, version: string) =>
     request<Skill>(`/v1/workspace/skills/${id}/versions/${version}/apply`, { method: 'POST' }),
   rejectSkillVersion: (id: string, version: string) =>

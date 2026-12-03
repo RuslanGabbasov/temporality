@@ -7,7 +7,7 @@ import PlanGraph from './PlanGraph'
 import RunDisputes from './RunDisputes'
 import Markdown from './Markdown'
 import AppModal from './Modal'
-import { ImproveAgentDialog } from './AgentProposalDialogs'
+import { RunReviewDialog } from './RunReviewDialog'
 import { useT, useI18n, pluralT } from './i18n'
 import { eventSummary, shortTime, explainKernelError, restoreMarkdownLines, unwrapJsonString, formatDuration, approvalHint } from './eventSummary'
 import { TimeHint } from './timeHint'
@@ -768,8 +768,9 @@ export default function AgentRuns({ project }: { project: string }) {
   // pair the provider test dialog shows — which model, which base URL, which
   // masked credential the call actually used.
   const [callReportOpen, setCallReportOpen] = useState(false)
-  // «Предложить улучшение агенту» (docs/agent-evolution.md §6.3): the same
-  // dialog as on the Evolution tab, opened with this run attached as context.
+  // «Изучить и предложить улучшения» (docs/agent-evolution.md §6.3): the
+  // supervisor reads this run's trace and reports what to fix — in the
+  // agent, in a bound skill, or in the tooling.
   const [improveOpen, setImproveOpen] = useState(false)
   const pending = useMemo(() => pendingApprovals(timeline), [timeline])
   // Ancestors of runs with unresolved ops light up too, so the delegation
@@ -1618,17 +1619,14 @@ export default function AgentRuns({ project }: { project: string }) {
     }
     return null
   }, [ownEvents])
-  // The improve-a-proposal context (§6.3): the agent behind the run, the run
-  // id + project to attach, and the request text that prefills «save this run
-  // as a control example» (§6.6).
+  // The run-review context (§6.3): the agent behind the run plus the run
+  // id + project the supervisor's proposals cite as origin.
   const improveContext = useMemo(() => {
     const started = ownEvents.find((event) => event.type === 'run.started' && runID(event) === selected)
     const agentId = typeof started?.data?.agent_id === 'string' ? started.data.agent_id : ''
-    const request = typeof started?.data?.request === 'string' ? started.data.request.trim() : ''
     const rowProject = rows.find((row) => row.id === selected)?.project
     return {
       agentId,
-      request,
       context: { run_id: selected, project: rowProject || project },
     }
   }, [ownEvents, rows, selected, project])
@@ -2287,7 +2285,7 @@ export default function AgentRuns({ project }: { project: string }) {
                       )}
                       {improveContext.agentId && (
                         <Button size="sm" kind="secondary" onClick={() => setImproveOpen(true)}>
-                          {t('agents.propose_improvement_to_agent') ?? 'Suggest an improvement to the agent'}
+                          {t('runs.review.action') ?? 'Study and suggest improvements'}
                         </Button>
                       )}
                     </div>
@@ -2313,7 +2311,7 @@ export default function AgentRuns({ project }: { project: string }) {
                         {turns > 0 && <Tag type="gray" size="sm">≤ {turns} {t('runs.turns')}</Tag>}
                         {agent && (
                           <Button size="sm" kind="ghost" style={{ marginLeft: 'auto' }} onClick={() => setImproveOpen(true)}>
-                            {t('agents.propose_improvement_to_agent') ?? 'Suggest an improvement to the agent'}
+                            {t('runs.review.action') ?? 'Study and suggest improvements'}
                           </Button>
                         )}
                       </div>
@@ -2626,14 +2624,13 @@ export default function AgentRuns({ project }: { project: string }) {
         </AppModal>
       )}
 
-      {/* «Предложить улучшение агенту» (docs/agent-evolution.md §6.3): the
-          same dialog as on the Evolution tab, with this run attached as
-          context and the request prefilled for a control example. */}
+      {/* «Изучить и предложить улучшения» (docs/agent-evolution.md §6.3): the
+          supervisor reads this run's trace; the dialog reports per lever. */}
       {improveOpen && improveContext.agentId && (
-        <ImproveAgentDialog
+        <RunReviewDialog
           agentId={improveContext.agentId}
-          context={improveContext.context}
-          runPrompt={improveContext.request}
+          runId={improveContext.context.run_id}
+          project={improveContext.context.project}
           onClose={() => setImproveOpen(false)}
         />
       )}
