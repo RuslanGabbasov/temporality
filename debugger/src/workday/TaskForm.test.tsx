@@ -238,11 +238,11 @@ describe('TaskForm create card', () => {
     }))
   })
 
-  it('a date with no declared type starts soft — «неплохо бы», not «без срока»', async () => {
+  it('a date with no declared type starts soft — «Flexible», not «No deadline»', async () => {
     // The smart line's parse handed a deadline over without a strictness.
     await mountCreate({ title: 'Со сроком из умной строки', deadline: '2026-12-05', project_id: 'p1' })
     const kind = container.querySelector('[data-testid="detail-deadline-kind"]') as HTMLButtonElement
-    expect(kind.getAttribute('title')).toBe('nice to have')
+    expect(kind.getAttribute('title')).toBe('Flexible')
 
     vi.mocked(createWorkTask).mockResolvedValue({ task: { id: 't-new' } } as never)
     await act(async () => { (container.querySelector('[data-testid="task-form-submit"]') as HTMLButtonElement).click() })

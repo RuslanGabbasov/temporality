@@ -96,9 +96,9 @@ function DepKindButton({ kind, onPick, testId }: {
   )
 }
 
-/** Deadline strictness — the escalation scale «неплохо бы → очень нужно →
- *  капец всему»: a suggested date moves freely, a target date lands in the
- *  day plan and the replanner may propose moves, a hard commitment is never
+/** Deadline strictness — the scale «По возможности → Ориентир → Твёрдый»
+ *  (how firm the date is): a suggested date moves freely, a target date lands
+ *  in the day plan and the replanner may propose moves, a hard date is never
  *  moved (§4.1). Same pattern as the dependency kind: the icon sits at the
  *  left of the date, the menu explains each level on hover. */
 const DEADLINE_KINDS: DeadlineType[] = ['none', 'suggested', 'target', 'hard']
@@ -263,7 +263,7 @@ export default function TaskForm({
     // The context defaults to where the user already is (the list's project
     // filter) — only when the task doesn't carry one of its own.
     if (!base.project_id && defaultProjectID) base.project_id = defaultProjectID
-    // A prefilled date (the smart line's parse) starts soft — «неплохо бы»,
+    // A prefilled date (the smart line's parse) starts soft — «По возможности»,
     // not the confusing «без срока» next to a real date.
     if (!task && base.deadline && base.deadline_type === 'none') base.deadline_type = 'suggested'
     return base
