@@ -579,6 +579,15 @@
 <li>вычисления;</li>
 <li>получение информации о проекте.</li>
 </ul>
+<p>Реализация (conversationdirecttools.go): read-only тулы прямого хода —
+<code>knowledge_search</code> (семантический поиск Знаний), <code>workspace_search</code> /
+<code>workspace_read</code> (файлы воркспейса проекта, с защитой от выхода за корень),
+<code>task_status</code> (задачи беседы). Бюджет — жёсткий: фаза тулов ≤ 4 c,
+тул-раундов ≤ 2, один тул ≤ 2 c; при исчерпании бюджета модель обязана
+отвечать из собранного (nudge), а не тянуть время. <code>lightweight_tools</code> в
+классификации нормализуется в <code>agent_execution</code> до появления полной версии
+яруса — тихое превращение в direct без инструментов порождало ложные отчёты
+о сделанном (инцидент 2026-12-03).</p>
 <h3 id="agent-execution"><a class="anchor" href="#agent-execution" aria-label="Section link">#</a>Agent Execution</h3><p>Передача работы существующему Task Runtime.</p>
 <h3 id="delegated-execution"><a class="anchor" href="#delegated-execution" aria-label="Section link">#</a>Delegated Execution</h3><p>Передача работы Lead подчинённым агентам.</p>
 <h3 id="clarification"><a class="anchor" href="#clarification" aria-label="Section link">#</a>Clarification</h3><p>Короткий вопрос пользователю, если неопределённость препятствует безопасному продолжению.</p>
@@ -1322,7 +1331,8 @@ conversation_delegations_total
 <li>Реализовать дедупликацию.</li>
 <li>Реализовать keyed concurrency.</li>
 <li>Реализовать Conversation Context.</li>
-<li>Реализовать lightweight response.</li>
+<li>Реализовать lightweight response (прочтение: тулы прямого хода §6.6,
+ conversationdirecttools.go; полноценная деградация без AgentRun).</li>
 </ul>
 <p>Критерий завершения: обычный вопрос обрабатывается без создания AgentRun и Temporal workflow.</p>
 <h2 id="phase-3-fast-intent-router"><a class="anchor" href="#phase-3-fast-intent-router" aria-label="Section link">#</a>Phase 3. Fast Intent Router</h2><ul>
