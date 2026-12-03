@@ -190,8 +190,9 @@ describe('conflicts card', () => {
     expect(rows[0].textContent).toMatch(/(block overlap|пересечение блоков)/)
     expect(rows[1].textContent).toMatch(/(day overloaded|перегрузка дня)/)
 
-    // Affected task links open the task card in the list.
-    const links = rows[1].querySelectorAll('button')
+    // Affected task links open the task card in the list (the row also has
+    // the «Игнорировать» action — not counted here).
+    const links = rows[1].querySelectorAll('[data-testid="conflict-task-link"]')
     expect(links.length).toBe(2)
     await click(links[0])
     expect(onOpenTask).toHaveBeenCalledWith('t-1')

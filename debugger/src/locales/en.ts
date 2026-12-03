@@ -4153,6 +4153,8 @@ export const en: Record<string, string> = {
     'workday.conflict_deadline': 'deadline at risk',
     'workday.conflict_capacity': 'day overloaded',
     'workday.conflict_open_task': 'Open task',
+    'workday.conflict_ignore': 'Ignore',
+    'workday.conflict_ignore_hint': 'Hide this conflict for today — the meeting can be sacrificed.',
     'workday.conflicts_hint': 'Resolve the day conflicts or apply the replan proposals.',
     // Load panel
     'workday.load_planned': 'planned',

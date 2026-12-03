@@ -4153,6 +4153,8 @@ export const ru: Record<string, string> = {
     'workday.conflict_deadline': 'срок под угрозой',
     'workday.conflict_capacity': 'перегрузка дня',
     'workday.conflict_open_task': 'Открыть задачу',
+    'workday.conflict_ignore': 'Игнорировать',
+    'workday.conflict_ignore_hint': 'Скрыть этот конфликт на сегодня — встречей можно пожертвовать.',
     'workday.conflicts_hint': 'Конфликты дня — разберите их или примените предложения перепланирования.',
     // Load panel
     'workday.load_planned': 'запланировано',

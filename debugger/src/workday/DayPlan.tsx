@@ -358,7 +358,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
 
       {/* Conflicts (§7.3) — warnings above the timeline with task links and
           the replan action (the proposals themselves render below). */}
-      <Conflicts conflicts={conflicts ?? []} onOpenTask={onOpenTask} titleOf={titleOf} onReplan={runReplan} replanBusy={busy === 'replan'} />
+      <Conflicts conflicts={conflicts ?? []} date={date} onOpenTask={onOpenTask} titleOf={titleOf} onReplan={runReplan} replanBusy={busy === 'replan'} />
 
       {span === 'week' ? (
         <WeekView
