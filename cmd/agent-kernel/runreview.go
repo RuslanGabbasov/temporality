@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/kernel/agent"
@@ -34,6 +35,19 @@ const runReviewMaxPages = 8
 // judge needs to recognise what happened, not read the whole payload.
 const runReviewMaxStepText = 400
 
+// runReviewMaxTraceChars caps the rendered digest as a whole. A run with
+// hundreds of tool calls would otherwise push the prompt into the tens of
+// thousands of tokens, and a slow model's time-to-first-token grows with
+// the prompt — the review that never finishes is worth less than one that
+// reads the head of the trace. The head keeps the task, the first tool
+// traffic and the first failures, which is where the diagnosis lives.
+const runReviewMaxTraceChars = 24 << 10
+
+// runReviewMaxTraceSteps caps the number of digest lines regardless of
+// their length: the tail is summarised as a count so the judge knows the
+// run was longer than it reads.
+const runReviewMaxTraceSteps = 160
+
 // registerRunReviewRoute mounts POST /v1/workspace/agents/{agentID}/proposals/from-run.
 // toolsSummary is the inventory the agent could choose from (the same text
 // the skill wizard sees); journalToken is read per request because the
@@ -43,6 +57,15 @@ func registerRunReviewRoute(mux *http.ServeMux, gate *controlplane.Gate, ws *wor
 		if !gate.Allow(w, r, controlplane.RoleWriter) {
 			return
 		}
+		// R2 exemption, same as the SSE routes: the judge reads a whole run
+		// and a long trace takes minutes to review, while the server-wide
+		// WriteTimeout (120s) covers the connection from the moment headers
+		// arrive. Without this the handler finishes its work, tries to write
+		// the answer and finds the write deadline gone — the connection is
+		// severed and nginx answers 502 for a review that actually succeeded.
+		// The hang safety stays with the model budget (backgroundModelCallBudget)
+		// and the journal read deadlines, not with the write budget.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		var req struct {
 			RunID string `json:"run_id"`
 			Focus string `json:"focus"`
@@ -312,9 +335,22 @@ func runReviewAnswer(events []map[string]any) string {
 // buildRunReviewTrace renders the chronological, numbered digest the judge
 // cites by step number. Each step is one meaningful event; tool calls carry
 // their arguments, tool completions their output head, failures their error.
+// The original step numbers are kept even when the middle is collapsed, so
+// a citation still points at the real position in the trace.
 func buildRunReviewTrace(events []map[string]any) string {
-	var b strings.Builder
-	step := 0
+	type line struct {
+		step int
+		text string
+	}
+	var lines []line
+	total := 0
+	appendLine := func(text string) {
+		if text == "" {
+			return
+		}
+		total++
+		lines = append(lines, line{step: total, text: text})
+	}
 	for _, ev := range events {
 		eventType, _ := ev["type"].(string)
 		data, _ := ev["data"].(map[string]any)
@@ -355,14 +391,63 @@ func buildRunReviewTrace(events []map[string]any) string {
 		if line == "" {
 			continue
 		}
-		step++
 		at, _ := ev["occurred_at"].(string)
-		fmt.Fprintf(&b, "%d. [%s] %s\n", step, at, line)
+		appendLine(fmt.Sprintf("[%s] %s", at, line))
 	}
-	if step == 0 {
+	if len(lines) == 0 {
 		return "(no journaled events)"
 	}
-	return strings.TrimRight(b.String(), "\n")
+	// Keep the head (task frame, first tool traffic, first failures) and the
+	// tail (how it ended); collapse the middle by budget. Step numbers stay
+	// original so a citation is still findable in the real trace.
+	render := func(l line) string { return fmt.Sprintf("%d. %s", l.step, l.text) }
+	chars := 0
+	for _, l := range lines {
+		chars += len(l.text) + 12
+	}
+	if len(lines) <= runReviewMaxTraceSteps && chars <= runReviewMaxTraceChars {
+		out := make([]string, 0, len(lines))
+		for _, l := range lines {
+			out = append(out, render(l))
+		}
+		return strings.Join(out, "\n")
+	}
+	// Two thirds of the budget to the head, one third to the tail.
+	headBudget := runReviewMaxTraceChars * 2 / 3
+	tailBudget := runReviewMaxTraceChars / 3
+	// head indexes into lines (never re-slices lines itself: an in-place
+	// head would overwrite the tail it still has to read).
+	headEnd := 0
+	used := 0
+	for _, l := range lines {
+		cost := len(l.text) + 12
+		if used+cost > headBudget || headEnd >= runReviewMaxTraceSteps*2/3 {
+			break
+		}
+		headEnd++
+		used += cost
+	}
+	tailStart := len(lines)
+	used = 0
+	for i := len(lines) - 1; i >= headEnd; i-- {
+		cost := len(lines[i].text) + 12
+		if used+cost > tailBudget || len(lines)-tailStart >= runReviewMaxTraceSteps/3 {
+			break
+		}
+		tailStart = i
+		used += cost
+	}
+	out := make([]string, 0, len(lines))
+	for _, l := range lines[:headEnd] {
+		out = append(out, render(l))
+	}
+	if tailStart > headEnd {
+		out = append(out, fmt.Sprintf("… (%d steps omitted: %d..%d) …", tailStart-headEnd, lines[headEnd].step, lines[tailStart-1].step))
+	}
+	for _, l := range lines[tailStart:] {
+		out = append(out, render(l))
+	}
+	return strings.Join(out, "\n")
 }
 
 func firstReviewOf(data map[string]any, keys ...string) any {

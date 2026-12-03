@@ -39,6 +39,37 @@ func TestBuildRunReviewTraceNumbersStepsAndSkipsNoise(t *testing.T) {
 	}
 }
 
+// A long run must not push the prompt past the budget: the head and the
+// tail are kept, the middle collapses to one marker that keeps the original
+// step numbers — a citation must still be findable in the real trace.
+func TestBuildRunReviewTraceCollapsesMiddle(t *testing.T) {
+	var events []map[string]any
+	events = append(events, reviewEvent("run.started", "10:00:00", map[string]any{"max_turns": 999}))
+	for i := 0; i < 400; i++ {
+		events = append(events, reviewEvent("tool.started", "10:00:01", map[string]any{"tool": "read_file", "arguments": map[string]any{"path": strings.Repeat("x", 300)}}))
+	}
+	events = append(events, reviewEvent("run.failed", "10:59:00", map[string]any{"error": "late"}))
+	trace := buildRunReviewTrace(events)
+	if len(trace) > runReviewMaxTraceChars+2000 {
+		t.Errorf("trace is %d chars, budget is %d", len(trace), runReviewMaxTraceChars)
+	}
+	if !strings.Contains(trace, "steps omitted") {
+		t.Errorf("a collapsed trace must say so:\n%s", trace[:min(400, len(trace))])
+	}
+	// Head starts at step 1 and keeps the task frame; tail carries the last
+	// step with its original number. run.failed is not a trace line (it is
+	// reported as OUTCOME), so step 401 is the last tool.started.
+	if !strings.HasPrefix(trace, "1. [10:00:00] max_turns=999") {
+		t.Errorf("head must open with the run frame")
+	}
+	if !strings.Contains(trace, "\n401. [10:00:01] → read_file") {
+		t.Errorf("tail must carry the last step with its original number:\n…%s", trace[max(0, len(trace)-200):])
+	}
+	if strings.Contains(trace, "[10:59:00]") {
+		t.Errorf("run.failed must not spend trace budget (reported as OUTCOME)")
+	}
+}
+
 func TestRunReviewOutcomeAndAnswer(t *testing.T) {
 	events := []map[string]any{
 		reviewEvent("run.started", "10:00:00", map[string]any{"request": "do x"}),
