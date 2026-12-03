@@ -283,16 +283,18 @@ describe('TaskForm create card', () => {
     expect(taskPatchOf({ ...base, owner_id: 'u2' }).owner_id).toBe('u2')
   })
 
-  // Regression: a participant picked in the autosuggest and confirmed with
-  // «Добавить» must reach the API. The picker's blur fires before the button's
-  // click, so a self-clearing field silently swallowed the add. Participants
-  // now ride in the SAME body as the task — one save, one truth.
-  it('a picked participant is saved: it rides in the task body on submit', async () => {
+  // The participants table: a pick in the autosuggest IS the add — the row
+  // appears at once, the empty row clears itself for the next person, and
+  // there is no separate «Добавить» button. The set rides in the SAME body
+  // as the task on submit — one save, one truth.
+  it('a picked participant becomes a row at once and rides in the task body on submit', async () => {
     await mountCreate()
-    const user = container.querySelector('[data-testid="form-participant-user"]') as HTMLInputElement
-    expect(user).toBeTruthy()
+    expect(container.querySelector('[data-testid="form-participant-add"]'), 'no separate add button').toBeNull()
+    expect(container.querySelectorAll('[data-testid="form-participant-row"]')).toHaveLength(0)
 
     // Open the list and pick a suggestion, like a real click.
+    const user = container.querySelector('[data-testid="form-participant-user"]') as HTMLInputElement
+    expect(user).toBeTruthy()
     await act(async () => { user.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
     await settle()
     const option = container.querySelector('[data-testid="form-participant-user-option"]') as HTMLButtonElement
@@ -300,15 +302,18 @@ describe('TaskForm create card', () => {
     await act(async () => { option.click() })
     await settle()
 
-    const add = container.querySelector('[data-testid="form-participant-add"]') as HTMLButtonElement
-    expect(add, 'the add button must be enabled after a pick').toBeTruthy()
-    expect(add.disabled).toBe(false)
-    // A real click blurs the picker first — reproduce that order.
-    await act(async () => { user.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    // The row is here, with the default role and its own remove button.
+    const rows = container.querySelectorAll('[data-testid="form-participant-row"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('Мария')
+    expect((rows[0].querySelector('[data-testid="form-participant-role"]') as HTMLSelectElement).value).toBe('contributor')
+    expect(rows[0].querySelector('[data-testid="form-participant-remove"]')).toBeTruthy()
+    // The empty row is empty again and no longer offers the person just added.
+    expect(user.value, 'the empty row must clear itself after a pick').toBe('')
+    await act(async () => { user.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
     await settle()
-    expect(add.disabled, 'blur must not clear the picked participant').toBe(false)
-    await act(async () => { add.click() })
-    await settle()
+    const texts = [...container.querySelectorAll('[data-testid="form-participant-user-option"]')].map((o) => o.textContent ?? '')
+    expect(texts.some((x) => x.includes('Мария')), 'an added participant is hidden from the list').toBe(false)
 
     // Submit: the participant is in the create body, not a separate call.
     vi.mocked(createWorkTask).mockResolvedValue({ task: { id: 't-new' } } as never)
@@ -316,18 +321,45 @@ describe('TaskForm create card', () => {
     await settle()
     expect(vi.mocked(createWorkTask)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(createWorkTask)).toHaveBeenCalledWith(expect.objectContaining({
-      participants: expect.arrayContaining([expect.objectContaining({ user_id: 'u2' })]),
+      participants: expect.arrayContaining([expect.objectContaining({ user_id: 'u2', role: 'contributor' })]),
     }))
     expect(vi.mocked(addWorkTaskParticipant)).not.toHaveBeenCalled()
   })
 
+  it('a row removed with ✕ is gone from the set that is sent', async () => {
+    await mountCreate()
+    const pick = async () => {
+      const user = container.querySelector('[data-testid="form-participant-user"]') as HTMLInputElement
+      await act(async () => { user.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+      await settle()
+      await act(async () => { (container.querySelector('[data-testid="form-participant-user-option"]') as HTMLButtonElement).click() })
+      await settle()
+    }
+    await pick()
+    await pick()
+    expect(container.querySelectorAll('[data-testid="form-participant-row"]')).toHaveLength(2)
+    const first = container.querySelector('[data-testid="form-participant-row"]') as HTMLElement
+    const gone = first.textContent ?? ''
+    await act(async () => { (first.querySelector('[data-testid="form-participant-remove"]') as HTMLButtonElement).click() })
+    await settle()
+    expect(container.querySelectorAll('[data-testid="form-participant-row"]')).toHaveLength(1)
+    expect((container.querySelector('[data-testid="form-participant-row"]') as HTMLElement).textContent).not.toBe(gone)
+
+    vi.mocked(createWorkTask).mockResolvedValue({ task: { id: 't-new' } } as never)
+    await act(async () => { (container.querySelector('[data-testid="task-form-submit"]') as HTMLButtonElement).click() })
+    await settle()
+    const body = vi.mocked(createWorkTask).mock.calls[0][0] as { participants?: { user_id: string }[] }
+    expect(body.participants).toHaveLength(1)
+  })
+
   // Regression: in edit mode the picked participant is written by «Сохранить»
-  // in the same PATCH body — not by a direct call on «Добавить». The whole set
-  // travels, so the chip row is exactly what is stored.
+  // in the same PATCH body — never by a direct call on the pick. The whole set
+  // travels, so the row table is exactly what is stored. «Предложить
+  // участников» sits in the block header, on the title line.
   it('edit: «Сохранить» sends the full participant set in the PATCH body', async () => {
     vi.mocked(workTask).mockImplementation(async () => ({
       task: { id: 't-edit' } as never,
-      participants: [],
+      participants: [{ user_id: 'u3', role: 'reviewer', name: 'Пётр' } as never],
       dependencies: [],
     }))
     vi.mocked(updateWorkTask).mockResolvedValue({ task: { id: 't-edit' } } as never)
@@ -343,6 +375,15 @@ describe('TaskForm create card', () => {
     })
     await settle()
 
+    // The stored set is on screen, and the trigger is in the card's header.
+    const card = container.querySelector('[data-testid="form-card-participants"]') as HTMLElement
+    expect(card).toBeTruthy()
+    const header = card.firstElementChild as HTMLElement
+    expect(header.querySelector('[data-testid="participant-suggest-trigger"]'), 'the trigger sits on the title line').toBeTruthy()
+    const stored = card.querySelectorAll('[data-testid="form-participant-row"]')
+    expect(stored).toHaveLength(1)
+    expect((stored[0].querySelector('[data-testid="form-participant-role"]') as HTMLSelectElement).value).toBe('reviewer')
+
     const user = container.querySelector('[data-testid="form-participant-user"]') as HTMLInputElement
     await act(async () => { user.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
     await settle()
@@ -350,25 +391,22 @@ describe('TaskForm create card', () => {
     expect(option).toBeTruthy()
     await act(async () => { option.click() })
     await settle()
+    expect(card.querySelectorAll('[data-testid="form-participant-row"]')).toHaveLength(2)
 
-    const add = container.querySelector('[data-testid="form-participant-add"]') as HTMLButtonElement
-    expect(add.disabled).toBe(false)
-    await act(async () => { user.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
-    await settle()
-    expect(add.disabled, 'blur must not clear the pick').toBe(false)
-    await act(async () => { add.click() })
-    await settle()
-
-    // «Добавить» in edit collects locally — nothing is written yet.
+    // The pick collects locally — nothing is written yet.
     expect(vi.mocked(addWorkTaskParticipant)).not.toHaveBeenCalled()
     expect(vi.mocked(updateWorkTask)).not.toHaveBeenCalled()
 
-    // «Сохранить» is the single write point: the participant is in the body.
+    // «Сохранить» is the single write point: the whole set is in the body.
     await act(async () => { (container.querySelector('[data-testid="task-form-save"]') as HTMLButtonElement).click() })
     await settle()
     expect(vi.mocked(updateWorkTask)).toHaveBeenCalledWith('t-edit', expect.objectContaining({
-      participants: expect.arrayContaining([expect.objectContaining({ user_id: 'u2' })]),
+      participants: expect.arrayContaining([
+        expect.objectContaining({ user_id: 'u3', role: 'reviewer' }),
+        expect.objectContaining({ user_id: 'u2', role: 'contributor' }),
+      ]),
     }))
+    expect(vi.mocked(updateWorkTask).mock.calls[0][1].participants).toHaveLength(2)
     expect(vi.mocked(addWorkTaskParticipant)).not.toHaveBeenCalled()
   })
 })

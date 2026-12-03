@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  Add, Ai, ArrowDownRight, ArrowUpRight, Calendar, ChevronDown, ChevronUp, CircleDash, Close, Copy, Flag, Folder, Link, Renew, Tag, ThumbsUp, Time,
+  Ai, ArrowDownRight, ArrowUpRight, Calendar, ChevronDown, ChevronUp, CircleDash, Close, Copy, Flag, Folder, Link, Renew, Tag, ThumbsUp, Time,
   TrashCan, UserMultiple, Warning,
 } from '@carbon/icons-react'
 import {
@@ -24,7 +24,7 @@ import TaskDescriptionEditor from './TaskDescriptionEditor'
 import SagaField from './SagaField'
 import TagEditor from './TagEditor'
 import TaskPicker from './TaskPicker'
-import ParticipantSuggestions from './ParticipantSuggestions'
+import { useParticipantSuggestions } from './ParticipantSuggestions'
 import Delegate, { DelegateDialog, DelegateToggle, useDelegateLaunch } from './Delegate'
 import UserSuggestField from './UserSuggestField'
 import { describeDay, type ParsedDraft } from './smartInput'
@@ -283,8 +283,6 @@ export default function TaskForm({
   const [dependencies, setDependencies] = useState<WorkTaskDependency[]>([])
   const [events, setEvents] = useState<WorkTaskEvent[]>([])
   const [users, setUsers] = useState<{ id: string; name: string }[]>([])
-  const [newUserID, setNewUserID] = useState('')
-  const [newRole, setNewRole] = useState('contributor')
   const [queued, setQueued] = useState<WorkTaskParticipant[]>([])
   const [depKind, setDepKind] = useState('depends_on')
   const [showHistory, setShowHistory] = useState(false)
@@ -364,6 +362,18 @@ export default function TaskForm({
 
   const set = <K extends keyof FormDraft>(key: K, value: FormDraft[K]) => setDraft((prev) => ({ ...prev, [key]: value }))
 
+  // «Предложить участников» lives in the Участники header; its result list is
+  // rendered in the body — one hook, one shared state (edit mode only: the
+  // supervisor needs a saved task to read).
+  const participantSuggestions = useParticipantSuggestions({
+    taskID: task?.id ?? '',
+    onAdded: (row) => {
+      const next = { user_id: row.user_id, role: row.role || 'contributor', name: row.name }
+      setParticipants((prev) => (prev.some((p) => p.user_id === next.user_id && p.role === next.role) ? prev : [...prev, next]))
+    },
+    onAssignOwner: (userID) => set('owner_id', userID),
+  })
+
   const submit = useCallback(async () => {
     const title = values.title.trim()
     if (!title || busy) return
@@ -421,11 +431,12 @@ export default function TaskForm({
     </div>
   )
 
-  const panelCard = (title: string, icon: ReactNode, body: ReactNode, testId?: string) => (
+  const panelCard = (title: string, icon: ReactNode, body: ReactNode, testId?: string, headerExtra?: ReactNode) => (
     <div data-testid={testId} style={{ flex: '1 1 0', minWidth: '14rem', border: '1px solid var(--tm-border)', borderRadius: 10, padding: '0.55rem 0.75rem', background: 'var(--tm-raised)', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', fontWeight: 600, color: 'var(--tm-text)' }}>
         <span style={{ color: 'var(--tm-teal, #4fbdba)', display: 'inline-flex' }}>{icon}</span>
         {title}
+        {headerExtra && <><span style={{ flex: 1 }} />{headerExtra}</>}
       </div>
       {body}
     </div>
@@ -583,12 +594,38 @@ export default function TaskForm({
               )}
               <span style={mutedStyle}>{t('workday.role_owner')}</span>
             </div>
+
+            {/* Participants as a table: [user] [role ▾] [✕]. Picking a person in
+                the last row adds it at once and a fresh empty row with a
+                placeholder appears below — there is no separate «Добавить»
+                button. Every row is editable in place; «Сохранить» writes the
+                whole set. */}
             {(mode === 'edit' ? participants : queued).filter((p) => p.role !== 'owner').map((p) => (
-              <div key={`${p.user_id}:${p.role}`} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <span style={{ border: '1px solid var(--tm-border)', borderRadius: 999, padding: '0.12rem 0.55rem', fontSize: '0.78rem' }}>{p.name || p.user_id}</span>
+              <div key={`${p.user_id}:${p.role}`} data-testid="form-participant-row" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={p.user_id}>
+                  {p.name || p.user_id}
+                </span>
+                <select
+                  data-testid="form-participant-role"
+                  aria-label={t('workday.detail_participant_role')}
+                  value={p.role}
+                  onChange={(e) => {
+                    const role = e.target.value
+                    if (mode === 'edit') {
+                      setParticipants((prev) => prev.map((q) => (q.user_id === p.user_id && q.role === p.role ? { ...q, role } : q)))
+                    } else {
+                      setQueued((prev) => prev.map((q) => (q.user_id === p.user_id && q.role === p.role ? { ...q, role } : q)))
+                    }
+                  }}
+                  style={tinyInputStyle}
+                >
+                  {PARTICIPANT_ROLES.filter((r) => r !== 'owner').map((r) => <option key={r} value={r}>{t(`workday.role_${r}`)}</option>)}
+                </select>
                 <button
                   type="button"
+                  data-testid="form-participant-remove"
                   title={t('action.delete')}
+                  aria-label={t('action.delete')}
                   onClick={() => {
                     // Both modes edit the local set; «Сохранить» persists it.
                     if (mode === 'edit') {
@@ -601,51 +638,36 @@ export default function TaskForm({
                 >
                   <Close size={12} />
                 </button>
-                <span style={mutedStyle}>{t(`workday.role_${p.role}`)}</span>
               </div>
             ))}
-            <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.15rem' }}>
+
+            {/* The always-present empty row: a placeholder until a person is
+                picked, then it becomes a real row and this one reappears. */}
+            <div data-testid="form-participant-new-row" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <UserSuggestField
                 users={users}
-                value={newUserID}
-                onChange={setNewUserID}
+                value=""
+                onChange={(userID) => {
+                  const name = users.find((u) => u.id === userID)?.name || userID
+                  const next = { user_id: userID, role: 'contributor', name }
+                  if (mode === 'edit') {
+                    setParticipants((prev) => (prev.some((p) => p.user_id === userID && p.role === next.role) ? prev : [...prev, next]))
+                  } else {
+                    setQueued((prev) => (prev.some((q) => q.user_id === userID && q.role === next.role) ? prev : [...prev, next]))
+                  }
+                }}
                 testId="form-participant-user"
                 excludeIDs={(mode === 'edit' ? participants : queued).map((p) => p.user_id)}
                 placeholder={t('workday.detail_user_pick')}
               />
-              <select value={newRole} onChange={(e) => setNewRole(e.target.value)} style={tinyInputStyle}>
-                {PARTICIPANT_ROLES.filter((r) => r !== 'owner').map((r) => <option key={r} value={r}>{t(`workday.role_${r}`)}</option>)}
-              </select>
-              <button
-                type="button"
-                data-testid="form-participant-add"
-                disabled={!newUserID}
-                onClick={() => {
-                  const name = users.find((u) => u.id === newUserID)?.name || newUserID
-                  // Both modes collect locally; «Сохранить» is the single write
-                  // point — what the chip row shows is exactly what is stored.
-                  const next = { user_id: newUserID, role: newRole, name }
-                  if (mode === 'edit') {
-                    setParticipants((prev) => [...prev.filter((p) => !(p.user_id === newUserID && p.role === newRole)), next])
-                  } else {
-                    setQueued((prev) => [...prev.filter((q) => !(q.user_id === newUserID && q.role === newRole)), next])
-                  }
-                  setNewUserID('')
-                }}
-                style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-              >
-                <Add size={13} /> {t('workday.detail_participant_add')}
-              </button>
             </div>
-            {mode === 'edit' && task && (
-              <ParticipantSuggestions
-                taskID={task.id}
-                onAdded={(row) => setParticipants((prev) => prev.some((p) => p.user_id === row.user_id && p.role === (row.role || 'contributor')) ? prev : [...prev, { user_id: row.user_id, role: row.role || 'contributor', name: row.name }])}
-                onAssignOwner={(user_id) => set('owner_id', user_id)}
-              />
-            )}
+
+            {mode === 'edit' && task && participantSuggestions.list}
           </>,
           'form-card-participants',
+          // The trigger sits in the header, on the title line; the result list
+          // is rendered in the body above — same hook, one state.
+          mode === 'edit' && task ? participantSuggestions.trigger : undefined,
         )}
         {panelCard(
           t('workday.form_context'), <Folder size={15} />,

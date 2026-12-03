@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import UserSuggestField from './UserSuggestField'
@@ -25,6 +25,10 @@ async function settle() {
   }
 }
 
+// The harness keeps value='' — the «add» mode of the task's participant table:
+// every pick is an emission, the field must clear itself for the next person.
+// `mountControlled` instead holds the pick in state, like a form that shows
+// the chosen person in place.
 function mount(props: { value?: string; excludeIDs?: string[] } = {}) {
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -36,6 +40,21 @@ function mount(props: { value?: string; excludeIDs?: string[] } = {}) {
         <UserSuggestField users={users} value={props.value ?? ''} onChange={onChange} excludeIDs={props.excludeIDs} testId="user" />
       </I18nProvider>,
     )
+  })
+  return { onChange }
+}
+
+function mountControlled(initial = '') {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  const onChange = vi.fn()
+  function Host() {
+    const [value, setValue] = useState(initial)
+    return <UserSuggestField users={users} value={value} onChange={(id) => { onChange(id); setValue(id) }} testId="user" />
+  }
+  act(() => {
+    root.render(<I18nProvider><Host /></I18nProvider>)
   })
   return { onChange }
 }
@@ -81,7 +100,7 @@ describe('UserSuggestField', () => {
     expect(input().value).toBe('Bob')
   })
 
-  it('filters by name substring and picks by click', async () => {
+  it('filters by name substring and picks by click — and clears itself for the next pick', async () => {
     const { onChange } = mount()
     await focus()
     const texts = options().map((o) => o.textContent ?? '')
@@ -92,7 +111,34 @@ describe('UserSuggestField', () => {
     await act(async () => { options()[0].click() })
     await settle()
     expect(onChange).toHaveBeenCalledWith('u3')
+    // An «add» row (value stays '') must not keep showing the person it just
+    // emitted — that row is now in the table above, this one is for the next.
+    expect(input().value).toBe('')
+    expect(container.querySelector('[role="listbox"]')).toBeNull()
+  })
+
+  // The other mode: the form keeps the pick as its value and shows the
+  // person in place — the name is restored after the self-clear.
+  it('a controlled pick shows the picked name once the form takes it as the value', async () => {
+    const { onChange } = mountControlled('u1')
+    expect(input().value).toBe('Анна')
+    await focus()
+    await type('мар')
+    expect(options()).toHaveLength(1)
+    await act(async () => { options()[0].click() })
+    await settle()
+    expect(onChange).toHaveBeenCalledWith('u3')
+    // The self-clear is followed by the name of the NEW pick, not the old one.
     expect(input().value).toBe('Мария Иванова')
+  })
+
+  it('re-picking the current value keeps the name on screen', async () => {
+    mountControlled('u1')
+    await focus()
+    await type('Анна')
+    await act(async () => { options()[0].click() })
+    await settle()
+    expect(input().value).toBe('Анна')
   })
 
   it('matches by id as well as by name', async () => {
@@ -134,13 +180,13 @@ describe('UserSuggestField', () => {
     expect(input().value).toBe('')
   })
 
-  it('a fully typed exact name is accepted on blur', async () => {
+  it('a fully typed exact name is accepted on blur — and the add-row is left empty', async () => {
     const { onChange } = mount()
     await focus()
     await type('Bob')
     await blur()
     expect(onChange).toHaveBeenCalledWith('u2')
-    expect(input().value).toBe('Bob')
+    expect(input().value).toBe('')
   })
 
   it('Escape closes the list and restores the picked name', async () => {

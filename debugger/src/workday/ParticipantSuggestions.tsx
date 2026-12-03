@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { Add, CheckmarkOutline, UserFollow } from '@carbon/icons-react'
 import { suggestParticipants, type ProposalParticipant } from '../kernelApi'
 import { useT } from '../i18n'
@@ -11,14 +11,18 @@ import { linkStyle, mutedStyle } from './styles'
 // row («Добавить») or all at once («Принять всех»). A pick only REPORTS to the
 // form: participants are written by «Сохранить» in the same body as the task,
 // so a direct write here would be overwritten (or would overwrite the chip row).
+//
+// A hook, not a component: the trigger lives in the block header and the result
+// list under the table, and they must share ONE state — mounting the component
+// twice would give two unrelated suggestion sets.
 
-export default function ParticipantSuggestions({ taskID, onAdded, onAssignOwner }: {
+export function useParticipantSuggestions({ taskID, onAdded, onAssignOwner }: {
   taskID: string
   /** A participant row the user picked — the form adds it to its local set. */
   onAdded?: (row: ProposalParticipant) => void
   /** An owner suggestion — the form sets owner_id in its draft. */
   onAssignOwner?: (userID: string) => void
-}) {
+}): { trigger: ReactNode; list: ReactNode } {
   const t = useT()
   const [suggestions, setSuggestions] = useState<ProposalParticipant[] | null>(null)
   const [busy, setBusy] = useState('')
@@ -41,8 +45,12 @@ export default function ParticipantSuggestions({ taskID, onAdded, onAssignOwner 
     if (rows.length === 0) return
     for (const row of rows) {
       onAdded?.(row)
-      setAdded((prev) => new Set(prev).add(row.user_id))
     }
+    setAdded((prev) => {
+      const next = new Set(prev)
+      for (const row of rows) next.add(row.user_id)
+      return next
+    })
   }, [onAdded])
 
   // Unified responsibility scheme (§4.3): an owner suggestion assigns the
@@ -52,26 +60,32 @@ export default function ParticipantSuggestions({ taskID, onAdded, onAssignOwner 
     if (rows.length === 0) return
     for (const row of rows) {
       onAssignOwner?.(row.user_id)
-      setAdded((prev) => new Set(prev).add(row.user_id))
     }
+    setAdded((prev) => {
+      const next = new Set(prev)
+      for (const row of rows) next.add(row.user_id)
+      return next
+    })
   }, [onAssignOwner])
 
-  return (
-    <div data-testid="participant-suggestions">
-      <button
-        type="button"
-        disabled={busy !== ''}
-        onClick={() => void suggest()}
-        style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-      >
-        {busy === 'suggest' ? <span className="spinner spinner-sm" /> : <UserFollow size={13} />}
-        {t('workday.suggest_participants')}
-      </button>
+  const trigger = (
+    <button
+      type="button"
+      data-testid="participant-suggest-trigger"
+      disabled={busy !== ''}
+      onClick={() => void suggest()}
+      style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontWeight: 400 }}
+    >
+      {busy === 'suggest' ? <span className="spinner spinner-sm" /> : <UserFollow size={13} />}
+      {t('workday.suggest_participants')}
+    </button>
+  )
 
-      {suggestions && suggestions.length === 0 && <div style={{ ...mutedStyle, marginTop: '0.25rem' }}>{t('workday.suggest_participants_empty')}</div>}
-
-      {suggestions && suggestions.length > 0 && (
-        <div style={{ marginTop: '0.3rem' }}>
+  const list = suggestions === null ? null : (
+    <div data-testid="participant-suggestions" style={{ marginTop: '0.2rem' }}>
+      {suggestions.length === 0 && <div style={{ ...mutedStyle, padding: '0.15rem 0' }}>{t('workday.suggest_participants_empty')}</div>}
+      {suggestions.length > 0 && (
+        <div>
           {suggestions.map((row) => {
             const isAdded = added.has(row.user_id)
             return (
@@ -122,6 +136,23 @@ export default function ParticipantSuggestions({ taskID, onAdded, onAssignOwner 
           </button>
         </div>
       )}
+    </div>
+  )
+
+  return { trigger, list }
+}
+
+/** Stateless view kept for callers that want both parts in one place. */
+export default function ParticipantSuggestions(props: {
+  taskID: string
+  onAdded?: (row: ProposalParticipant) => void
+  onAssignOwner?: (userID: string) => void
+}) {
+  const { trigger, list } = useParticipantSuggestions(props)
+  return (
+    <div data-testid="participant-suggestions-root">
+      {trigger}
+      {list}
     </div>
   )
 }

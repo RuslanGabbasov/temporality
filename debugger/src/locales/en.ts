@@ -3983,6 +3983,7 @@ export const en: Record<string, string> = {
     'workday.detail_delegation': 'Delegation',
     'workday.detail_participants': 'Participants',
     'workday.detail_participant_add': 'Add participant',
+    'workday.detail_participant_role': 'Participant role',
     'workday.detail_user_pick': 'pick a user…',
     'workday.detail_dependencies': 'Dependencies',
     'workday.detail_dependency_add': 'Add dependency',

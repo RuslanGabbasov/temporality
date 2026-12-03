@@ -39,9 +39,12 @@ export default function UserSuggestField({ users, value, onChange, placeholder, 
   const byID = useMemo(() => new Map(users.map((u) => [u.id, u])), [users])
   const current = value ? byID.get(value) : undefined
 
-  // The text mirrors the picked name until the user starts typing; picking
-  // clears the field right away (the participant row appears below), so an
-  // empty value also wipes the text.
+  // The text mirrors the picked name until the user starts typing. A pick
+  // CLEARS the field; the effect below restores the name only if the form
+  // keeps the pick as its value. An «add» row (value stays '') — the task's
+  // participant table — comes out empty and still focused, ready for the next
+  // person. (Without the clear the text would stick: the deps don't change
+  // when value is '' both before and after the pick.)
   useEffect(() => {
     setText(current?.name ?? '')
   }, [value, current?.name])
@@ -69,7 +72,9 @@ export default function UserSuggestField({ users, value, onChange, placeholder, 
   }, [users, excluded, query])
 
   const pick = (u: UserOption) => {
-    setText(u.name || u.id)
+    // Re-picking the current value changes nothing upstream, so the deps stay
+    // put and the effect cannot restore the name — keep it here instead.
+    setText(u.id === value ? (u.name || u.id) : '')
     setOpen(false)
     onChange(u.id)
   }
@@ -82,7 +87,7 @@ export default function UserSuggestField({ users, value, onChange, placeholder, 
     // Accept an exact name / id match typed in full; anything else is a word
     // the user has not finished choosing — drop it rather than guess a person.
     const hit = users.find((u) => u.id === raw || (u.name || u.id).toLowerCase() === raw.toLowerCase())
-    if (hit) { setText(hit.name || hit.id); onChange(hit.id); return }
+    if (hit) { setText(hit.id === value ? (hit.name || hit.id) : ''); onChange(hit.id); return }
     setText(current?.name ?? '')
     if (value) onChange('')
   }

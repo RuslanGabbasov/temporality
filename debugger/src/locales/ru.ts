@@ -3983,6 +3983,7 @@ export const ru: Record<string, string> = {
     'workday.detail_delegation': 'Делегирование',
     'workday.detail_participants': 'Участники',
     'workday.detail_participant_add': 'Добавить участника',
+    'workday.detail_participant_role': 'Роль участника',
     'workday.detail_user_pick': 'выбрать пользователя…',
     'workday.detail_dependencies': 'Зависимости',
     'workday.detail_dependency_add': 'Добавить зависимость',
