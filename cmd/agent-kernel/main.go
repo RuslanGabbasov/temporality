@@ -3388,7 +3388,10 @@ func main() {
 	RegisterChatRoutes(mux, gate, ws)
 	// Normalized durable conversation/message API (conversational-runtime Phase 2).
 	webTurns := RegisterConversationRoutes(mux, gate, ws, log, activities.Tokens, func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string) (string, error) {
-		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey)
+		// Прямой веб-ход знает протокол DISPATCH_TASK: модель завершает ответ
+		// маркером с постановкой, dispatcher вырезает его в метаданные ответа,
+		// UI показывает кнопку «Отправить как задачу».
+		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey, dispatchTaskDirective)
 	}, func(ctx context.Context, conversation workspace.Conversation) ConversationMessageClassifier {
 		// Level-2 fast-model каскада — та же модель, что у канальных ходов.
 		// Без лида модель берётся из проекта/настроек установки внутри

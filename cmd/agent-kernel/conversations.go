@@ -34,6 +34,22 @@ type conversationStore interface {
 
 type conversationTurnRunner func(context.Context, workspace.Conversation, []workspace.ConversationMessage, string) (string, error)
 
+// dispatchTaskDirective — контракт прямого веб-хода (workspace_chat): ход без
+// инструментов, работу модель предлагает маркером DISPATCH_TASK, dispatcher
+// вырезает его в метаданные ответа, UI показывает кнопку диспетча. Канальные
+// ходы (telegram/matrix) инструкции не получают — их доставке маркер не
+// вырезается. Сама модель работу не начинает: она изображала исполнение без
+// единого инструмента (инциденты 2026-12-02/03).
+const dispatchTaskDirective = "This turn is a direct chat answer. Never claim that you started or are performing work, an investigation, or a run, and never promise to do it later. If the answer needs data you cannot see, say so plainly — never fabricate facts or claim actions you did not take. If the request needs real work (tools, code, repository access or long-running execution), give your brief answer, then finish the reply with one final line `DISPATCH_TASK: <task statement>` — a self-contained description of the work to run; the user dispatches it with one click. Never use the marker for greetings, ordinary questions, or anything answerable from this conversation alone."
+
+// dispatchTaskMarker — префикс строки-маркера, вырезаемой из ответа.
+const dispatchTaskMarker = "DISPATCH_TASK"
+
+// webTurnResponseMetadata — метаданные ответа прямого веб-хода.
+type webTurnResponseMetadata struct {
+	DispatchTask string `json:"dispatch_task,omitempty"`
+}
+
 // webTurnStore is the persistence surface the detached web-chat turn needs:
 // the same turn lifecycle the channel path uses plus the atomic
 // answer+completion commit.
@@ -141,6 +157,10 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 		d.log.Warn("web conversation turn", "conversation", conversation.ID, "message", message.ID, "error", err)
 		return
 	}
+	// Эскалация прямого ответа в задачу: маркер вырезается из видимого
+	// текста, постановка едет в метаданных ответа — UI рисует по ней кнопку
+	// «Отправить как задачу». Решение о старте работы остаётся за человеком.
+	answer, dispatchTask := cutDispatchTask(answer)
 	content, err := json.Marshal(map[string]string{"text": answer})
 	if err != nil {
 		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
@@ -153,6 +173,11 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 		MessageType: "text", Content: content, Source: "workspace_chat_response",
 		SourceMessageID: message.ID,
 	}
+	if dispatchTask != "" {
+		if metadata, metaErr := json.Marshal(webTurnResponseMetadata{DispatchTask: dispatchTask}); metaErr == nil {
+			response.Metadata = metadata
+		}
+	}
 	// Ответ и completed — одной транзакцией: разрыв между ними и был корнем
 	// вечных зомби-«processing», блокировавших разговор через earlierPending.
 	if _, _, err := store.AppendConversationTurnResponse(ctx, message.ID, response); err != nil {
@@ -161,6 +186,32 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 		return
 	}
 	d.log.Info("web conversation turn completed", "conversation", conversation.ID, "message", message.ID, "latency_ms", time.Since(started).Milliseconds())
+}
+
+// cutDispatchTask отделяет маркер DISPATCH_TASK от видимого текста ответа:
+// возвращает ответ без строки маркера и постановку задачи. Строка ищется с
+// конца; текст на строке маркера после двоеточия и всё, что ниже, уходит в
+// постановку — модель иногда переносит её на следующую строку, терять хвост
+// нельзя. Маркера нет — ответ остаётся как есть (обрезка пробелов по краям
+// безвредна), постановка пуста.
+func cutDispatchTask(answer string) (string, string) {
+	lines := strings.Split(answer, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(trimmed, dispatchTaskMarker+":") {
+			continue
+		}
+		statement := strings.TrimSpace(strings.TrimPrefix(trimmed, dispatchTaskMarker+":"))
+		if tail := strings.TrimSpace(strings.Join(lines[i+1:], "\n")); tail != "" {
+			if statement != "" {
+				statement += "\n" + tail
+			} else {
+				statement = tail
+			}
+		}
+		return strings.TrimSpace(strings.Join(lines[:i], "\n")), statement
+	}
+	return strings.TrimSpace(answer), ""
 }
 
 // recoverStaleTurn redrives one orphaned web-chat turn — dispatched, then

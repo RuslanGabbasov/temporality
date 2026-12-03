@@ -42,6 +42,15 @@ function stripPresentationFences(content: string): string {
   return out.join('\n')
 }
 
+// stripDispatchMarker hides the DISPATCH_TASK tail while the direct answer is
+// still streaming: the model prints the marker as its final line, the durable
+// answer then lands WITHOUT it (the kernel strips it into metadata), but the
+// live bubble would otherwise flash the raw protocol line.
+function stripDispatchMarker(content: string): string {
+  const at = content.lastIndexOf('DISPATCH_TASK:')
+  return at < 0 ? content : content.slice(0, at).trimEnd()
+}
+
 // presentationFromContent extracts a Presentation IR from the FIRST
 // terminated ```presentation fence inside an answer body. Direct turns (chat
 // answers without a run behind them) never publish through the kernel — the
@@ -227,6 +236,15 @@ interface ChatMessage {
    *  «📊 [structured answer rendered below]» marker with no visual under it.
    *  The raw IR is plain data — PresentationView treats it as untrusted. */
   presentation?: unknown
+  /** Task statement proposed by the direct answer: the kernel strips the
+   *  DISPATCH_TASK marker out of the visible text into message metadata, the
+   *  bubble offers a one-click «send as task» card instead. Cleared once
+   *  dispatched — the run bubble below replaces it. */
+  dispatchTask?: string
+  /** Dispatch of the suggestion is in flight (button spins, no double click). */
+  dispatchBusy?: boolean
+  /** Failed dispatch of the suggestion — retryable, shown next to the button. */
+  dispatchError?: string
 }
 
 interface Conversation {
@@ -254,6 +272,13 @@ interface Conversation {
 }
 
 type DurableChatMessage = Awaited<ReturnType<typeof workspaceApi.getConversationMessages>>['messages'][number]
+
+// The kernel parks the DISPATCH_TASK statement in the durable response's
+// metadata; the UI turns it into the one-click dispatch card.
+function durableDispatchTask(message: { metadata?: { dispatch_task?: string } }): string | undefined {
+  const statement = (message.metadata?.dispatch_task ?? '').trim()
+  return statement || undefined
+}
 
 interface ConversationMessageCursor {
   afterSequence: number
@@ -311,6 +336,7 @@ export function recoverDirectAnswers(messages: ChatMessage[], durable: DurableCh
     next.splice(index, placeholder ? 1 : 0, {
       id: response.id, role: 'assistant', content: text, status: 'completed',
       timestamp: new Date(response.created_at ?? next[parentIndex].timestamp),
+      dispatchTask: durableDispatchTask(response),
     })
   }
   return next
@@ -1064,6 +1090,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
               const responseMsg: ChatMessage = {
                 id: found.id, role: 'assistant', content: text,
                 timestamp: new Date(found.created_at ?? Date.now()), status: 'completed',
+                dispatchTask: durableDispatchTask(found),
               }
               // Хирургическая замена заглушки (никогда не вся беседа: при
               // параллельной отправке снапшот-замена стирает чужие сообщения).
@@ -1323,6 +1350,10 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           // chat-list badge — the run id is the join key, the status carries
           // «was still executing when this copy was pushed».
           runId: m.runId, status: m.status,
+          // Ненараспакованное предложение задачи (DISPATCH_TASK) должно
+          // переживать перезагрузку — иначе кнопка диспетча терялась при
+          // первом же дебаунс-пуше.
+          dispatchTask: m.dispatchTask,
         }))
         chatSyncSnapshots.current.set(c.id, c)
         workspaceApi.putServerChat(c.id, {
@@ -1375,6 +1406,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             addenda: m.addenda ?? [], attachments: m.attachments ?? [],
             runId: typeof m.runId === 'string' && m.runId ? m.runId : undefined,
             status: typeof m.status === 'string' ? m.status : undefined,
+            dispatchTask: typeof m.dispatchTask === 'string' && m.dispatchTask ? m.dispatchTask : undefined,
           })).flatMap((m) => {
             // Осиротевшая заглушка direct-хода (running без runId): хилеры
             // требуют runId, заглушка навсегда крутила спиннер чата в списке.
@@ -2511,6 +2543,52 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     streamRun(runId, conv.id)
   }
 
+  // DISPATCH_TASK card: the direct answer proposed real work — create the
+  // task, start the run, mount the streaming bubble below the answer. The
+  // decision to start stays with the user (the model painted itself working
+  // in direct turns — инциденты 2026-12-02/03), so the card is the only
+  // dispatch path here; failures stay on the bubble as a retryable plate.
+  const dispatchSuggestedTask = async (conv: Conversation, msg: ChatMessage) => {
+    const statement = (msg.dispatchTask ?? '').trim()
+    if (!statement || msg.dispatchBusy) return
+    const projectId = conv.projectId ?? project
+    setConversations((prev) => prev.map((c) => c.id !== conv.id ? c : ({
+      ...c,
+      messages: c.messages.map((m) => m.id === msg.id ? { ...m, dispatchBusy: true, dispatchError: undefined } : m),
+    })))
+    try {
+      if (!projectId) throw new Error(t('chat.dispatch_no_project') ?? 'This chat has no project — the task was not created')
+      const task = await workspaceApi.createTask({
+        project_id: projectId, agent_id: conv.agentId || undefined,
+        title: statement.split('\n')[0].slice(0, 80), prompt: statement,
+      })
+      const result = await workspaceApi.startRun(task.id, { agent_id: conv.agentId || undefined })
+      const originMessage = [...conv.messages].reverse().find((m) => m.role === 'user')
+      if (originMessage?.id) {
+        // Best-effort: ошибка линковки — потерянная проекция, а не провал
+        // диспетча (ран уже стартовал) — как и в launchRun.
+        void workspaceApi.linkConversationTask(conv.id, {
+          origin_message_id: originMessage.id, task_id: task.id, run_id: result.run_id,
+          project_id: projectId, status: 'active',
+        }).then(() => refreshConvTasks(conv.id)).catch(() => { /* run state remains authoritative */ })
+      }
+      const runMsg: ChatMessage = { id: randomUUID(), role: 'assistant', content: '', timestamp: new Date(), status: 'running', runId: result.run_id, streamLines: [{ text: `${t('chat.run_started') ?? 'Run started'} · ${t('chat.streaming') ?? 'streaming…'}` }] }
+      setConversations((prev) => prev.map((c) => {
+        if (c.id !== conv.id) return c
+        const messages = c.messages.map((m) => m.id === msg.id ? { ...m, dispatchTask: undefined, dispatchBusy: false } : m)
+        const at = messages.findIndex((m) => m.id === msg.id)
+        messages.splice(at >= 0 ? at + 1 : messages.length, 0, runMsg)
+        return { ...c, taskId: c.taskId || task.id, messages }
+      }))
+      streamRun(result.run_id, conv.id)
+    } catch (f) {
+      setConversations((prev) => prev.map((c) => c.id !== conv.id ? c : ({
+        ...c,
+        messages: c.messages.map((m) => m.id === msg.id ? { ...m, dispatchBusy: false, dispatchError: message(f) } : m),
+      })))
+    }
+  }
+
   // Messenger-style delivery-failure plate (see ChatMessage.sendError): the
   // failure lives on the user's own bubble with a resend button — no fake
   // «Error: …» assistant turn in the transcript.
@@ -2687,7 +2765,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           .map((m) => ({
           id: m.id, role: m.role, content: m.content, at: m.timestamp,
           addenda: m.addenda ?? [], attachments: m.attachments ?? [],
-          runId: m.runId, status: m.status,
+          runId: m.runId, status: m.status, dispatchTask: m.dispatchTask,
         }))
         // The compatibility write imports any old transcript first. The
         // normalized message API uses the same stable message id, so this
@@ -2727,6 +2805,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             const assistantMsg: ChatMessage = {
               id: result.response.id, role: 'assistant', content: responseContent,
               timestamp: new Date(), status: 'completed',
+              dispatchTask: durableDispatchTask(result.response),
             }
             // Хирургическая замена заглушки: снапшот-замена всей беседы
             // (updatedConv старее параллельных отправок) стирала их сообщения.
@@ -2972,7 +3051,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                           // but linkify applies to BOTH roles: a user pasting a
                           // workspace path into their own message gets a working
                           // link too (the old plain-text render never did).
-                          msg.role === 'assistant' ? stripPresentationFences(msg.content) : msg.content,
+                          msg.role === 'assistant' ? stripPresentationFences(msg.status === 'running' ? stripDispatchMarker(msg.content) : msg.content) : msg.content,
                           project,
                         )}
                         project={project}
@@ -3130,6 +3209,27 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                           onFile={(path) => { void onFileLink(path) }}
                           onAnswer={(response, approved, values) => { void answerQuestion(activeConv.id, msg.runId!, msg.question!, response, approved, values) }}
                         />
+                      </div>
+                    )}
+
+                    {/* DISPATCH_TASK card: the direct answer proposed real work —
+                        the statement is one click away from a real run. The
+                        decision stays with the user: no run starts without the
+                        click (the model painted itself working — инциденты
+                        2026-12-02/03). */}
+                    {msg.role === 'assistant' && msg.dispatchTask && activeConv && (
+                      <div style={{ marginTop: '0.5rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-surface-2, transparent)', padding: '0.45rem 0.55rem', fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                        <div style={{ color: 'var(--tm-text-2)', whiteSpace: 'pre-wrap' }}>{msg.dispatchTask}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
+                          <button
+                            type="button"
+                            disabled={!!msg.dispatchBusy || loading}
+                            onClick={() => { void dispatchSuggestedTask(activeConv, msg) }}
+                            style={{ border: '1px solid var(--tm-teal)', borderRadius: 4, background: 'none', color: 'var(--tm-teal)', cursor: msg.dispatchBusy || loading ? 'default' : 'pointer', fontSize: '0.72rem', padding: '0.15rem 0.5rem', whiteSpace: 'nowrap' }}
+                            title={t('chat.dispatch_task_title') ?? 'Create a task and start a run with this statement'}
+                          >{msg.dispatchBusy ? (t('chat.dispatching') ?? 'Dispatching…') : (t('chat.dispatch_task') ?? 'Send as task')}</button>
+                          {msg.dispatchError && <span style={{ color: 'var(--tm-danger)', fontSize: '0.7rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{msg.dispatchError}</span>}
+                        </div>
                       </div>
                     )}
 

@@ -119,6 +119,16 @@ describe('recoverDirectAnswers', () => {
     expect(restored.map(m => m.id)).toEqual(['client-id', 'answer-id'])
   })
 
+  it('surfaces the DISPATCH_TASK statement from response metadata as the dispatch card', () => {
+    const withSuggestion = [...durable, { id: 'answer-2', parent_message_id: 'server-id', sequence: 3, sender_type: 'agent', source: 'workspace_chat_response', status: 'persisted', content: { text: 'Нужна настоящая работа.' }, created_at: '2026-12-01T10:02:00Z', metadata: { dispatch_task: 'Проверить прокси dev1' } }]
+    const restored = recoverDirectAnswers([user], withSuggestion)
+    const answered = restored.find(m => m.id === 'answer-2')
+    expect(answered?.dispatchTask).toBe('Проверить прокси dev1')
+    // Ответ без метаданных не получает карточки.
+    const plain = recoverDirectAnswers([user], durable)
+    expect(plain.find(m => m.id === 'answer-id')?.dispatchTask).toBeUndefined()
+  })
+
   it('keeps task runs, local messages and unrelated responses intact', () => {
     const run = { id: 'run', role: 'assistant' as const, content: 'Working', timestamp: new Date(), status: 'running' as const, runId: 'run-1' }
     const original = [user, run]

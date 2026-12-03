@@ -441,3 +441,80 @@ func TestConversationAPIReturnsForbiddenForAnotherOwner(t *testing.T) {
 	response.Body.Close()
 	require.Equal(t, http.StatusForbidden, response.StatusCode)
 }
+
+// TestCutDispatchTask — контракт парсера эскалации: маркер в конце ответа
+// уходит из видимого текста, постановка (включая перенесённые на следующие
+// строки хвосты) возвращается целиком; без маркера ответ не меняется.
+func TestCutDispatchTask(t *testing.T) {
+	visible, statement := cutDispatchTask("Короткий ответ.\nDISPATCH_TASK: Проверить прокси dev1")
+	require.Equal(t, "Короткий ответ.", visible)
+	require.Equal(t, "Проверить прокси dev1", statement)
+
+	visible, statement = cutDispatchTask("Ответ\nDISPATCH_TASK:\nсделать X\nсделать Y")
+	require.Equal(t, "Ответ", visible)
+	require.Equal(t, "сделать X\nсделать Y", statement)
+
+	visible, statement = cutDispatchTask("Простой ответ без маркера")
+	require.Equal(t, "Простой ответ без маркера", visible)
+	require.Equal(t, "", statement)
+
+	visible, statement = cutDispatchTask("  Ответ с пробелами  ")
+	require.Equal(t, "Ответ с пробелами", visible)
+	require.Equal(t, "", statement)
+}
+
+// TestWebTurnStripsDispatchTaskMarkerIntoMetadata: маркер DISPATCH_TASK в
+// хвосте прямого веб-ответа не доезжает до пользователя — видимый текст без
+// маркера, постановка в метаданных ответа (UI по ней рисует кнопку
+// «Отправить как задачу»).
+func TestWebTurnStripsDispatchTaskMarkerIntoMetadata(t *testing.T) {
+	store := newMemoryConversationStore()
+	server := newConversationServer(t, store, func(_ context.Context, _ workspace.Conversation, history []workspace.ConversationMessage, _ string) (string, error) {
+		require.Len(t, history, 1)
+		return "Короткий ответ без инструментов.\n\nDISPATCH_TASK: Проверить прокси dev1 и пробросить admin-media маршруты", nil
+	})
+	defer server.Close()
+
+	create, err := http.NewRequest(http.MethodPost, server.URL+"/v1/conversations", strings.NewReader(`{"id":"conv-dt","agent_id":"lead"}`))
+	require.NoError(t, err)
+	create.Header.Set("Authorization", "Bearer writer")
+	create.Header.Set("Content-Type", "application/json")
+	created, err := server.Client().Do(create)
+	require.NoError(t, err)
+	created.Body.Close()
+	require.Equal(t, http.StatusCreated, created.StatusCode)
+
+	post, err := http.NewRequest(http.MethodPost, server.URL+"/v1/conversations/conv-dt/messages", strings.NewReader(`{"id":"msg-dt","content":{"text":"разберись с прокси"}}`))
+	require.NoError(t, err)
+	post.Header.Set("Authorization", "Bearer writer")
+	post.Header.Set("Content-Type", "application/json")
+	response, err := server.Client().Do(post)
+	require.NoError(t, err)
+	response.Body.Close()
+	require.Equal(t, http.StatusAccepted, response.StatusCode)
+
+	require.Eventually(t, func() bool {
+		messages, listErr := store.ListConversationMessages(context.Background(), "conv-dt", 0, 50)
+		require.NoError(t, listErr)
+		for _, candidate := range messages {
+			if candidate.ParentMessageID != "msg-dt" || candidate.SenderType != "agent" {
+				continue
+			}
+			text := conversationMessageText(candidate.Content)
+			if strings.Contains(text, "DISPATCH_TASK") {
+				t.Logf("the marker leaked into the visible answer: %q", text)
+				return false
+			}
+			if candidate.Status != "completed" || text != "Короткий ответ без инструментов." {
+				return false
+			}
+			var metadata webTurnResponseMetadata
+			if unmarshalErr := json.Unmarshal(candidate.Metadata, &metadata); unmarshalErr != nil {
+				t.Logf("response metadata is not a webTurnResponseMetadata: %v", unmarshalErr)
+				return false
+			}
+			return metadata.DispatchTask == "Проверить прокси dev1 и пробросить admin-media маршруты"
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "the answer must land stripped, with the statement in metadata")
+}
