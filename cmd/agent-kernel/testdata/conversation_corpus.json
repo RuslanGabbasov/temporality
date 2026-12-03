@@ -56,6 +56,15 @@
       "expected_cascade": { "intent": "task_request", "execution": "agent_execution", "level": "deterministic", "classifier_calls": 0 }
     },
     {
+      "name": "mention-prefixed investigation starts work (2026-12-02 incident)",
+      "category": "research_request",
+      "text": "@saga:saga-cli-synapse-tenant-destroy-storage-report-cf89c1 Разберись в текущей ситуации и причины девиантного поведения агентов",
+      "active_task": false,
+      "attachments": false,
+      "expected_deterministic": { "intent": "task_request", "execution": "agent_execution", "level": "deterministic" },
+      "expected_cascade": { "intent": "task_request", "execution": "agent_execution", "level": "deterministic", "classifier_calls": 0, "note": "leading @mention must not eat the task verb anchor" }
+    },
+    {
       "name": "development request polite en",
       "category": "development_request",
       "text": "please implement the retry cap",

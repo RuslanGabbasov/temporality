@@ -35,8 +35,35 @@ type ConversationTarget struct {
 	ID   string `json:"id"`
 }
 
-var explicitTaskRequest = regexp.MustCompile(`(?i)^(?:(?:please|could you|can you|i need you to)[,!]?\s+)?(?:research|investigate|implement|build|fix|create(?: a file)?|write code|modify|update the code|run tests|deploy|search the web|audit(?: this repository)?|analyze this repository|refactor|migrate)(?:\s|$|[,.:!?])`)
-var explicitTaskRequestRU = regexp.MustCompile(`(?i)^(?:(?:пожалуйста|можешь|можете|нужно)[,!]?\s+)?(?:исследуй|изучи|реализуй|разработай|построй|исправь|создай|напиши код|измени код|обнови код|запусти(?:\s+тесты)?|разверни|проведи аудит|проанализируй|рефакторинг|мигрируй)(?:\s|$|[,.:!?])`)
+var explicitTaskRequest = regexp.MustCompile(`(?i)^(?:(?:please|could you|can you|i need you to)[,!?]?\s+)?(?:research|investigate|look into|dig into|find out|implement|build|fix|create(?: a file)?|write code|modify|update the code|run tests|deploy|search the web|audit(?: this repository)?|analyze this repository|refactor|migrate)(?:\s|$|[,.:!?])`)
+
+// Глаголы с list-level последствиями: «сделай» сознательно отсутствует —
+// корпус (§20) пиннит «ну сделай как-нибудь» как ambiguous, его должна
+// решать модель-классификатор, а не детерминистский уровень. Множественная
+// форма («проверьте») покрывается хвостом (?:те)?; «разберитесь» — отдельная
+// альтернатива: это «разбери»+«тесь», а не «разберись»+«те».
+var explicitTaskRequestRU = regexp.MustCompile(`(?i)^(?:(?:пожалуйста|можешь|можете|нужно)[,!?]?\s+)?(?:исследуй|изучи|разберитесь|разберись|проверь(?:те)?|найди(?:те)?|почини(?:те)?|подготовь(?:те)?|реализуй|разработай|построй|исправь|создай|напиши код|измени код|обнови код|запусти(?:\s+тесты)?|разверни|проведи аудит|проанализируй|рефакторинг|мигрируй)(?:\s|$|[,.:!?])`)
+
+// leadingMention matches the canonical chat mention the composer inserts
+// («@kind:id», debugger/src/mentions.ts): ASCII token chars, optional one
+// punctuation before whitespace. Leading mentions are targeting noise —
+// the task verb the router needs follows them.
+var leadingMention = regexp.MustCompile(`^@[A-Za-z0-9][A-Za-z0-9._:-]*[,.!?;]?\s+`)
+
+// stripLeadingMentions cuts the «@saga:… …» references a message may open
+// with. Регрессия инцидента 2026-12-02: сообщение «@saga:… Разберись…» не
+// матчило ни один глагол (якорь ^ упирался в упоминание), запрос уходил в
+// прямой ответ без инструментов, и работа не стартовала, пока пользователь
+// не писал явное «запусти задачу».
+func stripLeadingMentions(text string) string {
+	for {
+		loc := leadingMention.FindStringIndex(text)
+		if loc == nil {
+			return text
+		}
+		text = text[loc[1]:]
+	}
+}
 
 func resolveConversationIntent(conversationID, text string, hasAttachments bool) ConversationIntentDecision {
 	decision := ConversationIntentDecision{
@@ -44,7 +71,7 @@ func resolveConversationIntent(conversationID, text string, hasAttachments bool)
 		Intent: "question", Operation: "respond", Execution: "direct", Confidence: 0.78,
 		RouterLevel: "deterministic",
 	}
-	trimmed := strings.TrimSpace(text)
+	trimmed := strings.TrimSpace(stripLeadingMentions(strings.TrimSpace(text)))
 	if hasAttachments || explicitTaskRequest.MatchString(trimmed) || explicitTaskRequestRU.MatchString(trimmed) {
 		decision.Intent = "task_request"
 		decision.Operation = "start"

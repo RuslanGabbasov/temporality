@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -165,7 +166,18 @@ func (s *memoryConversationStore) SetConversationMessageStatus(_ context.Context
 	return workspace.ErrNotFound
 }
 
-func (s *memoryConversationStore) LinkConversationTask(context.Context, string, string, string, string, string, string) error {
+func (s *memoryConversationStore) LinkConversationTask(_ context.Context, conversationID, _, taskID, runID, projectID, status string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.tasks[conversationID] {
+		if s.tasks[conversationID][i].TaskID == taskID {
+			s.tasks[conversationID][i].RunID, s.tasks[conversationID][i].ProjectID, s.tasks[conversationID][i].Status = runID, projectID, status
+			return nil
+		}
+	}
+	s.tasks[conversationID] = append(s.tasks[conversationID], workspace.ConversationTask{
+		ConversationID: conversationID, TaskID: taskID, RunID: runID, ProjectID: projectID, Status: status,
+	})
 	return nil
 }
 
@@ -179,13 +191,89 @@ func (s *memoryConversationStore) ListConversationInteractions(context.Context, 
 	return nil, nil
 }
 
-func newConversationServer(t *testing.T, store *memoryConversationStore, runner conversationTurnRunner) *httptest.Server {
+func newConversationServer(t *testing.T, store *memoryConversationStore, runner conversationTurnRunner, classifierFor ...func(context.Context, workspace.Conversation) ConversationMessageClassifier) *httptest.Server {
 	t.Helper()
 	gate, err := controlplane.NewGate("writer:alice:writer:*;other:bob:writer:*")
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	RegisterConversationRoutes(mux, gate, store, nil, nil, runner)
+	var classifier func(context.Context, workspace.Conversation) ConversationMessageClassifier
+	if len(classifierFor) > 0 {
+		classifier = classifierFor[0]
+	}
+	RegisterConversationRoutes(mux, gate, store, nil, nil, runner, classifier)
 	return httptest.NewServer(gate.Authenticate(mux))
+}
+
+// TestConversationRouteEndpointRunsCascade pins the /route contract the web
+// UI dispatches on: the deterministic level solves mention-prefixed explicit
+// verbs without a model call, the fast-model stage owns ambiguous imperatives,
+// and an active task keeps follow-ups lead-first. Регрессия инцидента
+// 2026-12-02: эндпоинт отвечал только level-1, и чат не запускал работу,
+// пока пользователь не писал «запусти задачу».
+func TestConversationRouteEndpointRunsCascade(t *testing.T) {
+	store := newMemoryConversationStore()
+	classifierCalls := 0
+	server := newConversationServer(t, store, nil, func(_ context.Context, _ workspace.Conversation) ConversationMessageClassifier {
+		return func(_ context.Context, _ ConversationMessageClassifyInput) (ConversationMessageClassifyOutput, error) {
+			classifierCalls++
+			return ConversationMessageClassifyOutput{Intent: "task_request", Execution: "agent_execution", Confidence: 0.9}, nil
+		}
+	})
+	defer server.Close()
+
+	create, err := http.NewRequest(http.MethodPost, server.URL+"/v1/conversations", strings.NewReader(`{"id":"conv-route","agent_id":"lead"}`))
+	require.NoError(t, err)
+	create.Header.Set("Authorization", "Bearer writer")
+	create.Header.Set("Content-Type", "application/json")
+	created, err := server.Client().Do(create)
+	require.NoError(t, err)
+	created.Body.Close()
+	require.Equal(t, http.StatusCreated, created.StatusCode)
+
+	route := func(text string) (string, string) {
+		req, requestErr := http.NewRequest(http.MethodPost, server.URL+"/v1/conversations/conv-route/route", strings.NewReader(`{"text":`+strconv.Quote(text)+`,"has_attachments":false}`))
+		require.NoError(t, requestErr)
+		req.Header.Set("Authorization", "Bearer writer")
+		req.Header.Set("Content-Type", "application/json")
+		response, requestErr := server.Client().Do(req)
+		require.NoError(t, requestErr)
+		defer response.Body.Close()
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		var body struct {
+			Execution   string `json:"execution"`
+			RouterLevel string `json:"router_level"`
+		}
+		require.NoError(t, json.NewDecoder(response.Body).Decode(&body))
+		return body.Execution, body.RouterLevel
+	}
+
+	// Level 1 решает сам: упоминание не съедает глагол, классификатор не зовётся.
+	execution, level := route("@saga:saga-cli-synapse-tenant-destroy-storage-report-cf89c1 Разберись в текущей ситуации")
+	require.Equal(t, "agent_execution", execution)
+	require.Equal(t, "deterministic", level)
+	require.Zero(t, classifierCalls)
+
+	// Неоднозначный императив — территория fast-model: уверенный verdict принимается.
+	execution, level = route("сделай отчёт по инциденту")
+	require.Equal(t, "agent_execution", execution)
+	require.Equal(t, "fast_model", level)
+	require.Equal(t, 1, classifierCalls)
+
+	// Активная задача в разговоре — lead-first: продолжение обсуждения, без
+	// классификации и без нового рана по каждому сообщению.
+	link, err := http.NewRequest(http.MethodPost, server.URL+"/v1/conversations/conv-route/tasks", strings.NewReader(`{"task_id":"task-1","run_id":"run-1","project_id":"p","status":"active"}`))
+	require.NoError(t, err)
+	link.Header.Set("Authorization", "Bearer writer")
+	link.Header.Set("Content-Type", "application/json")
+	linked, err := server.Client().Do(link)
+	require.NoError(t, err)
+	linked.Body.Close()
+	require.Equal(t, http.StatusAccepted, linked.StatusCode)
+
+	execution, level = route("и ещё вот что по этой теме")
+	require.Equal(t, "direct", execution)
+	require.Equal(t, "lead_first", level)
+	require.Equal(t, 1, classifierCalls, "lead-first must not pay for a classification round")
 }
 
 func TestConversationAPIStoresAndAnswersDirectTurnIdempotently(t *testing.T) {
@@ -315,7 +403,7 @@ func TestConversationTokenStreamRequiresOwnedHumanMessageAndReplaysCompletion(t 
 	gate, err := controlplane.NewGate("writer:alice:writer:*")
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	RegisterConversationRoutes(mux, gate, store, nil, tokens, nil)
+	RegisterConversationRoutes(mux, gate, store, nil, tokens, nil, nil)
 	server := httptest.NewServer(gate.Authenticate(mux))
 	defer server.Close()
 

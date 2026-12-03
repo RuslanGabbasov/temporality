@@ -3381,6 +3381,19 @@ func main() {
 	// Normalized durable conversation/message API (conversational-runtime Phase 2).
 	webTurns := RegisterConversationRoutes(mux, gate, ws, log, activities.Tokens, func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string) (string, error) {
 		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey)
+	}, func(ctx context.Context, conversation workspace.Conversation) ConversationMessageClassifier {
+		// Level-2 fast-model каскада — та же модель, что у канальных ходов.
+		// Без лида модель берётся из проекта/настроек установки внутри
+		// modelConversationClassifier, как у matrix-тредов без агента.
+		var lead workspace.Agent
+		if conversation.AgentID != "" {
+			resolved, err := ws.GetAgent(ctx, conversation.AgentID)
+			if err != nil {
+				return nil
+			}
+			lead = resolved
+		}
+		return modelConversationClassifier(activities, ws, conversation, lead)
 	})
 	// Presentation Engine (docs/presentation-engine.md §9–§15): structured
 	// agent documents — create/update/lifecycle, static rendering (SVG/PNG/

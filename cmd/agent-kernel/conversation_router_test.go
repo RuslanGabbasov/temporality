@@ -47,11 +47,28 @@ func TestResolveConversationIntentDeterministicCorpus(t *testing.T) {
 		{"explicit en research", "could you research the flaky test?", false, "task_request", "agent_execution"},
 		{"explicit ru task", "Пожалуйста, реализуй новый endpoint", false, "task_request", "agent_execution"},
 		{"explicit ru fix", "Исправь падающий тест в раннере", false, "task_request", "agent_execution"},
+		// Регрессия инцидента 2026-12-02: упоминание в начале съедало якорь ^,
+		// и «Разберись…» уходило в прямой ответ без старта рана.
+		{"mention-prefixed ru investigation", "@saga:saga-cli-synapse-tenant-destroy-storage-report-cf89c1 Разберись в текущей ситуации и почини это", false, "task_request", "agent_execution"},
+		{"mention-prefixed plural imperative", "@agent:ops Разберитесь, почему падает стенд", false, "task_request", "agent_execution"},
+		{"ru investigate verb", "проверь логи деплоя", false, "task_request", "agent_execution"},
+		{"ru find verb", "найди утечку в планировщике", false, "task_request", "agent_execution"},
+		{"ru prepare verb", "подготовь смету на разработку", false, "task_request", "agent_execution"},
+		{"en phrasal investigation", "look into the outbox redelivery", false, "task_request", "agent_execution"},
+		{"en find out", "find out why the queue stalls", false, "task_request", "agent_execution"},
 		{"attachments mean work", "", true, "task_request", "agent_execution"},
 		{"en question", "What does this error mean?", false, "question", "direct"},
 		{"ru question", "Почему сборка падает только ночью?", false, "question", "direct"},
 		{"ru smalltalk", "Привет! Как дела?", false, "question", "direct"},
 		{"not a task verb mid-sentence", "I read about the way they implement deploys", false, "question", "direct"},
+		// Вопросная форма: глагола в начале нет, инфинитив не императив.
+		{"ru question about a fix", "Почему не могут сделать удаление медиа по админскому API?", false, "question", "direct"},
+		{"ru infinitive", "проверить статус задачи", false, "question", "direct"},
+		// «сделай» и «добавь» сознательно не в списке: корпус (§20) пиннит
+		// «ну сделай как-нибудь» как ambiguous, «добавь к задаче…» — как
+		// amendment, оба должна решать модель-классификатор.
+		{"ambiguous imperative stays direct", "ну сделай как-нибудь", false, "question", "direct"},
+		{"amendment verb stays direct", "добавь к задаче ещё и дашборд", false, "question", "direct"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,7 +94,9 @@ func TestIntentCascadeAdoptsConfidentClassifier(t *testing.T) {
 		calls++
 		return ConversationMessageClassifyOutput{Intent: "task_request", Execution: "agent_execution", Confidence: 0.9}, nil
 	}
-	decision := resolveConversationIntentCascade(context.Background(), classifier, "c-1", "подготовь отчёт по инциденту", false, false)
+	decision := resolveConversationIntentCascade(context.Background(), classifier, "c-1", "сделай отчёт по инциденту", false, false)
+	// «сделай» сознательно не детерминистский глагол (корпус §20 пиннит
+	// «ну сделай как-нибудь» как ambiguous) — решение должна принять модель.
 	require.Equal(t, "task_request", decision.Intent)
 	require.Equal(t, "agent_execution", decision.Execution)
 	require.Equal(t, true, decision.RequiresTools)
