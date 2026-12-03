@@ -4103,10 +4103,14 @@ export const en: Record<string, string> = {
     'workday.priority_medium': 'medium',
     'workday.priority_low': 'low',
     // Deadline types
-    'workday.deadline_type_hard': 'hard',
-    'workday.deadline_type_target': 'target',
-    'workday.deadline_type_suggested': 'suggested',
+    'workday.deadline_type_hard': 'showstopper',
+    'workday.deadline_type_hard_hint': 'A hard commitment: missing it breaks things. The replanner never moves it.',
+    'workday.deadline_type_target': 'really needed',
+    'workday.deadline_type_target_hint': 'The target date: the day plan collects these and replan may propose a move.',
+    'workday.deadline_type_suggested': 'nice to have',
+    'workday.deadline_type_suggested_hint': 'A soft guide: moves freely, no consequences.',
     'workday.deadline_type_none': 'no deadline',
+    'workday.deadline_type_none_hint': 'No deadline: the task lives without a due date.',
     // Inbox classification
     'workday.class_task': 'Task',
     'workday.class_commitment': 'Commitment',

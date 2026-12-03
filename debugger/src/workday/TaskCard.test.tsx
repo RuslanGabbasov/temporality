@@ -199,8 +199,12 @@ describe('TaskCard expanded editor', () => {
     expect(dateInput.getAttribute('placeholder')).toBe('DD/MM/YYYY')
     // en is month-first: 12/10/2026 → 10 December.
     await typeInto(dateInput, '12/10/2026')
-    const deadlineTypeSelect = detail.querySelectorAll('select')[0]
-    await setSelect(deadlineTypeSelect, 'hard')
+    // The deadline type is the icon menu at the left of the date (same
+    // pattern as the dependency kinds): open it, pick «капец всему».
+    await act(async () => { (detail.querySelector('[data-testid="detail-deadline-kind"]') as HTMLButtonElement).click() })
+    await settle()
+    await act(async () => { (detail.querySelector('[data-testid="detail-deadline-kind-hard"]') as HTMLButtonElement).click() })
+    await settle()
 
     const save = [...detail.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save')!
     expect(save).toBeTruthy()

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  Add, Ai, ArrowDownRight, ArrowUpRight, Calendar, ChevronDown, ChevronUp, Close, Copy, Folder, Link, Renew, Tag, Time,
-  TrashCan, UserMultiple,
+  Add, Ai, ArrowDownRight, ArrowUpRight, Calendar, ChevronDown, ChevronUp, CircleDash, Close, Copy, Flag, Folder, Link, Renew, Tag, ThumbsUp, Time,
+  TrashCan, UserMultiple, Warning,
 } from '@carbon/icons-react'
 import {
   addWorkTaskDependency, addWorkTaskParticipant, createWorkTask, deleteWorkTask,
   removeWorkTaskDependency, removeWorkTaskParticipant, updateWorkTask, whoami,
-  workTask, workTaskEvents, DEADLINE_TYPES, WORK_TASK_PRIORITIES,
+  workTask, workTaskEvents, WORK_TASK_PRIORITIES,
   type DeadlineType, type WorkTask, type WorkTaskDependency, type WorkTaskEvent,
   type WorkTaskInput, type WorkTaskParticipant, type WorkTaskPatch, type WorkTaskPriority,
 } from '../kernelApi'
@@ -86,6 +86,60 @@ function DepKindButton({ kind, onPick, testId }: {
             >
               <span style={{ color: k === kind ? 'var(--tm-teal, #4fbdba)' : 'var(--tm-text-3)', display: 'inline-flex' }}>{DEP_KIND_ICONS[k]}</span>
               <span style={k === kind ? { fontWeight: 600 } : undefined}>{t(`workday.dep_${k}`)}</span>
+            </MenuRow>
+          ))}
+        </>
+      )}
+    </Popover>
+  )
+}
+
+/** Deadline strictness — the escalation scale «неплохо бы → очень нужно →
+ *  капец всему»: a suggested date moves freely, a target date lands in the
+ *  day plan and the replanner may propose moves, a hard commitment is never
+ *  moved (§4.1). Same pattern as the dependency kind: the icon sits at the
+ *  left of the date, the menu explains each level on hover. */
+const DEADLINE_KINDS: DeadlineType[] = ['none', 'suggested', 'target', 'hard']
+const DEADLINE_KIND_ICONS: Record<string, ReactNode> = {
+  none: <CircleDash size={13} />,
+  suggested: <ThumbsUp size={13} />,
+  target: <Flag size={13} />,
+  hard: <Warning size={13} />,
+}
+
+function DeadlineKindButton({ kind, onPick, testId }: {
+  kind: string
+  onPick: (kind: string) => void
+  testId?: string
+}) {
+  const { t } = useI18n()
+  return (
+    <Popover
+      testId={testId ? `${testId}-menu` : undefined}
+      trigger={(props) => (
+        <button
+          {...props}
+          type="button"
+          data-testid={testId}
+          title={t(`workday.deadline_type_${kind}`)}
+          aria-label={t('workday.field_deadline_type')}
+          style={{ ...iconButtonStyle, color: kind === 'none' ? 'var(--tm-text-4)' : 'var(--tm-teal, #4fbdba)', display: 'inline-flex' }}
+        >
+          {DEADLINE_KIND_ICONS[kind]}
+        </button>
+      )}
+    >
+      {(close) => (
+        <>
+          {DEADLINE_KINDS.map((k) => (
+            <MenuRow
+              key={k}
+              testId={testId ? `${testId}-${k}` : undefined}
+              title={t(`workday.deadline_type_${k}_hint`)}
+              onClick={() => { onPick(k); close() }}
+            >
+              <span style={{ color: k === kind ? 'var(--tm-teal, #4fbdba)' : 'var(--tm-text-3)', display: 'inline-flex' }}>{DEADLINE_KIND_ICONS[k]}</span>
+              <span style={k === kind ? { fontWeight: 600 } : undefined}>{t(`workday.deadline_type_${k}`)}</span>
             </MenuRow>
           ))}
         </>
@@ -207,6 +261,9 @@ export default function TaskForm({
     // The context defaults to where the user already is (the list's project
     // filter) — only when the task doesn't carry one of its own.
     if (!base.project_id && defaultProjectID) base.project_id = defaultProjectID
+    // A prefilled date (the smart line's parse) starts soft — «неплохо бы»,
+    // not the confusing «без срока» next to a real date.
+    if (!task && base.deadline && base.deadline_type === 'none') base.deadline_type = 'suggested'
     return base
   })
   const [tags, setTags] = useState<string[]>(() => [...(task?.tags ?? []), ...(initial?.tags ?? [])])
@@ -426,15 +483,21 @@ export default function TaskForm({
           <Calendar size={14} />, t('workday.field_deadline'),
           <span style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
             <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
-              <DateInput value={draft.deadline} onChange={(deadline) => set('deadline', deadline)} ariaLabel={t('workday.field_deadline')} testId="detail-deadline" />
-              <select
-                value={draft.deadline_type}
-                onChange={(e) => set('deadline_type', e.target.value as DeadlineType)}
-                style={tinyInputStyle}
-                aria-label={t('workday.field_deadline')}
-              >
-                {DEADLINE_TYPES.map((d) => <option key={d} value={d}>{t(`workday.deadline_type_${d}`)}</option>)}
-              </select>
+              <DeadlineKindButton
+                kind={draft.deadline_type}
+                onPick={(k) => set('deadline_type', k as DeadlineType)}
+                testId="detail-deadline-kind"
+              />
+              <DateInput
+                value={draft.deadline}
+                onChange={(deadline) => {
+                  set('deadline', deadline)
+                  // A fresh date starts soft («рекомендован») — strictness is
+                  // a deliberate escalation, not an accident of typing.
+                  if (deadline && draft.deadline_type === 'none') set('deadline_type', 'suggested')
+                }}
+                ariaLabel={t('workday.field_deadline')} testId="detail-deadline"
+              />
             </span>
             <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
               <span style={{ ...mutedStyle, fontSize: '0.72rem' }}>{t('workday.field_estimate')}</span>

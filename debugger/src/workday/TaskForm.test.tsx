@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import TaskForm, { taskPatchOf } from './TaskForm'
+import TaskForm, { taskPatchOf, type TaskFormValues } from './TaskForm'
 import { I18nProvider } from '../i18n'
 import { addWorkTaskDependency, createWorkTask, removeWorkTaskDependency } from '../kernelApi'
 import type { ParsedDraft } from './smartInput'
@@ -50,7 +50,12 @@ async function settle() {
   }
 }
 
-async function mountCreate() {
+const CREATE_INITIAL: Partial<TaskFormValues> = {
+  title: SUGGESTIONS.title, tags: [...SUGGESTIONS.tags], estimated_minutes: SUGGESTIONS.minutes ?? 0,
+  deadline: '2026-12-05', deadline_type: 'target', project_id: 'p1',
+}
+
+async function mountCreate(initial: Partial<TaskFormValues> = CREATE_INITIAL) {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -60,7 +65,7 @@ async function mountCreate() {
         <TaskForm
           mode="create"
           projects={[{ id: 'p1', name: 'Directum Workspace' }]}
-          initial={{ title: SUGGESTIONS.title, tags: [...SUGGESTIONS.tags], estimated_minutes: SUGGESTIONS.minutes ?? 0, deadline: '2026-12-05', deadline_type: 'target', project_id: 'p1' }}
+          initial={initial}
           suggestions={SUGGESTIONS}
           onCreated={() => {}}
           onCancel={() => {}}
@@ -224,6 +229,36 @@ describe('TaskForm create card', () => {
       // The owner defaults to the caller — the select shows «me» and the
       // payload carries the id (an explicit "" is a server 422).
       owner_id: 'me-1',
+    }))
+  })
+
+  it('a date with no declared type starts soft — «неплохо бы», not «без срока»', async () => {
+    // The smart line's parse handed a deadline over without a strictness.
+    await mountCreate({ title: 'Со сроком из умной строки', deadline: '2026-12-05', project_id: 'p1' })
+    const kind = container.querySelector('[data-testid="detail-deadline-kind"]') as HTMLButtonElement
+    expect(kind.getAttribute('title')).toBe('nice to have')
+
+    vi.mocked(createWorkTask).mockResolvedValue({ task: { id: 't-new' } } as never)
+    await act(async () => { (container.querySelector('[data-testid="task-form-submit"]') as HTMLButtonElement).click() })
+    await settle()
+    expect(vi.mocked(createWorkTask)).toHaveBeenCalledWith(expect.objectContaining({
+      deadline: '2026-12-05T18:00:00Z',
+      deadline_type: 'suggested',
+    }))
+  })
+
+  it('typing a date while «без срока» escalates the type to suggested', async () => {
+    await mountCreate({ title: 'Срок руками' })
+    const dateInput = container.querySelector('[data-testid="detail-deadline"]') as HTMLInputElement
+    // en parses month-first: 12/05/2026 → 5 December.
+    await typeInto(dateInput, '12/05/2026')
+
+    vi.mocked(createWorkTask).mockResolvedValue({ task: { id: 't-new' } } as never)
+    await act(async () => { (container.querySelector('[data-testid="task-form-submit"]') as HTMLButtonElement).click() })
+    await settle()
+    expect(vi.mocked(createWorkTask)).toHaveBeenCalledWith(expect.objectContaining({
+      deadline: '2026-12-05T18:00:00Z',
+      deadline_type: 'suggested',
     }))
   })
 

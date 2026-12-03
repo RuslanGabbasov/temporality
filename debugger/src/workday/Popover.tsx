@@ -109,18 +109,21 @@ export default function Popover({ trigger, children, align = 'end', testId, disa
 }
 
 /** A menu row inside a Popover. */
-export function MenuRow({ onClick, danger, disabled, children, testId }: {
+export function MenuRow({ onClick, danger, disabled, children, testId, title }: {
   onClick?: () => void
   danger?: boolean
   disabled?: boolean
   children: ReactNode
   testId?: string
+  /** Hover hint — kind menus use it to explain what each kind means. */
+  title?: string
 }) {
   return (
     <button
       type="button"
       data-testid={testId}
       disabled={disabled}
+      title={title}
       onClick={(e) => { e.stopPropagation(); onClick?.() }}
       style={{
         display: 'flex', alignItems: 'center', gap: '0.4rem', width: '100%',

@@ -4103,10 +4103,14 @@ export const ru: Record<string, string> = {
     'workday.priority_medium': 'средний',
     'workday.priority_low': 'низкий',
     // Deadline types
-    'workday.deadline_type_hard': 'жёсткий',
-    'workday.deadline_type_target': 'целевой',
-    'workday.deadline_type_suggested': 'рекомендован',
+    'workday.deadline_type_hard': 'капец всему',
+    'workday.deadline_type_hard_hint': 'Жёсткое обязательство: пропуск = провал. Перепланировщик такой срок не двигает.',
+    'workday.deadline_type_target': 'очень нужно',
+    'workday.deadline_type_target_hint': 'Целевой срок: план дня собирает такие задачи, перепланировка может предложить перенос.',
+    'workday.deadline_type_suggested': 'неплохо бы',
+    'workday.deadline_type_suggested_hint': 'Желательный ориентир: двигается свободно и без последствий.',
     'workday.deadline_type_none': 'без срока',
+    'workday.deadline_type_none_hint': 'Без срока: задача живёт в списке без дедлайна.',
     // Inbox classification
     'workday.class_task': 'Задача',
     'workday.class_commitment': 'Обязательство',
