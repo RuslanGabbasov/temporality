@@ -276,7 +276,7 @@ describe('TaskForm create card', () => {
   it('taskPatchOf omits an empty owner_id — the server then defaults to the caller', () => {
     const base = {
       title: 't', description: '', deadline: '', deadline_type: 'none' as const, estimated_minutes: 0,
-      project_id: '', saga_id: '', owner_id: '', priority: 'medium' as const,
+      project_id: '', saga_id: '', owner_id: '', priority: 'medium' as const, status: 'ready' as const,
       scheduled_start: '', scheduled_end: '', expected_result: '', expected_at: '', next_event: '', blocker: '', tags: [],
     }
     expect('owner_id' in taskPatchOf(base)).toBe(false)
