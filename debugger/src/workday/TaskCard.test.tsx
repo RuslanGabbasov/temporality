@@ -208,7 +208,7 @@ describe('TaskCard expanded editor', () => {
     }))
   })
 
-  it('renders the change history newest first', async () => {
+  it('renders the change history localized, folded until the toggle opens it', async () => {
     vi.mocked(workTaskEvents).mockResolvedValue({
       events: [
         { id: 'e1', kind: 'task.created', actor: 'u1', payload: null, created_at: '2026-12-01T10:00:00Z' },
@@ -222,10 +222,24 @@ describe('TaskCard expanded editor', () => {
     await settle()
 
     const detail = container.querySelector('[data-testid="task-detail"]') as HTMLElement
+    // Folded by default: the audit trail never leaks raw kinds into the card.
+    const toggle = detail.querySelector('[data-testid="task-history-toggle"]') as HTMLButtonElement
+    expect(toggle).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    const folded = detail.textContent ?? ''
+    expect(folded).not.toContain('task.status_changed')
+    expect(folded).not.toContain('task.created')
+
+    await act(async () => { toggle.click() })
+    await settle()
+
     const text = detail.textContent ?? ''
-    expect(text).toContain('task.status_changed')
-    expect(text).toContain('task.created')
-    expect(text.indexOf('task.status_changed')).toBeLessThan(text.indexOf('task.created'))
+    // Localized labels — raw kinds and JSON payloads stay out of the screen.
+    expect(text).not.toContain('task.status_changed')
+    expect(text).not.toContain('task.created')
+    expect(text).toContain('Status')
+    expect(text).toContain('Created')
+    expect(text.indexOf('Status')).toBeLessThan(text.indexOf('Created'))
   })
 })
 

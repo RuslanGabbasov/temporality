@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
-import { Add, ChevronUp, Close, TrashCan } from '@carbon/icons-react'
+import { Add, ChevronDown, ChevronUp, Close, TrashCan } from '@carbon/icons-react'
 import {
   addWorkTaskDependency, addWorkTaskParticipant, deleteWorkTask,
   removeWorkTaskDependency, removeWorkTaskParticipant, updateWorkTask,
@@ -13,6 +13,7 @@ import { useI18n } from '../i18n'
 import { DEADLINE_TYPES, WORK_TASK_PRIORITIES } from '../kernelApi'
 import { formatHM, normalizeDeadlineType, normalizePriority } from './helpers'
 import { inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
+import { eventActor, taskEventText } from './taskEvents'
 import TaskPicker from './TaskPicker'
 import TagEditor from './TagEditor'
 import Delegate from './Delegate'
@@ -23,9 +24,12 @@ import SagaField from './SagaField'
 // TaskDetail (ТЗ §12.2): the expanded inline card — every attribute editable
 // in place (one save), participants & dependencies managed live, context &
 // source refs as clickable rows, expectation/delegation facts and the change
-// history (newest first). Tags edit through the artifact-style TagEditor
-// (immediate PATCH per change); the Delegate block owns both delegation paths
-// (§7.4). No separate edit page exists anywhere (§12.3).
+// history (newest first, folded by default behind the header toggle — the
+// audit trail is not the daily working surface, and its rows are human text
+// via taskEvents.ts, never raw kinds or JSON). Tags edit through the
+// artifact-style TagEditor (immediate PATCH per change); the Delegate block
+// owns both delegation paths (§7.4). No separate edit page exists anywhere
+// (§12.3).
 
 const PARTICIPANT_ROLES = ['owner', 'contributor', 'reviewer', 'stakeholder', 'requester']
 const DEPENDENCY_KINDS = ['blocks', 'depends_on', 'related', 'duplicate']
@@ -68,6 +72,7 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted, onClo
   const [newRole, setNewRole] = useState('contributor')
   const [depTaskID, setDepTaskID] = useState('')
   const [depKind, setDepKind] = useState('depends_on')
+  const [showHistory, setShowHistory] = useState(false)
 
   const reload = useCallback(() => {
     workTask(task.id)
@@ -319,21 +324,40 @@ export default function TaskDetail({ task, projects, onUpdated, onDeleted, onClo
         )
       ))}
 
-      {/* Change history (§11.3) — newest first. */}
-      <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0.25rem 0 0.15rem' }}>{t('workday.detail_history')}</div>
-      {events.length === 0 && <div style={mutedStyle}>{t('workday.detail_history_empty')}</div>}
-      {events.map((event) => (
-        <div key={event.id} style={{ display: 'flex', gap: '0.45rem', alignItems: 'baseline', padding: '0.1rem 0', fontSize: '0.76rem' }}>
-          <span style={{ color: 'var(--tm-text-2)' }}>{event.kind}</span>
-          <span style={mutedStyle}>{event.actor}</span>
-          <span style={{ ...mutedStyle, flexShrink: 0 }}>{new Date(event.created_at).toLocaleString(locale)}</span>
-          {event.payload != null && (
-            <span style={{ ...mutedStyle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={JSON.stringify(event.payload)}>
-              {JSON.stringify(event.payload).slice(0, 120)}
-            </span>
-          )}
-        </div>
-      ))}
+      {/* Change history (§11.3) — the audit trail, folded by default behind
+          the header toggle; rows are human text (taskEvents.ts), newest first. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', margin: '0.25rem 0 0.15rem' }}>
+        <button
+          type="button"
+          data-testid="task-history-toggle"
+          aria-expanded={showHistory}
+          onClick={() => setShowHistory((v) => !v)}
+          style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: 'var(--tm-text-2)' }}
+        >
+          {showHistory ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          {t('workday.detail_history')}
+        </button>
+        {events.length > 0 && <span style={mutedStyle}>{events.length}</span>}
+      </div>
+      {showHistory && (
+        events.length === 0
+          ? <div style={mutedStyle}>{t('workday.detail_history_empty')}</div>
+          : events.map((event) => {
+            const text = taskEventText(event, { t, users, locale })
+            return (
+              <div key={event.id} style={{ display: 'flex', gap: '0.45rem', alignItems: 'baseline', padding: '0.1rem 0', fontSize: '0.76rem' }}>
+                <span style={{ color: 'var(--tm-text)', whiteSpace: 'nowrap' }}>{text.label}</span>
+                <span style={mutedStyle}>{eventActor(event.actor, { t, users, locale })}</span>
+                <span style={{ ...mutedStyle, flexShrink: 0 }}>{new Date(event.created_at).toLocaleString(locale)}</span>
+                {text.detail != null && text.detail !== '' && (
+                  <span style={{ ...mutedStyle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={JSON.stringify(event.payload ?? null)}>
+                    {text.detail}
+                  </span>
+                )}
+              </div>
+            )
+          })
+      )}
 
       <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', marginTop: '0.65rem' }}>
         <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save()} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
