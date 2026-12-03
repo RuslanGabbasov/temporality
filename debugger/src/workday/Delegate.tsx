@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Play, Renew, UserFollow, Watson } from '@carbon/icons-react'
 import {
   delegateAgent, delegateHuman, DELEGATE_AGENT_MODES, workTask,
@@ -47,6 +47,113 @@ function navigate(path: string) {
 
 interface UserOption { id: string; name: string }
 interface AgentOption { id: string; name: string }
+
+/** Single-pick user combobox for the delegation dialog: type to narrow the
+ *  directory by name or id, keyboard-navigable dropdown, outside-click close.
+ *  Typing over a picked name clears the selection — the submit stays disabled
+ *  until a suggestion is chosen, so the sent id is always an explicit pick
+ *  (the whole-workspace native select does not scale to real orgs). */
+function UserSuggestInput({ users, value, onChange, placeholder, testId }: {
+  users: UserOption[]
+  value: string
+  onChange: (userID: string) => void
+  placeholder?: string
+  testId?: string
+}) {
+  const t = useT()
+  const [query, setQuery] = useState('')
+  const [cursor, setCursor] = useState(0)
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+
+  // Close the dropdown on any outside click.
+  useEffect(() => {
+    const onDown = (event: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [])
+
+  const selected = users.find((u) => u.id === value)
+  const suggestions = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return users.slice(0, 50)
+    return users
+      .filter((u) => (u.name || u.id).toLowerCase().includes(q) || u.id.toLowerCase().includes(q))
+      .slice(0, 50)
+  }, [users, query])
+
+  const pick = (u: UserOption) => {
+    onChange(u.id)
+    setQuery('')
+    setCursor(0)
+    setOpen(false)
+  }
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      if (open && suggestions[cursor]) pick(suggestions[cursor])
+      return
+    }
+    if (event.key === 'Escape') { setOpen(false); return }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setOpen(true)
+      setCursor((c) => Math.min(c + 1, Math.max(suggestions.length - 1, 0)))
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setCursor((c) => Math.max(c - 1, 0))
+    }
+  }
+
+  return (
+    <div ref={wrapRef} style={{ position: 'relative' }}>
+      <input
+        data-testid={testId}
+        value={query !== '' ? query : (selected?.name || selected?.id || '')}
+        onChange={(e) => { setQuery(e.target.value); if (selected) onChange(''); setOpen(true); setCursor(0) }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={onKeyDown}
+        placeholder={placeholder}
+        style={{ ...tinyInputStyle, width: '100%' }}
+      />
+      {open && (suggestions.length > 0 || query.trim() !== '') && (
+        <div
+          style={{
+            position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 30,
+            marginTop: '0.2rem', maxHeight: '15rem', overflowY: 'auto',
+            background: 'var(--tm-elevated, #1a1a1a)', border: '1px solid var(--tm-border)',
+            borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,.3)',
+          }}
+        >
+          {suggestions.map((u, i) => (
+            <div
+              key={u.id}
+              data-testid="delegate-user-option"
+              data-user-id={u.id}
+              onClick={() => pick(u)}
+              onMouseEnter={() => setCursor(i)}
+              style={{
+                display: 'flex', alignItems: 'center', gap: '0.5rem',
+                padding: '0.35rem 0.7rem', cursor: 'pointer', fontSize: '0.8rem',
+                background: i === cursor ? 'rgba(127,127,127,.14)' : 'transparent',
+              }}
+            >
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.name || u.id}</span>
+              <span style={{ marginLeft: 'auto', fontSize: '0.68rem', color: 'var(--tm-text-3)', fontFamily: 'monospace', flexShrink: 0 }}>{u.id}</span>
+            </div>
+          ))}
+          {suggestions.length === 0 && (
+            <div style={{ ...mutedStyle, padding: '0.4rem 0.7rem' }}>{t('workday.delegate_user_no_match')}</div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 
 /** Run progress of the delegation's workspace task via the existing run API. */
 function RunProgress({ workspaceTaskID }: { workspaceTaskID: string }) {
@@ -185,16 +292,31 @@ function DelegateDialog({ task, users, onClose, onHumanDelegated, onAgentDelegat
       {path === 'human' ? (
         <div data-testid="delegate-human-form" style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.4rem 0.55rem', alignItems: 'center', fontSize: '0.78rem' }}>
           <span style={mutedStyle}>{t('workday.delegate_user')}</span>
-          <select value={humanUser} onChange={(e) => setHumanUser(e.target.value)} style={tinyInputStyle} data-testid="delegate-human-user">
-            <option value="">{t('workday.detail_user_pick')}</option>
-            {users.map((u) => <option key={u.id} value={u.id}>{u.name || u.id}</option>)}
-          </select>
-          <span style={mutedStyle}>{t('workday.expect_result')}</span>
-          <input value={humanResult} onChange={(e) => setHumanResult(e.target.value)} placeholder={t('workday.delegate_expected_ph')} style={inputStyle} data-testid="delegate-human-result" />
+          <UserSuggestInput
+            users={users}
+            value={humanUser}
+            onChange={setHumanUser}
+            placeholder={t('workday.detail_user_pick')}
+            testId="delegate-human-user"
+          />
+          <span style={{ ...mutedStyle, alignSelf: 'start', paddingTop: '0.3rem' }}>{t('workday.expect_result')}</span>
+          <textarea
+            value={humanResult}
+            onChange={(e) => setHumanResult(e.target.value)}
+            placeholder={t('workday.delegate_expected_ph')}
+            rows={3}
+            style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', resize: 'vertical' }}
+            data-testid="delegate-human-result"
+          />
           <span style={mutedStyle}>{t('workday.expect_at')}</span>
           <DateInput withTime value={humanAt} onChange={setHumanAt} ariaLabel={t('workday.expect_at')} testId="delegate-human-at" />
-          <span style={mutedStyle}>{t('workday.delegate_note')}</span>
-          <input value={humanNote} onChange={(e) => setHumanNote(e.target.value)} style={inputStyle} />
+          <span style={{ ...mutedStyle, alignSelf: 'start', paddingTop: '0.3rem' }}>{t('workday.delegate_note')}</span>
+          <textarea
+            value={humanNote}
+            onChange={(e) => setHumanNote(e.target.value)}
+            rows={2}
+            style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', resize: 'vertical' }}
+          />
         </div>
       ) : (
         <div data-testid="delegate-agent-form" style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.4rem 0.55rem', alignItems: 'center', fontSize: '0.78rem' }}>
@@ -209,8 +331,14 @@ function DelegateDialog({ task, users, onClose, onHumanDelegated, onAgentDelegat
           </select>
           <span style={mutedStyle}>{t('workday.delegate_prompt')}</span>
           <textarea value={agentPrompt} onChange={(e) => setAgentPrompt(e.target.value)} rows={2} style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />
-          <span style={mutedStyle}>{t('workday.expect_result')}</span>
-          <input value={agentResult} onChange={(e) => setAgentResult(e.target.value)} placeholder={t('workday.delegate_expected_ph')} style={inputStyle} />
+          <span style={{ ...mutedStyle, alignSelf: 'start', paddingTop: '0.3rem' }}>{t('workday.expect_result')}</span>
+          <textarea
+            value={agentResult}
+            onChange={(e) => setAgentResult(e.target.value)}
+            placeholder={t('workday.delegate_expected_ph')}
+            rows={2}
+            style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', resize: 'vertical' }}
+          />
         </div>
       )}
 
@@ -246,13 +374,35 @@ function DelegateDialog({ task, users, onClose, onHumanDelegated, onAgentDelegat
   )
 }
 
-export default function Delegate({ task, users, onUpdated }: {
+/** The «Делегировать» action button. It lives with the caller (the task form
+ *  footer, left of «Сохранить»), while the delegation facts stay in the card
+ *  body — the dialog opens through the controlled Delegate below. */
+export function DelegateToggle({ onClick }: { onClick: () => void }) {
+  const t = useT()
+  return (
+    <button
+      type="button"
+      data-testid="delegate-toggle"
+      onClick={onClick}
+      style={{ ...actionButtonStyle, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+    >
+      <UserFollow size={13} />
+      {t('workday.delegate_title')}
+    </button>
+  )
+}
+
+export default function Delegate({ task, users, onUpdated, open, onOpenChange }: {
   task: WorkTask
   users: UserOption[]
   onUpdated: (task: WorkTask) => void
+  /** Dialog visibility is owned by the caller — the toggle lives in the form
+   *  footer, this component only carries facts (summary, runs, recovery,
+   *  expectation) and mounts the dialog while open. */
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }) {
   const t = useT()
-  const [dialogOpen, setDialogOpen] = useState(false)
   const [busyRun, setBusyRun] = useState(false)
   const [launch, setLaunch] = useState<DelegateAgentResult | null>(null)
   const [startFailed, setStartFailed] = useState(false)
@@ -282,17 +432,8 @@ export default function Delegate({ task, users, onUpdated }: {
 
   return (
     <div data-testid="delegate-section">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          data-testid="delegate-toggle"
-          onClick={() => setDialogOpen(true)}
-          style={{ ...actionButtonStyle, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-        >
-          <UserFollow size={13} />
-          {t('workday.delegate_title')}
-        </button>
-        {delegation && (
+      {delegation && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem', color: 'var(--tm-text-2)' }}>
             {delegation.kind === 'agent'
               ? t('workday.delegation_agent', { target: delegation.agent_id || delegation.run_id || delegation.workspace_task_id || '—' })
@@ -300,8 +441,8 @@ export default function Delegate({ task, users, onUpdated }: {
             {delegation.kind === 'human' && <DelegationStatusChip status={delegation.status} />}
             {delegation.expected_result && <span style={mutedStyle}>{delegation.expected_result}</span>}
           </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Launch recovery: delegate-agent created the shell but startRun failed. */}
       {startFailed && workspaceTaskID && (
@@ -321,19 +462,19 @@ export default function Delegate({ task, users, onUpdated }: {
 
       {(delegation?.kind === 'agent' || launch) && workspaceTaskID && <RunProgress workspaceTaskID={workspaceTaskID} />}
 
-      {dialogOpen && (
+      {open && (
         <DelegateDialog
           task={task}
           users={users}
-          onClose={() => setDialogOpen(false)}
+          onClose={() => onOpenChange(false)}
           onHumanDelegated={(next) => {
-            setDialogOpen(false)
+            onOpenChange(false)
             onUpdated(next)
           }}
           onAgentDelegated={(result) => {
             // The dialog closes: the action is done — the card shows the
             // launched run (or the «Запустить» retry if the start failed).
-            setDialogOpen(false)
+            onOpenChange(false)
             setLaunch(result)
             refreshTask()
             // The delegation endpoint does NOT start runs — launch explicitly.

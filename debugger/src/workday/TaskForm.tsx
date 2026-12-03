@@ -25,7 +25,7 @@ import SagaField from './SagaField'
 import TagEditor from './TagEditor'
 import TaskPicker from './TaskPicker'
 import ParticipantSuggestions from './ParticipantSuggestions'
-import Delegate from './Delegate'
+import Delegate, { DelegateToggle } from './Delegate'
 import { describeDay, type ParsedDraft } from './smartInput'
 import Popover, { MenuRow } from './Popover'
 import { iconButtonStyle, inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
@@ -284,6 +284,9 @@ export default function TaskForm({
   const [queued, setQueued] = useState<WorkTaskParticipant[]>([])
   const [depKind, setDepKind] = useState('depends_on')
   const [showHistory, setShowHistory] = useState(false)
+  // The delegate dialog is opened from the footer button («Делегировать»
+  // left of «Сохранить»); the facts stay in the body section below.
+  const [delegateOpen, setDelegateOpen] = useState(false)
   // The expectation block stays folded until it holds something — «ожидается,
   // когда, следующее событие, блокирует» reads as noise until it is the
   // user's job to fill it.
@@ -769,7 +772,7 @@ export default function TaskForm({
                 </div>
 
                 <div>
-                  <Delegate task={task} users={users} onUpdated={(next) => onSaved?.(next)} />
+                  <Delegate task={task} users={users} open={delegateOpen} onOpenChange={setDelegateOpen} onUpdated={(next) => onSaved?.(next)} />
                 </div>
 
                 {/* Context & source references (§4.5) — clickable rows to the origin. */}
@@ -931,6 +934,7 @@ export default function TaskForm({
               <TrashCan size={13} /> {t('action.delete')}
             </button>
             <span style={{ flex: 1 }} />
+            <DelegateToggle onClick={() => setDelegateOpen(true)} />
             <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void submit()} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
               {busy && <span className="spinner spinner-sm" />}
               {t('action.save')}

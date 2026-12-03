@@ -2,7 +2,7 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import Delegate from './Delegate'
+import Delegate, { DelegateToggle } from './Delegate'
 import { I18nProvider } from '../i18n'
 import type { WorkTask } from '../kernelApi'
 import { delegateAgent, delegateHuman, workTask } from '../kernelApi'
@@ -53,11 +53,17 @@ const users = [{ id: 'u1', name: 'Ann' }, { id: 'u2', name: 'Bob' }]
 
 function Harness({ initial, spy }: { initial: WorkTask; spy: (t: WorkTask) => void }) {
   const [task, setTask] = useState(initial)
+  const [open, setOpen] = useState(false)
   return (
     <I18nProvider>
+      {/* The toggle lives with the caller (the form footer) — the component
+          itself is controlled. */}
+      <DelegateToggle onClick={() => setOpen(true)} />
       <Delegate
         task={task}
         users={users}
+        open={open}
+        onOpenChange={setOpen}
         onUpdated={(next) => { setTask(next); spy(next) }}
       />
     </I18nProvider>
@@ -95,8 +101,9 @@ async function setSelect(select: HTMLSelectElement, value: string) {
   await settle()
 }
 
-async function typeInto(input: HTMLInputElement, value: string) {
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+async function typeInto(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  const setValue = Object.getOwnPropertyDescriptor(proto, 'value')!.set!
   await act(async () => {
     setValue.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -140,8 +147,11 @@ describe('delegate to a human', () => {
     })
     await mountDelegate()
 
-    await setSelect(container.querySelector('[data-testid="delegate-human-user"]') as HTMLSelectElement, 'u2')
-    await typeInto(container.querySelector('[data-testid="delegate-human-result"]') as HTMLInputElement, 'отчёт в PDF')
+    // The user picker is a single-pick autosuggest: type to narrow, click the
+    // suggestion row.
+    await typeInto(container.querySelector('[data-testid="delegate-human-user"]') as HTMLInputElement, 'Bob')
+    await click('delegate-user-option')
+    await typeInto(container.querySelector('[data-testid="delegate-human-result"]') as HTMLTextAreaElement, 'отчёт в PDF')
     await click('delegate-human-submit')
 
     expect(vi.mocked(delegateHuman)).toHaveBeenCalledWith('task-1', expect.objectContaining({
