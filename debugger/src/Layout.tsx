@@ -69,6 +69,48 @@ const NAV_ITEMS = [
   // in the user menu.
 ]
 
+// Dashboard tabs a route can point at (the manager surfaces live there —
+// docs/temporality-organizational-operations-spec.md). Shared with the
+// mentor's «where am I» line so it names the tab, not a bare route.
+const DASHBOARD_TABS: Record<string, string> = {
+  myday: 'dashboard.tab_myday',
+  overview: 'dashboard.tab_overview',
+  work: 'dashboard.tab_work',
+  activity: 'dashboard.tab_activity',
+  sagas: 'dashboard.tab_sagas',
+  supervisor: 'dashboard.tab_supervisor',
+  users: 'dashboard.tab_users',
+  usage: 'dashboard.tab_usage',
+}
+
+/**
+ * The menu path a route is reached by, as localized labels: primary nav →
+ * [«Настройки», group, page]; a dashboard tab → [«Дашборд», tab]; the deep-link
+ * org routes → the dashboard tab they fold into. Empty for unknown routes.
+ *
+ * The mentor's runner shows this so a cross-page lesson step answers «where
+ * did it take me and how do I come back here on my own» — the active menu
+ * item is invisible when the Settings dropdown is closed.
+ */
+export function sectionPathFor(pathname: string, search: string, t: (key: string) => string): string[] {
+  const path = pathname.replace(/\/+$/, '') || '/'
+  // Tabs first: /dashboard is itself a primary nav item, but a tab link is
+  // addressed by its tab — the mentor should name the tab, not the shell.
+  if (path === '/dashboard') {
+    const tab = new URLSearchParams(search).get('tab') ?? ''
+    const key = DASHBOARD_TABS[tab]
+    if (key) return [t('nav.dashboard'), t(key)]
+    return [t('nav.dashboard')]
+  }
+  const primary = NAV_ITEMS.find((item) => item.path === path)
+  if (primary) return [t(primary.label)]
+  for (const group of CONFIG_GROUPS) {
+    const item = group.items.find((i) => i.path === path)
+    if (item) return [t('nav.settings'), t(group.title), t(item.label)]
+  }
+  return []
+}
+
 // Configuration surfaces — grouped under the Settings dropdown. Groups are
 // labels, not submenus: the whole list stays visible, headers just make it
 // scannable (11 flat items stopped being one glance).

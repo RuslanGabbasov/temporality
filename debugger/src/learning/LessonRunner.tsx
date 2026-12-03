@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useT } from '../i18n'
+import { sectionPathFor } from '../Layout'
 import { Spotlight, type SpotlightMode, type SpotlightPlan } from './Spotlight'
 import {
   fetchCurrentSession, fetchLearningLessons, fetchLearningState, postSessionStep, resumeLearningSession, startLearningSession,
@@ -22,10 +23,33 @@ export function notifyLearningSessionChanged() {
   window.dispatchEvent(new Event(LEARNING_SESSION_EVENT))
 }
 
+/** The route's identity for «am I there already»: pathname + the dashboard
+ *  tab. Layout rewrites the query with ?project=… after every navigation, so
+ *  a whole-search comparison was always false and every «open page» click
+ *  pushed a duplicate history entry. */
+function routeKey(pathname: string, search: string): string {
+  const tab = new URLSearchParams(search).get('tab')
+  return pathname.replace(/\/+$/, '') || '/' + (tab ? `?tab=${tab}` : '')
+}
+
+/** The page a step lives on: its own route, else the lesson's page. */
+function stepPage(step: LearningStep | undefined, lesson: LearningLessonDef | null): string | null {
+  return step?.route || lesson?.page || null
+}
+
 function navigateTo(route: string) {
-  if (window.location.pathname + window.location.search === route) return
+  const [pathname, search = ''] = route.split('?', 2)
+  if (routeKey(window.location.pathname, window.location.search) === routeKey(pathname, `?${search}`)) return
   window.history.pushState(null, '', route)
   window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
+/** True when the browser is on the step's page (so a «come back» affordance
+ *  would be noise). Deep-link org routes count as their dashboard tab. */
+function onStepPage(current: string, stepRoute: string | null): boolean {
+  if (!stepRoute) return true
+  const [pathname, search = ''] = stepRoute.split('?', 2)
+  return routeKey(current, `?${search}`) === routeKey(pathname, `?${search}`) || current === pathname
 }
 
 function stepNeedsTarget(step: LearningStep | undefined): boolean {
@@ -48,6 +72,9 @@ export default function LessonRunner() {
    *  instead of dead-ending («ничего не переключается между уроками»). */
   const [nextLesson, setNextLesson] = useState<{ id: string; title: string } | null>(null)
   const reloadRef = useRef<() => void>(() => {})
+  /** Where the browser is now — drives the «where did the mentor take me» line
+   *  and the «come back to the step» button when the user wanders off. */
+  const [route, setRoute] = useState(() => window.location.pathname + window.location.search)
 
   const reload = useCallback(async () => {
     try {
@@ -61,7 +88,7 @@ export default function LessonRunner() {
 
   useEffect(() => {
     void reload()
-    const onChange = () => void reload()
+    const onChange = () => { setRoute(window.location.pathname + window.location.search); void reload() }
     window.addEventListener(LEARNING_SESSION_EVENT, onChange)
     window.addEventListener('popstate', onChange)
     return () => {
@@ -158,6 +185,14 @@ export default function LessonRunner() {
 
   const waitingForUser = session.status === 'active' && (step?.type === 'user_action' || step?.type === 'configuration')
   const isVerification = session.status === 'active' && step?.type === 'verification'
+
+  // «Where am I» (§7.1 Navigated must be legible): the menu path of the page
+  // the mentor brought the user to, and a way back once they left it. Only
+  // for steps bound to a page — a verification or summary step is anywhere.
+  const stepRoute = stepNeedsTarget(step) || step?.type === 'navigate' ? stepPage(step, lesson) : null
+  const stepRoutePath = stepRoute ? stepRoute.split('?', 1)[0] : ''
+  const section = stepRoutePath ? sectionPathFor(stepRoutePath, stepRoute!.slice(stepRoutePath.length), t) : []
+  const leftTheStep = !!stepRoute && !onStepPage(route, stepRoute)
 
   const spotlightPlan: SpotlightPlan | null = spotlightOpen && stepNeedsTarget(step) ? {
     targetId: step!.target_id!,
@@ -294,6 +329,17 @@ export default function LessonRunner() {
           <div style={{ fontSize: '0.8rem', lineHeight: 1.6 }}>
             <div style={{ fontWeight: 600, marginBottom: '0.25rem' }}>{step.title}</div>
             {step.text && <div style={{ whiteSpace: 'pre-wrap' }}>{step.text}</div>}
+            {section.length > 0 && (
+              <div style={{ marginTop: '0.3rem', fontSize: '0.72rem', color: 'var(--tm-text-3)', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                <span>📍 {t('learning.runner.you_are_at')}</span>
+                <span style={{ color: 'var(--tm-text-2)' }}>{section.join(' › ')}</span>
+                {leftTheStep && (
+                  <button className="toolbar-btn" style={{ padding: '0 0.3rem', fontSize: '0.7rem' }} onClick={() => navigateTo(stepRoute!)}>
+                    ↩ {t('learning.runner.come_back')}
+                  </button>
+                )}
+              </div>
+            )}
             {step.type === 'example' && step.example && (
               <pre style={{ marginTop: '0.45rem', padding: '0.45rem 0.5rem', background: 'var(--tm-raised)', borderRadius: 6, fontSize: '0.7rem', overflowX: 'auto', whiteSpace: 'pre-wrap' }}>{step.example}</pre>
             )}

@@ -972,7 +972,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
               </div>
               <ListFilter value={filter} onChange={setFilter} placeholder={t('common.filter_agents') ?? 'Filter agents…'} />
             </div>
-            <Stack gap={1}>
+            <Stack gap={1} data-learn="agent.list">
               {filteredAgents.length === 0 && <Tile style={{ color: 'var(--tm-text-3)', textAlign: 'center' }}>{t('agents.none_created') ?? 'No agents yet'}</Tile>}
               {bulkMode && bulkSelected.size > 0 && (
                 <Button size="sm" style={{ marginTop: '0.5rem' }} onClick={() => setBulkOpen(true)}>
@@ -983,6 +983,10 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                 <Tile
                   key={a.id}
                   onClick={() => (bulkMode ? toggleBulk(a.id) : setSelectedId(a.id))}
+                  // The mentor's reviewer target: a reviewer IS a separate agent
+                  // (the quality-control lesson), so the card of an agent named
+                  // or id'd as one is where «here the reviewer is set up» points.
+                  data-learn={/review/i.test(`${a.id} ${a.name}`) ? 'agent.roles.reviewer' : undefined}
                   className={`workspace-tile ${selectedId === a.id ? 'selected' : ''} ${bulkMode && bulkSelected.has(a.id) ? 'bulk-selected' : ''}`}
                   style={{ padding: '0.5rem 0.75rem', cursor: 'pointer', opacity: a.enabled === false ? 0.5 : 1, borderLeft: bulkMode && bulkSelected.has(a.id) ? '3px solid var(--tm-amber)' : undefined }}
                 >

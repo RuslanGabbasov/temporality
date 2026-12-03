@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
-import { getLearningElement, scrollToLearningTarget } from './registry'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { learningTargetRect, scrollToLearningTarget, subscribeLearningTargets } from './registry'
 
 export type SpotlightMode = 'informational' | 'guided' | 'focused'
 
@@ -25,11 +25,8 @@ interface Rect { top: number; left: number; width: number; height: number }
 const PAD = 8
 
 function targetRect(id: string): Rect | null {
-  const el = getLearningElement(id)
-  if (!el) return null
-  const r = el.getBoundingClientRect()
-  if (r.width === 0 && r.height === 0) return null
-  return { top: r.top, left: r.left, width: r.width, height: r.height }
+  const r = learningTargetRect(id)
+  return r ? { top: r.top, left: r.left, width: r.width, height: r.height } : null
 }
 
 /**
@@ -38,6 +35,12 @@ function targetRect(id: string): Rect | null {
  * follows SPA navigation, handles a missing target by showing the
  * explanation as a centered card (§6.3 — the supervisor path adapts).
  * informational mode never blocks interaction outside the card.
+ *
+ * The target is LOOKED FOR continuously while it is absent: many targets are
+ * conditional UI (the «На согласование» button exists only for a selected
+ * draft, a delegation toggle only under its form tab) and appear after data
+ * loads or after the user's own action. A single lookup at mount used to
+ * pin such steps to «элемент не найден» for the rest of the step.
  */
 export function Spotlight({ plan, onClose, onQuestion }: { plan: SpotlightPlan; onClose: () => void; onQuestion?: (targetId: string, question: string) => void }) {
   const [rect, setRect] = useState<Rect | null>(null)
@@ -51,6 +54,9 @@ export function Spotlight({ plan, onClose, onQuestion }: { plan: SpotlightPlan; 
     setRect(targetRect(plan.targetId))
   }, [plan.targetId])
 
+  // Rect only — no scroll: scroll/resize/DOM churn must not yank the page.
+  const refreshRect = useCallback(() => setRect(targetRect(plan.targetId)), [plan.targetId])
+
   // Navigate first when the plan asks for it: the target may live on another
   // page — give the SPA a beat to mount, then resolve.
   useLayoutEffect(() => {
@@ -63,21 +69,39 @@ export function Spotlight({ plan, onClose, onQuestion }: { plan: SpotlightPlan; 
     reposition()
   }, [plan.navigateRoute, reposition])
 
+  // While the target is absent, every DOM mutation and every registry change
+  // is a chance that it has appeared — re-resolve (debounced to one frame).
+  // Once found, mutations only refresh the rect. `resolved` is tracked in a
+  // ref so the observer callback is not re-created on every rect update.
+  const resolvedRef = useRef(false)
+  resolvedRef.current = resolved
   useEffect(() => {
-    const onReposition = () => setRect(targetRect(plan.targetId))
+    const onReposition = () => refreshRect()
     window.addEventListener('resize', onReposition)
     window.addEventListener('scroll', onReposition, { passive: true })
-    const mo = new MutationObserver(() => onReposition())
+    let frame = 0
+    const retry = () => {
+      if (frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        if (resolvedRef.current) refreshRect()
+        else reposition()
+      })
+    }
+    const mo = new MutationObserver(retry)
     mo.observe(document.body, { childList: true, subtree: true })
+    const unsubscribe = subscribeLearningTargets(retry)
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => {
+      if (frame) window.cancelAnimationFrame(frame)
       window.removeEventListener('resize', onReposition)
       window.removeEventListener('scroll', onReposition)
       mo.disconnect()
+      unsubscribe()
       window.removeEventListener('keydown', onKey)
     }
-  }, [plan.targetId, onClose])
+  }, [plan.targetId, onClose, reposition, refreshRect])
 
   const guided = plan.mode === 'guided'
   const focused = plan.mode === 'focused'
@@ -147,7 +171,7 @@ export function Spotlight({ plan, onClose, onQuestion }: { plan: SpotlightPlan; 
             <a className="gallery-doc" href={plan.docsLink} target="_blank" rel="noreferrer">Гайд ↗</a>
           )}
           <span style={{ marginLeft: 'auto', fontSize: '0.66rem', color: 'var(--tm-text-3)' }}>
-            {resolved ? '' : 'элемент не найден — объяснение по контексту'}
+            {resolved ? '' : 'элемент появится после действия — наставник подсветит его'}
           </span>
         </div>
         {askOpen && onQuestion && (

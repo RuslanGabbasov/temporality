@@ -45,7 +45,7 @@ var learningPageHighlights = []pageHighlight{
 	{
 		Route: "/agent-config", Title: "Агенты",
 		About:   "Конфигурация агентов: роль, цель, модель, системный промпт, навыки, права и делегирование. Карточка агента — место настройки исполнителя.",
-		Targets: []string{"page.agent-config", "agent.delegation.configuration", "agent.roles.reviewer"},
+		Targets: []string{"page.agent-config", "agent.list", "agent.delegation.configuration", "agent.roles.reviewer"},
 	},
 	{
 		Route: "/org", Title: "Организация",
@@ -53,12 +53,16 @@ var learningPageHighlights = []pageHighlight{
 		Targets: []string{"org.tree"},
 	},
 	{
-		Route: "/org/work", Title: "Доска работы",
+		// The manager surfaces live in the dashboard as tabs (the /org/* and
+		// /supervisor routes are deep links only): a lesson must lead to the
+		// tab, where the active nav item and the sibling tabs keep the user
+		// oriented — a bare /org/work page left them without a way back.
+		Route: "/dashboard?tab=work", Title: "Доска работы",
 		About:   "Контроль-тауэр: задачи по стадиям (запланировано, в работе, ожидание, ревью, завершено), приём результатов и разбор упавших.",
 		Targets: []string{"orgwork.column.review"},
 	},
 	{
-		Route: "/org/activity", Title: "Активность организации",
+		Route: "/dashboard?tab=activity", Title: "Активность организации",
 		About:   "События и активные запуски по подразделениям: что происходит в организации прямо сейчас.",
 		Targets: []string{"page.org-activity"},
 	},
@@ -70,7 +74,10 @@ var learningPageHighlights = []pageHighlight{
 	{
 		Route: "/artifacts", Title: "Артефакты",
 		About:   "Реестр документов с версиями и кругами согласования: агент готовит черновик, человек утверждает или возвращает.",
-		Targets: []string{"artifact.approval.rules"},
+		// artifact.list is the always-mounted registry; the «На согласование»
+		// button exists only for a selected draft, so a lesson points at the
+		// list first and the button appears under the spotlight.
+		Targets: []string{"artifact.list", "artifact.approval.rules"},
 	},
 	{
 		Route: "/knowledge", Title: "Хранилище знаний",
@@ -83,7 +90,7 @@ var learningPageHighlights = []pageHighlight{
 		Targets: []string{"page.experience"},
 	},
 	{
-		Route: "/supervisor", Title: "Супервайзер",
+		Route: "/dashboard?tab=supervisor", Title: "Супервайзер",
 		About:   "Очередь проблем: упавшие раны, аномалии, конфликты знаний. Готовит рекомендации, но не применяет их без человека.",
 		Targets: []string{"page.supervisor"},
 	},

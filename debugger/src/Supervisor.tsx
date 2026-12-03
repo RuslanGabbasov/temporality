@@ -1024,8 +1024,11 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
             })()}
           </section>
 
-          {/* Waves A1+A2: triage verdicts collapsed into same-root clusters. */}
-          <section>
+          {/* Waves A1+A2: triage verdicts collapsed into same-root clusters.
+              Carries the page.supervisor learning target: the dashboard's
+              supervisor tab renders THESE panels, not the /supervisor page,
+              so the mentor's highlight must resolve here too. */}
+          <section data-learn="page.supervisor">
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.4rem' }}>
               <h3 style={{ fontSize: '0.85rem', margin: 0 }}>{t('supervisor.problems_title')}</h3>
               <label className="toolbar-select">

@@ -600,7 +600,11 @@ var learningLessons = []LearningLesson{
 		Steps: []LearningStep{
 			{Type: StepExplain, Title: "Зачем reviewer", Text: "Reviewer — отдельный агент, который проверяет результат по критериям приёмки. Исполнитель и проверяющий — разные агенты."},
 			{Type: StepNavigate, Title: "Открываем агентов", Route: "/agent-config", Text: "Страница агентов."},
-			{Type: StepHighlight, Title: "Reviewer", TargetID: "agent.roles.reviewer", Text: "Вот где задаётся reviewer: цели и критерии проверки."},
+			// The list is always mounted; a reviewer card exists only once such an
+			// agent does — point at the list, let the user pick or create one, and
+			// the spotlight moves onto the card when it appears.
+			{Type: StepHighlight, Title: "Найдите reviewer", TargetID: "agent.list", Text: "Reviewer — это агент в списке. Найдите карточку с review в имени или создайте нового агента кнопкой «Новый агент» — роль задаётся целью и системным промптом."},
+			{Type: StepUserAction, Title: "Откройте reviewer-агента", TargetID: "agent.roles.reviewer", Text: "Выберите карточку агента-ревьюера. Если его нет — создайте. Нажмите «Готово», когда карточка открыта.", ActionHint: "открыть или создать агента-ревьюера"},
 			{Type: StepExample, Title: "Пример", TargetID: "agent.roles.reviewer", Text: "Проверь: (1) критерии приёмки выполнены; (2) тесты прошли; (3) ничего вне задачи не изменено.", Example: "Роль reviewer создаётся как отдельный агент с ограничением modify_files=false."},
 			{Type: StepVerification, Title: "Проверяем", Text: "Проверим фактическую конфигурацию: reviewer-агент существует."},
 			{Type: StepSummary, Title: "Итог", Text: "Reviewer настроен — исполнение и проверка разделены."},
@@ -618,6 +622,9 @@ var learningLessons = []LearningLesson{
 		Steps: []LearningStep{
 			{Type: StepExplain, Title: "Как это работает", Text: "Агент с делегированием создаёт подзадачи другим агентам и собирает результаты. Ширина — сколько подзадач параллельно, глубина — сколько уровней вложенности."},
 			{Type: StepNavigate, Title: "Открываем агентов", Route: "/agent-config", Text: "Делегирование настраивается на карточке агента."},
+			// The delegation toggle lives under the agent form's Capabilities tab,
+		// which is not the tab the form opens on: lead the user there first.
+			{Type: StepUserAction, Title: "Откройте агента и вкладку «Возможности»", TargetID: "agent.list", Text: "Выберите агента в списке и перейдите на вкладку «Возможности» (Capabilities) — там живут переключатели способностей.", ActionHint: "открыть агента и вкладку «Возможности»"},
 			{Type: StepHighlight, Title: "Delegation", TargetID: "agent.delegation.configuration", Text: "Пул агентов и лимиты делегирования."},
 			{Type: StepUserAction, Title: "Попробуйте", TargetID: "agent.delegation.configuration", Text: "Включите делегирование и задайте ширину. Нажмите «Готово», когда сохраните.", ActionHint: "включить делегирование и сохранить"},
 			{Type: StepVerification, Title: "Проверяем", Text: "Проверим, что делегирование включено в конфигурации агента."},
@@ -636,8 +643,12 @@ var learningLessons = []LearningLesson{
 		Steps: []LearningStep{
 			{Type: StepExplain, Title: "Черновик → согласование → утверждён", Text: "Агент готовит документ, но утверждает его человек: круг согласования с ревьюерами и режимом all/any."},
 			{Type: StepNavigate, Title: "Открываем артефакты", Route: "/artifacts", Text: "Реестр артефактов."},
+			// «На согласование» is rendered only for a SELECTED draft/rejected
+			// artifact — it is not on the page until the user picks one. Lead
+			// through the pick; the spotlight then moves onto the button itself.
+			{Type: StepUserAction, Title: "Выберите черновик", TargetID: "artifact.list", Text: "Кнопка «На согласование» появляется у выбранного артефакта в статусе «Черновик» или «Возвращён». Выберите такой в списке — или создайте новый.", ActionHint: "выбрать черновик в списке артефактов"},
 			{Type: StepHighlight, Title: "Отправить на согласование", TargetID: "artifact.approval.rules", Text: "Здесь задаются ревьюеры и режим: все должны одобрить или достаточно одного."},
-			{Type: StepUserAction, Title: "Попробуйте", TargetID: "artifact.approval.rules", Text: "Создайте черновик и отправьте на согласование. Нажмите «Готово» после отправки.", ActionHint: "отправить артефакт на согласование"},
+			{Type: StepUserAction, Title: "Попробуйте", TargetID: "artifact.approval.rules", Text: "Отправьте артефакт на согласование. Нажмите «Готово» после отправки.", ActionHint: "отправить артефакт на согласование"},
 			{Type: StepVerification, Title: "Проверяем", Text: "Проверим, что круг согласования открыт."},
 			{Type: StepSummary, Title: "Итог", Text: "Результат утверждает человек — история согласования сохраняется."},
 		},
@@ -649,11 +660,11 @@ var learningLessons = []LearningLesson{
 		Goal:        "Видеть работу организации на одной доске и управлять ею.",
 		Description: "Доска работы показывает задачи по стадиям, проблемы и позволяет принимать результаты.",
 		Audience:    []string{"admin", "operator"},
-		Page:        "/org/work",
+		Page:        "/dashboard?tab=work",
 		FeatureID:   "work-board",
 		Steps: []LearningStep{
 			{Type: StepExplain, Title: "Что на доске", Text: "Колонки — стадии: запланировано, в работе, ожидание, ревью, завершено. Упадок в «Ревью» требует вашего решения."},
-			{Type: StepNavigate, Title: "Открываем доску", Route: "/org/work", Text: "Контроль-тауэр работы организации."},
+			{Type: StepNavigate, Title: "Открываем доску", Route: "/dashboard?tab=work", Text: "Контроль-тауэр работы организации — вкладка «Работа» дашборда."},
 			{Type: StepHighlight, Title: "Ревью", TargetID: "orgwork.column.review", Text: "Здесь собираются задачи, требующие вашего взгляда: упавшие или ожидающие проверки."},
 			{Type: StepUserAction, Title: "Попробуйте", TargetID: "orgwork.column.review", Text: "Откройте карточку в «Ревью» и примите работу кнопкой «Принять: в завершённые» — тикет не теряется, а переезжает. Нажмите «Готово» после.", ActionHint: "принять работу из ревью"},
 			{Type: StepSummary, Title: "Итог", Text: "Доска — рабочее место руководителя: от картины к трассе конкретного рана."},
@@ -904,11 +915,11 @@ var learningLessons = []LearningLesson{
 		Goal:        "Разобрать очередь супервайзера и понять, что от вас требуется.",
 		Description: "Супервайзер собирает упавшие раны, аномалии и конфликты знаний в одну очередь и готовит рекомендации.",
 		Audience:    []string{"operator", "admin"},
-		Page:        "/supervisor",
+		Page:        "/dashboard?tab=supervisor",
 		FeatureID:   "supervision",
 		Steps: []LearningStep{
 			{Type: StepExplain, Title: "Что делает супервайзер", Text: "Он смотрит на всю организацию и складывает проблемы в одну очередь: что упало, где аномалия, какие знания противоречат друг другу. Рекомендации готовит, но не применяет — решение за человеком."},
-			{Type: StepNavigate, Title: "Открываем супервайзера", Route: "/supervisor", Text: "Очередь кейсов с причинами и предложениями."},
+			{Type: StepNavigate, Title: "Открываем супервайзера", Route: "/dashboard?tab=supervisor", Text: "Очередь кейсов с причинами и предложениями — вкладка «Супервайзер» дашборда."},
 			{Type: StepHighlight, Title: "Очередь кейсов", TargetID: "page.supervisor", Text: "Каждый кейс — конкретная проблема с контекстом: что случилось и что предлагаётся сделать."},
 			{Type: StepUserAction, Title: "Разберите кейс", TargetID: "page.supervisor", Text: "Откройте любой кейс и прочитайте причину и рекомендацию. Нажмите «Готово» после.", ActionHint: "открыть кейс супервайзера"},
 			{Type: StepSummary, Title: "Итог", Text: "Супервайзер — это не автопилот, а штаб: он готовит решения, вы их принимаете."},
@@ -943,11 +954,11 @@ var learningLessons = []LearningLesson{
 		Goal:        "Видеть, что происходит в подразделениях и кто о ком знает.",
 		Description: "Активность организации — события и запуски по узлам; поток осведомленности — сигналы между агентами.",
 		Audience:    []string{"operator", "admin"},
-		Page:        "/org/activity",
+		Page:        "/dashboard?tab=activity",
 		FeatureID:   "org-operations",
 		Steps: []LearningStep{
 			{Type: StepExplain, Title: "Две призмы операций", Text: "Активность отвечает на «что происходит»: события и запуски, привязанные к подразделениям. Поток осведомленности — на «кто кого знает»: какие сигналы агенты передали друг другу и что из этого вышло."},
-			{Type: StepNavigate, Title: "Активность", Route: "/org/activity", Text: "События и активные запуски организации."},
+			{Type: StepNavigate, Title: "Активность", Route: "/dashboard?tab=activity", Text: "События и активные запуски организации — вкладка дашборда."},
 			{Type: StepHighlight, Title: "Доска активности", TargetID: "page.org-activity", Text: "Фильтры по узлам позволяют смотреть на одно подразделение изолированно."},
 			{Type: StepNavigate, Title: "Межагентные сигналы", Route: "/org/flow", Text: "Поток осведомленности: кто передал сигнал и что им стало."},
 			{Type: StepHighlight, Title: "Поток сигналов", TargetID: "page.org-flow", Text: "Здесь видно, как знания расходятся по организации — и где они застряли."},

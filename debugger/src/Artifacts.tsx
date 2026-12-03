@@ -1579,8 +1579,8 @@ export default function Artifacts({ project }: { project?: string }) {
               					)}
               				</div>
               			)}
-              <div style={{ paddingRight: '0.15rem' }}>
-                {visibleArtifacts.map((a) => (
+	              <div data-learn="artifact.list" style={{ paddingRight: '0.15rem' }}>
+	                {visibleArtifacts.map((a) => (
                   <div key={a.id} style={rowStyle(selectedId === a.id)} onClick={() => setSelectedId(a.id)}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>

@@ -88,9 +88,12 @@ export default function LessonNudge({ page }: Props) {
       // One lesson per page: first the program's pending item (the mentor's
       // order matters), then any other catalog lesson anchored to this page.
       // Catalog lessons anchor by ROUTE ("/agent-config"), the app's page is
-      // an id ("agent-config") — compare route-style.
-      const route = '/' + currentPage
-      const candidates = cache.lessons.filter((l) => l.page === route || l.page === currentPage)
+      // an id ("agent-config") — compare route-style. A dashboard tab is
+      // addressed as /dashboard?tab=… (the manager surfaces live there).
+      const base = '/' + currentPage
+      const tab = new URLSearchParams(window.location.search).get('tab')
+      const route = currentPage === 'dashboard' && tab ? `${base}?tab=${tab}` : base
+      const candidates = cache.lessons.filter((l) => l.page === route || l.page === base || l.page === currentPage)
       const next = candidates.find((l) => !dismissed(l.id) && !cache!.done.has(l.id))
       if (next) {
         setLesson(next)

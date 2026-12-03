@@ -71,12 +71,12 @@ var learningTargetCatalog = map[string]learningTarget{
 	"plan.execution.strategy": {
 		ID: "plan.execution.strategy", Title: "Plan execution",
 		Description: "A plan runs its task DAG across agents: order comes from dependencies, parallel width is bounded, review gates can be inserted between tasks.",
-		Page:        "/org/work", DocsLink: "docs/agent-delegation.html", FeatureID: "plans",
+		Page:        "/dashboard?tab=work", DocsLink: "docs/agent-delegation.html", FeatureID: "plans",
 	},
 	"supervisor.settings": {
 		ID: "supervisor.settings", Title: "Supervisor",
 		Description: "The supervisor analyzes failed runs, anomalies and knowledge conflicts and prepares recommendations — it never applies them without a human decision.",
-		Page:        "/supervisor", DocsLink: "docs/observability.html", FeatureID: "supervision",
+		Page:        "/dashboard?tab=supervisor", DocsLink: "docs/observability.html", FeatureID: "supervision",
 	},
 }
 
