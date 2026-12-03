@@ -137,6 +137,7 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
       key={task.id}
       task={task}
       projects={projects}
+      defaultProjectID={filters.project || undefined}
       today={today}
       autoExpand={expandTaskID === task.id}
       onExpandChange={onExpandChange}

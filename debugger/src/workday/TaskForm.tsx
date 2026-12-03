@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  Add, Ai, Calendar, ChevronDown, ChevronUp, Close, Folder, Link, Renew, Tag, Time,
+  Add, Ai, ArrowDownRight, ArrowUpRight, Calendar, ChevronDown, ChevronUp, Close, Copy, Folder, Link, Renew, Tag, Time,
   TrashCan, UserMultiple,
 } from '@carbon/icons-react'
 import {
   addWorkTaskDependency, addWorkTaskParticipant, createWorkTask, deleteWorkTask,
-  removeWorkTaskDependency, removeWorkTaskParticipant, updateWorkTask,
+  removeWorkTaskDependency, removeWorkTaskParticipant, updateWorkTask, whoami,
   workTask, workTaskEvents, DEADLINE_TYPES, WORK_TASK_PRIORITIES,
   type DeadlineType, type WorkTask, type WorkTaskDependency, type WorkTaskEvent,
   type WorkTaskInput, type WorkTaskParticipant, type WorkTaskPatch, type WorkTaskPriority,
@@ -13,28 +13,84 @@ import {
 import { workspaceApi } from '../workspaceApi'
 import { useConfirm } from '../ConfirmDialog'
 import { useI18n } from '../i18n'
-import { formatHM, normalizeDeadlineType, normalizePriority } from './helpers'
-import { inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
+import { formatHM, normalizeDeadlineType, normalizePriority, todayKey } from './helpers'
 import { eventActor, taskEventText } from './taskEvents'
 import DateInput from './DateInput'
+import EstimateInput from './EstimateInput'
+import RangePicker from './RangePicker'
+import TaskDescriptionEditor from './TaskDescriptionEditor'
 import SagaField from './SagaField'
 import TagEditor from './TagEditor'
 import TaskPicker from './TaskPicker'
 import ParticipantSuggestions from './ParticipantSuggestions'
 import Delegate from './Delegate'
 import { describeDay, type ParsedDraft } from './smartInput'
-import { todayKey } from './helpers'
+import Popover, { MenuRow } from './Popover'
+import { iconButtonStyle, inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
 
 // TaskForm — the task card of creation AND editing, one layout for both
-// («не мешанина из контролов»): a hero (title + description), the four field
-// tiles (Срок / Оценка / Проект / Теги), the Участники / Связи pair, a single
-// «Дополнительно» drawer for everything contextual and the action footer.
-// Create mode additionally carries the smart-input provenance card
-// («Что мы определили») and the draft badge; edit mode carries the live
-// participants/dependencies/history the old inline editor owned.
+// («не мешанина из контролов»): a hero (big title + a quiet Notion-like
+// markdown description), two field tiles (Срок с оценкой / Теги), the
+// Участники / Контекст (проект + сага) pair, a single «Дополнительно»
+// drawer for everything contextual (range-picker schedule, expectation,
+// dependency table, history) and the action footer. Create mode additionally
+// carries the smart-input provenance card («Что мы определили») and the
+// draft badge; edit mode carries the live participants/dependencies the old
+// inline editor owned.
 
 const PARTICIPANT_ROLES = ['owner', 'contributor', 'reviewer', 'stakeholder', 'requester']
 const DEPENDENCY_KINDS = ['blocks', 'depends_on', 'related', 'duplicate']
+
+// The dependency kind shows as an icon at the left edge of every row — the
+// arrow direction reads the relation (up = blocks it, down = depends on it).
+const DEP_KIND_ICONS: Record<string, ReactNode> = {
+  blocks: <ArrowUpRight size={13} />,
+  depends_on: <ArrowDownRight size={13} />,
+  related: <Link size={13} />,
+  duplicate: <Copy size={13} />,
+}
+
+/** The kind picker: an icon button opening a short menu; the current kind is
+ *  highlighted. Used by every dependency row and by the add-row. */
+function DepKindButton({ kind, onPick, testId }: {
+  kind: string
+  onPick: (kind: string) => void
+  testId?: string
+}) {
+  const { t } = useI18n()
+  return (
+    <Popover
+      testId={testId ? `${testId}-menu` : undefined}
+      trigger={(props) => (
+        <button
+          {...props}
+          type="button"
+          data-testid={testId}
+          title={t(`workday.dep_${kind}`)}
+          aria-label={t('workday.form_dep_kind')}
+          style={{ ...iconButtonStyle, color: 'var(--tm-teal, #4fbdba)', display: 'inline-flex' }}
+        >
+          {DEP_KIND_ICONS[kind]}
+        </button>
+      )}
+    >
+      {(close) => (
+        <>
+          {DEPENDENCY_KINDS.map((k) => (
+            <MenuRow
+              key={k}
+              testId={testId ? `${testId}-${k}` : undefined}
+              onClick={() => { onPick(k); close() }}
+            >
+              <span style={{ color: k === kind ? 'var(--tm-teal, #4fbdba)' : 'var(--tm-text-3)', display: 'inline-flex' }}>{DEP_KIND_ICONS[k]}</span>
+              <span style={k === kind ? { fontWeight: 600 } : undefined}>{t(`workday.dep_${k}`)}</span>
+            </MenuRow>
+          ))}
+        </>
+      )}
+    </Popover>
+  )
+}
 
 interface FormDraft {
   title: string
@@ -67,7 +123,9 @@ export interface TaskFormValues extends FormDraft {
 
 /** The exact save mapping both modes share: the UTC clock contract for the
  *  schedule (the timeline is laid out in UTC — helpers.timelineSlot) and the
- *  18:00Z deadline convention. */
+ *  18:00Z deadline convention. An empty owner is omitted, not sent: on
+ *  create the server then defaults to the caller (an explicit "" is a 422),
+ *  on edit it means «keep the current owner». */
 export function taskPatchOf(values: TaskFormValues): WorkTaskPatch {
   const expectation = values.expected_result || values.expected_at || values.next_event || values.blocker
     ? { expected_result: values.expected_result, expected_at: values.expected_at, next_event: values.next_event, blocker: values.blocker }
@@ -82,7 +140,7 @@ export function taskPatchOf(values: TaskFormValues): WorkTaskPatch {
     estimated_minutes: values.estimated_minutes > 0 ? values.estimated_minutes : null,
     project_id: values.project_id,
     saga_id: values.saga_id,
-    owner_id: values.owner_id,
+    ...(values.owner_id ? { owner_id: values.owner_id } : {}),
     priority: values.priority,
     expectation,
     tags: values.tags,
@@ -90,7 +148,7 @@ export function taskPatchOf(values: TaskFormValues): WorkTaskPatch {
 }
 
 export default function TaskForm({
-  mode, task, projects, initial, suggestions,
+  mode, task, projects, initial, suggestions, defaultProjectID,
   onCreated, onSaved, onDeleted, onCancel, onClose, onInbox,
 }: {
   mode: 'create' | 'edit'
@@ -99,6 +157,9 @@ export default function TaskForm({
   projects: { id: string; name: string }[]
   /** Create mode: prefilled values (the QuickAdd smart line hands its parse over). */
   initial?: Partial<TaskFormValues>
+  /** The list's project filter — a new task lands in the project the user is
+   *  already looking at, and a task without a project inherits it on edit. */
+  defaultProjectID?: string
   /** Create mode: the smart-input parse behind «Что мы определили». */
   suggestions?: ParsedDraft
   onCreated?: (task: WorkTask) => void
@@ -115,27 +176,33 @@ export default function TaskForm({
   const mountedAt = useRef(Date.now())
   const [age, setAge] = useState(0)
 
-  const [draft, setDraft] = useState<FormDraft>(() => ({
-    ...emptyDraft,
-    ...(task ? {
-      title: task.title,
-      description: task.description ?? '',
-      deadline: (task.deadline ?? '').slice(0, 10),
-      deadline_type: normalizeDeadlineType(task.deadline_type),
-      estimated_minutes: task.estimated_minutes ?? 0,
-      project_id: task.project_id ?? '',
-      saga_id: task.saga_id ?? '',
-      owner_id: task.owner_id ?? '',
-      priority: normalizePriority(task.priority),
-      scheduled_start: task.scheduled_start ? task.scheduled_start.slice(0, 16) : '',
-      scheduled_end: task.scheduled_end ? task.scheduled_end.slice(0, 16) : '',
-      expected_result: task.expectation?.expected_result ?? '',
-      expected_at: task.expectation?.expected_at ?? '',
-      next_event: task.expectation?.next_event ?? '',
-      blocker: task.expectation?.blocker ?? '',
-    } : {}),
-    ...(initial ?? {}),
-  }))
+  const [draft, setDraft] = useState<FormDraft>(() => {
+    const base: FormDraft = {
+      ...emptyDraft,
+      ...(task ? {
+        title: task.title,
+        description: task.description ?? '',
+        deadline: (task.deadline ?? '').slice(0, 10),
+        deadline_type: normalizeDeadlineType(task.deadline_type),
+        estimated_minutes: task.estimated_minutes ?? 0,
+        project_id: task.project_id ?? '',
+        saga_id: task.saga_id ?? '',
+        owner_id: task.owner_id ?? '',
+        priority: normalizePriority(task.priority),
+        scheduled_start: task.scheduled_start ? task.scheduled_start.slice(0, 16) : '',
+        scheduled_end: task.scheduled_end ? task.scheduled_end.slice(0, 16) : '',
+        expected_result: task.expectation?.expected_result ?? '',
+        expected_at: task.expectation?.expected_at ?? '',
+        next_event: task.expectation?.next_event ?? '',
+        blocker: task.expectation?.blocker ?? '',
+      } : {}),
+      ...(initial ?? {}),
+    }
+    // The context defaults to where the user already is (the list's project
+    // filter) — only when the task doesn't carry one of its own.
+    if (!base.project_id && defaultProjectID) base.project_id = defaultProjectID
+    return base
+  })
   const [tags, setTags] = useState<string[]>(() => [...(task?.tags ?? []), ...(initial?.tags ?? [])])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -152,9 +219,24 @@ export default function TaskForm({
   const [newUserID, setNewUserID] = useState('')
   const [newRole, setNewRole] = useState('contributor')
   const [queued, setQueued] = useState<WorkTaskParticipant[]>([])
-  const [depTaskID, setDepTaskID] = useState('')
   const [depKind, setDepKind] = useState('depends_on')
   const [showHistory, setShowHistory] = useState(false)
+  // The expectation block stays folded until it holds something — «ожидается,
+  // когда, следующее событие, блокирует» reads as noise until it is the
+  // user's job to fill it.
+  const [expOpen, setExpOpen] = useState(() =>
+    !!(task?.expectation?.expected_result || task?.expectation?.expected_at || task?.expectation?.next_event || task?.expectation?.blocker)
+  )
+  // The description editor is uncontrolled; the counter remounts it when the
+  // draft is wiped («Очистить»). Title auto-grows with its content.
+  const [descReset, setDescReset] = useState(0)
+  const titleRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    const el = titleRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [draft.title])
 
   // The draft badge («Черновик · 1 мин») — create mode only, ticks with the
   // form's age so the card reads as a living draft, not a frozen dialog.
@@ -189,6 +271,21 @@ export default function TaskForm({
       .catch(() => {})
     return () => { alive = false }
   }, [])
+
+  // Create mode: the owner defaults to the caller — the server does exactly
+  // that when owner_id is omitted, and the select then shows the truth
+  // instead of an empty pick.
+  useEffect(() => {
+    if (mode !== 'create') return
+    let alive = true
+    whoami()
+      .then((me) => {
+        if (!alive || !me.user_id) return
+        setDraft((prev) => (prev.owner_id ? prev : { ...prev, owner_id: me.user_id as string }))
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [mode])
 
   const set = <K extends keyof FormDraft>(key: K, value: FormDraft[K]) => setDraft((prev) => ({ ...prev, [key]: value }))
 
@@ -262,10 +359,6 @@ export default function TaskForm({
     </div>
   )
 
-  const estimatePreview = values.estimated_minutes > 0 && (
-    <span style={mutedStyle}>≈ {formatHM(values.estimated_minutes)}</span>
-  )
-
   return (
     <div
       data-testid={mode === 'edit' ? 'task-detail' : 'task-form'}
@@ -296,67 +389,58 @@ export default function TaskForm({
         )}
       </div>
 
-      {/* Hero: the task itself — big title, quiet description, the ✨ accent. */}
+      {/* Hero: the task itself — big self-growing title, a quiet Notion-like
+          markdown description, the ✨ accent. */}
       <div style={{ border: '1px solid var(--tm-border)', borderRadius: 12, background: 'var(--tm-raised)', padding: '0.75rem 0.95rem', display: 'flex', flexDirection: 'column', gap: '0.45rem', position: 'relative' }}>
         <textarea
+          ref={titleRef}
           data-testid="task-form-title"
           value={draft.title}
           onChange={(e) => set('title', e.target.value)}
-          rows={2}
+          rows={1}
           placeholder={t('workday.form_title_ph')}
           aria-label={t('workday.field_title')}
-          style={{ ...inputStyle, border: 'none', background: 'transparent', padding: 0, fontSize: '1.12rem', fontWeight: 650, lineHeight: 1.35, resize: 'vertical', color: 'var(--tm-text)' }}
+          style={{ ...inputStyle, border: 'none', background: 'transparent', padding: 0, fontSize: '1.12rem', fontWeight: 650, lineHeight: 1.35, resize: 'none', overflow: 'hidden', color: 'var(--tm-text)' }}
         />
-        <textarea
-          data-testid="task-form-description"
-          value={draft.description}
-          onChange={(e) => set('description', e.target.value)}
-          rows={2}
-          placeholder={t('workday.form_description_ph')}
-          aria-label={t('workday.detail_description')}
-          style={{ ...inputStyle, border: 'none', background: 'transparent', padding: 0, fontSize: '0.86rem', color: 'var(--tm-text-2)', resize: 'vertical' }}
+        <TaskDescriptionEditor
+          key={descReset}
+          markdown={draft.description}
+          onChange={(description) => set('description', description)}
+          testId="task-form-description"
+          ariaLabel={t('workday.detail_description')}
         />
         <span title={t('workday.form_ai_hint')} style={{ position: 'absolute', top: '0.65rem', right: '0.65rem', color: 'var(--tm-text-3)', display: 'inline-flex' }}>
           <Ai size={16} />
         </span>
       </div>
 
-      {/* The four field tiles — one row, icon + label + control per tile. */}
+      {/* The field tiles — one row: Срок (with the estimate), Теги. */}
       <div data-testid="task-form-fields" style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
         {fieldTile(
           <Calendar size={14} />, t('workday.field_deadline'),
-          <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <DateInput value={draft.deadline} onChange={(deadline) => set('deadline', deadline)} ariaLabel={t('workday.field_deadline')} testId="detail-deadline" />
-            <select
-              value={draft.deadline_type}
-              onChange={(e) => set('deadline_type', e.target.value as DeadlineType)}
-              style={tinyInputStyle}
-              aria-label={t('workday.field_deadline')}
-            >
-              {DEADLINE_TYPES.map((d) => <option key={d} value={d}>{t(`workday.deadline_type_${d}`)}</option>)}
-            </select>
+          <span style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+            <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <DateInput value={draft.deadline} onChange={(deadline) => set('deadline', deadline)} ariaLabel={t('workday.field_deadline')} testId="detail-deadline" />
+              <select
+                value={draft.deadline_type}
+                onChange={(e) => set('deadline_type', e.target.value as DeadlineType)}
+                style={tinyInputStyle}
+                aria-label={t('workday.field_deadline')}
+              >
+                {DEADLINE_TYPES.map((d) => <option key={d} value={d}>{t(`workday.deadline_type_${d}`)}</option>)}
+              </select>
+            </span>
+            <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
+              <span style={{ ...mutedStyle, fontSize: '0.72rem' }}>{t('workday.field_estimate')}</span>
+              <EstimateInput
+                minutes={values.estimated_minutes}
+                onChangeMinutes={(estimated_minutes) => set('estimated_minutes', estimated_minutes)}
+                testId="detail-estimate"
+                ariaLabel={t('workday.detail_estimate')}
+              />
+            </span>
           </span>,
           'form-field-deadline',
-        )}
-        {fieldTile(
-          <Time size={14} />, t('workday.detail_estimate'),
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-            <input
-              type="number" min={0} step={5} value={values.estimated_minutes}
-              onChange={(e) => set('estimated_minutes', Number(e.target.value))}
-              style={{ ...tinyInputStyle, width: '5.5rem' }} aria-label={t('workday.detail_estimate')}
-            />
-            {estimatePreview}
-          </span>,
-          'form-field-estimate',
-        )}
-        {fieldTile(
-          <Folder size={14} />, t('workday.field_project'),
-          <select value={draft.project_id} onChange={(e) => set('project_id', e.target.value)} style={{ ...tinyInputStyle, width: '100%' }} aria-label={t('workday.field_project')}>
-            <option value="">{t('workday.filter_project_all')}</option>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>,
-          'form-field-project',
         )}
         {fieldTile(
           <Tag size={14} />, t('workday.field_tags'),
@@ -371,8 +455,9 @@ export default function TaskForm({
         )}
       </div>
 
-      {/* Участники | Связи — the people and the saga link. */}
-      <div data-testid="task-form-relations" style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
+      {/* Участники | Контекст — the people, and the project + saga the task
+          belongs to (the project moved here from the tiles). */}
+      <div data-testid="task-form-context" style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
         {panelCard(
           t('workday.detail_participants'), <UserMultiple size={15} />,
           <>
@@ -427,12 +512,22 @@ export default function TaskForm({
           'form-card-participants',
         )}
         {panelCard(
-          t('workday.form_relations'), <Link size={15} />,
+          t('workday.form_context'), <Folder size={15} />,
           <>
+            <select
+              data-testid="detail-project"
+              value={draft.project_id}
+              onChange={(e) => set('project_id', e.target.value)}
+              style={{ ...tinyInputStyle, width: '100%' }}
+              aria-label={t('workday.field_project')}
+            >
+              <option value="">{t('workday.filter_project_all')}</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
             <SagaField value={draft.saga_id} project={draft.project_id} onChange={(saga_id) => set('saga_id', saga_id)} style={{ width: '100%' }} testId="detail-saga" />
-            {!draft.project_id && <div style={{ ...mutedStyle, fontSize: '0.72rem' }}>{t('workday.form_relations_hint')}</div>}
+            <div style={{ ...mutedStyle, fontSize: '0.72rem' }}>{t('workday.form_context_hint')}</div>
           </>,
-          'form-card-relations',
+          'form-card-context',
         )}
       </div>
 
@@ -472,45 +567,111 @@ export default function TaskForm({
               </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
                 {t('workday.detail_schedule')}
-                <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
-                  <DateInput withTime value={draft.scheduled_start} onChange={(scheduled_start) => set('scheduled_start', scheduled_start)} ariaLabel={t('workday.plan_start')} testId="detail-scheduled-start" />
-                  <span style={mutedStyle}>–</span>
-                  <DateInput withTime value={draft.scheduled_end} onChange={(scheduled_end) => set('scheduled_end', scheduled_end)} ariaLabel={t('workday.detail_schedule_end')} testId="detail-scheduled-end" />
-                </span>
+                <RangePicker
+                  start={draft.scheduled_start}
+                  end={draft.scheduled_end}
+                  onChange={(scheduled_start, scheduled_end) => { set('scheduled_start', scheduled_start); set('scheduled_end', scheduled_end) }}
+                  testId="detail-schedule-range"
+                  ariaLabel={t('workday.detail_schedule')}
+                />
               </label>
             </div>
 
-            {/* Expectation (§3.4) — what we wait for and what blocks it. */}
-            <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
-              {([
-                [t('workday.expect_result'), 'expected_result', null],
-                [t('workday.expect_at'), 'expected_at', 'detail-expected-at'],
-                [t('workday.expect_next'), 'next_event', null],
-                [t('workday.expect_blocker'), 'blocker', null],
-              ] as const).map(([label, key, testId]) => (
-                <label key={key} style={{ flex: '1 1 12rem', display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
-                  {label}
-                  {key === 'expected_at' ? (
-                    <DateInput
-                      withTime value={draft.expected_at.slice(0, 16)}
-                      onChange={(expected_at) => set('expected_at', expected_at ? new Date(`${expected_at}:00Z`).toISOString() : '')}
-                      ariaLabel={label} testId={testId ?? 'detail-expected-at'}
-                    />
-                  ) : (
-                    <input value={draft[key]} onChange={(e) => set(key, e.target.value)} style={inputStyle} />
-                  )}
-                </label>
-              ))}
+            {/* Expectation (§3.4) — folded until it holds something: one quiet
+                line when empty, a labelled grid when the user asks for it. */}
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <span style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{t('workday.detail_expectation')}</span>
+                <span style={{ ...mutedStyle, fontSize: '0.72rem' }}>{t('workday.form_expect_hint')}</span>
+              </div>
+              {expOpen ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.3rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.55rem' }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
+                      {t('workday.form_expect_result')}
+                      <input
+                        value={draft.expected_result}
+                        onChange={(e) => set('expected_result', e.target.value)}
+                        placeholder={t('workday.form_expect_result_ph')}
+                        style={inputStyle}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
+                      {t('workday.form_expect_signal')}
+                      <input
+                        value={draft.next_event}
+                        onChange={(e) => set('next_event', e.target.value)}
+                        placeholder={t('workday.form_expect_signal_ph')}
+                        style={inputStyle}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
+                      {t('workday.form_expect_when')}
+                      <DateInput
+                        withTime value={draft.expected_at.slice(0, 16)}
+                        onChange={(expected_at) => set('expected_at', expected_at ? new Date(`${expected_at}:00Z`).toISOString() : '')}
+                        ariaLabel={t('workday.form_expect_when')} testId="detail-expected-at"
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
+                      {t('workday.form_expect_blocker')}
+                      <input
+                        value={draft.blocker}
+                        onChange={(e) => set('blocker', e.target.value)}
+                        placeholder={t('workday.form_expect_blocker_ph')}
+                        style={inputStyle}
+                      />
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="expectation-collapse"
+                    onClick={() => setExpOpen(false)}
+                    style={{ ...linkStyle, color: 'var(--tm-text-3)', alignSelf: 'flex-start' }}
+                  >
+                    {t('workday.form_expect_collapse')}
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginTop: '0.3rem' }}>
+                  <span style={mutedStyle}>{t('workday.form_expect_empty')}</span>
+                  <button
+                    type="button"
+                    data-testid="expectation-add"
+                    onClick={() => setExpOpen(true)}
+                    style={linkStyle}
+                  >
+                    {t('workday.form_expect_add')}
+                  </button>
+                </div>
+              )}
             </div>
 
             {mode === 'edit' && task && (
               <>
                 <div>
                   <div style={{ ...mutedStyle, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.25rem' }}>{t('workday.detail_dependencies')}</div>
+                  {/* A borderless table: each row is [kind icon] [title] [✕];
+                      filling the add-row is how the next link appears. */}
                   {dependencies.map((d) => (
-                    <div key={`${d.linked_task_id}:${d.kind}`} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.12rem 0' }}>
-                      <span>{d.title || d.linked_task_id}</span>
-                      <span style={mutedStyle}>{t(`workday.dep_${d.kind}`)}</span>
+                    <div key={`${d.linked_task_id}:${d.kind}`} data-testid="dep-row" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.12rem 0' }}>
+                      <DepKindButton
+                        kind={d.kind}
+                        testId={`dep-kind-${d.linked_task_id}`}
+                        onPick={(k) => {
+                          if (!task || k === d.kind) return
+                          // A kind change is remove + add — the API owns no
+                          // patch for the link itself.
+                          void (async () => {
+                            await removeWorkTaskDependency(task.id, d.linked_task_id, d.kind).catch(() => {})
+                            await addWorkTaskDependency(task.id, { linked_task_id: d.linked_task_id, kind: k }).catch(() => {})
+                            reload()
+                          })()
+                        }}
+                      />
+                      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={d.title || d.linked_task_id}>
+                        {d.title || d.linked_task_id}
+                      </span>
                       <button
                         type="button"
                         title={t('action.delete')}
@@ -521,19 +682,20 @@ export default function TaskForm({
                       </button>
                     </div>
                   ))}
-                  <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', marginTop: '0.25rem', flexWrap: 'wrap' }}>
-                    <TaskPicker value={depTaskID} onChange={setDepTaskID} excludeID={task.id} style={{ ...tinyInputStyle, maxWidth: '12rem' }} />
-                    <select value={depKind} onChange={(e) => setDepKind(e.target.value)} style={tinyInputStyle}>
-                      {DEPENDENCY_KINDS.map((k) => <option key={k} value={k}>{t(`workday.dep_${k}`)}</option>)}
-                    </select>
-                    <button
-                      type="button"
-                      disabled={!depTaskID}
-                      onClick={() => void addWorkTaskDependency(task.id, { linked_task_id: depTaskID, kind: depKind }).then(() => { setDepTaskID(''); reload() }).catch(() => {})}
-                      style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-                    >
-                      <Add size={13} /> {t('workday.detail_dependency_add')}
-                    </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.12rem 0', marginTop: '0.1rem' }}>
+                    <DepKindButton kind={depKind} testId="dep-kind-new" onPick={setDepKind} />
+                    {/* Stays on the placeholder: a pick adds the row and the
+                        select is back at «добавить связь…» for the next one. */}
+                    <TaskPicker
+                      value=""
+                      onChange={(id) => {
+                        if (!task || !id) return
+                        void addWorkTaskDependency(task.id, { linked_task_id: id, kind: depKind }).then(() => { reload() }).catch(() => {})
+                      }}
+                      excludeID={task.id}
+                      placeholder={t('workday.form_dep_add_ph')}
+                      style={{ ...tinyInputStyle, flex: 1, minWidth: 0 }}
+                    />
                   </div>
                 </div>
 
@@ -670,7 +832,7 @@ export default function TaskForm({
             <button
               type="button"
               data-testid="task-form-clear"
-              onClick={() => { setDraft({ ...emptyDraft }); setTags([]); setDrops(new Set()) }}
+              onClick={() => { setDraft({ ...emptyDraft, project_id: defaultProjectID ?? '' }); setTags([]); setDrops(new Set()); setDescReset((v) => v + 1) }}
               style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: 'var(--tm-text-2)' }}
             >
               <Renew size={13} /> {t('workday.form_clear')}

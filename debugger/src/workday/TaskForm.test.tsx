@@ -2,19 +2,28 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import TaskForm from './TaskForm'
+import TaskForm, { taskPatchOf } from './TaskForm'
 import { I18nProvider } from '../i18n'
-import { createWorkTask } from '../kernelApi'
+import { addWorkTaskDependency, createWorkTask, removeWorkTaskDependency } from '../kernelApi'
 import type { ParsedDraft } from './smartInput'
 
-// The task card of creation («Создание задачи») per the product mock: the hero
-// (title + description), the four field tiles, the Участники / Связи pair, the
-// «Дополнительно» drawer, the «Что мы определили» provenance chips and the
-// Очистить / Отмена / Добавить задачу footer.
+// The task card of creation («Создание задачи») per the product mock: the
+// hero (big title + the markdown description), two field tiles (Срок with the
+// estimate / Теги), the Участники / Контекст pair, the «Дополнительно» drawer
+// (range picker, expectation, dependencies), the «Что мы определили»
+// provenance chips and the Очистить / Отмена / Добавить задачу footer.
 
 vi.mock('../kernelApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../kernelApi')>()
-  return { ...actual, createWorkTask: vi.fn(), updateWorkTask: vi.fn(), deleteWorkTask: vi.fn() }
+  return {
+    ...actual,
+    createWorkTask: vi.fn(),
+    updateWorkTask: vi.fn(),
+    deleteWorkTask: vi.fn(),
+    addWorkTaskDependency: vi.fn(async () => ({ dependency: {} })),
+    removeWorkTaskDependency: vi.fn(async () => ({ removed: true })),
+    whoami: vi.fn(async () => ({ subject: 'me', role: 'user', projects: [], auth_enabled: false, user_id: 'me-1' })),
+  }
 })
 vi.mock('../workspaceApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspaceApi')>()
@@ -63,7 +72,19 @@ async function mountCreate() {
   await settle()
 }
 
+async function typeInto(input: HTMLInputElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    setValue.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await settle()
+}
+
 beforeAll(() => {
+  class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
+  ;(window as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 })
 
@@ -74,23 +95,33 @@ afterEach(() => {
 })
 
 describe('TaskForm create card', () => {
-  it('renders the mock structure: hero, four field tiles, relations pair, drawer and footer', async () => {
+  it('renders the mock structure: hero, two field tiles, participants+context pair, drawer and footer', async () => {
     await mountCreate()
     const form = container.querySelector('[data-testid="task-form"]') as HTMLElement
     expect(form).toBeTruthy()
     expect(form.textContent).toContain('Create task')
 
-    // The hero: a big title input and the quiet description.
+    // The hero: a big title input and the markdown description editor.
     expect(form.querySelector('[data-testid="task-form-title"]')).toBeTruthy()
-    expect(form.querySelector('[data-testid="task-form-description"]')).toBeTruthy()
+    const description = form.querySelector('[data-testid="task-form-description"]') as HTMLElement
+    expect(description).toBeTruthy()
+    expect(description.querySelector('.mdxeditor')).toBeTruthy()
 
-    // The four field tiles share one row.
+    // Two field tiles: Срок (with the estimate inside) and Теги.
     const fields = form.querySelector('[data-testid="task-form-fields"]') as HTMLElement
-    expect([...fields.children]).toHaveLength(4)
+    expect([...fields.children]).toHaveLength(2)
+    expect(fields.textContent).toContain('Deadline')
+    expect(fields.querySelector('[data-testid="detail-deadline"]')).toBeTruthy()
+    expect(fields.querySelector('[data-testid="detail-estimate"]')).toBeTruthy()
+    expect(fields.textContent).toContain('Tags')
 
-    // Участники | Связи pair.
-    const relations = form.querySelector('[data-testid="task-form-relations"]') as HTMLElement
-    expect([...relations.children]).toHaveLength(2)
+    // Участники | Контекст (проект + сага) pair.
+    const context = form.querySelector('[data-testid="task-form-context"]') as HTMLElement
+    expect([...context.children]).toHaveLength(2)
+    expect(context.textContent).toContain('Participants')
+    expect(context.textContent).toContain('Context')
+    expect(context.querySelector('[data-testid="detail-project"]')).toBeTruthy()
+    expect(context.querySelector('[data-testid="detail-saga"]')).toBeTruthy()
 
     // «Дополнительно» starts folded…
     const more = form.querySelector('[data-testid="task-form-more"]') as HTMLButtonElement
@@ -102,6 +133,61 @@ describe('TaskForm create card', () => {
     expect(form.querySelector('[data-testid="task-form-inbox"]')).toBeTruthy()
     const submit = form.querySelector('[data-testid="task-form-submit"]') as HTMLButtonElement
     expect(submit.textContent).toContain('Add task')
+  })
+
+  it('the estimate field reads what a human types and previews «≈ h:mm»', async () => {
+    await mountCreate()
+    const estimate = container.querySelector('[data-testid="detail-estimate"]') as HTMLInputElement
+    expect(estimate.tagName).toBe('INPUT')
+    expect(estimate.type).toBe('text') // not the spinner number input
+    // initial 120 min renders the canonical human form + the quiet preview.
+    expect(estimate.value).toBe('2ч')
+    expect(container.textContent).toContain('≈ 2:00')
+
+    await typeInto(estimate, '1ч 30м')
+    expect(container.textContent).toContain('≈ 1:30')
+  })
+
+  it('the expectation block folds to one quiet line until asked for', async () => {
+    await mountCreate()
+    const more = container.querySelector('[data-testid="task-form-more"]') as HTMLButtonElement
+    await act(async () => { more.click() })
+    await settle()
+
+    // Folded: a quiet line + «set one», no raw fields.
+    expect(container.querySelector('[data-testid="expectation-add"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="detail-expected-at"]')).toBeNull()
+
+    await act(async () => { (container.querySelector('[data-testid="expectation-add"]') as HTMLButtonElement).click() })
+    await settle()
+    expect(container.querySelector('[data-testid="detail-expected-at"]')).toBeTruthy()
+    expect(container.textContent).toContain('Waiting for')
+    expect(container.textContent).toContain('Signal')
+    expect(container.textContent).toContain('What blocks it')
+  })
+
+  it('the schedule is one range picker: two clicks lay out a range', async () => {
+    await mountCreate()
+    const more = container.querySelector('[data-testid="task-form-more"]') as HTMLButtonElement
+    await act(async () => { more.click() })
+    await settle()
+
+    const trigger = container.querySelector('[data-testid="detail-schedule-range"]') as HTMLButtonElement
+    expect(trigger).toBeTruthy()
+    expect(trigger.textContent).toContain('pick a range')
+    await act(async () => { trigger.click() })
+    await settle()
+
+    const panel = container.querySelector('[data-testid="detail-schedule-range-panel"]') as HTMLElement
+    expect(panel).toBeTruthy()
+    await act(async () => { (panel.querySelector('[data-testid="range-day-2026-12-05"]') as HTMLButtonElement).click() })
+    await settle()
+    // The start is set, the end stays open — the chip shows it.
+    expect((container.querySelector('[data-testid="detail-schedule-range"]') as HTMLElement).textContent).toContain('Dec 5 09:00 – …')
+
+    await act(async () => { (container.querySelector('[data-testid="range-day-2026-12-07"]') as HTMLButtonElement).click() })
+    await settle()
+    expect((container.querySelector('[data-testid="detail-schedule-range"]') as HTMLElement).textContent).toContain('Dec 5 09:00 – Dec 7 10:00')
   })
 
   it('shows «Что мы определили» chips and dropping one clears the field', async () => {
@@ -135,6 +221,19 @@ describe('TaskForm create card', () => {
       project_id: 'p1',
       estimated_minutes: 120,
       deadline: '2026-12-05T18:00:00Z',
+      // The owner defaults to the caller — the select shows «me» and the
+      // payload carries the id (an explicit "" is a server 422).
+      owner_id: 'me-1',
     }))
+  })
+
+  it('taskPatchOf omits an empty owner_id — the server then defaults to the caller', () => {
+    const base = {
+      title: 't', description: '', deadline: '', deadline_type: 'none' as const, estimated_minutes: 0,
+      project_id: '', saga_id: '', owner_id: '', priority: 'medium' as const,
+      scheduled_start: '', scheduled_end: '', expected_result: '', expected_at: '', next_event: '', blocker: '', tags: [],
+    }
+    expect('owner_id' in taskPatchOf(base)).toBe(false)
+    expect(taskPatchOf({ ...base, owner_id: 'u2' }).owner_id).toBe('u2')
   })
 })

@@ -14,9 +14,12 @@ import { checkboxStyle, rowCompactStyle, rowTitleStyle } from './styles'
 // deep links expand it via autoExpand. The quick-op selects and buttons that
 // used to sit on every row live in the menu now.
 
-export default function TaskCard({ task, projects, today, onUpdated, onDeleted, autoExpand, onExpandChange }: {
+export default function TaskCard({ task, projects, defaultProjectID, today, onUpdated, onDeleted, autoExpand, onExpandChange }: {
   task: WorkTask
   projects: { id: string; name: string }[]
+  /** The list's project filter — passed down so the editor's Контекст
+   *  defaults to the project the user is looking at. */
+  defaultProjectID?: string
   today: string
   onUpdated: (task: WorkTask) => void
   onDeleted: (id: string) => void
@@ -86,7 +89,7 @@ export default function TaskCard({ task, projects, today, onUpdated, onDeleted, 
       {error && <div style={{ color: 'var(--tm-danger)', fontSize: '0.74rem', padding: '0.1rem 0 0.25rem 1.6rem' }}>{error}</div>}
 
       {expanded && (
-        <TaskDetail task={task} projects={projects} onUpdated={onUpdated} onDeleted={onDeleted} onClose={() => setExpanded(false)} />
+        <TaskDetail task={task} projects={projects} defaultProjectID={defaultProjectID} onUpdated={onUpdated} onDeleted={onDeleted} onClose={() => setExpanded(false)} />
       )}
     </div>
   )

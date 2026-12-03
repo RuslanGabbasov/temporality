@@ -4008,6 +4008,74 @@ button.header-nav-link {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// Task description editor (MDXEditor, toolbar-less): the same semantic
+// token mapping as the artifact editor, but a compact borderless variant —
+// the hero of the task card, not a document pane. Transparent surfaces,
+// description-sized typography, no minimum height.
+// ═══════════════════════════════════════════════════════════════
+.task-md-editor .mdxeditor {
+  background: transparent;
+  color: var(--tm-text);
+  font-size: 0.86rem;
+  --basePageBg: transparent;
+  --baseBase: var(--tm-raised);
+  --baseBgSubtle: var(--tm-raised);
+  --baseBg: var(--tm-raised);
+  --baseBgHover: var(--tm-elevated);
+  --baseBgActive: var(--tm-elevated);
+  --baseLine: var(--tm-border);
+  --baseBorder: var(--tm-border);
+  --baseBorderHover: var(--tm-text-4);
+  --baseSolid: var(--tm-text-3);
+  --baseSolidHover: var(--tm-text-2);
+  --baseText: var(--tm-text);
+  --baseTextContrast: var(--tm-text);
+  --accentBase: var(--tm-teal);
+  --accentBgSubtle: var(--tm-raised);
+  --accentBg: var(--tm-elevated);
+  --accentBgHover: var(--tm-raised);
+  --accentBgActive: var(--tm-raised);
+  --accentLine: var(--tm-teal);
+  --accentBorder: var(--tm-teal);
+  --accentBorderHover: var(--tm-teal);
+  --accentSolid: var(--tm-teal);
+  --accentSolidHover: var(--tm-teal);
+  --accentText: var(--tm-teal);
+  --accentTextContrast: var(--tm-white);
+  --admonitionTipBg: var(--tm-raised);
+  --admonitionTipBorder: var(--tm-teal);
+  --admonitionInfoBg: var(--tm-raised);
+  --admonitionInfoBorder: var(--tm-success);
+  --admonitionCautionBg: var(--tm-raised);
+  --admonitionCautionBorder: var(--tm-amber);
+  --admonitionDangerBg: var(--tm-raised);
+  --admonitionDangerBorder: var(--tm-danger);
+  --admonitionNoteBg: var(--tm-raised);
+  --admonitionNoteBorder: var(--tm-border);
+  --error-color: var(--tm-danger);
+}
+.task-md-editor .mdxeditor [data-editor-container] {
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+}
+// Description typography: the same scale the old textarea had, headings
+// only slightly larger — the field stays quiet until used.
+.task-md-editor .mdxeditor h1 { font-size: 1.02rem; }
+.task-md-editor .mdxeditor h2, .task-md-editor .mdxeditor h3 { font-size: 0.92rem; }
+.task-md-editor .mdxeditor h4, .task-md-editor .mdxeditor h5, .task-md-editor .mdxeditor h6 { font-size: 0.86rem; }
+.task-md-editor .mdxeditor code {
+  font-family: var(--tm-font-mono, monospace);
+  font-size: 0.8em;
+  border-radius: 4px;
+  padding: 0.08em 0.3em;
+}
+.task-md-editor .mdxeditor .cm-editor {
+  border-radius: 6px;
+  font-size: 0.78rem;
+}
+
+// ═══════════════════════════════════════════════════════════════
 // Fragment review highlights: annotated ranges in the rendered body carry
 // a persistent <mark> tinted by verdict kind (amber=comment/change,
 // green=approve, red=reject), so the document itself shows what reviewers

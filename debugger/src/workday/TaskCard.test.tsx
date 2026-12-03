@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import TaskCard from './TaskCard'
 import { I18nProvider } from '../i18n'
 import type { WorkTask } from '../kernelApi'
-import { listSagas, updateWorkTask, workTask, workTaskEvents } from '../kernelApi'
+import { listSagas, updateWorkTask, addWorkTaskDependency, removeWorkTaskDependency, workTask, workTaskEvents, workTasks, type WorkTaskDependency } from '../kernelApi'
 import { workspaceApi } from '../workspaceApi'
 
 // TaskCard (ТЗ §12.3): quick ops patch inline — no edit page. The expanded
@@ -20,6 +20,8 @@ vi.mock('../kernelApi', async (importOriginal) => {
     workTaskEvents: vi.fn(async () => ({ events: [] })),
     workTasks: vi.fn(async () => ({ tasks: [], total: 0 })),
     deleteWorkTask: vi.fn(async () => ({ deleted: true })),
+    addWorkTaskDependency: vi.fn(async () => ({ dependency: {} })),
+    removeWorkTaskDependency: vi.fn(async () => ({ removed: true })),
     listSagas: vi.fn(async (project: string) => ({ project, sagas: [{ saga_id: 'saga-intake-1', title: 'Intake Refactoring', goal: 'убрать дубли' }] })),
   }
 })
@@ -77,8 +79,8 @@ async function settle() {
   }
 }
 
-async function mountCard(task: WorkTask) {
-  vi.mocked(workTask).mockResolvedValue({ task, participants: [], dependencies: [] })
+async function mountCard(task: WorkTask, dependencies: WorkTaskDependency[] = []) {
+  vi.mocked(workTask).mockResolvedValue({ task, participants: [], dependencies })
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -114,6 +116,9 @@ async function typeInto(input: HTMLInputElement, value: string) {
 beforeAll(() => {
   class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
   ;(window as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub
+  // React 19 + createRoot outside a testing-library setup: without this flag
+  // every popover/async update spams an act(...) warning.
+  ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   // Pin the UI culture: DateInput formats follow the locale (en → DD/MM/YYYY).
   localStorage.setItem('temporality_locale', 'en')
 })
@@ -258,20 +263,23 @@ describe('TaskDetail compact layout', () => {
     return container.querySelector('[data-testid="task-detail"]') as HTMLElement
   }
 
-  it('the four field tiles (Срок / Оценка / Проект / Теги) share one row; Участники and Связи share the next', async () => {
+  it('the field tiles (Срок with the estimate / Теги) share one row; Участники and Контекст share the next', async () => {
     const detail = await openDetail()
     const fields = detail.querySelector('[data-testid="task-form-fields"]') as HTMLElement
     const tiles = [...fields.children].map((d) => d.textContent ?? '')
-    expect(tiles.length).toBe(4)
+    expect(tiles.length).toBe(2)
     expect(tiles[0]).toContain('Deadline')
-    expect(tiles[1]).toContain('Estimate')
-    expect(tiles[2]).toContain('Project')
-    expect(tiles[3]).toContain('Tags')
-    const relations = detail.querySelector('[data-testid="task-form-relations"]') as HTMLElement
-    const cards = [...relations.children].map((d) => d.textContent ?? '')
+    // The estimate lives inside the Срок tile now.
+    expect(tiles[0]).toContain('Estimate')
+    expect(tiles[0]).toContain('1:30')
+    expect(tiles[1]).toContain('Tags')
+    const context = detail.querySelector('[data-testid="task-form-context"]') as HTMLElement
+    const cards = [...context.children].map((d) => d.textContent ?? '')
     expect(cards.length).toBe(2)
     expect(cards[0]).toContain('Participants')
-    expect(cards[1]).toContain('Relations')
+    expect(cards[1]).toContain('Context')
+    // The project select moved into Контекст (проект + сага).
+    expect(context.querySelector('[data-testid="detail-project"]')).toBeTruthy()
   })
 
   it('the estimate shows a «≈ h:mm» preview next to the minutes', async () => {
@@ -306,5 +314,44 @@ describe('TaskDetail compact layout', () => {
     const button = detail.querySelector('[data-testid="detail-deadline-picker"]') as HTMLButtonElement
     expect(button).toBeTruthy()
     expect(button.getAttribute('title')).toBe('Pick from the calendar')
+  })
+
+  it('the dependency table shows the kind icon per row and adds from the bottom row', async () => {
+    vi.mocked(workTasks).mockResolvedValue({ tasks: [makeTask({ id: 'task-3', title: 'Третья' })], total: 1 })
+    await mountCard(makeTask(), [{ linked_task_id: 'task-2', kind: 'blocks', title: 'Другая задача' }])
+    const titleButton = [...container.querySelectorAll('button')]
+      .find((b) => (b.textContent ?? '').includes('Разобрать производительность'))!
+    await act(async () => { titleButton.click() })
+    await settle()
+    const detail = container.querySelector('[data-testid="task-detail"]') as HTMLElement
+    const more = detail.querySelector('[data-testid="task-form-more"]') as HTMLButtonElement
+    await act(async () => { more.click() })
+    await settle()
+
+    // The existing link is one borderless row with the kind icon on the left.
+    const rows = [...detail.querySelectorAll('[data-testid="dep-row"]')]
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('Другая задача')
+    const kindButton = rows[0].querySelector('[data-testid="dep-kind-task-2"]') as HTMLButtonElement
+    expect(kindButton.getAttribute('title')).toBe('blocks')
+
+    // The icon opens the kind menu; picking another kind rewrites the link.
+    await act(async () => { kindButton.click() })
+    await settle()
+    const related = detail.querySelector('[data-testid="dep-kind-task-2-related"]') as HTMLButtonElement
+    expect(related).toBeTruthy()
+    await act(async () => { related.click() })
+    await settle()
+    expect(vi.mocked(removeWorkTaskDependency)).toHaveBeenCalledWith('task-1', 'task-2', 'blocks')
+    expect(vi.mocked(addWorkTaskDependency)).toHaveBeenCalledWith('task-1', { linked_task_id: 'task-2', kind: 'related' })
+
+    // The bottom row stays on its placeholder: picking a task adds the link
+    // and the select is immediately ready for the next one.
+    const addSelect = [...detail.querySelectorAll('select')]
+      .find((s) => s.options[0]?.text === 'add a dependency…') as HTMLSelectElement
+    expect(addSelect).toBeTruthy()
+    await setSelect(addSelect, 'task-3')
+    expect(vi.mocked(addWorkTaskDependency)).toHaveBeenCalledWith('task-1', { linked_task_id: 'task-3', kind: 'depends_on' })
+    expect(addSelect.value).toBe('')
   })
 })
