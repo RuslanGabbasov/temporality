@@ -4036,6 +4036,7 @@ export const ru: Record<string, string> = {
     'workday.field_status': 'Статус',
     'workday.field_priority': 'Приоритет',
     'workday.field_deadline': 'Срок',
+    'workday.field_deadline_priority': 'Срок и приоритет',
     'workday.field_deadline_type': 'Тип срока',
     'workday.task_settings': 'Настройки задачи',
     'workday.show_more_n': 'Ещё {{n}}',

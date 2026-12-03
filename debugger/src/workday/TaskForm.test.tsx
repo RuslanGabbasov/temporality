@@ -8,10 +8,12 @@ import { addWorkTaskDependency, createWorkTask, removeWorkTaskDependency } from 
 import type { ParsedDraft } from './smartInput'
 
 // The task card of creation («Создание задачи») per the product mock: the
-// hero (big title + the markdown description), two field tiles (Срок with the
-// estimate / Теги), the Участники / Контекст pair, the «Дополнительно» drawer
-// (range picker, expectation, dependencies), the «Что мы определили»
-// provenance chips and the Очистить / Отмена / Добавить задачу footer.
+// hero (big title + the markdown description), two field tiles (Срок и
+// приоритет / Теги), the Участники (with the pinned Ответственный = owner_id;
+// the participants add-row no longer offers the owner role) / Контекст pair,
+// the «Дополнительно» drawer (range picker, expectation, dependencies), the
+// «Что мы определили» provenance chips and the Очистить / Отмена / Добавить
+// задачу footer.
 
 vi.mock('../kernelApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../kernelApi')>()
@@ -112,19 +114,23 @@ describe('TaskForm create card', () => {
     expect(description).toBeTruthy()
     expect(description.querySelector('.mdxeditor')).toBeTruthy()
 
-    // Two field tiles: Срок (with the estimate inside) and Теги.
+    // Two field tiles: Срок и приоритет (deadline + estimate + priority
+    // inside) and Теги.
     const fields = form.querySelector('[data-testid="task-form-fields"]') as HTMLElement
     expect([...fields.children]).toHaveLength(2)
     expect(fields.textContent).toContain('Deadline')
     expect(fields.querySelector('[data-testid="detail-deadline"]')).toBeTruthy()
     expect(fields.querySelector('[data-testid="detail-estimate"]')).toBeTruthy()
+    expect(fields.querySelector('[data-testid="detail-priority"]')).toBeTruthy()
     expect(fields.textContent).toContain('Tags')
 
-    // Участники | Контекст (проект + сага) pair.
+    // Участники | Контекст (проект + сага) pair; the pinned Ответственный row
+    // lives inside Участники (owner_id — the single source of truth).
     const context = form.querySelector('[data-testid="task-form-context"]') as HTMLElement
     expect([...context.children]).toHaveLength(2)
     expect(context.textContent).toContain('Participants')
     expect(context.textContent).toContain('Context')
+    expect(context.querySelector('[data-testid="form-owner"]')).toBeTruthy()
     expect(context.querySelector('[data-testid="detail-project"]')).toBeTruthy()
     expect(context.querySelector('[data-testid="detail-saga"]')).toBeTruthy()
 

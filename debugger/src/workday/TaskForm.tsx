@@ -32,8 +32,10 @@ import { iconButtonStyle, inputStyle, linkStyle, mutedStyle, tinyInputStyle } fr
 
 // TaskForm — the task card of creation AND editing, one layout for both
 // («не мешанина из контролов»): a hero (big title + a quiet Notion-like
-// markdown description), two field tiles (Срок с оценкой / Теги), the
-// Участники / Контекст (проект + сага) pair, a single «Дополнительно»
+// markdown description), two field tiles (Срок и приоритет / Теги), the
+// Участники (с закреплённым «Ответственным» — owner_id, единственный источник
+// правды; роль owner в списке участников дублирует его и больше не
+// предлагается) / Контекст (проект + сага) pair, a single «Дополнительно»
 // drawer for everything contextual (range-picker schedule, expectation,
 // dependency table, history) and the action footer. Create mode additionally
 // carries the smart-input provenance card («Что мы определили») and the
@@ -483,7 +485,7 @@ export default function TaskForm({
       {/* The field tiles — one row: Срок (with the estimate), Теги. */}
       <div data-testid="task-form-fields" style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
         {fieldTile(
-          <Calendar size={14} />, t('workday.field_deadline'),
+          <Calendar size={14} />, t('workday.field_deadline_priority'),
           <span style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
             <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <DeadlineKindButton
@@ -502,14 +504,28 @@ export default function TaskForm({
                 ariaLabel={t('workday.field_deadline')} testId="detail-deadline"
               />
             </span>
-            <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
-              <span style={{ ...mutedStyle, fontSize: '0.72rem' }}>{t('workday.field_estimate')}</span>
-              <EstimateInput
-                minutes={values.estimated_minutes}
-                onChangeMinutes={(estimated_minutes) => set('estimated_minutes', estimated_minutes)}
-                testId="detail-estimate"
-                ariaLabel={t('workday.detail_estimate')}
-              />
+            <span style={{ display: 'inline-flex', gap: '0.55rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
+                <span style={{ ...mutedStyle, fontSize: '0.72rem' }}>{t('workday.field_estimate')}</span>
+                <EstimateInput
+                  minutes={values.estimated_minutes}
+                  onChangeMinutes={(estimated_minutes) => set('estimated_minutes', estimated_minutes)}
+                  testId="detail-estimate"
+                  ariaLabel={t('workday.detail_estimate')}
+                />
+              </span>
+              <span style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
+                <span style={{ ...mutedStyle, fontSize: '0.72rem' }}>{t('workday.field_priority')}</span>
+                <select
+                  data-testid="detail-priority"
+                  aria-label={t('workday.field_priority')}
+                  value={draft.priority}
+                  onChange={(e) => set('priority', e.target.value as WorkTaskPriority)}
+                  style={tinyInputStyle}
+                >
+                  {WORK_TASK_PRIORITIES.map((p) => <option key={p} value={p}>{t(`workday.priority_${p}`)}</option>)}
+                </select>
+              </span>
             </span>
           </span>,
           'form-field-deadline',
@@ -533,7 +549,37 @@ export default function TaskForm({
         {panelCard(
           t('workday.detail_participants'), <UserMultiple size={15} />,
           <>
-            {(mode === 'edit' ? participants : queued).map((p) => (
+            {/* Ответственный — the pinned first row: the task's owner_id is the
+                single source of truth for responsibility. Participant rows with
+                the owner role are the same person recorded twice (the
+                participants API never changes the owner field), so they are
+                hidden here and the add-row no longer offers the role. */}
+            <div data-testid="form-owner-row" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              {users.length > 0 ? (
+                <select
+                  data-testid="form-owner"
+                  aria-label={t('workday.detail_owner')}
+                  value={draft.owner_id}
+                  onChange={(e) => set('owner_id', e.target.value)}
+                  style={tinyInputStyle}
+                >
+                  {(users.some((u) => u.id === draft.owner_id) || !draft.owner_id ? users : [...users, { id: draft.owner_id, name: task?.owner_name || draft.owner_id }]).map((u) => (
+                    <option key={u.id} value={u.id}>{u.name || u.id}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  data-testid="form-owner"
+                  aria-label={t('workday.detail_owner')}
+                  value={draft.owner_id}
+                  onChange={(e) => set('owner_id', e.target.value)}
+                  placeholder={task?.owner_name || task?.owner_id || ''}
+                  style={{ ...tinyInputStyle, minWidth: '10rem' }}
+                />
+              )}
+              <span style={mutedStyle}>{t('workday.role_owner')}</span>
+            </div>
+            {(mode === 'edit' ? participants : queued).filter((p) => p.role !== 'owner').map((p) => (
               <div key={`${p.user_id}:${p.role}`} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <span style={{ border: '1px solid var(--tm-border)', borderRadius: 999, padding: '0.12rem 0.55rem', fontSize: '0.78rem' }}>{p.name || p.user_id}</span>
                 <button
@@ -559,7 +605,7 @@ export default function TaskForm({
                 {users.map((u) => <option key={u.id} value={u.id}>{u.name || u.id}</option>)}
               </select>
               <select value={newRole} onChange={(e) => setNewRole(e.target.value)} style={tinyInputStyle}>
-                {PARTICIPANT_ROLES.map((r) => <option key={r} value={r}>{t(`workday.role_${r}`)}</option>)}
+                {PARTICIPANT_ROLES.filter((r) => r !== 'owner').map((r) => <option key={r} value={r}>{t(`workday.role_${r}`)}</option>)}
               </select>
               <button
                 type="button"
@@ -619,24 +665,6 @@ export default function TaskForm({
         {moreOpen && (
           <div data-testid="task-form-more-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', padding: '0.15rem 0.75rem 0.75rem' }}>
             <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
-                {t('workday.field_priority')}
-                <select value={draft.priority} onChange={(e) => set('priority', e.target.value as WorkTaskPriority)} style={tinyInputStyle}>
-                  {WORK_TASK_PRIORITIES.map((p) => <option key={p} value={p}>{t(`workday.priority_${p}`)}</option>)}
-                </select>
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
-                {t('workday.detail_owner')}
-                {users.length > 0 ? (
-                  <select value={draft.owner_id} onChange={(e) => set('owner_id', e.target.value)} style={tinyInputStyle}>
-                    {(users.some((u) => u.id === draft.owner_id) || !draft.owner_id ? users : [...users, { id: draft.owner_id, name: task?.owner_name || draft.owner_id }]).map((u) => (
-                      <option key={u.id} value={u.id}>{u.name || u.id}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input value={draft.owner_id} onChange={(e) => set('owner_id', e.target.value)} placeholder={task?.owner_name || task?.owner_id || ''} style={inputStyle} />
-                )}
-              </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
                 {t('workday.detail_schedule')}
                 <RangePicker
