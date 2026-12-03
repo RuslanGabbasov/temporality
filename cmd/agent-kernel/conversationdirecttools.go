@@ -1,0 +1,563 @@
+package main
+
+// Lightweight tools tier for direct conversation turns
+// (docs/conversational-runtime.md §6.6 «Lightweight Tools»): fast read-only
+// lookups served in the direct turn itself — no AgentRun, no Temporal
+// workflow, no sandbox container. Without it a direct answer to «где сервис
+// ходит за карточкой пользователя» is either a fabrication or a wall of
+// guesswork: honesty without data is still useless (инцидент 2026-12-03,
+// вопрос про superapp/IUserBase).
+//
+// The budget is the design constraint (§25.2: lightweight tools p95 ≤ 5s):
+// at most two tool rounds, a hard wall-clock cap on the whole tool phase,
+// and a per-lookup timeout. When the budget is spent the model must answer
+// from what the lookups already returned — never keep the user waiting.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/temporality-project/temporality/kernel/llm"
+	kernelagent "github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+const (
+	// directToolBudget bounds the whole tool phase of a direct turn. The
+	// final answer generation rides outside the budget: the SLA governs how
+	// long the user waits for data, not the prose over it.
+	directToolBudget = 4 * time.Second
+	// directToolTimeout is one lookup's ceiling; a slow source must not eat
+	// the whole phase budget on its own.
+	directToolTimeout = 2 * time.Second
+	// directToolRounds caps how many model rounds may carry tool calls
+	// (search, then read what the search found). Three model calls in the
+	// worst case is the most «very fast» allows.
+	directToolRounds = 2
+	// directToolResultCap keeps one lookup's answer small enough that the
+	// next model round stays cheap.
+	directToolResultCap = 4000
+	// directReadCap bounds one file read.
+	directReadCap = 16 * 1024
+	// directSearchMaxFile skips files over this size (binaries and build
+	// artifacts live here).
+	directSearchMaxFile = 1 << 20
+	// directSearchMatchCap bounds the total matches; directSearchPerFileCap
+	// keeps one noisy file from eating the whole budget.
+	directSearchMatchCap   = 40
+	directSearchPerFileCap = 4
+	// directSearchLineCap bounds one shown line.
+	directSearchLineCap = 240
+)
+
+// directToolBudgetNudge closes the tool phase: the model must answer from
+// what it already gathered instead of stalling or inventing.
+const directToolBudgetNudge = "Tool budget is exhausted. Answer now using only what the tool results above already contain. If that is not enough to answer properly, say exactly what is missing and suggest sending a task — do not guess."
+
+// directTool is one whitelisted lookup of the lightweight tier: an OpenAI
+// tool schema plus a runner that executes locally against kernel state —
+// read-only by construction, so no approval, no journal, no sandbox.
+type directTool struct {
+	def llm.ToolDef
+	run func(ctx context.Context, args map[string]any) (string, error)
+}
+
+// directToolDeps wires the lookups. Nil workspace functions mean the
+// workspace tool is not advertised (no sandbox root, no project).
+type directToolDeps struct {
+	knowledgeSearch func(ctx context.Context, query string) (string, error)
+	workspaceSearch func(ctx context.Context, pattern, glob string) (string, error)
+	workspaceRead   func(ctx context.Context, path string) (string, error)
+	taskStatus      func(ctx context.Context) (string, error)
+}
+
+func buildDirectTools(deps directToolDeps) []directTool {
+	tools := make([]directTool, 0, 4)
+	if deps.knowledgeSearch != nil {
+		tools = append(tools, directTool{
+			def: llm.ToolDef{
+				Name:        "knowledge_search",
+				Description: "Search the project knowledge base: confirmed facts, decisions, policies, lessons. Returns matching propositions with their current state.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"query": map[string]any{"type": "string", "description": "What to look for, in the user's wording or better"},
+					},
+					"required": []string{"query"},
+				},
+			},
+			run: func(ctx context.Context, args map[string]any) (string, error) {
+				query := directToolArgString(args, "query")
+				if query == "" {
+					return "", errors.New("query is required")
+				}
+				return deps.knowledgeSearch(ctx, query)
+			},
+		})
+	}
+	if deps.workspaceSearch != nil {
+		tools = append(tools, directTool{
+			def: llm.ToolDef{
+				Name:        "workspace_search",
+				Description: "Regex search over text files of the project workspace (code, docs, configs). Returns file:line matches. Skips .git, node_modules, vendor, binaries and files over 1 MB.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"pattern": map[string]any{"type": "string", "description": "Regular expression (Go syntax); invalid regexes are searched literally"},
+						"glob":    map[string]any{"type": "string", "description": "Optional filename filter, e.g. *.go or docs/*.md"},
+					},
+					"required": []string{"pattern"},
+				},
+			},
+			run: func(ctx context.Context, args map[string]any) (string, error) {
+				pattern := directToolArgString(args, "pattern")
+				if pattern == "" {
+					return "", errors.New("pattern is required")
+				}
+				return deps.workspaceSearch(ctx, pattern, directToolArgString(args, "glob"))
+			},
+		})
+	}
+	if deps.workspaceRead != nil {
+		tools = append(tools, directTool{
+			def: llm.ToolDef{
+				Name:        "workspace_read",
+				Description: "Read a text file from the project workspace. The path is relative to the workspace root (a leading /workspace/ is tolerated). A directory path lists its entries instead. Files over 1 MB are refused; longer files are cut at 16 KB.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"path": map[string]any{"type": "string", "description": "File path relative to the workspace root, e.g. src/services/user.ts"},
+					},
+					"required": []string{"path"},
+				},
+			},
+			run: func(ctx context.Context, args map[string]any) (string, error) {
+				path := directToolArgString(args, "path")
+				if path == "" {
+					return "", errors.New("path is required")
+				}
+				return deps.workspaceRead(ctx, path)
+			},
+		})
+	}
+	if deps.taskStatus != nil {
+		tools = append(tools, directTool{
+			def: llm.ToolDef{
+				Name:        "task_status",
+				Description: "List the tasks of this conversation with titles and statuses (including completed and failed), newest first.",
+				Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+			},
+			run: func(ctx context.Context, args map[string]any) (string, error) {
+				return deps.taskStatus(ctx)
+			},
+		})
+	}
+	return tools
+}
+
+func directToolArgString(args map[string]any, key string) string {
+	value, _ := args[key].(string)
+	return strings.TrimSpace(value)
+}
+
+// execute runs one lookup under the per-tool timeout and returns a
+// model-facing text. Errors come back as text too: the model reads them and
+// adapts (different query, different file) instead of the turn dying.
+func (t directTool) execute(ctx context.Context, call llm.ToolCall) string {
+	if call.ArgsError != "" {
+		return "error: tool arguments did not parse: " + call.ArgsError
+	}
+	toolCtx, cancel := context.WithTimeout(ctx, directToolTimeout)
+	defer cancel()
+	result, err := t.run(toolCtx, call.Args)
+	if err != nil {
+		if toolCtx.Err() != nil {
+			return "error: the lookup timed out — answer without it or with less data"
+		}
+		return "error: " + err.Error()
+	}
+	return capDirectToolResult(result)
+}
+
+func executeDirectTool(ctx context.Context, tools []directTool, call llm.ToolCall) string {
+	for i := range tools {
+		if tools[i].def.Name == call.Name {
+			return tools[i].execute(ctx, call)
+		}
+	}
+	names := make([]string, 0, len(tools))
+	for i := range tools {
+		names = append(names, tools[i].def.Name)
+	}
+	return "error: unknown tool " + call.Name + "; available: " + strings.Join(names, ", ")
+}
+
+func capDirectToolResult(result string) string {
+	runes := []rune(strings.TrimSpace(result))
+	if len(runes) <= directToolResultCap {
+		return string(runes)
+	}
+	return string(runes[:directToolResultCap]) + "\n…(result truncated)"
+}
+
+// resolveConversationTurnAnswerWithTools runs the direct-turn model loop with
+// the lightweight tier: model rounds may carry tool calls, the lookups
+// execute locally, and the phase budget converts into a demand to answer
+// from what was gathered. Without tools it degrades to the plain turn
+// (including the tool-markup nudge for models that mimic runs they saw in
+// history).
+func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversationTurnModelCall, request kernelagent.ModelRequest, tools []directTool) (string, error) {
+	if len(tools) == 0 {
+		return resolveConversationTurnAnswer(ctx, call, request)
+	}
+	deadline := time.Now().Add(directToolBudget)
+	defs := make([]llm.ToolDef, 0, len(tools))
+	for i := range tools {
+		defs = append(defs, tools[i].def)
+	}
+	messages := request.Messages
+	usedTools := false
+	for round := 0; round <= directToolRounds; round++ {
+		req := request
+		req.Messages = messages
+		last := round == directToolRounds || !time.Now().Before(deadline)
+		if last {
+			// The phase is over: no tool schema, one explicit demand to
+			// answer from the gathered data.
+			req.Tools = nil
+			if usedTools {
+				req.Messages = append(append(make([]llm.Message, 0, len(messages)+1), messages...),
+					llm.Message{Role: "user", Content: directToolBudgetNudge})
+			}
+			completion, err := call(ctx, req)
+			if err != nil {
+				return "", err
+			}
+			if answer := strings.TrimSpace(completion.Content); answer != "" {
+				return answer, nil
+			}
+			return conversationToolMarkupFallback, nil
+		}
+		req.Tools = defs
+		completion, err := call(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		if answer := strings.TrimSpace(completion.Content); answer != "" && len(completion.ToolCalls) == 0 {
+			return answer, nil
+		}
+		if len(completion.ToolCalls) == 0 {
+			// Content with tool calls kept flowing above; reaching here with
+			// neither means the model stalled — fail the turn like the plain
+			// path does.
+			return "", errors.New("lead agent returned an empty response")
+		}
+		usedTools = true
+		messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content, ToolCalls: completion.ToolCalls})
+		for _, toolCall := range completion.ToolCalls {
+			messages = append(messages, llm.Message{Role: "tool", ToolCallID: toolCall.ID, Content: executeDirectTool(ctx, tools, toolCall)})
+		}
+	}
+	return conversationToolMarkupFallback, nil
+}
+
+// directToolPromptLine tells the model what it can do this turn — the
+// wording pins the honesty contract: read-only, fast, no started-work claims.
+func directToolPromptLine(tools []directTool) string {
+	names := make([]string, 0, len(tools))
+	for i := range tools {
+		names = append(names, tools[i].def.Name)
+	}
+	return "Fast read-only tools are available for this turn: " + strings.Join(names, ", ") + ". When the answer needs facts you do not already know, call them BEFORE answering and base the answer on their results; batch independent lookups into one round. They can only read: no writes, no commands, no task or run starts. Keep the turn fast — a couple of lookups is usually enough."
+}
+
+// buildConversationDirectTools wires the tier for one conversation. No
+// project in the conversation means no knowledge scope and no workspace —
+// the tier stays off and the plain honest direct prompt serves the turn.
+func buildConversationDirectTools(activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, projectID string) []directTool {
+	if projectID == "" {
+		return nil
+	}
+	deps := directToolDeps{
+		knowledgeSearch: func(ctx context.Context, query string) (string, error) {
+			hints, err := activities.KnowledgeHints(ctx, kernelagent.HintRequest{
+				Project: projectID, RunID: "conversation-lightweight", TaskID: conversation.ID,
+				ActorID: conversation.OwnerID, Query: query, Trigger: "conversation.lightweight",
+			})
+			if err != nil {
+				return "", err
+			}
+			return formatDirectKnowledgeHints(hints), nil
+		},
+		taskStatus: func(ctx context.Context) (string, error) {
+			tasks, err := store.ListConversationTasks(ctx, conversation.ID)
+			if err != nil {
+				return "", err
+			}
+			return formatConversationTaskStatus(tasks, func(ctx context.Context, taskID string) (string, error) {
+				task, err := store.GetTask(ctx, taskID)
+				if err != nil {
+					return "", err
+				}
+				return task.Title, nil
+			}), nil
+		},
+	}
+	if root := directWorkspaceRoot(activities.Sandbox, projectID); root != "" {
+		deps.workspaceSearch = func(ctx context.Context, pattern, glob string) (string, error) {
+			return runDirectWorkspaceSearch(ctx, root, pattern, glob)
+		}
+		deps.workspaceRead = func(ctx context.Context, path string) (string, error) {
+			return runDirectWorkspaceRead(ctx, root, path)
+		}
+	}
+	return buildDirectTools(deps)
+}
+
+func formatDirectKnowledgeHints(hints []kernelagent.Hint) string {
+	if len(hints) == 0 {
+		return "no matching knowledge entries"
+	}
+	if len(hints) > 10 {
+		hints = hints[:10]
+	}
+	lines := make([]string, 0, len(hints))
+	for _, hint := range hints {
+		line := "- [" + hint.KnowledgeID + "] " + hint.Proposition
+		var extra []string
+		if hint.State != "" {
+			extra = append(extra, "state: "+hint.State)
+		}
+		if len(hint.MatchedBy) > 0 {
+			extra = append(extra, "matched by: "+strings.Join(hint.MatchedBy, ", "))
+		}
+		if len(extra) > 0 {
+			line += " (" + strings.Join(extra, ", ") + ")"
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func formatConversationTaskStatus(tasks []workspace.ConversationTask, title func(ctx context.Context, taskID string) (string, error)) string {
+	if len(tasks) == 0 {
+		return "no tasks in this conversation yet"
+	}
+	if len(tasks) > 20 {
+		tasks = tasks[:20]
+	}
+	lines := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		name := ""
+		if title != nil {
+			if fetched, err := title(context.Background(), task.TaskID); err == nil {
+				name = strings.TrimSpace(fetched)
+			}
+		}
+		if name == "" {
+			name = "(untitled)"
+		}
+		line := "- [" + task.Status + "] " + name + " (task " + task.TaskID + ")"
+		if !task.CreatedAt.IsZero() {
+			line += ", created " + task.CreatedAt.Format("2006-01-02 15:04")
+		}
+		if task.CompletedAt != nil {
+			line += ", completed " + task.CompletedAt.Format("2006-01-02 15:04")
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// directWorkspaceRoot resolves the project workspace on the host
+// (sandbox root + /projects/<project>, the same directory run_command mounts
+// at /workspace). Empty when the sandbox is off or the project has no
+// workspace yet — then the workspace tools are simply not advertised.
+func directWorkspaceRoot(sandbox kernelagent.SandboxRunner, projectID string) string {
+	if sandbox == nil || projectID == "" {
+		return ""
+	}
+	root := sandbox.SandboxRoot()
+	if root == "" {
+		return ""
+	}
+	dir := filepath.Join(root, "projects", projectID)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// directWorkspacePath resolves a model-provided path against the workspace
+// root. Symlinks are resolved before the containment check — a link pointing
+// outside the project must not turn into a read.
+func directWorkspacePath(root, rel string) (string, error) {
+	rel = strings.TrimSpace(rel)
+	rel = strings.TrimPrefix(rel, "/workspace/")
+	rel = strings.TrimPrefix(rel, "/")
+	if rel == "" {
+		return "", errors.New("path is required")
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, filepath.Clean(rel)))
+	if err != nil {
+		return "", err
+	}
+	inside, err := filepath.Rel(resolvedRoot, resolved)
+	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+		return "", errors.New("path escapes the project workspace")
+	}
+	return resolved, nil
+}
+
+const directBinaryNote = "binary file — search or read it inside a task run instead"
+
+func runDirectWorkspaceRead(ctx context.Context, root, path string) (string, error) {
+	resolved, err := directWorkspacePath(root, path)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		entries, err := os.ReadDir(resolved)
+		if err != nil {
+			return "", err
+		}
+		names := make([]string, 0, len(entries))
+		for i, entry := range entries {
+			if i == 50 {
+				names = append(names, "…(listing truncated)")
+				break
+			}
+			names = append(names, entry.Name())
+		}
+		return "directory listing:\n" + strings.Join(names, "\n"), nil
+	}
+	if info.Size() > directSearchMaxFile {
+		return "", errors.New("file is over 1 MB — read it inside a task run instead")
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		return "", err
+	}
+	peek := data
+	if len(peek) > 8192 {
+		peek = peek[:8192]
+	}
+	if bytes.IndexByte(peek, 0) >= 0 {
+		return "", errors.New(directBinaryNote)
+	}
+	runes := []rune(string(data))
+	if len(runes) > directReadCap {
+		return string(runes[:directReadCap]) + "\n…(file truncated at 16 KB — read specific ranges inside a task run)", nil
+	}
+	return string(runes), nil
+}
+
+// directSearchSkipDirs are the heavy generated/vendored trees a chat lookup
+// must never walk — they are the difference between 200 ms and 5 s.
+var directSearchSkipDirs = map[string]bool{
+	".git": true, "node_modules": true, "vendor": true, "dist": true,
+	"build": true, "target": true, "__pycache__": true, ".venv": true,
+	"venv": true, "obj": true, "bin": true, ".next": true, "coverage": true,
+}
+
+func runDirectWorkspaceSearch(ctx context.Context, root, pattern, glob string) (string, error) {
+	if strings.TrimSpace(pattern) == "" {
+		return "", errors.New("pattern is required")
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		// A literal that is not a valid regex is still worth searching.
+		re = regexp.MustCompile(regexp.QuoteMeta(pattern))
+	}
+	var matches []string
+	total := 0
+	searchErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // unreadable entries are skipped, not fatal
+		}
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
+		if entry.IsDir() {
+			name := entry.Name()
+			if path != root && (directSearchSkipDirs[name] || (strings.HasPrefix(name, ".") && name != ".")) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || info.Size() > directSearchMaxFile {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return nil
+		}
+		if glob != "" {
+			base := entry.Name()
+			if ok, _ := filepath.Match(glob, base); !ok {
+				if ok, _ := filepath.Match(glob, rel); !ok {
+					return nil
+				}
+			}
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		peek := data
+		if len(peek) > 8192 {
+			peek = peek[:8192]
+		}
+		if bytes.IndexByte(peek, 0) >= 0 {
+			return nil
+		}
+		inFile := 0
+		for lineNum, line := range strings.Split(string(data), "\n") {
+			if ctx.Err() != nil {
+				return fs.SkipAll
+			}
+			if !re.MatchString(line) {
+				continue
+			}
+			text := []rune(strings.TrimSpace(line))
+			if len(text) > directSearchLineCap {
+				text = text[:directSearchLineCap]
+			}
+			matches = append(matches, fmt.Sprintf("%s:%d: %s", rel, lineNum+1, string(text)))
+			total++
+			inFile++
+			if inFile >= directSearchPerFileCap {
+				break
+			}
+			if total >= directSearchMatchCap {
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	if len(matches) == 0 && ctx.Err() == nil && searchErr == nil {
+		return "no matches for " + pattern, nil
+	}
+	out := strings.Join(matches, "\n")
+	if ctx.Err() != nil || searchErr != nil {
+		out += "\n…(search stopped early: time or match budget)"
+	}
+	return out, nil
+}

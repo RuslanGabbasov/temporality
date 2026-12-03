@@ -634,6 +634,16 @@ RoutingContext
 - вычисления;
 - получение информации о проекте.
 
+Реализация (conversationdirecttools.go): read-only тулы прямого хода —
+`knowledge_search` (семантический поиск Знаний), `workspace_search` /
+`workspace_read` (файлы воркспейса проекта, с защитой от выхода за корень),
+`task_status` (задачи беседы). Бюджет — жёсткий: фаза тулов ≤ 4 c,
+тул-раундов ≤ 2, один тул ≤ 2 c; при исчерпании бюджета модель обязана
+отвечать из собранного (nudge), а не тянуть время. `lightweight_tools` в
+классификации нормализуется в `agent_execution` до появления полной версии
+яруса — тихое превращение в direct без инструментов порождало ложные отчёты
+о сделанном (инцидент 2026-12-03).
+
 ### Agent Execution
 
 Передача работы существующему Task Runtime.
@@ -1549,7 +1559,8 @@ Inbound Event
 - Реализовать дедупликацию.
 - Реализовать keyed concurrency.
 - Реализовать Conversation Context.
-- Реализовать lightweight response.
+- Реализовать lightweight response (прочтение: тулы прямого хода §6.6,
+ conversationdirecttools.go; полноценная деградация без AgentRun).
 
 Критерий завершения: обычный вопрос обрабатывается без создания AgentRun и Temporal workflow.
 
