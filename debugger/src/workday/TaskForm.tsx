@@ -4,8 +4,8 @@ import {
   TrashCan, UserMultiple, Warning,
 } from '@carbon/icons-react'
 import {
-  addWorkTaskDependency, addWorkTaskParticipant, createWorkTask, deleteWorkTask,
-  removeWorkTaskDependency, removeWorkTaskParticipant, updateWorkTask, whoami,
+  addWorkTaskDependency, createWorkTask, deleteWorkTask,
+  removeWorkTaskDependency, updateWorkTask, whoami,
   workTask, workTaskEvents, WORK_TASK_PRIORITIES,
   type DeadlineType, type WorkTask, type WorkTaskDependency, type WorkTaskEvent,
   type WorkTaskInput, type WorkTaskParticipant, type WorkTaskPatch, type WorkTaskPriority,
@@ -186,7 +186,7 @@ export interface TaskFormValues extends FormDraft {
  *  convention (a bare date). An empty owner is omitted, not sent: on create
  *  the server then defaults to the caller (an explicit "" is a 422), on edit
  *  it means «keep the current owner». */
-export function taskPatchOf(values: TaskFormValues, tz = 'UTC'): WorkTaskPatch {
+export function taskPatchOf(values: TaskFormValues, tz = 'UTC', participants?: { user_id: string; role: string }[]): WorkTaskPatch {
   const expectation = values.expected_result || values.expected_at || values.next_event || values.blocker
     ? { expected_result: values.expected_result, expected_at: values.expected_at, next_event: values.next_event, blocker: values.blocker }
     : null
@@ -204,6 +204,7 @@ export function taskPatchOf(values: TaskFormValues, tz = 'UTC'): WorkTaskPatch {
     priority: values.priority,
     expectation,
     tags: values.tags,
+    ...(participants ? { participants } : {}),
   }
 }
 
@@ -370,15 +371,12 @@ export default function TaskForm({
     setError('')
     try {
       if (mode === 'create') {
-        const { task: created } = await createWorkTask({ ...taskPatchOf(values, tz), title, status: 'ready' })
-        // Queued participants ride right after creation — the card collects
-        // them, the task id only exists now.
-        for (const p of queued) {
-          await addWorkTaskParticipant(created.id, { user_id: p.user_id, role: p.role }).catch(() => {})
-        }
+        // Participants ride in the same body as the task — one save, one truth
+        // (the chip row is exactly what the user sees).
+        const { task: created } = await createWorkTask({ ...taskPatchOf(values, tz, queued.map((p) => ({ user_id: p.user_id, role: p.role }))), title, status: 'ready' })
         onCreated?.(created)
       } else if (task) {
-        const { task: next } = await updateWorkTask(task.id, taskPatchOf(values, tz))
+        const { task: next } = await updateWorkTask(task.id, taskPatchOf(values, tz, participants.map((p) => ({ user_id: p.user_id, role: p.role }))))
         onSaved?.(next)
       }
     } catch (e) {
@@ -387,7 +385,7 @@ export default function TaskForm({
     } finally {
       setBusy(false)
     }
-  }, [busy, mode, onCreated, onSaved, queued, task, values])
+  }, [busy, mode, onCreated, onSaved, participants, queued, task, tz, values])
 
   const remove = useCallback(async () => {
     if (!task) return
@@ -592,8 +590,9 @@ export default function TaskForm({
                   type="button"
                   title={t('action.delete')}
                   onClick={() => {
-                    if (mode === 'edit' && task) {
-                      void removeWorkTaskParticipant(task.id, p.user_id, p.role).then(reload).catch((e) => { setError(e instanceof Error ? e.message : String(e)) })
+                    // Both modes edit the local set; «Сохранить» persists it.
+                    if (mode === 'edit') {
+                      setParticipants((prev) => prev.filter((q) => !(q.user_id === p.user_id && q.role === p.role)))
                     } else {
                       setQueued((prev) => prev.filter((q) => !(q.user_id === p.user_id && q.role === p.role)))
                     }
@@ -622,23 +621,29 @@ export default function TaskForm({
                 data-testid="form-participant-add"
                 disabled={!newUserID}
                 onClick={() => {
-                  if (mode === 'edit' && task) {
-                    setError('')
-                    void addWorkTaskParticipant(task.id, { user_id: newUserID, role: newRole })
-                      .then(() => { setNewUserID(''); reload() })
-                      .catch((e) => { setError(e instanceof Error ? e.message : String(e)) })
+                  const name = users.find((u) => u.id === newUserID)?.name || newUserID
+                  // Both modes collect locally; «Сохранить» is the single write
+                  // point — what the chip row shows is exactly what is stored.
+                  const next = { user_id: newUserID, role: newRole, name }
+                  if (mode === 'edit') {
+                    setParticipants((prev) => [...prev.filter((p) => !(p.user_id === newUserID && p.role === newRole)), next])
                   } else {
-                    const name = users.find((u) => u.id === newUserID)?.name || newUserID
-                    setQueued((prev) => [...prev.filter((q) => !(q.user_id === newUserID && q.role === newRole)), { user_id: newUserID, role: newRole, name }])
-                    setNewUserID('')
+                    setQueued((prev) => [...prev.filter((q) => !(q.user_id === newUserID && q.role === newRole)), next])
                   }
+                  setNewUserID('')
                 }}
                 style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
               >
                 <Add size={13} /> {t('workday.detail_participant_add')}
               </button>
             </div>
-            {mode === 'edit' && task && <ParticipantSuggestions taskID={task.id} onAdded={reload} />}
+            {mode === 'edit' && task && (
+              <ParticipantSuggestions
+                taskID={task.id}
+                onAdded={(row) => setParticipants((prev) => prev.some((p) => p.user_id === row.user_id && p.role === (row.role || 'contributor')) ? prev : [...prev, { user_id: row.user_id, role: row.role || 'contributor', name: row.name }])}
+                onAssignOwner={(user_id) => set('owner_id', user_id)}
+              />
+            )}
           </>,
           'form-card-participants',
         )}
@@ -996,7 +1001,7 @@ export default function TaskForm({
             </button>
             <span style={{ flex: 1 }} />
             <DelegateToggle onClick={() => setDelegateOpen(true)} />
-            <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void submit()} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+            <button type="button" data-testid="task-form-save" disabled={busy || !draft.title.trim()} onClick={() => void submit()} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
               {busy && <span className="spinner spinner-sm" />}
               {t('action.save')}
             </button>

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import TaskForm, { taskPatchOf, type TaskFormValues } from './TaskForm'
 import { I18nProvider } from '../i18n'
-import { addWorkTaskDependency, addWorkTaskParticipant, createWorkTask, removeWorkTaskDependency, workTask } from '../kernelApi'
+import { addWorkTaskDependency, addWorkTaskParticipant, createWorkTask, removeWorkTaskDependency, updateWorkTask, workTask } from '../kernelApi'
 import type { ParsedDraft } from './smartInput'
 
 // The task card of creation («Создание задачи») per the product mock: the
@@ -102,6 +102,7 @@ afterEach(() => {
   act(() => root?.unmount())
   container?.remove()
   vi.mocked(createWorkTask).mockReset()
+  vi.mocked(updateWorkTask).mockReset()
   vi.mocked(addWorkTaskParticipant).mockClear()
 })
 
@@ -284,8 +285,9 @@ describe('TaskForm create card', () => {
 
   // Regression: a participant picked in the autosuggest and confirmed with
   // «Добавить» must reach the API. The picker's blur fires before the button's
-  // click, so a self-clearing field silently swallowed the add.
-  it('a picked participant is saved: the picker feeds «Добавить», the API is called on submit', async () => {
+  // click, so a self-clearing field silently swallowed the add. Participants
+  // now ride in the SAME body as the task — one save, one truth.
+  it('a picked participant is saved: it rides in the task body on submit', async () => {
     await mountCreate()
     const user = container.querySelector('[data-testid="form-participant-user"]') as HTMLInputElement
     expect(user).toBeTruthy()
@@ -308,27 +310,27 @@ describe('TaskForm create card', () => {
     await act(async () => { add.click() })
     await settle()
 
-    // Submit: the queued participant rides right after creation.
+    // Submit: the participant is in the create body, not a separate call.
     vi.mocked(createWorkTask).mockResolvedValue({ task: { id: 't-new' } } as never)
     await act(async () => { (container.querySelector('[data-testid="task-form-submit"]') as HTMLButtonElement).click() })
     await settle()
-    expect(vi.mocked(addWorkTaskParticipant)).toHaveBeenCalledWith('t-new', expect.objectContaining({ user_id: 'u2' }))
+    expect(vi.mocked(createWorkTask)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(createWorkTask)).toHaveBeenCalledWith(expect.objectContaining({
+      participants: expect.arrayContaining([expect.objectContaining({ user_id: 'u2' })]),
+    }))
+    expect(vi.mocked(addWorkTaskParticipant)).not.toHaveBeenCalled()
   })
 
-  // Regression: in edit mode a picked participant is added right away and the
-  // card re-reads the task — the new row must appear, or the user sees nothing
-  // and concludes «не сохраняется».
-  it('edit: a picked participant is added and its row appears after reload', async () => {
-    let stored: { user_id: string; role: string; name?: string }[] = []
+  // Regression: in edit mode the picked participant is written by «Сохранить»
+  // in the same PATCH body — not by a direct call on «Добавить». The whole set
+  // travels, so the chip row is exactly what is stored.
+  it('edit: «Сохранить» sends the full participant set in the PATCH body', async () => {
     vi.mocked(workTask).mockImplementation(async () => ({
       task: { id: 't-edit' } as never,
-      participants: stored.map((p) => ({ ...p, task_id: 't-edit' })),
+      participants: [],
       dependencies: [],
     }))
-    vi.mocked(addWorkTaskParticipant).mockImplementation(async (_id, input) => {
-      stored.push({ user_id: input.user_id, role: input.role })
-      return { participant: {} } as never
-    })
+    vi.mocked(updateWorkTask).mockResolvedValue({ task: { id: 't-edit' } } as never)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -357,9 +359,16 @@ describe('TaskForm create card', () => {
     await act(async () => { add.click() })
     await settle()
 
-    expect(vi.mocked(addWorkTaskParticipant)).toHaveBeenCalledWith('t-edit', expect.objectContaining({ user_id: 'u2' }))
-    // The re-read brings the new participant and the card shows the row.
-    const card = container.querySelector('[data-testid="form-card-participants"]') as HTMLElement
-    expect(card.textContent).toContain('Мария')
+    // «Добавить» in edit collects locally — nothing is written yet.
+    expect(vi.mocked(addWorkTaskParticipant)).not.toHaveBeenCalled()
+    expect(vi.mocked(updateWorkTask)).not.toHaveBeenCalled()
+
+    // «Сохранить» is the single write point: the participant is in the body.
+    await act(async () => { (container.querySelector('[data-testid="task-form-save"]') as HTMLButtonElement).click() })
+    await settle()
+    expect(vi.mocked(updateWorkTask)).toHaveBeenCalledWith('t-edit', expect.objectContaining({
+      participants: expect.arrayContaining([expect.objectContaining({ user_id: 'u2' })]),
+    }))
+    expect(vi.mocked(addWorkTaskParticipant)).not.toHaveBeenCalled()
   })
 })

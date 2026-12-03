@@ -235,6 +235,13 @@ func registerWorkOSRoutesWith(deps workOSRoutesDeps) {
 			return
 		}
 		r.recordEvent(req.Context(), userID, task.ID, "task.created", map[string]any{"title": task.Title})
+		// Participants ride in the same save as the task (the form's chip row).
+		if in.Participants != nil {
+			if err := r.syncWorkTaskParticipants(req.Context(), userID, task.ID, *in.Participants); err != nil {
+				writeError(w, 500, err)
+				return
+			}
+		}
 		_ = r.store.RecordAccessAudit(req.Context(), userID, "work_task.created", "work_task", task.ID,
 			map[string]any{"title": task.Title})
 		names := r.userNames(req.Context())
@@ -316,6 +323,14 @@ func registerWorkOSRoutesWith(deps workOSRoutesDeps) {
 			}
 			writeError(w, 500, err)
 			return
+		}
+		// Participants ride in the same save (nil = untouched, so a PATCH that
+		// does not mention them leaves the rows alone).
+		if in.Participants != nil {
+			if err := r.syncWorkTaskParticipants(req.Context(), userID, task.ID, *in.Participants); err != nil {
+				writeError(w, 500, err)
+				return
+			}
 		}
 		for _, ev := range workTaskDiffEvents(old, task) {
 			r.recordEvent(req.Context(), userID, task.ID, ev.kind, ev.payload)
@@ -1437,7 +1452,12 @@ type workTaskInput struct {
 	SourceRefs       *[]workspace.WorkContextRef `json:"source_refs"`
 	Expectation      *workExpectationInput       `json:"expectation"`
 	Delegation       *workDelegationInput        `json:"delegation"`
-	Sort             *int                        `json:"sort"`
+	// Participants is the FULL set the save carries (create and edit alike):
+	// the form's chip row is what the user sees, so it is what gets stored.
+	// nil = untouched (a PATCH that does not speak about participants leaves
+	// them alone); an empty slice clears them.
+	Participants *[]workParticipantInput `json:"participants"`
+	Sort         *int                     `json:"sort"`
 }
 
 // workParticipantInput is one participant the user confirmed on accept
@@ -1447,6 +1467,55 @@ type workTaskInput struct {
 type workParticipantInput struct {
 	UserID string `json:"user_id"`
 	Role   string `json:"role"`
+}
+
+// syncWorkTaskParticipants makes the task's participant rows match the saved
+// set: missing ones are added, absent ones removed. The owner is not a
+// participant row (owner_id is the single source of truth, redesign §4.4), so
+// it is skipped. Errors are returned whole — a half-applied set is worse than
+// a clear refusal.
+func (r *workOSRoutes) syncWorkTaskParticipants(ctx context.Context, userID, taskID string, in []workParticipantInput) error {
+	current, err := r.store.ListWorkTaskParticipants(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	wanted := map[string]string{} // user_id → role
+	for _, p := range in {
+		id := strings.TrimSpace(p.UserID)
+		if id == "" {
+			continue
+		}
+		role := workspace.NormalizeParticipantRole(p.Role)
+		if role == "owner" {
+			role = "contributor" // the owner lives in owner_id, not here
+		}
+		wanted[id+"\x00"+role] = role
+	}
+	existing := map[string]bool{}
+	for _, p := range current {
+		existing[p.UserID+"\x00"+p.Role] = true
+	}
+	for _, p := range current {
+		key := p.UserID + "\x00" + p.Role
+		if _, keep := wanted[key]; !keep {
+			if err := r.store.RemoveWorkTaskParticipant(ctx, taskID, p.UserID, p.Role); err != nil {
+				return err
+			}
+		}
+	}
+	for key := range wanted {
+		parts := strings.SplitN(key, "\x00", 2)
+		if !existing[key] {
+			p := &workspace.WorkTaskParticipant{
+				TaskID: taskID, UserID: parts[0], Role: parts[1],
+				CreatedAt: time.Now().UTC(), CreatedBy: userID,
+			}
+			if err := r.store.AddWorkTaskParticipant(ctx, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // applyWorkTaskInput writes the input onto the row. Status→done stamps

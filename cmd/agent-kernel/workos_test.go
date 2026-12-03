@@ -2230,6 +2230,49 @@ func TestWorkInboxAcceptAddsProposedParticipants(t *testing.T) {
 	require.Equal(t, "writer", participants[0].UserID)
 }
 
+// TestWorkTaskSaveCarriesParticipants pins that participants travel in the SAME
+// body as the task (create and edit alike) and are stored from there — the
+// form's chip row is exactly what gets persisted. A PATCH that does not mention
+// participants leaves the rows alone.
+func TestWorkTaskSaveCarriesParticipants(t *testing.T) {
+	store := newFakeWorkOSStore()
+	server := newWorkOSServer(t, store, nil)
+	defer server.Close()
+
+	// Create with two participants.
+	status, body := workPost(t, server, "readertoken", "/v1/dashboard/tasks",
+		`{"title":"Подготовить релиз","participants":[{"user_id":"writer","role":"contributor"},{"user_id":"writer2","role":"reviewer"}]}`)
+	require.Equal(t, 201, status, body)
+	var created workTaskResponse
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	id := created.Task.ID
+
+	participants, err := store.ListWorkTaskParticipants(context.Background(), id)
+	require.NoError(t, err)
+	require.Len(t, participants, 2)
+	require.ElementsMatch(t,
+		[]string{"writer|contributor", "writer2|reviewer"},
+		[]string{participants[0].UserID + "|" + participants[0].Role, participants[1].UserID + "|" + participants[1].Role},
+	)
+
+	// A PATCH with the full set syncs it: writer2 is gone, writer stays.
+	status, body = workPatch(t, server, "readertoken", "/v1/dashboard/tasks/"+id,
+		`{"participants":[{"user_id":"writer","role":"contributor"}]}`)
+	require.Equal(t, 200, status, body)
+	participants, err = store.ListWorkTaskParticipants(context.Background(), id)
+	require.NoError(t, err)
+	require.Len(t, participants, 1)
+	require.Equal(t, "writer", participants[0].UserID)
+
+	// A PATCH that does not mention participants leaves them untouched.
+	status, body = workPatch(t, server, "readertoken", "/v1/dashboard/tasks/"+id, `{"priority":"high"}`)
+	require.Equal(t, 200, status, body)
+	participants, err = store.ListWorkTaskParticipants(context.Background(), id)
+	require.NoError(t, err)
+	require.Len(t, participants, 1, "an unrelated PATCH must not drop participants")
+	require.Equal(t, "writer", participants[0].UserID)
+}
+
 // stubQueueAnalyzer hands out the queued proposals one per analysis.
 func stubQueueAnalyzer(queue <-chan *WorkProposal) workOSAnalyzer {
 	return func(context.Context, *workspace.WorkInboxItem, *workspace.User) ([]workProposalItem, error) {

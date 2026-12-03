@@ -348,6 +348,10 @@ export interface WorkTaskInput {
   source_refs?: WorkTaskRef[]
   expectation?: WorkTaskExpectation | null
   delegation?: WorkTaskDelegation | null
+  /** The FULL participant set the save carries (create and edit alike): the
+   *  chip row is what the user sees, so it is what gets stored. Omit it and
+   *  the rows stay untouched; an empty array clears them. */
+  participants?: { user_id: string; role: string }[]
   sort?: number
 }
 
