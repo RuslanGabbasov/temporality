@@ -20,7 +20,7 @@ const RU: Record<string, string> = {
   'workday.ev_unblocked_by': 'после задачи',
   'workday.ev_task_updated': 'Изменена',
   'workday.ev_task_dependency_created': 'Зависимость',
-  'workday.status_ready': 'готова',
+  'workday.status_ready': 'отобрана',
   'workday.status_in_progress': 'в работе',
   'workday.role_contributor': 'исполнитель',
   'workday.dep_depends_on': 'зависит от',
@@ -48,7 +48,7 @@ describe('taskEventText', () => {
   it('localizes status transitions via the status vocabulary', () => {
     const text = taskEventText(ev('task.status_changed', { from: 'ready', to: 'in_progress' }, 'system'), ctx)
     expect(text.label).toBe('Статус')
-    expect(text.detail).toBe('готова → в работе')
+    expect(text.detail).toBe('отобрана → в работе')
     expect(eventActor('system', ctx)).toBe('система')
   })
 

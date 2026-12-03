@@ -4092,7 +4092,7 @@ export const ru: Record<string, string> = {
     // Task statuses
     'workday.status_inbox': 'входящая',
     'workday.status_proposed': 'предложена',
-    'workday.status_ready': 'готова',
+    'workday.status_ready': 'отобрана',
     'workday.status_scheduled': 'запланирована',
     'workday.status_in_progress': 'в работе',
     'workday.status_waiting': 'ожидает',
