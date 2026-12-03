@@ -927,19 +927,14 @@ export default function TaskForm({
           </>
         ) : (
           <>
-            <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void submit()} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-              {busy && <span className="spinner spinner-sm" />}
-              {t('action.save')}
-            </button>
             <button type="button" onClick={() => void remove()} style={{ ...linkStyle, color: 'var(--tm-danger)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
               <TrashCan size={13} /> {t('action.delete')}
             </button>
             <span style={{ flex: 1 }} />
-            {onClose && (
-              <button type="button" onClick={onClose} title={t('workday.task_collapse')} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: 'var(--tm-text-3)' }}>
-                <ChevronUp size={13} /> {t('workday.task_collapse')}
-              </button>
-            )}
+            <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void submit()} style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              {busy && <span className="spinner spinner-sm" />}
+              {t('action.save')}
+            </button>
           </>
         )}
       </div>
