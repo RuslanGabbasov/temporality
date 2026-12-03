@@ -198,8 +198,10 @@ function RunProgress({ workspaceTaskID }: { workspaceTaskID: string }) {
 }
 
 /** The delegation dialog: two paths (human / agent), the card mounts it only
- *  while the action runs, so every open starts from a clean draft. */
-function DelegateDialog({ task, users, onClose, onHumanDelegated, onAgentDelegated }: {
+ *  while the action runs, so every open starts from a clean draft. Exported
+ *  so the form can mount it OUTSIDE the collapsible «Дополнительно» block —
+ *  the footer button must open it whether that block is folded or not. */
+export function DelegateDialog({ task, users, onClose, onHumanDelegated, onAgentDelegated }: {
   task: WorkTask
   users: UserOption[]
   onClose: () => void
@@ -374,40 +376,25 @@ function DelegateDialog({ task, users, onClose, onHumanDelegated, onAgentDelegat
   )
 }
 
-/** The «Делегировать» action button. It lives with the caller (the task form
- *  footer, left of «Сохранить»), while the delegation facts stay in the card
- *  body — the dialog opens through the controlled Delegate below. */
-export function DelegateToggle({ onClick }: { onClick: () => void }) {
-  const t = useT()
-  return (
-    <button
-      type="button"
-      data-testid="delegate-toggle"
-      onClick={onClick}
-      style={{ ...actionButtonStyle, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-    >
-      <UserFollow size={13} />
-      {t('workday.delegate_title')}
-    </button>
-  )
+/** Launch state shared by the facts block and the dialog: the dialog starts
+ *  the run after delegate-agent, the facts block shows its progress and the
+ *  «Запустить» retry. Owned by the form so both halves see one truth. */
+export interface DelegateLaunch {
+  launch: DelegateAgentResult | null
+  startFailed: boolean
+  busyRun: boolean
+  startRun: (workspaceTaskID: string, targetAgentID: string) => Promise<void>
+  /** Records a fresh delegate-agent result so the facts block shows its run. */
+  reportLaunch: (result: DelegateAgentResult) => void
 }
 
-export default function Delegate({ task, users, onUpdated, open, onOpenChange }: {
-  task: WorkTask
-  users: UserOption[]
-  onUpdated: (task: WorkTask) => void
-  /** Dialog visibility is owned by the caller — the toggle lives in the form
-   *  footer, this component only carries facts (summary, runs, recovery,
-   *  expectation) and mounts the dialog while open. */
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const t = useT()
+export function useDelegateLaunch(task: WorkTask, onUpdated: (task: WorkTask) => void): DelegateLaunch {
   const [busyRun, setBusyRun] = useState(false)
   const [launch, setLaunch] = useState<DelegateAgentResult | null>(null)
   const [startFailed, setStartFailed] = useState(false)
 
   const refreshTask = useCallback(() => {
+    if (!task.id) return
     workTask(task.id)
       .then((page) => onUpdated(page.task))
       .catch(() => {})
@@ -427,8 +414,40 @@ export default function Delegate({ task, users, onUpdated, open, onOpenChange }:
     }
   }, [refreshTask])
 
+  return { launch, startFailed, busyRun, startRun, reportLaunch: setLaunch }
+}
+
+/** The «Делегировать» action button. It lives with the caller (the task form
+ *  footer, left of «Сохранить»), while the delegation facts stay in the card
+ *  body — the dialog is mounted separately by the form. */
+export function DelegateToggle({ onClick }: { onClick: () => void }) {
+  const t = useT()
+  return (
+    <button
+      type="button"
+      data-testid="delegate-toggle"
+      onClick={onClick}
+      style={{ ...actionButtonStyle, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+    >
+      <UserFollow size={13} />
+      {t('workday.delegate_title')}
+    </button>
+  )
+}
+
+/** Delegation facts (summary, run progress, launch recovery, expectation) —
+ *  rendered inside the collapsible «Дополнительно» block. The dialog is NOT
+ *  mounted here: the block unmounts when folded, and the footer button would
+ *  then silently do nothing. The form mounts DelegateDialog beside it. */
+export default function Delegate({ task, launch }: {
+  task: WorkTask
+  launch: DelegateLaunch
+}) {
+  const t = useT()
+  const { launch: launchInfo, startFailed, busyRun, startRun } = launch
+
   const delegation = task.delegation
-  const workspaceTaskID = launch?.workspace_task_id ?? delegation?.workspace_task_id ?? ''
+  const workspaceTaskID = launchInfo?.workspace_task_id ?? delegation?.workspace_task_id ?? ''
 
   return (
     <div data-testid="delegate-section">
@@ -451,7 +470,7 @@ export default function Delegate({ task, users, onUpdated, open, onOpenChange }:
           <button
             type="button"
             disabled={busyRun}
-            onClick={() => void startRun(workspaceTaskID, launch?.agent_id ?? '')}
+            onClick={() => void startRun(workspaceTaskID, launchInfo?.agent_id ?? '')}
             style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
           >
             {busyRun ? <span className="spinner spinner-sm" /> : <Play size={12} />}
@@ -460,28 +479,7 @@ export default function Delegate({ task, users, onUpdated, open, onOpenChange }:
         </div>
       )}
 
-      {(delegation?.kind === 'agent' || launch) && workspaceTaskID && <RunProgress workspaceTaskID={workspaceTaskID} />}
-
-      {open && (
-        <DelegateDialog
-          task={task}
-          users={users}
-          onClose={() => onOpenChange(false)}
-          onHumanDelegated={(next) => {
-            onOpenChange(false)
-            onUpdated(next)
-          }}
-          onAgentDelegated={(result) => {
-            // The dialog closes: the action is done — the card shows the
-            // launched run (or the «Запустить» retry if the start failed).
-            onOpenChange(false)
-            setLaunch(result)
-            refreshTask()
-            // The delegation endpoint does NOT start runs — launch explicitly.
-            void startRun(result.workspace_task_id, result.agent_id)
-          }}
-        />
-      )}
+      {(delegation?.kind === 'agent' || launchInfo) && workspaceTaskID && <RunProgress workspaceTaskID={workspaceTaskID} />}
 
       {/* Waiting state after a human delegation (§7.4): what we expect back. */}
       {delegation && (delegation.expected_result || delegation.requested_at) && (

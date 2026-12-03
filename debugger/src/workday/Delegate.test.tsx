@@ -2,7 +2,7 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import Delegate, { DelegateToggle } from './Delegate'
+import Delegate, { DelegateDialog, DelegateToggle, useDelegateLaunch } from './Delegate'
 import { I18nProvider } from '../i18n'
 import type { WorkTask } from '../kernelApi'
 import { delegateAgent, delegateHuman, workTask } from '../kernelApi'
@@ -51,21 +51,30 @@ function makeTask(patch: Partial<WorkTask> = {}): WorkTask {
 
 const users = [{ id: 'u1', name: 'Ann' }, { id: 'u2', name: 'Bob' }]
 
-function Harness({ initial, spy }: { initial: WorkTask; spy: (t: WorkTask) => void }) {
+function Harness({ initial, spy, factsMounted = true }: { initial: WorkTask; spy: (t: WorkTask) => void; factsMounted?: boolean }) {
   const [task, setTask] = useState(initial)
   const [open, setOpen] = useState(false)
+  const onUpdated = (next: WorkTask) => { setTask(next); spy(next) }
+  const launch = useDelegateLaunch(task, onUpdated)
   return (
     <I18nProvider>
-      {/* The toggle lives with the caller (the form footer) — the component
-          itself is controlled. */}
+      {/* The toggle lives with the caller (the form footer) and the dialog is
+          mounted beside it — NOT inside the collapsible facts block. */}
       <DelegateToggle onClick={() => setOpen(true)} />
-      <Delegate
-        task={task}
-        users={users}
-        open={open}
-        onOpenChange={setOpen}
-        onUpdated={(next) => { setTask(next); spy(next) }}
-      />
+      {factsMounted && <Delegate task={task} launch={launch} />}
+      {open && (
+        <DelegateDialog
+          task={task}
+          users={users}
+          onClose={() => setOpen(false)}
+          onHumanDelegated={(next) => { setOpen(false); onUpdated(next) }}
+          onAgentDelegated={(result) => {
+            setOpen(false)
+            launch.reportLaunch(result)
+            void launch.startRun(result.workspace_task_id, result.agent_id)
+          }}
+        />
+      )}
     </I18nProvider>
   )
 }
@@ -80,11 +89,11 @@ async function settle() {
   }
 }
 
-async function mountDelegate(initial = makeTask()) {
+async function mountDelegate(initial = makeTask(), factsMounted = true) {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
-  act(() => { root.render(<Harness initial={initial} spy={updatedSpy} />) })
+  act(() => { root.render(<Harness initial={initial} spy={updatedSpy} factsMounted={factsMounted} />) })
   await settle()
   await act(async () => {
     (container.querySelector('[data-testid="delegate-toggle"]') as HTMLButtonElement).click()
@@ -136,6 +145,14 @@ afterEach(() => {
 })
 
 describe('delegate to a human', () => {
+  it('opens the dialog even when the facts block («Дополнительно») is folded', async () => {
+    // Regression: the dialog used to mount inside the collapsible block, so
+    // the footer button did nothing while that block was folded.
+    await mountDelegate(makeTask(), false)
+    expect(container.querySelector('[data-testid="delegate-human-form"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="delegate-human-submit"]')).toBeTruthy()
+  })
+
   it('picks a user, calls delegate-human and shows the waiting state', async () => {
     vi.mocked(delegateHuman).mockResolvedValue({
       item: { id: 'wi-1' } as never,

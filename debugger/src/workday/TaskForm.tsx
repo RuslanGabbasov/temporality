@@ -25,7 +25,7 @@ import SagaField from './SagaField'
 import TagEditor from './TagEditor'
 import TaskPicker from './TaskPicker'
 import ParticipantSuggestions from './ParticipantSuggestions'
-import Delegate, { DelegateToggle } from './Delegate'
+import Delegate, { DelegateDialog, DelegateToggle, useDelegateLaunch } from './Delegate'
 import { describeDay, type ParsedDraft } from './smartInput'
 import Popover, { MenuRow } from './Popover'
 import { iconButtonStyle, inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
@@ -287,8 +287,13 @@ export default function TaskForm({
   const [depKind, setDepKind] = useState('depends_on')
   const [showHistory, setShowHistory] = useState(false)
   // The delegate dialog is opened from the footer button («Делегировать»
-  // left of «Сохранить»); the facts stay in the body section below.
+  // left of «Сохранить»). It is mounted OUTSIDE the «Дополнительно» block:
+  // that block unmounts when folded, and the button would do nothing.
   const [delegateOpen, setDelegateOpen] = useState(false)
+  // The launch state is shared by the facts (inside «Дополнительно») and the
+  // dialog (outside it) — one owner, both halves read the same truth.
+  const onDelegateUpdated = useCallback((next: WorkTask) => onSaved?.(next), [onSaved])
+  const delegateLaunch = useDelegateLaunch(task ?? { id: '' } as WorkTask, onDelegateUpdated)
   // The expectation block stays folded until it holds something — «ожидается,
   // когда, следующее событие, блокирует» reads as noise until it is the
   // user's job to fill it.
@@ -800,7 +805,7 @@ export default function TaskForm({
                 </div>
 
                 <div>
-                  <Delegate task={task} users={users} open={delegateOpen} onOpenChange={setDelegateOpen} onUpdated={(next) => onSaved?.(next)} />
+                  <Delegate task={task} launch={delegateLaunch} />
                 </div>
 
                 {/* Context & source references (§4.5) — clickable rows to the origin. */}
@@ -924,6 +929,26 @@ export default function TaskForm({
       })()}
 
       {error && <div style={{ color: 'var(--tm-danger)', fontSize: '0.78rem' }}>{error}</div>}
+
+      {/* The delegation dialog lives here — beside the footer, outside the
+          collapsible «Дополнительно» block — so the button opens it even when
+          that block is folded. */}
+      {mode === 'edit' && task && delegateOpen && (
+        <DelegateDialog
+          task={task}
+          users={users}
+          onClose={() => setDelegateOpen(false)}
+          onHumanDelegated={(next) => { setDelegateOpen(false); onDelegateUpdated(next) }}
+          onAgentDelegated={(result) => {
+            // The dialog closes: the action is done — the facts show the
+            // launched run (or the «Запустить» retry if the start failed).
+            setDelegateOpen(false)
+            delegateLaunch.reportLaunch(result)
+            // The delegation endpoint does NOT start runs — launch explicitly.
+            void delegateLaunch.startRun(result.workspace_task_id, result.agent_id)
+          }}
+        />
+      )}
 
       {/* Footer: clear / cancel / the primary action. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
