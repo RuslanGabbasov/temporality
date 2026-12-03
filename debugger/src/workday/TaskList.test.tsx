@@ -155,11 +155,9 @@ describe('expanded card is not squeezed into the scroll box', () => {
     expect(body().style.maxHeight).toBe('none')
     expect(body().getAttribute('data-expanded')).toBe('true')
 
-    // The «Collapse» action at the bottom of the editor closes it too.
-    const collapse = [...container.querySelectorAll('[data-testid="task-detail"] button')]
-      .find((b) => (b.textContent ?? '').trim() === 'Collapse card') as HTMLButtonElement
-    expect(collapse).toBeTruthy()
-    await act(async () => { collapse.click() })
+    // Clicking the row title collapses the card again (there is no separate
+    // «Collapse» action — it duplicated the row click).
+    await act(async () => { titleButton().click() })
     await settle()
 
     expect(container.querySelector('[data-testid="task-detail"]')).toBeNull()
