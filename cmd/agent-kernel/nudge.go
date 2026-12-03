@@ -19,13 +19,15 @@ import (
 )
 
 // nudgeStore is the workspace surface POST /nudge needs: the authoritative
-// run → source resolution, the terminal-state lookup and the guarded status
-// settle of the heal path.
+// run → source resolution, the terminal-state lookup, the guarded status
+// settle of the heal path and the run row (the heal's terminal event re-carries
+// the run's task — the saga fold routes by Context.Task).
 // *workspace.Store satisfies it; tests provide fakes.
 type nudgeStore interface {
 	RunSourceID(ctx context.Context, project, runID string) (string, error)
 	RunTerminalStatuses(ctx context.Context, runIDs []string) (map[string]string, error)
 	SettleRunCancelled(ctx context.Context, id string) error
+	GetRun(ctx context.Context, id string) (workspace.Run, error)
 }
 
 // nudgeJournal records the terminal event of the heal path — the same durable
@@ -149,12 +151,18 @@ func healGoneRun(w http.ResponseWriter, r *http.Request, deps nudgeDeps, sourceI
 	// exactly like the POST /terminate heal branch — the request body's
 	// actor_id rides the signal only and never stamps the audit trail.
 	actor := requestUserID(r)
+	// The task rides along (best-effort: a row-less child stays taskless) —
+	// a taskless run.cancelled left the run «в работе» on the Sagas tab.
+	taskID := ""
+	if run, gErr := deps.store.GetRun(r.Context(), runID); gErr == nil {
+		taskID = run.TaskID
+	}
 	goneEvent := observation.Event{
 		Schema:     observation.Schema,
 		EventID:    fmt.Sprintf("run-nudge/%s/gone", runID),
 		OccurredAt: time.Now().UTC(),
 		Source:     observation.Source{ID: sourceID, Integration: "temporality-agent-kernel", Version: "1"},
-		Context:    observation.Context{Project: project, Run: runID, Actor: observation.Actor{ID: actor, Type: "human"}},
+		Context:    observation.Context{Project: project, Run: runID, Task: taskID, Actor: observation.Actor{ID: actor, Type: "human"}},
 		Type:       "run.cancelled",
 		Data:       map[string]any{"reason": "gone", "detail": "workflow not found in the orchestrator (already gone)", "actor_id": actor},
 	}

@@ -231,6 +231,45 @@ func TestAggregateTaskHumanFactors(t *testing.T) {
 	}
 }
 
+// A terminal event emitted outside the workflow — hand /terminate, nudge heal,
+// the orphan sweep, steer cancel — journals project+run only, no task in the
+// context. The fold must still close the run: routing by the run's started
+// event (the same shape the rd stand carried for months) keeps terminated
+// runs from projecting as «в работе» on the Sagas tab forever.
+func TestAggregateProjectBudgetTasklessTerminalClosesTheRun(t *testing.T) {
+	cfg, _ := ParsePrices("m:1.00:2.00")
+	api := NewCostAPI(cfg, "", "")
+	base := time.Date(2026, 11, 30, 8, 57, 46, 0, time.UTC)
+	api.now = func() time.Time { return base.Add(3 * time.Hour) }
+	mk := func(typ, run, task string, at time.Time, data map[string]any) observation.Event {
+		return observation.Event{Type: typ, OccurredAt: at, Context: observation.Context{Run: run, Task: task}, Data: data}
+	}
+	events := []observation.Event{
+		// The root carries the task; the model call and the terminate-time
+		// cancellation do not (exactly what the terminate path journals).
+		mk("run.started", "root-1", "task-1", base, map[string]any{"agent_id": "analyst", "title": "Завтра нужно обсуждать"}),
+		mk("model.completed", "root-1", "", base.Add(10*time.Second), map[string]any{"model": "m", "prompt_tokens": 1000, "completion_tokens": 100}),
+		mk("run.cancelled", "root-1", "", base.Add(16*time.Second), map[string]any{"reason": "terminated"}),
+		// A truly loose event (no run ever started) stays unattributed.
+		{Type: "model.completed", OccurredAt: base.Add(1 * time.Minute), Context: observation.Context{Run: "loose"}, Data: map[string]any{"model": "m", "prompt_tokens": 999, "completion_tokens": 999}},
+	}
+
+	got := api.aggregateProjectBudget("p", events)
+	if got.TaskCount != 1 || got.RunCount != 1 {
+		t.Fatalf("unexpected counts: %+v", got)
+	}
+	if got.TotalTokens != 1100 {
+		t.Fatalf("taskless model call must ride its run's task, tokens=%d", got.TotalTokens)
+	}
+	task := got.Tasks[0]
+	if task.TaskID != "task-1" || task.Running != 0 {
+		t.Fatalf("the taskless terminal must close the run, got: %+v", task)
+	}
+	if task.LastEndedAt == nil || !task.LastEndedAt.Equal(base.Add(16*time.Second)) {
+		t.Fatalf("unexpected last ended: %+v", task.LastEndedAt)
+	}
+}
+
 func TestAggregateProjectBudget(t *testing.T) {
 	cfg, _ := ParsePrices("m:1.00:2.00")
 	api := NewCostAPI(cfg, "", "")

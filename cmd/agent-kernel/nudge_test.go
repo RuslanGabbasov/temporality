@@ -32,6 +32,9 @@ type fakeNudgeStore struct {
 	// terminal mirrors RunTerminalStatuses: run id → terminal status.
 	terminal map[string]string
 
+	// runRow mirrors GetRun: the task the store would hand back for the run.
+	runTask string
+
 	sourceCalls []nudgeSourceCall
 	settleCalls []nudgeSettleCall
 }
@@ -72,6 +75,12 @@ func (f *fakeNudgeStore) SettleRunCancelled(_ context.Context, id string) error 
 	defer f.mu.Unlock()
 	f.settleCalls = append(f.settleCalls, nudgeSettleCall{id: id})
 	return nil
+}
+
+func (f *fakeNudgeStore) GetRun(_ context.Context, id string) (workspace.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return workspace.Run{ID: id, TaskID: f.runTask}, nil
 }
 
 // fakeNudgeSignaler returns the configured error and records every signal it
@@ -190,7 +199,7 @@ func TestNudgeNotFoundHealsGoneRun(t *testing.T) {
 	}
 	for name, signalErr := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := &fakeNudgeStore{source: "journal-source"}
+			store := &fakeNudgeStore{source: "journal-source", runTask: "task-heal"}
 			journal := &fakeNudgeJournal{}
 			signaler := &fakeNudgeSignaler{err: signalErr}
 			server := nudgeTestServer(t, store, journal, signaler)
@@ -207,6 +216,9 @@ func TestNudgeNotFoundHealsGoneRun(t *testing.T) {
 			require.Equal(t, "run.cancelled", event.Type)
 			require.Equal(t, "run-1", event.Context.Run)
 			require.Equal(t, "proj-a", event.Context.Project)
+			// The task re-rides the heal's terminal: the saga fold routes by
+			// Context.Task, a taskless verdict left the run «в работе».
+			require.Equal(t, "task-heal", event.Context.Task)
 			require.Equal(t, "journal-source", event.Source.ID)
 			require.Equal(t, "workflow not found in the orchestrator (already gone)", event.Data["detail"])
 			// The audit actor is the authenticated principal (requestUserID),

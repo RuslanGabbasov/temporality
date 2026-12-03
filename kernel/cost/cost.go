@@ -1447,16 +1447,37 @@ func (a *CostAPI) aggregateProjectBudget(project string, events []observation.Ev
 	// accumulator per saga, so multi-task sagas sum correctly.
 	taskAccs := map[string]*sagaAccumulator{}
 	sagaAccs := map[string]*sagaAccumulator{}
+	// Terminal events emitted outside the workflow (hand /terminate, nudge
+	// heal, the orphan sweep, steer cancel) journal project+run only — their
+	// context carries no task. Route them by the run's own started event, or
+	// the run projects as «в работе» on the Sagas tab forever. The fetch order
+	// (budgetEventTypes, per-type pages) puts every run.started before the
+	// taskless events, so the index is complete when they arrive.
+	runTask := map[string]string{}
+	accFor := func(taskID string) *sagaAccumulator {
+		acc := taskAccs[taskID]
+		if acc == nil {
+			acc = newSagaAccumulator()
+			taskAccs[taskID] = acc
+		}
+		return acc
+	}
 	for _, ev := range events {
+		if strings.HasPrefix(ev.Type, "saga.") {
+			continue // saga events carry no spend
+		}
 		taskID := ev.Context.Task
-		if taskID == "" || strings.HasPrefix(ev.Type, "saga.") {
-			continue // taskless events have no task; saga events carry no spend
+		if taskID != "" {
+			if ev.Type == "run.started" {
+				runTask[ev.Context.Run] = taskID
+			}
+		} else {
+			taskID = runTask[ev.Context.Run]
 		}
-		taskAcc := taskAccs[taskID]
-		if taskAcc == nil {
-			taskAcc = newSagaAccumulator()
-			taskAccs[taskID] = taskAcc
+		if taskID == "" {
+			continue // taskless events of an unknown run have no task
 		}
+		taskAcc := accFor(taskID)
 		a.ingestSagaEvent(taskAcc, ev)
 		if sagaID := bindings[taskID]; sagaID != "" {
 			sagaAcc := sagaAccs[sagaID]

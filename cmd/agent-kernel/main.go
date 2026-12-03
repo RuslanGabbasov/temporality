@@ -1679,9 +1679,15 @@ func main() {
 		}
 		runID := r.PathValue("runID")
 		sourceID := querySourceID(r, activities.SourceID)
+		// The task rides into both journal events below: the workflow's own
+		// terminal events carry the task context, and a taskless run.cancelled
+		// left the run «в работе» on the Sagas tab forever (the saga fold
+		// routes by Context.Task).
+		taskID := ""
 		// Run visibility: terminating someone else's run must read as missing.
 		// Row-less children resolve through the journal fallback.
 		if run, gErr := ws.GetRun(r.Context(), runID); gErr == nil {
+			taskID = run.TaskID
 			if !guardRunVisibility(w, r, ws, log, &run, observationURL, runJournalBearer(), runID) {
 				return
 			}
@@ -1725,7 +1731,7 @@ func main() {
 				EventID:    fmt.Sprintf("run-terminate/%s/%d", runID, time.Now().UnixNano()),
 				OccurredAt: time.Now().UTC(),
 				Source:     observation.Source{ID: sourceID, Integration: "temporality-agent-kernel", Version: "1"},
-				Context:    observation.Context{Project: project, Run: runID, Actor: observation.Actor{ID: actorGone, Type: "human"}},
+				Context:    observation.Context{Project: project, Run: runID, Task: taskID, Actor: observation.Actor{ID: actorGone, Type: "human"}},
 				Type:       "run.cancelled",
 				Data:       map[string]any{"reason": "terminated", "detail": "workflow not found in the orchestrator (already gone)", "actor_id": actorGone},
 			}
@@ -1743,7 +1749,7 @@ func main() {
 			EventID:    fmt.Sprintf("run-terminate/%s/%d", runID, time.Now().UnixNano()),
 			OccurredAt: time.Now().UTC(),
 			Source:     observation.Source{ID: sourceID, Integration: "temporality-agent-kernel", Version: "1"},
-			Context:    observation.Context{Project: project, Run: runID, Actor: observation.Actor{ID: actor, Type: "human"}},
+			Context:    observation.Context{Project: project, Run: runID, Task: taskID, Actor: observation.Actor{ID: actor, Type: "human"}},
 			Type:       "run.cancelled",
 			Data:       map[string]any{"reason": "terminated", "actor_id": actor},
 		}

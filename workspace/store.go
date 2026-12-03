@@ -1154,6 +1154,10 @@ func (s *Store) RunTerminalStatuses(ctx context.Context, runIDs []string) (map[s
 type RunRef struct {
 	RunID     string
 	ProjectID string
+	// The task the run's started event carries (empty for taskless runs) —
+	// derived terminal events must re-carry it, or the saga fold cannot
+	// attribute the verdict and the run stays «в работе» on the Sagas tab.
+	TaskID string
 }
 
 // RunsMissingTerminal lists journal-known runs (run.started or run.restarted
@@ -1173,7 +1177,7 @@ func (s *Store) RunsMissingTerminal(ctx context.Context, limit int) ([]RunRef, e
 	// than the window then never surfaced at all — the October zombies sat
 	// below the newest-500 line forever.
 	rows, err := s.pool.Query(ctx,
-		`SELECT r.run_id, r.project_id FROM observation_events r
+		`SELECT r.run_id, r.project_id, COALESCE(MAX(r.task_id), '') AS task_id FROM observation_events r
 		 WHERE r.type IN ('run.started', 'run.restarted')
 		   AND NOT EXISTS (
 		       SELECT 1 FROM observation_events t
@@ -1188,7 +1192,7 @@ func (s *Store) RunsMissingTerminal(ctx context.Context, limit int) ([]RunRef, e
 	var result []RunRef
 	for rows.Next() {
 		var ref RunRef
-		if err := rows.Scan(&ref.RunID, &ref.ProjectID); err != nil {
+		if err := rows.Scan(&ref.RunID, &ref.ProjectID, &ref.TaskID); err != nil {
 			return nil, err
 		}
 		result = append(result, ref)

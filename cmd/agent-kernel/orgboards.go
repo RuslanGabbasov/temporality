@@ -869,13 +869,19 @@ func orgSteerCancelerImpl(ws *workspace.Store, sourceID string, signaler orgNote
 			log.Warn("org steer cancel: workflow already gone", "run", runID)
 		}
 		// The journal keeps the auditable why; the workspace row settles so
-		// the boards and the runs list agree the run is over.
+		// the boards and the runs list agree the run is over. The task rides
+		// along (best-effort, a row-less child stays taskless): the saga fold
+		// routes terminal events by Context.Task.
+		taskID := ""
+		if run, gErr := ws.GetRun(ctx, runID); gErr == nil {
+			taskID = run.TaskID
+		}
 		event := observation.Event{
 			Schema:     observation.Schema,
 			EventID:    fmt.Sprintf("org-steer-cancel/%s/%d", runID, time.Now().UnixNano()),
 			OccurredAt: time.Now().UTC(),
 			Source:     observation.Source{ID: sourceID, Integration: "agent-kernel", Version: "1"},
-			Context:    observation.Context{Project: project, Run: runID, Actor: observation.Actor{ID: "org-awareness", Type: "system"}},
+			Context:    observation.Context{Project: project, Run: runID, Task: taskID, Actor: observation.Actor{ID: "org-awareness", Type: "system"}},
 			Type:       "run.cancelled",
 			Data:       map[string]any{"reason": "supervisor_steer", "detail": reason, "actor_id": "org-awareness"},
 		}

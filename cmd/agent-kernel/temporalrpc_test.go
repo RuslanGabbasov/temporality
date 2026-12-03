@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/workspace"
 	"go.temporal.io/sdk/client"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -157,6 +158,10 @@ func (deadlineNudgeStore) RunTerminalStatuses(_ context.Context, _ []string) (ma
 
 func (deadlineNudgeStore) SettleRunCancelled(_ context.Context, _ string) error {
 	return nil
+}
+
+func (deadlineNudgeStore) GetRun(_ context.Context, id string) (workspace.Run, error) {
+	return workspace.Run{ID: id}, nil
 }
 
 // deadlineNudgeJournal is a no-op nudge journal (the heal path is not under

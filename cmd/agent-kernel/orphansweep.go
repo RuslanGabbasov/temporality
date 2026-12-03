@@ -121,7 +121,7 @@ func sweepOrphanedRuns(ctx context.Context, store orphanStore, liveness clientSw
 			continue
 		}
 		seen[ref.RunID] = true
-		candidates = append(candidates, workspace.Run{ID: ref.RunID, ProjectID: ref.ProjectID})
+		candidates = append(candidates, workspace.Run{ID: ref.RunID, ProjectID: ref.ProjectID, TaskID: ref.TaskID})
 	}
 	if len(candidates) == 0 {
 		return
@@ -263,9 +263,13 @@ func emitSweepEvent(ctx context.Context, journalURL, token, sourceID string, run
 		EventID:    fmt.Sprintf("lifecycle-sweep/%s/%d", run.ID, time.Now().UnixNano()),
 		OccurredAt: time.Now().UTC(),
 		Source:     observation.Source{ID: sourceID, Integration: "agent-kernel", Version: "1"},
+		// The task must ride along: the saga fold attributes a run's events by
+		// Context.Task, and a taskless derived verdict left the run «в работе»
+		// on the Sagas tab forever even though the row itself was long closed.
 		Context: observation.Context{
 			Project: run.ProjectID,
 			Run:     run.ID,
+			Task:    run.TaskID,
 			Actor:   observation.Actor{ID: sourceID, Type: "system"},
 		},
 		Type: kind,

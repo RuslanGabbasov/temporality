@@ -165,7 +165,7 @@ func TestSweepOrphanedRunsEmitsVerdictForJournalOnlyRuns(t *testing.T) {
 	defer journal.Close()
 
 	store := &sweepStore{
-		missing:  []workspace.RunRef{{RunID: "root/delegate/01", ProjectID: "proj"}},
+		missing:  []workspace.RunRef{{RunID: "root/delegate/01", ProjectID: "proj", TaskID: "task-delegate"}},
 		terminal: map[string]string{},
 		sources:  map[string]string{"root/delegate/01": "kernel-source"},
 		updated:  map[string]string{},
@@ -180,7 +180,12 @@ func TestSweepOrphanedRunsEmitsVerdictForJournalOnlyRuns(t *testing.T) {
 	defer mu.Unlock()
 	require.Len(t, events, 1, "the journal verdict must land even without a workspace row")
 	require.Equal(t, "run.failed", events[0]["type"])
-	require.Equal(t, "root/delegate/01", events[0]["context"].(map[string]any)["run"])
+	context := events[0]["context"].(map[string]any)
+	require.Equal(t, "root/delegate/01", context["run"])
+	// The task re-rides the derived verdict: the saga fold routes terminal
+	// events by Context.Task — a taskless one left the run «в работе» on the
+	// Sagas tab forever even after the sweep closed the row.
+	require.Equal(t, "task-delegate", context["task"])
 }
 
 // A turn-limit continuation chain head whose workflow FINISHED (the outcome
