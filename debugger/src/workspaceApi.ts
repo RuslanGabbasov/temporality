@@ -1627,7 +1627,7 @@ export const workspaceApi = {
   createConversation: (data: { id: string; agent_id: string; project_id: string; title?: string }) =>
     request<{ id: string; owner_id: string; agent_id: string; status: string }>('/v1/conversations', { method: 'POST', body: JSON.stringify(data) }),
   getConversation: (id: string) =>
-    request<{ id: string; owner_id: string; agent_id: string; status: string }>(`/v1/conversations/${encodeURIComponent(id)}`),
+    request<{ id: string; owner_id: string; agent_id: string; status: string; last_message_sequence?: number }>(`/v1/conversations/${encodeURIComponent(id)}`),
   postConversationMessage: (conversationId: string, data: { id: string; content: { text: string }; attachments?: UploadedFile[] }) =>
     request<{ message: { id: string; sequence: number }; response?: { id: string; content: { text?: string } | string }; duplicate: boolean }>(
       `/v1/conversations/${encodeURIComponent(conversationId)}/messages`, { method: 'POST', body: JSON.stringify(data) }),

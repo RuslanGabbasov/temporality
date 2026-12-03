@@ -844,8 +844,30 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   // Live token streams (ephemeral /runs/{id}/tokens SSE), one per conversation.
   const tokenStreamRef = useRef<Map<string, EventSource>>(new Map())
   const conversationMessageCursors = useRef(new Map<string, ConversationMessageCursor>())
+  // Живые наблюдатели direct-ходов (ход без рана): SSE-стрим токенов на пару
+  // conversation+human-message. Ключ — не скоуп вызова отправки, а ref-карта:
+  // наблюдение переживает выход из sendCurrentMessage и переподключается
+  // после F5 (старый код держал стрим локальной переменной и `loading` весь
+  // ход — пустой балун, заблокированный композер, и никто не наблюдает
+  // заглушку после перезагрузки страницы).
+  const directTurnStreams = useRef<Map<string, EventSource>>(new Map())
+  // Ref-зеркало conversations для эффектов с пустыми зависимостями (mount,
+  // 30-сек интервал, wake-from-sleep heal): reconnect direct-ходов читает
+  // СВЕЖИЙ список бесед, а не замыкание первого рендера.
+  const conversationsRef = useRef<Conversation[]>(conversations)
+  useEffect(() => { conversationsRef.current = conversations }, [conversations])
 
   const activeConv = conversations.find((c) => c.id === activeConvId) ?? null
+
+  // Тикер секунд для баббла direct-хода («Модель формулирует ответ · N с»):
+  // интервал живёт только пока в активном чате есть такая заглушка.
+  const [directNowTick, setDirectNowTick] = useState(() => Date.now())
+  const hasLiveDirectTurn = !!activeConv?.messages.some((m) => m.role === 'assistant' && m.status === 'running' && !m.runId)
+  useEffect(() => {
+    if (!hasLiveDirectTurn) return
+    const timer = window.setInterval(() => setDirectNowTick(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hasLiveDirectTurn])
 
   useEffect(() => {
     if (!activeConvId || loading) return
@@ -886,6 +908,171 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [activeConvId, loading])
+
+  // Наблюдение одного direct-хода: SSE-стрим токенов для картинки (ответ и
+  // reasoning попадают в бабл СтРИМом) и durable-поллинг как терминатор.
+  // Поллинг стартует СРАЗУ, а не по done стрима: мёртвый/тихий сокет
+  // (фатальный 404, proxy-обрыв, проснувшийся ноутбук) больше не может
+  // осиротить заглушку — стрим только быстрый визуальный путь, ответ всегда
+  // приземляет поллинг (11 минут — с запасом за webTurnTimeout ядра).
+  // Идемпотентность по ключу conversation:userMsgID: повторный вызов
+  // (mount/интервал/heal) для уже наблюдаемого хода — no-op.
+  const observeDirectTurn = (opts: {
+    convId: string
+    userMsgID: string
+    placeholderID: string
+    /** Нижняя граница durable-поллинга (sequence). Живая отправка знает её
+     *  из ответа POST; переподключённый ход читает хвост беседы. */
+    afterSeq?: number
+    onAnswered?: () => void
+    onGiveUp?: (reason: 'failed' | 'timeout') => void
+  }) => {
+    const key = `${opts.convId}:${opts.userMsgID}`
+    if (directTurnStreams.current.has(key)) return
+    const token = localStorage.getItem('temporality_token') ?? ''
+    const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : ''
+    let es: EventSource | null = null
+    try {
+      es = new EventSource(`/kernel-api/v1/conversations/${encodeURIComponent(opts.convId)}/messages/${encodeURIComponent(opts.userMsgID)}/stream${tokenQuery}`)
+    } catch { es = null }
+    if (es) {
+      directTurnStreams.current.set(key, es)
+      // delta — аппендит, snapshot — заменяет накопленное целиком (снапшот
+      // ядра — весь буфер разом; omitempty-поля читаем как '').
+      const applyTokens = (text: string | undefined, reasoning: string | undefined, snapshot: boolean) => {
+        setConversations((prev) => prev.map((c) => c.id !== opts.convId ? c : ({
+          ...c,
+          messages: c.messages.map((m) => m.id !== opts.placeholderID ? m : {
+            ...m,
+            content: snapshot ? (text ?? '') : m.content + (text ?? ''),
+            reasoning: snapshot ? (reasoning ?? '') : (m.reasoning ?? '') + (reasoning ?? ''),
+            status: 'running',
+          }),
+        })))
+      }
+      es.addEventListener('delta', (event) => {
+        try {
+          const tokenEvent = JSON.parse((event as MessageEvent).data)
+          applyTokens(
+            typeof tokenEvent.text === 'string' ? tokenEvent.text : undefined,
+            typeof tokenEvent.reasoning === 'string' ? tokenEvent.reasoning : undefined,
+            false)
+        } catch { /* durable-ответ остаётся авторитетным */ }
+      })
+      es.addEventListener('snapshot', (event) => {
+        try {
+          const tokenEvent = JSON.parse((event as MessageEvent).data)
+          applyTokens(
+            typeof tokenEvent.text === 'string' ? tokenEvent.text : '',
+            typeof tokenEvent.reasoning === 'string' ? tokenEvent.reasoning : '',
+            true)
+        } catch { /* durable-ответ остаётся авторитетным */ }
+      })
+      // done: ход завершился — гасим стрим (иначе EventSource вечно
+      // переподключается к закрытому ключу). Терминатор — поллинг ниже.
+      es.addEventListener('done', () => { es?.close() })
+      // Фатальное закрытие стрима (404/410 → CLOSED) больше не осиротивает
+      // заглушку: поллинг живёт своим сроком; транзиентные обрывы
+      // (readyState CONNECTING) EventSource переподключает сам.
+    }
+    void (async () => {
+      let floor = opts.afterSeq
+      if (floor === undefined) {
+        try {
+          const conversation = await workspaceApi.getConversation(opts.convId)
+          floor = Math.max(0, (conversation.last_message_sequence ?? 0) - 10)
+        } catch { floor = 0 }
+      }
+      const deadline = Date.now() + 11 * 60_000
+      let reason: 'failed' | 'timeout' = 'timeout'
+      let passes = 0
+      poll: while (Date.now() < deadline) {
+        try {
+          const page = await workspaceApi.getConversationMessages(opts.convId, floor, 50)
+          const found = page.messages.find((m) => m.parent_message_id === opts.userMsgID && m.sender_type === 'agent')
+          if (found) {
+            const body = found.content
+            const text = typeof body === 'string' ? body : body?.text ?? ''
+            if (text.trim()) {
+              const responseMsg: ChatMessage = {
+                id: found.id, role: 'assistant', content: text,
+                timestamp: new Date(found.created_at ?? Date.now()), status: 'completed',
+              }
+              // Хирургическая замена заглушки (никогда не вся беседа: при
+              // параллельной отправке снапшот-замена стирает чужие сообщения).
+              setConversations((prev) => prev.map((c) => {
+                if (c.id !== opts.convId) return c
+                const at = c.messages.findIndex((m) => m.id === opts.placeholderID)
+                if (c.messages.some((m) => m.id === found.id)) {
+                  // 5-сек durable-полл (recoverDirectAnswers) приземлил ответ
+                  // раньше: осталась только убрать осиротевшую заглушку.
+                  return at < 0 ? c : { ...c, messages: c.messages.filter((m) => m.id !== opts.placeholderID) }
+                }
+                const messages = [...c.messages]
+                if (at >= 0) messages[at] = responseMsg
+                else {
+                  // Заглушки уже нет (полечена где-то ещё) — вставляем ответ
+                  // после родительского сообщения, чтобы он остался на месте
+                  // своего хода.
+                  const parentIdx = c.messages.findIndex((m) => m.role === 'user' && m.id === opts.userMsgID)
+                  messages.splice(parentIdx >= 0 ? parentIdx + 1 : messages.length, 0, responseMsg)
+                }
+                return { ...c, messages }
+              }))
+              opts.onAnswered?.()
+              directTurnStreams.current.delete(key)
+              es?.close()
+              return
+            }
+          }
+          // Терминальный провал строки хода: recovery его не передёрнет —
+          // ждать дальше бессмысленно.
+          const human = page.messages.find((m) => m.id === opts.userMsgID)
+          if (human && (human.status === 'failed' || human.status === 'cancelled')) {
+            reason = 'failed'
+            break poll
+          }
+        } catch { /* сеть моргнула — продолжаем поллить */ }
+        passes += 1
+        await new Promise((r) => setTimeout(r, passes < 5 ? 500 : 2000))
+      }
+      // Ответ не приземлился за 11 минут (или ход failed): убираем вечный
+      // спиннер — заглушку. Живой ход через onGiveUp ставит плашку на
+      // сообщение пользователя; переподключённый ход просто убирает мусор.
+      setConversations((prev) => prev.map((c) => c.id !== opts.convId ? c : ({
+        ...c, messages: c.messages.filter((m) => m.id !== opts.placeholderID),
+      })))
+      opts.onGiveUp?.(reason)
+      directTurnStreams.current.delete(key)
+      es?.close()
+    })()
+  }
+
+  // Переподключение direct-ходов из свежего состояния (mount, 30-сек интервал,
+  // wake-from-sleep heal): для каждой заглушки (assistant, running, без runId)
+  // наблюдатель уже есть? — map-guard внутри observeDirectTurn решает.
+  // Побочный эффект: зомби-заглушки прошлых сессий (крутившийся веками спиннер
+  // в localStorage) получают своего наблюдателя и через поллинг либо
+  // приземляют доживший ответ, либо снимаются по таймауту.
+  const reconnectDirectTurns = () => {
+    // Мёртвые наблюдатели (фатальный 404, обрыв) чистим, чтобы map-guard
+    // разрешил переподключение; их поллинг завершает свой ход сам.
+    for (const [key, es] of directTurnStreams.current) {
+      if (es.readyState === EventSource.CLOSED) directTurnStreams.current.delete(key)
+    }
+    for (const conv of conversationsRef.current) {
+      for (let i = 0; i < conv.messages.length; i++) {
+        const msg = conv.messages[i]
+        if (msg.role !== 'assistant' || msg.status !== 'running' || msg.runId || !msg.id) continue
+        let userMsgID: string | undefined
+        for (let j = i - 1; j >= 0; j--) {
+          if (conv.messages[j].role === 'user') { userMsgID = conv.messages[j].id; break }
+        }
+        if (!userMsgID) continue
+        observeDirectTurn({ convId: conv.id, userMsgID, placeholderID: msg.id })
+      }
+    }
+  }
 
   // Header task chips follow the open conversation; each conversation keeps
   // its own cached list so switching back doesn't flash empty.
@@ -1148,6 +1335,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   useEffect(() => () => {
     streamRef.current.forEach((es) => es.close()); streamRef.current.clear()
     tokenStreamRef.current.forEach((es) => es.close()); tokenStreamRef.current.clear()
+    directTurnStreams.current.forEach((es) => es.close()); directTurnStreams.current.clear()
   }, [])
 
   // Reconnect SSE streams for in-progress messages on mount (e.g. after
@@ -1156,6 +1344,9 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   // a long-running chat must show the live state, not storm through dozens of
   // already-seen steps. Also poll for stale running messages as a safety net.
   useEffect(() => {
+    // Direct-ходы переподключаются из ref-зеркала (см. reconnectDirectTurns):
+    // после F5 заглушка выживает в localStorage, но наблюдать её было некому.
+    reconnectDirectTurns()
     for (const conv of conversations) {
       for (const msg of conv.messages) {
         if (msg.status === 'running' && msg.runId && !streamRef.current.has(conv.id)) {
@@ -1165,6 +1356,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     }
     // Poll for stale running messages every 30s
     const timer = window.setInterval(() => {
+      reconnectDirectTurns()
       setConversations((prev) => {
         for (const conv of prev) {
           for (const msg of conv.messages) {
@@ -1190,6 +1382,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   useEffect(() => {
     const heal = () => {
       if (document.visibilityState !== 'visible') return
+      reconnectDirectTurns()
       for (const conv of conversations) {
         for (const msg of conv.messages) {
           if (msg.status === 'running' && msg.runId) {
@@ -2378,7 +2571,8 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     setConversations((prev) => prev.map((c) => c.id === updatedConv.id ? updatedConv : c))
 
     const failedIdx = updatedConv.messages.length - 1
-    let directStream: EventSource | null = null
+    // Живёт до observeDirectTurn: если отправка упала ДО его старта, catch
+    // вычищает заглушку; после старта наблюдение переезжает в ref-карту.
     let directAssistantID: string | null = null
     try {
       const projectId = updatedConv.projectId ?? project
@@ -2467,124 +2661,48 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
               id: result.response.id, role: 'assistant', content: responseContent,
               timestamp: new Date(), status: 'completed',
             }
-            const answeredConv = { ...updatedConv, messages: [...updatedConv.messages, assistantMsg] }
-            setConversations((prev) => prev.map((c) => c.id === answeredConv.id ? answeredConv : c))
-            try {
-              await workspaceApi.putServerChat(answeredConv.id, {
-                project_id: projectId, agent_id: answeredConv.agentId, task_id: answeredConv.taskId ?? '',
-                title: answeredConv.title || 'Untitled', transcript: transcript(answeredConv),
-              })
-            } catch { /* транскрипт-синк догонит дебаунс-пушем */ }
+            // Хирургическая замена заглушки: снапшот-замена всей беседы
+            // (updatedConv старее параллельных отправок) стирала их сообщения.
+            // Ответ мог уже приземлиться 5-сек durable-поллом (это как раз
+            // путь дубликата) — тогда только убираем заглушку.
+            setConversations((prev) => prev.map((c) => {
+              if (c.id !== updatedConv.id) return c
+              const at = c.messages.findIndex((m) => m.id === directAssistantID)
+              if (c.messages.some((m) => m.id === assistantMsg.id)) {
+                return at < 0 ? c : { ...c, messages: c.messages.filter((m) => m.id !== directAssistantID) }
+              }
+              const messages = [...c.messages]
+              if (at >= 0) messages[at] = assistantMsg
+              else messages.push(assistantMsg)
+              return { ...c, messages }
+            }))
+            // Транскрипт догоняет дебаунс-пушем (2 с) — ручной PUT с
+            // устаревшим снапшотом делал то же самое, но грязнее.
             clearSendErrors(conv.id)
             directAssistantID = null
             return
           }
         }
-        const token = localStorage.getItem('temporality_token') ?? ''
-        const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : ''
-        directStream = new EventSource(`/kernel-api/v1/conversations/${encodeURIComponent(updatedConv.id)}/messages/${encodeURIComponent(directMessageID)}/stream${tokenQuery}`)
-        const applyStreamText = (text: string, snapshot: boolean) => {
-          setConversations((prev) => prev.map((c) => c.id !== updatedConv.id ? c : ({
-            ...c,
-            messages: c.messages.map((m) => m.id !== directAssistantID ? m : {
-              ...m, content: snapshot ? text : m.content + text, status: 'running',
-            }),
-          })))
-        }
-        directStream.addEventListener('delta', (event) => {
-          try {
-            const tokenEvent = JSON.parse((event as MessageEvent).data)
-            if (typeof tokenEvent.text === 'string') applyStreamText(tokenEvent.text, false)
-          } catch { /* the durable response remains authoritative */ }
-        })
-        directStream.addEventListener('snapshot', (event) => {
-          try {
-            const tokenEvent = JSON.parse((event as MessageEvent).data)
-            if (typeof tokenEvent.text === 'string') applyStreamText(tokenEvent.text, true)
-          } catch { /* the durable response remains authoritative */ }
-        })
-        // Асинхронный ход: POST вернул 202 без ответа — модель исполняет
-        // горутина ядра (рестарт клиента больше не убивает вызов, а зомби-
-        // статусы подхватывает recovery-скан). Стрим — быстрый путь (живые
-        // дельты и done), но единственный наблюдатель ответа — durable-поллинг
-        // ниже: он живёт весь срок хода, потому что фатально закрытый стрим
-        // (proxy-таймаут, рестарт ядра) EventSource сам не переподключит.
-        let resolveDirect: (() => void) | null = null
-        const directSettled = new Promise<void>((resolve) => { resolveDirect = resolve })
-        let directFinalized = false
-        const finalizeDirect = async () => {
-          if (directFinalized) return
-          directFinalized = true
-          // Ждём ответ весь срок хода (11 мин — с запасом за webTurnTimeout
-          // ядра в 10 мин и grace recovery-скана): модель может идти минуты,
-          // и ответ, приземлившийся после короткого поллинга, раньше
-          // навсегда оставался невостребованным — вечный спиннер при живом
-          // бэкенде (инцидент 2026-12-01, ход длился 97 с).
-          const deadline = Date.now() + 11 * 60_000
-          let reason = 'timeout'
-          let passes = 0
-          poll: while (Date.now() < deadline) {
-            try {
-              const afterSeq = Math.max(0, directSequence - 2)
-              const page = await workspaceApi.getConversationMessages(updatedConv.id, afterSeq, 50)
-              const found = page.messages.find((m) => m.parent_message_id === directMessageID && m.sender_type === 'agent')
-              if (found) {
-                const body = found.content
-                const text = typeof body === 'string' ? body : body?.text ?? ''
-                if (text.trim()) {
-                  const answered = { ...updatedConv, messages: [...updatedConv.messages, {
-                    id: found.id, role: 'assistant' as const, content: text, timestamp: new Date(), status: 'completed' as const,
-                  }] }
-                  setConversations((prev) => prev.map((c) => c.id === answered.id ? answered : c))
-                  try {
-                    await workspaceApi.putServerChat(answered.id, {
-                      project_id: projectId, agent_id: answered.agentId, task_id: answered.taskId ?? '',
-                      title: answered.title || 'Untitled', transcript: transcript(answered),
-                    })
-                  } catch { /* транскрипт-синк догонит при следующей отправке */ }
-                  clearSendErrors(conv.id)
-                  resolveDirect?.()
-                  return
-                }
-              }
-              // Терминальный провал строки хода: recovery его не передёрнет —
-              // ждать дальше бессмысленно. retryable_failure ждём: скан его
-              // редрайвит, и ответ всё ещё может приземлиться.
-              const human = page.messages.find((m) => m.id === userMsg.id)
-              if (human && (human.status === 'failed' || human.status === 'cancelled')) {
-                reason = 'failed'
-                break poll
-              }
-            } catch { /* сеть моргнула — продолжаем поллить */ }
-            passes += 1
-            await new Promise((r) => setTimeout(r, passes < 5 ? 500 : 2000))
-          }
-          // Ответ не приземлился: убираем вечный спиннер и ставим плашку
-          // доставки — как у не отправленного сообщения.
-          setConversations((prev) => prev.map((c) => c.id !== updatedConv.id ? c : ({
-            ...c, messages: c.messages.filter((m) => m.id !== directAssistantID),
-          })))
-          markSendError(conv.id, failedIdx, reason === 'failed'
+        // Асинхронный ход: POST вернул 202 без ответа — модель исполняется
+        // в горутине ядра (рестарт клиента больше не убивает вызов, а зомби-
+        // статусы подхватывает recovery-скан). Наблюдение (стрим + durable-
+        // поллинг) переезжает в observeDirectTurn и живёт в ref-карте:
+        // композер освобождается сразу, как у ранов, а после F5 mount-эффект
+        // переподключается к ещё идущему ходу (заглушка переживает
+        // перезагрузку в localStorage). Раньше здесь висел await на весь ход:
+        // крутилка у кнопки, пустой балун без reasoning и без прогресса.
+        observeDirectTurn({
+          convId: updatedConv.id,
+          userMsgID: directMessageID,
+          placeholderID: directAssistantID,
+          afterSeq: Math.max(0, directSequence - 2),
+          onAnswered: () => clearSendErrors(conv.id),
+          onGiveUp: (reason) => markSendError(conv.id, failedIdx, reason === 'failed'
             ? 'Ход завершился ошибкой на сервере — ответ не сформирован.'
-            : 'Ход не завершился за 11 минут — обнови страницу позже, ответ догонит recovery-скан.')
-          resolveDirect?.()
-        }
-        directStream.addEventListener('done', () => { void finalizeDirect() })
-        // A fatal stream failure (404/410 → readyState CLOSED) fires 'error'
-        // once and never reconnects. Without a listener the failure stayed
-        // silent: 'done' never fired and the bubble spun eternally even
-        // though the turn itself completed server-side (the stranded-stream
-        // incident). The fatal close hands over to finalizeDirect, whose
-        // durable poll lives for the whole turn now; transient drops
-        // (readyState CONNECTING) keep EventSource's own reconnect.
-        directStream.addEventListener('error', () => {
-          if (directStream && directStream.readyState === EventSource.CLOSED) void finalizeDirect()
+            : 'Ход не завершился за 11 минут — обнови страницу позже, ответ догонит recovery-скан.'),
         })
-        // 202: ответ дозревает в горутине ядра — ждём done стрима (быстрый
-        // путь) или durable-поллинг (весь срок хода).
-        await directSettled
-        directStream?.close()
-        directStream = null
+        // Заглушка и наблюдение теперь живут в ref-карте observeDirectTurn —
+        // catch ниже не должен их вычистить при позднем падении.
         directAssistantID = null
         return
       }
@@ -2593,7 +2711,6 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
       // «not delivered» plates rode along in it; clear them.
       clearSendErrors(conv.id)
     } catch (f) {
-      directStream?.close()
       if (directAssistantID) {
         setConversations((prev) => prev.map((c) => c.id !== conv.id ? c : ({
           ...c, messages: c.messages.filter((m) => m.id !== directAssistantID),
@@ -2907,6 +3024,21 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                         <span className='spinner' />
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
                           {liveStepParts.join(' · ')}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Direct-ход в полёте (без рана — ответ приходит напрямую):
+                        старый код не рендерил здесь ничего — «маленький пустой
+                        балун». Пока текст не пошёл, показываем счётчик секунд;
+                        reasoning тем временем стримится в 💭-блок выше. */}
+                    {msg.role === 'assistant' && msg.status === 'running' && !msg.runId && (
+                      <div style={{ color: 'var(--tm-muted)', fontSize: '0.72rem', display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem', minWidth: 0 }}>
+                        <span className="spinner" />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                          {msg.content.trim()
+                            ? (t('chat.direct_streaming') ?? 'responding…')
+                            : (t('chat.direct_thinking', { sec: String(Math.max(0, Math.floor((directNowTick - msg.timestamp.getTime()) / 1000))) }) ?? 'composing an answer…')}
                         </span>
                       </div>
                     )}
