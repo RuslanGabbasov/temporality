@@ -496,16 +496,20 @@
 </ul>
 <p>Project может существовать независимо от Saga.</p>
 <p>Необходимо предусмотреть возможность автоматического обнаружения проекта супервайзером и предложение создать его.</p>
-<h2 id="43-task-participants"><a class="anchor" href="#43-task-participants" aria-label="Section link">#</a>4.3. Task Participants</h2><p>У задачи должен быть один основной ответственный.</p>
-<p>Дополнительно допускаются участники с различными функциями:</p>
+<h2 id="43-task-participants"><a class="anchor" href="#43-task-participants" aria-label="Section link">#</a>4.3. Task Participants</h2><p>У задачи должен быть один основной ответственный — Owner живёт только в поле
+задачи <code>owner_id</code> и никогда не дублируется ролью в списке участников:
+участники описывают функции сотрудничества, ответственность — поле задачи
+(единый источник правды; иначе две записи могут противоречить друг другу).</p>
+<p>Участники с различными функциями:</p>
 <ul>
-<li>Owner — ответственный за результат.</li>
 <li>Contributor — непосредственный исполнитель части работы.</li>
 <li>Reviewer — проверяющий результат.</li>
 <li>Stakeholder — заинтересованное лицо.</li>
 <li>Requester — инициатор.</li>
 </ul>
-<p>В первой версии достаточно поддержать Owner, Contributor и Reviewer, сохранив возможность расширения.</p>
+<p>Роль <code>owner</code> в payload участников сворачивается в Contributor
+(<code>NormalizeParticipantRole</code>), исторические строки с такой ролью удалены
+миграцией <code>0051_work_participant_owner</code>.</p>
 <p>Участник не становится автоматически ответственным только потому, что задача отображается в его органайзере.</p>
 <h2 id="44-task-dependencies"><a class="anchor" href="#44-task-dependencies" aria-label="Section link">#</a>4.4. Task Dependencies</h2><p>Поддержать типы зависимостей:</p>
 <ul>
