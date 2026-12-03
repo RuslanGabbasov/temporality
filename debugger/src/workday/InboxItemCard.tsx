@@ -455,7 +455,10 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
                         <>
                           <MenuDivider />
                           {low && <MenuRow onClick={() => { setParticipantsConfirmed((prev) => new Set(prev).add(p.user_id)); close() }}>{t('workday.participant_confirm')}</MenuRow>}
-                          {PARTICIPANT_ROLES.filter((role) => role !== 'owner').map((role) => (
+                          {/* participant roles carry no owner (the task's owner
+                              field is the single source of responsibility) —
+                              PARTICIPANT_ROLES already excludes it. */}
+                          {PARTICIPANT_ROLES.map((role) => (
                             <MenuRow key={role} onClick={() => { setParticipantRoles((prev) => ({ ...prev, [p.user_id]: role })); setParticipantsConfirmed((prev) => new Set(prev).add(p.user_id)); close() }}>
                               {t(`workday.role_${role}`)}
                             </MenuRow>
