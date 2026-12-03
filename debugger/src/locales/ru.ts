@@ -4106,12 +4106,12 @@ export const ru: Record<string, string> = {
     'workday.priority_medium': 'средний',
     'workday.priority_low': 'низкий',
     // Deadline types
-    'workday.deadline_type_hard': 'Твёрдый',
-    'workday.deadline_type_hard_hint': 'Твёрдый срок: пропуск = провал. Перепланировщик его не двигает.',
-    'workday.deadline_type_target': 'Ориентир',
-    'workday.deadline_type_target_hint': 'Ориентир: план дня собирает такие задачи, перепланировка может предложить перенос.',
-    'workday.deadline_type_suggested': 'По возможности',
-    'workday.deadline_type_suggested_hint': 'По возможности: дата двигается свободно и без последствий.',
+    'workday.deadline_type_hard': 'Строгий',
+    'workday.deadline_type_hard_hint': 'Строгий срок: пропуск = провал. Перепланировщик его не двигает.',
+    'workday.deadline_type_target': 'Плановый',
+    'workday.deadline_type_target_hint': 'Плановый срок: план дня собирает такие задачи, перепланировка может предложить перенос.',
+    'workday.deadline_type_suggested': 'Желательный',
+    'workday.deadline_type_suggested_hint': 'Желательный срок: дата двигается свободно и без последствий.',
     'workday.deadline_type_none': 'Без срока',
     'workday.deadline_type_none_hint': 'Без срока: задача живёт в списке без дедлайна.',
     // Inbox classification
