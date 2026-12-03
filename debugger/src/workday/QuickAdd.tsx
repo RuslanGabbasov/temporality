@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Add, Calendar, CheckmarkOutline, Tag, Time, Warning } from '@carbon/icons-react'
 import {
-  createWorkInbox, createWorkTask, workProjects, workTasks, WORK_TASK_PRIORITIES,
-  type InboxItem, type WorkProject, type WorkTask,
+  createWorkInbox, workProjects, workTasks, WORK_TASK_PRIORITIES,
+  type InboxItem, type DeadlineType, type WorkTask, type WorkTaskPriority,
 } from '../kernelApi'
 import { useI18n } from '../i18n'
+import AppModal from '../Modal'
+import TaskForm, { type TaskFormValues } from './TaskForm'
 import { loadTagCatalog } from './TagEditor'
 import {
   describeDay, parseSmartInput, similarTasks, suggestTokens, tokenAtCaret,
@@ -13,15 +15,14 @@ import {
 import { todayKey } from './helpers'
 import { chipStyle, errorStyle, inputStyle, linkStyle, mutedStyle } from './styles'
 
-// QuickAdd (ТЗ §9.1, «одно поле вместо полусотни контролов»): ONE text line.
-// Everything we can infer is inferred live — tags (#), priority (!), project
-// (@), duration (2ч / 45мин), date (завтра / в пятницу / 25 дек / через 3
-// дня) and clock (в 15:00) — and shown as chips under the input, each chip a
-// plain display of the parsed draft (click ✕ to drop that inference). The
-// token under the caret autocompletes from the tag / project catalogs; a
-// near-duplicate open task shows up as «Похоже на» so the user can open it
-// instead of creating a copy. Enter creates: with any inferred attribute it
-// is a ready task; bare text goes to the inbox for the supervisor.
+// QuickAdd (ТЗ §9.1, «одно поле вместо полусотни контролов»): ONE text line —
+// the smart ENTRY to the task card. Everything we can infer is inferred live
+// (tags #, priority !, project @, duration 2ч / 45мин, date завтра / в
+// пятницу / 25 дек, clock в 15:00) and shown as chips under the input; the
+// token under the caret autocompletes from the catalogs; a near-duplicate open
+// task shows up as «Похоже на». Enter (or «Добавить задачу») opens the
+// CREATE CARD (TaskForm) prefilled from the parse — «Что мы определили» keeps
+// the provenance of every guess inside the card, each chip droppable there.
 
 export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trailing }: {
   onInboxAdded?: (item: InboxItem) => void
@@ -32,13 +33,13 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
 }) {
   const { t, locale } = useI18n()
   const [text, setText] = useState('')
-  const [busy, setBusy] = useState<'inbox' | 'task' | ''>('')
   const [error, setError] = useState('')
   const [tags, setTags] = useState<string[]>([])
-  const [projects, setProjects] = useState<WorkProject[]>([])
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
   const [openTasks, setOpenTasks] = useState<{ id: string; title: string; status: string }[]>([])
   const [suggest, setSuggest] = useState<{ start: number; items: string[]; index: number } | null>(null)
   const [drops, setDrops] = useState<Set<keyof ParsedDraft>>(new Set())
+  const [form, setForm] = useState<{ initial: Partial<TaskFormValues>; suggestions: ParsedDraft } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const today = useMemo(() => todayKey(), [])
 
@@ -47,7 +48,6 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
     loadTagCatalog().then((catalog) => setTags(catalog.map((row) => row.tag))).catch(() => {})
     workProjects().then((page) => setProjects(page.projects ?? [])).catch(() => {})
   }, [])
-  // Open tasks of the user — the pool for «Похоже на».
   useEffect(() => {
     workTasks({ scope: 'mine', limit: 60 })
       .then((page) => setOpenTasks((page.tasks ?? []).map((x) => ({ id: x.id, title: x.title, status: x.status }))))
@@ -95,6 +95,24 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
     })
   }, [suggest, text])
 
+  // Enter / «Добавить задачу» — open the create card prefilled from the parse.
+  const openForm = useCallback(() => {
+    const title = applied.title.trim()
+    if (!title) return
+    setForm({
+      initial: {
+        title,
+        deadline: applied.deadline ? applied.deadline.slice(0, 10) : '',
+        deadline_type: (applied.deadline ? (applied.deadlineType ?? 'target') : 'none') as DeadlineType,
+        estimated_minutes: applied.minutes ?? 0,
+        project_id: projects.find((p) => p.name === applied.project)?.id ?? '',
+        priority: (applied.priority ?? 'medium') as WorkTaskPriority,
+        tags: [...applied.tags],
+      },
+      suggestions: applied,
+    })
+  }, [applied, projects])
+
   const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
     if (suggest) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setSuggest({ ...suggest, index: (suggest.index + 1) % suggest.items.length }); return }
@@ -102,43 +120,12 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
       if (e.key === 'Tab' || (e.key === 'Enter' && suggest.items.length > 0)) { e.preventDefault(); applySuggestion(suggest.index); return }
       if (e.key === 'Escape') { setSuggest(null); return }
     }
-    if (e.key === 'Enter') void submit(enriched ? 'task' : 'inbox')
-  }, [suggest, applySuggestion, enriched]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const submit = useCallback(async (mode: 'inbox' | 'task') => {
-    const title = applied.title.trim()
-    if (!title || busy) return
-    setBusy(mode)
-    setError('')
-    try {
-      if (mode === 'inbox') {
-        const { item } = await createWorkInbox({ text: title })
-        onInboxAdded?.(item)
-      } else {
-        const { task } = await createWorkTask({
-          title,
-          status: 'ready',
-          tags: applied.tags,
-          priority: applied.priority ?? undefined,
-          project_id: applied.project ?? undefined,
-          estimated_minutes: applied.minutes ?? undefined,
-          deadline: applied.deadline,
-          deadline_type: applied.deadline ? (applied.deadlineType ?? 'target') : undefined,
-        })
-        onTaskCreated?.(task)
-      }
-      setText('')
-      setDrops(new Set())
-    } catch (e) {
-      // The input keeps the text — a lost capture is the worst outcome; the
-      // reason is shown so the click does not look ignored.
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy('')
-    }
-  }, [applied, busy, onInboxAdded, onTaskCreated])
+    if (e.key === 'Enter') openForm()
+  }, [suggest, applySuggestion, openForm])
 
   const drop = (key: keyof ParsedDraft) => setDrops((prev) => new Set(prev).add(key))
+
+  const reset = () => { setText(''); setDrops(new Set()) }
 
   return (
     <div style={{ marginBottom: '0.8rem', position: 'relative' }} data-testid="quickadd">
@@ -158,12 +145,12 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
         <button
           type="button"
           data-testid="quickadd-add"
-          disabled={busy !== '' || !applied.title}
-          onClick={() => void submit(enriched ? 'task' : 'inbox')}
+          disabled={!applied.title}
+          onClick={openForm}
           title={enriched ? t('workday.quickadd_direct_hint') : t('workday.quickadd_hint')}
           style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.84rem' }}
         >
-          {busy !== '' ? <span className="spinner spinner-sm" /> : <Add size={15} />}
+          <Add size={15} />
           {enriched ? t('workday.quickadd_direct') : t('workday.quickadd_add')}
         </button>
         {trailing}
@@ -193,7 +180,8 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
         </div>
       )}
 
-      {/* Live preview of what we inferred — click ✕ to drop a guess. */}
+      {/* Live preview of what we inferred — click ✕ to drop a guess before the
+       *  card opens; «Что мы определили» repeats the provenance inside it. */}
       {(text.trim().length > 0 && (enriched || applied.tags.length > 0 || draft.warnings.length > 0)) && (
         <div data-testid="quickadd-preview" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.3rem', marginTop: '0.35rem', fontSize: '0.76rem' }}>
           {applied.deadline && !drops.has('deadline') && (
@@ -241,7 +229,7 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
         <div data-testid="quickadd-similar" style={{ ...mutedStyle, marginTop: '0.3rem', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
           <CheckmarkOutline size={12} /> {t('workday.quickadd_similar')}
           {similar.map((s) => (
-            <button key={s.id} type="button" onClick={() => { setText(''); onOpenTask?.(s.id) }} style={linkStyle}>
+            <button key={s.id} type="button" onClick={() => { reset(); onOpenTask?.(s.id) }} style={linkStyle}>
               {s.title}
             </button>
           ))}
@@ -249,6 +237,25 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
       )}
 
       {error && <div style={errorStyle}>{error}</div>}
+
+      {/* The create card («Создание задачи») — the smart parse becomes fields. */}
+      {form && (
+        <AppModal onClose={() => setForm(null)} panelStyle={{ width: 'min(54rem, 96vw)', maxHeight: '92vh', overflowY: 'auto', padding: '1rem' }}>
+          <TaskForm
+            mode="create"
+            projects={projects}
+            initial={form.initial}
+            suggestions={form.suggestions}
+            onCreated={(task) => { setForm(null); reset(); onTaskCreated?.(task) }}
+            onCancel={() => setForm(null)}
+            onInbox={(title) => {
+              void createWorkInbox({ text: title })
+                .then(({ item }) => { setForm(null); reset(); onInboxAdded?.(item) })
+                .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+            }}
+          />
+        </AppModal>
+      )}
     </div>
   )
 }

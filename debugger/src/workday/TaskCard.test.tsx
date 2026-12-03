@@ -222,6 +222,11 @@ describe('TaskCard expanded editor', () => {
     await settle()
 
     const detail = container.querySelector('[data-testid="task-detail"]') as HTMLElement
+    // The history lives inside the «Дополнительно» drawer now — open it first.
+    const more = detail.querySelector('[data-testid="task-form-more"]') as HTMLButtonElement
+    expect(more).toBeTruthy()
+    await act(async () => { more.click() })
+    await settle()
     // Folded by default: the audit trail never leaks raw kinds into the card.
     const toggle = detail.querySelector('[data-testid="task-history-toggle"]') as HTMLButtonElement
     expect(toggle).toBeTruthy()
@@ -253,20 +258,20 @@ describe('TaskDetail compact layout', () => {
     return container.querySelector('[data-testid="task-detail"]') as HTMLElement
   }
 
-  // A grid row of the editor: its label texts, in DOM order.
-  const rowLabels = (row: HTMLElement) => [...row.querySelectorAll(':scope > span')].map((s) => s.textContent?.trim())
-
-  it('Срок and Оценка share one row; Проект and Ответственный share one row (no fifty-field form)', async () => {
+  it('the four field tiles (Срок / Оценка / Проект / Теги) share one row; Участники and Связи share the next', async () => {
     const detail = await openDetail()
-    const grids = [...detail.querySelectorAll('div')].filter((d) => getComputedStyle(d).display === 'grid')
-    const rows = grids.map(rowLabels)
-    // The two pairs are each on ONE row…
-    expect(rows.some((labels) => labels.includes('Deadline') && labels.includes('Estimate, min'))).toBe(true)
-    expect(rows.some((labels) => labels.includes('Project') && labels.includes('Owner'))).toBe(true)
-    // …and never split: no row carries the estimate without the deadline, or
-    // the owner without the project.
-    expect(rows.some((labels) => labels.includes('Estimate, min') && !labels.includes('Deadline'))).toBe(false)
-    expect(rows.some((labels) => labels.includes('Owner') && !labels.includes('Project'))).toBe(false)
+    const fields = detail.querySelector('[data-testid="task-form-fields"]') as HTMLElement
+    const tiles = [...fields.children].map((d) => d.textContent ?? '')
+    expect(tiles.length).toBe(4)
+    expect(tiles[0]).toContain('Deadline')
+    expect(tiles[1]).toContain('Estimate')
+    expect(tiles[2]).toContain('Project')
+    expect(tiles[3]).toContain('Tags')
+    const relations = detail.querySelector('[data-testid="task-form-relations"]') as HTMLElement
+    const cards = [...relations.children].map((d) => d.textContent ?? '')
+    expect(cards.length).toBe(2)
+    expect(cards[0]).toContain('Participants')
+    expect(cards[1]).toContain('Relations')
   })
 
   it('the estimate shows a «≈ h:mm» preview next to the minutes', async () => {
