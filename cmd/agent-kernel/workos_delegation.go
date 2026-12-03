@@ -53,6 +53,7 @@ const (
 type workDelegationView struct {
 	Kind            string     `json:"kind"`
 	UserID          string     `json:"user_id,omitempty"`
+	Name            string     `json:"name,omitempty"`
 	Status          string     `json:"status,omitempty"`
 	AgentID         string     `json:"agent_id,omitempty"`
 	RunID           string     `json:"run_id,omitempty"`
@@ -69,17 +70,20 @@ type workTaskView struct {
 	Delegation *workDelegationView `json:"delegation,omitempty"`
 }
 
-// delegationView derives the delegation lifecycle from the task history: the
-// newest `delegation_status` payload wins, the human target comes from the
-// task.delegated event. Unknown state degrades to pending — a hand-off always
-// starts there.
+// delegationView builds the wire shape of task.delegation. UserID comes from
+// the stored row (authoritative) with the event history as the fallback for
+// rows written before the field existed. Status is derived from the history:
+// the newest `delegation_status` wins — accept/reject and the run sweep only
+// ever write that event, so it is the source of truth. Unknown state degrades
+// to pending — a hand-off always starts there. Name is resolved from the user
+// directory so the card reads «передано: Анна», not a bare id.
 func (r *workOSRoutes) delegationView(ctx context.Context, task *workspace.WorkTask) *workDelegationView {
 	d := task.Delegation
 	if d == nil {
 		return nil
 	}
 	view := &workDelegationView{
-		Kind: d.Kind, AgentID: d.AgentID, RunID: d.RunID,
+		Kind: d.Kind, UserID: d.UserID, AgentID: d.AgentID, RunID: d.RunID,
 		WorkspaceTaskID: d.WorkspaceTaskID, RequestedAt: d.RequestedAt,
 		ExpectedResult: d.ExpectedResult,
 	}
@@ -102,6 +106,9 @@ func (r *workOSRoutes) delegationView(ctx context.Context, task *workspace.WorkT
 	}
 	if view.Status == "" {
 		view.Status = workDelegationPending
+	}
+	if view.UserID != "" {
+		view.Name = r.userNames(ctx)[view.UserID]
 	}
 	return view
 }
@@ -236,7 +243,7 @@ func (r *workOSRoutes) registerWorkOSDelegationRoutes(mux *http.ServeMux, gate *
 		old := *task
 		task.Status = workspace.WorkStatusWaiting
 		task.Expectation = &workspace.WorkExpectation{ExpectedResult: expectedResult, ExpectedAt: expectedAt}
-		task.Delegation = &workspace.WorkDelegation{Kind: "human", RequestedAt: &now, ExpectedResult: expectedResult}
+		task.Delegation = &workspace.WorkDelegation{Kind: "human", UserID: target, RequestedAt: &now, ExpectedResult: expectedResult}
 		if err := r.store.UpdateWorkTask(req.Context(), task); err != nil {
 			writeError(w, 500, err)
 			return

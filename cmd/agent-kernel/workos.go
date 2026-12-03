@@ -1406,6 +1406,7 @@ type workExpectationInput struct {
 type workDelegationInput struct {
 	Kind            string  `json:"kind"`
 	AgentID         string  `json:"agent_id"`
+	UserID          string  `json:"user_id"`
 	RunID           string  `json:"run_id"`
 	WorkspaceTaskID string  `json:"workspace_task_id"`
 	RequestedAt     *string `json:"requested_at"`
@@ -1574,6 +1575,7 @@ func applyWorkTaskInput(t *workspace.WorkTask, in *workTaskInput) error {
 		t.Delegation = &workspace.WorkDelegation{
 			Kind:            strings.TrimSpace(in.Delegation.Kind),
 			AgentID:         strings.TrimSpace(in.Delegation.AgentID),
+			UserID:          strings.TrimSpace(in.Delegation.UserID),
 			RunID:           strings.TrimSpace(in.Delegation.RunID),
 			WorkspaceTaskID: strings.TrimSpace(in.Delegation.WorkspaceTaskID),
 			RequestedAt:     requested,

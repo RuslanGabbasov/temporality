@@ -37,6 +37,7 @@ func countEventKind(store *fakeWorkOSStore, taskID, kind string) int {
 type workTaskDelegationWire struct {
 	Kind            string `json:"kind"`
 	UserID          string `json:"user_id"`
+	Name            string `json:"name"`
 	Status          string `json:"status"`
 	AgentID         string `json:"agent_id"`
 	WorkspaceTaskID string `json:"workspace_task_id"`
@@ -136,6 +137,55 @@ func TestWorkDelegateHumanAccept(t *testing.T) {
 	require.Equal(t, 422, status)
 	status, _ = workPost(t, server, "readertoken", "/v1/dashboard/tasks/"+id+"/delegate-human", `{"user_id":"ghost"}`)
 	require.Equal(t, 422, status)
+}
+
+// TestWorkDelegateHumanSurvivesHistoryLoss is a regression: the human target
+// used to live ONLY in the `task.delegated` event, so delegationView read it
+// from the newest 100 events — on a busy task that event falls out of the
+// window and the card shows «передано: —». The target is now stored on the
+// row; the name is resolved from the user directory.
+func TestWorkDelegateHumanSurvivesHistoryLoss(t *testing.T) {
+	store := newFakeWorkOSStore()
+	server := newWorkOSServer(t, store, nil)
+	defer server.Close()
+
+	_, body := workPost(t, server, "readertoken", "/v1/dashboard/tasks", `{"title":"Подготовить презентацию"}`)
+	var created workTaskResponse
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	id := created.Task.ID
+
+	status, body := workPost(t, server, "readertoken", "/v1/dashboard/tasks/"+id+"/delegate-human",
+		`{"user_id":"writer","expected_result":"слайды к среде"}`)
+	require.Equal(t, 201, status, body)
+
+	// The target is resolved to a name, not left as a bare id.
+	status, body = workGet(t, server, "readertoken", "/v1/dashboard/tasks/"+id)
+	require.Equal(t, 200, status, body)
+	var fetched workTaskResponse
+	require.NoError(t, json.Unmarshal([]byte(body), &fetched))
+	require.NotNil(t, fetched.Task.Delegation)
+	require.Equal(t, "human", fetched.Task.Delegation.Kind)
+	require.Equal(t, "writer", fetched.Task.Delegation.UserID)
+	require.Equal(t, "Мария", fetched.Task.Delegation.Name)
+	require.Equal(t, "pending", fetched.Task.Delegation.Status)
+
+	// Wipe the event history: the target must survive on the row alone.
+	store.mu.Lock()
+	kept := make([]workspace.WorkTaskEvent, 0, len(store.events))
+	for _, e := range store.events {
+		if e.TaskID != id {
+			kept = append(kept, e)
+		}
+	}
+	store.events = kept
+	store.mu.Unlock()
+
+	status, body = workGet(t, server, "readertoken", "/v1/dashboard/tasks/"+id)
+	require.Equal(t, 200, status, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &fetched))
+	require.NotNil(t, fetched.Task.Delegation)
+	require.Equal(t, "writer", fetched.Task.Delegation.UserID)
+	require.Equal(t, "Мария", fetched.Task.Delegation.Name)
 }
 
 func TestWorkDelegateHumanReject(t *testing.T) {

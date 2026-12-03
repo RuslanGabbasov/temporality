@@ -194,6 +194,11 @@ type WorkDelegation struct {
 	WorkspaceTaskID string     `json:"workspace_task_id,omitempty"`
 	RequestedAt     *time.Time `json:"requested_at,omitempty"`
 	ExpectedResult  string     `json:"expected_result,omitempty"`
+	// UserID is the human target (symmetric to AgentID). Stored on the row so a
+	// read does not depend on the event history: the derived view used to pull
+	// it from the `task.delegated` event, which falls out of the 100-event
+	// window on a busy task and left the card with «передано: —».
+	UserID string `json:"user_id,omitempty"`
 }
 
 // WorkTask is one commitment: personal or shared (docs/personal-work-os.md
