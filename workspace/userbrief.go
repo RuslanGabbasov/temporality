@@ -104,9 +104,9 @@ func (s *Store) CreateUserTodo(ctx context.Context, t *UserTodo) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO work_task (id, title, description, status, priority, owner_id, created_by,
 			deadline, deadline_type, user_id, grp, due, return_grp, sort, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, 'medium', $5, $5, $6, $7, $5, $8, $6, $9, $10, $11, $12)`,
+		 VALUES ($1, $2, $3, $4, 'medium', $5, $5, $6, $7, $5, $8, $13, $9, $10, $11, $12)`,
 		t.ID, t.Text, t.Note, WorkStatusFromGroup(t.Group), t.UserID, t.Due,
-		deadlineType, t.Group, t.ReturnGroup, t.Sort, t.CreatedAt, t.UpdatedAt)
+		deadlineType, t.Group, t.ReturnGroup, t.Sort, t.CreatedAt, t.UpdatedAt, t.Due)
 	return err
 }
 
@@ -120,12 +120,12 @@ func (s *Store) UpdateUserTodo(ctx context.Context, t *UserTodo) error {
 		deadlineType = "target"
 	}
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE work_task SET grp = $3, title = $4, description = $5, deadline = $6, due = $6,
+		`UPDATE work_task SET grp = $3, title = $4, description = $5, deadline = $6, due = $12,
 			return_grp = $7, sort = $8, updated_at = $9, status = $10, deadline_type = $11,
 			user_id = $2, owner_id = $2
 		 WHERE id = $1 AND user_id = $2`,
 		t.ID, t.UserID, t.Group, t.Text, t.Note, t.Due, t.ReturnGroup, t.Sort, t.UpdatedAt,
-		WorkStatusFromGroup(t.Group), deadlineType)
+		WorkStatusFromGroup(t.Group), deadlineType, t.Due)
 	if err != nil {
 		return err
 	}

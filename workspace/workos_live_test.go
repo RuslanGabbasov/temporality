@@ -78,6 +78,32 @@ func TestWorkOSLiveRoundTrip(t *testing.T) {
 		t.Fatalf("grp sync = %q, want next", legacyGroup)
 	}
 
+	// Update round-trip — the «выполнение задачи» path (status → done) rewrites
+	// the row through UpdateWorkTask. deadline (TIMESTAMPTZ) and due (DATE)
+	// carry the same value but need their own parameters: one shared parameter
+	// made Postgres deduce conflicting types (SQLSTATE 42P08) and EVERY task
+	// update 500'd (2026-12-02).
+	doneAt := time.Date(2026, 12, 6, 9, 30, 0, 0, time.UTC)
+	got.Status = "done"
+	got.CompletedAt = &doneAt
+	if err := store.UpdateWorkTask(ctx, got); err != nil {
+		t.Fatalf("update (the task-completion path): %v", err)
+	}
+	updated, err := store.GetWorkTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("get after update: %v", err)
+	}
+	if updated.Status != "done" || updated.CompletedAt == nil {
+		t.Fatalf("update mismatch: %+v", updated)
+	}
+	var legacyDue *time.Time
+	if err := store.pool.QueryRow(ctx, `SELECT due FROM work_task WHERE id = $1`, task.ID).Scan(&legacyDue); err != nil {
+		t.Fatalf("legacy due: %v", err)
+	}
+	if legacyDue == nil {
+		t.Fatal("due must stay synced with the deadline on update")
+	}
+
 	// AND tag filter: only tasks carrying every requested tag match.
 	other := &WorkTask{ID: "task-live-2", Title: "Отчёт", OwnerID: "u1", CreatedBy: "u1", Tags: []string{"api"}}
 	if err := store.CreateWorkTask(ctx, other); err != nil {
@@ -187,5 +213,31 @@ func TestWorkOSLiveRoundTrip(t *testing.T) {
 	var n int
 	if err := store.pool.QueryRow(ctx, `SELECT count(*) FROM work_task_block WHERE task_id = $1`, task.ID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("blocks after delete = %d, err = %v", n, err)
+	}
+}
+
+// TestUserTodoLiveDueSync: the legacy personal-todo adapters write the SAME due
+// value into deadline (TIMESTAMPTZ) and due (DATE). Both writes need their own
+// parameter — a shared one made Postgres deduce conflicting types
+// (SQLSTATE 42P08) and every todo create/update failed (2026-12-02, the twin
+// of the UpdateWorkTask bug).
+func TestUserTodoLiveDueSync(t *testing.T) {
+	store := workOSLiveStore(t)
+	ctx := context.Background()
+	_ = store.DeleteUserTodo(ctx, "u1", "todo-live-1")
+
+	due := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
+	todo := &UserTodo{ID: "todo-live-1", UserID: "u1", Group: "next", Text: "Позвонить по смете", Due: &due, Sort: 1}
+	if err := store.CreateUserTodo(ctx, todo); err != nil {
+		t.Fatalf("create todo: %v", err)
+	}
+	// The completion path: group → done rewrites the row through UpdateUserTodo.
+	todo.Group = "done"
+	if err := store.UpdateUserTodo(ctx, todo); err != nil {
+		t.Fatalf("update todo (the completion path): %v", err)
+	}
+	var group string
+	if err := store.pool.QueryRow(ctx, `SELECT grp FROM work_task WHERE id = $1`, todo.ID).Scan(&group); err != nil || group != "done" {
+		t.Fatalf("grp after update = %q, err = %v, want done", group, err)
 	}
 }

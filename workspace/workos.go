@@ -459,7 +459,11 @@ func (s *Store) GetWorkTask(ctx context.Context, id string) (*WorkTask, error) {
 }
 
 // UpdateWorkTask rewrites one task by id. Callers read-modify-write the row;
-// the legacy sync columns follow the model fields.
+// the legacy sync columns follow the model fields. deadline and due carry the
+// SAME value but need their own parameters: due is DATE (the old user_todo
+// column) while deadline is TIMESTAMPTZ — binding one parameter to both made
+// Postgres deduce conflicting types (SQLSTATE 42P08) and every task update
+// 500'd (2026-12-02 «при выполнении задачи»).
 func (s *Store) UpdateWorkTask(ctx context.Context, t *WorkTask) error {
 	t.UpdatedAt = time.Now().UTC()
 	t.Status = NormalizeWorkStatus(t.Status)
@@ -478,14 +482,14 @@ func (s *Store) UpdateWorkTask(ctx context.Context, t *WorkTask) error {
 			scheduled_start = $11, scheduled_end = $12, estimated_minutes = $13, actual_minutes = $14,
 			project_id = $15, saga_id = $16, parent_task_id = $17, tags = $18, context_refs = $19,
 			source_refs = $20, expectation = $21, delegation = $22, sort = $23, updated_at = $24,
-			completed_at = $25, user_id = $7, grp = $26, due = $9
+			completed_at = $25, user_id = $7, grp = $26, due = $27
 		 WHERE id = $1`,
 		t.ID, t.Title, t.Description, t.Intent, t.Status, t.Priority, t.OwnerID, t.CreatedBy,
 		t.Deadline, t.DeadlineType, t.ScheduledStart, t.ScheduledEnd, t.EstimatedMinutes, t.ActualMinutes,
 		t.ProjectID, t.SagaID, t.ParentTaskID,
 		textArray(t.Tags), jsonbBytes(t.ContextRefs), jsonbBytes(t.SourceRefs),
 		jsonbBytes(t.Expectation), jsonbBytes(t.Delegation),
-		t.Sort, t.UpdatedAt, t.CompletedAt, WorkGTDGroup(t.Status))
+		t.Sort, t.UpdatedAt, t.CompletedAt, WorkGTDGroup(t.Status), t.Deadline)
 	if err != nil {
 		return err
 	}
