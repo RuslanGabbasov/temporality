@@ -127,7 +127,13 @@ afterEach(() => {
 
 describe('inbox proposal rendering', () => {
   it('renders the title as a heading and every attribute as a chip with provenance', async () => {
-    await mountInbox([makeItem('wi-1', {})])
+    // The deadline chip labels near dates naturally («in 2 days») — freeze the
+    // clock so the Dec 5 fixture is never «near» the run date (the test used to
+    // go red on every run dated Dec 3–6).
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-01T12:00:00Z'))
+    try {
+      await mountInbox([makeItem('wi-1', {})])
     const text = container.textContent ?? ''
 
     // The original text is always visible, alongside classification/state chips.
@@ -167,6 +173,9 @@ describe('inbox proposal rendering', () => {
 
     // No edit form: the old «Изменить» toggle is gone.
     expect([...container.querySelectorAll('button')].some((b) => /^(Edit|Изменить)$/.test(b.textContent?.trim() ?? ''))).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a chip opens a popover with the justification and the alternatives', async () => {

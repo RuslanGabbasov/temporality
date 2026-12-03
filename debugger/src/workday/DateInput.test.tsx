@@ -121,18 +121,27 @@ describe('DateInput', () => {
   })
 
   it('placeholder and preview follow the UI locale, not the browser', async () => {
-    const { onChange } = mount('ru')
-    const input = container.querySelector('input') as HTMLInputElement
-    expect(input.type).toBe('text')
-    expect(input.placeholder).toBe('ДД.ММ.ГГГГ')
-    await type(input, '05.12.2026')
-    expect(onChange).toHaveBeenLastCalledWith('2026-12-05')
-    expect(input.getAttribute('data-invalid')).toBeNull()
-    // The preview (referenced by aria-describedby) shows how the text was
-    // understood, in Russian.
-    const previewId = input.getAttribute('aria-describedby')
-    expect(previewId).toBeTruthy()
-    expect(document.getElementById(previewId!)?.textContent).toMatch(/дек/)
+    // The preview labels near dates naturally («послезавтра») — freeze the
+    // clock so the fixture day is never «near» the run date (the test used to
+    // go red on every run dated Dec 3–6 for its Dec 5 fixture).
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-01T12:00:00Z'))
+    try {
+      const { onChange } = mount('ru')
+      const input = container.querySelector('input') as HTMLInputElement
+      expect(input.type).toBe('text')
+      expect(input.placeholder).toBe('ДД.ММ.ГГГГ')
+      await type(input, '05.12.2026')
+      expect(onChange).toHaveBeenLastCalledWith('2026-12-05')
+      expect(input.getAttribute('data-invalid')).toBeNull()
+      // The preview (referenced by aria-describedby) shows how the text was
+      // understood, in Russian.
+      const previewId = input.getAttribute('aria-describedby')
+      expect(previewId).toBeTruthy()
+      expect(document.getElementById(previewId!)?.textContent).toMatch(/дек/)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('en locale uses DD/MM/YYYY (month first)', async () => {
