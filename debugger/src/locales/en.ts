@@ -3893,6 +3893,7 @@ export const en: Record<string, string> = {
     'workday.load_overloaded_hint': 'The plan exceeds capacity: {{used}} of {{cap}}',
     // DayPlan
     'workday.plan_title': 'Day plan',
+    'workday.plan_tz_hint': 'The timeline and scheduling follow your browser timezone — calendar meetings and task blocks share one clock here',
     'workday.plan_day': 'Day',
     'workday.plan_week': 'Week',
     'workday.plan_week_soon': 'The week view is coming later',

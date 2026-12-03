@@ -7,7 +7,9 @@ import {
   type WorkdayCalendarEvent, type WorkdayDayView, type WorkdayFree, type WorkdayLoad,
 } from '../kernelApi'
 import { useI18n } from '../i18n'
+import { clockMinutes, zonedToMinuteISO } from './dayTime'
 import { clockLabel, formatHM, nowLineTop, scheduledEndISO, scheduledStartClock, shiftDateKey, shiftDeadline, timelineSlot, windowHours } from './helpers'
+import { utcOffsetLabel } from './timezones'
 import {
   dayDropWindow, decodeDrag, dropDurationMinutes, dropWindow, encodeDrag, mergeWindows,
   ratioFromOffset, resizeWindow, shiftWindow, splitWindow, SNAP_MINUTES, BLOCK_COLOR,
@@ -20,13 +22,15 @@ import WeekView from './WeekView'
 import Popover, { MenuField, MenuRow } from './Popover'
 import { cardStyle, checkboxStyle, errorStyle, iconButtonStyle, linkStyle, mutedStyle, rowCompactStyle, rowTitleStyle, sectionHeadStyle, sectionIconStyle, subHeadStyle, tinyInputStyle } from './styles'
 
-// План дня (ТЗ §3.2/§6.3/§7.2/§7.3): the 09:00–18:00 UTC timeline of the task
+// План дня (ТЗ §3.2/§6.3/§7.2/§7.3): the 09:00–18:00 timeline of the task
 // blocks and free intervals with drag & drop (create / move / resize), block
 // quick actions («Разделить»/«Объединить»/«Убрать», duration, переносы), the
 // conflicts card, the day/week toggle, the load panel and the replan
 // proposals. Blocks come from work_task_block (§7.2); a task scheduled
 // without blocks renders one synthetic block (no id — its moves go through
-// the task's scheduled_* mirror).
+// the task's scheduled_* mirror). The timeline reads wall clocks in `tz`
+// (the display zone — WorkDay passes the browser zone; UTC is the contract
+// default so the wire format of drops and labels stays deterministic).
 
 function actionLabelKey(action: string): string {
   return `workday.replan_action_${action}`
@@ -43,7 +47,7 @@ function minutesBetween(start: string, end: string): number {
 /** Rows shown in «Не распределено» before «ещё N». */
 const UNSCHEDULED_LIMIT = 5
 
-export default function DayPlan({ date, blocks, free, unscheduled, load, conflicts, calendar, onChanged, onSelectDate, onOpenTask, titleOf }: {
+export default function DayPlan({ date, blocks, free, unscheduled, load, conflicts, calendar, tz = 'UTC', onChanged, onSelectDate, onOpenTask, titleOf }: {
   date: string
   blocks: WorkdayBlock[]
   free: WorkdayFree[]
@@ -53,6 +57,9 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
   /** Calendar events of the day (§8.4): busy ones render as read-only meeting
    *  blocks, free ones as hatched markers, all-day ones as a banner. */
   calendar?: WorkdayCalendarEvent[]
+  /** Display timezone (IANA) of the timeline: gutter labels, positions, drops
+   *  and the schedule input read wall clocks in it. UTC by contract default. */
+  tz?: string
   onChanged?: () => void
   /** Week-grid day click → switch the day view to that date. */
   onSelectDate?: (date: string) => void
@@ -87,27 +94,28 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
   useEffect(() => {
     if (span !== 'week') return
     let alive = true
-    fetchWorkday(date, 'week')
+    fetchWorkday(date, 'week', tz)
       .then((page) => { if (alive) setWeekDaysData(page.days ?? []) })
       .catch(() => { if (alive) setWeekDaysData([]) })
     return () => { alive = false }
-  }, [span, date])
+  }, [span, date, tz])
 
   const openSchedule = useCallback((task: WorkTask) => {
     setSchedulingId(task.id)
-    setStartClock(scheduledStartClock(task))
+    setStartClock(scheduledStartClock(task, tz))
     setMinutes(task.estimated_minutes && task.estimated_minutes > 0 ? task.estimated_minutes : 60)
-  }, [])
+  }, [tz])
 
   const applySchedule = useCallback(async (task: WorkTask) => {
-    const end = scheduledEndISO(date, startClock, minutes)
-    if (!end) return
+    const start = zonedToMinuteISO(date, clockMinutes(startClock || '09:00'), tz)
+    const end = scheduledEndISO(date, startClock, minutes, tz)
+    if (!start || !end) return
     setBusy(task.id)
     try {
       // Blocks are the source of truth (§7.2) — scheduling creates one; the
       // task's scheduled_* mirror follows the first block server-side.
       await createWorkTaskBlock(task.id, {
-        start: `${date}T${startClock || '09:00'}:00Z`,
+        start,
         end,
         kind: 'task',
       })
@@ -119,7 +127,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
     } finally {
       setBusy('')
     }
-  }, [date, startClock, minutes, onChanged])
+  }, [date, startClock, minutes, tz, onChanged])
 
   // ---- Block quick actions (§7.2) ----
 
@@ -149,7 +157,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
   const splitBlock = useCallback((block: WorkdayBlock) => {
     if (!block.id) return
     void runBlockOp(async () => {
-      const halves = splitWindow({ start: block.start, end: block.end })
+      const halves = splitWindow({ start: block.start, end: block.end }, tz)
       if (!halves) return
       await updateWorkTaskBlock(block.id!, { start: halves[0].start, end: halves[0].end })
       await createWorkTaskBlock(block.task_id, { start: halves[1].start, end: halves[1].end, kind: block.kind, note: block.note })
@@ -199,13 +207,13 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
 
   /** Переносы for a task row: deadline (and only the deadline) moves. */
   const postponeTask = useCallback((task: WorkTask, days: number) => {
-    const deadline = shiftDeadline(task.deadline, days) ?? `${shiftDateKey(date, days)}T18:00:00Z`
+    const deadline = shiftDeadline(task.deadline, days) ?? zonedToMinuteISO(shiftDateKey(date, days), 18 * 60, tz)
     const keepType = task.deadline_type && task.deadline_type !== 'none' && task.deadline_type !== 'suggested'
     void runBlockOp(() => updateWorkTask(task.id, {
       deadline,
       deadline_type: keepType ? task.deadline_type : 'target',
     }).then(() => undefined))
-  }, [date, runBlockOp])
+  }, [date, tz, runBlockOp])
 
   // ---- Drag & drop (native HTML5) ----
 
@@ -213,15 +221,15 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
     setBusy('drop')
     try {
       if (payload.kind === 'task') {
-        const win = dropWindow(targetDate, ratio, payload.durationMinutes)
+        const win = dropWindow(targetDate, ratio, payload.durationMinutes, tz)
         await createWorkTaskBlock(payload.taskId, { start: win.start, end: win.end, kind: 'task' })
       } else if (payload.kind === 'move') {
-        const win = dropWindow(targetDate, ratio, minutesBetween(payload.start, payload.end))
+        const win = dropWindow(targetDate, ratio, minutesBetween(payload.start, payload.end), tz)
         if (payload.blockId) await updateWorkTaskBlock(payload.blockId, { start: win.start, end: win.end })
         else await updateWorkTask(payload.taskId, { scheduled_start: win.start, scheduled_end: win.end })
       } else if (payload.kind === 'resize') {
-        const to = dropWindow(targetDate, ratio, SNAP_MINUTES).start
-        const win = resizeWindow({ start: payload.start, end: payload.end }, payload.edge, to)
+        const to = dropWindow(targetDate, ratio, SNAP_MINUTES, tz).start
+        const win = resizeWindow({ start: payload.start, end: payload.end }, payload.edge, to, tz)
         if (payload.blockId) await updateWorkTaskBlock(payload.blockId, { start: win.start, end: win.end })
         else await updateWorkTask(payload.taskId, { scheduled_start: win.start, scheduled_end: win.end })
       }
@@ -231,7 +239,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
     } finally {
       setBusy('')
     }
-  }, [onChanged])
+  }, [tz, onChanged])
 
   const onTimelineDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -248,7 +256,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
       setBusy('drop')
       try {
         if (payload.kind === 'resize') return
-        const win = dayDropWindow(dayDate, payload.kind === 'task' ? payload.durationMinutes : minutesBetween(payload.start, payload.end))
+        const win = dayDropWindow(dayDate, payload.kind === 'task' ? payload.durationMinutes : minutesBetween(payload.start, payload.end), tz)
         if (payload.kind === 'task') {
           await createWorkTaskBlock(payload.taskId, { start: win.start, end: win.end, kind: 'task' })
         } else {
@@ -262,12 +270,12 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
         setBusy('')
       }
     })()
-  }, [onChanged])
+  }, [tz, onChanged])
 
   const runReplan = useCallback(async () => {
     setBusy('replan')
     try {
-      const { proposals: next } = await workdayReplan(date)
+      const { proposals: next } = await workdayReplan(date, tz)
       setProposals(next ?? [])
       setChecked(Object.fromEntries((next ?? []).map((p) => [p.id, true])))
     } catch (e) {
@@ -276,7 +284,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
     } finally {
       setBusy('')
     }
-  }, [date])
+  }, [date, tz])
 
   const applyProposals = useCallback(async (chosen: ReplanProposal[]) => {
     if (chosen.length === 0) return
@@ -295,7 +303,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
 
   const hours = windowHours()
   const spanH = hours.length - 1
-  const nowTop = nowLineTop(now, date)
+  const nowTop = nowLineTop(now, date, tz)
   const calEvents = calendar ?? []
   const allDay = allDayEvents(calEvents)
   const freeEv = freeEvents(calEvents)
@@ -318,6 +326,13 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
       <div style={sectionHeadStyle}>
         <TimelineIcon size={15} style={sectionIconStyle} />
         {t('workday.plan_title')}
+        <span
+          data-testid="plan-tz"
+          title={t('workday.plan_tz_hint')}
+          style={{ fontSize: '0.62rem', fontWeight: 500, color: 'var(--tm-text-3)', border: '1px solid var(--tm-border)', borderRadius: 999, padding: '0 0.45rem', marginLeft: '0.25rem', whiteSpace: 'nowrap' }}
+        >
+          {utcOffsetLabel(tz) || tz}
+        </span>
         <span style={{ display: 'inline-flex', gap: '0.3rem', marginLeft: '0.45rem' }}>
           <button type="button" data-testid="span-day" onClick={() => setSpan('day')} style={linkStyle}>
             <Chip tone={span === 'day' ? 'teal' : 'muted'}>{t('workday.plan_day')}</Chip>
@@ -399,12 +414,12 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
               </div>
             ))}
             {free.map((interval, i) => {
-              const slot = timelineSlot(interval.start, interval.end)
+              const slot = timelineSlot(interval.start, interval.end, tz)
               if (!slot) return null
               return (
                 <div
                   key={`free-${i}`}
-                  title={`${t('workday.plan_free')} ${clockLabel(interval.start)}–${clockLabel(interval.end)}`}
+                  title={`${t('workday.plan_free')} ${clockLabel(interval.start, tz)}–${clockLabel(interval.end, tz)}`}
                   style={{ position: 'absolute', ...slot, left: 44, right: 6, border: '1px dashed var(--tm-border)', borderRadius: 4, background: 'var(--tm-surface-2)' }}
                 />
               )
@@ -412,14 +427,14 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
             {/* Free calendar events (busy: false, §8.2): hatched markers in
                 the gap — clearly not occupancy. */}
             {freeEv.map((ev, i) => {
-              const slot = timelineSlot(ev.start, ev.end)
+              const slot = timelineSlot(ev.start, ev.end, tz)
               if (!slot) return null
               return (
                 <div
                   key={`cal-free-${ev.id || i}`}
                   data-testid={`free-event-${i}`}
                   data-free-event="true"
-                  title={`${ev.title} · ${clockLabel(ev.start)}–${clockLabel(ev.end)} · ${t('workday.calendar_free_event')}`}
+                  title={`${ev.title} · ${clockLabel(ev.start, tz)}–${clockLabel(ev.end, tz)} · ${t('workday.calendar_free_event')}`}
                   style={{
                     position: 'absolute', ...slot, left: 44, right: 6,
                     border: '1px dashed var(--tm-text-3)', borderRadius: 4,
@@ -434,7 +449,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
               )
             })}
             {blocks.map((block, i) => {
-              const slot = timelineSlot(block.start, block.end)
+              const slot = timelineSlot(block.start, block.end, tz)
               if (!slot) return null
               // Calendar meetings (§8.4) are read-only: no drag, no resize,
               // no delete — just the accent block, the «встреча» chip and the
@@ -455,8 +470,8 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                     onClick: () => selectBlock(i),
                   })}
                   title={meeting
-                    ? `${block.title} · ${clockLabel(block.start)}–${clockLabel(block.end)} · ${t('workday.meeting_readonly')}`
-                    : `${block.title} · ${clockLabel(block.start)}–${clockLabel(block.end)}`}
+                    ? `${block.title} · ${clockLabel(block.start, tz)}–${clockLabel(block.end, tz)} · ${t('workday.meeting_readonly')}`
+                    : `${block.title} · ${clockLabel(block.start, tz)}–${clockLabel(block.end, tz)}`}
                   style={{
                     position: 'absolute', ...slot, left: 44, right: 6,
                     background: BLOCK_COLOR[block.kind] ?? 'var(--tm-info)',
@@ -467,7 +482,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                     outline: !meeting && selectedBlock === i ? '2px solid var(--tm-text)' : undefined,
                   }}
                 >
-                  <span style={{ opacity: 0.85, marginRight: '0.3rem' }}>{clockLabel(block.start)}</span>
+                  <span style={{ opacity: 0.85, marginRight: '0.3rem' }}>{clockLabel(block.start, tz)}</span>
                   {block.title}
                   {meeting && (
                     <span style={{ marginLeft: '0.35rem', fontSize: '0.58rem', fontWeight: 600, borderRadius: 999, padding: '0.02rem 0.4rem', background: 'rgba(255,255,255,0.28)', color: 'var(--tm-white)' }}>
@@ -513,14 +528,14 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
             {/* Busy calendar events with no meeting block yet (§8.4) — the
                 same read-only meeting material. */}
             {extraMeetings.map((ev) => {
-              const slot = timelineSlot(ev.start, ev.end)
+              const slot = timelineSlot(ev.start, ev.end, tz)
               if (!slot) return null
               return (
                 <div
                   key={`cal-${ev.id}`}
                   data-testid={`timeline-meeting-${ev.id}`}
                   data-meeting="true"
-                  title={`${ev.title} · ${clockLabel(ev.start)}–${clockLabel(ev.end)} · ${t('workday.meeting_readonly')}`}
+                  title={`${ev.title} · ${clockLabel(ev.start, tz)}–${clockLabel(ev.end, tz)} · ${t('workday.meeting_readonly')}`}
                   style={{
                     position: 'absolute', ...slot, left: 44, right: 6,
                     background: BLOCK_COLOR.meeting,
@@ -529,7 +544,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                     whiteSpace: 'nowrap', textOverflow: 'ellipsis', cursor: 'default',
                   }}
                 >
-                  <span style={{ opacity: 0.85, marginRight: '0.3rem' }}>{clockLabel(ev.start)}</span>
+                  <span style={{ opacity: 0.85, marginRight: '0.3rem' }}>{clockLabel(ev.start, tz)}</span>
                   {ev.title}
                   <span style={{ marginLeft: '0.35rem', fontSize: '0.58rem', fontWeight: 600, borderRadius: 999, padding: '0.02rem 0.4rem', background: 'rgba(255,255,255,0.28)', color: 'var(--tm-white)' }}>
                     {t('workday.meeting_chip')}
@@ -548,7 +563,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
                 style={{ position: 'absolute', top: `${nowTop.toFixed(2)}%`, left: 0, right: 0, borderTop: '2px solid var(--tm-danger, #da1e28)', pointerEvents: 'none' }}
               >
                 <span style={{ position: 'absolute', left: 2, top: 0, transform: 'translateY(-50%)', fontSize: '0.58rem', fontWeight: 600, color: 'var(--tm-white)', background: 'var(--tm-danger, #da1e28)', borderRadius: 999, padding: '0 0.3rem', lineHeight: 1.4 }}>
-                  {clockLabel(now.toISOString())}
+                  {clockLabel(now.toISOString(), tz)}
                 </span>
               </div>
             )}
@@ -561,7 +576,7 @@ export default function DayPlan({ date, blocks, free, unscheduled, load, conflic
           {selected && (
             <div data-testid="block-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', margin: '0.45rem 0', padding: '0.3rem 0.5rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-raised)', fontSize: '0.78rem' }}>
               <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{selected.title}</span>
-              <span style={{ ...mutedStyle, flexShrink: 0 }}>{clockLabel(selected.start)}–{clockLabel(selected.end)}</span>
+              <span style={{ ...mutedStyle, flexShrink: 0 }}>{clockLabel(selected.start, tz)}–{clockLabel(selected.end, tz)}</span>
               <span style={{ flex: 1 }} />
               <button
                 type="button"

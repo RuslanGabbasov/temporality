@@ -22,6 +22,12 @@ describe('formatHM / clockLabel', () => {
     expect(clockLabel(null)).toBe('')
     expect(clockLabel('not-a-date')).toBe('')
   })
+
+  it('reads the clock in the display zone — the viewer zone wall time, not UTC', () => {
+    // 04:00Z is 09:00 in Yekaterinburg (+05); an unknown zone falls back to UTC.
+    expect(clockLabel('2026-12-02T04:00:00Z', 'Asia/Yekaterinburg')).toBe('09:00')
+    expect(clockLabel('2026-12-02T09:30:00Z', 'Mars/Olympus')).toBe('09:30')
+  })
 })
 
 describe('timelineSlot', () => {
@@ -48,6 +54,15 @@ describe('timelineSlot', () => {
   it('lists the window hours 9..18', () => {
     expect(windowHours()).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
   })
+
+  it('positions in the display zone — 04:00Z is the window start in +05', () => {
+    const slot = timelineSlot('2026-12-02T04:00:00Z', '2026-12-02T05:30:00Z', 'Asia/Yekaterinburg')!
+    expect(slot.top).toBe('0.00%')
+    expect(slot.height).toBe('16.67%')
+    // Outside the +05 window even though it is inside the UTC one.
+    const late = timelineSlot('2026-12-02T18:00:00Z', '2026-12-02T19:00:00Z', 'Asia/Yekaterinburg')!
+    expect(late.top).toBe('100.00%')
+  })
 })
 
 describe('nowLineTop', () => {
@@ -63,6 +78,14 @@ describe('nowLineTop', () => {
     expect(nowLineTop(now('2026-12-02T08:00:00Z'), '2026-12-02')).toBeNull()
     expect(nowLineTop(now('2026-12-02T18:30:00Z'), '2026-12-02')).toBeNull()
     expect(nowLineTop(now('2026-12-03T12:00:00Z'), '2026-12-02')).toBeNull()
+  })
+
+  it('follows the display zone — 04:10Z is 09:10 in +05 on the zoned day', () => {
+    expect(nowLineTop(now('2026-12-02T04:10:00Z'), '2026-12-02', 'Asia/Yekaterinburg')).toBeCloseTo(1.85, 1)
+    // 13:00Z = 18:00 +05 — the window's end even though «UTC 13:00» maps to 45%.
+    expect(nowLineTop(now('2026-12-02T13:00:00Z'), '2026-12-02', 'Asia/Yekaterinburg')).toBeCloseTo(100, 1)
+    // Late-evening UTC is already the next day in +05 — the line hides.
+    expect(nowLineTop(now('2026-12-02T19:00:00Z'), '2026-12-02', 'Asia/Yekaterinburg')).toBeNull()
   })
 })
 
@@ -93,6 +116,14 @@ describe('deadline helpers', () => {
     expect(deadlineState(null, false, '2026-12-02')).toBeNull()
   })
 
+  it('timestamps read their day in the zone; a bare date IS the day', () => {
+    // 20:00Z on 03.12 is already 01:00 on 04.12 in +05 — past «today» 03.12 it is future.
+    expect(deadlineState('2026-12-03T20:00:00Z', false, '2026-12-04', 'Asia/Yekaterinburg')).toBe('today')
+    expect(deadlineState('2026-12-03T20:00:00Z', false, '2026-12-03', 'Asia/Yekaterinburg')).toBe('future')
+    // Date-only keys never shift — converting them would move the day.
+    expect(deadlineState('2026-12-04', false, '2026-12-04', 'Asia/Yekaterinburg')).toBe('today')
+  })
+
   it('postpones by 24h and never invents a deadline', () => {
     expect(shiftDeadline('2026-12-05T18:00:00Z')).toBe('2026-12-06T18:00:00.000Z')
     expect(shiftDeadline(null)).toBeNull()
@@ -103,6 +134,11 @@ describe('deadline helpers', () => {
     expect(scheduledEndISO('2026-12-02', '09:30', 60)).toBe('2026-12-02T10:30:00.000Z')
     expect(scheduledEndISO('2026-12-02', '09:30', 0)).toBeNull()
     expect(scheduledEndISO('2026-12-02', '', 60)).toBe('2026-12-02T10:00:00.000Z')
+  })
+
+  it('reads the start clock in the zone — 09:30 +05 starts at 04:30Z', () => {
+    expect(scheduledEndISO('2026-12-02', '09:30', 60, 'Asia/Yekaterinburg')).toBe('2026-12-02T05:30:00.000Z')
+    expect(scheduledEndISO('2026-12-02', '25:00', 60, 'Asia/Yekaterinburg')).toBeNull()
   })
 
   it('builds the local day key', () => {

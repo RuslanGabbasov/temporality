@@ -214,7 +214,7 @@ func (f *fakeWorkOSStore) matchTaskLocked(t *workspace.WorkTask, fl workspace.Wo
 			return false
 		}
 	case "today":
-		if !sameWorkDay(t.Deadline, now.Format("2006-01-02")) {
+		if !sameWorkDay(t.Deadline, now.Format("2006-01-02"), time.UTC) {
 			return false
 		}
 	case "week":

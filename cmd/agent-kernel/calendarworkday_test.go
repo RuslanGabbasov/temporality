@@ -154,6 +154,87 @@ func TestWorkdayCalendarMeetingsInTimeline(t *testing.T) {
 	}
 }
 
+// TestWorkdayTimezoneWindow: «tz» moves the day into the viewer's zone — a
+// +05:00 user gets their own day bounds and their own 09:00–18:00 working
+// window (09:00+05 = 04:00Z), so a meeting the user sees at 14:00 local
+// (09:00Z) lands on their calendar date, not on the UTC one. Without «tz»
+// the historical UTC contract holds; an unknown zone is a 400.
+func TestWorkdayTimezoneWindow(t *testing.T) {
+	store := newCalendarWorkOSStore()
+	mustCreateWorkdayCalendar(t, store, "cal-1", "reader")
+
+	// Two meetings: A = 14:00–15:00 on 04.12 in Yekaterinburg (+05), stored
+	// as 09:00–10:00Z; B = 20:00–21:00Z, which is already 01:00–02:00 on the
+	// LOCAL 05.12 — the tz day boundary must move it out of the 04.12 view.
+	meetStart := mustTime(t, "2026-12-04T09:00:00Z")
+	meetEnd := mustTime(t, "2026-12-04T10:00:00Z")
+	lateStart := mustTime(t, "2026-12-04T20:00:00Z")
+	lateEnd := mustTime(t, "2026-12-04T21:00:00Z")
+	seedWorkdayCalEvent(t, store, "cal-1", "tz-meet", "Созвон", meetStart, meetEnd, false, true)
+	seedWorkdayCalEvent(t, store, "cal-1", "tz-late", "Поздний созвон", lateStart, lateEnd, false, true)
+
+	server := newWorkOSServer(t, store, nil)
+	defer server.Close()
+
+	day := "2026-12-04"
+	status, body := workGet(t, server, "readertoken", "/v1/dashboard/workday?date="+day+"&tz=Asia/Yekaterinburg")
+	require.Equal(t, 200, status, body)
+	var view struct {
+		Date   string `json:"date"`
+		Blocks []struct {
+			Title string    `json:"title"`
+			Start time.Time `json:"start"`
+			End   time.Time `json:"end"`
+			Kind  string    `json:"kind"`
+		} `json:"blocks"`
+		Free []struct {
+			Start time.Time `json:"start"`
+			End   time.Time `json:"end"`
+		} `json:"free"`
+		Load struct {
+			MeetingMinutes int `json:"meeting_minutes"`
+		} `json:"load"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &view))
+	require.Equal(t, day, view.Date)
+
+	// The local-time meeting belongs to the viewer's 04.12 and keeps its
+	// instants; the late-UTC one already belongs to the local 05.12.
+	require.Len(t, view.Blocks, 1)
+	require.Equal(t, "Созвон", view.Blocks[0].Title)
+	require.Equal(t, meetStart, view.Blocks[0].Start)
+	require.Equal(t, meetEnd, view.Blocks[0].End)
+
+	// Free: the window 09:00–18:00 in +05 = 04:00Z–13:00Z, the meeting eats
+	// 09:00–10:00Z inside it.
+	require.Len(t, view.Free, 2)
+	require.Equal(t, mustTime(t, day+"T04:00:00Z"), view.Free[0].Start)
+	require.Equal(t, meetStart, view.Free[0].End)
+	require.Equal(t, meetEnd, view.Free[1].Start)
+	require.Equal(t, mustTime(t, day+"T13:00:00Z"), view.Free[1].End)
+	require.Equal(t, 60, view.Load.MeetingMinutes)
+
+	// The same day asked in UTC carries BOTH meetings — B sits on the UTC
+	// 04.12 even though the +05 viewer sees it on their 05.12.
+	status, body = workGet(t, server, "readertoken", "/v1/dashboard/workday?date="+day)
+	require.Equal(t, 200, status, body)
+	var utcView struct {
+		Blocks []struct {
+			Title string `json:"title"`
+		} `json:"blocks"`
+		Calendar []struct {
+			Title string `json:"title"`
+		} `json:"calendar"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &utcView))
+	require.Len(t, utcView.Blocks, 2)
+	require.Len(t, utcView.Calendar, 2)
+
+	// An unknown zone is a client error, not a silent UTC fallback.
+	status, _ = workGet(t, server, "readertoken", "/v1/dashboard/workday?date="+day+"&tz=Mars/Olympus")
+	require.Equal(t, 400, status)
+}
+
 // TestWorkdayMeetingConflictAndOverload: a task session overlapping a busy
 // meeting raises the "meeting" conflict kind (one entry per pair), meetings
 // never collide with each other in the plain overlap kind, and the load

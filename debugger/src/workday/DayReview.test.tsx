@@ -18,6 +18,12 @@ vi.mock('../kernelApi', async (importOriginal) => {
   }
 })
 
+// Pin the zone so the API call assertion does not depend on the host machine.
+vi.mock('./timezones', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./timezones')>()
+  return { ...actual, browserTimeZone: () => 'Asia/Yekaterinburg' }
+})
+
 const digest: ReviewDigest = {
   date: '2026-12-02',
   done: [{ task_id: 't-1', title: 'Разобрать отчёт', status: 'done' }],
@@ -74,7 +80,7 @@ describe('DayReview panel', () => {
   it('renders all six sections from the digest', async () => {
     vi.mocked(workdayReview).mockResolvedValue(digest)
     await mountReview()
-    expect(vi.mocked(workdayReview)).toHaveBeenCalledWith('2026-12-02')
+    expect(vi.mocked(workdayReview)).toHaveBeenCalledWith('2026-12-02', 'Asia/Yekaterinburg')
 
     for (const key of ['done', 'remaining', 'to_move', 'new_commitments', 'needs_confirmation', 'changed']) {
       expect(container.querySelector(`[data-testid="review-section-${key}"]`), key).toBeTruthy()

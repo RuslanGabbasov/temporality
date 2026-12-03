@@ -1209,7 +1209,12 @@ func registerWorkOSRoutesWith(deps workOSRoutesDeps) {
 			writeError(w, 401, errors.New("authentication required"))
 			return
 		}
-		date, err := workdayDateParam(req)
+		loc, err := workdayTZParam(req.URL.Query().Get("tz"))
+		if err != nil {
+			writeError(w, 400, err)
+			return
+		}
+		date, err := workdayDateParam(req, loc)
 		if err != nil {
 			writeError(w, 400, err)
 			return
@@ -1221,14 +1226,14 @@ func registerWorkOSRoutesWith(deps workOSRoutesDeps) {
 		TriggerCalendarSyncLazy(req.Context(), r.log, userID)
 		switch strings.TrimSpace(req.URL.Query().Get("span")) {
 		case "", "day":
-			view, err := r.buildWorkdayView(req.Context(), userID, date)
+			view, err := r.buildWorkdayView(req.Context(), userID, date, loc)
 			if err != nil {
 				writeError(w, 500, err)
 				return
 			}
 			writeJSON(w, 200, view)
 		case "week":
-			week, err := r.buildWorkdayWeek(req.Context(), userID, date)
+			week, err := r.buildWorkdayWeek(req.Context(), userID, date, loc)
 			if err != nil {
 				writeError(w, 500, err)
 				return
@@ -1248,12 +1253,17 @@ func registerWorkOSRoutesWith(deps workOSRoutesDeps) {
 			writeError(w, 401, errors.New("authentication required"))
 			return
 		}
-		date, err := workdayDateParam(req)
+		loc, err := workdayTZParam(req.URL.Query().Get("tz"))
 		if err != nil {
 			writeError(w, 400, err)
 			return
 		}
-		view, err := r.buildWorkReview(req.Context(), userID, date)
+		date, err := workdayDateParam(req, loc)
+		if err != nil {
+			writeError(w, 400, err)
+			return
+		}
+		view, err := r.buildWorkReview(req.Context(), userID, date, loc)
 		if err != nil {
 			writeError(w, 500, err)
 			return
@@ -1286,20 +1296,26 @@ func registerWorkOSRoutesWith(deps workOSRoutesDeps) {
 		}
 		var body struct {
 			Date string `json:"date"`
+			Tz   string `json:"tz"`
 		}
 		if err := decodeJSON(w, req, &body); err != nil {
 			writeError(w, 400, err)
 			return
 		}
+		loc, err := workdayTZParam(body.Tz)
+		if err != nil {
+			writeError(w, 400, err)
+			return
+		}
 		date := strings.TrimSpace(body.Date)
 		if date == "" {
-			date = time.Now().UTC().Format("2006-01-02")
+			date = time.Now().In(loc).Format("2006-01-02")
 		}
 		if _, err := time.Parse("2006-01-02", date); err != nil {
 			writeError(w, 400, errors.New("date must be YYYY-MM-DD"))
 			return
 		}
-		proposals, err := r.buildWorkdayReplan(req.Context(), userID, date)
+		proposals, err := r.buildWorkdayReplan(req.Context(), userID, date, loc)
 		if err != nil {
 			writeError(w, 500, err)
 			return
@@ -2476,10 +2492,10 @@ const (
 	workdayConflictMax     = 20
 )
 
-func workdayDateParam(req *http.Request) (string, error) {
+func workdayDateParam(req *http.Request, loc *time.Location) (string, error) {
 	date := strings.TrimSpace(req.URL.Query().Get("date"))
 	if date == "" {
-		return time.Now().UTC().Format("2006-01-02"), nil
+		return time.Now().In(loc).Format("2006-01-02"), nil
 	}
 	if _, err := time.Parse("2006-01-02", date); err != nil {
 		return "", errors.New("date must be YYYY-MM-DD")
@@ -2487,14 +2503,32 @@ func workdayDateParam(req *http.Request) (string, error) {
 	return date, nil
 }
 
-// workdayBounds returns the [00:00, 24:00) UTC window of a YYYY-MM-DD date.
-func workdayBounds(date string) (time.Time, time.Time, error) {
-	d, err := time.Parse("2006-01-02", date)
+// workdayTZParam resolves the display timezone of the day view («tz», an
+// IANA name). Empty means UTC — the historical contract; an unknown zone is
+// a client error rather than a silent UTC fallback (the tzdata base is
+// embedded, so every valid IANA name loads even in the alpine runtime).
+func workdayTZParam(tz string) (*time.Location, error) {
+	tz = strings.TrimSpace(tz)
+	if tz == "" {
+		return time.UTC, nil
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return nil, fmt.Errorf("unknown timezone %q", tz)
+	}
+	return loc, nil
+}
+
+// workdayBounds returns the [00:00, 24:00) window of a YYYY-MM-DD date in
+// the display zone loc — a +05:00 user's day starts at 19:00Z of the
+// previous UTC day, and every day-scoped reading must follow that.
+func workdayBounds(date string, loc *time.Location) (time.Time, time.Time, error) {
+	d, err := time.ParseInLocation("2006-01-02", date, loc)
 	if err != nil {
 		return time.Time{}, time.Time{}, errors.New("date must be YYYY-MM-DD")
 	}
-	start := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
-	return start, start.Add(24 * time.Hour), nil
+	start := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc)
+	return start, start.AddDate(0, 0, 1), nil
 }
 
 func workdayActive(t *workspace.WorkTask) bool {
@@ -2507,8 +2541,8 @@ func inWorkWindow(t *time.Time, start, end time.Time) bool {
 	return t != nil && !t.Before(start) && t.Before(end)
 }
 
-func sameWorkDay(t *time.Time, date string) bool {
-	return t != nil && t.UTC().Format("2006-01-02") == date
+func sameWorkDay(t *time.Time, date string, loc *time.Location) bool {
+	return t != nil && t.In(loc).Format("2006-01-02") == date
 }
 
 // buildWorkdayView is the deterministic «Мой день» (audit §4): consequences-
@@ -2517,11 +2551,13 @@ func sameWorkDay(t *time.Time, date string) bool {
 // MY work. Explicit block rows are the timeline's source of truth (§7.2); a
 // scheduled task without block rows renders one synthetic block. calEvents is
 // the cached calendar occupancy of the window (§8.4): every occurrence lists
-// under calendar, busy timed ones render as read-only meeting blocks.
+// under calendar, busy timed ones render as read-only meeting blocks. loc is
+// the display timezone — the day bounds and the 09:00–18:00 working window
+// live in it (instants are still returned as UTC).
 func buildWorkdayView(userID string, tasks []workspace.WorkTask, blocks []workspace.WorkTaskBlock,
 	calEvents []workspace.WorkspaceCalendarEvent,
-	depLookup func(string) []workspace.WorkTaskDependency, date string, now time.Time) (workdayView, error) {
-	dayStart, dayEnd, err := workdayBounds(date)
+	depLookup func(string) []workspace.WorkTaskDependency, date string, now time.Time, loc *time.Location) (workdayView, error) {
+	dayStart, dayEnd, err := workdayBounds(date, loc)
 	if err != nil {
 		return workdayView{}, err
 	}
@@ -2555,7 +2591,7 @@ func buildWorkdayView(userID string, tasks []workspace.WorkTask, blocks []worksp
 		if active && t.Deadline != nil && t.Deadline.Before(now) {
 			view.Overdue = append(view.Overdue, *t)
 		}
-		if active && (sameWorkDay(t.Deadline, date) || sameWorkDay(t.ScheduledStart, date)) {
+		if active && (sameWorkDay(t.Deadline, date, loc) || sameWorkDay(t.ScheduledStart, date, loc)) {
 			view.Today = append(view.Today, *t)
 		}
 		if (t.Status == workspace.WorkStatusReady || t.Status == workspace.WorkStatusProposed) && t.ScheduledStart == nil {
@@ -2611,7 +2647,7 @@ func buildWorkdayView(userID string, tasks []workspace.WorkTask, blocks []worksp
 	target := []workspace.WorkTask{}
 	for i := range mine {
 		t := &mine[i]
-		if workdayActive(t) && sameWorkDay(t.Deadline, date) &&
+		if workdayActive(t) && sameWorkDay(t.Deadline, date, loc) &&
 			t.DeadlineType == "target" && !focusIDs[t.ID] {
 			target = append(target, *t)
 		}
@@ -2674,7 +2710,7 @@ func buildWorkdayView(userID string, tasks []workspace.WorkTask, blocks []worksp
 	// 6. Already scheduled today.
 	for i := range mine {
 		t := &mine[i]
-		if workdayActive(t) && sameWorkDay(t.ScheduledStart, date) && !focusIDs[t.ID] {
+		if workdayActive(t) && sameWorkDay(t.ScheduledStart, date, loc) && !focusIDs[t.ID] {
 			addFocus(t, "запланирована на сегодня")
 		}
 	}
@@ -2751,9 +2787,10 @@ func buildWorkdayView(userID string, tasks []workspace.WorkTask, blocks []worksp
 	sort.SliceStable(view.Calendar, func(i, j int) bool { return view.Calendar[i].Start.Before(view.Calendar[j].Start) })
 	sort.SliceStable(view.Blocks, func(i, j int) bool { return view.Blocks[i].Start.Before(view.Blocks[j].Start) })
 
-	// Free: gaps inside the 09:00–18:00 UTC working window minus the blocks.
-	windowStart := time.Date(dayStart.Year(), dayStart.Month(), dayStart.Day(), workdayWindowStartHour, 0, 0, 0, time.UTC)
-	windowEnd := time.Date(dayStart.Year(), dayStart.Month(), dayStart.Day(), workdayWindowEndHour, 0, 0, 0, time.UTC)
+	// Free: gaps inside the 09:00–18:00 working window of the display zone
+	// (dayStart carries it) minus the blocks.
+	windowStart := time.Date(dayStart.Year(), dayStart.Month(), dayStart.Day(), workdayWindowStartHour, 0, 0, 0, dayStart.Location())
+	windowEnd := time.Date(dayStart.Year(), dayStart.Month(), dayStart.Day(), workdayWindowEndHour, 0, 0, 0, dayStart.Location())
 	cursor := windowStart
 	for _, b := range view.Blocks {
 		start, end := b.Start, b.End
@@ -2767,14 +2804,14 @@ func buildWorkdayView(userID string, tasks []workspace.WorkTask, blocks []worksp
 			continue
 		}
 		if start.After(cursor) {
-			view.Free = append(view.Free, workdayFree{Start: cursor, End: start})
+			view.Free = append(view.Free, workdayFree{Start: cursor.UTC(), End: start.UTC()})
 		}
 		if end.After(cursor) {
 			cursor = end
 		}
 	}
 	if windowEnd.After(cursor) {
-		view.Free = append(view.Free, workdayFree{Start: cursor, End: windowEnd})
+		view.Free = append(view.Free, workdayFree{Start: cursor.UTC(), End: windowEnd.UTC()})
 	}
 
 	// Load: what the day actually promises — and what it actually produced.
@@ -2810,7 +2847,7 @@ func buildWorkdayView(userID string, tasks []workspace.WorkTask, blocks []worksp
 	}
 	for i := range mine {
 		t := &mine[i]
-		if t.ActualMinutes != nil && sameWorkDay(t.CompletedAt, date) {
+		if t.ActualMinutes != nil && sameWorkDay(t.CompletedAt, date, loc) {
 			view.Load.ActualMinutes += *t.ActualMinutes
 		}
 		if !workdayActive(t) || t.ScheduledStart != nil || t.Deadline == nil {
@@ -2936,12 +2973,12 @@ func workdayCommittedLoad(tasks []workspace.WorkTask, userID string, dayStart, d
 // the plan is fine.
 func buildWorkdayReplan(userID string, tasks []workspace.WorkTask, blocks []workspace.WorkTaskBlock,
 	calEvents []workspace.WorkspaceCalendarEvent,
-	depLookup func(string) []workspace.WorkTaskDependency, date string, now time.Time) ([]WorkReplanProposal, error) {
-	view, err := buildWorkdayView(userID, tasks, blocks, calEvents, depLookup, date, now)
+	depLookup func(string) []workspace.WorkTaskDependency, date string, now time.Time, loc *time.Location) ([]WorkReplanProposal, error) {
+	view, err := buildWorkdayView(userID, tasks, blocks, calEvents, depLookup, date, now, loc)
 	if err != nil {
 		return nil, err
 	}
-	dayStart, dayEnd, _ := workdayBounds(date)
+	dayStart, dayEnd, _ := workdayBounds(date, loc)
 
 	// Trigger: overload, or a crowd of undated-in-schedule work due soon.
 	dueSoon := 0
@@ -3077,7 +3114,7 @@ func buildWorkdayReplan(userID string, tasks []workspace.WorkTask, blocks []work
 				ID: "rp-" + shortID(), TaskID: t.ID, Title: t.Title,
 				Action:  "schedule",
 				ToStart: start.Format(time.RFC3339), ToEnd: end.Format(time.RFC3339),
-				Reason: fmt.Sprintf("срок в ближайшие дни; свободное окно %s–%s UTC",
+				Reason: fmt.Sprintf("срок в ближайшие дни; свободное окно %s–%s",
 					start.Format("15:04"), end.Format("15:04")),
 			})
 			gaps[g].Start = end
@@ -3114,13 +3151,13 @@ func (r *workOSRoutes) workdayDayBlocks(ctx context.Context, start, end time.Tim
 }
 
 // buildWorkdayView gathers the visible tasks, block rows and dependency rows
-// for one user's day view.
-func (r *workOSRoutes) buildWorkdayView(ctx context.Context, userID, date string) (workdayView, error) {
+// for one user's day view (loc — the display timezone).
+func (r *workOSRoutes) buildWorkdayView(ctx context.Context, userID, date string, loc *time.Location) (workdayView, error) {
 	tasks, err := r.store.ListWorkTasks(ctx, workspace.WorkTaskFilter{UserID: userID, Limit: 1000})
 	if err != nil {
 		return workdayView{}, err
 	}
-	dayStart, dayEnd, err := workdayBounds(date)
+	dayStart, dayEnd, err := workdayBounds(date, loc)
 	if err != nil {
 		return workdayView{}, err
 	}
@@ -3129,7 +3166,7 @@ func (r *workOSRoutes) buildWorkdayView(ctx context.Context, userID, date string
 		return workdayView{}, err
 	}
 	calEvents := workdayCalendarEvents(ctx, r.log, r.store, userID, dayStart, dayEnd)
-	view, err := buildWorkdayView(userID, tasks, blocks, calEvents, r.dependencyLookup(ctx), date, time.Now().UTC())
+	view, err := buildWorkdayView(userID, tasks, blocks, calEvents, r.dependencyLookup(ctx), date, time.Now().UTC(), loc)
 	if err != nil {
 		return workdayView{}, err
 	}
@@ -3142,17 +3179,18 @@ func (r *workOSRoutes) buildWorkdayView(ctx context.Context, userID, date string
 }
 
 // buildWorkdayWeek builds the Mon..Sun week around the date (§7.3): seven
-// standard day objects without focus.
-func (r *workOSRoutes) buildWorkdayWeek(ctx context.Context, userID, date string) (workdayWeekView, error) {
+// standard day objects without focus. The week is Monday-first in the
+// display timezone — the day keys are its calendar days.
+func (r *workOSRoutes) buildWorkdayWeek(ctx context.Context, userID, date string, loc *time.Location) (workdayWeekView, error) {
 	tasks, err := r.store.ListWorkTasks(ctx, workspace.WorkTaskFilter{UserID: userID, Limit: 1000})
 	if err != nil {
 		return workdayWeekView{}, err
 	}
-	parsed, err := time.Parse("2006-01-02", date)
+	parsed, err := time.ParseInLocation("2006-01-02", date, loc)
 	if err != nil {
 		return workdayWeekView{}, errors.New("date must be YYYY-MM-DD")
 	}
-	weekStart := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, time.UTC)
+	weekStart := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, loc)
 	weekStart = weekStart.AddDate(0, 0, -((int(weekStart.Weekday()) + 6) % 7)) // Monday
 	blocks, err := r.workdayDayBlocks(ctx, weekStart, weekStart.AddDate(0, 0, 7))
 	if err != nil {
@@ -3165,7 +3203,7 @@ func (r *workOSRoutes) buildWorkdayWeek(ctx context.Context, userID, date string
 	week := workdayWeekView{Date: date, Span: "week", Days: []workdayDayView{}}
 	for i := 0; i < 7; i++ {
 		day := weekStart.AddDate(0, 0, i).Format("2006-01-02")
-		view, err := buildWorkdayView(userID, tasks, blocks, calEvents, depLookup, day, now)
+		view, err := buildWorkdayView(userID, tasks, blocks, calEvents, depLookup, day, now, loc)
 		if err != nil {
 			return workdayWeekView{}, err
 		}
@@ -3178,12 +3216,12 @@ func (r *workOSRoutes) buildWorkdayWeek(ctx context.Context, userID, date string
 	return week, nil
 }
 
-func (r *workOSRoutes) buildWorkdayReplan(ctx context.Context, userID, date string) ([]WorkReplanProposal, error) {
+func (r *workOSRoutes) buildWorkdayReplan(ctx context.Context, userID, date string, loc *time.Location) ([]WorkReplanProposal, error) {
 	tasks, err := r.store.ListWorkTasks(ctx, workspace.WorkTaskFilter{UserID: userID, Limit: 1000})
 	if err != nil {
 		return nil, err
 	}
-	dayStart, dayEnd, err := workdayBounds(date)
+	dayStart, dayEnd, err := workdayBounds(date, loc)
 	if err != nil {
 		return nil, err
 	}
@@ -3192,7 +3230,7 @@ func (r *workOSRoutes) buildWorkdayReplan(ctx context.Context, userID, date stri
 		return nil, err
 	}
 	calEvents := workdayCalendarEvents(ctx, r.log, r.store, userID, dayStart, dayEnd)
-	return buildWorkdayReplan(userID, tasks, blocks, calEvents, r.dependencyLookup(ctx), date, time.Now().UTC())
+	return buildWorkdayReplan(userID, tasks, blocks, calEvents, r.dependencyLookup(ctx), date, time.Now().UTC(), loc)
 }
 
 // dependencyLookup memoizes dependency rows per task for the workday math.
@@ -3339,34 +3377,34 @@ func sortReviewTasks(tasks []workReviewTask) {
 // (active, deadline through the next day), what appeared (created that day)
 // and what awaits a decision — plus per-kind change counts from the history.
 func buildWorkReview(userID string, tasks []workspace.WorkTask, inbox []workspace.WorkInboxItem,
-	events map[string][]workspace.WorkTaskEvent, date string, now time.Time) workReviewView {
+	events map[string][]workspace.WorkTaskEvent, date string, now time.Time, loc *time.Location) workReviewView {
 	view := workReviewView{
 		Date: date,
 		Done: []workReviewTask{}, Remaining: []workReviewTask{},
 		ToMove: []workReviewTask{}, NewCommitments: []workReviewTask{},
 		NeedsConfirmation: []workReviewNeed{}, Changed: []workReviewChange{}, Summary: []string{},
 	}
-	dayStart, dayEnd, err := workdayBounds(date)
+	dayStart, dayEnd, err := workdayBounds(date, loc)
 	if err != nil {
 		return view
 	}
 	mine := mineWorkTasks(tasks, userID)
 	for i := range mine {
 		t := mine[i]
-		if t.CompletedAt != nil && sameWorkDay(t.CompletedAt, date) {
+		if t.CompletedAt != nil && sameWorkDay(t.CompletedAt, date, loc) {
 			view.Done = append(view.Done, reviewTask(t))
 		}
 		if workdayActive(&t) {
-			if sameWorkDay(t.ScheduledStart, date) || sameWorkDay(t.Deadline, date) {
+			if sameWorkDay(t.ScheduledStart, date, loc) || sameWorkDay(t.Deadline, date, loc) {
 				view.Remaining = append(view.Remaining, reviewTask(t))
 			}
 			// to_move: anything active due through the next day — the deadline
 			// «date+1d» of §7.3 read as the whole next day.
-			if t.Deadline != nil && t.Deadline.Before(dayEnd.Add(24*time.Hour)) {
+			if t.Deadline != nil && t.Deadline.Before(dayEnd.AddDate(0, 0, 1)) {
 				view.ToMove = append(view.ToMove, reviewTask(t))
 			}
 		}
-		if sameWorkDay(&t.CreatedAt, date) {
+		if sameWorkDay(&t.CreatedAt, date, loc) {
 			view.NewCommitments = append(view.NewCommitments, reviewTask(t))
 		}
 		if t.Status == workspace.WorkStatusReview {
@@ -3490,7 +3528,7 @@ const workReviewSystemPrompt = `Ты — супервайзер персонал
 // model on top (the generateUserBrief pattern): the lists are always the
 // stored facts, only the summary may become a narrative, and any model
 // failure silently degrades to the deterministic bullets.
-func (r *workOSRoutes) buildWorkReview(ctx context.Context, userID, date string) (workReviewView, error) {
+func (r *workOSRoutes) buildWorkReview(ctx context.Context, userID, date string, loc *time.Location) (workReviewView, error) {
 	tasks, err := r.store.ListWorkTasks(ctx, workspace.WorkTaskFilter{UserID: userID, Limit: 1000})
 	if err != nil {
 		return workReviewView{}, err
@@ -3513,7 +3551,7 @@ func (r *workOSRoutes) buildWorkReview(ctx context.Context, userID, date string)
 			events[mine[i].ID] = evs
 		}
 	}
-	view := buildWorkReview(userID, tasks, inbox, events, date, time.Now().UTC())
+	view := buildWorkReview(userID, tasks, inbox, events, date, time.Now().UTC(), loc)
 	if r.modelClient != nil {
 		modelCtx := withSupervisorPurpose(ctx, "work_review")
 		if client, err := r.modelClient(modelCtx); err == nil {

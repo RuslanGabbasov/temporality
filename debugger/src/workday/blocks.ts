@@ -1,9 +1,11 @@
 // Pure time-block math for the timeline drag & drop (§3.2, §7.2). Everything
 // here is deterministic and unit-tested — the components own only the DOM
-// event wiring and the API calls. The contract window is 09:00–18:00 UTC
-// (helpers.ts WORK_WINDOW_*).
+// event wiring and the API calls. The contract window is 09:00–18:00 in the
+// display zone `tz` (helpers.ts WORK_WINDOW_*; tz=UTC keeps the historical
+// wire format).
 
 import { WORK_WINDOW_END_H, WORK_WINDOW_START_H } from './helpers'
+import { zonedDayKey, zonedMinuteOfDay, zonedToMinuteISO } from './dayTime'
 
 export const SNAP_MINUTES = 15
 export const DEFAULT_DROP_MINUTES = 60
@@ -40,16 +42,13 @@ export function clampToWindow(minuteOfDay: number): number {
   return Math.min(Math.max(minuteOfDay, lo), hi)
 }
 
-function isoAt(dateKey: string, minuteOfDay: number): string {
-  const h = Math.floor(minuteOfDay / 60)
-  const m = minuteOfDay % 60
-  return `${dateKey}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`
+function isoAt(dateKey: string, minuteOfDay: number, tz = 'UTC'): string {
+  return zonedToMinuteISO(dateKey, minuteOfDay, tz)
 }
 
-function minuteOfDayOf(iso: string): number {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return WORK_WINDOW_START_H * 60
-  return d.getUTCHours() * 60 + d.getUTCMinutes()
+function minuteOfDayOf(iso: string, tz = 'UTC'): number {
+  const min = zonedMinuteOfDay(iso, tz)
+  return Number.isFinite(min) ? min : WORK_WINDOW_START_H * 60
 }
 
 function durationOf(w: BlockWindow): number {
@@ -63,10 +62,10 @@ export function dropDurationMinutes(task: { estimated_minutes?: number | null })
 }
 
 /** The block window for a drop at timeline position `ratio` (0..1 of the
- *  working window): start snapped to 15 min, duration kept, clamped inside
- *  the window (a full window end shifts the start back instead of clipping
- *  the session short). */
-export function dropWindow(dateKey: string, ratio: number, durationMinutes: number): BlockWindow {
+ *  working window in `tz`): start snapped to 15 min, duration kept, clamped
+ *  inside the window (a full window end shifts the start back instead of
+ *  clipping the session short). */
+export function dropWindow(dateKey: string, ratio: number, durationMinutes: number, tz = 'UTC'): BlockWindow {
   const lo = WORK_WINDOW_START_H * 60
   const span = (WORK_WINDOW_END_H - WORK_WINDOW_START_H) * 60
   const r = Number.isFinite(ratio) ? Math.min(Math.max(ratio, 0), 1) : 0
@@ -79,26 +78,26 @@ export function dropWindow(dateKey: string, ratio: number, durationMinutes: numb
     start = snapMinuteOfDay(start)
     if (end - start < SNAP_MINUTES) start = Math.max(lo, end - SNAP_MINUTES)
   }
-  return { start: isoAt(dateKey, start), end: isoAt(dateKey, end) }
+  return { start: isoAt(dateKey, start, tz), end: isoAt(dateKey, end, tz) }
 }
 
 /** Whole-day drop (week column): the same window math at the window start —
  *  the day column carries no intra-day position (contract gap, see report). */
-export function dayDropWindow(dateKey: string, durationMinutes: number): BlockWindow {
-  return dropWindow(dateKey, 0, durationMinutes)
+export function dayDropWindow(dateKey: string, durationMinutes: number, tz = 'UTC'): BlockWindow {
+  return dropWindow(dateKey, 0, durationMinutes, tz)
 }
 
 /** Split a window into two halves; each half is at least SNAP_MINUTES. */
-export function splitWindow(w: BlockWindow): [BlockWindow, BlockWindow] | null {
+export function splitWindow(w: BlockWindow, tz = 'UTC'): [BlockWindow, BlockWindow] | null {
   const total = durationOf(w)
   if (total < SNAP_MINUTES * 2) return null
-  const start = minuteOfDayOf(w.start)
+  const start = minuteOfDayOf(w.start, tz)
   const half = Math.floor(total / 2 / SNAP_MINUTES) * SNAP_MINUTES
   const mid = start + Math.max(SNAP_MINUTES, half)
-  const dateKey = w.start.slice(0, 10)
+  const dateKey = zonedDayKey(w.start, tz) || w.start.slice(0, 10)
   return [
-    { start: w.start, end: isoAt(dateKey, mid) },
-    { start: isoAt(dateKey, mid), end: w.end },
+    { start: w.start, end: isoAt(dateKey, mid, tz) },
+    { start: isoAt(dateKey, mid, tz), end: w.end },
   ]
 }
 
@@ -110,19 +109,20 @@ export function mergeWindows(a: BlockWindow, b: BlockWindow): BlockWindow {
   return { start, end }
 }
 
-/** Edge resize: move one edge to `to`, keeping ≥ SNAP_MINUTES and the
- *  working window. Returns the original window when the edit degenerates. */
-export function resizeWindow(w: BlockWindow, edge: 'start' | 'end', to: string): BlockWindow {
-  const dateKey = w.start.slice(0, 10)
-  const toMin = clampToWindow(snapMinuteOfDay(minuteOfDayOf(to)))
-  const startMin = minuteOfDayOf(w.start)
-  const endMin = minuteOfDayOf(w.end)
+/** Edge resize: move one edge to `to` (an instant; its wall clock reads in
+ *  `tz`), keeping ≥ SNAP_MINUTES and the working window. Returns the original
+ *  window when the edit degenerates. */
+export function resizeWindow(w: BlockWindow, edge: 'start' | 'end', to: string, tz = 'UTC'): BlockWindow {
+  const dateKey = zonedDayKey(w.start, tz) || w.start.slice(0, 10)
+  const toMin = clampToWindow(snapMinuteOfDay(minuteOfDayOf(to, tz)))
+  const startMin = minuteOfDayOf(w.start, tz)
+  const endMin = minuteOfDayOf(w.end, tz)
   if (edge === 'start') {
     const nextStart = Math.min(toMin, endMin - SNAP_MINUTES)
-    return { start: isoAt(dateKey, nextStart), end: w.end }
+    return { start: isoAt(dateKey, nextStart, tz), end: w.end }
   }
   const nextEnd = Math.max(toMin, startMin + SNAP_MINUTES)
-  return { start: w.start, end: isoAt(dateKey, nextEnd) }
+  return { start: w.start, end: isoAt(dateKey, nextEnd, tz) }
 }
 
 /** Переносы: shift a window by whole days («На завтра», «+1 неделя»). */

@@ -1,6 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { chipInListStyle, chipStyle, type ChipTone } from './styles'
 import { deadlineState, formatHM, normalizeDeadlineType, normalizePriority, normalizeStatus, todayKey } from './helpers'
+import { zonedDayKey } from './dayTime'
+import { browserTimeZone } from './timezones'
 import { describeDay } from './smartInput'
 import { BLOCK_COLOR } from './blocks'
 import type { WorkdayLoad } from './types'
@@ -66,7 +68,9 @@ export function PriorityChip({ priority }: { priority: string }) {
 }
 
 /** Deadline chip: the date in the UI culture («пт, 5 дек») + the
- *  deadline_type marker (жёсткий/целевой/…); overdue turns red, due today teal. */
+ *  deadline_type marker (жёсткий/целевой/…); overdue turns red, due today teal.
+ *  Timestamp deadlines read their calendar day in the viewer's zone; a bare
+ *  date key is shown as-is (it IS the day). */
 export function DeadlineChip({ deadline, deadlineType, done, today }: {
   deadline: string | null | undefined
   deadlineType?: string
@@ -75,10 +79,11 @@ export function DeadlineChip({ deadline, deadlineType, done, today }: {
 }) {
   const t = useT()
   const { locale } = useI18n()
+  const tz = browserTimeZone()
   if (!deadline) return null
-  const state = deadlineState(deadline, !!done, today)
+  const state = deadlineState(deadline, !!done, today, tz)
   const type = normalizeDeadlineType(deadlineType)
-  const day = deadline.slice(0, 10)
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline.slice(0, 10) : (zonedDayKey(deadline, tz) || deadline.slice(0, 10))
   return (
     <Chip
       tone={state === 'overdue' ? 'danger' : state === 'today' ? 'teal' : 'neutral'}

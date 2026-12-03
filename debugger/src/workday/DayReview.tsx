@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ListChecked } from '@carbon/icons-react'
 import { workdayReview, type ReviewDigest, type ReviewNeedsConfirmation, type ReviewRow } from '../kernelApi'
+import { browserTimeZone } from './timezones'
 import { useT } from '../i18n'
 import { reviewSection } from './helpers'
 import AiBadge from './AiBadge'
@@ -50,7 +51,7 @@ export default function DayReview({ date, onOpenTask, onOpenItem }: {
   useEffect(() => {
     let alive = true
     setLoading(true)
-    workdayReview(date)
+    workdayReview(date, browserTimeZone())
       .then((page) => {
         if (!alive) return
         setDigest(page)

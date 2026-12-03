@@ -4,6 +4,7 @@ import {
   type ReviewRow, type WorkTag,
   type WorkTask, type WorkTaskPriority, type WorkTaskStatus, type WorkTaskQuery,
 } from '../kernelApi'
+import { clockMinutes, zonedDayKey, zonedMinuteOfDay, zonedToISO } from './dayTime'
 import type { TaskFilters } from './types'
 
 // Pure helpers for the Personal Work OS areas (docs/personal-work-os.md §3,
@@ -31,12 +32,13 @@ export function formatHM(minutes: number | null | undefined): string {
   return `${h}:${String(m).padStart(2, '0')}`
 }
 
-/** «09:30» — UTC clock label of an ISO timestamp (the timeline gutter). */
-export function clockLabel(iso: string | null | undefined): string {
+/** «09:30» — clock label of an ISO timestamp in the display zone `tz`
+ *  (the timeline gutter; tz=UTC keeps the historical contract). */
+export function clockLabel(iso: string | null | undefined, tz = 'UTC'): string {
   if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
+  const min = zonedMinuteOfDay(iso, tz)
+  if (!Number.isFinite(min)) return ''
+  return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 }
 
 export interface TimelineSlot {
@@ -44,16 +46,18 @@ export interface TimelineSlot {
   height: string
 }
 
-/** Position a [start, end] interval inside the 09:00–18:00 UTC window as
- *  percentages, clamped to the window; degenerate intervals keep a sliver. */
-export function timelineSlot(startISO: string | null | undefined, endISO: string | null | undefined): TimelineSlot | null {
+/** Position a [start, end] interval inside the 09:00–18:00 window of the
+ *  display zone `tz` as percentages, clamped to the window; degenerate
+ *  intervals keep a sliver. */
+export function timelineSlot(startISO: string | null | undefined, endISO: string | null | undefined, tz = 'UTC'): TimelineSlot | null {
   const start = startISO ? new Date(startISO) : null
   const end = endISO ? new Date(endISO) : null
   if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null
   const winStart = WORK_WINDOW_START_H * 60
   const winSpan = (WORK_WINDOW_END_H - WORK_WINDOW_START_H) * 60
-  const startMin = start.getUTCHours() * 60 + start.getUTCMinutes()
-  const endMin = end.getUTCHours() * 60 + end.getUTCMinutes()
+  const startMin = zonedMinuteOfDay(startISO!, tz)
+  const endMin = zonedMinuteOfDay(endISO!, tz)
+  if (!Number.isFinite(startMin) || !Number.isFinite(endMin)) return null
   const from = Math.min(Math.max(startMin, winStart), winStart + winSpan)
   const to = Math.min(Math.max(Math.max(endMin, startMin + 15), winStart), winStart + winSpan)
   const top = ((from - winStart) / winSpan) * 100
@@ -61,16 +65,16 @@ export function timelineSlot(startISO: string | null | undefined, endISO: string
   return { top: `${top.toFixed(2)}%`, height: `${height.toFixed(2)}%` }
 }
 
-/** Vertical position (%) of the «now» line inside the 09:00–18:00 UTC window,
- *  or null when `now` is outside the window or on another day — a line pinned
- *  to an edge would lie about «сейчас». The day key is the UTC one, matching
- *  the timeline's UTC grid (not the local todayKey). */
-export function nowLineTop(now: Date, dateKey: string): number | null {
-  if (dateKey !== now.toISOString().slice(0, 10)) return null
-  const min = now.getUTCHours() * 60 + now.getUTCMinutes()
+/** Vertical position (%) of the «now» line inside the 09:00–18:00 window of
+ *  the display zone `tz`, or null when `now` is outside the window or on
+ *  another day — a line pinned to an edge would lie about «сейчас». The day
+ *  key is the zoned one, matching the timeline's grid (not the raw UTC key). */
+export function nowLineTop(now: Date, dateKey: string, tz = 'UTC'): number | null {
+  if (dateKey !== zonedDayKey(now.toISOString(), tz)) return null
+  const min = zonedMinuteOfDay(now.toISOString(), tz)
   const winStart = WORK_WINDOW_START_H * 60
   const winSpan = (WORK_WINDOW_END_H - WORK_WINDOW_START_H) * 60
-  if (min < winStart || min > winStart + winSpan) return null
+  if (!Number.isFinite(min) || min < winStart || min > winStart + winSpan) return null
   return ((min - winStart) / winSpan) * 100
 }
 
@@ -146,10 +150,12 @@ export function sortActiveTasks(tasks: WorkTask[]): WorkTask[] {
 
 export type DeadlineState = 'overdue' | 'today' | 'future'
 
-/** Deadline vs the «today» day key (YYYY-MM-DD); null when undated or done. */
-export function deadlineState(deadline: string | null | undefined, done: boolean, today: string): DeadlineState | null {
+/** Deadline vs the «today» day key (YYYY-MM-DD); null when undated or done.
+ *  Timestamps read their calendar day in `tz` (the viewer's zone); a bare
+ *  date key IS the day — converting it would shift date-only deadlines. */
+export function deadlineState(deadline: string | null | undefined, done: boolean, today: string, tz = 'UTC'): DeadlineState | null {
   if (!deadline || done) return null
-  const key = deadline.slice(0, 10)
+  const key = /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline.slice(0, 10) : zonedDayKey(deadline, tz)
   if (!key) return null
   if (key < today) return 'overdue'
   if (key === today) return 'today'
@@ -165,16 +171,18 @@ export function shiftDeadline(deadline: string | null | undefined, days = 1): st
   return d.toISOString()
 }
 
-/** Build the time input value «HH:MM» for a task's scheduled start (UTC). */
-export function scheduledStartClock(task: WorkTask): string {
-  return clockLabel(task.scheduled_start) || '09:00'
+/** Build the time input value «HH:MM» for a task's scheduled start, read in
+ *  the display zone `tz`. */
+export function scheduledStartClock(task: WorkTask, tz = 'UTC'): string {
+  return clockLabel(task.scheduled_start, tz) || '09:00'
 }
 
-/** duration minutes → the scheduled_end ISO for date+clock start. */
-export function scheduledEndISO(date: string, startClock: string, minutes: number): string | null {
-  const start = new Date(`${date}T${startClock || '09:00'}:00Z`)
-  if (Number.isNaN(start.getTime()) || !Number.isFinite(minutes) || minutes <= 0) return null
-  return new Date(start.getTime() + minutes * 60 * 1000).toISOString()
+/** duration minutes → the scheduled_end ISO for a date+clock start, where the
+ *  clock reads wall time in the display zone `tz`. */
+export function scheduledEndISO(date: string, startClock: string, minutes: number, tz = 'UTC'): string | null {
+  const startISO = zonedToISO(date, clockMinutes(startClock || '09:00'), tz)
+  if (!startISO || !Number.isFinite(minutes) || minutes <= 0) return null
+  return new Date(new Date(startISO).getTime() + minutes * 60 * 1000).toISOString()
 }
 
 // ---- Inbox grouping & proposal provenance ----

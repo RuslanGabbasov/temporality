@@ -3893,6 +3893,7 @@ export const ru: Record<string, string> = {
     'workday.load_overloaded_hint': 'План превышает приёмку: {{used}} из {{cap}}',
     // DayPlan
     'workday.plan_title': 'План дня',
+    'workday.plan_tz_hint': 'Таймлайн и расписание — в вашей зоне (браузер); встречам календаря и блокам задач здесь одни часы',
     'workday.plan_day': 'День',
     'workday.plan_week': 'Неделя',
     'workday.plan_week_soon': 'Недельный вид появится позже',

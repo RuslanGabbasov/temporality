@@ -6,6 +6,8 @@ import {
 } from '../kernelApi'
 import { workspaceApi } from '../workspaceApi'
 import { useT } from '../i18n'
+import { wallToISO } from './dayTime'
+import { browserTimeZone } from './timezones'
 import { DelegationStatusChip } from './Chips'
 import DateInput from './DateInput'
 import { inputStyle, linkStyle, mutedStyle, tinyInputStyle } from './styles'
@@ -136,7 +138,7 @@ export default function Delegate({ task, users, onUpdated }: {
       const { task: next } = await delegateHuman(task.id, {
         user_id: humanUser,
         expected_result: humanResult.trim() || undefined,
-        expected_at: humanAt.trim() ? new Date(`${humanAt}:00Z`).toISOString() : undefined,
+        expected_at: humanAt.trim() ? wallToISO(humanAt, browserTimeZone()) || undefined : undefined,
         note: humanNote.trim() || undefined,
       })
       onUpdated(next)

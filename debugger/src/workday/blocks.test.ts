@@ -51,6 +51,11 @@ describe('drop windows', () => {
     expect(dropDurationMinutes({ estimated_minutes: 0 })).toBe(DEFAULT_DROP_MINUTES)
     expect(dayDropWindow('2026-12-03', 90)).toEqual({ start: '2026-12-03T09:00:00Z', end: '2026-12-03T10:30:00Z' })
   })
+
+  it('drops into the zone window — 09:00 +05 is stored as 04:00Z', () => {
+    expect(dropWindow('2026-12-02', 0, 60, 'Asia/Yekaterinburg')).toEqual({ start: '2026-12-02T04:00:00Z', end: '2026-12-02T05:00:00Z' })
+    expect(dayDropWindow('2026-12-02', 90, 'Asia/Yekaterinburg')).toEqual({ start: '2026-12-02T04:00:00Z', end: '2026-12-02T05:30:00Z' })
+  })
 })
 
 describe('split / merge / resize / shift', () => {
@@ -85,6 +90,16 @@ describe('split / merge / resize / shift', () => {
     const w = { start: '2026-12-02T09:00:00Z', end: '2026-12-02T10:00:00Z' }
     expect(shiftWindow(w, 1).start).toBe('2026-12-03T09:00:00.000Z')
     expect(shiftWindow(w, 7).end).toBe('2026-12-09T10:00:00.000Z')
+  })
+
+  it('splits and resizes on the zone grid', () => {
+    // 09:00–11:00 in +05 = 04:00–06:00Z; the midpoint stays on the local grid.
+    const halves = splitWindow({ start: '2026-12-02T04:00:00Z', end: '2026-12-02T06:00:00Z' }, 'Asia/Yekaterinburg')!
+    expect(halves[0].end).toBe('2026-12-02T05:00:00Z')
+    expect(halves[1].start).toBe('2026-12-02T05:00:00Z')
+    const w = { start: '2026-12-02T05:00:00Z', end: '2026-12-02T06:00:00Z' }
+    // 10:20 local (+05) snaps down to 10:15 → 05:15Z.
+    expect(resizeWindow(w, 'start', '2026-12-02T05:20:00Z', 'Asia/Yekaterinburg').start).toBe('2026-12-02T05:15:00Z')
   })
 })
 

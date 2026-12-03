@@ -834,23 +834,27 @@ export function retryWorkInbox(id: string): Promise<{ item: InboxItem }> {
 
 // ---- «Мой день» (focus / plan / load / expectations) ----
 
-export function workday(date?: string, span?: 'day'): Promise<Workday>
-export function workday(date: string | undefined, span: 'week'): Promise<WorkdayWeek>
-export function workday(date?: string, span: 'day' | 'week' = 'day'): Promise<Workday | WorkdayWeek> {
+// `tz` — the display IANA zone of «Мой день»: the backend scopes the day
+// (bounds, the 09:00–18:00 window, day membership) to it; empty means UTC.
+export function workday(date?: string, span?: 'day', tz?: string): Promise<Workday>
+export function workday(date: string | undefined, span: 'week', tz?: string): Promise<WorkdayWeek>
+export function workday(date?: string, span: 'day' | 'week' = 'day', tz?: string): Promise<Workday | WorkdayWeek> {
   const params = new URLSearchParams()
   if (date) params.set('date', date)
   if (span !== 'day') params.set('span', span)
+  if (tz) params.set('tz', tz)
   const suffix = params.size > 0 ? `?${params.toString()}` : ''
   return request(`/v1/dashboard/workday${suffix}`)
 }
 
 /** Ежедневный обзор (§7.3): deterministic digest + optional model narrative. */
-export function workdayReview(date: string): Promise<ReviewDigest> {
-  return request(`/v1/dashboard/workday/review?date=${encodeURIComponent(date)}`)
+export function workdayReview(date: string, tz?: string): Promise<ReviewDigest> {
+  const suffix = tz ? `&tz=${encodeURIComponent(tz)}` : ''
+  return request(`/v1/dashboard/workday/review?date=${encodeURIComponent(date)}${suffix}`)
 }
 
-export function workdayReplan(date: string): Promise<{ proposals: ReplanProposal[] }> {
-  return request('/v1/dashboard/workday/replan', { method: 'POST', body: JSON.stringify({ date }) })
+export function workdayReplan(date: string, tz?: string): Promise<{ proposals: ReplanProposal[] }> {
+  return request('/v1/dashboard/workday/replan', { method: 'POST', body: JSON.stringify({ date, tz }) })
 }
 
 export function workdayReplanApply(proposals: ReplanProposal[]): Promise<{ updated: WorkTask[] }> {

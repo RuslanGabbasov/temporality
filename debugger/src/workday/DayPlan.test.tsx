@@ -205,7 +205,7 @@ describe('DayPlan span default & empty day', () => {
     // «Перепланировать» runs right from the empty line.
     await act(async () => { (container.querySelector('[data-testid="replan-empty"]') as HTMLButtonElement).click() })
     await settle()
-    expect(vi.mocked(workdayReplan)).toHaveBeenCalledWith('2026-12-02')
+    expect(vi.mocked(workdayReplan)).toHaveBeenCalledWith('2026-12-02', 'UTC')
     expect(container.textContent).toContain('Сдвинуть синхрон')
   })
 })

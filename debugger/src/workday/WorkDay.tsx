@@ -15,6 +15,7 @@ import { LoadChip } from './Chips'
 import Popover from './Popover'
 import { cardStyle, columnsStyle, columnStyle, errorStyle, iconButtonStyle, linkStyle, mutedStyle } from './styles'
 import { SkeletonLines } from '../Skeleton'
+import { browserTimeZone } from './timezones'
 import { shiftDateKey } from './helpers'
 
 // «Мой день» (ТЗ §3), two columns ordered by importance. LEFT (the plan, ~3fr):
@@ -37,6 +38,9 @@ function scrollTo(selector: string) {
 
 export default function WorkDay({ summary, headerExtra, aside }: { summary?: string[]; headerExtra?: ReactNode; aside?: ReactNode }) {
   const { t, locale } = useI18n()
+  // The day is drawn and scoped in the viewer's zone — the same zone goes to
+  // the backend (day bounds / the 09:00–18:00 window) and into the timeline.
+  const tz = browserTimeZone()
   const [date, setDate] = useState('')
   const [day, setDay] = useState<Workday | null>(null)
   const [loading, setLoading] = useState(true)
@@ -49,7 +53,7 @@ export default function WorkDay({ summary, headerExtra, aside }: { summary?: str
 
   const load = useCallback(async () => {
     try {
-      const page = await fetchWorkday(date || undefined)
+      const page = await fetchWorkday(date || undefined, undefined, tz)
       setDay(page)
       setError('')
     } catch (e) {
@@ -57,7 +61,7 @@ export default function WorkDay({ summary, headerExtra, aside }: { summary?: str
     } finally {
       setLoading(false)
     }
-  }, [date])
+  }, [date, tz])
 
   useEffect(() => { void load() }, [load])
 
@@ -96,7 +100,7 @@ export default function WorkDay({ summary, headerExtra, aside }: { summary?: str
   const dayTitle = (() => {
     if (!shownDate) return ''
     const d = new Date(`${shownDate}T00:00:00Z`)
-    return Number.isNaN(d.getTime()) ? shownDate : new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(d)
+    return Number.isNaN(d.getTime()) ? shownDate : new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(d)
   })()
 
   return (
@@ -168,6 +172,7 @@ export default function WorkDay({ summary, headerExtra, aside }: { summary?: str
               load={day.load}
               conflicts={day.conflicts ?? []}
               calendar={day.calendar ?? []}
+              tz={tz}
               onChanged={onDayChanged}
               onSelectDate={(next) => setDate(next)}
               onOpenTask={openTask}

@@ -38,7 +38,7 @@ export default function WeekView({ days, selectedDate, onSelectDate, onDropDay }
         const selected = day.date === selectedDate
         const dayLabel = (() => {
           const d = new Date(`${day.date}T00:00:00Z`)
-          return Number.isNaN(d.getTime()) ? day.date : new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(d)
+          return Number.isNaN(d.getTime()) ? day.date : new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(d)
         })()
         return (
           <div

@@ -14,6 +14,8 @@ import { workspaceApi } from '../workspaceApi'
 import { useConfirm } from '../ConfirmDialog'
 import { useI18n } from '../i18n'
 import { formatHM, normalizeDeadlineType, normalizePriority, todayKey } from './helpers'
+import { wallToISO, zonedWallOf } from './dayTime'
+import { browserTimeZone } from './timezones'
 import { eventActor, taskEventText } from './taskEvents'
 import DateInput from './DateInput'
 import EstimateInput from './EstimateInput'
@@ -121,12 +123,13 @@ export interface TaskFormValues extends FormDraft {
   tags: string[]
 }
 
-/** The exact save mapping both modes share: the UTC clock contract for the
- *  schedule (the timeline is laid out in UTC — helpers.timelineSlot) and the
- *  18:00Z deadline convention. An empty owner is omitted, not sent: on
- *  create the server then defaults to the caller (an explicit "" is a 422),
- *  on edit it means «keep the current owner». */
-export function taskPatchOf(values: TaskFormValues): WorkTaskPatch {
+/** The exact save mapping both modes share: the schedule picker values
+ *  («YYYY-MM-DDTHH:MM») read as wall time in the display zone `tz` — the
+ *  saved instant lands where the user meant it — plus the 18:00Z deadline
+ *  convention (a bare date). An empty owner is omitted, not sent: on create
+ *  the server then defaults to the caller (an explicit "" is a 422), on edit
+ *  it means «keep the current owner». */
+export function taskPatchOf(values: TaskFormValues, tz = 'UTC'): WorkTaskPatch {
   const expectation = values.expected_result || values.expected_at || values.next_event || values.blocker
     ? { expected_result: values.expected_result, expected_at: values.expected_at, next_event: values.next_event, blocker: values.blocker }
     : null
@@ -135,8 +138,8 @@ export function taskPatchOf(values: TaskFormValues): WorkTaskPatch {
     description: values.description,
     deadline: values.deadline ? `${values.deadline}T18:00:00Z` : null,
     deadline_type: values.deadline ? values.deadline_type : 'none',
-    scheduled_start: values.scheduled_start ? new Date(`${values.scheduled_start}:00Z`).toISOString() : null,
-    scheduled_end: values.scheduled_end ? new Date(`${values.scheduled_end}:00Z`).toISOString() : null,
+    scheduled_start: values.scheduled_start ? wallToISO(values.scheduled_start, tz) || null : null,
+    scheduled_end: values.scheduled_end ? wallToISO(values.scheduled_end, tz) || null : null,
     estimated_minutes: values.estimated_minutes > 0 ? values.estimated_minutes : null,
     project_id: values.project_id,
     saga_id: values.saga_id,
@@ -172,6 +175,9 @@ export default function TaskForm({
 }) {
   const { t, locale } = useI18n()
   const { confirmDialog, dialog } = useConfirm()
+  // The display zone: existing instants show their wall clock here, and the
+  // schedule the user picks is stored as that wall time's instant.
+  const tz = browserTimeZone()
   const today = useMemo(() => todayKey(), [])
   const mountedAt = useRef(Date.now())
   const [age, setAge] = useState(0)
@@ -189,8 +195,8 @@ export default function TaskForm({
         saga_id: task.saga_id ?? '',
         owner_id: task.owner_id ?? '',
         priority: normalizePriority(task.priority),
-        scheduled_start: task.scheduled_start ? task.scheduled_start.slice(0, 16) : '',
-        scheduled_end: task.scheduled_end ? task.scheduled_end.slice(0, 16) : '',
+        scheduled_start: task.scheduled_start ? zonedWallOf(task.scheduled_start, tz) : '',
+        scheduled_end: task.scheduled_end ? zonedWallOf(task.scheduled_end, tz) : '',
         expected_result: task.expectation?.expected_result ?? '',
         expected_at: task.expectation?.expected_at ?? '',
         next_event: task.expectation?.next_event ?? '',
@@ -296,7 +302,7 @@ export default function TaskForm({
     setError('')
     try {
       if (mode === 'create') {
-        const { task: created } = await createWorkTask({ ...taskPatchOf(values), title, status: 'ready' })
+        const { task: created } = await createWorkTask({ ...taskPatchOf(values, tz), title, status: 'ready' })
         // Queued participants ride right after creation — the card collects
         // them, the task id only exists now.
         for (const p of queued) {
@@ -304,7 +310,7 @@ export default function TaskForm({
         }
         onCreated?.(created)
       } else if (task) {
-        const { task: next } = await updateWorkTask(task.id, taskPatchOf(values))
+        const { task: next } = await updateWorkTask(task.id, taskPatchOf(values, tz))
         onSaved?.(next)
       }
     } catch (e) {
@@ -608,8 +614,8 @@ export default function TaskForm({
                     <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.74rem', color: 'var(--tm-text-3)' }}>
                       {t('workday.form_expect_when')}
                       <DateInput
-                        withTime value={draft.expected_at.slice(0, 16)}
-                        onChange={(expected_at) => set('expected_at', expected_at ? new Date(`${expected_at}:00Z`).toISOString() : '')}
+                        withTime value={zonedWallOf(draft.expected_at, tz)}
+                        onChange={(expected_at) => set('expected_at', expected_at ? wallToISO(expected_at, tz) : '')}
                         ariaLabel={t('workday.form_expect_when')} testId="detail-expected-at"
                       />
                     </label>
