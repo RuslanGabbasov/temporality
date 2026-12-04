@@ -220,12 +220,6 @@ export default function InboundMessages() {
                 {row.classification && <Tag size="sm" type="cool-gray">{classLabel(row.classification)}</Tag>}
                 <Tag size="sm" type={STATUS_TAG[row.status] ?? 'gray'}>{statusLabel(row.status)}</Tag>
                 <span style={{ flex: 1 }} />
-                {row.kind === 'thread' && row.room && row.thread_root && (
-                  <a href={`https://matrix.to/#/${encodeURIComponent(row.room)}/${encodeURIComponent(row.thread_root)}`}
-                    target="_blank" rel="noreferrer" style={{ fontSize: '0.75rem' }}>
-                    {t('inbound.thread')} ↗
-                  </a>
-                )}
                 {tasks.map((task, i) => task.run_id && task.project_id && (
                   <a key={task.task_id + i}
                     href={`/agents?project=${encodeURIComponent(task.project_id)}&run=${encodeURIComponent(task.run_id)}`}
@@ -294,8 +288,6 @@ export default function InboundMessages() {
                   {row.task_id && <> · {row.task_id}</>}
                 </summary>
                 <div style={{ display: 'flex', gap: '0.75rem', margin: '0.5rem 0' }}>
-                  <a href={`https://matrix.to/#/${encodeURIComponent(row.room_id)}/${encodeURIComponent(row.root_event_id)}`}
-                    target="_blank" rel="noreferrer">{t('inbound.thread')}</a>
                   {row.project_id && row.run_id && (
                     <a href={`/agents?${new URLSearchParams({ project: row.project_id, run: row.run_id })}`}>
                       {t('inbound.open_task') ?? 'Task run'}

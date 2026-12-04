@@ -2544,7 +2544,6 @@ export const ru: Record<string, string> = {
     'inbound.empty': 'Сообщений пока нет. Здесь появятся сообщения, отправленные пользователями в зарегистрированных каналах.',
     'inbound.filter_all': 'Все',
     'inbound.open_task': 'Ран задачи',
-    'inbound.thread': 'Тред Matrix',
     'inbound.delivery': 'Проблемы доставки Matrix',
     'inbound.channel_matrix': 'Matrix',
     'inbound.channel_webchat': 'Веб-чат',

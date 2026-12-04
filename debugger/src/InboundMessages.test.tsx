@@ -108,9 +108,8 @@ describe('unified inbox feed', () => {
     expect(runLink).toBeTruthy()
     const intakeLink = [...container.querySelectorAll('a')].find((a) => a.getAttribute('href')?.includes('run=intake-run-1'))
     expect(intakeLink).toBeTruthy()
-    // Matrix threads link back to the source room.
-    const matrixLink = [...container.querySelectorAll('a')].find((a) => a.getAttribute('href')?.startsWith('https://matrix.to/'))
-    expect(matrixLink).toBeTruthy()
+    // No matrix.to links: the homeserver routing makes them fabricated URLs.
+    expect([...container.querySelectorAll('a')].some((a) => a.getAttribute('href')?.startsWith('https://matrix.to/'))).toBe(false)
   })
 
   it('filters by channel through the chips', async () => {

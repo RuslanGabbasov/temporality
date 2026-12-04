@@ -2544,7 +2544,6 @@ export const en: Record<string, string> = {
     'inbound.empty': 'No messages yet. Messages sent by users in registered channels appear here.',
     'inbound.filter_all': 'All',
     'inbound.open_task': 'Task run',
-    'inbound.thread': 'Matrix thread',
     'inbound.delivery': 'Matrix delivery issues',
     'inbound.channel_matrix': 'Matrix',
     'inbound.channel_webchat': 'Web chat',
