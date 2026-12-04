@@ -54,7 +54,7 @@ func TestDirectToolsLoopAnswersFromToolResult(t *testing.T) {
 		llm.Completion{Content: "Ищите в src/services/user.ts:42."},
 	)
 	request := kernelagent.ModelRequest{Messages: []llm.Message{{Role: "user", Content: "где IUserBase?"}}}
-	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, request, tools)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, request, tools, "")
 	require.NoError(t, err)
 	require.Equal(t, "Ищите в src/services/user.ts:42.", answer)
 
@@ -83,12 +83,42 @@ func TestDirectToolsRoundCapForcesFinalAnswer(t *testing.T) {
 		toolCallRound("c2", "knowledge_search", map[string]any{"query": "б"}),
 		llm.Completion{Content: "Финальный ответ по собранному."},
 	)
-	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, "")
 	require.NoError(t, err)
 	require.Equal(t, "Финальный ответ по собранному.", answer)
 	final := (*requests)[2]
 	require.Nil(t, final.Tools, "the final round must not advertise the schema again")
 	require.Equal(t, directToolBudgetNudge, final.Messages[len(final.Messages)-1].Content)
+}
+
+// TestDirectToolsBudgetNudgeCarriesDispatchReminder: on web turns the budget
+// nudge must repeat the DISPATCH_TASK contract — under «answer now» pressure
+// the model promised the button in prose and dropped the marker line, leaving
+// the user with no button (инцидент 2026-12-04). Channel turns (reminder "")
+// keep the plain nudge — their deliveries never cut the marker.
+func TestDirectToolsBudgetNudgeCarriesDispatchReminder(t *testing.T) {
+	deps := directToolDeps{
+		taskStatus: func(context.Context) (string, error) { return "no tasks", nil },
+	}
+	tools := buildDirectTools(deps)
+	run := func(reminder string) llm.Message {
+		call, requests := scriptedTurnCall(
+			toolCallRound("c1", "task_status", nil),
+			toolCallRound("c2", "task_status", nil),
+			llm.Completion{Content: "Готово."},
+		)
+		_, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, reminder)
+		require.NoError(t, err)
+		final := (*requests)[2]
+		return final.Messages[len(final.Messages)-1]
+	}
+	web := run(directToolDispatchReminder)
+	require.Equal(t, "user", web.Role)
+	require.Equal(t, directToolBudgetNudge+directToolDispatchReminder, web.Content)
+	require.Contains(t, web.Content, "DISPATCH_TASK")
+
+	channel := run("")
+	require.Equal(t, directToolBudgetNudge, channel.Content)
 }
 
 func TestDirectToolsUnknownToolAndUnparsedArgs(t *testing.T) {
@@ -104,7 +134,7 @@ func TestDirectToolsUnknownToolAndUnparsedArgs(t *testing.T) {
 		llm.Completion{Content: "готово"},
 	)
 	request := kernelagent.ModelRequest{Messages: []llm.Message{{Role: "user", Content: "вопрос"}}}
-	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, request, tools)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, request, tools, "")
 	require.NoError(t, err)
 	require.Equal(t, "готово", answer)
 	second := (*requests)[1]
@@ -118,7 +148,7 @@ func TestDirectToolsWithoutToolsDegradesToPlainTurn(t *testing.T) {
 		toolCallRound("c1", "run_command", nil),
 		llm.Completion{Content: "просто ответ"},
 	)
-	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, nil)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, nil, "")
 	require.NoError(t, err)
 	require.Equal(t, "просто ответ", answer)
 	require.Len(t, *requests, 2)

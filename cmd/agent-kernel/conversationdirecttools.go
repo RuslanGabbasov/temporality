@@ -62,6 +62,13 @@ const (
 // what it already gathered instead of stalling or inventing.
 const directToolBudgetNudge = "Tool budget is exhausted. Answer now using only what the tool results above already contain. If that is not enough to answer properly, say exactly what is missing and suggest sending a task — do not guess."
 
+// directToolDispatchReminder rides the budget nudge on web turns only (the
+// dispatch contract lives in the system directive, but the «answer now»
+// pressure makes the model promise the dispatch button in prose and drop the
+// marker line — the user then sees no button at all, инцидент 2026-12-04).
+// Channel deliveries never cut the marker, so there the reminder stays off.
+const directToolDispatchReminder = " If you tell the user to launch or send a task (e.g. «press the button below»), the reply MUST end with the final line `DISPATCH_TASK: <task statement>` — the dispatch button is rendered only from that line; a promised button without the line leaves the user with nothing to press."
+
 // directTool is one whitelisted lookup of the lightweight tier: an OpenAI
 // tool schema plus a runner that executes locally against kernel state —
 // read-only by construction, so no approval, no journal, no sandbox.
@@ -213,8 +220,10 @@ func capDirectToolResult(result string) string {
 // execute locally, and the phase budget converts into a demand to answer
 // from what was gathered. Without tools it degrades to the plain turn
 // (including the tool-markup nudge for models that mimic runs they saw in
-// history).
-func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversationTurnModelCall, request kernelagent.ModelRequest, tools []directTool) (string, error) {
+// history). dispatchReminder is appended to the budget nudge on web turns so
+// the forced final answer keeps the DISPATCH_TASK contract (see
+// directToolDispatchReminder); channel turns pass "".
+func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversationTurnModelCall, request kernelagent.ModelRequest, tools []directTool, dispatchReminder string) (string, error) {
 	if len(tools) == 0 {
 		return resolveConversationTurnAnswer(ctx, call, request)
 	}
@@ -235,7 +244,7 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 			req.Tools = nil
 			if usedTools {
 				req.Messages = append(append(make([]llm.Message, 0, len(messages)+1), messages...),
-					llm.Message{Role: "user", Content: directToolBudgetNudge})
+					llm.Message{Role: "user", Content: directToolBudgetNudge + dispatchReminder})
 			}
 			completion, err := call(ctx, req)
 			if err != nil {

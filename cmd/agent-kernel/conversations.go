@@ -46,6 +46,11 @@ const dispatchTaskDirective = "This turn is a direct chat answer. Never claim th
 // dispatchTaskMarker — префикс строки-маркера, вырезаемой из ответа.
 const dispatchTaskMarker = "DISPATCH_TASK"
 
+// dispatchTaskMarkerDecorations — markdown-обрамление, которым модель иногда
+// украшает строку маркера (**DISPATCH_TASK:**, `DISPATCH_TASK:`, цитата,
+// заголовок); срезается перед сверкой префикса.
+const dispatchTaskMarkerDecorations = "*_`~#> \t"
+
 // webTurnResponseMetadata — метаданные ответа прямого веб-хода.
 type webTurnResponseMetadata struct {
 	DispatchTask string `json:"dispatch_task,omitempty"`
@@ -193,16 +198,23 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 // возвращает ответ без строки маркера и постановку задачи. Строка ищется с
 // конца; текст на строке маркера после двоеточия и всё, что ниже, уходит в
 // постановку — модель иногда переносит её на следующую строку, терять хвост
-// нельзя. Маркера нет — ответ остаётся как есть (обрезка пробелов по краям
+// нельзя. Маркер сверяется без учёта регистра и с допуском markdown-обрамления
+// (**DISPATCH_TASK:**, `DISPATCH_TASK:`, цитата) — варианты без этого теряли
+// кнопку. Маркера нет — ответ остаётся как есть (обрезка пробелов по краям
 // безвредна), постановка пуста.
 func cutDispatchTask(answer string) (string, string) {
 	lines := strings.Split(answer, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		trimmed := strings.TrimSpace(lines[i])
-		if !strings.HasPrefix(trimmed, dispatchTaskMarker+":") {
+		trimmed := strings.Trim(strings.TrimSpace(lines[i]), dispatchTaskMarkerDecorations)
+		if len(trimmed) <= len(dispatchTaskMarker) || !strings.EqualFold(trimmed[:len(dispatchTaskMarker)], dispatchTaskMarker) {
 			continue
 		}
-		statement := strings.TrimSpace(strings.TrimPrefix(trimmed, dispatchTaskMarker+":"))
+		// Между маркером и двоеточием тоже бывает обрамление (**DISPATCH_TASK**:).
+		rest := strings.TrimLeft(trimmed[len(dispatchTaskMarker):], dispatchTaskMarkerDecorations)
+		if len(rest) == 0 || rest[0] != ':' {
+			continue
+		}
+		statement := strings.TrimSpace(strings.TrimLeft(rest[1:], dispatchTaskMarkerDecorations))
 		if tail := strings.TrimSpace(strings.Join(lines[i+1:], "\n")); tail != "" {
 			if statement != "" {
 				statement += "\n" + tail
@@ -1244,9 +1256,16 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 			return completion, err
 		}
 	}
+	// Напоминание о маркере диспетча едет в бюджетном нудже только на вебе:
+	// финальный ответ под давлением «answer now» обещал кнопку и терял строку
+	// DISPATCH_TASK — пользователь оставался без кнопки (инцидент 2026-12-04).
+	dispatchReminder := ""
+	if !matrixThread {
+		dispatchReminder = directToolDispatchReminder
+	}
 	answer, err := resolveConversationTurnAnswerWithTools(ctx, call, kernelagent.ModelRequest{
 		Model: model, ProviderID: providerID, Project: projectID, Messages: messages, RunID: tokenKey,
-	}, turnTools)
+	}, turnTools, dispatchReminder)
 	// При отказе провайдера сохраняем ход и отвечаем в треде без повторного запроса с обрезанной историей.
 	if matrixThread && matrixModelContextExceeded(err) {
 		return "Сообщение сохранено. Полная переписка треда превышает допустимый размер запроса к модели. Исполнение не запущено.", nil

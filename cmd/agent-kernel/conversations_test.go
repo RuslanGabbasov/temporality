@@ -453,6 +453,26 @@ func TestCutDispatchTask(t *testing.T) {
 	visible, statement = cutDispatchTask("  Ответ с пробелами  ")
 	require.Equal(t, "Ответ с пробелами", visible)
 	require.Equal(t, "", statement)
+
+	// Markdown-варианты и регистр: модель украшает строку маркера или пишет
+	// его строчными — кнопка диспетча всё равно должна родиться.
+	for _, line := range []string{
+		"**DISPATCH_TASK:** Проверить прокси dev1",
+		"**DISPATCH_TASK**: Проверить прокси dev1",
+		"`DISPATCH_TASK:` Проверить прокси dev1",
+		"dispatch_task: Проверить прокси dev1",
+		"> DISPATCH_TASK: Проверить прокси dev1",
+		"DISPATCH_TASK:  Проверить прокси dev1",
+	} {
+		visible, statement = cutDispatchTask("Короткий ответ.\n"+line)
+		require.Equal(t, "Короткий ответ.", visible, line)
+		require.Equal(t, "Проверить прокси dev1", statement, line)
+	}
+
+	// Упоминание маркера в прозе — не маркер: ответ не трогаем.
+	visible, statement = cutDispatchTask("Строка DISPATCH_TASK без постановки — это просто текст.")
+	require.Equal(t, "Строка DISPATCH_TASK без постановки — это просто текст.", visible)
+	require.Equal(t, "", statement)
 }
 
 // TestWebTurnStripsDispatchTaskMarkerIntoMetadata: маркер DISPATCH_TASK в
