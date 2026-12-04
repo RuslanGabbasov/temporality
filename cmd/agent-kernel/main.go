@@ -3393,24 +3393,12 @@ func main() {
 	// Server-side chat persistence (docs/resilience-and-scale.md §4).
 	RegisterChatRoutes(mux, gate, ws)
 	// Normalized durable conversation/message API (conversational-runtime Phase 2).
+	// Директивы режима (прямой ответ vs ассистентский ход) runConversationTurn
+	// выбирает сам — замыкание остаётся без пометок; протокол DISPATCH_TASK
+	// (маркер вырезается dispatcher'ом в метаданные ответа, UI показывает
+	// кнопку «Отправить как задачу») тоже живёт внутри хода.
 	webTurns := RegisterConversationRoutes(mux, gate, ws, log, activities.Tokens, func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string) (string, error) {
-		// Прямой веб-ход знает протокол DISPATCH_TASK: модель завершает ответ
-		// маркером с постановкой, dispatcher вырезает его в метаданные ответа,
-		// UI показывает кнопку «Отправить как задачу».
-		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey, dispatchTaskDirective)
-	}, func(ctx context.Context, conversation workspace.Conversation) ConversationMessageClassifier {
-		// Level-2 fast-model каскада — та же модель, что у канальных ходов.
-		// Без лида модель берётся из проекта/настроек установки внутри
-		// modelConversationClassifier, как у matrix-тредов без агента.
-		var lead workspace.Agent
-		if conversation.AgentID != "" {
-			resolved, err := ws.GetAgent(ctx, conversation.AgentID)
-			if err != nil {
-				return nil
-			}
-			lead = resolved
-		}
-		return modelConversationClassifier(activities, ws, conversation, lead)
+		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey)
 	})
 	// Presentation Engine (docs/presentation-engine.md §9–§15): structured
 	// agent documents — create/update/lifecycle, static rendering (SVG/PNG/
@@ -8727,9 +8715,6 @@ func main() {
 					log:        log,
 					turn:       channelTurn,
 					cancelRun:  channelCancelRun,
-					classifyFor: func(conversation workspace.Conversation, lead workspace.Agent) ConversationMessageClassifier {
-						return modelConversationClassifier(activities, ws, conversation, lead)
-					},
 					// R1 (kernel-wedge-2026-10-21): this pipeline runs both
 					// from the channel webhook's HTTP request and from the
 					// poll loop — either way every signal/note rides the
@@ -8783,9 +8768,6 @@ func main() {
 			log:        log,
 			turn:       channelTurn,
 			cancelRun:  channelCancelRun,
-			classifyFor: func(conversation workspace.Conversation, lead workspace.Agent) ConversationMessageClassifier {
-				return modelConversationClassifier(activities, ws, conversation, lead)
-			},
 			// R1 (kernel-wedge-2026-10-21): the poll-loop signals ride the
 			// temporal RPC deadline like every other handler-initiated RPC —
 			// failures keep the loop's existing log-and-skip handling.

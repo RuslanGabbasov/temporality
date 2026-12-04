@@ -1,10 +1,8 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,29 +17,12 @@ type corpusCase struct {
 	Text        string `json:"text"`
 	ActiveTask  bool   `json:"active_task"`
 	Attachments bool   `json:"attachments"`
-	// History is the recent-conversation tail the classifier sees (oldest
-	// first) — continuation pins («конечно, исключаем») без него не различимы.
-	History []struct {
-		Role string `json:"role"`
-		Text string `json:"text"`
-	} `json:"history"`
-	Classifier  *struct {
-		Intent                string  `json:"intent"`
-		Execution             string  `json:"execution"`
-		Confidence            float64 `json:"confidence"`
-		RequiresClarification bool    `json:"requires_clarification"`
-	} `json:"classifier"`
-	ExpectedDeterministic struct {
+	Expected    struct {
 		Intent    string `json:"intent"`
 		Execution string `json:"execution"`
 		Level     string `json:"level"`
-	} `json:"expected_deterministic"`
-	ExpectedCascade struct {
-		Intent         string `json:"intent"`
-		Execution      string `json:"execution"`
-		Level          string `json:"level"`
-		ClassifierRuns int    `json:"classifier_calls"`
-	} `json:"expected_cascade"`
+		Note      string `json:"note"`
+	} `json:"expected"`
 }
 
 // corpusCategories is the §20 minimum category set: the corpus is incomplete
@@ -74,47 +55,15 @@ func loadCorpus(t *testing.T) []corpusCase {
 	return corpus.Cases
 }
 
-// scoreCase runs the cascade once and reports the decision plus how many
-// classifier rounds it took (concurrency-safe: the counting classifier may
-// be shared by parallel subtests).
-func scoreCase(tc corpusCase, withModel bool) (ConversationIntentDecision, int) {
-	calls := 0
-	var mu sync.Mutex
-	var classifier ConversationMessageClassifier
-	if withModel && tc.Classifier != nil {
-		scripted := *tc.Classifier
-		classifier = func(context.Context, ConversationMessageClassifyInput) (ConversationMessageClassifyOutput, error) {
-			mu.Lock()
-			calls++
-			mu.Unlock()
-			return ConversationMessageClassifyOutput{
-				Intent: scripted.Intent, Execution: scripted.Execution,
-				Confidence: scripted.Confidence, RequiresClarification: scripted.RequiresClarification,
-			}, nil
-		}
-	}
-	decision := resolveConversationIntentCascade(context.Background(), classifier, "corpus", tc.Text, tc.Attachments, tc.ActiveTask, classifyHistoryFromCorpus(tc.History))
-	return decision, calls
-}
-
-func classifyHistoryFromCorpus(rows []struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
-}) []ConversationMessageClassifyTurn {
-	if len(rows) == 0 {
-		return nil
-	}
-	history := make([]ConversationMessageClassifyTurn, 0, len(rows))
-	for _, row := range rows {
-		history = append(history, ConversationMessageClassifyTurn{Role: row.Role, Text: row.Text})
-	}
-	return history
+// scoreCase runs the cascade once: the router is deterministic, so one pass
+// pins the whole decision.
+func scoreCase(tc corpusCase) ConversationIntentDecision {
+	return resolveConversationIntentCascade("corpus", tc.Text, tc.Attachments, tc.ActiveTask)
 }
 
 // TestRegressionCorpus is the §20 evaluation: the corpus pins what the
-// router must decide with and without the fast-model stage, per category.
-// A failure here is a routing regression — fix the router or consciously
-// update the corpus in the same commit.
+// router must decide, per category. A failure here is a routing regression —
+// fix the router or consciously update the corpus in the same commit.
 func TestRegressionCorpus(t *testing.T) {
 	cases := loadCorpus(t)
 	perCategory := map[string]int{}
@@ -123,25 +72,10 @@ func TestRegressionCorpus(t *testing.T) {
 		t.Run(tc.Category+"/"+tc.Name, func(t *testing.T) {
 			t.Parallel()
 
-			deterministic, _ := scoreCase(tc, false)
-			require.Equal(t, tc.ExpectedDeterministic.Intent, deterministic.Intent, "deterministic pass intent")
-			require.Equal(t, tc.ExpectedDeterministic.Execution, deterministic.Execution, "deterministic pass execution")
-			require.Equal(t, tc.ExpectedDeterministic.Level, deterministic.RouterLevel, "deterministic pass router level")
-
-			cascade, calls := scoreCase(tc, true)
-			require.Equal(t, tc.ExpectedCascade.Intent, cascade.Intent, "cascade pass intent")
-			require.Equal(t, tc.ExpectedCascade.Execution, cascade.Execution, "cascade pass execution")
-			require.Equal(t, tc.ExpectedCascade.Level, cascade.RouterLevel, "cascade pass router level")
-			require.Equal(t, tc.ExpectedCascade.ClassifierRuns, calls, "cascade pass classifier rounds")
-
-			// The two passes agree everywhere the model stage was not
-			// consulted — the Router-first vs Lead-first comparison §20 asks
-			// for: strategy differences must come from the classifier, never
-			// from the deterministic layer drifting between passes.
-			if calls == 0 {
-				require.Equal(t, deterministic.Execution, cascade.Execution)
-				require.Equal(t, deterministic.RouterLevel, cascade.RouterLevel)
-			}
+			decision := scoreCase(tc)
+			require.Equal(t, tc.Expected.Intent, decision.Intent, "intent")
+			require.Equal(t, tc.Expected.Execution, decision.Execution, "execution")
+			require.Equal(t, tc.Expected.Level, decision.RouterLevel, "router level")
 		})
 	}
 	for _, cat := range corpusCategories {
@@ -167,11 +101,16 @@ func TestShadowAgreement(t *testing.T) {
 	require.Equal(t, "agree", shadowAgreement("amendment", row("deterministic", "agent_execution")))
 	require.Equal(t, "agree", shadowAgreement("amendment", row("lead_first", "direct")))
 	require.Equal(t, "disagree", shadowAgreement("amendment", row("deterministic", "direct")))
-	// conversation-served classes
+	// conversation-served classes: прямой ответ, старая кларификация (строки
+	// в БД живут дольше кода) и новый ассистентский ход — всё это «просто
+	// разговор», т.е. согласие
 	for _, legacy := range []string{"status", "reply", "chatter", "cancel"} {
 		require.Equal(t, "agree", shadowAgreement(legacy, row("deterministic", "direct")), legacy)
 		require.Equal(t, "agree", shadowAgreement(legacy, row("fast_model", "clarification")), legacy)
+		require.Equal(t, "agree", shadowAgreement(legacy, row("assistant", "assistant")), legacy)
 	}
+	// legacy-задача, уехавшая в ассистентский ход — то же «задание ушло в болтовню»
+	require.Equal(t, "disagree", shadowAgreement("task", row("assistant", "assistant")))
 	require.Equal(t, "disagree", shadowAgreement("chatter", row("deterministic", "agent_execution")))
 	// unknown label or an unscored message cannot be compared
 	require.Equal(t, "incomparable", shadowAgreement("task", row("not_evaluated", "unknown")))

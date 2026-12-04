@@ -67,11 +67,6 @@ type channelInboundLoop struct {
 	// (docs/conversational-runtime.md Phase 7); nil keeps every message on the
 	// legacy intake dispatch.
 	turn func(ctx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string, directives []string) (string, error)
-	// classifyFor builds the level-2 fast-model stage for one conversation
-	// (docs/conversational-runtime.md §11.1): the classifier is bound to the
-	// talk's lead agent (its model serves the classification); nil degrades
-	// routing to the deterministic level only.
-	classifyFor func(conversation workspace.Conversation, lead workspace.Agent) ConversationMessageClassifier
 	// emit journals one intake.* event (docs/inbound-messages.md §11); nil
 	// drops events (tests).
 	emit func(ctx context.Context, eventType string, message agent.InboundMessage, senderUserID string, data map[string]any)
@@ -1436,6 +1431,7 @@ func (l *channelInboundLoop) dispatchConversationMessage(ctx context.Context, ch
 		shadow(conversation, resolveConversationIntent(conversation.ID, message.Text, len(message.Files) > 0), false)
 		return false
 	}
+	_ = lead // ход сам разрешит лида; здесь проверяется только его существование
 	// Lead-first shortcut: active work in this talk means the message is a
 	// continuation — no classification round, the direct turn handles it.
 	tasks, err := store.ListConversationTasks(ctx, conversation.ID)
@@ -1449,15 +1445,10 @@ func (l *channelInboundLoop) dispatchConversationMessage(ctx context.Context, ch
 			break
 		}
 	}
-	var classifier ConversationMessageClassifier
-	if l.classifyFor != nil {
-		classifier = l.classifyFor(conversation, lead)
-	}
-	// Хвост беседы для классификатора: продолжения без контекста не различимы
-	// от болтовни (инцидент 2026-12-03). Каскад сам выкинет хвостовую реплику,
-	// если это уже персистированный текст текущего сообщения.
-	decision := resolveConversationIntentCascade(ctx, classifier, conversation.ID, message.Text, len(message.Files) > 0, hasActiveTask,
-		conversationClassifyHistory(ctx, store, conversation))
+	// Каскад детерминистский: пинки — в интейк-ран, продолжение активной
+	// работы — lead-first, всё остальное — ассистентский ход. Fast-model
+	// классификатор выведен из пути решения (инциденты 2026-12-02/03/04).
+	decision := resolveConversationIntentCascade(conversation.ID, message.Text, len(message.Files) > 0, hasActiveTask)
 	switch decision.Execution {
 	case "agent_execution", "delegated_execution":
 		// Consequential work goes through the Task Runtime dispatch; the
@@ -1465,7 +1456,7 @@ func (l *channelInboundLoop) dispatchConversationMessage(ctx context.Context, ch
 		// comparison.
 		shadow(conversation, decision, false)
 		return false
-	case "direct", "clarification":
+	case "direct", "clarification", "assistant":
 	default:
 		shadow(conversation, decision, false)
 		return false

@@ -29,6 +29,9 @@ const shadowExcerptLen = 200
 // (agent_execution) — both are agreement; a bare deterministic direct on a
 // legacy task means the router would have JUST CHATTED where intake started
 // work, which is exactly the disagreement shadow mode exists to find.
+// «assistant» — разговорный ход с инструментами: для conversation-классов
+// это согласие (ход отвечает, а не запускает работу), для legacy-задач —
+// тот же «задание ушло в болтовню».
 func shadowAgreement(classification string, row workspace.RouterShadowRow) string {
 	if row.RuntimeLevel == "not_evaluated" {
 		return "incomparable" // no runtime half: the message never reached a runtime-first loop
@@ -46,7 +49,7 @@ func shadowAgreement(classification string, row workspace.RouterShadowRow) strin
 			return "agree"
 		}
 	case "status", "reply", "chatter", "cancel":
-		if row.RuntimeExecution == "direct" || row.RuntimeExecution == "clarification" {
+		if row.RuntimeExecution == "direct" || row.RuntimeExecution == "clarification" || row.RuntimeExecution == "assistant" {
 			return "agree"
 		}
 	default:

@@ -119,7 +119,7 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 	gate, err := controlplane.NewGate("owner-token:u1:reader:*;other-token:u2:admin:*")
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	RegisterConversationRoutes(mux, gate, conversations, nil, nil, nil, nil)
+	RegisterConversationRoutes(mux, gate, conversations, nil, nil, nil)
 	handler := gate.Authenticate(mux)
 
 	tails := map[string][]string{"$mx1": {"$a1", "$a2"}, "$mx2": {"$b1"}}

@@ -612,7 +612,13 @@ func TestChannelDispatchTaskRequestStaysWithIntake(t *testing.T) {
 	_ = row
 }
 
-func TestChannelDispatchClarificationSendsDirective(t *testing.T) {
+// TestChannelTurnClarifyFlagAppendsDirective pins the clarify plumbing:
+// the clarify flag on the channel turn lands the clarify directive in the
+// turn call, so any future dispatcher that detects ambiguity keeps the
+// «ask, don't guess» path without new wiring (docs §6.6). Роутер сам
+// кларификацию больше не решает — классификатор выведен из пути решения —
+// но транспортная прокидка флага остаётся контрактом recovery и диспетчеров.
+func TestChannelTurnClarifyFlagAppendsDirective(t *testing.T) {
 	store := newFakeConversationInboundStore()
 	require.NoError(t, store.CreateConversation(context.Background(), &workspace.Conversation{ID: "conv-1", AgentID: "agent-1", OwnerID: "u1"}))
 	require.NoError(t, store.BindConversationSource(context.Background(), "", "matrix", "!r1:hs", "conv-1"))
@@ -623,31 +629,25 @@ func TestChannelDispatchClarificationSendsDirective(t *testing.T) {
 		turnDirectives = directives
 		return "Уточни, пожалуйста: о чём речь?", nil
 	})
-	// The fast-model stage classifies the vague message below the clarify
-	// threshold: the runtime asks instead of guessing.
-	loop.classifyFor = func(workspace.Conversation, workspace.Agent) ConversationMessageClassifier {
-		return classifyOnce(ConversationMessageClassifyOutput{Intent: "unknown", Execution: "clarification", Confidence: 0.3}, nil)
-	}
-	message, row := dispatchMessage("ну, ты понял, о чём я")
 	messageID := stableConversationMessageID("matrix", "!r1:hs", "$m1")
 	_, _, _ = store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
 		ID: messageID, ConversationID: "conv-1", SenderType: "human", Status: "received",
 	})
-	consumed := loop.dispatchConversationMessage(context.Background(), nil, message, "u1", &row)
-	require.True(t, consumed)
+	_, row := dispatchMessage("ну, ты понял, о чём я")
+	conversation := workspace.Conversation{ID: "conv-1", AgentID: "agent-1", OwnerID: "u1"}
+	loop.runChannelTurnByID(context.Background(), conversation, row, "matrix", messageID, 0, true)
 	waitFor(t, 2*time.Second, func() bool { return store.lastStatus(messageID) == "completed" })
 	require.Len(t, turnDirectives, 1)
 	require.Equal(t, conversationClarifyDirective, turnDirectives[0])
-	_ = row
 }
 
 // TestChannelDispatchRouterShadow pins the §23 shadow scoring on every
-// dispatch branch: a served direct turn records runtime_served, a declined
+// dispatch branch: a served assistant turn records runtime_served, a declined
 // task request records the scored decision for the intake-verdict patch, an
 // unbound chat scores conversation-less, and the channel opt-out silences
 // the recorder.
 func TestChannelDispatchRouterShadow(t *testing.T) {
-	t.Run("served direct turn", func(t *testing.T) {
+	t.Run("served assistant turn", func(t *testing.T) {
 		store := newFakeConversationInboundStore()
 		require.NoError(t, store.CreateConversation(context.Background(), &workspace.Conversation{ID: "conv-1", AgentID: "agent-1", OwnerID: "u1"}))
 		require.NoError(t, store.BindConversationSource(context.Background(), "", "matrix", "!r1:hs", "conv-1"))
@@ -665,7 +665,7 @@ func TestChannelDispatchRouterShadow(t *testing.T) {
 		require.True(t, loop.dispatchConversationMessage(context.Background(), nil, message, "u1", &row))
 		require.Len(t, store.shadow, 1)
 		require.True(t, store.shadow[0].RuntimeServed)
-		require.Equal(t, "direct", store.shadow[0].RuntimeExecution)
+		require.Equal(t, "assistant", store.shadow[0].RuntimeExecution)
 		require.Equal(t, "conv-1", store.shadow[0].ConversationID)
 	})
 	t.Run("declined task request scores for the verdict", func(t *testing.T) {

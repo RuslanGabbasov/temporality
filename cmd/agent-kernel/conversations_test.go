@@ -191,34 +191,27 @@ func (s *memoryConversationStore) ListConversationInteractions(context.Context, 
 	return nil, nil
 }
 
-func newConversationServer(t *testing.T, store *memoryConversationStore, runner conversationTurnRunner, classifierFor ...func(context.Context, workspace.Conversation) ConversationMessageClassifier) *httptest.Server {
+func newConversationServer(t *testing.T, store *memoryConversationStore, runner conversationTurnRunner) *httptest.Server {
 	t.Helper()
 	gate, err := controlplane.NewGate("writer:alice:writer:*;other:bob:writer:*")
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	var classifier func(context.Context, workspace.Conversation) ConversationMessageClassifier
-	if len(classifierFor) > 0 {
-		classifier = classifierFor[0]
-	}
-	RegisterConversationRoutes(mux, gate, store, nil, nil, runner, classifier)
+	RegisterConversationRoutes(mux, gate, store, nil, nil, runner)
 	return httptest.NewServer(gate.Authenticate(mux))
 }
 
 // TestConversationRouteEndpointRunsCascade pins the /route contract the web
 // UI dispatches on: the deterministic level solves mention-prefixed explicit
-// verbs without a model call, the fast-model stage owns ambiguous imperatives,
-// and an active task keeps follow-ups lead-first. Регрессия инцидента
-// 2026-12-02: эндпоинт отвечал только level-1, и чат не запускал работу,
-// пока пользователь не писал «запусти задачу».
+// verbs without a model call, everything that is neither a kick nor a
+// continuation routes to the assistant turn, and an active task keeps
+// follow-ups lead-first. Регрессия инцидента 2026-12-02: эндпоинт отвечал
+// только level-1, и чат не запускал работу, пока пользователь не писал
+// «запусти задачу». Инциденты 2026-12-02/03/04 довели до инверсии:
+// fast-model классификатор угадывал «ответ или запуск» в обе стороны и
+// выведен из пути решения.
 func TestConversationRouteEndpointRunsCascade(t *testing.T) {
 	store := newMemoryConversationStore()
-	classifierCalls := 0
-	server := newConversationServer(t, store, nil, func(_ context.Context, _ workspace.Conversation) ConversationMessageClassifier {
-		return func(_ context.Context, _ ConversationMessageClassifyInput) (ConversationMessageClassifyOutput, error) {
-			classifierCalls++
-			return ConversationMessageClassifyOutput{Intent: "task_request", Execution: "agent_execution", Confidence: 0.9}, nil
-		}
-	})
+	server := newConversationServer(t, store, nil)
 	defer server.Close()
 
 	create, err := http.NewRequest(http.MethodPost, server.URL+"/v1/conversations", strings.NewReader(`{"id":"conv-route","agent_id":"lead"}`))
@@ -247,17 +240,17 @@ func TestConversationRouteEndpointRunsCascade(t *testing.T) {
 		return body.Execution, body.RouterLevel
 	}
 
-	// Level 1 решает сам: упоминание не съедает глагол, классификатор не зовётся.
+	// Уровень 1 решает сам: упоминание не съедает глагол — сразу ран.
 	execution, level := route("@saga:saga-cli-synapse-tenant-destroy-storage-report-cf89c1 Разберись в текущей ситуации")
 	require.Equal(t, "agent_execution", execution)
 	require.Equal(t, "deterministic", level)
-	require.Zero(t, classifierCalls)
 
-	// Неоднозначный императив — территория fast-model: уверенный verdict принимается.
+	// Неоднозначный императив — территория ассистентского хода: ход с
+	// инструментами сам решает — ответить, записать задачу в WorkOS или
+	// предложить запуск. Классификатора больше нет.
 	execution, level = route("сделай отчёт по инциденту")
-	require.Equal(t, "agent_execution", execution)
-	require.Equal(t, "fast_model", level)
-	require.Equal(t, 1, classifierCalls)
+	require.Equal(t, "assistant", execution)
+	require.Equal(t, "assistant", level)
 
 	// Активная задача в разговоре — lead-first: продолжение обсуждения, без
 	// классификации и без нового рана по каждому сообщению.
@@ -273,7 +266,6 @@ func TestConversationRouteEndpointRunsCascade(t *testing.T) {
 	execution, level = route("и ещё вот что по этой теме")
 	require.Equal(t, "direct", execution)
 	require.Equal(t, "lead_first", level)
-	require.Equal(t, 1, classifierCalls, "lead-first must not pay for a classification round")
 }
 
 func TestConversationAPIStoresAndAnswersDirectTurnIdempotently(t *testing.T) {
@@ -403,7 +395,7 @@ func TestConversationTokenStreamRequiresOwnedHumanMessageAndReplaysCompletion(t 
 	gate, err := controlplane.NewGate("writer:alice:writer:*")
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	RegisterConversationRoutes(mux, gate, store, nil, tokens, nil, nil)
+	RegisterConversationRoutes(mux, gate, store, nil, tokens, nil)
 	server := httptest.NewServer(gate.Authenticate(mux))
 	defer server.Close()
 
