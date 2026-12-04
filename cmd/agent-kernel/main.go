@@ -7725,29 +7725,7 @@ func main() {
 		if !gate.Allow(w, r, controlplane.RoleReader) {
 			return
 		}
-		if err := ws.ExpireStaleInboundMessages(r.Context(), inboundExpiryTTL); err != nil {
-			log.Warn("sweep inbound messages", "error", err)
-		}
-		// Retention scrub (docs/inbound-messages.md §12 phase 4, PII): bodies
-		// older than the window are blanked, the rows stay as the audit chain.
-		// The same lazy trigger as expiry — an unvisited inbox retires slowly,
-		// which is fine: nothing reads those rows either.
-		if days := intakeRetentionDaysFromEnv(); days > 0 {
-			retired, rErr := ws.RetireInboundMessages(r.Context(), time.Now().UTC().AddDate(0, 0, -days))
-			if rErr != nil {
-				log.Warn("retire inbound messages", "error", rErr)
-			} else if len(retired) > 0 {
-				// Staged attachments were kept for the audit trail; with the body
-				// gone they are PII without a purpose. Inbox copies inside projects
-				// are work artifacts and stay.
-				if root, sErr := sandboxRoot(); sErr == nil {
-					for _, id := range retired {
-						_ = os.RemoveAll(filepath.Join(root, "inbound", inboundStagingKey(id)))
-					}
-				}
-				log.Info("retired inbound messages", "count", len(retired))
-			}
-		}
+		sweepInboundRetention(r.Context(), ws, log)
 		limit := 0
 		if raw := r.URL.Query().Get("limit"); raw != "" {
 			if parsed, pErr := strconv.Atoi(raw); pErr == nil {
@@ -7781,6 +7759,48 @@ func main() {
 		response := map[string]any{"messages": messages}
 		if counts, cErr := ws.InboundMessageStatusCounts(r.Context()); cErr != nil {
 			log.Warn("inbound message status counts", "error", cErr)
+		} else {
+			response["counts"] = counts
+		}
+		writeJSON(w, 200, response)
+	})
+	// Unified inbox (Входящие): one feed over both inbound paths — the intake
+	// state machine and the conversation path (matrix threads, web chat) that
+	// never lands in workspace_inbound_message. Row = channel → sender → what
+	// was requested → what it produced; the same lazy sweeps and run-visibility
+	// scope as the legacy handler above.
+	mux.HandleFunc("GET /v1/workspace/inbox", func(w http.ResponseWriter, r *http.Request) {
+		if !gate.Allow(w, r, controlplane.RoleReader) {
+			return
+		}
+		sweepInboundRetention(r.Context(), ws, log)
+		limit := 0
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			if parsed, pErr := strconv.Atoi(raw); pErr == nil {
+				limit = parsed
+			}
+		}
+		rows, err := ws.ListUnifiedInbox(r.Context(), r.URL.Query().Get("channel"), r.URL.Query().Get("status"), limit)
+		if err != nil {
+			writeError(w, 500, err)
+			return
+		}
+		if actors, scoped := runVisibilityActors(r.Context(), ws, log, r); scoped {
+			allowed := map[string]bool{}
+			for _, actor := range actors {
+				allowed[actor] = true
+			}
+			filtered := make([]workspace.UnifiedInboxRow, 0, len(rows))
+			for _, row := range rows {
+				if row.SenderUserID != "" && allowed[row.SenderUserID] {
+					filtered = append(filtered, row)
+				}
+			}
+			rows = filtered
+		}
+		response := map[string]any{"rows": rows}
+		if counts, cErr := ws.InboxChannelCounts(r.Context()); cErr != nil {
+			log.Warn("inbox channel counts", "error", cErr)
 		} else {
 			response["counts"] = counts
 		}

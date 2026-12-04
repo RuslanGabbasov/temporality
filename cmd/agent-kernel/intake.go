@@ -445,6 +445,33 @@ func intakeRetentionDaysFromEnv() int {
 	return parsed
 }
 
+// sweepInboundRetention is the lazy intake hygiene both inbox handlers run
+// before listing: expiry of unrouted messages (docs/inbound-messages.md §6.1)
+// and the PII body scrub past the retention window (§12 phase 4) — bodies are
+// blanked, the rows stay as the audit chain. An unvisited inbox retires
+// slowly, which is fine: nothing reads those rows either.
+func sweepInboundRetention(ctx context.Context, ws *workspace.Store, log *slog.Logger) {
+	if err := ws.ExpireStaleInboundMessages(ctx, inboundExpiryTTL); err != nil {
+		log.Warn("sweep inbound messages", "error", err)
+	}
+	if days := intakeRetentionDaysFromEnv(); days > 0 {
+		retired, rErr := ws.RetireInboundMessages(ctx, time.Now().UTC().AddDate(0, 0, -days))
+		if rErr != nil {
+			log.Warn("retire inbound messages", "error", rErr)
+		} else if len(retired) > 0 {
+			// Staged attachments were kept for the audit trail; with the body
+			// gone they are PII without a purpose. Inbox copies inside projects
+			// are work artifacts and stay.
+			if root, sErr := sandboxRoot(); sErr == nil {
+				for _, id := range retired {
+					_ = os.RemoveAll(filepath.Join(root, "inbound", inboundStagingKey(id)))
+				}
+			}
+			log.Info("retired inbound messages", "count", len(retired))
+		}
+	}
+}
+
 // registerIntakeRoutes exposes the internal intake endpoints the intake
 // agent's tools call loopback with the kernel token (docs/inbound-messages.md
 // §7, §9). The flat gate keeps them kernel-internal (operator); the identity

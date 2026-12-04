@@ -976,6 +976,37 @@ export interface MatrixInboxConversation {
   }[]
 }
 
+// Unified inbox feed (GET /v1/workspace/inbox): both inbound paths in one
+// row — the intake state machine (kind: intake) and conversations (kind:
+// thread/chat) that never land in workspace_inbound_message. Row = channel →
+// sender → what was requested (first human message) → what it produced.
+export interface InboxProducedTask {
+  task_id: string
+  run_id?: string
+  project_id?: string
+  status: string
+  created_at: string
+}
+
+export interface UnifiedInboxRow {
+  id: string
+  kind: 'intake' | 'thread' | 'chat'
+  channel: string
+  created_at: string
+  sender_user_id?: string
+  sender_raw?: string
+  body: string
+  retired: boolean
+  status: string
+  classification?: string
+  conversation_id?: string
+  room?: string
+  thread_root?: string
+  attachments?: string[]
+  intake_run_id?: string
+  produced?: InboxProducedTask[]
+}
+
 export interface InboundMessage {
   id: string
   channel: string
@@ -2044,6 +2075,15 @@ export const workspaceApi = {
   // Intake inbox (docs/inbound-messages.md §11): channel-initiated messages
   // and where the intake pipeline routed them.
   listMatrixInbox: (limit: number) => request<MatrixInboxConversation[]>(`/v1/matrix/inbox?limit=${limit}`),
+  // Unified inbox: intake rows + conversations (matrix threads, web chat).
+  listInbox: (params?: { channel?: string; status?: string; limit?: number }) => {
+    const query = new URLSearchParams()
+    if (params?.channel) query.set('channel', params.channel)
+    if (params?.status) query.set('status', params.status)
+    if (params?.limit) query.set('limit', String(params.limit))
+    const suffix = query.size > 0 ? `?${query.toString()}` : ''
+    return request<{ rows: UnifiedInboxRow[]; counts?: Record<string, number> }>(`/v1/workspace/inbox${suffix}`)
+  },
   retryMatrixDelivery: (conversation: string, delivery: string) => request<{ status: string }>(
     `/v1/matrix/inbox/${encodeURIComponent(conversation)}/deliveries/${encodeURIComponent(delivery)}/retry`, { method: 'POST' },
   ),
