@@ -82,8 +82,9 @@ func (e *calendarSyncEngine) SyncCalendarNow(ctx context.Context, cal *workspace
 	return nil
 }
 
-// fetchWindow resolves the sealed credential and pulls the provider window.
-func (e *calendarSyncEngine) fetchWindow(ctx context.Context, cal *workspace.WorkspaceCalendar, from, to time.Time) ([]calendar.Event, error) {
+// providerFor resolves the sealed credential and builds the provider client.
+// Shared by sync fetch and assistant-side event creation (EventWriter).
+func (e *calendarSyncEngine) providerFor(ctx context.Context, cal *workspace.WorkspaceCalendar) (calendarProvider, error) {
 	cfg := calendar.Config{
 		Provider:      cal.Provider,
 		URL:           cal.URL,
@@ -103,7 +104,12 @@ func (e *calendarSyncEngine) fetchWindow(ctx context.Context, cal *workspace.Wor
 		}
 		cfg.Password = string(plaintext)
 	}
-	provider, err := e.factory(cfg)
+	return e.factory(cfg)
+}
+
+// fetchWindow resolves the provider and pulls the provider window.
+func (e *calendarSyncEngine) fetchWindow(ctx context.Context, cal *workspace.WorkspaceCalendar, from, to time.Time) ([]calendar.Event, error) {
+	provider, err := e.providerFor(ctx, cal)
 	if err != nil {
 		return nil, err
 	}

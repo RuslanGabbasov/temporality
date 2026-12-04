@@ -243,9 +243,22 @@ func (f *fakeCalendarStore) setLastSync(id string, at *time.Time) {
 type fakeCalendarProvider struct {
 	mu      sync.Mutex
 	events  []calendar.Event
+	created []calendar.NewEvent
 	err     error
 	windows [][2]time.Time
 	configs []calendar.Config
+}
+
+// CreateEvent lets the fake satisfy calendar.EventWriter structurally; the
+// engine type-asserts the provider to that optional capability.
+func (p *fakeCalendarProvider) CreateEvent(_ context.Context, ev calendar.NewEvent) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return "", p.err
+	}
+	p.created = append(p.created, ev)
+	return "temporality-fake-" + ev.Title, nil
 }
 
 func (p *fakeCalendarProvider) Fetch(_ context.Context, from, to time.Time) ([]calendar.Event, error) {

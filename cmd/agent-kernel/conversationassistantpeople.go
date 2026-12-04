@@ -19,6 +19,7 @@ import (
 	"time"
 
 	kernelagent "github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/kernel/calendar"
 	"github.com/temporality-project/temporality/kernel/llm"
 	"github.com/temporality-project/temporality/workspace"
 )
@@ -387,6 +388,70 @@ func buildAssistantNotifyTool(store assistantPeopleStore, conversation workspace
 				}
 				return fmt.Sprintf("delivery to %s failed: %s — tell the user; do not retry silently", user.Name, detail), nil
 			}
+		},
+	}
+}
+
+// buildAssistantCreateMeetingTool writes a meeting into the owner's own
+// connected calendar. No confirmed flag by design: unlike notify_human this is
+// a write to the user's own mailbox — the same trust level as create_task.
+func buildAssistantCreateMeetingTool(create assistantMeetingFunc, conversation workspace.Conversation) directTool {
+	return directTool{
+		def: llm.ToolDef{
+			Name:        "create_meeting",
+			Description: "Create a meeting in the user's own connected calendar (Exchange). Writes the owner's calendar only — no invitations are sent to other people. For joint scheduling, agree on the time in chat (find_slot) and create one event in the user's calendar; the counterpart keeps their own planning.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"title":    map[string]any{"type": "string", "description": "Meeting title as it should appear in the calendar"},
+					"start":    map[string]any{"type": "string", "description": "Start time, RFC3339 with explicit offset, e.g. 2026-12-07T10:00:00+05:00"},
+					"end":      map[string]any{"type": "string", "description": "End time, same format and offset as start"},
+					"location": map[string]any{"type": "string", "description": "Optional location or conference link"},
+					"busy":     map[string]any{"type": "boolean", "description": "Mark time as busy (default true)"},
+				},
+				"required": []string{"title", "start", "end"},
+			},
+		},
+		run: func(ctx context.Context, args map[string]any) (string, error) {
+			title := strings.TrimSpace(stringArg(args, "title"))
+			startRaw := strings.TrimSpace(stringArg(args, "start"))
+			endRaw := strings.TrimSpace(stringArg(args, "end"))
+			if title == "" {
+				return "", fmt.Errorf("title is required")
+			}
+			start, err := time.Parse(time.RFC3339, startRaw)
+			if err != nil {
+				return "", fmt.Errorf("start must be RFC3339 with an explicit offset, got %q", startRaw)
+			}
+			end, err := time.Parse(time.RFC3339, endRaw)
+			if err != nil {
+				return "", fmt.Errorf("end must be RFC3339 with an explicit offset, got %q", endRaw)
+			}
+			if !start.Before(end) {
+				return "", fmt.Errorf("start must be before end")
+			}
+			busy := true
+			if v, ok := args["busy"].(bool); ok {
+				busy = v
+			}
+			if create == nil {
+				return "", fmt.Errorf("calendar writing is not available in this turn")
+			}
+			uid, err := create(ctx, conversation.OwnerID, calendar.NewEvent{
+				Title:    title,
+				Location: strings.TrimSpace(stringArg(args, "location")),
+				Start:    start,
+				End:      end,
+				Busy:     busy,
+			})
+			if err != nil {
+				return "", err
+			}
+			endLabel := end.Format("02.01 15:04")
+			if end.Format("2006-01-02") == start.Format("2006-01-02") {
+				endLabel = end.Format("15:04")
+			}
+			return fmt.Sprintf("created: «%s» %s–%s (uid %s); появится в плане дня после ближайшей синхронизации — она запущена", title, start.Format("02.01 15:04"), endLabel, uid), nil
 		},
 	}
 }

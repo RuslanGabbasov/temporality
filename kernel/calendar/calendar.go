@@ -6,7 +6,9 @@
 //
 // Design rules:
 //   - Read-only. The calendar is the source of BUSY-ness, never of work: the
-//     organizer never writes back and never treats events as tasks.
+//     organizer never writes back and never treats events as tasks. Writing is
+//     a separate opt-in capability (EventWriter, ewscreate.go) used by the
+//     assistant's create_meeting — sync itself never writes.
 //   - Concrete occurrences only. Recurring events are expanded inside the
 //     requested window ([from, to)) — callers never see RRULEs.
 //   - Credentials never leave the kernel boundary: the caller resolves the
