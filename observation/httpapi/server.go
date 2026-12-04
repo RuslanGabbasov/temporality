@@ -415,6 +415,12 @@ func (s *Server) listObservations(w http.ResponseWriter, r *http.Request) {
 		Type: r.URL.Query().Get("type"), Since: since, Until: until, KnownAt: knownAt, Limit: limit,
 		Order: r.URL.Query().Get("order"),
 		Types: commaList(r.URL.Query().Get("types"), 32),
+		// The saga-scoped experience timeline passes its bound task ids here
+		// (docs/sagas.md): the journal narrows to that saga's events server-side
+		// instead of shipping the whole project window. 150 ids ≈ 3 KB of URI —
+		// a saga with more tasks than that is pathological, and truncation only
+		// costs speedup, not correctness (the client re-filters by saga anyway).
+		Tasks: commaList(r.URL.Query().Get("tasks"), 150),
 		Path:  r.URL.Query().Get("path"),
 	}
 	if filter.Project == "" {

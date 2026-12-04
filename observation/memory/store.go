@@ -120,6 +120,7 @@ func (s *Store) listObservationsAll(filter observation.Filter) []observation.Eve
 			filter.Actor != "" && event.Context.Actor.ID != filter.Actor ||
 			filter.Type != "" && event.Type != filter.Type ||
 			len(filter.Types) > 0 && !containsStringValue(filter.Types, event.Type) ||
+			len(filter.Tasks) > 0 && !containsStringValue(filter.Tasks, event.Context.Task) ||
 			filter.ScopeKind != "" && stringDataValue(event.Data, "scope_kind") != filter.ScopeKind ||
 			len(filter.ScopeIDs) > 0 && !containsStringValue(filter.ScopeIDs, stringDataValue(event.Data, "scope_id")) ||
 			len(filter.KnowledgeIDs) > 0 && !containsStringValue(filter.KnowledgeIDs, stringDataValue(event.Data, "knowledge_id")) ||

@@ -61,6 +61,13 @@ type Filter struct {
 	// supervision verdicts and acks would otherwise fill whole pages of the
 	// newest-first window with events the timeline cannot render.
 	Types []string
+	// Tasks is an any-of allow-list on context.task (exact match) — the
+	// companion to the singular Task. The experience timeline's saga filter
+	// passes the saga's bound task ids here: the journal then returns only the
+	// events of that saga's tasks (delegation children inherit the task, so
+	// whole chains come through) instead of the whole project window. Empty
+	// means no constraint.
+	Tasks []string
 	// ActorScope restricts run-carrying events (run_id <> '') to runs whose
 	// initiating actor is in the list (docs/activity-scoping.md, the operator
 	// visibility model): the journal joins workspace_run's exec_context.actor /

@@ -1,7 +1,7 @@
 package postgres
 
 // observationFilterSQL numbers its placeholders BY HAND, and callers append
-// their own arg after these 21 (ListObservationPage puts the page LIMIT at
+// their own arg after these 22 (ListObservationPage puts the page LIMIT at
 // len(args)+1). One off-by-one renumbering sent the LIMIT parameter into the
 // path filter's slot — every events listing died with «argument of LIMIT must
 // be type bigint, not type text» (SQLSTATE 42804) and ProjectionEvents
@@ -9,6 +9,7 @@ package postgres
 // numbering contract so the drift cannot come back.
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"testing"
@@ -70,15 +71,15 @@ func TestObservationFilterSQLPlaceholders(t *testing.T) {
 func TestObservationFilterSQLBindsFiltersInOrder(t *testing.T) {
 	filter := observation.Filter{
 		Project: "p1", SourceID: "s1", EventID: "e1", Run: "r1", Task: "t1", Actor: "a1", Type: "y1",
-		ScopeKind: "sk-1", Path: "path-1",
+		ScopeKind: "sk-1", Path: "path-1", Tasks: []string{"tk-1", "tk-2"},
 	}
 	_, args := observationFilterSQL(filter, "", nil, nil, nil, nil)
 	checks := map[int]any{
 		1: "p1", 2: "s1", 3: "e1", 4: "r1", 5: "t1", 6: "a1", 7: "y1",
-		15: "sk-1", 21: "path-1",
+		15: "sk-1", 21: "path-1", 22: []string{"tk-1", "tk-2"},
 	}
 	for slot, want := range checks {
-		if got := args[slot-1]; got != want {
+		if got := args[slot-1]; fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Fatalf("arg $%d = %#v, want %#v", slot, got, want)
 		}
 	}

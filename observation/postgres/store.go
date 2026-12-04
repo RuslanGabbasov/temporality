@@ -400,7 +400,7 @@ func observationFilterSQL(filter observation.Filter, cursorCmp string, cursorOcc
 		filter.Project, filter.SourceID, filter.EventID, filter.Run, filter.Task, filter.Actor, filter.Type,
 		filter.Since, filter.Until, filter.KnownAt, cursorOccurred, cursorReceived, cursorSource, cursorEvent,
 		filter.ScopeKind, textList(filter.ScopeIDs), textList(filter.KnowledgeIDs), textList(filter.Projects), textList(filter.Types),
-		actorScopeArg(filter.ActorScope), filter.Path,
+		actorScopeArg(filter.ActorScope), filter.Path, textList(filter.Tasks),
 	}
 	cursorPred := ""
 	if cursorCmp != "" {
@@ -420,13 +420,14 @@ func observationFilterSQL(filter observation.Filter, cursorCmp string, cursorOcc
 		    SELECT 1 FROM workspace_run vr
 		    WHERE vr.id = observation_events.run_id
 		      AND (vr.exec_context->>'actor' = ANY($20) OR vr.exec_context->'authorized_by'->>'user_id' = ANY($20))))
-		AND ($21='' OR data->>'path'=$21)`
+		AND ($21='' OR data->>'path'=$21)
+		AND (cardinality($22::text[]) = 0 OR task_id = ANY($22))`
 	return where, args
 }
 
 // NOTE (2026-12-02): the block above is numbered by hand and callers append
-// their own arg AFTER these 21 (ListObservationPage puts the page LIMIT at
-// $22). An off-by-one here once sent LIMIT into the path filter's slot — every
+// their own arg AFTER these 22 (ListObservationPage puts the page LIMIT at
+// $23). An off-by-one here once sent LIMIT into the path filter's slot — every
 // events listing died with «argument of LIMIT must be type bigint, not type
 // text». TestObservationFilterSQLPlaceholders pins the numbering contract.
 

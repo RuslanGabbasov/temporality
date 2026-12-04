@@ -283,8 +283,31 @@ export default function ExperienceTimeline({ project }: { project: string }) {
   const loadingMoreRef = useRef(false)
   const exhaustedRef = useRef(false)
   const windowRef = useRef<{ t0: number; t1: number } | null>(null)
+  const sagaTasksRef = useRef<string[]>([])
   const [loadedCount, setLoadedCount] = useState(0)
   const [loadedRuns, setLoadedRuns] = useState(0)
+
+  // Saga scoping data (docs/sagas.md): the project budget rollup carries the
+  // sagas with their task_ids and the per-task saga_id — the task_ids feed the
+  // journal's «tasks» filter so a saga-scoped timeline loads only that saga's
+  // events, not the whole project window. Best-effort: a failed rollup just
+  // leaves the filter on «all» (the client-side re-filter still narrows).
+  const [budget, setBudget] = useState<ProjectBudget | null>(null)
+  useEffect(() => {
+    if (!project.trim()) return
+    let cancelled = false
+    void projectBudget(project.trim()).then((data) => { if (!cancelled) setBudget(data) }).catch(() => { if (!cancelled) setBudget(null) })
+    return () => { cancelled = true }
+  }, [project])
+  /** Task ids of the selected saga — the server-side journal scope. Empty for
+   *  «all»/«none»: neither narrows the fetch («none» has no positive task
+   *  list; it re-filters the full window client-side). */
+  const sagaTasks = useMemo(() => (sagaFilter !== 'all' && sagaFilter !== 'none' ? budget?.sagas?.find((saga) => saga.saga_id === sagaFilter)?.task_ids ?? [] : []), [sagaFilter, budget])
+  const sagaScoped = sagaFilter !== 'all' && sagaFilter !== 'none' && sagaTasks.length > 0
+  // Latest-ref pattern: fetchPage/load keep stable identities, so the chosen
+  // scope rides a ref — pan backfills and the reload button pick up a saga
+  // selected after the initial walk started.
+  sagaTasksRef.current = sagaTasks
 
   const foldHasStructure = (events: ObservationEvent[]) => {
     const folded = foldExperience(events)
@@ -295,7 +318,12 @@ export default function ExperienceTimeline({ project }: { project: string }) {
   const fetchPage = async (projectID: string): Promise<boolean> => {
     if (!cursorRef.current) return false
     const cursor = cursorRef.current
-    const page = await observationApi.events(projectID.trim(), cursor, undefined, undefined, { limit: 500, order: 'desc', types: TIMELINE_TYPES })
+    // tasks: the saga's bound task ids — the journal returns only that saga's
+    // events (delegation children inherit the task), an order of magnitude
+    // less traffic on a saga-scoped view. An older journal ignores the
+    // unknown param and ships the whole window; the client-side saga filter
+    // keeps the view correct either way.
+    const page = await observationApi.events(projectID.trim(), cursor, undefined, undefined, { limit: 500, order: 'desc', types: TIMELINE_TYPES, tasks: sagaTasksRef.current.length ? sagaTasksRef.current : undefined })
     if (cursorRef.current !== cursor) return false // a reset happened meanwhile
     eventsRef.current = [...eventsRef.current, ...page.events]
     cursorRef.current = page.next_cursor ?? null
@@ -364,21 +392,9 @@ export default function ExperienceTimeline({ project }: { project: string }) {
     if (window_.t0 < ms(oldest)) void refillOlder(project.trim())
   }, [window_, project, refillOlder])
 
-  useEffect(() => { void load(project) }, [project, load])
+  useEffect(() => { void load(project) }, [project, load, sagaFilter, sagaScoped])
   // Org-unit grouping maps run actors to their unit via the user directory.
   useEffect(() => { void workspaceApi.listUsers().then((data) => setUsers(data.users ?? [])).catch(() => setUsers([])) }, [])
-
-  // Saga scoping data (docs/sagas.md): the project budget rollup carries the
-  // sagas with their task_ids and the per-task saga_id — enough to map runs
-  // (whose journal events carry context.task) onto sagas client-side.
-  // Best-effort: a failed rollup just leaves the filter on «all».
-  const [budget, setBudget] = useState<ProjectBudget | null>(null)
-  useEffect(() => {
-    if (!project.trim()) return
-    let cancelled = false
-    void projectBudget(project.trim()).then((data) => { if (!cancelled) setBudget(data) }).catch(() => { if (!cancelled) setBudget(null) })
-    return () => { cancelled = true }
-  }, [project])
 
   // Awareness deliveries (docs/temporality-organizational-operations-spec.md
   // §7-8): what the supervisor routed to which run — the overlay draws dots
@@ -422,10 +438,14 @@ export default function ExperienceTimeline({ project }: { project: string }) {
 
   const model = useMemo(() => (events.length ? foldExperience(events) : null), [events])
 
-  // Saga filter plumbing (docs/sagas.md): task → saga from the budget rollup,
-  // run → task from the journal context (the first event that names a task
-  // wins). A saga binds TASKS, so its runs are the ones whose events carry
-  // one of the saga's tasks; child runs inherit through the root id prefix.
+  // Saga filter plumbing (docs/sagas.md): the server-side scope is the saga's
+  // task_ids via the journal «tasks» filter (see fetchPage); this block is
+  // the client-side mirror — task → saga from the budget rollup, run → task
+  // from the journal context (the first event that names a task wins). A
+  // saga binds TASKS, so its runs are the ones whose events carry one of the
+  // saga's tasks; child runs inherit through the root id prefix. It keeps
+  // the view correct when the journal is old (ignores «tasks») and powers
+  // the «без саги» mode, which has no positive task list at all.
   const taskSaga = useMemo(() => {
     const map = new Map<string, string>()
     if (budget) for (const task of budget.tasks ?? []) if (task.saga_id) map.set(task.task_id, task.saga_id)

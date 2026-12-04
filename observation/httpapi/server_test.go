@@ -1952,6 +1952,47 @@ func TestEventsTypesFilterAndDescOrder(t *testing.T) {
 	}
 }
 
+// The saga-scoped experience timeline passes the saga's bound task ids as an
+// any-of task allow-list: events of those tasks come through (including the
+// delegation children, which inherit the task), everything else stays out.
+// Empty task passes too — unbound standalone events of the same project are
+// simply not in the saga's scope.
+func TestEventsTasksFilterScopesToTheSagasTasks(t *testing.T) {
+	handler := newTestServer(t)
+	event := func(id, run, task string) observation.Event {
+		return observation.Event{Schema: observation.Schema, EventID: id, OccurredAt: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+			Source:  observation.Source{ID: "kernel-test", Integration: "agent-kernel", Version: "1"},
+			Context: observation.Context{Project: "lighthouse", Run: run, Task: task}, Type: "tool.started"}
+	}
+	events := []observation.Event{
+		event("evt-in-1", "run-a/lead/agent", "task-1111"),
+		event("evt-in-2", "run-a/coder/agent", "task-1111"),
+		event("evt-in-3", "run-b", "task-2222"),
+		event("evt-out-1", "run-c", "task-9999"),
+		event("evt-out-2", "run-d", ""),
+	}
+	if res, body := doJSON(t, handler, "POST", "/v1/observations/events", map[string]any{"events": events}); res.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status = %d, body = %v", res.StatusCode, body)
+	}
+	res, body := doJSON(t, handler, "GET", "/v1/observations/events?project=lighthouse&tasks=task-1111,task-2222", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("tasks list status = %d", res.StatusCode)
+	}
+	got := body["events"].([]any)
+	if len(got) != 3 {
+		t.Fatalf("tasks events = %d, want 3 (other task and taskless excluded)", len(got))
+	}
+	ids := map[string]bool{}
+	for _, raw := range got {
+		ids[raw.(map[string]any)["event_id"].(string)] = true
+	}
+	for _, want := range []string{"evt-in-1", "evt-in-2", "evt-in-3"} {
+		if !ids[want] {
+			t.Fatalf("tasks events missing %v: %v", want, ids)
+		}
+	}
+}
+
 func TestKnowledgeResolveAcrossProjects(t *testing.T) {
 	handler := newTestServer(t)
 	events := []observation.Event{
