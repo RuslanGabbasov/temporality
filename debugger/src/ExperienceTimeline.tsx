@@ -176,10 +176,19 @@ function when(iso: string) {
   return `${date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} ${date.toTimeString().slice(0, 5)}`
 }
 
-/** Format tick label adaptively based on visible time span. */
-function formatTick(ms: number, span: number): string {
+/** Format tick label adaptively based on visible time span and the axis step
+ *  (stepMonths > 0 = calendar-month grid: month names, past ~10 months with
+ *  the year, years only when a step spans 12+ months). */
+export function formatTick(ms: number, span: number, stepMonths = 0): string {
   const d = new Date(ms)
   if (Number.isNaN(d.getTime())) return ''
+  if (stepMonths >= 12) return String(d.getFullYear())
+  if (stepMonths > 0) {
+    const month = d.toLocaleDateString('en', { month: 'short' })
+    // Eleven months can repeat a month name (Sep → Aug of the next year),
+    // so the year joins the label once the window stretches that far.
+    return span > 320 * 86400e3 ? `${month} '${String(d.getFullYear()).slice(2)}` : month
+  }
   if (span <= 3 * 3600e3) return d.toTimeString().slice(0, 8)           // HH:MM:SS
   if (span <= 86400e3) return d.toTimeString().slice(0, 5)               // HH:MM
   const day = d.toLocaleDateString('en', { month: 'short', day: 'numeric' })
@@ -212,11 +221,42 @@ function misleadTitle(signal: MisleadSignal, t: (key: string, vars?: Record<stri
   return `${head}\n${kind} · ${clock(signal.at)}\n«${claimLabel(signal.proposition)}»${why}`
 }
 
-/** Adaptive tick step so labels never collide. */
+/** Adaptive tick step so labels never collide. Day-level steps hold to a
+ *  ~3-month window, weeks carry it to ~8; beyond that months have no fixed
+ *  length, so 0 means «switch to the calendar-month grid» (axisTicks). */
 function tickStep(span: number, width: number): number {
-  const steps = [10e3, 30e3, 60e3, 120e3, 300e3, 600e3, 900e3, 1800e3, 3600e3, 3 * 3600e3, 6 * 3600e3, 12 * 3600e3, 86400e3]
+  const steps = [10e3, 30e3, 60e3, 120e3, 300e3, 600e3, 900e3, 1800e3, 3600e3, 3 * 3600e3, 6 * 3600e3, 12 * 3600e3, 86400e3, 2 * 86400e3, 3 * 86400e3, 7 * 86400e3, 14 * 86400e3]
   for (const step of steps) if ((step / span) * width >= 90) return step
-  return 86400e3
+  return 0
+}
+
+/** Axis ticks for the visible window. Sub-month steps are epoch-aligned
+ *  multiples — weeks align to Mondays (the epoch was a Thursday, so the −3d
+ *  shift lands the grid on week starts). At month granularity the grid
+ *  becomes real calendar months (1/2/3/6/12… anchored to the 1st, local
+ *  time), because a fixed «30d» step drifts against the wall calendar. */
+export function axisTicks(t0: number, t1: number, width: number): { ticks: number[]; stepMonths: number } {
+  const step = tickStep(t1 - t0, width)
+  if (step > 0) {
+    const weekShift = step >= 7 * 86400e3 ? 3 * 86400e3 : 0
+    const ticks: number[] = []
+    for (let t = Math.ceil((t0 + weekShift) / step) * step - weekShift; t <= t1; t += step) ticks.push(t)
+    return { ticks, stepMonths: 0 }
+  }
+  const span = Math.max(1, t1 - t0)
+  const maxTicks = Math.max(1, Math.floor(width / 90))
+  const raw = span / (30.44 * 86400e3 * maxTicks)
+  const stepMonths = [1, 2, 3, 6, 12, 24, 60, 120, 240].find((c) => c >= raw) ?? 480
+  const anchor = new Date(t0)
+  const monthIndex = anchor.getFullYear() * 12 + anchor.getMonth()
+  const aligned = monthIndex - (monthIndex % stepMonths)
+  const ticks: number[] = []
+  for (let m = aligned; ; m += stepMonths) {
+    const t = new Date(Math.floor(m / 12), ((m % 12) + 12) % 12, 1).getTime()
+    if (t > t1) break
+    if (t >= t0) ticks.push(t)
+  }
+  return { ticks, stepMonths }
 }
 
 export default function ExperienceTimeline({ project }: { project: string }) {
@@ -859,9 +899,7 @@ export default function ExperienceTimeline({ project }: { project: string }) {
   // Tune-button badge: how many fine-grained filters currently constrain the view.
   const fineCount = [roleFilter !== 'all', scopeFilter !== 'all', bucketFilter !== 'all', terminalFilter !== 'all', recencyFilter !== 'all', strengthMin > 0, hasActivations, crossScopeOnly].filter(Boolean).length
 
-  const step = tickStep(view.active.t1 - view.active.t0, track)
-  const ticks: number[] = []
-  for (let t = Math.ceil(view.active.t0 / step) * step; t <= view.active.t1; t += step) ticks.push(t)
+  const { ticks, stepMonths } = axisTicks(view.active.t0, view.active.t1, track)
 
   // Run-picker list: search + failed-only narrow the roots; «all/none» act on
   // this visible subset so filtering stays meaningful with hundreds of runs.
@@ -1037,7 +1075,7 @@ export default function ExperienceTimeline({ project }: { project: string }) {
           <svg width={width} height={22}>
             {ticks.map((tick) => (
               <g key={tick}>
-                <text x={x(tick)} y={14} textAnchor="middle" className="tick-label">{formatTick(tick, view.active.t1 - view.active.t0)}</text>
+                <text x={x(tick)} y={14} textAnchor="middle" className="tick-label">{formatTick(tick, view.active.t1 - view.active.t0, stepMonths)}</text>
                 <line x1={x(tick)} x2={x(tick)} y1={19} y2={22} stroke="#1c2530" strokeWidth={1} />
               </g>
             ))}
