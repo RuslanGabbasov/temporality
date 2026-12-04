@@ -110,7 +110,20 @@ func (s *Store) listObservationsAll(filter observation.Filter) []observation.Eve
 	defer s.mu.RUnlock()
 	desc := filter.Order == "desc"
 	result := make([]observation.Event, 0)
+	// The virtual State="running" filter mirrors the postgres predicate: a
+	// run.started row survives only when no terminal event shares its run id.
+	finished := map[string]bool{}
+	if filter.State == "running" {
+		for _, event := range s.observationEvents {
+			if event.Context.Run != "" && observation.IsTerminalRunEvent(event.Type) {
+				finished[event.Context.Run] = true
+			}
+		}
+	}
 	for _, event := range s.observationEvents {
+		if filter.State == "running" && (event.Type != "run.started" || event.Context.Run == "" || finished[event.Context.Run]) {
+			continue
+		}
 		if filter.Project != "" && event.Context.Project != filter.Project ||
 			len(filter.Projects) > 0 && !containsStringValue(filter.Projects, event.Context.Project) ||
 			filter.SourceID != "" && event.Source.ID != filter.SourceID ||

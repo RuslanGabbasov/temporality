@@ -1031,6 +1031,7 @@ export const ru: Record<string, string> = {
     'runs.filter_age_3d': 'За 3 дня',
     'runs.filter_age_week': 'За неделю',
     'runs.filter_status_waiting': 'ждёт человека',
+    'runs.running_chip': 'Выполняются сейчас — показать только их',
     'runs.filter_unit': 'Орг-единица инициатора',
     'runs.filter_status_all': 'Все статусы',
     'common.clear_filters': 'Сбросить фильтры',

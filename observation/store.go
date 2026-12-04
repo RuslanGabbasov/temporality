@@ -74,6 +74,30 @@ type Filter struct {
 	// authorized_by.user_id. Nil = no restriction (admins, service principals);
 	// an empty non-nil slice matches no runs at all.
 	ActorScope []string
+	// State is a virtual run-state filter — the only supported value is
+	// "running": it narrows to run.started events with a non-empty run and no
+	// terminal twin (run.completed / run.failed / run.cancelled) for the same
+	// run. The runs-list page merges these into its newest-first window so
+	// long-lived unfinished runs never fall out of the visible page — terminal
+	// statuses are matched server-side, where the whole history is reachable,
+	// instead of in a bounded client window. Empty means no constraint.
+	State string
+}
+
+// TerminalRunEventTypes are the lifecycle events that close a run. The virtual
+// State="running" filter (Filter.State) excludes run.started rows whose run
+// has any of these twins; the memory store and the SQL predicate must stay in
+// agreement — TestObservationEventsStateRunning pins the contract.
+var TerminalRunEventTypes = []string{"run.completed", "run.failed", "run.cancelled"}
+
+// IsTerminalRunEvent reports whether the event type closes its run.
+func IsTerminalRunEvent(eventType string) bool {
+	for _, t := range TerminalRunEventTypes {
+		if t == eventType {
+			return true
+		}
+	}
+	return false
 }
 
 type Page struct {

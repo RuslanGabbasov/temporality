@@ -1952,6 +1952,65 @@ func TestEventsTypesFilterAndDescOrder(t *testing.T) {
 	}
 }
 
+// The virtual state=running filter narrows the listing to run.started events
+// whose run has no terminal twin anywhere in the journal — the runs-list page
+// merges them into its window so long-lived unfinished runs stay visible even
+// when the newest-100 page would have pushed them out. Anything but the empty
+// value or "running" is a client bug and answers 400.
+func TestEventsStateRunningFilter(t *testing.T) {
+	handler := newTestServer(t)
+	event := func(id, run, eventType string, minutes int) observation.Event {
+		return observation.Event{Schema: observation.Schema, EventID: id, OccurredAt: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC).Add(time.Duration(minutes) * time.Minute),
+			Source:  observation.Source{ID: "kernel-test", Integration: "agent-kernel", Version: "1"},
+			Context: observation.Context{Project: "lighthouse", Run: run}, Type: eventType}
+	}
+	events := []observation.Event{
+		event("started-a", "run-a", "run.started", 0),  // still running
+		event("started-b", "run-b", "run.started", 10), // completed → out
+		event("completed-b", "run-b", "run.completed", 20),
+		event("started-c", "run-c", "run.started", 30), // failed → out
+		event("failed-c", "run-c", "run.failed", 40),
+		event("started-d", "run-d", "run.started", 50), // cancelled → out
+		event("cancelled-d", "run-d", "run.cancelled", 60),
+		event("completed-e", "run-e", "run.completed", 70), // no started twin
+		{Schema: observation.Schema, EventID: "started-norun", OccurredAt: time.Date(2026, 12, 4, 13, 10, 0, 0, time.UTC),
+			Source:  observation.Source{ID: "kernel-test", Integration: "agent-kernel", Version: "1"},
+			Context: observation.Context{Project: "lighthouse"}, Type: "run.started"}, // no run → out
+	}
+	if res, body := doJSON(t, handler, "POST", "/v1/observations/events", map[string]any{"events": events}); res.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status = %d, body = %v", res.StatusCode, body)
+	}
+
+	// Without the filter nothing changes.
+	res, body := doJSON(t, handler, "GET", "/v1/observations/events?project=lighthouse", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("unfiltered list status = %d", res.StatusCode)
+	}
+	if got := len(body["events"].([]any)); got != len(events) {
+		t.Fatalf("unfiltered events = %d, want %d", got, len(events))
+	}
+
+	// state=running keeps only run-a's started event, and the terminal twins
+	// (completed/failed/cancelled) never leak through even with types wide open.
+	res, body = doJSON(t, handler, "GET", "/v1/observations/events?project=lighthouse&state=running&order=desc", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("state=running status = %d", res.StatusCode)
+	}
+	got := body["events"].([]any)
+	if len(got) != 1 {
+		t.Fatalf("state=running events = %d, want 1: %v", len(got), got)
+	}
+	if id := got[0].(map[string]any)["event_id"]; id != "started-a" {
+		t.Fatalf("state=running event = %v, want started-a", id)
+	}
+
+	// Any other value is rejected loudly instead of silently widening.
+	res, body = doJSON(t, handler, "GET", "/v1/observations/events?state=finished", nil)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("state=finished status = %d, want 400", res.StatusCode)
+	}
+}
+
 // The saga-scoped experience timeline passes the saga's bound task ids as an
 // any-of task allow-list: events of those tasks come through (including the
 // delegation children, which inherit the task), everything else stays out.

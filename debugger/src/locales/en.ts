@@ -1031,6 +1031,7 @@ export const en: Record<string, string> = {
     'runs.filter_age_3d': 'Last 3 days',
     'runs.filter_age_week': 'Last week',
     'runs.filter_status_waiting': 'waiting for human',
+    'runs.running_chip': 'Running now — show only them',
     'runs.filter_unit': 'Initiator org unit',
     'runs.filter_status_all': 'All statuses',
     'common.clear_filters': 'Clear filters',

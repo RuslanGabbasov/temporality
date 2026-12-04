@@ -409,11 +409,20 @@ func (s *Server) listObservations(w http.ResponseWriter, r *http.Request) {
 			*target = &parsed
 		}
 	}
+	state := r.URL.Query().Get("state")
+	if state != "" && state != "running" {
+		// The virtual run-state filter has exactly one useful value: anything
+		// else is a client bug and must fail loudly instead of silently
+		// degrading to an unconstrained listing.
+		writeError(w, http.StatusBadRequest, errors.New("state must be empty or running"))
+		return
+	}
 	filter := observation.Filter{
 		Project: r.URL.Query().Get("project"), SourceID: r.URL.Query().Get("source_id"), EventID: r.URL.Query().Get("event_id"), Run: r.URL.Query().Get("run"),
 		Task: r.URL.Query().Get("task"), Actor: r.URL.Query().Get("actor"),
 		Type: r.URL.Query().Get("type"), Since: since, Until: until, KnownAt: knownAt, Limit: limit,
 		Order: r.URL.Query().Get("order"),
+		State: state,
 		Types: commaList(r.URL.Query().Get("types"), 32),
 		// The saga-scoped experience timeline passes its bound task ids here
 		// (docs/sagas.md): the journal narrows to that saga's events server-side

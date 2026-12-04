@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { TRACE_WINDOW, TRACE_WINDOW_STEP, windowedTrace, runAttempt, buildRunRows, hiddenLiveRows, attemptChain, missingParents, attachParents, withParentRuns } from './AgentRuns'
+import { TRACE_WINDOW, TRACE_WINDOW_STEP, windowedTrace, runAttempt, buildRunRows, hiddenLiveRows, attemptChain, missingParents, attachParents, withParentRuns, mergeRunningStarts, RUNNING_WINDOW } from './AgentRuns'
 import { runOrigin } from './runOrigin'
 import type { ObservationEvent } from './observationApi'
 
@@ -559,5 +559,56 @@ describe('attemptChain', () => {
     expect(chain(rows, 'task/delegate/01')).toEqual(['task/delegate/01', 'task/delegate/01-r1'])
     expect(chain(rows, 'task/delegate/01-r1')).toEqual(['task/delegate/01', 'task/delegate/01-r1'])
     expect(chain(rows, 'task')).toEqual(['task', 'task-r1'])
+  })
+})
+
+/** The runs list merges the newest-100 started page with the server-side
+ *  state=running page (run.started without a terminal twin anywhere in the
+ *  journal): a run started yesterday and still executing must stay in the
+ *  list, not fall out of the newest-100 window (docs/agents.md §runs-list). */
+describe('mergeRunningStarts', () => {
+  const started = (run: string, at: string, eventID?: string): ObservationEvent =>
+    ({ type: 'run.started', event_id: eventID ?? `evt-${run}`, occurred_at: at, source: { id: 's' }, context: { run } } as unknown as ObservationEvent)
+
+  it('keeps a still-running run that fell out of the newest-100 window', () => {
+    const fresh = Array.from({ length: 3 }, (_, i) => started(`fresh-${i}`, `2026-12-04T10:0${i}:00Z`))
+    // Yesterday's run, still running — absent from the fresh page.
+    const old = started('yesterday-long-runner', '2026-12-03T08:00:00Z')
+    const merged = mergeRunningStarts(fresh, [old])
+    expect(merged.map((event) => event.context?.run)).toContain('yesterday-long-runner')
+    expect(merged).toHaveLength(4)
+    // Newest first despite the running page arriving after the fresh one.
+    expect(merged[0].context?.run).toBe('fresh-2')
+    expect(merged[3].context?.run).toBe('yesterday-long-runner')
+  })
+
+  it('dedups a run present in both pages and keeps the fresh page event', () => {
+    const fresh = [started('run-a', '2026-12-04T10:00:00Z', 'evt-fresh')]
+    const running = [started('run-a', '2026-12-04T10:00:00Z', 'evt-running'), started('run-b', '2026-12-04T09:00:00Z')]
+    const merged = mergeRunningStarts(fresh, running)
+    expect(merged).toHaveLength(2)
+    expect(merged.find((event) => event.context?.run === 'run-a')?.event_id).toBe('evt-fresh')
+  })
+
+  it('sorts newest-first regardless of the pages own internal order', () => {
+    const merged = mergeRunningStarts(
+      [started('mid', '2026-12-04T10:00:00Z')],
+      [started('older', '2026-12-03T10:00:00Z'), started('newest', '2026-12-04T18:00:00Z')],
+    )
+    expect(merged.map((event) => event.context?.run)).toEqual(['newest', 'mid', 'older'])
+  })
+
+  it('buildRunRows marks the merged old run as running', () => {
+    const fresh = [started('done-run', '2026-12-04T10:00:00Z')]
+    const merged = mergeRunningStarts(fresh, [started('yesterday-long-runner', '2026-12-03T08:00:00Z')])
+    const rows = buildRunRows(merged, new Map([['done-run', 'completed']]))
+    expect(rows.find((row) => row.id === 'yesterday-long-runner')?.status).toBe('running')
+    expect(rows.find((row) => row.id === 'done-run')?.status).toBe('completed')
+  })
+
+  it('keeps the server window generous', () => {
+    // The whole point is longevity: 100 (the fresh page) would re-create the
+    // very window that drops old running runs.
+    expect(RUNNING_WINDOW).toBeGreaterThan(100)
   })
 })

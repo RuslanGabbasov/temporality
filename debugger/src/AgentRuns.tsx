@@ -76,6 +76,12 @@ export const TRACE_WINDOW_STEP = 50
 // links here. Filters work over this loaded window.
 export const RUNS_LIMIT = 100
 
+// The virtual state=running query pulls run.started events with no terminal
+// twin anywhere in the journal — any age. This window bounds that fetch; an
+// installation with more concurrent runs than this loses the oldest ones from
+// the list, which is a pathological queue, not a browsing case.
+export const RUNNING_WINDOW = 200
+
 // The last rendered list of the scope (tabCache): switching to Chats and back
 // remounts this page, and an empty rows array otherwise paints «Запусков пока
 // нет» over data the user saw seconds ago while the real fetch runs for
@@ -334,6 +340,28 @@ export function buildRunRows(started: ObservationEvent[], statuses: Map<string, 
   for (const root of roots) walk(root, 0)
   foldContinuations(rows)
   return rows
+}
+
+/** Merge the newest-`RUNS_LIMIT` started page with the virtual state=running
+ *  page (run.started with no terminal twin anywhere in the journal): runs that
+ *  have been running since yesterday are not in the newest-100 window, and
+ *  without this merge they fall out of the list entirely. Dedup is by run id
+ *  (the newest page wins — both pages carry the same event for a run present
+ *  in both); the result is sorted newest-first so buildRunRows keeps that
+ *  order for roots. Exported for tests. */
+export function mergeRunningStarts(started: ObservationEvent[], running: ObservationEvent[]): ObservationEvent[] {
+  const seen = new Set<string>()
+  const merged: ObservationEvent[] = []
+  for (const event of [...started, ...running]) {
+    const key = runID(event) || event.event_id || ''
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    merged.push(event)
+  }
+  return merged.sort((a, b) =>
+    Date.parse(b.occurred_at) - Date.parse(a.occurred_at)
+    || (a.source.id < b.source.id ? -1 : a.source.id > b.source.id ? 1 : 0)
+    || (a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0))
 }
 
 /** Collapse auto-continuations into their chain head. A restart is the same
@@ -920,6 +948,10 @@ export default function AgentRuns({ project }: { project: string }) {
       // ● N marker (hiddenLiveRows) instead of leaking out of the collapse.
       && (row.id === selected || filterPinned(row, statusFilter, questionRuns) || !collapsedUnder(row)))
   }, [rows, filter, initiatorPick, statusFilter, ageFilter, questionRuns, opsOnly, opRunIds, userNameOf, users, org.units, expandedRuns, selected])
+  // Always-visible running counter: a run started yesterday and still alive
+  // sits at the bottom of the merged list where it is easy to miss — the chip
+  // is the one-click path to the running-only view.
+  const runningCount = useMemo(() => rows.reduce((n, row) => n + (row.status === 'running' ? 1 : 0), 0), [rows])
   const childCount = useMemo(() => {
     const counts = new Map<string, number>()
     for (const row of rows) {
@@ -1188,13 +1220,21 @@ export default function AgentRuns({ project }: { project: string }) {
         const pageData = await observationApi.events(scope, undefined, undefined, undefined, { type, limit: RUNS_LIMIT * 3, order: 'desc' }).catch(() => ({ events: [] as ObservationEvent[] }))
         return pageData.events ?? []
       }
+      // Still-running runs of any age (run.started without a terminal twin —
+      // matched server-side over the whole journal): the bounded newest-100
+      // window drops a run started yesterday and still executing today, and
+      // «их даже оставить негде» was the complaint. Older journals without the
+      // state param just answer their newest page — the merge below stays
+      // correct either way. Deduped and merged with the fresh window before
+      // parent repair so delegation trees span both pages.
+      const runningPage = observationApi.events(scope, undefined, undefined, undefined, { type: 'run.started', state: 'running', limit: RUNNING_WINDOW, order: 'desc' }).catch(() => ({ events: [] as ObservationEvent[] }))
       const [completedEvents, failedEvents, cancelledEvents, parents] = await Promise.all([
         newestTypedEvents('run.completed'),
         newestTypedEvents('run.failed'),
         newestTypedEvents('run.cancelled'),
         // Runs in parallel: a torn tree is only repaired when a delegation
         // parent fell out of the window, and the common case is zero requests.
-        withParentRuns(startedPage.events, scope),
+        runningPage.then((pageData) => withParentRuns(mergeRunningStarts(startedPage.events ?? [], pageData.events ?? []), scope)),
       ])
       const statuses = new Map<string, RunStatus>()
       for (const event of failedEvents) statuses.set(runID(event), 'failed')
@@ -1690,6 +1730,14 @@ export default function AgentRuns({ project }: { project: string }) {
                 />
               </div>
               <div style={{ display: 'flex', gap: '0.35rem', margin: '0.35rem 0 0.1rem', alignItems: 'center', flexWrap: 'nowrap' }}>
+                {(runningCount > 0 || statusFilter === 'running') && (
+                  <button
+                    onClick={() => setStatusFilter(statusFilter === 'running' ? '' : 'running')}
+                    title={t('runs.running_chip') ?? 'Выполняются сейчас'}
+                    aria-pressed={statusFilter === 'running'}
+                    style={{ background: statusFilter === 'running' ? 'rgba(115,201,144,0.15)' : 'none', border: `1px solid ${statusFilter === 'running' ? '#73c98f' : 'var(--tm-border)'}`, color: statusFilter === 'running' ? '#73c98f' : 'var(--tm-text-2)', cursor: 'pointer', fontSize: '0.72rem', padding: '0.3rem 0.45rem', lineHeight: 1, borderRadius: '4px', whiteSpace: 'nowrap', flexShrink: 0 }}
+                  >⏳ {runningCount}</button>
+                )}
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as RunStatus | '')}
