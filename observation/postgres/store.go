@@ -405,6 +405,19 @@ func observationFilterSQL(filter observation.Filter, cursorCmp string, cursorOcc
 	cursorPred := ""
 	if cursorCmp != "" {
 		cursorPred = `AND ($11::timestamptz IS NULL OR (occurred_at,received_at,source_id,event_id) ` + cursorCmp + ` ($11,$12,$13,$14))`
+	} else {
+		// No cursor: $11..$14 are still positional args (the cursor path owns
+		// their slots), so every one of them needs a determinable type even
+		// though the predicate never uses the values — an unmentioned bound
+		// param answers 42P18 «could not determine data type of parameter
+		// $11» at plan time and the no-cursor callers (ProjectionEvents, the
+		// knowledge projection replay) 500. The always-true predicate types
+		// the slots without changing the semantics: with the nil values the
+		// no-cursor callers pass, each IS NULL is true.
+		cursorPred = `AND ($11::timestamptz IS NULL OR occurred_at IS NOT NULL)
+			AND ($12::timestamptz IS NULL OR received_at IS NOT NULL)
+			AND ($13::text IS NULL OR source_id IS NOT NULL)
+			AND ($14::text IS NULL OR event_id IS NOT NULL)`
 	}
 	where := `WHERE ($1='' OR project_id=$1) AND ($2='' OR source_id=$2) AND ($3='' OR event_id=$3)
 		AND ($4='' OR run_id=$4) AND ($5='' OR task_id=$5) AND ($6='' OR actor_id=$6) AND ($7='' OR type=$7)
