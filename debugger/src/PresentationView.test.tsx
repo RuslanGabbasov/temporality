@@ -157,6 +157,30 @@ describe('PresentationView', () => {
     expect(axis.some((v) => v < 0)).toBe(true)
   })
 
+  it('zooms a line chart into close large values instead of forcing zero', () => {
+    // 87..93 on a zero-based axis compresses into the top 6% of the plot —
+    // unreadable. Lines encode by position, so they zoom into the spread;
+    // bars (the test above) stay zero-based.
+    const out = renderToStaticMarkup(
+      <PresentationBlock
+        component={{ type: 'chart', chartType: 'line', data: { labels: ['a', 'b'], values: [87, 93] } }}
+      />,
+    )
+    const axis = [...out.matchAll(/class="presentation-chart-axis"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1])
+    expect(axis).not.toContain('0')
+    expect(axis.some((v) => Number(v) > 80 && Number(v) < 100)).toBe(true)
+  })
+
+  it('keeps the zero baseline for a line with a wide relative spread', () => {
+    const out = renderToStaticMarkup(
+      <PresentationBlock
+        component={{ type: 'chart', chartType: 'line', data: { labels: ['a', 'b'], values: [10, 1000] } }}
+      />,
+    )
+    const axis = [...out.matchAll(/class="presentation-chart-axis"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1])
+    expect(axis).toContain('0')
+  })
+
   it('renders gantt bars with a grid', () => {
     const out = renderToStaticMarkup(
       <PresentationBlock

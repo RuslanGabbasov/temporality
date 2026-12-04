@@ -119,3 +119,50 @@ func TestChartMixedSignKeepsDataDomain(t *testing.T) {
 		t.Fatalf("mixed-sign domain must span zero: ticks %v..%v", minTick, maxTick)
 	}
 }
+
+func TestChartLineZoomsIntoCloseLargeValues(t *testing.T) {
+	// 87..93 is a 6.5% spread: on a zero-based axis the whole variation
+	// compresses into the top 6% of the plot. Lines encode by position —
+	// they zoom into the spread instead of forcing the zero baseline.
+	frag := chartDrawing(t, "line", "87,93")
+
+	ticks := yTicks(frag)
+	if len(ticks) == 0 {
+		t.Fatal("expected y ticks")
+	}
+	minTick, maxTick := ticks[0], ticks[0]
+	sawZero := false
+	for _, v := range ticks {
+		if v == 0 {
+			sawZero = true
+		}
+		if v < minTick {
+			minTick = v
+		}
+		if v > maxTick {
+			maxTick = v
+		}
+	}
+	if sawZero {
+		t.Fatalf("a line over close large values must zoom, not force the zero baseline: ticks %v", ticks)
+	}
+	if minTick < 80 || maxTick > 100 {
+		t.Fatalf("zoomed ticks must hug the data (87..93): got %v..%v", minTick, maxTick)
+	}
+}
+
+func TestChartLineKeepsZeroBaselineOnWideSpread(t *testing.T) {
+	// 10..1000 is a huge relative spread — the zero baseline stays (honest
+	// default); the zoom exception is only for close large values.
+	frag := chartDrawing(t, "line", "10,1000")
+
+	sawZero := false
+	for _, v := range yTicks(frag) {
+		if v == 0 {
+			sawZero = true
+		}
+	}
+	if !sawZero {
+		t.Fatal("a line with a wide relative spread must keep the zero baseline")
+	}
+}

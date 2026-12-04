@@ -519,7 +519,15 @@ function XYChart({ chartType, title, labels, series, unit, xTitle, yTitle, showV
   // minimum draws bars as relative slivers and exaggerates noise. All
   // non-negative series start at 0 — mirrored for all-negative ones — with
   // ~6% headroom so the peak and its value label keep clearance.
-  if (min >= 0) {
+  // Exception: close large values (spread ≤ 20% of the peak) compress into an
+  // unreadable band on a zero-based axis. Lines encode by position, so they
+  // zoom into the spread instead; bars and areas encode by length/fill and
+  // always keep the zero baseline.
+  const spread = max - min
+  if (chartType === 'line' && min >= 0 && max > 0 && spread / max <= 0.2) {
+    min -= spread * 0.15
+    max += spread * 0.15
+  } else if (min >= 0) {
     min = 0
     max = max > 0 ? max * 1.06 : 1
   } else if (max <= 0) {

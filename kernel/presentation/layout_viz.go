@@ -315,7 +315,15 @@ func layoutChart(data ChartData, props ChartProps, width float64, theme Theme) D
 	// non-negative series start at 0 — mirrored for all-negative ones — with
 	// ~6% headroom so the peak and its value label keep clearance. Mirrors
 	// the web renderer (PresentationView XYChart).
+	// Exception: close large values (spread ≤ 20% of the peak) compress into
+	// an unreadable band on a zero-based axis. Lines encode by position, so
+	// they zoom into the spread instead; bars and areas encode by length/fill
+	// and always keep the zero baseline.
+	spread := max - min
 	switch {
+	case props.ChartType == "line" && min >= 0 && max > 0 && spread <= max*0.2:
+		min -= spread * 0.15
+		max += spread * 0.15
 	case min >= 0:
 		min = 0
 		if max > 0 {
