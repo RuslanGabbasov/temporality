@@ -20,6 +20,24 @@
       "expected": { "intent": "question", "execution": "assistant", "level": "assistant", "note": "a question about the user's own day/tasks/calendar is answered from my_day in the assistant turn — never a project task launch, no PROJECT_REQUIRED probe even before a project is picked (2026-12-04 incident: the bot asked for a project and started a run)" }
     },
     {
+      "name": "meeting slot lookup rides the assistant turn (find_slot)",
+      "category": "simple_question",
+      "text": "найди слот для встречи с Ивановым на неделе",
+      "expected": { "intent": "question", "execution": "assistant", "level": "assistant", "note": "scheduling shared time is the assistant's job (find_slot over calendars): the explicit find verb beside a meeting subject must not kick the intake run" }
+    },
+    {
+      "name": "meeting creation rides the assistant turn (find_slot)",
+      "category": "simple_question",
+      "text": "создай встречу с командой в четверг в 15:00",
+      "expected": { "intent": "question", "execution": "assistant", "level": "assistant", "note": "the create verb beside a meeting subject is scheduling, not project work — the assistant proposes a slot and confirms" }
+    },
+    {
+      "name": "colleague calendar lookup rides the assistant turn",
+      "category": "simple_question",
+      "text": "посмотри календарь Иванова на пятницу",
+      "expected": { "intent": "question", "execution": "assistant", "level": "assistant", "note": "a colleague calendar lookup answers busy intervals only — no titles for other people" }
+    },
+    {
       "name": "discussion of ideas",
       "category": "discussion",
       "text": "Давай обсудим, как лучше структурировать онбординг агентов",

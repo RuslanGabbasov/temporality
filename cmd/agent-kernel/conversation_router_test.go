@@ -77,6 +77,11 @@ func TestResolveConversationIntentDeterministicCorpus(t *testing.T) {
 		{"ru find verb aimed at my meetings", "найди мои встречи на неделю", false, "question", "direct"},
 		{"en personal calendar", "check my calendar", false, "question", "direct"},
 		{"ru what is planned for me", "что у меня запланировано на завтра?", false, "question", "direct"},
+		// Планирование совместного времени — работа ассистента (find_slot), не
+		// интейк-рана: глагол пинка рядом с темой встречи/слота уступает ход.
+		{"ru scheduling slot lookup", "найди слот для встречи с Ивановым на неделе", false, "question", "direct"},
+		{"ru create meeting gated", "создай встречу с командой в четверг в 15:00", false, "question", "direct"},
+		{"ru colleague calendar lookup", "посмотри календарь Иванова на пятницу", false, "question", "direct"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

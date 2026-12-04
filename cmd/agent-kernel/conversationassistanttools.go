@@ -26,13 +26,13 @@ import (
 // (workspace_chat): настоящие инструменты личного Work OS, честный отчёт
 // только о сделанном, предложение длинной работы маркером DISPATCH_TASK,
 // который dispatcher вырезает в метаданные ответа (UI рисует кнопку диспетча).
-const conversationAssistantDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You may look up the user's day plan (my_day), record personal work tasks (create_task) and time blocks (create_task_block) in their personal work OS — these writes are real and scoped to the conversation owner; search knowledge and workspace when a project is bound. Honest contract: report only actions you actually took with tools in this turn, never imply that a task or background run has been started. If the request needs long-running project work (research, code changes, repository access, deployment), give your brief answer, then finish the reply with one final line `DISPATCH_TASK: <task statement>` — a self-contained description of the work to run; the user dispatches it with one click. Never use the marker for greetings, ordinary questions, or anything answerable from this conversation alone."
+const conversationAssistantDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You may look up the user's day plan (my_day), find meeting slots across calendars (find_slot — colleague data is busy intervals only), record personal work tasks (create_task) and time blocks (create_task_block) in their personal work OS — these writes are real and scoped to the conversation owner; send a one-way notification to a named colleague (notify_human — show the recipient and text in the chat first, set confirmed=true only after an explicit yes); search knowledge and workspace when a project is bound. Honest contract: report only actions you actually took with tools in this turn, never imply that a task or background run has been started. If the request needs long-running project work (research, code changes, repository access, deployment), give your brief answer, then finish the reply with one final line `DISPATCH_TASK: <task statement>` — a self-contained description of the work to run; the user dispatches it with one click. Never use the marker for greetings, ordinary questions, or anything answerable from this conversation alone."
 
 // conversationAssistantChannelDirective — канальный вариант (matrix и др.):
 // маркер DISPATCH_TASK в доставке каналов не вырезается, поэтому предложение
 // работы — текстовое, а запуск происходит только после явной реплики
 // пользователя («запусти …»), которую каскад ведёт в интейк-ран.
-const conversationAssistantChannelDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You may look up the user's day plan (my_day), record personal work tasks (create_task) and time blocks (create_task_block) in their personal work OS — these writes are real and scoped to the conversation owner; search knowledge and workspace when a project is bound. Honest contract: report only actions you actually took with tools in this turn, never imply that a task or background run has been started. If the request needs long-running project work (research, code changes, repository access, deployment), briefly describe the task you propose and ask the user to confirm with an explicit launch message (например «запусти <проект>»); the run starts only from their explicit message, never from this turn."
+const conversationAssistantChannelDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You may look up the user's day plan (my_day), find meeting slots across calendars (find_slot — colleague data is busy intervals only), record personal work tasks (create_task) and time blocks (create_task_block) in their personal work OS — these writes are real and scoped to the conversation owner; send a one-way notification to a named colleague (notify_human — propose recipient and text in the chat and send only after the user explicitly agrees); search knowledge and workspace when a project is bound. Honest contract: report only actions you actually took with tools in this turn, never imply that a task or background run has been started. If the request needs long-running project work (research, code changes, repository access, deployment), briefly describe the task you propose and ask the user to confirm with an explicit launch message (например «запусти <проект>»); the run starts only from their explicit message, never from this turn."
 
 // assistantKnowledgeProjectCap bounds the projectless knowledge sweep: the
 // hints endpoint is project-scoped, so a projectless query walks the owner's
@@ -50,11 +50,15 @@ func buildConversationAssistantTools(activities *kernelagent.Activities, store *
 	tools := append(buildConversationMyDayTools(store, conversation),
 		buildAssistantCreateTaskTool(store, conversation),
 		buildAssistantCreateTaskBlockTool(store, conversation),
+		buildAssistantFindSlotTool(store, conversation),
 	)
-	if projectID == "" {
-		if activities != nil {
+	if activities != nil {
+		tools = append(tools, buildAssistantNotifyTool(store, conversation, projectID, activities.NotifyChannel))
+		if projectID == "" {
 			tools = append(tools, buildAssistantProjectlessKnowledgeTool(activities, store, conversation))
+			return tools
 		}
+	} else if projectID == "" {
 		return tools
 	}
 	deps := directToolDeps{
