@@ -147,6 +147,15 @@ func RegisterSupervisorQueueRoutes(ctx context.Context, mux *http.ServeMux, ws *
 	go runSupervisorQueueJob(ctx, ws, observationURL, log)
 }
 
+// supervisorCaseSyncStore is the workspace surface the verdict→case sync
+// needs (*workspace.Store satisfies it; fakes in tests).
+type supervisorCaseSyncStore interface {
+	SupervisorSyncWatermark(ctx context.Context) (time.Time, error)
+	AdvanceSupervisorSync(ctx context.Context, at time.Time) error
+	PruneSupervisorCaseEvents(ctx context.Context, olderThan time.Time) (int64, error)
+	UpsertSupervisorCase(ctx context.Context, eventID string, family, cause, subject, project, summary, recommendation string, payload json.RawMessage, occurredAt time.Time) (bool, error)
+}
+
 // runSupervisorQueueJob: the case sync on its own cadence, the SRE rollup on
 // its (a startup pass covers restarts), both best-effort — a failed pass is
 // logged and retried by the next tick. The journal bearer is read per pass:
@@ -175,7 +184,7 @@ func runSupervisorQueueJob(ctx context.Context, ws *workspace.Store, observation
 // syncSupervisorCases folds new supervisor.verdict events into cases. Events
 // walk oldest→newest past the watermark; the workspace_supervisor_case_event
 // anchor makes replays idempotent, so a crashed pass never double-counts.
-func syncSupervisorCases(ctx context.Context, ws *workspace.Store, observationURL, journalToken string, log *slog.Logger) {
+func syncSupervisorCases(ctx context.Context, ws supervisorCaseSyncStore, observationURL, journalToken string, log *slog.Logger) {
 	watermark, err := ws.SupervisorSyncWatermark(ctx)
 	if err != nil {
 		log.Warn("supervisor case sync: watermark", "error", err)
@@ -220,13 +229,20 @@ func syncSupervisorCases(ctx context.Context, ws *workspace.Store, observationUR
 			summary, _ := data["summary"].(string)
 			recommendation, _ := data["recommendation"].(string)
 			payload, _ := json.Marshal(data)
+			// The watermark tracks SEEN events, not folded ones: an
+			// un-foldable verdict is logged and the walk continues, so one
+			// poison event parks at most itself — it never freezes the whole
+			// queue (the 2026-11-27 stall: every fold failed, the watermark
+			// never advanced, every family facet read «молчит с …» for a week
+			// while verdicts kept publishing). A systemic DB failure fails
+			// the advance below too, so transient outages still retry the
+			// same window next pass; the journal keeps the dropped verdict.
+			if occurredAt.After(newest) {
+				newest = occurredAt
+			}
 			if _, err := ws.UpsertSupervisorCase(ctx, eventID, family, cause, subject, project,
 				summary, recommendation, payload, occurredAt); err != nil {
 				log.Warn("supervisor case sync: fold verdict", "run", eventID, "error", err)
-				return
-			}
-			if occurredAt.After(newest) {
-				newest = occurredAt
 			}
 		}
 		if next == "" || len(events) == 0 {

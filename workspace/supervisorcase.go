@@ -105,6 +105,21 @@ func SupervisorCaseKey(eventID string) string {
 // same fragility answered 42P08 «inconsistent types deduced» before the
 // values were split apart. The explicit casts make the statement immune to
 // whichever describe/protocol mode pgx picks.
+//
+// The conflict branch self-heals the project the same way it heals the
+// cause: a case first folded from a verdict published without a project
+// (older kernel, or the item's project resolved after the fact) kept that
+// empty project forever — re-publications bumped occurrences but the queue
+// row stayed project-less, and the debugger's invalidate buttons refused to
+// fire on it (empty project 422s). Newer verdicts that name the project
+// repair the row; an empty re-publish never erases a known one.
+//
+// That explanation lives HERE, not inside the SQL literal: Postgres knows
+// only -- and /* */ comments, so a Go-style // line inside the backtick
+// string is a syntax error on EVERY fold — one such comment stalled the
+// whole verdict→case sync for a week (the 2026-11-27 freeze, every family
+// facet read «молчит с …» while verdicts kept publishing). The SQL shape
+// test pins the string against a repeat.
 const supervisorCaseUpsertSQL = `INSERT INTO workspace_supervisor_case
 	 (case_key, family, cause, subject, project, summary, recommendation, payload, status,
 	  occurrences, first_seen, last_seen, last_event_id, decided_by, decided_at, decision)
@@ -121,13 +136,6 @@ const supervisorCaseUpsertSQL = `INSERT INTO workspace_supervisor_case
 	   last_seen = GREATEST(workspace_supervisor_case.last_seen, EXCLUDED.last_seen),
 	   last_event_id = EXCLUDED.last_event_id,
 	   cause = COALESCE(NULLIF(EXCLUDED.cause, ''), workspace_supervisor_case.cause),
-	   // Same self-heal as cause: a case first folded from a verdict published
-	   // without a project (older kernel, or the item's project resolved after
-	   // the fact) kept that empty project forever — re-publications bumped
-	   // occurrences but the queue row stayed project-less, and the debugger's
-	   // invalidate buttons refused to fire on it (empty project 422s). Newer
-	   // verdicts that name the project repair the row; an empty re-publish
-	   // never erases a known one.
 	   project = COALESCE(NULLIF(EXCLUDED.project, ''), workspace_supervisor_case.project),
 	   summary = EXCLUDED.summary,
 	   recommendation = EXCLUDED.recommendation,

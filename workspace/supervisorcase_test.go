@@ -60,4 +60,11 @@ func TestUpsertSupervisorCaseSQLShape(t *testing.T) {
 	// against an empty re-publish.
 	require.Contains(t, supervisorCaseUpsertSQL,
 		"project = COALESCE(NULLIF(EXCLUDED.project, ''), workspace_supervisor_case.project)")
+	// No Go-style comments inside the SQL literal: Postgres knows only -- and
+	// /* */, so a // line is a syntax error on EVERY fold. One such comment
+	// stalled the whole verdict→case sync for a week (the 2026-11-27 freeze —
+	// every family facet read «молчит с …» while verdicts kept publishing).
+	for i, line := range strings.Split(supervisorCaseUpsertSQL, "\n") {
+		require.NotRegexp(t, `^\s*//`, line, "Go-style comment inside the SQL literal (line %d) — Postgres rejects it", i+1)
+	}
 }
