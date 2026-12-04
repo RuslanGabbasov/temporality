@@ -1694,6 +1694,7 @@ conversation_streaming_enabled
 - fast intent routing p95 ≤ 500 мс;
 - first useful response p95 ≤ 2 секунды;
 - lightweight tools p95 ≤ 5 секунд;
+- assistant-ход (личные записи, lookup→write в один ход): фаза инструментов ≤ 45 с, до 5 раундов;
 - task dispatch acknowledgement p95 ≤ 2 секунды.
 
 Измерять отдельно инфраструктурную задержку, время модели и сетевые задержки.

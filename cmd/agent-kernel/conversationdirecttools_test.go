@@ -54,7 +54,7 @@ func TestDirectToolsLoopAnswersFromToolResult(t *testing.T) {
 		llm.Completion{Content: "Ищите в src/services/user.ts:42."},
 	)
 	request := kernelagent.ModelRequest{Messages: []llm.Message{{Role: "user", Content: "где IUserBase?"}}}
-	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, request, tools, "")
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, request, tools, lightweightToolLimits, "")
 	require.NoError(t, err)
 	require.Equal(t, "Ищите в src/services/user.ts:42.", answer)
 
@@ -83,7 +83,7 @@ func TestDirectToolsRoundCapForcesFinalAnswer(t *testing.T) {
 		toolCallRound("c2", "knowledge_search", map[string]any{"query": "б"}),
 		llm.Completion{Content: "Финальный ответ по собранному."},
 	)
-	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, "")
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, lightweightToolLimits, "")
 	require.NoError(t, err)
 	require.Equal(t, "Финальный ответ по собранному.", answer)
 	final := (*requests)[2]
@@ -107,7 +107,7 @@ func TestDirectToolsBudgetNudgeCarriesDispatchReminder(t *testing.T) {
 			toolCallRound("c2", "task_status", nil),
 			llm.Completion{Content: "Готово."},
 		)
-		_, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, reminder)
+		_, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, lightweightToolLimits, reminder)
 		require.NoError(t, err)
 		final := (*requests)[2]
 		return final.Messages[len(final.Messages)-1]
@@ -119,6 +119,50 @@ func TestDirectToolsBudgetNudgeCarriesDispatchReminder(t *testing.T) {
 
 	channel := run("")
 	require.Equal(t, directToolBudgetNudge, channel.Content)
+}
+
+// TestAssistantLimitsFinishLookupThenWrite: ассистентская цепочка
+// lookup→lookup→write (my_day → find_slot → create_meeting) требует три
+// тул-раунда — лёгкий лимит в два раунда резал её ровно перед записью
+// («посмотрела расписание, но забронировать не успела», 2026-12-04).
+// Ассистентский бюджет доводит цепочку до записи и отвечает после неё.
+func TestAssistantLimitsFinishLookupThenWrite(t *testing.T) {
+	tools := []directTool{
+		{def: llm.ToolDef{Name: "my_day"}, run: func(context.Context, map[string]any) (string, error) { return "свободно после обеда", nil }},
+		{def: llm.ToolDef{Name: "find_slot"}, run: func(context.Context, map[string]any) (string, error) { return "слот 14:00", nil }},
+		{def: llm.ToolDef{Name: "create_meeting"}, run: func(context.Context, map[string]any) (string, error) { return "встреча создана", nil }},
+	}
+	script := []llm.Completion{
+		toolCallRound("c1", "my_day", nil),
+		toolCallRound("c2", "find_slot", nil),
+		toolCallRound("c3", "create_meeting", nil),
+		llm.Completion{Content: "Забронировал 14:00."},
+	}
+
+	call, requests := scriptedTurnCall(script...)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, assistantToolLimits, "")
+	require.NoError(t, err)
+	require.Equal(t, "Забронировал 14:00.", answer)
+	require.Len(t, *requests, 4)
+	require.NotNil(t, (*requests)[3].Tools, "the write round answers with the schema still on")
+
+	// Тот же flow на лёгком бюджете: запись не доезжает — финальный раунд
+	// без тулов и с нуджем вместо третьего вызова.
+	call, requests = scriptedTurnCall(script...)
+	_, err = resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, lightweightToolLimits, "")
+	require.NoError(t, err)
+	require.Len(t, *requests, 3)
+	capped := (*requests)[2]
+	require.Nil(t, capped.Tools, "the lightweight cap forces the final round before the write")
+	require.Equal(t, directToolBudgetNudge, capped.Messages[len(capped.Messages)-1].Content)
+}
+
+func TestAssistantToolPromptLineCompletesInTurn(t *testing.T) {
+	tools := buildConversationAssistantTools(nil, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "")
+	line := assistantToolPromptLine(tools)
+	require.Contains(t, line, "create_task")
+	require.Contains(t, line, "IN THIS TURN", "the line must counter the halfway stop: «бронь — следующим ходом»")
+	require.NotContains(t, line, "read-only", "assistant tier carries real writes")
 }
 
 func TestDirectToolsUnknownToolAndUnparsedArgs(t *testing.T) {
@@ -134,7 +178,7 @@ func TestDirectToolsUnknownToolAndUnparsedArgs(t *testing.T) {
 		llm.Completion{Content: "готово"},
 	)
 	request := kernelagent.ModelRequest{Messages: []llm.Message{{Role: "user", Content: "вопрос"}}}
-	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, request, tools, "")
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, request, tools, lightweightToolLimits, "")
 	require.NoError(t, err)
 	require.Equal(t, "готово", answer)
 	second := (*requests)[1]
@@ -148,7 +192,7 @@ func TestDirectToolsWithoutToolsDegradesToPlainTurn(t *testing.T) {
 		toolCallRound("c1", "run_command", nil),
 		llm.Completion{Content: "просто ответ"},
 	)
-	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, nil, "")
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, nil, lightweightToolLimits, "")
 	require.NoError(t, err)
 	require.Equal(t, "просто ответ", answer)
 	require.Len(t, *requests, 2)
@@ -164,7 +208,7 @@ func TestDirectToolTimeoutIsReportedNotFatal(t *testing.T) {
 	tools := buildDirectTools(deps)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	result := tools[0].execute(ctx, llm.ToolCall{ID: "c1", Args: map[string]any{"query": "x"}})
+	result := tools[0].execute(ctx, llm.ToolCall{ID: "c1", Args: map[string]any{"query": "x"}}, directToolTimeout)
 	require.Contains(t, result, "timed out", "a slow lookup degrades to text, the turn keeps going")
 }
 

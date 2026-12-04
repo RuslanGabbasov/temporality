@@ -1188,7 +1188,11 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		systemPrompt += "\n" + dispatchTaskDirective
 	}
 	if len(turnTools) > 0 {
-		systemPrompt += "\n" + directToolPromptLine(turnTools)
+		if assistantTurn {
+			systemPrompt += "\n" + assistantToolPromptLine(turnTools)
+		} else {
+			systemPrompt += "\n" + directToolPromptLine(turnTools)
+		}
 	}
 	if matrixProjectRouting && !assistantTurn {
 		systemPrompt += "\nIf the latest user message requests work that needs a project, respond only with PROJECT_REQUIRED. If the message explicitly names a project, respond only with PROJECT_REQUIRED: followed by the exact name or ID as written by the user. Otherwise reply normally. A greeting, an informational question, or a question about the user's OWN day, tasks or calendar (что мне осталось сделать сегодня, мой план дня) never requires a project: personal questions are answered from the my_day lookup, and a general question is answered as is."
@@ -1263,9 +1267,15 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	if !matrixThread {
 		dispatchReminder = directToolDispatchReminder
 	}
+	// Ассистентский тир возит записи — его фаза длиннее read-only SLA лёгкого
+	// яруса (lookup→write в один ход, инцидент «бронь не успела» 2026-12-04).
+	limits := lightweightToolLimits
+	if assistantTurn {
+		limits = assistantToolLimits
+	}
 	answer, err := resolveConversationTurnAnswerWithTools(ctx, call, kernelagent.ModelRequest{
 		Model: model, ProviderID: providerID, Project: projectID, Messages: messages, RunID: tokenKey,
-	}, turnTools, dispatchReminder)
+	}, turnTools, limits, dispatchReminder)
 	// При отказе провайдера сохраняем ход и отвечаем в треде без повторного запроса с обрезанной историей.
 	if matrixThread && matrixModelContextExceeded(err) {
 		return "Сообщение сохранено. Полная переписка треда превышает допустимый размер запроса к модели. Исполнение не запущено.", nil

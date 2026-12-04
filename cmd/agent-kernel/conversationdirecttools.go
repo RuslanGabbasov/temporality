@@ -58,6 +58,19 @@ const (
 	directSearchLineCap = 240
 )
 
+// directToolLimits bounds one turn's tool phase: wall-clock budget for the
+// whole phase (model latency included — the deadline is checked between
+// rounds), per-tool ceiling, and how many model rounds may carry tool calls.
+// The lightweight tier keeps the read-only «very fast» SLA (§25.2); the
+// assistant tier gets its own roomier budget (см. conversationassistanttools.go).
+type directToolLimits struct {
+	phase   time.Duration
+	timeout time.Duration
+	rounds  int
+}
+
+var lightweightToolLimits = directToolLimits{phase: directToolBudget, timeout: directToolTimeout, rounds: directToolRounds}
+
 // directToolBudgetNudge closes the tool phase: the model must answer from
 // what it already gathered instead of stalling or inventing.
 const directToolBudgetNudge = "Tool budget is exhausted. Answer now using only what the tool results above already contain. If that is not enough to answer properly, say exactly what is missing and suggest sending a task — do not guess."
@@ -178,11 +191,11 @@ func directToolArgString(args map[string]any, key string) string {
 // execute runs one lookup under the per-tool timeout and returns a
 // model-facing text. Errors come back as text too: the model reads them and
 // adapts (different query, different file) instead of the turn dying.
-func (t directTool) execute(ctx context.Context, call llm.ToolCall) string {
+func (t directTool) execute(ctx context.Context, call llm.ToolCall, timeout time.Duration) string {
 	if call.ArgsError != "" {
 		return "error: tool arguments did not parse: " + call.ArgsError
 	}
-	toolCtx, cancel := context.WithTimeout(ctx, directToolTimeout)
+	toolCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result, err := t.run(toolCtx, call.Args)
 	if err != nil {
@@ -194,10 +207,10 @@ func (t directTool) execute(ctx context.Context, call llm.ToolCall) string {
 	return capDirectToolResult(result)
 }
 
-func executeDirectTool(ctx context.Context, tools []directTool, call llm.ToolCall) string {
+func executeDirectTool(ctx context.Context, tools []directTool, call llm.ToolCall, timeout time.Duration) string {
 	for i := range tools {
 		if tools[i].def.Name == call.Name {
-			return tools[i].execute(ctx, call)
+			return tools[i].execute(ctx, call, timeout)
 		}
 	}
 	names := make([]string, 0, len(tools))
@@ -220,24 +233,25 @@ func capDirectToolResult(result string) string {
 // execute locally, and the phase budget converts into a demand to answer
 // from what was gathered. Without tools it degrades to the plain turn
 // (including the tool-markup nudge for models that mimic runs they saw in
-// history). dispatchReminder is appended to the budget nudge on web turns so
-// the forced final answer keeps the DISPATCH_TASK contract (see
+// history). limits chooses the tier's budget (lightweight vs assistant);
+// dispatchReminder is appended to the budget nudge on web turns so the
+// forced final answer keeps the DISPATCH_TASK contract (see
 // directToolDispatchReminder); channel turns pass "".
-func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversationTurnModelCall, request kernelagent.ModelRequest, tools []directTool, dispatchReminder string) (string, error) {
+func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversationTurnModelCall, request kernelagent.ModelRequest, tools []directTool, limits directToolLimits, dispatchReminder string) (string, error) {
 	if len(tools) == 0 {
 		return resolveConversationTurnAnswer(ctx, call, request)
 	}
-	deadline := time.Now().Add(directToolBudget)
+	deadline := time.Now().Add(limits.phase)
 	defs := make([]llm.ToolDef, 0, len(tools))
 	for i := range tools {
 		defs = append(defs, tools[i].def)
 	}
 	messages := request.Messages
 	usedTools := false
-	for round := 0; round <= directToolRounds; round++ {
+	for round := 0; round <= limits.rounds; round++ {
 		req := request
 		req.Messages = messages
-		last := round == directToolRounds || !time.Now().Before(deadline)
+		last := round == limits.rounds || !time.Now().Before(deadline)
 		if last {
 			// The phase is over: no tool schema, one explicit demand to
 			// answer from the gathered data.
@@ -272,7 +286,7 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 		usedTools = true
 		messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content, ToolCalls: completion.ToolCalls})
 		for _, toolCall := range completion.ToolCalls {
-			messages = append(messages, llm.Message{Role: "tool", ToolCallID: toolCall.ID, Content: executeDirectTool(ctx, tools, toolCall)})
+			messages = append(messages, llm.Message{Role: "tool", ToolCallID: toolCall.ID, Content: executeDirectTool(ctx, tools, toolCall, limits.timeout)})
 		}
 	}
 	return conversationToolMarkupFallback, nil
@@ -286,6 +300,18 @@ func directToolPromptLine(tools []directTool) string {
 		names = append(names, tools[i].def.Name)
 	}
 	return "Fast read-only tools are available for this turn: " + strings.Join(names, ", ") + ". When the answer needs facts you do not already know, call them BEFORE answering and base the answer on their results; batch independent lookups into one round. They can only read: no writes, no commands, no task or run starts. Keep the turn fast — a couple of lookups is usually enough."
+}
+
+// assistantToolPromptLine — промпт-строка ассистентского тира: в отличие от
+// лёгкого яруса записи настоящие, а цепочка lookup→write — норма. Без явного
+// «закончи в этом ходу» модель останавливалась на полпути («посмотрела
+// расписание, бронь — следующим ходом»), выжегши бюджет чтения.
+func assistantToolPromptLine(tools []directTool) string {
+	names := make([]string, 0, len(tools))
+	for i := range tools {
+		names = append(names, tools[i].def.Name)
+	}
+	return "Assistant tools are available for this turn: " + strings.Join(names, ", ") + ". Lookups (my_day, find_slot, task_status, knowledge_search) and writes (create_task, create_task_block, create_meeting, notify_human) are real: report only actions you actually took. Complete the whole requested flow IN THIS TURN — look up what you need, then perform the requested action; never stop halfway and ask the user to repeat the request next turn. Batch independent lookups into one round."
 }
 
 // buildConversationDirectTools wires the tier for one conversation. No

@@ -9,13 +9,18 @@ package main
 // «Отправить как задачу», каналы — явная реплика «запусти …», которую
 // детерминистский уровень каскада ведёт в интейк-ран).
 //
-// Бюджет наследуется у лёгкого яруса (§25.2): directToolBudget/directToolRounds.
+// Бюджет свой (assistantTool*): тир возит настоящие записи (create_task,
+// create_task_block, create_meeting в EWS, notify_human), а фазовый бюджет
+// лёгкого яруса отсчитывается от старта фазы ВКЛЮЧАЯ латентность модели —
+// один медленный вызов LLM съедал 4с ещё до записи («посмотрела расписание,
+// но забронировать не успела», 2026-12-04).
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/kernel/llm"
@@ -38,6 +43,17 @@ const conversationAssistantChannelDirective = "You are the assistant mode of thi
 // hints endpoint is project-scoped, so a projectless query walks the owner's
 // visible projects. Пять проектов — потолок, чтобы ход оставался быстрым.
 const assistantKnowledgeProjectCap = 5
+
+// Собственный бюджет ассистентского тира: lookup→write цепочка (my_day →
+// find_slot → create_meeting) плюс повтор после неудачной записи не влезали
+// в два раунда read-only яруса, а потолок 2с на тул рвал запись в EWS.
+const (
+	assistantToolBudget = 45 * time.Second
+	assistantToolTimeout = 8 * time.Second
+	assistantToolRounds = 5
+)
+
+var assistantToolLimits = directToolLimits{phase: assistantToolBudget, timeout: assistantToolTimeout, rounds: assistantToolRounds}
 
 // buildConversationAssistantTools wires the assistant tier for one turn.
 // Personal tools ride without a project (scope = conversation owner); the
