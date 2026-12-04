@@ -2894,11 +2894,35 @@ func (a *Activities) handleKnowledgeExploreTool(ctx context.Context, request Too
 	if operation == "" {
 		return ToolResult{Content: "error: operation is required (orient, search, expand, trace, compare, synthesize)"}, nil
 	}
-	payload := map[string]any{"project": request.Project, "operation": operation}
-	if question, _ := request.Arguments["question"].(string); strings.TrimSpace(question) != "" {
-		payload["question"] = strings.TrimSpace(question)
+	question, _ := request.Arguments["question"].(string)
+	question = strings.TrimSpace(question)
+	targets := toolStringList(request.Arguments["targets"])
+	// Pre-validation mirrors the journal's per-operation contract: the same
+	// payload 422'd there («search requires a question») and the model read it
+	// as «сервис знаний упал» instead of correcting its own arguments (журнал
+	// 2026-12-04). Fail fast, with the fix in the message — no HTTP roundtrip.
+	switch operation {
+	case "search":
+		if question == "" {
+			return ToolResult{Content: "error: operation \"search\" requires a question — retry with the natural-language query in question"}, nil
+		}
+	case "expand", "trace":
+		if len(targets) == 0 {
+			return ToolResult{Content: "error: operation \"" + operation + "\" requires targets — retry with the knowledge ids in targets"}, nil
+		}
+	case "synthesize":
+		if question == "" && len(targets) == 0 {
+			return ToolResult{Content: "error: operation \"synthesize\" requires targets or a question"}, nil
+		}
+	case "orient", "compare":
+	default:
+		return ToolResult{Content: "error: operation must be one of orient, search, expand, trace, compare, synthesize"}, nil
 	}
-	payload["targets"] = toolStringList(request.Arguments["targets"])
+	payload := map[string]any{"project": request.Project, "operation": operation}
+	if question != "" {
+		payload["question"] = question
+	}
+	payload["targets"] = targets
 	payload["relations"] = toolStringList(request.Arguments["relations"])
 	if value, ok := toolInt(request.Arguments["max_depth"]); ok {
 		payload["max_depth"] = value

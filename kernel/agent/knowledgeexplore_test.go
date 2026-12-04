@@ -90,8 +90,23 @@ func TestKnowledgeExploreToolValidationAndErrors(t *testing.T) {
 		t.Fatalf("expected project validation error, got %q", result.Content)
 	}
 
+	// Search without a question fails locally before the HTTP call — the
+	// journal's 422 used to be read by the model as «сервис знаний упал»
+	// instead of a fixable argument mistake (журнал 2026-12-04).
 	result, err = activities.RunTool(context.Background(), ToolRequest{
 		Project: "demo", Name: "knowledge_explore", Arguments: map[string]any{"operation": "search"},
+	})
+	if err != nil {
+		t.Fatalf("knowledge_explore: %v", err)
+	}
+	if !strings.Contains(result.Content, "requires a question") {
+		t.Fatalf("expected local search validation error, got %q", result.Content)
+	}
+
+	// Well-formed arguments still reach the journal, and its 422 surfaces as
+	// the HTTP error tool result.
+	result, err = activities.RunTool(context.Background(), ToolRequest{
+		Project: "demo", Name: "knowledge_explore", Arguments: map[string]any{"operation": "search", "question": "как делать миграции"},
 	})
 	if err != nil {
 		t.Fatalf("knowledge_explore: %v", err)

@@ -1010,6 +1010,17 @@ func (s *Server) computeKnowledge(ctx context.Context, project string, asOf, kno
 	return knowledge, chain, nil
 }
 
+// writeKnowledgeHistoryError keeps the client-facing 500 generic, but logs
+// the underlying projection failure: a bare «could not load project knowledge
+// history» made the recurring knowledge_explore 500s undiagnosable (журнал
+// 2026-12-04 — холодная проекция падала, причина терялась).
+func (s *Server) writeKnowledgeHistoryError(w http.ResponseWriter, project string, err error) {
+	if s.log != nil {
+		s.log.Error("knowledge projection load failed", "project", project, "error", err)
+	}
+	writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
+}
+
 func (s *Server) listObservationKnowledge(w http.ResponseWriter, r *http.Request) {
 	project := strings.TrimSpace(r.URL.Query().Get("project"))
 	if project == "" {
@@ -1037,7 +1048,7 @@ func (s *Server) listObservationKnowledge(w http.ResponseWriter, r *http.Request
 	}
 	knowledge, _, err := s.cachedKnowledge(r.Context(), project, asOf, knownAt)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
+		s.writeKnowledgeHistoryError(w, project, err)
 		return
 	}
 	if knowledgeID := r.URL.Query().Get("knowledge_id"); knowledgeID != "" {
@@ -1587,7 +1598,7 @@ func (s *Server) invalidateObservationKnowledge(w http.ResponseWriter, r *http.R
 	}
 	projectEvents, chain, err := s.visibleKnowledgeEvents(r.Context(), input.Project, nil, nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
+		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
 	knowledge, err := observation.ProjectKnowledge(projectEvents)
@@ -1712,7 +1723,7 @@ func (s *Server) challengeObservationKnowledge(w http.ResponseWriter, r *http.Re
 	}
 	events, chain, err := s.visibleKnowledgeEvents(r.Context(), input.Project, nil, nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
+		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
 	knowledge, err := observation.ProjectKnowledge(events)
@@ -1811,7 +1822,7 @@ func (s *Server) bulkObservationKnowledge(w http.ResponseWriter, r *http.Request
 	}
 	projectEvents, chain, err := s.visibleKnowledgeEvents(r.Context(), input.Project, nil, nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
+		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
 	knowledge, err := observation.ProjectKnowledge(projectEvents)
@@ -1914,7 +1925,7 @@ func (s *Server) dismissKnowledgeRelation(w http.ResponseWriter, r *http.Request
 	// knowledge is a guess, not a decision.
 	events, chain, err := s.visibleKnowledgeEvents(r.Context(), input.Project, nil, nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
+		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
 	knowledge, err := observation.ProjectKnowledge(events)
@@ -2023,7 +2034,7 @@ func (s *Server) promoteObservationKnowledge(w http.ResponseWriter, r *http.Requ
 	}
 	events, chain, err := s.visibleKnowledgeEvents(r.Context(), input.Project, nil, nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
+		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
 	knowledge, err := observation.ProjectKnowledge(events)
@@ -2182,7 +2193,7 @@ func (s *Server) exploreObservationKnowledge(w http.ResponseWriter, r *http.Requ
 	// cache keys), without them the cached projection is served as-is.
 	knowledge, _, err := s.cachedKnowledge(r.Context(), input.Project, asOf, knownAt)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, errors.New("could not load project knowledge history"))
+		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
 	// Statement vectors sharpen the conflict candidates ("same fact" vs
