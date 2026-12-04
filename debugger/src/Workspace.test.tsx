@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity, recoverDirectAnswers, readConversationMessageUpdates, resolveConversationAgent, presentationFromContent } from './Workspace'
+import { sendFileChip, formatStreamEvent, chatFragmentLine, normalizeRunStatus, runTraceUrl, sortConversationsByActivity, recoverDirectAnswers, readConversationMessageUpdates, resolveConversationAgent, presentationFromContent, planConversationHeal } from './Workspace'
 import { pluralT } from './i18n'
 import { en } from './locales/en'
 import { ru } from './locales/ru'
@@ -397,5 +397,63 @@ describe('presentationFromContent', () => {
   it('ignores foreign fences', () => {
     const content = '```json\n{"id":"p1"}\n```'
     expect(presentationFromContent(content)).toBeUndefined()
+  })
+})
+
+describe('planConversationHeal', () => {
+  // A tab switched away mid-dispatch: the run + its conversation-task link
+  // landed on the server, the restored copy kept the frozen card and no bubble.
+  const transcript = [
+    { id: 'q1', role: 'user' },
+    { id: 'r1', role: 'assistant', dispatchTask: 'Собери отчёт' },
+  ]
+
+  it('mounts the missing running run after the card and clears that card', () => {
+    const plan = planConversationHeal(transcript, [
+      { task_id: 't1', run_id: 'run-1', status: 'active', origin_message_id: 'q1' },
+    ])
+    expect(plan.mount).toEqual([{ runId: 'run-1', afterMessageId: 'r1' }])
+    expect(plan.clearCards).toEqual(['r1'])
+  })
+
+  it('skips runs whose bubble already exists and terminal runs entirely', () => {
+    const healed = [
+      { id: 'q1', role: 'user' },
+      { id: 'r1', role: 'assistant', dispatchTask: 'Собери отчёт' },
+      { id: 'b1', role: 'assistant', runId: 'run-1' },
+    ]
+    const live = planConversationHeal(healed, [
+      { task_id: 't1', run_id: 'run-1', status: 'active', origin_message_id: 'q1' },
+    ])
+    expect(live.mount).toEqual([])
+    expect(live.clearCards).toEqual(['r1'])
+    const done = planConversationHeal(transcript, [
+      { task_id: 't1', run_id: 'run-1', status: 'completed', origin_message_id: 'q1' },
+    ])
+    expect(done.mount).toEqual([])
+    expect(done.clearCards).toEqual(['r1'])
+  })
+
+  it('starts or active statuses both mount; unknown origins append without card clearing', () => {
+    const starting = planConversationHeal(transcript, [
+      { task_id: 't1', run_id: 'run-1', status: 'starting', origin_message_id: 'q1' },
+    ])
+    expect(starting.mount).toEqual([{ runId: 'run-1', afterMessageId: 'r1' }])
+    // launchRun links the same origin without a card on the reply — the plain
+    // send's lost response heals too, with nothing to clear.
+    const plainSend = [
+      { id: 'q1', role: 'user' },
+      { id: 'r1', role: 'assistant', runId: 'run-9' },
+    ]
+    const plan = planConversationHeal(plainSend, [
+      { task_id: 't2', run_id: 'run-2', status: 'active', origin_message_id: 'q1' },
+    ])
+    expect(plan.mount).toEqual([{ runId: 'run-2', afterMessageId: 'r1' }])
+    expect(plan.clearCards).toEqual([])
+    const orphan = planConversationHeal(transcript, [
+      { task_id: 't3', run_id: 'run-3', status: 'active' },
+    ])
+    expect(orphan.mount).toEqual([{ runId: 'run-3', afterMessageId: undefined }])
+    expect(orphan.clearCards).toEqual([])
   })
 })

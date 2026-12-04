@@ -280,6 +280,47 @@ function durableDispatchTask(message: { metadata?: { dispatch_task?: string } })
   return statement || undefined
 }
 
+/** Linked conversation task as the heal sees it (GET /conversations/{id}/tasks
+ *  projection): the durable record of «this conversation's suggestion became a
+ *  run». */
+export interface LinkedConversationTask {
+  task_id: string
+  run_id?: string
+  status: string
+  origin_message_id?: string
+}
+
+/** Heal plan for a chat transcript that lost its local-only run state: a tab
+ *  switched away mid-dispatch lets the response land on the unmounted
+ *  component, so the linked run exists on the server while the restored copy
+ *  shows the frozen «dispatching» card and no run bubble. Returns the running
+ *  runs missing a bubble (mount + stream, inserted after the Q&A) and the ids
+ *  of dispatch cards already turned into a linked run (clear — a second click
+ *  would start a duplicate run). */
+export function planConversationHeal(
+  messages: { id?: string; role?: string; runId?: string; dispatchTask?: string }[],
+  tasks: LinkedConversationTask[],
+): { mount: { runId: string; afterMessageId?: string }[]; clearCards: string[] } {
+  const mount: { runId: string; afterMessageId?: string }[] = []
+  const clearCards: string[] = []
+  for (const task of tasks) {
+    const originIndex = task.origin_message_id
+      ? messages.findIndex((m) => m.id === task.origin_message_id)
+      : -1
+    // The card sits on the assistant reply right after the origin question —
+    // that reply's suggestion is exactly what this run executes.
+    const card = originIndex >= 0 ? messages[originIndex + 1] : undefined
+    if (card && card.role === 'assistant' && card.dispatchTask && card.id) clearCards.push(card.id)
+    const running = task.status === 'starting' || task.status === 'active'
+    if (!running || !task.run_id || messages.some((m) => m.runId === task.run_id)) continue
+    // Mount after the card when it is still there, else right after the
+    // origin question — mirroring where dispatch inserts the bubble.
+    const after = card && card.id ? card.id : originIndex >= 0 ? task.origin_message_id : undefined
+    mount.push({ runId: task.run_id, afterMessageId: after })
+  }
+  return { mount, clearCards }
+}
+
 interface ConversationMessageCursor {
   afterSequence: number
   parentSourceIDs: Map<string, string>
@@ -428,6 +469,11 @@ function loadConversations(): Conversation[] {
         streamLines: Array.isArray(m.streamLines)
           ? m.streamLines.map((l: any) => (typeof l === 'string' ? { text: l } : l))
           : undefined,
+        // Транзиентные флаги диспетча не переживают страницу: промис мог
+        // завершиться уже на размонтированной вкладке — восстановленный
+        // «Запускаю…» никем не сбрасывается и висит вечно.
+        dispatchBusy: false,
+        dispatchError: undefined,
       })),
     }))
   } catch { return [] }
@@ -829,7 +875,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   const [uploading, setUploading] = useState(false)
   // Task chips in the chat header, keyed by conversation id. Absent entry =
   // chips stay hidden (kernel without GET /tasks, or nothing linked yet).
-  const [convTasks, setConvTasks] = useState<Record<string, { id: string; task_id: string; run_id?: string; status: string }[]>>({})
+  const [convTasks, setConvTasks] = useState<Record<string, { id: string; task_id: string; run_id?: string; status: string; origin_message_id?: string }[]>>({})
   const refreshConvTasks = useCallback((cid: string) => {
     void workspaceApi.getConversationTasks(cid)
       .then((r) => setConvTasks((prev) => ({ ...prev, [cid]: r.tasks })))
@@ -1181,6 +1227,39 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   // Header task chips follow the open conversation; each conversation keeps
   // its own cached list so switching back doesn't flash empty.
   useEffect(() => { if (activeConv?.id) refreshConvTasks(activeConv.id) }, [activeConv?.id, refreshConvTasks]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Heal orphaned runs: a tab switched away mid-dispatch (or mid-send) lets
+  // the createTask/startRun response land on the unmounted component — the
+  // run exists (runs list, linked conversation task) while the restored copy
+  // shows the frozen «dispatching» card and no bubble. The durable links are
+  // the source of truth: mount the running runs the transcript is missing and
+  // clear the dispatch cards already turned into a run (a second click would
+  // start a duplicate).
+  useEffect(() => {
+    const conv = activeConv
+    if (!conv) return
+    const tasks = convTasks[conv.id]
+    if (!tasks || tasks.length === 0) return
+    const { mount, clearCards } = planConversationHeal(conv.messages, tasks)
+    if (mount.length === 0 && clearCards.length === 0) return
+    setConversations((prev) => prev.map((c) => {
+      if (c.id !== conv.id) return c
+      let messages = clearCards.length
+        ? c.messages.map((m) => clearCards.includes(m.id ?? '') ? { ...m, dispatchTask: undefined, dispatchBusy: false, dispatchError: undefined } : m)
+        : c.messages
+      for (const entry of mount) {
+        if (messages.some((m) => m.runId === entry.runId)) continue
+        const runMsg: ChatMessage = { id: randomUUID(), role: 'assistant', content: '', timestamp: new Date(), status: 'running', runId: entry.runId, streamLines: [{ text: `${t('chat.run_started') ?? 'Run started'} · ${t('chat.streaming') ?? 'streaming…'}` }] }
+        const at = entry.afterMessageId ? messages.findIndex((m) => m.id === entry.afterMessageId) : -1
+        messages = [...messages]
+        messages.splice(at >= 0 ? at + 1 : messages.length, 0, runMsg)
+      }
+      return { ...c, messages }
+    }))
+    for (const entry of mount) {
+      if (!streamRef.current.has(conv.id)) streamRun(entry.runId, conv.id, { tail: true })
+    }
+  }, [activeConv, convTasks]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live runs BY TASK (any start source: this chat, a trigger, a channel
   // intake, a delegation, a continuation): the chat list badge must not
