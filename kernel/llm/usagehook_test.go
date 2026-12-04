@@ -13,6 +13,64 @@ import (
 	"time"
 )
 
+// The purpose travels both ways: tagged chains (WithUsagePurpose) keep their
+// label, and a resolver that can only reach the client (SetUsagePurpose —
+// kernel/agent model cascades) still gets attributed instead of folding into
+// "other". The chain wins when both are present.
+func TestUsagePurposeClientFallbackAndChainPriority(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(okResponse))
+	}))
+	defer server.Close()
+
+	newClient := func(purpose string) *Client {
+		client := New(Config{BaseURL: server.URL + "/v1", Model: "judge-model", Timeout: 5 * time.Second})
+		client.SetUsagePurpose(purpose)
+		return client
+	}
+
+	// Client label alone: the hook sees it.
+	var purposes []string
+	client := newClient("extraction")
+	client.SetUsageHook(func(ctx context.Context, _ UsageEvent) { purposes = append(purposes, UsagePurposeOf(ctx)) })
+	if _, err := client.Complete(context.Background(), []Message{{Role: "user", Content: "hi"}}, nil); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if len(purposes) != 1 || purposes[0] != "extraction" {
+		t.Fatalf("client purpose = %v, want [extraction]", purposes)
+	}
+
+	// Chain label wins over the client's own.
+	purposes = nil
+	client = newClient("extraction")
+	client.SetUsageHook(func(ctx context.Context, _ UsageEvent) { purposes = append(purposes, UsagePurposeOf(ctx)) })
+	ctx := WithUsagePurpose(context.Background(), "triage")
+	if _, err := client.Complete(ctx, []Message{{Role: "user", Content: "hi"}}, nil); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if len(purposes) != 1 || purposes[0] != "triage" {
+		t.Fatalf("chain purpose = %v, want [triage]", purposes)
+	}
+
+	// Untagged chain over an unlabeled client stays empty (folds to "other"
+	// at the dashboard), and the helper round-trips through WithTimeout.
+	purposes = nil
+	client = New(Config{BaseURL: server.URL + "/v1", Model: "judge-model", Timeout: 5 * time.Second})
+	client.SetUsageHook(func(ctx context.Context, _ UsageEvent) { purposes = append(purposes, UsagePurposeOf(ctx)) })
+	tagged, cancel := context.WithTimeout(WithUsagePurpose(context.Background(), "brief"), time.Second)
+	defer cancel()
+	if got := UsagePurposeOf(tagged); got != "brief" {
+		t.Fatalf("purpose after WithTimeout = %q", got)
+	}
+	if _, err := client.Complete(context.Background(), []Message{{Role: "user", Content: "hi"}}, nil); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if len(purposes) != 1 || purposes[0] != "" {
+		t.Fatalf("unlabeled purpose = %v, want [\"\"]", purposes)
+	}
+}
+
 func TestUsageHookObservesSuccessfulCompletion(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

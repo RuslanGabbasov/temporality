@@ -119,6 +119,7 @@ func (a *Activities) userFactIsDuplicate(ctx context.Context, existing []string,
 	if err != nil || client == nil {
 		return false, ""
 	}
+	client.SetUsagePurpose("user_facts")
 	var profile strings.Builder
 	for _, fact := range existing {
 		fmt.Fprintf(&profile, "- %s\n", fact)

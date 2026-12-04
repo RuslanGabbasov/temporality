@@ -206,6 +206,7 @@ func (a *Activities) RunSkillEvaluation(ctx context.Context, project, skillID, v
 func (a *Activities) evaluationModel(ctx context.Context, project string) (*llm.Client, error) {
 	if a.JudgeModel != nil {
 		if client, err := a.JudgeModel(ctx); err == nil && client != nil {
+			client.SetUsagePurpose("skill_eval")
 			return client, nil
 		}
 	}

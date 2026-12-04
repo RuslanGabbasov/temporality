@@ -220,6 +220,9 @@ func (a *Activities) extractionModelClient(ctx context.Context, project, model s
 	// that, so it rides the judge instead of failing on a clean install.
 	if a.JudgeModel != nil {
 		if client, jErr := a.JudgeModel(ctx); jErr == nil && client != nil {
+			// Spend attribution: extraction riding the judge shows up in the
+			// supervisor dashboard under its own name, not "other".
+			client.SetUsagePurpose("extraction")
 			return client, nil
 		}
 	}

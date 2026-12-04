@@ -280,6 +280,12 @@ type Client struct {
 	// once right after construction, before the client is handed to any
 	// goroutine; never written again, never blocks the call.
 	usageHook func(context.Context, UsageEvent)
+	// usagePurpose labels what THIS client instance is for (skill builder,
+	// knowledge extraction, …) when the call chain does not carry the purpose
+	// in its context. Resolvers hand out a fresh client per call, so the
+	// value is set once next to SetUsageHook and read on the hook path —
+	// see observeUsage and WithUsagePurpose.
+	usagePurpose string
 }
 
 // UsageEvent is the observability snapshot of one completed model call.
@@ -298,12 +304,45 @@ func (c *Client) SetUsageHook(hook func(context.Context, UsageEvent)) {
 	c.usageHook = hook
 }
 
+// SetUsagePurpose labels the client's spend ("skill_build",
+// "extraction", …) for the usage hook. Call it once right after
+// construction, before the client is shared: a purpose arriving through the
+// call chain (WithUsagePurpose) wins over the client's own label.
+func (c *Client) SetUsagePurpose(purpose string) {
+	c.usagePurpose = purpose
+}
+
+// usagePurposeKey scopes WithUsagePurpose: a value that survives
+// context.WithTimeout/WithValue down to observeUsage, where the usage hook
+// reads it back to attribute the spend.
+type usagePurposeKey struct{}
+
+// WithUsagePurpose tags a call chain with what the model is doing — the
+// supervisor spend dashboard folds the label into its per-purpose
+// breakdown. Unlabeled chains fold into "other".
+func WithUsagePurpose(ctx context.Context, purpose string) context.Context {
+	return context.WithValue(ctx, usagePurposeKey{}, purpose)
+}
+
+// UsagePurposeOf returns the chain's purpose label, "" when absent.
+func UsagePurposeOf(ctx context.Context) string {
+	if purpose, ok := ctx.Value(usagePurposeKey{}).(string); ok {
+		return purpose
+	}
+	return ""
+}
+
 // observeUsage fires the hook for one successful completion. Failed calls
 // never reach it: they spent no tokens worth accounting (and the provider
 // often reports no usage on errors anyway).
 func (c *Client) observeUsage(ctx context.Context, completion Completion) {
 	if c.usageHook == nil {
 		return
+	}
+	// A client-level label fills the gap only: a chain tagged with
+	// WithUsagePurpose already knows better what this particular call is for.
+	if c.usagePurpose != "" && UsagePurposeOf(ctx) == "" {
+		ctx = WithUsagePurpose(ctx, c.usagePurpose)
 	}
 	provider := completion.Provider
 	if provider == "" {

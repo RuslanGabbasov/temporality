@@ -3034,6 +3034,9 @@ func (a *Activities) skillBuilderModel(ctx context.Context, project string) (*ll
 	}
 	if a.JudgeModel != nil {
 		if client, err := a.JudgeModel(ctx); err == nil && client != nil {
+			// Spend attribution: the judge client journals its usage with this
+			// label when the call chain carries no purpose of its own.
+			client.SetUsagePurpose("skill_build")
 			return client, nil
 		}
 	}

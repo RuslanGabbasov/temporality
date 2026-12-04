@@ -30,13 +30,11 @@ const supervisorUsageEventType = "supervisor.model.completed"
 // (triage, insights, …). Values survive context.WithTimeout/WithValue down
 // to llm.Client.Complete, where the usage hook reads it back.
 func withSupervisorPurpose(ctx context.Context, purpose string) context.Context {
-	return context.WithValue(ctx, supervisorPurposeKey{}, purpose)
+	return llm.WithUsagePurpose(ctx, purpose)
 }
 
-type supervisorPurposeKey struct{}
-
 func supervisorPurposeOf(ctx context.Context) string {
-	if purpose, ok := ctx.Value(supervisorPurposeKey{}).(string); ok && purpose != "" {
+	if purpose := llm.UsagePurposeOf(ctx); purpose != "" {
 		return purpose
 	}
 	return "other"
