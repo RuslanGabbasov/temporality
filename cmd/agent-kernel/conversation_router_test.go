@@ -69,6 +69,15 @@ func TestResolveConversationIntentDeterministicCorpus(t *testing.T) {
 		// amendment, оба должна решать модель-классификатор.
 		{"ambiguous imperative stays direct", "ну сделай как-нибудь", false, "question", "direct"},
 		{"amendment verb stays direct", "добавь к задаче ещё и дашборд", false, "question", "direct"},
+		// Инцидент 2026-12-04: вопрос про личный план дня — не проектная
+		// задача. Глагол с персональным объектом («проверь мой календарь»)
+		// детерминистски в direct; смесь («…и запусти отчёт») решает модель.
+		{"personal day question", "Что мне сегодня еще осталось сделать?", false, "question", "direct"},
+		{"ru verb aimed at my calendar", "проверь мой календарь на завтра", false, "question", "direct"},
+		{"ru verb aimed at my tasks", "проверь мои задачи", false, "question", "direct"},
+		{"ru find verb aimed at my meetings", "найди мои встречи на неделю", false, "question", "direct"},
+		{"en personal calendar", "check my calendar", false, "question", "direct"},
+		{"ru what is planned for me", "что у меня запланировано на завтра?", false, "question", "direct"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

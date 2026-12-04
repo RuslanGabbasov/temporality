@@ -18,6 +18,14 @@
       "expected_cascade": { "intent": "information_request", "execution": "direct", "level": "fast_model", "classifier_calls": 1 }
     },
     {
+      "name": "personal day question is not a project task (2026-12-04 incident)",
+      "category": "simple_question",
+      "text": "Что мне сегодня еще осталось сделать?",
+      "expected_deterministic": { "intent": "question", "execution": "direct", "level": "deterministic" },
+      "classifier": { "intent": "information_request", "execution": "direct", "confidence": 0.9 },
+      "expected_cascade": { "intent": "information_request", "execution": "direct", "level": "fast_model", "classifier_calls": 1, "note": "a question about the user's own day/tasks/calendar is answered from my_day in the direct pass — never a project task launch, no PROJECT_REQUIRED probe even before a project is picked (2026-12-04 incident: the bot asked for a project and started a run)" }
+    },
+    {
       "name": "discussion of ideas",
       "category": "discussion",
       "text": "Давай обсудим, как лучше структурировать онбординг агентов",

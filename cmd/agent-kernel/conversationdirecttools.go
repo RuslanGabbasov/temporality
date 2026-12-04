@@ -25,8 +25,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/temporality-project/temporality/kernel/llm"
 	kernelagent "github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/kernel/llm"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -283,8 +283,17 @@ func directToolPromptLine(tools []directTool) string {
 // project in the conversation means no knowledge scope and no workspace —
 // the tier stays off and the plain honest direct prompt serves the turn.
 func buildConversationDirectTools(activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, projectID string) []directTool {
+	// Personal lookups need no project: the day plan is scoped to the
+	// conversation owner, so «что мне осталось сделать сегодня» stays
+	// answerable in a matrix thread before any project is bound. The guard is
+	// on the concrete type: a nil *workspace.Store inside the myDaySource
+	// interface parameter would be a non-nil interface.
+	var tools []directTool
+	if store != nil {
+		tools = buildConversationMyDayTools(store, conversation)
+	}
 	if projectID == "" {
-		return nil
+		return tools
 	}
 	deps := directToolDeps{
 		knowledgeSearch: func(ctx context.Context, query string) (string, error) {
@@ -319,7 +328,7 @@ func buildConversationDirectTools(activities *kernelagent.Activities, store *wor
 			return runDirectWorkspaceRead(ctx, root, path)
 		}
 	}
-	return buildDirectTools(deps)
+	return append(tools, buildDirectTools(deps)...)
 }
 
 func formatDirectKnowledgeHints(hints []kernelagent.Hint) string {

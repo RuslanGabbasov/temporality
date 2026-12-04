@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/kernel/llm"
 	"github.com/temporality-project/temporality/workspace"
-	"github.com/stretchr/testify/require"
 )
 
 // scriptedTurnCall replays canned completions and records every request so
@@ -243,7 +243,7 @@ func TestFormatDirectKnowledgeHints(t *testing.T) {
 
 func TestBuildConversationDirectToolsGatesOnProjectAndSandbox(t *testing.T) {
 	conversation := workspace.Conversation{ID: "c1", OwnerID: "u1"}
-	// No project — the tier stays off entirely.
+	// No project and no store — the tier stays off entirely.
 	require.Nil(t, buildConversationDirectTools(&kernelagent.Activities{}, nil, conversation, ""))
 
 	// A project without a sandbox: knowledge and task tools only.
@@ -252,7 +252,102 @@ func TestBuildConversationDirectToolsGatesOnProjectAndSandbox(t *testing.T) {
 	names := []string{tools[0].def.Name, tools[1].def.Name}
 	require.Contains(t, names, "knowledge_search")
 	require.Contains(t, names, "task_status")
+
+	// The personal day lookup is projectless on purpose (incident
+	// 2026-12-04): with a store it rides even without a bound project.
+	withDay := buildConversationDirectTools(&kernelagent.Activities{}, &workspace.Store{}, conversation, "")
+	require.Len(t, withDay, 1)
+	require.Equal(t, "my_day", withDay[0].def.Name)
+
+	// With a project the day lookup rides next to the project tools.
+	withBoth := buildConversationDirectTools(&kernelagent.Activities{}, &workspace.Store{}, conversation, "p1")
+	require.Len(t, withBoth, 3)
+	require.Equal(t, "my_day", withBoth[0].def.Name)
 }
+
+// fakeMyDaySource feeds runMyDayTool canned rows without Postgres.
+type fakeMyDaySource struct {
+	tasks     []workspace.WorkTask
+	blocks    []workspace.WorkTaskBlock
+	calendars []workspace.WorkspaceCalendar
+	events    []workspace.WorkspaceCalendarEvent
+}
+
+func (f *fakeMyDaySource) ListWorkTasks(_ context.Context, _ workspace.WorkTaskFilter) ([]workspace.WorkTask, error) {
+	return f.tasks, nil
+}
+
+func (f *fakeMyDaySource) ListWorkTaskBlocksBetween(_ context.Context, _, _ time.Time) ([]workspace.WorkTaskBlock, error) {
+	return f.blocks, nil
+}
+
+func (f *fakeMyDaySource) ListWorkspaceCalendars(_ context.Context, _ string) ([]workspace.WorkspaceCalendar, error) {
+	return f.calendars, nil
+}
+
+func (f *fakeMyDaySource) ListWorkspaceCalendarEvents(_ context.Context, _ string, _, _ time.Time) ([]workspace.WorkspaceCalendarEvent, error) {
+	return f.events, nil
+}
+
+func (f *fakeMyDaySource) ListWorkTaskDependencies(_ context.Context, _ string) ([]workspace.WorkTaskDependency, error) {
+	return nil, nil
+}
+
+func TestMyDayToolAnswersFromDayPlan(t *testing.T) {
+	day := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	meeting := day.Add(9 * time.Hour)
+	deadline := day.Add(18 * time.Hour)
+	source := &fakeMyDaySource{
+		tasks: []workspace.WorkTask{
+			{ID: "t1", Title: "Доклад по внедрению ИИ", Status: "scheduled", Priority: "high", OwnerID: "u1",
+				ScheduledStart: &meeting, ScheduledEnd: ptrTime(meeting.Add(time.Hour)), Deadline: &deadline},
+			{ID: "t2", Title: "Просроченная правка", Status: "ready", Priority: "critical", OwnerID: "u1",
+				Deadline: ptrTime(day.Add(-24 * time.Hour)), EstimatedMinutes: ptrInt(45)},
+		},
+		calendars: []workspace.WorkspaceCalendar{{ID: "cal1", UserID: "u1", Timezone: "Asia/Tashkent", Enabled: true}},
+		events: []workspace.WorkspaceCalendarEvent{
+			{ID: "e1", CalendarID: "cal1", Title: "Обед", Start: day.Add(11 * time.Hour), End: day.Add(12 * time.Hour), Busy: true},
+		},
+	}
+	tools := buildConversationMyDayTools(source, workspace.Conversation{ID: "c1", OwnerID: "u1"})
+	require.Len(t, tools, 1)
+	out, err := tools[0].run(context.Background(), map[string]any{"date": "2026-12-04"})
+	require.NoError(t, err)
+	// Times render in the user's calendar timezone, tasks as owner-scoped
+	// sections with reasons.
+	require.Contains(t, out, "Day 2026-12-04 (Asia/Tashkent)")
+	require.Contains(t, out, "Просроченная правка")
+	require.Contains(t, out, "просрочена")
+	require.Contains(t, out, "Обед")
+	require.Contains(t, out, "14:00") // UTC 09:00 meeting → 14:00 in +05
+
+	// No date argument resolves to today and still answers.
+	out, err = tools[0].run(context.Background(), map[string]any{})
+	require.NoError(t, err)
+	require.NotEmpty(t, out)
+
+	// Anonymous or store-less conversations get no personal tool.
+	require.Nil(t, buildConversationMyDayTools(source, workspace.Conversation{ID: "c1"}))
+	require.Nil(t, buildConversationMyDayTools(nil, workspace.Conversation{ID: "c1", OwnerID: "u1"}))
+}
+
+func TestMyDayToolEmptyDaySaysSo(t *testing.T) {
+	source := &fakeMyDaySource{}
+	tools := buildConversationMyDayTools(source, workspace.Conversation{ID: "c1", OwnerID: "u1"})
+	require.Len(t, tools, 1)
+	out, err := tools[0].run(context.Background(), map[string]any{"date": "2026-12-04"})
+	require.NoError(t, err)
+	require.Contains(t, out, "no active tasks or meetings")
+}
+
+func TestMyDayToolBadDateIsAnError(t *testing.T) {
+	tools := buildConversationMyDayTools(&fakeMyDaySource{}, workspace.Conversation{ID: "c1", OwnerID: "u1"})
+	_, err := tools[0].run(context.Background(), map[string]any{"date": "not-a-date"})
+	require.Error(t, err)
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
+func ptrInt(i int) *int              { return &i }
 
 func TestDirectToolPromptLineListsTools(t *testing.T) {
 	tools := buildDirectTools(directToolDeps{

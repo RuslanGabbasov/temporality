@@ -1158,7 +1158,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		systemPrompt += "\n" + directToolPromptLine(directTools)
 	}
 	if matrixProjectRouting {
-		systemPrompt += "\nIf the latest user message requests work that needs a project, respond only with PROJECT_REQUIRED. If the message explicitly names a project, respond only with PROJECT_REQUIRED: followed by the exact name or ID as written by the user. Otherwise reply normally. A greeting or a general informational question does not require a project."
+		systemPrompt += "\nIf the latest user message requests work that needs a project, respond only with PROJECT_REQUIRED. If the message explicitly names a project, respond only with PROJECT_REQUIRED: followed by the exact name or ID as written by the user. Otherwise reply normally. A greeting, an informational question, or a question about the user's OWN day, tasks or calendar (что мне осталось сделать сегодня, мой план дня) never requires a project: personal questions are answered from the my_day lookup, and a general question is answered as is."
 	}
 	if continuationProject.ID != "" {
 		systemPrompt += "\n" + matrixOtherTaskDirective

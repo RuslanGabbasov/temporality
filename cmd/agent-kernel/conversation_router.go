@@ -44,6 +44,19 @@ var explicitTaskRequest = regexp.MustCompile(`(?i)^(?:(?:please|could you|can yo
 // альтернатива: это «разбери»+«тесь», а не «разберись»+«те».
 var explicitTaskRequestRU = regexp.MustCompile(`(?i)^(?:(?:пожалуйста|можешь|можете|нужно)[,!?]?\s+)?(?:исследуй|изучи|разберитесь|разберись|проверь(?:те)?|найди(?:те)?|почини(?:те)?|подготовь(?:те)?|реализуй|разработай|построй|исправь|создай|напиши код|измени код|обнови код|запусти(?:\s+тесты)?|разверни|проведи аудит|проанализируй|рефакторинг|мигрируй)(?:\s|$|[,.:!?])`)
 
+// personalDayRequest is the «мой день/задачи/календарь» subject. A task verb
+// aimed at it («проверь мой календарь») is a personal lookup, not project
+// work: the deterministic level keeps the direct route and the model
+// classifier — which sees the whole message — takes the mixed cases
+// («проверь мой календарь и запусти отчёт»). Инцидент 2026-12-04: вопрос
+// «Что мне сегодня еще осталось сделать?» классификатор свернул в запуск
+// проектной задачи с выбором проекта, вместо того чтобы заглянуть в план
+// дня и календарь пользователя.
+var personalDayRequest = regexp.MustCompile(`(?i)` +
+	`(?:мой|мои|мою|моего|моей|моих|моими|my)\s+(?:день|дневк\w*|план\w*|календар\w*|расписани\w*|задач\w*|встреч\w*|дел\w*|таск\w*|day|plans?|calendar|schedule|tasks?|meetings?|to-?dos?)` +
+	`|что\s+(?:мне|у\s+меня)\b.{0,40}(?:осталось|сделать|запланировано|намечено|на\s+(?:сегодня|завтра|неделю))` +
+	`|what(?:'s|\s+is)\s+(?:left\s+)?(?:for\s+me\b|on\s+(?:my\s+)?(?:plate|agenda|calendar)|my\s+(?:day|schedule))`)
+
 // leadingMention matches the canonical chat mention the composer inserts
 // («@kind:id», debugger/src/mentions.ts): ASCII token chars, optional one
 // punctuation before whitespace. Leading mentions are targeting noise —
@@ -72,7 +85,11 @@ func resolveConversationIntent(conversationID, text string, hasAttachments bool)
 		RouterLevel: "deterministic",
 	}
 	trimmed := strings.TrimSpace(stripLeadingMentions(strings.TrimSpace(text)))
-	if hasAttachments || explicitTaskRequest.MatchString(trimmed) || explicitTaskRequestRU.MatchString(trimmed) {
+	// A task verb aimed at the user's own day («проверь мой календарь») is a
+	// personal lookup: the blind verb verdict steps aside and the cascade's
+	// model stage judges the full message.
+	verbs := explicitTaskRequest.MatchString(trimmed) || explicitTaskRequestRU.MatchString(trimmed)
+	if hasAttachments || (verbs && !personalDayRequest.MatchString(trimmed)) {
 		decision.Intent = "task_request"
 		decision.Operation = "start"
 		decision.Execution = "agent_execution"
@@ -232,7 +249,7 @@ func validIntentClassification(output ConversationMessageClassifyOutput) bool {
 
 // classifierSystemPrompt is the complete level-2 contract: structured JSON
 // only, no tool execution, no consequential actions.
-const classifierSystemPrompt = `You classify one user message for a workspace assistant. Reply with ONLY minified JSON, no prose: {"intent":string,"execution":string,"confidence":number,"requires_clarification":boolean}. intent is one of discussion|question|information_request|task_request|task_amendment|task_status|cancellation|approval|feedback|instruction|greeting|unknown. execution is one of direct|lightweight_tools|agent_execution|delegated_execution|clarification. Use agent_execution only when the message clearly asks for work that needs tools or long-running effort (research, code changes, deployment, analysis); use lightweight_tools only when the message asks for a small concrete action that needs a tool (record a rule or fact, update a knowledge-base entry, write an artifact, a lookup the conversation depends on); use clarification when the message is too ambiguous to act on safely; otherwise direct. Judge the message AGAINST the recent conversation when it is provided: bare confirmations, amendments, decisions and «remember this rule» continuations inherit the intent of the work they reply to — never classify them as bare discussion. confidence in [0,1] reflects classification certainty. You never execute anything and never decide permissions.`
+const classifierSystemPrompt = `You classify one user message for a workspace assistant. Reply with ONLY minified JSON, no prose: {"intent":string,"execution":string,"confidence":number,"requires_clarification":boolean}. intent is one of discussion|question|information_request|task_request|task_amendment|task_status|cancellation|approval|feedback|instruction|greeting|unknown. execution is one of direct|lightweight_tools|agent_execution|delegated_execution|clarification. Use agent_execution only when the message clearly asks for work that needs tools or long-running effort (research, code changes, deployment, analysis); use lightweight_tools only when the message asks for a small concrete action that needs a tool (record a rule or fact, update a knowledge-base entry, write an artifact, a lookup the conversation depends on); use clarification when the message is too ambiguous to act on safely; otherwise direct. Questions about the user's OWN day, tasks or calendar ("what is left for me today", "что мне осталось сделать сегодня", "мой план дня", "check my calendar") are information_request with execution direct: the assistant answers them from the user's personal day plan with a built-in lookup. They are never task_request, never agent_execution, and never need a project. Judge the message AGAINST the recent conversation when it is provided: bare confirmations, amendments, decisions and «remember this rule» continuations inherit the intent of the work they reply to — never classify them as bare discussion. confidence in [0,1] reflects classification certainty. You never execute anything and never decide permissions.`
 
 // modelConversationClassifier wires the level-2 stage to the shared model
 // gateway. The lead agent's own model serves the classification: routing must
