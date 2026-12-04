@@ -19,7 +19,10 @@ vi.mock('./kernelApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./kernelApi')>()
   return {
     ...actual,
-    whoami: vi.fn(async () => ({ subject: 'me', role: 'writer', projects: ['*'], auth_enabled: false, user_id: 'me' })),
+    // Operator principal: the suite clicks the artifact delete button,
+    // which is operator-gated (the kernel gates DELETE at RoleOperator);
+    // writer-level affordances also stay visible since operator ⊇ writer.
+    whoami: vi.fn(async () => ({ subject: 'me', role: 'operator', projects: ['*'], auth_enabled: false, user_id: 'me' })),
   }
 })
 

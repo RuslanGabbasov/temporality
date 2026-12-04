@@ -14,6 +14,7 @@ import PageLoading from './PageLoading'
 import { Add, Edit, TrashCan, Renew } from '@carbon/icons-react'
 import GeneratingState from './GeneratingState'
 import { workspaceApi, type Skill, type SkillVersion, type SkillExecution, type SkillMemoryItem, type SkillValidationIssue, type SkillDraftQuestion, type SkillEvaluationCase, type SkillEvaluationRun, type TransferReport, type TransferResultItem } from './workspaceApi'
+import { whoami } from './kernelApi'
 import { useT } from './i18n'
 import RichDiff from './RichDiff'
 import SkillManifestDiff, { previousVersion } from './SkillManifestDiff'
@@ -124,6 +125,19 @@ export default function Skills() {
   const transferFileRef = useRef<HTMLInputElement | null>(null)
   const [transferBusy, setTransferBusy] = useState(false)
   const [transferReport, setTransferReport] = useState<TransferReport | null>(null)
+  // Role gates mirror the kernel: skill create/update/enable and the version,
+  // evaluation and draft flows are RoleWriter, delete is RoleOperator, the
+  // stand-to-stand transfer is RoleAdmin (validate stays readable). Fail-closed.
+  const [canWrite, setCanWrite] = useState(false)
+  const [canOperator, setCanOperator] = useState(false)
+  const [canAdmin, setCanAdmin] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => {
+      setCanWrite(['writer', 'operator', 'admin'].includes(identity.role))
+      setCanOperator(['operator', 'admin'].includes(identity.role))
+      setCanAdmin(identity.role === 'admin')
+    }).catch(() => { setCanWrite(false); setCanOperator(false); setCanAdmin(false) })
+  }, [])
 
   const runTransferExport = async () => {
     setTransferBusy(true)
@@ -569,7 +583,7 @@ export default function Skills() {
           {/* Stand-to-stand transfer (docs/user/operations.md §2): the file
               inputs live in the DOM permanently; the buttons just click
               them. */}
-          <input
+          {canAdmin && <input
             ref={transferFileRef}
             type="file"
             accept=".json,application/json"
@@ -579,11 +593,11 @@ export default function Skills() {
               e.target.value = ''
               if (file) void runTransferImport(file)
             }}
-          />
-          <Button kind="ghost" disabled={transferBusy} onClick={() => void runTransferExport()}>{t('skills.transfer_export') ?? 'Export…'}</Button>
-          <Button kind="ghost" disabled={transferBusy} onClick={() => transferFileRef.current?.click()}>{t('skills.transfer_import') ?? 'Import…'}</Button>
+          />}
+          {canAdmin && <Button kind="ghost" disabled={transferBusy} onClick={() => void runTransferExport()}>{t('skills.transfer_export') ?? 'Export…'}</Button>}
+          {canAdmin && <Button kind="ghost" disabled={transferBusy} onClick={() => transferFileRef.current?.click()}>{t('skills.transfer_import') ?? 'Import…'}</Button>}
           <Button kind="ghost" hasIconOnly renderIcon={Renew} iconDescription={t('action.refresh') ?? 'Refresh'} onClick={() => void load()} />
-          <Button renderIcon={Add} onClick={startWizard}>{t('skills.new_skill') ?? 'New Skill'}</Button>
+          {canWrite && <Button renderIcon={Add} onClick={startWizard}>{t('skills.new_skill') ?? 'New Skill'}</Button>}
         </Stack>
       </div>
 
@@ -658,6 +672,7 @@ export default function Skills() {
                     hideLabel
                     aria-label={t('skills.enabled_hint') ?? 'Toggle skill'}
                     toggled={skill.enabled !== false}
+                    disabled={!canWrite}
                     onToggle={() => void toggleSkillEnabled(skill)}
                     size="sm"
                   />
@@ -682,7 +697,7 @@ export default function Skills() {
                   {selected.description && <p style={{ color: 'var(--tm-text-2)', marginTop: '0.5rem' }}>{selected.description}</p>}
                 </div>
                 <Stack orientation="horizontal" gap={1}>
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('action.edit') ?? 'Edit'} onClick={() => {
+                  {canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('action.edit') ?? 'Edit'} onClick={() => {
                     setEditing(selected)
                     setFormEnabled(selected.enabled !== false)
                     setValidation(null)
@@ -692,8 +707,8 @@ export default function Skills() {
                     try { manifest = JSON.parse(JSON.stringify(selected.manifest ?? {})) as SkillManifest } catch { manifest = {} }
                     setForm({ id: selected.id, name: selected.name, description: selected.description, version: selected.version, markdown: selected.markdown, manifest, org_unit_id: selected.org_unit_id ?? '' })
                     setShowForm(true)
-                  }} />
-                  <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void remove(selected)} />
+                  }} />}
+                  {canOperator && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void remove(selected)} />}
                 </Stack>
               </div>
 
@@ -877,7 +892,7 @@ export default function Skills() {
                                   </details>
                                 </>
                               )}
-                              {!isCurrent && !isRejected && (
+                              {!isCurrent && !isRejected && canWrite && (
                                 <div style={{ marginBottom: '0.75rem', display: 'flex', gap: '0.5rem' }}>
                                   {isDraft ? (
                                     <>
@@ -919,11 +934,11 @@ export default function Skills() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                       <div className="skill-subheading" style={{ margin: 0 }}>{t('skills.evals_suite') ?? 'Evaluation suite'}</div>
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
-                        <Button size="sm" kind="secondary" disabled={evalBusy} onClick={() => {
+                        <Button size="sm" kind="secondary" disabled={evalBusy || !canWrite} onClick={() => {
                           setEvalSuite([...evalSuite, { name: '', input: '', must_contain: [], must_not_contain: [] }])
                         }}>{t('skills.evals_add_case') ?? 'Add case'}</Button>
-                        <Button size="sm" kind="secondary" disabled={evalBusy} onClick={() => void saveEvalSuite()}>{t('skills.evals_save') ?? 'Save suite'}</Button>
-                        <Button size="sm" disabled={evalBusy || evalSuite.length === 0} onClick={() => void runEvaluations()}>{t('skills.evals_run') ?? 'Run evaluations'}</Button>
+                        <Button size="sm" kind="secondary" disabled={evalBusy || !canWrite} onClick={() => void saveEvalSuite()}>{t('skills.evals_save') ?? 'Save suite'}</Button>
+                        <Button size="sm" disabled={evalBusy || evalSuite.length === 0 || !canWrite} onClick={() => void runEvaluations()}>{t('skills.evals_run') ?? 'Run evaluations'}</Button>
                       </div>
                     </div>
                     {evalSuite.length === 0 ? (
@@ -944,7 +959,7 @@ export default function Skills() {
                                 value={c.name}
                                 onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEvalSuite(evalSuite.map((x, j) => j === i ? { ...x, name: e.target.value } : x))}
                               />
-                              <Button size="sm" kind="ghost" hasIconOnly iconDescription={t('action.delete') ?? 'Delete'} disabled={evalBusy} onClick={() => setEvalSuite(evalSuite.filter((_, j) => j !== i))}>
+                              <Button size="sm" kind="ghost" hasIconOnly iconDescription={t('action.delete') ?? 'Delete'} disabled={evalBusy || !canWrite} onClick={() => setEvalSuite(evalSuite.filter((_, j) => j !== i))}>
                                 <TrashCan size={16} />
                               </Button>
                             </div>

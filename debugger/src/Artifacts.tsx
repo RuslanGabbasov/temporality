@@ -188,13 +188,19 @@ export default function Artifacts({ project }: { project?: string }) {
   // Fragment reviews are written by anyone who can edit documents (writer+):
   // the review conversation is not an admin duty.
   const [canAnnotate, setCanAnnotate] = useState(false)
+  // The same writer+ bar, semantic twin for the edit affordances: the kernel
+  // gates every artifact write (PUT, revision, submit, deprecate, decisions)
+  // at RoleWriter and the delete at RoleOperator, so a read-mode user must
+  // not even see those buttons.
+  const [canWrite, setCanWrite] = useState(false)
   const [myUserID, setMyUserID] = useState('')
   useEffect(() => {
     void whoami().then((identity) => {
       setOperator(canReconcile(identity.role))
       setCanAnnotate(['writer', 'operator', 'admin'].includes(identity.role))
+      setCanWrite(['writer', 'operator', 'admin'].includes(identity.role))
       setMyUserID(identity.user_id || identity.subject || '')
-    }).catch(() => { setOperator(false); setCanAnnotate(false); setMyUserID('') })
+    }).catch(() => { setOperator(false); setCanAnnotate(false); setCanWrite(false); setMyUserID('') })
   }, [])
   const saveTags = async (artifact: Artifact, tags: string[]) => {
     setTagsBusy(true)
@@ -1287,7 +1293,7 @@ export default function Artifacts({ project }: { project?: string }) {
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
         <Heading>{t('artifacts.title') ?? 'Reference Artifacts'}</Heading>
-        <Button renderIcon={Add} onClick={startCreate}>{t('artifacts.new') ?? 'New Artifact'}</Button>
+        {canWrite && <Button renderIcon={Add} onClick={startCreate}>{t('artifacts.new') ?? 'New Artifact'}</Button>}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 360px) 1fr', gap: '1rem', alignItems: 'start' }}>
@@ -1781,7 +1787,7 @@ export default function Artifacts({ project }: { project?: string }) {
                 						</p>
                 					</div>
                 					<Stack orientation="horizontal" gap={2} style={{ flexShrink: 0 }}>
-						{(reviewable || (revisionOpen && revisionEditable)) && (
+                			{(canWrite && (reviewable || (revisionOpen && revisionEditable))) && (
 							<div data-learn="artifact.approval.rules">
 								<Button size="sm" onClick={() => {
 									setSubmitReviewerTokens([])
@@ -1795,8 +1801,9 @@ export default function Artifacts({ project }: { project?: string }) {
 						)}
 						{/* The pencil edits the ATTRIBUTES (title, description, kind,
 						    storage, saga) in a dialog, like every other entity — the
-						    body has its own editor on the Document tab. */}
-						<Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('artifacts.edit_attributes') ?? 'Атрибуты'} tooltipPosition="bottom" onClick={() => { openSettings(selected); setSettingsOpen(true) }} />
+						    body has its own editor on the Document tab. Writer+ only:
+						    the PUT behind it 403s a reader. */}
+						{canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('artifacts.edit_attributes') ?? 'Атрибуты'} tooltipPosition="bottom" onClick={() => { openSettings(selected); setSettingsOpen(true) }} />}
 						{/* Artifact-global destructive pair, pushed apart from the
 						    everyday submit button: the archive box retires the
 						    WHOLE artifact (not a version), the trash deletes it. */}
@@ -1805,7 +1812,7 @@ export default function Artifacts({ project }: { project?: string }) {
 						    in-review artifact both belong in the archive as much as an
 						    approved one — only the already-archived state swaps the
 						    button for «Вернуть в работу» below. */}
-						{selected.status !== 'deprecated' && (
+						{canWrite && selected.status !== 'deprecated' && (
 							<Button
 								size="sm"
 								kind="ghost"
@@ -1816,10 +1823,10 @@ export default function Artifacts({ project }: { project?: string }) {
 								onClick={() => void deprecate(selected)}
 							/>
 						)}
-						{selected.status === 'deprecated' && (
+						{canWrite && selected.status === 'deprecated' && (
 							<Button size="sm" kind="ghost" renderIcon={Restart} onClick={() => void revive(selected)}>{t('artifacts.revive') ?? 'Вернуть в работу'}</Button>
 						)}
-                						<Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void remove(selected)} />
+						{operator && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void remove(selected)} />}
                 					</Stack>
                 				</div>
 
@@ -1935,30 +1942,30 @@ export default function Artifacts({ project }: { project?: string }) {
                                 v{r.artifact_version} · {fmtTime(r.requested_at)}
                               </span>
                             </div>
-                            {r.status === 'open' && (
-                              <Stack orientation="horizontal" gap={2}>
-                                <Button size="sm" renderIcon={CheckmarkOutline} disabled={busy} onClick={() => void decide(r, true)}>{t('artifacts.approve') ?? 'Approve'}</Button>
-                                <Button size="sm" kind="danger" renderIcon={CloseOutline} disabled={busy} onClick={() => void decide(r, false)}>{t('artifacts.reject') ?? 'Reject'}</Button>
-                              </Stack>
-                            )}
+	                            {r.status === 'open' && canWrite && (
+	                              <Stack orientation="horizontal" gap={2}>
+	                                <Button size="sm" renderIcon={CheckmarkOutline} disabled={busy} onClick={() => void decide(r, true)}>{t('artifacts.approve') ?? 'Approve'}</Button>
+	                                <Button size="sm" kind="danger" renderIcon={CloseOutline} disabled={busy} onClick={() => void decide(r, false)}>{t('artifacts.reject') ?? 'Reject'}</Button>
+	                              </Stack>
+	                            )}
                           </div>
                           {/* The closing rule is a live knob of an open round:
                               switching can close it retroactively (any + an
                               approve already cast). */}
-                          {r.status === 'open' ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
-                              <span style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)' }}>{t('artifacts.review_mode_label') ?? 'Режим'}:</span>
-                              {(['all', 'any'] as const).map((mode) => (
-                                <button
-                                  key={mode}
-                                  type="button"
-                                  disabled={roundBusy}
-                                  onClick={() => void flipRoundMode(r, mode)}
-                                  style={{ background: r.mode === mode ? 'var(--tm-teal)' : 'transparent', border: '1px solid var(--tm-border)', borderRadius: 999, padding: '0.12rem 0.6rem', cursor: r.mode === mode ? 'default' : 'pointer', color: r.mode === mode ? '#fff' : 'var(--tm-text-2)', fontSize: '0.72rem' }}
-                                >{mode === 'all' ? (t('artifacts.inbox_mode_all') ?? 'все рецензенты') : (t('artifacts.inbox_mode_any') ?? 'любой рецензент')}</button>
-                              ))}
-                            </div>
-                          ) : (
+	                          {r.status === 'open' ? (
+	                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
+	                              <span style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)' }}>{t('artifacts.review_mode_label') ?? 'Режим'}:</span>
+	                              {(['all', 'any'] as const).map((mode) => (
+	                                <button
+	                                  key={mode}
+	                                  type="button"
+	                                  disabled={roundBusy || !canWrite}
+	                                  onClick={() => void flipRoundMode(r, mode)}
+	                                  style={{ background: r.mode === mode ? 'var(--tm-teal)' : 'transparent', border: '1px solid var(--tm-border)', borderRadius: 999, padding: '0.12rem 0.6rem', cursor: r.mode === mode || !canWrite ? 'default' : 'pointer', color: r.mode === mode ? '#fff' : 'var(--tm-text-2)', fontSize: '0.72rem' }}
+	                                >{mode === 'all' ? (t('artifacts.inbox_mode_all') ?? 'все рецензенты') : (t('artifacts.inbox_mode_any') ?? 'любой рецензент')}</button>
+	                              ))}
+	                            </div>
+	                          ) : (
                             <p style={{ fontSize: '0.78rem', color: 'var(--tm-text-2)', marginTop: '0.4rem' }}>
                               {t('artifacts.review_mode_label') ?? 'Режим'}: {r.mode === 'all' ? (t('artifacts.inbox_mode_all') ?? 'все рецензенты') : (t('artifacts.inbox_mode_any') ?? 'любой рецензент')}
                             </p>
@@ -1973,9 +1980,9 @@ export default function Artifacts({ project }: { project?: string }) {
                           {r.status === 'open' && decidedLabel(r) && (
                             <p style={{ fontSize: '0.75rem', color: 'var(--tm-teal, #7aa2f7)', marginTop: '0.4rem' }}>{decidedLabel(r)}</p>
                           )}
-                          {r.status === 'open' && (
-                            <div style={{ marginTop: '0.5rem' }}>
-                              {roundManage?.reviewID === r.id ? (
+	                          {r.status === 'open' && canWrite && (
+	                            <div style={{ marginTop: '0.5rem' }}>
+	                              {roundManage?.reviewID === r.id ? (
                                 <div style={{ border: '1px solid var(--tm-border)', borderRadius: '8px', padding: '0.5rem 0.6rem' }}>
                                   {roundManage.kind === 'add' ? (
                                     <>
@@ -2041,9 +2048,9 @@ export default function Artifacts({ project }: { project?: string }) {
                           placeholder={t('artifacts.decision_comment_placeholder') ?? 'Shown to the requesting agent in the resolution event'}
                         />
                       )}
-                      {annotationsForVersion.length > 0 && selected.status !== 'in_review' && (
-                        <div>
-                          <Button size="sm" kind="secondary" disabled={busy} onClick={() => {
+	                      {canWrite && annotationsForVersion.length > 0 && selected.status !== 'in_review' && (
+	                        <div>
+	                          <Button size="sm" kind="secondary" disabled={busy} onClick={() => {
                             setRevisionAgentID('')
                             setRevisionAgents([])
                             setRevisionAgentsBusy(true)
@@ -2130,15 +2137,15 @@ export default function Artifacts({ project }: { project?: string }) {
                         <span style={{ width: '1px', height: '1.4rem', background: 'var(--tm-border)', margin: '0 0.2rem' }} />
                       </>
                     )}
-                    					{!bodyEditing && (
-                    						<Button
-                    							size="sm"
-                    							kind="secondary"
-                    							renderIcon={Edit}
-                    							disabled={selected.provider === 'url' || (selected.status ?? '') === 'in_review' || revisionInReview || selected.status === 'deprecated'}
-                    							title={selected.provider === 'url' ? (t('artifacts.edit_locked_url') ?? 'The body lives in the external system') : ((selected.status ?? '') === 'in_review' || revisionInReview) ? (t('artifacts.edit_locked_review') ?? 'Locked while a review is open') : selected.status === 'deprecated' ? (t('artifacts.deprecated_locked') ?? 'Устаревший документ — верните в работу, чтобы править') : undefined}
-                    							onClick={() => void startEdit(selected)}
-						>{editLabel(selected.status, revisionOpen && revisionEditable)}</Button>
+					{canWrite && !bodyEditing && (
+						<Button
+							size="sm"
+							kind="secondary"
+							renderIcon={Edit}
+							disabled={selected.provider === 'url' || (selected.status ?? '') === 'in_review' || revisionInReview || selected.status === 'deprecated'}
+							title={selected.provider === 'url' ? (t('artifacts.edit_locked_url') ?? 'The body lives in the external system') : ((selected.status ?? '') === 'in_review' || revisionInReview) ? (t('artifacts.edit_locked_review') ?? 'Locked while a review is open') : selected.status === 'deprecated' ? (t('artifacts.deprecated_locked') ?? 'Устаревший документ — верните в работу, чтобы править') : undefined}
+							onClick={() => void startEdit(selected)}
+					>{editLabel(selected.status, revisionOpen && revisionEditable)}</Button>
 					)}
 					                    {selected.provider !== 'url' && (
                     						<Button
@@ -2347,9 +2354,9 @@ export default function Artifacts({ project }: { project?: string }) {
                       {/* The decision rides the document: an approver reads the
                           text and settles the round without leaving the tab —
                           the full round cards live in the review tab. */}
-                      {openReview && (
-                        <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--tm-border)', paddingTop: '0.6rem', display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                          <strong style={{ fontSize: '0.8rem' }}>{t('artifacts.decision_here') ?? 'Ваше решение по этой версии:'}</strong>
+	                      {openReview && canWrite && (
+	                        <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--tm-border)', paddingTop: '0.6rem', display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
+	                          <strong style={{ fontSize: '0.8rem' }}>{t('artifacts.decision_here') ?? 'Ваше решение по этой версии:'}</strong>
                           <Button size="sm" renderIcon={CheckmarkOutline} disabled={busy} onClick={() => void decideOpenRound(true)}>{t('artifacts.approve') ?? 'Approve'}</Button>
                           <Button size="sm" kind="danger" renderIcon={CloseOutline} disabled={busy} onClick={() => void decideOpenRound(false)}>{t('artifacts.reject') ?? 'Reject'}</Button>
                           <span style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)' }}>{t('artifacts.decision_in_review_tab') ?? 'раунды и замечания — в табе «Согласование»'}</span>

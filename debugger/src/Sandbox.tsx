@@ -18,6 +18,7 @@ import {
 import PageLoading from './PageLoading'
 import { Add, TrashCan, Renew, Edit, Download, MagicWand } from '@carbon/icons-react'
 import { workspaceApi, type SandboxProfile } from './workspaceApi'
+import { whoami } from './kernelApi'
 import {
   emptySandboxProfileForm as emptyForm,
   prefilledDockerfile,
@@ -53,6 +54,16 @@ export default function Sandbox({ project }: { project?: string }) {
   // /enabled endpoint after the save (the profile PUT never carries it).
   const [formEnabled, setFormEnabled] = useState(true)
   const [filter, setFilter] = useState('')
+  // Role gates mirror the kernel: profile create/update/build/pull/delete are
+  // RoleWriter, the enable switch is RoleAdmin. Fail-closed until whoami.
+  const [canWrite, setCanWrite] = useState(false)
+  const [canAdmin, setCanAdmin] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => {
+      setCanWrite(['writer', 'operator', 'admin'].includes(identity.role))
+      setCanAdmin(identity.role === 'admin')
+    }).catch(() => { setCanWrite(false); setCanAdmin(false) })
+  }, [])
   const [building, setBuilding] = useState('')
   const buildTracker = useSandboxBuild()
   const [editing, setEditing] = useState<SandboxProfile | null>(null)
@@ -340,8 +351,8 @@ export default function Sandbox({ project }: { project?: string }) {
           <Heading>{t('sandbox.title')}</Heading>
           <p style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem', marginTop: '0.25rem' }}>{t('sandbox.subtitle')}</p>
         </div>
-        <Button size="sm" kind="secondary" renderIcon={MagicWand} onClick={() => { setWizardText(''); setWizardError(''); setWizardOpen(true) }}>{t('sandbox.wizard_button') ?? 'From description'}</Button>
-        <Button size="sm" onClick={() => { setRecipeMode('base'); setDockerfileCheck('empty'); setDockerfileError(''); setShowForm(true) }} renderIcon={Add}>{t('sandbox.add_custom')}</Button>
+        {canWrite && <Button size="sm" kind="secondary" renderIcon={MagicWand} onClick={() => { setWizardText(''); setWizardError(''); setWizardOpen(true) }}>{t('sandbox.wizard_button') ?? 'From description'}</Button>}
+        {canWrite && <Button size="sm" onClick={() => { setRecipeMode('base'); setDockerfileCheck('empty'); setDockerfileError(''); setShowForm(true) }} renderIcon={Add}>{t('sandbox.add_custom')}</Button>}
       </div>
       <div style={{ position: 'sticky', top: '3rem', background: 'var(--tm-bg)', zIndex: 1, paddingBottom: '0.5rem', marginBottom: '0.5rem', maxWidth: '420px' }}>
         <ListFilter value={filter} onChange={setFilter} placeholder={t('sandbox.filter')} />
@@ -360,13 +371,13 @@ export default function Sandbox({ project }: { project?: string }) {
                   <p style={{ color: 'var(--tm-text-2)', fontSize: '0.8rem', marginTop: '0.25rem' }}>{p.description}</p>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexShrink: 0 }}>
-                  <Button size="sm" kind="ghost" renderIcon={Edit} onClick={() => startEdit(p)}>{t('sandbox.edit')}</Button>
-                  {(p.builtin || p.base || p.dockerfile_override) && (
+                  {canWrite && <Button size="sm" kind="ghost" renderIcon={Edit} onClick={() => startEdit(p)}>{t('sandbox.edit')}</Button>}
+                  {canWrite && (p.builtin || p.base || p.dockerfile_override) && (
                     <Button size="sm" kind="secondary" renderIcon={Renew} disabled={building === p.id} onClick={() => void build(p)}>
                       {building === p.id ? t('sandbox.building') : p.image ? t('sandbox.rebuild') : t('sandbox.build')}
                     </Button>
                   )}
-                  {!p.builtin && !p.base && !p.dockerfile_override && (
+                  {canWrite && !p.builtin && !p.base && !p.dockerfile_override && (
                     <Button
                       size="sm"
                       kind="secondary"
@@ -379,7 +390,7 @@ export default function Sandbox({ project }: { project?: string }) {
                     </Button>
                   )}
                   {!p.builtin && !p.base && (
-                    <Button size="sm" kind="danger--ghost" renderIcon={TrashCan} onClick={() => void remove(p)}>{t('action.delete')}</Button>
+                    <Button size="sm" kind="danger--ghost" renderIcon={TrashCan} disabled={!canWrite} onClick={() => { if (canWrite) void remove(p) }}>{t('action.delete')}</Button>
                   )}
                   <Button size="sm" kind="ghost" onClick={() => void openHistory(p)}>{t('sandbox.history') ?? 'History'}</Button>
                 </div>
@@ -400,7 +411,7 @@ export default function Sandbox({ project }: { project?: string }) {
                 {/* The uniform switch rides at the right end of the tag row:
                     bottom-right of the card, clear of the action buttons. */}
                 <span style={{ marginLeft: 'auto' }} title={t('sandbox.enabled_hint') ?? 'Disabled profiles fail runs that reference them'}>
-                  <Toggle id={`sandbox-enabled-${p.id}`} labelText="" hideLabel aria-label={t('sandbox.enabled_hint') ?? 'Toggle profile'} toggled={p.enabled !== false} onToggle={() => void toggleSandboxEnabled(p)} size="sm" />
+                  <Toggle id={`sandbox-enabled-${p.id}`} labelText="" hideLabel aria-label={t('sandbox.enabled_hint') ?? 'Toggle profile'} toggled={p.enabled !== false} disabled={!canAdmin} onToggle={() => void toggleSandboxEnabled(p)} size="sm" />
                 </span>
               </div>
               {p.image && <p style={{ color: 'var(--tm-text-3)', fontSize: '0.7rem', marginTop: '0.35rem', wordBreak: 'break-all' }}>{p.image}</p>}

@@ -3,6 +3,7 @@ import { Button, Select, SelectItem, TextInput, InlineNotification, Heading } fr
 import { Save, Renew } from '@carbon/icons-react'
 import PageLoading from './PageLoading'
 import { workspaceApi, type Provider, type SupervisorSettings } from './workspaceApi'
+import { whoami } from './kernelApi'
 import { useT } from './i18n'
 
 function message(error: unknown) { return error instanceof Error ? error.message : 'Request failed' }
@@ -25,6 +26,11 @@ export default function SupervisorModel() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  // Judge model, HAB coefficients and the loop cadence PUT
+  // /v1/workspace/supervisor — operator-level; readers browse read-only.
+  const [identity, setIdentity] = useState<{ role: string } | null>(null)
+  useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
+  const canOperator = identity !== null && ['operator', 'admin'].includes(identity.role ?? '')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -98,7 +104,7 @@ export default function SupervisorModel() {
             model that supervises — judging, knowledge conflicts, area
             summaries. Empty = judge off. */}
         <section style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-          <Select id="supervisor-judge-model" labelText={t('quality.judge_model') ?? 'Judge model'} value={judgeDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setJudgeDraft(e.target.value)}>
+          <Select id="supervisor-judge-model" labelText={t('quality.judge_model') ?? 'Judge model'} value={judgeDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setJudgeDraft(e.target.value)} disabled={!canOperator}>
             <SelectItem value="" text={t('quality.model_off_judge') ?? '— off —'} />
             {providers.flatMap((p) => (p.models ?? []).map((m) => (
               <SelectItem key={`j/${p.id}/${m}`} value={m} text={`${m} · ${p.name}`} />
@@ -111,9 +117,9 @@ export default function SupervisorModel() {
           <div style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.35rem' }}>{t('quality.hab_title') ?? 'Human Attention Budget (estimates)'}</div>
           <p style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)', margin: '0 0 0.5rem' }}>{t('quality.hab_hint') ?? ''}</p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(9rem, 1fr))', gap: '0.6rem' }}>
-            <TextInput id="hab-approval" labelText={t('quality.hab_approval') ?? 'Approval, sec'} value={String(habDraft.approval)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setHabDraft({ ...habDraft, approval: Number(e.target.value) })} />
-            <TextInput id="hab-answer" labelText={t('quality.hab_answer') ?? 'Answer base, sec'} value={String(habDraft.answerBase)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setHabDraft({ ...habDraft, answerBase: Number(e.target.value) })} />
-            <TextInput id="hab-wpm" labelText={t('quality.hab_wpm') ?? 'Reading, wpm'} value={String(habDraft.readingWpm)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setHabDraft({ ...habDraft, readingWpm: Number(e.target.value) })} />
+            <TextInput id="hab-approval" labelText={t('quality.hab_approval') ?? 'Approval, sec'} value={String(habDraft.approval)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setHabDraft({ ...habDraft, approval: Number(e.target.value) })} disabled={!canOperator} />
+            <TextInput id="hab-answer" labelText={t('quality.hab_answer') ?? 'Answer base, sec'} value={String(habDraft.answerBase)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setHabDraft({ ...habDraft, answerBase: Number(e.target.value) })} disabled={!canOperator} />
+            <TextInput id="hab-wpm" labelText={t('quality.hab_wpm') ?? 'Reading, wpm'} value={String(habDraft.readingWpm)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setHabDraft({ ...habDraft, readingWpm: Number(e.target.value) })} disabled={!canOperator} />
           </div>
         </section>
 
@@ -130,6 +136,7 @@ export default function SupervisorModel() {
             placeholder={t('quality.interval_placeholder') ?? '300'}
             value={intervalDraft}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) => setIntervalDraft(e.target.value.replace(/[^0-9]/g, ''))}
+            disabled={!canOperator}
           />
         </section>
       </div>
@@ -159,7 +166,7 @@ export default function SupervisorModel() {
       </section>
 
       <div className="form-actions" style={{ maxWidth: '72rem' }}>
-        <Button renderIcon={Save} disabled={busy || !supervisor} onClick={() => void save()}>
+        <Button renderIcon={Save} disabled={busy || !canOperator || !supervisor} onClick={() => void save()}>
           {busy ? (t('common.saving') ?? 'Saving…') : (t('action.save') ?? 'Save')}
         </Button>
         <Button kind="secondary" renderIcon={Renew} disabled={busy} onClick={() => void load()}>{t('action.refresh') ?? 'Refresh'}</Button>

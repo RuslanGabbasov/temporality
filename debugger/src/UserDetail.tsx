@@ -5,6 +5,7 @@ import { formatDuration } from './eventSummary'
 import { fmtCost, fmtNum } from './format'
 import { runStatusLabel } from './eventPresentation'
 import { workspaceApi, type UserFact, type UserMetricsRow, type UserStats, type UserSagaStat } from './workspaceApi'
+import { whoami } from './kernelApi'
 
 // The expanded Users-tab row (docs/system-dashboard.md): the per-period
 // dossier of one person — runs and their model spend, sagas and knowledge
@@ -154,6 +155,13 @@ export function UserDetailPanel({ row }: { row: UserMetricsRow }) {
       setStatsError(failure instanceof Error ? failure.message : 'Request failed')
     }
   }, [row.id])
+
+  // Facts are written by writer+ (POST/DELETE users/{id}/facts are RoleWriter
+  // on the kernel) — a read-mode user sees the list read-only.
+  const [canWriteFacts, setCanWriteFacts] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => setCanWriteFacts(['writer', 'operator', 'admin'].includes(identity.role))).catch(() => setCanWriteFacts(false))
+  }, [])
 
   const runs = stats?.runs
   const sagas: UserSagaStat[] = stats?.sagas ?? []
@@ -442,25 +450,29 @@ export function UserDetailPanel({ row }: { row: UserMetricsRow }) {
                   {fact.fact}
                   {fact.origin === 'agent' && <span style={{ color: 'var(--tm-text-3)', fontSize: '0.68rem' }}> · {t('dashboard.users_facts_from_dialog')}</span>}
                 </span>
-                <button
-                  onClick={() => void removeFact(fact.id)}
-                  title={t('dashboard.users_facts_delete')}
-                  style={{ background: 'none', border: 'none', color: 'var(--tm-text-3)', cursor: 'pointer', lineHeight: 1 }}
-                >✕</button>
+                {canWriteFacts && (
+                  <button
+                    onClick={() => void removeFact(fact.id)}
+                    title={t('dashboard.users_facts_delete')}
+                    style={{ background: 'none', border: 'none', color: 'var(--tm-text-3)', cursor: 'pointer', lineHeight: 1 }}
+                  >✕</button>
+                )}
               </div>
             ))}
           </div>
         )}
-        <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.3rem' }}>
-          <input
-            value={draftFact}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDraftFact(e.target.value)}
-            onKeyDown={(e: React.KeyboardEvent) => { if (e.key === 'Enter') void addFact() }}
-            placeholder={t('dashboard.users_facts_placeholder')}
-            style={{ flex: 1, maxWidth: '28rem', background: 'var(--tm-surface)', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-text)', padding: '0.25rem 0.5rem', fontSize: '0.78rem' }}
-          />
-          <Button size="sm" kind="ghost" disabled={!draftFact.trim()} onClick={() => void addFact()}>{t('dashboard.users_facts_add')}</Button>
-        </div>
+        {canWriteFacts && (
+          <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.3rem' }}>
+            <input
+              value={draftFact}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDraftFact(e.target.value)}
+              onKeyDown={(e: React.KeyboardEvent) => { if (e.key === 'Enter') void addFact() }}
+              placeholder={t('dashboard.users_facts_placeholder')}
+              style={{ flex: 1, maxWidth: '28rem', background: 'var(--tm-surface)', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-text)', padding: '0.25rem 0.5rem', fontSize: '0.78rem' }}
+            />
+            <Button size="sm" kind="ghost" disabled={!draftFact.trim()} onClick={() => void addFact()}>{t('dashboard.users_facts_add')}</Button>
+          </div>
+        )}
       </section>
 
       {/* The row's identity, echoed for context while scrolled deep into the dossier. */}

@@ -12,6 +12,17 @@ import { workspaceApi } from './workspaceApi'
 // card must show the revision's body by default and the approve/reject
 // buttons without a hunt.
 
+vi.mock('./kernelApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./kernelApi')>()
+  return {
+    ...actual,
+    // Writer principal: the decision buttons are writer+ (the kernel gates
+    // them at RoleWriter), an unmocked whoami would hide them and the
+    // regression below would not render what it pins.
+    whoami: vi.fn(async () => ({ subject: 'me', role: 'writer', projects: ['*'], auth_enabled: false, user_id: 'me' })),
+  }
+})
+
 vi.mock('./workspaceApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./workspaceApi')>()
   const artifact = {

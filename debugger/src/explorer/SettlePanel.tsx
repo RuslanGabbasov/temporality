@@ -62,10 +62,13 @@ export default function SettlePanel({ project, onRevision }: { project: string; 
   const [done, setDone] = useState('')
   const [actorID, setActorID] = useState('human-requester')
   const [visibleCount, setVisibleCount] = useState(RENDER_STEP)
-
+  // Bulk verdicts POST /v1/observations/knowledge/bulk — operator-gated;
+  // lower roles browse the backlog read-only.
+  const [canDecide, setCanDecide] = useState(false)
   useEffect(() => {
     void whoami().then((identity) => {
       if (identity.user_id || identity.subject) setActorID(identity.user_id || identity.subject)
+      setCanDecide(['operator', 'admin'].includes(identity.role ?? ''))
     }).catch(() => { /* the fallback actor id works — the gate still enforces rights */ })
   }, [])
 
@@ -237,12 +240,16 @@ export default function SettlePanel({ project, onRevision }: { project: string; 
           style={{ flex: 1, minWidth: '16rem' }}
           disabled={busy}
         />
-        <Button size="sm" kind="primary" disabled={busy || selected.size === 0} onClick={() => void apply('confirm')}>
-          {busy ? `${t('explorer.settle_working') ?? 'Работаю…'} ${busyProgress}` : (t('explorer.settle_confirm') ?? 'Подтвердить выбранное')}
-        </Button>
-        <Button size="sm" kind="danger--primary" disabled={busy || selected.size === 0} onClick={() => void apply('invalidate')}>
-          {busy ? '' : (t('explorer.settle_invalidate') ?? 'Инвалидировать выбранное')}
-        </Button>
+        {canDecide && (
+          <Button size="sm" kind="primary" disabled={busy || selected.size === 0} onClick={() => void apply('confirm')}>
+            {busy ? `${t('explorer.settle_working') ?? 'Работаю…'} ${busyProgress}` : (t('explorer.settle_confirm') ?? 'Подтвердить выбранное')}
+          </Button>
+        )}
+        {canDecide && (
+          <Button size="sm" kind="danger--primary" disabled={busy || selected.size === 0} onClick={() => void apply('invalidate')}>
+            {busy ? '' : (t('explorer.settle_invalidate') ?? 'Инвалидировать выбранное')}
+          </Button>
+        )}
         <span style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)' }}>
           {t('explorer.settle_hint') ?? 'Подтверждение возвращает знание в подсказки и сбрасывает часы старения; инвалидация убирает навсегда.'}
         </span>

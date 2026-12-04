@@ -17,6 +17,7 @@ import {
 import PageLoading from './PageLoading'
 import { Add, Edit, TrashCan } from '@carbon/icons-react'
 import { workspaceApi, type Secret } from './workspaceApi'
+import { whoami } from './kernelApi'
 import { useT } from './i18n'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
@@ -39,6 +40,14 @@ export default function Secrets() {
   const [editing, setEditing] = useState<Secret | null>(null)
   const [form, setForm] = useState<SecretForm>({})
   const [filter, setFilter] = useState('')
+  // Secret create/edit/value is writer-level; delete is operator and the
+  // enabled switch is admin-only server-side.
+  const [identity, setIdentity] = useState<{ role: string } | null>(null)
+  useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
+  const role = identity?.role ?? ''
+  const canAdmin = identity !== null && role === 'admin'
+  const canOperator = identity !== null && ['operator', 'admin'].includes(role)
+  const canWrite = identity !== null && ['writer', 'operator', 'admin'].includes(role)
 
   const visibleSecrets = secrets.filter((s) => matchesFilter(filter, s.name, s.id, s.description))
 
@@ -138,7 +147,7 @@ export default function Secrets() {
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
         <Heading>{t('secrets.title') ?? 'Secrets'}</Heading>
-        <Button renderIcon={Add} onClick={startCreate}>{t('secrets.new_secret') ?? 'New Secret'}</Button>
+        {canWrite && <Button renderIcon={Add} onClick={startCreate}>{t('secrets.new_secret') ?? 'New Secret'}</Button>}
       </div>
       <div style={{ position: 'sticky', top: '3rem', background: 'var(--tm-bg)', zIndex: 1, paddingBottom: '0.5rem', marginBottom: '0.5rem', maxWidth: '420px' }}>
         <ListFilter value={filter} onChange={setFilter} placeholder={t('secrets.filter_placeholder') ?? 'Filter secrets…'} />
@@ -179,14 +188,14 @@ export default function Secrets() {
                   </p>
                 </div>
                 <Stack orientation="horizontal" gap={1}>
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={() => startEdit(s)} />
-                  <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={() => void remove(s)} />
+                  {canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={() => startEdit(s)} />}
+                  {canOperator && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={() => void remove(s)} />}
                 </Stack>
               </div>
               {/* The uniform switch, bottom-right of the mini-card: a disabled
                   secret stops resolving — runs degrade without it. */}
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.5rem', paddingTop: '0.4rem', borderTop: '1px solid var(--tm-border)' }} title={t('secrets.enabled_hint') ?? 'Disabled secrets stop resolving'}>
-                <Toggle id={`secret-enabled-${s.id}`} labelText="" hideLabel aria-label={t('secrets.enabled_hint') ?? 'Toggle secret'} toggled={s.enabled !== false} onToggle={() => void toggleSecretEnabled(s)} size="sm" />
+                <Toggle id={`secret-enabled-${s.id}`} labelText="" hideLabel aria-label={t('secrets.enabled_hint') ?? 'Toggle secret'} toggled={s.enabled !== false} onToggle={() => void toggleSecretEnabled(s)} disabled={!canAdmin} size="sm" />
               </div>
             </Tile>
           </Column>

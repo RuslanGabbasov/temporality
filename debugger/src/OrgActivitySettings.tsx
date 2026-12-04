@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Button, InlineNotification, Tag, Toggle } from '@carbon/react'
 import PageLoading from './PageLoading'
 import { orgApi, type OrgActivitySettings, type OrgSettingSource } from './orgApi'
+import { whoami } from './kernelApi'
 import { useI18n, useT } from './i18n'
 import type { OrgUnitsState } from './orgUnits'
 
@@ -167,10 +168,12 @@ function OriginBadge({ source, org }: { source?: OrgSettingSource; org: OrgUnits
   )
 }
 
-function SettingsRow({ item, org, busy, onSave, onInherit }: {
+function SettingsRow({ item, org, busy, locked, onSave, onInherit }: {
   item: SettingItem
   org: OrgUnitsState
   busy: boolean
+  // PUT/DELETE activity-settings are operator-gated; readers browse read-only.
+  locked?: boolean
   onSave: (key: string, value: string) => void
   onInherit: (key: string) => void
 }) {
@@ -183,7 +186,7 @@ function SettingsRow({ item, org, busy, onSave, onInherit }: {
   const label = t(LABEL_KEYS[item.key]) ?? item.key
 
   const commit = () => {
-    if (!changed || busy) return
+    if (!changed || busy || locked) return
     onSave(item.key, draft.trim())
   }
 
@@ -200,7 +203,7 @@ function SettingsRow({ item, org, busy, onSave, onInherit }: {
             toggled={boolValue}
             onToggle={(checked: boolean) => onSave(item.key, checked ? 'true' : 'false')}
             size="sm"
-            disabled={busy}
+            disabled={busy || locked}
           />
         </span>
       )}
@@ -210,7 +213,7 @@ function SettingsRow({ item, org, busy, onSave, onInherit }: {
           className="toolbar-search"
           style={{ width: 110 }}
           value={draft}
-          disabled={busy}
+          disabled={busy || locked}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => { if (e.key === 'Enter') commit() }}
@@ -219,7 +222,7 @@ function SettingsRow({ item, org, busy, onSave, onInherit }: {
       {item.kind === 'scope' && (
         <select
           value={draft}
-          disabled={busy}
+          disabled={busy || locked}
           className="toolbar-select"
           style={{ fontSize: '0.72rem', padding: '0.26rem 0.35rem', border: '1px solid var(--tm-border)', borderRadius: 'var(--tm-radius-sm)', background: 'var(--tm-surface)', color: 'var(--tm-text)' }}
           onChange={(e) => { setDraft(e.target.value); onSave(item.key, e.target.value) }}
@@ -234,14 +237,14 @@ function SettingsRow({ item, org, busy, onSave, onInherit }: {
           type="text"
           className="toolbar-search"
           value={draft}
-          disabled={busy}
+          disabled={busy || locked}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => { if (e.key === 'Enter') commit() }}
         />
       )}
       <OriginBadge source={item.source} org={org} />
-      {item.isLocal
+      {item.isLocal && !locked
         ? (
           <Button size="sm" kind="ghost" disabled={busy} onClick={() => onInherit(item.key)} title={t('orgops.inherit_hint')}>
             {busy ? '…' : t('orgops.inherit_btn')}
@@ -265,6 +268,11 @@ export default function OrgActivitySettingsPanel({ unitID, org }: {
   const [busy, setBusy] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [savingKey, setSavingKey] = useState('')
+  // Presets, per-key edits and inherit hit the activity-settings PUT/DELETE —
+  // operator-gated server-side.
+  const [identity, setIdentity] = useState<{ role: string } | null>(null)
+  useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
+  const canOperator = identity !== null && ['operator', 'admin'].includes(identity.role ?? '')
 
   const reload = useCallback(async () => {
     try {
@@ -338,7 +346,7 @@ export default function OrgActivitySettingsPanel({ unitID, org }: {
             <input
               type="checkbox"
               checked={preset === name}
-              disabled={busy}
+              disabled={busy || !canOperator}
               onChange={() => void applyValues(PRESET_VALUES[name])}
               title={t(PRESET_HINT_KEYS[name]) ?? undefined}
             />
@@ -373,6 +381,7 @@ export default function OrgActivitySettingsPanel({ unitID, org }: {
                 item={settingItem(data, key)}
                 org={org}
                 busy={savingKey === key}
+                locked={!canOperator}
                 onSave={(k, v) => void save(k, v)}
                 onInherit={(k) => void inherit(k)}
               />

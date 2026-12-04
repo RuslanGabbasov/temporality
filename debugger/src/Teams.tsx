@@ -14,6 +14,7 @@ import {
   Toggle,
 } from '@carbon/react'
 import PageLoading from './PageLoading'
+import { whoami } from './kernelApi'
 import { Add, Edit, TrashCan, Renew, Play, MagicWand } from '@carbon/icons-react'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
@@ -202,6 +203,17 @@ export default function Teams({ project }: { project: string }) {
   const [selected, setSelected] = useState<Team | null>(null)
   const [tab, setTab] = useState<TeamTab>('main')
   const [filter, setFilter] = useState('')
+  // Role gates mirror the kernel: team create/update/enable and version
+  // apply/reject are RoleWriter, delete is RoleOperator. Launch stays visible
+  // (the start-run endpoint authorizes per-operation). Fail-closed.
+  const [canWrite, setCanWrite] = useState(false)
+  const [canOperator, setCanOperator] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => {
+      setCanWrite(['writer', 'operator', 'admin'].includes(identity.role))
+      setCanOperator(['operator', 'admin'].includes(identity.role))
+    }).catch(() => { setCanWrite(false); setCanOperator(false) })
+  }, [])
   const [versions, setVersions] = useState<TeamVersion[]>([])
   const [runs, setRuns] = useState<TeamRunRow[]>([])
   // Version telemetry (wave G) loads with the team; the detector proposal
@@ -529,8 +541,8 @@ export default function Teams({ project }: { project: string }) {
         <Heading>{t('teams.title') ?? 'Teams'}</Heading>
         <Stack orientation="horizontal" gap={3}>
           <Button kind="ghost" hasIconOnly renderIcon={Renew} iconDescription={t('action.refresh') ?? 'Refresh'} onClick={() => void load()} />
-          <Button kind="secondary" renderIcon={MagicWand} onClick={startWizard}>{t('teams.wizard_create') ?? 'Build a team'}</Button>
-          <Button renderIcon={Add} onClick={startCreate}>{t('teams.new_team') ?? 'New Team'}</Button>
+          {canWrite && <Button kind="secondary" renderIcon={MagicWand} onClick={startWizard}>{t('teams.wizard_create') ?? 'Build a team'}</Button>}
+          {canWrite && <Button renderIcon={Add} onClick={startCreate}>{t('teams.new_team') ?? 'New Team'}</Button>}
         </Stack>
       </div>
 
@@ -579,6 +591,7 @@ export default function Teams({ project }: { project: string }) {
                     hideLabel
                     aria-label={t('teams.enabled_hint') ?? 'Toggle team'}
                     toggled={team.enabled !== false}
+                    disabled={!canWrite}
                     onToggle={() => void toggleTeamEnabled(team)}
                     size="sm"
                   />
@@ -602,8 +615,8 @@ export default function Teams({ project }: { project: string }) {
                 </div>
                 <Stack orientation="horizontal" gap={1}>
                   <Button size="sm" renderIcon={Play} disabled={isDraft} onClick={() => setLaunchFor(selected)}>{t('teams.launch') ?? 'Launch'}</Button>
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('action.edit') ?? 'Edit'} onClick={() => startEdit(selected)} />
-                  <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void remove(selected)} />
+                  {canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('action.edit') ?? 'Edit'} onClick={() => startEdit(selected)} />}
+                  {canOperator && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void remove(selected)} />}
                 </Stack>
               </div>
 
@@ -646,10 +659,11 @@ export default function Teams({ project }: { project: string }) {
                     project={project}
                     detecting={detecting}
                     detectNote={detectNote}
-                    onDetect={() => void detectEvolution(selected)}
+                    onDetect={canWrite ? () => void detectEvolution(selected) : undefined}
                     t={t}
                     onApply={(version) => void applyVersion(selected, version)}
                     onReject={(version) => void rejectVersion(selected, version)}
+                    canDecide={canWrite}
                   />
                 )}
               </div>
@@ -962,17 +976,18 @@ function TeamRunsTab({ runs, project, t }: { runs: TeamRunRow[]; project: string
   )
 }
 
-function TeamEvolutionTab({ team, versions, metrics, project, detecting, detectNote, onDetect, t, onApply, onReject }: {
+function TeamEvolutionTab({ team, versions, metrics, project, detecting, detectNote, onDetect, t, onApply, onReject, canDecide }: {
   team: Team
   versions: TeamVersion[]
   metrics: TeamMetrics | null
   project: string
   detecting: boolean
   detectNote: string
-  onDetect: () => void
+  onDetect?: () => void
   t: Translate
   onApply: (version: string) => void
   onReject: (version: string) => void
+  canDecide?: boolean
 }) {
   const formatMS = (ms: number) => {
     if (ms <= 0) return '—'
@@ -1039,12 +1054,14 @@ function TeamEvolutionTab({ team, versions, metrics, project, detecting, detectN
       )}
 
       {/* Wave G detector: repeated rejections become a draft proposal */}
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-        <Button size="sm" kind="secondary" disabled={detecting || !project.trim()} onClick={onDetect}>
-          {detecting ? (t('teams.detecting') ?? 'Analyzing…') : (t('teams.detect') ?? 'Detect evolution')}
-        </Button>
-        {detectNote && <span style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)' }}>{detectNote}</span>}
-      </div>
+      {onDetect && (
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <Button size="sm" kind="secondary" disabled={detecting || !project.trim()} onClick={onDetect}>
+            {detecting ? (t('teams.detecting') ?? 'Analyzing…') : (t('teams.detect') ?? 'Detect evolution')}
+          </Button>
+          {detectNote && <span style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)' }}>{detectNote}</span>}
+        </div>
+      )}
 
       {versions.length === 0 ? (
         <p style={{ color: 'var(--tm-text-3)' }}>{t('teams.no_versions') ?? 'No versions recorded.'}</p>
@@ -1087,7 +1104,7 @@ function TeamEvolutionTab({ team, versions, metrics, project, detecting, detectN
                 />
               </div>
             )}
-            {isDraft && (
+            {isDraft && canDecide && (
               <Stack orientation="horizontal" gap={2} style={{ marginTop: '0.5rem' }}>
                 <Button size="sm" onClick={() => onApply(version.version)}>{t('teams.apply_version') ?? 'Apply'}</Button>
                 <Button size="sm" kind="danger--ghost" onClick={() => onReject(version.version)}>{t('teams.reject_version') ?? 'Reject'}</Button>

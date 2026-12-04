@@ -3,6 +3,7 @@ import { Button, Tag, InlineNotification } from '@carbon/react'
 import { ChevronRight } from '@carbon/icons-react'
 import PageLoading from './PageLoading'
 import { observationApi, type ObservationEvent } from './observationApi'
+import { whoami } from './kernelApi'
 import { workspaceApi, type SupervisorQueue, type SreRollup, type JudgeConfig, type SupervisorUsage } from './workspaceApi'
 import { useT } from './i18n'
 import { fmtCost, fmtNum } from './format'
@@ -337,6 +338,11 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
   const [acknowledged, setAcknowledged] = useState<Set<string>>(new Set())
   const [busyAck, setBusyAck] = useState('')
   const [busyCase, setBusyCase] = useState('')
+  // Verdict acks, conflict resolutions and bulk queue decisions are
+  // operator-gated server-side (observation API); readers browse read-only.
+  const [identity, setIdentity] = useState<{ role: string } | null>(null)
+  useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
+  const canOperator = identity !== null && ['operator', 'admin'].includes(identity.role ?? '')
   // Bulk mode (§7): the queue fills up, one-row buttons stop scaling.
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
@@ -989,7 +995,7 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
                             </div>
                           )}
                           <div style={{ marginTop: '0.35rem' }}>
-                            <Button
+                            {canOperator && <Button
                               size="sm"
                               kind="ghost"
                               disabled={busyAck === busyKey}
@@ -1013,7 +1019,7 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
                               }}
                             >
                               {busyAck === busyKey ? '…' : t('supervisor.action_skip') ?? 'Skip'}
-                            </Button>
+                            </Button>}
                           </div>
                         </div>
                       )
@@ -1068,7 +1074,7 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
                 </div>
               )
             })()}
-            {visibleClusters.length > 0 && (
+            {visibleClusters.length > 0 && canOperator && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.4rem', fontSize: '0.74rem' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer', color: 'var(--tm-text-3)' }}>
                   <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} />
@@ -1197,9 +1203,9 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
                                     : <span style={{ color: 'var(--tm-text-3)' }}>…</span>}
                               </div>
                               <div>
-                                <Button size="sm" kind="danger--ghost" disabled={busyCase === row.key || newMissing} onClick={() => void resolveConflict(row, 'invalidate_new')} title={newMissing ? invalidateMissingHint : (t('supervisor.action_invalidate_hint_new') ?? undefined)}>
+                                {canOperator && <Button size="sm" kind="danger--ghost" disabled={busyCase === row.key || newMissing} onClick={() => void resolveConflict(row, 'invalidate_new')} title={newMissing ? invalidateMissingHint : (t('supervisor.action_invalidate_hint_new') ?? undefined)}>
                                   {busyCase === row.key ? '…' : t('supervisor.action_invalidate') ?? 'Invalidate'}
-                                </Button>
+                                </Button>}
                               </div>
                             </div>
                             <div style={{ borderLeft: '2px solid var(--tm-border)', paddingLeft: '0.45rem', display: 'grid', gap: '0.3rem' }}>
@@ -1212,9 +1218,9 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
                                     : <span style={{ color: 'var(--tm-text-3)' }}>…</span>}
                               </div>
                               <div>
-                                <Button size="sm" kind="danger--ghost" disabled={busyCase === row.key || oldMissing} onClick={() => void resolveConflict(row, 'invalidate_old')} title={oldMissing ? invalidateMissingHint : (t('supervisor.action_invalidate_hint_old') ?? undefined)}>
+                                {canOperator && <Button size="sm" kind="danger--ghost" disabled={busyCase === row.key || oldMissing} onClick={() => void resolveConflict(row, 'invalidate_old')} title={oldMissing ? invalidateMissingHint : (t('supervisor.action_invalidate_hint_old') ?? undefined)}>
                                   {busyCase === row.key ? '…' : t('supervisor.action_invalidate') ?? 'Invalidate'}
-                                </Button>
+                                </Button>}
                               </div>
                             </div>
                           </div>
@@ -1227,7 +1233,7 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
                           {rowError?.key === row.key && (
                             <div style={{ marginTop: '0.3rem', fontSize: '0.72rem', color: 'var(--tm-danger)' }}>{rowError.text}</div>
                           )}
-                          {generalize?.rowKey === row.key ? (
+                          {generalize?.rowKey === row.key && canOperator ? (
                             <div style={{ marginTop: '0.35rem', display: 'grid', gap: '0.3rem' }}>
                               <textarea
                                 value={generalize.text}
@@ -1245,7 +1251,7 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
                                 </Button>
                               </div>
                             </div>
-                          ) : (
+                          ) : canOperator ? (
                             <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
                               <Button size="sm" kind="secondary" disabled={busyCase === row.key} onClick={() => void resolveConflict(row, 'keep_both')} title={t('supervisor.action_skip_hint') ?? undefined}>
                                 {busyCase === row.key ? '…' : t('supervisor.action_skip') ?? 'Skip'}
@@ -1264,12 +1270,12 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
                                 {t('supervisor.action_generalize') ?? 'Generalize…'}
                               </Button>
                             </div>
-                          )}
+                          ) : null}
                         </div>
                       )
                       })()}
                       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginTop: '0.35rem', flexWrap: 'wrap' }}>
-                        {isResolved ? null : (
+                        {isResolved ? null : (canOperator && (
                           <Button
                             size="sm"
                             kind="ghost"
@@ -1295,7 +1301,7 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
                           >
                             {t('supervisor.action_skip') ?? 'Skip'}
                           </Button>
-                        )}
+                        ))}
                         {row.caseID === 'skill_candidate' && row.skill && (
                           <Button size="sm" kind="primary" onClick={() => openSkillFromCase(row)}>
                             {t('supervisor.action_create_skill') ?? 'Create skill'}

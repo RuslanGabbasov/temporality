@@ -77,6 +77,7 @@ import { ImproveAgentDialog, ProposalDiffModal, DefinitionDiffView } from './Age
 import { useT } from './i18n'
 import { useOrgUnits, OrgUnitSelect, OrgBadge } from './orgUnits'
 import { formatDuration } from './eventSummary'
+import { whoami } from './kernelApi'
 
 function message(error: unknown) { return error instanceof Error ? error.message : 'Request failed' }
 
@@ -252,6 +253,22 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
 
   // Form state
   const [form, setForm] = useState<Partial<Agent>>({})
+
+  // Role gates mirror the kernel: agent create/update/enable and evolution
+  // writes (proposals, check-cases, observation) are RoleWriter, the delete
+  // is RoleOperator, the stand-to-stand transfer is RoleAdmin. Fail-closed:
+  // until whoami resolves the write affordances stay hidden (no-auth stands
+  // report admin, so nothing disappears there).
+  const [canWrite, setCanWrite] = useState(false)
+  const [canOperator, setCanOperator] = useState(false)
+  const [canAdmin, setCanAdmin] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => {
+      setCanWrite(['writer', 'operator', 'admin'].includes(identity.role))
+      setCanOperator(['operator', 'admin'].includes(identity.role))
+      setCanAdmin(identity.role === 'admin')
+    }).catch(() => { setCanWrite(false); setCanOperator(false); setCanAdmin(false) })
+  }, [])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -935,9 +952,9 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
         <Heading>{t('agents.title') ?? 'Agents'}</Heading>
         <Stack orientation="horizontal" gap={2}>
-          {/* Stand-to-stand transfer: agents export/import (admin endpoints —
-              readers see an error bubble from the 403). */}
-          <input
+          {/* Stand-to-stand transfer: agents export/import, admin endpoints
+              (transfer.go: RoleAdmin) — a non-admin must not see them. */}
+          {canAdmin && <input
             ref={transferFileRef}
             type="file"
             accept=".json,application/json"
@@ -947,11 +964,11 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
               e.target.value = ''
               if (file) void runTransferImport(file)
             }}
-          />
-          <Button kind="ghost" disabled={transferBusy} onClick={() => void runTransferExport()}>{t('agents.transfer_export') ?? 'Export…'}</Button>
-          <Button kind="ghost" disabled={transferBusy} onClick={() => transferFileRef.current?.click()}>{t('agents.transfer_import') ?? 'Import…'}</Button>
-          <Button kind="secondary" onClick={() => setShowTemplates(true)}>{t('agents.from_template') ?? 'From template'}</Button>
-          <Button renderIcon={Add} onClick={openWizard}>{t('agents.new_agent') ?? 'New Agent'}</Button>
+          />}
+          {canAdmin && <Button kind="ghost" disabled={transferBusy} onClick={() => void runTransferExport()}>{t('agents.transfer_export') ?? 'Export…'}</Button>}
+          {canAdmin && <Button kind="ghost" disabled={transferBusy} onClick={() => transferFileRef.current?.click()}>{t('agents.transfer_import') ?? 'Import…'}</Button>}
+          {canWrite && <Button kind="secondary" onClick={() => setShowTemplates(true)}>{t('agents.from_template') ?? 'From template'}</Button>}
+          {canWrite && <Button renderIcon={Add} onClick={openWizard}>{t('agents.new_agent') ?? 'New Agent'}</Button>}
         </Stack>
       </div>
 
@@ -963,12 +980,12 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
             <div style={{ padding: '0.5rem 0 0', borderBottom: '1px solid var(--tm-border)', position: 'sticky', top: 0, background: 'var(--tm-bg)', zIndex: 1 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
                 <Heading style={{ fontSize: '1rem' }}>{t('agents.count', { count: String(filteredAgents.length) }) ?? `Agents (${filteredAgents.length})`}</Heading>
-                <button
+                {canWrite && <button
                   type="button"
                   onClick={() => { setBulkMode(!bulkMode); setBulkSelected(new Set()) }}
                   style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: bulkMode ? 'var(--tm-amber)' : 'var(--tm-text-2)', cursor: 'pointer', fontSize: '0.7rem', padding: '0.15rem 0.5rem' }}
                   title={t('agents.bulk_hint') ?? 'Select agents and apply provider/model, sandbox or secrets to all of them at once'}
-                >{t('agents.bulk_mode') ?? 'Массовая настройка'}</button>
+                >{t('agents.bulk_mode') ?? 'Массовая настройка'}</button>}
               </div>
               <ListFilter value={filter} onChange={setFilter} placeholder={t('common.filter_agents') ?? 'Filter agents…'} />
             </div>
@@ -1040,6 +1057,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                         hideLabel
                         aria-label={t('agents.enabled_hint') ?? 'Toggle agent'}
                         toggled={a.enabled !== false}
+                        disabled={!canWrite}
                         onToggle={() => void toggleAgentEnabled(a)}
                         size="sm"
                       />
@@ -1073,12 +1091,15 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                   {selected.description && <p style={{ color: 'var(--tm-text-2)', margin: '0.35rem 0 0', fontSize: '0.85rem' }}>{selected.description}</p>}
                 </div>
                 <Stack orientation="horizontal" gap={1} style={{ flexShrink: 0 }}>
-                  {project && selected.id !== defaultAgentId && (
+                  {/* Make default rewrites the project (PUT project, RoleWriter);
+                      edit/duplicate PUT/POST agents (RoleWriter); delete is
+                      RoleOperator — a reader sees a read-only profile. */}
+                  {canWrite && project && selected.id !== defaultAgentId && (
                     <Button size="sm" kind="ghost" hasIconOnly renderIcon={Star} iconDescription={t('agents.make_default') ?? 'Make default'} title={t('agents.make_default') ?? 'Make default'} onClick={() => void makeDefault(selected)} />
                   )}
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('action.edit') ?? 'Edit'} onClick={() => startEdit(selected)} />
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Copy} iconDescription={t('action.duplicate') ?? 'Duplicate'} onClick={() => duplicateAgent(selected)} />
-                  <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void deleteAgent(selected)} />
+                  {canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('action.edit') ?? 'Edit'} onClick={() => startEdit(selected)} />}
+                  {canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Copy} iconDescription={t('action.duplicate') ?? 'Duplicate'} onClick={() => duplicateAgent(selected)} />}
+                  {canOperator && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void deleteAgent(selected)} />}
                 </Stack>
               </div>
 
@@ -1215,9 +1236,9 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                           </Tag>
                         )}
                       </div>
-                      <Button size="sm" kind="secondary" onClick={() => setImproveOpen(true)}>
+                      {canWrite && <Button size="sm" kind="secondary" onClick={() => setImproveOpen(true)}>
                         {t('agents.propose_improvement') ?? 'Suggest an improvement'}
-                      </Button>
+                      </Button>}
                     </div>
                     {!metrics ? (
                       <p style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem', margin: 0 }}>
@@ -1320,7 +1341,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                                   {t('agents.proposal_applied_in', { version: String(p.applied_version) }) ?? `applied in v${p.applied_version}`}
                                 </p>
                               )}
-                              {pending ? (
+                              {pending && canWrite ? (
                                 <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
                                   <Button
                                     size="sm"
@@ -1403,7 +1424,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                               <Button size="sm" kind="secondary" disabled={compareBusy} onClick={() => void compareVersion(v)}>
                                 {t('agents.compare') ?? 'Compare'}
                               </Button>
-                              {!isCurrent && (
+                              {!isCurrent && canWrite && (
                                 <Button
                                   size="sm"
                                   kind="secondary"
@@ -1460,7 +1481,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                           style={{ width: '100%', border: '1px solid var(--tm-border)', borderRadius: '6px', background: 'var(--tm-bg)', color: 'var(--tm-text)', fontSize: '0.8rem', padding: '0.4rem 0.6rem', outline: 'none' }}
                         />
                       </label>
-                      <Button size="sm" disabled={proposalBusy} onClick={() => void saveObservation()}>{t('action.save') ?? 'Save'}</Button>
+                      <Button size="sm" disabled={proposalBusy || !canWrite} onClick={() => void saveObservation()}>{t('action.save') ?? 'Save'}</Button>
                     </div>
                   </div>
 
@@ -1469,7 +1490,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                       <div className="skill-subheading" style={{ margin: 0 }}>{t('agents.check_cases') ?? 'Control examples'}</div>
-                      <Button size="sm" kind="secondary" disabled={checkBusy || checkCases.length === 0} onClick={() => void runCheckCases(currentVersion)}>
+                      <Button size="sm" kind="secondary" disabled={checkBusy || checkCases.length === 0 || !canWrite} onClick={() => void runCheckCases(currentVersion)}>
                         {checkBusy ? (t('agents.check_running') ?? 'Running the examples…') : (t('agents.check_run') ?? 'Check on examples')}
                       </Button>
                     </div>
@@ -1487,7 +1508,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                         ))}
                       </div>
                     )}
-                    <div style={{ border: '1px solid var(--tm-border)', borderRadius: '6px', padding: '0.6rem 0.75rem', marginBottom: '0.75rem' }}>
+                    {canWrite && <div style={{ border: '1px solid var(--tm-border)', borderRadius: '6px', padding: '0.6rem 0.75rem', marginBottom: '0.75rem' }}>
                       <div className="skill-subheading" style={{ margin: '0 0 0.35rem' }}>{t('agents.check_case_add') ?? 'Add example'}</div>
                       <TextArea
                         id="agent-check-case-input"
@@ -1519,7 +1540,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                       <Button size="sm" style={{ marginTop: '0.5rem' }} disabled={checkBusy || !newCase.input.trim()} onClick={() => void saveCheckCase()}>
                         {t('agents.check_case_save') ?? 'Add example'}
                       </Button>
-                    </div>
+                    </div>}
                     {checkCases.length === 0 ? (
                       <p style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem', margin: 0 }}>
                         {t('agents.check_cases_empty') ?? 'No examples yet. Save one from a run or add it manually.'}
@@ -1538,7 +1559,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
                                 hasIconOnly
                                 renderIcon={TrashCan}
                                 iconDescription={t('action.delete') ?? 'Delete'}
-                                disabled={checkBusy}
+                                disabled={checkBusy || !canWrite}
                                 onClick={() => {
                                   void (async () => {
                                     if (await confirmDialog({ title: t('agents.check_case_delete_title') ?? 'Delete this example?', body: t('action.delete_warning') ?? 'This cannot be undone.', danger: true, confirmLabel: t('action.delete') ?? 'Delete' })) void removeCheckCase(c)
@@ -1624,7 +1645,7 @@ export default function Agents({ project, defaultAgentId, refreshProjects }: { p
           agentId={detailProposal.agent_id}
           proposalId={detailProposal.id}
           changeSummary={detailProposal.change_summary}
-          canDecide={detailProposal.status === 'pending'}
+          canDecide={detailProposal.status === 'pending' && canWrite}
           onClose={() => setDetailProposal(null)}
           onDecided={(outcome) => {
             setProposalNotice({

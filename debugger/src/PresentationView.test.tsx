@@ -127,6 +127,36 @@ describe('PresentationView', () => {
     expect(out).toContain('A 64 64 0 0 1')
   })
 
+  it('starts the y axis at zero for non-negative chart values', () => {
+    // Regression: the domain was the exact data extent, so [87..93] rendered
+    // an axis from 87 — bars became relative slivers of each other. From a
+    // zero baseline the 87 bar is ~93.5% of the 93 bar, not 0%.
+    const out = renderToStaticMarkup(
+      <PresentationBlock
+        component={{ type: 'chart', chartType: 'bar', data: { labels: ['a', 'b'], values: [87, 93] } }}
+      />,
+    )
+    const axis = [...out.matchAll(/class="presentation-chart-axis"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1])
+    expect(axis).toContain('0')
+    const heights = [...out.matchAll(/<rect [^>]*height="([\d.]+)"/g)].map((m) => Number(m[1]))
+    expect(heights.length).toBeGreaterThanOrEqual(2)
+    const ratio = Math.min(...heights) / Math.max(...heights)
+    expect(ratio).toBeGreaterThan(0.9)
+  })
+
+  it('keeps the mixed-sign chart domain intact (0 is inside it)', () => {
+    // profit/loss data spans both signs: zero is already in [min,max] — no
+    // distortion, the axis labels still cover both directions.
+    const out = renderToStaticMarkup(
+      <PresentationBlock
+        component={{ type: 'chart', chartType: 'bar', data: { labels: ['profit', 'loss'], values: [500, -120] } }}
+      />,
+    )
+    const axis = [...out.matchAll(/class="presentation-chart-axis"[^>]*>([^<]+)<\/text>/g)].map((m) => Number(m[1]))
+    expect(axis.some((v) => v > 0)).toBe(true)
+    expect(axis.some((v) => v < 0)).toBe(true)
+  })
+
   it('renders gantt bars with a grid', () => {
     const out = renderToStaticMarkup(
       <PresentationBlock

@@ -787,6 +787,7 @@ export const en: Record<string, string> = {
     'chat.send_stuck': 'The send did not complete — likely a network error. The message was not sent; try again',
     'chat.send_failed': 'Not delivered',
     'chat.send_retry': 'Retry',
+    'chat.readonly': 'Read-only: sending messages requires the writer role or above',
     'chat.send_retry_title': 'Resend this message',
     'chat.send_dismiss_title': 'Hide — the text stays in the history and goes out with the next message',
     'chat.stop': 'Stop',

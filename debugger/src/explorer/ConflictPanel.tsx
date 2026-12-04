@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, InlineNotification, Tag, TextInput } from '@carbon/react'
 import { observationApi, type ExploreConflict, type KnowledgeItem } from '../observationApi'
+import { whoami } from '../kernelApi'
 import { useT } from '../i18n'
 import { stateLabel } from './shared'
 
@@ -108,6 +109,12 @@ export default function ConflictPanel({ project, conflicts: given, revision = 0,
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const [showCandidates, setShowCandidates] = useState(false)
   const seq = useRef(0)
+  // Verdict buttons (challenge / supersede / dismiss) are RoleOperator on the
+  // observation API — a read-mode user keeps the read-only comparison view.
+  const [canDecide, setCanDecide] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => setCanDecide(['operator', 'admin'].includes(identity.role))).catch(() => setCanDecide(false))
+  }, [])
 
   useEffect(() => {
     if (!discovery) { setConflicts(given ?? []); return }
@@ -216,7 +223,7 @@ export default function ConflictPanel({ project, conflicts: given, revision = 0,
               <div style={{ fontSize: '0.75rem', color: 'var(--tm-success)', marginTop: '0.4rem' }}>
                 {t('explorer.conflict_resolution') ?? 'Resolution'}: {conflict.resolution}
               </div>
-            ) : (
+            ) : !canDecide ? null : (
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.5rem' }}>
                 <TextInput
                   id={`conflict-reason-${conflictKey(conflict)}`}

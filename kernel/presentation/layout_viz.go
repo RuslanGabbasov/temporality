@@ -310,6 +310,27 @@ func layoutChart(data ChartData, props ChartProps, width float64, theme Theme) D
 		min -= pad
 		max += pad
 	}
+	// Zero-baseline heuristic (honest scales): a domain that starts at the
+	// data minimum draws bars as relative slivers and exaggerates noise. All
+	// non-negative series start at 0 — mirrored for all-negative ones — with
+	// ~6% headroom so the peak and its value label keep clearance. Mirrors
+	// the web renderer (PresentationView XYChart).
+	switch {
+	case min >= 0:
+		min = 0
+		if max > 0 {
+			max += max * 0.06
+		} else {
+			max = 1
+		}
+	case max <= 0:
+		max = 0
+		if min < 0 {
+			min -= math.Abs(min) * 0.06
+		} else {
+			min = -1
+		}
+	}
 
 	labels := data.Labels
 	if len(labels) < count {

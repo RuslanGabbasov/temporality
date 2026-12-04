@@ -22,19 +22,32 @@ vi.mock('../observationApi', async (importOriginal) => {
   }
 })
 
+vi.mock('../kernelApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../kernelApi')>()
+  return {
+    ...actual,
+    // Operator principal: the verdict buttons the suite clicks are
+    // operator-gated, an unmocked whoami would hide them.
+    whoami: vi.fn(async () => ({ subject: 'me', role: 'operator', projects: ['*'], auth_enabled: false, user_id: 'me' })),
+  }
+})
+
 let root: Root
 let container: HTMLElement
 
-function mount(conflicts: ExploreConflict[]) {
+async function mount(conflicts: ExploreConflict[]) {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
-  act(() => {
+  await act(async () => {
     root.render(
       <I18nProvider>
         <ConflictPanel project="" conflicts={conflicts} />
       </I18nProvider>
     )
+    // whoami() resolves on a later tick; the verdict block renders fail-closed
+    // until the role lands, so flush before the suite looks for buttons.
+    await new Promise((r) => setTimeout(r, 0))
   })
 }
 
@@ -60,8 +73,8 @@ const candidate: ExploreConflict = {
 }
 
 describe('ConflictPanel pair verdicts and tiers', () => {
-  it('collapses heuristic candidates behind their own header', () => {
-    mount([explicit, candidate])
+  it('collapses heuristic candidates behind their own header', async () => {
+    await mount([explicit, candidate])
     const text = container.textContent ?? ''
     // The real contradiction is on screen; the candidate is folded away.
     expect(text).toContain('связаны явным отношением')
@@ -71,8 +84,8 @@ describe('ConflictPanel pair verdicts and tiers', () => {
     expect(text).toContain('(1)')
   })
 
-  it('records «Не противоречие» as a sticky pair dismiss', () => {
-    mount([explicit])
+  it('records «Не противоречие» as a sticky pair dismiss', async () => {
+    await mount([explicit])
     const button = [...container.querySelectorAll('button')]
       .find((b) => /Не противоречие|Not a conflict/.test(b.textContent ?? ''))
     expect(button).toBeTruthy()
@@ -82,8 +95,8 @@ describe('ConflictPanel pair verdicts and tiers', () => {
     )
   })
 
-  it('«Пропустить» hides the pair without any verdict', () => {
-    mount([explicit])
+  it('«Пропустить» hides the pair without any verdict', async () => {
+    await mount([explicit])
     expect(container.textContent).toContain('связаны явным отношением')
     const button = [...container.querySelectorAll('button')]
       .find((b) => /Пропустить|Skip/.test(b.textContent ?? ''))

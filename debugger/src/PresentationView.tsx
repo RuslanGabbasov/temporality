@@ -515,6 +515,17 @@ function XYChart({ chartType, title, labels, series, unit, xTitle, yTitle, showV
   }
   if (!Number.isFinite(min) || !Number.isFinite(max)) return <Placeholder what="chart data is not numeric" />
   if (min === max) { min -= Math.abs(min) * 0.1 + 1; max += Math.abs(max) * 0.1 + 1 }
+  // Zero-baseline heuristic (honest scales): a domain that starts at the data
+  // minimum draws bars as relative slivers and exaggerates noise. All
+  // non-negative series start at 0 — mirrored for all-negative ones — with
+  // ~6% headroom so the peak and its value label keep clearance.
+  if (min >= 0) {
+    min = 0
+    max = max > 0 ? max * 1.06 : 1
+  } else if (max <= 0) {
+    max = 0
+    min = min < 0 ? min * 1.06 : -1
+  }
   const x = (i: number) => margin.left + plotW * ((i + 0.5) / count)
   const y = (v: number) => margin.top + plotH * (max - v) / (max - min)
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => max - (max - min) * f)

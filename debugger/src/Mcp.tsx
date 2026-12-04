@@ -18,6 +18,7 @@ import {
 import PageLoading from './PageLoading'
 import { Add, Edit, TrashCan } from '@carbon/icons-react'
 import { workspaceApi, type MCPServer, type MCPToolInfo } from './workspaceApi'
+import { whoami } from './kernelApi'
 import { useT } from './i18n'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
@@ -55,6 +56,16 @@ export default function Mcp() {
   const [discovering, setDiscovering] = useState(false)
   const [discoverError, setDiscoverError] = useState('')
   const [filter, setFilter] = useState('')
+  // Role gates mirror the kernel: create/update/enable/discover are RoleWriter,
+  // delete is RoleOperator. Fail-closed until whoami resolves.
+  const [canWrite, setCanWrite] = useState(false)
+  const [canOperator, setCanOperator] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => {
+      setCanWrite(['writer', 'operator', 'admin'].includes(identity.role))
+      setCanOperator(['operator', 'admin'].includes(identity.role))
+    }).catch(() => { setCanWrite(false); setCanOperator(false) })
+  }, [])
 
   const visibleServers = servers.filter((s) => matchesFilter(filter, s.name, s.id, s.command, s.url))
 
@@ -229,7 +240,7 @@ export default function Mcp() {
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
         <Heading>{t('mcp.title') ?? 'MCP Servers'}</Heading>
-        <Button renderIcon={Add} onClick={startCreate}>{t('mcp.new_server') ?? 'New Server'}</Button>
+        {canWrite && <Button renderIcon={Add} onClick={startCreate}>{t('mcp.new_server') ?? 'New Server'}</Button>}
       </div>
       <div style={{ position: 'sticky', top: '3rem', background: 'var(--tm-bg)', zIndex: 1, paddingBottom: '0.5rem', marginBottom: '0.5rem', maxWidth: '420px' }}>
         <ListFilter value={filter} onChange={setFilter} placeholder={t('common.filter_mcp') ?? 'Filter servers…'} />
@@ -269,14 +280,14 @@ export default function Mcp() {
                   </div>
                 </div>
                 <Stack orientation="horizontal" gap={1}>
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={() => startEdit(s)} />
-                  <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={() => void remove(s)} />
+                  {canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={() => startEdit(s)} />}
+                  {canOperator && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={() => void remove(s)} />}
                 </Stack>
               </div>
               {/* The uniform switch, bottom-right of the mini-card: a disabled
                   server's tools drop out of every run. */}
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.5rem', paddingTop: '0.4rem', borderTop: '1px solid var(--tm-border)' }} title={t('mcp.enabled_hint') ?? 'Disabled servers are not connected — their tools are unavailable'}>
-                <Toggle id={`mcp-enabled-${s.id}`} labelText="" hideLabel aria-label={t('mcp.enabled_hint') ?? 'Toggle server'} toggled={s.enabled} onToggle={() => void toggleMCPServerEnabled(s)} size="sm" />
+                <Toggle id={`mcp-enabled-${s.id}`} labelText="" hideLabel aria-label={t('mcp.enabled_hint') ?? 'Toggle server'} toggled={s.enabled} disabled={!canWrite} onToggle={() => void toggleMCPServerEnabled(s)} size="sm" />
               </div>
             </Tile>
           </Column>

@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Button, InlineNotification, TextInput } from '@carbon/react'
 import { observationApi } from '../observationApi'
+import { whoami } from '../kernelApi'
 import { useT } from '../i18n'
 import { useOrgUnits, OrgUnitSelect } from '../orgUnits'
 
@@ -27,6 +28,13 @@ export default function LifecycleBar({ project, knowledgeID, onDone, onOpenDossi
   const [showCorrect, setShowCorrect] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Every verdict behind this bar lands as RoleOperator on the kernel —
+  // hide the whole bar from a read-mode user (fail-closed until whoami).
+  const [canDecide, setCanDecide] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => setCanDecide(['operator', 'admin'].includes(identity.role))).catch(() => setCanDecide(false))
+  }, [])
+  if (!canDecide) return null
 
   async function run(action: 'challenge' | 'invalidate' | 'promote' | 'correct') {
     if (busy) return

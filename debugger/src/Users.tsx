@@ -16,6 +16,7 @@ import {
 import PageLoading from './PageLoading'
 import { Add, Edit, TrashCan, Key, Chat, ChevronRight, ChevronDown } from '@carbon/icons-react'
 import { workspaceApi, type User, type OrgUnit } from './workspaceApi'
+import { whoami } from './kernelApi'
 import { useT } from './i18n'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
@@ -66,6 +67,12 @@ export default function Users() {
   // unit is in that unit's subtree, '__none__' = users without any unit.
   const [selectedUnit, setSelectedUnit] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  // Role gates mirror the kernel: user CRUD, enable and token issue are
+  // RoleAdmin. Channels stay self-service for the owner. Fail-closed.
+  const [canAdmin, setCanAdmin] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => setCanAdmin(identity.role === 'admin')).catch(() => setCanAdmin(false))
+  }, [])
 
   const visibleUsers = users.filter((u) => {
     if (!matchesFilter(filter, u.name, u.email, u.role, u.id, u.job_title ?? '')) return false
@@ -198,7 +205,7 @@ export default function Users() {
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
         <Heading>{t('users.title') ?? 'Users'}</Heading>
-        <Button renderIcon={Add} onClick={startCreate}>{org.units.length > 0 && selectedUnit !== '' && selectedUnit !== '__none__' ? (t('users.add_to_unit') ?? 'Add to unit') : (t('new.user') ?? 'New User')}</Button>
+        {canAdmin && <Button renderIcon={Add} onClick={startCreate}>{org.units.length > 0 && selectedUnit !== '' && selectedUnit !== '__none__' ? (t('users.add_to_unit') ?? 'Add to unit') : (t('new.user') ?? 'New User')}</Button>}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: org.units.length > 0 ? 'minmax(230px, 280px) 1fr' : '1fr', gap: '1.25rem', alignItems: 'start' }}>
@@ -301,10 +308,13 @@ export default function Users() {
                 {/* Actions live in a right-hand column: four icon buttons in a
                     horizontal row overflew the card on narrow grids. */}
                 <Stack orientation="vertical" gap={1} style={{ flexShrink: 0 }}>
+                  {/* Channels are self-service (PUT channels is RoleReader —
+                      the user edits their own delivery points); everything
+                      else on the card is RoleAdmin. */}
                   <Button size="sm" kind="ghost" hasIconOnly renderIcon={Chat} iconDescription={t('users.edit_channels') ?? 'Communication channels'} onClick={() => setChannelsUser(u)} />
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Key} iconDescription={t('users.generate_token') ?? 'Generate Token'} onClick={() => generateToken(u)} />
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('action.edit') ?? 'Edit'} onClick={() => startEdit(u)} />
-                  <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void remove(u)} />
+                  {canAdmin && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Key} iconDescription={t('users.generate_token') ?? 'Generate Token'} onClick={() => generateToken(u)} />}
+                  {canAdmin && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription={t('action.edit') ?? 'Edit'} onClick={() => startEdit(u)} />}
+                  {canAdmin && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => void remove(u)} />}
                 </Stack>
               </div>
               {/* The uniform switch sits on the card's own bottom edge — clear
@@ -317,6 +327,7 @@ export default function Users() {
                   hideLabel
                   aria-label={t('users.enabled_hint') ?? 'Toggle user'}
                   toggled={u.active}
+                  disabled={!canAdmin}
                   onToggle={() => void toggleUserEnabled(u)}
                   size="sm"
                 />

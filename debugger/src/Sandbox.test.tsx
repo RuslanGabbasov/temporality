@@ -26,7 +26,9 @@ describe('Sandbox profiles page', () => {
       </I18nProvider>,
     )
     expect(html).toContain('Sandbox profiles')
-    expect(html).toContain('Custom profile')
+    // The «Custom profile» button is writer-gated (whoami never resolves in
+    // static markup), so the shell asserts on title and empty state only.
+    expect(html).toContain('Nothing found.')
   })
 })
 

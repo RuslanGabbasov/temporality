@@ -12,6 +12,7 @@ import {
   type OrgAwarenessFlowFilters,
 } from './orgApi'
 import { OrgUnitSelect, useOrgUnits, type OrgUnitsState } from './orgUnits'
+import { whoami } from './kernelApi'
 import { pluralT, useI18n, useT } from './i18n'
 import { briefDateTime, TimeHint } from './timeHint'
 
@@ -167,12 +168,15 @@ function ChainBlock({ label, children }: { label: string; children: ReactNode })
   )
 }
 
-function ChainRow({ row, onDismiss, onAction, onDetails, busy }: {
+function ChainRow({ row, onDismiss, onAction, onDetails, busy, canWrite }: {
   row: OrgFlowRow
   onDismiss: (row: OrgFlowRow) => void
   onAction: (row: OrgFlowRow) => void
   onDetails: (row: OrgFlowRow) => void
   busy: boolean
+  // dismiss + follow-up POST awareness endpoints — writer-level; details is
+  // reader-gated and stays available to everyone.
+  canWrite?: boolean
 }) {
   const t = useT()
   const { delivery, batch, source_event: sourceEvent } = row
@@ -248,8 +252,8 @@ function ChainRow({ row, onDismiss, onAction, onDetails, busy }: {
         const terminal = delivery.status === 'dismissed' || delivery.status === 'expired' || delivery.status === 'failed'
         return (
           <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.45rem', borderTop: '1px dashed var(--tm-border)', paddingTop: '0.4rem' }}>
-            {preDelivery && <Button size="sm" kind="danger" disabled={busy} onClick={() => onDismiss(row)}>{t('orgflow.dismiss')}</Button>}
-            {!terminal && <Button size="sm" kind="ghost" disabled={busy} onClick={() => onAction(row)}>{t('orgflow.register_action')}</Button>}
+            {canWrite && preDelivery && <Button size="sm" kind="danger" disabled={busy} onClick={() => onDismiss(row)}>{t('orgflow.dismiss')}</Button>}
+            {canWrite && !terminal && <Button size="sm" kind="ghost" disabled={busy} onClick={() => onAction(row)}>{t('orgflow.register_action')}</Button>}
             {delivery.source_run_id && (preDelivery || delivery.status === 'delivered' || delivery.status === 'follow_up_requested') && (
               <Button size="sm" kind="ghost" disabled={busy} onClick={() => onDetails(row)} title={t('orgflow.details_level')}>
                 {t('orgflow.request_details')}
@@ -276,6 +280,11 @@ export default function OrgAwarenessFlow({ embedded }: { embedded?: boolean }) {
   const [error, setError] = useState('')
   const [rows, setRows] = useState<OrgFlowRow[]>([])
   const [count, setCount] = useState(0)
+  // dismiss + follow-up are writer-level, batch creation operator-level
+  // (orgboards.go gates).
+  const [identity, setIdentity] = useState<{ role: string } | null>(null)
+  useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
+  const canWrite = identity !== null && ['writer', 'operator', 'admin'].includes(identity.role ?? '')
 
   // Filters. target_run arrives from the work board via ?target_run= —
   // initialized from the URL (so the first fetch is already scoped), then
@@ -465,6 +474,7 @@ export default function OrgAwarenessFlow({ embedded }: { embedded?: boolean }) {
                   key={row.delivery.id}
                   row={row}
                   busy={busyId === row.delivery.id}
+                  canWrite={canWrite}
                   onDismiss={(r) => void dismiss(r)}
                   onAction={(r) => { setActionRef(''); setActionError(''); setActionFor(r) }}
                   onDetails={(r) => void requestDetails(r)}
@@ -563,6 +573,11 @@ function BatchesSection({ unit, org }: { unit: string; org: OrgUnitsState }) {
   const [busyBatch, setBusyBatch] = useState('')
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
+  // Batch creation POSTs /v1/org/activity-batches — operator-level.
+  const [canOperator, setCanOperator] = useState(false)
+  useEffect(() => {
+    void whoami().then((w) => setCanOperator(['operator', 'admin'].includes(w.role ?? ''))).catch(() => setCanOperator(false))
+  }, [])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -631,9 +646,11 @@ function BatchesSection({ unit, org }: { unit: string; org: OrgUnitsState }) {
         </button>
         <span style={{ fontSize: '0.7rem', color: 'var(--tm-text-3)' }}>{t('orgflow.batches_hint')}</span>
         <span style={{ marginLeft: 'auto' }} title={unit ? undefined : t('orgflow.batch_need_unit')}>
-          <Button size="sm" kind="primary" disabled={!unit || creating} onClick={() => void create()}>
-            {creating ? '…' : t('orgflow.batch_create')}
-          </Button>
+          {canOperator && (
+            <Button size="sm" kind="primary" disabled={!unit || creating} onClick={() => void create()}>
+              {creating ? '…' : t('orgflow.batch_create')}
+            </Button>
+          )}
         </span>
       </div>
 

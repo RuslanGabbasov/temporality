@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Add, CheckmarkOutline, Edit, Renew, Settings, TrashCan } from '@carbon/icons-react'
 import {
-  deleteWorkCalendar, syncWorkCalendar, updateWorkCalendar, workCalendars,
+  deleteWorkCalendar, syncWorkCalendar, updateWorkCalendar, whoami, workCalendars,
   type WorkspaceCalendar,
 } from '../kernelApi'
 import { useConfirm } from '../ConfirmDialog'
@@ -36,6 +36,11 @@ export default function CalendarPanel({ onChanged, bare = false }: { onChanged?:
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState('')
   const [dialogCal, setDialogCal] = useState<{ cal: WorkspaceCalendar | null } | null>(null)
+  // Calendar POST/PATCH/DELETE/sync are writer-level server-side; the test
+  // connection probe stays reader-accessible. Rows render read-only below.
+  const [identity, setIdentity] = useState<{ role: string } | null>(null)
+  useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
+  const canWrite = identity !== null && ['writer', 'operator', 'admin'].includes(identity.role ?? '')
 
   const load = useCallback(async () => {
     try {
@@ -126,7 +131,8 @@ export default function CalendarPanel({ onChanged, bare = false }: { onChanged?:
                 data-testid={`calendar-toggle-enabled-${cal.id}`}
                 title={t('workday.cal_enabled_hint')}
                 onClick={() => void toggleEnabled(cal)}
-                style={checkboxStyle(cal.enabled !== false)}
+                disabled={!canWrite}
+                style={{ ...checkboxStyle(cal.enabled !== false), opacity: canWrite ? 1 : 0.5, cursor: canWrite ? 'pointer' : 'default' }}
               >
                 {cal.enabled !== false && <CheckmarkOutline size={11} />}
               </button>
@@ -146,47 +152,55 @@ export default function CalendarPanel({ onChanged, bare = false }: { onChanged?:
                   {cal.last_sync_error}
                 </span>
               )}
-              <button
-                type="button"
-                data-testid={`calendar-sync-${cal.id}`}
-                disabled={busyId !== ''}
-                title={t('workday.cal_sync_hint')}
-                onClick={() => void sync(cal)}
-                style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-              >
-                {busyId === cal.id ? <span className="spinner spinner-sm" /> : <Renew size={13} />}
-                {t('workday.cal_sync')}
-              </button>
-              <button
-                type="button"
-                data-testid={`calendar-edit-${cal.id}`}
-                onClick={() => setDialogCal({ cal })}
-                style={{ ...linkStyle, color: 'var(--tm-text-2)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-              >
-                <Edit size={13} />
-                {t('workday.cal_edit')}
-              </button>
-              <button
-                type="button"
-                data-testid={`calendar-delete-${cal.id}`}
-                onClick={() => void remove(cal)}
-                style={{ ...linkStyle, color: 'var(--tm-danger)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-              >
-                <TrashCan size={13} />
-                {t('workday.cal_delete')}
-              </button>
+              {canWrite && (
+                <button
+                  type="button"
+                  data-testid={`calendar-sync-${cal.id}`}
+                  disabled={busyId !== ''}
+                  title={t('workday.cal_sync_hint')}
+                  onClick={() => void sync(cal)}
+                  style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                >
+                  {busyId === cal.id ? <span className="spinner spinner-sm" /> : <Renew size={13} />}
+                  {t('workday.cal_sync')}
+                </button>
+              )}
+              {canWrite && (
+                <button
+                  type="button"
+                  data-testid={`calendar-edit-${cal.id}`}
+                  onClick={() => setDialogCal({ cal })}
+                  style={{ ...linkStyle, color: 'var(--tm-text-2)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                >
+                  <Edit size={13} />
+                  {t('workday.cal_edit')}
+                </button>
+              )}
+              {canWrite && (
+                <button
+                  type="button"
+                  data-testid={`calendar-delete-${cal.id}`}
+                  onClick={() => void remove(cal)}
+                  style={{ ...linkStyle, color: 'var(--tm-danger)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                >
+                  <TrashCan size={13} />
+                  {t('workday.cal_delete')}
+                </button>
+              )}
             </div>
           ))}
           <div style={{ marginTop: '0.35rem' }}>
-            <button
-              type="button"
-              data-testid="calendar-add"
-              onClick={() => setDialogCal({ cal: null })}
-              style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-            >
-              <Add size={13} />
-              {t('workday.calendar_add')}
-            </button>
+            {canWrite && (
+              <button
+                type="button"
+                data-testid="calendar-add"
+                onClick={() => setDialogCal({ cal: null })}
+                style={{ ...linkStyle, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+              >
+                <Add size={13} />
+                {t('workday.calendar_add')}
+              </button>
+            )}
           </div>
         </div>
   )

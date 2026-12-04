@@ -706,9 +706,12 @@ function ChatStreamLines({ lines }: { lines: ChatStreamLine[] }) {
  * a one-line outcome. With a form schema the card renders the shared form
  * instead of the free-text input. Local input state keeps typing from
  * re-rendering the whole conversation. */
-function ChatQuestionCard({ question, busy, onAnswer, project, onFile }: {
+function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile }: {
   question: ChatQuestion
   busy: boolean
+  // HITL approvals are operator-gated server-side; a lower role sees the
+  // question read-only instead of pressing buttons that 403.
+  locked?: boolean
   onAnswer: (response: string, approved: boolean, values?: Record<string, unknown>) => void
   project: string
   onFile: (path: string) => void
@@ -741,7 +744,7 @@ function ChatQuestionCard({ question, busy, onAnswer, project, onFile }: {
       {question.schema && Object.keys(question.schema.properties ?? {}).length > 0 ? (
         <HumanForm
           schema={question.schema}
-          disabled={busy}
+          disabled={busy || locked}
           submitLabel={t('runs.send_answer') ?? 'Send'}
           onValidSubmit={(values) => onAnswer('', true, values)}
         />
@@ -752,7 +755,7 @@ function ChatQuestionCard({ question, busy, onAnswer, project, onFile }: {
               {question.options.map((option) => (
                 <button
                   key={option}
-                  disabled={busy}
+                  disabled={busy || locked}
                   onClick={() => onAnswer(option, true)}
                   style={{ background: 'var(--tm-elevated)', border: '1px solid var(--tm-teal)', borderRadius: '4px', color: 'var(--tm-teal)', cursor: 'pointer', fontSize: '0.75rem', padding: '0.2rem 0.6rem', whiteSpace: 'nowrap' }}
                   title={option}
@@ -763,7 +766,7 @@ function ChatQuestionCard({ question, busy, onAnswer, project, onFile }: {
           <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.5rem' }}>
             <input
               value={answer}
-              disabled={busy}
+              disabled={busy || locked}
               onChange={(e) => setAnswer(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (answer.trim()) onAnswer(answer.trim(), true) }
@@ -773,7 +776,7 @@ function ChatQuestionCard({ question, busy, onAnswer, project, onFile }: {
               style={{ flex: 1, minWidth: 0, background: 'var(--tm-raised)', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-text)', fontSize: '0.8rem', padding: '0.3rem 0.5rem' }}
             />
             <button
-              disabled={busy || !answer.trim()}
+              disabled={busy || locked || !answer.trim()}
               onClick={() => onAnswer(answer.trim(), true)}
               style={{ background: 'var(--tm-teal)', border: 'none', borderRadius: '4px', color: '#fff', cursor: 'pointer', fontSize: '0.72rem', padding: '0.3rem 0.6rem' }}
             >{t('runs.send_answer') ?? 'Send'}</button>
@@ -783,7 +786,7 @@ function ChatQuestionCard({ question, busy, onAnswer, project, onFile }: {
       )}
       <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.4rem' }}>
         <button
-          disabled={busy}
+          disabled={busy || locked}
           onClick={() => onAnswer('', false)}
           style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-muted)', cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}
         >{t('runs.cancel_question') ?? 'Cancel question'}</button>
@@ -808,6 +811,13 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   const [identity, setIdentity] = useState<Whoami | null>(null)
   useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
   const humanActorID = identity?.subject && identity.subject !== 'anonymous' ? identity.subject : 'human-chat'
+  // Server-side the chat is writer-level end to end (conversations POST,
+  // messages POST, chats PUT/DELETE, uploads, run cancel/note/continue) and
+  // HITL approvals are operator-level — lower roles get read-only affordances
+  // instead of buttons that answer 403. Fail-closed while identity loads.
+  const chatRole = identity?.role ?? ''
+  const canWriteChat = identity !== null && ['writer', 'operator', 'admin'].includes(chatRole)
+  const canOperatorChat = identity !== null && ['operator', 'admin'].includes(chatRole)
 
   // Chat state
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations())
@@ -2904,7 +2914,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
       {/* Left panel: conversations */}
       <div className="workspace-sidebar">
         <div style={{ padding: '0.75rem', borderBottom: '1px solid var(--tm-border)' }}>
-          <Button renderIcon={Add} size="sm" onClick={() => { setNewChatAgentId(defaultAgentId ?? allAgents.find((a) => !a.project_id || a.project_id === project)?.id ?? ''); setShowNewChat(true) }} style={{ width: '100%' }}>{t('new.chat') ?? 'New chat'}</Button>
+          {canWriteChat && <Button renderIcon={Add} size="sm" onClick={() => { setNewChatAgentId(defaultAgentId ?? allAgents.find((a) => !a.project_id || a.project_id === project)?.id ?? ''); setShowNewChat(true) }} style={{ width: '100%' }}>{t('new.chat') ?? 'New chat'}</Button>}
           <div style={{ marginTop: '0.5rem' }}>
             <ListFilter value={convFilter} onChange={setConvFilter} placeholder={t('common.filter_chats') ?? 'Filter chats…'} />
           </div>
@@ -2969,12 +2979,14 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                     <TimeHint value={lastIso} style={{ flexShrink: 0 }}>{shortTime(lastIso)}</TimeHint>
                   </div>
                 </div>
-                <button
-                  onClick={(e) => { e.stopPropagation(); void deleteConversation(conv.id) }}
-                  style={{ background: 'none', border: 'none', color: 'var(--tm-text-3)', cursor: 'pointer', padding: '0.25rem' }}
-                >
-                  <TrashCan size={16} />
-                </button>
+                {canWriteChat && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); void deleteConversation(conv.id) }}
+                    style={{ background: 'none', border: 'none', color: 'var(--tm-text-3)', cursor: 'pointer', padding: '0.25rem' }}
+                  >
+                    <TrashCan size={16} />
+                  </button>
+                )}
               </div>
             </div>
             )
@@ -3077,7 +3089,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                         <WarningAltFilled size={13} style={{ flexShrink: 0 }} />
                         <span style={{ fontWeight: 600 }}>{t('chat.send_failed') ?? 'Not delivered'}</span>
                         <span title={msg.sendError} style={{ color: 'var(--tm-text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, maxWidth: '16rem' }}>{msg.sendError}</span>
-                        {i === activeConv.messages.length - 1 && (
+                        {i === activeConv.messages.length - 1 && canWriteChat && (
                           <button
                             onClick={() => void retrySend(activeConv.id, i)}
                             disabled={loading || uploading}
@@ -3205,6 +3217,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                         <ChatQuestionCard
                           question={msg.question}
                           busy={!!msg.question.busy}
+                          locked={!canOperatorChat}
                           project={project}
                           onFile={(path) => { void onFileLink(path) }}
                           onAnswer={(response, approved, values) => { void answerQuestion(activeConv.id, msg.runId!, msg.question!, response, approved, values) }}
@@ -3221,13 +3234,15 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                       <div style={{ marginTop: '0.5rem', border: '1px solid var(--tm-border)', borderRadius: 6, background: 'var(--tm-surface-2, transparent)', padding: '0.45rem 0.55rem', fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                         <div style={{ color: 'var(--tm-text-2)', whiteSpace: 'pre-wrap' }}>{msg.dispatchTask}</div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
-                          <button
-                            type="button"
-                            disabled={!!msg.dispatchBusy || loading}
-                            onClick={() => { void dispatchSuggestedTask(activeConv, msg) }}
-                            style={{ border: '1px solid var(--tm-teal)', borderRadius: 4, background: 'none', color: 'var(--tm-teal)', cursor: msg.dispatchBusy || loading ? 'default' : 'pointer', fontSize: '0.72rem', padding: '0.15rem 0.5rem', whiteSpace: 'nowrap' }}
-                            title={t('chat.dispatch_task_title') ?? 'Create a task and start a run with this statement'}
-                          >{msg.dispatchBusy ? (t('chat.dispatching') ?? 'Dispatching…') : (t('chat.dispatch_task') ?? 'Send as task')}</button>
+                          {canWriteChat && (
+                            <button
+                              type="button"
+                              disabled={!!msg.dispatchBusy || loading}
+                              onClick={() => { void dispatchSuggestedTask(activeConv, msg) }}
+                              style={{ border: '1px solid var(--tm-teal)', borderRadius: 4, background: 'none', color: 'var(--tm-teal)', cursor: msg.dispatchBusy || loading ? 'default' : 'pointer', fontSize: '0.72rem', padding: '0.15rem 0.5rem', whiteSpace: 'nowrap' }}
+                              title={t('chat.dispatch_task_title') ?? 'Create a task and start a run with this statement'}
+                            >{msg.dispatchBusy ? (t('chat.dispatching') ?? 'Dispatching…') : (t('chat.dispatch_task') ?? 'Send as task')}</button>
+                          )}
                           {msg.dispatchError && <span style={{ color: 'var(--tm-danger)', fontSize: '0.7rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{msg.dispatchError}</span>}
                         </div>
                       </div>
@@ -3239,7 +3254,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.25rem' }}>
                           <span className="spinner" />
                           <span className="chat-streaming">{t('chat.streaming') ?? 'streaming…'}</span>
-                          {msg.runId && (
+                          {msg.runId && canWriteChat && (
                             <button
                               onClick={() => cancelRun(msg.runId!)}
                               style={{ background: 'none', border: '1px solid var(--tm-danger)', borderRadius: '4px', color: 'var(--tm-danger)', cursor: 'pointer', fontSize: '0.65rem', padding: '0.1rem 0.4rem', marginLeft: 'auto' }}
@@ -3324,7 +3339,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                               )}
                             </span>
                           )}
-                          {activeConv && i < activeConv.messages.length - 1 && (
+                          {activeConv && i < activeConv.messages.length - 1 && canWriteChat && (
                             <button
                               onClick={() => branchConversation(activeConv.id, i)}
                               style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-teal)', cursor: 'pointer', padding: '0.25rem', lineHeight: 0, display: 'flex' }}
@@ -3332,7 +3347,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                               aria-label={t('chat.branch') ?? 'Create branch'}
                             ><Branch size={16} /></button>
                           )}
-                          {msg.status === 'failed' && msg.runId && activeConv && (
+                          {msg.status === 'failed' && msg.runId && activeConv && canWriteChat && (
                             <button
                               onClick={() => void continueRun(activeConv, msg.runId)}
                               style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-teal)', cursor: 'pointer', fontSize: '0.7rem', padding: '0.15rem 0.5rem' }}
@@ -3402,7 +3417,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                   tooltipPosition="top"
                   hasIconOnly
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={loading || uploading}
+                  disabled={loading || uploading || !canWriteChat}
                   style={{ marginBottom: '2px', flexShrink: 0 }}
                 />
                 <div style={{ flex: 1, position: 'relative' }}>
@@ -3411,14 +3426,17 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                     labelText=""
                     hideLabel
                     value={inputValue}
+                    disabled={!canWriteChat}
                     onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => {
                       setInputValue(e.target.value)
                       mention.sync(e.target.value, e.target.selectionStart ?? e.target.value.length)
                     }}
                     placeholder={
-                      activeConv.messages.some((m) => m.role === 'assistant' && m.status === 'running' && m.runId)
-                        ? (t('chat.placeholder_running') ?? 'Добавится к выполняющемуся запуску как дополнение к задаче…')
-                        : (t('chat.placeholder') ?? 'Введите сообщение… (Shift+Enter для новой строки)')
+                      !canWriteChat
+                        ? (t('chat.readonly') ?? 'Read-only: sending messages requires the writer role or above')
+                        : activeConv.messages.some((m) => m.role === 'assistant' && m.status === 'running' && m.runId)
+                          ? (t('chat.placeholder_running') ?? 'Добавится к выполняющемуся запуску как дополнение к задаче…')
+                          : (t('chat.placeholder') ?? 'Введите сообщение… (Shift+Enter для новой строки)')
                     }
                     rows={3}
                     ref={chatInputRef}
@@ -3441,7 +3459,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                   )}
                 </div>
                 {loading && <span className="spinner" title={t('chat.sending') ?? 'Sending…'} style={{ alignSelf: 'center', flexShrink: 0 }} />}
-                <Button renderIcon={Send} onClick={() => void sendMessage()} disabled={loading || uploading || (!inputValue.trim() && attachments.length === 0)} style={{ marginBottom: '2px' }}>{t('chat.send') ?? 'Send'}</Button>
+                <Button renderIcon={Send} onClick={() => void sendMessage()} disabled={loading || uploading || !canWriteChat || (!inputValue.trim() && attachments.length === 0)} style={{ marginBottom: '2px' }}>{t('chat.send') ?? 'Send'}</Button>
               </div>
             </div>
           </>
@@ -3450,7 +3468,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             <div style={{ textAlign: 'center' }}>
               <Heading>{t('chat.title') ?? 'Temporality Agent'}</Heading>
               <p style={{ marginTop: '0.5rem' }}>{t('chat.select_conversation') ?? 'Select a conversation or start a new one.'}</p>
-              <Button renderIcon={Add} onClick={() => { setNewChatAgentId(defaultAgentId ?? allAgents.find((a) => !a.project_id || a.project_id === project)?.id ?? ''); setShowNewChat(true) }} style={{ marginTop: '1rem' }}>{t('new.chat') ?? 'New chat'}</Button>
+              {canWriteChat && <Button renderIcon={Add} onClick={() => { setNewChatAgentId(defaultAgentId ?? allAgents.find((a) => !a.project_id || a.project_id === project)?.id ?? ''); setShowNewChat(true) }} style={{ marginTop: '1rem' }}>{t('new.chat') ?? 'New chat'}</Button>}
             </div>
           </div>
         )}

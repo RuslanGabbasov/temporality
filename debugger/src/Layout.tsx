@@ -832,22 +832,27 @@ export default function Layout({ children, activePage }: LayoutProps) {
                             )}
                           </div>
                           <div style={{ display: 'flex', gap: '0.25rem', flexShrink: 0 }}>
-                            {!isSystem && (
-                              <>
-                                <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={(e: React.MouseEvent) => { e.stopPropagation(); openEditProject(p) }} />
-                                <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={(e: React.MouseEvent) => { e.stopPropagation(); setConfirmDelete(p.id) }} />
-                              </>
+                            {/* PUT project (fields + members diff) is RoleWriter,
+                                DELETE project RoleOperator — hide for a reader. */}
+                            {!isSystem && identity && ['writer', 'operator', 'admin'].includes(identity.role) && (
+                              <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={(e: React.MouseEvent) => { e.stopPropagation(); openEditProject(p) }} />
+                            )}
+                            {!isSystem && identity && ['operator', 'admin'].includes(identity.role) && (
+                              <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={(e: React.MouseEvent) => { e.stopPropagation(); setConfirmDelete(p.id) }} />
                             )}
                           </div>
                         </div>
                       )
                     })}
-                    <div
-                      onClick={() => { setNewProjectName(''); setNewProjectID(''); setNewProjectIDTouched(false); setNewProjectDesc(''); setNewProjectOrgUnits([]); setShowProjectPanel(false); setShowNewProject(true) }}
-                      style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 0.5rem', cursor: 'pointer', color: 'var(--tm-teal)', borderRadius: '4px' }}
-                    >
-                      <Add size={20} /> {t('new.project')}
-                    </div>
+                    {/* POST projects is RoleWriter — a reader cannot create. */}
+                    {identity && ['writer', 'operator', 'admin'].includes(identity.role) && (
+                      <div
+                        onClick={() => { setNewProjectName(''); setNewProjectID(''); setNewProjectIDTouched(false); setNewProjectDesc(''); setNewProjectOrgUnits([]); setShowProjectPanel(false); setShowNewProject(true) }}
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 0.5rem', cursor: 'pointer', color: 'var(--tm-teal)', borderRadius: '4px' }}
+                      >
+                        <Add size={20} /> {t('new.project')}
+                      </div>
+                    )}
                   </div>
                 </div>
               </HeaderPanel>

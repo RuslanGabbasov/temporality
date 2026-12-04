@@ -16,6 +16,7 @@ import {
 import PageLoading from './PageLoading'
 import { Add, Edit, TrashCan, Renew, SendAlt } from '@carbon/icons-react'
 import { workspaceApi, type Provider, type Secret } from './workspaceApi'
+import { whoami } from './kernelApi'
 import { useT } from './i18n'
 import ListFilter, { matchesFilter } from './ListFilter'
 import AppModal from './Modal'
@@ -113,6 +114,13 @@ export default function Providers() {
   const [pricesBusy, setPricesBusy] = useState(false)
   const [pricesSaved, setPricesSaved] = useState(false)
   const [pricesError, setPricesError] = useState('')
+  // Provider CRUD, catalog probe/sync/test and the price editor are
+  // operator-gated server-side; the enabled switch is writer-level.
+  const [identity, setIdentity] = useState<{ role: string } | null>(null)
+  useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
+  const role = identity?.role ?? ''
+  const canOperator = identity !== null && ['operator', 'admin'].includes(role)
+  const canWrite = identity !== null && ['writer', 'operator', 'admin'].includes(role)
   // Rows come from the providers' catalogs plus whatever is already priced —
   // a price can outlive the provider that produced it.
   const priceRowList = useMemo(() => priceRows(providers, prices), [providers, prices])
@@ -329,8 +337,8 @@ export default function Providers() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
         <Heading>{t('providers.title') ?? 'Model Providers'}</Heading>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <Button kind="secondary" onClick={() => void openPrices()}>{t('providers.prices_button') ?? 'Token prices'}</Button>
-          <Button renderIcon={Add} onClick={startCreate}>{t('providers.new_provider') ?? 'New Provider'}</Button>
+          {canOperator && <Button kind="secondary" onClick={() => void openPrices()}>{t('providers.prices_button') ?? 'Token prices'}</Button>}
+          {canOperator && <Button renderIcon={Add} onClick={startCreate}>{t('providers.new_provider') ?? 'New Provider'}</Button>}
         </div>
       </div>
       <div style={{ position: 'sticky', top: '3rem', background: 'var(--tm-bg)', zIndex: 1, paddingBottom: '0.5rem', marginBottom: '0.5rem', maxWidth: '420px' }}>
@@ -373,18 +381,18 @@ export default function Providers() {
                   ) : <p style={{ color: 'var(--tm-text-3)', fontSize: '0.75rem', marginTop: '0.5rem' }}>{t('providers.no_models') ?? 'No models listed'}</p>}
                 </div>
                 <Stack orientation="vertical" gap={1} style={{ flexShrink: 0 }}>
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Renew} iconDescription={t('providers.sync_now') ?? 'Sync catalog now'}
-                    disabled={syncingId === p.id} onClick={() => void syncProvider(p)} />
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={SendAlt} iconDescription={t('providers.test_generation') ?? 'Test generation'}
-                    onClick={() => openTest(p)} />
-                  <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={() => startEdit(p)} />
-                  <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={() => void remove(p)} />
+                  {canOperator && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Renew} iconDescription={t('providers.sync_now') ?? 'Sync catalog now'}
+                    disabled={syncingId === p.id} onClick={() => void syncProvider(p)} />}
+                  {canOperator && <Button size="sm" kind="ghost" hasIconOnly renderIcon={SendAlt} iconDescription={t('providers.test_generation') ?? 'Test generation'}
+                    onClick={() => openTest(p)} />}
+                  {canOperator && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={() => startEdit(p)} />}
+                  {canOperator && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={() => void remove(p)} />}
                 </Stack>
               </div>
               {/* The uniform switch, bottom-right of the mini-card: a disabled
                   provider does not serve model calls. */}
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.5rem', paddingTop: '0.4rem', borderTop: '1px solid var(--tm-border)' }} title={t('providers.enabled_hint') ?? 'Disabled providers do not serve model calls'}>
-                <Toggle id={`provider-enabled-${p.id}`} labelText="" hideLabel aria-label={t('providers.enabled_hint') ?? 'Toggle provider'} toggled={p.enabled !== false} onToggle={() => void toggleProviderEnabled(p)} size="sm" />
+                <Toggle id={`provider-enabled-${p.id}`} labelText="" hideLabel aria-label={t('providers.enabled_hint') ?? 'Toggle provider'} toggled={p.enabled !== false} onToggle={() => void toggleProviderEnabled(p)} disabled={!canWrite} size="sm" />
               </div>
             </Tile>
           </Column>
@@ -558,7 +566,7 @@ export default function Providers() {
                 <TextInput id="prov-model-limits" labelText={t('providers.model_limits_label') ?? 'Output caps (model=tokens, comma-separated)'} value={limitsText} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLimitsText(e.target.value)} placeholder="mimo-v2.6-pro=32768"
                   helperText={t('providers.model_limits_helper') ?? 'Optional per-model generation cap; empty falls back to the kernel default'} />
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '-0.5rem' }}>
-                  <Button size="sm" kind="secondary" renderIcon={Renew} disabled={fetching || !form.base_url?.trim()} onClick={() => void discoverModels()}>
+                  <Button size="sm" kind="secondary" renderIcon={Renew} disabled={fetching || !canOperator || !form.base_url?.trim()} onClick={() => void discoverModels()}>
                     {fetching ? (t('providers.fetching_models') ?? 'Discovering…') : (t('providers.fetch_models') ?? 'Discover models')}
                   </Button>
                   {fetchNote && <span style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)' }}>{fetchNote}</span>}

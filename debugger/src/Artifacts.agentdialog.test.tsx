@@ -11,6 +11,17 @@ import { workspaceApi, type ArtifactAnnotation } from './workspaceApi'
 // fetched it (setRevisionAgents had no caller). Opening the dialog must load
 // the project's enabled agents.
 
+vi.mock('./kernelApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./kernelApi')>()
+  return {
+    ...actual,
+    // Writer principal: the «Подготовить редакцию с ИИ» entry point is
+    // writer-gated, an unmocked whoami would hide it and the regression
+    // below would not render what it pins.
+    whoami: vi.fn(async () => ({ subject: 'me', role: 'writer', projects: ['*'], auth_enabled: false, user_id: 'me' })),
+  }
+})
+
 vi.mock('./workspaceApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./workspaceApi')>()
   const artifact = {

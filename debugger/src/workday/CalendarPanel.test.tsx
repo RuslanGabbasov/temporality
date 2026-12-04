@@ -26,6 +26,9 @@ vi.mock('../kernelApi', async (importOriginal) => {
     deleteWorkCalendar: vi.fn(async () => ({ deleted: true })),
     testWorkCalendar: vi.fn(async () => ({ ok: true, message: '', sample: 0 })),
     syncWorkCalendar: vi.fn(async () => ({ calendar: {} })),
+    // Writer principal: sync/edit/delete/add are writer-gated in the panel;
+    // an unmocked whoami would hide the buttons these tests click.
+    whoami: vi.fn(async () => ({ subject: 'me', role: 'writer', projects: ['*'], auth_enabled: false, user_id: 'me' })),
   }
 })
 

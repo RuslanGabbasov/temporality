@@ -11,6 +11,16 @@ import type { UserMetricsRow, UserStats } from './workspaceApi'
 // .length, and `null.length` used to crash the whole tab with
 // «can't access property "length", b.failed_runs is null».
 
+vi.mock('./kernelApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./kernelApi')>()
+  return {
+    ...actual,
+    // Writer principal: the facts «Add» button is writer-gated; without this
+    // mock the unauthenticated whoami hides it and the button count drops.
+    whoami: vi.fn(async () => ({ subject: 'me', role: 'writer', projects: ['*'], auth_enabled: false, user_id: 'me' })),
+  }
+})
+
 vi.mock('./workspaceApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./workspaceApi')>()
   return {

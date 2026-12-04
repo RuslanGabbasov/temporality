@@ -1507,6 +1507,10 @@ export default function AgentRuns({ project }: { project: string }) {
   // enforces the ladder server-side on the reconcile call itself).
   useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
   const operator = identity === null || canReconcile(identity.role)
+  // Terminate and nudge are RoleWriter behind the kernel gate — hide the
+  // buttons for a read-mode user the same way (restart keeps showing: the
+  // start-run endpoint authorizes per-operation below its flat reader gate).
+  const writer = identity === null || ['writer', 'operator', 'admin'].includes(identity.role)
   // Manual knowledge verdicts need an actor id; fall back to a stable label
   // for anonymous/no-auth kernels (the server records it as-is in the event).
   const humanActorID = identity?.subject && identity.subject !== 'anonymous' ? identity.subject : 'human-ui'
@@ -1796,7 +1800,7 @@ export default function AgentRuns({ project }: { project: string }) {
                     {row.status === 'completed' && <Tag type="green" size="sm">{t('chat.delegation.completed')}</Tag>}
                     {row.status === 'failed' && <Tag type="red" size="sm">{t('chat.delegation.failed')}</Tag>}
                     {row.status === 'running' && <Tag type="blue" size="sm">{t('chat.delegation.running')}</Tag>}
-                    {row.status === 'running' && (
+                    {row.status === 'running' && writer && (
                       confirmStop === row.id ? (
                         <button
                           onClick={(e) => { e.stopPropagation(); void stopRun(row) }}
@@ -2407,7 +2411,7 @@ export default function AgentRuns({ project }: { project: string }) {
                     project={selectedProject}
                     responsesByTurn={trace.responseByKey}
                     reasoningsByTurn={trace.reasoningByKey}
-                    knowledgeDoubtOf={(event) => (typeof event.data?.knowledge_id === 'string' && event.data.knowledge_id
+                    knowledgeDoubtOf={(event) => (operator && typeof event.data?.knowledge_id === 'string' && event.data.knowledge_id
                       ? <KnowledgeActions knowledgeID={String(event.data.knowledge_id)} project={selectedProject} actorID={humanActorID} onDone={() => setKnowledgeRevision((r) => r + 1)} />
                       : undefined)}
                     live={selectedLive}
@@ -2421,7 +2425,7 @@ export default function AgentRuns({ project }: { project: string }) {
                     pendingTool={liveModelParts.length > 0 && tokenMetrics?.tool ? { tool: tokenMetrics.tool, argsTail: tokenMetrics.argsTail } : undefined}
                     completedOps={completedOps}
                     newestFirst
-                    onNudgeTurn={(turn) => void nudge(turn)}
+                    onNudgeTurn={writer ? (turn) => void nudge(turn) : undefined}
                   />
                   {olderAvailable && view === 'trace' && (
                     /* key = window size: after each extension the sentinel
@@ -2522,7 +2526,7 @@ export default function AgentRuns({ project }: { project: string }) {
                                 <Tag type={live.state === 'invalidated' || live.state === 'superseded' || live.state === 'corrected' ? 'red' : 'warm-gray'} size="sm">{live.state}</Tag>
                               )}
                               <span style={{ marginLeft: '0.5rem' }}>{k.proposition || k.knowledge_id}</span>
-                              {k.knowledge_id && (
+                              {operator && k.knowledge_id && (
                                 <KnowledgeActions
                                   knowledgeID={String(k.knowledge_id)}
                                   project={selectedProject}

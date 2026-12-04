@@ -20,7 +20,7 @@ import PageLoading from './PageLoading'
 import { Add, Copy, Edit, TrashCan } from '@carbon/icons-react'
 import { workspaceApi, type Trigger, type Agent, type ExecutionIdentity, type Project } from './workspaceApi'
 import { copyText } from './clipboard'
-import { INTAKE_PROJECT_ID } from './kernelApi'
+import { INTAKE_PROJECT_ID, whoami } from './kernelApi'
 import { useT, useI18n } from './i18n'
 import { localizedEventGroups, eventInfo } from './eventCatalog'
 import ListFilter, { matchesFilter } from './ListFilter'
@@ -78,6 +78,16 @@ export default function Triggers({ project }: { project: string }) {
   const [editing, setEditing] = useState<Trigger | null>(null)
   const [form, setForm] = useState<Partial<Trigger> & { config: any }>({ type: 'schedule', name: '', enabled: true, config: {} })
   const [filter, setFilter] = useState('')
+  // Role gates mirror the kernel: trigger create/update/enable are RoleWriter,
+  // delete and the webhook-token issue/revoke are RoleOperator. Fail-closed.
+  const [canWrite, setCanWrite] = useState(false)
+  const [canOperator, setCanOperator] = useState(false)
+  useEffect(() => {
+    void whoami().then((identity) => {
+      setCanWrite(['writer', 'operator', 'admin'].includes(identity.role))
+      setCanOperator(['operator', 'admin'].includes(identity.role))
+    }).catch(() => { setCanWrite(false); setCanOperator(false) })
+  }, [])
   // Draft row for data.<field> filter entries (event triggers): committed to
   // form.config.filter only on "Add", so a half-typed pair never reaches the API.
   const [eventDataField, setEventDataField] = useState('')
@@ -292,7 +302,7 @@ export default function Triggers({ project }: { project: string }) {
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
         <Heading>{t('triggers.title') ?? 'Triggers'}</Heading>
-        <Button renderIcon={Add} onClick={() => startCreate('schedule')}>{t('triggers.new_trigger') ?? 'New Trigger'}</Button>
+        {canWrite && <Button renderIcon={Add} onClick={() => startCreate('schedule')}>{t('triggers.new_trigger') ?? 'New Trigger'}</Button>}
       </div>
       <div style={{ position: 'sticky', top: '3rem', background: 'var(--tm-bg)', zIndex: 1, paddingBottom: '0.5rem', marginBottom: '0.5rem', maxWidth: '420px' }}>
         <ListFilter value={filter} onChange={setFilter} placeholder={t('common.filter_triggers') ?? 'Filter triggers…'} />
@@ -343,14 +353,14 @@ export default function Triggers({ project }: { project: string }) {
                     </div>
                   </div>
                   <Stack orientation="horizontal" gap={1}>
-                    <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={() => startEdit(trigger)} />
-                    <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={() => void remove(trigger)} />
+                    {canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={() => startEdit(trigger)} />}
+                    {canOperator && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={() => void remove(trigger)} />}
                   </Stack>
                 </div>
                 {/* The uniform switch, bottom-right of the mini-card: far from
                     the edit/delete buttons so it cannot be hit by accident. */}
                 <div style={{ marginTop: '0.5rem', display: 'flex', justifyContent: 'flex-end' }}>
-                  <Toggle id={`toggle-${trigger.id}`} labelText="" hideLabel aria-label={t('triggers.toggle_hint') ?? 'Toggle trigger'} toggled={trigger.enabled} onToggle={() => void toggleEnabled(trigger)} size="sm" />
+                  <Toggle id={`toggle-${trigger.id}`} labelText="" hideLabel aria-label={t('triggers.toggle_hint') ?? 'Toggle trigger'} toggled={trigger.enabled} disabled={!canWrite} onToggle={() => void toggleEnabled(trigger)} size="sm" />
                 </div>
               </Tile>
             </Column>
@@ -491,11 +501,11 @@ export default function Triggers({ project }: { project: string }) {
                     </p>
                     {tokenError && <InlineNotification kind="error" title={t('action.error') ?? 'Error'} subtitle={tokenError} onClose={() => setTokenError('')} lowContrast style={{ marginBottom: '0.5rem' }} />}
                     <Stack orientation="horizontal" gap={3}>
-                      <Button size="sm" kind="secondary" disabled={tokenBusy} onClick={() => void genToken()}>
+                      <Button size="sm" kind="secondary" disabled={tokenBusy || !canOperator} onClick={() => void genToken()}>
                         {form.config?.auth_token_hash ? (t('triggers.token_regenerate') ?? 'Regenerate token') : (t('triggers.token_generate') ?? 'Generate token')}
                       </Button>
                       {!!form.config?.auth_token_hash && (
-                        <Button size="sm" kind="danger--ghost" disabled={tokenBusy} onClick={() => void revokeToken()}>{t('triggers.token_revoke') ?? 'Revoke'}</Button>
+                        <Button size="sm" kind="danger--ghost" disabled={tokenBusy || !canOperator} onClick={() => void revokeToken()}>{t('triggers.token_revoke') ?? 'Revoke'}</Button>
                       )}
                     </Stack>
                   </div>

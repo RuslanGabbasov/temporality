@@ -3,6 +3,7 @@ import { Button, Select, SelectItem, InlineNotification, Heading, NumberInput, T
 import { Save, Renew } from '@carbon/icons-react'
 import PageLoading from './PageLoading'
 import { workspaceApi, type Provider, type SupervisorSettings } from './workspaceApi'
+import { whoami } from './kernelApi'
 import { HARNESS_KNOBS, formatBytes, validateBudgetDrafts, budgetEdits } from './harnessBudgets'
 import { useI18n, useT } from './i18n'
 
@@ -34,6 +35,11 @@ export default function Harness() {
   // The compaction-machinery internals default to hidden (they mostly let
   // you break things); an override already saved on one still surfaces it.
   const [showAdvanced, setShowAdvanced] = useState(false)
+  // Both this page and the judge page PUT /v1/workspace/supervisor — an
+  // operator-level write. Lower roles see the settings read-only.
+  const [identity, setIdentity] = useState<{ role: string } | null>(null)
+  useEffect(() => { void whoami().then(setIdentity).catch(() => setIdentity(null)) }, [])
+  const canOperator = identity !== null && ['operator', 'admin'].includes(identity.role ?? '')
 
   const syncBudgetDrafts = useCallback((sup: SupervisorSettings) => {
     const budgets = sup.harness?.budgets ?? {}
@@ -132,7 +138,7 @@ export default function Harness() {
           The old 40rem single column left the page a narrow left strip. */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '1.5rem', alignItems: 'start', maxWidth: '80rem' }}>
         <section>
-          <Select id="supervisor-vision-model" labelText={t('quality.vision_model') ?? 'Vision model (image fallback)'} value={visionDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setVisionDraft(e.target.value)}>
+          <Select id="supervisor-vision-model" labelText={t('quality.vision_model') ?? 'Vision model (image fallback)'} value={visionDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setVisionDraft(e.target.value)} disabled={!canOperator}>
             <SelectItem value="" text={t('quality.model_off') ?? '— main model —'} />
             {providers.flatMap((p) => (p.models ?? []).map((m) => (
               <SelectItem key={`v/${p.id}/${m}`} value={m} text={`${m} · ${p.name}`} />
@@ -146,19 +152,19 @@ export default function Harness() {
           <div style={{ marginTop: '1.25rem' }}>
             <div style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.35rem' }}>{t('quality.roles_title') ?? 'Harness models'}</div>
             <p style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)', margin: '0 0 0.5rem' }}>{t('quality.roles_hint') ?? ''}</p>
-            <Select id="harness-compaction-model" labelText={t('quality.compaction_model') ?? 'Compaction model (state card)'} value={compactionDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setCompactionDraft(e.target.value)}>
+            <Select id="harness-compaction-model" labelText={t('quality.compaction_model') ?? 'Compaction model (state card)'} value={compactionDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setCompactionDraft(e.target.value)} disabled={!canOperator}>
               <SelectItem value="" text={t('quality.model_cascade') ?? '— cascade fallback —'} />
               {providers.flatMap((p) => (p.models ?? []).map((m) => (
                 <SelectItem key={`c/${p.id}/${m}`} value={m} text={`${m} · ${p.name}`} />
               )))}
             </Select>
-            <Select id="harness-title-model" labelText={t('quality.title_model') ?? 'Run title model'} value={titleDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setTitleDraft(e.target.value)} style={{ marginTop: '0.6rem' }}>
+            <Select id="harness-title-model" labelText={t('quality.title_model') ?? 'Run title model'} value={titleDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setTitleDraft(e.target.value)} style={{ marginTop: '0.6rem' }} disabled={!canOperator}>
               <SelectItem value="" text={t('quality.model_cascade') ?? '— cascade fallback —'} />
               {providers.flatMap((p) => (p.models ?? []).map((m) => (
                 <SelectItem key={`t/${p.id}/${m}`} value={m} text={`${m} · ${p.name}`} />
               )))}
             </Select>
-            <Select id="harness-extraction-model" labelText={t('quality.extraction_model') ?? 'Knowledge extraction model'} value={extractionDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setExtractionDraft(e.target.value)} style={{ marginTop: '0.6rem' }}>
+            <Select id="harness-extraction-model" labelText={t('quality.extraction_model') ?? 'Knowledge extraction model'} value={extractionDraft} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setExtractionDraft(e.target.value)} style={{ marginTop: '0.6rem' }} disabled={!canOperator}>
               <SelectItem value="" text={t('quality.model_cascade') ?? '— cascade fallback —'} />
               {providers.flatMap((p) => (p.models ?? []).map((m) => (
                 <SelectItem key={`e/${p.id}/${m}`} value={m} text={`${m} · ${p.name}`} />
@@ -188,7 +194,7 @@ export default function Harness() {
                       <span style={{ fontSize: '0.78rem', fontWeight: 600 }}>{t(`quality.harness_knob_${knob.key}`)}</span>
                       <Tag type={origin === 'saved' ? 'purple' : origin === 'env' ? 'warm-gray' : 'gray'} size="sm">{t(`quality.harness_origin_${origin}`)}</Tag>
                       {staged && <Tag type="red" size="sm">{t('quality.harness_reset_pending')}</Tag>}
-                      {origin === 'saved' && (
+                      {origin === 'saved' && canOperator && (
                         <Button kind="danger--ghost" size="sm" disabled={busy} onClick={() => toggleReset(knob.key)}>
                           {staged ? t('quality.harness_reset_undo') : t('quality.harness_reset')}
                         </Button>
@@ -210,7 +216,7 @@ export default function Harness() {
                           min={1}
                           max={knob.ceiling}
                           invalid={!!error_}
-                          disabled={staged}
+                          disabled={staged || !canOperator}
                           onChange={(_event, { value }) => setBudgetDrafts((prev) => ({ ...prev, [knob.key]: String(value) }))}
                         />
                       </div>
@@ -235,7 +241,7 @@ export default function Harness() {
       </div>
 
       <div className="form-actions" style={{ maxWidth: '80rem' }}>
-        <Button renderIcon={Save} disabled={busy || !supervisor || hasBudgetErrors} onClick={() => void save()}>
+        <Button renderIcon={Save} disabled={busy || !canOperator || !supervisor || hasBudgetErrors} onClick={() => void save()}>
           {busy ? (t('common.saving') ?? 'Saving…') : (t('action.save') ?? 'Save')}
         </Button>
         <Button kind="secondary" renderIcon={Renew} disabled={busy} onClick={() => void load()}>{t('action.refresh') ?? 'Refresh'}</Button>
