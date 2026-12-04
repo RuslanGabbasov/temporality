@@ -3077,6 +3077,10 @@ export const ru: Record<string, string> = {
     // Timeline - Filters
     'timeline.filter.role': 'роль',
     'timeline.filter.scope': 'область',
+    'timeline.filter.saga': 'сага',
+    'timeline.filter.saga_hint': 'показать только раны и опыты одной саги (или не привязанные ни к одной)',
+    'timeline.saga.all': 'все саги',
+    'timeline.saga.none': 'без саги',
     'timeline.filter.memory': 'память',
     'timeline.filter.terminal': 'терминальность',
     'timeline.filter.recency': 'свежесть',

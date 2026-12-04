@@ -9,6 +9,7 @@ import { aliveRowAt, buildRunChains, detectMisleads, foldExperience, forensicOf,
 import { useOrgUnits } from './orgUnits'
 import { orgApi, type OrgDelivery } from './orgApi'
 import { workspaceApi, type User } from './workspaceApi'
+import { projectBudget, type ProjectBudget } from './kernelApi'
 import { queryMatchesText } from './knowledgeQuery'
 
 const GUTTER = 210
@@ -237,6 +238,8 @@ export default function ExperienceTimeline({ project }: { project: string }) {
   const [kinds, setKinds] = useState<Set<LifecycleKind>>(() => parseKinds(params.get('kinds')))
   const [roleFilter, setRoleFilter] = useState(params.get('role') ?? 'all')
   const [scopeFilter, setScopeFilter] = useState(params.get('scope') ?? 'all')
+  // Saga scoping: 'all' | saga id | 'none' (runs outside every saga).
+  const [sagaFilter, setSagaFilter] = useState(params.get('saga') ?? 'all')
   const [bucketFilter, setBucketFilter] = useState<'all' | MemoryBucket>(() => { const v = params.get('bucket'); return (['active','stale','invalidated','archived'] as const).includes(v as MemoryBucket) ? v as MemoryBucket : 'all' })
   const [strengthMin, setStrengthMin] = useState(() => { const v = parseFloat(params.get('str') ?? ''); return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0 })
   const [recencyFilter, setRecencyFilter] = useState<RecencyFilter>(() => { const v = params.get('recency'); return (['all','last-run','24h','7d','30d'] as const).includes(v as RecencyFilter) ? v as RecencyFilter : 'all' })
@@ -365,6 +368,18 @@ export default function ExperienceTimeline({ project }: { project: string }) {
   // Org-unit grouping maps run actors to their unit via the user directory.
   useEffect(() => { void workspaceApi.listUsers().then((data) => setUsers(data.users ?? [])).catch(() => setUsers([])) }, [])
 
+  // Saga scoping data (docs/sagas.md): the project budget rollup carries the
+  // sagas with their task_ids and the per-task saga_id — enough to map runs
+  // (whose journal events carry context.task) onto sagas client-side.
+  // Best-effort: a failed rollup just leaves the filter on «all».
+  const [budget, setBudget] = useState<ProjectBudget | null>(null)
+  useEffect(() => {
+    if (!project.trim()) return
+    let cancelled = false
+    void projectBudget(project.trim()).then((data) => { if (!cancelled) setBudget(data) }).catch(() => { if (!cancelled) setBudget(null) })
+    return () => { cancelled = true }
+  }, [project])
+
   // Awareness deliveries (docs/temporality-organizational-operations-spec.md
   // §7-8): what the supervisor routed to which run — the overlay draws dots
   // on the target runs' lanes and a vertical link per spread. Best-effort:
@@ -390,6 +405,7 @@ export default function ExperienceTimeline({ project }: { project: string }) {
     if (kindArr.length !== LIFECYCLE_KINDS.length || !LIFECYCLE_KINDS.every((k) => kinds.has(k))) urlParams.set('kinds', kindArr.join(','))
     if (roleFilter !== 'all') urlParams.set('role', roleFilter)
     if (scopeFilter !== 'all') urlParams.set('scope', scopeFilter)
+    if (sagaFilter !== 'all') urlParams.set('saga', sagaFilter)
     if (bucketFilter !== 'all') urlParams.set('bucket', bucketFilter)
     if (strengthMin > 0) urlParams.set('str', strengthMin.toFixed(2))
     if (recencyFilter !== 'all') urlParams.set('recency', recencyFilter)
@@ -402,9 +418,42 @@ export default function ExperienceTimeline({ project }: { project: string }) {
     if (window_) urlParams.set('w', `${window_.t0},${window_.t1}`)
     if (groupBy !== 'unit') urlParams.set('group', groupBy)
     window.history.replaceState(null, '', `/experience?${urlParams.toString()}`)
-  }, [project, lens, kinds, roleFilter, scopeFilter, bucketFilter, strengthMin, recencyFilter, hasActivations, crossScopeOnly, terminalFilter, hiddenRoots, query, selected, window_, groupBy])
+  }, [project, lens, kinds, roleFilter, scopeFilter, sagaFilter, bucketFilter, strengthMin, recencyFilter, hasActivations, crossScopeOnly, terminalFilter, hiddenRoots, query, selected, window_, groupBy])
 
   const model = useMemo(() => (events.length ? foldExperience(events) : null), [events])
+
+  // Saga filter plumbing (docs/sagas.md): task → saga from the budget rollup,
+  // run → task from the journal context (the first event that names a task
+  // wins). A saga binds TASKS, so its runs are the ones whose events carry
+  // one of the saga's tasks; child runs inherit through the root id prefix.
+  const taskSaga = useMemo(() => {
+    const map = new Map<string, string>()
+    if (budget) for (const task of budget.tasks ?? []) if (task.saga_id) map.set(task.task_id, task.saga_id)
+    return map
+  }, [budget])
+  const sagaOptions = useMemo(() =>
+    (budget?.sagas ?? []).filter((saga) => !saga.merged_into).map((saga) => ({ id: saga.saga_id, title: saga.title || saga.saga_id })),
+  [budget])
+  const runTask = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const event of events) {
+      const run = event.context?.run
+      const task = event.context?.task
+      if (run && task && !map.has(run)) map.set(run, task)
+    }
+    return map
+  }, [events])
+  /** Root run ids inside the selected saga (for «none» — outside every
+   *  saga). null = no saga scoping. */
+  const sagaRoots = useMemo(() => {
+    if (sagaFilter === 'all') return null
+    const allowed = new Set<string>()
+    for (const [run, task] of runTask) {
+      const saga = taskSaga.get(task)
+      if (sagaFilter === 'none' ? !saga : saga === sagaFilter) allowed.add(run.split('/')[0])
+    }
+    return allowed
+  }, [sagaFilter, runTask, taskSaga])
 
   // Canvas width, not shell width: the svg must fit the column it renders in
   // (and re-measure when the detail panel is hidden).
@@ -453,7 +502,7 @@ export default function ExperienceTimeline({ project }: { project: string }) {
         if (at >= active.t0 && at <= active.t1 && point.run) runsWithWindowActivity.add(point.run)
       }
     }
-    const visibleRun = (run: RunInfo) => !hiddenRoots.has(run.parentRun ?? '') && !hiddenRoots.has(run.id.split('/')[0]) && (roleFilter === 'all' || run.role === roleFilter || !run.role) && (recencyFilter === 'all' || ms(run.startedAt) >= recencyCutoff) && runsWithWindowActivity.has(run.id)
+    const visibleRun = (run: RunInfo) => !hiddenRoots.has(run.parentRun ?? '') && !hiddenRoots.has(run.id.split('/')[0]) && (sagaRoots === null || sagaRoots.has(run.id.split('/')[0]) || sagaRoots.has(run.parentRun ?? '')) && (roleFilter === 'all' || run.role === roleFilter || !run.role) && (recencyFilter === 'all' || ms(run.startedAt) >= recencyCutoff) && runsWithWindowActivity.has(run.id)
     const visibleRuns = model.runs.filter(visibleRun)
     const visibleRunIds = new Set(visibleRuns.map((r) => r.id))
     const visibleRow = (row: KnowledgeRow) =>
@@ -463,6 +512,7 @@ export default function ExperienceTimeline({ project }: { project: string }) {
       (!needle || queryMatchesText(needle, row.proposition) || row.knowledgeId.toLowerCase().includes(needle)) &&
       row.points.some((point) => kinds.has(point.kind)) &&
       row.runs.some((run) => !hiddenRoots.has(run.split('/')[0])) &&
+      (sagaRoots === null || row.runs.some((run) => sagaRoots.has(run.split('/')[0]))) &&
       row.strength >= strengthMin &&
       (recencyFilter === 'all' || ms(row.lastAt) >= recencyCutoff) &&
       (!hasActivations || row.points.some((pt) => ['recalled', 'injected', 'reused'].includes(pt.kind))) &&
@@ -654,7 +704,7 @@ export default function ExperienceTimeline({ project }: { project: string }) {
       return visibleRowIds.has(link.knowledgeId)
     })
     return { full, active, roots, roles, scopes, visibleRuns, visibleRows, visibleRowIds, visibleRunIds, visibleLinks, visibleScopes, aggregatedIds, conflictsPresent, showEpisodes, runLaneY, rowY, scopeHeaderY, bandY, populationY, groups, groupExpanded, groupHeaderY, groupBandY, chainLaneY, chainExpanded, rootOf, autoExpand, misleadsByRun, height: y + 8 }
-  }, [model, window_, hiddenRoots, roleFilter, scopeFilter, bucketFilter, strengthMin, recencyFilter, hasActivations, crossScopeOnly, terminalFilter, kinds, lens.experience, laneOverrides, query, groupBy, users, org.units, groupOverrides, chainOverrides, t])
+  }, [model, window_, hiddenRoots, sagaRoots, roleFilter, scopeFilter, bucketFilter, strengthMin, recencyFilter, hasActivations, crossScopeOnly, terminalFilter, kinds, lens.experience, laneOverrides, query, groupBy, users, org.units, groupOverrides, chainOverrides, t])
 
   const activity = useMemo(() => {
     const map = new Map<string, { tools: number[]; models: number[] }>()
@@ -827,6 +877,14 @@ export default function ExperienceTimeline({ project }: { project: string }) {
       <label className="toolbar-select">{t('timeline.group.label')}
         <select value={groupBy} onChange={(change) => { setGroupBy(change.target.value as GroupBy); setGroupOverrides({}); setChainOverrides({}) }} title={t('timeline.group.title')}>
           {GROUP_BY_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{t(opt.label)}</option>)}
+        </select>
+      </label>
+      <label className="toolbar-select">{t('timeline.filter.saga')}
+        <select value={sagaFilter} onChange={(change) => setSagaFilter(change.target.value)} title={t('timeline.filter.saga_hint')}>
+          <option value="all">{t('timeline.saga.all')}</option>
+          {sagaOptions.map((saga) => <option key={saga.id} value={saga.id}>{capTail(saga.title, 42)}</option>)}
+          {sagaFilter !== 'all' && sagaFilter !== 'none' && !sagaOptions.some((saga) => saga.id === sagaFilter) && <option value={sagaFilter}>{capTail(sagaFilter, 42)}</option>}
+          <option value="none">{t('timeline.saga.none')}</option>
         </select>
       </label>
       <div className="toolbar-right">

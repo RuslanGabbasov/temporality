@@ -3077,6 +3077,10 @@ export const en: Record<string, string> = {
     // Timeline - Filters
     'timeline.filter.role': 'role',
     'timeline.filter.scope': 'scope',
+    'timeline.filter.saga': 'saga',
+    'timeline.filter.saga_hint': 'show only the runs and experiences of one saga (or those bound to none)',
+    'timeline.saga.all': 'all sagas',
+    'timeline.saga.none': 'no saga',
     'timeline.filter.memory': 'memory',
     'timeline.filter.terminal': 'terminal',
     'timeline.filter.recency': 'recency',
