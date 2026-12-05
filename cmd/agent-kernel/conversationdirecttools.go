@@ -42,6 +42,12 @@ const (
 	// (search, then read what the search found). Three model calls in the
 	// worst case is the most «very fast» allows.
 	directToolRounds = 2
+	// toolRepairRounds bounds the free retries of an all-error tool round
+	// (empty/malformed arguments, missing required fields): the model packs
+	// the arguments and calls again without spending its round budget — a
+	// packaging mistake must not cost the whole turn. The cap keeps a
+	// permanently broken tool from spinning the loop.
+	toolRepairRounds = 2
 	// directToolResultCap keeps one lookup's answer small enough that the
 	// next model round stays cheap.
 	directToolResultCap = 4000
@@ -190,7 +196,7 @@ func directToolArgString(args map[string]any, key string) string {
 // adapts (different query, different file) instead of the turn dying.
 func (t directTool) execute(ctx context.Context, call llm.ToolCall, timeout time.Duration) string {
 	if call.ArgsError != "" {
-		return "error: tool arguments did not parse: " + call.ArgsError
+		return "error: tool arguments did not parse: " + call.ArgsError + " — fix the arguments and call the tool again"
 	}
 	toolCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -244,10 +250,11 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 	}
 	messages := request.Messages
 	usedTools := false
-	for round := 0; round <= limits.rounds; round++ {
+	round, repairs := 0, 0
+	for {
 		req := request
 		req.Messages = messages
-		last := round == limits.rounds || !time.Now().Before(deadline)
+		last := round >= limits.rounds || !time.Now().Before(deadline)
 		if last {
 			// The phase is over: no tool schema, one explicit demand to
 			// answer from the gathered data.
@@ -281,11 +288,27 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 		}
 		usedTools = true
 		messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content, ToolCalls: completion.ToolCalls})
+		failed := 0
 		for _, toolCall := range completion.ToolCalls {
-			messages = append(messages, llm.Message{Role: "tool", ToolCallID: toolCall.ID, Content: executeDirectTool(ctx, tools, toolCall, limits.timeout)})
+			result := executeDirectTool(ctx, tools, toolCall, limits.timeout)
+			if strings.HasPrefix(result, "error:") {
+				failed++
+			}
+			messages = append(messages, llm.Message{Role: "tool", ToolCallID: toolCall.ID, Content: result})
 		}
+		// An all-error round (empty/malformed arguments, missing required
+		// fields, a timeout) earns a repair round instead of eating the
+		// budget: the model fixes the packaging and calls again — a failed
+		// call must not cost the whole requested flow (incident 2026-12-05:
+		// start_background_task went out with empty arguments and the spent
+		// budget left no room to retry). Bounded by toolRepairRounds so a
+		// permanently broken tool cannot spin the loop.
+		if failed == len(completion.ToolCalls) && repairs < toolRepairRounds {
+			repairs++
+			continue
+		}
+		round++
 	}
-	return conversationToolMarkupFallback, nil
 }
 
 // directToolPromptLine tells the model what it can do this turn — the
@@ -307,7 +330,7 @@ func assistantToolPromptLine(tools []directTool) string {
 	for i := range tools {
 		names = append(names, tools[i].def.Name)
 	}
-	return "Assistant tools are available for this turn: " + strings.Join(names, ", ") + ". Lookups (my_day, find_slot, task_status, knowledge_search) and writes (create_task, create_task_block, create_meeting, notify_human) are real: report only actions you actually took. Complete the whole requested flow IN THIS TURN — look up what you need, then perform the requested action; never stop halfway and ask the user to repeat the request next turn. Batch independent lookups into one round."
+	return "Assistant tools are available for this turn: " + strings.Join(names, ", ") + ". Lookups (my_day, find_slot, task_status, knowledge_search) and writes (create_task, create_task_block, create_meeting, notify_human) are real: report only actions you actually took. Complete the whole requested flow IN THIS TURN — look up what you need, then perform the requested action; never stop halfway and ask the user to repeat the request next turn. Batch independent lookups into one round. Pack EVERY required argument of a write tool completely before calling it; if a tool answers with an error about its arguments, fix them and call it again immediately — one failed call is never the final answer."
 }
 
 // buildConversationDirectTools wires the tier for one conversation. No

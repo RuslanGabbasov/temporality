@@ -49,7 +49,12 @@ const assistantKnowledgeProjectCap = 5
 const (
 	assistantToolBudget  = 45 * time.Second
 	assistantToolTimeout = 8 * time.Second
-	assistantToolRounds  = 5
+	// assistantToolRounds is the tool-phase cap of the assistant tier (docs/
+	// conversational-runtime-refactoring.md §9.3): «чуть больше ходов» после
+	// инцидента 2026-12-05 — провальный start_background_task исчерпал
+	// бюджет и повторить оказалось нечем. Repair-раунды после целиком
+	// провального вызова идут сверх этой цифры (см. toolRepairRounds).
+	assistantToolRounds = 7
 )
 
 var assistantToolLimits = directToolLimits{phase: assistantToolBudget, timeout: assistantToolTimeout, rounds: assistantToolRounds}

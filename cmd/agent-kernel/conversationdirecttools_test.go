@@ -35,6 +35,59 @@ func toolCallRound(id, name string, args map[string]any) llm.Completion {
 	return llm.Completion{ToolCalls: []llm.ToolCall{{ID: id, Name: name, Args: args}}}
 }
 
+// Repair rounds (incident 2026-12-05): a round where EVERY tool call failed
+// (empty/malformed arguments, missing required fields) must not eat the
+// round budget — the model packs the arguments and retries. The incident
+// that made this rule: start_background_task went out with empty arguments
+// and the spent budget left no room to retry, so the requested work never
+// launched.
+func TestToolErrorRoundEarnsRepair(t *testing.T) {
+	deps := directToolDeps{
+		knowledgeSearch: func(_ context.Context, query string) (string, error) {
+			return "нашли: " + query, nil
+		},
+	}
+	tools := buildDirectTools(deps)
+	limits := directToolLimits{phase: time.Minute, timeout: time.Second, rounds: 1}
+	// Round 0 goes out with empty arguments (the packaging error); the free
+	// repair retries with complete ones; then the final answer.
+	call, requests := scriptedTurnCall(
+		toolCallRound("c1", "knowledge_search", nil),
+		toolCallRound("c2", "knowledge_search", map[string]any{"query": "смета"}),
+		llm.Completion{Content: "Смета найдена."},
+	)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, limits, "")
+	require.NoError(t, err)
+	require.Equal(t, "Смета найдена.", answer)
+	require.Len(t, *requests, 3)
+	require.NotNil(t, (*requests)[1].Tools, "the repair round must still advertise the tool schema")
+	require.Nil(t, (*requests)[2].Tools, "the budgeted round was spent — the last round answers without tools")
+	require.Equal(t, directToolBudgetNudge, (*requests)[2].Messages[len((*requests)[2].Messages)-1].Content)
+}
+
+// The repair gift is bounded: a permanently broken tool must not spin the
+// loop — two free repairs, then the budget is spent like any other round.
+func TestToolRepairRoundsAreCapped(t *testing.T) {
+	deps := directToolDeps{
+		knowledgeSearch: func(_ context.Context, query string) (string, error) {
+			return "нашли: " + query, nil
+		},
+	}
+	tools := buildDirectTools(deps)
+	limits := directToolLimits{phase: time.Minute, timeout: time.Second, rounds: 1}
+	call, requests := scriptedTurnCall(
+		toolCallRound("c1", "knowledge_search", nil),
+		toolCallRound("c2", "knowledge_search", nil),
+		toolCallRound("c3", "knowledge_search", nil),
+		llm.Completion{Content: "Не смог разобраться — честно говорю."},
+	)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, limits, "")
+	require.NoError(t, err)
+	require.Equal(t, "Не смог разобраться — честно говорю.", answer)
+	require.Len(t, *requests, 4, "two free repairs, then the budget is spent")
+	require.Nil(t, (*requests)[3].Tools)
+}
+
 func TestDirectToolsLoopAnswersFromToolResult(t *testing.T) {
 	deps := directToolDeps{
 		workspaceSearch: func(_ context.Context, pattern, glob string) (string, error) {
