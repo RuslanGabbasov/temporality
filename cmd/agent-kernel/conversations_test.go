@@ -583,6 +583,25 @@ func TestConversationAPIReturnsForbiddenForAnotherOwner(t *testing.T) {
 // (docs/conversational-runtime-refactoring.md §12.5) ответ сохраняется как
 // есть — без вырезания строк и без метаданных диспетча. Старые сообщения с
 // dispatch_task остаются в истории, новые их не создают.
+// Every channel renders attachments identically (docs/conversational-
+// runtime-refactoring.md §12.5): the transcript line carries text plus the
+// transport's file JSON — the model reads files as data, exactly as the
+// matrix path always did.
+func TestConversationMessageWithFilesRendersAttachments(t *testing.T) {
+	plain := workspace.ConversationMessage{Content: json.RawMessage(`{"text":"привет"}`)}
+	require.Equal(t, "привет", conversationMessageWithFiles(plain))
+	withFiles := workspace.ConversationMessage{
+		Content:     json.RawMessage(`{"text":"смотри"}`),
+		Attachments: json.RawMessage(`[{"Name":"a.txt","Ref":"mxc://hs/file-a"}]`),
+	}
+	line := conversationMessageWithFiles(withFiles)
+	require.Contains(t, line, "смотри")
+	require.Contains(t, line, "Вложения (JSON):")
+	require.Contains(t, line, "a.txt")
+	emptyFiles := workspace.ConversationMessage{Content: json.RawMessage(`{"text":"только текст"}`), Attachments: json.RawMessage(`[]`)}
+	require.Equal(t, "только текст", conversationMessageWithFiles(emptyFiles))
+}
+
 func TestWebTurnAnswerLandsVerbatim(t *testing.T) {
 	store := newMemoryConversationStore()
 	server := newConversationServer(t, store, func(_ context.Context, _ workspace.Conversation, history []workspace.ConversationMessage, _ string) (string, error) {

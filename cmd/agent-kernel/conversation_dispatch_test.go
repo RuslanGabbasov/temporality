@@ -655,6 +655,38 @@ func TestChannelTurnClarifyFlagAppendsDirective(t *testing.T) {
 // task request records the scored decision for the intake-verdict patch, an
 // unbound chat scores conversation-less, and the channel opt-out silences
 // the recorder.
+// Attachments ride the assistant turn (docs/conversational-runtime-
+// refactoring.md §12.5): the files are persisted on the message and rendered
+// into the turn history — the intake staging decline is gone with intake.
+func TestChannelDispatchAttachmentsRideAssistantTurn(t *testing.T) {
+	store := newFakeConversationInboundStore()
+	require.NoError(t, store.CreateConversation(context.Background(), &workspace.Conversation{ID: "conv-1", AgentID: "agent-1", OwnerID: "u1"}))
+	require.NoError(t, store.BindConversationSource(context.Background(), "", "matrix", "!r1:hs", "conv-1"))
+	store.agents["agent-1"] = workspace.Agent{ID: "agent-1", Enabled: true}
+	historyCh := make(chan []workspace.ConversationMessage, 1)
+	server := matrixIntakeHomeServer(t, "!r1:hs", nil, nil)
+	loop := newConversationDispatchLoop(t, server, store, func(_ context.Context, _ workspace.Conversation, history []workspace.ConversationMessage, _ string, _ []string) (string, error) {
+		historyCh <- history
+		return "Принял файлы", nil
+	})
+	message, row := dispatchMessage("посмотри вложение")
+	message.Files = []agent.InboundFile{{Name: "a.txt", Ref: "mxc://hs/file-a"}}
+	messageID := stableConversationMessageID("matrix", "!r1:hs", "$m1")
+	_, _, _ = store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: messageID, ConversationID: "conv-1", SenderType: "human", Status: "received",
+		Attachments: json.RawMessage(`[{"Name":"a.txt","Ref":"mxc://hs/file-a"}]`),
+	})
+	consumed := loop.dispatchConversationMessage(context.Background(), nil, message, "u1", &row)
+	require.True(t, consumed, "a message with files is served by the conversation runtime")
+	select {
+	case history := <-historyCh:
+		require.NotEmpty(t, history)
+		require.Contains(t, string(history[len(history)-1].Attachments), "a.txt", "the files ride the turn history")
+	case <-time.After(2 * time.Second):
+		t.Fatal("the turn never ran")
+	}
+}
+
 func TestChannelDispatchRouterShadow(t *testing.T) {
 	t.Run("served assistant turn", func(t *testing.T) {
 		store := newFakeConversationInboundStore()

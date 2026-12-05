@@ -1301,10 +1301,10 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	selected := make([]llm.Message, 0, len(history))
 	for i := len(history) - 1; i >= 0; i-- {
 		message := history[i]
-		text := conversationMessageText(message.Content)
-		if matrixThread {
-			text = matrixMessageWithFiles(message)
-		}
+		// Every channel renders identically (§12.5): text plus attachments for
+		// all messages — the old matrix-only gate left channel attachments
+		// invisible to the turn, which is why files used to be declined.
+		text := conversationMessageWithFiles(message)
 		if !matrixThread && len(text) > charsLeft {
 			text = text[len(text)-charsLeft:]
 		}
@@ -1491,4 +1491,26 @@ func conversationMessageText(raw json.RawMessage) string {
 		return text
 	}
 	return string(raw)
+}
+
+// conversationTranscriptFiles returns the attachment payload as-is when it
+// parses into a non-empty file list — the transcript keeps the transport's
+// JSON, the model reads it as data.
+func conversationTranscriptFiles(raw json.RawMessage) json.RawMessage {
+	var files []kernelagent.InboundFile
+	if json.Unmarshal(raw, &files) != nil || len(files) == 0 {
+		return nil
+	}
+	return raw
+}
+
+// conversationMessageWithFiles renders one conversation message for a model
+// prompt or a run note: the text plus any attachments. Every channel renders
+// identically (docs/conversational-runtime-refactoring.md §12.5).
+func conversationMessageWithFiles(message workspace.ConversationMessage) string {
+	text := conversationMessageText(message.Content)
+	if files := conversationTranscriptFiles(message.Attachments); len(files) != 0 {
+		text += "\nВложения (JSON): " + string(files)
+	}
+	return text
 }

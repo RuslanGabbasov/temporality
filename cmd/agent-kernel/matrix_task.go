@@ -19,23 +19,6 @@ func matrixContinuationRunID(taskID, messageID string) string {
 	return taskID + "-run-" + stableConversationKey(messageID)
 }
 
-// В контекст треда попадают только ссылки и метаданные сохранённых вложений.
-func matrixTranscriptFiles(raw json.RawMessage) json.RawMessage {
-	var files []agent.InboundFile
-	if json.Unmarshal(raw, &files) != nil || len(files) == 0 {
-		return nil
-	}
-	return raw
-}
-
-func matrixMessageWithFiles(message workspace.ConversationMessage) string {
-	text := conversationMessageText(message.Content)
-	if files := matrixTranscriptFiles(message.Attachments); len(files) != 0 {
-		text += "\nВложения (JSON): " + string(files)
-	}
-	return text
-}
-
 func (r *intakeRunner) matrixTaskStarter(quotas *quota.Limiter) func(context.Context, workspace.Conversation, workspace.Project, []workspace.ConversationMessage, int64) (string, bool, error) {
 	return func(ctx context.Context, conversation workspace.Conversation, project workspace.Project, history []workspace.ConversationMessage, originSequence int64) (string, bool, error) {
 		return r.startMatrixTask(ctx, quotas, conversation, project, history, originSequence)
@@ -206,7 +189,7 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 	historyExpired := false
 	for _, message := range history {
 		historyExpired = historyExpired || matrixBodyExpired(message.CreatedAt)
-		body, files := conversationMessageText(message.Content), matrixTranscriptFiles(message.Attachments)
+		body, files := conversationMessageText(message.Content), conversationTranscriptFiles(message.Attachments)
 		if body != "" || len(files) != 0 {
 			role := "assistant"
 			if message.SenderType == "human" {

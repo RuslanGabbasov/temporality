@@ -1408,13 +1408,10 @@ func (l *channelInboundLoop) dispatchConversationMessage(ctx context.Context, ch
 	shadow := func(conversation workspace.Conversation, decision ConversationIntentDecision, served bool) {
 		l.recordRouterShadow(ctx, channelSettings, message, conversation, decision, served)
 	}
-	if len(message.Files) > 0 {
-		// Runtime policy declines attachments (they belong to the intake
-		// staging area); the deterministic router still scores the message so
-		// the verdict can be compared.
-		shadow(workspace.Conversation{}, resolveConversationIntent("", message.Text, true), false)
-		return false
-	}
+	// Attachments ride the same assistant turn (docs/conversational-runtime-
+	// refactoring.md §12.5): the files are persisted on the message and
+	// rendered into the turn history — the old decline to intake staging is
+	// gone with the intake pipeline.
 	conversation, err := resolver.ResolveConversationSource(ctx, "", message.Channel, message.ChatID)
 	if err != nil {
 		shadow(workspace.Conversation{}, resolveConversationIntent("", message.Text, len(message.Files) > 0), false)
@@ -1620,7 +1617,7 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 				// Передаём текст и вложения только новой реплики.
 				current := history[len(history)-1]
 				err = l.note(ctx, workflowIDFor(l.sourceID, currentTask.ProjectID, currentTask.RunID), agent.UserNote{
-					MessageID: current.ID, Text: matrixMessageWithFiles(current), ActorID: current.SenderID,
+					MessageID: current.ID, Text: conversationMessageWithFiles(current), ActorID: current.SenderID,
 				})
 				answer = "Дополнение передано исполнителю."
 			}
@@ -1846,7 +1843,7 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 	}
 	response := strings.TrimSpace(conversationMessageText(message.Content))
 	if response == "" && len(ask.Schema) == 0 && ask.MatrixApprovalHash == "" && len(ask.Options) == 0 {
-		if strings.TrimSpace(matrixMessageWithFiles(message)) == "" {
+		if strings.TrimSpace(conversationMessageWithFiles(message)) == "" {
 			return chooseQuestion, nil
 		}
 	}
@@ -1889,7 +1886,7 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 		}
 	}
 	if !cancelled && ask.MatrixApprovalHash == "" && len(ask.Schema) == 0 && len(ask.Options) == 0 {
-		response = strings.TrimSpace(matrixMessageWithFiles(message))
+		response = strings.TrimSpace(conversationMessageWithFiles(message))
 	}
 	// Сохраняем адресата до сигнала, чтобы повтор не стал ответом на другой вопрос.
 	if err := asks.BindMatrixAnswerToQuestion(ctx, conversation.ID, message.ID, ask.ID); err != nil {
