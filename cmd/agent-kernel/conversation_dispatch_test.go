@@ -591,7 +591,13 @@ func TestChannelDispatchDirectTurnDeliversThroughOutbox(t *testing.T) {
 	}
 }
 
-func TestChannelDispatchTaskRequestStaysWithIntake(t *testing.T) {
+// Assistant-first (docs/conversational-runtime-refactoring.md §4): a
+// task-shaped request in a talk with a lead rides the assistant turn — the
+// escalation is the Lead's decision (start_background_task), never a regex
+// verdict. The old «consequential work stays with intake» name kept lying
+// after the semantic router died: it passed only because the message was
+// never persisted in the fake, so the dispatch declined on a missing row.
+func TestChannelDispatchTaskRequestRidesAssistantTurn(t *testing.T) {
 	store := newFakeConversationInboundStore()
 	require.NoError(t, store.CreateConversation(context.Background(), &workspace.Conversation{ID: "conv-1", AgentID: "agent-1", OwnerID: "u1"}))
 	require.NoError(t, store.BindConversationSource(context.Background(), "", "matrix", "!r1:hs", "conv-1"))
@@ -600,16 +606,19 @@ func TestChannelDispatchTaskRequestStaysWithIntake(t *testing.T) {
 	server := matrixIntakeHomeServer(t, "!r1:hs", nil, nil)
 	loop := newConversationDispatchLoop(t, server, store, func(context.Context, workspace.Conversation, []workspace.ConversationMessage, string, []string) (string, error) {
 		turnCalled = true
-		return "should not happen", nil
+		return "Запускаю работу через start_background_task", nil
 	})
 	message, row := dispatchMessage("реализуй выгрузку в формате parquet")
+	// The persisted human message precedes the dispatch — production appends
+	// it in persistChannelMessage before routing.
+	messageID := stableConversationMessageID("matrix", "!r1:hs", "$m1")
+	_, _, _ = store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: messageID, ConversationID: "conv-1", SenderType: "human", Status: "received",
+	})
 	consumed := loop.dispatchConversationMessage(context.Background(), nil, message, "u1", &row)
-	require.False(t, consumed, "consequential work must stay on the intake dispatch")
-	require.False(t, turnCalled)
-	require.Empty(t, store.enqueuedOutbox())
-	waitFor(t, 500*time.Millisecond, func() bool { return turnCalled })
-	require.False(t, turnCalled)
-	_ = row
+	require.True(t, consumed, "an explicit work request rides the assistant turn — the Lead escalates, not a regex")
+	waitFor(t, 2*time.Second, func() bool { return turnCalled })
+	require.True(t, turnCalled)
 }
 
 // TestChannelTurnClarifyFlagAppendsDirective pins the clarify plumbing:
