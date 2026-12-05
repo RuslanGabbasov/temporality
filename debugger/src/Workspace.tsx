@@ -278,8 +278,9 @@ export interface LinkedConversationTask {
  *  switched away mid-dispatch lets the response land on the unmounted
  *  component, so the linked run exists on the server while the restored copy
  *  shows no run bubble. Returns the running runs missing a bubble (mount +
- *  stream, inserted after the Q&A). The DISPATCH_TASK card is retired (§12.5) —
- *  launches live in start_background_task, so there is no card to clear. */
+ *  stream, inserted after the origin's answer chain). The DISPATCH_TASK card
+ *  is retired (§12.5) — launches live in start_background_task, so there is
+ *  no card to clear. */
 export function planConversationHeal(
   messages: { id?: string; role?: string; runId?: string }[],
   tasks: LinkedConversationTask[],
@@ -291,8 +292,20 @@ export function planConversationHeal(
       : -1
     const running = task.status === 'starting' || task.status === 'active'
     if (!running || !task.run_id || messages.some((m) => m.runId === task.run_id)) continue
-    // Mount right after the origin question when it is known.
-    mount.push({ runId: task.run_id, afterMessageId: originIndex >= 0 ? task.origin_message_id : undefined })
+    // The card belongs AFTER the turn's answer to its origin question —
+    // «запустил задачу» → then the card, never between the question and the
+    // answer (incident 2026-12-05: the card drew before the answer balloon).
+    // Anchor at the end of the origin's answer chain: the answers, the live
+    // placeholder the answer will fill in place, and cards already mounted
+    // for the same turn stack in task order. Unknown origins append at the
+    // end.
+    let anchorID = task.origin_message_id
+    if (originIndex >= 0) {
+      for (let i = originIndex + 1; i < messages.length && messages[i].role !== 'user'; i++) {
+        if (messages[i].id) anchorID = messages[i].id
+      }
+    }
+    mount.push({ runId: task.run_id, afterMessageId: anchorID })
   }
   return { mount }
 }
@@ -347,6 +360,10 @@ export function recoverDirectAnswers(messages: ChatMessage[], durable: DurableCh
     let index = parentIndex + 1
     while (index < next.length && next[index].role !== 'user') {
       if (next[index].role === 'assistant' && next[index].status === 'running' && !next[index].runId) break
+      // A task card: the turn's answer reads BEFORE its launched work — the
+      // walk stops here so the answer lands in front of the card (incident
+      // 2026-12-05: it used to skip run bubbles and land after them).
+      if (next[index].runId) break
       index++
     }
     const placeholder = next[index]?.role === 'assistant' && next[index].status === 'running' && !next[index].runId

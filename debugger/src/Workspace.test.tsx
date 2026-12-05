@@ -119,6 +119,12 @@ describe('recoverDirectAnswers', () => {
     expect(restored.map(m => m.id)).toEqual(['client-id', 'answer-id'])
   })
 
+  it('lands the answer BEFORE a task card — the card reads after the answer', () => {
+    const card = { id: 'card', role: 'assistant' as const, content: '', timestamp: new Date(), status: 'running' as const, runId: 'run-9' }
+    const restored = recoverDirectAnswers([user, card], durable)
+    expect(restored.map(m => m.id)).toEqual(['client-id', 'answer-id', 'card'])
+  })
+
   it('lands the durable answer as plain content — the dispatch card is retired', () => {
     const withMetadata = [...durable, { id: 'answer-2', parent_message_id: 'server-id', sequence: 3, sender_type: 'agent', source: 'workspace_chat_response', status: 'persisted', content: { text: 'Нужна настоящая работа.' }, created_at: '2026-12-01T10:02:00Z', metadata: { dispatch_task: 'Проверить прокси dev1' } }]
     const restored = recoverDirectAnswers([user], withMetadata)
@@ -403,18 +409,32 @@ describe('presentationFromContent', () => {
 describe('planConversationHeal', () => {
   // A tab switched away mid-dispatch: the run + its conversation-task link
   // landed on the server, the restored copy has no bubble. The heal mounts
-  // the missing bubble after the origin question — the DISPATCH_TASK card is
-  // retired (§12.5), so there is no card to clear or to mount after.
+  // the missing bubble AFTER the turn's answer to the origin question — the
+  // card reads after «запустил задачу», never between the question and the
+  // answer. The DISPATCH_TASK card is retired (§12.5), so there is no card
+  // to clear or to mount after.
   const transcript = [
     { id: 'q1', role: 'user' },
     { id: 'r1', role: 'assistant' },
   ]
 
-  it('mounts the missing running run after the origin question', () => {
+  it('mounts the missing running run after the answer to the origin question', () => {
     const plan = planConversationHeal(transcript, [
       { task_id: 't1', run_id: 'run-1', status: 'active', origin_message_id: 'q1' },
     ])
-    expect(plan.mount).toEqual([{ runId: 'run-1', afterMessageId: 'q1' }])
+    expect(plan.mount).toEqual([{ runId: 'run-1', afterMessageId: 'r1' }])
+  })
+
+  it('stacks a new card after the cards already mounted for the same turn', () => {
+    const withCard = [
+      { id: 'q1', role: 'user' },
+      { id: 'r1', role: 'assistant' },
+      { id: 'b1', role: 'assistant', runId: 'run-1' },
+    ]
+    const plan = planConversationHeal(withCard, [
+      { task_id: 't2', run_id: 'run-2', status: 'active', origin_message_id: 'q1' },
+    ])
+    expect(plan.mount).toEqual([{ runId: 'run-2', afterMessageId: 'b1' }])
   })
 
   it('skips runs whose bubble already exists and terminal runs entirely', () => {
@@ -436,7 +456,7 @@ describe('planConversationHeal', () => {
     const starting = planConversationHeal(transcript, [
       { task_id: 't1', run_id: 'run-1', status: 'starting', origin_message_id: 'q1' },
     ])
-    expect(starting.mount).toEqual([{ runId: 'run-1', afterMessageId: 'q1' }])
+    expect(starting.mount).toEqual([{ runId: 'run-1', afterMessageId: 'r1' }])
     const orphan = planConversationHeal(transcript, [
       { task_id: 't3', run_id: 'run-3', status: 'active' },
     ])
