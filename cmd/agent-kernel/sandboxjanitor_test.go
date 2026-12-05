@@ -115,10 +115,20 @@ func TestSandboxJanitorClimbsToTheRootRow(t *testing.T) {
 
 	j.sweep(context.Background())
 
-	if len(rec.forced) != 2 || rec.forced[0] != "omni/root-doneplan204x" || rec.forced[1] != "omni/root-donedelegate01delegate01" {
+	// The sweep visits keys in map order — assert the SET of reaped keys and
+	// names, not their order.
+	forced := map[string]bool{}
+	for _, key := range rec.forced {
+		forced[key] = true
+	}
+	if len(rec.forced) != 2 || !forced["omni/root-doneplan204x"] || !forced["omni/root-donedelegate01delegate01"] {
 		t.Fatalf("force-removed = %v, want the terminal root's tree only", rec.forced)
 	}
-	if len(removedNames) != 2 || removedNames[0] != "c-plan-child" || removedNames[1] != "c-deep-child" {
+	names := map[string]bool{}
+	for _, name := range removedNames {
+		names[name] = true
+	}
+	if len(removedNames) != 2 || !names["c-plan-child"] || !names["c-deep-child"] {
 		t.Fatalf("removed names = %v, want both children of the done root", removedNames)
 	}
 }

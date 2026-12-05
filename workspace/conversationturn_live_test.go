@@ -121,27 +121,35 @@ func TestReserveConversationTaskMultiTaskLive(t *testing.T) {
 	ctx := context.Background()
 	stamp := fmt.Sprintf("multi-live-%d", time.Now().UnixNano())
 	convID := "conv-" + stamp
+	projectID := "proj-" + stamp
+	agentID := "agent-" + stamp
 
 	t.Cleanup(func() {
 		_, _ = store.pool.Exec(ctx, `DELETE FROM conversation_task WHERE conversation_id=$1`, convID)
 		_, _ = store.pool.Exec(ctx, `DELETE FROM conversation_message WHERE conversation_id=$1`, convID)
 		_, _ = store.pool.Exec(ctx, `DELETE FROM conversation WHERE id=$1`, convID)
 		_, _ = store.pool.Exec(ctx, `DELETE FROM workspace_task WHERE id IN ($1,$2)`, "task-a-"+stamp, "task-b-"+stamp)
+		_, _ = store.pool.Exec(ctx, `DELETE FROM workspace_agent WHERE id=$1`, agentID)
+		_, _ = store.pool.Exec(ctx, `DELETE FROM workspace_project WHERE id=$1`, projectID)
 	})
 
+	// The FK realia of workspace_task: a reservation's task points at a real
+	// project and agent.
+	require.NoError(t, store.CreateAgent(ctx, &Agent{ID: agentID, Name: "Multi live", Model: "m", Provider: "test"}))
+	require.NoError(t, store.CreateProject(ctx, &Project{ID: projectID, Name: "Multi live", DefaultAgentID: agentID, IntakeEnabled: true}))
 	require.NoError(t, store.CreateConversation(ctx, &Conversation{ID: convID, OwnerID: "alice", AgentID: "lead"}))
 	origin, _, err := store.AppendConversationMessage(ctx, &ConversationMessage{
-		ID: "msg-" + stamp, ConversationID: convID, SenderType: "human", Source: "workspace_chat",
+		ID: "msg-" + stamp, ConversationID: convID, SenderType: "human", SenderID: "alice", Source: "workspace_chat",
 		Status: "queued", Content: json.RawMessage(`{"text":"запусти обе"}`),
 	})
 	require.NoError(t, err)
 
 	// The first task reserves cleanly…
-	taskA := Task{ID: "task-a-" + stamp, ProjectID: "omni", AgentID: "lead", Title: "A", Prompt: "а"}
+	taskA := Task{ID: "task-a-" + stamp, ProjectID: projectID, AgentID: agentID, Title: "A", Prompt: "а"}
 	require.NoError(t, store.ReserveConversationTask(ctx, Conversation{ID: convID, OwnerID: "alice"}, origin.ID, taskA, "run-a-"+stamp, ""))
 	// …and the SECOND task of the same conversation reserves just as cleanly —
 	// the old «exactly one task» conflict is gone.
-	taskB := Task{ID: "task-b-" + stamp, ProjectID: "omni", AgentID: "lead", Title: "B", Prompt: "б"}
+	taskB := Task{ID: "task-b-" + stamp, ProjectID: projectID, AgentID: agentID, Title: "B", Prompt: "б"}
 	require.NoError(t, store.ReserveConversationTask(ctx, Conversation{ID: convID, OwnerID: "alice"}, origin.ID, taskB, "run-b-"+stamp, ""))
 
 	links, err := store.ListConversationTasks(ctx, convID)

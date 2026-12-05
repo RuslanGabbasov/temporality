@@ -66,6 +66,7 @@ func TestLiveMatrixDemoConversation(t *testing.T) {
 		'type', 'matrix', 'address', $2::text, 'sender_id', $3::text, 'enabled', true)))`, owner, room, sender)
 	require.NoError(t, err)
 	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, "DELETE FROM conversation_outbox WHERE conversation_id=$1", id)
 		_, _ = db.ExecContext(ctx, "DELETE FROM conversation WHERE id=$1", id)
 		_, _ = db.ExecContext(ctx, "DELETE FROM workspace_user WHERE id=$1", owner)
 	})
