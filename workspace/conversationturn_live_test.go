@@ -111,3 +111,59 @@ func TestConversationTurnLiveClaimAndComplete(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "completed", human.Status, "the human message completes atomically with the answer")
 }
+
+// TestReserveConversationTaskMultiTaskLive pins the Phase 4 acceptance
+// criterion at the storage level (docs/conversational-runtime-refactoring.md
+// §6.5): ONE conversation hosts MANY tasks — each reservation keys on
+// (conversation, task) and a second task never conflicts with the first.
+func TestReserveConversationTaskMultiTaskLive(t *testing.T) {
+	store := turnLiveStore(t)
+	ctx := context.Background()
+	stamp := fmt.Sprintf("multi-live-%d", time.Now().UnixNano())
+	convID := "conv-" + stamp
+
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(ctx, `DELETE FROM conversation_task WHERE conversation_id=$1`, convID)
+		_, _ = store.pool.Exec(ctx, `DELETE FROM conversation_message WHERE conversation_id=$1`, convID)
+		_, _ = store.pool.Exec(ctx, `DELETE FROM conversation WHERE id=$1`, convID)
+		_, _ = store.pool.Exec(ctx, `DELETE FROM workspace_task WHERE id IN ($1,$2)`, "task-a-"+stamp, "task-b-"+stamp)
+	})
+
+	require.NoError(t, store.CreateConversation(ctx, &Conversation{ID: convID, OwnerID: "alice", AgentID: "lead"}))
+	origin, _, err := store.AppendConversationMessage(ctx, &ConversationMessage{
+		ID: "msg-" + stamp, ConversationID: convID, SenderType: "human", Source: "workspace_chat",
+		Status: "queued", Content: json.RawMessage(`{"text":"запусти обе"}`),
+	})
+	require.NoError(t, err)
+
+	// The first task reserves cleanly…
+	taskA := Task{ID: "task-a-" + stamp, ProjectID: "omni", AgentID: "lead", Title: "A", Prompt: "а"}
+	require.NoError(t, store.ReserveConversationTask(ctx, Conversation{ID: convID, OwnerID: "alice"}, origin.ID, taskA, "run-a-"+stamp, ""))
+	// …and the SECOND task of the same conversation reserves just as cleanly —
+	// the old «exactly one task» conflict is gone.
+	taskB := Task{ID: "task-b-" + stamp, ProjectID: "omni", AgentID: "lead", Title: "B", Prompt: "б"}
+	require.NoError(t, store.ReserveConversationTask(ctx, Conversation{ID: convID, OwnerID: "alice"}, origin.ID, taskB, "run-b-"+stamp, ""))
+
+	links, err := store.ListConversationTasks(ctx, convID)
+	require.NoError(t, err)
+	require.Len(t, links, 2, "one conversation, many tasks")
+	// Each keeps its own run identity.
+	byTask := map[string]string{}
+	for _, link := range links {
+		byTask[link.TaskID] = link.RunID
+	}
+	require.Equal(t, "run-a-"+stamp, byTask[taskA.ID])
+	require.Equal(t, "run-b-"+stamp, byTask[taskB.ID])
+
+	// The launch recovery set sees both reservations while they wait for
+	// their workflows (§6.4).
+	starting, err := store.ListStartingConversationTasks(ctx, 0, 10)
+	require.NoError(t, err)
+	found := 0
+	for _, link := range starting {
+		if link.ConversationID == convID {
+			found++
+		}
+	}
+	require.Equal(t, 2, found)
+}

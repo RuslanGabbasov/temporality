@@ -3392,6 +3392,10 @@ func main() {
 	StartSagaCurationLoop(ctx, log, ws, events, costAPI, supervisorUsageClient)
 	// Server-side chat persistence (docs/resilience-and-scale.md §4).
 	RegisterChatRoutes(mux, gate, ws)
+	// Conversation task management (docs/conversational-runtime-refactoring.md
+	// §11.3/§11.4): task detail, amendment and cancellation inside one
+	// conversation — Task References over multi-task talks.
+	RegisterConversationTaskRoutes(mux, gate, ws)
 	// Normalized durable conversation/message API (conversational-runtime Phase 2).
 	// Директивы режима (прямой ответ vs ассистентский ход) runConversationTurn
 	// выбирает сам — замыкание остаётся без пометок; протокол DISPATCH_TASK
@@ -8665,6 +8669,27 @@ func main() {
 		// target with the supervisor model before the amendment run starts.
 		supervisorModel: supervisorUsageClient,
 	}
+	// ConversationTaskLauncher (docs/conversational-runtime-refactoring.md
+	// §6): the shared entry point from conversational execution into the Task
+	// Runtime — the Lead escalates explicit work with start_background_task,
+	// this service owns the launch sequence, its identity and its recovery.
+	convLauncher := &conversationTaskLauncher{
+		log: log, ws: ws, activities: activities, temporal: temporalClient,
+		taskQueue: taskQueue, sourceID: activities.SourceID, costPrices: costPrices, quotas: quotas,
+	}
+	conversationLaunchRegistry.Store(convLauncher)
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				convLauncher.RedriveStarting(ctx)
+			}
+		}
+	}()
 	// Target-run answers follow the message's channel: the loop's watcher
 	// follows the run and delivers the final answer to the sender's chat.
 	targetWatchers := map[string]func(row workspace.InboundMessage, runID string){}

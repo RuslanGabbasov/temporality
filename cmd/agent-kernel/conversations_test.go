@@ -30,6 +30,9 @@ type memoryConversationStore struct {
 	// workspace.Store so the concurrency tests pin the real semantics.
 	turns        map[string]workspace.ConversationTurn
 	turnByMessage map[string]string
+	// Task Runtime rows behind the task-control routes (§11.4).
+	workTasks map[string]workspace.Task
+	runs      map[string]workspace.Run
 }
 
 func newMemoryConversationStore() *memoryConversationStore {
@@ -40,6 +43,8 @@ func newMemoryConversationStore() *memoryConversationStore {
 		tasks:         map[string][]workspace.ConversationTask{},
 		turns:         map[string]workspace.ConversationTurn{},
 		turnByMessage: map[string]string{},
+		workTasks:     map[string]workspace.Task{},
+		runs:          map[string]workspace.Run{},
 	}
 }
 
@@ -156,6 +161,26 @@ func (s *memoryConversationStore) GetConversationMessage(_ context.Context, conv
 
 func (s *memoryConversationStore) TryAcquireConversationTurn(context.Context, string, int64) (func(), bool, error) {
 	return func() {}, true, nil
+}
+
+func (s *memoryConversationStore) GetTask(_ context.Context, id string) (workspace.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	task, ok := s.workTasks[id]
+	if !ok {
+		return workspace.Task{}, workspace.ErrNotFound
+	}
+	return task, nil
+}
+
+func (s *memoryConversationStore) GetRun(_ context.Context, id string) (workspace.Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, ok := s.runs[id]
+	if !ok {
+		return workspace.Run{}, workspace.ErrNotFound
+	}
+	return run, nil
 }
 
 // ---- Conversation Turn 2.0 (the claim/lease ledger) ----

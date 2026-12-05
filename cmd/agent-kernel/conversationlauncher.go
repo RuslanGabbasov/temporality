@@ -1,0 +1,515 @@
+package main
+
+// ConversationTaskLauncher (docs/conversational-runtime-refactoring.md §6):
+// the ONE standard entry point from conversational execution into the Task
+// Runtime. The Assistant escalates an explicit work request with
+// `start_background_task`; this service performs the whole launch sequence —
+// authorization, project resolution (§5.5), policy and quota, the durable
+// Task/Run reservation (§6.3/§6.4) and the existing AgentRun workflow. It is
+// deliberately NOT part of any prompt or transport adapter: the model
+// proposes the work, the server owns the identity, the permissions and the
+// execution policy.
+//
+// The low-level launch chain (resolveRunAgent, applyAgentConfig,
+// applyProjectModel, applySupervisorModel, applyRunPolicy,
+// authorizeRunUseFor, PrepareRun, ExecuteWorkflow) is shared with the intake
+// and Matrix dispatchers (§6.1) — same machinery, one more front door.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/kernel/cost"
+	"github.com/temporality-project/temporality/kernel/quota"
+	"github.com/temporality-project/temporality/workspace"
+	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/client"
+)
+
+// startBackgroundTaskRef is one context reference the model attaches to a
+// launch (§5.3): type + id only — the server resolves what it may.
+type startBackgroundTaskRef struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+// StartBackgroundTaskRequest is the tool contract (§5.2). ConversationID,
+// TurnID and OriginMessageID are SERVER-side context: the model never
+// supplies them, neither do actor identity, organization, permissions or the
+// execution policy.
+type StartBackgroundTaskRequest struct {
+	Title              string                  `json:"title"`
+	Objective          string                  `json:"objective"`
+	ProjectID          string                  `json:"project_id"`
+	AcceptanceCriteria []string                `json:"acceptance_criteria"`
+	Constraints        []string                `json:"constraints"`
+	ContextRefs        []startBackgroundTaskRef `json:"context_refs"`
+	ParentTaskID       string                  `json:"parent_task_id"`
+	ExecutionMode      string                  `json:"execution_mode"`
+}
+
+// StartBackgroundTaskResult reports the reserved work (§5.2): the user must
+// see Task/Run identifiers, and a repeated call returns the SAME reservation
+// with Created=false (§6.3).
+type StartBackgroundTaskResult struct {
+	TaskID    string `json:"task_id"`
+	RunID     string `json:"run_id"`
+	ProjectID string `json:"project_id"`
+	Status    string `json:"status"`
+	Created   bool   `json:"created"`
+	Title     string `json:"title"`
+}
+
+// backgroundTaskStarter is the surface the assistant tool binds to — the
+// launcher implements it; tests stub it.
+type backgroundTaskStarter interface {
+	StartBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, request StartBackgroundTaskRequest) (StartBackgroundTaskResult, error)
+}
+
+// conversationTaskLauncher is the shared launch service (§6.1).
+type conversationTaskLauncher struct {
+	ws         *workspace.Store
+	activities *agent.Activities
+	temporal   client.Client
+	taskQueue  string
+	sourceID   string
+	costPrices cost.Config
+	quotas     *quota.Limiter
+	log        *slog.Logger
+}
+
+// conversationLaunchRegistry carries the launcher to the assistant tool
+// layer: the turn tool builders receive only the turn context, and main
+// constructs the launcher after the HTTP routes are already mounted. Set
+// once at startup — the same pattern as calendarSyncDefault.
+var conversationLaunchRegistry atomic.Pointer[conversationTaskLauncher]
+
+// conversationLaunchOp is the idempotency operation of §6.3:
+// conversation_id + origin_message_id + operation_type.
+const conversationLaunchOp = "start_background_task"
+
+// conversationLaunchIDs derives the deterministic Task/Run identity from the
+// launch key (§6.3): a replayed call — a crashed retry, a duplicated tool
+// invocation — converges on the SAME reservation instead of starting a second
+// task.
+func conversationLaunchIDs(conversationID, originMessageID string) (taskID, runID string) {
+	taskID = "bgtask-" + stableConversationKey(conversationID, originMessageID, conversationLaunchOp)
+	return taskID, taskID + "-run"
+}
+
+// StartBackgroundTask runs the launch sequence of §6.2: validate the
+// initiating message → resolve the project → check policy and quota →
+// reserve Task + Run + ConversationTask ('starting') → ExecuteWorkflow with a
+// stable WorkflowID → mark active. Idempotent per (conversation, origin
+// message): a repeat returns the existing reservation (Created=false).
+func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, request StartBackgroundTaskRequest) (StartBackgroundTaskResult, error) {
+	if l == nil || l.ws == nil || l.temporal == nil {
+		return StartBackgroundTaskResult{}, errors.New("task launcher is not configured")
+	}
+	// Server-side actor pinning (§5.2/§14.1): the work belongs to the
+	// conversation owner and starts FROM their message — the model never
+	// supplies either.
+	if conversation.OwnerID == "" || origin.ConversationID != conversation.ID ||
+		origin.SenderType != "human" || origin.SenderID != conversation.OwnerID {
+		return StartBackgroundTaskResult{}, errors.New("start_background_task requires a message from the conversation owner")
+	}
+	title := strings.TrimSpace(request.Title)
+	objective := strings.TrimSpace(request.Objective)
+	if title == "" || objective == "" {
+		return StartBackgroundTaskResult{}, errors.New("title and objective are required")
+	}
+	sender, err := senderUser(ctx, l.ws, conversation.OwnerID)
+	if err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	project, err := l.resolveProject(ctx, conversation, sender, request.ProjectID)
+	if err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	principal, ok := l.ws.PrincipalForUser(ctx, l.log, sender.ID)
+	if !ok {
+		return StartBackgroundTaskResult{}, errors.New("cannot resolve the conversation owner's permissions")
+	}
+	taskID, runID := conversationLaunchIDs(conversation.ID, origin.ID)
+	result := StartBackgroundTaskResult{TaskID: taskID, RunID: runID, ProjectID: project.ID, Title: title}
+
+	// Idempotency (§6.3): an existing reservation for this launch key is the
+	// answer — no second task, no second run.
+	existing, err := l.ws.GetRun(ctx, runID)
+	if err == nil {
+		if existing.TaskID != taskID || existing.ProjectID != project.ID {
+			return StartBackgroundTaskResult{}, workspace.ErrConflict
+		}
+		result.Status = existing.Status
+		result.Created = false
+		return result, nil
+	}
+	if !errors.Is(err, workspace.ErrNotFound) {
+		return StartBackgroundTaskResult{}, err
+	}
+
+	units, err := l.ws.ProjectOrgUnits(ctx, project.ID)
+	if err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	policy, _, err := l.ws.EffectivePolicy(ctx, append(units, sender.OrgUnitID)...)
+	if err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	if policy.IntakeMode == "deny" {
+		return StartBackgroundTaskResult{}, errors.New("organization policy forbids task launches in this project")
+	}
+	parentAgentID := ""
+	if request.ParentTaskID != "" {
+		// §5.4: parent only for an explicitly addressed continuation or
+		// decomposition — never «the last active run».
+		if parent, perr := l.ws.GetTask(ctx, request.ParentTaskID); perr == nil && parent.ProjectID == project.ID {
+			parentAgentID = parent.AgentID
+		}
+	}
+	agentID, cfg, err := resolveRunAgent(ctx, l.ws, project.ID, parentAgentID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return StartBackgroundTaskResult{}, errors.New("no available executor in this project")
+	}
+	if err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	prompt := buildBackgroundTaskPrompt(request)
+	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
+	applyAgentConfig(ctx, l.ws, cfg, &input)
+	applyProjectModel(ctx, l.ws, project.ID, &input)
+	applySupervisorModel(ctx, l.ws, &input)
+	if input.Model == "" && l.activities != nil && l.activities.Model == nil {
+		return StartBackgroundTaskResult{}, errors.New("no model configured for the project executor")
+	}
+	if err := applyRunPolicy(ctx, l.ws, l.costPrices, project.ID, sender.OrgUnitID, "", &input); err != nil {
+		return StartBackgroundTaskResult{}, errors.New("project settings or organization policy forbid the executor")
+	}
+	role, err := authorizeRunUseFor(ctx, l.ws, &principal, &input, agentID, cfg)
+	if err != nil {
+		return StartBackgroundTaskResult{}, errors.New("the conversation owner may not run the executor in this project")
+	}
+	if l.activities != nil {
+		if err := l.activities.PrepareRun(&input); err != nil {
+			return StartBackgroundTaskResult{}, errors.New("failed to prepare the executor with the project settings")
+		}
+	}
+	if l.quotas != nil && l.quotas.Enabled() {
+		verdict, err := l.quotas.Allow(ctx, project.ID)
+		if err != nil {
+			return StartBackgroundTaskResult{}, err
+		}
+		if !verdict.Allowed {
+			return StartBackgroundTaskResult{}, errors.New("the project's daily launch limit is reached")
+		}
+	}
+	task := workspace.Task{ID: taskID, ProjectID: project.ID, AgentID: agentID, Title: title, Prompt: prompt}
+	if err := l.ws.ReserveConversationTask(ctx, conversation, origin.ID, task, runID, ""); err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	// Durable reservation first, Temporal second (§6.4): a crash between the
+	// two leaves a 'starting' row the recovery scan re-drives with the SAME
+	// WorkflowID — never a second run.
+	rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
+	defer cancel()
+	// The deterministic WorkflowID + REJECT_DUPLICATE (§6.3): a replayed
+	// launch can never start a second workflow; AlreadyStarted below is the
+	// expected answer of a recovery redo.
+	_, err = l.temporal.ExecuteWorkflow(rpcCtx, client.StartWorkflowOptions{
+		ID: workflowIDFor(l.sourceID, project.ID, runID), TaskQueue: l.taskQueue,
+		WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
+	}, "AgentRun", input)
+	var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
+	if err != nil && !errors.As(err, &alreadyStarted) {
+		return StartBackgroundTaskResult{}, err
+	}
+	execContext := runExecContextFor(principal, &input, agentID, role)
+	execContext["conversation_id"] = conversation.ID
+	execContext["origin_message_id"] = origin.ID
+	execContext["launch_op"] = conversationLaunchOp
+	if err := l.ws.CreateRun(ctx, &workspace.Run{
+		ID: runID, RunID: runID, TaskID: taskID, ProjectID: project.ID, AgentID: agentID,
+		AgentVersion: input.AgentVersion, Status: "started", Model: input.Model, ExecContext: execContext,
+	}); err != nil {
+		existing, lookupErr := l.ws.GetRun(ctx, runID)
+		if lookupErr != nil || existing.TaskID != taskID || existing.ProjectID != project.ID {
+			return StartBackgroundTaskResult{}, err
+		}
+	}
+	if err := l.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID); err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	result.Status = "active"
+	result.Created = true
+	return result, nil
+}
+
+// resolveProject implements the §5.5 priority over the owner's visible
+// projects: the explicitly named project, the project bound to the
+// conversation context, the single available project — then a clarification,
+// never a guess. FORBIDDEN: the first project in the list, the Intake
+// project, a project merely because a previous run used it, and an active
+// task as evidence of ownership (matrixVisibleProjects already excludes
+// archived projects and the Intake project).
+func (l *conversationTaskLauncher) resolveProject(ctx context.Context, conversation workspace.Conversation, sender workspace.User, requested string) (workspace.Project, error) {
+	visible, err := matrixVisibleProjects(ctx, l.ws, conversation.OwnerID)
+	if err != nil {
+		return workspace.Project{}, err
+	}
+	return pickBackgroundProject(visible, conversation.Metadata, requested)
+}
+
+// pickBackgroundProject is the pure project-choice ruleset of §5.5 — kept
+// pure so the rules are unit-testable without a store.
+func pickBackgroundProject(visible []workspace.Project, conversationMetadata json.RawMessage, requested string) (workspace.Project, error) {
+	find := func(id string) (workspace.Project, bool) {
+		for _, candidate := range visible {
+			if candidate.ID == id {
+				return candidate, true
+			}
+		}
+		return workspace.Project{}, false
+	}
+	if requested != "" {
+		project, ok := find(requested)
+		if !ok {
+			return workspace.Project{}, fmt.Errorf("проект %q недоступен пользователю", requested)
+		}
+		if !project.IntakeEnabled {
+			return workspace.Project{}, fmt.Errorf("в проекте %q отключён запуск задач", project.Name)
+		}
+		return project, nil
+	}
+	// The conversation's own binding (metadata project_id) — context, never
+	// evidence borrowed from active tasks.
+	var meta struct {
+		ProjectID string `json:"project_id"`
+	}
+	_ = json.Unmarshal(conversationMetadata, &meta)
+	if meta.ProjectID != "" {
+		if project, ok := find(meta.ProjectID); ok && project.IntakeEnabled {
+			return project, nil
+		}
+	}
+	if len(visible) == 1 && visible[0].IntakeEnabled {
+		return visible[0], nil
+	}
+	names := make([]string, 0, len(visible))
+	for _, project := range visible {
+		if !project.IntakeEnabled {
+			continue // a locked project is not a launch candidate
+		}
+		names = append(names, project.ID+" («"+project.Name+"»)")
+	}
+	return workspace.Project{}, fmt.Errorf("проект не определён — уточните у пользователя, в какой проект запускать работу (доступно: %s)", strings.Join(names, ", "))
+}
+
+// buildBackgroundTaskPrompt composes the executing agent's brief (§5.2):
+// objective, acceptance criteria, constraints and context references — the
+// executing agent sees only what the Lead wrote.
+func buildBackgroundTaskPrompt(request StartBackgroundTaskRequest) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(request.Objective))
+	if len(request.AcceptanceCriteria) > 0 {
+		b.WriteString("\n\nКритерии завершения:")
+		for _, criterion := range request.AcceptanceCriteria {
+			b.WriteString("\n- " + strings.TrimSpace(criterion))
+		}
+	}
+	if len(request.Constraints) > 0 {
+		b.WriteString("\n\nОграничения:")
+		for _, constraint := range request.Constraints {
+			b.WriteString("\n- " + strings.TrimSpace(constraint))
+		}
+	}
+	if len(request.ContextRefs) > 0 {
+		b.WriteString("\n\nКонтекст:")
+		for _, ref := range request.ContextRefs {
+			if ref.Type != "" && ref.ID != "" {
+				b.WriteString("\n- " + ref.Type + ":" + ref.ID)
+			}
+		}
+	}
+	if request.ParentTaskID != "" {
+		b.WriteString("\n\nРодительская задача (продолжение/декомпозиция): " + request.ParentTaskID)
+	}
+	return b.String()
+}
+
+// AmendBackgroundTask (§7.4): an amendment to an EXPLICITLY addressed task
+// is a follow-up run on THAT task — same task identity, a new deterministic
+// run, the reservation's continuation path. Never a new task, never a hijack
+// of an unrelated one. Idempotent per (task, origin message).
+func (l *conversationTaskLauncher) AmendBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, taskID, instruction string) (StartBackgroundTaskResult, error) {
+	if l == nil || l.ws == nil || l.temporal == nil {
+		return StartBackgroundTaskResult{}, errors.New("task launcher is not configured")
+	}
+	if conversation.OwnerID == "" || origin.ConversationID != conversation.ID ||
+		origin.SenderType != "human" || origin.SenderID != conversation.OwnerID {
+		return StartBackgroundTaskResult{}, errors.New("an amendment requires a message from the conversation owner")
+	}
+	task, err := l.ws.GetTask(ctx, taskID)
+	if err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	links, err := l.ws.ListConversationTasks(ctx, conversation.ID)
+	if err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	var link workspace.ConversationTask
+	for _, candidate := range links {
+		if candidate.TaskID == taskID {
+			link = candidate
+			break
+		}
+	}
+	if link.TaskID == "" {
+		return StartBackgroundTaskResult{}, workspace.ErrNotFound
+	}
+	if !workspace.CanContinueMatrixTask(link.Status) {
+		return StartBackgroundTaskResult{}, errors.New("продолжение доступно после доставки итога предыдущего запуска")
+	}
+	sender, err := senderUser(ctx, l.ws, conversation.OwnerID)
+	if err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	principal, ok := l.ws.PrincipalForUser(ctx, l.log, sender.ID)
+	if !ok {
+		return StartBackgroundTaskResult{}, errors.New("cannot resolve the conversation owner's permissions")
+	}
+	runID := matrixContinuationRunID(taskID, origin.ID)
+	result := StartBackgroundTaskResult{TaskID: taskID, RunID: runID, ProjectID: task.ProjectID, Status: "active", Title: task.Title}
+	if existing, getErr := l.ws.GetRun(ctx, runID); getErr == nil {
+		result.Created = false
+		result.Status = existing.Status
+		return result, nil
+	} else if !errors.Is(getErr, workspace.ErrNotFound) {
+		return StartBackgroundTaskResult{}, getErr
+	}
+	agentID, cfg, err := resolveRunAgent(ctx, l.ws, task.ProjectID, task.AgentID)
+	if err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	prompt := "Продолжи существующую задачу «" + task.Title + "» по последней просьбе владельца:\n" + strings.TrimSpace(instruction)
+	input := agent.RunInput{RunID: runID, Project: task.ProjectID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: task.Title, Prompt: prompt}
+	applyAgentConfig(ctx, l.ws, cfg, &input)
+	applyProjectModel(ctx, l.ws, task.ProjectID, &input)
+	applySupervisorModel(ctx, l.ws, &input)
+	if input.Model == "" && l.activities != nil && l.activities.Model == nil {
+		return StartBackgroundTaskResult{}, errors.New("no model configured for the project executor")
+	}
+	if err := applyRunPolicy(ctx, l.ws, l.costPrices, task.ProjectID, sender.OrgUnitID, "", &input); err != nil {
+		return StartBackgroundTaskResult{}, errors.New("project settings or organization policy forbid the executor")
+	}
+	role, err := authorizeRunUseFor(ctx, l.ws, &principal, &input, agentID, cfg)
+	if err != nil {
+		return StartBackgroundTaskResult{}, errors.New("the conversation owner may not run the executor in this project")
+	}
+	if l.activities != nil {
+		if err := l.activities.PrepareRun(&input); err != nil {
+			return StartBackgroundTaskResult{}, errors.New("failed to prepare the executor with the project settings")
+		}
+	}
+	if err := l.ws.ReserveConversationTask(ctx, conversation, origin.ID, task, runID, link.RunID); err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
+	defer cancel()
+	_, err = l.temporal.ExecuteWorkflow(rpcCtx, client.StartWorkflowOptions{
+		ID:                    workflowIDFor(l.sourceID, task.ProjectID, runID),
+		TaskQueue:             l.taskQueue,
+		WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
+	}, "AgentRun", input)
+	var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
+	if err != nil && !errors.As(err, &alreadyStarted) {
+		return StartBackgroundTaskResult{}, err
+	}
+	execContext := runExecContextFor(principal, &input, agentID, role)
+	execContext["conversation_id"] = conversation.ID
+	execContext["origin_message_id"] = origin.ID
+	execContext["amends_run"] = link.RunID
+	if err := l.ws.CreateRun(ctx, &workspace.Run{
+		ID: runID, RunID: runID, TaskID: taskID, ProjectID: task.ProjectID, AgentID: agentID,
+		AgentVersion: input.AgentVersion, Status: "started", Model: input.Model, ExecContext: execContext,
+	}); err != nil {
+		if existing, lookupErr := l.ws.GetRun(ctx, runID); lookupErr != nil || existing.TaskID != taskID {
+			return StartBackgroundTaskResult{}, err
+		}
+	}
+	if err := l.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID); err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	result.Created = true
+	return result, nil
+}
+
+// CancelBackgroundTask (§11.4): the task's active run goes through the
+// EXISTING run-cancellation service — a Temporal cancel, so the workflow
+// stamps its own terminal run.cancelled — and the conversation link closes.
+// Returns the cancelled run ids.
+func (l *conversationTaskLauncher) CancelBackgroundTask(ctx context.Context, conversation workspace.Conversation, link workspace.ConversationTask, task workspace.Task) ([]string, error) {
+	if l == nil || l.ws == nil {
+		return nil, errors.New("task launcher is not configured")
+	}
+	cancelled := []string{}
+	if run, err := l.ws.GetRun(ctx, link.RunID); err == nil && run.Status != "completed" && run.Status != "failed" && run.Status != "cancelled" {
+		rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
+		err = l.temporal.CancelWorkflow(rpcCtx, workflowIDFor(l.sourceID, run.ProjectID, run.ID), "")
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		cancelled = append(cancelled, run.ID)
+		_ = l.ws.UpdateRunStatus(ctx, run.ID, "cancelled", run.Answer, run.Turns, "cancelled by the conversation owner")
+	}
+	if err := l.ws.FinishMatrixConversationTask(ctx, conversation.ID, task.ID, link.RunID, "cancelled"); err != nil {
+		return cancelled, err
+	}
+	return cancelled, nil
+}
+
+// RedriveStarting recovers reservations whose Temporal start was lost between
+// the durable write and ExecuteWorkflow (§6.4): each 'starting' row is
+// re-launched with its stable WorkflowID — a workflow that already started
+// answers AlreadyStarted and the reservation simply activates. A reservation
+// that cannot be continued flips to 'failed' with the reason, never silently.
+func (l *conversationTaskLauncher) RedriveStarting(ctx context.Context) {
+	if l == nil || l.ws == nil {
+		return
+	}
+	links, err := l.ws.ListStartingConversationTasks(ctx, 5*time.Minute, 5)
+	if err != nil {
+		l.log.Warn("conversation launch recovery list", "error", err)
+		return
+	}
+	for _, link := range links {
+		task, err := l.ws.GetTask(ctx, link.TaskID)
+		if err != nil {
+			l.log.Warn("conversation launch recovery task", "task", link.TaskID, "error", err)
+			continue
+		}
+		conversation, err := l.ws.GetConversation(ctx, link.ConversationID)
+		if err != nil {
+			l.log.Warn("conversation launch recovery conversation", "conversation", link.ConversationID, "error", err)
+			continue
+		}
+		origin := workspace.ConversationMessage{ID: link.OriginMessageID, ConversationID: conversation.ID, SenderType: "human", SenderID: conversation.OwnerID}
+		// The deterministic identity lets the reservation path redo the whole
+		// sequence: a live workflow converges on AlreadyStarted (Created=false),
+		// a lost one starts for real.
+		_, err = l.StartBackgroundTask(ctx, conversation, origin, StartBackgroundTaskRequest{
+			Title: task.Title, Objective: task.Prompt, ProjectID: task.ProjectID,
+		})
+		if err != nil {
+			l.log.Warn("conversation launch recovery", "task", link.TaskID, "run", link.RunID, "error", err)
+		}
+	}
+}

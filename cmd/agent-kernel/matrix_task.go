@@ -75,10 +75,22 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 		if err != nil {
 			return "", false, err
 		}
-		if len(tasks) != 1 || tasks[0].ProjectID != project.ID || selection.ProjectID != project.ID {
+		// Multi-task conversations (docs/conversational-runtime-refactoring.md
+		// §6.5): the continuation targets the task of the SELECTED project —
+		// the «exactly one task per conversation» restriction is gone; two
+		// tasks of the same project stay ambiguous on purpose.
+		var link *workspace.ConversationTask
+		for i := range tasks {
+			if selection.ProjectID == project.ID && tasks[i].ProjectID == project.ID {
+				if link != nil {
+					return "", false, workspace.ErrConflict
+				}
+				link = &tasks[i]
+			}
+		}
+		if link == nil {
 			return "", false, workspace.ErrConflict
 		}
-		link := tasks[0]
 		taskID = link.TaskID
 		runID = matrixContinuationRunID(taskID, current.ID)
 		if link.RunID == runID {
@@ -268,7 +280,7 @@ func (r *intakeRunner) startMatrixTask(ctx context.Context, quotas *quota.Limite
 		}
 	}
 	task := workspace.Task{ID: taskID, ProjectID: project.ID, AgentID: agentID, Title: title, Prompt: prompt}
-	if err := r.ws.ReserveMatrixConversationTask(ctx, conversation, origin.ID, task, runID, amendRunID); err != nil {
+	if err := r.ws.ReserveConversationTask(ctx, conversation, origin.ID, task, runID, amendRunID); err != nil {
 		return "", false, err
 	}
 	// Ставим итог в очередь до старта workflow, чтобы пережить сбой сразу после старта.

@@ -175,21 +175,21 @@ func TestMatrixConversationTaskContinuationLive(t *testing.T) {
 	}
 	task := Task{ID: key, ProjectID: project.ID, Title: "Исходная задача"}
 	first, next := key+"-run", key+"-run-2"
-	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-root", task, first, ""))
-	require.ErrorIs(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-amend", task, next, first), ErrConflict)
+	require.NoError(t, store.ReserveConversationTask(ctx, conversation, key+"-root", task, first, ""))
+	require.ErrorIs(t, store.ReserveConversationTask(ctx, conversation, key+"-amend", task, next, first), ErrConflict)
 	require.NoError(t, store.LinkConversationTask(ctx, conversation.ID, key+"-root", task.ID, first, project.ID, "completed"))
-	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-amend", task, next, first))
+	require.NoError(t, store.ReserveConversationTask(ctx, conversation, key+"-amend", task, next, first))
 	// Повтор того же сообщения сохраняет запуск, а устаревшая цель отклоняется.
-	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-amend", task, next, first))
-	require.ErrorIs(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-other", task, key+"-run-3", first), ErrConflict)
+	require.NoError(t, store.ReserveConversationTask(ctx, conversation, key+"-amend", task, next, first))
+	require.ErrorIs(t, store.ReserveConversationTask(ctx, conversation, key+"-other", task, key+"-run-3", first), ErrConflict)
 	require.NoError(t, store.ActivateMatrixConversationTask(ctx, conversation.ID, task.ID, next))
 	// Ошибка и отмена допускают новый запуск, а запоздалый итог старого не меняет привязку.
 	cancelled, resumed := key+"-run-3", key+"-run-4"
 	require.NoError(t, store.FinishMatrixConversationTask(ctx, conversation.ID, task.ID, next, "failed"))
-	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-other", task, cancelled, next))
+	require.NoError(t, store.ReserveConversationTask(ctx, conversation, key+"-other", task, cancelled, next))
 	require.NoError(t, store.ActivateMatrixConversationTask(ctx, conversation.ID, task.ID, cancelled))
 	require.NoError(t, store.FinishMatrixConversationTask(ctx, conversation.ID, task.ID, cancelled, "cancelled"))
-	require.NoError(t, store.ReserveMatrixConversationTask(ctx, conversation, key+"-retry", task, resumed, cancelled))
+	require.NoError(t, store.ReserveConversationTask(ctx, conversation, key+"-retry", task, resumed, cancelled))
 	require.NoError(t, store.ActivateMatrixConversationTask(ctx, conversation.ID, task.ID, resumed))
 	require.NoError(t, store.FinishMatrixConversationTask(ctx, conversation.ID, task.ID, cancelled, "cancelled"))
 	links, err := store.ListConversationTasks(ctx, conversation.ID)

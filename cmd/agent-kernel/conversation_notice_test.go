@@ -16,6 +16,16 @@ import (
 // noticeTestStore is the conversation test store for the one-way notice
 // pipeline: the runtime-first conversation surface plus the ask/notice
 // queue probes the ingress consults before bouncing a thread reply.
+// GetRun/GetTask disambiguate the two embedded fakes — the conversation
+// store wins (both grew task-runtime rows for the task-control routes).
+func (s *noticeTestStore) GetRun(ctx context.Context, id string) (workspace.Run, error) {
+	return s.memoryConversationStore.GetRun(ctx, id)
+}
+
+func (s *noticeTestStore) GetTask(ctx context.Context, id string) (workspace.Task, error) {
+	return s.memoryConversationStore.GetTask(ctx, id)
+}
+
 type noticeTestStore struct {
 	*fakeInboundStore
 	*memoryConversationStore

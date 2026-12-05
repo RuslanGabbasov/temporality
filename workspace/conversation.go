@@ -364,8 +364,13 @@ func CanContinueMatrixTask(status string) bool {
 	}
 }
 
-// ReserveMatrixConversationTask сохраняет задачу и её привязку одной транзакцией перед запуском исполнителя.
-func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation Conversation, originMessageID string, task Task, runID, amendRunID string) error {
+// ReserveConversationTask сохраняет задачу и её привязку одной транзакцией
+// перед запуском исполнителя (docs/conversational-runtime-refactoring.md
+// §6.3–§6.5). Резервация ключуется ПАРОЙ (conversation_id, task_id): один
+// разговор может нести много задач — каждую со своими запусками и собственным
+// жизненным циклом; повтор того же ключа — идемпотентное восстановление
+// (продолжение/амендмент), а не конфликт.
+func (s *Store) ReserveConversationTask(ctx context.Context, conversation Conversation, originMessageID string, task Task, runID, amendRunID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -389,8 +394,8 @@ func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation 
 	}
 	var existingTaskID, projectID *string
 	var existingRunID, status string
-	err = tx.QueryRow(ctx, `SELECT task_id, project_id, run_id, status FROM conversation_task WHERE conversation_id=$1 LIMIT 1`,
-		conversation.ID).Scan(&existingTaskID, &projectID, &existingRunID, &status)
+	err = tx.QueryRow(ctx, `SELECT task_id, project_id, run_id, status FROM conversation_task WHERE conversation_id=$1 AND task_id=$2 LIMIT 1`,
+		conversation.ID, task.ID).Scan(&existingTaskID, &projectID, &existingRunID, &status)
 	if err == nil {
 		if existingTaskID == nil || *existingTaskID != task.ID || projectID == nil || *projectID != task.ProjectID {
 			return ErrConflict
@@ -425,7 +430,7 @@ func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation 
 		return ErrConflict
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO workspace_task (id, project_id, agent_id, title, prompt, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,now(),now())`, task.ID, task.ProjectID, nullString(task.AgentID), task.Title, task.Prompt); err != nil {
+		VALUES ($1,$2,$3,$4,$5,now(),now()) ON CONFLICT (id) DO NOTHING`, task.ID, task.ProjectID, nullString(task.AgentID), task.Title, task.Prompt); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO conversation_task (id, conversation_id, origin_message_id, task_id, run_id, project_id, status)
@@ -434,6 +439,35 @@ func (s *Store) ReserveMatrixConversationTask(ctx context.Context, conversation 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// ListStartingConversationTasks is the launch recovery set (docs/
+// conversational-runtime-refactoring.md §6.4): durable reservations whose
+// Temporal start was lost between the write and ExecuteWorkflow. The grace
+// window keeps in-flight launches (the RPC takes seconds) out of the set.
+func (s *Store) ListStartingConversationTasks(ctx context.Context, olderThan time.Duration, limit int) ([]ConversationTask, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	cutoff := time.Now().UTC().Add(-olderThan)
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, conversation_id, COALESCE(origin_message_id,''), task_id, run_id, project_id,
+		 status, created_at, completed_at FROM conversation_task
+		 WHERE status='starting' AND created_at < $2 ORDER BY created_at LIMIT $1`, limit, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ConversationTask
+	for rows.Next() {
+		var item ConversationTask
+		if err := rows.Scan(&item.ID, &item.ConversationID, &item.OriginMessageID, &item.TaskID,
+			&item.RunID, &item.ProjectID, &item.Status, &item.CreatedAt, &item.CompletedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) ActivateMatrixConversationTask(ctx context.Context, conversationID, taskID, runID string) error {

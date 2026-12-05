@@ -20,6 +20,16 @@ type matrixTestConversationStore struct {
 	outbox map[string]workspace.ConversationOutboxEvent
 }
 
+// GetRun/GetTask disambiguate the two embedded fakes (both grew task-runtime
+// rows for the conversation task routes) — the conversation store wins.
+func (s *matrixTestConversationStore) GetRun(ctx context.Context, id string) (workspace.Run, error) {
+	return s.memoryConversationStore.GetRun(ctx, id)
+}
+
+func (s *matrixTestConversationStore) GetTask(ctx context.Context, id string) (workspace.Task, error) {
+	return s.memoryConversationStore.GetTask(ctx, id)
+}
+
 func (s *matrixTestConversationStore) FindConversationMessageBySource(_ context.Context, org, source, eventID string) (workspace.ConversationMessage, error) {
 	s.memoryConversationStore.mu.Lock()
 	defer s.memoryConversationStore.mu.Unlock()

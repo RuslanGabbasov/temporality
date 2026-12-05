@@ -1283,7 +1283,17 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	// ответ (§6.6).
 	var turnTools []directTool
 	if assistantTurn {
-		turnTools = buildConversationAssistantTools(activities, store, conversation, projectID)
+		// The launch tool carries the turn's ORIGIN as server-side context
+		// (docs/conversational-runtime-refactoring.md §5.2) — the model never
+		// supplies the conversation identity or the actor.
+		origin := workspace.ConversationMessage{}
+		for i := len(history) - 1; i >= 0; i-- {
+			if history[i].SenderType == "human" {
+				origin = history[i]
+				break
+			}
+		}
+		turnTools = buildConversationAssistantTools(activities, store, conversation, projectID, origin, conversationLaunchRegistry.Load())
 	} else {
 		turnTools = buildConversationDirectTools(activities, store, conversation, projectID)
 	}

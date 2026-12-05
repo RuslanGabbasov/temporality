@@ -18,6 +18,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -27,17 +28,19 @@ import (
 	"github.com/temporality-project/temporality/workspace"
 )
 
-// conversationAssistantDirective — контракт ассистентского хода веб-чата
-// (workspace_chat): настоящие инструменты личного Work OS, честный отчёт
-// только о сделанном, предложение длинной работы маркером DISPATCH_TASK,
-// который dispatcher вырезает в метаданные ответа (UI рисует кнопку диспетча).
-const conversationAssistantDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You may look up the user's day plan (my_day), find meeting slots across calendars (find_slot — colleague data is busy intervals only), schedule meetings into the user's own connected calendar (create_meeting — writes the owner's calendar only, no invitations are sent to other people), record personal work tasks (create_task) and time blocks (create_task_block) in their personal work OS — these writes are real and scoped to the conversation owner; send a one-way notification to a named colleague (notify_human — show the recipient and text in the chat first, set confirmed=true only after an explicit yes); search knowledge and workspace when a project is bound. Honest contract: report only actions you actually took with tools in this turn, never imply that a task or background run has been started. If the request needs long-running project work (research, code changes, repository access, deployment), give your brief answer, then finish the reply with one final line `DISPATCH_TASK: <task statement>` — a self-contained description of the work to run; the user dispatches it with one click. Never use the marker for greetings, ordinary questions, or anything answerable from this conversation alone."
+// conversationAssistantDirective — контракт ассистентского хода (docs/
+// conversational-runtime-refactoring.md §4.3): Lead сам выбирает способ
+// исполнения — ответ, инструменты, уточнение или эскалация через
+// start_background_task (единственная штатная точка перехода в Task Runtime,
+// §5). Семантический роутинг упразднён: глаголы и активные задачи не
+// определяют маршрут; отдельное подтверждение запуска не требуется (§1.1).
+const conversationAssistantDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You decide how to execute each request. Tools: my_day (the user's day plan), find_slot (meeting slots across calendars — colleague data is busy intervals only), create_meeting (writes the owner's own connected calendar only, no invitations are sent to other people), create_task / create_task_block (personal work OS — these writes are real and scoped to the conversation owner), notify_human (one-way notification to a named colleague — show the recipient and text in the chat first, set confirmed=true only after an explicit yes), knowledge/workspace lookups when a project is bound, and start_background_task — the ONE way to launch substantial project work (research, implementation, investigation, audit) in the Task Runtime. Rules: (1) Understand the intent first: «давай обсудим, как исследовать этот модуль» is a conversation, «исследуй этот модуль» is an assignment — do not treat every sentence about work as an assignment. (2) Do not ask unnecessary questions: if the goal, project and constraints are clear, act; ask only about missing essentials. (3) Never promise instead of doing: for long-running work call start_background_task and confirm the launch only after the tool returned the reserved Task/Run identifiers. (4) Active tasks never capture new messages — a new message is its own request, addressed to a task only by an explicit reference. (5) Never escalate ordinary questions, discussions, short lookups or personal operations into background tasks. (6) Finish short operations completely: if the user also asked to create the calendar event and all data is known, create it in the same turn. Escalation project: the project the user named → the project bound to the conversation → the single available project → ask the user; never guess, never default to the first project. Honest contract: report only actions you actually took with tools in this turn."
 
 // conversationAssistantChannelDirective — канальный вариант (matrix и др.):
-// маркер DISPATCH_TASK в доставке каналов не вырезается, поэтому предложение
-// работы — текстовое, а запуск происходит только после явной реплики
-// пользователя («запусти …»), которую каскад ведёт в интейк-ран.
-const conversationAssistantChannelDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You may look up the user's day plan (my_day), find meeting slots across calendars (find_slot — colleague data is busy intervals only), schedule meetings into the user's own connected calendar (create_meeting — writes the owner's calendar only, no invitations are sent to other people), record personal work tasks (create_task) and time blocks (create_task_block) in their personal work OS — these writes are real and scoped to the conversation owner; send a one-way notification to a named colleague (notify_human — propose recipient and text in the chat and send only after the user explicitly agrees); search knowledge and workspace when a project is bound. Honest contract: report only actions you actually took with tools in this turn, never imply that a task or background run has been started. If the request needs long-running project work (research, code changes, repository access, deployment), briefly describe the task you propose and ask the user to confirm with an explicit launch message (например «запусти <проект>»); the run starts only from their explicit message, never from this turn."
+// тот же контракт §4.3 и тот же start_background_task — единая семантика
+// каналов (§12.5): запуск не требует отдельной реплики «запусти», а
+// подтверждение приходит тем же разговором после резервирования задачи.
+const conversationAssistantChannelDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You decide how to execute each request. Tools: my_day (the user's day plan), find_slot (meeting slots across calendars — colleague data is busy intervals only), create_meeting (writes the owner's own connected calendar only, no invitations are sent to other people), create_task / create_task_block (personal work OS — these writes are real and scoped to the conversation owner), notify_human (one-way notification to a named colleague — propose recipient and text in the chat and send only after the user explicitly agrees), knowledge/workspace lookups when a project is bound, and start_background_task — the ONE way to launch substantial project work (research, implementation, investigation, audit) in the Task Runtime. Rules: (1) Understand the intent first: discussion is a conversation, an explicit assignment is work. (2) Do not ask unnecessary questions — act when the goal, project and constraints are clear. (3) Never promise instead of doing: call start_background_task for long-running work and confirm the launch only after the tool returned the reserved Task/Run identifiers. (4) Active tasks never capture new messages. (5) Never escalate ordinary questions, discussions, short lookups or personal operations. (6) Finish short operations completely. Escalation project: the project the user named → the project bound to the conversation → the single available project → ask the user; never guess. Honest contract: report only actions you actually took with tools in this turn."
 
 // assistantKnowledgeProjectCap bounds the projectless knowledge sweep: the
 // hints endpoint is project-scoped, so a projectless query walks the owner's
@@ -59,11 +62,12 @@ var assistantToolLimits = directToolLimits{phase: assistantToolBudget, timeout: 
 // Personal tools ride without a project (scope = conversation owner); the
 // knowledge/workspace/task tools follow the bound project, and knowledge
 // without a project sweeps the owner's visible projects.
-func buildConversationAssistantTools(activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, projectID string) []directTool {
+func buildConversationAssistantTools(activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, projectID string, origin workspace.ConversationMessage, launcher backgroundTaskStarter) []directTool {
 	if store == nil || conversation.OwnerID == "" {
 		return nil
 	}
 	tools := append(buildConversationMyDayTools(store, conversation),
+		buildAssistantStartBackgroundTaskTool(launcher, conversation, origin),
 		buildAssistantCreateTaskTool(store, conversation),
 		buildAssistantCreateTaskBlockTool(store, conversation),
 		buildAssistantFindSlotTool(store, conversation),
@@ -114,6 +118,84 @@ func buildConversationAssistantTools(activities *kernelagent.Activities, store *
 		}
 	}
 	return append(tools, buildDirectTools(deps)...)
+}
+
+// buildAssistantStartBackgroundTaskTool is the ONE standard escalation from
+// conversational execution into the Task Runtime (docs/conversational-
+// runtime-refactoring.md §5): the Lead proposes the work, the
+// ConversationTaskLauncher owns identity, permissions and policy. The
+// conversation/origin context is captured SERVER-side at build time — the
+// model never supplies it (§5.2), so a prompt injection cannot redirect a
+// launch into someone else's conversation.
+func buildAssistantStartBackgroundTaskTool(starter backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
+	return directTool{
+		def: llm.ToolDef{
+			Name: "start_background_task",
+			Description: "Start substantial project work in the existing Task Runtime. Use when the user explicitly asks you to perform research, implementation, investigation, audit, or another task requiring independent multi-step execution. Do not use for discussion, brainstorming, short lookups, or personal Work OS tasks.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"title":               map[string]any{"type": "string"},
+					"objective":           map[string]any{"type": "string"},
+					"project_id":          map[string]any{"type": "string"},
+					"acceptance_criteria": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"constraints":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"context_refs": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type":       "object",
+							"properties": map[string]any{"type": map[string]any{"type": "string"}, "id": map[string]any{"type": "string"}},
+							"required":   []string{"type", "id"},
+						},
+					},
+					"parent_task_id": map[string]any{"type": "string"},
+				},
+				"required": []string{"title", "objective"},
+			},
+		},
+		run: func(ctx context.Context, args map[string]any) (string, error) {
+			if starter == nil {
+				return "", errors.New("task launching is not configured")
+			}
+			request := StartBackgroundTaskRequest{
+				Title:        strings.TrimSpace(directToolArgString(args, "title")),
+				Objective:    strings.TrimSpace(directToolArgString(args, "objective")),
+				ProjectID:    strings.TrimSpace(directToolArgString(args, "project_id")),
+				ParentTaskID: strings.TrimSpace(directToolArgString(args, "parent_task_id")),
+			}
+			if request.Title == "" || request.Objective == "" {
+				return "", errors.New("title and objective are required")
+			}
+			for _, key := range []string{"acceptance_criteria", "constraints"} {
+				if list, ok := args[key].([]any); ok {
+					for _, entry := range list {
+						if s := strings.TrimSpace(fmt.Sprint(entry)); s != "" {
+							if key == "acceptance_criteria" {
+								request.AcceptanceCriteria = append(request.AcceptanceCriteria, s)
+							} else {
+								request.Constraints = append(request.Constraints, s)
+							}
+						}
+					}
+				}
+			}
+			if list, ok := args["context_refs"].([]any); ok {
+				for _, entry := range list {
+					object, _ := entry.(map[string]any)
+					ref := startBackgroundTaskRef{Type: strings.TrimSpace(fmt.Sprint(object["type"])), ID: strings.TrimSpace(fmt.Sprint(object["id"]))}
+					if ref.Type != "" && ref.ID != "" && ref.Type != "<nil>" && ref.ID != "<nil>" {
+						request.ContextRefs = append(request.ContextRefs, ref)
+					}
+				}
+			}
+			result, err := starter.StartBackgroundTask(ctx, conversation, origin, request)
+			if err != nil {
+				return "", err
+			}
+			encoded, _ := json.Marshal(result)
+			return string(encoded), nil
+		},
+	}
 }
 
 // buildAssistantProjectlessKnowledgeTool searches the knowledge bases of the
