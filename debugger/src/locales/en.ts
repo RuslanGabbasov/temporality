@@ -878,6 +878,7 @@ export const en: Record<string, string> = {
     'chat.plan.stream_task_reopened': 'Plan · {{task}} reopened (round {{round}})',
     'chat.plan.stream_task_invalidated': 'Plan · {{task}} result discarded',
     'chat.cancel_run': 'Cancel this run',
+    'chat.cancel_turn': 'Stop this turn — the model is still generating',
     'chat.branch_title': 'Branch conversation from this point',
     'chat.placeholder': 'Type a message… (@ to mention, Shift+Enter for newline)',
     'chat.placeholder_running': 'Will be added to the running run as a task addendum…',

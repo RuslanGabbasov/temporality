@@ -509,6 +509,45 @@ func TestWebTurnRecoveryCompletesResponseBackedZombie(t *testing.T) {
 	require.Equal(t, 0, runs, "recovery must not pay for a model call")
 }
 
+// Остановка хода пользователем (§13.1 «отмена пользователем»): вызов
+// модели в полёте обрывается кнопкой STOP, ход паркуется терминально —
+// recovery-скан никогда не передёргивает остановленный ход. Инцидент
+// 2026-12-05: «зацикленную» генерацию нельзя было остановить из чата.
+func TestWebTurnUserCancelParksTheTurn(t *testing.T) {
+	store := newMemoryConversationStore()
+	conversation := workspace.Conversation{ID: "conv-stop", OwnerID: "alice", AgentID: "lead"}
+	require.NoError(t, store.CreateConversation(context.Background(), &conversation))
+	message, _, err := store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: "msg-stop", ConversationID: "conv-stop", SenderType: "human", Source: "workspace_chat",
+		Status: "received", Content: json.RawMessage(`{"text":"долго думает"}`),
+	})
+	require.NoError(t, err)
+	started := make(chan struct{})
+	dispatcher := &webTurnDispatcher{store: store, log: slog.Default(), turn: func(ctx context.Context, _ workspace.Conversation, _ []workspace.ConversationMessage, _ string) (string, error) {
+		close(started)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}}
+	go dispatcher.runTurn(conversation, message)
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn never started")
+	}
+	require.True(t, dispatcher.cancelTurn("conv-stop", "msg-stop"), "an in-flight turn is cancellable")
+	require.Eventually(t, func() bool {
+		row, err := store.GetConversationMessage(context.Background(), "conv-stop", "msg-stop")
+		return err == nil && row.Status == "cancelled"
+	}, 5*time.Second, 10*time.Millisecond, "the stopped message parks as cancelled")
+	turn, err := store.GetConversationTurnByMessage(context.Background(), "conv-stop", "msg-stop")
+	require.NoError(t, err)
+	require.Equal(t, workspace.TurnFailed, turn.Status, "a cancelled turn is terminal — recovery must not redrive it")
+	require.Eventually(t, func() bool {
+		return !dispatcher.cancelTurn("conv-stop", "msg-stop")
+	}, 5*time.Second, 10*time.Millisecond, "an already finished turn reports honestly: not cancellable")
+}
+
 func TestResolveConversationIntentIsAssistantFirst(t *testing.T) {
 	// Assistant-first (docs/conversational-runtime-refactoring.md §4): no
 	// message wording and no attachment flag changes the route — the Lead

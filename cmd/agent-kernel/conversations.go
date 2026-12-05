@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
@@ -93,6 +95,18 @@ type webTurnDispatcher struct {
 	// events journals the turn.* lifecycle (§10.2) through the durable
 	// outbox — observability only, nil disables it (tests).
 	events conversationEventOutbox
+	// inFlight tracks the cancellable model call of every running turn —
+	// the user's stop button (§13.1): key conversationID:sendMessageID.
+	inFlight sync.Map
+}
+
+// webTurnFlight is one running turn's cancel handle. userCancelled tells a
+// ctx abort made by the STOP BUTTON apart from the lease-loss abort: the
+// latter must stay retryable and let the recovery scan redo the turn, the
+// former parks it terminal.
+type webTurnFlight struct {
+	cancel        context.CancelFunc
+	userCancelled atomic.Bool
 }
 
 func (d *webTurnDispatcher) webStore() (webTurnStore, bool) {
@@ -131,6 +145,10 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), webTurnTimeout)
 	defer cancel()
+	flight := &webTurnFlight{cancel: cancel}
+	flightKey := conversation.ID + ":" + message.ID
+	d.inFlight.Store(flightKey, flight)
+	defer d.inFlight.Delete(flightKey)
 	turn, ok := d.resolveTurn(ctx, store, conversation, message)
 	if !ok {
 		return
@@ -188,8 +206,24 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	emitConversationRuntimeEvent(context.Background(), d.events, turnStarted, conversation.ID, turn.ID, "", "", map[string]any{"message_id": message.ID, "through_seq": turn.ThroughSeq})
 	answer, err := d.turn(ctx, conversation, history, tokenKey)
 	if err != nil {
-		_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnRetryableFailed, err.Error())
-		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
+		if flight.userCancelled.Load() {
+			// The user's stop button (§13.1 «отмена пользователем»): park the
+			// turn terminal — the recovery scan must never redrive a stopped
+			// turn. Инициатива остановки — пользователя, не сбой среды.
+			_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnFailed, "cancelled by the user")
+			_ = store.SetConversationMessageStatus(context.Background(), message.ID, "cancelled")
+			d.log.Info("web conversation turn cancelled by the user", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID)
+			emitConversationRuntimeEvent(context.Background(), d.events, turnFailed, conversation.ID, turn.ID, "", "", map[string]any{"message_id": message.ID, "error": "cancelled by the user"})
+			return
+		}
+		failure, status := workspace.TurnRetryableFailed, "retryable_failure"
+		if errors.Is(err, errConversationTurnPermanent) {
+			// No retry can fix it (§13.1 «failed»): park terminal instead of
+			// letting the recovery scan redrive an unfixable turn forever.
+			failure, status = workspace.TurnFailed, "failed"
+		}
+		_ = store.FailConversationTurn(context.Background(), turn.ID, failure, err.Error())
+		_ = store.SetConversationMessageStatus(context.Background(), message.ID, status)
 		d.log.Warn("web conversation turn", "conversation", conversation.ID, "message", message.ID, "error", err)
 		emitConversationRuntimeEvent(context.Background(), d.events, turnFailed, conversation.ID, turn.ID, "", "", map[string]any{"message_id": message.ID, "error": err.Error()})
 		return
@@ -220,6 +254,21 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	}
 	d.log.Info("web conversation turn completed", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID, "latency_ms", time.Since(started).Milliseconds())
 	emitConversationRuntimeEvent(context.Background(), d.events, turnCompleted, conversation.ID, turn.ID, "", "", map[string]any{"message_id": message.ID, "latency_ms": time.Since(started).Milliseconds()})
+}
+
+// cancelTurn aborts the model call of one in-flight turn — the user's stop
+// button (docs/conversational-runtime-refactoring.md §13.1). False when the
+// turn does not run in this kernel (finished, recovered elsewhere, another
+// worker's copy) — the caller reports that honestly instead of pretending.
+func (d *webTurnDispatcher) cancelTurn(conversationID, messageID string) bool {
+	value, ok := d.inFlight.Load(conversationID + ":" + messageID)
+	if !ok {
+		return false
+	}
+	flight := value.(*webTurnFlight)
+	flight.userCancelled.Store(true)
+	flight.cancel()
+	return true
 }
 
 // resolveTurn finds the turn of one accepted message or registers it
@@ -727,6 +776,28 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 		writeJSON(w, http.StatusOK, map[string]any{"interactions": items})
 	})
 
+	// Остановка хода (§13.1 «отмена пользователем»): вызов модели в полёте
+	// обрывается, ход паркуется терминально — «зациклившуюся» генерацию
+	// можно остановить кнопкой, не дожидаясь таймаута.
+	mux.HandleFunc("POST /v1/conversations/{id}/messages/{messageID}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if !gate.Allow(w, r, controlplane.RoleWriter) {
+			return
+		}
+		conversation, err := store.GetConversation(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeSandboxLikeError(w, err)
+			return
+		}
+		if !canAccessConversationInStore(r, store, conversation) {
+			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
+			return
+		}
+		if turns == nil {
+			writeError(w, http.StatusConflict, errors.New("no conversational turns run in this kernel"))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": turns.cancelTurn(conversation.ID, r.PathValue("messageID"))})
+	})
 	mux.HandleFunc("POST /v1/conversations/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleWriter) {
 			return

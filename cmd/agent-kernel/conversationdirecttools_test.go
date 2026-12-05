@@ -88,6 +88,32 @@ func TestToolRepairRoundsAreCapped(t *testing.T) {
 	require.Nil(t, (*requests)[3].Tools)
 }
 
+// Three strikes end the tool spiral early (incident 2026-12-05: a
+// degenerate model streamed garbage through attempt after attempt): the
+// third consecutive all-error round forces the final answer round
+// immediately — the remaining budget is NOT spent on more garbage.
+func TestToolSpiralForcesFinalAnswerEarly(t *testing.T) {
+	deps := directToolDeps{
+		knowledgeSearch: func(_ context.Context, query string) (string, error) {
+			return "нашли: " + query, nil
+		},
+	}
+	tools := buildDirectTools(deps)
+	limits := directToolLimits{phase: time.Minute, timeout: time.Second, rounds: 5}
+	call, requests := scriptedTurnCall(
+		toolCallRound("c1", "knowledge_search", nil),
+		toolCallRound("c2", "knowledge_search", nil),
+		toolCallRound("c3", "knowledge_search", nil),
+		llm.Completion{Content: "Не смог запустить — честно говорю."},
+	)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, limits, "")
+	require.NoError(t, err)
+	require.Equal(t, "Не смог запустить — честно говорю.", answer)
+	require.Len(t, *requests, 4, "two repairs + one strike — then the final answer, the other budget rounds never run")
+	require.Nil(t, (*requests)[3].Tools, "the spiral cut ends tools; the model answers from what it has")
+	require.Equal(t, directToolBudgetNudge, (*requests)[3].Messages[len((*requests)[3].Messages)-1].Content)
+}
+
 func TestDirectToolsLoopAnswersFromToolResult(t *testing.T) {
 	deps := directToolDeps{
 		workspaceSearch: func(_ context.Context, pattern, glob string) (string, error) {

@@ -1069,7 +1069,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
      *  из ответа POST; переподключённый ход читает хвост беседы. */
     afterSeq?: number
     onAnswered?: () => void
-    onGiveUp?: (reason: 'failed' | 'timeout') => void
+    onGiveUp?: (reason: 'failed' | 'timeout' | 'cancelled') => void
   }) => {
     const key = `${opts.convId}:${opts.userMsgID}`
     if (directTurnStreams.current.has(key)) return
@@ -1128,7 +1128,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         } catch { floor = 0 }
       }
       const deadline = Date.now() + 11 * 60_000
-      let reason: 'failed' | 'timeout' = 'timeout'
+      let reason: 'failed' | 'timeout' | 'cancelled' = 'timeout'
       let passes = 0
       poll: while (Date.now() < deadline) {
         try {
@@ -1173,7 +1173,9 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           // ждать дальше бессмысленно.
           const human = page.messages.find((m) => m.id === opts.userMsgID)
           if (human && (human.status === 'failed' || human.status === 'cancelled')) {
-            reason = 'failed'
+            // Отмена пользователем (§13.1) — отдельная причина: плакат
+            // говорит «остановлен вами», а не «упал на сервере».
+            reason = human.status === 'cancelled' ? 'cancelled' : 'failed'
             break poll
           }
         } catch { /* сеть моргнула — продолжаем поллить */ }
@@ -2873,9 +2875,11 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           placeholderID: directAssistantID,
           afterSeq: Math.max(0, directSequence - 2),
           onAnswered: () => clearSendErrors(conv.id),
-          onGiveUp: (reason) => markSendError(conv.id, failedIdx, reason === 'failed'
-            ? 'Ход завершился ошибкой на сервере — ответ не сформирован.'
-            : 'Ход не завершился за 11 минут — обнови страницу позже, ответ догонит recovery-скан.'),
+          onGiveUp: (reason) => markSendError(conv.id, failedIdx, reason === 'cancelled'
+            ? 'Ход остановлен вами.'
+            : reason === 'failed'
+              ? 'Ход завершился ошибкой на сервере — ответ не сформирован.'
+              : 'Ход не завершился за 11 минут — обнови страницу позже, ответ догонит recovery-скан.'),
         })
         // Заглушка и наблюдение теперь живут в ref-карте observeDirectTurn —
         // catch ниже не должен их вычистить при позднем падении.
@@ -3206,7 +3210,10 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                     {/* Direct-ход в полёте (без рана — ответ приходит напрямую):
                         старый код не рендерил здесь ничего — «маленький пустой
                         балун». Пока текст не пошёл, показываем счётчик секунд;
-                        reasoning тем временем стримится в 💭-блок выше. */}
+                        reasoning тем временем стримится в 💭-блок выше.
+                        Кнопка STOP (§13.1) обрывает «зациклившуюся» генерацию
+                        модели — инцидент 2026-12-05: ход нельзя было
+                        остановить из чата. */}
                     {msg.role === 'assistant' && msg.status === 'running' && !msg.runId && (
                       <div style={{ color: 'var(--tm-muted)', fontSize: '0.72rem', display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem', minWidth: 0 }}>
                         <span className="spinner" />
@@ -3215,6 +3222,19 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                             ? (t('chat.direct_streaming') ?? 'responding…')
                             : (t('chat.direct_thinking', { sec: String(Math.max(0, Math.floor((directNowTick - msg.timestamp.getTime()) / 1000))) }) ?? 'composing an answer…')}
                         </span>
+                        {(() => {
+                          let originID: string | undefined
+                          for (let j = i - 1; j >= 0; j--) {
+                            if (activeConv.messages[j].role === 'user') { originID = activeConv.messages[j].id; break }
+                          }
+                          return originID ? (
+                            <button
+                              onClick={() => { void workspaceApi.cancelConversationTurn(activeConv.id, originID!) }}
+                              style={{ background: 'none', border: '1px solid var(--tm-danger)', borderRadius: '4px', color: 'var(--tm-danger)', cursor: 'pointer', fontSize: '0.65rem', padding: '0.1rem 0.4rem', marginLeft: 'auto', flexShrink: 0 }}
+                              title={t('chat.cancel_turn') ?? 'Остановить этот ход'}
+                            >{t('chat.stop') ?? 'Stop'}</button>
+                          ) : null
+                        })()}
                       </div>
                     )}
 

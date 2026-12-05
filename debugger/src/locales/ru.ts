@@ -878,6 +878,7 @@ export const ru: Record<string, string> = {
     'chat.plan.stream_task_reopened': 'План · {{task}} переоткрыт (раунд {{round}})',
     'chat.plan.stream_task_invalidated': 'План · {{task}} — результат отброшен',
     'chat.cancel_run': 'Остановить запуск',
+    'chat.cancel_turn': 'Остановить этот ход — модель ещё генерирует',
     'chat.branch_title': 'Создать ветку разговора с этого момента',
     'chat.placeholder': 'Введите сообщение… (@ — упоминание, Shift+Enter — новая строка)',
     'chat.placeholder_running': 'Добавится к выполняющемуся запуску как дополнение к задаче…',

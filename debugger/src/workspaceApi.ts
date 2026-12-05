@@ -1662,6 +1662,12 @@ export const workspaceApi = {
   postConversationMessage: (conversationId: string, data: { id: string; content: { text: string }; attachments?: UploadedFile[] }) =>
     request<{ message: { id: string; sequence: number }; response?: { id: string; content: { text?: string } | string; metadata?: { dispatch_task?: string } }; duplicate: boolean }>(
       `/v1/conversations/${encodeURIComponent(conversationId)}/messages`, { method: 'POST', body: JSON.stringify(data) }),
+  // Остановка conversational-хода (§13.1): обрывает вызов модели в полёте —
+  // «зациклившуюся» генерацию можно остановить кнопкой, не дожидаясь
+  // таймаута. cancelled=false честно сообщает, что ход уже не в полёте.
+  cancelConversationTurn: (conversationId: string, messageId: string) =>
+    request<{ cancelled: boolean }>(
+      `/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/cancel`, { method: 'POST' }),
   // Нормализованное хранилище сообщений: после done стрима UI дозабирает
   // durable-ответ хода (ответ и completed пишутся атомарно на бэке; стрим
   // может закрыться на долю секунды раньше записи ответа). Метаданные ответа

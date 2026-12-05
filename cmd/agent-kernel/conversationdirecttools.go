@@ -250,7 +250,7 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 	}
 	messages := request.Messages
 	usedTools := false
-	round, repairs := 0, 0
+	round, consecutiveFailures := 0, 0
 	for {
 		req := request
 		req.Messages = messages
@@ -301,12 +301,19 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 		// budget: the model fixes the packaging and calls again — a failed
 		// call must not cost the whole requested flow (incident 2026-12-05:
 		// start_background_task went out with empty arguments and the spent
-		// budget left no room to retry). Bounded by toolRepairRounds so a
-		// permanently broken tool cannot spin the loop.
-		if failed == len(completion.ToolCalls) && repairs < toolRepairRounds {
-			repairs++
+		// budget left no room to retry). Three strikes end the spiral: a
+		// model that cannot package ONE working call in three rounds is
+		// degenerating — the next round becomes the final answer round,
+		// tools off, instead of streaming garbage through the whole budget.
+		if failed == len(completion.ToolCalls) {
+			consecutiveFailures++
+			if consecutiveFailures <= toolRepairRounds {
+				continue
+			}
+			round = limits.rounds
 			continue
 		}
+		consecutiveFailures = 0
 		round++
 	}
 }
