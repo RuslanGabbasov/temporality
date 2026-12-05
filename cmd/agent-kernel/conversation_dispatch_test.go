@@ -761,19 +761,32 @@ func TestChannelDispatchRouterShadow(t *testing.T) {
 	})
 }
 
-func TestChannelDispatchAgentlessConversationStaysIntake(t *testing.T) {
+// An auto-created, agentless conversation is served, not shed: the turn
+// resolves the installation's model voice (docs/conversational-runtime-
+// refactoring.md §12.5) — «no conversational voice bound yet — intake
+// stays» died with the intake pipeline.
+func TestChannelDispatchAgentlessConversationServesTurn(t *testing.T) {
 	store := newFakeConversationInboundStore()
 	require.NoError(t, store.CreateConversation(context.Background(), &workspace.Conversation{ID: "conv-1", OwnerID: "u1"}))
 	require.NoError(t, store.BindConversationSource(context.Background(), "", "matrix", "!r1:hs", "conv-1"))
 	server := matrixIntakeHomeServer(t, "!r1:hs", nil, nil)
+	turnCalled := make(chan struct{}, 1)
 	loop := newConversationDispatchLoop(t, server, store, func(context.Context, workspace.Conversation, []workspace.ConversationMessage, string, []string) (string, error) {
-		t.Fatal("agentless talk must not run a turn")
-		return "", nil
+		turnCalled <- struct{}{}
+		return "Отвечаю голосом установки", nil
 	})
 	message, row := dispatchMessage("любой текст")
+	messageID := stableConversationMessageID("matrix", "!r1:hs", "$m1")
+	_, _, _ = store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: messageID, ConversationID: "conv-1", SenderType: "human", Status: "received",
+	})
 	consumed := loop.dispatchConversationMessage(context.Background(), nil, message, "u1", &row)
-	require.False(t, consumed)
-	_ = row
+	require.True(t, consumed, "an agentless talk must run the turn")
+	select {
+	case <-turnCalled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the turn never ran")
+	}
 }
 
 func TestChannelDispatchPermanentFailureParksMessage(t *testing.T) {

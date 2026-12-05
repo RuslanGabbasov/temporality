@@ -929,7 +929,7 @@ func resolveConversationThreadModel(ctx context.Context, store conversationJudge
 	if activities.Model != nil && strings.TrimSpace(activities.Model.Model()) != "" {
 		return activities.Model.Model(), "", nil
 	}
-	return "", "", fmt.Errorf("%w: no default model for Matrix conversation", errConversationTurnPermanent)
+	return "", "", fmt.Errorf("%w: no default model for a conversation without a bound lead", errConversationTurnPermanent)
 }
 
 // resolveConversationTurnAnswer turns a model completion into a user-visible
@@ -1089,6 +1089,12 @@ func finishMatrixProjectSelection(ctx context.Context, diagnostics *conversation
 const matrixContinueTask = "CONTINUE_THREAD_TASK"
 
 func runConversationTurn(ctx context.Context, activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string, directives ...string) (string, error) {
+	if store == nil {
+		// The turn cannot resolve a voice, a context or an answer without the
+		// store — and a missing store never appears mid-call, so the failure is
+		// permanent for this turn (the recovery scan must not redrive it).
+		return "", fmt.Errorf("%w: conversation turn needs the workspace store", errConversationTurnPermanent)
+	}
 	if activities.Tokens != nil && tokenKey != "" {
 		defer activities.Tokens.Close(tokenKey)
 	}
@@ -1177,27 +1183,28 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	var lead workspace.Agent
 	model := ""
 	providerID := ""
-	if conversation.AgentID == "" {
-		if !matrixThread {
-			return "", fmt.Errorf("%w: conversation has no lead agent", errConversationTurnPermanent)
+	if conversation.AgentID != "" {
+		var err error
+		lead, err = store.GetAgent(ctx, conversation.AgentID)
+		if err != nil && !errors.Is(err, workspace.ErrNotFound) {
+			return "", err
 		}
-		// До выбора проекта используем модель без доступа к проектному контексту:
+		if err == nil && !lead.Enabled {
+			return "", fmt.Errorf("%w: conversation lead agent is disabled", errConversationTurnPermanent)
+		}
+	}
+	if lead.ID == "" {
+		// Разговор без привязанного лида (автосозданный каналом, или лид был
+		// удалён) получает общий голос установки — разговор не должен замолчать:
 		// модель супервайзера из настроек установки (UI, не env), затем общий
-		// env-дефолт ядра — правка .env не требуется.
+		// env-дефолт ядра — без доступа к проектному контексту, пока проект не
+		// выбран явно.
 		var resolveErr error
 		model, providerID, resolveErr = resolveConversationThreadModel(ctx, store, activities)
 		if resolveErr != nil {
 			return "", resolveErr
 		}
 	} else {
-		var err error
-		lead, err = store.GetAgent(ctx, conversation.AgentID)
-		if err != nil {
-			return "", err
-		}
-		if !lead.Enabled {
-			return "", fmt.Errorf("%w: conversation lead agent is disabled", errConversationTurnPermanent)
-		}
 		model = lead.Model
 		providerID = lead.Provider
 	}

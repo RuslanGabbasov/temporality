@@ -1417,23 +1417,9 @@ func (l *channelInboundLoop) dispatchConversationMessage(ctx context.Context, ch
 		shadow(workspace.Conversation{}, resolveConversationIntent("", message.Text, len(message.Files) > 0), false)
 		return false
 	}
-	if conversation.AgentID == "" {
-		// No conversational voice bound yet — intake stays. This is the core
-		// shadow population: every legacy-served chat scores here.
-		shadow(conversation, resolveConversationIntent(conversation.ID, message.Text, len(message.Files) > 0), false)
-		return false
-	}
-	lead, leadErr := store.GetAgent(ctx, conversation.AgentID)
-	if leadErr != nil {
-		shadow(conversation, resolveConversationIntent(conversation.ID, message.Text, len(message.Files) > 0), false)
-		return false
-	}
-	_ = lead // ход сам разрешит лида; здесь проверяется только его существование
-	// Assistant-first (docs/conversational-runtime-refactoring.md §4): каждое
-	// обычное сообщение — ассистентский ход. Семантический роутинг и lead-first
-	// по признаку активной задачи упразднены (инциденты 2026-12-02/03/04:
-	// глаголы и «активная работа» уводили в запуск проектной задачи там, где
-	// пользователь спрашивал про свой день).
+	// The turn resolves its own voice (a bound lead, or the installation's
+	// model voice for an agentless talk) — the dispatcher gates nothing but
+	// transport reality (docs/conversational-runtime-refactoring.md §12.5).
 	decision := resolveConversationIntentCascade(conversation.ID, message.Text, len(message.Files) > 0)
 	switch decision.Execution {
 	case "agent_execution", "delegated_execution":
