@@ -10,26 +10,6 @@ import (
 	"github.com/temporality-project/temporality/workspace"
 )
 
-func TestMatrixProjectReply(t *testing.T) {
-	projects := []workspace.Project{
-		{ID: "alpha", Name: "Смета"},
-		{ID: "beta", Name: "Смета"},
-		{ID: "report", Name: "Отчёт"},
-	}
-	for _, test := range []struct{ reply, wantID string }{
-		{" alpha ", "alpha"},
-		{"ОТЧЁТ", "report"},
-		{"Смета", ""},
-		{"неизвестный", ""},
-	} {
-		t.Run(test.reply, func(t *testing.T) {
-			project, ok := matrixProjectReply(projects, test.reply)
-			require.Equal(t, test.wantID != "", ok)
-			require.Equal(t, test.wantID, project.ID)
-		})
-	}
-}
-
 // TestResolveConversationIntentAssistantFirst pins the assistant-first
 // contract (docs/conversational-runtime-refactoring.md §4) on a bilingual
 // corpus: EVERY message — task verbs, attachments, personal-day questions or
@@ -94,8 +74,8 @@ func TestResolveConversationIntentAssistantFirst(t *testing.T) {
 // or the user's DISPATCH_TASK click — deterministic handlers, not routing.
 func TestIntentCascadeAssistantFirst(t *testing.T) {
 	for _, text := range []string{
-		"реализуй фичу X",       // was a deterministic kick into the task runtime
-		"а теперь ещё вот это",  // was lead-first in a conversation with active work
+		"реализуй фичу X",      // was a deterministic kick into the task runtime
+		"а теперь ещё вот это", // was lead-first in a conversation with active work
 		"что там по задаче?",
 		"отмени запуск, он не нужен",
 	} {
@@ -110,7 +90,7 @@ func TestIntentCascadeAssistantFirst(t *testing.T) {
 // to keep dispatcher-provided assistant mode.
 func TestAssistantDirectiveSelected(t *testing.T) {
 	require.True(t, assistantDirectiveSelected([]string{conversationAssistantDirective}))
-	require.True(t, assistantDirectiveSelected([]string{"other", conversationAssistantChannelDirective}))
+	require.True(t, assistantDirectiveSelected([]string{"other", conversationAssistantDirective}))
 	require.False(t, assistantDirectiveSelected([]string{conversationClarifyDirective}))
 	require.False(t, assistantDirectiveSelected(nil))
 }

@@ -1184,164 +1184,39 @@ func TestMatrixDirectTurnStaysInItsThread(t *testing.T) {
 	require.Equal(t, "run-a", store.tasks[first.conversationID()][0].RunID)
 }
 
-func TestMatrixTaskAmendmentSignalsOnlyItsRunningTask(t *testing.T) {
-	ctx := context.Background()
+// Task control rides the Lead's tools (docs/conversational-runtime-
+// refactoring.md §9.2), never a sentinel protocol of the transport: a live
+// task injects NO directives into the turn, and even a sentinel-looking
+// answer lands verbatim. The TASK_AMENDMENT / TASK_STATUS / TASK_CANCEL /
+// TASK_REQUIRES_NEW_THREAD protocol that lived here is now
+// get/amend/cancel_background_task with explicit Task References.
+func TestConversationTurnCarriesNoTaskSentinels(t *testing.T) {
 	store := newFakeConversationInboundStore()
-	store.runs = map[string]workspace.Run{
-		"run-a": {TaskID: "task-a", ProjectID: "project", Status: "running"},
-		"run-b": {TaskID: "task-b", ProjectID: "project", Status: "running"},
-	}
-	store.requests = []workspace.HumanRequest{{RunID: "run-b", ProjectID: "project", Status: "open"}}
-	type delivery struct {
-		workflowID string
-		note       agent.UserNote
-	}
-	deliveries := make(chan delivery, 4)
-	loop := &channelInboundLoop{
-		store: store, selfID: "@bot:hs", sourceID: "src", log: slog.Default(),
-		note: func(_ context.Context, workflowID string, note agent.UserNote) error {
-			deliveries <- delivery{workflowID: workflowID, note: note}
-			return nil
-		},
-		turn: func(_ context.Context, _ workspace.Conversation, _ []workspace.ConversationMessage, _ string, directives []string) (string, error) {
-			for _, directive := range directives {
-				if directive == matrixTaskAmendmentDirective {
-					return matrixTaskAmendment, nil
-				}
-			}
-			return "Ответ Lead", nil
-		},
-	}
-	send := func(event, root, body string, count int, expected string) {
-		t.Helper()
-		require.NoError(t, loop.acceptMatrixMessage(ctx, nil, agent.InboundMessage{
-			Channel: "matrix", ChatID: "!room:hs", Sender: "@human:hs", ID: event, SourceThreadID: root, Text: body,
-		}, "owner"))
-		if root == "" {
-			root = event
-		}
-		origin := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: root}
-		require.Eventually(t, func() bool {
-			store.mu.Lock()
-			defer store.mu.Unlock()
-			messages := store.messages[origin.conversationID()]
-			return len(store.outbox) == count && len(messages) >= 2 && messages[len(messages)-2].Status == "completed"
-		}, time.Second, time.Millisecond)
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		var payload conversationMessagePayload
-		require.NoError(t, json.Unmarshal(store.outbox[count-1].Payload, &payload))
-		require.Equal(t, root, payload.Thread)
-		require.Equal(t, expected, payload.Text)
-	}
-	send("$a", "", "Задача A", 1, "Ответ Lead")
-	send("$b", "", "Задача B", 2, "Ответ Lead")
-	first := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: "$a"}
-	second := first
-	second.RootEventID = "$b"
-	require.NoError(t, store.LinkConversationTask(ctx, first.conversationID(), "origin-a", "task-a", "run-a", "project", "active"))
-	require.NoError(t, store.LinkConversationTask(ctx, second.conversationID(), "origin-b", "task-b", "run-b", "project", "active"))
-
-	// Открытый вопрос B блокирует дополнения только в B.
-	const amendment = "В итог добавь строку РЕЗЕРВ-10"
-	send("$a2", "$a", amendment, 3, "Дополнение передано исполнителю.")
-	send("$b2", "$b", "Ответ на открытый вопрос", 4, "Ответ Lead")
-	require.Len(t, deliveries, 1)
-	require.Equal(t, delivery{
-		workflowID: workflowIDFor("src", "project", "run-a"),
-		note:       agent.UserNote{MessageID: stableConversationMessageID("matrix", first.conversationID(), "$a2"), Text: amendment, ActorID: "owner"},
-	}, <-deliveries)
-	tasks, err := store.ListConversationTasks(ctx, first.conversationID())
+	require.NoError(t, store.CreateConversation(context.Background(), &workspace.Conversation{ID: "conv-1", AgentID: "agent-1", OwnerID: "u1"}))
+	store.agents["agent-1"] = workspace.Agent{ID: "agent-1", Enabled: true}
+	store.runs = map[string]workspace.Run{"run-a": {TaskID: "task-a", ProjectID: "project", Status: "running"}}
+	require.NoError(t, store.LinkConversationTask(context.Background(), "conv-1", "origin-a", "task-a", "run-a", "project", "active"))
+	var gotDirectives []string
+	loop := &channelInboundLoop{store: store, selfID: "@bot:hs", log: slog.Default(), turn: func(_ context.Context, _ workspace.Conversation, _ []workspace.ConversationMessage, _ string, directives []string) (string, error) {
+		gotDirectives = directives
+		return "TASK_STATUS", nil // sentinel-looking — nothing intercepts it now
+	}}
+	messageID := stableConversationMessageID("matrix", "!r1:hs", "$m1")
+	_, _, _ = store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: messageID, ConversationID: "conv-1", SenderType: "human", Status: "received",
+	})
+	_, row := dispatchMessage("Какой статус?")
+	conversation := workspace.Conversation{ID: "conv-1", AgentID: "agent-1", OwnerID: "u1"}
+	loop.runChannelTurnByID(context.Background(), conversation, row, "matrix", messageID, 0, false)
+	waitFor(t, 2*time.Second, func() bool { return store.lastStatus(messageID) == "completed" })
+	require.Empty(t, gotDirectives, "a live task injects no sentinel directives — task control is the tools' job")
+	messages, err := store.ListConversationMessages(context.Background(), "conv-1", 0, 50)
 	require.NoError(t, err)
-	require.Len(t, tasks, 1)
-	require.Equal(t, "task-a", tasks[0].TaskID)
-	require.Equal(t, "run-a", tasks[0].RunID)
-}
-
-func TestMatrixTaskStatusUsesOnlyItsThread(t *testing.T) {
-	ctx := context.Background()
-	store := newFakeConversationInboundStore()
-	store.runs = map[string]workspace.Run{
-		"run-a": {TaskID: "task-a", ProjectID: "project", Status: "running"},
-		"run-b": {TaskID: "task-b", ProjectID: "project", Status: "completed"},
-	}
-	var cancelled []string
-	loop := &channelInboundLoop{
-		store: store, selfID: "@bot:hs", log: slog.Default(),
-		cancelRun: func(_ context.Context, workflowID string) error {
-			cancelled = append(cancelled, workflowID)
-			return nil
-		},
-		turn: func(_ context.Context, _ workspace.Conversation, history []workspace.ConversationMessage, _ string, directives []string) (string, error) {
-			body := conversationMessageText(history[len(history)-1].Content)
-			cancellation := body == "Отмени задачу"
-			for _, directive := range directives {
-				if body == "Начни отдельную задачу в проекте Бета" && directive == matrixOtherTaskDirective {
-					return matrixOtherTask, nil
-				}
-				if cancellation && directive == matrixTaskCancelDirective {
-					return matrixTaskCancel, nil
-				}
-				if !cancellation && directive == matrixTaskStatusDirective {
-					return matrixTaskStatus, nil
-				}
-			}
-			return "Обычный ответ Lead", nil
-		},
-	}
-	send := func(event, root, body, expected string, count int) {
-		t.Helper()
-		require.NoError(t, loop.acceptMatrixMessage(ctx, nil, agent.InboundMessage{
-			Channel: "matrix", ChatID: "!room:hs", Sender: "@human:hs", ID: event, SourceThreadID: root, Text: body,
-		}, "owner"))
-		if root == "" {
-			root = event
+	for _, candidate := range messages {
+		if candidate.ParentMessageID == messageID && candidate.SenderType == "agent" {
+			require.Equal(t, "TASK_STATUS", conversationMessageText(candidate.Content), "the answer lands verbatim — no sentinel interception")
+			return
 		}
-		origin := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: root}
-		messageID := stableConversationMessageID("matrix", origin.conversationID(), event)
-		require.Eventually(t, func() bool {
-			store.mu.Lock()
-			defer store.mu.Unlock()
-			messages := store.messages[origin.conversationID()]
-			return len(messages) >= 2 && messages[len(messages)-2].ID == messageID && messages[len(messages)-2].Status == "completed"
-		}, time.Second, time.Millisecond)
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		require.Len(t, store.outbox, count)
-		require.Equal(t, workspace.OutboxConversationMessage, store.outbox[count-1].EventType)
-		var payload conversationMessagePayload
-		require.NoError(t, json.Unmarshal(store.outbox[count-1].Payload, &payload))
-		require.Equal(t, root, payload.Thread)
-		require.Equal(t, expected, payload.Text)
 	}
-	send("$a", "", "Задача A", "Обычный ответ Lead", 1)
-	send("$b", "", "Задача B", "Обычный ответ Lead", 2)
-	first := matrixConversationOrigin{RoomID: "!room:hs", BotID: "@bot:hs", RootEventID: "$a"}
-	second := first
-	second.RootEventID = "$b"
-	require.NoError(t, store.LinkConversationTask(ctx, first.conversationID(), "origin-a", "task-a", "run-a", "project", "active"))
-	require.NoError(t, store.LinkConversationTask(ctx, second.conversationID(), "origin-b", "task-b", "run-b", "project", "completed"))
-	send("$a2", "$a", "Какой статус?", "Статус задачи task-a: running.", 3)
-	send("$b2", "$b", "Какой статус?", "Статус задачи task-b: completed.", 4)
-
-	// Открытый вопрос A сохраняет обычную обработку реплики в A.
-	store.requests = []workspace.HumanRequest{{RunID: "run-a", ProjectID: "project", Status: "open"}}
-	send("$a3", "$a", "Какой статус?", "Обычный ответ Lead", 5)
-	send("$b3", "$b", "Какой статус?", "Статус задачи task-b: completed.", 6)
-	send("$a4", "$a", "Отмени задачу", "Обычный ответ Lead", 7)
-	require.Empty(t, cancelled)
-
-	// При двух активных запусках отмена из A адресована только его workflow.
-	store.requests = nil
-	store.runs["run-b"] = workspace.Run{TaskID: "task-b", ProjectID: "project", Status: "running"}
-	require.NoError(t, store.LinkConversationTask(ctx, second.conversationID(), "origin-b", "task-b", "run-b", "project", "active"))
-	send("$a5", "$a", "Отмени задачу", "Запрошена отмена задачи в этом треде.", 8)
-	require.Equal(t, []string{workflowIDFor(loop.sourceID, "project", "run-a")}, cancelled)
-	send("$b4", "$b", "Какой статус?", "Статус задачи task-b: running.", 9)
-	send("$b5", "$b", "Начни отдельную задачу в проекте Бета", matrixOtherTaskAnswer, 10)
-	tasks, err := store.ListConversationTasks(ctx, second.conversationID())
-	require.NoError(t, err)
-	require.Len(t, tasks, 1)
-	require.Equal(t, "task-b", tasks[0].TaskID)
-	require.Equal(t, "project", tasks[0].ProjectID)
+	t.Fatal("no turn response appended")
 }

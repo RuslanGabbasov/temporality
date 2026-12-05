@@ -8721,15 +8721,9 @@ func main() {
 	// transport loop per channel: both construction paths below register
 	// themselves so the delivery loop can find a live driver for any event.
 	outboxLoops := map[string]*channelInboundLoop{}
-	channelCancelRun := func(ctx context.Context, workflowID string) error {
-		rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
-		defer cancel()
-		return temporalClient.CancelWorkflow(rpcCtx, workflowID, "")
-	}
 	channelTurn := func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string, directives []string) (string, error) {
 		if diagnostics, ok := turnCtx.Value(conversationTurnDiagnosticsKey{}).(*conversationTurnDiagnostics); ok {
 			diagnostics.prices = costPrices
-			diagnostics.startTask = intake.matrixTaskStarter(quotas)
 		}
 		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey, directives...)
 	}
@@ -8746,7 +8740,6 @@ func main() {
 					sourceID:   activities.SourceID,
 					log:        log,
 					turn:       channelTurn,
-					cancelRun:  channelCancelRun,
 					// R1 (kernel-wedge-2026-10-21): this pipeline runs both
 					// from the channel webhook's HTTP request and from the
 					// poll loop — either way every signal/note rides the
@@ -8757,11 +8750,6 @@ func main() {
 						rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
 						defer cancel()
 						return temporalClient.SignalWorkflow(rpcCtx, workflowID, "", agent.ApprovalSignal, approval)
-					},
-					note: func(ctx context.Context, workflowID string, note agent.UserNote) error {
-						rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
-						defer cancel()
-						return temporalClient.SignalWorkflow(rpcCtx, workflowID, "", agent.UserNoteSignal, note)
 					},
 					intake: func(ctx context.Context, message agent.InboundMessage, senderUserID string) (string, error) {
 						user, err := senderUser(ctx, ws, senderUserID)
@@ -8799,7 +8787,6 @@ func main() {
 			sourceID:   activities.SourceID,
 			log:        log,
 			turn:       channelTurn,
-			cancelRun:  channelCancelRun,
 			// R1 (kernel-wedge-2026-10-21): the poll-loop signals ride the
 			// temporal RPC deadline like every other handler-initiated RPC —
 			// failures keep the loop's existing log-and-skip handling.
@@ -8807,11 +8794,6 @@ func main() {
 				rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
 				defer cancel()
 				return temporalClient.SignalWorkflow(rpcCtx, workflowID, "", agent.ApprovalSignal, approval)
-			},
-			note: func(ctx context.Context, workflowID string, note agent.UserNote) error {
-				rpcCtx, cancel := context.WithTimeout(ctx, temporalRPCTimeout())
-				defer cancel()
-				return temporalClient.SignalWorkflow(rpcCtx, workflowID, "", agent.UserNoteSignal, note)
 			},
 			intake: func(ctx context.Context, message agent.InboundMessage, senderUserID string) (string, error) {
 				user, err := senderUser(ctx, ws, senderUserID)

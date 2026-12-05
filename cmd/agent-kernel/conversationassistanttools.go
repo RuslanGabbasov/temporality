@@ -34,13 +34,9 @@ import (
 // start_background_task (единственная штатная точка перехода в Task Runtime,
 // §5). Семантический роутинг упразднён: глаголы и активные задачи не
 // определяют маршрут; отдельное подтверждение запуска не требуется (§1.1).
+// Одна директива на все транспорты — различия веб/каналы упразднены
+// (§12.5: форматирование и ограничения длины остаются заботой адаптеров).
 const conversationAssistantDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You decide how to execute each request. Tools: my_day (the user's day plan), find_slot (meeting slots across calendars — colleague data is busy intervals only), create_meeting (writes the owner's own connected calendar only, no invitations are sent to other people), create_task / create_task_block (personal work OS — these writes are real and scoped to the conversation owner), notify_human (one-way notification to a named colleague — show the recipient and text in the chat first, set confirmed=true only after an explicit yes), knowledge/workspace lookups when a project is bound, and start_background_task — the ONE way to launch substantial project work (research, implementation, investigation, audit) in the Task Runtime. Rules: (1) Understand the intent first: «давай обсудим, как исследовать этот модуль» is a conversation, «исследуй этот модуль» is an assignment — do not treat every sentence about work as an assignment. (2) Do not ask unnecessary questions: if the goal, project and constraints are clear, act; ask only about missing essentials. (3) Never promise instead of doing: for long-running work call start_background_task and confirm the launch only after the tool returned the reserved Task/Run identifiers. (4) Active tasks never capture new messages — a new message is its own request, addressed to a task only by an explicit reference. (5) Never escalate ordinary questions, discussions, short lookups or personal operations into background tasks. (6) Finish short operations completely: if the user also asked to create the calendar event and all data is known, create it in the same turn. Escalation project: the project the user named → the project bound to the conversation → the single available project → ask the user; never guess, never default to the first project. Honest contract: report only actions you actually took with tools in this turn."
-
-// conversationAssistantChannelDirective — канальный вариант (matrix и др.):
-// тот же контракт §4.3 и тот же start_background_task — единая семантика
-// каналов (§12.5): запуск не требует отдельной реплики «запусти», а
-// подтверждение приходит тем же разговором после резервирования задачи.
-const conversationAssistantChannelDirective = "You are the assistant mode of this conversation: a fast companion turn with real tools. You decide how to execute each request. Tools: my_day (the user's day plan), find_slot (meeting slots across calendars — colleague data is busy intervals only), create_meeting (writes the owner's own connected calendar only, no invitations are sent to other people), create_task / create_task_block (personal work OS — these writes are real and scoped to the conversation owner), notify_human (one-way notification to a named colleague — propose recipient and text in the chat and send only after the user explicitly agrees), knowledge/workspace lookups when a project is bound, and start_background_task — the ONE way to launch substantial project work (research, implementation, investigation, audit) in the Task Runtime. Rules: (1) Understand the intent first: discussion is a conversation, an explicit assignment is work. (2) Do not ask unnecessary questions — act when the goal, project and constraints are clear. (3) Never promise instead of doing: call start_background_task for long-running work and confirm the launch only after the tool returned the reserved Task/Run identifiers. (4) Active tasks never capture new messages. (5) Never escalate ordinary questions, discussions, short lookups or personal operations. (6) Finish short operations completely. Escalation project: the project the user named → the project bound to the conversation → the single available project → ask the user; never guess. Honest contract: report only actions you actually took with tools in this turn."
 
 // assistantKnowledgeProjectCap bounds the projectless knowledge sweep: the
 // hints endpoint is project-scoped, so a projectless query walks the owner's
@@ -51,9 +47,9 @@ const assistantKnowledgeProjectCap = 5
 // find_slot → create_meeting) плюс повтор после неудачной записи не влезали
 // в два раунда read-only яруса, а потолок 2с на тул рвал запись в EWS.
 const (
-	assistantToolBudget = 45 * time.Second
+	assistantToolBudget  = 45 * time.Second
 	assistantToolTimeout = 8 * time.Second
-	assistantToolRounds = 5
+	assistantToolRounds  = 5
 )
 
 var assistantToolLimits = directToolLimits{phase: assistantToolBudget, timeout: assistantToolTimeout, rounds: assistantToolRounds}
@@ -133,7 +129,7 @@ func buildConversationAssistantTools(activities *kernelagent.Activities, store *
 func buildAssistantStartBackgroundTaskTool(starter backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
 	return directTool{
 		def: llm.ToolDef{
-			Name: "start_background_task",
+			Name:        "start_background_task",
 			Description: "Start substantial project work in the existing Task Runtime. Use when the user explicitly asks you to perform research, implementation, investigation, audit, or another task requiring independent multi-step execution. Do not use for discussion, brainstorming, short lookups, or personal Work OS tasks.",
 			Parameters: map[string]any{
 				"type": "object",
@@ -531,10 +527,10 @@ func stringArg(args map[string]any, key string) string {
 }
 
 // assistantDirectiveSelected reports whether the turn must run in assistant
-// mode (the directives list carries one of the assistant contracts).
+// mode (the directives list carries the assistant contract).
 func assistantDirectiveSelected(directives []string) bool {
 	for _, directive := range directives {
-		if directive == conversationAssistantDirective || directive == conversationAssistantChannelDirective {
+		if directive == conversationAssistantDirective {
 			return true
 		}
 	}

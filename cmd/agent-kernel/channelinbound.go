@@ -70,11 +70,6 @@ type channelInboundLoop struct {
 	// emit journals one intake.* event (docs/inbound-messages.md §11); nil
 	// drops events (tests).
 	emit func(ctx context.Context, eventType string, message agent.InboundMessage, senderUserID string, data map[string]any)
-	// note routes a user note into a live run's workflow (the UI's
-	// "дополнение" mechanism); nil disables the follow-up-while-running path
-	// (tests).
-	note      func(ctx context.Context, workflowID string, note agent.UserNote) error
-	cancelRun func(ctx context.Context, workflowID string) error
 	// events receives hitl.verdict.recorded emissions when a channel reply
 	// answers a human request (specs/quality-loop.md §9); nil disables them
 	// (tests run without an outbox).
@@ -1060,14 +1055,11 @@ func (l *channelInboundLoop) handleIntake(ctx context.Context, message agent.Inb
 	// The message is accepted into processing — the sender gets the read mark
 	// now, long before the answer lands.
 	l.markRead(ctx, channelSettings, message.ChatID, message.ID)
-	// A follow-up written while the sender's routed run is still live is a user
-	// note, not a new task: the workflow drains it at the nearest turn boundary
-	// and steers the working agent. Files ride along into the project's inbox.
-	// Only a message with no live run of one's own goes to classification —
-	// and only after that do its attachments need the intake staging area.
-	if l.deliverUserNote(ctx, channelSettings, message, senderUserID) {
-		return
-	}
+	// A live routed run no longer captures the sender's next message
+	// (docs/conversational-runtime-refactoring.md §1.1 «активные задачи не
+	// захватывают разговор»): the message rides the conversation turn, and a
+	// change to running work is an explicit reference through the Lead's
+	// amend_background_task (§7.4), never an implicit steal.
 	// Runtime-first (docs/conversational-runtime.md Phase 7): a chat whose
 	// conversation carries a bound lead agent talks instead of tasking — plain
 	// messages get conversational turns; task-shaped requests, files and
@@ -1375,16 +1367,6 @@ const channelTurnTimeout = 8 * time.Minute
 // short question instead of guessing an ambiguous request.
 const conversationClarifyDirective = "The message is ambiguous. Reply with ONE short clarifying question in the user's language. Do not start any work, do not guess."
 
-const matrixTaskAmendment = "TASK_AMENDMENT"
-const matrixTaskAmendmentDirective = "A worker is currently running the task in this Matrix thread. If the latest user message adds or changes requirements for that task or its result, reply with exactly TASK_AMENDMENT. For cancellation, general discussion or requests for separate work, answer normally. Ask a short clarification if the intent is unclear."
-const matrixTaskStatus = "TASK_STATUS"
-const matrixTaskStatusDirective = "If the latest user message asks for the status or progress of the task in this Matrix thread (for example, «Какой статус?»), reply with exactly TASK_STATUS so the runtime can read the run. For other intents, follow the usual instructions."
-const matrixTaskCancel = "TASK_CANCEL"
-const matrixOtherTask = "TASK_REQUIRES_NEW_THREAD"
-const matrixOtherTaskDirective = "If the latest message explicitly asks to switch this Matrix thread to another project or to do independent work unrelated to the existing task, respond only with " + matrixOtherTask + ". Merely mentioning another project as context, or extending the current task, does not count."
-const matrixOtherTaskAnswer = "Этот тред закреплён за текущей задачей. Чтобы начать отдельную работу или выбрать другой проект, отправьте новое сообщение в основном чате."
-const matrixTaskCancelDirective = "If the latest user message explicitly asks to stop or cancel the task in this Matrix thread, reply with exactly TASK_CANCEL. Do not use it for another task, an ambiguous request or a question about cancellation."
-
 // dispatchConversationMessage routes an identified plain message into the
 // conversation runtime when the talk carries a bound lead agent (docs/
 // conversational-runtime.md Phase 7 — «перевести каналы»). Returns true when
@@ -1540,8 +1522,6 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	}
 	tokenKey := conversationTokenStreamKey(conversation.ID, messageID)
 	var diagnostics *conversationTurnDiagnostics
-	var amendmentTask workspace.ConversationTask
-	var statusTask workspace.ConversationTask
 	var answer string
 	var historyExpired bool
 	if matrixThread {
@@ -1556,26 +1536,14 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 			diagnostics.ThroughSeq = history[len(history)-1].Sequence
 		}
 		ctx = context.WithValue(ctx, conversationTurnDiagnosticsKey{}, diagnostics)
+		// HITL: a reply addressed to an open question answers it (Reply on the
+		// ask). Everything else is an ordinary turn — task status, amendments
+		// and cancellation ride the Lead's tools (docs/conversational-runtime-
+		// refactoring.md §9.2), never a sentinel protocol of the transport.
 		if answer == "" && matrixEventID != origin.RootEventID && len(history) > 0 {
 			current := history[len(history)-1]
 			if current.ID == messageID && current.SenderType == "human" && current.SenderID == conversation.OwnerID {
 				answer, err = l.routeMatrixHumanAnswer(ctx, store, conversation, current)
-				if err == nil && answer == "" {
-					statusTask, err = l.matrixStatusTask(ctx, store, conversation.ID)
-				}
-				if err == nil && answer == "" {
-					amendmentTask, err = l.matrixAmendmentTask(ctx, store, conversation.ID)
-					if amendmentTask.RunID != "" {
-						directives = append(directives, matrixTaskAmendmentDirective)
-					}
-					if statusTask.RunID != "" {
-						directives = append(directives, matrixOtherTaskDirective)
-						directives = append(directives, matrixTaskStatusDirective)
-						if l.cancelRun != nil {
-							directives = append(directives, matrixTaskCancelDirective)
-						}
-					}
-				}
 			}
 		}
 	}
@@ -1583,31 +1551,6 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 	l.log.Info("conversation turn started", "conversation", conversation.ID, "message", messageID, "trace", tokenKey)
 	if err == nil && answer == "" {
 		answer, err = l.turn(ctx, conversation, history, tokenKey, directives)
-	}
-	// Запрос на другую работу получает подсказку без изменения привязки треда.
-	if err == nil && statusTask.RunID != "" && strings.TrimSpace(answer) == matrixOtherTask {
-		answer = matrixOtherTaskAnswer
-	}
-	if err == nil && statusTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskStatus {
-		answer, err = l.matrixTaskStatusAnswer(ctx, statusTask)
-	}
-	if err == nil && l.cancelRun != nil && statusTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskCancel {
-		answer, err = l.matrixCancelTask(ctx, store, conversation.ID, statusTask)
-	}
-	if err == nil && amendmentTask.RunID != "" && strings.TrimSpace(answer) == matrixTaskAmendment {
-		var currentTask workspace.ConversationTask
-		currentTask, err = l.matrixAmendmentTask(ctx, store, conversation.ID)
-		if err == nil {
-			answer = "Дополнение не передано: исполнитель уже завершил работу или ожидает ответа на открытый вопрос."
-			if currentTask == amendmentTask {
-				// Передаём текст и вложения только новой реплики.
-				current := history[len(history)-1]
-				err = l.note(ctx, workflowIDFor(l.sourceID, currentTask.ProjectID, currentTask.RunID), agent.UserNote{
-					MessageID: current.ID, Text: conversationMessageWithFiles(current), ActorID: current.SenderID,
-				})
-				answer = "Дополнение передано исполнителю."
-			}
-		}
 	}
 	if matrixThread && errors.Is(err, errConversationTurnPermanent) {
 		answer, err = matrixModelUnavailable, nil
@@ -1632,9 +1575,8 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		_ = store.SetConversationMessageStatus(ctx, messageID, "retryable_failure")
 		return
 	}
-	var responseMetadata, conversationMetadataPatch json.RawMessage
+	var responseMetadata json.RawMessage
 	if diagnostics != nil {
-		conversationMetadataPatch = diagnostics.metadataPatch
 		diagnostics.LatencyMs = time.Since(started).Milliseconds()
 		responseMetadata, err = json.Marshal(diagnostics)
 		if err != nil {
@@ -1672,20 +1614,19 @@ func (l *channelInboundLoop) runChannelTurnByID(parent context.Context, conversa
 		return
 	}
 	response, _, err := store.AppendConversationMessageWithOutbox(ctx, &workspace.ConversationMessage{
-		ID:                        stableConversationMessageID("response", conversation.ID, messageID),
-		OrganizationID:            conversation.OrganizationID,
-		ConversationID:            conversation.ID,
-		ParentMessageID:           messageID,
-		SenderType:                "agent",
-		SenderID:                  conversation.AgentID,
-		MessageType:               "text",
-		Content:                   content,
-		Metadata:                  responseMetadata,
-		ConversationMetadataPatch: conversationMetadataPatch,
-		Source:                    "conversation_turn",
-		SourceMessageID:           messageID,
-		SourceThreadID:            payload.Thread,
-		Status:                    "completed",
+		ID:              stableConversationMessageID("response", conversation.ID, messageID),
+		OrganizationID:  conversation.OrganizationID,
+		ConversationID:  conversation.ID,
+		ParentMessageID: messageID,
+		SenderType:      "agent",
+		SenderID:        conversation.AgentID,
+		MessageType:     "text",
+		Content:         content,
+		Metadata:        responseMetadata,
+		Source:          "conversation_turn",
+		SourceMessageID: messageID,
+		SourceThreadID:  payload.Thread,
+		Status:          "completed",
 	}, &workspace.ConversationOutboxEvent{
 		ID:        eventID,
 		EventType: workspace.OutboxConversationMessage,
@@ -1904,121 +1845,6 @@ func (l *channelInboundLoop) routeMatrixHumanAnswer(ctx context.Context, store c
 func matrixTaskOwnsRun(task workspace.ConversationTask, runID string) bool {
 	// Делегирование строит ID дочернего запуска из ID родителя и сегмента пути.
 	return task.RunID != "" && (runID == task.RunID || strings.HasPrefix(runID, task.RunID+"/"))
-}
-
-func (l *channelInboundLoop) matrixStatusTask(ctx context.Context, store conversationTurnStore, conversationID string) (workspace.ConversationTask, error) {
-	tasks, err := store.ListConversationTasks(ctx, conversationID)
-	if err != nil || len(tasks) == 0 {
-		return workspace.ConversationTask{}, err
-	}
-	// Берём последнюю связь этого треда, включая завершённую задачу.
-	task := tasks[0]
-	if task.RunID == "" || task.ProjectID == "" {
-		return workspace.ConversationTask{}, nil
-	}
-	open, err := l.matrixTaskHasOpenQuestion(ctx, task)
-	if err != nil || open {
-		return workspace.ConversationTask{}, err
-	}
-	return task, nil
-}
-
-func (l *channelInboundLoop) matrixCancelTask(ctx context.Context, store conversationTurnStore, conversationID string, task workspace.ConversationTask) (string, error) {
-	// Цель берём из связи треда и повторно проверяем её после ответа модели.
-	current, err := l.matrixStatusTask(ctx, store, conversationID)
-	if err != nil {
-		return "", err
-	}
-	if current.RunID != task.RunID || current.TaskID != task.TaskID || current.ProjectID != task.ProjectID {
-		return "Отмена недоступна: запуск изменился или в треде появился открытый вопрос.", nil
-	}
-	run, err := l.currentRun(ctx, task.ProjectID, task.RunID)
-	if errors.Is(err, workspace.ErrNotFound) {
-		return "Запуск в этом треде недоступен.", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if run.TaskID != task.TaskID || run.ProjectID != task.ProjectID {
-		return "Запуск в этом треде недоступен.", nil
-	}
-	if !liveRunStatus(run.Status) {
-		return fmt.Sprintf("Задача уже завершилась со статусом %s.", run.Status), nil
-	}
-	if err := l.cancelRun(ctx, workflowIDFor(l.sourceID, task.ProjectID, task.RunID)); err != nil {
-		return "", err
-	}
-	return "Запрошена отмена задачи в этом треде.", nil
-}
-
-func (l *channelInboundLoop) matrixTaskStatusAnswer(ctx context.Context, task workspace.ConversationTask) (string, error) {
-	open, err := l.matrixTaskHasOpenQuestion(ctx, task)
-	if err != nil {
-		return "", err
-	}
-	if open {
-		return "В этом треде появился открытый вопрос. Ответьте на него, чтобы продолжить.", nil
-	}
-	run, err := l.currentRun(ctx, task.ProjectID, task.RunID)
-	if errors.Is(err, workspace.ErrNotFound) {
-		return "Статус запуска в этом треде недоступен.", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if run.TaskID != task.TaskID || run.ProjectID != task.ProjectID {
-		return "Статус запуска в этом треде недоступен.", nil
-	}
-	status := run.Status
-	if status == "" {
-		status = "running"
-	}
-	return fmt.Sprintf("Статус задачи %s: %s.", task.TaskID, status), nil
-}
-
-func (l *channelInboundLoop) matrixTaskHasOpenQuestion(ctx context.Context, task workspace.ConversationTask) (bool, error) {
-	requests, err := l.store.ListHumanRequests(ctx, task.ProjectID, "", "", true)
-	if err != nil {
-		return false, err
-	}
-	for _, request := range requests {
-		if matrixTaskOwnsRun(task, request.RunID) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func (l *channelInboundLoop) matrixAmendmentTask(ctx context.Context, store conversationTurnStore, conversationID string) (workspace.ConversationTask, error) {
-	if l.note == nil {
-		return workspace.ConversationTask{}, nil
-	}
-	tasks, err := store.ListConversationTasks(ctx, conversationID)
-	if err != nil {
-		return workspace.ConversationTask{}, err
-	}
-	for _, task := range tasks {
-		if task.Status != "active" || task.RunID == "" || task.ProjectID == "" {
-			continue
-		}
-		run, err := l.currentRun(ctx, task.ProjectID, task.RunID)
-		if errors.Is(err, workspace.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return workspace.ConversationTask{}, err
-		}
-		if run.TaskID != task.TaskID || run.ProjectID != task.ProjectID || !liveRunStatus(run.Status) {
-			continue
-		}
-		// Открытый вопрос запуска имеет приоритет перед дополнением.
-		open, err := l.matrixTaskHasOpenQuestion(ctx, task)
-		if err != nil || open {
-			return workspace.ConversationTask{}, err
-		}
-		return task, nil
-	}
-	return workspace.ConversationTask{}, nil
 }
 
 // findExistingTurnResponse returns the durable response of a previous turn
@@ -2449,67 +2275,6 @@ func liveRunStatus(status string) bool {
 	default:
 		return false
 	}
-}
-
-// deliverUserNote steers a still-running routed run of this sender with the
-// fresh chat message (docs/inbound-messages.md: the dialog continues while
-// the work is in flight). Returns true when the message was consumed as a
-// note — the intake pipeline must not start a competing classification run.
-// The target run must be the sender's own (routed rows carry the ownership),
-// live per the Temporal resolver, and the row keeps its routed status: the
-// watcher already follows it and will deliver the final answer.
-func (l *channelInboundLoop) deliverUserNote(ctx context.Context, channelSettings map[string]string, message agent.InboundMessage, senderUserID string) bool {
-	if l.note == nil || l.resolveRun == nil {
-		return false
-	}
-	text := strings.TrimSpace(message.Text)
-	if text == "" && len(message.Files) == 0 {
-		return false // nothing to say and nothing to hand over
-	}
-	routed, err := l.store.ListRoutedInboundMessages(ctx, senderUserID, 20)
-	if err != nil {
-		l.log.Warn("intake follow-up lookup", "channel", l.driver.Type(), "error", err)
-		return false
-	}
-	for _, row := range routed {
-		if row.TargetRunID == "" || row.ProjectID == "" {
-			continue
-		}
-		run, err := l.resolveRun(ctx, row.ProjectID, row.TargetRunID)
-		if err != nil || !liveRunStatus(run.Status) {
-			continue // finished or gone — the next routed row may still be live
-		}
-		noteText := text
-		if len(message.Files) > 0 {
-			// Attachments ride into the live run's project workspace: the
-			// agent reads them by path at the next turn boundary, same as
-			// file answers to a direct question.
-			saved, err := l.saveProjectFiles(ctx, row.ProjectID, message.Files)
-			if err != nil {
-				l.log.Warn("intake follow-up files", "channel", l.driver.Type(), "run", row.TargetRunID, "error", err)
-				noteText = strings.TrimSpace("[File could not be received: " + err.Error() + "] " + noteText)
-			} else {
-				noteText = strings.TrimSpace("[Attached file: " + saved + "] " + noteText)
-			}
-		}
-		workflowID := agent.WorkflowID(l.sourceID, row.ProjectID, row.TargetRunID)
-		note := agent.UserNote{Text: noteText, ActorID: senderUserID}
-		if nErr := l.note(ctx, workflowID, note); nErr != nil {
-			// A terminal run (finished between the lookup and the signal) falls
-			// back to classification; anything else is a real delivery failure.
-			l.log.Warn("intake follow-up note", "channel", l.driver.Type(), "run", row.TargetRunID, "error", nErr)
-			return false
-		}
-		_ = l.store.UpdateInboundMessage(ctx, workspace.InboundMessageID(message.Channel, message.ID), workspace.InboundMessageUpdate{
-			SenderUserID: senderUserID, TargetRunID: row.TargetRunID, ProjectID: row.ProjectID,
-			Status: workspace.InboundStatusRouted,
-		})
-		l.sendRoomNotice(ctx, channelSettings, message.ChatID,
-			agent.ChannelText(agent.DetectLang(message.Text), "note_added"))
-		l.log.Info("intake follow-up delivered", "channel", l.driver.Type(), "message", message.ID, "run", row.TargetRunID, "sender", senderUserID)
-		return true
-	}
-	return false
 }
 
 // sendRoomNotice delivers a channel-neutral service notice to a chat.

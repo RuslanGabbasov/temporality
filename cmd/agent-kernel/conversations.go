@@ -266,11 +266,11 @@ func buildTurnContext(ctx context.Context, store webTurnStore, conversation work
 		}
 	}
 	snapshot := map[string]any{
-		"conversation_id":   conversation.ID,
-		"message_id":        message.ID,
-		"through_seq":       message.Sequence,
-		"active_tasks":      tasks,
-		"explicit_target":   nil,
+		"conversation_id": conversation.ID,
+		"message_id":      message.ID,
+		"through_seq":     message.Sequence,
+		"active_tasks":    tasks,
+		"explicit_target": nil,
 	}
 	raw, _ := json.Marshal(snapshot)
 	return raw
@@ -974,14 +974,12 @@ func resolveConversationTurnAnswer(ctx context.Context, call conversationTurnMod
 type conversationTurnDiagnosticsKey struct{}
 
 type conversationTurnDiagnostics struct {
-	TraceID       string   `json:"trace_id"`
-	ThroughSeq    int64    `json:"through_seq,omitempty"`
-	Calls         int      `json:"model_calls"`
-	LatencyMs     int64    `json:"latency_ms"`
-	CostUSD       *float64 `json:"cost_usd"`
-	prices        cost.Config
-	metadataPatch json.RawMessage
-	startTask     func(context.Context, workspace.Conversation, workspace.Project, []workspace.ConversationMessage, int64) (string, bool, error)
+	TraceID    string   `json:"trace_id"`
+	ThroughSeq int64    `json:"through_seq,omitempty"`
+	Calls      int      `json:"model_calls"`
+	LatencyMs  int64    `json:"latency_ms"`
+	CostUSD    *float64 `json:"cost_usd"`
+	prices     cost.Config
 }
 
 type matrixProjectSelection struct {
@@ -1044,50 +1042,6 @@ func matrixVisibleProjects(ctx context.Context, store *workspace.Store, owner st
 	return visible, nil
 }
 
-func matrixProjectQuestion(projects []workspace.Project) string {
-	if len(projects) == 0 {
-		return "У вас пока нет доступных проектов. Когда появится доступ, укажите название проекта в этом треде."
-	}
-	options := make([]string, 0, len(projects))
-	for _, project := range projects {
-		options = append(options, fmt.Sprintf("%s (%s)", project.Name, project.ID))
-	}
-	return "Для какого проекта выполнить задачу? Ответьте названием или ID проекта в этом треде. Доступные проекты: " + strings.Join(options, ", ")
-}
-
-func matrixProjectReply(projects []workspace.Project, reply string) (workspace.Project, bool) {
-	reply = strings.TrimSpace(reply)
-	var match workspace.Project
-	for _, project := range projects {
-		if reply == project.ID {
-			return project, true
-		}
-	}
-	for _, project := range projects {
-		if strings.EqualFold(reply, project.ID) || strings.EqualFold(reply, strings.TrimSpace(project.Name)) {
-			if match.ID != "" {
-				return workspace.Project{}, false
-			}
-			match = project
-		}
-	}
-	return match, match.ID != ""
-}
-
-func finishMatrixProjectSelection(ctx context.Context, diagnostics *conversationTurnDiagnostics, conversation workspace.Conversation, project workspace.Project, history []workspace.ConversationMessage, originSequence int64) (string, error) {
-	if diagnostics.startTask != nil {
-		answer, started, err := diagnostics.startTask(ctx, conversation, project, history, originSequence)
-		if started {
-			diagnostics.metadataPatch, _ = json.Marshal(matrixProjectSelection{ProjectID: project.ID})
-		}
-		return answer, err
-	}
-	diagnostics.metadataPatch, _ = json.Marshal(matrixProjectSelection{ProjectID: project.ID})
-	return fmt.Sprintf("Выбран проект «%s» (%s).", project.Name, project.ID), nil
-}
-
-const matrixContinueTask = "CONTINUE_THREAD_TASK"
-
 func runConversationTurn(ctx context.Context, activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string, directives ...string) (string, error) {
 	if store == nil {
 		// The turn cannot resolve a voice, a context or an answer without the
@@ -1102,7 +1056,6 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	_ = json.Unmarshal(conversation.Metadata, &metadata)
 	projectID, _ := metadata["project_id"].(string)
 	_, matrixThread := matrixOriginForTurn(conversation, "matrix")
-	diagnostics, _ := ctx.Value(conversationTurnDiagnosticsKey{}).(*conversationTurnDiagnostics)
 	if matrixThread && projectID != "" {
 		projects, err := matrixVisibleProjects(ctx, store, conversation.OwnerID)
 		if err != nil {
@@ -1117,67 +1070,6 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		}
 		if !visible {
 			return "Выбранный для этого треда проект больше недоступен.", nil
-		}
-	}
-	var continuationProject workspace.Project
-	if matrixThread && projectID != "" && diagnostics != nil && diagnostics.startTask != nil && len(history) > 0 {
-		current := history[len(history)-1]
-		origin, _ := matrixOriginForTurn(conversation, "matrix")
-		if current.SenderType == "human" && current.SenderID == conversation.OwnerID &&
-			current.SourceMessageID != origin.RootEventID && strings.TrimSpace(conversationMessageText(current.Content)) != "" {
-			tasks, err := store.ListConversationTasks(ctx, conversation.ID)
-			if err != nil {
-				return "", err
-			}
-			if len(tasks) == 1 && tasks[0].ProjectID == projectID {
-				task := tasks[0]
-				replay := task.RunID == matrixContinuationRunID(task.TaskID, current.ID)
-				if replay || workspace.CanContinueMatrixTask(task.Status) {
-					continuationProject, err = store.GetProject(ctx, projectID)
-					if err != nil {
-						return "", err
-					}
-					// Повтор хода восстанавливает уже выбранный запуск без повторного вызова модели.
-					if replay {
-						answer, _, err := diagnostics.startTask(ctx, conversation, continuationProject, history, 0)
-						return answer, err
-					}
-				}
-			}
-		}
-	}
-	matrixProjectRouting := matrixThread && diagnostics != nil && projectID == "" && len(history) > 0
-	if matrixProjectRouting {
-		var selection matrixProjectSelection
-		_ = json.Unmarshal(conversation.Metadata, &selection)
-		current := history[len(history)-1]
-		matrixProjectRouting = current.SenderType == "human" && current.SenderID == conversation.OwnerID
-		if matrixProjectRouting && diagnostics.startTask != nil {
-			tasks, err := store.ListConversationTasks(ctx, conversation.ID)
-			if err != nil {
-				return "", err
-			}
-			if len(tasks) > 0 {
-				project, err := store.GetProject(ctx, tasks[0].ProjectID)
-				if err != nil {
-					return "", err
-				}
-				return finishMatrixProjectSelection(ctx, diagnostics, conversation, project, history, selection.PendingAfter)
-			}
-		}
-		// Уточнение хранится в разговоре бессрочно. Ответ принимается от владельца после исходной реплики.
-		if selection.PendingAfter > 0 && matrixProjectRouting {
-			if current.Sequence <= selection.PendingAfter {
-				return "Выбор проекта уже ожидается в этом треде.", nil
-			}
-			projects, err := matrixVisibleProjects(ctx, store, conversation.OwnerID)
-			if err != nil {
-				return "", err
-			}
-			if project, ok := matrixProjectReply(projects, conversationMessageText(current.Content)); ok {
-				return finishMatrixProjectSelection(ctx, diagnostics, conversation, project, history, selection.PendingAfter)
-			}
-			return matrixProjectQuestion(projects), nil
 		}
 	}
 	var lead workspace.Agent
@@ -1224,10 +1116,8 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	// Режим хода: явное кларификация или ассистентская директива задаются
 	// диспетчером; ход без пометки сам определяет ассистентский режим —
 	// всё, что не продолжение активной работы, теперь ассистентский ход с
-	// инструментами (режим «собеседник-ассистент»). Пинки до хода не доезжают
-	// (их ведёт интейк-ран), поэтому отдельной проверки не нужно. Директиву
-	// ход навешивает сам: вариант зависит от транспорта (веб — с маркером
-	// DISPATCH_TASK, каналы — разговорное предложение).
+	// инструментами (режим «собеседник-ассистент»). Директива хода ОДНА для
+	// всех транспортов (§12.5: различия веб/каналы упразднены).
 	clarifyTurn := slices.Contains(directives, conversationClarifyDirective)
 	assistantTurn := assistantDirectiveSelected(directives)
 	if !assistantTurn && !clarifyTurn {
@@ -1237,11 +1127,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		assistantTurn = true
 	}
 	if assistantTurn && !assistantDirectiveSelected(directives) {
-		if matrixThread {
-			directives = append(directives, conversationAssistantChannelDirective)
-		} else {
-			directives = append(directives, conversationAssistantDirective)
-		}
+		directives = append(directives, conversationAssistantDirective)
 	}
 	// Лёгкий ярус собирается до промпта: его состав определяет, какими
 	// возможностями ход владеет и какому честному контракту должен следовать
@@ -1269,8 +1155,8 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 			systemPrompt += "\nAnswer briefly in the user's language. Never imply that a task or background run has been started."
 		}
 	} else if assistantTurn {
-		// Контракт ассистентского режима (веб-вариант с DISPATCH_TASK) уже в
-		// директиве — она добавляется ниже, в общем цикле.
+		// Контракт ассистентского режима уже в директиве — она добавляется ниже,
+		// в общем цикле.
 	} else {
 		// Прямой веб-ход не исполняет команды и не стартует раны: модель
 		// изображала работу («начинаю разведку окружения») и ничего не делала
@@ -1284,13 +1170,6 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		} else {
 			systemPrompt += "\n" + directToolPromptLine(turnTools)
 		}
-	}
-	if matrixProjectRouting && !assistantTurn {
-		systemPrompt += "\nIf the latest user message requests work that needs a project, respond only with PROJECT_REQUIRED. If the message explicitly names a project, respond only with PROJECT_REQUIRED: followed by the exact name or ID as written by the user. Otherwise reply normally. A greeting, an informational question, or a question about the user's OWN day, tasks or calendar (что мне осталось сделать сегодня, мой план дня) never requires a project: personal questions are answered from the my_day lookup, and a general question is answered as is."
-	}
-	if continuationProject.ID != "" {
-		systemPrompt += "\n" + matrixOtherTaskDirective
-		systemPrompt += "\nIf the latest user message explicitly asks to resume, retry, change, or extend the same task in the same project after success, failure, or cancellation, respond only with " + matrixContinueTask + ". For status, cancellation, or ordinary questions, follow the usual instructions."
 	}
 	for _, directive := range directives {
 		if strings.TrimSpace(directive) == "" {
@@ -1368,32 +1247,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	if matrixThread && matrixModelContextExceeded(err) {
 		return "Сообщение сохранено. Полная переписка треда превышает допустимый размер запроса к модели. Исполнение не запущено.", nil
 	}
-	if err == nil && continuationProject.ID != "" && strings.TrimSpace(answer) == matrixOtherTask {
-		return matrixOtherTaskAnswer, nil
-	}
-	if err == nil && continuationProject.ID != "" && strings.TrimSpace(answer) == matrixContinueTask {
-		answer, _, err := diagnostics.startTask(ctx, conversation, continuationProject, history, 0)
-		return answer, err
-	}
-	directive, namedProject, explicit := strings.Cut(strings.TrimSpace(answer), ":")
-	if err != nil || !matrixProjectRouting || directive != "PROJECT_REQUIRED" {
-		return answer, err
-	}
-	projects, err := matrixVisibleProjects(ctx, store, conversation.OwnerID)
-	if err != nil {
-		return "", err
-	}
-	if explicit {
-		original := conversationMessageText(history[len(history)-1].Content)
-		if project, ok := matrixProjectReply(projects, namedProject); ok &&
-			strings.Contains(strings.ToLower(original), strings.ToLower(strings.TrimSpace(namedProject))) {
-			return finishMatrixProjectSelection(ctx, diagnostics, conversation, project, history, 0)
-		}
-	} else if len(projects) == 1 {
-		return finishMatrixProjectSelection(ctx, diagnostics, conversation, projects[0], history, 0)
-	}
-	diagnostics.metadataPatch, _ = json.Marshal(matrixProjectSelection{PendingAfter: history[len(history)-1].Sequence})
-	return matrixProjectQuestion(projects), nil
+	return answer, err
 }
 
 func matrixModelContextExceeded(err error) bool {
