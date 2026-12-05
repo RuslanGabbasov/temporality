@@ -96,6 +96,9 @@ type stubLaunchStarter struct {
 	gotConversation workspace.Conversation
 	gotOrigin       workspace.ConversationMessage
 	gotRequest      StartBackgroundTaskRequest
+	gotAmendTask    string
+	gotAmendText    string
+	gotCancelLink   workspace.ConversationTask
 	err             error
 }
 
@@ -107,6 +110,25 @@ func (s *stubLaunchStarter) StartBackgroundTask(_ context.Context, conversation 
 		return StartBackgroundTaskResult{}, s.err
 	}
 	return StartBackgroundTaskResult{TaskID: "t-1", RunID: "t-1-run", ProjectID: request.ProjectID, Status: "active", Created: true, Title: request.Title}, nil
+}
+
+func (s *stubLaunchStarter) AmendBackgroundTask(_ context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, taskID, instruction string) (StartBackgroundTaskResult, error) {
+	s.gotConversation = conversation
+	s.gotOrigin = origin
+	s.gotAmendTask = taskID
+	s.gotAmendText = instruction
+	if s.err != nil {
+		return StartBackgroundTaskResult{}, s.err
+	}
+	return StartBackgroundTaskResult{TaskID: taskID, RunID: "amend-run", Status: "active", Created: true}, nil
+}
+
+func (s *stubLaunchStarter) CancelBackgroundTask(_ context.Context, _ workspace.Conversation, link workspace.ConversationTask, _ workspace.Task) ([]string, error) {
+	s.gotCancelLink = link
+	if s.err != nil {
+		return nil, s.err
+	}
+	return []string{link.RunID}, nil
 }
 
 func TestStartBackgroundTaskToolContract(t *testing.T) {
@@ -156,6 +178,60 @@ func TestStartBackgroundTaskToolContract(t *testing.T) {
 	out, err := tool.run(context.Background(), map[string]any{"title": "x", "objective": "y"})
 	require.ErrorIs(t, err, errStubLaunch)
 	require.Empty(t, out)
+}
+
+// The §9.2 task-control tools: get_task_details, amend_background_task and
+// cancel_background_task ride the same explicit Task Reference (§7.2/§7.3)
+// and the same server-pinned conversation context as the launch tool.
+func TestAssistantTaskControlToolsContract(t *testing.T) {
+	store := newMemoryConversationStore()
+	seedMultiTaskConversation(t, store)
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "alice", AgentID: "lead"}
+	origin := workspace.ConversationMessage{ID: "msg-1", ConversationID: "conv-1", SenderType: "human", SenderID: "alice"}
+
+	// get_task_details: one task, its run and result — an explicit reference.
+	read := buildAssistantGetTaskDetailsTool(store, conversation)
+	require.Equal(t, "get_task_details", read.def.Name)
+	require.Equal(t, []string{"task_id"}, read.def.Parameters["required"])
+	result, err := read.run(context.Background(), map[string]any{"task_id": "task-a"})
+	require.NoError(t, err)
+	require.Contains(t, result, `"task_id":"task-a"`)
+	require.Contains(t, result, `"run_id":"run-a"`)
+	_, err = read.run(context.Background(), map[string]any{"task_id": "task-unknown"})
+	require.ErrorIs(t, err, workspace.ErrNotFound, "an unknown reference is a miss, never a guess")
+	_, err = read.run(context.Background(), map[string]any{})
+	require.ErrorContains(t, err, "task_id")
+
+	// amend_background_task: the instruction rides to the launcher's
+	// continuation path against the explicit reference.
+	stub := &stubLaunchStarter{}
+	amend := buildAssistantAmendBackgroundTaskTool(stub, conversation, origin)
+	require.Equal(t, []string{"task_id", "instruction"}, amend.def.Parameters["required"])
+	result, err = amend.run(context.Background(), map[string]any{"task_id": "task-a", "instruction": "добавь раздел о рисках"})
+	require.NoError(t, err)
+	require.Contains(t, result, `"run_id":"amend-run"`)
+	require.Equal(t, "task-a", stub.gotAmendTask)
+	require.Equal(t, "добавь раздел о рисках", stub.gotAmendText)
+	require.Equal(t, "msg-1", stub.gotOrigin.ID, "the origin is server-pinned")
+	_, err = amend.run(context.Background(), map[string]any{"task_id": "task-a"})
+	require.ErrorContains(t, err, "instruction")
+
+	// cancel_background_task: resolves the reference inside THIS conversation,
+	// then rides the launcher's cancellation service.
+	cancel := buildAssistantCancelBackgroundTaskTool(store, stub, conversation)
+	require.Equal(t, []string{"task_id"}, cancel.def.Parameters["required"])
+	result, err = cancel.run(context.Background(), map[string]any{"task_id": "task-b"})
+	require.NoError(t, err)
+	require.Contains(t, result, `"cancelled_runs":["run-b"]`)
+	require.Equal(t, "run-b", stub.gotCancelLink.RunID)
+	_, err = cancel.run(context.Background(), map[string]any{"task_id": "task-of-someone-else"})
+	require.ErrorIs(t, err, workspace.ErrNotFound)
+
+	// An unconfigured launcher refuses honestly instead of pretending.
+	_, err = buildAssistantAmendBackgroundTaskTool(nil, conversation, origin).run(context.Background(), map[string]any{"task_id": "task-a", "instruction": "x"})
+	require.ErrorContains(t, err, "not configured")
+	_, err = buildAssistantCancelBackgroundTaskTool(store, nil, conversation).run(context.Background(), map[string]any{"task_id": "task-a"})
+	require.ErrorContains(t, err, "not configured")
 }
 
 var errStubLaunch = errors.New("проект не определён")

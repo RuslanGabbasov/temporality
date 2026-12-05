@@ -68,6 +68,9 @@ func buildConversationAssistantTools(activities *kernelagent.Activities, store *
 	}
 	tools := append(buildConversationMyDayTools(store, conversation),
 		buildAssistantStartBackgroundTaskTool(launcher, conversation, origin),
+		buildAssistantGetTaskDetailsTool(store, conversation),
+		buildAssistantAmendBackgroundTaskTool(launcher, conversation, origin),
+		buildAssistantCancelBackgroundTaskTool(store, launcher, conversation),
 		buildAssistantCreateTaskTool(store, conversation),
 		buildAssistantCreateTaskBlockTool(store, conversation),
 		buildAssistantFindSlotTool(store, conversation),
@@ -193,6 +196,121 @@ func buildAssistantStartBackgroundTaskTool(starter backgroundTaskStarter, conver
 				return "", err
 			}
 			encoded, _ := json.Marshal(result)
+			return string(encoded), nil
+		},
+	}
+}
+
+// buildAssistantGetTaskDetailsTool reads one background task of THIS
+// conversation by explicit Task Reference (docs/conversational-runtime-
+// refactoring.md §7.2/§7.3, §9.2): the server resolves the reference inside
+// the conversation — there is no «the current task» default and no guessing.
+func buildAssistantGetTaskDetailsTool(store conversationTaskStore, conversation workspace.Conversation) directTool {
+	return directTool{
+		def: llm.ToolDef{
+			Name:        "get_task_details",
+			Description: "Read one background task of THIS conversation by its explicit task reference: status, active run and the delivered result. task_status lists the conversation's tasks; this reads exactly one.",
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"task_id": map[string]any{"type": "string"}},
+				"required":   []string{"task_id"},
+			},
+		},
+		run: func(ctx context.Context, args map[string]any) (string, error) {
+			taskID := strings.TrimSpace(directToolArgString(args, "task_id"))
+			if taskID == "" {
+				return "", errors.New("task_id is required")
+			}
+			link, task, err := resolveConversationTask(ctx, store, conversation.ID, taskID)
+			if err != nil {
+				return "", err
+			}
+			detail := conversationTaskDetail{
+				TaskID: task.ID, RunID: link.RunID, ProjectID: task.ProjectID,
+				OriginMessage: link.OriginMessageID, Title: task.Title,
+				Status: link.Status, CreatedAt: link.CreatedAt.Format(time.RFC3339),
+			}
+			if link.CompletedAt != nil {
+				detail.CompletedAt = link.CompletedAt.Format(time.RFC3339)
+			}
+			if run, runErr := store.GetRun(ctx, link.RunID); runErr == nil {
+				detail.RunStatus = run.Status
+				detail.Answer = run.Answer
+			}
+			encoded, _ := json.Marshal(detail)
+			return string(encoded), nil
+		},
+	}
+}
+
+// buildAssistantAmendBackgroundTaskTool passes a change to an already running
+// task (§7.4): a follow-up run on the SAME task through the launcher's
+// continuation path — never a new task and never a hijack of another one.
+// The conversation and the origin are server-pinned at build time (§5.2).
+func buildAssistantAmendBackgroundTaskTool(launcher backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
+	return directTool{
+		def: llm.ToolDef{
+			Name:        "amend_background_task",
+			Description: "Pass a change or addition to an already running background task of THIS conversation: a follow-up run on the same task. Requires the explicit task reference; the instruction is the user's request in their own words.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"task_id":     map[string]any{"type": "string"},
+					"instruction": map[string]any{"type": "string"},
+				},
+				"required": []string{"task_id", "instruction"},
+			},
+		},
+		run: func(ctx context.Context, args map[string]any) (string, error) {
+			if launcher == nil {
+				return "", errors.New("task control is not configured")
+			}
+			taskID := strings.TrimSpace(directToolArgString(args, "task_id"))
+			instruction := strings.TrimSpace(directToolArgString(args, "instruction"))
+			if taskID == "" || instruction == "" {
+				return "", errors.New("task_id and instruction are required")
+			}
+			result, err := launcher.AmendBackgroundTask(ctx, conversation, origin, taskID, instruction)
+			if err != nil {
+				return "", err
+			}
+			encoded, _ := json.Marshal(result)
+			return string(encoded), nil
+		},
+	}
+}
+
+// buildAssistantCancelBackgroundTaskTool cancels one background task of THIS
+// conversation (§9.2): explicit Task Reference plus the launcher's existing
+// cancellation service — the same path the HTTP surface uses.
+func buildAssistantCancelBackgroundTaskTool(store conversationTaskStore, launcher backgroundTaskStarter, conversation workspace.Conversation) directTool {
+	return directTool{
+		def: llm.ToolDef{
+			Name:        "cancel_background_task",
+			Description: "Cancel one background task of THIS conversation by its explicit task reference. Use only when the user explicitly asks to stop that exact task; an ambiguous request is a question, not a cancellation.",
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"task_id": map[string]any{"type": "string"}},
+				"required":   []string{"task_id"},
+			},
+		},
+		run: func(ctx context.Context, args map[string]any) (string, error) {
+			if launcher == nil {
+				return "", errors.New("task control is not configured")
+			}
+			taskID := strings.TrimSpace(directToolArgString(args, "task_id"))
+			if taskID == "" {
+				return "", errors.New("task_id is required")
+			}
+			link, task, err := resolveConversationTask(ctx, store, conversation.ID, taskID)
+			if err != nil {
+				return "", err
+			}
+			cancelled, err := launcher.CancelBackgroundTask(ctx, conversation, link, task)
+			if err != nil {
+				return "", err
+			}
+			encoded, _ := json.Marshal(map[string]any{"cancelled_runs": cancelled})
 			return string(encoded), nil
 		},
 	}

@@ -68,10 +68,15 @@ type StartBackgroundTaskResult struct {
 	Title     string `json:"title"`
 }
 
-// backgroundTaskStarter is the surface the assistant tool binds to — the
-// launcher implements it; tests stub it.
+// backgroundTaskStarter is the surface the assistant task tools bind to
+// (docs/conversational-runtime-refactoring.md §9.2) — the launcher implements
+// it; tests stub it: the launch, the amendment (§7.4) and the cancellation of
+// background work, all with server-pinned conversation context. Amend scopes
+// the task to the conversation itself; cancel takes a resolved Task Reference.
 type backgroundTaskStarter interface {
 	StartBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, request StartBackgroundTaskRequest) (StartBackgroundTaskResult, error)
+	AmendBackgroundTask(ctx context.Context, conversation workspace.Conversation, origin workspace.ConversationMessage, taskID, instruction string) (StartBackgroundTaskResult, error)
+	CancelBackgroundTask(ctx context.Context, conversation workspace.Conversation, link workspace.ConversationTask, task workspace.Task) ([]string, error)
 }
 
 // conversationTaskLauncher is the shared launch service (§6.1).
