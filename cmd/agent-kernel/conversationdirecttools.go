@@ -337,7 +337,7 @@ func assistantToolPromptLine(tools []directTool) string {
 	for i := range tools {
 		names = append(names, tools[i].def.Name)
 	}
-	return "Assistant tools are available for this turn: " + strings.Join(names, ", ") + ". Lookups (my_day, find_slot, task_status, knowledge_search) and writes (create_task, create_task_block, create_meeting, notify_human) are real: report only actions you actually took. Complete the whole requested flow IN THIS TURN — look up what you need, then perform the requested action; never stop halfway and ask the user to repeat the request next turn. Batch independent lookups into one round. Pack EVERY required argument of a write tool completely before calling it; if a tool answers with an error about its arguments, fix them and call it again immediately — one failed call is never the final answer."
+	return "Assistant tools are available for this turn: " + strings.Join(names, ", ") + ". Lookups (my_day, find_slot, task_status, knowledge_search) and writes (create_task, create_task_block, create_meeting, notify_human) are real: report only actions you actually took. Complete the whole requested flow IN THIS TURN — look up what you need, then perform the requested action; never stop halfway and ask the user to repeat the request next turn. An assignment never needs confirmation — the launch call goes out in this same turn; a promise («приступаю») or a question («начать?») is a failed turn. Batch independent lookups into one round. Pack EVERY required argument of a write tool completely before calling it; if a tool answers with an error about its arguments, fix them and call it again immediately — one failed call is never the final answer."
 }
 
 // buildConversationDirectTools wires the tier for one conversation. No

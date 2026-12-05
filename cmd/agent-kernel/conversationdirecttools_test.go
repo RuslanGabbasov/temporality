@@ -243,6 +243,21 @@ func TestAssistantToolPromptLineCompletesInTurn(t *testing.T) {
 	require.NotContains(t, line, "read-only", "assistant tier carries real writes")
 }
 
+// Инцидент 2026-12-05: модель упорно не стартовала фоновую задачу с
+// первого хода — поручение проговаривали по 2–3 реплики («приступаю»,
+// «начать?"). Контракт директивы: поручение = заказ, запуск в этом же
+// ходе, без подтверждений и без обещаний вместо вызова. Пины держат эти
+// фразы — их исчезновение возвращает инцидент.
+func TestAssistantDirectiveDrivesFirstTurnLaunch(t *testing.T) {
+	require.Contains(t, conversationAssistantDirective, "already the ORDER to start")
+	require.Contains(t, conversationAssistantDirective, "START NOW in this turn")
+	require.Contains(t, conversationAssistantDirective, "WITHOUT the tool call is a failure of this turn")
+	require.Contains(t, conversationAssistantDirective, "must never have to repeat")
+	require.Contains(t, conversationAssistantDirective, "never answer with «начать?»")
+	line := assistantToolPromptLine([]directTool{{def: llm.ToolDef{Name: "start_background_task"}}})
+	require.Contains(t, line, "An assignment never needs confirmation")
+}
+
 func TestDirectToolsUnknownToolAndUnparsedArgs(t *testing.T) {
 	deps := directToolDeps{
 		taskStatus: func(context.Context) (string, error) { return "ok", nil },
