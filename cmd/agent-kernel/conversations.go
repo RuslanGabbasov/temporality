@@ -26,7 +26,16 @@ type conversationStore interface {
 	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
 	ListConversationMessages(context.Context, string, int64, int) ([]workspace.ConversationMessage, error)
 	GetConversationMessage(context.Context, string, string) (workspace.ConversationMessage, error)
-	TryAcquireConversationTurn(context.Context, string, int64) (func(), bool, error)
+	// Conversation Turn 2.0 (docs/conversational-runtime-refactoring.md §3, §8):
+	// per-message turns with lease claims — the old TryAcquireConversationTurn
+	// conversation-wide lock is out of the web path, turns run concurrently.
+	CreateConversationTurn(context.Context, *workspace.ConversationTurn) (workspace.ConversationTurn, bool, error)
+	GetConversationTurn(context.Context, string) (workspace.ConversationTurn, error)
+	GetConversationTurnByMessage(context.Context, string, string) (workspace.ConversationTurn, error)
+	ClaimConversationTurn(context.Context, string, string, time.Duration) (workspace.ConversationTurn, error)
+	RenewConversationTurnLease(context.Context, string, string, time.Duration) error
+	CompleteConversationTurnResponse(context.Context, string, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
+	FailConversationTurn(context.Context, string, string, string) error
 	SetConversationMessageStatus(context.Context, string, string) error
 	LinkConversationTask(context.Context, string, string, string, string, string, string) error
 	ListConversationTasks(context.Context, string) ([]workspace.ConversationTask, error)
@@ -61,11 +70,16 @@ type webTurnResponseMetadata struct {
 // answer+completion commit.
 type webTurnStore interface {
 	GetConversation(context.Context, string) (workspace.Conversation, error)
-	TryAcquireConversationTurn(context.Context, string, int64) (func(), bool, error)
+	CreateConversationTurn(context.Context, *workspace.ConversationTurn) (workspace.ConversationTurn, bool, error)
+	GetConversationTurnByMessage(context.Context, string, string) (workspace.ConversationTurn, error)
+	ClaimConversationTurn(context.Context, string, string, time.Duration) (workspace.ConversationTurn, error)
+	RenewConversationTurnLease(context.Context, string, string, time.Duration) error
+	CompleteConversationTurnResponse(context.Context, string, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
+	FailConversationTurn(context.Context, string, string, string) error
 	ListConversationMessages(context.Context, string, int64, int) ([]workspace.ConversationMessage, error)
 	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
-	AppendConversationTurnResponse(context.Context, string, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
 	SetConversationMessageStatus(context.Context, string, string) error
+	ListConversationTasks(context.Context, string) ([]workspace.ConversationTask, error)
 }
 
 // webTurnTimeout bounds one detached turn. The model retry chain (stream
@@ -99,10 +113,22 @@ func (d *webTurnDispatcher) dispatch(conversation workspace.Conversation, messag
 	go d.runTurn(conversation, message)
 }
 
-// runTurn is the detached executor: acquire the per-conversation turn lock
-// (bounded — a live turn means ours stays queued for the recovery scan),
-// reuse a durable response after a crash, run the model, commit the answer
-// and the completion atomically.
+// Conversation Turn 2.0 lease (docs/conversational-runtime-refactoring.md
+// §8.2): a turn claims its OWN row — turns of one conversation run
+// concurrently and never wait for each other. The lease bounds one worker's
+// ownership; heartbeat renews it during long model calls, expiry hands the
+// row to the recovery scan.
+const (
+	webTurnLease      = 2 * time.Minute
+	webTurnLeaseOwner = "kernel-webturn"
+)
+
+// runTurn is the detached executor of ONE ConversationTurn: claim the row
+// (queued / retryable / lease-expired — never wait on other turns), reuse a
+// durable response after a crash, run the model, commit the answer and the
+// turn completion atomically. A lost lease (a recovery worker re-claimed the
+// turn) cancels OUR model call — the stable response id keeps the answer
+// single even if both copies raced to the end.
 func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message workspace.ConversationMessage) {
 	store, ok := d.webStore()
 	if !ok {
@@ -110,38 +136,44 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), webTurnTimeout)
 	defer cancel()
-	var release func()
-	deadline := time.Now().Add(90 * time.Second)
-	for {
-		var (
-			acquired bool
-			lockErr  error
-		)
-		release, acquired, lockErr = store.TryAcquireConversationTurn(ctx, conversation.ID, message.Sequence)
-		if lockErr != nil {
-			_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
-			d.log.Warn("web conversation turn lock", "conversation", conversation.ID, "message", message.ID, "error", lockErr)
-			return
-		}
-		if acquired {
-			break
-		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
-			// Ещё живой ход в этом разговоре: остаёмся queued — recovery-скан
-			// передёрнет после grace-окна, как у канальных ходов.
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(250 * time.Millisecond):
-		}
+	turn, ok := d.resolveTurn(ctx, store, conversation, message)
+	if !ok {
+		return
 	}
-	defer release()
+	if _, err := store.ClaimConversationTurn(ctx, turn.ID, webTurnLeaseOwner, webTurnLease); err != nil {
+		// Another worker owns the turn (live lease) — theirs to finish.
+		if !errors.Is(err, workspace.ErrNotFound) {
+			d.log.Warn("web conversation turn claim", "conversation", conversation.ID, "message", message.ID, "error", err)
+		}
+		return
+	}
+	// Heartbeat keeps a long model call from losing the row; losing it means
+	// the recovery scan already re-admitted the turn elsewhere — cancel our
+	// copy instead of double-answering.
+	stopBeat := make(chan struct{})
+	defer close(stopBeat)
+	go func() {
+		ticker := time.NewTicker(webTurnLease / 2)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopBeat:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := store.RenewConversationTurnLease(ctx, turn.ID, webTurnLeaseOwner, webTurnLease); err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	// A retry after a crash may already have a durable response — do not pay
-	// for another model call.
-	if _, found := findWebTurnResponse(ctx, store, conversation.ID, message.ID); found {
-		_ = store.SetConversationMessageStatus(ctx, message.ID, "completed")
+	// for another model call; the atomic commit closes the turn as a duplicate.
+	if response, found := findWebTurnResponse(ctx, store, conversation.ID, message.ID); found {
+		_, _, _ = store.CompleteConversationTurnResponse(ctx, turn.ID, &response)
+		d.log.Info("web conversation turn recovered", "conversation", conversation.ID, "message", message.ID)
 		return
 	}
 	if err := store.SetConversationMessageStatus(ctx, message.ID, "processing"); err != nil {
@@ -150,15 +182,17 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	}
 	history, err := store.ListConversationMessages(ctx, conversation.ID, max(int64(0), message.Sequence-20), 21)
 	if err != nil {
+		_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnRetryableFailed, err.Error())
 		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
 		d.log.Warn("web conversation turn history", "conversation", conversation.ID, "message", message.ID, "error", err)
 		return
 	}
 	tokenKey := conversationTokenStreamKey(conversation.ID, message.ID)
 	started := time.Now()
-	d.log.Info("web conversation turn started", "conversation", conversation.ID, "message", message.ID, "trace", tokenKey)
+	d.log.Info("web conversation turn started", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID, "trace", tokenKey)
 	answer, err := d.turn(ctx, conversation, history, tokenKey)
 	if err != nil {
+		_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnRetryableFailed, err.Error())
 		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
 		d.log.Warn("web conversation turn", "conversation", conversation.ID, "message", message.ID, "error", err)
 		return
@@ -169,6 +203,7 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	answer, dispatchTask := cutDispatchTask(answer)
 	content, err := json.Marshal(map[string]string{"text": answer})
 	if err != nil {
+		_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnRetryableFailed, err.Error())
 		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
 		return
 	}
@@ -184,14 +219,70 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 			response.Metadata = metadata
 		}
 	}
-	// Ответ и completed — одной транзакцией: разрыв между ними и был корнем
-	// вечных зомби-«processing», блокировавших разговор через earlierPending.
-	if _, _, err := store.AppendConversationTurnResponse(ctx, message.ID, response); err != nil {
+	// Ответ, completed исходного сообщения и закрытие turn — одной
+	// транзакцией (§8.4): разрыв между ними и был корнем вечных
+	// зомби-«processing», блокировавших разговор.
+	if _, _, err := store.CompleteConversationTurnResponse(ctx, turn.ID, response); err != nil {
+		_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnRetryableFailed, err.Error())
 		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
 		d.log.Warn("web conversation turn response", "conversation", conversation.ID, "message", message.ID, "error", err)
 		return
 	}
-	d.log.Info("web conversation turn completed", "conversation", conversation.ID, "message", message.ID, "latency_ms", time.Since(started).Milliseconds())
+	d.log.Info("web conversation turn completed", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID, "latency_ms", time.Since(started).Milliseconds())
+}
+
+// resolveTurn finds the turn of one accepted message or registers it
+// (idempotent per conversation+message — a redelivery or a crash between the
+// message append and the dispatch never creates a second turn).
+func (d *webTurnDispatcher) resolveTurn(ctx context.Context, store webTurnStore, conversation workspace.Conversation, message workspace.ConversationMessage) (workspace.ConversationTurn, bool) {
+	if turn, err := store.GetConversationTurnByMessage(ctx, conversation.ID, message.ID); err == nil {
+		return turn, true
+	}
+	turn := workspace.ConversationTurn{
+		ID:              stableConversationMessageID("turn", conversation.ID, message.ID),
+		ConversationID:  conversation.ID,
+		MessageID:       message.ID,
+		Sequence:        message.Sequence,
+		ThroughSeq:      message.Sequence,
+		Status:          workspace.TurnQueued,
+		ContextVersion:  1,
+		ContextSnapshot: buildTurnContext(ctx, store, conversation, message),
+	}
+	created, _, err := store.CreateConversationTurn(ctx, &turn)
+	if err != nil {
+		d.log.Warn("web conversation turn create", "conversation", conversation.ID, "message", message.ID, "error", err)
+		return workspace.ConversationTurn{}, false
+	}
+	return created, true
+}
+
+// buildTurnContext freezes the decision context of one turn (§3.3/§3.4): the
+// history boundary (through_seq = the message's own sequence) and the state of
+// the conversation's tasks AS OF NOW. Parallel turns answer later — their
+// output must never rewrite this snapshot.
+func buildTurnContext(ctx context.Context, store webTurnStore, conversation workspace.Conversation, message workspace.ConversationMessage) json.RawMessage {
+	type activeTask struct {
+		TaskID string `json:"task_id"`
+		RunID  string `json:"run_id"`
+		Status string `json:"status"`
+	}
+	tasks := []activeTask{}
+	if rows, err := store.ListConversationTasks(ctx, conversation.ID); err == nil {
+		for _, task := range rows {
+			if task.Status == "active" {
+				tasks = append(tasks, activeTask{TaskID: task.TaskID, RunID: task.RunID, Status: task.Status})
+			}
+		}
+	}
+	snapshot := map[string]any{
+		"conversation_id":   conversation.ID,
+		"message_id":        message.ID,
+		"through_seq":       message.Sequence,
+		"active_tasks":      tasks,
+		"explicit_target":   nil,
+	}
+	raw, _ := json.Marshal(snapshot)
+	return raw
 }
 
 // cutDispatchTask отделяет маркер DISPATCH_TASK от видимого текста ответа:
@@ -286,22 +377,6 @@ func findWebTurnResponse(ctx context.Context, store webTurnStore, conversationID
 		}
 	}
 	return workspace.ConversationMessage{}, false
-}
-
-// conversationHasActiveTask reports open work in the talk — the cascade's
-// lead-first stage routes follow-ups into the discussion instead of paying
-// for a classification round.
-func conversationHasActiveTask(ctx context.Context, store conversationStore, conversationID string) bool {
-	tasks, err := store.ListConversationTasks(ctx, conversationID)
-	if err != nil {
-		return false
-	}
-	for _, task := range tasks {
-		if task.Status == "active" {
-			return true
-		}
-	}
-	return false
 }
 
 // RegisterConversationRoutes exposes the normalized durable conversation
@@ -613,13 +688,11 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		// Полный каскад маршрутизации (docs/conversational-runtime.md §11): веб-UI
-		// решает по этому ответу, стартовать ран или отвечать напрямую. Каскад
-		// детерминистский (пинки + lead-first) со ассистентским ходом по
-		// умолчанию — fast-model классификатор выведен из пути решения
-		// (инциденты 2026-12-02/03/04).
-		decision := resolveConversationIntentCascade(conversation.ID, req.Text, req.HasAttachments,
-			conversationHasActiveTask(r.Context(), store, conversation.ID))
+		// /route — совместимая поверхность старого UI (docs/conversational-
+		// runtime-refactoring.md §11.5): новый UI больше не спрашивает маршрут
+		// перед отправкой — он пишет сообщение в Conversation, а решение
+		// принимает Lead. Эндпоинт отвечает единым assistant-first решением.
+		decision := resolveConversationIntentCascade(conversation.ID, req.Text, req.HasAttachments)
 		writeJSON(w, http.StatusOK, decision)
 	})
 
@@ -728,12 +801,29 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			writeConversationError(w, err)
 			return
 		}
+		// Conversation Turn 2.0 (§11.1): every accepted message carries its own
+		// turn — the execution unit the dispatcher claims. Idempotent per
+		// message: the duplicate path returns the EXISTING turn unchanged.
+		turn, _, turnErr := store.CreateConversationTurn(r.Context(), &workspace.ConversationTurn{
+			ID:              stableConversationMessageID("turn", conversation.ID, created.ID),
+			ConversationID:  conversation.ID,
+			MessageID:       created.ID,
+			Sequence:        created.Sequence,
+			ThroughSeq:      created.Sequence,
+			Status:          workspace.TurnQueued,
+			ContextVersion:  1,
+			ContextSnapshot: buildTurnContext(r.Context(), store, conversation, created),
+		})
+		if turnErr != nil {
+			writeError(w, http.StatusInternalServerError, turnErr)
+			return
+		}
 		if turns == nil {
 			status := http.StatusCreated
 			if duplicate {
 				status = http.StatusOK
 			}
-			writeJSON(w, status, map[string]any{"message": created, "duplicate": duplicate})
+			writeJSON(w, status, map[string]any{"message": created, "turn": turn, "duplicate": duplicate})
 			return
 		}
 		// A retried request after a crash may already have a durable assistant
@@ -747,7 +837,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			for _, candidate := range following {
 				if candidate.ParentMessageID == created.ID && candidate.SenderType == "agent" {
 					_ = store.SetConversationMessageStatus(r.Context(), created.ID, "completed")
-					writeJSON(w, http.StatusOK, map[string]any{"message": created, "response": candidate, "duplicate": true})
+					writeJSON(w, http.StatusOK, map[string]any{"message": created, "turn": turn, "response": candidate, "duplicate": true})
 					return
 				}
 			}
@@ -755,11 +845,11 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			// outcome; anything else (retryable_failure, a persisted zombie
 			// after a restart) redrives off-request.
 			if created.Status == "queued" || created.Status == "processing" {
-				writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "duplicate": true})
+				writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "turn": turn, "duplicate": true})
 				return
 			}
 			turns.dispatch(conversation, created)
-			writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "duplicate": true})
+			writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "turn": turn, "duplicate": true})
 			return
 		}
 		// Асинхронный ход (как канальный диспетч): сообщение сразу queued и
@@ -771,7 +861,30 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 		}
 		created.Status = "queued"
 		turns.dispatch(conversation, created)
-		writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "duplicate": false})
+		writeJSON(w, http.StatusAccepted, map[string]any{"message": created, "turn": turn, "duplicate": false})
+	})
+
+	// §11.2: turn state — status, the source message, execution state and
+	// timing. The turn is the unit the user and the admin observe.
+	mux.HandleFunc("GET /v1/conversations/{id}/turns/{turnID}", func(w http.ResponseWriter, r *http.Request) {
+		if !gate.Allow(w, r, controlplane.RoleReader) {
+			return
+		}
+		conversation, err := store.GetConversation(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeSandboxLikeError(w, err)
+			return
+		}
+		if !canAccessConversationInStore(r, store, conversation) {
+			writeError(w, http.StatusForbidden, errors.New("conversation belongs to another user"))
+			return
+		}
+		turn, err := store.GetConversationTurn(r.Context(), r.PathValue("turnID"))
+		if err != nil || turn.ConversationID != conversation.ID {
+			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+			return
+		}
+		writeJSON(w, 200, turn)
 	})
 	return turns
 }
@@ -1152,8 +1265,11 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	// DISPATCH_TASK, каналы — разговорное предложение).
 	clarifyTurn := slices.Contains(directives, conversationClarifyDirective)
 	assistantTurn := assistantDirectiveSelected(directives)
-	if !assistantTurn && !clarifyTurn && store != nil {
-		assistantTurn = !conversationHasActiveTask(ctx, store, conversation.ID)
+	if !assistantTurn && !clarifyTurn {
+		// Assistant-first (docs/conversational-runtime-refactoring.md §4.2):
+		// каждый обычный ход — ход Lead с инструментами; активная работа
+		// больше не понижает следующее сообщение до голого ответа.
+		assistantTurn = true
 	}
 	if assistantTurn && !assistantDirectiveSelected(directives) {
 		if matrixThread {

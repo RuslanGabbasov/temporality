@@ -1432,28 +1432,18 @@ func (l *channelInboundLoop) dispatchConversationMessage(ctx context.Context, ch
 		return false
 	}
 	_ = lead // ход сам разрешит лида; здесь проверяется только его существование
-	// Lead-first shortcut: active work in this talk means the message is a
-	// continuation — no classification round, the direct turn handles it.
-	tasks, err := store.ListConversationTasks(ctx, conversation.ID)
-	if err != nil {
-		tasks = nil
-	}
-	hasActiveTask := false
-	for _, task := range tasks {
-		if task.Status == "active" {
-			hasActiveTask = true
-			break
-		}
-	}
-	// Каскад детерминистский: пинки — в интейк-ран, продолжение активной
-	// работы — lead-first, всё остальное — ассистентский ход. Fast-model
-	// классификатор выведен из пути решения (инциденты 2026-12-02/03/04).
-	decision := resolveConversationIntentCascade(conversation.ID, message.Text, len(message.Files) > 0, hasActiveTask)
+	// Assistant-first (docs/conversational-runtime-refactoring.md §4): каждое
+	// обычное сообщение — ассистентский ход. Семантический роутинг и lead-first
+	// по признаку активной задачи упразднены (инциденты 2026-12-02/03/04:
+	// глаголы и «активная работа» уводили в запуск проектной задачи там, где
+	// пользователь спрашивал про свой день).
+	decision := resolveConversationIntentCascade(conversation.ID, message.Text, len(message.Files) > 0)
 	switch decision.Execution {
 	case "agent_execution", "delegated_execution":
 		// Consequential work goes through the Task Runtime dispatch; the
 		// scored decision stays in the shadow table for the intake-verdict
-		// comparison.
+		// comparison. The assistant-first router never returns these — the
+		// branch guards deterministic handlers only.
 		shadow(conversation, decision, false)
 		return false
 	case "direct", "clarification", "assistant":

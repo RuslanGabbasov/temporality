@@ -668,22 +668,29 @@ func TestChannelDispatchRouterShadow(t *testing.T) {
 		require.Equal(t, "assistant", store.shadow[0].RuntimeExecution)
 		require.Equal(t, "conv-1", store.shadow[0].ConversationID)
 	})
-	t.Run("declined task request scores for the verdict", func(t *testing.T) {
+	t.Run("explicit work verb rides the assistant turn", func(t *testing.T) {
 		store := newFakeConversationInboundStore()
 		require.NoError(t, store.CreateConversation(context.Background(), &workspace.Conversation{ID: "conv-1", AgentID: "agent-1", OwnerID: "u1"}))
 		require.NoError(t, store.BindConversationSource(context.Background(), "", "matrix", "!r1:hs", "conv-1"))
 		store.agents["agent-1"] = workspace.Agent{ID: "agent-1", Enabled: true}
 		server := matrixIntakeHomeServer(t, "!r1:hs", nil, nil)
+		// Assistant-first (docs/conversational-runtime-refactoring.md §4): even
+		// an explicit work verb runs the Lead turn now — the escalation is the
+		// Lead's decision (start_background_task), not a regex verdict.
 		loop := newConversationDispatchLoop(t, server, store, func(context.Context, workspace.Conversation, []workspace.ConversationMessage, string, []string) (string, error) {
-			t.Fatal("task request must not run a direct turn")
-			return "", nil
+			return "посмотрю, что здесь не так", nil
+		})
+		// The persisted human message precedes the dispatch — production
+		// appends it in persistChannelMessage before routing.
+		_, _, _ = store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+			ID: stableConversationMessageID("matrix", "!r1:hs", "$m1"), ConversationID: "conv-1", SenderType: "human", Status: "received",
 		})
 		message, row := dispatchMessage("исследуй флейк на матрице")
-		require.False(t, loop.dispatchConversationMessage(context.Background(), nil, message, "u1", &row))
+		require.True(t, loop.dispatchConversationMessage(context.Background(), nil, message, "u1", &row))
 		require.Len(t, store.shadow, 1)
-		require.False(t, store.shadow[0].RuntimeServed)
-		require.Equal(t, "agent_execution", store.shadow[0].RuntimeExecution)
-		require.Equal(t, "deterministic", store.shadow[0].RuntimeLevel)
+		require.True(t, store.shadow[0].RuntimeServed)
+		require.Equal(t, "assistant", store.shadow[0].RuntimeExecution)
+		require.Equal(t, "assistant", store.shadow[0].RuntimeLevel)
 		require.NotEmpty(t, store.shadow[0].TextExcerpt)
 	})
 	t.Run("unbound chat scores conversation-less", func(t *testing.T) {
@@ -697,7 +704,7 @@ func TestChannelDispatchRouterShadow(t *testing.T) {
 		require.False(t, loop.dispatchConversationMessage(context.Background(), nil, message, "u1", &row))
 		require.Len(t, store.shadow, 1)
 		require.Empty(t, store.shadow[0].ConversationID)
-		require.Equal(t, "deterministic", store.shadow[0].RuntimeLevel)
+		require.Equal(t, "assistant", store.shadow[0].RuntimeLevel)
 	})
 	t.Run("channel opt-out silences the recorder", func(t *testing.T) {
 		store := newFakeConversationInboundStore()

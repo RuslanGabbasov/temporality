@@ -25,6 +25,11 @@ type memoryConversationStore struct {
 	messages      map[string][]workspace.ConversationMessage
 	sources       map[string]string
 	tasks         map[string][]workspace.ConversationTask
+	// Conversation Turn 2.0 (docs/conversational-runtime-refactoring.md §8):
+	// the per-message turn ledger — claim/lease bookkeeping mirrors
+	// workspace.Store so the concurrency tests pin the real semantics.
+	turns        map[string]workspace.ConversationTurn
+	turnByMessage map[string]string
 }
 
 func newMemoryConversationStore() *memoryConversationStore {
@@ -33,6 +38,8 @@ func newMemoryConversationStore() *memoryConversationStore {
 		messages:      map[string][]workspace.ConversationMessage{},
 		sources:       map[string]string{},
 		tasks:         map[string][]workspace.ConversationTask{},
+		turns:         map[string]workspace.ConversationTurn{},
+		turnByMessage: map[string]string{},
 	}
 }
 
@@ -151,6 +158,116 @@ func (s *memoryConversationStore) TryAcquireConversationTurn(context.Context, st
 	return func() {}, true, nil
 }
 
+// ---- Conversation Turn 2.0 (the claim/lease ledger) ----
+
+func (s *memoryConversationStore) CreateConversationTurn(_ context.Context, t *workspace.ConversationTurn) (workspace.ConversationTurn, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := t.ConversationID + "\x00" + t.MessageID
+	if id := s.turnByMessage[key]; id != "" {
+		return s.turns[id], false, nil
+	}
+	if t.Status == "" {
+		t.Status = workspace.TurnQueued
+	}
+	now := time.Now().UTC()
+	t.CreatedAt, t.UpdatedAt = now, now
+	s.turns[t.ID] = *t
+	s.turnByMessage[key] = t.ID
+	return *t, true, nil
+}
+
+func (s *memoryConversationStore) GetConversationTurn(_ context.Context, id string) (workspace.ConversationTurn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.turns[id]
+	if !ok {
+		return workspace.ConversationTurn{}, workspace.ErrNotFound
+	}
+	return t, nil
+}
+
+func (s *memoryConversationStore) GetConversationTurnByMessage(_ context.Context, conversationID, messageID string) (workspace.ConversationTurn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.turnByMessage[conversationID+"\x00"+messageID]
+	t, ok := s.turns[id]
+	if !ok {
+		return workspace.ConversationTurn{}, workspace.ErrNotFound
+	}
+	return t, nil
+}
+
+func (s *memoryConversationStore) ClaimConversationTurn(_ context.Context, turnID, worker string, lease time.Duration) (workspace.ConversationTurn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.turns[turnID]
+	if !ok {
+		return workspace.ConversationTurn{}, workspace.ErrNotFound
+	}
+	now := time.Now().UTC()
+	claimable := t.Status == workspace.TurnQueued || t.Status == workspace.TurnRetryableFailed ||
+		(t.Status == workspace.TurnProcessing && t.LeaseUntil != nil && t.LeaseUntil.Before(now))
+	if !claimable {
+		return workspace.ConversationTurn{}, workspace.ErrNotFound
+	}
+	t.Status = workspace.TurnProcessing
+	t.LeaseOwner = worker
+	until := now.Add(lease)
+	t.LeaseUntil = &until
+	t.Attempt++
+	if t.StartedAt == nil {
+		t.StartedAt = &now
+	}
+	t.UpdatedAt = now
+	s.turns[turnID] = t
+	return t, nil
+}
+
+func (s *memoryConversationStore) RenewConversationTurnLease(_ context.Context, turnID, worker string, lease time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.turns[turnID]
+	if !ok || t.Status != workspace.TurnProcessing || t.LeaseOwner != worker {
+		return workspace.ErrNotFound
+	}
+	until := time.Now().UTC().Add(lease)
+	t.LeaseUntil = &until
+	s.turns[turnID] = t
+	return nil
+}
+
+func (s *memoryConversationStore) CompleteConversationTurnResponse(ctx context.Context, turnID string, response *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error) {
+	created, duplicate, err := s.AppendConversationTurnResponse(ctx, response.ParentMessageID, response)
+	if err != nil {
+		return created, duplicate, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.turns[turnID]; ok {
+		now := time.Now().UTC()
+		t.Status = workspace.TurnCompleted
+		t.CompletedAt = &now
+		t.LeaseOwner, t.LeaseUntil = "", nil
+		s.turns[turnID] = t
+	}
+	return created, duplicate, nil
+}
+
+func (s *memoryConversationStore) FailConversationTurn(_ context.Context, turnID, status, lastError string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.turns[turnID]
+	if !ok || (t.Status != workspace.TurnProcessing && t.Status != workspace.TurnQueued) {
+		return workspace.ErrNotFound
+	}
+	t.Status = status
+	t.LastError = lastError
+	t.LeaseOwner, t.LeaseUntil = "", nil
+	s.turns[turnID] = t
+	return nil
+}
+
 func (s *memoryConversationStore) SetConversationMessageStatus(_ context.Context, id, status string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -200,15 +317,12 @@ func newConversationServer(t *testing.T, store *memoryConversationStore, runner 
 	return httptest.NewServer(gate.Authenticate(mux))
 }
 
-// TestConversationRouteEndpointRunsCascade pins the /route contract the web
-// UI dispatches on: the deterministic level solves mention-prefixed explicit
-// verbs without a model call, everything that is neither a kick nor a
-// continuation routes to the assistant turn, and an active task keeps
-// follow-ups lead-first. Регрессия инцидента 2026-12-02: эндпоинт отвечал
-// только level-1, и чат не запускал работу, пока пользователь не писал
-// «запусти задачу». Инциденты 2026-12-02/03/04 довели до инверсии:
-// fast-model классификатор угадывал «ответ или запуск» в обе стороны и
-// выведен из пути решения.
+// TestConversationRouteEndpointRunsCascade pins the /route contract after
+// the assistant-first refactoring (docs/conversational-runtime-refactoring.md
+// §4, §11.5): the compatibility endpoint answers ONE decision — the Lead
+// turn — for every message. Explicit work verbs, attachments and active tasks
+// no longer change the route (the old deterministic kick and lead-first
+// levels are gone); escalation is the Lead's decision inside its turn.
 func TestConversationRouteEndpointRunsCascade(t *testing.T) {
 	store := newMemoryConversationStore()
 	server := newConversationServer(t, store, nil)
@@ -240,14 +354,14 @@ func TestConversationRouteEndpointRunsCascade(t *testing.T) {
 		return body.Execution, body.RouterLevel
 	}
 
-	// Уровень 1 решает сам: упоминание не съедает глагол — сразу ран.
+	// Assistant-first: mention-prefixed explicit verbs ride the Lead turn —
+	// the escalation is the Lead's decision, never a regex verdict.
 	execution, level := route("@saga:saga-cli-synapse-tenant-destroy-storage-report-cf89c1 Разберись в текущей ситуации")
-	require.Equal(t, "agent_execution", execution)
-	require.Equal(t, "deterministic", level)
+	require.Equal(t, "assistant", execution)
+	require.Equal(t, "assistant", level)
 
-	// Неоднозначный императив — территория ассистентского хода: ход с
-	// инструментами сам решает — ответить, записать задачу в WorkOS или
-	// предложить запуск. Классификатора больше нет.
+	// Неоднозначный императив — тоже ассистентский ход: ход с инструментами
+	// сам решает — ответить, записать задачу в WorkOS или предложить запуск.
 	execution, level = route("сделай отчёт по инциденту")
 	require.Equal(t, "assistant", execution)
 	require.Equal(t, "assistant", level)
@@ -263,9 +377,11 @@ func TestConversationRouteEndpointRunsCascade(t *testing.T) {
 	linked.Body.Close()
 	require.Equal(t, http.StatusAccepted, linked.StatusCode)
 
+	// Активная задача больше не меняет маршрут: продолжение темы — тот же
+	// Lead-ход (lead-first уровень удалён).
 	execution, level = route("и ещё вот что по этой теме")
-	require.Equal(t, "direct", execution)
-	require.Equal(t, "lead_first", level)
+	require.Equal(t, "assistant", execution)
+	require.Equal(t, "assistant", level)
 }
 
 func TestConversationAPIStoresAndAnswersDirectTurnIdempotently(t *testing.T) {
@@ -368,18 +484,22 @@ func TestWebTurnRecoveryCompletesResponseBackedZombie(t *testing.T) {
 	require.Equal(t, 0, runs, "recovery must not pay for a model call")
 }
 
-func TestResolveConversationIntentSeparatesDirectAndTaskExecution(t *testing.T) {
-	discussion := resolveConversationIntent("c-1", "What does this error mean?", false)
-	require.Equal(t, "question", discussion.Intent)
-	require.Equal(t, "direct", discussion.Execution)
-	require.Equal(t, ConversationTarget{Type: "conversation", ID: "c-1"}, discussion.Target)
-
-	task := resolveConversationIntent("c-1", "Пожалуйста, реализуй новый endpoint", false)
-	require.Equal(t, "task_request", task.Intent)
-	require.Equal(t, "agent_execution", task.Execution)
-
+func TestResolveConversationIntentIsAssistantFirst(t *testing.T) {
+	// Assistant-first (docs/conversational-runtime-refactoring.md §4): no
+	// message wording and no attachment flag changes the route — the Lead
+	// judges the intent inside its own turn.
+	for _, text := range []string{
+		"What does this error mean?",
+		"Пожалуйста, реализуй новый endpoint",
+		"Разберись в текущей ситуации и почини это",
+	} {
+		decision := resolveConversationIntent("c-1", text, false)
+		require.Equal(t, "question", decision.Intent)
+		require.Equal(t, "assistant", decision.Execution)
+		require.Equal(t, ConversationTarget{Type: "conversation", ID: "c-1"}, decision.Target)
+	}
 	attachment := resolveConversationIntent("c-1", "", true)
-	require.Equal(t, "agent_execution", attachment.Execution)
+	require.Equal(t, "assistant", attachment.Execution)
 }
 
 func TestConversationTokenStreamRequiresOwnedHumanMessageAndReplaysCompletion(t *testing.T) {

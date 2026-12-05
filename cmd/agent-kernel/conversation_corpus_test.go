@@ -56,9 +56,10 @@ func loadCorpus(t *testing.T) []corpusCase {
 }
 
 // scoreCase runs the cascade once: the router is deterministic, so one pass
-// pins the whole decision.
+// pins the whole decision. The ActiveTask case field documents the scenario —
+// the assistant-first contract says it must NOT change the outcome.
 func scoreCase(tc corpusCase) ConversationIntentDecision {
-	return resolveConversationIntentCascade("corpus", tc.Text, tc.Attachments, tc.ActiveTask)
+	return resolveConversationIntentCascade("corpus", tc.Text, tc.Attachments)
 }
 
 // TestRegressionCorpus is the §20 evaluation: the corpus pins what the

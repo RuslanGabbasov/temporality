@@ -49,9 +49,12 @@ func TestCreateCalendarEventWritesResyncsAudits(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "temporality-fake-Созвон по саге", uid)
 
-	// Креденшел дошёл до фабрики распечатанным — тот же providerFor, что у синка.
+	// Креденшел дошёл до фабрики распечатанным — тот же providerFor, что у
+	// синка. Фоновый ресинк резолвит провайдера через ту же фабрику, поэтому
+	// конфигов может быть уже два — гонка с горутиной ресинка не должна
+	// ронять ассерт (тест был флаки: под нагрузкой ресинк успевал раньше).
 	factory.mu.Lock()
-	require.Len(t, factory.configs, 1)
+	require.NotEmpty(t, factory.configs)
 	require.Equal(t, "hunter2", factory.configs[0].Password)
 	require.Equal(t, "ews", factory.configs[0].Provider)
 	factory.mu.Unlock()

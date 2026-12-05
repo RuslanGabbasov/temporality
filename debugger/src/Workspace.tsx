@@ -2841,11 +2841,12 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           if (!(createError instanceof ApiError && createError.status === 409)) throw createError
         }
       }
-      const route = await workspaceApi.routeConversationMessage(updatedConv.id, {
-        text: content, has_attachments: sentAttachments.length > 0,
-      })
-      const dispatchTask = route.execution === 'agent_execution' || route.execution === 'delegated_execution'
-      if (!dispatchTask) {
+      // Assistant-first (docs/conversational-runtime-refactoring.md §4.2):
+      // every message rides the Lead turn — the semantic /route pre-check and
+      // its lead-first hijack are gone. Escalation to Task Runtime is the
+      // Lead's own decision (start_background_task) or the user's click on the
+      // DISPATCH_TASK card — deterministic handlers, not routing.
+      {
         // Тот же фильтр осиротевших заглушек, что и в дебаунс-пуше: отправка
         // здесь пишет транскрипт ДО POST — заглушка ещё не создана, но фильтр
         // страхует ретрай и промежуточные вызовы на живом ходе.
@@ -2939,12 +2940,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         // Заглушка и наблюдение теперь живут в ref-карте observeDirectTurn —
         // catch ниже не должен их вычистить при позднем падении.
         directAssistantID = null
-        return
       }
-      await launchRun(updatedConv)
-      // Success: the run prompt carried the whole history — any older
-      // «not delivered» plates rode along in it; clear them.
-      clearSendErrors(conv.id)
     } catch (f) {
       if (directAssistantID) {
         setConversations((prev) => prev.map((c) => c.id !== conv.id ? c : ({
