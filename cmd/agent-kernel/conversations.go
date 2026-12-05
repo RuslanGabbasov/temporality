@@ -45,22 +45,14 @@ type conversationStore interface {
 type conversationTurnRunner func(context.Context, workspace.Conversation, []workspace.ConversationMessage, string) (string, error)
 
 // dispatchTaskDirective — контракт прямого веб-хода (workspace_chat): ход без
-// инструментов, работу модель предлагает маркером DISPATCH_TASK, dispatcher
-// вырезает его в метаданные ответа, UI показывает кнопку диспетча. Канальные
-// ходы (telegram/matrix) инструкции не получают — их доставке маркер не
-// вырезается. Сама модель работу не начинает: она изображала исполнение без
-// единого инструмента (инциденты 2026-12-02/03).
-const dispatchTaskDirective = "This turn is a direct chat answer. Never claim that you started or are performing work, an investigation, or a run, and never promise to do it later. If the answer needs data you cannot see, say so plainly — never fabricate facts or claim actions you did not take. If the request needs real work (tools, code, repository access or long-running execution), give your brief answer, then finish the reply with one final line `DISPATCH_TASK: <task statement>` — a self-contained description of the work to run; the user dispatches it with one click. Never use the marker for greetings, ordinary questions, or anything answerable from this conversation alone."
+// инструментов отвечает честно и не изображает исполнения. Маркер
+// DISPATCH_TASK упразднён (docs/conversational-runtime-refactoring.md §12.5):
+// запуск работы — решение Lead в ассистентском ходе (start_background_task),
+// а не карточка с кнопкой, собранная из строки ответа.
+const dispatchTaskDirective = "This turn is a direct chat answer. Never claim that you started or are performing work, an investigation, or a run, and never promise to do it later. If the answer needs data you cannot see, say so plainly — never fabricate facts or claim actions you did not take. If the request needs real work (tools, code, repository access or long-running execution), say plainly what is needed — the conversation's assistant turns can start that work with start_background_task. Never use any special marker lines; answer in plain prose only."
 
-// dispatchTaskMarker — префикс строки-маркера, вырезаемой из ответа.
-const dispatchTaskMarker = "DISPATCH_TASK"
-
-// dispatchTaskMarkerDecorations — markdown-обрамление, которым модель иногда
-// украшает строку маркера (**DISPATCH_TASK:**, `DISPATCH_TASK:`, цитата,
-// заголовок); срезается перед сверкой префикса.
-const dispatchTaskMarkerDecorations = "*_`~#> \t"
-
-// webTurnResponseMetadata — метаданные ответа прямого веб-хода.
+// webTurnResponseMetadata — метаданные ответа прямого веб-хода (для старых
+// сообщений с dispatch_task; новые ответы его не создают — §12.5).
 type webTurnResponseMetadata struct {
 	DispatchTask string `json:"dispatch_task,omitempty"`
 }
@@ -98,6 +90,9 @@ type webTurnDispatcher struct {
 	store conversationStore
 	log   *slog.Logger
 	turn  conversationTurnRunner
+	// events journals the turn.* lifecycle (§10.2) through the durable
+	// outbox — observability only, nil disables it (tests).
+	events conversationEventOutbox
 }
 
 func (d *webTurnDispatcher) webStore() (webTurnStore, bool) {
@@ -190,17 +185,17 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 	tokenKey := conversationTokenStreamKey(conversation.ID, message.ID)
 	started := time.Now()
 	d.log.Info("web conversation turn started", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID, "trace", tokenKey)
+	emitConversationRuntimeEvent(context.Background(), d.events, turnStarted, conversation.ID, turn.ID, "", "", map[string]any{"message_id": message.ID, "through_seq": turn.ThroughSeq})
 	answer, err := d.turn(ctx, conversation, history, tokenKey)
 	if err != nil {
 		_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnRetryableFailed, err.Error())
 		_ = store.SetConversationMessageStatus(ctx, message.ID, "retryable_failure")
 		d.log.Warn("web conversation turn", "conversation", conversation.ID, "message", message.ID, "error", err)
+		emitConversationRuntimeEvent(context.Background(), d.events, turnFailed, conversation.ID, turn.ID, "", "", map[string]any{"message_id": message.ID, "error": err.Error()})
 		return
 	}
-	// Эскалация прямого ответа в задачу: маркер вырезается из видимого
-	// текста, постановка едет в метаданных ответа — UI рисует по ней кнопку
-	// «Отправить как задачу». Решение о старте работы остаётся за человеком.
-	answer, dispatchTask := cutDispatchTask(answer)
+	// Маркер DISPATCH_TASK упразднён (§12.5): ответ сохраняется как есть,
+	// запуск работы живёт в start_background_task ассистентского хода.
 	content, err := json.Marshal(map[string]string{"text": answer})
 	if err != nil {
 		_ = store.FailConversationTurn(context.Background(), turn.ID, workspace.TurnRetryableFailed, err.Error())
@@ -214,11 +209,6 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 		MessageType: "text", Content: content, Source: "workspace_chat_response",
 		SourceMessageID: message.ID,
 	}
-	if dispatchTask != "" {
-		if metadata, metaErr := json.Marshal(webTurnResponseMetadata{DispatchTask: dispatchTask}); metaErr == nil {
-			response.Metadata = metadata
-		}
-	}
 	// Ответ, completed исходного сообщения и закрытие turn — одной
 	// транзакцией (§8.4): разрыв между ними и был корнем вечных
 	// зомби-«processing», блокировавших разговор.
@@ -229,6 +219,7 @@ func (d *webTurnDispatcher) runTurn(conversation workspace.Conversation, message
 		return
 	}
 	d.log.Info("web conversation turn completed", "conversation", conversation.ID, "message", message.ID, "turn", turn.ID, "latency_ms", time.Since(started).Milliseconds())
+	emitConversationRuntimeEvent(context.Background(), d.events, turnCompleted, conversation.ID, turn.ID, "", "", map[string]any{"message_id": message.ID, "latency_ms": time.Since(started).Milliseconds()})
 }
 
 // resolveTurn finds the turn of one accepted message or registers it
@@ -283,39 +274,6 @@ func buildTurnContext(ctx context.Context, store webTurnStore, conversation work
 	}
 	raw, _ := json.Marshal(snapshot)
 	return raw
-}
-
-// cutDispatchTask отделяет маркер DISPATCH_TASK от видимого текста ответа:
-// возвращает ответ без строки маркера и постановку задачи. Строка ищется с
-// конца; текст на строке маркера после двоеточия и всё, что ниже, уходит в
-// постановку — модель иногда переносит её на следующую строку, терять хвост
-// нельзя. Маркер сверяется без учёта регистра и с допуском markdown-обрамления
-// (**DISPATCH_TASK:**, `DISPATCH_TASK:`, цитата) — варианты без этого теряли
-// кнопку. Маркера нет — ответ остаётся как есть (обрезка пробелов по краям
-// безвредна), постановка пуста.
-func cutDispatchTask(answer string) (string, string) {
-	lines := strings.Split(answer, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		trimmed := strings.Trim(strings.TrimSpace(lines[i]), dispatchTaskMarkerDecorations)
-		if len(trimmed) <= len(dispatchTaskMarker) || !strings.EqualFold(trimmed[:len(dispatchTaskMarker)], dispatchTaskMarker) {
-			continue
-		}
-		// Между маркером и двоеточием тоже бывает обрамление (**DISPATCH_TASK**:).
-		rest := strings.TrimLeft(trimmed[len(dispatchTaskMarker):], dispatchTaskMarkerDecorations)
-		if len(rest) == 0 || rest[0] != ':' {
-			continue
-		}
-		statement := strings.TrimSpace(strings.TrimLeft(rest[1:], dispatchTaskMarkerDecorations))
-		if tail := strings.TrimSpace(strings.Join(lines[i+1:], "\n")); tail != "" {
-			if statement != "" {
-				statement += "\n" + tail
-			} else {
-				statement = tail
-			}
-		}
-		return strings.TrimSpace(strings.Join(lines[:i], "\n")), statement
-	}
-	return strings.TrimSpace(answer), ""
 }
 
 // recoverStaleTurn redrives one orphaned web-chat turn — dispatched, then
@@ -1386,13 +1344,10 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 			return completion, err
 		}
 	}
-	// Напоминание о маркере диспетча едет в бюджетном нудже только на вебе:
-	// финальный ответ под давлением «answer now» обещал кнопку и терял строку
-	// DISPATCH_TASK — пользователь оставался без кнопки (инцидент 2026-12-04).
+	// Маркер диспетча упразднён (docs/conversational-runtime-refactoring.md
+	// §12.5): напоминание о нём из бюджетного нуджа убрано — запуск работы
+	// живёт в start_background_task ассистентского хода.
 	dispatchReminder := ""
-	if !matrixThread {
-		dispatchReminder = directToolDispatchReminder
-	}
 	// Ассистентский тир возит записи — его фаза длиннее read-only SLA лёгкого
 	// яруса (lookup→write в один ход, инцидент «бронь не успела» 2026-12-04).
 	limits := lightweightToolLimits

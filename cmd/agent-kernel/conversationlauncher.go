@@ -83,6 +83,7 @@ type conversationTaskLauncher struct {
 	sourceID   string
 	costPrices cost.Config
 	quotas     *quota.Limiter
+	events     conversationEventOutbox
 	log        *slog.Logger
 }
 
@@ -215,6 +216,7 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 	if err := l.ws.ReserveConversationTask(ctx, conversation, origin.ID, task, runID, ""); err != nil {
 		return StartBackgroundTaskResult{}, err
 	}
+	emitConversationRuntimeEvent(ctx, l.events, taskStarting, conversation.ID, "", taskID, runID, map[string]any{"project_id": project.ID, "origin_message_id": origin.ID, "title": title})
 	// Durable reservation first, Temporal second (§6.4): a crash between the
 	// two leaves a 'starting' row the recovery scan re-drives with the SAME
 	// WorkflowID — never a second run.
@@ -247,6 +249,7 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 	if err := l.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID); err != nil {
 		return StartBackgroundTaskResult{}, err
 	}
+	emitConversationRuntimeEvent(ctx, l.events, taskStarted, conversation.ID, "", taskID, runID, map[string]any{"project_id": project.ID})
 	result.Status = "active"
 	result.Created = true
 	return result, nil
@@ -447,6 +450,7 @@ func (l *conversationTaskLauncher) AmendBackgroundTask(ctx context.Context, conv
 	if err := l.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID); err != nil {
 		return StartBackgroundTaskResult{}, err
 	}
+	emitConversationRuntimeEvent(ctx, l.events, taskAmended, conversation.ID, "", taskID, runID, map[string]any{"project_id": task.ProjectID, "amends_run": link.RunID})
 	result.Created = true
 	return result, nil
 }
@@ -473,6 +477,7 @@ func (l *conversationTaskLauncher) CancelBackgroundTask(ctx context.Context, con
 	if err := l.ws.FinishMatrixConversationTask(ctx, conversation.ID, task.ID, link.RunID, "cancelled"); err != nil {
 		return cancelled, err
 	}
+	emitConversationRuntimeEvent(ctx, l.events, taskCancelled, conversation.ID, "", task.ID, link.RunID, map[string]any{"cancelled_runs": cancelled})
 	return cancelled, nil
 }
 
@@ -480,7 +485,9 @@ func (l *conversationTaskLauncher) CancelBackgroundTask(ctx context.Context, con
 // the durable write and ExecuteWorkflow (§6.4): each 'starting' row is
 // re-launched with its stable WorkflowID — a workflow that already started
 // answers AlreadyStarted and the reservation simply activates. A reservation
-// that cannot be continued flips to 'failed' with the reason, never silently.
+// that cannot be continued (its task or conversation is gone, its identity no
+// longer converges) flips to 'failed' with a task.failed event, never
+// silently; transient errors stay 'starting' for the next scan.
 func (l *conversationTaskLauncher) RedriveStarting(ctx context.Context) {
 	if l == nil || l.ws == nil {
 		return
@@ -492,11 +499,19 @@ func (l *conversationTaskLauncher) RedriveStarting(ctx context.Context) {
 	}
 	for _, link := range links {
 		task, err := l.ws.GetTask(ctx, link.TaskID)
+		if errors.Is(err, workspace.ErrNotFound) {
+			l.failStrandedLaunch(ctx, link, "the reserved task no longer exists")
+			continue
+		}
 		if err != nil {
 			l.log.Warn("conversation launch recovery task", "task", link.TaskID, "error", err)
 			continue
 		}
 		conversation, err := l.ws.GetConversation(ctx, link.ConversationID)
+		if errors.Is(err, workspace.ErrNotFound) {
+			l.failStrandedLaunch(ctx, link, "the conversation no longer exists")
+			continue
+		}
 		if err != nil {
 			l.log.Warn("conversation launch recovery conversation", "conversation", link.ConversationID, "error", err)
 			continue
@@ -508,8 +523,25 @@ func (l *conversationTaskLauncher) RedriveStarting(ctx context.Context) {
 		_, err = l.StartBackgroundTask(ctx, conversation, origin, StartBackgroundTaskRequest{
 			Title: task.Title, Objective: task.Prompt, ProjectID: task.ProjectID,
 		})
+		if errors.Is(err, workspace.ErrConflict) {
+			l.failStrandedLaunch(ctx, link, "the launch identity no longer converges")
+			continue
+		}
 		if err != nil {
 			l.log.Warn("conversation launch recovery", "task", link.TaskID, "run", link.RunID, "error", err)
 		}
 	}
+}
+
+// failStrandedLaunch closes a reservation that recovery can never complete
+// (§13.2 «failed») and journals the terminal transition (§10.2) — a broken
+// reservation must not spin in the recovery scan forever, and the admin must
+// see WHY it died.
+func (l *conversationTaskLauncher) failStrandedLaunch(ctx context.Context, link workspace.ConversationTask, reason string) {
+	if err := l.ws.FinishMatrixConversationTask(ctx, link.ConversationID, link.TaskID, link.RunID, "failed"); err != nil {
+		l.log.Warn("conversation launch recovery fail", "task", link.TaskID, "run", link.RunID, "error", err)
+		return
+	}
+	l.log.Warn("conversation launch reservation failed", "task", link.TaskID, "run", link.RunID, "reason", reason)
+	emitConversationRuntimeEvent(ctx, l.events, taskFailed, link.ConversationID, "", link.TaskID, link.RunID, map[string]any{"reason": reason})
 }

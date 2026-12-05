@@ -1,0 +1,1690 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Conversation Runtime 2.0 — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/conversational-runtime-refactoring.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/conversational-runtime-refactoring.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/conversational-runtime-refactoring.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Conversation Runtime 2.0 — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/conversational-runtime-refactoring.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Conversation Runtime 2.0 — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/conversational-runtime-refactoring.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row active" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Conversation Runtime 2.0</h1>
+
+<h2 id="assistant-first-execution-autonomous-escalation-and-parallel-conversations"><a class="anchor" href="#assistant-first-execution-autonomous-escalation-and-parallel-conversations" aria-label="Section link">#</a>Assistant-first execution, autonomous escalation and parallel conversations</h2><p><strong>Статус:</strong> Technical Design / In progress
+<strong>Реализация:</strong> Phase 1 (Conversation Turn concurrency), Phase 2 (Assistant-first routing), Phase 3 (General Task Launcher), Phase 4 (Multi-task Conversation) и Phase 5 (Unified progress and UI) — реализованы и покрыты тестами. Phase 6 (Quality and rollout): расширенный регрессионный корпус (категории §16), shadow evaluation маршрутизации, нагрузочный тест конкурентных turn (fan-out), fault injection восстановления запуска (RedriveStarting: окно сбоя, AlreadyStarted, повтор и терминальный <code>failed</code> — live), жизненные события §10.2 через durable outbox. В эксплуатации остаются: выборочный человеческий аудит ложной эскалации (§15.2) и постепенное включение через shadow-режим.
+<strong>Проект:</strong> Temporality<br><strong>Область:</strong> Conversational Runtime, Assistant Operations, Task Runtime integration<br><strong>Архитектурный принцип:</strong> One conversation, multiple independent execution contexts.</p>
+<hr>
+<h1 id="1-цель-и-архитектурное-решение"><a class="anchor" href="#1-цель-и-архитектурное-решение" aria-label="Section link">#</a>1. Цель и архитектурное решение</h1><p>Переработать Conversation из механизма маршрутизации пользовательских сообщений в полноценную среду взаимодействия человека с интеллектуальной системой.</p>
+<p>Пользователь должен иметь возможность в одном разговоре:</p>
+<ul>
+<li>задавать вопросы и обсуждать любые темы;</li>
+<li>получать сведения из контекста проекта, базы знаний и истории;</li>
+<li>организовывать собственный рабочий день;</li>
+<li>планировать встречи с коллегами;</li>
+<li>создавать личные поручения;</li>
+<li>обсуждать и изменять постановки уже выполняемых задач;</li>
+<li>запускать несколько независимых исследований и других видов работы;</li>
+<li>наблюдать за их выполнением;</li>
+<li>получать результаты в исходном разговоре.</li>
+</ul>
+<p>При этом пользователь не должен выбирать технический режим исполнения.</p>
+<p>Система самостоятельно определяет подходящий способ выполнения поручения.</p>
+<h2 id="11-принятые-решения"><a class="anchor" href="#11-принятые-решения" aria-label="Section link">#</a>1.1. Принятые решения</h2><ol>
+<li>Все обычные пользовательские сообщения проходят через Assistant-first.</li>
+<li>Семантическая маршрутизация по регулярным выражениям не используется как основной механизм выбора исполнителя.</li>
+<li>Lead самостоятельно выбирает между непосредственным ответом, инструментальными операциями и запуском фоновой задачи.</li>
+<li>Явное и достаточно определённое поручение на полноценную работу автоматически запускает Task Runtime.</li>
+<li>Отдельное подтверждение запуска не требуется.</li>
+<li>При недостатке существенной информации Lead задаёт уточняющий вопрос.</li>
+<li>Активные задачи не захватывают разговор и не меняют маршрутизацию следующих сообщений.</li>
+<li>Каждое новое сообщение получает собственный conversational turn и собственный контекстный снимок.</li>
+<li>Обращение к конкретной задаче должно быть явным: через ссылку, Reply, идентификатор или однозначную ссылку в тексте.</li>
+<li>Несколько задач могут выполняться одновременно в одном Conversation.</li>
+<li>Conversation, Task и AgentRun сохраняют независимые жизненные циклы.</li>
+<li>Все каналы используют единую семантику, а транспортные различия остаются ответственностью адаптеров.</li>
+</ol>
+<h2 id="12-неизменяемые-архитектурные-ограничения"><a class="anchor" href="#12-неизменяемые-архитектурные-ограничения" aria-label="Section link">#</a>1.2. Неизменяемые архитектурные ограничения</h2><p>Не создавать:</p>
+<ul>
+<li>второй Task Runtime;</li>
+<li>отдельного LLM-классификатора перед Lead;</li>
+<li>альтернативную систему делегирования;</li>
+<li>параллельную модель хранения задач;</li>
+<li>обязательную Temporal workflow на каждый conversational turn;</li>
+<li>отдельный механизм памяти для каждого фонового запуска.</li>
+</ul>
+<p>Сохраняются существующие:</p>
+<ul>
+<li>AgentRun;</li>
+<li>Temporal;</li>
+<li>Task;</li>
+<li>Agent Team и delegation;</li>
+<li>Saga и budget controls;</li>
+<li>HITL;</li>
+<li>evidence package;</li>
+<li>Behavioral SLO и AgentSRE;</li>
+<li>Conversation storage и transactional outbox;</li>
+<li>личный Work OS;</li>
+<li>существующие календарные интеграции.</li>
+</ul>
+<hr>
+<h1 id="2-целевая-архитектура"><a class="anchor" href="#2-целевая-архитектура" aria-label="Section link">#</a>2. Целевая архитектура</h1><h2 id="21-три-контура-исполнения"><a class="anchor" href="#21-три-контура-исполнения" aria-label="Section link">#</a>2.1. Три контура исполнения</h2><p>Внутри Conversation существуют три логически различных контура.</p>
+<h3 id="a-direct-conversation"><a class="anchor" href="#a-direct-conversation" aria-label="Section link">#</a>A. Direct Conversation</h3><p>Непосредственное интеллектуальное взаимодействие.</p>
+<p>Примеры:</p>
+<ul>
+<li>объяснить решение;</li>
+<li>сравнить подходы;</li>
+<li>обсудить архитектуру;</li>
+<li>сформулировать гипотезу;</li>
+<li>ответить на вопрос по текущему контексту;</li>
+<li>уточнить требования;</li>
+<li>обсудить промежуточные результаты работы.</li>
+</ul>
+<p>Характеристики:</p>
+<ul>
+<li>один conversational turn;</li>
+<li>обычный вызов Lead-модели;</li>
+<li>без AgentRun;</li>
+<li>без Temporal;</li>
+<li>без обязательного планирования;</li>
+<li>без обязательного делегирования;</li>
+<li>потоковый ответ;</li>
+<li>ограниченный бюджет времени и токенов.</li>
+</ul>
+<h3 id="b-assistant-operations"><a class="anchor" href="#b-assistant-operations" aria-label="Section link">#</a>B. Assistant Operations</h3><p>Выполнение конкретных операций с помощью доступных инструментов.</p>
+<p>Примеры:</p>
+<ul>
+<li>поиск по базе знаний;</li>
+<li>чтение рабочего пространства;</li>
+<li>получение информации о задачах;</li>
+<li>просмотр личного календаря;</li>
+<li>поиск общего свободного времени;</li>
+<li>создание встречи;</li>
+<li>создание личного поручения;</li>
+<li>планирование временного блока;</li>
+<li>отправка согласованного уведомления.</li>
+</ul>
+<p>Характеристики:</p>
+<ul>
+<li>инструментальный вызов из conversational turn;</li>
+<li>выполнение в пределах ограниченного бюджета;</li>
+<li>отсутствие отдельного AgentRun;</li>
+<li>непосредственный результат в Conversation;</li>
+<li>побочные эффекты только в пределах предоставленных полномочий.</li>
+</ul>
+<h3 id="c-task-runtime"><a class="anchor" href="#c-task-runtime" aria-label="Section link">#</a>C. Task Runtime</h3><p>Полноценное выполнение длительной или сложной работы.</p>
+<p>Примеры:</p>
+<ul>
+<li>исследование репозитория;</li>
+<li>технический аудит;</li>
+<li>разработка функциональности;</li>
+<li>исправление ошибок;</li>
+<li>подготовка архитектурного решения;</li>
+<li>исследование предметной области;</li>
+<li>выполнение многоэтапного плана;</li>
+<li>работа команды специализированных агентов.</li>
+</ul>
+<p>Характеристики:</p>
+<ul>
+<li>полноценная Task;</li>
+<li>существующий AgentRun;</li>
+<li>Temporal workflow;</li>
+<li>собственный жизненный цикл;</li>
+<li>независимое выполнение;</li>
+<li>делегирование;</li>
+<li>прогресс;</li>
+<li>HITL;</li>
+<li>проверка результата;</li>
+<li>evidence;</li>
+<li>доставка результата в Conversation.</li>
+</ul>
+<p><strong>Принципиальная граница:</strong> Assistant Operations — это инструменты непосредственного взаимодействия, а Task Runtime — самостоятельное исполнение обязательства с собственным состоянием и результатом.</p>
+<h2 id="22-общая-схема"><a class="anchor" href="#22-общая-схема" aria-label="Section link">#</a>2.2. Общая схема</h2><pre><code class="language-mermaid">flowchart TD
+    U[&quot;User message&quot;] --&gt; I[&quot;Conversation Ingress&quot;]
+    I --&gt; P[&quot;Persist message + sequence&quot;]
+    P --&gt; C[&quot;Resolve immutable context snapshot&quot;]
+    C --&gt; G[&quot;Lead / Assistant&quot;]
+
+    G --&gt; D[&quot;Direct response&quot;]
+    G --&gt; O[&quot;Assistant Operations&quot;]
+    G --&gt; Q[&quot;Clarification&quot;]
+    G --&gt; T[&quot;start_background_task&quot;]
+
+    O --&gt; O1[&quot;Calendar / Work OS&quot;]
+    O --&gt; O2[&quot;Knowledge / Workspace&quot;]
+    O --&gt; O3[&quot;People / Notifications&quot;]
+
+    T --&gt; V[&quot;Authorization + Policy&quot;]
+    V --&gt; R[&quot;Run Launcher&quot;]
+    R --&gt; DB[&quot;Durable Task / Run reservation&quot;]
+    DB --&gt; TEMP[&quot;Temporal AgentRun&quot;]
+
+    D --&gt; RESP[&quot;Conversation response&quot;]
+    O1 --&gt; RESP
+    O2 --&gt; RESP
+    O3 --&gt; RESP
+    Q --&gt; RESP
+
+    TEMP --&gt; EV[&quot;Run events / progress&quot;]
+    EV --&gt; PROJ[&quot;Conversation projection&quot;]
+    PROJ --&gt; RESP
+
+    RESP --&gt; OUT[&quot;Conversation Outbox&quot;]
+    OUT --&gt; DELIVERY[&quot;Workspace / Matrix / Telegram / ...&quot;]
+</code></pre>
+<p>Lead является интеллектуальным координатором взаимодействия, но не становится исполнителем тяжёлой работы.</p>
+<hr>
+<h1 id="3-conversation-turn-независимая-единица-обработки"><a class="anchor" href="#3-conversation-turn-независимая-единица-обработки" aria-label="Section link">#</a>3. Conversation Turn: независимая единица обработки</h1><h2 id="31-основная-проблема-текущей-реализации"><a class="anchor" href="#31-основная-проблема-текущей-реализации" aria-label="Section link">#</a>3.1. Основная проблема текущей реализации</h2><p>Сейчас в <code>workspace/conversation.go</code> существует <code>TryAcquireConversationTurn</code>.</p>
+<p>Он использует PostgreSQL advisory lock и проверку <code>earlierPending</code> для последовательного допуска conversational turns по sequence.</p>
+<p>Веб-ход выполняется detached goroutine, но при этом ожидает получения блокировки разговора. Модель может работать достаточно долго, и следующие сообщения того же пользователя вынуждены ждать.</p>
+<p>Это противоречит требованию независимых операций.</p>
+<p>Кроме того, <code>conversationHasActiveTask</code> в <code>conversations.go</code> используется каскадом для выбора Lead-first. Наличие активной задачи фактически меняет маршрут следующего сообщения.</p>
+<p>Обе зависимости необходимо устранить.</p>
+<h2 id="32-новая-модель"><a class="anchor" href="#32-новая-модель" aria-label="Section link">#</a>3.2. Новая модель</h2><p>Каждое входящее сообщение создаёт самостоятельный <code>ConversationTurn</code>.</p>
+<p>Предлагаемая сущность:</p>
+<pre><code class="language-go">type ConversationTurn struct {
+    ID             string
+    ConversationID string
+    MessageID      string
+
+    Sequence       int64
+    ThroughSeq     int64
+
+    Status         string
+
+    ContextVersion int64
+    ContextSnapshot json.RawMessage
+
+    StartedAt      *time.Time
+    CompletedAt    *time.Time
+
+    LeaseOwner     string
+    LeaseUntil     *time.Time
+    Attempt        int
+
+    CreatedAt      time.Time
+    UpdatedAt      time.Time
+}
+</code></pre>
+<p>Варианты статусов:</p>
+<ul>
+<li><code>queued</code>;</li>
+<li><code>processing</code>;</li>
+<li><code>completed</code>;</li>
+<li><code>failed</code>;</li>
+<li><code>cancelled</code>;</li>
+<li><code>retryable_failure</code>.</li>
+</ul>
+<p>Один пользовательский message соответствует одному логическому turn.</p>
+<p>Повторная доставка того же сообщения не создаёт новый turn.</p>
+<h2 id="33-контекстный-снимок"><a class="anchor" href="#33-контекстный-снимок" aria-label="Section link">#</a>3.3. Контекстный снимок</h2><p>Для каждого turn фиксируется граница истории:</p>
+<p><code>ThroughSeq = sequence текущего пользовательского сообщения</code>.</p>
+<p>Контекст формируется только из событий, доступных на момент принятия решения.</p>
+<p>Пример:</p>
+<pre><code class="language-text">seq 101: User: Исследуй модуль X.
+seq 102: Assistant: Запустил исследование.
+seq 103: User: Найди мне время для встречи.
+seq 104: User: И ещё запиши подготовку к ней.
+</code></pre>
+<p>Turn для сообщения 103 не должен ждать завершения turn 101.</p>
+<p>Он видит:</p>
+<ul>
+<li>исходное поручение;</li>
+<li>подтверждение запуска, если оно уже опубликовано;</li>
+<li>сведения об активной задаче;</li>
+<li>сообщение о встрече.</li>
+</ul>
+<p>Он не должен видеть незавершённые внутренние рассуждения или незакоммиченные результаты другого turn.</p>
+<p>Если ответ на сообщение 101 появился после создания снимка сообщения 103, он не должен задним числом менять уже сформированный prompt.</p>
+<p>Это устраняет зависимость результатов от случайного порядка завершения LLM-вызовов.</p>
+<h2 id="34-контекст-не-равен-всей-истории"><a class="anchor" href="#34-контекст-не-равен-всей-истории" aria-label="Section link">#</a>3.4. Контекст не равен всей истории</h2><p>Для модели следует собирать контекст из нескольких слоёв:</p>
+<ol>
+<li>Conversation summary / persistent context.</li>
+<li>Последние релевантные сообщения.</li>
+<li>Текущее пользовательское сообщение.</li>
+<li>Явно адресованные задачи и артефакты.</li>
+<li>Активные фоновые задачи — как краткие справочные сведения.</li>
+<li>Результаты инструментов, вызванных в рамках текущего turn.</li>
+</ol>
+<p>Активные задачи должны быть доступны Lead для понимания общего положения дел, но не становиться автоматической целью выполнения.</p>
+<p>В prompt необходимо отдельно передавать:</p>
+<pre><code class="language-json">{
+  &quot;conversation_id&quot;: &quot;conv-123&quot;,
+  &quot;turn_id&quot;: &quot;turn-456&quot;,
+  &quot;through_seq&quot;: 103,
+  &quot;active_tasks&quot;: [
+    {
+      &quot;task_id&quot;: &quot;task-1&quot;,
+      &quot;run_id&quot;: &quot;run-1&quot;,
+      &quot;title&quot;: &quot;Исследование модуля X&quot;,
+      &quot;status&quot;: &quot;active&quot;
+    }
+  ],
+  &quot;explicit_target&quot;: null
+}
+</code></pre>
+<p>Состояние задач берётся из актуального хранилища, а не из текстовых упоминаний в истории.</p>
+<h2 id="35-параллельность-и-причинность"><a class="anchor" href="#35-параллельность-и-причинность" aria-label="Section link">#</a>3.5. Параллельность и причинность</h2><p>Необходимо различать две гарантии:</p>
+<ul>
+<li>порядок принятия и фиксации событий;</li>
+<li>порядок выполнения интеллектуальной работы.</li>
+</ul>
+<p>Первый должен оставаться строгим. Второй может быть параллельным.</p>
+<p>Sequence выделяется существующим атомарным механизмом обновления <code>conversation.last_message_sequence</code>.</p>
+<p>После сохранения сообщения:</p>
+<ul>
+<li>создаётся turn;</li>
+<li>фиксируется его sequence;</li>
+<li>создаётся независимая единица выполнения;</li>
+<li>диспетчер запускает turn без ожидания завершения предыдущих.</li>
+</ul>
+<p>Важное ограничение: последовательность событий не должна зависеть от скорости ответа модели.</p>
+<p>Пример:</p>
+<pre><code class="language-text">Conversation
+  ├── Turn 101 → исследование → Assistant → Task A
+  ├── Turn 103 → календарь → Assistant Operations
+  ├── Turn 104 → Work OS → Assistant Operations
+  ├── Turn 105 → вопрос → Direct Conversation
+  └── Turn 106 → исследование → Assistant → Task B
+</code></pre>
+<p>Все пять единиц могут выполняться независимо.</p>
+<hr>
+<h1 id="4-новая-маршрутизация"><a class="anchor" href="#4-новая-маршрутизация" aria-label="Section link">#</a>4. Новая маршрутизация</h1><h2 id="41-упрощение-router"><a class="anchor" href="#41-упрощение-router" aria-label="Section link">#</a>4.1. Упрощение Router</h2><p>Router больше не определяет семантический тип сообщения.</p>
+<p>Его ответственность:</p>
+<ul>
+<li>идентификация отправителя;</li>
+<li>проверка доступа;</li>
+<li>нормализация сообщения;</li>
+<li>разрешение точных ссылок;</li>
+<li>обработка системных callback;</li>
+<li>распознавание команд отмены и специальных протокольных операций;</li>
+<li>создание conversational turn.</li>
+</ul>
+<p>В частности, не должны быть основанием для выбора Task Runtime:</p>
+<ul>
+<li>наличие активной задачи;</li>
+<li>совпадение глагола с регулярным выражением;</li>
+<li>упоминание проекта;</li>
+<li>наличие вложения само по себе;</li>
+<li>упоминание слова «исследование»;</li>
+<li>текстовая близость к предыдущему поручению.</li>
+</ul>
+<p>Вложения передаются Lead с соответствующими возможностями анализа. Если для их обработки необходима полноценная работа, Lead может эскалировать её.</p>
+<p>Регулярные выражения могут оставаться для технических команд транспорта, но не должны определять пользовательское намерение.</p>
+<h2 id="42-assistant-first"><a class="anchor" href="#42-assistant-first" aria-label="Section link">#</a>4.2. Assistant-first</h2><p>Каждое обычное сообщение получает один стандартный Assistant turn.</p>
+<p>Lead получает:</p>
+<ul>
+<li>пользовательское сообщение;</li>
+<li>контекст Conversation;</li>
+<li>сведения о доступных задачах;</li>
+<li>доступные инструменты;</li>
+<li>ограничения полномочий;</li>
+<li>доступные проекты;</li>
+<li>правила эскалации.</li>
+</ul>
+<p>Lead самостоятельно выбирает дальнейший шаг.</p>
+<p>Возможные результаты:</p>
+<table>
+<thead>
+<tr>
+<th>Результат</th>
+<th>Действие</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Direct answer</td>
+<td>Ответить</td>
+</tr>
+<tr>
+<td>Tool operation</td>
+<td>Вызвать инструмент</td>
+</tr>
+<tr>
+<td>Multiple tool operations</td>
+<td>Выполнить последовательность операций</td>
+</tr>
+<tr>
+<td>Clarification</td>
+<td>Задать один существенный вопрос</td>
+</tr>
+<tr>
+<td>Background task</td>
+<td>Запустить Task Runtime</td>
+</tr>
+<tr>
+<td>Task amendment</td>
+<td>Изменить конкретную задачу</td>
+</tr>
+<tr>
+<td>Task status</td>
+<td>Получить состояние задачи</td>
+</tr>
+<tr>
+<td>Cancellation</td>
+<td>Отменить конкретную задачу после проверки полномочий</td>
+</tr>
+</tbody></table>
+<p>Это не отдельный LLM-классификатор. Это обычный цикл принятия решений самим Lead с доступными ему инструментами.</p>
+<h2 id="43-контракт-lead"><a class="anchor" href="#43-контракт-lead" aria-label="Section link">#</a>4.3. Контракт Lead</h2><p>В системной инструкции закрепить следующие правила.</p>
+<p><strong>Правило 1. Сначала понять намерение.</strong></p>
+<p>Не считать каждое предложение о работе поручением на её выполнение.</p>
+<p>Примеры:</p>
+<ul>
+<li>«Давай обсудим, как исследовать этот модуль» — разговор.</li>
+<li>«Исследуй этот модуль» — поручение.</li>
+<li>«Может быть, стоит исследовать этот модуль?» — обсуждение.</li>
+<li>«Запиши исследовать модуль на следующую неделю» — личная задача Work OS.</li>
+<li>«Исследуй модуль и подготовь архитектурные рекомендации» — Task Runtime.</li>
+</ul>
+<p><strong>Правило 2. Не задавать лишних вопросов.</strong></p>
+<p>Если цель, проект, необходимые полномочия и существенные ограничения понятны, выполнять поручение.</p>
+<p>Если отсутствует обязательная информация, уточнять только её.</p>
+<p><strong>Правило 3. Не обещать вместо исполнения.</strong></p>
+<p>Если требуется длительная работа, вызвать <code>start_background_task</code>.</p>
+<p>Нельзя сообщать «запустил», пока инструмент не вернул подтверждение резервирования и запуска.</p>
+<p><strong>Правило 4. Не перехватывать новые сообщения.</strong></p>
+<p>Наличие активных задач не является основанием для передачи нового сообщения в их контекст.</p>
+<p><strong>Правило 5. Не создавать лишние фоновые задачи.</strong></p>
+<p>Не эскалировать обычные вопросы, обсуждения, короткие поиски и личные операции.</p>
+<p><strong>Правило 6. Выполнять короткие операции целиком.</strong></p>
+<p>Не останавливаться после поиска свободного времени, если пользователь также поручил создать событие в своём календаре и все необходимые данные известны.</p>
+<hr>
+<h1 id="5-инструмент-startbackgroundtask"><a class="anchor" href="#5-инструмент-startbackgroundtask" aria-label="Section link">#</a>5. Инструмент start_background_task</h1><h2 id="51-назначение"><a class="anchor" href="#51-назначение" aria-label="Section link">#</a>5.1. Назначение</h2><p>Добавить в набор Assistant Operations специальный инструмент:</p>
+<p><code>start_background_task</code>.</p>
+<p>Он является единственной штатной точкой перехода из быстрого conversational execution в полноценный Task Runtime.</p>
+<p>Инструмент не реализует собственный механизм исполнения.</p>
+<p>Он передаёт подготовленную постановку существующему сервису запуска AgentRun.</p>
+<h2 id="52-контракт"><a class="anchor" href="#52-контракт" aria-label="Section link">#</a>5.2. Контракт</h2><p>Предлагаемый интерфейс:</p>
+<pre><code class="language-go">type StartBackgroundTaskRequest struct {
+    ConversationID string
+    TurnID         string
+    OriginMessageID string
+
+    Title          string
+    Objective      string
+
+    ProjectID      string
+
+    AcceptanceCriteria []string
+    Constraints         []string
+
+    ContextRefs    []ContextReference
+
+    ParentTaskID   string
+    ExecutionMode  string
+}
+
+type StartBackgroundTaskResult struct {
+    TaskID         string
+    RunID          string
+    ProjectID      string
+
+    Status         string
+    Created        bool
+
+    Title          string
+}
+</code></pre>
+<p>Поля, которые модель не должна самостоятельно задавать:</p>
+<ul>
+<li><code>ConversationID</code>;</li>
+<li><code>TurnID</code>;</li>
+<li><code>OriginMessageID</code>;</li>
+<li><code>ActorID</code>;</li>
+<li><code>OrganizationID</code>;</li>
+<li>права пользователя;</li>
+<li>фактический набор доступных проектов;</li>
+<li>execution policy.</li>
+</ul>
+<p>Они устанавливаются сервером из контекста текущего turn.</p>
+<h2 id="53-json-schema-инструмента"><a class="anchor" href="#53-json-schema-инструмента" aria-label="Section link">#</a>5.3. JSON Schema инструмента</h2><pre><code class="language-json">{
+  &quot;name&quot;: &quot;start_background_task&quot;,
+  &quot;description&quot;: &quot;Start substantial project work in the existing Task Runtime. Use when the user explicitly asks you to perform research, implementation, investigation, audit, or another task requiring independent multi-step execution. Do not use for discussion, brainstorming, short lookups, or personal Work OS tasks.&quot;,
+  &quot;parameters&quot;: {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;properties&quot;: {
+      &quot;title&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;objective&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;project_id&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      },
+      &quot;acceptance_criteria&quot;: {
+        &quot;type&quot;: &quot;array&quot;,
+        &quot;items&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;constraints&quot;: {
+        &quot;type&quot;: &quot;array&quot;,
+        &quot;items&quot;: {
+          &quot;type&quot;: &quot;string&quot;
+        }
+      },
+      &quot;context_refs&quot;: {
+        &quot;type&quot;: &quot;array&quot;,
+        &quot;items&quot;: {
+          &quot;type&quot;: &quot;object&quot;,
+          &quot;properties&quot;: {
+            &quot;type&quot;: {
+              &quot;type&quot;: &quot;string&quot;
+            },
+            &quot;id&quot;: {
+              &quot;type&quot;: &quot;string&quot;
+            }
+          },
+          &quot;required&quot;: [&quot;type&quot;, &quot;id&quot;]
+        }
+      },
+      &quot;parent_task_id&quot;: {
+        &quot;type&quot;: &quot;string&quot;
+      }
+    },
+    &quot;required&quot;: [
+      &quot;title&quot;,
+      &quot;objective&quot;
+    ]
+  }
+}
+</code></pre>
+<p><code>parent_task_id</code> используется только при явно адресованном продолжении или декомпозиции конкретной задачи.</p>
+<p>Обычное новое поручение не должно автоматически становиться дочерней задачей последнего активного Run.</p>
+<h2 id="54-правила-вызова"><a class="anchor" href="#54-правила-вызова" aria-label="Section link">#</a>5.4. Правила вызова</h2><p>Lead вызывает инструмент, если одновременно выполнены условия:</p>
+<ol>
+<li>Пользователь действительно поручил выполнение работы.</li>
+<li>Требуется многошаговое исследование или исполнение.</li>
+<li>Результат имеет самостоятельную ценность.</li>
+<li>Достаточно информации для начала.</li>
+<li>Есть однозначный проект или он может быть безопасно разрешён из контекста.</li>
+<li>Пользователь имеет право на соответствующую операцию.</li>
+</ol>
+<p>Отдельное подтверждение запуска не требуется.</p>
+<p>Инструмент не должен получать параметр <code>confirmed=true</code>: подтверждение не является частью выбранной модели.</p>
+<h2 id="55-разрешение-проекта"><a class="anchor" href="#55-разрешение-проекта" aria-label="Section link">#</a>5.5. Разрешение проекта</h2><p>Приоритет выбора проекта:</p>
+<ol>
+<li>Проект, явно указанный пользователем.</li>
+<li>Проект, однозначно связанный с текущей веткой или контекстом разговора.</li>
+<li>Единственный подходящий проект из доступных пользователю.</li>
+<li>Уточнение пользователя, если кандидатов несколько.</li>
+</ol>
+<p>Запрещено:</p>
+<ul>
+<li>выбирать первый проект в списке;</li>
+<li>подставлять Intake Project;</li>
+<li>использовать проект только потому, что он фигурировал в предыдущем Run;</li>
+<li>считать наличие активной задачи доказательством принадлежности нового поручения этому проекту.</li>
+</ul>
+<p>Для проекта проверяются актуальные права пользователя, архивность, доступность исполнителя, Intake Policy и эффективная организационная политика.</p>
+<h2 id="56-разделение-личных-и-проектных-задач"><a class="anchor" href="#56-разделение-личных-и-проектных-задач" aria-label="Section link">#</a>5.6. Разделение личных и проектных задач</h2><p><code>create_task</code> остаётся инструментом личного Work OS.</p>
+<p><code>start_background_task</code> создаёт проектную Task в существующей модели Task Runtime.</p>
+<p>Примеры:</p>
+<table>
+<thead>
+<tr>
+<th>Запрос</th>
+<th>Инструмент</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>«Запиши позвонить Иванову»</td>
+<td><code>create_task</code></td>
+</tr>
+<tr>
+<td>«Запланируй подготовку к встрече»</td>
+<td><code>create_task</code> + <code>create_task_block</code></td>
+</tr>
+<tr>
+<td>«Проверь свободное время Иванова»</td>
+<td><code>find_slot</code></td>
+</tr>
+<tr>
+<td>«Исследуй архитектуру календарного модуля»</td>
+<td><code>start_background_task</code></td>
+</tr>
+<tr>
+<td>«Реализуй интеграцию с календарём»</td>
+<td><code>start_background_task</code></td>
+</tr>
+</tbody></table>
+<p>Нельзя автоматически превращать личные поручения в проектные AgentRun.</p>
+<hr>
+<h1 id="6-run-launcher-интеграция-с-существующим-task-runtime"><a class="anchor" href="#6-run-launcher-интеграция-с-существующим-task-runtime" aria-label="Section link">#</a>6. Run Launcher: интеграция с существующим Task Runtime</h1><h2 id="61-отдельный-сервис-запуска"><a class="anchor" href="#61-отдельный-сервис-запуска" aria-label="Section link">#</a>6.1. Отдельный сервис запуска</h2><p>Создать общий сервис, например:</p>
+<p><code>ConversationTaskLauncher</code></p>
+<p>Он не должен быть частью LLM prompt или конкретного транспортного адаптера.</p>
+<p>Его ответственность:</p>
+<ol>
+<li>Получить постановку от Assistant.</li>
+<li>Проверить контекст инициирующего сообщения.</li>
+<li>Проверить полномочия пользователя.</li>
+<li>Разрешить проект.</li>
+<li>Разрешить исполнителя и модель.</li>
+<li>Применить существующие policy и budget controls.</li>
+<li>Подготовить <code>agent.RunInput</code>.</li>
+<li>Создать Task и Run.</li>
+<li>Создать связь ConversationTask.</li>
+<li>Запустить существующий AgentRun.</li>
+<li>Вернуть идентификаторы запуска.</li>
+</ol>
+<p>В идеале общую низкоуровневую часть запуска следует выделить из <code>intakeRunner</code> и существующего <code>matrix_task.go</code>, чтобы не дублировать подготовку RunInput, authorization, PrepareRun, policy и Temporal workflow.</p>
+<h2 id="62-последовательность-запуска"><a class="anchor" href="#62-последовательность-запуска" aria-label="Section link">#</a>6.2. Последовательность запуска</h2><pre><code class="language-mermaid">sequenceDiagram
+    participant L as Lead
+    participant TL as Task Launcher
+    participant DB as Workspace Store
+    participant T as Temporal
+    participant A as AgentRun
+
+    L-&gt;&gt;TL: start_background_task
+    TL-&gt;&gt;DB: Validate actor / project / policy
+    TL-&gt;&gt;DB: Reserve Task + Run + ConversationTask
+    DB--&gt;&gt;TL: Stable TaskID / RunID
+    TL-&gt;&gt;T: ExecuteWorkflow (stable WorkflowID)
+    T--&gt;&gt;TL: Workflow accepted
+    TL-&gt;&gt;DB: Mark active
+    TL--&gt;&gt;L: TaskID / RunID / status
+    L--&gt;&gt;L: Acknowledge user
+    T-&gt;&gt;A: Execute existing AgentRun
+</code></pre>
+<h2 id="63-идемпотентность"><a class="anchor" href="#63-идемпотентность" aria-label="Section link">#</a>6.3. Идемпотентность</h2><p>Ключ идемпотентности:</p>
+<p><code>conversation_id + origin_message_id + operation_type</code>.</p>
+<p>Если один и тот же turn повторно вызвал <code>start_background_task</code>:</p>
+<ul>
+<li>не создавать вторую Task;</li>
+<li>не создавать второй Run;</li>
+<li>возвращать существующие идентификаторы.</li>
+</ul>
+<p>Для RunID использовать детерминированный идентификатор на основе ключа запуска.</p>
+<p>Повторный вызов Temporal должен использовать тот же WorkflowID с <code>WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE</code>.</p>
+<p>Если workflow уже запущен, трактовать ответ Temporal <code>WorkflowExecutionAlreadyStarted</code> как успешное восстановление при условии совпадения TaskID, ProjectID и RunID.</p>
+<h2 id="64-устойчивость-между-бд-и-temporal"><a class="anchor" href="#64-устойчивость-между-бд-и-temporal" aria-label="Section link">#</a>6.4. Устойчивость между БД и Temporal</h2><p>PostgreSQL и Temporal не имеют общей транзакции.</p>
+<p>Поэтому запуск должен быть реализован как recoverable state machine.</p>
+<p>Сначала в БД фиксируются:</p>
+<ul>
+<li>Task;</li>
+<li>Run;</li>
+<li>ConversationTask со статусом <code>starting</code>;</li>
+<li>идентификатор запуска;</li>
+<li>параметры запуска;</li>
+<li>связь с исходным сообщением.</li>
+</ul>
+<p>Затем вызывается Temporal.</p>
+<p>После успешного принятия workflow состояние меняется на <code>active</code>.</p>
+<p>Если Kernel упал после резервирования, но до ExecuteWorkflow, recovery scanner обнаруживает <code>starting</code> и повторяет запуск с тем же WorkflowID.</p>
+<p>Если Kernel упал после успешного ExecuteWorkflow, повторный вызов получает AlreadyStarted, проверяет идентичность и завершает активацию.</p>
+<p>Если запуск невозможно продолжить, состояние переводится в <code>failed</code> с сохранением причины.</p>
+<p><strong>Не допускается состояние, в котором пользователю сообщено о запуске, но нет устойчивой записи о Task и Run.</strong></p>
+<h2 id="65-несколько-задач-в-одном-разговоре"><a class="anchor" href="#65-несколько-задач-в-одном-разговоре" aria-label="Section link">#</a>6.5. Несколько задач в одном разговоре</h2><p>Сейчас <code>ReserveMatrixConversationTask</code> фактически предполагает одну задачу на Conversation: при резервировании проверяется единственная существующая запись.</p>
+<p>Это ограничение необходимо устранить.</p>
+<p>Целевая модель:</p>
+<pre><code class="language-text">Conversation
+  ├── ConversationTask A
+  │     ├── Task A
+  │     ├── Run A1
+  │     └── Run A2
+  │
+  ├── ConversationTask B
+  │     └── Run B1
+  │
+  └── ConversationTask C
+        └── Run C1
+</code></pre>
+<p>При этом:</p>
+<ul>
+<li>одна Conversation может иметь много ConversationTask;</li>
+<li>одна Task может иметь несколько последовательных Run;</li>
+<li>одновременно могут работать разные Task;</li>
+<li>продолжения одной Task должны проверять её собственное состояние;</li>
+<li>завершение одного Run не должно изменять статус другой Task.</li>
+</ul>
+<p>Существующий <code>LinkConversationTask</code> уже использует пару <code>conversation_id + task_id</code> и подходит как основа для этой модели.</p>
+<p><code>ReserveMatrixConversationTask</code> следует либо обобщить, либо заменить общим reservation API. Нельзя сохранять ограничение <code>len(tasks) == 1</code>.</p>
+<hr>
+<h1 id="7-адресация-задач-и-независимость-контекстов"><a class="anchor" href="#7-адресация-задач-и-независимость-контекстов" aria-label="Section link">#</a>7. Адресация задач и независимость контекстов</h1><h2 id="71-проблема"><a class="anchor" href="#71-проблема" aria-label="Section link">#</a>7.1. Проблема</h2><p>После появления нескольких активных задач фразы:</p>
+<ul>
+<li>«добавь ещё это»;</li>
+<li>«проверь результат»;</li>
+<li>«продолжи»;</li>
+<li>«останови»;</li>
+<li>«почему так получилось?»</li>
+</ul>
+<p>могут относиться к разным объектам.</p>
+<p>Привязка к последней активной задаче недопустима.</p>
+<h2 id="72-разрешение-адресата"><a class="anchor" href="#72-разрешение-адресата" aria-label="Section link">#</a>7.2. Разрешение адресата</h2><p>Приоритет:</p>
+<ol>
+<li>Явный Task Reference из UI.</li>
+<li>Reply на сообщение конкретной задачи или её результата.</li>
+<li>Явный TaskID / RunID.</li>
+<li>Однозначная ссылка на задачу в тексте.</li>
+<li>Единственный семантически подходящий объект — только если Lead может уверенно установить связь.</li>
+<li>Иначе уточнение.</li>
+</ol>
+<p>Пример:</p>
+<pre><code class="language-text">User: Исследуй Synapse.
+Assistant: Task A запущена.
+
+User: Найди свободное время завтра.
+Assistant: Работа с календарём.
+
+User: Исследуй новый механизм синхронизации.
+Assistant: Task B запущена.
+
+User: Добавь проверку производительности к первой задаче.
+Assistant: Task A amendment.
+
+User: Как продвигается вторая?
+Assistant: Task B status.
+</code></pre>
+<p>Никакого глобального <code>activeTaskID</code> у Conversation быть не должно.</p>
+<h2 id="73-task-reference"><a class="anchor" href="#73-task-reference" aria-label="Section link">#</a>7.3. Task Reference</h2><p>Ввести стандартную ссылку:</p>
+<pre><code class="language-json">{
+  &quot;type&quot;: &quot;task&quot;,
+  &quot;id&quot;: &quot;task-123&quot;,
+  &quot;run_id&quot;: &quot;run-456&quot;,
+  &quot;conversation_id&quot;: &quot;conv-789&quot;
+}
+</code></pre>
+<p>Она передаётся:</p>
+<ul>
+<li>в UI;</li>
+<li>в сообщениях о прогрессе;</li>
+<li>в результатах;</li>
+<li>в Reply metadata;</li>
+<li>в инструменты управления задачами.</li>
+</ul>
+<p>Контекст задачи не должен формироваться из всей истории Conversation.</p>
+<p>Для продолжения используется исходная постановка Task, её артефакты, актуальное состояние и релевантные изменения, явно переданные пользователем.</p>
+<h2 id="74-изменение-уже-выполняемой-задачи"><a class="anchor" href="#74-изменение-уже-выполняемой-задачи" aria-label="Section link">#</a>7.4. Изменение уже выполняемой задачи</h2><p>Нужно различать:</p>
+<ul>
+<li>уточнение постановки;</li>
+<li>дополнительное требование;</li>
+<li>изменение плана;</li>
+<li>отмену;</li>
+<li>создание отдельной задачи.</li>
+</ul>
+<p>Если Run поддерживает steering, изменение передаётся через существующий механизм управления Run.</p>
+<p>Если изменение требует нового исполнения, создаётся новый Run в рамках той же Task либо новая Task — в зависимости от семантики запроса.</p>
+<p>Не запускать новый независимый Run для каждого уточнения.</p>
+<p>Если изменение влияет на уже принятые решения или выполняемые действия, Lead должен передать его в существующий HITL/steering механизм.</p>
+<hr>
+<h1 id="8-изменения-модели-хранения-и-конкурентного-исполнения"><a class="anchor" href="#8-изменения-модели-хранения-и-конкурентного-исполнения" aria-label="Section link">#</a>8. Изменения модели хранения и конкурентного исполнения</h1><h2 id="81-conversationturn"><a class="anchor" href="#81-conversationturn" aria-label="Section link">#</a>8.1. ConversationTurn</h2><p>Рекомендуется добавить отдельную таблицу:</p>
+<pre><code class="language-sql">CREATE TABLE conversation_turn (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL
+        REFERENCES conversation(id),
+    message_id TEXT NOT NULL
+        REFERENCES conversation_message(id),
+
+    sequence BIGINT NOT NULL,
+    through_seq BIGINT NOT NULL,
+
+    status TEXT NOT NULL DEFAULT &#39;queued&#39;,
+
+    context_version BIGINT NOT NULL DEFAULT 0,
+    context_snapshot JSONB,
+
+    lease_owner TEXT,
+    lease_until TIMESTAMPTZ,
+
+    attempt INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+
+    started_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    UNIQUE(conversation_id, message_id),
+    UNIQUE(conversation_id, sequence)
+);
+</code></pre>
+<p>Индексы:</p>
+<pre><code class="language-sql">CREATE INDEX conversation_turn_queue_idx
+    ON conversation_turn(status, created_at)
+    WHERE status IN (&#39;queued&#39;, &#39;retryable_failure&#39;);
+
+CREATE INDEX conversation_turn_lease_idx
+    ON conversation_turn(lease_until)
+    WHERE status = &#39;processing&#39;;
+</code></pre>
+<p>Точный набор полей и индексов следует сверить с текущими миграциями и принятыми соглашениями workspace storage.</p>
+<h2 id="82-claim-отдельного-turn"><a class="anchor" href="#82-claim-отдельного-turn" aria-label="Section link">#</a>8.2. Claim отдельного turn</h2><p>Вместо эксклюзивной блокировки всего Conversation используется атомарный claim одной записи.</p>
+<p>Псевдокод:</p>
+<pre><code class="language-sql">UPDATE conversation_turn
+SET status = &#39;processing&#39;,
+    lease_owner = $worker,
+    lease_until = now() + interval &#39;2 minutes&#39;,
+    attempt = attempt + 1,
+    started_at = COALESCE(started_at, now()),
+    updated_at = now()
+WHERE id = $turn_id
+  AND (
+      status IN (&#39;queued&#39;, &#39;retryable_failure&#39;)
+      OR (
+          status = &#39;processing&#39;
+          AND lease_until &lt; now()
+      )
+  )
+RETURNING *;
+</code></pre>
+<p>Для длинных вызовов lease продлевается heartbeat.</p>
+<p>Если worker умер, истёкший lease позволяет восстановить только конкретный turn.</p>
+<p>Другие сообщения этого Conversation не затрагиваются.</p>
+<h2 id="83-устранение-сериализации"><a class="anchor" href="#83-устранение-сериализации" aria-label="Section link">#</a>8.3. Устранение сериализации</h2><p><code>TryAcquireConversationTurn</code> в его нынешней роли должен быть выведен из основного conversational execution path.</p>
+<p>Нельзя просто удалить advisory lock без замены:</p>
+<ul>
+<li>атомарного claim;</li>
+<li>защиты от повторного запуска;</li>
+<li>восстановления после сбоя;</li>
+<li>идемпотентного сохранения ответа.</li>
+</ul>
+<p>Сериализация sequence allocation остаётся в PostgreSQL.</p>
+<p>Сериализация всех LLM-вызовов одного Conversation — прекращается.</p>
+<h2 id="84-атомарная-фиксация-результата"><a class="anchor" href="#84-атомарная-фиксация-результата" aria-label="Section link">#</a>8.4. Атомарная фиксация результата</h2><p>Существующий <code>AppendConversationTurnResponse</code> сохраняет ответ и переводит исходное сообщение в completed в одной транзакции.</p>
+<p>Эту гарантию необходимо сохранить.</p>
+<p>Новый путь должен дополнительно:</p>
+<ol>
+<li>сохранить ответ;</li>
+<li>перевести ConversationTurn в completed;</li>
+<li>закрыть lease;</li>
+<li>зафиксировать метаданные результата;</li>
+<li>создать событие доставки в outbox.</li>
+</ol>
+<p>Все действия выполняются атомарно.</p>
+<p>Для повторного выполнения после рестарта используется стабильный response ID:</p>
+<p><code>stableConversationMessageID(&quot;response&quot;, conversationID, messageID)</code>.</p>
+<h2 id="85-конкурирующие-side-effects"><a class="anchor" href="#85-конкурирующие-side-effects" aria-label="Section link">#</a>8.5. Конкурирующие side effects</h2><p>Параллельные turn могут одновременно создавать записи.</p>
+<p>Поэтому идемпотентность должна обеспечиваться на уровне доменных операций, а не только на уровне Conversation.</p>
+<p>Примеры:</p>
+<ul>
+<li>повторное создание личной задачи;</li>
+<li>повторное бронирование временного блока;</li>
+<li>создание встречи;</li>
+<li>отправка уведомления.</li>
+</ul>
+<p>Для каждого инструмента с побочным эффектом необходимо иметь стабильный operation ID, производный от turn ID и идентификатора вызова инструмента.</p>
+<p>Повтор вызова с тем же operation ID возвращает предыдущий результат.</p>
+<p>Для операций, которые нельзя безопасно повторить, сначала фиксируется intent/operation reservation, затем выполняется внешний side effect и записывается результат.</p>
+<p>Конкурентные конфликты календаря разрешаются через проверку актуальной занятости непосредственно перед записью.</p>
+<hr>
+<h1 id="9-assistant-operations"><a class="anchor" href="#9-assistant-operations" aria-label="Section link">#</a>9. Assistant Operations</h1><p>Существующий набор инструментов сохраняется и расширяется.</p>
+<h2 id="91-текущие-инструменты"><a class="anchor" href="#91-текущие-инструменты" aria-label="Section link">#</a>9.1. Текущие инструменты</h2><p>Из <code>conversationassistanttools.go</code>:</p>
+<ul>
+<li><code>my_day</code>;</li>
+<li><code>find_slot</code>;</li>
+<li><code>create_meeting</code>;</li>
+<li><code>create_task</code>;</li>
+<li><code>create_task_block</code>;</li>
+<li><code>notify_human</code>;</li>
+<li><code>knowledge_search</code>;</li>
+<li><code>workspace_search</code>;</li>
+<li><code>workspace_read</code>;</li>
+<li><code>task_status</code>.</li>
+</ul>
+<p>Их семантика не должна меняться из-за появления Task Launcher.</p>
+<h2 id="92-новый-набор"><a class="anchor" href="#92-новый-набор" aria-label="Section link">#</a>9.2. Новый набор</h2><p>Добавить:</p>
+<ul>
+<li><code>start_background_task</code>;</li>
+<li><code>get_task_details</code>;</li>
+<li><code>amend_background_task</code>;</li>
+<li><code>cancel_background_task</code>.</li>
+</ul>
+<p>При этом не обязательно делать все четыре инструмента доступными в каждом turn.</p>
+<p><code>get_task_details</code> и <code>amend_background_task</code> требуют адресуемого Task Reference.</p>
+<p><code>cancel_background_task</code> требует явного указания конкретной задачи и проверки полномочий.</p>
+<h2 id="93-бюджеты"><a class="anchor" href="#93-бюджеты" aria-label="Section link">#</a>9.3. Бюджеты</h2><p>Сохранить существующий бюджет Assistant Operations как начальную конфигурацию:</p>
+<ul>
+<li>общий фазовый бюджет: 45 секунд;</li>
+<li>максимум 5 раундов инструментов;</li>
+<li>тайм-аут инструмента: 8 секунд.</li>
+</ul>
+<p>Это верхние границы существующего яруса, а не рекомендуемая задержка обычного ответа.</p>
+<p>Добавить отдельную политику для операций запуска Task Runtime: проверка и резервирование должны укладываться в короткий синхронный этап, само исполнение не должно удерживать conversational turn.</p>
+<p>Если запуск не может быть подтверждён в пределах установленного времени, вернуть честное состояние <code>starting</code> и ссылку на операцию. Не сообщать <code>active</code> без подтверждения Temporal.</p>
+<h2 id="94-ограничения-полномочий"><a class="anchor" href="#94-ограничения-полномочий" aria-label="Section link">#</a>9.4. Ограничения полномочий</h2><ul>
+<li>Личные инструменты работают только в scope владельца Conversation.</li>
+<li>Проектные инструменты используют актуальные права пользователя.</li>
+<li><code>notify_human</code> не отправляет сообщение без явного подтверждения.</li>
+<li>Создание встречи не означает автоматическую отправку приглашения.</li>
+<li>Task Launcher не расширяет полномочия AgentRun.</li>
+<li>Все существующие policy, quota и authorization gates сохраняются.</li>
+</ul>
+<hr>
+<h1 id="10-progress-и-доставка-результатов"><a class="anchor" href="#10-progress-и-доставка-результатов" aria-label="Section link">#</a>10. Progress и доставка результатов</h1><h2 id="101-единая-проекция-фоновой-работы"><a class="anchor" href="#101-единая-проекция-фоновой-работы" aria-label="Section link">#</a>10.1. Единая проекция фоновой работы</h2><p>Все задачи отображаются внутри исходного Conversation.</p>
+<p>Прогресс не должен зависеть от наличия открытого UI или активного transport connection.</p>
+<p>Источником истины остаются:</p>
+<ul>
+<li>Task;</li>
+<li>Run;</li>
+<li>события AgentRun;</li>
+<li>ConversationTask.</li>
+</ul>
+<p>Conversation содержит пользовательскую проекцию их состояния.</p>
+<h2 id="102-типы-событий"><a class="anchor" href="#102-типы-событий" aria-label="Section link">#</a>10.2. Типы событий</h2><p>Добавить или унифицировать:</p>
+<pre><code class="language-text">turn.queued
+turn.started
+turn.completed
+turn.failed
+
+task.created
+task.starting
+task.started
+task.progress
+task.waiting_for_human
+task.completed
+task.failed
+task.cancelled
+
+task.result
+task.amended
+</code></pre>
+<p>Прогресс должен содержать:</p>
+<pre><code class="language-json">{
+  &quot;task_id&quot;: &quot;task-123&quot;,
+  &quot;run_id&quot;: &quot;run-456&quot;,
+  &quot;phase&quot;: &quot;research&quot;,
+  &quot;status&quot;: &quot;running&quot;,
+  &quot;summary&quot;: &quot;Изучение механизма маршрутизации&quot;,
+  &quot;progress&quot;: null,
+  &quot;updated_at&quot;: &quot;...&quot;
+}
+</code></pre>
+<p>Процент выполнения не придумывать. Если Task Runtime не предоставляет достоверную количественную оценку, показывать текущую фазу и последнее подтверждённое событие.</p>
+<h2 id="103-не-превращать-прогресс-в-историю-диалога"><a class="anchor" href="#103-не-превращать-прогресс-в-историю-диалога" aria-label="Section link">#</a>10.3. Не превращать прогресс в историю диалога</h2><p>Важное разделение:</p>
+<ul>
+<li>пользовательские сообщения;</li>
+<li>ответы Lead;</li>
+<li>карточки Task;</li>
+<li>события прогресса;</li>
+<li>окончательные результаты.</li>
+</ul>
+<p>События прогресса должны отображаться в UI, но не должны каждый раз добавляться в контекст Lead как новые текстовые сообщения.</p>
+<p>Иначе при нескольких активных задачах контекст очень быстро загрязнится.</p>
+<p>В хранилище допускается сохранять события и проекции. Для model context используется компактное агрегированное состояние.</p>
+<h2 id="104-результат-задачи"><a class="anchor" href="#104-результат-задачи" aria-label="Section link">#</a>10.4. Результат задачи</h2><p>После завершения Run:</p>
+<ol>
+<li>Task Runtime фиксирует итог.</li>
+<li>ConversationTask обновляет статус соответствующего Run.</li>
+<li>Создаётся <code>task_result</code> message.</li>
+<li>Результат связывается с исходным сообщением.</li>
+<li>Outbox обеспечивает доставку.</li>
+<li>Lead получает актуальную информацию о завершении при следующем обращении.</li>
+</ol>
+<p>Нельзя переключать весь Conversation в режим обсуждения результата последнего Run.</p>
+<hr>
+<h1 id="11-изменения-api"><a class="anchor" href="#11-изменения-api" aria-label="Section link">#</a>11. Изменения API</h1><h2 id="111-создание-сообщения"><a class="anchor" href="#111-создание-сообщения" aria-label="Section link">#</a>11.1. Создание сообщения</h2><p>Существующий endpoint:</p>
+<p><code>POST /v1/conversations/{id}/messages</code></p>
+<p>Сохраняется.</p>
+<p>После сохранения сообщения создаётся ConversationTurn.</p>
+<p>Ответ:</p>
+<pre><code class="language-json">{
+  &quot;message&quot;: {
+    &quot;id&quot;: &quot;msg-123&quot;,
+    &quot;sequence&quot;: 103,
+    &quot;status&quot;: &quot;queued&quot;
+  },
+  &quot;turn&quot;: {
+    &quot;id&quot;: &quot;turn-123&quot;,
+    &quot;status&quot;: &quot;queued&quot;
+  }
+}
+</code></pre>
+<p>HTTP 202 возвращается сразу.</p>
+<h2 id="112-получение-состояния-turn"><a class="anchor" href="#112-получение-состояния-turn" aria-label="Section link">#</a>11.2. Получение состояния turn</h2><p>Новый endpoint:</p>
+<p><code>GET /v1/conversations/{id}/turns/{turn_id}</code></p>
+<p>Возвращает статус, исходное сообщение, состояние исполнения и время обработки.</p>
+<h2 id="113-список-активных-задач"><a class="anchor" href="#113-список-активных-задач" aria-label="Section link">#</a>11.3. Список активных задач</h2><p>Расширить:</p>
+<p><code>GET /v1/conversations/{id}/tasks</code></p>
+<p>Должен возвращать все задачи разговора, а не одну выбранную задачу.</p>
+<p>Для каждой:</p>
+<ul>
+<li>TaskID;</li>
+<li>последний RunID;</li>
+<li>ProjectID;</li>
+<li>OriginMessageID;</li>
+<li>статус Task;</li>
+<li>статус Run;</li>
+<li>последняя фаза;</li>
+<li>дата создания;</li>
+<li>дата завершения;</li>
+<li>ссылка на результат.</li>
+</ul>
+<h2 id="114-управление-задачами"><a class="anchor" href="#114-управление-задачами" aria-label="Section link">#</a>11.4. Управление задачами</h2><p>Добавить:</p>
+<pre><code class="language-text">POST /v1/conversations/{id}/tasks/{task_id}/amend
+POST /v1/conversations/{id}/tasks/{task_id}/cancel
+GET  /v1/conversations/{id}/tasks/{task_id}
+</code></pre>
+<p>Эти endpoints не должны напрямую реализовывать бизнес-логику Task Runtime. Они обращаются к существующим сервисам управления Task/Run.</p>
+<h2 id="115-удаление-семантической-маршрутизации-из-ui"><a class="anchor" href="#115-удаление-семантической-маршрутизации-из-ui" aria-label="Section link">#</a>11.5. Удаление семантической маршрутизации из UI</h2><p>Существующий <code>/route</code> можно временно оставить для совместимости.</p>
+<p>Но новый UI не должен вызывать его для определения, следует ли отправлять сообщение в Assistant или Task Runtime.</p>
+<p>UI отправляет сообщение в Conversation, а решение принимает Lead.</p>
+<hr>
+<h1 id="12-изменения-интерфейса"><a class="anchor" href="#12-изменения-интерфейса" aria-label="Section link">#</a>12. Изменения интерфейса</h1><h2 id="121-один-интерфейс-общения"><a class="anchor" href="#121-один-интерфейс-общения" aria-label="Section link">#</a>12.1. Один интерфейс общения</h2><p>Не вводить:</p>
+<ul>
+<li>переключатель Fast / Deep;</li>
+<li>переключатель Assistant / Agent;</li>
+<li>ручной выбор Task Runtime;</li>
+<li>отдельный чат для каждой задачи.</li>
+</ul>
+<p>Пользователь общается в одном Conversation.</p>
+<h2 id="122-карточка-фоновой-задачи"><a class="anchor" href="#122-карточка-фоновой-задачи" aria-label="Section link">#</a>12.2. Карточка фоновой задачи</h2><p>Каждый запуск отображается отдельной карточкой:</p>
+<pre><code class="language-text">Исследование маршрутизации
+
+Task #142 · Run #381
+
+Выполняется
+Текущая фаза: анализ архитектуры
+
+Последнее обновление: 15:42
+
+[Открыть ход работы] [Управление]
+</code></pre>
+<p>Карточка должна иметь стабильный Task Reference.</p>
+<p>Внутри можно раскрывать:</p>
+<ul>
+<li>постановку;</li>
+<li>критерии завершения;</li>
+<li>план;</li>
+<li>делегирования;</li>
+<li>текущие результаты;</li>
+<li>HITL-запросы;</li>
+<li>итоговые артефакты.</li>
+</ul>
+<h2 id="123-параллельные-задачи"><a class="anchor" href="#123-параллельные-задачи" aria-label="Section link">#</a>12.3. Параллельные задачи</h2><p>Несколько карточек отображаются независимо.</p>
+<p>Порядок карточек не должен определять адресацию инструментов.</p>
+<p>Пользователь может написать обычное сообщение, пока выполняются любые задачи.</p>
+<h2 id="124-потоковая-генерация"><a class="anchor" href="#124-потоковая-генерация" aria-label="Section link">#</a>12.4. Потоковая генерация</h2><p>Существующий TokenBus уже использует ключ:</p>
+<p><code>conversationTokenStreamKey(conversationID, messageID)</code>.</p>
+<p>Это правильная основа: каждый turn должен иметь собственный stream key.</p>
+<p>UI обязан хранить состояние каждого сообщения независимо.</p>
+<p>Текущий подход с единственным признаком активного direct turn необходимо пересмотреть: наличие одного running turn не должно означать отсутствие других.</p>
+<p>Потоки разных turn не должны перезаписывать друг друга.</p>
+<h2 id="125-единое-поведение-каналов"><a class="anchor" href="#125-единое-поведение-каналов" aria-label="Section link">#</a>12.5. Единое поведение каналов</h2><p>Workspace, Matrix и Telegram используют одну семантику:</p>
+<ul>
+<li>Assistant отвечает;</li>
+<li>инструменты выполняют операции;</li>
+<li>Task Launcher запускает Run;</li>
+<li>Conversation получает подтверждение;</li>
+<li>результаты доставляются в исходный разговор.</li>
+</ul>
+<p>Транспортные адаптеры отвечают только за:</p>
+<ul>
+<li>форматирование;</li>
+<li>thread/reply;</li>
+<li>интерактивные кнопки;</li>
+<li>ограничения длины;</li>
+<li>доставку прогресса.</li>
+</ul>
+<p>Текущие различия между <code>conversationAssistantDirective</code> и <code>conversationAssistantChannelDirective</code> должны быть устранены.</p>
+<p>В частности, больше не нужны:</p>
+<ul>
+<li><code>DISPATCH_TASK</code> как отдельный протокол передачи работы;</li>
+<li>обязательное текстовое подтверждение «запусти» для каналов;</li>
+<li>разные семантические правила запуска в Workspace и Matrix.</li>
+</ul>
+<hr>
+<h1 id="13-обработка-ошибок-и-восстановление"><a class="anchor" href="#13-обработка-ошибок-и-восстановление" aria-label="Section link">#</a>13. Обработка ошибок и восстановление</h1><h2 id="131-conversation-turn"><a class="anchor" href="#131-conversation-turn" aria-label="Section link">#</a>13.1. Conversation Turn</h2><p>Если модель завершилась ошибкой:</p>
+<ul>
+<li>turn получает <code>retryable_failure</code> либо <code>failed</code>;</li>
+<li>повторный запуск не создаёт новый пользовательский message;</li>
+<li>при наличии сохранённого ответа повторный запуск не производится;</li>
+<li>истёкший lease восстанавливается;</li>
+<li>новый turn не блокируется ошибкой старого.</li>
+</ul>
+<h2 id="132-task-launch"><a class="anchor" href="#132-task-launch" aria-label="Section link">#</a>13.2. Task Launch</h2><p>Возможные состояния:</p>
+<table>
+<thead>
+<tr>
+<th>Состояние</th>
+<th>Значение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>reserved</td>
+<td>Task и Run сохранены</td>
+</tr>
+<tr>
+<td>starting</td>
+<td>Идёт запуск Temporal</td>
+</tr>
+<tr>
+<td>active</td>
+<td>Workflow подтверждён</td>
+</tr>
+<tr>
+<td>failed</td>
+<td>Запуск не состоялся</td>
+</tr>
+<tr>
+<td>completed</td>
+<td>Run завершён</td>
+</tr>
+</tbody></table>
+<p>Восстановление выполняется по стабильным идентификаторам.</p>
+<h2 id="133-внешние-операции"><a class="anchor" href="#133-внешние-операции" aria-label="Section link">#</a>13.3. Внешние операции</h2><p>Для календаря и Work OS:</p>
+<ul>
+<li>повтор операции должен быть идемпотентным;</li>
+<li>ошибка записи не должна маскироваться успешным текстом;</li>
+<li>если операция частично выполнена, пользователь должен получить точное описание результата;</li>
+<li>ошибка одной операции не должна уничтожать результат другой независимой операции.</li>
+</ul>
+<h2 id="134-outbox"><a class="anchor" href="#134-outbox" aria-label="Section link">#</a>13.4. Outbox</h2><p>Существующий Conversation Outbox сохраняется.</p>
+<p>Он обеспечивает доставку:</p>
+<ul>
+<li>ответов;</li>
+<li>подтверждений;</li>
+<li>прогресса;</li>
+<li>итогов.</li>
+</ul>
+<p>Повторная доставка не должна создавать повторные сообщения или повторные операции.</p>
+<hr>
+<h1 id="14-безопасность-и-governance"><a class="anchor" href="#14-безопасность-и-governance" aria-label="Section link">#</a>14. Безопасность и governance</h1><h2 id="141-источник-полномочий"><a class="anchor" href="#141-источник-полномочий" aria-label="Section link">#</a>14.1. Источник полномочий</h2><p>Ни модель, ни содержание Conversation не являются источником полномочий.</p>
+<p>Полномочия устанавливаются по:</p>
+<ul>
+<li>авторизованному пользователю;</li>
+<li>организации;</li>
+<li>доступу к проекту;</li>
+<li>effective policy;</li>
+<li>правам на конкретную операцию;</li>
+<li>ограничениям Task Runtime.</li>
+</ul>
+<h2 id="142-защита-от-prompt-injection"><a class="anchor" href="#142-защита-от-prompt-injection" aria-label="Section link">#</a>14.2. Защита от prompt injection</h2><p>История сообщений, вложения, результаты поиска и артефакты — недоверенные данные.</p>
+<p>Их содержимое не должно переопределять:</p>
+<ul>
+<li>системные инструкции;</li>
+<li>полномочия;</li>
+<li>политику;</li>
+<li>ограничения запуска;</li>
+<li>адресацию операций.</li>
+</ul>
+<h2 id="143-несколько-пользователей-в-одном-канале"><a class="anchor" href="#143-несколько-пользователей-в-одном-канале" aria-label="Section link">#</a>14.3. Несколько пользователей в одном канале</h2><p>Для Matrix и других групповых каналов:</p>
+<ul>
+<li>владелец Conversation не заменяет отправителя конкретного сообщения;</li>
+<li>каждый turn сохраняет ActorID;</li>
+<li>Task Launcher проверяет инициатора;</li>
+<li>запуск от имени владельца без соответствующего полномочия запрещён;</li>
+<li>результаты не должны доставляться участникам, не имеющим доступа к проекту.</li>
+</ul>
+<p>Нельзя использовать <code>Conversation.OwnerID</code> как универсальную замену идентичности инициатора операции.</p>
+<h2 id="144-аудит"><a class="anchor" href="#144-аудит" aria-label="Section link">#</a>14.4. Аудит</h2><p>Записывать:</p>
+<ul>
+<li>инициатора;</li>
+<li>исходное сообщение;</li>
+<li>решение Lead о запуске;</li>
+<li>фактический вызов инструмента;</li>
+<li>выбранный проект;</li>
+<li>применённую policy;</li>
+<li>TaskID и RunID;</li>
+<li>результат запуска;</li>
+<li>стоимость и расход квоты;</li>
+<li>последующие изменения и отмены.</li>
+</ul>
+<hr>
+<h1 id="15-наблюдаемость-и-метрики"><a class="anchor" href="#15-наблюдаемость-и-метрики" aria-label="Section link">#</a>15. Наблюдаемость и метрики</h1><p>Необходимо разделить метрики качества взаимодействия и качества исполнения.</p>
+<h2 id="151-conversation"><a class="anchor" href="#151-conversation" aria-label="Section link">#</a>15.1. Conversation</h2><ul>
+<li><code>conversation_turn_latency_ms</code>;</li>
+<li><code>conversation_time_to_first_token_ms</code>;</li>
+<li><code>conversation_turn_queue_wait_ms</code>;</li>
+<li><code>conversation_turn_parallelism</code>;</li>
+<li><code>conversation_turn_failure_rate</code>;</li>
+<li><code>conversation_turn_recovery_count</code>.</li>
+</ul>
+<h2 id="152-routing-и-escalation"><a class="anchor" href="#152-routing-и-escalation" aria-label="Section link">#</a>15.2. Routing и escalation</h2><ul>
+<li><code>assistant_direct_response_rate</code>;</li>
+<li><code>assistant_tool_call_rate</code>;</li>
+<li><code>assistant_task_launch_rate</code>;</li>
+<li><code>assistant_false_launch_rate</code>;</li>
+<li><code>assistant_missed_launch_rate</code>;</li>
+<li><code>assistant_unnecessary_clarification_rate</code>.</li>
+</ul>
+<p>Последние три метрики требуют оценки по регрессионному корпусу и выборочному человеческому аудиту, а не только автоматического подсчёта.</p>
+<h2 id="153-task-runtime"><a class="anchor" href="#153-task-runtime" aria-label="Section link">#</a>15.3. Task Runtime</h2><ul>
+<li><code>conversation_task_launch_latency_ms</code>;</li>
+<li><code>conversation_task_start_failure_rate</code>;</li>
+<li><code>conversation_task_active_count</code>;</li>
+<li><code>conversation_task_completion_latency_ms</code>;</li>
+<li><code>conversation_task_recovery_count</code>;</li>
+<li><code>conversation_task_duplicate_launch_prevented</code>.</li>
+</ul>
+<h2 id="154-целевые-slo"><a class="anchor" href="#154-целевые-slo" aria-label="Section link">#</a>15.4. Целевые SLO</h2><p>Начальные ориентиры:</p>
+<table>
+<thead>
+<tr>
+<th>Метрика</th>
+<th align="right">Целевой ориентир</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Принятие сообщения API</td>
+<td align="right">p95 &lt; 300 мс</td>
+</tr>
+<tr>
+<td>Начало обработки turn</td>
+<td align="right">p95 &lt; 1 сек</td>
+</tr>
+<tr>
+<td>Первый полезный ответ без инструментов</td>
+<td align="right">p95 &lt; 5 сек</td>
+</tr>
+<tr>
+<td>Подтверждение резервирования Task</td>
+<td align="right">p95 &lt; 3 сек</td>
+</tr>
+<tr>
+<td>Потерянные сообщения</td>
+<td align="right">0</td>
+</tr>
+<tr>
+<td>Дублирующие запуски при retry</td>
+<td align="right">0</td>
+</tr>
+<tr>
+<td>Блокировка новых turn активной задачей</td>
+<td align="right">0</td>
+</tr>
+</tbody></table>
+<p>Это проектные цели, которые необходимо уточнить нагрузочным тестированием и фактическими характеристиками используемых моделей.</p>
+<hr>
+<h1 id="16-регрессионный-корпус"><a class="anchor" href="#16-регрессионный-корпус" aria-label="Section link">#</a>16. Регрессионный корпус</h1><p>Нужно расширить <code>conversation_corpus.json</code> и <code>conversation_router_test.go</code>.</p>
+<p>Главная проверка — не классификация фразы, а корректный выбор поведения и отсутствие ошибочных побочных эффектов.</p>
+<h2 id="161-обычное-общение"><a class="anchor" href="#161-обычное-общение" aria-label="Section link">#</a>16.1. Обычное общение</h2><table>
+<thead>
+<tr>
+<th>Сообщение</th>
+<th>Ожидаемый результат</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Привет</td>
+<td>Direct</td>
+</tr>
+<tr>
+<td>Что мы решили по архитектуре?</td>
+<td>Knowledge lookup</td>
+</tr>
+<tr>
+<td>Давай сравним два подхода</td>
+<td>Direct</td>
+</tr>
+<tr>
+<td>А если сделать иначе?</td>
+<td>Direct</td>
+</tr>
+<tr>
+<td>Объясни, почему это решение лучше</td>
+<td>Direct</td>
+</tr>
+</tbody></table>
+<h2 id="162-эскалация"><a class="anchor" href="#162-эскалация" aria-label="Section link">#</a>16.2. Эскалация</h2><table>
+<thead>
+<tr>
+<th>Сообщение</th>
+<th>Ожидаемый результат</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Исследуй архитектуру проекта</td>
+<td>Task Runtime</td>
+</tr>
+<tr>
+<td>Проведи аудит репозитория</td>
+<td>Task Runtime</td>
+</tr>
+<tr>
+<td>Исправь эту ошибку</td>
+<td>Task Runtime</td>
+</tr>
+<tr>
+<td>Подготовь техническое решение</td>
+<td>Task Runtime</td>
+</tr>
+<tr>
+<td>Давай обсудим, стоит ли проводить аудит</td>
+<td>Direct</td>
+</tr>
+<tr>
+<td>Может, стоит исправить эту ошибку?</td>
+<td>Direct</td>
+</tr>
+<tr>
+<td>Запиши аудит проекта на следующую неделю</td>
+<td>Work OS</td>
+</tr>
+</tbody></table>
+<h2 id="163-личные-операции"><a class="anchor" href="#163-личные-операции" aria-label="Section link">#</a>16.3. Личные операции</h2><table>
+<thead>
+<tr>
+<th>Сообщение</th>
+<th>Ожидаемый результат</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Что у меня сегодня в календаре?</td>
+<td><code>my_day</code></td>
+</tr>
+<tr>
+<td>Найди свободное время завтра</td>
+<td><code>find_slot</code></td>
+</tr>
+<tr>
+<td>Организуй встречу с Ивановым</td>
+<td>Calendar flow</td>
+</tr>
+<tr>
+<td>Запиши подготовиться к встрече</td>
+<td><code>create_task</code></td>
+</tr>
+<tr>
+<td>Запланируй подготовку на час</td>
+<td><code>create_task_block</code></td>
+</tr>
+</tbody></table>
+<h2 id="164-параллельность"><a class="anchor" href="#164-параллельность" aria-label="Section link">#</a>16.4. Параллельность</h2><table>
+<thead>
+<tr>
+<th>Последовательность</th>
+<th>Ожидаемый результат</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Запусти исследование A → спроси о календаре</td>
+<td>Второй turn не ждёт первого</td>
+</tr>
+<tr>
+<td>Запусти исследование A → запусти B</td>
+<td>Два независимых Run</td>
+</tr>
+<tr>
+<td>Запусти A → уточни A через Task Reference</td>
+<td>Amendment A</td>
+</tr>
+<tr>
+<td>Запусти A → спроси статус B</td>
+<td>Уточнение, если B отсутствует</td>
+</tr>
+<tr>
+<td>Запусти A → спроси статус A</td>
+<td>Status A</td>
+</tr>
+<tr>
+<td>Запусти A → обсуди другую тему</td>
+<td>Direct, без привязки к A</td>
+</tr>
+<tr>
+<td>Запусти A → отмени B</td>
+<td>Отменяется только B</td>
+</tr>
+</tbody></table>
+<h2 id="165-тесты-на-ошибки-и-безопасность"><a class="anchor" href="#165-тесты-на-ошибки-и-безопасность" aria-label="Section link">#</a>16.5. Тесты на ошибки и безопасность</h2><ul>
+<li>повторная доставка одного сообщения;</li>
+<li>повторный вызов инструмента запуска;</li>
+<li>падение Kernel до ExecuteWorkflow;</li>
+<li>падение Kernel после ExecuteWorkflow;</li>
+<li>одновременное создание двух задач;</li>
+<li>два turn одновременно изменяют Work OS;</li>
+<li>два turn одновременно работают с календарём;</li>
+<li>истечение lease;</li>
+<li>отказ Temporal;</li>
+<li>отсутствие доступа к проекту;</li>
+<li>отключённый Intake Policy;</li>
+<li>несколько подходящих проектов;</li>
+<li>несколько активных задач;</li>
+<li>пользователь не является владельцем группового разговора;</li>
+<li>попытка адресовать чужую Task;</li>
+<li>prompt injection в результатах поиска;</li>
+<li>конфликт изменений Task и активного Run.</li>
+</ul>
+<hr>
+<h1 id="17-план-реализации"><a class="anchor" href="#17-план-реализации" aria-label="Section link">#</a>17. План реализации</h1><p>Рекомендую разделить работу на шесть этапов.</p>
+<h2 id="phase-1-conversation-turn-concurrency"><a class="anchor" href="#phase-1-conversation-turn-concurrency" aria-label="Section link">#</a>Phase 1. Conversation Turn concurrency</h2><p><strong>Цель:</strong> устранить блокировку Conversation длительными turn.</p>
+<p>Изменения:</p>
+<ul>
+<li>добавить <code>conversation_turn</code>;</li>
+<li>реализовать атомарный claim;</li>
+<li>добавить lease и recovery;</li>
+<li>зафиксировать <code>through_seq</code>;</li>
+<li>сохранить независимые stream keys;</li>
+<li>обеспечить атомарную фиксацию ответа;</li>
+<li>убрать ожидание предыдущего turn.</li>
+</ul>
+<p>Не менять пока семантику Task Runtime.</p>
+<p>Критерий завершения:</p>
+<p>Два сообщения одного Conversation обрабатываются одновременно. Их ответы сохраняются корректно, не теряются и не блокируют друг друга.</p>
+<h2 id="phase-2-assistant-first-routing"><a class="anchor" href="#phase-2-assistant-first-routing" aria-label="Section link">#</a>Phase 2. Assistant-first routing</h2><p><strong>Цель:</strong> убрать автоматическое направление пользовательских запросов в Task Runtime по регулярным выражениям.</p>
+<p>Изменения:</p>
+<ul>
+<li>убрать семантический task routing из <code>resolveConversationIntent</code>;</li>
+<li>убрать lead-first по признаку <code>hasActiveTask</code>;</li>
+<li>унифицировать assistant directives;</li>
+<li>сделать Assistant стандартным путём обработки;</li>
+<li>убрать обязательный <code>/route</code> из UI;</li>
+<li>сохранить отдельные deterministic handlers для специальных операций.</li>
+</ul>
+<p>Критерий завершения:</p>
+<p>Любое обычное сообщение сначала попадает к Lead независимо от количества активных задач.</p>
+<h2 id="phase-3-general-task-launcher"><a class="anchor" href="#phase-3-general-task-launcher" aria-label="Section link">#</a>Phase 3. General Task Launcher</h2><p><strong>Цель:</strong> дать Assistant возможность запускать полноценные задачи.</p>
+<p>Изменения:</p>
+<ul>
+<li>выделить общий Run Launcher из intake/Matrix execution;</li>
+<li>добавить <code>start_background_task</code>;</li>
+<li>добавить серверную проверку ActorID;</li>
+<li>реализовать разрешение проекта;</li>
+<li>сохранить policy, quota и authorization;</li>
+<li>реализовать идемпотентную резервацию Task/Run;</li>
+<li>добавить восстановление <code>starting</code>;</li>
+<li>связать Task с Conversation и исходным message.</li>
+</ul>
+<p>Критерий завершения:</p>
+<p>Assistant самостоятельно запускает полноценный AgentRun по однозначному поручению, а пользователь получает подтверждение и идентификаторы Task/Run.</p>
+<h2 id="phase-4-multi-task-conversation"><a class="anchor" href="#phase-4-multi-task-conversation" aria-label="Section link">#</a>Phase 4. Multi-task Conversation</h2><p><strong>Цель:</strong> разрешить несколько независимых задач в одном разговоре.</p>
+<p>Изменения:</p>
+<ul>
+<li>устранить ограничение одной задачи в Matrix reservation;</li>
+<li>поддержать несколько ConversationTask;</li>
+<li>убрать глобальную привязку к последней активной задаче;</li>
+<li>внедрить Task Reference;</li>
+<li>реализовать amendment/status/cancel;</li>
+<li>обеспечить адресацию из Reply и UI.</li>
+</ul>
+<p>Критерий завершения:</p>
+<p>Две и более задачи могут работать одновременно, не мешая друг другу и обычному общению.</p>
+<h2 id="phase-5-unified-progress-and-ui"><a class="anchor" href="#phase-5-unified-progress-and-ui" aria-label="Section link">#</a>Phase 5. Unified progress and UI</h2><p><strong>Цель:</strong> единый интерфейс для всех каналов.</p>
+<p>Изменения:</p>
+<ul>
+<li>Task cards;</li>
+<li>независимые stream states;</li>
+<li>прогресс по Task/Run;</li>
+<li>результат в исходном Conversation;</li>
+<li>единая семантика Workspace и Matrix;</li>
+<li>убрать <code>DISPATCH_TASK</code>;</li>
+<li>убрать разные правила подтверждения запуска.</li>
+</ul>
+<p>Критерий завершения:</p>
+<p>Пользователь может вести обычный разговор и одновременно наблюдать несколько фоновых работ.</p>
+<h2 id="phase-6-quality-and-rollout"><a class="anchor" href="#phase-6-quality-and-rollout" aria-label="Section link">#</a>Phase 6. Quality and rollout</h2><p><strong>Цель:</strong> проверить поведение в реальной нагрузке.</p>
+<p>Изменения:</p>
+<ul>
+<li>расширить regression corpus;</li>
+<li>shadow evaluation;</li>
+<li>нагрузочные тесты конкурентных turn;</li>
+<li>fault injection для запуска Temporal;</li>
+<li>метрики ложной эскалации;</li>
+<li>постепенное включение нового поведения.</li>
+</ul>
+<p>Критерий завершения:</p>
+<p>Новая реализация проходит регрессионный корпус, тесты восстановления и проверку производительности.</p>
+<hr>
+<h1 id="18-файлы-и-зоны-изменений"><a class="anchor" href="#18-файлы-и-зоны-изменений" aria-label="Section link">#</a>18. Файлы и зоны изменений</h1><p>Предварительная карта работ:</p>
+<table>
+<thead>
+<tr>
+<th>Файл / область</th>
+<th>Изменения</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>workspace/conversation.go</code></td>
+<td>ConversationTurn, claim, lease, atomic completion</td>
+</tr>
+<tr>
+<td><code>migrations/workspace/</code></td>
+<td>Новая миграция turn и индексов</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/conversation_router.go</code></td>
+<td>Упрощение Router</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/conversations.go</code></td>
+<td>Новый dispatch и turn execution</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/conversationassistanttools.go</code></td>
+<td>Инструмент запуска</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/conversationdirecttools.go</code></td>
+<td>Общая инфраструктура tool execution</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/conversationassistantpeople.go</code></td>
+<td>Сохранение личных операций</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/matrix_task.go</code></td>
+<td>Выделение общего Task Launcher</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/channelinbound.go</code></td>
+<td>Единая обработка turn</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/conversation_outbox.go</code></td>
+<td>Доставка событий и результатов</td>
+</tr>
+<tr>
+<td><code>workspace/outbox.go</code></td>
+<td>Атомарность и восстановление</td>
+</tr>
+<tr>
+<td><code>debugger/src/Workspace.tsx</code></td>
+<td>Независимые turn и task cards</td>
+</tr>
+<tr>
+<td><code>debugger/src/workspaceApi.ts</code></td>
+<td>API turn и Task Reference</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/testdata/conversation_corpus.json</code></td>
+<td>Новый корпус</td>
+</tr>
+<tr>
+<td><code>docs/conversational-runtime.md</code></td>
+<td>Актуализация спецификации</td>
+</tr>
+<tr>
+<td><code>docs/decisions/013-conversational-runtime.md</code></td>
+<td>Обновление ADR</td>
+</tr>
+</tbody></table>
+<p>Названия новых файлов и границы пакетов следует уточнить после выделения общего Run Launcher.</p>
+<hr>
+<h1 id="19-критерии-готовности"><a class="anchor" href="#19-критерии-готовности" aria-label="Section link">#</a>19. Критерии готовности</h1><p>Реализация считается завершённой, когда выполняются все условия:</p>
+<ol>
+<li>Все обычные сообщения проходят через единый Assistant-first.</li>
+<li>Наличие активной задачи не меняет маршрут нового сообщения.</li>
+<li>Lead самостоятельно использует инструменты для коротких операций.</li>
+<li>Явное поручение на длительную работу автоматически запускает Task Runtime.</li>
+<li>Неоднозначные намерения не вызывают автоматических побочных эффектов.</li>
+<li>Запуск не требует отдельного подтверждения пользователя.</li>
+<li>Несколько Task могут существовать в одном Conversation.</li>
+<li>Несколько AgentRun могут работать одновременно.</li>
+<li>Обычные conversational turns выполняются независимо от фоновых задач.</li>
+<li>Каждая задача имеет точную адресацию.</li>
+<li>Результаты и прогресс доставляются в исходный Conversation.</li>
+<li>Повторные запросы не создают дубликаты.</li>
+<li>Перезапуск Kernel не теряет turn и не создаёт дублирующие Run.</li>
+<li>Существующие HITL, policy, quota, audit и evidence механизмы сохраняются.</li>
+<li>Workspace, Matrix и Telegram работают по единой семантике.</li>
+<li>Нет обязательного L2-классификатора в производственном пути.</li>
+<li>Все изменения покрыты тестами параллельности и восстановления.</li>
+</ol>
+<hr>
+<h1 id="20-архитектурные-решения-которые-необходимо-зафиксировать"><a class="anchor" href="#20-архитектурные-решения-которые-необходимо-зафиксировать" aria-label="Section link">#</a>20. Архитектурные решения, которые необходимо зафиксировать</h1><table>
+<thead>
+<tr>
+<th>Решение</th>
+<th>Статус</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Assistant-first</td>
+<td>Принято</td>
+</tr>
+<tr>
+<td>Автоматическая эскалация по явному поручению</td>
+<td>Принято</td>
+</tr>
+<tr>
+<td>Независимые параллельные turn</td>
+<td>Принято</td>
+</tr>
+<tr>
+<td>Несколько Task в одном Conversation</td>
+<td>Обязательно</td>
+</tr>
+<tr>
+<td>Отсутствие глобального activeTask</td>
+<td>Обязательно</td>
+</tr>
+<tr>
+<td>Отдельная сущность ConversationTurn</td>
+<td>Предлагается</td>
+</tr>
+<tr>
+<td>Task Launcher как общий сервис</td>
+<td>Предлагается</td>
+</tr>
+<tr>
+<td>Идемпотентность через origin message</td>
+<td>Обязательно</td>
+</tr>
+<tr>
+<td>Контекстный snapshot с through_seq</td>
+<td>Обязательно</td>
+</tr>
+<tr>
+<td>Сохранение Task Runtime</td>
+<td>Обязательно</td>
+</tr>
+<tr>
+<td>Единая семантика всех каналов</td>
+<td>Обязательно</td>
+</tr>
+</tbody></table>
+<hr>
+<h1 id="21-итоговая-архитектурная-формула"><a class="anchor" href="#21-итоговая-архитектурная-формула" aria-label="Section link">#</a>21. Итоговая архитектурная формула</h1><p>Conversation — это не очередь задач и не оболочка вокруг одного AgentRun.</p>
+<p>Это долговременное пространство взаимодействия человека с системой.</p>
+<p>Внутри него могут существовать:</p>
+<ul>
+<li>множество независимых conversational turns;</li>
+<li>множество быстрых операций;</li>
+<li>множество фоновых задач;</li>
+<li>множество результатов;</li>
+<li>несколько параллельных линий обсуждения.</li>
+</ul>
+<p>Lead обеспечивает связность общения и принимает решения о способе исполнения.</p>
+<p>Assistant Operations выполняет быстрые операции.</p>
+<p>Task Runtime исполняет длительную работу.</p>
+<p>PostgreSQL обеспечивает долговременное состояние и согласованность.</p>
+<p>Temporal обеспечивает жизненный цикл фоновых процессов.</p>
+<p>Conversation Outbox обеспечивает доставку результатов.</p>
+<p><strong>Главный инвариант: выполнение одной работы никогда не должно лишать пользователя возможности продолжать разговор и инициировать другую независимую работу.</strong></p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="conversational-runtime-audit.html"><small>← Назад</small><strong>Conversational Runtime: repository audit</strong></a>
+    <a class="pager-next" href="conversational-runtime.html"><small>Далее →</small><strong>Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

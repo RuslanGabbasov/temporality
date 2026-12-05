@@ -195,7 +195,7 @@ func TestAssistantPeopleToolsRideTheAssistantTier(t *testing.T) {
 	// Ассистентский тир без активити: find_slot есть, notify_human нет (некуда
 	// доставлять), без проекта — projectless knowledge_search добавляется
 	// только с activities.
-	tools := buildConversationAssistantTools(nil, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "")
+	tools := buildConversationAssistantTools(nil, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "", workspace.ConversationMessage{}, nil)
 	var names []string
 	for _, tool := range tools {
 		names = append(names, tool.def.Name)
@@ -207,7 +207,7 @@ func TestAssistantPeopleToolsRideTheAssistantTier(t *testing.T) {
 	require.NotContains(t, names, "notify_human")
 
 	// С activities — notify_human доставляет через Activities.NotifyChannel.
-	tools = buildConversationAssistantTools(&kernelagent.Activities{}, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "")
+	tools = buildConversationAssistantTools(&kernelagent.Activities{}, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "", workspace.ConversationMessage{}, nil)
 	names = names[:0]
 	for _, tool := range tools {
 		names = append(names, tool.def.Name)

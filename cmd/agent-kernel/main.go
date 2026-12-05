@@ -3398,12 +3398,15 @@ func main() {
 	RegisterConversationTaskRoutes(mux, gate, ws)
 	// Normalized durable conversation/message API (conversational-runtime Phase 2).
 	// Директивы режима (прямой ответ vs ассистентский ход) runConversationTurn
-	// выбирает сам — замыкание остаётся без пометок; протокол DISPATCH_TASK
-	// (маркер вырезается dispatcher'ом в метаданные ответа, UI показывает
-	// кнопку «Отправить как задачу») тоже живёт внутри хода.
+	// выбирает сам — замыкание остаётся без пометок; запуск работы живёт в
+	// start_background_task ассистентского хода (маркер DISPATCH_TASK
+	// упразднён, docs/conversational-runtime-refactoring.md §12.5).
 	webTurns := RegisterConversationRoutes(mux, gate, ws, log, activities.Tokens, func(turnCtx context.Context, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string) (string, error) {
 		return runConversationTurn(turnCtx, activities, ws, conversation, history, tokenKey)
 	})
+	// turn.* lifecycle events (§10.2) through the durable outbox — the
+	// observability projection of conversational execution (§15).
+	webTurns.events = events
 	// Presentation Engine (docs/presentation-engine.md §9–§15): structured
 	// agent documents — create/update/lifecycle, static rendering (SVG/PNG/
 	// text/pdf), channel adaptation preview, the IR JSON Schema, the channel
@@ -8676,6 +8679,7 @@ func main() {
 	convLauncher := &conversationTaskLauncher{
 		log: log, ws: ws, activities: activities, temporal: temporalClient,
 		taskQueue: taskQueue, sourceID: activities.SourceID, costPrices: costPrices, quotas: quotas,
+		events: events,
 	}
 	conversationLaunchRegistry.Store(convLauncher)
 	go func() {

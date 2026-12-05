@@ -579,56 +579,15 @@ func TestConversationAPIReturnsForbiddenForAnotherOwner(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, response.StatusCode)
 }
 
-// TestCutDispatchTask — контракт парсера эскалации: маркер в конце ответа
-// уходит из видимого текста, постановка (включая перенесённые на следующие
-// строки хвосты) возвращается целиком; без маркера ответ не меняется.
-func TestCutDispatchTask(t *testing.T) {
-	visible, statement := cutDispatchTask("Короткий ответ.\nDISPATCH_TASK: Проверить прокси dev1")
-	require.Equal(t, "Короткий ответ.", visible)
-	require.Equal(t, "Проверить прокси dev1", statement)
-
-	visible, statement = cutDispatchTask("Ответ\nDISPATCH_TASK:\nсделать X\nсделать Y")
-	require.Equal(t, "Ответ", visible)
-	require.Equal(t, "сделать X\nсделать Y", statement)
-
-	visible, statement = cutDispatchTask("Простой ответ без маркера")
-	require.Equal(t, "Простой ответ без маркера", visible)
-	require.Equal(t, "", statement)
-
-	visible, statement = cutDispatchTask("  Ответ с пробелами  ")
-	require.Equal(t, "Ответ с пробелами", visible)
-	require.Equal(t, "", statement)
-
-	// Markdown-варианты и регистр: модель украшает строку маркера или пишет
-	// его строчными — кнопка диспетча всё равно должна родиться.
-	for _, line := range []string{
-		"**DISPATCH_TASK:** Проверить прокси dev1",
-		"**DISPATCH_TASK**: Проверить прокси dev1",
-		"`DISPATCH_TASK:` Проверить прокси dev1",
-		"dispatch_task: Проверить прокси dev1",
-		"> DISPATCH_TASK: Проверить прокси dev1",
-		"DISPATCH_TASK:  Проверить прокси dev1",
-	} {
-		visible, statement = cutDispatchTask("Короткий ответ.\n"+line)
-		require.Equal(t, "Короткий ответ.", visible, line)
-		require.Equal(t, "Проверить прокси dev1", statement, line)
-	}
-
-	// Упоминание маркера в прозе — не маркер: ответ не трогаем.
-	visible, statement = cutDispatchTask("Строка DISPATCH_TASK без постановки — это просто текст.")
-	require.Equal(t, "Строка DISPATCH_TASK без постановки — это просто текст.", visible)
-	require.Equal(t, "", statement)
-}
-
-// TestWebTurnStripsDispatchTaskMarkerIntoMetadata: маркер DISPATCH_TASK в
-// хвосте прямого веб-ответа не доезжает до пользователя — видимый текст без
-// маркера, постановка в метаданных ответа (UI по ней рисует кнопку
-// «Отправить как задачу»).
-func TestWebTurnStripsDispatchTaskMarkerIntoMetadata(t *testing.T) {
+// TestWebTurnAnswerLandsVerbatim: с упразднением маркера DISPATCH_TASK
+// (docs/conversational-runtime-refactoring.md §12.5) ответ сохраняется как
+// есть — без вырезания строк и без метаданных диспетча. Старые сообщения с
+// dispatch_task остаются в истории, новые их не создают.
+func TestWebTurnAnswerLandsVerbatim(t *testing.T) {
 	store := newMemoryConversationStore()
 	server := newConversationServer(t, store, func(_ context.Context, _ workspace.Conversation, history []workspace.ConversationMessage, _ string) (string, error) {
 		require.Len(t, history, 1)
-		return "Короткий ответ без инструментов.\n\nDISPATCH_TASK: Проверить прокси dev1 и пробросить admin-media маршруты", nil
+		return "Короткий ответ без инструментов.", nil
 	})
 	defer server.Close()
 
@@ -657,21 +616,19 @@ func TestWebTurnStripsDispatchTaskMarkerIntoMetadata(t *testing.T) {
 			if candidate.ParentMessageID != "msg-dt" || candidate.SenderType != "agent" {
 				continue
 			}
-			text := conversationMessageText(candidate.Content)
-			if strings.Contains(text, "DISPATCH_TASK") {
-				t.Logf("the marker leaked into the visible answer: %q", text)
+			if candidate.Status != "completed" {
 				return false
 			}
-			if candidate.Status != "completed" || text != "Короткий ответ без инструментов." {
+			if conversationMessageText(candidate.Content) != "Короткий ответ без инструментов." {
+				t.Logf("the answer was rewritten in transit: %q", conversationMessageText(candidate.Content))
 				return false
 			}
-			var metadata webTurnResponseMetadata
-			if unmarshalErr := json.Unmarshal(candidate.Metadata, &metadata); unmarshalErr != nil {
-				t.Logf("response metadata is not a webTurnResponseMetadata: %v", unmarshalErr)
+			if len(candidate.Metadata) > 0 && string(candidate.Metadata) != "null" && string(candidate.Metadata) != "{}" {
+				t.Logf("no dispatch metadata on new answers: %s", candidate.Metadata)
 				return false
 			}
-			return metadata.DispatchTask == "Проверить прокси dev1 и пробросить admin-media маршруты"
+			return true
 		}
 		return false
-	}, 5*time.Second, 20*time.Millisecond, "the answer must land stripped, with the statement in metadata")
+	}, 5*time.Second, 20*time.Millisecond, "the answer must land verbatim, without dispatch metadata")
 }

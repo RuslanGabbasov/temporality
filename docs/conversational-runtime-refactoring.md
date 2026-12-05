@@ -2,7 +2,7 @@
 ## Assistant-first execution, autonomous escalation and parallel conversations
 
 **Статус:** Technical Design / In progress
-**Реализация:** Phase 1 (Conversation Turn concurrency) и Phase 2 (Assistant-first routing) — реализованы и покрыты тестами; Phase 3–6 — в работе.
+**Реализация:** Phase 1 (Conversation Turn concurrency), Phase 2 (Assistant-first routing), Phase 3 (General Task Launcher), Phase 4 (Multi-task Conversation) и Phase 5 (Unified progress and UI) — реализованы и покрыты тестами. Phase 6 (Quality and rollout): расширенный регрессионный корпус (категории §16), shadow evaluation маршрутизации, нагрузочный тест конкурентных turn (fan-out), fault injection восстановления запуска (RedriveStarting: окно сбоя, AlreadyStarted, повтор и терминальный `failed` — live), жизненные события §10.2 через durable outbox. В эксплуатации остаются: выборочный человеческий аудит ложной эскалации (§15.2) и постепенное включение через shadow-режим.
 **Проект:** Temporality  
 **Область:** Conversational Runtime, Assistant Operations, Task Runtime integration  
 **Архитектурный принцип:** One conversation, multiple independent execution contexts.

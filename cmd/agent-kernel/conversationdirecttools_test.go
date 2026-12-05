@@ -91,12 +91,11 @@ func TestDirectToolsRoundCapForcesFinalAnswer(t *testing.T) {
 	require.Equal(t, directToolBudgetNudge, final.Messages[len(final.Messages)-1].Content)
 }
 
-// TestDirectToolsBudgetNudgeCarriesDispatchReminder: on web turns the budget
-// nudge must repeat the DISPATCH_TASK contract — under «answer now» pressure
-// the model promised the button in prose and dropped the marker line, leaving
-// the user with no button (инцидент 2026-12-04). Channel turns (reminder "")
-// keep the plain nudge — their deliveries never cut the marker.
-func TestDirectToolsBudgetNudgeCarriesDispatchReminder(t *testing.T) {
+// TestDirectToolsBudgetNudge: the budget nudge closes the tool phase with a
+// demand to answer from what was gathered. The DISPATCH_TASK marker and its
+// reminder are retired (docs/conversational-runtime-refactoring.md §12.5) —
+// launching work lives in start_background_task, not in marker lines.
+func TestDirectToolsBudgetNudge(t *testing.T) {
 	deps := directToolDeps{
 		taskStatus: func(context.Context) (string, error) { return "no tasks", nil },
 	}
@@ -112,13 +111,13 @@ func TestDirectToolsBudgetNudgeCarriesDispatchReminder(t *testing.T) {
 		final := (*requests)[2]
 		return final.Messages[len(final.Messages)-1]
 	}
-	web := run(directToolDispatchReminder)
-	require.Equal(t, "user", web.Role)
-	require.Equal(t, directToolBudgetNudge+directToolDispatchReminder, web.Content)
-	require.Contains(t, web.Content, "DISPATCH_TASK")
+	plain := run("")
+	require.Equal(t, "user", plain.Role)
+	require.Equal(t, directToolBudgetNudge, plain.Content)
+	require.NotContains(t, plain.Content, "DISPATCH_TASK")
 
-	channel := run("")
-	require.Equal(t, directToolBudgetNudge, channel.Content)
+	withSuffix := run(". Ответь по-русски.")
+	require.Equal(t, directToolBudgetNudge+". Ответь по-русски.", withSuffix.Content)
 }
 
 // TestAssistantLimitsFinishLookupThenWrite: ассистентская цепочка
@@ -158,7 +157,7 @@ func TestAssistantLimitsFinishLookupThenWrite(t *testing.T) {
 }
 
 func TestAssistantToolPromptLineCompletesInTurn(t *testing.T) {
-	tools := buildConversationAssistantTools(nil, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "")
+	tools := buildConversationAssistantTools(nil, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "", workspace.ConversationMessage{}, nil)
 	line := assistantToolPromptLine(tools)
 	require.Contains(t, line, "create_task")
 	require.Contains(t, line, "IN THIS TURN", "the line must counter the halfway stop: «бронь — следующим ходом»")

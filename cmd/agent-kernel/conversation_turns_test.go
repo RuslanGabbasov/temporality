@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -91,6 +92,69 @@ func TestConversationTurnsRunConcurrently(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, workspace.TurnCompleted, turn.Status)
 		require.Equal(t, 1, turn.Attempt)
+	}
+}
+
+// Phase 6 load check (§16.4 «Параллельность»): fan out N=6 turns of ONE
+// conversation — every turn must be in flight before any of them completes,
+// and all six answers must land under their own messages without loss or a
+// second run. The old conversation-wide lock serialized this fan-out.
+func TestConversationTurnsFanOut(t *testing.T) {
+	const fan = 6
+	store := newMemoryConversationStore()
+	ids := make([]string, fan)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("q-%d", i+1)
+	}
+	conv := seedTurnConversation(t, store, "conv-fan", ids...)
+	messages := make([]workspace.ConversationMessage, fan)
+	for i, id := range ids {
+		message, err := store.GetConversationMessage(context.Background(), "conv-fan", id)
+		require.NoError(t, err)
+		messages[i] = message
+	}
+
+	started := make(chan string, fan)
+	release := make(chan struct{})
+	dispatcher := &webTurnDispatcher{store: store, log: slog.Default(), turn: func(_ context.Context, _ workspace.Conversation, _ []workspace.ConversationMessage, tokenKey string) (string, error) {
+		started <- tokenKey
+		<-release
+		return "ответ готов", nil
+	}}
+	for _, message := range messages {
+		go dispatcher.runTurn(conv, message)
+	}
+
+	seen := make(map[string]bool, fan)
+	for i := 0; i < fan; i++ {
+		select {
+		case key := <-started:
+			seen[key] = true
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of %d turns started before the first completed — turns are serialized again (%v)", len(seen), fan, seen)
+		}
+	}
+	require.Len(t, seen, fan, "each turn runs on its own token stream")
+	close(release)
+
+	require.Eventually(t, func() bool {
+		for _, id := range ids {
+			message, err := store.GetConversationMessage(context.Background(), "conv-fan", id)
+			if err != nil || message.Status != "completed" {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, 10*time.Millisecond, "all %d answers must commit", fan)
+
+	for _, id := range ids {
+		response, found := findWebTurnResponse(context.Background(), store, "conv-fan", id)
+		require.True(t, found, "response of %s", id)
+		require.Equal(t, id, response.ParentMessageID)
+		turn, err := store.GetConversationTurnByMessage(context.Background(), "conv-fan", id)
+		require.NoError(t, err)
+		require.Equal(t, workspace.TurnCompleted, turn.Status)
+		require.Equal(t, 1, turn.Attempt, "turn of %s must run exactly once", id)
 	}
 }
 

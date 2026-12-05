@@ -119,14 +119,14 @@ describe('recoverDirectAnswers', () => {
     expect(restored.map(m => m.id)).toEqual(['client-id', 'answer-id'])
   })
 
-  it('surfaces the DISPATCH_TASK statement from response metadata as the dispatch card', () => {
-    const withSuggestion = [...durable, { id: 'answer-2', parent_message_id: 'server-id', sequence: 3, sender_type: 'agent', source: 'workspace_chat_response', status: 'persisted', content: { text: 'Нужна настоящая работа.' }, created_at: '2026-12-01T10:02:00Z', metadata: { dispatch_task: 'Проверить прокси dev1' } }]
-    const restored = recoverDirectAnswers([user], withSuggestion)
+  it('lands the durable answer as plain content — the dispatch card is retired', () => {
+    const withMetadata = [...durable, { id: 'answer-2', parent_message_id: 'server-id', sequence: 3, sender_type: 'agent', source: 'workspace_chat_response', status: 'persisted', content: { text: 'Нужна настоящая работа.' }, created_at: '2026-12-01T10:02:00Z', metadata: { dispatch_task: 'Проверить прокси dev1' } }]
+    const restored = recoverDirectAnswers([user], withMetadata)
     const answered = restored.find(m => m.id === 'answer-2')
-    expect(answered?.dispatchTask).toBe('Проверить прокси dev1')
-    // Ответ без метаданных не получает карточки.
-    const plain = recoverDirectAnswers([user], durable)
-    expect(plain.find(m => m.id === 'answer-id')?.dispatchTask).toBeUndefined()
+    expect(answered?.content).toBe('Нужна настоящая работа.')
+    // Legacy dispatch metadata never becomes a card (§12.5) — the Lead
+    // launches work itself through start_background_task.
+    expect(answered && 'dispatchTask' in answered).toBe(false)
   })
 
   it('keeps task runs, local messages and unrelated responses intact', () => {
@@ -402,58 +402,44 @@ describe('presentationFromContent', () => {
 
 describe('planConversationHeal', () => {
   // A tab switched away mid-dispatch: the run + its conversation-task link
-  // landed on the server, the restored copy kept the frozen card and no bubble.
+  // landed on the server, the restored copy has no bubble. The heal mounts
+  // the missing bubble after the origin question — the DISPATCH_TASK card is
+  // retired (§12.5), so there is no card to clear or to mount after.
   const transcript = [
     { id: 'q1', role: 'user' },
-    { id: 'r1', role: 'assistant', dispatchTask: 'Собери отчёт' },
+    { id: 'r1', role: 'assistant' },
   ]
 
-  it('mounts the missing running run after the card and clears that card', () => {
+  it('mounts the missing running run after the origin question', () => {
     const plan = planConversationHeal(transcript, [
       { task_id: 't1', run_id: 'run-1', status: 'active', origin_message_id: 'q1' },
     ])
-    expect(plan.mount).toEqual([{ runId: 'run-1', afterMessageId: 'r1' }])
-    expect(plan.clearCards).toEqual(['r1'])
+    expect(plan.mount).toEqual([{ runId: 'run-1', afterMessageId: 'q1' }])
   })
 
   it('skips runs whose bubble already exists and terminal runs entirely', () => {
     const healed = [
       { id: 'q1', role: 'user' },
-      { id: 'r1', role: 'assistant', dispatchTask: 'Собери отчёт' },
       { id: 'b1', role: 'assistant', runId: 'run-1' },
     ]
     const live = planConversationHeal(healed, [
       { task_id: 't1', run_id: 'run-1', status: 'active', origin_message_id: 'q1' },
     ])
     expect(live.mount).toEqual([])
-    expect(live.clearCards).toEqual(['r1'])
     const done = planConversationHeal(transcript, [
       { task_id: 't1', run_id: 'run-1', status: 'completed', origin_message_id: 'q1' },
     ])
     expect(done.mount).toEqual([])
-    expect(done.clearCards).toEqual(['r1'])
   })
 
-  it('starts or active statuses both mount; unknown origins append without card clearing', () => {
+  it('starting mounts too; unknown origins append at the end', () => {
     const starting = planConversationHeal(transcript, [
       { task_id: 't1', run_id: 'run-1', status: 'starting', origin_message_id: 'q1' },
     ])
-    expect(starting.mount).toEqual([{ runId: 'run-1', afterMessageId: 'r1' }])
-    // launchRun links the same origin without a card on the reply — the plain
-    // send's lost response heals too, with nothing to clear.
-    const plainSend = [
-      { id: 'q1', role: 'user' },
-      { id: 'r1', role: 'assistant', runId: 'run-9' },
-    ]
-    const plan = planConversationHeal(plainSend, [
-      { task_id: 't2', run_id: 'run-2', status: 'active', origin_message_id: 'q1' },
-    ])
-    expect(plan.mount).toEqual([{ runId: 'run-2', afterMessageId: 'r1' }])
-    expect(plan.clearCards).toEqual([])
+    expect(starting.mount).toEqual([{ runId: 'run-1', afterMessageId: 'q1' }])
     const orphan = planConversationHeal(transcript, [
       { task_id: 't3', run_id: 'run-3', status: 'active' },
     ])
     expect(orphan.mount).toEqual([{ runId: 'run-3', afterMessageId: undefined }])
-    expect(orphan.clearCards).toEqual([])
   })
 })
