@@ -787,13 +787,18 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile }:
       ) : (
         <>
           {question.options.length > 0 && (
-            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+            // Options wrap INSIDE their button and never exceed the balloon:
+            // ask_human options are full sentences («Готовлю инструкцию…»),
+            // a nowrap chip stretched past the bubble border (incident
+            // 2026-12-05). Long tokens (URLs, ids) break too — the option is
+            // a choice, its details must stay readable.
+            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.5rem', maxWidth: '100%' }}>
               {question.options.map((option) => (
                 <button
                   key={option}
                   disabled={busy || locked}
                   onClick={() => onAnswer(option, true)}
-                  style={{ background: 'var(--tm-elevated)', border: '1px solid var(--tm-teal)', borderRadius: '4px', color: 'var(--tm-teal)', cursor: 'pointer', fontSize: '0.75rem', padding: '0.2rem 0.6rem', whiteSpace: 'nowrap' }}
+                  style={{ background: 'var(--tm-elevated)', border: '1px solid var(--tm-teal)', borderRadius: '4px', color: 'var(--tm-teal)', cursor: 'pointer', fontSize: '0.75rem', padding: '0.3rem 0.6rem', textAlign: 'left', whiteSpace: 'normal', overflowWrap: 'anywhere', flex: '0 1 auto', minWidth: 0, maxWidth: '100%' }}
                   title={option}
                 >{option}</button>
               ))}
