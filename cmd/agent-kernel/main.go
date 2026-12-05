@@ -3396,6 +3396,9 @@ func main() {
 	// §11.3/§11.4): task detail, amendment and cancellation inside one
 	// conversation — Task References over multi-task talks.
 	RegisterConversationTaskRoutes(mux, gate, ws)
+	// Router shadow dashboard (docs/conversational-runtime.md §23): the
+	// admin-readable agreement surface of the intake→runtime migration.
+	RegisterRouterShadowRoutes(mux, gate, ws)
 	// Normalized durable conversation/message API (conversational-runtime Phase 2).
 	// Директивы режима (прямой ответ vs ассистентский ход) runConversationTurn
 	// выбирает сам — замыкание остаётся без пометок; запуск работы живёт в
