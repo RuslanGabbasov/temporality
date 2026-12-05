@@ -111,6 +111,13 @@ func conversationLaunchIDs(conversationID, originMessageID string) (taskID, runI
 	return taskID, taskID + "-run"
 }
 
+// matrixContinuationRunID derives the identity of an amendment follow-up
+// (docs/conversational-runtime-refactoring.md §7.4): one owner message → one
+// continuation run on the same task, replays collide on the same id.
+func matrixContinuationRunID(taskID, messageID string) string {
+	return taskID + "-run-" + stableConversationKey(messageID)
+}
+
 // StartBackgroundTask runs the launch sequence of §6.2: validate the
 // initiating message → resolve the project → check policy and quota →
 // reserve Task + Run + ConversationTask ('starting') → ExecuteWorkflow with a

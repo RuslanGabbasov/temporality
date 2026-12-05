@@ -721,46 +721,6 @@ const (
 	sagaAutoAttachMargin = 0.05
 )
 
-// BindIntakeSaga attaches a channel-started task to the project saga it
-// belongs to (docs/inbound-messages.md: the dialog continues an effort, not
-// just a project). Resolution order: the agent's explicit hint (fuzzy — id,
-// title, substring, meaning), then an automatic match of the task's own
-// title+prompt against the live sagas. A confident match emits saga.attached
-// in the TARGET project's scope and returns its id; an ambiguous or absent
-// one leaves the task unbound and returns the top candidates so the intake
-// dialog can name them.
-func (a *Activities) BindIntakeSaga(ctx context.Context, project, taskID, runID, sagaHint, taskText string) (boundID string, note string, candidates []map[string]any) {
-	events, err := a.fetchSagaEvents(ctx, project, "")
-	if err != nil {
-		return "", "saga lookup failed: " + err.Error(), nil
-	}
-	sagas := liveSagas(events)
-	if len(sagas) == 0 {
-		return "", "", nil
-	}
-	hint := strings.TrimSpace(sagaHint)
-	var resolved sagaEvent
-	confidence := sagaUnresolved
-	if hint != "" {
-		resolved, confidence = a.resolveSaga(ctx, project, hint, sagas)
-		if confidence == sagaUnresolved {
-			return "", fmt.Sprintf("saga hint %q did not match any saga; task left unbound", hint), sagaCandidates(sagas)
-		}
-	} else {
-		resolved, confidence = a.resolveSaga(ctx, project, strings.TrimSpace(taskText), sagas)
-		if confidence == sagaUnresolved {
-			return "", "", nil // nothing close enough — unbound is the honest answer
-		}
-	}
-	_ = confidence
-	attach := ToolRequest{Project: project, RunID: runID, TaskID: taskID, OperationID: runID + "/saga-attach"}
-	data := map[string]any{"saga_id": resolved.SagaID, "task_id": taskID, "origin": "intake-auto"}
-	if err := a.emitSagaEvent(ctx, attach, "saga.attached", data); err != nil {
-		return "", "saga attach failed: " + err.Error(), nil
-	}
-	return resolved.SagaID, "bound to saga «" + resolved.Title + "»", nil
-}
-
 // sagaCandidates renders the top of the live saga list for the dialog: the
 // model names them when a hint did not resolve.
 func sagaCandidates(sagas []sagaEvent) []map[string]any {

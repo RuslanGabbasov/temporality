@@ -920,6 +920,29 @@ type conversationJudgeConfigStore interface {
 // workspace settings — admin-configured in the UI, no .env edits — then the
 // kernel env default (TEMPORALITY_MODEL_*), else a permanent error the
 // channel maps to the actionable matrixModelUnavailable notice.
+// applySupervisorModel fills an executor run's model from the installation's
+// supervisor (judge) settings — the same UI-configured fallback the lead-less
+// turn uses. Agent and project defaults win; the provider pin rides
+// along only when the input does not already carry one, so a judge model
+// resolved by name keeps CallModel's own provider lookup.
+func applySupervisorModel(ctx context.Context, ws conversationJudgeConfigStore, input *kernelagent.RunInput) {
+	if input.Model != "" {
+		return
+	}
+	judge, err := ws.JudgeConfig(ctx)
+	if err != nil {
+		return
+	}
+	model := strings.TrimSpace(judge.Model)
+	if !judge.Configured || model == "" {
+		return
+	}
+	input.Model = model
+	if input.ProviderID == "" {
+		input.ProviderID = judge.ProviderID
+	}
+}
+
 func resolveConversationThreadModel(ctx context.Context, store conversationJudgeConfigStore, activities *kernelagent.Activities) (model, providerID string, err error) {
 	if judge, judgeErr := store.JudgeConfig(ctx); judgeErr != nil {
 		slog.Warn("conversation thread supervisor model lookup failed", "error", judgeErr)

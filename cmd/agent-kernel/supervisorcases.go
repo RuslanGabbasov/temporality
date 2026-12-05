@@ -88,7 +88,6 @@ func runSupervisorCasesPass(ctx context.Context, log *slog.Logger, activities *a
 	proposeContractsFromClusters(ctx, log, activities, ws, observationURL, journalToken, client, done)
 	mineSkillCandidates(ctx, log, activities, ws, observationURL, journalToken, client, done)
 	detectUserFriction(ctx, log, activities, observationURL, journalToken, client, done)
-	auditIntakeClassifications(ctx, log, activities, observationURL, journalToken, client, done)
 	narrateAgentDevelopment(ctx, log, activities, ws, client, done)
 	monitorTurns(ctx, log, activities, observationURL, journalToken, client, done)
 	verifyCompletionClaims(ctx, log, activities, observationURL, journalToken, client, done)
@@ -873,129 +872,6 @@ func normalizeFrictionText(s string) string {
 	}
 	return strings.TrimSpace(out)
 }
-
-// ── C2: intake classification audit ─────────────────────────────────────────
-
-func auditIntakeClassifications(ctx context.Context, log *slog.Logger, activities *agent.Activities, observationURL, journalToken string, client *llm.Client, done map[string]time.Time) {
-	classified, err := fetchJournalTypedEvents(ctx, observationURL, journalToken, "intake.classified", 30)
-	if err != nil {
-		log.Warn("supervisor cases: list classifications", "error", err.Error())
-		return
-	}
-	started, err := fetchJournalTypedEvents(ctx, observationURL, journalToken, "run.started", 100)
-	if err != nil {
-		log.Warn("supervisor cases: list started runs", "error", err.Error())
-		return
-	}
-	// The message→run dispatch link (docs/inbound-messages.md): intake.routed
-	// is journaled by start_task with message_id → run_id/project_id. Without
-	// it the audit cannot tell «dispatched» from «not dispatched» — the old
-	// heuristic matched run.started by project and reported «nothing started»
-	// for EVERY dispatched task (classified events live in the system
-	// "intake" project, dispatched runs execute in the TARGET project),
-	// flooding the queue with false «never dispatched» verdicts.
-	routedEvents, err := fetchJournalTypedEvents(ctx, observationURL, journalToken, "intake.routed", 200)
-	if err != nil {
-		log.Warn("supervisor cases: list routed runs", "error", err.Error())
-		return
-	}
-	routedByMessage := make(map[string]journalEvent, len(routedEvents))
-	for _, event := range routedEvents {
-		if messageID, _ := event.Data["message_id"].(string); messageID != "" {
-			routedByMessage[messageID] = event
-		}
-	}
-	audited := 0
-	for _, event := range classified {
-		if audited >= 1 {
-			break // sampling: one classification per pass
-		}
-		// Stable subject: the inbound message id (present on every classified
-		// event), falling back to the journal event id. The old fallback keyed
-		// on len(done) — a number that changes every pass — so the same
-		// classification was re-audited each cycle, publishing the same verdict
-		// over and over (the «куча одинаковых вердиктов» flood).
-		subject, _ := event.Data["message_id"].(string)
-		if subject == "" {
-			subject = event.EventID
-		}
-		if subject == "" {
-			continue
-		}
-		classification, _ := event.Data["classification"].(string)
-		if classification != "task" && classification != "amendment" {
-			continue // only the two load-bearing labels are worth auditing
-		}
-		if !caseDue(done, agent.CaseIntakeAudit, subject) {
-			continue
-		}
-		messageText, _ := event.Data["message"].(string)
-		if strings.TrimSpace(messageText) == "" {
-			// Older classified events predate the message payload (and truly
-			// empty bodies carry nothing to judge): auditing them produced the
-			// «message body is empty → reclassify» spam. Skip — one sample of
-			// the real text or nothing at all.
-			continue
-		}
-		// What the router actually dispatched for this message — resolved from
-		// the intake.routed link, not guessed by project proximity.
-		// The judge only needs to tell label-from-intent: cap the prompt side
-		// at the same 400 chars monitorTurns uses. The raw journal message is
-		// unbounded — a large inbound text would otherwise ride into the prompt
-		// whole, inflating the call's latency and token cost for no verdict
-		// quality gain (the completion-side monsters were provider behavior,
-		// but there is no reason to feed them a bigger prompt too).
-		messageText = truncateForMonitor(messageText)
-		startedRun := intakeDispatchSummary(routedByMessage, started, subject)
-		verdict, err := agent.IntakeAuditCase(ctx, client, agent.IntakeAuditCaseInput{
-			Classification: classification, MessageText: messageText, StartedRun: startedRun,
-		})
-		if err != nil {
-			log.Warn("supervisor cases: intake audit", "error", err.Error())
-			continue
-		}
-		if verdict.Agrees {
-			continue // silent agreement: no queue noise for a correct label
-		}
-		if err := activities.PublishSupervisorCase(ctx, "supervisor", agent.CaseIntakeAudit, subject, event.Project, verdict.Explanation, verdict.Recommendation, map[string]any{
-			"classification": classification,
-		}); err != nil {
-			log.Warn("supervisor cases: publish intake audit", "error", err.Error())
-			continue
-		}
-		audited++
-	}
-}
-
-// intakeDispatchSummary renders «what was started» for one classified message
-// from its intake.routed dispatch link (message_id → run_id/project_id),
-// looking the run's title up in the run.started listing by run id. No link
-// means nothing was dispatched — the one case where "(nothing started)" is
-// the honest answer and the audit is legitimately useful.
-func intakeDispatchSummary(routedByMessage map[string]journalEvent, started []journalEvent, subject string) string {
-	link, ok := routedByMessage[subject]
-	if !ok {
-		return "(nothing started)"
-	}
-	runID, _ := link.Data["run_id"].(string)
-	projectID, _ := link.Data["project_id"].(string)
-	title := ""
-	for _, run := range started {
-		if run.Run == runID {
-			title, _ = run.Data["title"].(string)
-			break
-		}
-	}
-	if title == "" {
-		title = "(title unavailable)"
-	}
-	if projectID == "" {
-		return title
-	}
-	return title + " (project " + projectID + ")"
-}
-
-// ── B3: development narrative ───────────────────────────────────────────────
 
 func narrateAgentDevelopment(ctx context.Context, log *slog.Logger, activities *agent.Activities, ws supervisorCaseStore, client *llm.Client, done map[string]time.Time) {
 	if ws == nil {

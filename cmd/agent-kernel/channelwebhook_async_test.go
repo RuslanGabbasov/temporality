@@ -26,16 +26,19 @@ import (
 // go through a real http.Server — the async pipeline arms only for server
 // requests (serverAcked), direct handle calls keep the legacy contract.
 
-// intakeRecorder stands in for the intake run start: it counts calls per
-// message and optionally holds each call until the test releases it (a slow
-// downstream).
-type intakeRecorder struct {
+// pipelineRecorder stands in for the accepted-message pipeline event
+// (intake.received): it counts one call per message and optionally holds
+// each until the test releases it (a slow downstream).
+type pipelineRecorder struct {
 	mu     sync.Mutex
 	counts map[string]int
 	hold   <-chan struct{}
 }
 
-func (rec *intakeRecorder) start(_ context.Context, message agent.InboundMessage, _ string) (string, error) {
+func (rec *pipelineRecorder) record(_ context.Context, eventType string, message agent.InboundMessage, _ string, _ map[string]any) {
+	if eventType != "intake.received" {
+		return
+	}
 	if rec.hold != nil {
 		<-rec.hold
 	}
@@ -45,10 +48,9 @@ func (rec *intakeRecorder) start(_ context.Context, message agent.InboundMessage
 		rec.counts = map[string]int{}
 	}
 	rec.counts[message.ID]++
-	return "intake-run/" + message.ID, nil
 }
 
-func (rec *intakeRecorder) total() int {
+func (rec *pipelineRecorder) total() int {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	n := 0
@@ -58,19 +60,19 @@ func (rec *intakeRecorder) total() int {
 	return n
 }
 
-func (rec *intakeRecorder) count(messageID string) int {
+func (rec *pipelineRecorder) count(messageID string) int {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	return rec.counts[messageID]
 }
 
-// waitFor blocks until the recorder saw at least total intake calls.
-func (rec *intakeRecorder) waitFor(t *testing.T, total int) {
+// waitFor blocks until the recorder saw at least total pipeline events.
+func (rec *pipelineRecorder) waitFor(t *testing.T, total int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for rec.total() < total {
 		if time.Now().After(deadline) {
-			t.Fatalf("intake recorded %d calls, want %d", rec.total(), total)
+			t.Fatalf("pipeline recorded %d calls, want %d", rec.total(), total)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -79,7 +81,7 @@ func (rec *intakeRecorder) waitFor(t *testing.T, total int) {
 // asyncAckServer wraps a receiver in a real http.Server. The self identity is
 // seeded (with the matching settings fingerprint) so the worker's hourly
 // refresh short-circuits — no network in these tests.
-func asyncAckServer(t *testing.T, store channelInboundStore, sig *recordedSignal, intake *intakeRecorder) (*channelWebhookReceiver, *httptest.Server) {
+func asyncAckServer(t *testing.T, store channelInboundStore, sig *recordedSignal, recorder *pipelineRecorder) (*channelWebhookReceiver, *httptest.Server) {
 	t.Helper()
 	driver := slackBotTestDriver(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -96,7 +98,7 @@ func asyncAckServer(t *testing.T, store channelInboundStore, sig *recordedSignal
 			sourceID:      "src",
 			log:           logger,
 			signal:        sig.record,
-			intake:        intake.start,
+			emit:          recorder.record,
 			intakeEnabled: true,
 		},
 		hook: driver.Webhook(),
@@ -169,8 +171,8 @@ func mustPost(t *testing.T, serverURL, eventID string, wantStatus int) {
 // (the test asserts 100ms). The pipeline finishes on the worker.
 func TestChannelWebhookAsyncAckAnswersFast(t *testing.T) {
 	release := make(chan struct{})
-	intake := &intakeRecorder{hold: release}
-	_, server := asyncAckServer(t, registeredSenderStore(), &recordedSignal{}, intake)
+	recorder := &pipelineRecorder{hold: release}
+	_, server := asyncAckServer(t, registeredSenderStore(), &recordedSignal{}, recorder)
 
 	start := time.Now()
 	mustPost(t, server.URL, "EvFast", http.StatusOK)
@@ -180,22 +182,22 @@ func TestChannelWebhookAsyncAckAnswersFast(t *testing.T) {
 	}
 
 	close(release)
-	intake.waitFor(t, 1)
+	recorder.waitFor(t, 1)
 }
 
 // TestChannelWebhookAsyncAckDeduplicatesRetries: the second delivery of the
 // same event claims nothing — both deliveries ack 200, the pipeline routes
 // exactly once.
 func TestChannelWebhookAsyncAckDeduplicatesRetries(t *testing.T) {
-	intake := &intakeRecorder{}
+	recorder := &pipelineRecorder{}
 	store := registeredSenderStore()
-	_, server := asyncAckServer(t, store, &recordedSignal{}, intake)
+	_, server := asyncAckServer(t, store, &recordedSignal{}, recorder)
 
 	mustPost(t, server.URL, "EvDup", http.StatusOK)
 	mustPost(t, server.URL, "EvDup", http.StatusOK)
 
-	intake.waitFor(t, 1)
-	if calls := intake.total(); calls != 1 {
+	recorder.waitFor(t, 1)
+	if calls := recorder.total(); calls != 1 {
 		t.Fatalf("retry must not re-route, got %d intake runs", calls)
 	}
 	if _, ok := store.inboundRow("EvDup"); !ok {
@@ -210,9 +212,9 @@ func TestChannelWebhookAsyncAckDeduplicatesRetries(t *testing.T) {
 // exactly once, no duplicates.
 func TestChannelWebhookAsyncAckOverloadAnswers503(t *testing.T) {
 	release := make(chan struct{})
-	intake := &intakeRecorder{hold: release}
+	recorder := &pipelineRecorder{hold: release}
 	store := registeredSenderStore()
-	receiver, server := asyncAckServer(t, store, &recordedSignal{}, intake)
+	receiver, server := asyncAckServer(t, store, &recordedSignal{}, recorder)
 	receiver.workers, receiver.queue = 1, 1 // pin the pool before the first delivery arms it
 
 	mustPost(t, server.URL, "Ev1", http.StatusOK) // occupies the single worker
@@ -223,17 +225,17 @@ func TestChannelWebhookAsyncAckOverloadAnswers503(t *testing.T) {
 	}
 
 	close(release)
-	intake.waitFor(t, 2)
-	if intake.count("Ev3") != 0 {
+	recorder.waitFor(t, 2)
+	if recorder.count("Ev3") != 0 {
 		t.Fatal("refused event was processed anyway")
 	}
 
 	// The channel redelivers the refused event: the row exists, nothing
 	// processed it — the repair path routes it exactly once.
 	mustPost(t, server.URL, "Ev3", http.StatusOK)
-	intake.waitFor(t, 3)
+	recorder.waitFor(t, 3)
 	for _, eventID := range []string{"Ev1", "Ev2", "Ev3"} {
-		if n := intake.count(eventID); n != 1 {
+		if n := recorder.count(eventID); n != 1 {
 			t.Fatalf("event %s routed %d times, want 1", eventID, n)
 		}
 	}
@@ -258,20 +260,20 @@ func (s *outageStore) InsertInboundMessage(ctx context.Context, m *workspace.Inb
 // instead of acking a message that would be lost behind a premature 200. The
 // channel's retry after recovery routes normally, exactly once.
 func TestChannelWebhookAsyncAckStorageOutageAnswers503(t *testing.T) {
-	intake := &intakeRecorder{}
+	recorder := &pipelineRecorder{}
 	store := &outageStore{fakeInboundStore: registeredSenderStore()}
 	store.outage.Store(true)
-	_, server := asyncAckServer(t, store, &recordedSignal{}, intake)
+	_, server := asyncAckServer(t, store, &recordedSignal{}, recorder)
 
 	mustPost(t, server.URL, "EvOut", http.StatusServiceUnavailable)
-	if intake.total() != 0 {
+	if recorder.total() != 0 {
 		t.Fatal("unaccepted delivery was processed anyway")
 	}
 
 	store.outage.Store(false) // the database recovers; the channel redelivers
 	mustPost(t, server.URL, "EvOut", http.StatusOK)
-	intake.waitFor(t, 1)
-	if n := intake.count("EvOut"); n != 1 {
+	recorder.waitFor(t, 1)
+	if n := recorder.count("EvOut"); n != 1 {
 		t.Fatalf("event EvOut routed %d times after recovery, want 1", n)
 	}
 }
@@ -280,8 +282,8 @@ func TestChannelWebhookAsyncAckStorageOutageAnswers503(t *testing.T) {
 // Duplicates racing the same claim (the seen map is the claim, guarded by the
 // receiver mutex) must still route exactly once.
 func TestChannelWebhookAsyncAckConcurrentPosts(t *testing.T) {
-	intake := &intakeRecorder{}
-	_, server := asyncAckServer(t, registeredSenderStore(), &recordedSignal{}, intake)
+	recorder := &pipelineRecorder{}
+	_, server := asyncAckServer(t, registeredSenderStore(), &recordedSignal{}, recorder)
 
 	const unique, copies = 12, 3
 	var wg sync.WaitGroup
@@ -294,9 +296,9 @@ func TestChannelWebhookAsyncAckConcurrentPosts(t *testing.T) {
 	}
 	wg.Wait()
 
-	intake.waitFor(t, unique)
+	recorder.waitFor(t, unique)
 	for id := 0; id < unique; id++ {
-		if n := intake.count(fmt.Sprintf("EvRace%d", id)); n != 1 {
+		if n := recorder.count(fmt.Sprintf("EvRace%d", id)); n != 1 {
 			t.Fatalf("event EvRace%d routed %d times, want 1", id, n)
 		}
 	}

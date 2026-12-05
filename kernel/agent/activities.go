@@ -1593,13 +1593,6 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 		return ToolResult{}, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("tool %q is disabled for this agent", request.Name), "ToolNotAllowed", nil)
 	}
-	if intakeDialogTools[request.Name] && request.Project != IntakeProjectID {
-		// Second layer of the intake-tool scoping: the catalog no longer
-		// advertises these outside the intake project, and the execution
-		// boundary refuses them even if a crafted prompt sneaks a call through.
-		// A tool-result refusal (not an activity error): the run continues.
-		return ToolResult{Content: fmt.Sprintf("error: %s only works in the intake project's dialog runs (no inbound message is bound to this run)", request.Name)}, nil
-	}
 	switch request.Name {
 	case "echo":
 		value, _ := request.Arguments["text"].(string)
@@ -1863,18 +1856,6 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 		return a.handleSkillEvaluate(ctx, request)
 	case "skill_diff":
 		return a.handleSkillDiff(ctx, request)
-	case "search_projects":
-		return a.handleIntakeSearchProjects(ctx, request)
-	case "search_org_units":
-		return a.handleIntakeSearchOrgUnits(ctx, request)
-	case "start_task":
-		return a.handleIntakeStartTask(ctx, request)
-	case "intake_decide":
-		return a.handleIntakeDecide(ctx, request)
-	case "run_status":
-		return a.handleIntakeRunStatus(ctx, request)
-	case "cancel_run":
-		return a.handleIntakeCancelRun(ctx, request)
 	case "run_search":
 		return a.handleRunSearch(ctx, request)
 	case "trace_read":
@@ -2449,75 +2430,6 @@ func (a *Activities) workspaceDo(ctx context.Context, method, url string, body a
 	return string(b), resp.StatusCode, nil
 }
 
-// Intake tool handlers (docs/inbound-messages.md §7). The closed tool surface
-// of the intake agent: search, classification and task creation. Identity
-// never comes from model arguments — the activity supplies the sender
-// (request.ActorID) and the message (resolved by intake run id on the API
-// side), so the dialog cannot misattribute a task.
-func (a *Activities) handleIntakeSearchProjects(ctx context.Context, request ToolRequest) (ToolResult, error) {
-	if request.ActorID == "" {
-		return ToolResult{Content: "error: sender is not set for this run"}, nil
-	}
-	query, _ := request.Arguments["query"].(string)
-	endpoint := fmt.Sprintf("%s/v1/intake/projects?sender=%s&query=%s", a.WorkspaceURL, url.QueryEscape(request.ActorID), url.QueryEscape(query))
-	body, status, err := a.workspaceDo(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return ToolResult{Content: "error: " + err.Error()}, nil
-	}
-	if status >= 400 {
-		return ToolResult{Content: fmt.Sprintf("error: project search failed (HTTP %d): %s", status, truncate(body, 400))}, nil
-	}
-	return ToolResult{Content: body}, nil
-}
-
-func (a *Activities) handleIntakeSearchOrgUnits(ctx context.Context, request ToolRequest) (ToolResult, error) {
-	body, status, err := a.workspaceDo(ctx, http.MethodGet, a.WorkspaceURL+"/v1/org/units", nil)
-	if err != nil {
-		return ToolResult{Content: "error: " + err.Error()}, nil
-	}
-	if status >= 400 {
-		return ToolResult{Content: fmt.Sprintf("error: org unit search failed (HTTP %d): %s", status, truncate(body, 400))}, nil
-	}
-	return ToolResult{Content: compactJSON(body, 4000)}, nil
-}
-
-func (a *Activities) handleIntakeStartTask(ctx context.Context, request ToolRequest) (ToolResult, error) {
-	if request.RunID == "" {
-		return ToolResult{Content: "error: run id is not set"}, nil
-	}
-	projectID, _ := request.Arguments["project_id"].(string)
-	title, _ := request.Arguments["title"].(string)
-	prompt, _ := request.Arguments["prompt"].(string)
-	amendRunID, _ := request.Arguments["amend_run_id"].(string)
-	amendRunID = strings.TrimSpace(amendRunID)
-	if strings.TrimSpace(prompt) == "" || (amendRunID == "" && (strings.TrimSpace(projectID) == "" || strings.TrimSpace(title) == "")) {
-		return ToolResult{Content: "error: prompt and either amend_run_id or project_id and title are required"}, nil
-	}
-	payload := map[string]any{"project_id": projectID, "title": title, "prompt": prompt}
-	if amendRunID != "" {
-		// Продолжение использует проект и задачу указанного запуска.
-		payload["amend_run_id"] = amendRunID
-	}
-	if agentID, ok := request.Arguments["agent_id"].(string); ok && agentID != "" {
-		payload["agent_id"] = agentID
-	}
-	if saga, ok := request.Arguments["saga"].(string); ok && strings.TrimSpace(saga) != "" {
-		payload["saga"] = strings.TrimSpace(saga)
-	}
-	endpoint := fmt.Sprintf("%s/v1/intake/runs/%s/start-task", a.WorkspaceURL, url.PathEscape(request.RunID))
-	body, status, err := a.workspaceDo(ctx, http.MethodPost, endpoint, payload)
-	if err != nil {
-		return ToolResult{Content: "error: " + err.Error()}, nil
-	}
-	if status >= 400 {
-		return ToolResult{Content: fmt.Sprintf("error: start_task failed (HTTP %d): %s", status, truncate(body, 400))}, nil
-	}
-	return ToolResult{Content: "Task started: " + body}, nil
-}
-
-// handleIntakeRunStatus answers progress questions: the sender's earlier
-// routed messages with their run outcomes. The sender is the run actor —
-// the intake run always runs as the identified sender (docs §10).
 // handleRunSearch backs the run_search tool: recent runs visible to the
 // run's initiator through the org structure (own runs, the unit subtree,
 // ancestor units). The kernel endpoint enforces the visibility; the tool
@@ -2567,71 +2479,6 @@ func (a *Activities) handleTraceRead(ctx context.Context, request ToolRequest) (
 		return ToolResult{Content: fmt.Sprintf("error: trace_read failed (HTTP %d): %s", status, truncate(body, 400))}, nil
 	}
 	return ToolResult{Content: compactJSON(body, 8000)}, nil
-}
-
-func (a *Activities) handleIntakeRunStatus(ctx context.Context, request ToolRequest) (ToolResult, error) {
-	if request.ActorID == "" {
-		return ToolResult{Content: "error: sender is not set for this run"}, nil
-	}
-	limit := 10
-	if requested, ok := numericArg(request.Arguments["limit"]); ok && requested > 0 && requested <= 50 {
-		limit = int(requested)
-	}
-	endpoint := fmt.Sprintf("%s/v1/intake/runs?sender=%s&limit=%d", a.WorkspaceURL, url.QueryEscape(request.ActorID), limit)
-	body, status, err := a.workspaceDo(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return ToolResult{Content: "error: " + err.Error()}, nil
-	}
-	if status >= 400 {
-		return ToolResult{Content: fmt.Sprintf("error: run_status failed (HTTP %d): %s", status, truncate(body, 400))}, nil
-	}
-	return ToolResult{Content: compactJSON(body, 6000)}, nil
-}
-
-// handleIntakeCancelRun stops a sender-owned run; the endpoint re-checks
-// ownership against the sender's routed messages (docs §10).
-func (a *Activities) handleIntakeCancelRun(ctx context.Context, request ToolRequest) (ToolResult, error) {
-	if request.RunID == "" {
-		return ToolResult{Content: "error: run id is not set"}, nil
-	}
-	targetRun, _ := request.Arguments["run_id"].(string)
-	if strings.TrimSpace(targetRun) == "" {
-		return ToolResult{Content: "error: run_id is required (take it from run_status)"}, nil
-	}
-	endpoint := fmt.Sprintf("%s/v1/intake/runs/%s/cancel", a.WorkspaceURL, url.PathEscape(request.RunID))
-	body, status, err := a.workspaceDo(ctx, http.MethodPost, endpoint, map[string]any{"run_id": targetRun})
-	if err != nil {
-		return ToolResult{Content: "error: " + err.Error()}, nil
-	}
-	if status >= 400 {
-		return ToolResult{Content: fmt.Sprintf("error: cancel_run failed (HTTP %d): %s", status, truncate(body, 400))}, nil
-	}
-	return ToolResult{Content: "Cancel requested: " + body}, nil
-}
-
-func (a *Activities) handleIntakeDecide(ctx context.Context, request ToolRequest) (ToolResult, error) {
-	if request.RunID == "" {
-		return ToolResult{Content: "error: run id is not set"}, nil
-	}
-	classification, _ := request.Arguments["classification"].(string)
-	switch classification {
-	case "task", "amendment", "status", "cancel", "chatter", "reply":
-	default:
-		return ToolResult{Content: "error: classification must be one of task, amendment, status, cancel, chatter, reply"}, nil
-	}
-	payload := map[string]any{"classification": classification}
-	if note, ok := request.Arguments["note"].(string); ok && note != "" {
-		payload["note"] = note
-	}
-	endpoint := fmt.Sprintf("%s/v1/intake/runs/%s/decision", a.WorkspaceURL, url.PathEscape(request.RunID))
-	body, status, err := a.workspaceDo(ctx, http.MethodPost, endpoint, payload)
-	if err != nil {
-		return ToolResult{Content: "error: " + err.Error()}, nil
-	}
-	if status >= 400 {
-		return ToolResult{Content: fmt.Sprintf("error: intake_decide failed (HTTP %d): %s", status, truncate(body, 400))}, nil
-	}
-	return ToolResult{Content: "Classification recorded: " + classification}, nil
 }
 
 // Skill tool handlers — read-only navigation over the skill registry. Skills
@@ -2879,16 +2726,6 @@ func (a *Activities) handleKnowledgeLookupTool(ctx context.Context, request Tool
 func (a *Activities) handleKnowledgeExploreTool(ctx context.Context, request ToolRequest) (ToolResult, error) {
 	if request.Project == "" {
 		return ToolResult{Content: "error: project is required"}, nil
-	}
-	// The caller may target ANOTHER project than the run's own — but ONLY an
-	// intake dialog run may do that (the intake dialog lives in the system
-	// 'intake' project and answers questions about the sender's real
-	// projects). In ordinary runs the model naming a foreign project would
-	// widen its own visibility — the journal enforces the run's project.
-	if request.Project == IntakeProjectID {
-		if project, _ := request.Arguments["project"].(string); strings.TrimSpace(project) != "" {
-			request.Project = strings.TrimSpace(project)
-		}
 	}
 	operation, _ := request.Arguments["operation"].(string)
 	if operation == "" {

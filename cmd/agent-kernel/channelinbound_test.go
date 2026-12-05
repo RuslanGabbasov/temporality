@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/temporality-project/temporality/kernel/agent"
-	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -604,7 +603,7 @@ func TestChannelInboundKeepsRowOpenWhenSignalFails(t *testing.T) {
 	}
 }
 
-func TestChannelInboundZombieAskClosesWithoutFallingThroughToIntake(t *testing.T) {
+func TestChannelInboundZombieAskClosesAndNotices(t *testing.T) {
 	var sent testSink
 	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
 		matrixReplyEvent("$m5", "!r1:hs", "@human:hs", "да, деплой", "$question"),
@@ -620,10 +619,7 @@ func TestChannelInboundZombieAskClosesWithoutFallingThroughToIntake(t *testing.T
 		}},
 	}
 	sig := &recordedSignal{err: fmt.Errorf("workflow execution already completed")}
-	intake := &recordedIntake{runID: "intake-m5"}
 	loop := newInboundLoop(t, server, store, sig)
-	loop.intake = intake.record
-	loop.intakeEnabled = true
 
 	if _, err := loop.cycle(context.Background()); err != nil {
 		t.Fatal(err)
@@ -636,9 +632,6 @@ func TestChannelInboundZombieAskClosesWithoutFallingThroughToIntake(t *testing.T
 	}
 	if len(store.answered) != 0 {
 		t.Fatalf("zombie ask must not be answered: %+v", store.answered)
-	}
-	if intake.count() != 0 {
-		t.Fatalf("reply must stay out of intake, calls: %v", intake.messages)
 	}
 	if sent.len() != 1 || !strings.Contains(sent.item(0), "Temporality") {
 		t.Fatalf("expected one ask-dead notice, got %v", sent.all())
@@ -750,29 +743,6 @@ func TestSafeFileName(t *testing.T) {
 	}
 }
 
-// recordedIntake captures intake callback invocations.
-type recordedIntake struct {
-	mu       sync.Mutex
-	messages []agent.InboundMessage
-	senders  []string
-	runID    string
-	err      error
-}
-
-func (r *recordedIntake) record(_ context.Context, message agent.InboundMessage, senderUserID string) (string, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.messages = append(r.messages, message)
-	r.senders = append(r.senders, senderUserID)
-	return r.runID, r.err
-}
-
-func (r *recordedIntake) count() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.messages)
-}
-
 // recordedEmit captures intake.* events the loop journals.
 type recordedEmit struct {
 	mu      sync.Mutex
@@ -869,7 +839,9 @@ func matrixReplyEvent(id, room, sender, body, target string) map[string]any {
 	return event
 }
 
-// Проверяем общий Intake отдельно от нового маршрута Matrix.
+// exerciseLegacyIntake drives the generic inbound path (handleIntake) with
+// the room events the fake homeserver replays — the registration, rejection
+// and dispatch pipeline shared by every channel.
 func exerciseLegacyIntake(t *testing.T, loop *channelInboundLoop) {
 	t.Helper()
 	ctx := context.Background()
@@ -958,21 +930,13 @@ func TestChannelInboundIntakeRejectsUnknownSenderInRegisteredRoom(t *testing.T) 
 			Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}},
 		}},
 	}
-	intake := &recordedIntake{}
 	emit := &recordedEmit{}
 	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	loop.intake = func(context.Context, agent.InboundMessage, string) (string, error) {
-		t.Fatal("intake must not start for an unknown sender")
-		return "", nil
-	}
 	loop.emit = emit.record
 	loop.intakeEnabled = true
 
 	if _, err := loop.cycle(context.Background()); err != nil {
 		t.Fatal(err)
-	}
-	if intake.count() != 0 {
-		t.Fatalf("intake called %d times", intake.count())
 	}
 	row, ok := store.inboundRow("$m1")
 	if !ok {
@@ -1009,10 +973,6 @@ func TestChannelInboundIntakeRejectsUnregisteredRoomSilently(t *testing.T) {
 	}
 	emit := &recordedEmit{}
 	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	loop.intake = func(context.Context, agent.InboundMessage, string) (string, error) {
-		t.Fatal("intake must not start in an unregistered room")
-		return "", nil
-	}
 	loop.emit = emit.record
 	loop.intakeEnabled = true
 
@@ -1057,10 +1017,6 @@ func TestChannelInboundEncryptedMessageRefusedLoudly(t *testing.T) {
 	emit := &recordedEmit{}
 	sig := &recordedSignal{}
 	loop := newInboundLoop(t, server, store, sig)
-	loop.intake = func(context.Context, agent.InboundMessage, string) (string, error) {
-		t.Fatal("intake must not start for an unreadable message")
-		return "", nil
-	}
 	loop.emit = emit.record
 	loop.intakeEnabled = true
 
@@ -1085,50 +1041,10 @@ func TestChannelInboundEncryptedMessageRefusedLoudly(t *testing.T) {
 	}
 }
 
-// TestChannelInboundIntakeStartsRunForKnownSender: a message authored by the
-// registered sender identity of the room owner identifies the user, journals
-// intake.received, starts the intake run and records its id on the row.
-func TestChannelInboundIntakeStartsRunForKnownSender(t *testing.T) {
-	var sent testSink
-	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
-		matrixTextEvent("$m3", "!r1:hs", "@human:hs", "Подготовь проект документа «Смета на разработку»"),
-	}, &sent)
-	store := &fakeInboundStore{
-		users: []workspace.User{{
-			ID: "u1", Name: "Human",
-			Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}},
-		}},
-	}
-	intake := &recordedIntake{runID: "intake-m3"}
-	emit := &recordedEmit{}
-	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	loop.intake = intake.record
-	loop.emit = emit.record
-	loop.intakeEnabled = true
-
-	exerciseLegacyIntake(t, loop)
-	if intake.count() != 1 || intake.messages[0].ID != "$m3" || intake.senders[0] != "u1" {
-		t.Fatalf("intake calls: %v senders %v", intake.messages, intake.senders)
-	}
-	row, ok := store.inboundRow("$m3")
-	if !ok {
-		t.Fatal("message not recorded")
-	}
-	if latest, _ := store.lastUpdate(row.ID); latest.IntakeRunID != "intake-m3" {
-		t.Fatalf("intake run id not recorded: %+v", latest)
-	}
-	if emit.count() != 1 || emit.types[0] != "intake.received" || emit.senders[0] != "u1" {
-		t.Fatalf("unexpected events: %v %v", emit.types, emit.senders)
-	}
-	if sent.len() != 0 {
-		t.Fatalf("known sender must not get a rejection notice, sent %v", sent.all())
-	}
-}
-
-// TestChannelInboundIntakeMarksMessageRead: a message accepted into the
-// intake pipeline posts an m.read receipt for the sender's event (the
-// dialog's read mark arrives before the answer, not with it).
-func TestChannelInboundIntakeMarksMessageRead(t *testing.T) {
+// TestChannelInboundMarksMessageRead: a message accepted into the inbound
+// pipeline posts an m.read receipt for the sender's event (the dialog's read
+// mark arrives before the answer, not with it).
+func TestChannelInboundMarksMessageRead(t *testing.T) {
 	var sent, receipts testSink
 	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
 		matrixTextEvent("$m12", "!r1:hs", "@human:hs", "Подготовь смету"),
@@ -1140,7 +1056,6 @@ func TestChannelInboundIntakeMarksMessageRead(t *testing.T) {
 		}},
 	}
 	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	loop.intake = (&recordedIntake{runID: "intake-m12"}).record
 	loop.intakeEnabled = true
 
 	exerciseLegacyIntake(t, loop)
@@ -1153,10 +1068,10 @@ func TestChannelInboundIntakeMarksMessageRead(t *testing.T) {
 	}
 }
 
-// TestChannelInboundIntakeDeduplicatesRedelivery: the fake homeserver replays
-// the same event on every poll (the crash-redelivery model); only the first
-// delivery starts an intake run.
-func TestChannelInboundIntakeDeduplicatesRedelivery(t *testing.T) {
+// TestChannelInboundDeduplicatesRedelivery: the fake homeserver replays the
+// same event on every poll (the crash-redelivery model); only the first
+// delivery is registered and processed.
+func TestChannelInboundDeduplicatesRedelivery(t *testing.T) {
 	var sent testSink
 	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
 		matrixTextEvent("$m4", "!r1:hs", "@human:hs", "отчёт ещё раз"),
@@ -1167,103 +1082,19 @@ func TestChannelInboundIntakeDeduplicatesRedelivery(t *testing.T) {
 			Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}},
 		}},
 	}
-	intake := &recordedIntake{runID: "intake-m4"}
 	emit := &recordedEmit{}
 	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	loop.intake = intake.record
 	loop.emit = emit.record
 	loop.intakeEnabled = true
 
 	for i := 0; i < 2; i++ {
 		exerciseLegacyIntake(t, loop)
 	}
-	if intake.count() != 1 {
-		t.Fatalf("redelivery must not start a second intake run, got %d", intake.count())
-	}
 	if emit.count() != 1 {
 		t.Fatalf("redelivery must not journal twice, got %d events", emit.count())
 	}
 	if rows := len(store.inbound); rows != 1 {
 		t.Fatalf("expected one recorded row, got %d", rows)
-	}
-}
-
-// TestChannelWatcherDeliversResolvedAnswer: the stored run row stays
-// "started" forever — the AgentRun workflow does not write its result back —
-// so the watcher must trust the Temporal resolver. The answer is delivered
-// and the row is marked answered even though the raw row never reached a
-// terminal status (the production bug: every intake verdict silently expired
-// in the 30-minute give-up loop).
-func TestChannelWatcherDeliversResolvedAnswer(t *testing.T) {
-	var sent testSink
-	server := matrixIntakeHomeServer(t, "!r1:hs", nil, &sent)
-	store := &fakeInboundStore{
-		users: []workspace.User{{
-			ID: "u1", Name: "Human",
-			Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}},
-		}},
-	}
-	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	loop.resolveRun = func(_ context.Context, project, runID string) (workspace.Run, error) {
-		if project != "intake" {
-			t.Errorf("resolver project = %q, want intake", project)
-		}
-		if runID != "intake-m9" {
-			t.Errorf("resolver run = %q", runID)
-		}
-		return workspace.Run{ID: runID, Status: "completed", Answer: "Ответ из базы знаний"}, nil
-	}
-	row := &workspace.InboundMessage{
-		ID: workspace.InboundMessageID("matrix", "$m9"), Channel: "matrix", MessageID: "$m9",
-		SenderRaw: "@human:hs", Room: "!r1:hs", SenderUserID: "u1",
-		Status: workspace.InboundStatusClassified, IntakeRunID: "intake-m9",
-	}
-	loop.watchRunAnswer(context.Background(), row, "intake-m9", true)
-	if sent.len() != 1 || !strings.HasPrefix(sent.item(0), "Ответ из базы знаний") {
-		t.Fatalf("answer not delivered: %v", sent.all())
-	}
-	if latest, _ := store.lastUpdate(row.ID); latest.Status != workspace.InboundStatusAnswered {
-		t.Fatalf("row not marked answered: %+v", latest)
-	}
-}
-
-// TestChannelWatcherTargetRunResolvesByRowProject: the routed target run
-// lives in the resolved project — the watcher passes row.ProjectID to the
-// resolver (the workflow id needs it) and keeps the row's routed status (the
-// answered mark stays for intake verdicts).
-func TestChannelWatcherTargetRunResolvesByRowProject(t *testing.T) {
-	var sent testSink
-	server := matrixIntakeHomeServer(t, "!r1:hs", nil, &sent)
-	store := &fakeInboundStore{
-		users: []workspace.User{{
-			ID: "u1", Name: "Human",
-			Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}},
-		}},
-	}
-	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	loop.resolveRun = func(_ context.Context, project, runID string) (workspace.Run, error) {
-		if project != "omni" {
-			t.Errorf("resolver project = %q, want omni", project)
-		}
-		if runID != "target-1" {
-			t.Errorf("resolver run = %q", runID)
-		}
-		// A non-completed result status with an answer is still terminal for
-		// delivery (turn_limit, timeout…).
-		return workspace.Run{ID: runID, Status: "turn_limit", Answer: "Целевой ответ"}, nil
-	}
-	row := workspace.InboundMessage{
-		ID: workspace.InboundMessageID("matrix", "$m10"), Channel: "matrix", MessageID: "$m10",
-		SenderRaw: "@human:hs", Room: "!r1:hs", SenderUserID: "u1",
-		Status: workspace.InboundStatusRouted, ProjectID: "omni", TargetRunID: "target-1",
-	}
-	loop.WatchTargetRun(row, "target-1")
-	waitFor(t, 2*time.Second, func() bool { return sent.len() == 1 })
-	if sent.len() != 1 || !strings.HasPrefix(sent.item(0), "Целевой ответ") {
-		t.Fatalf("target answer not delivered: %v", sent.all())
-	}
-	if latest, _ := store.lastUpdate(row.ID); latest.Status == workspace.InboundStatusAnswered {
-		t.Fatal("routed row must keep its status")
 	}
 }
 
@@ -1279,89 +1110,12 @@ func waitFor(t *testing.T, within time.Duration, cond func() bool) {
 	}
 }
 
-// TestChannelWatcherAnnouncesRunProgress: the watcher tails the run's journal
-// events and voices phase changes in the chat — an opening line right away,
-// then one line per distinct tool phase, paced, without the reply hint. The
-// final answer stays the watcher's last word.
-func TestChannelWatcherAnnouncesRunProgress(t *testing.T) {
-	var sent testSink
-	server := matrixIntakeHomeServer(t, "!r1:hs", nil, &sent)
-	store := &fakeInboundStore{
-		users: []workspace.User{{
-			ID: "u1", Name: "Human",
-			Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}},
-		}},
-	}
-	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	// The run stays live for the whole test: the watcher must keep polling and
-	// announcing while the workflow is still running.
-	loop.resolveRun = func(context.Context, string, string) (workspace.Run, error) {
-		return workspace.Run{ID: "intake-m13", Status: "running"}, nil
-	}
-	loop.journal = func(_ context.Context, runID string) ([]observation.Event, error) {
-		if runID != "intake-m13" {
-			t.Errorf("journal run = %q", runID)
-		}
-		return []observation.Event{
-			{EventID: "src/event/000001", Type: "turn.started"},
-			{EventID: "src/event/000002", Type: "tool.started", Data: map[string]any{"tool": "knowledge_explore"}},
-			{EventID: "src/event/000003", Type: "model.completed"},
-			// Turn 2: a short interim line — voiced when turn 3 starts.
-			{EventID: "src/event/000004", Type: "turn.started"},
-			{EventID: "src/event/000005", Type: "model.text_delta", Data: map[string]any{"turn": 2, "text": "Смотрю таблицу цен в проекте"}},
-			{EventID: "src/event/000006", Type: "turn.completed"},
-			// Turn 3: a long text — the answer-in-progress, never voiced.
-			{EventID: "src/event/000007", Type: "turn.started"},
-			{EventID: "src/event/000008", Type: "model.text_delta", Data: map[string]any{"turn": 3, "text": strings.Repeat("длинный ответ ", 40)}},
-			{EventID: "src/event/000009", Type: "turn.completed"},
-		}, nil
-	}
-	row := &workspace.InboundMessage{
-		ID: workspace.InboundMessageID("matrix", "$m13"), Channel: "matrix", MessageID: "$m13",
-		SenderRaw: "@human:hs", Room: "!r1:hs", SenderUserID: "u1",
-		Status: workspace.InboundStatusClassified, IntakeRunID: "intake-m13",
-		// The user writes in Russian — every canned line follows the dialog
-		// language detected from the message body.
-		Body: "Что ты знаешь про Directum Omni?",
-	}
-	// The watcher keeps polling — run it in the background and cut it short.
-	ctx, cancel := context.WithCancel(context.Background())
-	watchDone := make(chan struct{})
-	go func() {
-		loop.watchRunAnswer(ctx, row, "intake-m13", true)
-		close(watchDone)
-	}()
-	// The opening line, the knowledge_explore phase and the interim quote
-	// land within seconds (poll every 5s, pacing window 10s).
-	waitFor(t, 17*time.Second, func() bool {
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		return sent.len() >= 3
-	})
-	cancel()
-	<-watchDone
-
-	if sent.len() == 0 || !strings.HasPrefix(sent.item(0), "Принято — работаю над вашим сообщением") {
-		t.Fatalf("opening progress line missing: %v", sent.all())
-	}
-	joined := sent.join("\n")
-	if !strings.Contains(joined, "Ищу в базе знаний проекта") {
-		t.Fatalf("phase line missing: %v", sent.all())
-	}
-	if !strings.Contains(joined, "💬 «Смотрю таблицу цен в проекте»") {
-		t.Fatalf("interim model line missing: %v", sent.all())
-	}
-	if strings.Contains(joined, "длинный ответ") {
-		t.Fatalf("long turn text must not be voiced: %v", sent.all())
-	}
-}
-
-// TestChannelInboundIntakeRateLimitsFloodingSender: the per-sender cap
+// TestChannelInboundRateLimitsFloodingSender: the per-sender cap
 // (docs/inbound-messages.md §12 phase 4) rejects the message that crosses the
-// hourly limit — with the audit trail and a room notice — instead of spawning
-// another intake run. The pre-populated rows stand for messages already routed
+// hourly limit — with the audit trail and a room notice — instead of
+// processing it. The pre-populated rows stand for messages already routed
 // in the past hour; the loop under test carries ratePerHour = 2.
-func TestChannelInboundIntakeRateLimitsFloodingSender(t *testing.T) {
+func TestChannelInboundRateLimitsFloodingSender(t *testing.T) {
 	var sent testSink
 	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
 		matrixTextEvent("$m5", "!r1:hs", "@human:hs", "и ещё одна задача"),
@@ -1378,13 +1132,8 @@ func TestChannelInboundIntakeRateLimitsFloodingSender(t *testing.T) {
 			{ID: "inbound/matrix/$r3", Channel: "matrix", MessageID: "$r3", SenderUserID: "u1", CreatedAt: recent},
 		},
 	}
-	intake := &recordedIntake{runID: "intake-m5"}
 	emit := &recordedEmit{}
 	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	loop.intake = func(context.Context, agent.InboundMessage, string) (string, error) {
-		t.Fatal("intake must not start for a rate-limited sender")
-		return "", nil
-	}
 	loop.emit = emit.record
 	loop.intakeEnabled = true
 	loop.ratePerHour = 2
@@ -1405,9 +1154,6 @@ func TestChannelInboundIntakeRateLimitsFloodingSender(t *testing.T) {
 	}
 	if sent.len() != 1 || !strings.Contains(sent.item(0), "лимит сообщений") {
 		t.Fatalf("expected one rate-limit notice, got %v", sent.all())
-	}
-	if intake.count() != 0 {
-		t.Fatalf("intake must not run, got %d calls", intake.count())
 	}
 }
 
@@ -1476,69 +1222,5 @@ func TestChannelInboundRoutesFileReplyIntoInbox(t *testing.T) {
 	}
 	if store.answered["run/turn/01/call_f"] != want {
 		t.Fatalf("row not answered with file note: %+v", store.answered)
-	}
-}
-
-// TestChannelInboundIntakeSavesInitiativeAttachments: a file-bearing initiative
-// message from an identified sender lands its attachments in the staging dir
-// and the saved paths are recorded on the row (docs/inbound-messages.md §12
-// phase 3). A stranger's files are never fetched.
-func TestChannelInboundIntakeSavesInitiativeAttachments(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("KERNEL_SANDBOX_ROOT", root)
-	askedAt := time.Now()
-	fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/account/whoami"):
-			_ = json.NewEncoder(w).Encode(map[string]string{"user_id": "@bot:hs"})
-		case strings.HasSuffix(r.URL.Path, "/sync"):
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"next_batch": "batch-1",
-				"rooms": map[string]any{"join": map[string]any{
-					"!r1:hs": map[string]any{"timeline": map[string]any{"events": []any{
-						map[string]any{"type": "m.room.message", "event_id": "$m9", "sender": "@human:hs", "origin_server_ts": askedAt.UnixMilli(), "content": map[string]any{"msgtype": "m.file", "body": "вот шаблон", "filename": "Смета.xlsx", "url": "mxc://hs/media2"}},
-					}}},
-				}},
-			})
-		case strings.Contains(r.URL.Path, "/download/"):
-			_, _ = w.Write([]byte("XLSXDATA"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(fileServer.Close)
-	store := &fakeInboundStore{
-		users: []workspace.User{{
-			ID: "u1", Name: "Human",
-			Channels: []workspace.UserChannel{{Type: "matrix", Address: "!r1:hs", SenderID: "@human:hs", Enabled: true}},
-		}},
-	}
-	intake := &recordedIntake{runID: "intake-m9"}
-	loop := newInboundLoop(t, fileServer, store, &recordedSignal{})
-	loop.intake = intake.record
-	loop.emit = func(context.Context, string, agent.InboundMessage, string, map[string]any) {}
-	loop.intakeEnabled = true
-
-	exerciseLegacyIntake(t, loop)
-	// The staged file exists under the message-scoped key and the row recorded it.
-	var latest workspace.InboundMessageUpdate
-	var found bool
-	for _, record := range store.updates {
-		if record.update.Attachments != nil {
-			latest, found = record.update, true
-		}
-	}
-	if !found {
-		t.Fatal("attachments update not recorded")
-	}
-	if len(latest.Attachments) != 1 || filepath.Base(latest.Attachments[0]) != "smeta.xlsx" {
-		t.Fatalf("attachments = %v", latest.Attachments)
-	}
-	payload, err := os.ReadFile(latest.Attachments[0])
-	if err != nil || string(payload) != "XLSXDATA" {
-		t.Fatalf("staged file wrong: %v %q", err, payload)
-	}
-	if !strings.Contains(latest.Attachments[0], filepath.Join("inbound")) {
-		t.Fatalf("staging path must live under the inbound dir: %q", latest.Attachments[0])
 	}
 }

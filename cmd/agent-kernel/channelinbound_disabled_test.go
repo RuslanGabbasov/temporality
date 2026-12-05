@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -30,10 +29,6 @@ func TestChannelInboundIntakeRejectsDisabledChannelWithNotice(t *testing.T) {
 	}
 	emit := &recordedEmit{}
 	loop := newInboundLoop(t, server, store, &recordedSignal{})
-	loop.intake = func(context.Context, agent.InboundMessage, string) (string, error) {
-		t.Fatal("intake must not start from a disabled channel")
-		return "", nil
-	}
 	loop.emit = emit.record
 	loop.intakeEnabled = true
 

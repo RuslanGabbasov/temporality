@@ -8659,22 +8659,14 @@ func main() {
 		judgeConflict:  relationConflictJudgeAdapter(ctx, supervisorUsageClient),
 	})
 	registerExampleRoutes(mux, temporalClient, taskQueue, activities, gate)
-	// Intake pipeline (docs/inbound-messages.md): the system project + agent
-	// exist before the first message arrives; create-if-absent, never
-	// overwritten. The kill switch records and rejects messages without
-	// starting runs when intake is administratively disabled.
-	bootstrapIntake(ctx, log, ws)
+	// Inbound pipeline (docs/inbound-messages.md): initiative messages are
+	// registered, deduplicated and served by the conversation runtime. The
+	// legacy intake engine — the "intake" system project, its classification
+	// agent and its loopback endpoints — is retired (docs/conversational-
+	// runtime-refactoring.md §17): routing is assistant-first and background
+	// work goes through start_background_task.
 	intakeEnabled := intakeEnabledFromEnv()
 	intakeRatePerHour := intakeRatePerHourFromEnv()
-	type modelClientFn func(ctx context.Context) (*llm.Client, error)
-	intake := &intakeRunner{
-		log: log, ws: ws, temporal: temporalClient, taskQueue: taskQueue,
-		sourceID: activities.SourceID, activities: activities,
-		costPrices: costPrices,
-		// Wave C3 (docs/supervisor-model.md §3): validate the chosen amendment
-		// target with the supervisor model before the amendment run starts.
-		supervisorModel: supervisorUsageClient,
-	}
 	// ConversationTaskLauncher (docs/conversational-runtime-refactoring.md
 	// §6): the shared entry point from conversational execution into the Task
 	// Runtime — the Lead escalates explicit work with start_background_task,
@@ -8697,19 +8689,7 @@ func main() {
 			}
 		}
 	}()
-	// Target-run answers follow the message's channel: the loop's watcher
-	// follows the run and delivers the final answer to the sender's chat.
-	targetWatchers := map[string]func(row workspace.InboundMessage, runID string){}
-	intake.targetRunWatcher = func(row workspace.InboundMessage, runID string) {
-		if watcher, ok := targetWatchers[row.Channel]; ok && watcher != nil {
-			watcher(row, runID)
-		}
-	}
 	intakeEmitter := intakeEventEnqueuer(events.Enqueue, activities.SourceID)
-	// Internal intake endpoints (docs/inbound-messages.md §7): the intake
-	// agent's tools call them loopback with the kernel token; every identity
-	// decision inside resolves back to the message sender.
-	registerIntakeRoutes(mux, gate, intake, quotas, intakeEmitter)
 	// Inbound channel loops (docs/channels.md §5): every two-way driver gets
 	// its inbound feed — pull drivers a poll loop, push drivers a webhook
 	// route on the kernel's own mux. Replies in a chat route back into paused
@@ -8751,13 +8731,6 @@ func main() {
 						defer cancel()
 						return temporalClient.SignalWorkflow(rpcCtx, workflowID, "", agent.ApprovalSignal, approval)
 					},
-					intake: func(ctx context.Context, message agent.InboundMessage, senderUserID string) (string, error) {
-						user, err := senderUser(ctx, ws, senderUserID)
-						if err != nil {
-							return "", err
-						}
-						return intake.start(ctx, message, user)
-					},
 					emit:          intakeEmitter,
 					intakeEnabled: intakeEnabled,
 					ratePerHour:   intakeRatePerHour,
@@ -8766,7 +8739,6 @@ func main() {
 				hook: hook,
 				log:  log,
 			}
-			targetWatchers[driver.Type()] = receiver.loop.WatchTargetRun
 			outboxLoops[driver.Type()] = receiver.loop
 			mux.HandleFunc(hook.Route(), receiver.handle)
 			log.Info("channel webhook registered", "channel", driver.Type(), "route", hook.Route())
@@ -8795,19 +8767,11 @@ func main() {
 				defer cancel()
 				return temporalClient.SignalWorkflow(rpcCtx, workflowID, "", agent.ApprovalSignal, approval)
 			},
-			intake: func(ctx context.Context, message agent.InboundMessage, senderUserID string) (string, error) {
-				user, err := senderUser(ctx, ws, senderUserID)
-				if err != nil {
-					return "", err
-				}
-				return intake.start(ctx, message, user)
-			},
 			emit:          intakeEmitter,
 			intakeEnabled: intakeEnabled,
 			ratePerHour:   intakeRatePerHour,
 			events:        events,
 		}
-		targetWatchers[driver.Type()] = loop.WatchTargetRun
 		outboxLoops[driver.Type()] = loop
 		go loop.run(ctx)
 	}

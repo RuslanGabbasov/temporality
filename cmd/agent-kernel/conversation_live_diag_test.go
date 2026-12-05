@@ -76,10 +76,6 @@ func TestLiveMatrixDemoConversation(t *testing.T) {
 	for range 2 {
 		loop := liveDiagLoop(t, store, server)
 		loop.intakeEnabled = true
-		loop.intake = func(context.Context, agent.InboundMessage, string) (string, error) {
-			t.Fatal("обращение в демонстрационном режиме не запускает Intake")
-			return "", nil
-		}
 		_, err := loop.cycle(ctx)
 		require.NoError(t, err)
 	}

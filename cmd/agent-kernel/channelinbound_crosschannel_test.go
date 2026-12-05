@@ -99,14 +99,12 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 			},
 		}},
 	}
-	intake := &recordedIntake{}
 	loop := newInboundLoop(t, server, store, &recordedSignal{})
 	conversations := &matrixTestConversationStore{
 		fakeInboundStore: store, memoryConversationStore: newMemoryConversationStore(),
 		outbox: make(map[string]workspace.ConversationOutboxEvent),
 	}
 	loop.store = conversations
-	loop.intake = intake.record
 	loop.intakeEnabled = true
 	// The transport settings as they are after the telegram deletion: no
 	// telegram key at all, the matrix one intact and pointing at the test
@@ -122,7 +120,6 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 		_, err := loop.cycle(ctx)
 		require.NoError(t, err)
 	}
-	require.Zero(t, intake.count())
 	require.Len(t, conversations.conversations, 2)
 	require.Len(t, conversations.outbox, 5)
 
@@ -214,7 +211,6 @@ func TestMatrixInboundUnaffectedByDeletedTelegramTransport(t *testing.T) {
 	require.Len(t, conversations.messages[idA], beforeA+3)
 	require.Len(t, conversations.messages[idB], beforeB)
 	require.Len(t, conversations.outbox, 8)
-	require.Zero(t, intake.count())
 	for i, index := range []int{0, 1, 3} {
 		inbound := plainReplies[index]
 		require.Equal(t, inbound.ID, conversations.messages[idA][beforeA+i].SourceMessageID)

@@ -47,14 +47,10 @@ func newWebhookReceiver(t *testing.T, store *fakeInboundStore, sig *recordedSign
 					"slackbot": {"bot_token": "xoxb-test", "signing_secret": "sekrit"},
 				}}, nil
 			},
-			store:    store,
-			sourceID: "src",
-			log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
-			signal:   sig.record,
-			intake: func(context.Context, agent.InboundMessage, string) (string, error) {
-				t.Fatal("intake must not start for a reply")
-				return "", nil
-			},
+			store:         store,
+			sourceID:      "src",
+			log:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+			signal:        sig.record,
 			intakeEnabled: true,
 		},
 		hook: hook,
@@ -189,10 +185,6 @@ func TestChannelWebhookInitiativeMessageEntersIntake(t *testing.T) {
 	emit := &recordedEmit{}
 	receiver := newWebhookReceiver(t, store, &recordedSignal{})
 	receiver.loop.emit = emit.record
-	receiver.loop.intake = func(context.Context, agent.InboundMessage, string) (string, error) {
-		t.Fatal("intake must not start for an unregistered sender")
-		return "", nil
-	}
 
 	rec := slackWebhookPost(t, receiver, "EvI", "U2", "C1", "подготовь смету")
 	if rec.Code != http.StatusOK {

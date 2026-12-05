@@ -25,8 +25,6 @@ const (
 	CaseDevelopmentNarrative   = "development_narrative"   // B3
 	CaseKnowledgeHygiene       = "knowledge_hygiene"       // B4
 	CaseUserFriction           = "user_friction"           // C1
-	CaseIntakeAudit            = "intake_audit"            // C2
-	CaseAmendmentTarget        = "amendment_target"        // C3
 	CaseSkillCandidate         = "skill_candidate"         // C4
 	CaseKnowledgeConflict      = "knowledge_conflict"      // C5
 	CaseBehaviorSuspicion      = "behavior_suspicion"      // behavior guard (docs/agent-behavior-monitoring.md)
@@ -552,52 +550,6 @@ func FrictionCase(ctx context.Context, model *llm.Client, in FrictionCaseInput) 
 	return verdict, err
 }
 
-// ── C2: intake classification audit ─────────────────────────────────────────
-
-type IntakeAuditCaseInput struct {
-	Classification string // amendment | task | ...
-	MessageText    string
-	StartedRun     string // title/prompt of the run started after the classification, if any
-}
-
-type IntakeAuditVerdict struct {
-	Agrees         bool   `json:"agrees"`
-	Explanation    string `json:"explanation"`
-	Recommendation string `json:"recommendation"`
-}
-
-func IntakeAuditCasePrompt(in IntakeAuditCaseInput) string {
-	return `You audit the intake router's classification for the platform administrator (wave C2, sampled). The router labeled an inbound message; judge whether the label matches what the message actually needed and what was started.
-
-Respond with one JSON object:
-{"agrees": <true|false>, "explanation": "<1-3 sentences>", "recommendation": "<one concrete next step; empty when the label was right>"}
-
-Classification: ` + in.Classification + `
-Message: ` + in.MessageText + `
-Run started afterwards: ` + in.StartedRun
-}
-
-func IntakeAuditCase(ctx context.Context, model *llm.Client, in IntakeAuditCaseInput) (IntakeAuditVerdict, error) {
-	var verdict IntakeAuditVerdict
-	if model == nil {
-		return verdict, fmt.Errorf("model client is not configured")
-	}
-	verdict, err := completeParsed(ctx, model, []llm.Message{
-		{Role: "system", Content: "You audit an intake router's classifications for a platform administrator. You answer with JSON only."},
-		{Role: "user", Content: IntakeAuditCasePrompt(in)},
-	}, func(content string) (IntakeAuditVerdict, error) {
-		var v IntakeAuditVerdict
-		if err := parseCaseReply(content, &v); err != nil {
-			return v, err
-		}
-		if !v.Agrees && strings.TrimSpace(v.Explanation) == "" {
-			return v, fmt.Errorf("model returned an empty explanation")
-		}
-		return v, nil
-	})
-	return verdict, err
-}
-
 // ── C4: skill candidate mining ──────────────────────────────────────────────
 
 type SkillCandidateCaseInput struct {
@@ -758,52 +710,6 @@ func DraftContractProposal(ctx context.Context, model *llm.Client, agentID strin
 			return draft, fmt.Errorf("model returned an incomplete proposal")
 		}
 		return draft, nil
-	})
-}
-
-// ── C3: amendment target validation ────────────────────────────────────────
-
-// AmendmentTargetVerdict is the pre-flight check of the intake's chosen
-// amendment target (wave C3): does the amendment text plausibly refer to the
-// run the intake picked?
-type AmendmentTargetVerdict struct {
-	Matches        bool   `json:"matches"`
-	Explanation    string `json:"explanation"`
-	Recommendation string `json:"recommendation"`
-}
-
-// ValidateAmendmentTarget compares the amendment description with the chosen
-// target run (title + last answer digest) before the amendment run starts.
-// A mismatch here costs nothing to catch; after the start it costs a whole
-// wrong run.
-func ValidateAmendmentTarget(ctx context.Context, model *llm.Client, amendmentText, runID, runTitle, lastAnswer string) (AmendmentTargetVerdict, error) {
-	var verdict AmendmentTargetVerdict
-	if model == nil {
-		return verdict, fmt.Errorf("model client is not configured")
-	}
-	if len(lastAnswer) > 2000 {
-		lastAnswer = lastAnswer[:2000]
-	}
-	return completeParsed(ctx, model, []llm.Message{
-		{Role: "system", Content: "You validate an intake router's amendment-target choice for a platform administrator. You answer with JSON only."},
-		{Role: "user", Content: `A user sent a follow-up that the intake router classified as an amendment of an earlier run. Judge whether the amendment text plausibly refers to that run (the user may legitimately reference details beyond the digest — flag only a clear mismatch, not missing detail).
-
-Respond with one JSON object:
-{"matches": <true|false>, "explanation": "<1-2 sentences>", "recommendation": "<when mismatched: which run looks right or what to ask the user; empty when matched>"}
-
-Amendment text: ` + amendmentText + `
-Target run: ` + runID + `
-Run title: ` + runTitle + `
-Run answer (digest): ` + lastAnswer},
-	}, func(content string) (AmendmentTargetVerdict, error) {
-		var v AmendmentTargetVerdict
-		if err := parseCaseReply(content, &v); err != nil {
-			return v, err
-		}
-		if !v.Matches && strings.TrimSpace(v.Explanation) == "" {
-			return v, fmt.Errorf("model returned an empty explanation")
-		}
-		return v, nil
 	})
 }
 
