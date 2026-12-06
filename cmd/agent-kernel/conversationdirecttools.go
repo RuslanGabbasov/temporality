@@ -81,6 +81,18 @@ var lightweightToolLimits = directToolLimits{phase: directToolBudget, timeout: d
 // what it already gathered instead of stalling or inventing.
 const directToolBudgetNudge = "Tool budget is exhausted. Answer now using only what the tool results above already contain. If that is not enough to answer properly, say exactly what is missing and suggest sending a task — do not guess."
 
+// assistantToolFinalNudge drives the assistant tier's LAST tool round — the
+// one that keeps the launch family available (§4.2/§9.3). An assignment must
+// never end «Инструментальный бюджет исчерпан — запустить не могу» (incident
+// 2026-12-05, repeated across turns): running out of rounds takes away the
+// lookups, never the power to launch.
+const assistantToolFinalNudge = "The tool budget is almost exhausted — this is your LAST chance to act, and start_background_task (or amend_background_task for an existing task) is still available in this round. If the request is a work assignment and you have not launched it yet, call it RIGHT NOW — never answer that you cannot launch. If the work is already launched or the request is not an assignment, answer from what the tool results above already contain; if that is not enough, say exactly what is missing — do not guess."
+
+// assistantToolBudgetNudge closes an assistant turn AFTER the launch chance
+// was used (or the launch failed): report from the gathered data — including
+// the reserved Task/Run identifiers — instead of «suggest sending a task».
+const assistantToolBudgetNudge = "The tool budget is exhausted. Answer now using only what the tool results above already contain — if you launched work, report the reserved Task/Run identifiers; if that is not enough to answer properly, say exactly what is missing — do not guess."
+
 // (The DISPATCH_TASK marker and its budget-nudge reminder are gone —
 // docs/conversational-runtime-refactoring.md §12.5: launching work lives in
 // the assistant turn's start_background_task, not in marker lines.)
@@ -251,17 +263,56 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 	messages := request.Messages
 	usedTools := false
 	round, consecutiveFailures := 0, 0
+	// The launch family rides the FINAL round even when the budget is spent:
+	// an assignment must stay launchable to the very end (§4.2) — the calls
+	// are idempotent per origin (§6.3/§7.4), so a repeat converges.
+	var launchTools []llm.ToolDef
+	for _, tool := range tools {
+		if tool.def.Name == "start_background_task" || tool.def.Name == "amend_background_task" {
+			launchTools = append(launchTools, tool.def)
+		}
+	}
+	finalLaunchSpent := false
 	for {
 		req := request
 		req.Messages = messages
 		last := round >= limits.rounds || !time.Now().Before(deadline)
 		if last {
+			if len(launchTools) > 0 && !finalLaunchSpent {
+				// One launch-only round first (incident 2026-12-05: «бюджет
+				// исчерпан — запустить не могу» из раза в раз): только семейство
+				// запуска, ровно одна попытка — затем чистый ответ.
+				finalLaunchSpent = true
+				req.Tools = launchTools
+				req.Messages = append(append(make([]llm.Message, 0, len(messages)+1), messages...),
+					llm.Message{Role: "user", Content: assistantToolFinalNudge + dispatchReminder})
+				completion, err := call(ctx, req)
+				if err != nil {
+					return "", err
+				}
+				if len(completion.ToolCalls) == 0 {
+					if answer := strings.TrimSpace(completion.Content); answer != "" {
+						return answer, nil
+					}
+					return conversationToolMarkupFallback, nil
+				}
+				usedTools = true
+				messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content, ToolCalls: completion.ToolCalls})
+				for _, toolCall := range completion.ToolCalls {
+					messages = append(messages, llm.Message{Role: "tool", ToolCallID: toolCall.ID, Content: executeDirectTool(ctx, tools, toolCall, limits.timeout)})
+				}
+				continue
+			}
 			// The phase is over: no tool schema, one explicit demand to
 			// answer from the gathered data.
 			req.Tools = nil
 			if usedTools {
+				budgetNudge := directToolBudgetNudge
+				if len(launchTools) > 0 {
+					budgetNudge = assistantToolBudgetNudge
+				}
 				req.Messages = append(append(make([]llm.Message, 0, len(messages)+1), messages...),
-					llm.Message{Role: "user", Content: directToolBudgetNudge + dispatchReminder})
+					llm.Message{Role: "user", Content: budgetNudge + dispatchReminder})
 			}
 			completion, err := call(ctx, req)
 			if err != nil {

@@ -243,6 +243,41 @@ func TestAssistantToolPromptLineCompletesInTurn(t *testing.T) {
 	require.NotContains(t, line, "read-only", "assistant tier carries real writes")
 }
 
+// Инцидент 2026-12-05: ход упирался в бюджет и финальный раунд честно
+// отвечал «Инструментальный бюджет исчерпан — запустить фоновую задачу не
+// могу» — поручение оставалось незапускаемым, из раза в раз. Гарантия:
+// последний раунд хода сохраняет семейство запуска (start/amend) ровно
+// одной попыткой — исчерпание бюджета отнимает лукапы, но не последний
+// шанс запустить работу.
+func TestFinalRoundStillLaunchesTheTask(t *testing.T) {
+	conversation := workspace.Conversation{ID: "conv-1", OwnerID: "alice"}
+	origin := workspace.ConversationMessage{ID: "msg-1", ConversationID: "conv-1", SenderType: "human", SenderID: "alice"}
+	stub := &stubLaunchStarter{}
+	tools := []directTool{buildAssistantStartBackgroundTaskTool(stub, conversation, origin)}
+	tools = append(tools, buildDirectTools(directToolDeps{
+		taskStatus: func(context.Context) (string, error) { return "нет задач", nil },
+	})...)
+	limits := directToolLimits{phase: time.Minute, timeout: time.Second, rounds: 1}
+	call, requests := scriptedTurnCall(
+		toolCallRound("c1", "task_status", nil), // единственный бюджетный раунд — лукап
+		toolCallRound("c2", "start_background_task", map[string]any{"title": "Отчёт", "objective": "Собрать отчёт"}),
+		llm.Completion{Content: "Запустил задачу t-1."},
+	)
+	answer, err := resolveConversationTurnAnswerWithTools(context.Background(), call, kernelagent.ModelRequest{}, tools, limits, "")
+	require.NoError(t, err)
+	require.Equal(t, "Запустил задачу t-1.", answer)
+	require.Len(t, *requests, 3)
+	require.Equal(t, "Отчёт", stub.gotRequest.Title, "the launch reached the launcher from the final round")
+	names := []string{}
+	for _, def := range (*requests)[1].Tools {
+		names = append(names, def.Name)
+	}
+	require.Equal(t, []string{"start_background_task"}, names, "the final launch round advertises ONLY the launch family")
+	require.Nil(t, (*requests)[2].Tools, "after the launch attempt — one clean answer round")
+	require.Contains(t, (*requests)[1].Messages[len((*requests)[1].Messages)-1].Content, "LAST chance")
+	require.NotContains(t, (*requests)[2].Messages[len((*requests)[2].Messages)-1].Content, "suggest sending a task", "the closing nudge reports the launch, it does not send the user packing")
+}
+
 // Инцидент 2026-12-05: модель упорно не стартовала фоновую задачу с
 // первого хода — поручение проговаривали по 2–3 реплики («приступаю»,
 // «начать?"). Контракт директивы: поручение = заказ, запуск в этом же

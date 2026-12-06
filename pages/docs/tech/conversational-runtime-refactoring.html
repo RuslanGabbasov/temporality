@@ -94,6 +94,7 @@
 <a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
 <a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
 <a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
 <a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
 <a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
 <a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
@@ -938,6 +939,7 @@ RETURNING *;
 </ul>
 <p>Это верхние границы существующего яруса, а не рекомендуемая задержка обычного ответа.</p>
 <p>Добавить отдельную политику для операций запуска Task Runtime: проверка и резервирование должны укладываться в короткий синхронный этап, само исполнение не должно удерживать conversational turn.</p>
+<p>Исчерпание инструментального бюджета никогда не лишает поручение последнего шанса запуска: финальный раунд хода сохраняет семейство запуска (start/amend — идемпотентны по origin) ровно одной попыткой; «бюджет исчерпан — запустить не могу» запрещено контрактом.</p>
 <p>Если запуск не может быть подтверждён в пределах установленного времени, вернуть честное состояние <code>starting</code> и ссылку на операцию. Не сообщать <code>active</code> без подтверждения Temporal.</p>
 <h2 id="94-ограничения-полномочий"><a class="anchor" href="#94-ограничения-полномочий" aria-label="Section link">#</a>9.4. Ограничения полномочий</h2><ul>
 <li>Личные инструменты работают только в scope владельца Conversation.</li>
