@@ -109,6 +109,18 @@ describe("settingsReducer", () => {
     const state = settingsReducer(initialSettingsState, { type: "set_server_profile", profileId: "" });
     expect(state.settings.server_profile_id).toBeUndefined();
   });
+
+  it("sets and clears the server URL", () => {
+    let state = settingsReducer(initialSettingsState, {
+      type: "set_server_url",
+      url: "  http://localhost:8090  ",
+    });
+    expect(state.settings.server_url).toBe("http://localhost:8090");
+    expect(state.dirty).toBe(true);
+
+    state = settingsReducer(state, { type: "set_server_url", url: "" });
+    expect(state.settings.server_url).toBeUndefined();
+  });
 });
 
 describe("knownOrigins", () => {

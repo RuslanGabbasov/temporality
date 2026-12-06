@@ -2,6 +2,7 @@
 
 Кроссплатформенный desktop-клиент Temporality (Tauri 2 + Rust + React/TypeScript).
 Реализация ТЗ: `../docs/temporality-desktop.md`, декомпозиция: `../docs/temporality-desktop-plan.md`.
+Подключение к Temporality Server (agent-kernel): `INTEGRATION.md`.
 Итоги QA-приёмки S11: `QA-REPORT.md`.
 
 ## Структура
@@ -34,6 +35,17 @@ npm run dev              # http://localhost:5173
 Вне Tauri UI работает на `MockDesktopClient` (`ui/src/api/client.ts`): команды, которых
 нет в моке, деградируют через локальные фолбэки и не блокируют экраны.
 
+## Подключение к серверу (agent-kernel)
+
+Клиент ходит в реальный сервер протокола `temporality.desktop/1` (server-first):
+REST-команды `/v1/desktop/*` + WS-события, bearer-авторизация, offline-очередь
+(§16.3 ТЗ). Настройка — в Settings: Server URL (по умолчанию
+`http://localhost:8090` — agent-kernel из docker-compose), вход паролем
+(`POST /v1/auth/login`) или ввод токена (Secure Storage), статус протокола
+(`GET /v1/desktop/ping`). При недоступном сервере команды работают на локальных
+данных сессии, безопасные изменения уходят в offline-очередь и сверяются при
+восстановлении. Подробности, карта API и smoke-сценарии — в `INTEGRATION.md`.
+
 ## Сборка и запуск на macOS
 
 ```sh
@@ -55,14 +67,17 @@ capabilities — в `src-tauri/{icons,capabilities}`.
 ```sh
 cd desktop
 cargo check --workspace
-cargo test --workspace          # 288 тестов
+cargo test --workspace          # 300 тестов + smoke против mock-server
 
 cd ui
 npm run typecheck
-npx vitest run                  # 309 тестов
+npx vitest run                  # 310 тестов
 npm run build                   # tsc + vite production-сборка
 
 cd mock-server && npm test      # smoke: HTTP + WS + gap + execution stream
+
+cd ..
+cargo test -p desktop-core --test mock_server_smoke   # полный цикл клиента (node + mock-server)
 ```
 
 ## Готовые подсистемы
@@ -71,12 +86,13 @@ cd mock-server && npm test      # smoke: HTTP + WS + gap + execution stream
 |---|---|
 | Desktop shell (окно, tray, нативные уведомления, настройки) | готово |
 | Connection/Auth (handshake, reconnect с backoff, offline-очередь, diagnostics) | готово (транспорт WS + HTTP-клиент без TLS, см. QA-REPORT) |
-| Personal OS (My Day, Quick Add, Inbox-разбор, календарь, time blocks, конфликты, рекомендации) | готово (in-memory стабы команд до серверной интеграции) |
-| Agent Workspace (диалоги со стримингом, активность, артефакты, согласование) | готово (ответы агентов — локальные заглушки до сервера) |
+| Server API (serverapi: задачи, inbox, time blocks, агенты, артефакты, HITL, узлы, tool requests, login/ping) | готово (интеграция — `INTEGRATION.md`; серверная сторона — параллельный поток) |
+| Personal OS (My Day, Quick Add, Inbox-разбор, календарь, time blocks, конфликты, рекомендации) | готово (server-first + локальный фолбэк/offline-очередь) |
+| Agent Workspace (диалоги со стримингом, активность, артефакты, согласование) | готово (server-first; ответы агентов — из событий сервера, локальная заглушка до подключения) |
 | Supervision (политики, мандат, риск R0–R4, контролёры, HITL-решения, инспекция результатов) | готово (ядро + тесты; персистентность решений — in-memory) |
-| Local Runtime (Tool Request lifecycle, allowlist-политика, исполнители, отмена, маскирование секретов) | готово (PTY — pipes-fallback) |
+| Local Runtime (Tool Request lifecycle, allowlist-политика, исполнители, отмена, маскирование секретов) | готово (PTY — pipes-fallback; результат → `tool-requests/{id}/result`) |
 | Cockpit (виджеты, drag/resize, расширения в песочнице, согласие на capabilities) | готово |
-| Team OS (Workspaces, Goals) | экраны + фикстуры; серверные команды `list_workspaces`/`list_goals` не реализованы |
+| Team OS (Workspaces, Goals) | экраны + фикстуры из снимка сервера |
 
 ## Принципы (сокращённо из ТЗ)
 

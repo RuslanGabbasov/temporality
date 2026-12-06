@@ -16,5 +16,6 @@ pub mod diagnostics;
 pub mod events;
 pub mod http;
 pub mod persistence;
+pub mod serverapi;
 pub mod state;
 pub mod transport;

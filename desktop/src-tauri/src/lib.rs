@@ -23,6 +23,12 @@ pub fn run() {
             commands::connection::connect_server,
             commands::connection::disconnect_server,
             commands::connection::send_protocol_message,
+            // server api / auth (S1, §16)
+            commands::server::ping_server,
+            commands::server::login_server,
+            commands::server::set_server_token,
+            commands::server::get_server_auth,
+            commands::server::sync_state,
             // settings (S1)
             commands::settings::get_settings,
             commands::settings::update_settings,

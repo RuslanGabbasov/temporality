@@ -5,7 +5,15 @@
 
 import { useEffect, useReducer, useState } from "react";
 
-import type { AppSettings, Notification, NotificationClass, NotificationSettings } from "../../api/types";
+import type {
+  AppSettings,
+  LoginResult,
+  Notification,
+  NotificationClass,
+  NotificationSettings,
+  ServerAuthStatus,
+  ServerPing,
+} from "../../api/types";
 import { getDesktopClient } from "../../api/client";
 import {
   Badge,
@@ -29,9 +37,17 @@ import {
 } from "./settingsReducer";
 import "./settings.css";
 
+const DEFAULT_SERVER_URL = "http://localhost:8090";
+
 export function SettingsScreen() {
   const [state, dispatch] = useReducer(settingsReducer, initialSettingsState);
   const [observedOrigins, setObservedOrigins] = useState<string[]>([]);
+  const [password, setPassword] = useState("");
+  const [loginName, setLoginName] = useState("");
+  const [token, setToken] = useState("");
+  const [ping, setPing] = useState<ServerPing | null>(null);
+  const [auth, setAuth] = useState<ServerAuthStatus | null>(null);
+  const [serverStatus, setServerStatus] = useState<string | null>(null);
   const connection = useConnectionStatus();
   const view = connection.view;
 
@@ -44,10 +60,12 @@ export function SettingsScreen() {
         .invoke<NotificationSettings>("get_notification_settings")
         .catch(() => defaultNotificationSettings),
       client.invoke<Notification[]>("list_notifications").catch(() => [] as Notification[]),
+      client.invoke<ServerAuthStatus>("get_server_auth").catch(() => null),
     ])
-      .then(([settings, notifications, notificationList]) => {
+      .then(([settings, notifications, notificationList, authStatus]) => {
         if (cancelled) return;
         dispatch({ type: "load", settings, notifications });
+        setAuth(authStatus);
         setObservedOrigins(
           (notificationList as Notification[])
             .map((n) => n.origin)
@@ -79,6 +97,56 @@ export function SettingsScreen() {
 
   const allOrigins = knownOrigins(observedOrigins, state.notifications.per_origin);
 
+  const checkPing = async () => {
+    setServerStatus("Checking…");
+    try {
+      const result = await getDesktopClient().invoke<ServerPing>("ping_server");
+      setPing(result);
+      setServerStatus(`Server: ${result.protocol_version}${result.server_time ? ` @ ${new Date(result.server_time).toLocaleTimeString()}` : ""}`);
+    } catch (err) {
+      setPing(null);
+      setServerStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const signIn = async () => {
+    setServerStatus("Signing in…");
+    try {
+      const result = await getDesktopClient().invoke<LoginResult>("login_server", {
+        login: loginName,
+        password,
+      });
+      setPassword("");
+      setServerStatus(`Signed in: ${result.subject || result.user_id}`);
+      setAuth(await getDesktopClient().invoke<ServerAuthStatus>("get_server_auth"));
+    } catch (err) {
+      setServerStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const saveToken = async () => {
+    setServerStatus("Saving token…");
+    try {
+      const status = await getDesktopClient().invoke<ServerAuthStatus>("set_server_token", { token });
+      setToken("");
+      setAuth(status);
+      setServerStatus("Token saved to secure storage");
+    } catch (err) {
+      setServerStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const syncNow = async () => {
+    setServerStatus("Syncing…");
+    try {
+      await getDesktopClient().invoke("sync_state");
+      setServerStatus("State synced");
+      void connection.refresh();
+    } catch (err) {
+      setServerStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <div className="screen settings">
       <header className="screen-header">
@@ -107,8 +175,18 @@ export function SettingsScreen() {
       {state.loading && <Skeleton lines={6} />}
 
       <div className="settings-sections">
-        <Card title="Server connection" subtitle="Profile used to reach the Temporality server.">
+        <Card
+          title="Server connection"
+          subtitle="Temporality Server (agent-kernel): &#1072;&#1076;&#1088;&#1077;&#1089;, &#1072;&#1074;&#1090;&#1086;&#1088;&#1080;&#1079;&#1072;&#1094;&#1080;&#1103; &#1080; &#1089;&#1090;&#1072;&#1090;&#1091;&#1089; &#1087;&#1088;&#1086;&#1090;&#1086;&#1082;&#1086;&#1083;&#1072;."
+        >
           <div className="settings-grid">
+            <Input
+              label="Server URL"
+              value={state.settings.server_url ?? DEFAULT_SERVER_URL}
+              onValueChange={(url) => dispatch({ type: "set_server_url", url })}
+              placeholder={DEFAULT_SERVER_URL}
+              hint="&#1055;&#1086; &#1091;&#1084;&#1086;&#1083;&#1095;&#1072;&#1085;&#1080;&#1102; — agent-kernel &#1080;&#1079; docker-compose (&#1087;&#1086;&#1088;&#1090; 8090)."
+            />
             <Input
               label="Server profile id"
               value={state.settings.server_profile_id ?? ""}
@@ -116,30 +194,78 @@ export function SettingsScreen() {
               placeholder="default"
               hint="Stored locally; secrets live in the OS secure storage."
             />
-            <div className="settings-stats">
-              <div className="settings-stat">
-                <span className="settings-stat-label">State</span>
-                <Badge tone={view.tone === "success" ? "success" : view.tone === "warning" ? "warning" : view.tone === "danger" ? "danger" : "neutral"}>
-                  {view.label}
-                </Badge>
-              </div>
-              <div className="settings-stat">
-                <span className="settings-stat-label">Protocol</span>
-                <code>{view.protocolVersion}</code>
-              </div>
-              <div className="settings-stat">
-                <span className="settings-stat-label">Last event</span>
-                <span>{view.lastEventAt ? new Date(view.lastEventAt).toLocaleTimeString() : "—"}</span>
-              </div>
-              <div className="settings-stat">
-                <span className="settings-stat-label">Reconnect attempts</span>
-                <span>{view.reconnectAttempts}</span>
-              </div>
+            <Input
+              label="Login"
+              value={loginName}
+              onValueChange={setLoginName}
+              placeholder="user"
+              hint="POST /v1/auth/login: &#1083;&#1086;&#1075;&#1080;&#1085; &#1080; &#1087;&#1072;&#1088;&#1086;&#1083;&#1100; &#8594; bearer-&#1090;&#1086;&#1082;&#1077;&#1085; &#1074; Secure Storage."
+            />
+            <Input
+              label="Password"
+              type="password"
+              value={password}
+              onValueChange={setPassword}
+              placeholder="••••••••"
+              hint="&#1058;&#1086;&#1082;&#1077;&#1085; &#1089;&#1086;&#1093;&#1088;&#1072;&#1085;&#1103;&#1077;&#1090;&#1089;&#1103; &#1090;&#1086;&#1083;&#1100;&#1082;&#1086; &#1074; Secure Storage (Keychain / &#1092;&#1072;&#1081;&#1083; 0600)."
+            />
+            <Input
+              label="Bearer token"
+              type="password"
+              value={token}
+              onValueChange={setToken}
+              placeholder="&#1074;&#1088;&#1091;&#1095;&#1085;&#1091;&#1102; &#1080;&#1083;&#1080; OIDC"
+              hint="&#1058;&#1086;&#1082;&#1077;&#1085; &#1089;&#1086;&#1093;&#1088;&#1072;&#1085;&#1103;&#1077;&#1090;&#1089;&#1103; &#1090;&#1086;&#1083;&#1100;&#1082;&#1086; &#1074; Secure Storage (Keychain / &#1092;&#1072;&#1081;&#1083; 0600)."
+            />
+          </div>
+          <div className="settings-stats">
+            <div className="settings-stat">
+              <span className="settings-stat-label">State</span>
+              <Badge tone={view.tone === "success" ? "success" : view.tone === "warning" ? "warning" : view.tone === "danger" ? "danger" : "neutral"}>
+                {view.label}
+              </Badge>
+            </div>
+            <div className="settings-stat">
+              <span className="settings-stat-label">Auth</span>
+              <Badge tone={auth?.auth_state === "authenticated" ? "success" : auth?.auth_state === "unauthenticated" ? "danger" : "neutral"}>
+                {auth?.auth_state ?? "unconfigured"}
+              </Badge>
+            </div>
+            <div className="settings-stat">
+              <span className="settings-stat-label">Protocol</span>
+              <code>{ping?.protocol_version ?? view.protocolVersion}</code>
+            </div>
+            <div className="settings-stat">
+              <span className="settings-stat-label">Server time</span>
+              <span>{ping?.server_time ? new Date(ping.server_time).toLocaleTimeString() : "—"}</span>
+            </div>
+            <div className="settings-stat">
+              <span className="settings-stat-label">Last event</span>
+              <span>{view.lastEventAt ? new Date(view.lastEventAt).toLocaleTimeString() : "—"}</span>
+            </div>
+            <div className="settings-stat">
+              <span className="settings-stat-label">Reconnect attempts</span>
+              <span>{view.reconnectAttempts}</span>
             </div>
           </div>
-          <Button size="sm" onClick={() => void connection.refresh()}>
-            Refresh status
-          </Button>
+          <div className="settings-preview">{serverStatus ?? "&#1055;&#1086;&#1076;&#1082;&#1083;&#1102;&#1095;&#1077;&#1085;&#1080;&#1077; &#1085;&#1077; &#1087;&#1088;&#1086;&#1074;&#1077;&#1088;&#1103;&#1083;&#1086;&#1089;&#1100;."}</div>
+          <div className="settings-actions">
+            <Button size="sm" variant="primary" onClick={() => void signIn()} disabled={!loginName || !password}>
+              Sign in
+            </Button>
+            <Button size="sm" onClick={() => void saveToken()} disabled={!token}>
+              Save token
+            </Button>
+            <Button size="sm" onClick={() => void checkPing()}>
+              Check protocol
+            </Button>
+            <Button size="sm" onClick={() => void syncNow()}>
+              Sync state
+            </Button>
+            <Button size="sm" onClick={() => void connection.refresh()}>
+              Refresh status
+            </Button>
+          </div>
         </Card>
 
         <Card title="Appearance">

@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, Manager, State};
 
+use crate::commands::server;
 use crate::settings::AppSettings;
 use crate::state::AppState;
 
@@ -42,5 +43,8 @@ pub fn update_settings(
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
     state.settings_loaded.store(true, Ordering::SeqCst);
     *state.settings.write().map_err(|e| e.to_string())? = settings.clone();
+    // Адрес сервера применяется сразу: server-first команды используют новый API-клиент.
+    let token = server::stored_token(&state);
+    server::configure(&state, &settings.server_url, token)?;
     Ok(settings)
 }

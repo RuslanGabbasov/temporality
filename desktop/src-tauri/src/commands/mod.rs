@@ -11,5 +11,6 @@ pub mod execution;
 pub mod hitl;
 pub mod inbox;
 pub mod notifications;
+pub mod server;
 pub mod settings;
 pub mod tasks;

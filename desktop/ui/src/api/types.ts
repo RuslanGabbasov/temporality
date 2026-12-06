@@ -864,11 +864,35 @@ export interface DiagnosticsSnapshot {
   queued_mutations: number;
   reconnect_attempts: number;
   protocol_version: string;
+  /** Состояние авторизации: unconfigured | authenticated | unauthenticated. */
+  auth_state?: string;
 }
 
 export interface AppSettings {
   theme: "system" | "light" | "dark";
+  /** Адрес Temporality Server (agent-kernel); токен живёт в Secure Storage. */
+  server_url?: string;
   server_profile_id?: string;
   do_not_disturb: boolean;
   launch_at_login: boolean;
+}
+
+/** Ответ `GET /v1/desktop/ping`: версия протокола и серверное время. */
+export interface ServerPing {
+  protocol_version: string;
+  server_time?: string;
+}
+
+/** Ответ `POST /v1/auth/login`: bearer-токен (сохраняется в Secure Storage). */
+export interface LoginResult {
+  token: string;
+  user_id: string;
+  subject: string;
+}
+
+/** Состояние авторизации сервера (Settings, offline-индикатор §16.3). */
+export interface ServerAuthStatus {
+  base_url: string;
+  auth_state: "unconfigured" | "authenticated" | "unauthenticated" | string;
+  user_id?: string;
 }

@@ -1,6 +1,8 @@
 //! Команды Connection Manager (S1): статус, профиль, подключение, обмен сообщениями протокола.
 //!
 //! События Core пробрасываются в UI через `desktop://server-message` с payload `{ message }`.
+//! При подключении сервер конфигурируется как API-клиент (server-first команды),
+//! запрашивается начальный снимок состояния и восстанавливается offline-очередь (§16.3).
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -9,12 +11,13 @@ use chrono::Utc;
 use desktop_core::auth::ServerProfile;
 use desktop_core::connection::{ConnectionConfig, ConnectionStatus, CoreEvent};
 use desktop_core::diagnostics::DiagnosticsSnapshot;
-use desktop_core::http::{HttpClient, HttpMutationExecutor};
-use protocol::{ClientMessage, ServerMessage};
+use protocol::api::RegisterNodeCommand;
+use protocol::{ClientMessage, ExecutionNode, ServerMessage};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::broadcast;
 
+use crate::commands::server;
 use crate::state::{AppState, CoreServices};
 
 /// Payload события `desktop://server-message` (контракт `ui/src/api/client.ts`).
@@ -27,6 +30,12 @@ pub struct Payload {
 pub fn get_connection_status(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let mut snapshot = state.core.diagnostics.snapshot();
     snapshot.queued_mutations = state.core.state_sync.queued_mutations();
+    snapshot.auth_state = state
+        .core
+        .auth_state
+        .read()
+        .map(|auth| auth.clone())
+        .unwrap_or_else(|_| "unconfigured".to_string());
     Ok(snapshot)
 }
 
@@ -43,15 +52,51 @@ pub async fn connect_server(
 ) -> Result<(), String> {
     ensure_forwarder(&app, &state.core);
 
-    let mut config = ConnectionConfig::new(profile.base_url.clone(), state.client_id.clone());
-    if let Ok(Some(credentials)) = state.core.vault.load(&profile.id) {
-        if credentials.is_valid(Utc::now()) {
-            config.access_token = Some(credentials.access_token);
-        }
-    }
+    let token = state
+        .core
+        .vault
+        .load(&profile.id)
+        .ok()
+        .flatten()
+        .filter(|credentials| credentials.is_valid(Utc::now()))
+        .map(|credentials| credentials.access_token);
 
+    let mut config = ConnectionConfig::new(profile.base_url.clone(), state.client_id.clone());
+    config.access_token = token.clone();
+
+    // Server-first команды используют тот же адрес и токен, что и WS-сессия.
+    let api = server::configure(&state, &profile.base_url, token)?;
     *state.core.profile.write().map_err(|e| e.to_string())? = Some(profile);
-    state.core.connection.connect(config).await.map_err(|e| e.to_string())
+
+    state.core.connection.connect(config).await.map_err(|e| e.to_string())?;
+    bootstrap_after_connect(&state.core, api, state.runtime.node());
+    Ok(())
+}
+
+/// Начальный снимок состояния и регистрация узла после подключения (best-effort).
+fn bootstrap_after_connect(
+    core: &Arc<CoreServices>,
+    api: Arc<desktop_core::serverapi::ServerApiClient>,
+    node: ExecutionNode,
+) {
+    let core = Arc::clone(core);
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = api.fetch_state().await.map(|snapshot| {
+            if let Some(cursor) = &snapshot.event_cursor {
+                core.connection.router().set_cursor(cursor.clone());
+                core.state_sync.set_event_cursor(Some(cursor.clone()));
+            }
+            core.state_sync.replace_snapshot(snapshot);
+        }) {
+            tracing::warn!("initial state sync failed: {error}");
+        }
+        let _ = api
+            .register_node(&RegisterNodeCommand {
+                node,
+                attestation: "temporality-desktop".to_string(),
+            })
+            .await;
+    });
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -108,32 +153,15 @@ fn mirror_event_cursor(core: &Arc<CoreServices>) {
 /// Восстановление соединения (§18.3): offline-очередь сверяется с сервером,
 /// конфликтующие изменения остаются в [`desktop_core::state::ReconcileOutcome::conflicts`].
 fn recover_offline_queue(core: &Arc<CoreServices>) {
-    if !core.state_sync.pending_recovery() {
+    if !core.state_sync.pending_recovery() && core.state_sync.queued_mutations() == 0 {
         return;
     }
-    let (base_url, token) = {
-        let Ok(profile) = core.profile.read() else {
-            return;
-        };
-        let Some(profile) = profile.as_ref() else {
-            return;
-        };
-        let token = core
-            .vault
-            .load(&profile.id)
-            .ok()
-            .flatten()
-            .filter(|credentials| credentials.is_valid(Utc::now()))
-            .map(|credentials| credentials.access_token);
-        (profile.base_url.clone(), token)
-    };
-    let Ok(http) = HttpClient::new(&base_url) else {
+    let Some(api) = core.server_api.read().ok().and_then(|guard| guard.clone()) else {
         return;
     };
-    let executor = HttpMutationExecutor::new(Arc::new(http.with_token(token)));
     let state_sync = Arc::clone(&core.state_sync);
     tauri::async_runtime::spawn(async move {
-        let outcome = state_sync.connection_restored(&executor).await;
+        let outcome = state_sync.connection_restored(api.as_ref()).await;
         if !outcome.conflicts.is_empty() {
             tracing::warn!("offline queue conflicts after reconnect: {}", outcome.conflicts.len());
         }

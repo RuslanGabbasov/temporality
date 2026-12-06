@@ -1,8 +1,9 @@
 //! Команды Agent Workspace (S4, §6).
 //!
-//! Минимальная реализация до подключения к Temporality Server: локальное in-memory
-//! хранилище с демо-данными. Источник истины — сервер (§2.2 ТЗ); хранилище здесь
-//! существует только чтобы экраны Agent Workspace были функциональны в сборке.
+//! Server-first: `GET /v1/desktop/agent-tasks|agents/activity|agents/{id}/dialog`,
+//! `POST /v1/desktop/messages`, `POST /v1/desktop/artifacts/{id}/review`.
+//! При недоступном сервере работает локальное хранилище сессии с демо-данными,
+//! а изменения уходят в offline-очередь (§16.3). Источник истины — сервер (§2.2 ТЗ).
 //! Сигнатуры команд зафиксированы в `lib.rs` и не изменяются.
 
 use std::collections::HashMap;
@@ -16,6 +17,10 @@ use protocol::entities::agent::{AgentActivity, AgentStatus, DialogMessage};
 use protocol::entities::artifact::{ArtifactKind, ArtifactReviewState, ArtifactVersion};
 use protocol::ids::{AgentId, AgentTaskId, ArtifactId, ArtifactVersionId, MessageId};
 use protocol::{AgentTask, Artifact};
+use tauri::State;
+
+use crate::commands::server;
+use crate::state::AppState;
 
 struct AgentStore {
     agent_tasks: Vec<AgentTask>,
@@ -142,19 +147,92 @@ fn seed() -> AgentStore {
 }
 
 #[tauri::command]
-pub fn list_agent_tasks() -> Result<Vec<AgentTask>, String> {
+pub async fn list_agent_tasks(state: State<'_, AppState>) -> Result<Vec<AgentTask>, String> {
+    list_agent_tasks_via(&state).await
+}
+
+#[tauri::command]
+pub async fn list_dialog(state: State<'_, AppState>, agent_task_id: String) -> Result<Vec<DialogMessage>, String> {
+    list_dialog_via(&state, agent_task_id).await
+}
+
+#[tauri::command]
+pub async fn list_agent_activity(state: State<'_, AppState>) -> Result<Vec<AgentActivity>, String> {
+    list_agent_activity_via(&state).await
+}
+
+/// Задачи агентов: `GET /v1/desktop/agent-tasks` (fallback — локальный список).
+pub async fn list_agent_tasks_via(app: &AppState) -> Result<Vec<AgentTask>, String> {
+    if let Some(api) = server::api(app) {
+        match api.list_agent_tasks().await {
+            Ok(tasks) => return Ok(tasks),
+            Err(error) if error.is_recoverable() => server::mark_unavailable(app, &error),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
     let store = store().lock().map_err(|e| e.to_string())?;
     Ok(store.agent_tasks.clone())
 }
 
-#[tauri::command]
-pub fn list_dialog(agent_task_id: String) -> Result<Vec<DialogMessage>, String> {
+/// Диалог: `GET /v1/desktop/agents/{id}/dialog` (fallback — локальная ветка).
+/// Сервер держит диалог по идентификатору агента: задача агента резолвится
+/// через снимок состояния; незнакомый id передаётся как есть.
+pub async fn list_dialog_via(app: &AppState, agent_task_id: String) -> Result<Vec<DialogMessage>, String> {
+    if let Some(api) = server::api(app) {
+        let agent_id = app
+            .core
+            .state_sync
+            .snapshot()
+            .agent_tasks
+            .iter()
+            .find(|task| task.id.as_str() == agent_task_id)
+            .map(|task| task.agent_id.as_str().to_string())
+            .unwrap_or_else(|| agent_task_id.clone());
+        match api.agent_dialog(&agent_id).await {
+            Ok(dialog) => return Ok(dialog),
+            Err(error) if error.is_recoverable() => server::mark_unavailable(app, &error),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
     let store = store().lock().map_err(|e| e.to_string())?;
     Ok(store.dialog.get(&agent_task_id).cloned().unwrap_or_default())
 }
 
+/// Активность агентов: `GET /v1/desktop/agents/activity` (fallback — локальная лента).
+pub async fn list_agent_activity_via(app: &AppState) -> Result<Vec<AgentActivity>, String> {
+    if let Some(api) = server::api(app) {
+        match api.agent_activity().await {
+            Ok(activity) => return Ok(activity),
+            Err(error) if error.is_recoverable() => server::mark_unavailable(app, &error),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let store = store().lock().map_err(|e| e.to_string())?;
+    Ok(store.activity.clone())
+}
+
 #[tauri::command]
-pub async fn send_message(cmd: SendMessageCommand) -> Result<DialogMessage, String> {
+pub async fn send_message(state: State<'_, AppState>, cmd: SendMessageCommand) -> Result<DialogMessage, String> {
+    send_message_via(&state, cmd).await
+}
+
+pub async fn send_message_via(app: &AppState, cmd: SendMessageCommand) -> Result<DialogMessage, String> {
+    if let Some(api) = server::api(app) {
+        match api.send_message(&cmd).await {
+            Ok(message) => return Ok(message),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(app, "messages.send", "message", "", server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    send_message_local(cmd).await
+}
+
+async fn send_message_local(cmd: SendMessageCommand) -> Result<DialogMessage, String> {
     let mut store = store().lock().map_err(|e| e.to_string())?;
     let thread = cmd
         .agent_task_id
@@ -201,13 +279,28 @@ pub async fn send_message(cmd: SendMessageCommand) -> Result<DialogMessage, Stri
 }
 
 #[tauri::command]
-pub fn list_agent_activity() -> Result<Vec<AgentActivity>, String> {
-    let store = store().lock().map_err(|e| e.to_string())?;
-    Ok(store.activity.clone())
+pub async fn review_artifact(state: State<'_, AppState>, cmd: ArtifactReviewCommand) -> Result<Artifact, String> {
+    review_artifact_via(&state, cmd).await
 }
 
-#[tauri::command]
-pub async fn review_artifact(cmd: ArtifactReviewCommand) -> Result<Artifact, String> {
+pub async fn review_artifact_via(app: &AppState, cmd: ArtifactReviewCommand) -> Result<Artifact, String> {
+    if let Some(api) = server::api(app) {
+        match api.review_artifact(&cmd).await {
+            Ok(artifact) => return Ok(artifact),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    let entity_id = cmd.artifact_id.as_str().to_string();
+                    server::enqueue(app, "artifacts.review", "artifact", entity_id, server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    review_artifact_local(cmd).await
+}
+
+async fn review_artifact_local(cmd: ArtifactReviewCommand) -> Result<Artifact, String> {
     let mut store = store().lock().map_err(|e| e.to_string())?;
     let state = match cmd.action.as_str() {
         "approve" => ArtifactReviewState::Approved,
@@ -247,6 +340,10 @@ pub async fn review_artifact(cmd: ArtifactReviewCommand) -> Result<Artifact, Str
 mod tests {
     use super::*;
 
+    fn app_state() -> AppState {
+        AppState::new()
+    }
+
     /// Блокирующий запуск async-команды в тестах без tokio-рантайма.
     fn block_on<F: std::future::Future>(fut: F) -> F::Output {
         let mut fut = std::pin::pin!(fut);
@@ -268,11 +365,11 @@ mod tests {
             text: "проверка".to_string(),
             attachment_ids: vec![],
         };
-        let reply = block_on(send_message(cmd)).unwrap();
+        let reply = block_on(send_message_via(&app_state(), cmd)).unwrap();
         assert_eq!(reply.role, "agent");
         assert!(reply.content.contains("проверка"));
 
-        let dialog = list_dialog("at-test-send".to_string()).unwrap();
+        let dialog = block_on(list_dialog_via(&app_state(), "at-test-send".to_string())).unwrap();
         assert_eq!(dialog.len(), 2);
         assert_eq!(dialog[0].role, "user");
         assert_eq!(
@@ -289,7 +386,7 @@ mod tests {
             action: "approve".to_string(),
             comment: Some("ok".to_string()),
         };
-        let artifact = block_on(review_artifact(cmd)).unwrap();
+        let artifact = block_on(review_artifact_via(&app_state(), cmd)).unwrap();
         assert_eq!(artifact.review_state, ArtifactReviewState::Approved);
     }
 
@@ -301,12 +398,12 @@ mod tests {
             action: "flying".to_string(),
             comment: None,
         };
-        assert!(block_on(review_artifact(cmd)).is_err());
+        assert!(block_on(review_artifact_via(&app_state(), cmd)).is_err());
     }
 
     #[test]
     fn seeded_task_lists_are_non_empty() {
-        assert!(!list_agent_tasks().unwrap().is_empty());
-        assert!(!list_agent_activity().unwrap().is_empty());
+        assert!(!block_on(list_agent_tasks_via(&app_state())).unwrap().is_empty());
+        assert!(!block_on(list_agent_activity_via(&app_state())).unwrap().is_empty());
     }
 }

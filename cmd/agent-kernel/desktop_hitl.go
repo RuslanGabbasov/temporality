@@ -1,0 +1,340 @@
+package main
+
+// HITL Desktop-протокола (§8): запросы к человеку и решения пользователя.
+//
+// Источник истины — workspace.HumanRequest (human_request): вопрос агента
+// (ask_human) и его закрытие решением человека. Waiting for Me (§6.5) видит
+// проекцию desktopHitlRequestCtx; решения приходят через
+// POST /v1/desktop/hitl/{id}/decision.
+//
+// Инварианты §8.5:
+//   - defer ничего не разрешает: строка остаётся открытой, решение позже;
+//   - истечение срока не означает автоматического разрешения (авто-решений
+//     не делает ни этот модуль, ни его события);
+//   - решение по уже закрытому запросу — 409, повторное решение невозможно.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+// desktopHitlOpenStatuses — статусы human_request, ещё принимающие решения.
+var desktopHitlOpenStatuses = map[string]bool{
+	workspace.HumanStatusPending:   true,
+	workspace.HumanStatusDelivered: true,
+}
+
+// desktopHitlDecisionKinds — решения пользователя (§8.4).
+var desktopHitlDecisionKinds = map[string]bool{
+	"approve":                 true,
+	"reject":                  true,
+	"request_changes":         true,
+	"ask_agent":               true,
+	"grant_scoped_permission": true,
+	"revoke_permission":       true,
+	"defer":                   true,
+}
+
+// desktopHitlEventTypes — события протокола для закрывающих решений
+// (семейство human.* в журнале; имена согласованы с mock-server hitl.decide).
+var desktopHitlEventTypes = map[string]string{
+	"approve":                 "human.approval_granted",
+	"reject":                  "human.approval_rejected",
+	"request_changes":         "human.changes_requested",
+	"ask_agent":               "human.agent_asked",
+	"grant_scoped_permission": "human.permission_granted",
+	"revoke_permission":       "human.permission_revoked",
+}
+
+// desktopHitlPermissionKinds — решения о полномочиях: серверная мандат-модель
+// отсутствует (§9 Budget of Autonomy не реализован на backend), поэтому
+// решение фиксируется в response без выдачи мандата.
+var desktopHitlPermissionKinds = map[string]bool{
+	"grant_scoped_permission": true,
+	"revoke_permission":       true,
+}
+
+func (d *desktopAPI) registerDesktopHitlRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
+	// Waiting for Me (§6.5): запросы, адресованные пользователю.
+	mux.HandleFunc("GET /v1/desktop/hitl", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		requests, err := d.collectHitlRequests(req.Context(), userID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
+	})
+
+	// Решение пользователя (§8.4). Оператор: согласование — персональная
+	// ответственность, роль ниже оператора решать не может.
+	mux.HandleFunc("POST /v1/desktop/hitl/{id}/decision", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleOperator) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		decision, ok := decodeDesktopHitlDecision(w, req)
+		if !ok {
+			return
+		}
+		d.serveHitlDecision(w, req, userID, decision)
+	})
+}
+
+func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request, userID string, decision desktopHitlDecision) {
+	requestID := req.PathValue("id")
+	row, err := d.store.GetHumanRequest(req.Context(), requestID)
+	if err != nil {
+		if errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !desktopHitlAddressedTo(row, userID) {
+		writeError(w, http.StatusForbidden, errors.New("this human request is addressed to another user"))
+		return
+	}
+	// Закрытый запрос не принимает ни одно решение, включая defer.
+	if !desktopHitlOpenStatuses[row.Status] {
+		writeError(w, http.StatusConflict, errors.New("the request is already "+desktopHitlState(row.Status)))
+		return
+	}
+
+	now := time.Now().UTC()
+	decision.RequestID = requestID
+	decision.DecidedBy = userID
+	decision.DecidedAt = now
+
+	// §8.5: defer ничего не разрешает — ни строка, ни ран не меняются.
+	if decision.Decision == "defer" {
+		d.emitDesktopEvent(req.Context(), userID, "human.decision_deferred", requestID, map[string]any{
+			"request_id": requestID,
+			"run_id":     row.RunID,
+			"decision":   decision.Decision,
+			"comment":    decision.Comment,
+			"reason":     decision.Reason,
+		})
+		_ = d.store.RecordAccessAudit(req.Context(), userID, "human_request.deferred", "human_request", requestID, map[string]any{
+			"run_id": row.RunID, "deadline": desktopTimeOrNil(row.ExpiresAt),
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"request":  desktopHitlRequestCtx{Request: desktopHitlRequestFrom(row), State: desktopHitlState(row.Status)},
+			"decision": decision,
+			"deadline": desktopTimeOrNil(row.ExpiresAt),
+		})
+		return
+	}
+
+	// approve/reject прокидываются в Temporal-workflow рана (main.go:1436),
+	// когда хук подключён. Хук идёт до закрытия строки, чтобы сбой сигнала не
+	// оставил закрытый запрос без возобновления рана (409 → повтор позже).
+	if d.approvalHook != nil && (decision.Decision == "approve" || decision.Decision == "reject") {
+		approved := decision.Decision == "approve"
+		if err := d.approvalHook(req.Context(), row.RunID, row.ID, approved, nil, desktopHitlDecisionReason(decision), userID); err != nil {
+			writeError(w, http.StatusConflict, err)
+			return
+		}
+	}
+
+	response := desktopHitlResponseJSON(decision)
+	answered, transitioned, err := d.store.AnswerHumanRequest(req.Context(), requestID, response, userID)
+	if err != nil {
+		if errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !transitioned {
+		// Строка закрылась между проверкой и записью (гонка с workflow).
+		writeError(w, http.StatusConflict, errors.New("the request is already "+desktopHitlState(answered.Status)))
+		return
+	}
+	// Только реальный переход журналирует вердикт и событие — как в
+	// POST /v1/agent/runs/{runID}/approval (main.go).
+	emitHitlVerdict(req.Context(), d.events, answered)
+	d.emitDesktopEvent(req.Context(), userID, desktopHitlEventTypes[decision.Decision], requestID, map[string]any{
+		"request_id":   requestID,
+		"run_id":       row.RunID,
+		"decision":     decision.Decision,
+		"comment":      decision.Comment,
+		"reason":       decision.Reason,
+		"effect":       row.Question,
+		"operation_id": row.ID,
+	})
+	_ = d.store.RecordAccessAudit(req.Context(), userID, workspace.AuditHumanAnswered, "human_request", requestID, map[string]any{
+		"decision": decision.Decision, "run_id": row.RunID,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"request":  desktopHitlRequestCtx{Request: desktopHitlRequestFrom(answered), State: desktopHitlState(answered.Status)},
+		"decision": decision,
+	})
+}
+
+// collectHitlRequests — открытые запросы пользователя для Waiting for Me.
+func (d *desktopAPI) collectHitlRequests(ctx context.Context, userID string) ([]desktopHitlRequestCtx, error) {
+	rows, err := d.store.ListHumanRequests(ctx, "", "", userID, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]desktopHitlRequestCtx, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, desktopHitlRequestCtx{
+			Request: desktopHitlRequestFrom(row),
+			State:   desktopHitlState(row.Status),
+		})
+	}
+	return out, nil
+}
+
+// desktopHitlRequestFrom проецирует human_request в запрос протокола.
+// Маппинг полей: question→reason, context→effect_summary, options→риски и
+// затрагиваемые ресурсы (в контракте desktop нет поля options — единственный
+// список вариантов показывается в обеих секциях карточки), id операции
+// ask_human→operation_id, expires_at→deadline; critical — по политике таймаута
+// (эскалация или провал — это срыв срока с последствиями).
+func desktopHitlRequestFrom(row workspace.HumanRequest) desktopHitlRequest {
+	options := append([]string{}, row.Options...)
+	risk := "R2"
+	critical := row.TimeoutPolicy == "escalate" || row.TimeoutPolicy == "fail"
+	if critical {
+		risk = "R3" // требует человека (supervision::RiskLevel)
+	}
+	return desktopHitlRequest{
+		ID:                row.ID,
+		Requester:         desktopHitlRequester(row),
+		Reason:            row.Question,
+		EffectSummary:     row.Context,
+		AffectedResources: options,
+		Risks:             options,
+		ReviewerSummaries: []string{},
+		Risk:              risk,
+		RunID:             row.RunID,
+		OperationID:       row.ID,
+		CreatedAt:         row.CreatedAt,
+		Deadline:          row.ExpiresAt,
+		Critical:          critical,
+	}
+}
+
+func desktopHitlRequester(row workspace.HumanRequest) string {
+	switch {
+	case row.AgentID != "":
+		return row.AgentID
+	case row.RunID != "":
+		return row.RunID
+	default:
+		return "system"
+	}
+}
+
+// desktopHitlState — статус human_request в состояние протокола.
+// Закрытые «отклонённые системой» строки (rejected: идентичность не может
+// адресовать пользователя) показываются как cancelled: решению они не подлежат.
+func desktopHitlState(status string) string {
+	switch status {
+	case workspace.HumanStatusAnswered:
+		return "decided"
+	case workspace.HumanStatusExpired:
+		return "expired"
+	case workspace.HumanStatusCancelled, workspace.HumanStatusRejected:
+		return "cancelled"
+	default:
+		return "pending"
+	}
+}
+
+// desktopHitlAddressedTo: запрос отвечает конкретному пользователю; командные
+// запросы (пустой resolved_user) может закрыть любой участник доставки.
+func desktopHitlAddressedTo(row workspace.HumanRequest, userID string) bool {
+	if row.ResolvedUser == "" || row.ResolvedUser == userID {
+		return true
+	}
+	for _, delivery := range row.Deliveries {
+		if delivery.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+// decodeDesktopHitlDecision принимает и «плоское» тело (desktopHitlDecision),
+// и обёртку HITLDecisionCommand {decision: {...}} из protocol::api.
+func decodeDesktopHitlDecision(w http.ResponseWriter, req *http.Request) (desktopHitlDecision, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 1<<16))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return desktopHitlDecision{}, false
+	}
+	var decision desktopHitlDecision
+	if err := json.Unmarshal(body, &decision); err != nil || decision.Decision == "" {
+		var wrapped struct {
+			Decision json.RawMessage `json:"decision"`
+		}
+		if err := json.Unmarshal(body, &wrapped); err == nil && len(wrapped.Decision) > 0 {
+			var inner desktopHitlDecision
+			if err := json.Unmarshal(wrapped.Decision, &inner); err == nil && inner.Decision != "" {
+				decision = inner
+			}
+		}
+	}
+	decision.Decision = strings.TrimSpace(decision.Decision)
+	if !desktopHitlDecisionKinds[decision.Decision] {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("decision must be approve, reject, request_changes, ask_agent, grant_scoped_permission, revoke_permission or defer"))
+		return desktopHitlDecision{}, false
+	}
+	return decision, true
+}
+
+// desktopHitlResponseJSON — тело ответа human_request: само решение целиком,
+// для полномочий — фиксация отсутствия мандат-модели (§8.4/§9).
+func desktopHitlResponseJSON(decision desktopHitlDecision) string {
+	payload := map[string]any{
+		"decision": decision.Decision,
+		"comment":  decision.Comment,
+		"reason":   decision.Reason,
+	}
+	if desktopHitlPermissionKinds[decision.Decision] {
+		payload["granted_mandate_id"] = nil
+		payload["mandate_status"] = "not_supported"
+		payload["mandate_note"] = "scoped mandates are not modeled on the server; the decision is recorded without a mandate"
+	}
+	encoded, _ := json.Marshal(payload)
+	return string(encoded)
+}
+
+func desktopHitlDecisionReason(decision desktopHitlDecision) string {
+	if strings.TrimSpace(decision.Reason) != "" {
+		return decision.Reason
+	}
+	return decision.Comment
+}
+
+func desktopTimeOrNil(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}

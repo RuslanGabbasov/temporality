@@ -1,0 +1,360 @@
+package main
+
+// Артефакты Desktop-протокола (§6.4): просмотр, версии и согласование.
+//
+// Модели сервера: workspace.Artifact (workspace_artifact) + версии
+// (workspace_artifact_version) и раунды ревью (workspace_artifact_review,
+// cmd/agent-kernel/artifactlifecycle.go). Статус артефакта — per-версия
+// (docs/artifact-lifecycle.md §3): draft|in_review|approved|rejected|deprecated;
+// approve/reject закрывают раунд, request_changes возвращает черновик.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+// desktopArtifactReviewStore — опциональная поверхность ревью артефактов;
+// *workspace.Store её предоставляет. Без неё решение фиксируется аудитом и
+// событием, но статус артефакта не меняется.
+type desktopArtifactReviewStore interface {
+	ListArtifactReviews(ctx context.Context, artifactID string) ([]workspace.ArtifactReview, error)
+	SubmitArtifactReview(ctx context.Context, artifactID string, reviewers []string, mode, note, requestedBy string) (workspace.ArtifactReview, error)
+	ResolveArtifactReview(ctx context.Context, reviewID string, entries []string, decidedBy string, approve bool, comment string) (workspace.ArtifactReview, workspace.Artifact, error)
+	CancelArtifactReview(ctx context.Context, reviewID string, by string, moderator bool) (workspace.ArtifactReview, workspace.Artifact, error)
+}
+
+// desktopArtifactReviewActions — команды согласования артефакта.
+var desktopArtifactReviewActions = map[string]bool{
+	"approve":         true,
+	"reject":          true,
+	"request_changes": true,
+}
+
+func (d *desktopAPI) registerDesktopArtifactRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
+	mux.HandleFunc("GET /v1/desktop/artifacts", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		artifacts, err := d.collectArtifacts(req.Context(), userID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"artifacts": artifacts})
+	})
+
+	mux.HandleFunc("GET /v1/desktop/artifacts/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		if _, ok := d.user(req); !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		ctx := req.Context()
+		artifact, err := d.store.GetArtifactRange(ctx, req.PathValue("id"), 0, 0)
+		if err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusNotFound, err)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !workspace.OrgVisible(artifact.OrgUnitID, desktopArtifactUnits(ctx)) {
+			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+			return
+		}
+		versions, err := d.store.ListArtifactVersions(ctx, artifact.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"artifact": desktopArtifactFrom(artifact, versions)})
+	})
+
+	// Согласование артефакта (§6.4, §8.1): решение — оператор, только человек.
+	mux.HandleFunc("POST /v1/desktop/artifacts/{id}/review", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleOperator) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		var cmd desktopArtifactReviewCommand
+		if !decodeDesktopBody(w, req, &cmd) {
+			return
+		}
+		d.serveArtifactReview(w, req, userID, cmd)
+	})
+}
+
+// collectArtifacts — артефакты, видимые пользователю (орг-цепочка юнитов).
+func (d *desktopAPI) collectArtifacts(ctx context.Context, _ string) ([]desktopArtifact, error) {
+	artifacts, err := d.store.ListArtifactsVisible(ctx, desktopArtifactUnits(ctx))
+	if err != nil {
+		return nil, err
+	}
+	out := []desktopArtifact{}
+	for _, artifact := range artifacts {
+		out = append(out, desktopArtifactFrom(artifact, nil))
+	}
+	return out, nil
+}
+
+// desktopArtifactUnits — орг-единицы видимости артефактов текущего
+// principal: цепочка VisibleUnits, иначе собственный юнит; nil (без фильтра)
+// для admin/анонимных/безюнитовых — как в candidateVisibleUnits.
+func desktopArtifactUnits(ctx context.Context) []string {
+	principal, ok := controlplane.FromContext(ctx)
+	if !ok || principal.Role >= controlplane.RoleAdmin {
+		return nil
+	}
+	if len(principal.VisibleUnits) > 0 {
+		return principal.VisibleUnits
+	}
+	if principal.OrgUnitID != "" {
+		return []string{principal.OrgUnitID}
+	}
+	return nil
+}
+
+// desktopArtifactFrom — workspace.Artifact → артефакт протокола.
+// kind: reference→document, work→report; review_state — из статуса версии.
+func desktopArtifactFrom(artifact workspace.Artifact, versions []workspace.ArtifactVersion) desktopArtifact {
+	kind := "document"
+	if artifact.Kind == workspace.ArtifactKindWork {
+		kind = "report"
+	}
+	createdBy := artifact.OriginUser
+	if createdBy == "" && artifact.OriginRun != "" {
+		createdBy = artifact.OriginRun
+	}
+	size := artifact.SizeBytes
+	out := desktopArtifact{
+		ID:             artifact.ID,
+		Kind:           kind,
+		Title:          artifact.Title,
+		MimeType:       artifact.MimeType,
+		SizeBytes:      &size,
+		CreatedAt:      artifact.CreatedAt,
+		CreatedBy:      createdBy,
+		CurrentVersion: artifact.Version,
+		Versions:       []desktopArtifactVersion{},
+		AgentTaskID:    artifact.OriginRun,
+		ReviewState:    desktopArtifactReviewState(artifact.Status),
+	}
+	for _, version := range versions {
+		summary := version.Description
+		if summary == "" {
+			summary = version.Title
+		}
+		out.Versions = append(out.Versions, desktopArtifactVersion{
+			Version:   version.Version,
+			Hash:      version.ContentHash,
+			Summary:   summary,
+			CreatedAt: version.CreatedAt,
+		})
+	}
+	return out
+}
+
+// desktopArtifactReviewState: статус версии → состояние согласования.
+// Черновик и в ревью — «ждёт решения»; deprecated — снят с рассмотрения.
+func desktopArtifactReviewState(status string) string {
+	switch status {
+	case workspace.ArtifactApproved:
+		return "approved"
+	case workspace.ArtifactRejected, workspace.ArtifactDeprecated:
+		return "rejected"
+	default:
+		return "pending"
+	}
+}
+
+func (d *desktopAPI) serveArtifactReview(w http.ResponseWriter, req *http.Request, userID string, cmd desktopArtifactReviewCommand) {
+	ctx := req.Context()
+	action := strings.TrimSpace(cmd.Action)
+	if !desktopArtifactReviewActions[action] {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("action must be approve, reject or request_changes"))
+		return
+	}
+	artifact, err := d.store.GetArtifactRange(ctx, req.PathValue("id"), 0, 0)
+	if err != nil {
+		if errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !workspace.OrgVisible(artifact.OrgUnitID, desktopArtifactUnits(ctx)) {
+		writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+		return
+	}
+	if cmd.ArtifactID != "" && cmd.ArtifactID != artifact.ID {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("artifact_id does not match the review target"))
+		return
+	}
+	// Ревью всегда версии текущей редакции; устаревшая команда — конфликт.
+	if cmd.Version != 0 && cmd.Version != artifact.Version {
+		writeError(w, http.StatusConflict, errors.New("the artifact has moved past the reviewed version"))
+		return
+	}
+
+	reviewStore, hasReview := d.store.(desktopArtifactReviewStore)
+	result := artifact
+	reviewID := ""
+	if hasReview {
+		updated, id, err := d.desktopApplyArtifactReview(ctx, reviewStore, artifact, action, cmd.Comment, userID)
+		if err != nil {
+			writeError(w, artifactReviewErrorStatus(err), err)
+			return
+		}
+		result, reviewID = updated, id
+	}
+
+	decision := action
+	auditAction := workspace.AuditArtifactReviewApproved
+	switch action {
+	case "reject":
+		auditAction = workspace.AuditArtifactReviewRejected
+	case "request_changes":
+		auditAction = "artifact.review.changes_requested"
+		decision = "request_changes"
+	}
+	_ = d.store.RecordAccessAudit(ctx, userID, auditAction, "artifact", artifact.ID, map[string]any{
+		"decision": decision, "version": artifact.Version, "comment": cmd.Comment, "review_id": reviewID,
+	})
+	d.emitDesktopEvent(ctx, userID, "artifact.reviewed", artifact.ID, map[string]any{
+		"artifact_id": artifact.ID, "version": artifact.Version, "action": action, "comment": cmd.Comment, "review_id": reviewID,
+	})
+
+	mapped := desktopArtifactFrom(result, nil)
+	if !hasReview {
+		// Без поверхности ревью статус в БД не меняется — в ответе показываем
+		// состояние, зафиксированное решением.
+		mapped.ReviewState = desktopArtifactActionState(action)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"artifact": mapped, "review_id": reviewID, "action": action,
+	})
+}
+
+// desktopApplyArtifactReview — ArtifactReview-логика поверх workspace.Store:
+// approve/reject открывают раунд (submit идемпотентен по версии) и закрывают
+// его решением; request_changes снимает открытый раунд — черновик возвращается
+// к доработке (CancelArtifactReview, «deliberately NOT a reject»).
+func (d *desktopAPI) desktopApplyArtifactReview(ctx context.Context, store desktopArtifactReviewStore, artifact workspace.Artifact, action, comment, userID string) (workspace.Artifact, string, error) {
+	open := (*workspace.ArtifactReview)(nil)
+	if reviews, err := store.ListArtifactReviews(ctx, artifact.ID); err == nil {
+		for i := range reviews {
+			if reviews[i].Status != "open" {
+				continue
+			}
+			if open == nil || reviews[i].ArtifactVersion == artifact.Version {
+				candidate := reviews[i]
+				open = &candidate
+			}
+			if reviews[i].ArtifactVersion == artifact.Version {
+				break
+			}
+		}
+	}
+
+	switch action {
+	case "approve", "reject":
+		round := open
+		if round == nil {
+			created, err := store.SubmitArtifactReview(ctx, artifact.ID, []string{userID}, "any", comment, userID)
+			if err != nil {
+				return workspace.Artifact{}, "", err
+			}
+			round = &created
+		}
+		entries := d.desktopReviewEntries(ctx, userID, *round)
+		_, updated, err := store.ResolveArtifactReview(ctx, round.ID, entries, userID, action == "approve", comment)
+		if err != nil {
+			return workspace.Artifact{}, round.ID, err
+		}
+		if updated.ID == "" {
+			updated = artifact
+		}
+		return updated, round.ID, nil
+
+	default: // request_changes
+		if open != nil {
+			_, updated, err := store.CancelArtifactReview(ctx, open.ID, userID, true)
+			if err != nil {
+				return workspace.Artifact{}, open.ID, err
+			}
+			if updated.ID == "" {
+				updated = artifact
+			}
+			return updated, open.ID, nil
+		}
+		switch artifact.Status {
+		case workspace.ArtifactDraft:
+			// Уже черновик: решение фиксируется событием и аудитом.
+			return artifact, "", nil
+		case workspace.ArtifactRejected:
+			// rejected → draft теми же переходами, что и «вернуть на доработку»:
+			// открыть раунд и снять его (submit: rejected→in_review, cancel:
+			// in_review→draft).
+			created, err := store.SubmitArtifactReview(ctx, artifact.ID, []string{userID}, "any", comment, userID)
+			if err != nil {
+				return workspace.Artifact{}, "", err
+			}
+			_, updated, err := store.CancelArtifactReview(ctx, created.ID, userID, true)
+			if err != nil {
+				return workspace.Artifact{}, created.ID, err
+			}
+			if updated.ID == "" {
+				updated = artifact
+			}
+			return updated, created.ID, nil
+		default:
+			return workspace.Artifact{}, "", fmt.Errorf("%w: the artifact is %s; only an open review or a draft can be sent back for changes", workspace.ErrConflict, artifact.Status)
+		}
+	}
+}
+
+// desktopReviewEntries — записи раунда, которые решает пользователь
+// (workspace.MatchArtifactReviewers); автор раунда решает свой раунд всегда.
+func (d *desktopAPI) desktopReviewEntries(ctx context.Context, userID string, round workspace.ArtifactReview) []string {
+	users, err := d.store.ListUsers(ctx)
+	if err != nil {
+		users = nil
+	}
+	entries := workspace.MatchArtifactReviewers(userID, users, nil, round.Reviewers)
+	if len(entries) == 0 && round.RequestedBy == userID && userID != "kernel-internal" {
+		entries = []string{workspace.ArtifactRequestedByKey}
+	}
+	return entries
+}
+
+// desktopArtifactActionState — состояние согласования по решению (для
+// ответа без поверхности ревью).
+func desktopArtifactActionState(action string) string {
+	switch action {
+	case "approve":
+		return "approved"
+	case "reject":
+		return "rejected"
+	default:
+		return "pending"
+	}
+}

@@ -1,0 +1,301 @@
+package main
+
+// Тесты Agent Workspace Desktop-протокола (§6): задачи агентов, каталог,
+// активность из журнала, сообщения и история диалога.
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+func desktopSeedAgents(t *testing.T, store *desktopTestStore) {
+	t.Helper()
+	base := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	store.execTasks["wtask-1"] = &workspace.Task{
+		ID: "wtask-1", ProjectID: "proj-1", AgentID: "agent-1",
+		Title: "Собрать материалы", Prompt: "собери материалы",
+	}
+	store.agents["agent-1"] = workspace.Agent{
+		ID: "agent-1", Name: "Research Agent", Description: "Демо-агент",
+		Model: "mimo-v2", ProjectID: "proj-1",
+	}
+	store.agents["agent-2"] = workspace.Agent{ID: "agent-2", Name: "Отчётный", ProjectID: "proj-1"}
+
+	store.addRun(workspace.Run{
+		ID: "wr-1", RunID: "run-1", TaskID: "wtask-1", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "running", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(time.Minute),
+	})
+	store.addRun(workspace.Run{
+		ID: "wr-2", RunID: "run-2", TaskID: "wtask-2", ProjectID: "proj-1", AgentID: "agent-2",
+		Status: "failed", Error: "модель недоступна", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(2 * time.Minute),
+	})
+	store.addRun(workspace.Run{
+		ID: "wr-3", RunID: "run-3", ProjectID: "proj-1", AgentID: "agent-1",
+		Status: "cancelled", ExecContext: map[string]any{"actor": "alice"},
+		CreatedAt: base, UpdatedAt: base.Add(3 * time.Minute),
+	})
+	// Чужой ран не должен попадать в списки пользователя.
+	store.addRun(workspace.Run{
+		ID: "wr-9", RunID: "run-foreign", AgentID: "agent-1",
+		Status: "completed", ExecContext: map[string]any{"actor": "bob"},
+	})
+
+	now := base.Add(4 * time.Minute)
+	store.workTasks["task-1"] = &workspace.WorkTask{
+		ID: "task-1", Title: "Делегированная работа", OwnerID: "alice", CreatedBy: "alice",
+		Status: workspace.WorkStatusInProgress, SagaID: "saga-1",
+		Delegation: &workspace.WorkDelegation{
+			Kind: "agent", AgentID: "agent-3", WorkspaceTaskID: "wtask-9",
+			ExpectedResult: "таблица со сводкой",
+		},
+		CreatedAt: now, UpdatedAt: now,
+	}
+}
+
+func TestDesktopAgentTasksList(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-tasks")
+	require.Equal(t, 200, status, body)
+
+	var payload struct {
+		AgentTasks []desktopAgentTask `json:"agent_tasks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+
+	byID := map[string]desktopAgentTask{}
+	for _, task := range payload.AgentTasks {
+		byID[task.ID] = task
+	}
+	require.Len(t, byID, 4)
+
+	running := byID["run-1"]
+	require.Equal(t, "running", running.Status)
+	require.Equal(t, "agent-1", running.AgentID)
+	require.Equal(t, "Собрать материалы", running.Title, "заголовок берётся из workspace_task")
+	require.NotNil(t, running.ArtifactIDs)
+
+	failed := byID["run-2"]
+	require.Equal(t, "failed", failed.Status)
+	require.Equal(t, "модель недоступна", failed.BlockedReason)
+	require.NotNil(t, failed.CompletedAt)
+
+	cancelled := byID["run-3"]
+	require.Equal(t, "blocked", cancelled.Status, "cancelled → blocked (в протоколе нет cancelled)")
+	require.Equal(t, "cancelled", cancelled.BlockedReason)
+
+	delegated := byID["wtask-9"]
+	require.Equal(t, "agent-3", delegated.AgentID)
+	require.Equal(t, "Делегированная работа", delegated.Title)
+	require.Equal(t, "running", delegated.Status)
+	require.Equal(t, "таблица со сводкой", delegated.ExpectedResult)
+	require.Equal(t, "task-1", delegated.SourceTaskID)
+	require.Equal(t, "saga-1", delegated.SagaID)
+
+	require.NotContains(t, byID, "run-foreign", "чужие раны не показываются")
+}
+
+func TestDesktopAgentsCatalog(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	store.human["ask-1"] = workspace.HumanRequest{
+		ID: "ask-1", RunID: "run-2", AgentID: "agent-2", Question: "жду ответа",
+		Status: workspace.HumanStatusPending, ResolvedUser: "alice",
+	}
+	server := newDesktopTestServer(t, store, "")
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agents")
+	require.Equal(t, 200, status, body)
+
+	var payload struct {
+		Agents []desktopAgent `json:"agents"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+
+	byID := map[string]desktopAgent{}
+	for _, agent := range payload.Agents {
+		byID[agent.ID] = agent
+	}
+	require.Len(t, byID, 3)
+
+	require.Equal(t, "Research Agent", byID["agent-1"].Name)
+	require.Equal(t, "mimo-v2", byID["agent-1"].Model)
+	require.Equal(t, "running", byID["agent-1"].Status)
+	require.Equal(t, "waiting", byID["agent-2"].Status, "открытый запрос к человеку ждёт решения")
+	require.Equal(t, "agent-3", byID["agent-3"].ID)
+	require.Equal(t, "agent-3", byID["agent-3"].Name, "без каталога имя = id")
+	require.Equal(t, "running", byID["agent-3"].Status, "делегирование в работе")
+}
+
+func TestDesktopAgentActivityFromJournal(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	base := time.Date(2026, 12, 7, 9, 30, 0, 0, time.UTC)
+	journal := &desktopTestJournal{events: []observation.Event{
+		desktopEventStub("run.started", "run-1", "alice", base, map[string]any{"title": "Собрать материалы"}),
+		desktopEventStub("approval.requested", "run-1", "alice", base.Add(time.Minute), map[string]any{"action": "shell", "reason": "rm -rf"}),
+		desktopEventStub("tool.blocked", "run-1", "alice", base.Add(2*time.Minute), map[string]any{"reason": "approval_timeout", "operation_id": "op-1"}),
+		desktopEventStub("run.failed", "run-2", "alice", base.Add(3*time.Minute), map[string]any{"error_type": "ModelError"}),
+		// Технические и чужие события не попадают в Agent Activity.
+		desktopEventStub("turn.started", "run-1", "alice", base.Add(4*time.Minute), map[string]any{"turn": 1}),
+		desktopEventStub("run.started", "run-foreign", "bob", base.Add(5*time.Minute), map[string]any{"title": "чужой"}),
+	}}
+	server := newDesktopTestServer(t, store, journal.server(t).URL)
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agents/activity")
+	require.Equal(t, 200, status, body)
+
+	var payload struct {
+		Activity []desktopAgentActivity `json:"activity"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Len(t, payload.Activity, 4)
+
+	// Лента активности — новые события первыми (order=desc).
+	require.Equal(t, "run-2", payload.Activity[0].AgentTaskID)
+	require.Equal(t, "failed", payload.Activity[0].Kind)
+	require.Equal(t, "agent-2", payload.Activity[0].AgentID)
+
+	require.Equal(t, "blocked", payload.Activity[1].Kind)
+	require.Equal(t, "op-1", payload.Activity[1].Detail)
+
+	require.Equal(t, "help_requested", payload.Activity[2].Kind)
+	require.Contains(t, payload.Activity[2].Summary, "согласование")
+
+	require.Equal(t, "run-1", payload.Activity[3].AgentTaskID)
+	require.Equal(t, "started", payload.Activity[3].Kind)
+	require.Equal(t, "Собрать материалы", payload.Activity[3].Summary)
+	require.Equal(t, "agent-1", payload.Activity[3].AgentID)
+}
+
+func TestDesktopMessagesToRunJournalNote(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/messages",
+		`{"agent_id":"agent-1","agent_task_id":"run-1","text":"продолжай отчёт","attachment_ids":["art-1"]}`)
+	require.Equal(t, 201, status, body)
+
+	var payload struct {
+		Message desktopDialogMessage `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Equal(t, "user", payload.Message.Role)
+	require.Equal(t, "продолжай отчёт", payload.Message.Content)
+	require.Equal(t, "run-1", payload.Message.CorrelationID)
+	require.Equal(t, []string{"art-1"}, payload.Message.AttachmentIDs)
+	require.True(t, payload.Message.Done)
+
+	// Заметка журналируется в таймлайн рана (run.user_note).
+	event, ok := server.outbox.find("run.user_note")
+	require.True(t, ok)
+	require.Equal(t, "run-1", event.Context.Run)
+	require.Equal(t, "продолжай отчёт", event.Data["text"])
+	require.Equal(t, "alice", event.Data["actor_id"])
+
+	// Новая exec-задача не создаётся — ран уже существует.
+	require.Len(t, store.execTasks, 1)
+}
+
+func TestDesktopMessagesStartDialog(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/messages",
+		`{"agent_id":"agent-1","text":"привет, собери сводку"}`)
+	require.Equal(t, 201, status, body)
+
+	var payload struct {
+		Message desktopDialogMessage `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Equal(t, "привет, собери сводку", payload.Message.Content)
+
+	// Новый диалог: exec-задача как в delegate-agent (проект агента).
+	var created *workspace.Task
+	for _, task := range store.execTasks {
+		if task.Title == "привет, собери сводку" {
+			created = task
+		}
+	}
+	require.NotNil(t, created, "задача диалога создана")
+	require.Equal(t, "agent-1", created.AgentID)
+	require.Equal(t, "proj-1", created.ProjectID)
+	require.Equal(t, created.ID, payload.Message.CorrelationID)
+
+	event, ok := server.outbox.find("agent.message")
+	require.True(t, ok)
+	require.Equal(t, "agent-1", event.Data["agent_id"])
+	require.Equal(t, created.ID, event.Data["agent_task_id"])
+}
+
+func TestDesktopMessagesRequireText(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/messages", `{"agent_id":"agent-1","text":"  "}`)
+	require.Equal(t, 422, status, body)
+}
+
+func TestDesktopAgentDialogHistory(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	base := time.Date(2026, 12, 7, 9, 5, 0, 0, time.UTC)
+	journal := &desktopTestJournal{events: []observation.Event{
+		desktopEventStub("turn.started", "run-1", "alice", base, map[string]any{"turn": 1}),
+		desktopEventStub("run.user_note", "run-1", "alice", base.Add(time.Minute), map[string]any{"text": "добавь выводы", "actor_id": "alice"}),
+		desktopEventStub("turn.completed", "run-1", "alice", base.Add(2*time.Minute), map[string]any{"turn": 1}),
+		desktopEventStub("agent.summary", "run-1", "agent-1", base.Add(3*time.Minute), map[string]any{"answer": "выводы готовы"}),
+		// Чужой ран в диалог агента не попадает.
+		desktopEventStub("run.user_note", "run-foreign", "bob", base.Add(4*time.Minute), map[string]any{"text": "чужое"}),
+	}}
+	server := newDesktopTestServer(t, store, journal.server(t).URL)
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agents/agent-1/dialog")
+	require.Equal(t, 200, status, body)
+
+	var payload struct {
+		AgentID  string               `json:"agent_id"`
+		Messages []desktopDialogMessage `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Equal(t, "agent-1", payload.AgentID)
+	require.Len(t, payload.Messages, 4)
+
+	require.Equal(t, "system", payload.Messages[0].Role)
+	require.Equal(t, "Ход 1 начат", payload.Messages[0].Content)
+	require.Equal(t, "user", payload.Messages[1].Role)
+	require.Equal(t, "добавь выводы", payload.Messages[1].Content)
+	require.Equal(t, "run-1", payload.Messages[1].CorrelationID)
+	require.Equal(t, "system", payload.Messages[2].Role)
+	require.Equal(t, "Ход 1 завершён", payload.Messages[2].Content)
+	require.Equal(t, "agent", payload.Messages[3].Role)
+	require.Equal(t, "выводы готовы", payload.Messages[3].Content)
+}
+
+func TestDesktopFindRunMatchesRunID(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	run, ok := server.api.desktopFindRun(context.Background(), "alice", "agent-1", "run-1")
+	require.True(t, ok)
+	require.Equal(t, "run-1", run.RunID)
+
+	// Ран другого агента по тому же id не подходит под фильтр агента.
+	_, ok = server.api.desktopFindRun(context.Background(), "alice", "agent-9", "run-1")
+	require.False(t, ok)
+}

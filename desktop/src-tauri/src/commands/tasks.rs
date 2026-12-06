@@ -1,8 +1,10 @@
 //! Команды задач / обязательств (S2, §3.2).
 //!
-//! Задачи живут в in-memory хранилище сессии (по образцу `calendar::TIME_BLOCKS`)
-//! до появления серверного API: `create_task` / `update_task` / `list_tasks`
-//! обслуживают UI, проекты и агенты читаются из снимка состояния сервера.
+//! Server-first: создание/изменение/делегирование идут в agent-kernel
+//! (`POST /v1/desktop/tasks` и др.); при недоступном сервере безопасные
+//! изменения уходят в offline-очередь (§16.3) и применяются к локальному
+//! хранилищу сессии — UI не падает. Проекты, агенты и артефакты читаются
+//! из снимка состояния сервера.
 
 use std::sync::Mutex;
 
@@ -17,6 +19,7 @@ use supervision::personal::{
 };
 use tauri::State;
 
+use crate::commands::server;
 use crate::state::AppState;
 
 struct TaskRecord {
@@ -68,13 +71,45 @@ fn inbox_source(item_id: String) -> ExternalSourceRef {
     }
 }
 
+/// Задачи: снимок состояния сервера, перезаписанный задачами сессии (offline-фолбэк).
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_tasks() -> Result<Vec<Task>, String> {
-    Ok(lock_tasks().iter().map(|record| record.task.clone()).collect())
+pub fn list_tasks(state: State<'_, AppState>) -> Result<Vec<Task>, String> {
+    Ok(list_tasks_in(&state))
+}
+
+fn list_tasks_in(app: &AppState) -> Vec<Task> {
+    let mut tasks = app.core.state_sync.snapshot().tasks;
+    for record in lock_tasks().iter() {
+        match tasks.iter_mut().find(|task| task.id == record.task.id) {
+            Some(slot) => *slot = record.task.clone(),
+            None => tasks.push(record.task.clone()),
+        }
+    }
+    tasks
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn create_task(cmd: CreateTaskCommand) -> Result<Task, String> {
+pub async fn create_task(state: State<'_, AppState>, cmd: CreateTaskCommand) -> Result<Task, String> {
+    create_task_via(&state, cmd).await
+}
+
+pub async fn create_task_via(app: &AppState, cmd: CreateTaskCommand) -> Result<Task, String> {
+    if let Some(api) = server::api(app) {
+        match api.create_task(&cmd).await {
+            Ok(task) => return Ok(task),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(app, "tasks.create", "task", "", server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    create_task_local(cmd).await
+}
+
+async fn create_task_local(cmd: CreateTaskCommand) -> Result<Task, String> {
     let title = cmd.title.unwrap_or(cmd.text).trim().to_string();
     if title.is_empty() {
         return Err("задача: заголовок не может быть пустым".into());
@@ -106,7 +141,27 @@ pub async fn create_task(cmd: CreateTaskCommand) -> Result<Task, String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn update_task(cmd: UpdateTaskCommand) -> Result<Task, String> {
+pub async fn update_task(state: State<'_, AppState>, cmd: UpdateTaskCommand) -> Result<Task, String> {
+    update_task_via(&state, cmd).await
+}
+
+pub async fn update_task_via(app: &AppState, cmd: UpdateTaskCommand) -> Result<Task, String> {
+    if let Some(api) = server::api(app) {
+        match api.update_task(&cmd).await {
+            Ok(task) => return Ok(task),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(app, "tasks.update", "task", cmd.task_id.as_str(), server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    update_task_local(cmd).await
+}
+
+async fn update_task_local(cmd: UpdateTaskCommand) -> Result<Task, String> {
     let mut tasks = lock_tasks();
     let record = tasks
         .iter_mut()
@@ -139,7 +194,27 @@ pub async fn update_task(cmd: UpdateTaskCommand) -> Result<Task, String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn delegate_task(cmd: DelegateTaskCommand) -> Result<AgentTask, String> {
+pub async fn delegate_task(state: State<'_, AppState>, cmd: DelegateTaskCommand) -> Result<AgentTask, String> {
+    delegate_task_via(&state, cmd).await
+}
+
+pub async fn delegate_task_via(app: &AppState, cmd: DelegateTaskCommand) -> Result<AgentTask, String> {
+    if let Some(api) = server::api(app) {
+        match api.delegate_task(&cmd).await {
+            Ok(agent_task) => return Ok(agent_task),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(app, "tasks.delegate", "task", cmd.task_id.as_str(), server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    delegate_task_local(cmd).await
+}
+
+async fn delegate_task_local(cmd: DelegateTaskCommand) -> Result<AgentTask, String> {
     let now = Utc::now();
     let mut tasks = lock_tasks();
     let record = tasks
@@ -259,6 +334,10 @@ mod tests {
     use super::*;
     use protocol::ids::AgentId;
 
+    fn app_state() -> AppState {
+        AppState::new()
+    }
+
     fn cmd(text: &str) -> CreateTaskCommand {
         CreateTaskCommand {
             text: text.into(),
@@ -274,7 +353,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_task_uses_text_when_title_missing() {
-        let task = create_task(cmd("Прочитать ТЗ")).await.unwrap();
+        let task = create_task_via(&app_state(), cmd("Прочитать ТЗ")).await.unwrap();
         assert_eq!(task.title, "Прочитать ТЗ");
         assert_eq!(task.status, TaskStatus::Inbox);
         assert_eq!(task.priority, Priority::Normal);
@@ -288,7 +367,7 @@ mod tests {
         command.estimate_minutes = Some(45);
         command.source_inbox_item_id = Some("inbox-7".into());
 
-        let task = create_task(command).await.unwrap();
+        let task = create_task_via(&app_state(), command).await.unwrap();
         assert_eq!(task.title, "Разобранный заголовок");
         assert_eq!(task.priority, Priority::High);
         assert_eq!(task.estimate_minutes, Some(45));
@@ -301,12 +380,12 @@ mod tests {
     async fn create_task_rejects_empty_title() {
         let mut command = cmd("   ");
         command.title = Some("".into());
-        assert!(create_task(command).await.is_err());
+        assert!(create_task_via(&app_state(), command).await.is_err());
     }
 
     #[tokio::test]
     async fn update_task_applies_fields_and_enforces_expected_version() {
-        let task = create_task(cmd("Обновить меня")).await.unwrap();
+        let task = create_task_via(&app_state(), cmd("Обновить меня")).await.unwrap();
         let mut command = UpdateTaskCommand {
             task_id: task.id.clone(),
             title: Some("Новое имя".into()),
@@ -316,24 +395,27 @@ mod tests {
             scheduled_at: None,
             expected_version: Some(1),
         };
-        let updated = update_task(command.clone()).await.unwrap();
+        let updated = update_task_via(&app_state(), command.clone()).await.unwrap();
         assert_eq!(updated.title, "Новое имя");
         assert_eq!(updated.status, TaskStatus::Completed);
         assert_eq!(updated.priority, Priority::Critical);
         assert!(updated.completed_at.is_some());
 
         command.expected_version = Some(1);
-        assert!(update_task(command).await.unwrap_err().contains("version conflict"));
+        assert!(update_task_via(&app_state(), command).await.unwrap_err().contains("version conflict"));
     }
 
     #[tokio::test]
     async fn delegate_task_links_task_and_agent_task() {
-        let task = create_task(cmd("Делегировать агенту")).await.unwrap();
-        let agent_task = delegate_task(DelegateTaskCommand {
-            task_id: task.id.clone(),
-            agent_id: AgentId::new("agent-delegate"),
-            instructions: Some("подготовить сводку".into()),
-        })
+        let task = create_task_via(&app_state(), cmd("Делегировать агенту")).await.unwrap();
+        let agent_task = delegate_task_via(
+            &app_state(),
+            DelegateTaskCommand {
+                task_id: task.id.clone(),
+                agent_id: AgentId::new("agent-delegate"),
+                instructions: Some("подготовить сводку".into()),
+            },
+        )
         .await
         .unwrap();
         assert_eq!(agent_task.agent_id.as_str(), "agent-delegate");
@@ -350,14 +432,14 @@ mod tests {
 
     #[tokio::test]
     async fn delegate_task_reuses_agent_task_and_rejects_missing_task() {
-        let task = create_task(cmd("Делегировать дважды")).await.unwrap();
+        let task = create_task_via(&app_state(), cmd("Делегировать дважды")).await.unwrap();
         let command = DelegateTaskCommand {
             task_id: task.id.clone(),
             agent_id: AgentId::new("agent-reuse"),
             instructions: None,
         };
-        let first = delegate_task(command.clone()).await.unwrap();
-        let second = delegate_task(command).await.unwrap();
+        let first = delegate_task_via(&app_state(), command.clone()).await.unwrap();
+        let second = delegate_task_via(&app_state(), command).await.unwrap();
         assert_eq!(first.id, second.id);
 
         let missing = DelegateTaskCommand {
@@ -365,7 +447,20 @@ mod tests {
             agent_id: AgentId::new("agent-reuse"),
             instructions: None,
         };
-        assert!(delegate_task(missing).await.unwrap_err().contains("не найдена"));
+        assert!(delegate_task_via(&app_state(), missing).await.unwrap_err().contains("не найдена"));
+    }
+
+    #[tokio::test]
+    async fn list_tasks_merges_server_snapshot_with_session_tasks() {
+        let app = app_state();
+        let mut snapshot = UserStateSnapshot::default();
+        snapshot.tasks = vec![snapshot_task("task-srv", TaskStatus::Planned, None)];
+        app.core.state_sync.replace_snapshot(snapshot);
+
+        let local = create_task_via(&app, cmd("Сессионная")).await.unwrap();
+        let titles: Vec<String> = list_tasks_in(&app).into_iter().map(|task| task.title).collect();
+        assert!(titles.contains(&"Задача task-srv".to_string()));
+        assert!(titles.contains(&local.title));
     }
 
     fn snapshot_task(id: &str, status: TaskStatus, due_at: Option<DateTime<Utc>>) -> Task {

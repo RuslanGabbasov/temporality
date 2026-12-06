@@ -1,7 +1,8 @@
 //! Команды HITL (S4, §8).
 //!
-//! Минимальная реализация до подключения к Temporality Server: локальное in-memory
-//! хранилище запросов и решений. Источник истины — сервер (§2.2 ТЗ).
+//! Server-first: `GET /v1/desktop/hitl`, `POST /v1/desktop/hitl/{id}/decision`;
+//! при недоступном сервере запросы и решения живут в локальном хранилище сессии
+//! (offline-очередь, §16.3). Источник истины — сервер (§2.2 ТЗ).
 //! Сигнатуры команд зафиксированы в `lib.rs` и не изменяются.
 //!
 //! Ключевое правило §8.5: истечение срока ожидания НЕ разрешает запрос автоматически —
@@ -10,11 +11,15 @@
 use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Duration, Utc};
+use tauri::State;
 
 use protocol::api::HITLDecisionCommand;
-use protocol::hitl::{HITLDecision, HITLRequest, HITLRequestState, HITLRequestWithContext};
+use protocol::hitl::{HITLDecision, HITLDecisionKind, HITLRequest, HITLRequestState, HITLRequestWithContext};
 use protocol::ids::ApprovalId;
 use protocol::supervision::RiskLevel;
+
+use crate::commands::server;
+use crate::state::AppState;
 
 struct HitlStore {
     requests: Vec<HITLRequestWithContext>,
@@ -99,15 +104,56 @@ fn refresh_states(requests: &mut [HITLRequestWithContext], now: DateTime<Utc>) {
     }
 }
 
+/// `GET /v1/desktop/hitl` (fallback — локальный список Waiting for Me).
 #[tauri::command]
-pub fn list_hitl_requests() -> Result<Vec<HITLRequestWithContext>, String> {
-    let mut store = store().lock().map_err(|e| e.to_string())?;
-    refresh_states(&mut store.requests, Utc::now());
-    Ok(store.requests.clone())
+pub async fn list_hitl_requests(state: State<'_, AppState>) -> Result<Vec<HITLRequestWithContext>, String> {
+    list_hitl_requests_via(&state).await
+}
+
+pub async fn list_hitl_requests_via(app: &AppState) -> Result<Vec<HITLRequestWithContext>, String> {
+    let mut requests = if let Some(api) = server::api(app) {
+        match api.list_hitl().await {
+            Ok(requests) => requests,
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                local_requests()
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    } else {
+        local_requests()
+    };
+    refresh_states(&mut requests, Utc::now());
+    Ok(requests)
+}
+
+fn local_requests() -> Vec<HITLRequestWithContext> {
+    store().lock().map(|store| store.requests.clone()).unwrap_or_default()
 }
 
 #[tauri::command]
-pub async fn decide_hitl(cmd: HITLDecisionCommand) -> Result<(), String> {
+pub async fn decide_hitl(state: State<'_, AppState>, cmd: HITLDecisionCommand) -> Result<(), String> {
+    decide_hitl_via(&state, cmd).await
+}
+
+pub async fn decide_hitl_via(app: &AppState, cmd: HITLDecisionCommand) -> Result<(), String> {
+    if let Some(api) = server::api(app) {
+        match api.hitl_decision(&cmd).await {
+            Ok(()) => return Ok(()),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    let entity_id = cmd.decision.request_id.as_str().to_string();
+                    server::enqueue(app, "hitl.decide", "hitl", entity_id, server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    decide_hitl_local(cmd).await
+}
+
+async fn decide_hitl_local(cmd: HITLDecisionCommand) -> Result<(), String> {
     let mut store = store().lock().map_err(|e| e.to_string())?;
     let decision = cmd.decision;
     let item = store
@@ -140,7 +186,40 @@ pub async fn decide_hitl(cmd: HITLDecisionCommand) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn defer_hitl(request_id: String) -> Result<(), String> {
+pub async fn defer_hitl(state: State<'_, AppState>, request_id: String) -> Result<(), String> {
+    defer_hitl_via(&state, request_id).await
+}
+
+/// Отложить решение: на сервере это решение `defer` (§8.5), локально — состояние
+/// `Deferred`; просрочка не разрешает запрос автоматически.
+pub async fn defer_hitl_via(app: &AppState, request_id: String) -> Result<(), String> {
+    if let Some(api) = server::api(app) {
+        let cmd = HITLDecisionCommand {
+            decision: HITLDecision {
+                request_id: ApprovalId::new(request_id.clone()),
+                decision: HITLDecisionKind::Defer,
+                decided_by: "desktop-user".to_string(),
+                decided_at: Utc::now(),
+                comment: None,
+                granted_mandate_id: None,
+                requested_changes: None,
+            },
+        };
+        match api.hitl_decision(&cmd).await {
+            Ok(()) => return Ok(()),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(app, "hitl.decide", "hitl", request_id.clone(), server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    defer_hitl_local(request_id).await
+}
+
+async fn defer_hitl_local(request_id: String) -> Result<(), String> {
     let mut store = store().lock().map_err(|e| e.to_string())?;
     let item = store
         .requests
@@ -162,7 +241,10 @@ pub async fn defer_hitl(request_id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::hitl::HITLDecisionKind;
+
+    fn app_state() -> AppState {
+        AppState::new()
+    }
 
     fn decision(request_id: &str, kind: HITLDecisionKind) -> HITLDecisionCommand {
         HITLDecisionCommand {
@@ -188,7 +270,7 @@ mod tests {
             "approval-test-decide".to_string()
         };
 
-        block_on(decide_hitl(decision(&id, HITLDecisionKind::Approve))).unwrap();
+        block_on(decide_hitl_via(&app_state(), decision(&id, HITLDecisionKind::Approve))).unwrap();
 
         let store = store().lock().unwrap();
         let item = store
@@ -201,7 +283,7 @@ mod tests {
 
     #[test]
     fn decide_hitl_unknown_request_fails() {
-        let result = block_on(decide_hitl(decision("no-such", HITLDecisionKind::Reject)));
+        let result = block_on(decide_hitl_via(&app_state(), decision("no-such", HITLDecisionKind::Reject)));
         assert!(result.is_err());
     }
 
@@ -216,7 +298,7 @@ mod tests {
             store.requests.push(item);
         }
 
-        block_on(defer_hitl(id.clone())).unwrap();
+        block_on(defer_hitl_via(&app_state(), id.clone())).unwrap();
 
         let store = store().lock().unwrap();
         let item = store
@@ -242,7 +324,7 @@ mod tests {
 
     #[test]
     fn seeded_requests_are_pending() {
-        let requests = list_hitl_requests().unwrap();
+        let requests = block_on(list_hitl_requests_via(&app_state())).unwrap();
         assert!(requests.iter().any(|r| r.state == HITLRequestState::Pending));
     }
 

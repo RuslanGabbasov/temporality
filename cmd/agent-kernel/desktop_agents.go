@@ -1,0 +1,817 @@
+package main
+
+// Agent Workspace Desktop-протокола (§6): каталог агентов, задачи агентов,
+// диалоги и Agent Activity.
+//
+// Модели сервера: workspace.Run (workspace_run) — единица исполнения,
+// workspace.Task (workspace_task) — exec-задача рана, WorkTask.Delegation —
+// делегирование агенту, журнал наблюдений (run.user_note, agent.summary,
+// turn.*) — переписка диалога. Диалог не является хранилищем состояния (§6.2):
+// состояние живёт в задаче/ране, диалог — его проекция.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+// desktopRunLimit — глубина списков ранов пользователя.
+const desktopRunLimit = 50
+
+// desktopDialogMaxRun — сколько последних ранов агента читает диалог.
+const desktopDialogMaxRun = 10
+
+// desktopRunTaskStore — опциональная поверхность exec-задач (workspace.Task):
+// *workspace.Store её предоставляет. Без неё деградируют заголовки задач и
+// создание нового диалога — сообщение всё равно журналируется и возвращается.
+type desktopRunTaskStore interface {
+	GetTask(ctx context.Context, id string) (workspace.Task, error)
+	CreateTask(ctx context.Context, t *workspace.Task) error
+}
+
+// desktopAgentDirectory — опциональный каталог агентов (workspace.Agent) для
+// имён/моделей в списке агентов.
+type desktopAgentDirectory interface {
+	GetAgent(ctx context.Context, id string) (workspace.Agent, error)
+}
+
+// desktopDialogEventTypes — события журнала, из которых складывается диалог.
+var desktopDialogEventTypes = []string{
+	"run.user_note", "agent.message", "agent.summary",
+	"turn.started", "turn.completed", "turn.failed",
+}
+
+// desktopActivityEventTypes — значимые события Agent Activity (§6.3):
+// только те, что несут пользовательскую ценность.
+var desktopActivityEventTypes = []string{
+	"run.started", "run.completed", "run.failed", "run.cancelled",
+	"tool.blocked", "approval.requested",
+}
+
+var desktopJournalClient = &http.Client{Timeout: 15 * time.Second}
+
+func (d *desktopAPI) registerDesktopAgentRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
+	mux.HandleFunc("GET /v1/desktop/agents", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		agents, err := d.collectAgents(req.Context(), userID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"agents": agents})
+	})
+
+	mux.HandleFunc("GET /v1/desktop/agent-tasks", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		tasks, err := d.collectAgentTasks(req.Context(), userID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"agent_tasks": tasks})
+	})
+
+	mux.HandleFunc("GET /v1/desktop/agents/activity", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		activity, err := d.collectAgentActivity(req.Context(), userID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"activity": activity})
+	})
+
+	mux.HandleFunc("GET /v1/desktop/agents/{id}/dialog", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		agentID := req.PathValue("id")
+		messages, err := d.collectAgentDialog(req.Context(), userID, agentID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "messages": messages})
+	})
+
+	// Простое сообщение агенту (§6.1): быстро, без обязательной саги.
+	// Канал доставки — журнал: run.user_note для существующего рана
+	// (логика POST /v1/agent/runs/{runID}/note), agent.message для нового
+	// диалога (команда создаёт exec-задачу как delegate-agent).
+	mux.HandleFunc("POST /v1/desktop/messages", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		var cmd desktopSendMessageCommand
+		if !decodeDesktopBody(w, req, &cmd) {
+			return
+		}
+		d.serveSendMessage(w, req, userID, cmd)
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Задачи агентов
+// ---------------------------------------------------------------------------
+
+// collectAgentTasks: раны пользователя (ListRunsByActor) + делегированные
+// WorkTask с Delegation kind=agent. Статусы ранов — по таблице соответствия
+// run.status → AgentStatus протокола; заблокированный/отменённый ран несёт
+// blocked_reason.
+func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]desktopAgentTask, error) {
+	runs, err := d.store.ListRunsByActor(ctx, userID, desktopRunLimit)
+	if err != nil {
+		return nil, err
+	}
+	workTasks, err := d.store.ListWorkTasks(ctx, workspace.WorkTaskFilter{UserID: userID, Limit: desktopRunLimit})
+	if err != nil {
+		return nil, err
+	}
+	byRun, byWorkspaceTask := desktopDelegationIndex(workTasks)
+
+	seen := map[string]bool{}
+	out := []desktopAgentTask{}
+	for _, run := range runs {
+		id := run.RunID
+		if id == "" {
+			id = run.ID
+		}
+		seen[id] = true
+		delegation := desktopRunDelegation(run, byRun, byWorkspaceTask)
+		status := desktopAgentRunStatus(run.Status)
+		item := desktopAgentTask{
+			ID:           id,
+			AgentID:      run.AgentID,
+			Title:        d.desktopRunTitle(ctx, run, delegation),
+			Status:       status,
+			ArtifactIDs:  []string{},
+			CreatedAt:    run.CreatedAt,
+			UpdatedAt:    run.UpdatedAt,
+		}
+		if delegation != nil {
+			item.SourceTaskID = delegation.ID
+			item.SagaID = delegation.SagaID
+			if delegation.Delegation != nil && delegation.Delegation.ExpectedResult != "" {
+				item.ExpectedResult = delegation.Delegation.ExpectedResult
+			}
+		}
+		switch {
+		case run.Error != "":
+			item.BlockedReason = run.Error
+		case status == "blocked":
+			item.BlockedReason = "cancelled"
+		}
+		if desktopAgentRunTerminal[run.Status] {
+			at := run.UpdatedAt
+			item.CompletedAt = &at
+		}
+		out = append(out, item)
+	}
+
+	for _, task := range workTasks {
+		delegation := task.Delegation
+		if delegation == nil || delegation.Kind != "agent" {
+			continue
+		}
+		id := delegation.WorkspaceTaskID
+		if id == "" {
+			id = task.ID
+		}
+		if delegation.RunID != "" && seen[delegation.RunID] {
+			continue // ран уже в списке — не дублируем задачей делегирования
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, desktopAgentTask{
+			ID:             id,
+			AgentID:        delegation.AgentID,
+			SagaID:         task.SagaID,
+			SourceTaskID:   task.ID,
+			Title:          task.Title,
+			Status:         desktopAgentWorkStatus(task.Status),
+			ExpectedResult: delegation.ExpectedResult,
+			ArtifactIDs:    []string{},
+			CreatedAt:      task.CreatedAt,
+			UpdatedAt:      task.UpdatedAt,
+			CompletedAt:    task.CompletedAt,
+		})
+	}
+
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+	return out, nil
+}
+
+// desktopAgentRunStatus — run.status → AgentStatus протокола. Отменённый ран
+// показывается «заблокированным»: в протоколе нет cancelled-состояния, а
+// работа остановлена и ждёт решения пользователя (перезапуск/новая задача).
+func desktopAgentRunStatus(status string) string {
+	switch status {
+	case "started", "running":
+		return "running"
+	case "completed":
+		return "completed"
+	case "failed":
+		return "failed"
+	case "cancelled":
+		return "blocked"
+	default:
+		return "idle"
+	}
+}
+
+var desktopAgentRunTerminal = map[string]bool{
+	"completed": true, "failed": true, "cancelled": true,
+}
+
+func desktopAgentWorkStatus(status string) string {
+	switch status {
+	case workspace.WorkStatusInProgress:
+		return "running"
+	case workspace.WorkStatusWaiting, workspace.WorkStatusReview:
+		return "waiting"
+	case workspace.WorkStatusBlocked:
+		return "blocked"
+	case workspace.WorkStatusDone, workspace.WorkStatusArchived:
+		return "completed"
+	case workspace.WorkStatusCancelled:
+		return "failed"
+	default:
+		return "idle"
+	}
+}
+
+// desktopDelegationIndex — делегирования агентам по run_id и workspace_task_id.
+func desktopDelegationIndex(workTasks []workspace.WorkTask) (byRun, byWorkspaceTask map[string]workspace.WorkTask) {
+	byRun = map[string]workspace.WorkTask{}
+	byWorkspaceTask = map[string]workspace.WorkTask{}
+	for _, task := range workTasks {
+		delegation := task.Delegation
+		if delegation == nil || delegation.Kind != "agent" {
+			continue
+		}
+		if delegation.RunID != "" {
+			byRun[delegation.RunID] = task
+		}
+		if delegation.WorkspaceTaskID != "" {
+			byWorkspaceTask[delegation.WorkspaceTaskID] = task
+		}
+	}
+	return byRun, byWorkspaceTask
+}
+
+func desktopRunDelegation(run workspace.Run, byRun, byWorkspaceTask map[string]workspace.WorkTask) *workspace.WorkTask {
+	if task, ok := byRun[run.RunID]; ok {
+		return &task
+	}
+	if task, ok := byWorkspaceTask[run.TaskID]; ok {
+		return &task
+	}
+	return nil
+}
+
+// desktopRunTitle: заголовок делегированной задачи, затем exec-задачи рана
+// (если store умеет читать workspace_task), затем идентификаторы.
+func (d *desktopAPI) desktopRunTitle(ctx context.Context, run workspace.Run, delegation *workspace.WorkTask) string {
+	if delegation != nil && strings.TrimSpace(delegation.Title) != "" {
+		return delegation.Title
+	}
+	if store, ok := d.store.(desktopRunTaskStore); ok && run.TaskID != "" {
+		if task, err := store.GetTask(ctx, run.TaskID); err == nil && strings.TrimSpace(task.Title) != "" {
+			return task.Title
+		}
+	}
+	if run.TaskID != "" {
+		return run.TaskID
+	}
+	if run.RunID != "" {
+		return run.RunID
+	}
+	return run.ID
+}
+
+// ---------------------------------------------------------------------------
+// Каталог агентов
+// ---------------------------------------------------------------------------
+
+// collectAgents — агенты, с которыми у пользователя есть работа: distinct
+// agent_id из ранов и делегирований. Метаданные берутся из workspace_agent,
+// когда каталог доступен.
+func (d *desktopAPI) collectAgents(ctx context.Context, userID string) ([]desktopAgent, error) {
+	runs, err := d.store.ListRunsByActor(ctx, userID, desktopRunLimit)
+	if err != nil {
+		return nil, err
+	}
+	workTasks, err := d.store.ListWorkTasks(ctx, workspace.WorkTaskFilter{UserID: userID, Limit: desktopRunLimit})
+	if err != nil {
+		return nil, err
+	}
+	// Открытые запросы к человеку переводят агента в состояние waiting.
+	waiting := map[string]bool{}
+	if open, err := d.store.ListHumanRequests(ctx, "", "", userID, true); err == nil {
+		for _, row := range open {
+			waiting[row.AgentID] = true
+		}
+	}
+
+	running := map[string]bool{}
+	order := []string{}
+	seen := map[string]bool{}
+	add := func(agentID string) {
+		if agentID == "" || seen[agentID] {
+			return
+		}
+		seen[agentID] = true
+		order = append(order, agentID)
+	}
+	for _, run := range runs {
+		add(run.AgentID)
+		if !desktopAgentRunTerminal[run.Status] {
+			running[run.AgentID] = true
+		}
+	}
+	for _, task := range workTasks {
+		if task.Delegation != nil && task.Delegation.Kind == "agent" {
+			add(task.Delegation.AgentID)
+			if task.Status == workspace.WorkStatusInProgress {
+				running[task.Delegation.AgentID] = true
+			}
+		}
+	}
+
+	out := []desktopAgent{}
+	for _, agentID := range order {
+		agent := desktopAgent{ID: agentID, Name: agentID, Status: "idle"}
+		if directory, ok := d.store.(desktopAgentDirectory); ok {
+			if model, err := directory.GetAgent(ctx, agentID); err == nil {
+				if strings.TrimSpace(model.Name) != "" {
+					agent.Name = model.Name
+				}
+				agent.Description = model.Description
+				agent.Model = model.Model
+			}
+		}
+		switch {
+		case running[agentID]:
+			agent.Status = "running"
+		case waiting[agentID]:
+			agent.Status = "waiting"
+		}
+		out = append(out, agent)
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
+// Agent Activity (§6.3)
+// ---------------------------------------------------------------------------
+
+// collectAgentActivity — значимые события журнала по ранам пользователя.
+// Источник — журнал наблюдений (GET /v1/observations/events); без него секция
+// остаётся пустой, а не ошибочной (desktop_state.buildSnapshot).
+func (d *desktopAPI) collectAgentActivity(ctx context.Context, userID string) ([]desktopAgentActivity, error) {
+	runs, err := d.store.ListRunsByActor(ctx, userID, desktopRunLimit)
+	if err != nil {
+		return nil, err
+	}
+	runAgent := map[string]string{}
+	for _, run := range runs {
+		if run.RunID != "" {
+			runAgent[run.RunID] = run.AgentID
+		}
+		if run.ID != "" {
+			runAgent[run.ID] = run.AgentID
+		}
+	}
+	events := d.desktopJournalEvents(ctx, url.Values{
+		"types":  {strings.Join(desktopActivityEventTypes, ",")},
+		"limit":  {"200"},
+		"order":  {"desc"},
+	})
+	out := []desktopAgentActivity{}
+	for _, ev := range events {
+		agentID, runID := desktopEventRunOwner(ev, runAgent)
+		if runID == "" {
+			continue // чужой или неизвестный ран
+		}
+		kind, summary, detail := desktopActivityOf(ev)
+		if kind == "" {
+			continue
+		}
+		if agentID == "" {
+			agentID, _ = ev.Data["agent_id"].(string)
+		}
+		out = append(out, desktopAgentActivity{
+			AgentID:     agentID,
+			AgentTaskID: runID,
+			OccurredAt:  ev.OccurredAt,
+			Kind:        kind,
+			Summary:     summary,
+			Detail:      detail,
+		})
+		if len(out) >= 50 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// desktopEventRunOwner связывает событие журнала с раном пользователя:
+// точное совпадение run_id или путь дочернего рана ("run-x/child").
+func desktopEventRunOwner(ev observation.Event, runAgent map[string]string) (agentID, runID string) {
+	if agent, ok := runAgent[ev.Context.Run]; ok {
+		return agent, ev.Context.Run
+	}
+	for id, agent := range runAgent {
+		if strings.HasPrefix(ev.Context.Run, id+"/") {
+			return agent, id
+		}
+	}
+	return "", ""
+}
+
+func desktopActivityOf(ev observation.Event) (kind, summary, detail string) {
+	switch ev.Type {
+	case "run.started":
+		return "started", workTruncate(desktopEventText(ev, "title", "request"), 120), ""
+	case "run.completed":
+		summary = "Ран завершён"
+		if verdict := desktopEventText(ev, "review_verdict"); verdict != "" {
+			summary += " (review: " + verdict + ")"
+		}
+		return "completed", summary, ""
+	case "run.failed":
+		return "failed", workTruncate(desktopEventText(ev, "error_type", "error"), 120), ""
+	case "run.cancelled":
+		return "failed", "Ран отменён", ""
+	case "tool.blocked":
+		return "blocked", workTruncate("Инструмент заблокирован: "+desktopEventText(ev, "reason"), 120), desktopEventText(ev, "operation_id")
+	case "approval.requested":
+		return "help_requested", workTruncate("Нужно согласование: "+desktopEventText(ev, "action"), 120), desktopEventText(ev, "reason")
+	default:
+		return "", "", ""
+	}
+}
+
+// desktopEventText достаёт первое непустое текстовое поле данных события.
+func desktopEventText(ev observation.Event, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := ev.Data[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------------------
+// Диалог (§6.2)
+// ---------------------------------------------------------------------------
+
+// collectAgentDialog — переписка с агентом из журнала: run.user_note и
+// agent.message (пользователь), agent.summary (агент), turn.* (система).
+func (d *desktopAPI) collectAgentDialog(ctx context.Context, userID, agentID string) ([]desktopDialogMessage, error) {
+	runs, err := d.store.ListRunsByActor(ctx, userID, desktopRunLimit)
+	if err != nil {
+		return nil, err
+	}
+	mine := []workspace.Run{}
+	for _, run := range runs {
+		if run.AgentID == agentID {
+			mine = append(mine, run)
+		}
+	}
+	sort.SliceStable(mine, func(i, j int) bool { return mine[i].UpdatedAt.After(mine[j].UpdatedAt) })
+	if len(mine) > desktopDialogMaxRun {
+		mine = mine[:desktopDialogMaxRun]
+	}
+
+	out := []desktopDialogMessage{}
+	for _, run := range mine {
+		runID := run.RunID
+		if runID == "" {
+			runID = run.ID
+		}
+		events := d.desktopJournalEvents(ctx, url.Values{
+			"run":   {runID},
+			"types": {strings.Join(desktopDialogEventTypes, ",")},
+			"limit": {"200"},
+			"order": {"asc"},
+		})
+		for _, ev := range events {
+			if message, ok := desktopDialogMessageFrom(ev); ok {
+				out = append(out, message)
+			}
+		}
+	}
+	// Сообщения нового диалога (без рана) журналируются как agent.message.
+	for _, ev := range d.desktopJournalEvents(ctx, url.Values{
+		"type":  {"agent.message"},
+		"actor": {userID},
+		"limit": {"50"},
+		"order": {"asc"},
+	}) {
+		if ev.Data["agent_id"] != agentID {
+			continue
+		}
+		if message, ok := desktopDialogMessageFrom(ev); ok {
+			out = append(out, message)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+// desktopDialogMessageFrom — событие журнала → сообщение диалога.
+func desktopDialogMessageFrom(ev observation.Event) (desktopDialogMessage, bool) {
+	message := desktopDialogMessage{
+		ID:            ev.EventID,
+		Content:       "",
+		CreatedAt:     ev.OccurredAt,
+		Done:          true,
+		AttachmentIDs: desktopEventStringSlice(ev.Data["attachment_ids"]),
+		LinkedTaskIDs: []string{},
+		CorrelationID: strings.TrimSpace(ev.Context.Run),
+	}
+	switch ev.Type {
+	case "run.user_note":
+		message.Role = "user"
+		message.Content = desktopEventText(ev, "text")
+	case "agent.message":
+		message.Role = "user"
+		message.Content = desktopEventText(ev, "text")
+		if taskID, _ := ev.Data["agent_task_id"].(string); taskID != "" {
+			message.CorrelationID = taskID
+		}
+	case "agent.summary":
+		message.Role = "agent"
+		message.Content = desktopEventText(ev, "answer")
+	case "turn.started":
+		message.Role = "system"
+		message.Content = desktopTurnLabel(ev) + " начат"
+	case "turn.completed":
+		message.Role = "system"
+		message.Content = desktopTurnLabel(ev) + " завершён"
+	case "turn.failed":
+		message.Role = "system"
+		message.Content = desktopTurnLabel(ev) + ": сбой"
+	default:
+		return desktopDialogMessage{}, false
+	}
+	if message.Content == "" {
+		return desktopDialogMessage{}, false
+	}
+	return message, true
+}
+
+func desktopTurnLabel(ev observation.Event) string {
+	switch turn := ev.Data["turn"].(type) {
+	case float64:
+		return "Ход " + strconv.Itoa(int(turn))
+	case int:
+		return "Ход " + strconv.Itoa(turn)
+	default:
+		return "Ход"
+	}
+}
+
+func desktopEventStringSlice(value any) []string {
+	items, ok := value.([]any)
+	if !ok {
+		return []string{}
+	}
+	out := []string{}
+	for _, item := range items {
+		if text, ok := item.(string); ok {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// POST /v1/desktop/messages
+// ---------------------------------------------------------------------------
+
+func (d *desktopAPI) serveSendMessage(w http.ResponseWriter, req *http.Request, userID string, cmd desktopSendMessageCommand) {
+	text := strings.TrimSpace(cmd.Text)
+	if text == "" {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("text is required"))
+		return
+	}
+	text = workTruncate(text, 4096)
+	agentID := strings.TrimSpace(cmd.AgentID)
+	attachments := desktopEventStringSlice(stringSliceAny(cmd.AttachmentIDs))
+	now := time.Now().UTC()
+
+	// Путь 1: сообщение в существующий ран — run.user_note (логика
+	// POST /v1/agent/runs/{runID}/note: заметка журналируется и попадает в
+	// контекст рана на ближайшем ходе).
+	if run, ok := d.desktopFindRun(req.Context(), userID, agentID, strings.TrimSpace(cmd.AgentTaskID)); ok {
+		d.desktopEmitRunNote(req.Context(), userID, desktopRunIDOf(run), text, attachments)
+		writeJSON(w, http.StatusCreated, map[string]any{"message": desktopDialogMessage{
+			ID:            "msg-" + shortID(),
+			Role:          "user",
+			Content:       text,
+			CreatedAt:     now,
+			Done:          true,
+			AttachmentIDs: attachments,
+			LinkedTaskIDs: []string{},
+			CorrelationID: desktopRunIDOf(run),
+		}})
+		return
+	}
+
+	// Путь 2: новый диалог — exec-задача как в delegate-agent. Запуск рана
+	// остаётся за POST /v1/agent/runs (Temporal вне поверхности gateway),
+	// поэтому задача создаётся только когда известен проект агента.
+	taskID := ""
+	if store, ok := d.store.(desktopRunTaskStore); ok {
+		projectID := ""
+		if directory, ok := d.store.(desktopAgentDirectory); ok && agentID != "" {
+			if model, err := directory.GetAgent(req.Context(), agentID); err == nil {
+				projectID = strings.TrimSpace(model.ProjectID)
+			}
+		}
+		if projectID != "" {
+			task := &workspace.Task{
+				ID:        "wtask-" + shortID(),
+				ProjectID: projectID,
+				AgentID:   agentID,
+				Title:     workTruncate(text, 80),
+				Prompt:    text,
+			}
+			if err := store.CreateTask(req.Context(), task); err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			taskID = task.ID
+		}
+	}
+	d.emitDesktopEvent(req.Context(), userID, "agent.message", desktopMessageEventID(agentID, taskID), map[string]any{
+		"agent_id":       agentID,
+		"agent_task_id":  taskID,
+		"text":           text,
+		"attachment_ids": attachments,
+	})
+	writeJSON(w, http.StatusCreated, map[string]any{"message": desktopDialogMessage{
+		ID:            "msg-" + shortID(),
+		Role:          "user",
+		Content:       text,
+		CreatedAt:     now,
+		Done:          true,
+		AttachmentIDs: attachments,
+		LinkedTaskIDs: []string{},
+		CorrelationID: taskID,
+	}})
+}
+
+// desktopFindRun ищет ран по идентификатору задачи агента среди ранов
+// пользователя (run_id или внутренний id).
+func (d *desktopAPI) desktopFindRun(ctx context.Context, userID, agentID, taskID string) (workspace.Run, bool) {
+	if taskID == "" {
+		return workspace.Run{}, false
+	}
+	runs, err := d.store.ListRunsByActor(ctx, userID, desktopRunLimit)
+	if err != nil {
+		return workspace.Run{}, false
+	}
+	for _, run := range runs {
+		if run.RunID != taskID && run.ID != taskID {
+			continue
+		}
+		if agentID != "" && run.AgentID != "" && run.AgentID != agentID {
+			continue
+		}
+		return run, true
+	}
+	return workspace.Run{}, false
+}
+
+func desktopRunIDOf(run workspace.Run) string {
+	if run.RunID != "" {
+		return run.RunID
+	}
+	return run.ID
+}
+
+func desktopMessageEventID(agentID, taskID string) string {
+	if taskID != "" {
+		return taskID
+	}
+	if agentID != "" {
+		return agentID
+	}
+	return "dialog"
+}
+
+func stringSliceAny(items []string) []any {
+	out := make([]any, 0, len(items))
+	for _, item := range items {
+		out = append(out, item)
+	}
+	return out
+}
+
+// desktopEmitRunNote журналирует заметку пользователя в таймлайн рана
+// (run.user_note, kernel/agent/workflow.go appendUserNotes).
+func (d *desktopAPI) desktopEmitRunNote(ctx context.Context, userID, runID, text string, attachments []string) {
+	if d.events == nil {
+		return
+	}
+	data := map[string]any{"turn": 0, "actor_id": userID, "text": text, "source": "desktop"}
+	if len(attachments) > 0 {
+		data["attachment_ids"] = attachments
+	}
+	ev := observation.Event{
+		Schema:     observation.Schema,
+		EventID:    "desktop/run.user_note/" + runID + "/" + time.Now().UTC().Format("20060102T150405.000000000"),
+		OccurredAt: time.Now().UTC(),
+		Source:     observation.Source{ID: "desktop", Integration: "temporality-desktop", Version: "1"},
+		Context:    observation.Context{Run: runID, Actor: observation.Actor{ID: userID, Type: "user"}},
+		Type:       "run.user_note",
+		Data:       data,
+	}
+	if err := d.events.Enqueue(ctx, ev); err != nil {
+		d.log.Warn("desktop: run note enqueue failed", "run", runID, "err", err)
+	}
+	if d.wake != nil {
+		d.wake.Notify("")
+	}
+}
+
+// desktopJournalEvents читает события журнала наблюдений
+// (GET /v1/observations/events). Без настроенного журнала — пустой список.
+func (d *desktopAPI) desktopJournalEvents(ctx context.Context, query url.Values) []observation.Event {
+	if d.journalURL == "" {
+		return nil
+	}
+	endpoint := strings.TrimRight(d.journalURL, "/") + "/v1/observations/events?" + query.Encode()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil
+	}
+	if token := os.Getenv("TEMPORALITY_API_TOKEN"); token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := desktopJournalClient.Do(request)
+	if err != nil {
+		d.log.Warn("desktop: journal fetch failed", "err", err)
+		return nil
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		d.log.Warn("desktop: journal fetch rejected", "status", response.StatusCode)
+		return nil
+	}
+	var page struct {
+		Events []observation.Event `json:"events"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&page); err != nil {
+		d.log.Warn("desktop: journal decode failed", "err", err)
+		return nil
+	}
+	return page.Events
+}

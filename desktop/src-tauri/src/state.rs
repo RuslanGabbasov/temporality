@@ -11,6 +11,7 @@ use desktop_core::connection::ConnectionManager;
 use desktop_core::diagnostics::DiagnosticsCollector;
 use desktop_core::events::EventRouter;
 use desktop_core::persistence::SyncPersistence;
+use desktop_core::serverapi::ServerApiClient;
 use desktop_core::state::StateSync;
 use desktop_core::transport::WsTransportFactory;
 use localruntime::{LocalPolicy, LocalRuntimeService};
@@ -24,6 +25,12 @@ pub struct CoreServices {
     pub connection: Arc<ConnectionManager>,
     pub vault: CredentialVault,
     pub profile: RwLock<Option<ServerProfile>>,
+    /// Типизированный клиент API сервера (server-first команды).
+    pub server_api: RwLock<Option<Arc<ServerApiClient>>>,
+    /// Состояние авторизации: `unconfigured` | `authenticated` | `unauthenticated`.
+    pub auth_state: RwLock<String>,
+    /// Пользователь (subject) последнего успешного входа.
+    pub auth_user: RwLock<Option<String>>,
     pub state_sync: Arc<StateSync>,
     pub diagnostics: Arc<DiagnosticsCollector>,
     pub forwarder_started: AtomicBool,
@@ -67,6 +74,9 @@ impl AppState {
             connection,
             vault,
             profile: RwLock::new(None),
+            server_api: RwLock::new(None),
+            auth_state: RwLock::new("unconfigured".to_string()),
+            auth_user: RwLock::new(None),
             state_sync,
             diagnostics,
             forwarder_started: AtomicBool::new(false),

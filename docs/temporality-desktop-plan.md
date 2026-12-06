@@ -137,3 +137,22 @@ Execution Panel показывает Tool Request lifecycle; Policy Engine и Ri
 `temporality.desktop/1` (HTTP `/v1/desktop/*` + WS канал событий) в Temporality Server
 и подключение к боевым `/v1/workspace/*`, `/v1/agent/*` — сейчас их место занимает
 in-memory/mock-транспорт, контракт к этому готов.
+
+## 9. Серверный протокол (волна 4)
+
+Серверная сторона `temporality.desktop/1` реализована в `cmd/agent-kernel/desktop_*.go`
+(монтируется рядом с Personal Work OS API: тот же gate, self-scope, модели
+`workspace.Store`):
+
+| Поток | Объём | Файлы |
+|---|---|---|
+| R1 State & Tasks | снапшот, задачи/проекты/workspace/goals, inbox с triage-КА | `desktop_tasks.go`, `desktop_inbox.go` |
+| R2 Events WS | `/v1/desktop/events` (hello/subscribe/ack/resume/gap), кортеж-курсоры журнала, watermark-sweep work_task_event | `desktop_events.go`, `desktop_emit.go`, `workspace/desktopevents.go` |
+| R3 HITL/Agents/Artifacts | решения HITL → Temporal ApprovalSignal, диалоги/активность из журнала, согласование артефактов | `desktop_hitl.go`, `desktop_agents.go`, `desktop_artifacts.go` |
+| R4 Nodes & Execution | реестр узлов, tool requests (payload_hash сверяется с Rust-эталоном), WS `/v1/desktop/execution`, мост agent.Console | `desktop_nodes.go`, `desktop_execution.go` |
+| R5 Client Integration | serverapi в desktop-core, server-first команды src-tauri с offline-fallback, Settings login | `desktop/crates/core/serverapi.rs`, `desktop/src-tauri/**` |
+| R6 Calendar API | time blocks, конфликты и replan-предложения поверх workday-математики | `desktop_calendar.go` |
+
+Валидация: `go test ./cmd/agent-kernel/ ./workspace/...`, `cargo test --workspace`,
+`vitest` — зелёные; smoke клиента против mock-server. Детали стенда и ограничения —
+`desktop/INTEGRATION.md`.

@@ -1,10 +1,9 @@
 //! Команды календаря и time blocking (S3, §4).
 //!
 //! Временной блок — выделение времени под существующее обязательство, а не задача (§4.4).
-//! Источник истины по событиям, конфликтам и предложениям Supervisor — сервер; здесь
-//! in-memory хранилище блоков и предложений, созданных/полученных в сессии, чтобы
-//! команды работали до появления серверного API синхронизации
-//! (UI держит отображаемое состояние в сессии).
+//! Server-first: `POST/PATCH /v1/desktop/time-blocks`, `GET /v1/desktop/calendar/*`;
+//! при недоступном сервере блоки живут в локальном хранилище сессии, изменения
+//! уходят в offline-очередь (§16.3). События календаря читаются из снимка сервера.
 
 use std::sync::Mutex;
 
@@ -13,8 +12,10 @@ use protocol::api::CreateTimeBlockCommand;
 use protocol::entities::calendar::{CalendarConflict, PlanningSuggestion};
 use protocol::ids::TimeBlockId;
 use protocol::{CalendarEvent, TimeBlock};
+use serde_json::json;
 use tauri::State;
 
+use crate::commands::server;
 use crate::state::AppState;
 
 /// Блоки, созданные в этой сессии приложения (in-memory, без персистентности).
@@ -32,21 +33,50 @@ fn lock_suggestions() -> std::sync::MutexGuard<'static, Vec<PlanningSuggestion>>
     PLANNING_SUGGESTIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// События календаря из снимка состояния сервера, пересекающие окно [from, to].
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_calendar_events(from: String, to: String) -> Result<Vec<CalendarEvent>, String> {
-    let _ = (from, to);
+pub fn list_calendar_events(
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> Result<Vec<CalendarEvent>, String> {
+    let events = state.core.state_sync.snapshot().calendar_events;
+    let (Ok(from), Ok(to)) = (parse_instant(&from), parse_instant(&to)) else {
+        return Ok(events);
+    };
+    Ok(events
+        .into_iter()
+        .filter(|event| event.start < to && event.end > from)
+        .collect())
+}
+
+/// Конфликты дня: `GET /v1/desktop/calendar/conflicts?date=` (fallback — без конфликтов).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_calendar_conflicts(state: State<'_, AppState>, day: String) -> Result<Vec<CalendarConflict>, String> {
+    if let Some(api) = server::api(&state) {
+        match api.calendar_conflicts(&day).await {
+            Ok(conflicts) => return Ok(conflicts),
+            Err(error) if error.is_recoverable() => server::mark_unavailable(&state, &error),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
     Ok(vec![])
 }
 
+/// Предложения планирования: `GET /v1/desktop/calendar/planning-suggestions?date=`
+/// (fallback — предложения, полученные в этой сессии).
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_calendar_conflicts(day: String) -> Result<Vec<CalendarConflict>, String> {
-    let _ = day;
-    Ok(vec![])
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub fn list_planning_suggestions(day: String) -> Result<Vec<PlanningSuggestion>, String> {
-    let _ = day;
+pub async fn list_planning_suggestions(
+    state: State<'_, AppState>,
+    day: String,
+) -> Result<Vec<PlanningSuggestion>, String> {
+    if let Some(api) = server::api(&state) {
+        match api.planning_suggestions(&day).await {
+            Ok(suggestions) => return Ok(suggestions),
+            Err(error) if error.is_recoverable() => server::mark_unavailable(&state, &error),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
     Ok(lock_suggestions().clone())
 }
 
@@ -81,6 +111,7 @@ fn day_window(day: &str) -> Result<(DateTime<Utc>, DateTime<Utc>), String> {
 }
 
 /// Решение по предложению планирования: `accept` — принять, `dismiss` — отклонить.
+/// Серверного эндпоинта в v1 нет — предложение снимается локально.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn resolve_planning_suggestion(id: String, action: String) -> Result<(), String> {
     if action != "accept" && action != "dismiss" {
@@ -96,7 +127,30 @@ pub async fn resolve_planning_suggestion(id: String, action: String) -> Result<(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn create_time_block(cmd: CreateTimeBlockCommand) -> Result<TimeBlock, String> {
+pub async fn create_time_block(
+    state: State<'_, AppState>,
+    cmd: CreateTimeBlockCommand,
+) -> Result<TimeBlock, String> {
+    create_time_block_via(&state, cmd).await
+}
+
+pub async fn create_time_block_via(app: &AppState, cmd: CreateTimeBlockCommand) -> Result<TimeBlock, String> {
+    if let Some(api) = server::api(app) {
+        match api.create_time_block(&cmd).await {
+            Ok(block) => return Ok(block),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(app, "timeblocks.create", "time_block", "", server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    create_time_block_local(cmd).await
+}
+
+async fn create_time_block_local(cmd: CreateTimeBlockCommand) -> Result<TimeBlock, String> {
     if cmd.end <= cmd.start {
         return Err("временной блок: конец должен быть позже начала".into());
     }
@@ -116,7 +170,38 @@ pub async fn create_time_block(cmd: CreateTimeBlockCommand) -> Result<TimeBlock,
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn move_time_block(block_id: String, start: String, end: String) -> Result<TimeBlock, String> {
+pub async fn move_time_block(
+    state: State<'_, AppState>,
+    block_id: String,
+    start: String,
+    end: String,
+) -> Result<TimeBlock, String> {
+    move_time_block_via(&state, block_id, start, end).await
+}
+
+pub async fn move_time_block_via(
+    app: &AppState,
+    block_id: String,
+    start: String,
+    end: String,
+) -> Result<TimeBlock, String> {
+    if let Some(api) = server::api(app) {
+        let body = json!({ "block_id": block_id, "start": start, "end": end });
+        match api.update_time_block(&block_id, &body).await {
+            Ok(block) => return Ok(block),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(app, "timeblocks.update", "time_block", block_id.clone(), body);
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    move_time_block_local(block_id, start, end).await
+}
+
+async fn move_time_block_local(block_id: String, start: String, end: String) -> Result<TimeBlock, String> {
     let start = parse_instant(&start)?;
     let end = parse_instant(&end)?;
     if end <= start {
@@ -142,6 +227,10 @@ fn parse_instant(value: &str) -> Result<DateTime<Utc>, String> {
 mod tests {
     use super::*;
     use protocol::entities::task::RecurrenceRule;
+
+    fn app_state() -> AppState {
+        AppState::new()
+    }
 
     fn suggestion(id: &str) -> PlanningSuggestion {
         PlanningSuggestion {
@@ -199,11 +288,11 @@ mod tests {
             until: None,
             occurrences: Some(4),
         });
-        let block = create_time_block(command).await.unwrap();
+        let block = create_time_block_via(&app_state(), command).await.unwrap();
         assert!(block.focus);
         assert_eq!(block.recurrence.expect("recurrence").frequency, "weekly");
 
-        let plain = create_time_block(block_cmd("Обычный блок")).await.unwrap();
+        let plain = create_time_block_via(&app_state(), block_cmd("Обычный блок")).await.unwrap();
         assert!(!plain.focus);
         assert!(plain.recurrence.is_none());
     }
@@ -212,7 +301,21 @@ mod tests {
     async fn create_time_block_rejects_inverted_interval() {
         let mut command = block_cmd("Некорректный");
         command.end = command.start;
-        assert!(create_time_block(command).await.is_err());
+        assert!(create_time_block_via(&app_state(), command).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn move_time_block_moves_local_block() {
+        let block = create_time_block_via(&app_state(), block_cmd("Перенести")).await.unwrap();
+        let moved = move_time_block_via(
+            &app_state(),
+            block.id.as_str().to_string(),
+            "2026-12-07T12:00:00Z".into(),
+            "2026-12-07T13:00:00Z".into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(moved.start.to_rfc3339(), "2026-12-07T12:00:00+00:00");
     }
 
     #[test]

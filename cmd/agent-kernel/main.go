@@ -8632,6 +8632,39 @@ func main() {
 	// projects, the supervisor inbox and «Мой день» next to the brief. The saga
 	// lister feeds live sagas into the supervisor's analysis context.
 	registerWorkOSRoutes(mux, gate, ws, supervisorUsageClient, newWorkOSSagaLister(activities, 0), log)
+	// Desktop Gateway (docs/temporality-desktop.md §16): серверная сторона
+	// протокола temporality.desktop/1 — снимок состояния, команды и WS-каналы
+	// событий/исполнения для Tauri-клиента. Те же модели и self-scope, что и у
+	// Personal Work OS; события мутаций уходят в durable outbox журнала.
+	// HITL-решения десктопа сигналят в workflow тем же ApprovalSignal, что и
+	// POST /v1/agent/runs/{runID}/approval; живой вывод инструментов — мостом
+	// из agent.Console (operation_id ↔ tool_request_id).
+	desktopApprovalHook := func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error {
+		project := ""
+		if row, err := ws.GetHumanRequest(ctx, operationID); err == nil {
+			project = row.ProjectID
+			if row.RunID != "" {
+				runID = row.RunID
+			}
+		}
+		childRunID, _, _ := strings.Cut(operationID, "/turn/")
+		workflowID := workflowIDFor(activities.SourceID, project, runID)
+		if childRunID != runID && strings.HasPrefix(childRunID, runID+"/") {
+			workflowID = workflowIDFor(activities.SourceID, project, childRunID)
+		}
+		approval := agent.Approval{
+			OperationID: operationID,
+			Approved:    approved,
+			ActorID:     actorID,
+			Reason:      reason,
+			Values:      values,
+		}
+		if reason != "" {
+			approval.Response = reason
+		}
+		return temporalClient.SignalWorkflow(ctx, workflowID, "", agent.ApprovalSignal, approval)
+	}
+	registerDesktopRoutes(mux, gate, ws, events, wake, observationURL, activities.Console, desktopApprovalHook, log)
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every
 	// call), so an agent plans and executes the starter's tasks on their

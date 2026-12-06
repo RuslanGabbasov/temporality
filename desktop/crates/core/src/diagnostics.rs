@@ -14,6 +14,9 @@ pub struct DiagnosticsSnapshot {
     pub queued_mutations: u32,
     pub reconnect_attempts: u32,
     pub protocol_version: String,
+    /// Состояние авторизации: `unconfigured` | `authenticated` | `unauthenticated`.
+    #[serde(default)]
+    pub auth_state: String,
 }
 
 /// Счётчики соединения и синхронизации; обновляются Connection Manager'ом и State Sync.
@@ -57,6 +60,7 @@ impl DiagnosticsCollector {
             queued_mutations: self.queued_mutations.load(Ordering::Relaxed),
             reconnect_attempts: self.reconnect_attempts.load(Ordering::Relaxed),
             protocol_version: protocol::PROTOCOL_VERSION.to_string(),
+            auth_state: "unknown".to_string(),
         }
     }
 }

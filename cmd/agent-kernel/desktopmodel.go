@@ -1,0 +1,505 @@
+package main
+
+// Go-зеркало доменных типов Desktop-протокола `temporality.desktop/1`
+// (desktop/crates/protocol и desktop/ui/src/api/types.ts). JSON — snake_case,
+// как в конверте temporality.event/1.
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// ---------------------------------------------------------------------------
+// Снимок состояния
+// ---------------------------------------------------------------------------
+
+type desktopStateSnapshot struct {
+	TakenAt          time.Time               `json:"taken_at"`
+	Person           *desktopPerson          `json:"person,omitempty"`
+	Tasks            []desktopTask           `json:"tasks"`
+	Projects         []desktopProject        `json:"projects"`
+	Workspaces       []desktopWorkspace      `json:"workspaces"`
+	Goals            []desktopGoal           `json:"goals"`
+	CalendarEvents   []desktopCalendarEvent  `json:"calendar_events"`
+	TimeBlocks       []desktopTimeBlock      `json:"time_blocks"`
+	Inbox            []desktopInboxItem      `json:"inbox"`
+	AgentTasks       []desktopAgentTask      `json:"agent_tasks"`
+	Agents           []desktopAgent          `json:"agents"`
+	Artifacts        []desktopArtifact       `json:"artifacts"`
+	HitlRequests     []desktopHitlRequestCtx `json:"hitl_requests"`
+	ExecutionNodes   []desktopExecutionNode  `json:"execution_nodes"`
+	ExecutionSessions []desktopExecutionSession `json:"execution_sessions"`
+	Notifications    []desktopNotification   `json:"notifications"`
+	EventCursor      string                  `json:"event_cursor,omitempty"`
+}
+
+type desktopPerson struct {
+	ID           string `json:"id"`
+	DisplayName  string `json:"display_name"`
+	Email        string `json:"email,omitempty"`
+	Availability string `json:"availability"`
+}
+
+// ---------------------------------------------------------------------------
+// Задачи / проекты / workspace
+// ---------------------------------------------------------------------------
+
+type desktopTask struct {
+	ID                  string                  `json:"id"`
+	Title               string                  `json:"title"`
+	Description         string                  `json:"description,omitempty"`
+	Status              string                  `json:"status"`
+	Priority            string                  `json:"priority"`
+	DueAt               *time.Time              `json:"due_at,omitempty"`
+	ScheduledAt         *time.Time              `json:"scheduled_at,omitempty"`
+	EstimateMinutes     *int                    `json:"estimate_minutes,omitempty"`
+	Assignee            string                  `json:"assignee,omitempty"`
+	ProjectID           string                  `json:"project_id,omitempty"`
+	WorkspaceIDs        []string                `json:"workspace_ids"`
+	DelegatedAgentID    string                  `json:"delegated_agent_id,omitempty"`
+	DelegatedAgentTaskID string                 `json:"delegated_agent_task_id,omitempty"`
+	Source              *desktopExternalSource  `json:"source,omitempty"`
+	CreatedAt           time.Time               `json:"created_at"`
+	UpdatedAt           time.Time               `json:"updated_at"`
+	CompletedAt         *time.Time              `json:"completed_at,omitempty"`
+}
+
+type desktopExternalSource struct {
+	System     string `json:"system"`
+	ExternalID string `json:"external_id"`
+	URL        string `json:"url,omitempty"`
+}
+
+type desktopProject struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Outcome     string    `json:"outcome,omitempty"`
+	Members     []string  `json:"members"`
+	DueAt       *time.Time `json:"due_at,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type desktopWorkspace struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Purpose         string   `json:"purpose,omitempty"`
+	ExpectedOutcome string   `json:"expected_outcome,omitempty"`
+	OwnerID         string   `json:"owner_id,omitempty"`
+	Members         []desktopWorkspaceMember `json:"members"`
+	GoalIDs         []string `json:"goal_ids"`
+	TaskIDs         []string `json:"task_ids"`
+	Progress        *float32 `json:"progress,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+type desktopWorkspaceMember struct {
+	PersonID    string `json:"person_id"`
+	Role        string `json:"role"`
+	DisplayName string `json:"display_name,omitempty"`
+}
+
+type desktopGoal struct {
+	ID          string     `json:"id"`
+	WorkspaceID string     `json:"workspace_id"`
+	Title       string     `json:"title"`
+	Description string     `json:"description,omitempty"`
+	Status      string     `json:"status"`
+	DueAt       *time.Time `json:"due_at,omitempty"`
+	Progress    *float32   `json:"progress,omitempty"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// ---------------------------------------------------------------------------
+// Календарь / time blocking
+// ---------------------------------------------------------------------------
+
+type desktopCalendarEvent struct {
+	ID          string    `json:"id"`
+	Title       string    `json:"title"`
+	Start       time.Time `json:"start"`
+	End         time.Time `json:"end"`
+	AllDay      bool      `json:"all_day"`
+	CalendarID  string    `json:"calendar_id"`
+	Location    string    `json:"location,omitempty"`
+	MeetingURL  string    `json:"meeting_url,omitempty"`
+	Recurring   bool      `json:"recurring"`
+}
+
+type desktopTimeBlock struct {
+	ID         string     `json:"id"`
+	Title      string     `json:"title"`
+	Start      time.Time  `json:"start"`
+	End        time.Time  `json:"end"`
+	TaskID     string     `json:"task_id,omitempty"`
+	CalendarID string     `json:"calendar_id,omitempty"`
+	Focus      bool       `json:"focus"`
+	Kind       string     `json:"kind,omitempty"`
+	Note       string     `json:"note,omitempty"`
+}
+
+type desktopCalendarConflict struct {
+	Kind           string    `json:"kind"`
+	Subject        string    `json:"subject"`
+	Start          time.Time `json:"start"`
+	End            time.Time `json:"end"`
+	OverlappingIDs []string  `json:"overlapping_ids"`
+	Message        string    `json:"message"`
+}
+
+type desktopPlanningSuggestion struct {
+	ID               string   `json:"id"`
+	Kind             string   `json:"kind"`
+	Summary          string   `json:"summary"`
+	Rationale        string   `json:"rationale,omitempty"`
+	TargetIDs        []string `json:"target_ids"`
+	RequiresAuthority bool    `json:"requires_authority"`
+}
+
+// ---------------------------------------------------------------------------
+// Inbox
+// ---------------------------------------------------------------------------
+
+type desktopInboxItem struct {
+	ID             string            `json:"id"`
+	SourceKind     string            `json:"source_kind"`
+	SourceRef      string            `json:"source_ref,omitempty"`
+	SourceTitle    string            `json:"source_title,omitempty"`
+	Title          string            `json:"title"`
+	Body           string            `json:"body,omitempty"`
+	Classification string            `json:"classification"`
+	ReceivedAt     time.Time         `json:"received_at"`
+	State          string            `json:"state"`
+	TriageHints    []desktopTriageHint `json:"triage_hints"`
+	ExtractedTaskID string           `json:"extracted_task_id,omitempty"`
+}
+
+type desktopTriageHint struct {
+	Kind       string     `json:"kind"`
+	Value      string     `json:"value"`
+	Confidence *float32   `json:"confidence,omitempty"`
+	DueAt      *time.Time `json:"due_at,omitempty"`
+}
+
+// ---------------------------------------------------------------------------
+// Агенты
+// ---------------------------------------------------------------------------
+
+type desktopAgent struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Status      string `json:"status,omitempty"`
+}
+
+type desktopAgentTask struct {
+	ID               string     `json:"id"`
+	AgentID          string     `json:"agent_id"`
+	SagaID           string     `json:"saga_id,omitempty"`
+	SourceTaskID     string     `json:"source_task_id,omitempty"`
+	WorkspaceID      string     `json:"workspace_id,omitempty"`
+	Title            string     `json:"title"`
+	Status           string     `json:"status"`
+	Stage            string     `json:"stage,omitempty"`
+	ExpectedResult   string     `json:"expected_result,omitempty"`
+	BlockedReason    string     `json:"blocked_reason,omitempty"`
+	Progress         *float32   `json:"progress,omitempty"`
+	ArtifactIDs      []string   `json:"artifact_ids"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	CompletedAt      *time.Time `json:"completed_at,omitempty"`
+}
+
+type desktopDialogMessage struct {
+	ID              string    `json:"id"`
+	Role            string    `json:"role"`
+	Content         string    `json:"content"`
+	CreatedAt       time.Time `json:"created_at"`
+	Done            bool      `json:"done"`
+	AttachmentIDs   []string  `json:"attachment_ids"`
+	LinkedTaskIDs   []string  `json:"linked_task_ids"`
+	CorrelationID   string    `json:"correlation_id,omitempty"`
+}
+
+type desktopAgentActivity struct {
+	AgentID     string    `json:"agent_id"`
+	AgentTaskID string    `json:"agent_task_id,omitempty"`
+	OccurredAt  time.Time `json:"occurred_at"`
+	Kind        string    `json:"kind"`
+	Summary     string    `json:"summary"`
+	Detail      string    `json:"detail,omitempty"`
+}
+
+// ---------------------------------------------------------------------------
+// Артефакты
+// ---------------------------------------------------------------------------
+
+type desktopArtifact struct {
+	ID              string                 `json:"id"`
+	Kind            string                 `json:"kind"`
+	Title           string                 `json:"title"`
+	MimeType        string                 `json:"mime_type,omitempty"`
+	SizeBytes       *int64                 `json:"size_bytes,omitempty"`
+	CreatedAt       time.Time              `json:"created_at"`
+	CreatedBy       string                 `json:"created_by,omitempty"`
+	CurrentVersion  int                    `json:"current_version"`
+	Versions        []desktopArtifactVersion `json:"versions"`
+	AgentTaskID     string                 `json:"agent_task_id,omitempty"`
+	TaskID          string                 `json:"task_id,omitempty"`
+	ReviewState     string                 `json:"review_state"`
+}
+
+type desktopArtifactVersion struct {
+	Version   int       `json:"version"`
+	Hash      string    `json:"content_hash,omitempty"`
+	Summary   string    `json:"summary,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ---------------------------------------------------------------------------
+// HITL
+// ---------------------------------------------------------------------------
+
+type desktopHitlRequest struct {
+	ID                 string    `json:"id"`
+	Requester          string    `json:"requester"`
+	Reason             string    `json:"reason"`
+	EffectSummary      string    `json:"effect_summary"`
+	AffectedResources  []string  `json:"affected_resources"`
+	Risks              []string  `json:"risks"`
+	ReviewerSummaries  []string  `json:"reviewer_summaries"`
+	OnReject           string    `json:"on_reject,omitempty"`
+	GrantsPermission   string    `json:"grants_permission,omitempty"`
+	Risk               string    `json:"risk"`
+	ToolRequestID      string    `json:"tool_request_id,omitempty"`
+	RunID              string    `json:"run_id,omitempty"`
+	OperationID        string    `json:"operation_id,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	Deadline           *time.Time `json:"deadline,omitempty"`
+	Critical           bool      `json:"critical"`
+}
+
+type desktopHitlRequestCtx struct {
+	Request desktopHitlRequest `json:"request"`
+	State   string             `json:"state"`
+}
+
+type desktopHitlDecision struct {
+	RequestID  string    `json:"request_id"`
+	Decision   string    `json:"decision"`
+	DecidedBy  string    `json:"decided_by"`
+	DecidedAt  time.Time `json:"decided_at"`
+	Comment    string    `json:"comment,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+}
+
+// ---------------------------------------------------------------------------
+// Уведомления / исполнение
+// ---------------------------------------------------------------------------
+
+type desktopNotification struct {
+	ID         string    `json:"id"`
+	Class      string    `json:"class"`
+	Priority   string    `json:"priority"`
+	Title      string    `json:"title"`
+	Body       string    `json:"body,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	ActionRoute string   `json:"action_route,omitempty"`
+	GroupKey   string    `json:"group_key,omitempty"`
+	Read       bool      `json:"read"`
+	Origin     string    `json:"origin,omitempty"`
+}
+
+type desktopExecutionNode struct {
+	ID              string    `json:"id"`
+	Owner           string    `json:"owner"`
+	OS              string    `json:"os"`
+	ClientVersion   string    `json:"client_version"`
+	AvailableTools  []string  `json:"available_tools"`
+	ConnectionState string    `json:"connection_state"`
+	SecurityStatus  string    `json:"security_status"`
+	LastSeenAt      *time.Time `json:"last_seen_at,omitempty"`
+}
+
+type desktopExecutionSession struct {
+	ID         string    `json:"id"`
+	RequestID  string    `json:"request_id"`
+	NodeID     string    `json:"node_id"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Status     string    `json:"status"`
+}
+
+type desktopToolRequest struct {
+	RequestID       string         `json:"request_id"`
+	TaskID          string         `json:"task_id,omitempty"`
+	SagaID          string         `json:"saga_id,omitempty"`
+	AgentID         string         `json:"agent_id"`
+	SupervisorCtxID string         `json:"supervisor_context_id,omitempty"`
+	NodeID          string         `json:"node_id"`
+	ToolID          string         `json:"tool_id"`
+	ToolVersion     string         `json:"tool_version"`
+	Arguments       map[string]any `json:"arguments"`
+	WorkingDir      string         `json:"working_directory,omitempty"`
+	RequestedResources []string    `json:"requested_resources"`
+	ExpectedEffects []string       `json:"expected_effects"`
+	TimeoutSeconds  *int64         `json:"timeout_seconds,omitempty"`
+	Expiration      *time.Time     `json:"expiration,omitempty"`
+	PayloadHash     string         `json:"payload_hash"`
+	CreatedAt       time.Time      `json:"created_at"`
+}
+
+// ---------------------------------------------------------------------------
+// События и потоковый протокол (WS /v1/desktop/events)
+// ---------------------------------------------------------------------------
+
+type desktopEventEnvelope struct {
+	Version       string         `json:"version"`
+	EventID       string         `json:"event_id"`
+	EventType     string         `json:"event_type"`
+	OccurredAt    time.Time      `json:"occurred_at"`
+	ReceivedAt    *time.Time     `json:"received_at,omitempty"`
+	Source        desktopEventSource `json:"source"`
+	Context       desktopEventContext `json:"context"`
+	CorrelationID string         `json:"correlation_id,omitempty"`
+	CausationID   string         `json:"causation_id,omitempty"`
+	Data          map[string]any `json:"data"`
+	Evidence      []desktopEvidenceRef `json:"evidence"`
+}
+
+type desktopEventSource struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
+type desktopEventContext struct {
+	Project        string `json:"project,omitempty"`
+	Run            string `json:"run,omitempty"`
+	Task           string `json:"task,omitempty"`
+	Actor          string `json:"actor,omitempty"`
+	ParentEventID  string `json:"parent_event_id,omitempty"`
+}
+
+type desktopEvidenceRef struct {
+	EvidenceID string `json:"evidence_id"`
+	Kind       string `json:"kind,omitempty"`
+	Hash       string `json:"hash,omitempty"`
+	URI        string `json:"uri,omitempty"`
+}
+
+// desktopClientMessage — клиент → сервер.
+type desktopClientMessage struct {
+	Type    string          `json:"type"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// desktopServerMessage — сервер → клиент; тело определяется типом.
+type desktopServerMessage struct {
+	Type    string `json:"type"`
+	Payload any    `json:"payload,omitempty"`
+}
+
+type desktopHelloRequest struct {
+	ProtocolVersion  string `json:"protocol_version"`
+	ClientID         string `json:"client_id"`
+	ClientVersion    string `json:"client_version"`
+	LastEventCursor  string `json:"last_event_cursor,omitempty"`
+}
+
+type desktopHelloAck struct {
+	ProtocolVersion string `json:"protocol_version"`
+	SessionID       string `json:"session_id"`
+	ResumeSupported bool   `json:"resume_supported"`
+}
+
+type desktopSubscription struct {
+	Topics []string `json:"topics"`
+}
+
+type desktopEventBatch struct {
+	Cursor string                 `json:"cursor"`
+	Events []desktopEventEnvelope `json:"events"`
+	Gap    bool                   `json:"gap"`
+}
+
+type desktopProtocolError struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable"`
+}
+
+type desktopExecutionStreamChunk struct {
+	ToolRequestID string `json:"tool_request_id"`
+	SessionID     string `json:"session_id,omitempty"`
+	Stream        string `json:"stream"`
+	Chunk         string `json:"chunk"`
+	Seq           *int64 `json:"seq,omitempty"`
+}
+
+// ---------------------------------------------------------------------------
+// Команды
+// ---------------------------------------------------------------------------
+
+type desktopCreateTaskCommand struct {
+	Text               string     `json:"text"`
+	Title              string     `json:"title,omitempty"`
+	Priority           string     `json:"priority,omitempty"`
+	EstimateMinutes    *int       `json:"estimate_minutes,omitempty"`
+	ProjectID          string     `json:"project_id,omitempty"`
+	DueAt              *time.Time `json:"due_at,omitempty"`
+	ScheduledAt        *time.Time `json:"scheduled_at,omitempty"`
+	SourceInboxItemID  string     `json:"source_inbox_item_id,omitempty"`
+}
+
+type desktopUpdateTaskCommand struct {
+	Title           string     `json:"title,omitempty"`
+	Status          string     `json:"status,omitempty"`
+	Priority        string     `json:"priority,omitempty"`
+	DueAt           *time.Time `json:"due_at,omitempty"`
+	ScheduledAt     *time.Time `json:"scheduled_at,omitempty"`
+	EstimateMinutes *int       `json:"estimate_minutes,omitempty"`
+	ExpectedVersion *int64     `json:"expected_version,omitempty"`
+}
+
+type desktopDelegateTaskCommand struct {
+	AgentID      string `json:"agent_id"`
+	Instructions string `json:"instructions,omitempty"`
+}
+
+type desktopCreateTimeBlockCommand struct {
+	Title  string    `json:"title"`
+	Start  time.Time `json:"start"`
+	End    time.Time `json:"end"`
+	TaskID string    `json:"task_id,omitempty"`
+	Focus  bool      `json:"focus,omitempty"`
+}
+
+type desktopSendMessageCommand struct {
+	AgentID     string   `json:"agent_id,omitempty"`
+	AgentTaskID string   `json:"agent_task_id,omitempty"`
+	Text        string   `json:"text"`
+	AttachmentIDs []string `json:"attachment_ids"`
+}
+
+type desktopArtifactReviewCommand struct {
+	ArtifactID string `json:"artifact_id"`
+	Version    int    `json:"version"`
+	Action     string `json:"action"`
+	Comment    string `json:"comment,omitempty"`
+}
+
+type desktopTriageCommand struct {
+	Action string `json:"action"`
+	TaskID string `json:"task_id,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Until  string `json:"until,omitempty"`
+}
+
+type desktopNodeRegistration struct {
+	Node        desktopExecutionNode `json:"node"`
+	Attestation string               `json:"attestation"`
+}

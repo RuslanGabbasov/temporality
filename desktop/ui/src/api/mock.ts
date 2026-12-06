@@ -74,6 +74,7 @@ export class MockDesktopClient implements DesktopClient {
   };
   private settings: AppSettings = {
     theme: "system",
+    server_url: "http://localhost:8090",
     do_not_disturb: false,
     launch_at_login: true,
   };
@@ -549,9 +550,30 @@ export class MockDesktopClient implements DesktopClient {
           queued_mutations: 0,
           reconnect_attempts: 0,
           protocol_version: "temporality.desktop/1",
+          auth_state: "authenticated",
           cached_entities: cachedEntities,
         } as T;
       }
+      case "ping_server":
+        return {
+          protocol_version: "temporality.desktop/1",
+          server_time: now(),
+        } as T;
+      case "login_server":
+        return {
+          token: `mock-token-${Math.random().toString(36).slice(2, 8)}`,
+          user_id: "demo-user",
+          subject: "Demo User",
+        } as T;
+      case "set_server_token":
+      case "get_server_auth":
+        return {
+          base_url: this.settings.server_url ?? "http://localhost:8090",
+          auth_state: "authenticated",
+          user_id: "demo-user",
+        } as T;
+      case "sync_state":
+        return this.snapshot() as T;
       case "get_settings":
         return this.settings as T;
       case "update_settings": {

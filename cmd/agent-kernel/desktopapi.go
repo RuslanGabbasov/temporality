@@ -1,0 +1,201 @@
+package main
+
+// Desktop Gateway: серверная сторона протокола `temporality.desktop/1`
+// (docs/temporality-desktop.md §16). Монтируется рядом с Personal Work OS API:
+// те же gate и self-scope (requestUserID), те же доменные модели workspace.Store.
+//
+// Поверхность:
+//   GET  /v1/desktop/state            — снимок состояния пользователя
+//   POST /v1/desktop/*                — команды (задачи, inbox, календарь, HITL, ...)
+//   GET  /v1/desktop/events           — WS-канал событий (hello/subscribe/ack/resume)
+//   GET  /v1/desktop/execution        — WS-канал потокового вывода исполнения
+//
+// События журнала читаются с кортеж-курсором observation.EncodeCursor; живая
+// доставка — через eventWake (PG LISTEN → in-process пробуждение), поллинг —
+// истина, NOTIFY — хинт. Workspace-мутации эмитят события в durable outbox
+// (desktopEventSink), чтобы попадать в тот же поток.
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+// desktopStore — поверхность хранилища для Desktop Gateway; *workspace.Store
+// удовлетворяет ей, тесты подменяют фейками.
+type desktopStore interface {
+	GetUser(ctx context.Context, id string) (workspace.User, error)
+	ListUsers(ctx context.Context) ([]workspace.User, error)
+
+	ListWorkTasks(ctx context.Context, f workspace.WorkTaskFilter) ([]workspace.WorkTask, error)
+	GetWorkTask(ctx context.Context, id string) (*workspace.WorkTask, error)
+	CreateWorkTask(ctx context.Context, t *workspace.WorkTask) error
+	UpdateWorkTask(ctx context.Context, t *workspace.WorkTask) error
+	RecordWorkTaskEvent(ctx context.Context, e *workspace.WorkTaskEvent) error
+	ListWorkTaskEvents(ctx context.Context, taskID string, limit int) ([]workspace.WorkTaskEvent, error)
+
+	ListWorkProjects(ctx context.Context) ([]workspace.WorkProject, error)
+	GetWorkProject(ctx context.Context, id string) (*workspace.WorkProject, error)
+
+	ListWorkInboxItems(ctx context.Context, userID, state string) ([]workspace.WorkInboxItem, error)
+	GetWorkInboxItem(ctx context.Context, id string) (*workspace.WorkInboxItem, error)
+	CreateWorkInboxItem(ctx context.Context, item *workspace.WorkInboxItem) error
+	UpdateWorkInboxItem(ctx context.Context, item *workspace.WorkInboxItem) error
+
+	CreateWorkTaskBlock(ctx context.Context, b *workspace.WorkTaskBlock) error
+	ListWorkTaskBlocks(ctx context.Context, taskID string) ([]workspace.WorkTaskBlock, error)
+	ListWorkTaskBlocksBetween(ctx context.Context, start, end time.Time) ([]workspace.WorkTaskBlock, error)
+	UpdateWorkTaskBlock(ctx context.Context, b *workspace.WorkTaskBlock) error
+	DeleteWorkTaskBlock(ctx context.Context, id string) error
+
+	ListWorkspaceCalendarEvents(ctx context.Context, userID string, from, to time.Time) ([]workspace.WorkspaceCalendarEvent, error)
+
+	ListHumanRequests(ctx context.Context, project, status, resolvedUser string, onlyOpen bool) ([]workspace.HumanRequest, error)
+	GetHumanRequest(ctx context.Context, id string) (workspace.HumanRequest, error)
+	AnswerHumanRequest(ctx context.Context, id, response, answeredBy string) (workspace.HumanRequest, bool, error)
+
+	ListArtifactsVisible(ctx context.Context, units []string) ([]workspace.Artifact, error)
+	GetArtifactRange(ctx context.Context, id string, offset, limit int) (workspace.Artifact, error)
+	ListArtifactVersions(ctx context.Context, id string) ([]workspace.ArtifactVersion, error)
+
+	ListRunsByActor(ctx context.Context, actorID string, limit int) ([]workspace.Run, error)
+	ListRunsByAgent(ctx context.Context, agentID string, limit int) ([]workspace.Run, error)
+
+	RecordAccessAudit(ctx context.Context, actor, action, entityKind, entityID string, details map[string]any) error
+}
+
+var _ desktopStore = (*workspace.Store)(nil)
+
+// desktopEventSink — durable outbox событий журнала (kernel/outbox.Store).
+type desktopEventSink interface {
+	Enqueue(ctx context.Context, ev observation.Event) error
+}
+
+// desktopWake — in-process пробуждение «журнал изменился» (eventWake).
+type desktopWake interface {
+	Wait(ctx context.Context, project string, maxWait time.Duration) bool
+	Notify(project string)
+}
+
+// desktopAPI несёт wiring и разделяемое состояние gateway.
+type desktopAPI struct {
+	store  desktopStore
+	events desktopEventSink // optional: nil → события журнала не эмитятся
+	wake   desktopWake      // optional: nil → WS-цикл только поллит
+	log    *slog.Logger
+
+	// journalURL — базовый URL журнала событий (GET /v1/observations/events).
+	journalURL string
+
+	// sagas — список живых саг для целей/контекста (optional).
+	sagas workOSSagaLister
+
+	// approvalHook — прокидывание HITL-решения в Temporal-workflow рана
+	// (optional; nil → закрывается только строка human_request).
+	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
+
+	// nodes: реестр Local Execution Nodes (in-memory до появления таблицы).
+	nodes desktopNodeRegistry
+}
+
+type desktopRoutesDeps struct {
+	mux        *http.ServeMux
+	gate       *controlplane.Gate
+	store      desktopStore
+	events     desktopEventSink
+	wake       desktopWake
+	journalURL string
+	sagas      workOSSagaLister
+	console    desktopExecConsoleTap
+	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
+	log        *slog.Logger
+}
+
+// registerDesktopRoutes монтирует Desktop-протокол рядом с workOS-роутером.
+func registerDesktopRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws desktopStore,
+	events desktopEventSink, wake desktopWake, journalURL string, console desktopExecConsoleTap,
+	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error,
+	log *slog.Logger) {
+	registerDesktopRoutesWith(desktopRoutesDeps{
+		mux: mux, gate: gate, store: ws, events: events, wake: wake, journalURL: journalURL,
+		console: console, approvalHook: approvalHook, log: log,
+	})
+}
+
+func registerDesktopRoutesWith(deps desktopRoutesDeps) {
+	d := &desktopAPI{
+		store:        deps.store,
+		events:       deps.events,
+		wake:         deps.wake,
+		journalURL:   deps.journalURL,
+		sagas:        deps.sagas,
+		approvalHook: deps.approvalHook,
+		log:          deps.log,
+	}
+	if deps.console != nil {
+		desktopExecAgentConsole = deps.console
+	}
+	d.nodes.init()
+
+	d.registerDesktopStateRoutes(deps.mux, deps.gate)
+	d.registerDesktopTaskRoutes(deps.mux, deps.gate)
+	d.registerDesktopInboxRoutes(deps.mux, deps.gate)
+	d.registerDesktopCalendarRoutes(deps.mux, deps.gate)
+	d.registerDesktopAgentRoutes(deps.mux, deps.gate)
+	d.registerDesktopArtifactRoutes(deps.mux, deps.gate)
+	d.registerDesktopHitlRoutes(deps.mux, deps.gate)
+	d.registerDesktopNodeRoutes(deps.mux, deps.gate)
+	d.registerDesktopEventRoutes(deps.mux, deps.gate)
+	d.registerDesktopExecutionRoutes(deps.mux, deps.gate)
+}
+
+// ---------------------------------------------------------------------------
+// Общие хелперы
+// ---------------------------------------------------------------------------
+
+func (d *desktopAPI) user(req *http.Request) (string, bool) {
+	userID := requestUserID(req)
+	return userID, userID != ""
+}
+
+// emitDesktopEvent публикует событие в журнал через durable outbox.
+// Происхождение: source.id = "desktop", тип из семейств protocol::events.
+func (d *desktopAPI) emitDesktopEvent(ctx context.Context, userID, eventType, entityID string, data map[string]any) {
+	if d.events == nil {
+		return
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["user_id"] = userID
+	ev := observation.Event{
+		Schema:    observation.Schema,
+		EventID:   "desktop/" + eventType + "/" + entityID + "/" + time.Now().UTC().Format("20060102T150405.000000000"),
+		OccurredAt: time.Now().UTC(),
+		Source:    observation.Source{ID: "desktop", Integration: "temporality-desktop", Version: "1"},
+		Context:   observation.Context{Task: entityID, Actor: observation.Actor{ID: userID, Type: "user"}},
+		Type:      eventType,
+		Data:      data,
+	}
+	if err := d.events.Enqueue(ctx, ev); err != nil {
+		d.log.Warn("desktop: event enqueue failed", "type", eventType, "err", err)
+	}
+	if d.wake != nil {
+		d.wake.Notify("")
+	}
+}
+
+// decodeDesktopBody разбирает JSON-тело команды.
+func decodeDesktopBody(w http.ResponseWriter, r *http.Request, into any) bool {
+	if err := json.NewDecoder(r.Body).Decode(into); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return false
+	}
+	return true
+}
