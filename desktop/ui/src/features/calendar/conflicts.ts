@@ -1,0 +1,224 @@
+/**
+ * Детектор конфликтов расписания (§4.5, §21.2): пересечения, перегрузка дня,
+ * риск срока, занятость участника. Данные `CalendarConflict` из API приоритетнее
+ * клиентской детекции (см. mergeConflicts).
+ */
+
+import type {
+  CalendarConflict,
+  CalendarEvent,
+  PersonId,
+  Task,
+  TimeBlock,
+} from "../../api/types";
+
+import { workingMinutes } from "./model";
+import { freeMinutesBetween } from "./freebusy";
+import {
+  endOfDay,
+  formatDuration,
+  formatTime,
+  intervalsOverlap,
+  startOfDay,
+  unionMinutes,
+} from "./time";
+
+export interface ConflictInput {
+  /** День, для которого выполняется детекция (локальная полночь). */
+  day: Date;
+  events: readonly CalendarEvent[];
+  /** Временные блоки (вхождения серий уже развёрнуты). */
+  blocks: readonly TimeBlock[];
+  tasks: readonly Task[];
+  /** Рабочее время дня в минутах; по умолчанию 8 часов. */
+  workingMinutes?: number;
+  /** Текущий момент для оценки риска срока; по умолчанию — сейчас. */
+  now?: Date;
+  /** Часовой пояс сообщений; по умолчанию локальный. */
+  timeZone?: string;
+}
+
+interface Timed {
+  id: string;
+  title: string;
+  start: Date;
+  end: Date;
+  attendees: readonly PersonId[];
+}
+
+function toTimed(events: readonly CalendarEvent[], blocks: readonly TimeBlock[]): Timed[] {
+  const fromEvents: Timed[] = events.map((event) => ({
+    id: event.id,
+    title: event.title,
+    start: new Date(event.start),
+    end: new Date(event.end),
+    attendees: event.attendees,
+  }));
+  const fromBlocks: Timed[] = blocks.map((block) => ({
+    id: block.id,
+    title: block.title,
+    start: new Date(block.start),
+    end: new Date(block.end),
+    attendees: [],
+  }));
+  return [...fromEvents, ...fromBlocks].filter((item) => item.end > item.start);
+}
+
+/** Пересечения пар обязательств (встреча×встреча, блок×встреча, блок×блок). */
+function detectOverlaps(items: readonly Timed[], timeZone?: string): CalendarConflict[] {
+  const conflicts: CalendarConflict[] = [];
+  const sorted = [...items].sort((a, b) => a.start.getTime() - b.start.getTime());
+  for (let i = 0; i < sorted.length; i += 1) {
+    for (let j = i + 1; j < sorted.length; j += 1) {
+      const a = sorted[i]!;
+      const b = sorted[j]!;
+      if (b.start.getTime() >= a.end.getTime()) break;
+      if (!intervalsOverlap(a, b)) continue;
+      const from = new Date(Math.max(a.start.getTime(), b.start.getTime()));
+      const to = new Date(Math.min(a.end.getTime(), b.end.getTime()));
+      conflicts.push({
+        kind: "event_overlap",
+        subject: a.title,
+        start: from.toISOString(),
+        end: to.toISOString(),
+        overlapping_ids: [a.id, b.id],
+        message: `«${a.title}» пересекается с «${b.title}» (${formatTime(from, timeZone)}–${formatTime(to, timeZone)})`,
+      });
+    }
+  }
+  return conflicts;
+}
+
+/** Перегрузка дня: обязательств больше, чем рабочего времени. */
+function detectOverload(
+  items: readonly Timed[],
+  budget: number,
+  day: Date,
+): CalendarConflict[] {
+  const busy = unionMinutes(items);
+  if (busy <= budget) return [];
+  const sorted = [...items].sort((a, b) => a.start.getTime() - b.start.getTime());
+  return [
+    {
+      kind: "overload",
+      subject: "Перегрузка дня",
+      start: startOfDay(day).toISOString(),
+      end: endOfDay(day).toISOString(),
+      overlapping_ids: sorted.map((item) => item.id),
+      message: `Обязательства занимают ${formatDuration(busy)} при рабочем времени ${formatDuration(budget)}`,
+    },
+  ];
+}
+
+/** Риск срока: под задачу не хватает свободного времени до дедлайна. */
+function detectDeadlineRisks(
+  tasks: readonly Task[],
+  items: readonly Timed[],
+  day: Date,
+  now: Date,
+  timeZone?: string,
+): CalendarConflict[] {
+  const conflicts: CalendarConflict[] = [];
+  const dayEnd = endOfDay(day);
+  for (const task of tasks) {
+    if (task.status === "completed" || task.status === "cancelled") continue;
+    if (!task.due_at) continue;
+    const due = new Date(task.due_at);
+    if (due.getTime() > dayEnd.getTime()) continue;
+    const estimate = task.estimate_minutes && task.estimate_minutes > 0 ? task.estimate_minutes : 30;
+    const windowStart = new Date(Math.max(now.getTime(), startOfDay(day).getTime()));
+    const windowEnd = new Date(Math.max(windowStart.getTime(), due.getTime()));
+    const free = freeMinutesBetween(windowStart, windowEnd, items);
+    if (estimate <= free) continue;
+    conflicts.push({
+      kind: "deadline_risk",
+      subject: task.title,
+      start: windowStart.toISOString(),
+      end: due.toISOString(),
+      overlapping_ids: [task.id],
+      message: `До срока «${task.title}» (${formatTime(due, timeZone)}) свободно ${formatDuration(free)} из необходимых ${formatDuration(estimate)}`,
+    });
+  }
+  return conflicts;
+}
+
+/** Занятость участника: персонаж участвует в двух пересекающихся событиях. */
+function detectAttendeeBusy(items: readonly Timed[], timeZone?: string): CalendarConflict[] {
+  const conflicts: CalendarConflict[] = [];
+  const events = items
+    .filter((item) => item.attendees.length > 0)
+    .sort((a, b) => a.start.getTime() - b.start.getTime());
+  for (let i = 0; i < events.length; i += 1) {
+    for (let j = i + 1; j < events.length; j += 1) {
+      const a = events[i]!;
+      const b = events[j]!;
+      if (b.start.getTime() >= a.end.getTime()) break;
+      if (!intervalsOverlap(a, b)) continue;
+      const shared = a.attendees.filter((person) => b.attendees.includes(person));
+      if (shared.length === 0) continue;
+      const from = new Date(Math.max(a.start.getTime(), b.start.getTime()));
+      const to = new Date(Math.min(a.end.getTime(), b.end.getTime()));
+      conflicts.push({
+        kind: "attendee_busy",
+        subject: b.title,
+        start: from.toISOString(),
+        end: to.toISOString(),
+        overlapping_ids: [a.id, b.id],
+        message: `Участник ${shared.join(", ")} занят во «${a.title}» и «${b.title}» (${formatTime(from, timeZone)}–${formatTime(to, timeZone)})`,
+      });
+    }
+  }
+  return conflicts;
+}
+
+/** Клиентская детекция всех типов конфликтов для дня. */
+export function detectConflicts(input: ConflictInput): CalendarConflict[] {
+  const items = toTimed(input.events, input.blocks);
+  const budget = input.workingMinutes ?? workingMinutes();
+  const now = input.now ?? new Date();
+  return [
+    ...detectOverlaps(items, input.timeZone),
+    ...detectOverload(items, budget, input.day),
+    ...detectDeadlineRisks(input.tasks, items, input.day, now, input.timeZone),
+    ...detectAttendeeBusy(items, input.timeZone),
+  ];
+}
+
+function sameTarget(a: CalendarConflict, b: CalendarConflict): boolean {
+  if (a.kind !== b.kind) return false;
+  const ids = new Set(a.overlapping_ids);
+  return b.overlapping_ids.some((id) => ids.has(id));
+}
+
+/**
+ * Объединение конфликтов: данные API имеют приоритет — клиентский конфликт
+ * отбрасывается, если API уже сообщил о конфликте того же типа по тем же сущностям.
+ */
+export function mergeConflicts(
+  apiConflicts: readonly CalendarConflict[],
+  localConflicts: readonly CalendarConflict[],
+): CalendarConflict[] {
+  const merged: CalendarConflict[] = [...apiConflicts];
+  for (const local of localConflicts) {
+    if (apiConflicts.some((api) => sameTarget(api, local))) continue;
+    merged.push(local);
+  }
+  return merged;
+}
+
+/** Идентификаторы сущностей, участвующих в конфликтах (для маркеров на шкале). */
+export function conflictIdSet(conflicts: readonly CalendarConflict[]): Set<string> {
+  const ids = new Set<string>();
+  for (const conflict of conflicts) {
+    for (const id of conflict.overlapping_ids) ids.add(id);
+  }
+  return ids;
+}
+
+/** Длительность конфликта в минутах. */
+export function conflictMinutes(conflict: CalendarConflict): number {
+  return Math.max(
+    0,
+    Math.round((new Date(conflict.end).getTime() - new Date(conflict.start).getTime()) / 60_000),
+  );
+}

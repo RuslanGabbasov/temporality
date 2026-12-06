@@ -1,0 +1,101 @@
+/** Боковая навигация: основные разделы и дополнительные поверхности (§19). */
+
+import type { ConnectionView } from "./connection";
+import type { RouteId } from "./routes";
+import { ROUTES } from "./routes";
+import { Badge, Button, Tooltip, cx } from "../design";
+
+export interface SidebarProps {
+  active: RouteId;
+  onNavigate: (id: RouteId) => void;
+  /** Счётчик ожидающих решений (§13.3). */
+  pendingDecisions?: number;
+  activeAgents?: number;
+  /** Новые элементы Inbox. */
+  newInboxItems?: number;
+  /** Состояние подключения — индикатор offline (§16.3). */
+  connection?: ConnectionView;
+  onOpenQuickPanel?: () => void;
+}
+
+export function Sidebar({
+  active,
+  onNavigate,
+  pendingDecisions = 0,
+  activeAgents,
+  newInboxItems = 0,
+  connection,
+  onOpenQuickPanel,
+}: SidebarProps) {
+  const main = ROUTES.filter((r) => r.kind === "main");
+  const secondary = ROUTES.filter((r) => r.kind === "secondary");
+
+  const badge = (id: RouteId): string | null => {
+    if (id === "waiting" && pendingDecisions > 0) return String(pendingDecisions);
+    if (id === "inbox" && newInboxItems > 0) return String(newInboxItems);
+    if (id === "agents" && activeAgents !== undefined && activeAgents > 0) return String(activeAgents);
+    return null;
+  };
+
+  const renderItem = (id: RouteId, title: string, shortcut?: string) => {
+    const b = badge(id);
+    return (
+      <button
+        key={id}
+        type="button"
+        className={cx("nav-item", active === id && "nav-item--active")}
+        aria-current={active === id ? "page" : undefined}
+        onClick={() => onNavigate(id)}
+      >
+        <span className="nav-item-title">{title}</span>
+        {b !== null && <span className="nav-badge">{b}</span>}
+        {b === null && shortcut !== undefined && <span className="nav-shortcut">{shortcut}</span>}
+      </button>
+    );
+  };
+
+  return (
+    <nav className="sidebar">
+      <div className="sidebar-brand">Temporality</div>
+      <div className="sidebar-group">{main.map((r) => renderItem(r.id, r.title, r.shortcut))}</div>
+      <div className="sidebar-separator" />
+      <div className="sidebar-group">{secondary.map((r) => renderItem(r.id, r.title))}</div>
+
+      <div className="sidebar-footer">
+        {onOpenQuickPanel !== undefined && (
+          <Button block size="sm" variant="secondary" onClick={onOpenQuickPanel}>
+            Quick Panel
+            <kbd className="nav-kbd">⌘K</kbd>
+          </Button>
+        )}
+        {connection !== undefined && (
+          <Tooltip label={`Protocol ${connection.protocolVersion}`} placement="top">
+            <div className={cx("connection-indicator", `connection-indicator--${connection.tone}`)}>
+              <span className="connection-dot" aria-hidden="true" />
+              <span className="connection-label">{connection.label}</span>
+            </div>
+          </Tooltip>
+        )}
+        {connection !== undefined && connection.phase === "offline" && (
+          <div className="connection-note">
+            Changes are queued and will sync after reconnection.
+          </div>
+        )}
+        {(pendingDecisions > 0 || (activeAgents ?? 0) > 0) && (
+          <div className="sidebar-status">
+            {activeAgents !== undefined && activeAgents > 0 && (
+              <Badge tone="info" dot>
+                {activeAgents} agent{activeAgents === 1 ? "" : "s"} running
+              </Badge>
+            )}
+            {pendingDecisions > 0 && (
+              <Badge tone="warning" dot>
+                {pendingDecisions} decision{pendingDecisions === 1 ? "" : "s"} waiting
+              </Badge>
+            )}
+          </div>
+        )}
+      </div>
+    </nav>
+  );
+}

@@ -1,0 +1,206 @@
+/* Execution Panel (§19.7): локальные стили поверх дизайн-токенов. */
+
+.exec-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.exec-node {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  font-size: var(--text-sm);
+}
+
+.exec-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.exec-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.exec-entry--selected {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.exec-entry__tool {
+  font-family: var(--font-mono);
+}
+
+.exec-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-3);
+}
+
+.exec-detail__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.exec-detail__tool {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.exec-section h3 {
+  font-size: var(--text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+  margin: 0 0 var(--space-1);
+}
+
+.exec-meta {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.exec-meta dt {
+  color: var(--color-text-muted);
+}
+
+.exec-meta dd {
+  margin: 0;
+}
+
+.exec-params pre,
+.exec-output {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  background: var(--color-surface-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: var(--space-1) 0 0;
+}
+
+.exec-stream {
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--color-surface-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.exec-line--stderr {
+  color: var(--color-danger);
+}
+
+.exec-line--status {
+  color: var(--color-text-muted);
+}
+
+.exec-badge {
+  display: inline-block;
+  padding: 2px var(--space-2);
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.exec-badge--running {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.exec-badge--completed {
+  background: rgba(46, 158, 91, 0.15);
+  color: var(--color-success);
+}
+
+.exec-badge--failed,
+.exec-badge--denied {
+  background: rgba(210, 59, 59, 0.15);
+  color: var(--color-danger);
+}
+
+.exec-badge--awaiting_human {
+  background: rgba(199, 125, 10, 0.15);
+  color: var(--color-warning);
+}
+
+.exec-list {
+  margin: 0;
+  padding-left: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.exec-actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.exec-actions button {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+
+.exec-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.exec-muted {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.exec-empty {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-style: italic;
+}
+
+.exec-ok {
+  color: var(--color-success);
+}
+
+.exec-bad {
+  color: var(--color-danger);
+}
+
+.exec-handoff--delivered {
+  color: var(--color-success);
+}
+
+.exec-handoff--inspected {
+  color: var(--color-info);
+}

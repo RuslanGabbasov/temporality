@@ -1,0 +1,345 @@
+/**
+ * Диалог с агентом (§6.2): быстрый ввод, визуальный стриминг ответа, параллельные
+ * независимые операции, вложения и ссылки на задачи. Состояние долгой работы живёт
+ * в AgentTask, диалог — только представление.
+ */
+
+import { useEffect, useRef, useState } from "react";
+
+import type { AgentTask, Artifact, DialogMessage } from "../../api/types";
+import { Badge, Button, Card, EmptyState, cx, formatTime } from "../../design";
+import { loadDialog, sendMessage } from "./api";
+import {
+  completeStream,
+  failStream,
+  isBusy,
+  isComplete,
+  revealStep,
+  startReveal,
+  waitingStream,
+  type StreamState,
+} from "./streaming";
+
+export const STATUS_TITLES: Record<AgentTask["status"], string> = {
+  idle: "Ожидает",
+  running: "В работе",
+  waiting: "Ожидает ответа",
+  blocked: "Заблокирована",
+  failed: "Ошибка",
+  completed: "Завершена",
+};
+
+const STATUS_TONES: Record<AgentTask["status"], "neutral" | "accent" | "warning" | "danger" | "success"> = {
+  idle: "neutral",
+  running: "accent",
+  waiting: "warning",
+  blocked: "danger",
+  failed: "danger",
+  completed: "success",
+};
+
+export function StatusBadge({ status }: { status: AgentTask["status"] }) {
+  return (
+    <Badge tone={STATUS_TONES[status]} dot>
+      {STATUS_TITLES[status]}
+    </Badge>
+  );
+}
+
+export interface DialogWorkspaceProps {
+  tasks: AgentTask[];
+  artifacts: Artifact[];
+  selectedTaskId?: string;
+  onSelectTask: (id: string) => void;
+  onOpenArtifact: (id: string) => void;
+}
+
+export function DialogWorkspace({
+  tasks,
+  artifacts,
+  selectedTaskId,
+  onSelectTask,
+  onOpenArtifact,
+}: DialogWorkspaceProps) {
+  const [messages, setMessages] = useState<Record<string, DialogMessage[]>>({});
+  const [streams, setStreams] = useState<Record<string, StreamState>>({});
+  const [draft, setDraft] = useState("");
+  const [draftAttachments, setDraftAttachments] = useState<string[]>([]);
+  const [loadError, setLoadError] = useState<string | undefined>();
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const threadId = selectedTaskId ?? tasks[0]?.id;
+  const thread = tasks.find((t) => t.id === threadId);
+  const threadMessages = threadId ? messages[threadId] : undefined;
+
+  // Загрузка диалога при выборе потока.
+  useEffect(() => {
+    if (!threadId || messages[threadId] !== undefined) return;
+    let cancelled = false;
+    loadDialog(threadId)
+      .then((dialog) => {
+        if (!cancelled) setMessages((prev) => ({ ...prev, [threadId]: dialog }));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [threadId, messages]);
+
+  // Тик визуального стриминга: параллельные потоки развиваются независимо;
+  // без активных потоков таймер не работает (§18.2).
+  const streamingActive = Object.values(streams).some((state) => state.phase === "streaming");
+  useEffect(() => {
+    if (!streamingActive) return;
+    const timer = setInterval(() => {
+      setStreams((prev) => {
+        let changed = false;
+        const next: Record<string, StreamState> = {};
+        for (const [key, state] of Object.entries(prev)) {
+          if (state.phase === "streaming" && !isComplete(state)) {
+            next[key] = revealStep(state, 3);
+            changed = true;
+          } else if (state.phase === "streaming" && isComplete(state)) {
+            next[key] = completeStream(state);
+            changed = true;
+          } else {
+            next[key] = state;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 60);
+    return () => clearInterval(timer);
+  }, [streamingActive]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [threadMessages, streams]);
+
+  const busyCount = Object.values(streams).filter(isBusy).length;
+
+  async function send(): Promise<void> {
+    const text = draft.trim();
+    if (!text || !threadId) return;
+    const attachments = [...draftAttachments];
+    const userMessage: DialogMessage = {
+      id: `local-user-${Date.now()}`,
+      role: "user",
+      content: text,
+      created_at: new Date().toISOString(),
+      done: true,
+      attachment_ids: attachments,
+      linked_task_ids: [],
+    };
+    setMessages((prev) => ({ ...prev, [threadId]: [...(prev[threadId] ?? []), userMessage] }));
+    setStreams((prev) => ({ ...prev, [threadId]: waitingStream() }));
+    setDraft("");
+    setDraftAttachments([]);
+
+    const reply = await sendMessage({
+      agent_id: thread?.agent_id,
+      agent_task_id: threadId,
+      text,
+      attachment_ids: attachments,
+    });
+    if (!reply) {
+      setStreams((prev) => ({ ...prev, [threadId]: failStream("Ответ не получен") }));
+      return;
+    }
+    setMessages((prev) => ({ ...prev, [threadId]: [...(prev[threadId] ?? []), reply] }));
+    setStreams((prev) => ({ ...prev, [threadId]: startReveal(reply.content) }));
+  }
+
+  return (
+    <div className="dialog-workspace">
+      <aside className="thread-list">
+        <div className="thread-list__header">
+          <span>Диалоги и задачи</span>
+          {busyCount > 0 && (
+            <Badge tone="accent" dot title="Параллельные независимые операции">
+              {busyCount} активных
+            </Badge>
+          )}
+        </div>
+        {tasks.length === 0 && <EmptyState compact title="Нет задач агентов" />}
+        {tasks.map((task) => {
+          const stream = streams[task.id];
+          return (
+            <button
+              key={task.id}
+              type="button"
+              className={cx("thread-item", task.id === threadId && "thread-item--active")}
+              onClick={() => onSelectTask(task.id)}
+            >
+              <span className="thread-item__title">{task.title}</span>
+              <span className="thread-item__meta">
+                <StatusBadge status={task.status} />
+                {stream && isBusy(stream) && <span className="stream-dot" aria-label="генерация" />}
+              </span>
+              {task.stage && <span className="thread-item__stage">{task.stage}</span>}
+            </button>
+          );
+        })}
+      </aside>
+
+      <section className="dialog-pane">
+        {loadError && <div className="error-banner">Ошибка загрузки диалога: {loadError}</div>}
+        {!thread || !threadId ? (
+          <EmptyState title="Выберите диалог" description="Слева — задачи агентов и диалоги." />
+        ) : (
+          <>
+            <header className="dialog-pane__header">
+              <div>
+                <h2>{thread.title}</h2>
+                <div className="dialog-pane__meta">
+                  <StatusBadge status={thread.status} />
+                  {thread.stage && <Badge tone="info">этап: {thread.stage}</Badge>}
+                  {thread.workspace_id && <Badge tone="neutral">workspace: {thread.workspace_id}</Badge>}
+                  {thread.source_task_id && <Badge tone="neutral">задача: {thread.source_task_id}</Badge>}
+                </div>
+              </div>
+            </header>
+
+            {thread.status === "completed" && (
+              <div className="info-banner">Работа завершена — диалог можно продолжить.</div>
+            )}
+
+            <div className="dialog-messages">
+              {(threadMessages ?? []).map((message, index) => {
+                const stream = streams[threadId];
+                const isLast = index === (threadMessages?.length ?? 0) - 1;
+                const streaming = Boolean(stream && isBusy(stream) && isLast && message.role === "agent");
+                return (
+                  <div
+                    key={message.id}
+                    className={cx("message", message.role === "user" && "message--user")}
+                  >
+                    <div className="message__meta">
+                      <Badge tone={message.role === "user" ? "accent" : "neutral"}>
+                        {message.role === "user" ? "Вы" : message.role === "agent" ? "Агент" : message.role}
+                      </Badge>
+                      <span className="message__time">{formatTime(new Date(message.created_at))}</span>
+                      {streaming && <span className="stream-cursor">печатает…</span>}
+                    </div>
+                    <div className="message__content">
+                      {streaming ? stream!.shown : message.content}
+                      {streaming && <span className="cursor" />}
+                    </div>
+                    {(message.attachment_ids.length > 0 || message.linked_task_ids.length > 0) && (
+                      <div className="message__links">
+                        {message.attachment_ids.map((id) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className="chip chip--link"
+                            onClick={() => onOpenArtifact(id)}
+                          >
+                            📎 {artifacts.find((a) => a.id === id)?.title ?? id}
+                          </button>
+                        ))}
+                        {message.linked_task_ids.map((id) => (
+                          <span key={id} className="chip">
+                            задача: {id}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div ref={bottomRef} />
+            </div>
+
+            <footer className="composer">
+              <div className="composer__attachments">
+                {draftAttachments.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="chip chip--link"
+                    onClick={() =>
+                      setDraftAttachments((prev) => prev.filter((attached) => attached !== id))
+                    }
+                    title="Убрать вложение"
+                  >
+                    ✕ {artifacts.find((a) => a.id === id)?.title ?? id}
+                  </button>
+                ))}
+                <details className="composer__picker">
+                  <summary>Прикрепить артефакт</summary>
+                  <div className="composer__picker-list">
+                    {artifacts.map((artifact) => (
+                      <button
+                        key={artifact.id}
+                        type="button"
+                        className="chip chip--link"
+                        onClick={() =>
+                          setDraftAttachments((prev) =>
+                            prev.includes(artifact.id) ? prev : [...prev, artifact.id],
+                          )
+                        }
+                      >
+                        {artifact.title}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              </div>
+              <textarea
+                className="composer__input"
+                value={draft}
+                placeholder="Сообщение агенту… (Enter — отправить, Shift+Enter — перенос)"
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
+              />
+              <div className="composer__actions">
+                <span className="composer__hint">
+                  {busyCount > 0
+                    ? `Идёт генерация: ${busyCount} — можно продолжать в других потоках`
+                    : "Простое сообщение обрабатывается быстро; тяжёлая работа — по явному поручению"}
+                </span>
+                <Button variant="primary" onClick={() => void send()} disabled={!draft.trim()}>
+                  Отправить
+                </Button>
+              </div>
+            </footer>
+          </>
+        )}
+      </section>
+
+      <aside className="dialog-side">
+        <Card title="Задача агента" subtitle={thread?.title}>
+          <dl className="kv">
+            <dt>Статус</dt>
+            <dd>{thread ? <StatusBadge status={thread.status} /> : "—"}</dd>
+            <dt>Этап</dt>
+            <dd>{thread?.stage ?? "—"}</dd>
+            <dt>Ожидаемый результат</dt>
+            <dd>{thread?.expected_result ?? "—"}</dd>
+            <dt>Прогресс</dt>
+            <dd>
+              <progress value={thread?.progress ?? 0} max={1} />
+              <span>{Math.round((thread?.progress ?? 0) * 100)}%</span>
+            </dd>
+            {thread?.blocked_reason && (
+              <>
+                <dt>Блокировка</dt>
+                <dd className="danger-text">{thread.blocked_reason}</dd>
+              </>
+            )}
+          </dl>
+          <p className="side-note">
+            Долгая работа живёт в задаче (этап, прогресс, блокировки), а не в диалоге (§6.2).
+          </p>
+        </Card>
+      </aside>
+    </div>
+  );
+}

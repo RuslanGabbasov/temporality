@@ -1,0 +1,124 @@
+/**
+ * Состояние подключения Desktop ↔ Server (§16.3): индикатор offline,
+ * счётчики offline-очереди и кэша для Settings и Sidebar.
+ */
+
+import { useCallback, useEffect, useState } from "react";
+
+import type { DiagnosticsSnapshot } from "../api/types";
+import { getDesktopClient } from "../api/client";
+
+export interface ConnectionStatus extends DiagnosticsSnapshot {
+  /** Сущностей в локальном кэше (доп. поле Core; может отсутствовать). */
+  cached_entities?: number;
+}
+
+export type ConnectionPhase = "connecting" | "connected" | "offline" | "degraded";
+
+export interface ConnectionView {
+  phase: ConnectionPhase;
+  label: string;
+  tone: "success" | "warning" | "danger" | "neutral";
+  queuedMutations: number;
+  reconnectAttempts: number;
+  lastEventAt?: string;
+  protocolVersion: string;
+  cachedEntities?: number;
+}
+
+export function deriveConnectionView(
+  status: ConnectionStatus | null,
+  unreachable: boolean,
+): ConnectionView {
+  const base: ConnectionView = {
+    phase: "connecting",
+    label: "Connecting…",
+    tone: "neutral",
+    queuedMutations: 0,
+    reconnectAttempts: 0,
+    protocolVersion: "temporality.desktop/1",
+  };
+
+  if (unreachable) {
+    return { ...base, phase: "offline", label: "Offline", tone: "danger" };
+  }
+  if (!status) return base;
+
+  const state = status.connection_state;
+  let phase: ConnectionPhase;
+  let label: string;
+  let tone: ConnectionView["tone"];
+
+  if (state === "connected") {
+    if (status.queued_mutations > 0) {
+      phase = "degraded";
+      label = `Sync pending (${status.queued_mutations})`;
+      tone = "warning";
+    } else {
+      phase = "connected";
+      label = "Connected";
+      tone = "success";
+    }
+  } else if (state === "connecting" || state === "reconnecting" || state === "starting") {
+    phase = "connecting";
+    label = "Connecting…";
+    tone = "neutral";
+  } else {
+    phase = "offline";
+    label = "Offline";
+    tone = "danger";
+  }
+
+  return {
+    phase,
+    label,
+    tone,
+    queuedMutations: status.queued_mutations,
+    reconnectAttempts: status.reconnect_attempts,
+    lastEventAt: status.last_event_at,
+    protocolVersion: status.protocol_version,
+    cachedEntities: status.cached_entities,
+  };
+}
+
+export interface UseConnectionStatusResult {
+  status: ConnectionStatus | null;
+  unreachable: boolean;
+  view: ConnectionView;
+  refresh: () => Promise<void>;
+}
+
+/** Опрос состояния подключения + обновление при событиях протокола. */
+export function useConnectionStatus(pollMs = 15_000): UseConnectionStatusResult {
+  const [status, setStatus] = useState<ConnectionStatus | null>(null);
+  const [unreachable, setUnreachable] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await getDesktopClient().invoke<ConnectionStatus>("get_connection_status");
+      setStatus(next);
+      setUnreachable(false);
+    } catch {
+      setUnreachable(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const timer = globalThis.setInterval(() => void refresh(), pollMs);
+    const unsubscribe = getDesktopClient().subscribe((msg) => {
+      if (msg.type === "error" || msg.type === "pong" || msg.type === "hello_ack") void refresh();
+    });
+    return () => {
+      globalThis.clearInterval(timer);
+      unsubscribe();
+    };
+  }, [pollMs, refresh]);
+
+  return {
+    status,
+    unreachable,
+    view: deriveConnectionView(status, unreachable),
+    refresh,
+  };
+}

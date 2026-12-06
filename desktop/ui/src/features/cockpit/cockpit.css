@@ -1,0 +1,233 @@
+/* Personal Cockpit (§12): сетка виджетов, карточки расширений, диалог добавления. */
+
+.cockpit-toolbar {
+  display: flex;
+  gap: var(--space-2, 8px);
+  align-items: center;
+}
+
+.cockpit-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  margin-bottom: var(--space-4, 16px);
+}
+
+.cockpit-suggestion-actions {
+  display: flex;
+  gap: var(--space-2, 8px);
+  align-items: center;
+}
+
+/* --- Сетка виджетов ------------------------------------------------------- */
+
+.cockpit-grid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  align-items: stretch;
+}
+
+.cockpit-grid--editing .cockpit-widget {
+  outline: 1px dashed var(--color-border);
+}
+
+.cockpit-widget {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 10px);
+  overflow: hidden;
+}
+
+.cockpit-widget--dragging {
+  opacity: 0.6;
+}
+
+.cockpit-widget-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-bottom: 1px solid var(--color-border);
+  cursor: default;
+}
+
+.cockpit-grid--editing .cockpit-widget-header {
+  cursor: grab;
+}
+
+.cockpit-widget-title {
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+.cockpit-widget-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1, 4px);
+}
+
+.cockpit-refresh-select {
+  max-width: 150px;
+}
+
+.cockpit-widget-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+}
+
+.cockpit-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, var(--color-border) 50%);
+  border-bottom-right-radius: var(--radius-md, 10px);
+}
+
+/* --- Тела виджетов -------------------------------------------------------- */
+
+.cockpit-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: var(--space-2, 8px);
+}
+
+.cockpit-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cockpit-stat-value {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.1;
+}
+
+.cockpit-stat-value[data-tone="danger"] {
+  color: var(--color-danger);
+}
+
+.cockpit-stat-value[data-tone="warning"] {
+  color: var(--color-warning);
+}
+
+.cockpit-stat-value[data-tone="success"] {
+  color: var(--color-success);
+}
+
+.cockpit-stat-label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.cockpit-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cockpit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: var(--space-1, 4px) 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12px;
+}
+
+.cockpit-row:last-child {
+  border-bottom: none;
+}
+
+.cockpit-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cockpit-row-meta {
+  display: flex;
+  gap: var(--space-1, 4px);
+  align-items: center;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+/* --- Виджет-расширения (§11.4) -------------------------------------------- */
+
+.cockpit-extension {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  height: 100%;
+}
+
+.cockpit-extension-scalar {
+  font-size: 24px;
+  font-weight: 650;
+}
+
+.cockpit-extension-error {
+  color: var(--color-danger);
+  font-size: 12px;
+}
+
+.cockpit-extension-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1, 4px);
+}
+
+.cockpit-extension-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: auto;
+}
+
+/* --- Диалог добавления ---------------------------------------------------- */
+
+.cockpit-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.cockpit-add h3 {
+  margin: var(--space-2, 8px) 0 var(--space-1, 4px);
+  font-size: 13px;
+}
+
+.cockpit-add-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-2, 8px);
+}
+
+.cockpit-add-note {
+  display: flex;
+  gap: var(--space-2, 8px);
+  align-items: center;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}

@@ -1,0 +1,14 @@
+[package]
+name = "ext-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rune extension runtime: capability SDK and widget sandbox (Этап 6)"
+
+[dependencies]
+protocol = { workspace = true }
+rune = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }

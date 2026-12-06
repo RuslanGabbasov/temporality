@@ -1,0 +1,217 @@
+/**
+ * Агрегация Waiting for Me (§6.5): все действия, требующие участия пользователя,
+ * из разных источников — HITL-решения, согласования артефактов, обязательства без
+ * движения и критические уведомления. Чистые функции — покрыты vitest.
+ */
+
+import type {
+  Artifact,
+  HITLRequest,
+  HITLRequestState,
+  Notification,
+  PolicyDecision,
+  RiskLevel,
+  Task,
+} from "../../api/types";
+import type { HitlItem } from "./logic";
+import { isCritical, resolveState } from "./logic";
+
+export type WaitingKind = "hitl" | "artifact_review" | "obligation" | "notice";
+
+export interface WaitingItem {
+  id: string;
+  kind: WaitingKind;
+  title: string;
+  detail?: string;
+  created_at: string;
+  deadline?: string;
+  critical: boolean;
+  risk?: RiskLevel;
+  /** Локальный срок отложенного решения (§8.5); undefined — не отложено. */
+  deferred_until?: string;
+  /** Уже решено / отменено (показывается только при showResolved). */
+  resolved: boolean;
+  /** Полный запрос HITL для карточки (§8.3); только для kind === "hitl". */
+  request?: HITLRequest;
+  /** Решение Policy Engine для карточки; только для kind === "hitl". */
+  policy_decision?: PolicyDecision;
+  /** Эффективное состояние запроса (§8.5). */
+  hitl_state?: HITLRequestState;
+  /** Навигация к источнику. */
+  link?: { request_id?: string; artifact_id?: string; task_id?: string; notification_id?: string };
+}
+
+export interface WaitingInput {
+  hitl: HitlItem[];
+  artifacts: Artifact[];
+  tasks: Task[];
+  notifications: Notification[];
+}
+
+/** Открытая задача: не завершена и не отменена. */
+export function isOpenTask(task: Task): boolean {
+  return task.status !== "completed" && task.status !== "cancelled";
+}
+
+/** Обязательство требует внимания: срок в ближайшие 24 часа, просрочка или застой. */
+export function needsAttention(task: Task, now: Date, stallMs: number = 72 * 60 * 60 * 1000): boolean {
+  if (!isOpenTask(task)) return false;
+  const dueSoon =
+    task.due_at !== undefined &&
+    new Date(task.due_at).getTime() - now.getTime() <= 24 * 60 * 60 * 1000;
+  const stalled = now.getTime() - new Date(task.updated_at).getTime() >= stallMs;
+  return dueSoon || stalled;
+}
+
+function fromHitl(item: HitlItem, now: Date): WaitingItem {
+  const state = resolveState(item, now);
+  return {
+    id: `hitl:${item.request.id}`,
+    kind: "hitl",
+    title: item.request.reason,
+    detail: item.request.effect_summary,
+    created_at: item.request.created_at,
+    deadline: item.request.deadline,
+    critical: isCritical(item),
+    risk: item.request.risk,
+    deferred_until: state === "deferred" ? item.deferred_until : undefined,
+    resolved: state === "decided" || state === "cancelled",
+    request: item.request,
+    hitl_state: state,
+    policy_decision: item.policy_decision,
+    link: { request_id: item.request.id },
+  };
+}
+
+function fromArtifact(artifact: Artifact): WaitingItem | null {
+  // Согласование ждёт пользователя; `changes_requested` ждёт агента.
+  if (artifact.review_state !== "pending") return null;
+  return {
+    id: `artifact:${artifact.id}`,
+    kind: "artifact_review",
+    title: `Согласование: ${artifact.title}`,
+    detail: `Артефакт (${artifact.kind}), версий: ${artifact.versions.length}`,
+    created_at: artifact.created_at,
+    critical: false,
+    resolved: false,
+    link: { artifact_id: artifact.id },
+  };
+}
+
+function fromTask(task: Task, now: Date): WaitingItem | null {
+  if (!needsAttention(task, now)) return null;
+  const overdue = task.due_at !== undefined && new Date(task.due_at).getTime() < now.getTime();
+  return {
+    id: `task:${task.id}`,
+    kind: "obligation",
+    title: task.title,
+    detail: overdue ? "Срок истёк" : "Требует внимания: скоро срок или нет движения",
+    created_at: task.created_at,
+    deadline: task.due_at,
+    critical: overdue && task.priority === "critical",
+    resolved: false,
+    link: { task_id: task.id },
+  };
+}
+
+function fromNotification(notification: Notification): WaitingItem | null {
+  const critical = notification.class === "critical" || notification.priority === "urgent";
+  if (!critical || notification.read) return null;
+  return {
+    id: `notice:${notification.id}`,
+    kind: "notice",
+    title: notification.title,
+    detail: notification.body,
+    created_at: notification.created_at,
+    critical: notification.class === "critical",
+    resolved: false,
+    link: { notification_id: notification.id },
+  };
+}
+
+/** Собрать единый список ожидающих участия пользователя. */
+export function buildWaitingItems(
+  input: WaitingInput,
+  now: Date,
+  opts: { includeResolved?: boolean } = {},
+): WaitingItem[] {
+  const items: WaitingItem[] = [];
+  for (const item of input.hitl) {
+    const entry = fromHitl(item, now);
+    if (entry.resolved && !opts.includeResolved) continue;
+    items.push(entry);
+  }
+  for (const artifact of input.artifacts) {
+    const item = fromArtifact(artifact);
+    if (item) items.push(item);
+  }
+  for (const task of input.tasks) {
+    const item = fromTask(task, now);
+    if (item) items.push(item);
+  }
+  for (const notification of input.notifications) {
+    const item = fromNotification(notification);
+    if (item) items.push(item);
+  }
+  return items;
+}
+
+export type WaitingGroupKey = "critical" | "overdue" | "due_soon" | "deferred" | "rest";
+
+export const WAITING_GROUP_TITLES: Record<WaitingGroupKey, string> = {
+  critical: "Критичные",
+  overdue: "Просрочены",
+  due_soon: "Срок в ближайшие 24 часа",
+  deferred: "Отложенные",
+  rest: "Остальные",
+};
+
+const WAITING_GROUP_ORDER: WaitingGroupKey[] = [
+  "critical",
+  "overdue",
+  "due_soon",
+  "deferred",
+  "rest",
+];
+
+export interface WaitingGroup {
+  key: WaitingGroupKey;
+  title: string;
+  items: WaitingItem[];
+}
+
+export function waitingUrgency(item: WaitingItem, now: Date): WaitingGroupKey {
+  if (item.resolved) return "rest";
+  if (item.deferred_until) return "deferred";
+  if (item.critical) return "critical";
+  if (item.deadline) {
+    const diff = new Date(item.deadline).getTime() - now.getTime();
+    if (diff <= 0) return "overdue";
+    if (diff <= 24 * 60 * 60 * 1000) return "due_soon";
+  }
+  return "rest";
+}
+
+/** Группировка по критичности и срокам. */
+export function groupWaiting(items: WaitingItem[], now: Date): WaitingGroup[] {
+  const groups = new Map<WaitingGroupKey, WaitingItem[]>();
+  for (const item of items) {
+    const key = waitingUrgency(item, now);
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(item);
+    else groups.set(key, [item]);
+  }
+  return WAITING_GROUP_ORDER.filter((key) => (groups.get(key)?.length ?? 0) > 0).map((key) => ({
+    key,
+    title: WAITING_GROUP_TITLES[key],
+    items: groups.get(key)!,
+  }));
+}
+
+/**
+ * Счётчик для sidebar: элементы, требующие участия прямо сейчас.
+ * Отложенные (§8.5) и решённые в счёт не входят.
+ */
+export function countNeedsAction(items: WaitingItem[]): number {
+  return items.filter((item) => !item.resolved && !item.deferred_until).length;
+}

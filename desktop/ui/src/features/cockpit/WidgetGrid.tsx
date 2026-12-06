@@ -1,0 +1,193 @@
+/**
+ * Сетка виджетов Cockpit (§12.3): перетаскивание и изменение размера
+ * нативными HTML5/pointer-событиями, без сторонних библиотек.
+ */
+
+import { useCallback, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
+
+import type { WidgetPosition, WidgetSpec } from "../../api/types";
+import { Badge, Button, Select } from "../../design";
+import { GRID_COLUMNS, clampPosition, type GridItem } from "./grid";
+import { renderWidgetBody } from "./widgetViews";
+import type { CockpitData } from "./widgetData";
+
+const CELL_H = 104;
+const GAP = 12;
+
+const REFRESH_OPTIONS = [
+  { value: "15", label: "15 сек" },
+  { value: "30", label: "30 сек" },
+  { value: "60", label: "1 мин" },
+  { value: "300", label: "5 мин" },
+  { value: "0", label: "только по событиям" },
+];
+
+export interface WidgetGridProps {
+  widgets: WidgetSpec[];
+  data: CockpitData;
+  now: Date;
+  editing: boolean;
+  onPlace: (widgetId: string, position: WidgetPosition) => void;
+  onRemove: (widgetId: string) => void;
+  onToggleExtension: (widgetId: string, enabled: boolean) => void;
+  onRefreshSeconds: (widgetId: string, refreshSeconds: number) => void;
+}
+
+export function WidgetGrid({
+  widgets,
+  data,
+  now,
+  editing,
+  onPlace,
+  onRemove,
+  onToggleExtension,
+  onRefreshSeconds,
+}: WidgetGridProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [resizePreview, setResizePreview] = useState<{ id: string; w: number; h: number } | null>(null);
+
+  const cellMetrics = useCallback(() => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const width = rect?.width ?? 960;
+    return { cellW: width / GRID_COLUMNS, rect };
+  }, []);
+
+  const dropAt = useCallback(
+    (widget: WidgetSpec, clientX: number, clientY: number) => {
+      const { rect, cellW } = cellMetrics();
+      const left = (rect?.left ?? 0) + window.scrollX;
+      const top = (rect?.top ?? 0) + window.scrollY;
+      const x = Math.floor((clientX + window.scrollX - left) / (cellW + GAP));
+      const y = Math.floor((clientY + window.scrollY - top) / (CELL_H + GAP));
+      const position = clampPosition({
+        ...(widget.position ?? { x: 0, y: 0, w: 4, h: 2 }),
+        x: Math.max(0, x),
+        y: Math.max(0, y),
+      });
+      onPlace(widget.id, position);
+    },
+    [cellMetrics, onPlace],
+  );
+
+  const startResize = useCallback(
+    (widget: WidgetSpec, event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const start = widget.position ?? { x: 0, y: 0, w: 4, h: 2 };
+      const { cellW } = cellMetrics();
+      let next = { w: start.w, h: start.h };
+
+      const onMove = (move: PointerEvent) => {
+        const w = Math.min(
+          GRID_COLUMNS,
+          Math.max(2, start.w + Math.round((move.clientX - startX) / (cellW + GAP))),
+        );
+        const h = Math.min(8, Math.max(1, start.h + Math.round((move.clientY - startY) / (CELL_H + GAP))));
+        next = { w, h };
+        setResizePreview({ id: widget.id, w, h });
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        setResizePreview(null);
+        onPlace(widget.id, clampPosition({ ...start, ...next }));
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [cellMetrics, onPlace],
+  );
+
+  return (
+    <div
+      ref={containerRef}
+      className={`cockpit-grid${editing ? " cockpit-grid--editing" : ""}`}
+      style={{ gridAutoRows: `${CELL_H}px`, gap: GAP }}
+      onDragOver={(event) => {
+        if (editing) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (!editing) return;
+        event.preventDefault();
+        const id = event.dataTransfer.getData("text/plain");
+        const widget = widgets.find((candidate) => candidate.id === id);
+        if (widget !== undefined) {
+          dropAt(widget, event.clientX, event.clientY);
+        }
+        setDragId(null);
+      }}
+    >
+      {widgets.map((widget) => {
+        const position = clampPosition(widget.position ?? { x: 0, y: 0, w: 4, h: 2 });
+        const preview = resizePreview?.id === widget.id ? resizePreview : null;
+        return (
+          <section
+            key={widget.id}
+            className={`cockpit-widget${dragId === widget.id ? " cockpit-widget--dragging" : ""}`}
+            style={{
+              gridColumn: `${position.x + 1} / span ${preview?.w ?? position.w}`,
+              gridRow: `${position.y + 1} / span ${preview?.h ?? position.h}`,
+            }}
+          >
+            <header
+              className="cockpit-widget-header"
+              draggable={editing}
+              onDragStart={(event) => {
+                event.dataTransfer.setData("text/plain", widget.id);
+                event.dataTransfer.effectAllowed = "move";
+                setDragId(widget.id);
+              }}
+              onDragEnd={() => setDragId(null)}
+            >
+              <span className="cockpit-widget-title">{widget.title}</span>
+              {widget.granted_capabilities.length > 0 && (
+                <Badge tone="accent">{widget.granted_capabilities.length} capabilities</Badge>
+              )}
+              {widget.category === "extension" && (
+                <Badge tone="info">
+                  {((widget.config.manifest as { version?: string } | undefined)?.version ?? "ext")}
+                </Badge>
+              )}
+              {editing && (
+                <span className="cockpit-widget-actions">
+                  <Select
+                    value={String(widget.refresh_seconds)}
+                    options={REFRESH_OPTIONS}
+                    onValueChange={(value) => onRefreshSeconds(widget.id, Number(value))}
+                    className="cockpit-refresh-select"
+                  />
+                  <Button size="sm" variant="ghost" onClick={() => onRemove(widget.id)} title="Удалить виджет">
+                    ✕
+                  </Button>
+                </span>
+              )}
+            </header>
+            <div className="cockpit-widget-body">
+              {renderWidgetBody(widget, data, now, (enabled) => onToggleExtension(widget.id, enabled))}
+            </div>
+            {editing && (
+              <div
+                className="cockpit-resize-handle"
+                role="presentation"
+                onPointerDown={(event) => startResize(widget, event)}
+              />
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Позиция нового виджета: первая свободная строка снизу. */
+export function nextFreePosition(
+  items: GridItem[],
+  size: { w: number; h: number },
+): WidgetPosition {
+  const bottom = items.reduce((max, item) => Math.max(max, item.position.y + item.position.h), 0);
+  return clampPosition({ x: 0, y: bottom, w: size.w, h: size.h });
+}

@@ -1,0 +1,18 @@
+{
+  "name": "temporality-desktop-mock-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Dev-сервер протокола Desktop ↔ Server (HTTP + WebSocket) для разработки и интеграционных тестов",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node smoke.test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

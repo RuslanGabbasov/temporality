@@ -1,0 +1,169 @@
+/** Оболочка приложения: навигация, экраны, Quick Panel, Execution Panel (§19). */
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import type { AgentTask, HITLRequestWithContext, InboxItem, Notification, Project } from "../api/types";
+import { getDesktopClient } from "../api/client";
+import { applyTheme, loadStoredTheme, matchHotkey } from "../design";
+
+import { Sidebar } from "./Sidebar";
+import type { RouteId } from "./routes";
+import { ROUTES } from "./routes";
+import { QuickPanel } from "./QuickPanel";
+import type { ConnectionView } from "./connection";
+import { useConnectionStatus } from "./connection";
+import { useAsync, useReloadOnEvents } from "./useAsync";
+
+import { MyDayScreen } from "../features/myday";
+import { CalendarScreen } from "../features/calendar";
+import { InboxScreen } from "../features/inbox";
+import { WorkspacesScreen } from "../features/workspaces";
+import { AgentsScreen } from "../features/agents";
+import { WaitingForMeScreen } from "../features/hitl";
+import { ExecutionPanel } from "../features/execution";
+import { CockpitScreen } from "../features/cockpit";
+import { SettingsScreen } from "../features/settings";
+
+interface ShellCounts {
+  pendingDecisions: number;
+  activeAgents: number;
+  newInboxItems: number;
+  unreadNotifications: number;
+}
+
+const emptyCounts: ShellCounts = {
+  pendingDecisions: 0,
+  activeAgents: 0,
+  newInboxItems: 0,
+  unreadNotifications: 0,
+};
+
+function deriveCounts(
+  hitl: HITLRequestWithContext[] | undefined,
+  agentTasks: AgentTask[] | undefined,
+  inbox: InboxItem[] | undefined,
+  notifications: Notification[] | undefined,
+): ShellCounts {
+  return {
+    pendingDecisions: (hitl ?? []).filter((r) => r.state === "pending" || r.state === "deferred").length,
+    activeAgents: (agentTasks ?? []).filter((t) => t.status === "running" || t.status === "waiting").length,
+    newInboxItems: (inbox ?? []).filter((i) => i.state === "new" || i.state === "triaging").length,
+    unreadNotifications: (notifications ?? []).filter((n) => !n.read).length,
+  };
+}
+
+export function AppShell() {
+  const [route, setRoute] = useState<RouteId>("myday");
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [dataVersion, setDataVersion] = useState(0);
+  const executionOpen = route === "execution";
+
+  const connection = useConnectionStatus();
+  const connectionView: ConnectionView = connection.view;
+
+  useEffect(() => {
+    applyTheme(loadStoredTheme());
+  }, []);
+
+  const countsState = useAsync(
+    () =>
+      Promise.all([
+        getDesktopClient().invoke<HITLRequestWithContext[]>("list_hitl_requests"),
+        getDesktopClient().invoke<AgentTask[]>("list_agent_tasks"),
+        getDesktopClient().invoke<InboxItem[]>("list_inbox"),
+        getDesktopClient().invoke<Notification[]>("list_notifications"),
+      ]).then(([hitl, agentTasks, inbox, notifications]) =>
+        deriveCounts(hitl, agentTasks, inbox, notifications),
+      ),
+    [dataVersion],
+  );
+  const counts = countsState.data ?? emptyCounts;
+  useReloadOnEvents(countsState.reload);
+
+  const projectsState = useAsync(
+    () => getDesktopClient().invoke<Project[]>("list_projects").catch(() => [] as Project[]),
+    [],
+  );
+  const projects = useMemo(() => projectsState.data ?? [], [projectsState.data]);
+
+  // Глобальные хоткеи (§18.4): Cmd/Ctrl+K — Quick Panel, Cmd/Ctrl+1..5 — разделы.
+  useEffect(() => {
+    const mainRoutes = ROUTES.filter((r) => r.kind === "main");
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (matchHotkey(e, "mod+k")) {
+        e.preventDefault();
+        setQuickOpen((open) => !open);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey) {
+        const index = ["1", "2", "3", "4", "5"].indexOf(e.key);
+        if (index >= 0 && index < mainRoutes.length && !e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          setRoute(mainRoutes[index].id);
+        }
+      }
+    };
+    globalThis.document?.addEventListener("keydown", onKeyDown);
+    return () => globalThis.document?.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const onTaskCreated = useCallback(() => {
+    setDataVersion((v) => v + 1);
+  }, []);
+
+  const screen = () => {
+    switch (route) {
+      case "myday":
+        return <MyDayScreen onOpenWaiting={() => setRoute("waiting")} refreshKey={dataVersion} />;
+      case "calendar":
+        return <CalendarScreen />;
+      case "inbox":
+        return <InboxScreen />;
+      case "workspaces":
+        return <WorkspacesScreen />;
+      case "agents":
+        return <AgentsScreen />;
+      case "waiting":
+        return <WaitingForMeScreen />;
+      case "cockpit":
+        return <CockpitScreen />;
+      case "settings":
+        return <SettingsScreen />;
+      case "execution":
+        // Execution Panel — боковая поверхность; слева остаётся текущий рабочий экран.
+        return <MyDayScreen onOpenWaiting={() => setRoute("waiting")} refreshKey={dataVersion} />;
+    }
+  };
+
+  return (
+    <div className="app-shell">
+      <Sidebar
+        active={route}
+        onNavigate={setRoute}
+        pendingDecisions={counts.pendingDecisions}
+        activeAgents={counts.activeAgents}
+        newInboxItems={counts.newInboxItems}
+        connection={connectionView}
+        onOpenQuickPanel={() => setQuickOpen(true)}
+      />
+      <main className="app-content">{screen()}</main>
+      {executionOpen && (
+        <aside className="execution-panel">
+          <ExecutionPanel />
+        </aside>
+      )}
+      <QuickPanel
+        open={quickOpen}
+        onClose={() => setQuickOpen(false)}
+        onNavigate={setRoute}
+        counters={{
+          activeAgents: counts.activeAgents,
+          pendingDecisions: counts.pendingDecisions,
+          unreadNotifications: counts.unreadNotifications,
+        }}
+        projects={projects}
+        onTaskCreated={onTaskCreated}
+      />
+    </div>
+  );
+}

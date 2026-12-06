@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Основные возможности главного окна: события ядра и нативные уведомления.","local":true,"windows":["main"],"permissions":["core:default","core:event:default","core:window:default","core:app:default","notification:default"]}}

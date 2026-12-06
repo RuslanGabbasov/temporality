@@ -1,0 +1,24 @@
+[package]
+name = "temporality-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Temporality Desktop — Tauri 2 application shell"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+protocol = { workspace = true }
+desktop-core = { workspace = true }
+supervision = { workspace = true }
+localruntime = { workspace = true }
+ext-runtime = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification = "2"

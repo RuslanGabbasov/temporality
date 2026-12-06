@@ -1,0 +1,310 @@
+/**
+ * Демо-данные Team OS для dev/mock-режима: используются, пока State Sync (S1)
+ * не предоставляет команды `list_workspaces` / `list_goals` / активности.
+ * Реальные задачи и задачи агентов подмешиваются из штатных команд транспорта.
+ */
+
+import type { ActivityEntry, AgentTask, Goal, Task } from "../../api/types";
+import type { WorkspaceBundle } from "./types";
+
+const hoursAgo = (h: number): string => new Date(Date.now() - h * 3600_000).toISOString();
+const hoursAhead = (h: number): string => new Date(Date.now() + h * 3600_000).toISOString();
+
+export const CURRENT_USER_ID = "person-1";
+
+export function demoBundles(): WorkspaceBundle[] {
+  return [
+    {
+      workspace: {
+        id: "ws-1",
+        name: "Q4 Planning",
+        purpose: "Подготовить и согласовать план работ на квартал",
+        expected_outcome: "Согласованный план с бюджетом и ответственными",
+        owner_id: "person-1",
+        members: [
+          { person_id: "person-1", role: "owner", display_name: "Руслан" },
+          { person_id: "person-2", role: "member", display_name: "Анна" },
+          { person_id: "agent-1", role: "agent" },
+        ],
+        goal_ids: ["goal-1", "goal-2"],
+        task_ids: ["wtask-1", "wtask-2", "wtask-3"],
+        project_ids: [],
+        agent_ids: ["agent-1"],
+        artifact_ids: ["art-1"],
+        progress: 0.5,
+        created_at: hoursAgo(24 * 12),
+        updated_at: hoursAgo(3),
+      },
+      budget: { limit_usd: 500, used_usd: 210, limit_tokens: 2_000_000, used_tokens: 740_000 },
+      stages: [
+        { id: "stage-1", title: "Сбор входных данных", status: "done", due_at: hoursAgo(24 * 14) },
+        { id: "stage-2", title: "Черновик плана", status: "active", due_at: hoursAhead(24 * 3) },
+        { id: "stage-3", title: "Согласование", status: "upcoming", due_at: hoursAhead(24 * 10) },
+      ],
+      decisions: [
+        {
+          id: "dec-1",
+          decided_at: hoursAgo(24 * 5),
+          actor: "person-1",
+          decision: "approve",
+          summary: "Согласован формат бюджета (по направлениям)",
+        },
+        {
+          id: "dec-2",
+          decided_at: hoursAgo(24 * 2),
+          actor: "person-1",
+          decision: "grant_scoped_permission",
+          summary: "Выдано полномочие agent-1 на чтение финансовых сводок",
+        },
+      ],
+      discussions: [
+        {
+          id: "disc-1",
+          author: "Анна",
+          summary: "Предложила вынести найм в отдельное направление",
+          occurred_at: hoursAgo(20),
+        },
+      ],
+      dependencies: [
+        {
+          id: "dep-1",
+          from: "Черновик плана",
+          to: "Бюджет Q4",
+          kind: "blocked_by",
+          note: "Черновик зависит от финальных цифр бюджета",
+        },
+        {
+          id: "dep-2",
+          from: "Согласование плана",
+          to: "Desktop Launch",
+          kind: "handoff",
+          note: "План передаётся команде запуска",
+        },
+      ],
+    },
+    {
+      workspace: {
+        id: "ws-2",
+        name: "Desktop Launch",
+        purpose: "Подготовить запуск Temporality Desktop",
+        expected_outcome: "Релиз-кандидат и план миграции",
+        owner_id: "person-2",
+        members: [
+          { person_id: "person-1", role: "member", display_name: "Руслан" },
+          { person_id: "person-2", role: "owner", display_name: "Анна" },
+        ],
+        goal_ids: ["goal-3"],
+        task_ids: ["wtask-4", "wtask-5"],
+        project_ids: [],
+        agent_ids: ["agent-1", "agent-2"],
+        artifact_ids: ["art-2"],
+        progress: 0.3,
+        created_at: hoursAgo(24 * 30),
+        updated_at: hoursAgo(12),
+      },
+      budget: { limit_usd: 300, used_usd: 290 },
+      stages: [
+        { id: "stage-4", title: "Фичи", status: "active", due_at: hoursAhead(24 * 7) },
+        { id: "stage-5", title: "Стабилизация", status: "upcoming", due_at: hoursAhead(24 * 21) },
+      ],
+      decisions: [
+        {
+          id: "dec-3",
+          decided_at: hoursAgo(24),
+          actor: "person-1",
+          decision: "defer",
+          summary: "Решение по иконкам отложено до релиз-кандидата",
+        },
+      ],
+      discussions: [],
+      dependencies: [
+        {
+          id: "dep-3",
+          from: "Релиз-кандидат",
+          to: "Внешняя система: CI",
+          kind: "external",
+          note: "Сборка выполняется во внешнем CI",
+        },
+      ],
+    },
+  ];
+}
+
+export function demoGoals(): Goal[] {
+  return [
+    {
+      id: "goal-1",
+      workspace_id: "ws-1",
+      title: "План на квартал согласован до 20 декабря",
+      status: "at_risk",
+      due_at: hoursAhead(24 * 6),
+      progress: 0.6,
+      updated_at: hoursAgo(10),
+    },
+    {
+      id: "goal-2",
+      workspace_id: "ws-1",
+      title: "Бюджет утверждён финансовым блоком",
+      status: "active",
+      due_at: hoursAhead(24 * 12),
+      progress: 0.4,
+      updated_at: hoursAgo(30),
+    },
+    {
+      id: "goal-3",
+      workspace_id: "ws-2",
+      title: "Релиз-кандидат Desktop собран",
+      status: "active",
+      due_at: hoursAhead(24 * 14),
+      updated_at: hoursAgo(20),
+    },
+    {
+      id: "goal-4",
+      workspace_id: "ws-2",
+      title: "Документация миграции подготовлена",
+      status: "missed",
+      due_at: hoursAgo(24 * 2),
+      updated_at: hoursAgo(24 * 3),
+    },
+  ];
+}
+
+export function demoTasks(): Task[] {
+  return [
+    {
+      id: "wtask-1",
+      title: "Свести черновик плана Q4",
+      status: "in_progress",
+      priority: "high",
+      due_at: hoursAhead(20),
+      workspace_ids: ["ws-1"],
+      delegated_agent_id: "agent-1",
+      delegated_agent_task_id: "at-1",
+      created_at: hoursAgo(24 * 4),
+      updated_at: hoursAgo(2),
+    },
+    {
+      id: "wtask-2",
+      title: "Согласовать бюджет с финансами",
+      status: "blocked",
+      priority: "critical",
+      due_at: hoursAgo(6),
+      workspace_ids: ["ws-1"],
+      created_at: hoursAgo(24 * 6),
+      updated_at: hoursAgo(24 * 4),
+    },
+    {
+      id: "wtask-3",
+      title: "Подготовить презентацию плана",
+      status: "planned",
+      priority: "normal",
+      due_at: hoursAhead(24 * 4),
+      workspace_ids: ["ws-1"],
+      created_at: hoursAgo(24 * 3),
+      updated_at: hoursAgo(24),
+    },
+    {
+      id: "wtask-4",
+      title: "Обновить иконки приложения",
+      status: "delegated",
+      priority: "normal",
+      due_at: hoursAhead(24 * 8),
+      workspace_ids: ["ws-2"],
+      delegated_agent_id: "agent-2",
+      delegated_agent_task_id: "at-2",
+      created_at: hoursAgo(24 * 5),
+      updated_at: hoursAgo(5),
+    },
+    {
+      id: "wtask-5",
+      title: "Проверить сценарий обновления",
+      status: "completed",
+      priority: "high",
+      workspace_ids: ["ws-2"],
+      created_at: hoursAgo(24 * 8),
+      updated_at: hoursAgo(24 * 2),
+      completed_at: hoursAgo(24 * 2),
+    },
+  ];
+}
+
+export function demoAgentTasks(): AgentTask[] {
+  return [
+    {
+      id: "at-1",
+      agent_id: "agent-1",
+      source_task_id: "wtask-1",
+      workspace_id: "ws-1",
+      title: "Сводка встречи по бюджету",
+      status: "running",
+      stage: "сопоставление статей",
+      expected_result: "Сводка с пунктами действий",
+      progress: 0.55,
+      budget_used: { tokens: 42_000, cost_usd: 1.2 },
+      artifact_ids: ["art-1"],
+      created_at: hoursAgo(3),
+      updated_at: hoursAgo(1),
+    },
+    {
+      id: "at-2",
+      agent_id: "agent-2",
+      source_task_id: "wtask-4",
+      workspace_id: "ws-2",
+      title: "Подбор иконок для Desktop",
+      status: "blocked",
+      stage: "поиск вариантов",
+      blocked_reason: "нет доступа к бренд-материалам",
+      expected_result: "Набор иконок в трёх стилях",
+      progress: 0.2,
+      artifact_ids: ["art-2"],
+      created_at: hoursAgo(8),
+      updated_at: hoursAgo(4),
+    },
+  ];
+}
+
+export function demoActivity(): ActivityEntry[] {
+  return [
+    {
+      id: "act-1",
+      workspace_id: "ws-1",
+      occurred_at: hoursAgo(1),
+      actor: "agent-1",
+      event_type: "artifact_created",
+      summary: "Агент подготовил черновик сводки по бюджету",
+      correlation_id: "at-1",
+    },
+    {
+      id: "act-2",
+      workspace_id: "ws-1",
+      occurred_at: hoursAgo(5),
+      actor: "person-2",
+      event_type: "comment",
+      summary: "Анна прокомментировала структуру плана",
+    },
+    {
+      id: "act-3",
+      workspace_id: "ws-1",
+      occurred_at: hoursAgo(24 * 2),
+      actor: "person-1",
+      event_type: "decision",
+      summary: "Согласован формат бюджета",
+    },
+    {
+      id: "act-4",
+      workspace_id: "ws-2",
+      occurred_at: hoursAgo(12),
+      actor: "agent-2",
+      event_type: "blocked",
+      summary: "Задача «Подбор иконок» заблокирована: нет доступа к бренд-материалам",
+    },
+    {
+      id: "act-5",
+      workspace_id: "ws-2",
+      occurred_at: hoursAgo(24),
+      actor: "person-1",
+      event_type: "decision",
+      summary: "Решение по иконкам отложено до релиз-кандидата",
+    },
+  ];
+}

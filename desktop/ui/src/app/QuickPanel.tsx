@@ -1,0 +1,274 @@
+/**
+ * Quick Panel — компактная поверхность быстрых действий (§19.6):
+ * быстрый ввод задачи обычным текстом, счётчики агентов/решений,
+ * переходы по разделам. Открывается по Cmd/Ctrl+K (command palette).
+ */
+
+import { useEffect, useMemo, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+
+import type { Project, Task } from "../api/types";
+import { getDesktopClient } from "../api/client";
+import type { BadgeTone } from "../design";
+import { Badge, Button, Input, Tooltip, cx, moveSelection } from "../design";
+import { formatDue, formatMinutes } from "../design/format";
+import { buildCreateTaskCmd, parseQuickTask } from "../features/myday/quickInput";
+import type { RouteId } from "./routes";
+import { ROUTES } from "./routes";
+
+export interface QuickPanelCounters {
+  activeAgents: number;
+  pendingDecisions: number;
+  unreadNotifications: number;
+}
+
+export interface QuickPanelProps {
+  open: boolean;
+  onClose: () => void;
+  onNavigate: (route: RouteId) => void;
+  counters: QuickPanelCounters;
+  projects: Project[];
+  onTaskCreated: (task: Task) => void;
+}
+
+interface Command {
+  id: string;
+  title: string;
+  hint?: string;
+  run: () => void;
+}
+
+interface PreviewChip {
+  key: string;
+  label: string;
+  tooltip: string;
+  tone: BadgeTone;
+}
+
+export function QuickPanel({
+  open,
+  onClose,
+  onNavigate,
+  counters,
+  projects,
+  onTaskCreated,
+}: QuickPanelProps) {
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [status, setStatus] = useState<string | null>(null);
+
+  const parsed = useMemo(() => parseQuickTask(query), [query]);
+  const projectTag = parsed.projectTag;
+  const project = useMemo(
+    () => projects.find((p) => p.name.toLowerCase() === projectTag),
+    [projects, projectTag],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setActiveIndex(0);
+    setStatus(null);
+  }, [open]);
+
+  const createTask = async () => {
+    const title = parsed.title.trim();
+    if (title.length === 0) return;
+    const cmd = buildCreateTaskCmd(parsed, project?.id);
+    try {
+      const task = await getDesktopClient().invoke<Task>("create_task", { cmd });
+      if (parsed.priority !== undefined && parsed.priority !== "normal") {
+        await getDesktopClient().invoke("update_task", {
+          cmd: { task_id: task.id, priority: parsed.priority },
+        });
+      }
+      onTaskCreated(task);
+      setQuery("");
+      setStatus(`Created: ${task.title}`);
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Failed to create task");
+    }
+  };
+
+  const preview: PreviewChip[] = useMemo(() => {
+    const chips: PreviewChip[] = [];
+    if (parsed.dueAt !== undefined) {
+      chips.push({ key: "due", label: formatDue(parsed.dueAt), tooltip: "Recognised deadline", tone: "accent" });
+    }
+    if (project) {
+      chips.push({ key: "project", label: `#${project.name}`, tooltip: "Project", tone: "info" });
+    } else if (projectTag !== undefined) {
+      chips.push({
+        key: "project",
+        label: `#${projectTag}?`,
+        tooltip: "Unknown project — kept out of the task",
+        tone: "warning",
+      });
+    }
+    if (parsed.priority !== undefined) {
+      chips.push({ key: "priority", label: parsed.priority, tooltip: "Priority", tone: "neutral" });
+    }
+    if (parsed.estimateMinutes !== undefined) {
+      chips.push({
+        key: "estimate",
+        label: formatMinutes(parsed.estimateMinutes),
+        tooltip: "Time estimate",
+        tone: "neutral",
+      });
+    }
+    return chips;
+  }, [parsed, project, projectTag]);
+
+  const commands: Command[] = useMemo(() => {
+    const list: Command[] = [];
+    if (parsed.title.trim().length > 0) {
+      list.push({
+        id: "create-task",
+        title: `Create task “${parsed.title.trim()}”`,
+        hint:
+          [parsed.dueAt ? formatDue(parsed.dueAt) : "", project ? `#${project.name}` : ""]
+            .filter(Boolean)
+            .join(" · ") || undefined,
+        run: () => void createTask(),
+      });
+    }
+    for (const route of ROUTES) {
+      list.push({
+        id: `go-${route.id}`,
+        title: `Go to ${route.title}`,
+        hint: route.shortcut,
+        run: () => {
+          onNavigate(route.id);
+          onClose();
+        },
+      });
+    }
+    const q = query.trim().toLowerCase();
+    return list.filter((c) => c.id === "create-task" || q.length === 0 || c.title.toLowerCase().includes(q));
+  }, [parsed, project, query, onNavigate, onClose]);
+
+  if (!open) return null;
+
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((current) =>
+        moveSelection(current, commands.length, e.key === "ArrowDown" ? "down" : "up", true),
+      );
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const command = commands[Math.min(activeIndex, commands.length - 1)];
+      if (command) command.run();
+    }
+  };
+
+  return (
+    <div
+      className="modal-overlay quick-panel-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="quick-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick Panel"
+        onKeyDown={onKeyDown}
+      >
+        <div className="quick-panel-input">
+          <Input
+            autoFocus
+            value={query}
+            onValueChange={(value) => {
+              setQuery(value);
+              setActiveIndex(0);
+            }}
+            placeholder="Add a task — “Send report tomorrow 15:00 #reporting !! ~30m”"
+            aria-label="Quick task input"
+          />
+        </div>
+
+        {preview.length > 0 && (
+          <div className="quick-panel-preview">
+            {preview.map((chip) => (
+              <Tooltip key={chip.key} label={chip.tooltip} placement="bottom">
+                <Badge tone={chip.tone}>{chip.label}</Badge>
+              </Tooltip>
+            ))}
+          </div>
+        )}
+
+        <div className="quick-panel-counters">
+          <button
+            type="button"
+            className="counter"
+            onClick={() => {
+              onNavigate("agents");
+              onClose();
+            }}
+          >
+            <span className="counter-value">{counters.activeAgents}</span>
+            <span className="counter-label">Active agents</span>
+          </button>
+          <button
+            type="button"
+            className="counter"
+            onClick={() => {
+              onNavigate("waiting");
+              onClose();
+            }}
+          >
+            <span className="counter-value">{counters.pendingDecisions}</span>
+            <span className="counter-label">Decisions waiting</span>
+          </button>
+          <button
+            type="button"
+            className="counter"
+            onClick={() => {
+              onNavigate("inbox");
+              onClose();
+            }}
+          >
+            <span className="counter-value">{counters.unreadNotifications}</span>
+            <span className="counter-label">Unread notifications</span>
+          </button>
+        </div>
+
+        <div className="quick-panel-commands" role="listbox" aria-label="Commands">
+          {commands.map((command, index) => (
+            <div
+              key={command.id}
+              role="option"
+              aria-selected={index === activeIndex}
+              className={cx("quick-command", index === activeIndex && "quick-command--active")}
+              onMouseEnter={() => setActiveIndex(index)}
+              onClick={() => command.run()}
+            >
+              <span className="quick-command-title">{command.title}</span>
+              {command.hint !== undefined && <span className="quick-command-hint">{command.hint}</span>}
+            </div>
+          ))}
+          {commands.length === 0 && <div className="quick-command-empty">No commands</div>}
+        </div>
+
+        <div className="quick-panel-footer">
+          {status !== null && <span className="quick-panel-status">{status}</span>}
+          <span className="quick-panel-keys">
+            <kbd>↑</kbd> <kbd>↓</kbd> navigate · <kbd>Enter</kbd> run · <kbd>Esc</kbd> close
+          </span>
+          <Button size="sm" variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,874 @@
+/**
+ * TS-зеркало доменных типов `crates/protocol` (единственный контракт данных UI).
+ * Соответствует §15 ТЗ. При изменении Rust-типов обновить и этот файл.
+ */
+
+// --- Идентификаторы ---------------------------------------------------------
+
+export type EventId = string;
+export type PersonId = string;
+export type TaskId = string;
+export type ProjectId = string;
+export type WorkspaceId = string;
+export type GoalId = string;
+export type CalendarEventId = string;
+export type TimeBlockId = string;
+export type AgentId = string;
+export type AgentTaskId = string;
+export type ArtifactId = string;
+export type ArtifactVersionId = string;
+export type ApprovalId = string;
+export type MandateId = string;
+export type ToolRequestId = string;
+export type ExecutionNodeId = string;
+export type ExecutionSessionId = string;
+export type NotificationId = string;
+export type WidgetId = string;
+export type MessageId = string;
+
+export const PROTOCOL_VERSION = "temporality.desktop/1";
+export const EVENT_ENVELOPE_VERSION = "temporality.event/1";
+
+// --- Person / Task ----------------------------------------------------------
+
+export type Availability = "unknown" | "available" | "busy" | "away" | "offline";
+
+export interface Person {
+  id: PersonId;
+  display_name: string;
+  email?: string;
+  avatar_url?: string;
+  availability: Availability;
+}
+
+export type TaskStatus =
+  | "inbox"
+  | "planned"
+  | "in_progress"
+  | "blocked"
+  | "delegated"
+  | "completed"
+  | "cancelled";
+
+export type Priority = "low" | "normal" | "high" | "critical";
+
+export interface RecurrenceRule {
+  frequency: string;
+  interval?: number;
+  by_weekday: string[];
+  until?: string;
+  occurrences?: number;
+}
+
+export type SyncState = "in_sync" | "stale" | "conflict" | "broken";
+
+export interface ExternalSourceRef {
+  system: string;
+  external_id: string;
+  url?: string;
+  last_synced_at?: string;
+  sync_state?: SyncState;
+}
+
+export interface Task {
+  id: TaskId;
+  title: string;
+  description?: string;
+  status: TaskStatus;
+  priority: Priority;
+  due_at?: string;
+  scheduled_at?: string;
+  estimate_minutes?: number;
+  assignee?: PersonId;
+  project_id?: ProjectId;
+  workspace_ids: WorkspaceId[];
+  delegated_agent_id?: AgentId;
+  delegated_agent_task_id?: AgentTaskId;
+  recurrence?: RecurrenceRule;
+  source?: ExternalSourceRef;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+}
+
+// --- Project / Workspace ----------------------------------------------------
+
+export interface Project {
+  id: ProjectId;
+  name: string;
+  description?: string;
+  outcome?: string;
+  task_ids: TaskId[];
+  members: PersonId[];
+  workspace_ids: WorkspaceId[];
+  agent_ids: AgentId[];
+  due_at?: string;
+  artifact_ids: ArtifactId[];
+  created_at: string;
+  updated_at: string;
+  archived_at?: string;
+}
+
+export type WorkspaceRole = "owner" | "member" | "observer" | "agent";
+
+export interface WorkspaceMember {
+  person_id: PersonId;
+  role: WorkspaceRole;
+  display_name?: string;
+}
+
+export interface Workspace {
+  id: WorkspaceId;
+  name: string;
+  purpose?: string;
+  expected_outcome?: string;
+  owner_id?: PersonId;
+  members: WorkspaceMember[];
+  goal_ids: GoalId[];
+  task_ids: TaskId[];
+  project_ids: ProjectId[];
+  agent_ids: AgentId[];
+  artifact_ids: ArtifactId[];
+  progress?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type GoalStatus = "proposed" | "active" | "achieved" | "at_risk" | "missed" | "cancelled";
+
+export interface Goal {
+  id: GoalId;
+  workspace_id: WorkspaceId;
+  title: string;
+  description?: string;
+  status: GoalStatus;
+  due_at?: string;
+  progress?: number;
+  updated_at: string;
+}
+
+export interface ActivityEntry {
+  id: string;
+  workspace_id: WorkspaceId;
+  occurred_at: string;
+  actor: string;
+  event_type: string;
+  summary: string;
+  correlation_id?: string;
+}
+
+// --- Calendar ---------------------------------------------------------------
+
+export interface CalendarEvent {
+  id: CalendarEventId;
+  title: string;
+  description?: string;
+  start: string;
+  end: string;
+  all_day: boolean;
+  calendar_id: string;
+  attendees: PersonId[];
+  location?: string;
+  meeting_url?: string;
+  source?: ExternalSourceRef;
+  recurring: boolean;
+}
+
+export interface TimeBlock {
+  id: TimeBlockId;
+  title: string;
+  start: string;
+  end: string;
+  task_id?: TaskId;
+  calendar_id?: string;
+  recurrence?: RecurrenceRule;
+  focus: boolean;
+}
+
+export interface FreeBusyInterval {
+  person_id: PersonId;
+  start: string;
+  end: string;
+  busy: boolean;
+}
+
+export type ConflictKind = "event_overlap" | "overload" | "deadline_risk" | "attendee_busy";
+
+export interface CalendarConflict {
+  kind: ConflictKind;
+  subject: string;
+  start: string;
+  end: string;
+  overlapping_ids: string[];
+  message: string;
+}
+
+export interface PlanningSuggestion {
+  id: string;
+  kind: string;
+  summary: string;
+  rationale?: string;
+  target_ids: string[];
+  requires_authority: boolean;
+}
+
+// --- Agents -----------------------------------------------------------------
+
+export type AgentStatus = "idle" | "running" | "waiting" | "blocked" | "failed" | "completed";
+
+export interface Agent {
+  id: AgentId;
+  name: string;
+  description?: string;
+  model?: string;
+  status?: AgentStatus;
+}
+
+export interface AgentTask {
+  id: AgentTaskId;
+  agent_id: AgentId;
+  saga_id?: string;
+  source_task_id?: TaskId;
+  workspace_id?: WorkspaceId;
+  title: string;
+  status: AgentStatus;
+  stage?: string;
+  expected_result?: string;
+  blocked_reason?: string;
+  progress?: number;
+  budget_used?: Record<string, unknown>;
+  artifact_ids: ArtifactId[];
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+}
+
+export interface DialogMessage {
+  id: MessageId;
+  role: "user" | "agent" | "system" | "supervisor";
+  content: string;
+  created_at: string;
+  done: boolean;
+  attachment_ids: ArtifactId[];
+  linked_task_ids: TaskId[];
+  correlation_id?: string;
+}
+
+export interface AgentActivity {
+  agent_id: AgentId;
+  agent_task_id?: AgentTaskId;
+  occurred_at: string;
+  kind: string;
+  summary: string;
+  detail?: string;
+}
+
+// --- Artifacts --------------------------------------------------------------
+
+export type ArtifactKind =
+  | "document"
+  | "report"
+  | "code"
+  | "image"
+  | "table"
+  | "structured_data"
+  | "plan"
+  | "check_result"
+  | "evidence_package";
+
+export type ArtifactReviewState = "pending" | "approved" | "rejected" | "changes_requested";
+
+export interface ArtifactVersion {
+  id: ArtifactVersionId;
+  version: number;
+  content_hash?: string;
+  uri?: string;
+  summary?: string;
+  created_at: string;
+}
+
+export interface Artifact {
+  id: ArtifactId;
+  kind: ArtifactKind;
+  title: string;
+  mime_type?: string;
+  size_bytes?: number;
+  created_at: string;
+  created_by?: string;
+  current_version: ArtifactVersionId;
+  versions: ArtifactVersion[];
+  agent_task_id?: AgentTaskId;
+  task_id?: TaskId;
+  workspace_id?: WorkspaceId;
+  review_state: ArtifactReviewState;
+}
+
+// --- Inbox ------------------------------------------------------------------
+
+export type InboxSource =
+  | { kind: "manual" }
+  | { kind: "agent_dialog"; agent_id: string }
+  | { kind: "email" }
+  | { kind: "calendar_event" }
+  | { kind: "external_task_system" }
+  | { kind: "workspace"; workspace_id: WorkspaceId }
+  | { kind: "meeting" }
+  | { kind: "note" };
+
+export type InboxItemState = "new" | "triaging" | "processed" | "dismissed";
+
+export interface TriageHint {
+  kind: string;
+  value: string;
+  confidence?: number;
+  due_at?: string;
+  person_id?: PersonId;
+  project_id?: ProjectId;
+  duplicate_of_item_id?: string;
+}
+
+export interface InboxItem {
+  id: string;
+  source: InboxSource;
+  title: string;
+  body?: string;
+  received_at: string;
+  state: InboxItemState;
+  triage_hints: TriageHint[];
+  extracted_task_id?: TaskId;
+  source_url?: string;
+}
+
+// --- Notifications / Widgets ------------------------------------------------
+
+export type NotificationClass =
+  | "informational"
+  | "progress"
+  | "success"
+  | "attention"
+  | "critical"
+  | "runtime";
+
+export type NotificationPriority = "normal" | "high" | "urgent";
+
+export interface Notification {
+  id: NotificationId;
+  class: NotificationClass;
+  priority: NotificationPriority;
+  title: string;
+  body?: string;
+  created_at: string;
+  action_route?: string;
+  group_key?: string;
+  read: boolean;
+  origin?: string;
+}
+
+export interface NotificationSettings {
+  do_not_disturb: boolean;
+  min_native_class: NotificationClass;
+  per_origin: [string, boolean][];
+}
+
+export type WidgetCategory = "personal" | "team" | "agents" | "runtime" | "extension";
+
+export interface WidgetPosition {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface WidgetSpec {
+  id: WidgetId;
+  kind: string;
+  category: WidgetCategory;
+  title: string;
+  position?: WidgetPosition;
+  refresh_seconds: number;
+  config: Record<string, unknown>;
+  granted_capabilities: string[];
+  owner?: PersonId;
+}
+
+export interface WidgetSuggestion {
+  id: string;
+  widget_kind: string;
+  rationale: string;
+  title: string;
+}
+
+// --- Mandate / Supervision --------------------------------------------------
+
+export type MandateScope =
+  | { kind: "agent"; agent_id: AgentId }
+  | { kind: "task"; task_id: TaskId }
+  | { kind: "saga"; saga_id: string }
+  | { kind: "workspace"; workspace_id: WorkspaceId }
+  | { kind: "node"; node_id: ExecutionNodeId };
+
+export interface NetworkPolicy {
+  allowed_hosts?: string[];
+  allowed_ports?: number[];
+  deny_by_default: boolean;
+}
+
+export interface MandateLimits {
+  allowed_tools?: string[];
+  allowed_resources?: string[];
+  allowed_data?: string[];
+  allowed_operations?: string[];
+  max_cost?: number;
+  max_tokens?: number;
+  max_duration_seconds?: number;
+  max_delegations?: number;
+  allowed_side_effects?: string[];
+  network_policy?: NetworkPolicy;
+  required_checks?: string[];
+  human_required?: string[];
+}
+
+export interface Mandate {
+  id: MandateId;
+  scope: MandateScope;
+  limits: MandateLimits;
+  issued_at: string;
+  expires_at?: string;
+  issued_by: string;
+  parent_mandate_id?: MandateId;
+  revoked: boolean;
+}
+
+export type RiskLevel = "R0" | "R1" | "R2" | "R3" | "R4";
+
+export type SupervisionStage =
+  | "intent"
+  | "authorization"
+  | "preflight"
+  | "execution"
+  | "postflight"
+  | "handoff";
+
+export type SupervisionDecision =
+  | "allow"
+  | "allow_with_constraints"
+  | "require_additional_review"
+  | "require_human_approval"
+  | "deny"
+  | "abort";
+
+export interface DecisionConstraints {
+  max_duration_seconds?: number;
+  max_output_bytes?: number;
+  allowed_paths: string[];
+  allowed_hosts: string[];
+  note?: string;
+}
+
+export interface DecisionReason {
+  kind: string;
+  detail: string;
+}
+
+export type ReviewVerdict =
+  | "approve"
+  | "approve_with_concerns"
+  | "uncertain"
+  | "reject"
+  | "no_response";
+
+export interface ReviewerReport {
+  reviewer: string;
+  reviewer_model?: string;
+  verdict: ReviewVerdict;
+  summary: string;
+  concerns: string[];
+  risk_flags: string[];
+  context_id?: string;
+  produced_at?: string;
+}
+
+export interface PolicyDecision {
+  id: string;
+  tool_request_id: ToolRequestId;
+  stage: SupervisionStage;
+  risk: RiskLevel;
+  decision: SupervisionDecision;
+  constraints: DecisionConstraints;
+  reasons: DecisionReason[];
+  reviewer_reports: ReviewerReport[];
+  human_decision?: HITLDecision;
+  decided_at: string;
+  policy_versions: string[];
+}
+
+// --- HITL -------------------------------------------------------------------
+
+export type HITLDecisionKind =
+  | "approve"
+  | "reject"
+  | "request_changes"
+  | "ask_agent"
+  | "grant_scoped_permission"
+  | "revoke_permission"
+  | "defer";
+
+export interface HITLRequest {
+  id: ApprovalId;
+  requester: string;
+  reason: string;
+  effect_summary: string;
+  affected_resources: string[];
+  risks: string[];
+  reviewer_summaries: string[];
+  on_reject?: string;
+  grants_permission?: string;
+  risk: RiskLevel;
+  tool_request_id?: ToolRequestId;
+  policy_decision_id?: string;
+  created_at: string;
+  deadline?: string;
+  critical: boolean;
+}
+
+export interface HITLDecision {
+  request_id: ApprovalId;
+  decision: HITLDecisionKind;
+  decided_by: string;
+  decided_at: string;
+  comment?: string;
+  granted_mandate_id?: MandateId;
+  requested_changes?: string;
+}
+
+export type HITLRequestState = "pending" | "deferred" | "decided" | "expired" | "cancelled";
+
+export interface HITLRequestWithContext {
+  request: HITLRequest;
+  state: HITLRequestState;
+  policy_decision?: PolicyDecision;
+}
+
+// --- Local Runtime ----------------------------------------------------------
+
+export interface ToolRequest {
+  request_id: ToolRequestId;
+  task_id?: TaskId;
+  saga_id?: string;
+  agent_id: AgentId;
+  supervisor_context_id?: string;
+  node_id: ExecutionNodeId;
+  tool_id: string;
+  tool_version: string;
+  arguments: Record<string, unknown>;
+  working_directory?: string;
+  requested_resources: string[];
+  expected_effects: string[];
+  expected_result_schema?: Record<string, unknown>;
+  risk_context?: Record<string, unknown>;
+  requested_capabilities: string[];
+  timeout_seconds?: number;
+  expiration?: string;
+  payload_hash: string;
+  created_at: string;
+}
+
+export type ToolRequestStatus =
+  | "pending"
+  | "authorized"
+  | "awaiting_human"
+  | "running"
+  | "completed"
+  | "failed"
+  | "denied"
+  | "cancelled";
+
+export interface RedactionReport {
+  kind: string;
+  count: number;
+}
+
+export interface ResultProvenance {
+  node_id: ExecutionNodeId;
+  session_id: ExecutionSessionId;
+  tool_id: string;
+  observed_at?: string;
+  content_hash?: string;
+}
+
+export interface ToolResult {
+  request_id: ToolRequestId;
+  status: ToolRequestStatus;
+  exit_code?: number;
+  output?: string;
+  output_truncated?: boolean;
+  result_data?: Record<string, unknown>;
+  redactions: RedactionReport[];
+  provenance?: ResultProvenance;
+  finished_at: string;
+}
+
+export type NodeConnectionState =
+  | "connected"
+  | "connecting"
+  | "disconnected"
+  | "revoked"
+  | "unavailable";
+
+export type NodeSecurityStatus = "ok" | "warning" | "blocked";
+
+export interface ExecutionNode {
+  id: ExecutionNodeId;
+  owner: string;
+  os: string;
+  client_version: string;
+  available_tools: string[];
+  connection_state: NodeConnectionState;
+  security_status: NodeSecurityStatus;
+  last_seen_at?: string;
+}
+
+export interface ExecutionSession {
+  id: ExecutionSessionId;
+  request_id: ToolRequestId;
+  node_id: ExecutionNodeId;
+  started_at: string;
+  finished_at?: string;
+  status: ToolRequestStatus;
+  pid?: number;
+}
+
+export interface ExecutionStreamChunk {
+  tool_request_id: ToolRequestId;
+  session_id?: ExecutionSessionId;
+  stream: "stdout" | "stderr" | "status" | "progress";
+  chunk: string;
+  seq?: number;
+}
+
+// --- События и потоковый протокол -------------------------------------------
+
+export interface EventSource {
+  id: string;
+  kind?: string;
+  version?: string;
+}
+
+export interface EventContext {
+  project?: string;
+  run?: string;
+  task?: TaskId;
+  actor?: string;
+  parent_event_id?: EventId;
+}
+
+export interface EvidenceRef {
+  evidence_id: string;
+  kind?: string;
+  hash?: string;
+  uri?: string;
+}
+
+export interface EventEnvelope {
+  version: string;
+  event_id: EventId;
+  event_type: string;
+  occurred_at: string;
+  received_at?: string;
+  source: EventSource;
+  context: EventContext;
+  correlation_id?: string;
+  causation_id?: EventId;
+  data: Record<string, unknown>;
+  evidence: EvidenceRef[];
+}
+
+export interface HelloRequest {
+  protocol_version: string;
+  client_id: string;
+  client_version: string;
+  last_event_cursor?: string;
+}
+
+export interface HelloAck {
+  protocol_version: string;
+  session_id: string;
+  resume_supported: boolean;
+}
+
+export interface Subscription {
+  topics: string[];
+}
+
+export interface EventBatch {
+  cursor: string;
+  events: EventEnvelope[];
+  gap: boolean;
+}
+
+export interface ProtocolError {
+  code: string;
+  message: string;
+  retryable?: boolean;
+}
+
+export type ClientMessage =
+  | { type: "hello"; payload: HelloRequest }
+  | { type: "subscribe"; payload: Subscription }
+  | { type: "ack"; payload: { cursor: string } }
+  | { type: "resume"; payload: { from_cursor: string } }
+  | { type: "ping" };
+
+export type ServerMessage =
+  | { type: "hello_ack"; payload: HelloAck }
+  | { type: "subscribed"; payload: Subscription }
+  | { type: "events"; payload: EventBatch }
+  | { type: "execution_stream"; payload: ExecutionStreamChunk }
+  | { type: "pong" }
+  | { type: "error"; payload: ProtocolError };
+
+// --- Снимок состояния и команды ----------------------------------------------
+
+export interface UserStateSnapshot {
+  taken_at: string;
+  person?: Person;
+  tasks: Task[];
+  projects: Project[];
+  workspaces: Workspace[];
+  goals: Goal[];
+  calendar_events: CalendarEvent[];
+  time_blocks: TimeBlock[];
+  inbox: InboxItem[];
+  agent_tasks: AgentTask[];
+  agents: Agent[];
+  artifacts: Artifact[];
+  hitl_requests: HITLRequestWithContext[];
+  mandates: Mandate[];
+  execution_nodes: ExecutionNode[];
+  execution_sessions: ExecutionSession[];
+  notifications: Notification[];
+  event_cursor?: string;
+}
+
+export interface CreateTaskCommand {
+  text: string;
+  /** Уже разобранный заголовок (если текст распознан на клиенте). */
+  title?: string;
+  project_id?: ProjectId;
+  due_at?: string;
+  scheduled_at?: string;
+  /** Приоритет из текста: `low` | `normal` | `high` | `critical`. */
+  priority?: string;
+  estimate_minutes?: number;
+  source_inbox_item_id?: string;
+}
+
+export interface UpdateTaskCommand {
+  task_id: TaskId;
+  title?: string;
+  status?: string;
+  priority?: string;
+  due_at?: string;
+  scheduled_at?: string;
+  expected_version?: number;
+}
+
+export interface DelegateTaskCommand {
+  task_id: TaskId;
+  agent_id: AgentId;
+  instructions?: string;
+}
+
+export interface CreateTimeBlockCommand {
+  title: string;
+  start: string;
+  end: string;
+  task_id?: TaskId;
+  /** Фокус-сессия (глубокая работа без переключений). */
+  focus?: boolean;
+  /** Повторяющийся блок (§3.5). */
+  recurrence?: RecurrenceRule;
+}
+
+export interface SendMessageCommand {
+  agent_id?: AgentId;
+  agent_task_id?: AgentTaskId;
+  text: string;
+  attachment_ids: ArtifactId[];
+}
+
+export interface ArtifactReviewCommand {
+  artifact_id: ArtifactId;
+  version_id: ArtifactVersionId;
+  action: "approve" | "reject" | "request_changes";
+  comment?: string;
+}
+
+export interface HITLDecisionCommand {
+  decision: HITLDecision;
+}
+
+// --- Personal Supervisor -----------------------------------------------------
+
+export type SupervisorSeverity = "low" | "medium" | "high" | "critical";
+
+export type SupervisorProblemKind =
+  | "overload"
+  | "schedule_conflict"
+  | "forgotten_obligation"
+  | "approaching_deadline"
+  | "stalled_task"
+  | "unkept_agreement"
+  | "priority_mismatch"
+  | "team_blocker"
+  | "delegation_candidate";
+
+export type SupervisorRecommendationKind =
+  | "replan_day"
+  | "move_task"
+  | "change_priority"
+  | "delegate_to_agent"
+  | "ask_colleague"
+  | "reserve_time"
+  | "reduce_commitments";
+
+export interface SupervisorProblemReport {
+  kind: SupervisorProblemKind;
+  severity: SupervisorSeverity;
+  summary: string;
+  detail: string;
+  target_ids?: string[];
+  due_at?: string;
+}
+
+export interface SupervisorRecommendationReport {
+  kind: SupervisorRecommendationKind;
+  summary: string;
+  rationale: string;
+  target_ids?: string[];
+  requires_authority: boolean;
+  problem_kind: SupervisorProblemKind;
+  due_at?: string;
+}
+
+/** Ответ команды `analyze_commitments` (§14): проблемы → рекомендации → предложения. */
+export interface SupervisorReport {
+  problems: SupervisorProblemReport[];
+  recommendations: SupervisorRecommendationReport[];
+  suggestions: PlanningSuggestion[];
+}
+
+export interface DiagnosticsSnapshot {
+  connection_state: string;
+  last_event_at?: string;
+  queued_mutations: number;
+  reconnect_attempts: number;
+  protocol_version: string;
+}
+
+export interface AppSettings {
+  theme: "system" | "light" | "dark";
+  server_profile_id?: string;
+  do_not_disturb: boolean;
+  launch_at_login: boolean;
+}

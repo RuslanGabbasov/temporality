@@ -1,0 +1,85 @@
+//! Tauri 2 application shell: wiring Rust Core, команды и события для UI.
+//!
+//! UI не обращается к системным API напрямую — только через команды и события,
+//! предоставляемые здесь (§11.3 ТЗ).
+
+mod commands;
+mod notifications;
+mod settings;
+mod state;
+mod tray;
+
+use state::AppState;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .manage(AppState::new())
+        .invoke_handler(tauri::generate_handler![
+            // connection (S1)
+            commands::connection::get_connection_status,
+            commands::connection::get_server_profile,
+            commands::connection::connect_server,
+            commands::connection::disconnect_server,
+            commands::connection::send_protocol_message,
+            // settings (S1)
+            commands::settings::get_settings,
+            commands::settings::update_settings,
+            // tasks (S2)
+            commands::tasks::list_tasks,
+            commands::tasks::create_task,
+            commands::tasks::update_task,
+            commands::tasks::delegate_task,
+            commands::tasks::analyze_commitments,
+            commands::tasks::list_projects,
+            commands::tasks::list_agents,
+            commands::tasks::list_workspaces,
+            commands::tasks::list_goals,
+            commands::tasks::list_artifacts,
+            // inbox (S2)
+            commands::inbox::list_inbox,
+            commands::inbox::create_inbox_item,
+            commands::inbox::triage_inbox_item,
+            // calendar (S3)
+            commands::calendar::list_calendar_events,
+            commands::calendar::list_calendar_conflicts,
+            commands::calendar::list_planning_suggestions,
+            commands::calendar::list_time_blocks,
+            commands::calendar::create_time_block,
+            commands::calendar::move_time_block,
+            commands::calendar::resolve_planning_suggestion,
+            // agents (S4)
+            commands::agents::list_agent_tasks,
+            commands::agents::list_dialog,
+            commands::agents::send_message,
+            commands::agents::list_agent_activity,
+            commands::agents::review_artifact,
+            // hitl (S4)
+            commands::hitl::list_hitl_requests,
+            commands::hitl::decide_hitl,
+            commands::hitl::defer_hitl,
+            // execution (S5)
+            commands::execution::list_execution_nodes,
+            commands::execution::list_execution_sessions,
+            commands::execution::execute_tool_request,
+            commands::execution::cancel_tool_request,
+            // notifications (S6)
+            commands::notifications::list_notifications,
+            commands::notifications::get_notification_settings,
+            commands::notifications::mark_notification_read,
+            commands::notifications::update_notification_settings,
+            // cockpit (S6/S7)
+            commands::cockpit::list_widgets,
+            commands::cockpit::save_widget,
+            commands::cockpit::remove_widget,
+            commands::cockpit::list_widget_suggestions,
+        ])
+        .setup(|app| {
+            tray::init(app)?;
+            notifications::init(app)?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running Temporality Desktop");
+}

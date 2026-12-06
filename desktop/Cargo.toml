@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/protocol",
+    "crates/core",
+    "crates/supervision",
+    "crates/localruntime",
+    "crates/ext-runtime",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+protocol = { path = "crates/protocol" }
+desktop-core = { path = "crates/core" }
+supervision = { path = "crates/supervision" }
+localruntime = { path = "crates/localruntime" }
+ext-runtime = { path = "crates/ext-runtime" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+tracing = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "process", "fs", "net"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+rune = "0.14"
+sha2 = "0.10"
+regex = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1

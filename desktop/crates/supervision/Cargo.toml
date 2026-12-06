@@ -1,0 +1,19 @@
+[package]
+name = "supervision"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Agent Supervision: Risk Engine, Policy Engine, Mandate, Reviewers, Result Inspection, HITL, Audit"
+
+[dependencies]
+protocol = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+regex = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+uuid = { workspace = true }

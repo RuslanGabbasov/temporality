@@ -19,5 +19,9 @@ __pycache__/
 node_modules/
 .tmp-probe/
 
+# Rust / desktop build output
+desktop/target/
+desktop/ui/dist/
+
 # AI
 .codex

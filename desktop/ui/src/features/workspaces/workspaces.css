@@ -1,0 +1,169 @@
+/* Team OS (§5): workspace, Kanban, Timeline, Goals, Dependencies, Activity. Только токены design/. */
+
+.workspaces-screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.workspace-split {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.workspace-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.workspace-card--selected {
+  border-color: var(--color-accent);
+}
+
+.workspace-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.workspace-detail h2 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-lg);
+}
+
+.metric-row {
+  display: flex;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 120px;
+}
+
+.metric__value {
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+
+.metric__label {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.plain-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.stage-list li,
+.task-row,
+.dep-row,
+.feed-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  flex-wrap: wrap;
+}
+
+/* Kanban */
+
+.kanban {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.kanban__column {
+  background: var(--color-surface-2);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.kanban__column header {
+  font-weight: 600;
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-2);
+}
+
+.kanban__card {
+  padding: var(--space-2);
+}
+
+/* Timeline */
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.timeline__row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.timeline__date {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.timeline__tasks {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.timeline__task {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+}
+
+/* Team views */
+
+.team-overview,
+.goals-view,
+.deps-view,
+.activity-feed,
+.team-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 920px;
+}
+
+.activity-feed h3,
+.team-waiting h3 {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.team-waiting__item--critical {
+  border-color: var(--color-danger);
+}
+
+@media (max-width: 1100px) {
+  .workspace-split {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+}

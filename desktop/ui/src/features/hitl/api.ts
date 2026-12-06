@@ -1,0 +1,100 @@
+/**
+ * Шлюз Waiting for Me к Rust Core (§11.3): агрегация источников и команды решений.
+ * Недоступные команды (dev/mock-режим) не блокируют UI — применяется локальный фолбэк.
+ */
+
+import { getDesktopClient } from "../../api/client";
+import type {
+  Artifact,
+  ArtifactReviewCommand,
+  HITLDecision,
+  Notification,
+  Task,
+} from "../../api/types";
+import { demoArtifacts } from "../agents/fixtures";
+import { applyReview } from "../agents/api";
+import type { HitlItem } from "./logic";
+
+export interface WaitingSourceData {
+  hitl: HitlItem[];
+  artifacts: Artifact[];
+  tasks: Task[];
+  notifications: Notification[];
+}
+
+export async function loadWaitingData(): Promise<WaitingSourceData> {
+  const client = getDesktopClient();
+  const [hitl, artifacts, tasks, notifications] = await Promise.all([
+    client
+      .invoke<{ request: HitlItem["request"]; state: HitlItem["state"] }[]>("list_hitl_requests")
+      .then((items) => items as HitlItem[])
+      .catch(() => [] as HitlItem[]),
+    client
+      .invoke<Artifact[]>("list_artifacts")
+      .then((list) => (list.length > 0 ? list : demoArtifacts()))
+      .catch(() => demoArtifacts()),
+    client.invoke<Task[]>("list_tasks").catch(() => [] as Task[]),
+    client.invoke<Notification[]>("list_notifications").catch(() => [] as Notification[]),
+  ]);
+  return { hitl, artifacts, tasks, notifications };
+}
+
+/** Решение по HITL-запросу (§8.4). Возвращает false, если команда недоступна. */
+export async function decideRequest(decision: HITLDecision): Promise<boolean> {
+  try {
+    await getDesktopClient().invoke("decide_hitl", { cmd: { decision } });
+    return true;
+  } catch {
+    return false; // вызывающий применяет решение локально (стейт обновится сразу)
+  }
+}
+
+/**
+ * Отложить решение (§8.5): срок возврата в работу передаётся в дескрипторе
+ * запроса и отслеживается клиентом; истечение срока не разрешает запрос.
+ */
+export async function deferRequest(requestId: string): Promise<boolean> {
+  try {
+    await getDesktopClient().invoke("defer_hitl", { requestId, request_id: requestId });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Быстрое действие по артефакту из Waiting for Me (§6.5). */
+export async function reviewArtifactQuick(
+  artifact: Artifact,
+  action: ArtifactReviewCommand["action"],
+): Promise<Artifact> {
+  const cmd: ArtifactReviewCommand = {
+    artifact_id: artifact.id,
+    version_id: artifact.current_version,
+    action,
+  };
+  try {
+    return (await getDesktopClient().invoke<Artifact>("review_artifact", { cmd })) ?? applyReview(artifact, action);
+  } catch {
+    return applyReview(artifact, action);
+  }
+}
+
+/** Завершить обязательство прямо из Waiting for Me. */
+export async function completeTask(taskId: string): Promise<void> {
+  try {
+    await getDesktopClient().invoke("update_task", {
+      cmd: { task_id: taskId, status: "completed" },
+    });
+  } catch {
+    // команда недоступна — локальное состояние обновит стейт
+  }
+}
+
+/** Отметить уведомление прочитанным. */
+export async function markNoticeRead(notificationId: string): Promise<void> {
+  try {
+    await getDesktopClient().invoke("mark_notification_read", { notification_id: notificationId });
+  } catch {
+    // команда недоступна — локальное состояние обновит стейт
+  }
+}

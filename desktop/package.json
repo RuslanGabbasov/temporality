@@ -1,0 +1,13 @@
+{
+  "name": "temporality-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Temporality Desktop workspace scripts (UI lives in ui/).",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "npm --prefix ui run typecheck",
+    "test": "npm --prefix ui run test",
+    "build:ui": "npm --prefix ui run build",
+    "dev:ui": "npm --prefix ui run dev"
+  }
+}

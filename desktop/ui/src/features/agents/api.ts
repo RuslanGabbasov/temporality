@@ -1,0 +1,92 @@
+/**
+ * Шлюз Agent Workspace к Rust Core (§11.3): UI обращается только к командам
+ * транспорта. Если команда ещё не реализована (dev/mock-режим), применяется
+ * локальный фолбэк, чтобы экраны оставались рабочими до подключения сервера.
+ */
+
+import { getDesktopClient } from "../../api/client";
+import type {
+  AgentActivity,
+  AgentTask,
+  Artifact,
+  ArtifactReviewCommand,
+  ArtifactReviewState,
+  DialogMessage,
+  SendMessageCommand,
+} from "../../api/types";
+import { demoArtifacts } from "./fixtures";
+
+export async function loadAgentTasks(): Promise<AgentTask[]> {
+  return getDesktopClient().invoke<AgentTask[]>("list_agent_tasks");
+}
+
+export async function loadDialog(agentTaskId: string): Promise<DialogMessage[]> {
+  return getDesktopClient().invoke<DialogMessage[]>("list_dialog", {
+    agentTaskId,
+    agent_task_id: agentTaskId,
+  });
+}
+
+export async function loadActivity(): Promise<AgentActivity[]> {
+  return getDesktopClient().invoke<AgentActivity[]>("list_agent_activity");
+}
+
+/** Список артефактов; при недоступности команды — демо-данные. */
+export async function loadArtifacts(): Promise<Artifact[]> {
+  try {
+    const artifacts = await getDesktopClient().invoke<Artifact[]>("list_artifacts");
+    return artifacts.length > 0 ? artifacts : demoArtifacts();
+  } catch {
+    return demoArtifacts();
+  }
+}
+
+/**
+ * Отправка сообщения в диалог (§6.2). Возвращает ответ агента (или `null`,
+ * если транспорт вернул только подтверждение отправки).
+ */
+export async function sendMessage(cmd: SendMessageCommand): Promise<DialogMessage | null> {
+  try {
+    return await getDesktopClient().invoke<DialogMessage>("send_message", { cmd });
+  } catch {
+    // Команда недоступна (dev/mock): фиксируем обмен локальной заглушкой.
+    return {
+      id: `local-${Date.now()}`,
+      role: "agent",
+      content:
+        "Сообщение принято локально (демо-режим: транспорт send_message недоступен). " +
+        "Ответ агента появится здесь после подключения к Temporality Server.",
+      created_at: new Date().toISOString(),
+      done: true,
+      attachment_ids: [],
+      linked_task_ids: [],
+    };
+  }
+}
+
+/** Локальное применение решения по артефакту (фолбэк dev/mock-режима). */
+export function applyReview(
+  artifact: Artifact,
+  action: ArtifactReviewCommand["action"],
+): Artifact {
+  const state: Record<ArtifactReviewCommand["action"], ArtifactReviewState> = {
+    approve: "approved",
+    reject: "rejected",
+    request_changes: "changes_requested",
+  };
+  return { ...artifact, review_state: state[action] };
+}
+
+/** Решение по артефакту (§6.4): approve / reject / request_changes. */
+export async function reviewArtifact(cmd: ArtifactReviewCommand): Promise<Artifact | null> {
+  try {
+    return await getDesktopClient().invoke<Artifact>("review_artifact", { cmd });
+  } catch {
+    return null; // вызывающий применяет applyReview локально
+  }
+}
+
+/** Текст версии артефакта для просмотра и сравнения (summary до появления content API). */
+export function versionContent(artifact: Artifact, versionId: string): string {
+  return artifact.versions.find((v) => v.id === versionId)?.summary ?? "";
+}

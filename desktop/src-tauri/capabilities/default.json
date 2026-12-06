@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/reference/acl/capability",
+  "identifier": "default",
+  "description": "Основные возможности главного окна: события ядра и нативные уведомления.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:default",
+    "core:app:default",
+    "notification:default"
+  ]
+}

@@ -1,0 +1,88 @@
+/**
+ * Kanban и Timeline представления (§5.3): движение задач к результатам.
+ */
+
+import type { Task } from "../../api/types";
+import { Badge, Card, EmptyState, formatDayLabel, formatDue } from "../../design";
+import { kanbanColumns, timelineBuckets } from "./selectors";
+
+const PRIORITY_TONES: Record<Task["priority"], "neutral" | "info" | "warning" | "danger"> = {
+  low: "neutral",
+  normal: "neutral",
+  high: "warning",
+  critical: "danger",
+};
+
+export interface KanbanViewProps {
+  tasks: Task[];
+}
+
+export function KanbanView({ tasks }: KanbanViewProps) {
+  const columns = kanbanColumns(tasks);
+  if (columns.length === 0) {
+    return <EmptyState title="Задач нет" description="Kanban появится, когда появятся задачи." />;
+  }
+  return (
+    <div className="kanban">
+      {columns.map((column) => (
+        <section key={column.key} className="kanban__column">
+          <header>
+            {column.title} <span className="muted">({column.tasks.length})</span>
+          </header>
+          {column.tasks.map((task) => (
+            <Card key={task.id} className="kanban__card" title={task.title}>
+              <div className="chip-row">
+                <Badge tone={PRIORITY_TONES[task.priority]}>{task.priority}</Badge>
+                {task.due_at && <Badge tone="neutral">{formatDue(task.due_at)}</Badge>}
+                {task.delegated_agent_id && <Badge tone="info">агент: {task.delegated_agent_id}</Badge>}
+              </div>
+            </Card>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+export interface TimelineViewProps {
+  tasks: Task[];
+  days?: number;
+}
+
+export function TimelineView({ tasks, days = 14 }: TimelineViewProps) {
+  const now = new Date();
+  const from = new Date(now);
+  from.setHours(0, 0, 0, 0);
+  const to = new Date(from);
+  to.setDate(to.getDate() + days);
+  const buckets = timelineBuckets(tasks, from, to, "day");
+  const planned = buckets.reduce((acc, bucket) => acc + bucket.tasks.length, 0);
+
+  return (
+    <div className="timeline">
+      <p className="muted">
+        Ближайшие {days} дней · задач с датами: {planned} из {tasks.length} (без дат в таймлайн не попадают)
+      </p>
+      {buckets.map((bucket) => (
+        <div key={bucket.start.toISOString()} className="timeline__row">
+          <div className="timeline__date">{formatDayLabel(bucket.start, now)}</div>
+          <div className="timeline__tasks">
+            {bucket.tasks.length === 0 ? (
+              <span className="muted">—</span>
+            ) : (
+              bucket.tasks.map((task) => (
+                <span key={task.id} className="timeline__task">
+                  <strong>{task.title}</strong>
+                  <span className="muted">
+                    {task.status}
+                    {task.due_at ? ` · ${formatDue(task.due_at)}` : ""}
+                  </span>
+                </span>
+              ))
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

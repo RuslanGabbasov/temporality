@@ -1,0 +1,17 @@
+[package]
+name = "localruntime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local Execution Node: tool request lifecycle, local policy, executors, runtime monitor"
+
+[dependencies]
+protocol = { workspace = true }
+supervision = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+sha2 = { workspace = true }

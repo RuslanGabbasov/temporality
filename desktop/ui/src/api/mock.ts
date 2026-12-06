@@ -1,0 +1,840 @@
+/**
+ * Mock-реализация DesktopClient: in-memory данные для разработки UI и тестов.
+ * Поддерживает команды Tauri-командного слоя (задачи, inbox, календарь, агенты,
+ * HITL, уведомления, виджеты Cockpit) и генерирует события протокола.
+ *
+ * Данные сеются относительно текущего дня, чтобы экран My Day был наполнен.
+ * Команды, которых ещё нет в Rust-слое, реализованы здесь как mock-расширения
+ * владельца файла (поведение согласовано с контрактами protocol::api).
+ * `analyze_commitments` намеренно не замокан: UI падает на клиентское зеркало
+ * Personal Supervisor, пока команда недоступна.
+ */
+
+import type {
+  Agent,
+  AgentTask,
+  AppSettings,
+  CalendarEvent,
+  ClientMessage,
+  DialogMessage,
+  EventEnvelope,
+  HITLRequestWithContext,
+  InboxItem,
+  Notification,
+  NotificationSettings,
+  PlanningSuggestion,
+  Project,
+  ServerMessage,
+  Task,
+  TimeBlock,
+  UserStateSnapshot,
+  WidgetSpec,
+  WidgetSuggestion,
+} from "./types";
+import { EVENT_ENVELOPE_VERSION } from "./types";
+import type { DesktopClient, EventHandler } from "./client";
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+function makeEvent(eventType: string, data: Record<string, unknown>): EventEnvelope {
+  return {
+    version: EVENT_ENVELOPE_VERSION,
+    event_id: `evt-${Math.random().toString(36).slice(2, 10)}`,
+    event_type: eventType,
+    occurred_at: now(),
+    source: { id: "mock" },
+    context: {},
+    data,
+    evidence: [],
+  };
+}
+
+/** Локальный момент сегодняшнего дня: h:m (и опциональный сдвиг в днях). */
+function today(h: number, m = 0, dayOffset = 0): string {
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  d.setDate(d.getDate() + dayOffset);
+  return d.toISOString();
+}
+
+export class MockDesktopClient implements DesktopClient {
+  private handlers = new Set<EventHandler>();
+  private tasks: Task[] = [];
+  private projects: Project[] = [];
+  private agents: Agent[] = [];
+  private inbox: InboxItem[] = [];
+  private hitl: HITLRequestWithContext[] = [];
+  private notifications: Notification[] = [];
+  private notificationSettings: NotificationSettings = {
+    do_not_disturb: false,
+    min_native_class: "informational",
+    per_origin: [["agent-1", true], ["email", false]],
+  };
+  private settings: AppSettings = {
+    theme: "system",
+    do_not_disturb: false,
+    launch_at_login: true,
+  };
+  private widgets: WidgetSpec[] = [];
+  private widgetSuggestions: WidgetSuggestion[] = [];
+  private calendarEvents: CalendarEvent[] = [];
+  private timeBlocks: TimeBlock[] = [];
+  private planningSuggestions: PlanningSuggestion[] = [];
+  private agentTasks: AgentTask[] = [];
+  private dialog: DialogMessage[] = [];
+  private cursor = 0;
+
+  constructor() {
+    this.seed();
+  }
+
+  private seed(): void {
+    const t = now();
+
+    this.projects = [
+      {
+        id: "proj-reporting",
+        name: "Reporting",
+        description: "Quarterly and weekly reporting",
+        task_ids: [],
+        members: [],
+        workspace_ids: [],
+        agent_ids: ["agent-1"],
+        artifact_ids: [],
+        created_at: t,
+        updated_at: t,
+      },
+      {
+        id: "proj-relaunch",
+        name: "Relaunch",
+        outcome: "Ship the product relaunch",
+        task_ids: [],
+        members: [],
+        workspace_ids: [],
+        agent_ids: [],
+        artifact_ids: [],
+        created_at: t,
+        updated_at: t,
+      },
+      {
+        id: "proj-onboarding",
+        name: "Onboarding",
+        task_ids: [],
+        members: [],
+        workspace_ids: [],
+        agent_ids: ["agent-2"],
+        artifact_ids: [],
+        created_at: t,
+        updated_at: t,
+      },
+    ];
+
+    this.agents = [
+      { id: "agent-1", name: "Summarizer", description: "Meeting notes and digests", status: "idle" },
+      { id: "agent-2", name: "Researcher", description: "Web research and comparisons", status: "running" },
+      { id: "agent-3", name: "Scheduler", description: "Calendar hygiene", status: "idle" },
+    ];
+
+    this.tasks = [
+      {
+        id: "task-1",
+        title: "Review Q4 planning draft",
+        status: "planned",
+        priority: "high",
+        due_at: today(18),
+        estimate_minutes: 45,
+        project_id: "proj-reporting",
+        workspace_ids: [],
+        created_at: t,
+        updated_at: t,
+      },
+      {
+        id: "task-2",
+        title: "Prepare meeting notes summary",
+        status: "delegated",
+        priority: "normal",
+        workspace_ids: [],
+        delegated_agent_id: "agent-1",
+        delegated_agent_task_id: "at-1",
+        created_at: t,
+        updated_at: t,
+      },
+      {
+        id: "task-3",
+        title: "Pay hosting invoice",
+        status: "planned",
+        priority: "critical",
+        due_at: today(12, 0, -1),
+        estimate_minutes: 15,
+        workspace_ids: [],
+        created_at: t,
+        updated_at: t,
+      },
+      {
+        id: "task-4",
+        title: "Draft launch announcement",
+        status: "planned",
+        priority: "normal",
+        scheduled_at: today(15),
+        estimate_minutes: 60,
+        project_id: "proj-relaunch",
+        workspace_ids: [],
+        created_at: t,
+        updated_at: t,
+      },
+      {
+        id: "task-5",
+        title: "Book dentist appointment",
+        status: "inbox",
+        priority: "low",
+        workspace_ids: [],
+        created_at: t,
+        updated_at: t,
+      },
+      {
+        id: "task-6",
+        title: "Refine onboarding copy",
+        status: "planned",
+        priority: "normal",
+        due_at: today(18, 0, 3),
+        estimate_minutes: 30,
+        project_id: "proj-onboarding",
+        workspace_ids: [],
+        created_at: t,
+        updated_at: t,
+      },
+      {
+        id: "task-7",
+        title: "Update dependencies",
+        status: "completed",
+        priority: "normal",
+        completed_at: today(11),
+        workspace_ids: [],
+        created_at: t,
+        updated_at: today(11),
+      },
+      {
+        id: "task-8",
+        title: "Send weekly report",
+        status: "completed",
+        priority: "normal",
+        completed_at: today(17, 0, -1),
+        project_id: "proj-reporting",
+        workspace_ids: [],
+        created_at: t,
+        updated_at: today(17, 0, -1),
+      },
+    ];
+
+    this.calendarEvents = [
+      {
+        id: "ce-1",
+        title: "Team sync",
+        start: today(10),
+        end: today(10, 30),
+        all_day: false,
+        calendar_id: "work",
+        attendees: ["p-anna", "p-boris"],
+        meeting_url: "https://meet.example.com/sync",
+        recurring: true,
+      },
+      {
+        id: "ce-2",
+        title: "Design review",
+        start: today(13, 30),
+        end: today(14, 30),
+        all_day: false,
+        calendar_id: "work",
+        attendees: ["p-anna"],
+        location: "Room 2",
+        recurring: false,
+      },
+      {
+        id: "ce-3",
+        title: "1:1 with Anna",
+        start: today(17),
+        end: today(17, 45),
+        all_day: false,
+        calendar_id: "work",
+        attendees: ["p-anna"],
+        recurring: false,
+      },
+    ];
+
+    this.timeBlocks = [
+      {
+        id: "tb-1",
+        title: "Deep work: Q4 draft",
+        start: today(9),
+        end: today(10, 30),
+        task_id: "task-1",
+        focus: true,
+      },
+      {
+        id: "tb-2",
+        title: "Email triage",
+        start: today(15),
+        end: today(16),
+        focus: false,
+      },
+    ];
+
+    this.inbox = [
+      {
+        id: "inbox-1",
+        source: { kind: "email" },
+        title: "Request: budget review before Friday",
+        body: "Please take a look at the budget file before the Friday review.\n\nThanks,\nAnna",
+        received_at: today(9, 15),
+        state: "new",
+        triage_hints: [
+          { kind: "type", value: "request", confidence: 0.9 },
+          { kind: "obligation", value: "Review budget file", confidence: 0.8 },
+          { kind: "deadline", value: "Friday", confidence: 0.8, due_at: today(18, 0, 4) },
+          { kind: "person", value: "Anna", confidence: 0.7, person_id: "p-anna" },
+          { kind: "project", value: "Reporting", confidence: 0.6, project_id: "proj-reporting" },
+        ],
+      },
+      {
+        id: "inbox-2",
+        source: { kind: "meeting" },
+        title: "Meeting notes: launch sync",
+        body: "Action items: finalize pricing page, share the timeline with the team.",
+        received_at: today(11, 30),
+        state: "new",
+        triage_hints: [
+          { kind: "type", value: "meeting outcome", confidence: 0.9 },
+          { kind: "obligation", value: "Share launch timeline with the team", confidence: 0.7 },
+          { kind: "delegation", value: "Researcher can draft the summary", confidence: 0.5 },
+          { kind: "person", value: "Boris", confidence: 0.6, person_id: "p-boris" },
+        ],
+      },
+      {
+        id: "inbox-3",
+        source: { kind: "note" },
+        title: "Idea: onboarding revamp",
+        body: "Shorten the first-run checklist to three steps.",
+        received_at: today(8, 5),
+        state: "new",
+        triage_hints: [
+          { kind: "type", value: "idea", confidence: 0.8 },
+          { kind: "project", value: "Onboarding", confidence: 0.7, project_id: "proj-onboarding" },
+        ],
+      },
+      {
+        id: "inbox-4",
+        source: { kind: "email" },
+        title: "Budget review follow-up",
+        body: "Following up on the budget file review.",
+        received_at: today(10, 10),
+        state: "new",
+        triage_hints: [
+          { kind: "duplicate", value: "Looks like inbox-1", confidence: 0.8, duplicate_of_item_id: "inbox-1" },
+        ],
+      },
+      {
+        id: "inbox-5",
+        source: { kind: "manual" },
+        title: "Call the printer about stickers",
+        received_at: today(12, 0),
+        state: "new",
+        triage_hints: [],
+      },
+      {
+        id: "inbox-6",
+        source: { kind: "agent_dialog", agent_id: "agent-1" },
+        title: "Agent output: weekly digest",
+        received_at: today(7, 30),
+        state: "processed",
+        extracted_task_id: "task-8",
+        triage_hints: [{ kind: "type", value: "agent result", confidence: 0.9 }],
+      },
+    ];
+
+    this.hitl = [
+      {
+        request: {
+          id: "approval-1",
+          requester: "agent-1",
+          reason: "Deploy staging configuration update",
+          effect_summary: "Restarts the staging API container with new env vars",
+          affected_resources: ["staging/api"],
+          risks: ["service restart during active session"],
+          reviewer_summaries: ["intent: aligned with task", "risk: low, staging only"],
+          risk: "R2",
+          created_at: today(9, 0),
+          critical: false,
+        },
+        state: "pending",
+      },
+      {
+        request: {
+          id: "approval-2",
+          requester: "agent-2",
+          reason: "Publish pricing comparison to the shared workspace",
+          effect_summary: "Makes research artifact visible to all workspace members",
+          affected_resources: ["workspace/reporting", "artifact/pricing-doc"],
+          risks: ["contains unverified external data"],
+          reviewer_summaries: ["evidence: partial", "risk: reputation, external claims"],
+          risk: "R3",
+          created_at: today(10, 45),
+          deadline: today(18),
+          critical: true,
+        },
+        state: "pending",
+      },
+      {
+        request: {
+          id: "approval-3",
+          requester: "agent-3",
+          reason: "Decline conflicting meeting",
+          effect_summary: "Declines the 'Design review' invite",
+          affected_resources: ["calendar/work"],
+          risks: [],
+          reviewer_summaries: ["risk: low"],
+          risk: "R1",
+          created_at: today(8, 0),
+          critical: false,
+        },
+        state: "decided",
+      },
+    ];
+
+    this.notifications = [
+      {
+        id: "notif-1",
+        class: "attention",
+        priority: "high",
+        title: "Decision required: staging deploy",
+        body: "approval-1 is waiting for your response.",
+        created_at: today(9, 1),
+        action_route: "waiting",
+        read: false,
+        origin: "agent-1",
+      },
+      {
+        id: "notif-2",
+        class: "critical",
+        priority: "urgent",
+        title: "Local tool failed",
+        body: "Shell executor exited with code 137.",
+        created_at: today(10, 0),
+        read: false,
+        origin: "runtime",
+      },
+      {
+        id: "notif-3",
+        class: "success",
+        priority: "normal",
+        title: "Weekly digest ready",
+        created_at: today(7, 31),
+        read: true,
+        origin: "agent-1",
+      },
+    ];
+
+    this.agentTasks = [
+      {
+        id: "at-1",
+        agent_id: "agent-1",
+        source_task_id: "task-2",
+        title: "Summarize meeting notes",
+        status: "running",
+        stage: "extracting action items",
+        progress: 0.4,
+        artifact_ids: [],
+        created_at: today(9, 40),
+        updated_at: t,
+      },
+      {
+        id: "at-2",
+        agent_id: "agent-2",
+        title: "Research competitor pricing",
+        status: "blocked",
+        stage: "gathering sources",
+        blocked_reason: "Waiting for web access mandate",
+        progress: 0.2,
+        artifact_ids: [],
+        created_at: today(10, 30),
+        updated_at: t,
+      },
+      {
+        id: "at-3",
+        agent_id: "agent-1",
+        source_task_id: "task-8",
+        title: "Generate weekly digest",
+        status: "completed",
+        progress: 1,
+        artifact_ids: [],
+        created_at: today(7, 0),
+        updated_at: today(7, 30),
+        completed_at: today(7, 30),
+      },
+    ];
+
+    this.planningSuggestions = [
+      {
+        id: "sug-1",
+        kind: "change_priority",
+        summary: "Raise priority of “Pay hosting invoice”",
+        rationale: "It is overdue and blocks month close.",
+        target_ids: ["task-3"],
+        requires_authority: false,
+      },
+      {
+        id: "sug-2",
+        kind: "delegate",
+        summary: "Delegate “Refine onboarding copy” to Researcher",
+        rationale: "Low-risk text work; agent capacity is free.",
+        target_ids: ["task-6"],
+        requires_authority: true,
+      },
+      {
+        id: "sug-3",
+        kind: "replan_day",
+        summary: "Protect 09:00–10:30 for focused work",
+        rationale: "Team sync overlaps your focus block.",
+        target_ids: ["tb-1", "ce-1"],
+        requires_authority: false,
+      },
+    ];
+
+    this.dialog = [
+      {
+        id: "msg-1",
+        role: "user",
+        content: "Summarize yesterday's meeting notes",
+        created_at: today(9, 39),
+        done: true,
+        attachment_ids: [],
+        linked_task_ids: ["task-2"],
+      },
+    ];
+
+    this.widgetSuggestions = [
+      {
+        id: "wsug-1",
+        widget_kind: "calendar_overload",
+        title: "Перегрузка календаря",
+        rationale: "Плотность встреч растёт — добавьте виджет перегрузки дня.",
+      },
+    ];
+
+    this.widgets = [];
+  }
+
+  private emit(msg: ServerMessage): void {
+    for (const h of this.handlers) h(msg);
+  }
+
+  private emitEvent(event: EventEnvelope): void {
+    this.cursor += 1;
+    this.emit({ type: "events", payload: { cursor: String(this.cursor), events: [event], gap: false } });
+  }
+
+  async invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+    switch (cmd) {
+      case "get_connection_status": {
+        const cachedEntities =
+          this.tasks.length +
+          this.inbox.length +
+          this.agentTasks.length +
+          this.calendarEvents.length +
+          this.notifications.length;
+        return {
+          connection_state: "connected",
+          last_event_at: now(),
+          queued_mutations: 0,
+          reconnect_attempts: 0,
+          protocol_version: "temporality.desktop/1",
+          cached_entities: cachedEntities,
+        } as T;
+      }
+      case "get_settings":
+        return this.settings as T;
+      case "update_settings": {
+        this.settings = args.settings as AppSettings;
+        this.notificationSettings = {
+          ...this.notificationSettings,
+          do_not_disturb: this.settings.do_not_disturb,
+        };
+        return this.settings as T;
+      }
+      case "get_notification_settings":
+        return this.notificationSettings as T;
+      case "update_notification_settings": {
+        this.notificationSettings = args.settings as NotificationSettings;
+        return this.notificationSettings as T;
+      }
+      case "list_tasks":
+        return this.tasks as T;
+      case "create_task": {
+        const cmdArgs = args.cmd as {
+          text: string;
+          title?: string;
+          project_id?: string;
+          due_at?: string;
+          scheduled_at?: string;
+          priority?: string;
+          estimate_minutes?: number;
+          source_inbox_item_id?: string;
+        };
+        const task: Task = {
+          id: `task-${Math.random().toString(36).slice(2, 8)}`,
+          title: cmdArgs.title ?? cmdArgs.text,
+          status: "inbox",
+          priority: (cmdArgs.priority as Task["priority"]) ?? "normal",
+          project_id: cmdArgs.project_id,
+          due_at: cmdArgs.due_at,
+          scheduled_at: cmdArgs.scheduled_at,
+          estimate_minutes: cmdArgs.estimate_minutes,
+          workspace_ids: [],
+          created_at: now(),
+          updated_at: now(),
+        };
+        this.tasks = [task, ...this.tasks];
+        if (cmdArgs.source_inbox_item_id) {
+          this.inbox = this.inbox.map((item) =>
+            item.id === cmdArgs.source_inbox_item_id
+              ? { ...item, extracted_task_id: task.id }
+              : item,
+          );
+        }
+        this.emitEvent(makeEvent("task.created", { task_id: task.id, title: task.title }));
+        return task as T;
+      }
+      case "update_task": {
+        const cmdArgs = args.cmd as {
+          task_id: string;
+          title?: string;
+          status?: string;
+          priority?: string;
+          due_at?: string;
+          scheduled_at?: string;
+        };
+        this.tasks = this.tasks.map((t) =>
+          t.id === cmdArgs.task_id
+            ? {
+                ...t,
+                title: cmdArgs.title ?? t.title,
+                status: (cmdArgs.status as Task["status"]) ?? t.status,
+                priority: (cmdArgs.priority as Task["priority"]) ?? t.priority,
+                due_at: cmdArgs.due_at ?? t.due_at,
+                scheduled_at: cmdArgs.scheduled_at ?? t.scheduled_at,
+                completed_at:
+                  cmdArgs.status === "completed" ? now() : cmdArgs.status ? undefined : t.completed_at,
+                updated_at: now(),
+              }
+            : t,
+        );
+        const updated = this.tasks.find((t) => t.id === cmdArgs.task_id);
+        if (updated) this.emitEvent(makeEvent("task.updated", { task_id: updated.id }));
+        return updated as T;
+      }
+      case "delegate_task": {
+        const cmdArgs = args.cmd as { task_id: string; agent_id: string; instructions?: string };
+        const agentTask: AgentTask = {
+          id: `at-${Math.random().toString(36).slice(2, 8)}`,
+          agent_id: cmdArgs.agent_id,
+          source_task_id: cmdArgs.task_id,
+          title:
+            this.tasks.find((t) => t.id === cmdArgs.task_id)?.title ??
+            (cmdArgs.instructions ?? "Delegated task"),
+          status: "running",
+          progress: 0,
+          artifact_ids: [],
+          created_at: now(),
+          updated_at: now(),
+        };
+        this.agentTasks = [agentTask, ...this.agentTasks];
+        this.tasks = this.tasks.map((t) =>
+          t.id === cmdArgs.task_id
+            ? {
+                ...t,
+                status: "delegated",
+                delegated_agent_id: cmdArgs.agent_id,
+                delegated_agent_task_id: agentTask.id,
+                updated_at: now(),
+              }
+            : t,
+        );
+        this.emitEvent(makeEvent("agent_task.created", { agent_task_id: agentTask.id }));
+        return agentTask as T;
+      }
+      case "list_inbox":
+        return this.inbox as T;
+      case "create_inbox_item": {
+        const item: InboxItem = {
+          id: `inbox-${Math.random().toString(36).slice(2, 8)}`,
+          source: { kind: "manual" },
+          title: args.text as string,
+          received_at: now(),
+          state: "new",
+          triage_hints: [],
+        };
+        this.inbox = [item, ...this.inbox];
+        return item as T;
+      }
+      case "triage_inbox_item": {
+        const itemId = args.item_id as string;
+        const action = args.action as string;
+        const taskId = args.task_id as string | undefined;
+        this.inbox = this.inbox.map((item) => {
+          if (item.id !== itemId) return item;
+          const state: InboxItem["state"] =
+            action === "dismiss" ? "dismissed" : action === "reopen" ? "new" : "processed";
+          return {
+            ...item,
+            state,
+            extracted_task_id: taskId ?? item.extracted_task_id,
+          };
+        });
+        this.emitEvent(makeEvent("inbox.triaged", { item_id: itemId, action }));
+        return undefined as unknown as T;
+      }
+      case "list_hitl_requests":
+        return this.hitl as T;
+      case "decide_hitl": {
+        const cmdArgs = args.cmd as { decision: { request_id: string } };
+        this.hitl = this.hitl.map((r) =>
+          r.request.id === cmdArgs.decision.request_id ? { ...r, state: "decided" } : r,
+        );
+        return undefined as unknown as T;
+      }
+      case "defer_hitl": {
+        const requestId = args.request_id as string;
+        this.hitl = this.hitl.map((r) =>
+          r.request.id === requestId ? { ...r, state: "deferred" } : r,
+        );
+        return undefined as unknown as T;
+      }
+      case "list_agent_tasks":
+        return this.agentTasks as T;
+      case "list_agents":
+        return this.agents as T;
+      case "list_dialog":
+        return this.dialog as T;
+      case "list_notifications":
+        return this.notifications as T;
+      case "mark_notification_read": {
+        const notificationId = args.notification_id as string;
+        this.notifications = this.notifications.map((n) =>
+          n.id === notificationId ? { ...n, read: true } : n,
+        );
+        return undefined as unknown as T;
+      }
+      case "list_widgets":
+        return this.widgets as T;
+      case "save_widget": {
+        const spec = args.spec as WidgetSpec;
+        const approved =
+          (args.approved_capabilities as string[] | undefined) ??
+          (args.approvedCapabilities as string[] | undefined) ??
+          [];
+        if (spec.id.trim() === "") throw new Error("widget id must not be empty");
+        if (spec.kind.trim() === "") throw new Error("widget kind must not be empty");
+        // Виджет не может сам себе выдать полномочия (§11.4): только явное согласие.
+        const existing = this.widgets.find((w) => w.id === spec.id);
+        for (const capability of spec.granted_capabilities ?? []) {
+          const already = existing?.granted_capabilities.includes(capability) ?? false;
+          if (!already && !approved.includes(capability)) {
+            throw new Error(`widget '${spec.id}' cannot grant itself capability '${capability}'`);
+          }
+        }
+        this.widgetSuggestions = this.widgetSuggestions.filter((s) => s.widget_kind !== spec.kind);
+        this.widgets = existing
+          ? this.widgets.map((w) => (w.id === spec.id ? spec : w))
+          : [...this.widgets, spec];
+        return spec as T;
+      }
+      case "remove_widget": {
+        const id = (args.widget_id as string | undefined) ?? (args.widgetId as string);
+        const widgetsBefore = this.widgets.length;
+        this.widgets = this.widgets.filter((w) => w.id !== id);
+        if (this.widgets.length !== widgetsBefore) return undefined as unknown as T;
+        const suggestionsBefore = this.widgetSuggestions.length;
+        this.widgetSuggestions = this.widgetSuggestions.filter((s) => s.id !== id);
+        if (this.widgetSuggestions.length !== suggestionsBefore) return undefined as unknown as T;
+        throw new Error(`widget not found: ${id}`);
+      }
+      case "list_widget_suggestions":
+        return this.widgetSuggestions as T;
+      case "list_projects":
+        return this.projects as T;
+      case "list_calendar_events": {
+        const from = args.from as string | undefined;
+        const to = args.to as string | undefined;
+        const lo = from ? new Date(from).getTime() : Number.NEGATIVE_INFINITY;
+        const hi = to ? new Date(to).getTime() : Number.POSITIVE_INFINITY;
+        // Вырожденный/пустой диапазон — без фильтра (совместимо с mock-клиентами).
+        if (!(hi > lo)) return this.calendarEvents as T;
+        return this.calendarEvents.filter((e) => {
+          const start = new Date(e.start).getTime();
+          const end = new Date(e.end).getTime();
+          return start < hi && end > lo;
+        }) as T;
+      }
+      case "list_time_blocks": {
+        const day = args.day as string | undefined;
+        if (day === undefined) return this.timeBlocks as T;
+        const lo = Date.parse(`${day}T00:00:00Z`);
+        const hi = lo + 24 * 60 * 60 * 1000;
+        return this.timeBlocks.filter((block) => {
+          const start = new Date(block.start).getTime();
+          const end = new Date(block.end).getTime();
+          return start < hi && end > lo;
+        }) as T;
+      }
+      case "list_planning_suggestions":
+        return this.planningSuggestions as T;
+      case "resolve_planning_suggestion": {
+        const id = args.id as string;
+        this.planningSuggestions = this.planningSuggestions.filter((s) => s.id !== id);
+        return undefined as unknown as T;
+      }
+      case "list_workspaces":
+      case "list_goals":
+      case "list_artifacts":
+      case "list_execution_nodes":
+      case "list_execution_sessions":
+      case "list_calendar_conflicts":
+      case "list_agent_activity":
+        return [] as T;
+      default:
+        throw new Error(`MockDesktopClient: command not implemented: ${cmd}`);
+    }
+  }
+
+  subscribe(handler: EventHandler): () => void {
+    this.handlers.add(handler);
+    return () => this.handlers.delete(handler);
+  }
+
+  send(_msg: ClientMessage): void {
+    // mock: подтверждения не требуются
+  }
+
+  /** Тестовый снимок состояния. */
+  snapshot(): UserStateSnapshot {
+    return {
+      taken_at: now(),
+      tasks: this.tasks,
+      projects: this.projects,
+      workspaces: [],
+      goals: [],
+      calendar_events: this.calendarEvents,
+      time_blocks: this.timeBlocks,
+      inbox: this.inbox,
+      agent_tasks: this.agentTasks,
+      agents: this.agents,
+      artifacts: [],
+      hitl_requests: this.hitl,
+      mandates: [],
+      execution_nodes: [],
+      execution_sessions: [],
+      notifications: this.notifications,
+    };
+  }
+}

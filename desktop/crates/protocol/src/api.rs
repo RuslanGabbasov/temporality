@@ -1,0 +1,199 @@
+//! Операции протокола Desktop ↔ Server (§16.2 ТЗ): HTTP для команд и запросов,
+//! WS для событий. Здесь — типы запросов/ответов и снимок состояния для синхронизации.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::entities::*;
+use crate::execution::{ExecutionNode, ExecutionSession, ToolResult};
+use crate::hitl::{HITLDecision, HITLRequestWithContext};
+use crate::ids::*;
+use crate::mandate::Mandate;
+
+/// Снимок состояния пользователя (начальная загрузка / восстановление после gap).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UserStateSnapshot {
+    pub taken_at: DateTime<Utc>,
+    pub person: Option<Person>,
+    #[serde(default)]
+    pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub projects: Vec<Project>,
+    #[serde(default)]
+    pub workspaces: Vec<Workspace>,
+    #[serde(default)]
+    pub goals: Vec<Goal>,
+    #[serde(default)]
+    pub calendar_events: Vec<CalendarEvent>,
+    #[serde(default)]
+    pub time_blocks: Vec<TimeBlock>,
+    #[serde(default)]
+    pub inbox: Vec<InboxItem>,
+    #[serde(default)]
+    pub agent_tasks: Vec<AgentTask>,
+    #[serde(default)]
+    pub agents: Vec<Agent>,
+    #[serde(default)]
+    pub artifacts: Vec<Artifact>,
+    #[serde(default)]
+    pub hitl_requests: Vec<HITLRequestWithContext>,
+    #[serde(default)]
+    pub mandates: Vec<Mandate>,
+    #[serde(default)]
+    pub execution_nodes: Vec<ExecutionNode>,
+    #[serde(default)]
+    pub execution_sessions: Vec<ExecutionSession>,
+    #[serde(default)]
+    pub notifications: Vec<Notification>,
+    /// Курсор событий, соответствующий снимку.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_cursor: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Операции (команды)
+// ---------------------------------------------------------------------------
+
+/// Создание задачи / обязательства быстрым вводом (§3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateTaskCommand {
+    /// Обычный текст: сроки, исполнители и связи распознаются системой.
+    pub text: String,
+    /// Уже разобранный заголовок (если текст распознан на клиенте).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<DateTime<Utc>>,
+    /// Приоритет, распознанный из текста (`low` | `normal` | `high` | `critical`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    /// Ожидаемая продолжительность, минуты (для time blocking).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_minutes: Option<u32>,
+    /// Задача создана из элемента Inbox — связь для последующего triage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_inbox_item_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateTaskCommand {
+    pub task_id: TaskId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<DateTime<Utc>>,
+    /// Версия для оптимистической блокировки при offline-очереди (§16.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<u64>,
+}
+
+/// Делегирование задачи агенту (§3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelegateTaskCommand {
+    pub task_id: TaskId,
+    pub agent_id: AgentId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+}
+
+/// Планирование временного блока (§4.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateTimeBlockCommand {
+    pub title: String,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<TaskId>,
+    /// Фокус-сессия (глубокая работа без переключений).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<bool>,
+    /// Повторяющийся блок (§3.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence: Option<RecurrenceRule>,
+}
+
+/// Сообщение агенту в диалоге (§6.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendMessageCommand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_task_id: Option<AgentTaskId>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachment_ids: Vec<ArtifactId>,
+}
+
+/// Решение по артефакту (§6.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactReviewCommand {
+    pub artifact_id: ArtifactId,
+    pub version_id: ArtifactVersionId,
+    /// `approve` | `reject` | `request_changes`.
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+/// Решение HITL (§8.4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HITLDecisionCommand {
+    pub decision: HITLDecision,
+}
+
+/// Регистрация / обновление Local Execution Node (§10.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterNodeCommand {
+    pub node: ExecutionNode,
+    /// Доказательство идентичности узла (подпись, сертификат).
+    pub attestation: String,
+}
+
+/// Передача результата локального инструмента (после Result Inspection).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubmitToolResultCommand {
+    pub result: ToolResult,
+}
+
+/// Операции мандата в рамках разрешённых полномочий (§16.2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MandateCommand {
+    /// `grant` | `revoke` | `narrow`.
+    pub action: String,
+    pub mandate: Mandate,
+}
+
+// ---------------------------------------------------------------------------
+// Ответы
+// ---------------------------------------------------------------------------
+
+/// Ошибка протокола уровня операции.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    pub code: String,
+    pub message: String,
+    #[serde(default)]
+    pub conflict: bool,
+}
+
+/// Результат операции offline-очереди при восстановлении: конфликт требует решения.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncConflict {
+    pub entity_type: String,
+    pub entity_id: String,
+    /// Версия клиента в момент постановки в очередь.
+    pub base_version: Option<u64>,
+    /// Текущая серверная версия.
+    pub server_version: Option<u64>,
+    pub message: String,
+}
