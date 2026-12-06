@@ -131,12 +131,19 @@ func sysboxDockerfile(entrypoint string) string {
 # with its own inner Docker Engine. The base is a pinned alpine release — its
 # frozen package repository fixes the engine/CLI/Compose versions, so rebuilds
 # stay reproducible until the pin moves.
-# docker: dockerd + docker CLI + containerd for the inner engine;
-# docker-cli-compose: the Compose plugin the agent drives its stacks with;
-# the rest is the shared CLI layer of every sandbox image, in parity with
-# sandbox/Dockerfile and EmbeddedDockerfile (git/curl/jq/bash/python3/ripgrep
-# plus the archive pair agents reach for).
-RUN apk add --no-cache docker docker-cli-compose git openssh-client ca-certificates curl jq bash python3 ripgrep unzip tar
+# Engine layer: docker (dockerd + docker CLI + containerd for the inner
+# engine), docker-cli-compose (the Compose plugin the agent drives its stacks
+# with), docker-buildx (BuildKit — RUN --mount=type=cache in operator recipes
+# only works under it).
+# Shared CLI layer of every sandbox image, in parity with sandbox/Dockerfile
+# and EmbeddedDockerfile: git/curl/jq/bash/python3/ripgrep plus the archive
+# pair agents reach for.
+# Debug toolkit (§17 — a full Linux environment where the agent operates its
+# own services): network forensics (dig, ss, nc, socat, tcpdump, openssl),
+# process and syscall inspection (ps, lsof, strace), data-store clients for
+# the classic compose services (psql/pg_dump, redis-cli, mysql, sqlite3) and
+# quick Python test clients (pip, yaml, requests).
+RUN apk add --no-cache docker docker-cli-compose docker-buildx git openssh-client ca-certificates curl jq bash python3 py3-pip py3-yaml py3-requests ripgrep unzip tar p7zip vim less tree file procps lsof strace bind-tools iproute2 netcat-openbsd socat openssl tcpdump postgresql-client redis mariadb-client sqlite
 # The daemon writes its socket to /var/run/docker.sock (§4.3) while the only
 # writable runtime dir is the /run tmpfs — pin the symlink at build time so the
 # socket path resolves onto it; both engine state trees pre-exist so the
