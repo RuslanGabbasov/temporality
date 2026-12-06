@@ -1457,6 +1457,9 @@ func (a *Activities) sandboxRequest(request ToolRequest, command []string, timeo
 		ReadOnly:       request.ReadOnly || request.Role == "reviewer" || request.Role == "qa",
 		Network:        net,
 		Env:            secretEnv,
+		// No profile, no explicit mode: the classic Docker container
+		// (docs/sysbox-sandbox.md §3.1).
+		RuntimeMode: sandbox.RuntimeStandard,
 		// Run-scoped /scratch: files written there survive between the run's
 		// commands and are swept by age after the run is over. Keyed by
 		// project/run so concurrent runs never share files.
@@ -1503,6 +1506,16 @@ func (a *Activities) sandboxRequest(request ToolRequest, command []string, timeo
 		req.TmpSize = spec.TmpSize
 		req.CacheEnv = spec.CacheEnv
 		req.DockerSocket = spec.DockerSocket
+		// Runtime mode (docs/sysbox-sandbox.md §3.1): parsed at the execution
+		// boundary and fail-closed on anything unknown — a silent fallback to
+		// standard would run the agent under a different isolation contour than
+		// the profile configures.
+		mode, err := sandbox.ParseRuntimeMode(spec.RuntimeMode)
+		if err != nil {
+			return sandbox.Request{}, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("sandbox profile %q: %v", spec.Profile, err), "SandboxRuntimeModeInvalid", nil)
+		}
+		req.RuntimeMode = mode
 	}
 	// Filesystem policy enforcement (docs/filesystem-policy.md §5.3): the
 	// same frozen snapshot the native tools consult, compiled to Landlock

@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/sysbox-sandbox.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/sysbox-sandbox.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/sysbox-sandbox.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/sysbox-sandbox.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/sysbox-sandbox.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row active" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</h1>
+
+<p><strong>Статус:</strong> проектирование<br><strong>Компонент:</strong> Agent Kernel / Sandbox<br><strong>Тип изменения:</strong> расширение существующей реализации Sandbox<br><strong>Цель:</strong> предоставить возможность выбирать способ запуска каждой песочницы, включая полноценную вложенную Docker-среду на базе Sysbox.</p>
+<hr>
+<h1 id="1-цель-и-предпосылки"><a class="anchor" href="#1-цель-и-предпосылки" aria-label="Section link">#</a>1. Цель и предпосылки</h1><p>В текущей реализации Kernel Sandbox использует Docker-контейнер как изолированную среду исполнения агента.</p>
+<p>Это хорошо подходит для выполнения обычных команд, работы с файлами, запуска скриптов, компиляции и тестирования.</p>
+<p>Однако существует ограничение: агент не может полноценно использовать Docker Compose для создания и эксплуатации собственных инфраструктурных окружений.</p>
+<p>В частности, агент должен иметь возможность:</p>
+<ul>
+<li>создавать и удалять Docker-контейнеры;</li>
+<li>создавать Docker networks и volumes;</li>
+<li>собирать собственные Docker images;</li>
+<li>запускать <code>docker compose up -d</code>;</li>
+<li>управлять жизненным циклом сервисов;</li>
+<li>выполнять <code>docker exec</code>;</li>
+<li>просматривать логи контейнеров;</li>
+<li>проводить интеграционное и нагрузочное тестирование;</li>
+<li>поднимать полноценные локальные стенды приложений;</li>
+<li>работать с PostgreSQL, Redis, RabbitMQ и другими инфраструктурными компонентами.</li>
+</ul>
+<p>Для решения этой задачи необходимо добавить альтернативный режим запуска Sandbox на базе Sysbox.</p>
+<h2 id="11-основной-принцип"><a class="anchor" href="#11-основной-принцип" aria-label="Section link">#</a>1.1. Основной принцип</h2><p>Режим исполнения выбирается индивидуально для каждой Sandbox при её создании.</p>
+<p>При этом внешняя архитектура Kernel, интерфейсы выполнения команд, работы с файлами, управления жизненным циклом и контроля доступа должны оставаться едиными.</p>
+<p>Sysbox не должен становиться отдельным Sandbox Provider с собственным API.</p>
+<p>Это альтернативный runtime существующего Docker Sandbox.</p>
+<h1 id="2-режимы-исполнения"><a class="anchor" href="#2-режимы-исполнения" aria-label="Section link">#</a>2. Режимы исполнения</h1><p>Необходимо реализовать два режима.</p>
+<h2 id="21-standard-docker"><a class="anchor" href="#21-standard-docker" aria-label="Section link">#</a>2.1. Standard Docker</h2><p><strong>Идентификатор:</strong> <code>standard</code></p>
+<p>Текущий режим работы Sandbox. Поведение должно остаться полностью совместимым с существующей реализацией.</p>
+<p>Архитектура:</p>
+<pre><code class="language-text">Host
+ └── Docker Engine
+      └── Sandbox Container
+           ├── Agent
+           ├── Shell
+           ├── Git
+           ├── Runtime environments
+           └── /workspace
+</code></pre>
+<p>Характеристики:</p>
+<ul>
+<li>стандартный Docker-контейнер;</li>
+<li>существующий механизм запуска команд;</li>
+<li>существующие настройки ресурсов;</li>
+<li>существующая модель подключения файловой системы;</li>
+<li>существующая модель сетевого доступа;</li>
+<li>существующая модель scratch storage;</li>
+<li>отсутствие собственного Docker daemon внутри Sandbox.</li>
+</ul>
+<p>Этот режим должен оставаться режимом по умолчанию для всех новых песочниц.</p>
+<h2 id="22-sysbox-docker"><a class="anchor" href="#22-sysbox-docker" aria-label="Section link">#</a>2.2. Sysbox Docker</h2><p><strong>Идентификатор:</strong> <code>sysbox</code></p>
+<p>Режим полноценной вложенной Docker-среды.</p>
+<p>Внешний Sandbox запускается через Sysbox OCI runtime. Внутри него работает отдельный Docker Engine, которым агент может управлять с помощью обычного Docker CLI.</p>
+<p>Архитектура:</p>
+<pre><code class="language-text">Host
+ │
+ ├── Docker Engine (Host)
+ │
+ ├── Network / Egress Firewall
+ │
+ └── Sysbox Runtime
+      │
+      └── Sandbox Container
+           │
+           ├── Agent Runtime
+           ├── Shell
+           ├── Git
+           ├── Docker CLI
+           ├── Docker Compose
+           │
+           └── Inner Docker Engine
+                │
+                ├── PostgreSQL
+                ├── Redis
+                ├── RabbitMQ
+                ├── Application
+                ├── Nginx
+                └── Other services
+</code></pre>
+<p>Важные требования:</p>
+<ol>
+<li>Внешний Sandbox является системным контейнером Sysbox.</li>
+<li>Внутри Sandbox запускается собственный Docker daemon.</li>
+<li>Агент получает полный административный доступ к внутреннему Docker daemon.</li>
+<li>Агент может использовать стандартный Docker CLI и Docker Compose без специальных ограничений.</li>
+<li>Вложенные контейнеры, сети и volumes принадлежат исключительно внутреннему Docker Engine.</li>
+<li>Внутренний Docker Engine не имеет доступа к Docker socket хоста.</li>
+<li>Агент не получает дополнительных полномочий относительно хостовой инфраструктуры.</li>
+</ol>
+<p>Цель — предоставить агенту практически полноценную Linux-среду разработки с возможностью самостоятельно создавать и эксплуатировать любые совместимые с Docker Compose окружения.</p>
+<h1 id="3-настройки-sandbox"><a class="anchor" href="#3-настройки-sandbox" aria-label="Section link">#</a>3. Настройки Sandbox</h1><p>Необходимо добавить настройку режима исполнения для каждой Sandbox.</p>
+<h2 id="31-новое-поле"><a class="anchor" href="#31-новое-поле" aria-label="Section link">#</a>3.1. Новое поле</h2><p>В конфигурацию Sandbox добавить:</p>
+<pre><code class="language-typescript">type SandboxRuntimeMode =
+  | &quot;standard&quot;
+  | &quot;sysbox&quot;;
+</code></pre>
+<p>Поле:</p>
+<pre><code class="language-typescript">runtime_mode: SandboxRuntimeMode;
+</code></pre>
+<p>Значение по умолчанию:</p>
+<pre><code class="language-typescript">runtime_mode: &quot;standard&quot;;
+</code></pre>
+<p>Поле должно сохраняться в постоянной конфигурации Sandbox и использоваться при каждом запуске.</p>
+<h2 id="32-пользовательский-интерфейс"><a class="anchor" href="#32-пользовательский-интерфейс" aria-label="Section link">#</a>3.2. Пользовательский интерфейс</h2><p>В настройках Sandbox добавить селектор «Режим исполнения».</p>
+<p>Варианты:</p>
+<p><strong>Стандартный Docker</strong></p>
+<p>Обычная изолированная среда исполнения. Подходит для выполнения команд, работы с файлами, разработки и тестирования отдельных приложений.</p>
+<p><strong>Sysbox (вложенный Docker)</strong></p>
+<p>Полноценная Linux-среда с собственным Docker Engine. Позволяет агенту запускать Docker Compose, поднимать базы данных, брокеры и другие сервисы.</p>
+<p>Дополнительно показать предупреждение:</p>
+<p>«Режим Sysbox предоставляет агенту административные права внутри собственной Docker-среды. Использует дополнительные ресурсы и требует наличия Sysbox runtime на сервере».</p>
+<p>Требования к интерфейсу:</p>
+<ul>
+<li>выбор режима доступен при создании Sandbox;</li>
+<li>режим отображается в информации о существующей Sandbox;</li>
+<li>при редактировании конфигурации можно изменить режим;</li>
+<li>смена режима для уже созданной Sandbox требует её пересоздания;</li>
+<li>пользователь должен получить предупреждение о необходимости пересоздания и возможной потере временного состояния.</li>
+</ul>
+<p>Не нужно создавать отдельные типы Sandbox или дублировать интерфейсы управления.</p>
+<h1 id="4-реализация-sysbox-runtime"><a class="anchor" href="#4-реализация-sysbox-runtime" aria-label="Section link">#</a>4. Реализация Sysbox Runtime</h1><h2 id="41-требования-к-инфраструктуре"><a class="anchor" href="#41-требования-к-инфраструктуре" aria-label="Section link">#</a>4.1. Требования к инфраструктуре</h2><p>На сервере, исполняющем Sandbox, должен быть установлен Sysbox.</p>
+<p>Необходимо использовать отдельный OCI runtime:</p>
+<pre><code class="language-bash">--runtime=sysbox-runc
+</code></pre>
+<p>Внешний Docker Engine продолжает управлять жизненным циклом Sandbox.</p>
+<p>Sysbox используется исключительно для запуска системного контейнера.</p>
+<p>Необходимо предусмотреть проверку доступности runtime при старте Sandbox Manager.</p>
+<p>Если Sysbox отсутствует или неработоспособен:</p>
+<ul>
+<li>создание Sandbox в режиме <code>sysbox</code> должно завершаться контролируемой ошибкой;</li>
+<li>причина должна быть доступна в диагностике;</li>
+<li>автоматический переход в <code>standard</code> запрещён.</li>
+</ul>
+<p>Последнее принципиально важно: нельзя незаметно предоставлять агенту другой уровень возможностей или изоляции, чем тот, который был запрошен.</p>
+<h2 id="42-запуск-docker-engine-внутри-sandbox"><a class="anchor" href="#42-запуск-docker-engine-внутри-sandbox" aria-label="Section link">#</a>4.2. Запуск Docker Engine внутри Sandbox</h2><p>Для режима Sysbox необходимо подготовить специализированный образ окружения.</p>
+<p>Образ должен содержать:</p>
+<ul>
+<li>Linux userspace;</li>
+<li>Docker Engine;</li>
+<li>Docker CLI;</li>
+<li>Docker Compose Plugin;</li>
+<li>Git;</li>
+<li>стандартные инструменты разработки;</li>
+<li>необходимые системные утилиты;</li>
+<li>Agent Runtime.</li>
+</ul>
+<p>Docker daemon должен запускаться автоматически при старте Sandbox.</p>
+<p>Предпочтительно использовать штатный механизм запуска Docker Engine, без необходимости вручную выполнять команды старта через агента.</p>
+<p>Возможные варианты:</p>
+<ul>
+<li>отдельный supervisor;</li>
+<li>systemd, если используется соответствующий системный образ;</li>
+<li>штатный entrypoint Docker-in-Docker с корректной интеграцией Agent Runtime.</li>
+</ul>
+<p>Необходимо выбрать один механизм и обеспечить корректный порядок запуска.</p>
+<p>Последовательность:</p>
+<ol>
+<li>Старт внешнего Sandbox.</li>
+<li>Инициализация системной среды.</li>
+<li>Запуск внутреннего Docker daemon.</li>
+<li>Проверка доступности Docker socket.</li>
+<li>Проверка работоспособности Docker Engine.</li>
+<li>Запуск Agent Runtime.</li>
+<li>Перевод Sandbox в состояние <code>ready</code>.</li>
+</ol>
+<p>Агент не должен получать управление средой до готовности Docker Engine.</p>
+<h2 id="43-docker-socket"><a class="anchor" href="#43-docker-socket" aria-label="Section link">#</a>4.3. Docker socket</h2><p>Внутренний Docker socket:</p>
+<pre><code class="language-text">/var/run/docker.sock
+</code></pre>
+<p>должен принадлежать исключительно внутреннему Docker Engine.</p>
+<p>Запрещено:</p>
+<ul>
+<li>монтировать Docker socket хоста;</li>
+<li>предоставлять доступ к host Docker API через TCP;</li>
+<li>использовать host network;</li>
+<li>использовать host PID namespace;</li>
+<li>запускать внешний Sandbox с <code>privileged</code>;</li>
+<li>предоставлять агенту возможность управлять внешним Docker Engine.</li>
+</ul>
+<p>Агенту разрешается полный root-доступ внутри собственной системной среды и полный административный доступ к внутреннему Docker Engine.</p>
+<h1 id="5-файловая-система"><a class="anchor" href="#5-файловая-система" aria-label="Section link">#</a>5. Файловая система</h1><p>Необходимо сохранить существующую модель работы с файлами Kernel.</p>
+<p>В частности, не следует создавать отдельную файловую систему для каждого вложенного контейнера.</p>
+<h2 id="51-workspace"><a class="anchor" href="#51-workspace" aria-label="Section link">#</a>5.1. Workspace</h2><p>Основной workspace агента должен подключаться к внешнему Sandbox тем же способом, что и в стандартном режиме.</p>
+<p>Сохраняются существующие:</p>
+<ul>
+<li>права доступа;</li>
+<li>read-only / read-write режимы;</li>
+<li>правила работы с файлами;</li>
+<li>canonical filesystem;</li>
+<li>механизмы контроля доступа.</li>
+</ul>
+<p>Внутренние Docker-контейнеры могут подключать workspace через bind mounts, используя путь, доступный внутри внешнего Sandbox.</p>
+<p>Необходимо проверить корректность работы bind mounts с текущим механизмом подключения файловой системы.</p>
+<h2 id="52-scratch-storage"><a class="anchor" href="#52-scratch-storage" aria-label="Section link">#</a>5.2. Scratch storage</h2><p>Сохранить существующую семантику <code>/scratch</code>.</p>
+<p>В текущей реализации используются:</p>
+<ul>
+<li>tmpfs;</li>
+<li>параметры rw, exec, nosuid;</li>
+<li>ограничение размера через <code>KERNEL_SANDBOX_SCRATCH_SIZE</code>;</li>
+<li><code>HOME</code> и <code>TMPDIR</code>, направленные в scratch.</li>
+</ul>
+<p>Для Sysbox необходимо определить, где физически располагаются:</p>
+<ul>
+<li><code>/scratch</code>;</li>
+<li><code>/var/lib/docker</code>;</li>
+<li>временные файлы вложенных контейнеров;</li>
+<li>Docker build cache.</li>
+</ul>
+<p>Необходимо исключить ситуацию, когда внутренние Docker volumes или build cache бесконтрольно расходуют диск хоста.</p>
+<p>Внешний Sandbox должен иметь ограничение на объём используемого дискового пространства.</p>
+<p>Внутренние volumes должны находиться в пространстве хранения, принадлежащем конкретной Sandbox.</p>
+<p>Удаление Sandbox должно приводить к удалению всех принадлежащих ей временных Docker-данных.</p>
+<h1 id="6-сетевые-ограничения-и-egress"><a class="anchor" href="#6-сетевые-ограничения-и-egress" aria-label="Section link">#</a>6. Сетевые ограничения и Egress</h1><p>Это один из наиболее важных разделов реализации.</p>
+<p>Основное преимущество выбранной архитектуры — возможность контролировать сетевые соединения на внешней границе Sandbox.</p>
+<h2 id="61-сетевая-архитектура"><a class="anchor" href="#61-сетевая-архитектура" aria-label="Section link">#</a>6.1. Сетевая архитектура</h2><p>Внешний Sandbox должен подключаться к отдельной контролируемой сети Docker.</p>
+<pre><code class="language-text">                Internet
+                   |
+             Egress Gateway
+                   |
+             Host Firewall
+                   |
+             Sandbox veth
+                   |
+          +------------------+
+          | Sysbox Sandbox   |
+          |                  |
+          | Inner Docker     |
+          |                  |
+          |  App / DB / MQ   |
+          |                  |
+          +------------------+
+</code></pre>
+<p>Все сетевые соединения вложенных контейнеров должны проходить через сетевой namespace внешнего Sandbox.</p>
+<p>Внутренний Docker Engine может использовать собственные bridge networks и NAT.</p>
+<p>Это не должно позволять обходить внешнюю сетевую политику.</p>
+<h2 id="62-требования-к-egress"><a class="anchor" href="#62-требования-к-egress" aria-label="Section link">#</a>6.2. Требования к Egress</h2><p>Необходимо сохранить существующую модель сетевого доступа Kernel.</p>
+<p>Для режима Sysbox обязательно обеспечить:</p>
+<ul>
+<li>централизованную фильтрацию исходящего трафика;</li>
+<li>запрет прямого доступа к внутренним корпоративным подсетям;</li>
+<li>запрет доступа к management-интерфейсам инфраструктуры;</li>
+<li>запрет доступа к cloud metadata endpoints;</li>
+<li>контроль IPv4 и IPv6;</li>
+<li>контроль DNS;</li>
+<li>невозможность обхода egress через альтернативные DNS-серверы;</li>
+<li>запрет несанкционированных входящих соединений.</li>
+</ul>
+<p>Политика должна применяться к внешнему Sandbox, а не только к его внутренним контейнерам.</p>
+<p>Необходимо учитывать, что вложенный Docker выполняет NAT, поэтому внешняя инфраструктура может видеть весь трафик вложенных контейнеров как трафик одного Sandbox.</p>
+<h2 id="63-проверка-сетевой-изоляции"><a class="anchor" href="#63-проверка-сетевой-изоляции" aria-label="Section link">#</a>6.3. Проверка сетевой изоляции</h2><p>Добавить интеграционные тесты:</p>
+<ol>
+<li>Доступ к разрешённым внешним адресам.</li>
+<li>Запрет доступа к RFC1918.</li>
+<li>Запрет доступа к link-local.</li>
+<li>Запрет доступа к metadata endpoints.</li>
+<li>Запрет обхода DNS-фильтрации.</li>
+<li>Проверка IPv6.</li>
+<li>Проверка произвольных TCP-соединений.</li>
+<li>Проверка UDP.</li>
+<li>Проверка исходящих соединений из вложенного Docker-контейнера.</li>
+<li>Проверка невозможности обхода политики через Docker Compose.</li>
+</ol>
+<p>Результат каждого теста должен фиксироваться.</p>
+<h1 id="7-ограничения-ресурсов"><a class="anchor" href="#7-ограничения-ресурсов" aria-label="Section link">#</a>7. Ограничения ресурсов</h1><p>Внешний Sandbox должен оставаться единственной точкой применения жёстких ресурсных ограничений.</p>
+<p>Необходимо обеспечить наследование ограничений внешнего cgroup всеми процессами, включая внутренний Docker daemon и вложенные контейнеры.</p>
+<p>Сохраняются существующие настройки:</p>
+<ul>
+<li>CPU;</li>
+<li>RAM;</li>
+<li>PIDs;</li>
+<li>Disk;</li>
+<li>время жизни Sandbox.</li>
+</ul>
+<p>Внутренний Docker Engine не должен иметь возможности вывести процессы за пределы лимитов внешнего Sandbox.</p>
+<p>Если агент самостоятельно указывает в Compose:</p>
+<pre><code class="language-yaml">services:
+  app:
+    deploy:
+      resources:
+        limits:
+          memory: 64G
+</code></pre>
+<p>это не должно позволять фактически потребить больше памяти, чем разрешено внешнему Sandbox.</p>
+<p>Необходимо проверить корректность работы cgroup v2 и вложенных cgroup.</p>
+<p>Отдельно проверить лимиты количества процессов и защиту от fork bomb.</p>
+<h1 id="8-управление-жизненным-циклом"><a class="anchor" href="#8-управление-жизненным-циклом" aria-label="Section link">#</a>8. Управление жизненным циклом</h1><p>Существующие операции Sandbox должны работать одинаково для обоих режимов.</p>
+<h2 id="81-create"><a class="anchor" href="#81-create" aria-label="Section link">#</a>8.1. Create</h2><p>При создании Sandbox:</p>
+<ol>
+<li>Получить <code>runtime_mode</code>.</li>
+<li>Проверить поддержку выбранного режима.</li>
+<li>Выбрать соответствующий runtime.</li>
+<li>Подготовить файловые подключения.</li>
+<li>Подготовить сетевую конфигурацию.</li>
+<li>Применить ресурсные ограничения.</li>
+<li>Запустить Sandbox.</li>
+<li>Для Sysbox дождаться готовности внутреннего Docker Engine.</li>
+<li>Перевести Sandbox в <code>ready</code>.</li>
+</ol>
+<h2 id="82-stop"><a class="anchor" href="#82-stop" aria-label="Section link">#</a>8.2. Stop</h2><p>При остановке Sandbox:</p>
+<ul>
+<li>корректно завершить Agent Runtime;</li>
+<li>остановить внутренний Docker daemon;</li>
+<li>остановить внешний контейнер;</li>
+<li>сохранить предусмотренное конфигурацией состояние.</li>
+</ul>
+<p>Необходимо предусмотреть корректное завершение вложенных контейнеров и обработку зависших процессов.</p>
+<h2 id="83-destroy"><a class="anchor" href="#83-destroy" aria-label="Section link">#</a>8.3. Destroy</h2><p>При уничтожении Sandbox:</p>
+<ul>
+<li>удалить внешний контейнер;</li>
+<li>удалить все принадлежащие ему внутренние Docker-контейнеры;</li>
+<li>удалить внутренние networks;</li>
+<li>удалить внутренние volumes;</li>
+<li>удалить временные образы и build cache;</li>
+<li>удалить временные файлы;</li>
+<li>освободить сетевые ресурсы.</li>
+</ul>
+<p>Нельзя допускать появления осиротевших ресурсов после удаления Sandbox.</p>
+<h2 id="84-restart"><a class="anchor" href="#84-restart" aria-label="Section link">#</a>8.4. Restart</h2><p>После перезапуска Sandbox внутренний Docker Engine должен автоматически восстанавливать свою работоспособность.</p>
+<p>Если сохранение состояния предусмотрено текущей моделью Sandbox, внутренние volumes и данные должны вести себя согласно существующим правилам persistence.</p>
+<h1 id="9-единый-интерфейс-sandbox"><a class="anchor" href="#9-единый-интерфейс-sandbox" aria-label="Section link">#</a>9. Единый интерфейс Sandbox</h1><p>Необходимо сохранить существующие публичные интерфейсы Kernel.</p>
+<p>В частности, операции:</p>
+<ul>
+<li>create;</li>
+<li>exec;</li>
+<li>read;</li>
+<li>write;</li>
+<li>destroy;</li>
+<li>lifecycle management.</li>
+</ul>
+<p>Не должны зависеть от выбранного runtime.</p>
+<p>Внутреннюю реализацию запуска необходимо разделить на два адаптера:</p>
+<pre><code class="language-text">Sandbox Manager
+      |
+      v
+Runtime Adapter
+      |
+      +--------------------+
+      |                    |
+      v                    v
+Standard Runtime       Sysbox Runtime
+      |                    |
+      v                    v
+Docker Container       Sysbox Container
+                           |
+                           v
+                     Inner Docker
+</code></pre>
+<p>Не нужно реализовывать отдельные API для выполнения команд внутри вложенных контейнеров.</p>
+<p>Агент самостоятельно использует Docker CLI из своего shell.</p>
+<h2 id="91-обработка-ошибок"><a class="anchor" href="#91-обработка-ошибок" aria-label="Section link">#</a>9.1. Обработка ошибок</h2><p>Необходимо различать:</p>
+<ul>
+<li>отсутствие Sysbox runtime;</li>
+<li>ошибка создания внешнего контейнера;</li>
+<li>ошибка запуска внутреннего Docker daemon;</li>
+<li>ошибка подключения к Docker socket;</li>
+<li>ошибка проверки готовности;</li>
+<li>нехватка ресурсов;</li>
+<li>ошибка подключения workspace;</li>
+<li>ошибка сетевой конфигурации.</li>
+</ul>
+<p>Ошибки должны быть диагностируемыми, с указанием стадии запуска.</p>
+<h1 id="10-наблюдаемость"><a class="anchor" href="#10-наблюдаемость" aria-label="Section link">#</a>10. Наблюдаемость</h1><p>Добавить в информацию о Sandbox:</p>
+<ul>
+<li>выбранный runtime mode;</li>
+<li>версию Sysbox;</li>
+<li>версию внутреннего Docker Engine;</li>
+<li>версию Docker Compose;</li>
+<li>состояние внутреннего Docker daemon;</li>
+<li>объём занятого дискового пространства;</li>
+<li>количество вложенных контейнеров;</li>
+<li>количество вложенных Docker volumes;</li>
+<li>потребление CPU и RAM.</li>
+</ul>
+<p>Логи внутреннего Docker daemon должны быть доступны для диагностики через Sandbox Manager.</p>
+<p>При этом не нужно автоматически передавать все логи вложенных контейнеров в общий журнал Kernel. Их получение должно оставаться управляемой операцией.</p>
+<h1 id="11-управление-образами"><a class="anchor" href="#11-управление-образами" aria-label="Section link">#</a>11. Управление образами</h1><p>Для Sysbox необходимо подготовить отдельный системный образ.</p>
+<p>Например:</p>
+<pre><code class="language-text">temporality/sandbox-standard:&lt;version&gt;
+temporality/sandbox-sysbox:&lt;version&gt;
+</code></pre>
+<p>Образ Sysbox должен содержать все необходимые компоненты для запуска внутреннего Docker Engine.</p>
+<p>Требования:</p>
+<ul>
+<li>фиксированные версии;</li>
+<li>воспроизводимая сборка;</li>
+<li>возможность обновления;</li>
+<li>контроль digest;</li>
+<li>отсутствие секретов в образах;</li>
+<li>минимальный состав системных пакетов.</li>
+</ul>
+<p>Версии Docker Engine и Compose должны быть согласованы и проверены интеграционными тестами.</p>
+<h1 id="12-миграция-и-обратная-совместимость"><a class="anchor" href="#12-миграция-и-обратная-совместимость" aria-label="Section link">#</a>12. Миграция и обратная совместимость</h1><p>Добавление нового режима не должно менять поведение существующих песочниц.</p>
+<p>Для всех существующих Sandbox:</p>
+<pre><code class="language-typescript">runtime_mode = &quot;standard&quot;;
+</code></pre>
+<p>Если поле отсутствует в старой конфигурации, система должна трактовать его как <code>standard</code>.</p>
+<p>Необходимо обеспечить:</p>
+<ul>
+<li>отсутствие обязательной миграции пользовательских данных;</li>
+<li>сохранение существующих конфигураций;</li>
+<li>сохранение существующих путей workspace;</li>
+<li>сохранение существующих настроек scratch;</li>
+<li>сохранение существующих API;</li>
+<li>отсутствие изменений поведения стандартного Docker Sandbox.</li>
+</ul>
+<p>Автоматически переводить существующие песочницы на Sysbox запрещено.</p>
+<h1 id="13-безопасность"><a class="anchor" href="#13-безопасность" aria-label="Section link">#</a>13. Безопасность</h1><p>Обязательные требования:</p>
+<ol>
+<li>Не использовать <code>privileged</code> для внешнего Sandbox.</li>
+<li>Не монтировать host Docker socket.</li>
+<li>Не предоставлять host network.</li>
+<li>Не предоставлять host PID namespace.</li>
+<li>Не предоставлять прямой доступ к хостовой файловой системе.</li>
+<li>Не предоставлять доступ к внутренним инфраструктурным сервисам.</li>
+<li>Сохранять централизованный egress control.</li>
+<li>Применять внешние cgroup-лимиты.</li>
+<li>Ограничивать объём дисковых ресурсов.</li>
+<li>Обеспечить гарантированную очистку ресурсов после destroy.</li>
+</ol>
+<p>Sysbox не следует рассматривать как полную виртуализацию с отдельным ядром. Все песочницы разделяют ядро хоста.</p>
+<p>Поэтому запуск Sysbox должен быть доступен только на инфраструктуре, специально подготовленной для этого runtime.</p>
+<p>Необходимо фиксировать версию Sysbox и отслеживать обновления безопасности.</p>
+<h1 id="14-тестирование-и-критерии-приёмки"><a class="anchor" href="#14-тестирование-и-критерии-приёмки" aria-label="Section link">#</a>14. Тестирование и критерии приёмки</h1><h2 id="141-функциональные-тесты"><a class="anchor" href="#141-функциональные-тесты" aria-label="Section link">#</a>14.1. Функциональные тесты</h2><ul>
+<li><input disabled="" type="checkbox"> Создание Sandbox в режиме standard.</li>
+<li><input disabled="" type="checkbox"> Создание Sandbox в режиме sysbox.</li>
+<li><input disabled="" type="checkbox"> Отображение режима в настройках.</li>
+<li><input disabled="" type="checkbox"> Корректная работа shell в обоих режимах.</li>
+<li><input disabled="" type="checkbox"> Корректная работа Git.</li>
+<li><input disabled="" type="checkbox"> Чтение и запись файлов.</li>
+<li><input disabled="" type="checkbox"> Корректная работа workspace.</li>
+<li><input disabled="" type="checkbox"> Корректная работа scratch.</li>
+</ul>
+<h2 id="142-docker-compose"><a class="anchor" href="#142-docker-compose" aria-label="Section link">#</a>14.2. Docker Compose</h2><p>Внутри Sysbox Sandbox должно успешно выполняться:</p>
+<pre><code class="language-bash">docker version
+docker compose version
+
+docker network create test-network
+
+docker compose up -d
+
+docker compose ps
+
+docker compose logs
+
+docker exec &lt;container&gt; sh
+
+docker compose down
+</code></pre>
+<p>Проверить полноценный стенд:</p>
+<pre><code class="language-yaml">services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: test
+    ports:
+      - &quot;5432:5432&quot;
+
+  redis:
+    image: redis:7
+
+  app:
+    image: nginx:alpine
+    ports:
+      - &quot;8080:80&quot;
+    depends_on:
+      - postgres
+      - redis
+</code></pre>
+<p>Агент должен иметь возможность самостоятельно создать этот файл, запустить стенд, проверить взаимодействие сервисов, посмотреть логи и уничтожить окружение.</p>
+<h2 id="143-изоляция"><a class="anchor" href="#143-изоляция" aria-label="Section link">#</a>14.3. Изоляция</h2><ul>
+<li><input disabled="" type="checkbox"> Вложенный Docker не управляет внешним Docker Engine.</li>
+<li><input disabled="" type="checkbox"> Невозможно получить host Docker socket.</li>
+<li><input disabled="" type="checkbox"> Невозможно использовать host network.</li>
+<li><input disabled="" type="checkbox"> Невозможно получить доступ к корпоративным подсетям.</li>
+<li><input disabled="" type="checkbox"> Невозможно обойти egress.</li>
+<li><input disabled="" type="checkbox"> Невозможно выйти за CPU/RAM/PID-лимиты.</li>
+<li><input disabled="" type="checkbox"> Удаление Sandbox удаляет все вложенные ресурсы.</li>
+</ul>
+<h2 id="144-надёжность"><a class="anchor" href="#144-надёжность" aria-label="Section link">#</a>14.4. Надёжность</h2><ul>
+<li><input disabled="" type="checkbox"> Восстановление после аварийного завершения внутреннего Docker daemon.</li>
+<li><input disabled="" type="checkbox"> Корректный restart Sandbox.</li>
+<li><input disabled="" type="checkbox"> Обработка некорректного Compose-файла.</li>
+<li><input disabled="" type="checkbox"> Обработка зависшего контейнера.</li>
+<li><input disabled="" type="checkbox"> Обработка исчерпания диска.</li>
+<li><input disabled="" type="checkbox"> Обработка отсутствующего Sysbox runtime.</li>
+<li><input disabled="" type="checkbox"> Отсутствие осиротевших контейнеров и volumes.</li>
+</ul>
+<h1 id="15-этапы-реализации"><a class="anchor" href="#15-этапы-реализации" aria-label="Section link">#</a>15. Этапы реализации</h1><p><strong>Этап 1. Исследование и PoC</strong></p>
+<ul>
+<li>Установка Sysbox на тестовый сервер.</li>
+<li>Подготовка системного образа.</li>
+<li>Запуск внутреннего Docker daemon.</li>
+<li>Проверка Docker Compose.</li>
+<li>Проверка подключения workspace.</li>
+<li>Проверка egress.</li>
+<li>Проверка cgroup v2.</li>
+<li>Проверка удаления вложенных ресурсов.</li>
+</ul>
+<p>Результат: подтверждённая работоспособность архитектуры.</p>
+<p><strong>Этап 2. Runtime Adapter</strong></p>
+<ul>
+<li>Реализация <code>Sysbox Runtime</code>.</li>
+<li>Интеграция с существующим Sandbox Manager.</li>
+<li>Проверка доступности runtime.</li>
+<li>Реализация readiness check.</li>
+<li>Реализация lifecycle.</li>
+</ul>
+<p>Результат: создание и эксплуатация Sysbox Sandbox через существующий API.</p>
+<p><strong>Этап 3. Настройки и UI</strong></p>
+<ul>
+<li>Добавление <code>runtime_mode</code>.</li>
+<li>Добавление выбора режима при создании.</li>
+<li>Отображение режима в настройках.</li>
+<li>Реализация пересоздания при смене режима.</li>
+</ul>
+<p>Результат: пользовательское управление режимом исполнения.</p>
+<p><strong>Этап 4. Безопасность и ресурсы</strong></p>
+<ul>
+<li>Настройка сетевой изоляции.</li>
+<li>Интеграция с egress.</li>
+<li>Проверка IPv4/IPv6.</li>
+<li>Проверка cgroups.</li>
+<li>Проверка дисковых квот.</li>
+<li>Проверка cleanup.</li>
+</ul>
+<p>Результат: готовность к эксплуатации на выделенной инфраструктуре.</p>
+<p><strong>Этап 5. Production readiness</strong></p>
+<ul>
+<li>Мониторинг.</li>
+<li>Диагностика.</li>
+<li>Обновление образов.</li>
+<li>Документирование эксплуатации.</li>
+<li>Интеграционные и нагрузочные тесты.</li>
+</ul>
+<h1 id="16-что-не-входит-в-задачу"><a class="anchor" href="#16-что-не-входит-в-задачу" aria-label="Section link">#</a>16. Что не входит в задачу</h1><p>На данном этапе не требуется:</p>
+<ul>
+<li>замена существующего Sandbox Provider;</li>
+<li>внедрение Kubernetes;</li>
+<li>внедрение Firecracker;</li>
+<li>создание отдельной модели прав агентов;</li>
+<li>изменение canonical filesystem;</li>
+<li>изменение модели работы с артефактами;</li>
+<li>предоставление отдельного Docker API через Kernel;</li>
+<li>реализация отдельной системы управления Docker Compose;</li>
+<li>автоматическое переключение между runtime при ошибках.</li>
+</ul>
+<h1 id="17-итоговый-результат"><a class="anchor" href="#17-итоговый-результат" aria-label="Section link">#</a>17. Итоговый результат</h1><p>После реализации пользователь должен иметь возможность выбрать способ исполнения каждой песочницы:</p>
+<table>
+<thead>
+<tr>
+<th>Возможность</th>
+<th>Standard</th>
+<th>Sysbox</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Shell</td>
+<td>Да</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Git</td>
+<td>Да</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Компиляция</td>
+<td>Да</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Запуск приложений</td>
+<td>Да</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Docker CLI</td>
+<td>Нет собственного daemon</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Docker Compose</td>
+<td>Нет собственного daemon</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Вложенные контейнеры</td>
+<td>Нет</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Собственные Docker networks</td>
+<td>Нет</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Собственные Docker volumes</td>
+<td>Нет</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Собственный Docker Engine</td>
+<td>Нет</td>
+<td>Да</td>
+</tr>
+<tr>
+<td>Egress control</td>
+<td>Существующий</td>
+<td>Централизованный</td>
+</tr>
+<tr>
+<td>Изоляция ресурсов</td>
+<td>Docker</td>
+<td>Внешний Docker + Sysbox</td>
+</tr>
+</tbody></table>
+<p><strong>Главное требование:</strong> Sysbox должен быть прозрачным для Agent Kernel. Для агента это просто более функциональная Sandbox, в которой доступен полноценный Docker. Все существующие механизмы управления, безопасности, файловой системы и жизненного цикла остаются едиными.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="supervisor-model.html"><small>← Назад</small><strong>Модель-супервайзер: роль, кейсы и метрики человеческого фактора</strong></a>
+    <a class="pager-next" href="system-dashboard.html"><small>Далее →</small><strong>Дашборд здоровья системы (System Dashboard)</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

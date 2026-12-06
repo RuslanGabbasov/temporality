@@ -214,6 +214,11 @@ export interface SandboxDraft {
   rationale?: string
 }
 
+/** Execution mode of a sandbox (docs/sysbox-sandbox.md §3.1): the plain
+ *  Docker isolation vs the Sysbox sandbox carrying its own nested Docker
+ *  Engine. Optional on the wire: an absent field means 'standard'. */
+export type SandboxRuntimeMode = 'standard' | 'sysbox'
+
 export interface SandboxProfile {
   id: string
   name: string
@@ -237,6 +242,9 @@ export interface SandboxProfile {
   /** Host docker daemon socket is mounted into the sandbox (DooD). Custom
    *  profiles only; grants the agent host-root-equivalent access. */
   docker_socket?: boolean
+  /** Execution mode (docs/sysbox-sandbox.md §3.1): 'sysbox' gives the sandbox
+   *  its own nested Docker Engine; absent defaults to 'standard'. */
+  runtime_mode?: SandboxRuntimeMode
   builtin: boolean
   available?: boolean
   created_at: string

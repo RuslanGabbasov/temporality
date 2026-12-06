@@ -149,8 +149,8 @@ func RegisterSandboxProfileRoutes(mux *http.ServeMux, gate *controlplane.Gate, w
 			return
 		}
 		actor := requestSubject(r)
-		_ = ws.RecordAccessAudit(r.Context(), actor, workspace.AuditSandboxProfileCreated, "sandbox_profile", p.ID, map[string]any{"image": p.Image})
-		emitSandboxProfileEvent(r.Context(), events, "sandbox.profile.created", p.ID, map[string]any{"profile": p.ID, "by": actor, "image": p.Image})
+		_ = ws.RecordAccessAudit(r.Context(), actor, workspace.AuditSandboxProfileCreated, "sandbox_profile", p.ID, map[string]any{"image": p.Image, "runtime_mode": p.RuntimeMode})
+		emitSandboxProfileEvent(r.Context(), events, "sandbox.profile.created", p.ID, map[string]any{"profile": p.ID, "by": actor, "image": p.Image, "runtime_mode": p.RuntimeMode})
 		writeJSON(w, 201, p)
 	})
 
@@ -169,8 +169,11 @@ func RegisterSandboxProfileRoutes(mux *http.ServeMux, gate *controlplane.Gate, w
 			return
 		}
 		actor := requestSubject(r)
-		_ = ws.RecordAccessAudit(r.Context(), actor, workspace.AuditSandboxProfileUpdated, "sandbox_profile", p.ID, map[string]any{"image": p.Image, "memory": p.Memory, "cpus": p.CPUs})
-		emitSandboxProfileEvent(r.Context(), events, "sandbox.profile.updated", p.ID, map[string]any{"profile": p.ID, "by": actor, "image": p.Image, "memory": p.Memory, "cpus": p.CPUs})
+		// The audit shows the canonical mode ("" is "standard", docs/sysbox-
+		// sandbox.md §12) — what actually landed, not the raw request form.
+		runtimeMode, _ := sandbox.ParseRuntimeMode(p.RuntimeMode)
+		_ = ws.RecordAccessAudit(r.Context(), actor, workspace.AuditSandboxProfileUpdated, "sandbox_profile", p.ID, map[string]any{"image": p.Image, "memory": p.Memory, "cpus": p.CPUs, "runtime_mode": runtimeMode.String()})
+		emitSandboxProfileEvent(r.Context(), events, "sandbox.profile.updated", p.ID, map[string]any{"profile": p.ID, "by": actor, "image": p.Image, "memory": p.Memory, "cpus": p.CPUs, "runtime_mode": runtimeMode.String()})
 		// Respond with the stored row: a builtin PUT carries only resource
 		// overrides, the merged identity lives in the store.
 		updated, err := ws.GetSandboxProfile(r.Context(), p.ID)
@@ -204,9 +207,22 @@ func RegisterSandboxProfileRoutes(mux *http.ServeMux, gate *controlplane.Gate, w
 			Base               string   `json:"base"`
 			Packages           []string `json:"packages"`
 			DockerfileOverride string   `json:"dockerfile_override"`
+			// RuntimeMode (docs/sysbox-sandbox.md §3.1) rides along so the
+			// preview shows the recipe a mode-aware build would actually run.
+			RuntimeMode string `json:"runtime_mode"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, 400, err)
+			return
+		}
+		// Runtime mode (docs/sysbox-sandbox.md §3.1): parsed fail-closed at the
+		// boundary — an unknown value is a 422, never a silent fallback to the
+		// standard contour. It travels into the definition so the preview shows
+		// the recipe a mode-aware build would actually run (a sysbox build
+		// renders the nested-Docker template, §4.2).
+		mode, err := sandbox.ParseRuntimeMode(req.RuntimeMode)
+		if err != nil {
+			writeError(w, 422, err)
 			return
 		}
 		// The composed recipe without touching Docker: the layer-builder UI
@@ -219,7 +235,7 @@ func RegisterSandboxProfileRoutes(mux *http.ServeMux, gate *controlplane.Gate, w
 				writeError(w, 422, errors.New("dockerfile_override excludes base and packages — preview one recipe source at a time"))
 				return
 			}
-			def, err := sandbox.OverrideDefinition("preview", req.DockerfileOverride)
+			def, err := sandbox.OverrideDefinition("preview", req.DockerfileOverride, mode)
 			if err != nil {
 				writeError(w, 422, err)
 				return
@@ -227,7 +243,7 @@ func RegisterSandboxProfileRoutes(mux *http.ServeMux, gate *controlplane.Gate, w
 			writeJSON(w, 200, map[string]any{"dockerfile": def.Dockerfile})
 			return
 		}
-		def, err := sandbox.CustomDefinition("preview", req.Base, req.Packages)
+		def, err := sandbox.CustomDefinition("preview", req.Base, req.Packages, mode)
 		if err != nil {
 			writeError(w, 422, err)
 			return
@@ -298,16 +314,25 @@ func RegisterSandboxProfileRoutes(mux *http.ServeMux, gate *controlplane.Gate, w
 				writeError(w, 409, fmt.Errorf("profile %q has no build recipe; set its image reference directly", id))
 				return
 			}
+			// Runtime mode (docs/sysbox-sandbox.md §3.1) rides into the build
+			// definition: the constructors parse it fail-closed (a 422 on junk,
+			// no silent fallback) and a sysbox definition renders the nested-
+			// Docker template (§4.2) — a standard build must not.
+			mode, err := sandbox.ParseRuntimeMode(profile.RuntimeMode)
+			if err != nil {
+				writeError(w, 422, err)
+				return
+			}
 			if strings.TrimSpace(profile.DockerfileOverride) != "" {
 				// Operator recipe (D1): the exact stored text, same strict
 				// validation, same tag convention as composed recipes.
-				def, err = sandbox.OverrideDefinition(profile.ID, profile.DockerfileOverride)
+				def, err = sandbox.OverrideDefinition(profile.ID, profile.DockerfileOverride, mode)
 				if err != nil {
 					writeError(w, 422, err)
 					return
 				}
 			} else {
-				def, err = sandbox.CustomDefinition(profile.ID, profile.Base, profile.Packages)
+				def, err = sandbox.CustomDefinition(profile.ID, profile.Base, profile.Packages, mode)
 				if err != nil {
 					writeError(w, 422, err)
 					return

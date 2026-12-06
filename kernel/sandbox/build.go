@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -40,6 +41,117 @@ RUN apk add --no-cache git openssh-client ca-certificates curl jq bash python3 r
 // BuildImageTag is the tag the runtime build lands on before pinning.
 const BuildImageTag = "temporality-sandbox:latest"
 
+// SysboxImageTag is the tag the sysbox sandbox image lands on before pinning
+// (docs/sysbox-sandbox.md §11) — the same temporality-sandbox-* convention as
+// the standard and profile tags.
+const SysboxImageTag = "temporality-sandbox-sysbox:latest"
+
+// sysboxEntrypointScript is the source of truth of the sysbox image
+// entrypoint: the inner-engine boot sequence of a system container
+// (docs/sysbox-sandbox.md §4.2). sandbox/sysbox-entrypoint.sh mirrors this
+// constant and the image embeds it as base64 — a sync test keeps the file, the
+// constant and the decoded payload byte-identical.
+//
+// The order is fixed and total (§4.2): prepare the writable trees, start the
+// inner Docker Engine, wait until it answers, and only then exec the payload —
+// the agent must never get control of a system whose engine is still booting.
+// A fatal startup problem exits non-zero with a diagnostic; the container dies
+// and the outer layer surfaces `docker logs` instead of exec'ing into a broken
+// system.
+const sysboxEntrypointScript = `#!/bin/sh
+# temporality-sysbox-init — the entrypoint of the sysbox sandbox image
+# (docs/sysbox-sandbox.md §4.2). One mechanism, one fixed order:
+#
+#   1. prepare /run, /var/lib/docker and /var/lib/containerd;
+#   2. start the inner Docker Engine (dockerd) in the background;
+#   3. wait until the unix socket answers 'docker info' (60s budget);
+#   4. exec the payload — the one-shot command, or 'sleep infinity' for a
+#      keep-alive run container.
+#
+# This file mirrors the embedded Go constant sysboxEntrypointScript
+# (kernel/sandbox/build.go); the image embeds the same script as base64 so a
+# stdin-only build needs no build context. A sync test keeps all three copies
+# identical.
+set -eu
+
+DATA_ROOT=/var/lib/docker
+CONTAINERD_ROOT=/var/lib/containerd
+SOCKET=/var/run/docker.sock
+READY_BUDGET=60
+
+# 1. The outer container runs with a read-only rootfs: only these mounts are
+# writable. The daemon's socket and pid files live in /run (tmpfs), and both
+# engine state trees live in storage owned by this sandbox (§5.2) — nested
+# volumes, images and build cache die with the sandbox, never on the host.
+mkdir -p /run /var/run "$DATA_ROOT" "$CONTAINERD_ROOT"
+
+# 2. The engine: a plain unix socket, no TLS (§4.3), the graph under the
+# bind-mounted data root. Its stdout/stderr stay attached so 'docker logs'
+# carries the daemon's own diagnostics (§10).
+dockerd --host="unix://$SOCKET" --data-root="$DATA_ROOT" &
+daemon_pid=$!
+
+# 3. Readiness gate: poll the engine itself (never the socket file alone — the
+# file appears before the daemon can serve). A dead dockerd fails fast instead
+# of waiting out the budget.
+deadline=$(( $(date +%s) + READY_BUDGET ))
+until docker info >/dev/null 2>&1; do
+	if ! kill -0 "$daemon_pid" 2>/dev/null; then
+		echo "temporality-sysbox-init: dockerd exited before the engine became ready" >&2
+		echo "temporality-sysbox-init: the daemon output above carries the reason" >&2
+		exit 1
+	fi
+	if [ "$(date +%s)" -ge "$deadline" ]; then
+		echo "temporality-sysbox-init: inner Docker Engine failed to become ready within ${READY_BUDGET}s" >&2
+		echo "temporality-sysbox-init: the daemon output above carries the reason" >&2
+		exit 1
+	fi
+	sleep 1
+done
+
+# 4. Hand over: the payload becomes the main process and dies with the
+# container. The default keeps a keep-alive container open when the caller
+# passed no command.
+[ "$#" -gt 0 ] || set -- sleep infinity
+exec "$@"
+`
+
+// SysboxDockerfile is the embedded build recipe of the sysbox sandbox image
+// (docs/sysbox-sandbox.md §11). It is generated deterministically from
+// sysboxEntrypointScript — the base64 payload IS the entrypoint — and mirrored
+// byte-for-byte by sandbox/Dockerfile.sysbox (the sync test fails on drift).
+// The kernel image does not carry the sandbox/ directory in its build context,
+// so the entrypoint cannot travel as a file: it is embedded inline and the
+// recipe builds from stdin with no build context at all.
+var SysboxDockerfile = sysboxDockerfile(sysboxEntrypointScript)
+
+func sysboxDockerfile(entrypoint string) string {
+	return `FROM alpine:3.21
+# Sysbox sandbox image (docs/sysbox-sandbox.md §4.2, §11): a system container
+# with its own inner Docker Engine. The base is a pinned alpine release — its
+# frozen package repository fixes the engine/CLI/Compose versions, so rebuilds
+# stay reproducible until the pin moves.
+# docker: dockerd + docker CLI + containerd for the inner engine;
+# docker-cli-compose: the Compose plugin the agent drives its stacks with;
+# the rest is the shared CLI layer of every sandbox image, in parity with
+# sandbox/Dockerfile and EmbeddedDockerfile (git/curl/jq/bash/python3/ripgrep
+# plus the archive pair agents reach for).
+RUN apk add --no-cache docker docker-cli-compose git openssh-client ca-certificates curl jq bash python3 ripgrep unzip tar
+# The daemon writes its socket to /var/run/docker.sock (§4.3) while the only
+# writable runtime dir is the /run tmpfs — pin the symlink at build time so the
+# socket path resolves onto it; both engine state trees pre-exist so the
+# read-only rootfs never blocks their bind mounts (§5.2).
+RUN mkdir -p /var/lib/docker /var/lib/containerd && rm -rf /var/run && ln -s /run /var/run
+# The entrypoint (the inner-engine boot sequence) is embedded as base64: the
+# kernel builds this recipe from stdin with no build context (BuildDefinition),
+# so COPY cannot reach a sibling file. sandbox/sysbox-entrypoint.sh mirrors the
+# embedded script; a sync test keeps script, constant and base64 identical.
+RUN echo '` + base64.StdEncoding.EncodeToString([]byte(entrypoint)) + `' | base64 -d > /usr/local/bin/temporality-sysbox-init && chmod +x /usr/local/bin/temporality-sysbox-init
+ENTRYPOINT ["/usr/local/bin/temporality-sysbox-init"]
+CMD ["sleep", "infinity"]
+`
+}
+
 // ProfileDefinition is the build recipe of one builtin sandbox profile
 // (docs/sandbox-profiles.md §5). Dockerfiles live in code — the kernel image
 // does not carry the sandbox/ directory in its build context.
@@ -47,6 +159,10 @@ type ProfileDefinition struct {
 	Profile    string
 	Tag        string
 	Dockerfile string
+	// RuntimeMode names the runtime contour the recipe serves
+	// (docs/sysbox-sandbox.md §2): empty/standard is the classic sandbox image,
+	// sysbox renders the nested-Docker template. Default standard.
+	RuntimeMode RuntimeMode
 }
 
 // ProfileDefinitions maps builtin profile ids to their build recipes. The
@@ -177,40 +293,81 @@ func packageManagerMismatch(base, name string) (string, bool) {
 // CustomDefinition composes the build recipe for a custom profile: the base
 // recipe plus one extra package-install layer using the base distro's package
 // manager. profileID names the local tag so rebuilds overwrite in place.
-func CustomDefinition(profileID, base string, packages []string) (ProfileDefinition, error) {
+//
+// mode is optional and defaults to standard (docs/sysbox-sandbox.md §2):
+// RuntimeSysbox renders the sysbox template instead of the base recipe — the
+// base argument is IGNORED then, the sysbox contour always composes on the
+// sysbox base, and its packages install with apk like every alpine base.
+func CustomDefinition(profileID, base string, packages []string, modes ...RuntimeMode) (ProfileDefinition, error) {
+	mode := RuntimeStandard
+	if len(modes) > 0 {
+		mode = modes[0]
+	}
+	resolved, err := ParseRuntimeMode(string(mode))
+	if err != nil {
+		return ProfileDefinition{}, err
+	}
 	if !sandboxProfileIDPattern.MatchString(profileID) {
 		return ProfileDefinition{}, fmt.Errorf("profile id %q does not match %s", profileID, sandboxProfileIDPattern.String())
+	}
+	if len(packages) > maxRecipePackages {
+		return ProfileDefinition{}, fmt.Errorf("too many packages: %d > %d", len(packages), maxRecipePackages)
+	}
+	if resolved == RuntimeSysbox {
+		if err := validateRecipePackages("sysbox", "", packages); err != nil {
+			return ProfileDefinition{}, err
+		}
+		dockerfile := SysboxDockerfile
+		if len(packages) > 0 {
+			dockerfile += "\n# Extra packages requested by the custom profile.\n" + packageInstallLine("sysbox", packages)
+		}
+		return ProfileDefinition{
+			Profile:     profileID,
+			Tag:         "temporality-sandbox-" + profileID + ":latest",
+			Dockerfile:  dockerfile,
+			RuntimeMode: resolved,
+		}, nil
 	}
 	baseDef, ok := BaseDefinition(base)
 	if !ok {
 		return ProfileDefinition{}, fmt.Errorf("unknown sandbox base %q", base)
 	}
-	if len(packages) > maxRecipePackages {
-		return ProfileDefinition{}, fmt.Errorf("too many packages: %d > %d", len(packages), maxRecipePackages)
-	}
-	for _, name := range packages {
-		if len(name) > 64 || !ValidPackageName(name) {
-			return ProfileDefinition{}, fmt.Errorf("package name %q is not a valid apk/apt package", name)
-		}
-		if fix, mismatch := packageManagerMismatch(base, name); mismatch {
-			distro, manager := "alpine", "apk"
-			wrong := "Debian (apt)"
-			if base == "browser-e2e" {
-				distro, manager = "debian", "apt"
-				wrong = "alpine (apk)"
-			}
-			return ProfileDefinition{}, fmt.Errorf("package %q is an %s name and does not exist in %s repositories; the %q base installs with %s — use %q instead", name, wrong, distro, base, manager, fix)
-		}
+	if err := validateRecipePackages(base, base, packages); err != nil {
+		return ProfileDefinition{}, err
 	}
 	dockerfile := baseDef.Dockerfile
 	if len(packages) > 0 {
 		dockerfile += "\n# Extra packages requested by the custom profile.\n" + packageInstallLine(base, packages)
 	}
 	return ProfileDefinition{
-		Profile:    profileID,
-		Tag:        "temporality-sandbox-" + profileID + ":latest",
-		Dockerfile: dockerfile,
+		Profile:     profileID,
+		Tag:         "temporality-sandbox-" + profileID + ":latest",
+		Dockerfile:  dockerfile,
+		RuntimeMode: resolved,
 	}, nil
+}
+
+// validateRecipePackages checks the extra package list before it reaches a
+// recipe's RUN line. baseLabel names the base in error messages;
+// mismatchBase selects the distro whose names are expected — the sysbox base
+// is alpine regardless of what the caller passed, because the base argument is
+// ignored for the sysbox contour.
+func validateRecipePackages(baseLabel, mismatchBase string, packages []string) error {
+	for _, name := range packages {
+		if len(name) > 64 || !ValidPackageName(name) {
+			return fmt.Errorf("package name %q is not a valid apk/apt package", name)
+		}
+		if fix, mismatch := packageManagerMismatch(mismatchBase, name); mismatch {
+			distro, manager := "alpine", "apk"
+			wrong := "Debian (apt)"
+			if mismatchBase == "browser-e2e" {
+				distro, manager = "debian", "apt"
+				wrong = "alpine (apk)"
+			}
+			return fmt.Errorf("package %q is an %s name and does not exist in %s repositories; the %q base installs with %s — use %q instead", name, wrong, distro, baseLabel, manager, fix)
+		}
+	}
+	return nil
 }
 
 // packageInstallLine renders the RUN layer for extra packages. The package
@@ -460,13 +617,37 @@ func BuildEmbedded(ctx context.Context, binary string) (string, error) {
 	return BuildDefinition(ctx, binary, ProfileDefinition{Profile: "base", Tag: BuildImageTag, Dockerfile: EmbeddedDockerfile})
 }
 
+// SysboxDefinition is the build recipe of the sysbox sandbox image: the
+// nested-Docker system container of docs/sysbox-sandbox.md §4.2. Kept out of
+// the profile catalog on purpose — it serves the runtime mode, not a user
+// profile.
+func SysboxDefinition() ProfileDefinition {
+	return ProfileDefinition{Profile: "sysbox", Tag: SysboxImageTag, Dockerfile: SysboxDockerfile, RuntimeMode: RuntimeSysbox}
+}
+
+// BuildSysbox builds the sysbox sandbox image with the local Docker daemon and
+// returns its digest-pinned reference (temporality-sandbox-sysbox@sha256:…)
+// — same stdin-only context, pinning and verification contract as
+// BuildEmbedded. The verify probe overrides the entrypoint off (--entrypoint
+// true), so probing never boots an inner dockerd.
+func BuildSysbox(ctx context.Context, binary string) (string, error) {
+	return BuildDefinition(ctx, binary, SysboxDefinition())
+}
+
 // BuildDefinition builds one profile recipe: same preflight, stdin-only
 // context, digest pinning and --pull=never verification as the base build.
 // Every output line feeds the package-level progress registry (the status
-// endpoint renders it while the build runs).
+// endpoint renders it while the build runs). An operator dockerfile_override
+// travels verbatim — the recipe source is whoever composed it (base+packages
+// render, or the operator's own text).
 func BuildDefinition(ctx context.Context, binary string, def ProfileDefinition) (string, error) {
 	if strings.TrimSpace(def.Dockerfile) == "" || strings.TrimSpace(def.Tag) == "" {
 		return "", fmt.Errorf("sandbox profile definition is incomplete")
+	}
+	// Fail closed on an unknown runtime mode instead of building a recipe whose
+	// contour nobody can reason about (docs/sysbox-sandbox.md §4.1).
+	if _, err := ParseRuntimeMode(string(def.RuntimeMode)); err != nil {
+		return "", err
 	}
 	if err := PreflightSocket(ctx, binary); err != nil {
 		return "", err

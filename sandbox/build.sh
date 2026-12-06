@@ -11,9 +11,30 @@
 #
 # It also recreates the agent-kernel container when compose is up, because the
 # image reference is passed to it through the environment.
+#
+# The sysbox image (a system container with its own inner Docker Engine,
+# docs/sysbox-sandbox.md §4.2) builds with:
+#
+#   ./sandbox/build.sh sysbox
+#
+# Its recipe is sandbox/Dockerfile.sysbox, kept in lockstep with the embedded
+# Go copy (kernel/sandbox.SysboxDockerfile) by a sync test.
 set -eu
 
 cd "$(dirname "$0")/.."
+
+if [ "${1:-}" = "sysbox" ]; then
+	TAG=temporality-sandbox-sysbox:latest
+	docker build -t "$TAG" -f sandbox/Dockerfile.sysbox sandbox/
+	DIGEST="$(docker image inspect --format '{{.Id}}' "$TAG")"
+	REF="temporality-sandbox-sysbox@${DIGEST}"
+	# Prove the digest reference resolves in the local store (--pull=never is
+	# exactly how the kernel will run it). The entrypoint is overridden off on
+	# purpose: the real one boots an inner dockerd and must never run on a probe.
+	docker run --rm --pull=never --entrypoint true "$REF"
+	echo "pinned ${REF}"
+	exit 0
+fi
 
 TAG=temporality-sandbox:latest
 docker build -t "$TAG" sandbox/

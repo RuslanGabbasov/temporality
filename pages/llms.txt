@@ -123,6 +123,7 @@ Documentation is available in Russian and English; every link below points at th
 - [Управление секретами агентов (Secrets Management)](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/secrets-management.md)
 - [Подписки Claude Code и Codex как провайдеры моделей](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/subscription-providers-claude-codex.md)
 - [Модель-супервайзер: роль, кейсы и метрики человеческого фактора](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/supervisor-model.md)
+- [ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/sysbox-sandbox.md)
 - [Дашборд здоровья системы (System Dashboard)](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/system-dashboard.md)
 - [Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/temporality-agent-collaboration-implementation.md)
 - [ТЗ: межагентное взаимодействие и обнаружение участников Saga](https://raw.githubusercontent.com/RuslanGabbasov/temporality/main/docs/temporality-agent-collaboration-spec.md)

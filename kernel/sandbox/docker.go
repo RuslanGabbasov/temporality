@@ -139,8 +139,15 @@ type Request struct {
 	// DockerSocket mounts the host daemon socket into the sandbox
 	// (Docker-out-of-Docker, docs/sandbox-profiles.md §5.3). Opt-in per
 	// custom profile: the socket is host-root-equivalent, so only profiles an
-	// operator explicitly flagged get it.
+	// operator explicitly flagged get it. Forbidden in RuntimeSysbox mode —
+	// the inner engine owns /var/run/docker.sock exclusively (§4.3).
 	DockerSocket bool
+	// RuntimeMode selects the outer container's OCI runtime contour
+	// (docs/sysbox-sandbox.md §2): ""/standard is the classic Docker
+	// container, sysbox launches a system container with an inner Docker
+	// Engine. Part of the container fingerprint — switching modes must retire
+	// the reused container (§3.2, recreation on mode change).
+	RuntimeMode RuntimeMode
 	// Filesystem is the run's frozen filesystem policy (docs/filesystem-
 	// policy.md §5.3): when it restricts anything, every command runs under
 	// the landlock launcher with the compiled ruleset — one policy, one
@@ -473,6 +480,25 @@ func (d *Docker) Execute(parent context.Context, request Request) (result Result
 	if d == nil {
 		return Result{}, errors.New("sandbox is not configured")
 	}
+	// Fail-closed runtime contour checks (docs/sysbox-sandbox.md §4): an
+	// unknown mode is a refusal, never a silent downgrade; the host docker
+	// socket is forbidden where the sandbox owns its socket exclusively (§4.3);
+	// and a sysbox run is refused outright when the host cannot serve the
+	// sysbox-runc runtime — automatic fallback to standard is forbidden (§4.1),
+	// the agent must never get a different capability or isolation level than
+	// the one that was requested.
+	mode, err := ParseRuntimeMode(string(request.RuntimeMode))
+	if err != nil {
+		return Result{}, err
+	}
+	if mode == RuntimeSysbox && request.DockerSocket {
+		return Result{}, ErrHostSocketForbidden
+	}
+	if mode == RuntimeSysbox {
+		if err := d.RuntimeReady(parent, mode); err != nil {
+			return Result{}, err
+		}
+	}
 	if err := validateCommand(request.Command); err != nil {
 		return Result{}, err
 	}
@@ -543,12 +569,28 @@ func (d *Docker) executeOneShot(parent context.Context, request Request, workspa
 		return Result{}, err
 	}
 	args := d.arguments(workspace, request, name, socketArgs)
+	if request.RuntimeMode == RuntimeSysbox {
+		// Pre-create the inner-engine storage the flags above bind-mount: docker
+		// would create the sources root-owned otherwise (same discipline as the
+		// scratch dir in createRunContainer).
+		graph, containerd := d.sysboxEngineDirs(request, name)
+		for _, dir := range []string{graph, containerd} {
+			if err := os.MkdirAll(dir, 0o777); err != nil {
+				return Result{}, fmt.Errorf("sysbox engine directory: %w", err)
+			}
+		}
+	}
 	if err := d.ensureNetwork(network); err != nil {
 		return Result{}, err
 	}
 	defer func() {
 		if cleanupErr := d.removeContainer(name); cleanupErr != nil {
 			runErr = errors.Join(runErr, cleanupErr)
+		}
+		if request.RuntimeMode == RuntimeSysbox {
+			// §5.2: the one-shot inner-engine tree is throwaway — its volumes,
+			// images and build cache die with the run, never linger on the host.
+			_ = os.RemoveAll(d.sysboxEngineBase(request, name))
 		}
 	}()
 	started := time.Now()
@@ -746,6 +788,16 @@ func (d *Docker) createRunContainer(ctx context.Context, request Request, worksp
 	if err != nil {
 		return nil, err
 	}
+	if request.RuntimeMode == RuntimeSysbox {
+		// The bind-mounted inner-engine storage must pre-exist — same discipline
+		// as the scratch dir above (§5.2).
+		graph, containerd := d.sysboxEngineDirs(request, name)
+		for _, dir := range []string{graph, containerd} {
+			if err := os.MkdirAll(dir, 0o777); err != nil {
+				return nil, fmt.Errorf("sysbox engine directory: %w", err)
+			}
+		}
+	}
 	var output limitedBuffer
 	cmd := exec.CommandContext(ctx, d.Binary, d.keepAliveArgs(workspace, request, name, socketArgs)...)
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -760,9 +812,86 @@ func (d *Docker) createRunContainer(ctx context.Context, request Request, worksp
 		}
 		return nil, fmt.Errorf("create sandbox container: %w: %s", err, strings.TrimSpace(output.String()))
 	}
+	if request.RuntimeMode == RuntimeSysbox {
+		// §8.1.8: the agent must not get a system container whose inner Docker
+		// Engine is still booting — commands would exec into a world with no
+		// docker socket. Poll the engine through the container until it answers;
+		// a timeout tears the container down and fails the command with the
+		// daemon's own log tail. One-shot runs need no gate: the image entrypoint
+		// execs the command only after the engine is up.
+		if err := d.waitInnerEngine(ctx, name, timeout); err != nil {
+			_ = d.removeContainer(name)
+			return nil, err
+		}
+	}
 	rc := &runContainer{key: request.ScratchKey, name: name, fingerprint: d.containerFingerprint(workspace, request), lastUsed: time.Now(), busy: 1}
 	d.storeRun(rc)
 	return rc, nil
+}
+
+const (
+	// defaultSysboxReadyTimeout bounds the inner Docker Engine's boot inside a
+	// fresh system container: pull-free startup is seconds, but a slow disk or
+	// a first-run iptables setup can stretch — 90s is generous without hiding a
+	// dead engine behind a hung command.
+	defaultSysboxReadyTimeout = 90 * time.Second
+	// sysboxReadyPoll is the readiness probe interval (docs/sysbox-sandbox.md
+	// §8.1.8). The gate runs once per container create, so a tight poll costs
+	// nothing at command scale.
+	sysboxReadyPoll = 500 * time.Millisecond
+)
+
+// sysboxReadyTimeout parses KERNEL_SANDBOX_SYSBOX_READY_TIMEOUT with the same
+// grammar as containerIdleTTL (plain minutes or a duration). Unlike the idle
+// TTL, zero or junk keeps the default instead of disabling the wait: the
+// readiness gate is a correctness boundary (§4.2), never an optimization that
+// can be silently switched off.
+func sysboxReadyTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("KERNEL_SANDBOX_SYSBOX_READY_TIMEOUT"))
+	if raw == "" {
+		return defaultSysboxReadyTimeout
+	}
+	if minutes, err := strconv.Atoi(raw); err == nil {
+		if minutes <= 0 {
+			return defaultSysboxReadyTimeout
+		}
+		return time.Duration(minutes) * time.Minute
+	}
+	if duration, err := time.ParseDuration(raw); err == nil && duration > 0 {
+		return duration
+	}
+	return defaultSysboxReadyTimeout
+}
+
+// waitInnerEngine polls the inner Docker Engine through the system container
+// (`docker exec <name> docker info`) until it answers or the budget runs out
+// (docs/sysbox-sandbox.md §4.2, §8.1.8). The verdict is the engine's own
+// answer, not the socket file — the file appears before the daemon is able to
+// serve. On timeout the daemon's log tail rides the error (§9.1: every startup
+// stage failure must be diagnosable).
+func (d *Docker) waitInnerEngine(ctx context.Context, name string, timeout int) error {
+	budget := sysboxReadyTimeout()
+	deadline := time.Now().Add(budget)
+	for {
+		probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := exec.CommandContext(probe, d.Binary, "exec", name, "docker", "info").Run()
+		cancel()
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return &CommandTimeoutError{Timeout: timeout}
+		}
+		if !time.Now().Before(deadline) {
+			// Fresh context: the container logs must come out even when the
+			// caller's budget is nearly gone.
+			logCtx, logCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			logs, _ := exec.CommandContext(logCtx, d.Binary, "logs", name).CombinedOutput()
+			logCancel()
+			return fmt.Errorf("inner Docker Engine failed to become ready within %s%s", budget, commandTail(logs))
+		}
+		time.Sleep(sysboxReadyPoll)
+	}
 }
 
 func (d *Docker) storeRun(rc *runContainer) {
@@ -1223,18 +1352,32 @@ func keepAliveProcessesOnly(top string) bool {
 	return sawProcess
 }
 
+// backgroundProcessNames are the engine and init processes a sysbox system
+// container runs beside the hold-open sleeper (docs/sysbox-sandbox.md §4.2):
+// the inner Docker Engine stack (dockerd, containerd, its shims) and the
+// entrypoint/init layers. They are infrastructure, not work — counting them as
+// work made every sysbox run container look busy forever, so the idle reaper
+// never fired for the nested-Docker contour. Matched on the executable's base
+// name; containerd-shim variants (containerd-shim-runc-v2) match by prefix.
+var backgroundProcessNames = []string{"dockerd", "containerd", "docker-init", "temporality-sysbox-init", "pause"}
+
 // isKeepAliveProcess recognizes the hold-open chain: the sleeper itself
 // (any path — docker top renders /usr/bin/sleep infinity on debian bases and
 // bare "sleep infinity" on busybox; the exact-match-only version read the
 // pathed sleeper as WORK, so every idle run container survived the orphan
 // reaper forever — 31 stale sandboxes against 8 live runs) and the
-// init/entrypoint layers wrapping it. A command whose ARGV merely MENTIONS
-// sleep infinity (`bash -lc "sleep infinity && build"`) is still work: it
-// only matches when sleep infinity is the ENTIRE tail argument.
+// init/entrypoint layers wrapping it, plus the inner-engine processes above.
+// A command whose ARGV merely MENTIONS sleep infinity (`bash -lc "sleep
+// infinity && build"`) is still work: it only matches when sleep infinity is
+// the ENTIRE tail argument.
 func isKeepAliveProcess(command string) bool {
 	fields := strings.Fields(strings.TrimSpace(command))
 	if len(fields) == 0 {
 		return false
+	}
+	base := filepath.Base(fields[0])
+	if slices.Contains(backgroundProcessNames, base) || strings.HasPrefix(base, "containerd-shim") {
+		return true
 	}
 	// The sleeper: [path/]sleep infinity — nothing else in ARGV.
 	sleeper := strings.HasSuffix(fields[len(fields)-1], "infinity") && len(fields) >= 2 &&
@@ -1467,15 +1610,17 @@ func (d *Docker) effectiveNetwork(request Request) string {
 // containerFingerprint captures everything baked into a container at
 // `docker run -d` time. Two commands of one run share one container only
 // when their shapes match: a run that switches profile (a writable build
-// step, then a read-only review step), image or network gets a fresh
-// container. Per-command inputs deliberately stay out — env/secrets ride on
+// step, then a read-only review step), image, network or runtime mode gets a
+// fresh container — a mode change must retire the reused container, its whole
+// isolation contour is different (docs/sysbox-sandbox.md §3.2, recreation).
+// Per-command inputs deliberately stay out — env/secrets ride on
 // exec, command and timeout are exec arguments, labels are observability
 // only (the first command's labels stay for the container's lifetime).
 func (d *Docker) containerFingerprint(workspace string, request Request) string {
-	return fmt.Sprintf("%t|%q|%q|%q|%q|%d|%q|%q|%q|%t|%q|%d:%d|%q",
+	return fmt.Sprintf("%t|%q|%q|%q|%q|%d|%q|%q|%q|%t|%q|%d:%d|%q|%q",
 		request.ReadOnly, workspace, request.Image, request.Memory, request.CPUs, request.PIDs,
 		request.ScratchSize, request.TmpSize, fmt.Sprint(request.CacheEnv), request.DockerSocket,
-		d.effectiveNetwork(request), d.UID, d.GID, request.PolicyVersion)
+		d.effectiveNetwork(request), d.UID, d.GID, request.PolicyVersion, request.RuntimeMode.String())
 }
 
 // landlock reports whether commands run under the filesystem-policy
@@ -1595,8 +1740,39 @@ func (d *Docker) runFlags(workspace string, request Request, name string, socket
 	if detach {
 		args = append(args, "-d")
 	}
-	args = append(args, "--init", "--pull=never", "--name", name, "--network="+network, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit", strconv.Itoa(pids), "--memory", memory, "--memory-swap", memory, "--cpus", cpus, "--ulimit", "nofile=1024:1024", "--user", fmt.Sprintf("%d:%d", d.UID, d.GID), "--workdir", "/workspace", "--tmpfs", "/tmp:rw,noexec,nosuid,size="+tmpSize)
+	// Sysbox contour (docs/sysbox-sandbox.md §4): the outer container is a
+	// system container on the Sysbox OCI runtime. Root inside it is the point
+	// (§4.3: full root inside the sandbox's own system environment), and
+	// sysbox manages the capability set of a system container itself, so the
+	// classic --user/--cap-drop pair does not apply here. Everything else stays
+	// the same contour — read-only root, no-new-privileges and every resource
+	// limit: the outer container remains the single place where limits are
+	// enforced (§7), and the nested engine inherits its cgroup.
+	if request.RuntimeMode == RuntimeSysbox {
+		args = append(args, "--runtime="+SysboxRuntimeName)
+	}
+	args = append(args, "--init", "--pull=never", "--name", name, "--network="+network, "--read-only")
+	if request.RuntimeMode != RuntimeSysbox {
+		args = append(args, "--cap-drop=ALL")
+	}
+	args = append(args, "--security-opt=no-new-privileges", "--pids-limit", strconv.Itoa(pids), "--memory", memory, "--memory-swap", memory, "--cpus", cpus, "--ulimit", "nofile=1024:1024")
+	if request.RuntimeMode != RuntimeSysbox {
+		args = append(args, "--user", fmt.Sprintf("%d:%d", d.UID, d.GID))
+	}
+	args = append(args, "--workdir", "/workspace", "--tmpfs", "/tmp:rw,noexec,nosuid,size="+tmpSize)
 	args = append(args, scratchArgs...)
+	if request.RuntimeMode == RuntimeSysbox {
+		// The inner engine's writable state (§5.2): /run carries its socket and
+		// pid files (the rootfs stays read-only), and the engine graph +
+		// containerd trees live in the SANDBOX's own storage — under the run's
+		// scratch dir, or a throwaway dir removed with the one-shot run — so no
+		// nested volume or build cache can spend host disk outside the sandbox's
+		// budget, and destroying the sandbox destroys them (§5.2, §8.3).
+		graph, containerd := d.sysboxEngineDirs(request, name)
+		args = append(args, "--tmpfs", "/run:rw,exec,nosuid,size=64m",
+			"--volume", graph+":/var/lib/docker:rw",
+			"--volume", containerd+":/var/lib/containerd:rw")
+	}
 	args = append(args, "--env", "HOME=/scratch", "--env", "TMPDIR=/scratch", "--volume", workspace+":/workspace:"+mode)
 	if request.landlock() {
 		// The launcher rides from the sandbox root: the daemon can only mount
@@ -1676,7 +1852,11 @@ func (d *Docker) execArgs(rc *runContainer, request Request) []string {
 	for _, entry := range request.commandEnv() {
 		args = append(args, "--env", entry)
 	}
-	args = append(args, "--workdir", "/workspace", "--user", fmt.Sprintf("%d:%d", d.UID, d.GID), rc.name)
+	args = append(args, "--workdir", "/workspace")
+	if request.RuntimeMode != RuntimeSysbox {
+		args = append(args, "--user", fmt.Sprintf("%d:%d", d.UID, d.GID))
+	}
+	args = append(args, rc.name)
 	return append(args, request.wrappedCommand()...)
 }
 
@@ -1702,6 +1882,28 @@ func (d *Docker) runScratchDir(key string) string {
 		project, run = key[:i], key[i+1:]
 	}
 	return filepath.Join(d.Root, "scratch", SanitizeScratchToken(project), SanitizeScratchToken(run))
+}
+
+// sysboxEngineBase is the host directory owning the inner Docker Engine's
+// state for one container (docs/sysbox-sandbox.md §5.2): engine data must live
+// — and die — in the storage space of the specific sandbox. Run-scoped
+// requests get the run's own scratch tree (it survives between commands and is
+// swept with the run); a one-shot run gets a throwaway directory keyed by the
+// container name and removed right after the run.
+func (d *Docker) sysboxEngineBase(request Request, name string) string {
+	if request.ScratchKey != "" {
+		return d.runScratchDir(request.ScratchKey)
+	}
+	return filepath.Join(d.Root, "scratch", ".oneshot", name)
+}
+
+// sysboxEngineDirs are the host bind sources mounted at /var/lib/docker and
+// /var/lib/containerd in RuntimeSysbox mode — hidden subdirectories of
+// sysboxEngineBase, so the engine's images, volumes and build cache never
+// escape the sandbox's storage accounting.
+func (d *Docker) sysboxEngineDirs(request Request, name string) (graph, containerd string) {
+	base := d.sysboxEngineBase(request, name)
+	return filepath.Join(base, ".docker"), filepath.Join(base, ".containerd")
 }
 
 // SanitizeScratchToken keeps filename-safe characters so a hostile project or

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	kernelsandbox "github.com/temporality-project/temporality/kernel/sandbox"
 )
 
 func TestBuiltinSandboxProfilesCatalogSanity(t *testing.T) {
@@ -77,6 +78,8 @@ func TestValidateSandboxProfile(t *testing.T) {
 		"bad package":      func(p *SandboxProfile) { p.Base = "python"; p.Packages = []string{"gcc; rm"} },
 		"builtin base":     func(p *SandboxProfile) { p.Base = "python"; p.Builtin = true },
 		"builtin socket":   func(p *SandboxProfile) { p.Builtin = true; p.DockerSocket = true },
+		"bad runtime mode": func(p *SandboxProfile) { p.RuntimeMode = "kata" },
+		"sysbox socket":    func(p *SandboxProfile) { p.RuntimeMode = "sysbox"; p.DockerSocket = true },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -94,6 +97,69 @@ func TestValidateSandboxProfile(t *testing.T) {
 	// custom row (recipe or external image), refused on builtins.
 	require.NoError(t, ValidateSandboxProfile(SandboxProfile{ID: "dev-dind", Name: "Platform dev", Base: "base", DockerSocket: true}))
 	require.NoError(t, ValidateSandboxProfile(SandboxProfile{ID: "dev-external", Name: "External toolbox", Image: "repo@sha256:" + strings.Repeat("ab", 32), DockerSocket: true}))
+}
+
+// runtime_mode is a closed enum (docs/sysbox-sandbox.md §3.1): empty means
+// "standard" — old payloads and pre-migration rows keep their behavior (§12)
+// — junk is rejected, and the host socket is forbidden in sysbox mode (§4.3:
+// the inner Docker Engine owns /var/run/docker.sock exclusively).
+func TestValidateSandboxProfileRuntimeMode(t *testing.T) {
+	base := SandboxProfile{ID: "rt-mode", Name: "Runtime mode"}
+	for value, wantErr := range map[string]bool{
+		"":            false,
+		"standard":    false,
+		"sysbox":      false,
+		" sysbox\n":   false,
+		"docker":      true,
+		"Sysbox":      true,
+		"sysbox-runc": true,
+	} {
+		p := base
+		p.RuntimeMode = value
+		err := ValidateSandboxProfile(p)
+		if wantErr && err == nil {
+			t.Errorf("runtime_mode %q must be rejected", value)
+		}
+		if !wantErr && err != nil {
+			t.Errorf("runtime_mode %q must be accepted: %v", value, err)
+		}
+	}
+
+	socket := base
+	socket.RuntimeMode = "sysbox"
+	socket.DockerSocket = true
+	err := ValidateSandboxProfile(socket)
+	if err == nil {
+		t.Fatal("runtime_mode sysbox + docker_socket must be rejected")
+	}
+	if !strings.Contains(err.Error(), "docker_socket") {
+		t.Errorf("sysbox socket rejection must name docker_socket, got: %v", err)
+	}
+}
+
+// The workspace save-time mini-validator and the kernel/sandbox execution-
+// side authority must accept and reject exactly the same values and normalize
+// them identically — they guard one enum on two sides of the API boundary
+// (the mirror pattern of TestSandboxDockerfileValidatorsAgree).
+func TestSandboxRuntimeModeValidatorsAgree(t *testing.T) {
+	corpus := []string{
+		"", " ", "\t", "standard", "sysbox", " standard ", "sysbox\n",
+		"Sysbox", "SYSBOX", "Standard", "docker", "kata", "sysbox-runc",
+		"standard sysbox", "sys box", "none",
+	}
+	for _, value := range corpus {
+		var mirror string
+		mirrorErr := validateSandboxRuntimeMode(value)
+		if mirrorErr == nil {
+			mirror = canonicalSandboxRuntimeMode(value)
+		}
+		authority, authorityErr := kernelsandbox.ParseRuntimeMode(value)
+		require.Equal(t, mirrorErr == nil, authorityErr == nil,
+			"validators disagree on %q: mirror=%v authority=%v", value, mirrorErr, authorityErr)
+		if mirrorErr == nil {
+			require.Equal(t, mirror, authority.String(), "canonical forms disagree on %q", value)
+		}
+	}
 }
 
 func TestIsDigestPinnedImage(t *testing.T) {

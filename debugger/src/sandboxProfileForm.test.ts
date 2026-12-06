@@ -4,6 +4,8 @@ import {
   emptySandboxProfileForm,
   prefilledDockerfile,
   recipeModeFor,
+  runtimeModeChanged,
+  runtimeModeFor,
   sandboxSaveBlocked,
   type SandboxProfileForm,
 } from './sandboxProfileForm'
@@ -127,6 +129,40 @@ describe('buildSandboxProfilePayload — recipe-source XOR (D2.1, AC-8)', () => 
     expect(external.packages).toEqual([])
     expect(external.base).toBe('')
     expect(external.dockerfile_override).toBe('')
+  })
+})
+
+describe('runtime mode (docs/sysbox-sandbox.md §3.1: absent = standard)', () => {
+  it('defaults a new form to the standard mode', () => {
+    expect(emptySandboxProfileForm.runtime_mode).toBe('standard')
+  })
+
+  it('reads the stored mode with an absent field as standard', () => {
+    expect(runtimeModeFor(null)).toBe('standard')
+    expect(runtimeModeFor(profile())).toBe('standard')
+    expect(runtimeModeFor(profile({ runtime_mode: 'standard' }))).toBe('standard')
+    expect(runtimeModeFor(profile({ runtime_mode: 'sysbox' }))).toBe('sysbox')
+  })
+
+  it('carries the mode into the payload in both recipe modes', () => {
+    expect(buildSandboxProfilePayload(form({}), 'base').runtime_mode).toBe('standard')
+    expect(buildSandboxProfilePayload(form({ runtime_mode: 'sysbox' }), 'base').runtime_mode).toBe('sysbox')
+    expect(buildSandboxProfilePayload(form({ dockerfile: recipe }), 'dockerfile').runtime_mode).toBe('standard')
+    expect(buildSandboxProfilePayload(form({ runtime_mode: 'sysbox', dockerfile: recipe }), 'dockerfile').runtime_mode).toBe('sysbox')
+  })
+})
+
+describe('runtimeModeChanged (spec §3.2: a flip demands a sandbox recreation)', () => {
+  it('flags a flip against the stored mode, in both directions', () => {
+    expect(runtimeModeChanged(profile(), 'sysbox')).toBe(true)
+    expect(runtimeModeChanged(profile({ runtime_mode: 'sysbox' }), 'standard')).toBe(true)
+  })
+
+  it('stays quiet for the same mode and for a fresh profile', () => {
+    expect(runtimeModeChanged(profile(), 'standard')).toBe(false)
+    expect(runtimeModeChanged(profile({ runtime_mode: 'sysbox' }), 'sysbox')).toBe(false)
+    // Creation has no live sandbox to recreate — nothing to warn about.
+    expect(runtimeModeChanged(null, 'sysbox')).toBe(false)
   })
 })
 

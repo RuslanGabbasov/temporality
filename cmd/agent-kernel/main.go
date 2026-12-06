@@ -877,6 +877,23 @@ func main() {
 			}
 		}
 	}
+	// Sysbox readiness probe (docs/sysbox-sandbox.md §4.1, §10): informational
+	// only — the host may legitimately lack the sysbox-runc OCI runtime and
+	// standard-mode sandboxes must keep working exactly as before, so the probe
+	// never fails boot and never falls back silently at exec time. The verdict
+	// feeds GET /v1/setup/status (sysbox_runtime).
+	sysboxRuntime := "unavailable: sandbox runner not initialized"
+	if swappable := activities.SandboxSwappable(); swappable != nil {
+		if runner, ok := swappable.Current().(*sandbox.Docker); ok && runner != nil {
+			if probeErr := runner.RuntimeReady(ctx, sandbox.RuntimeSysbox); probeErr != nil {
+				sysboxRuntime = "unavailable: " + probeErr.Error()
+				log.Warn("sysbox runtime probe failed: runtime_mode \"sysbox\" sandboxes will refuse to start (standard mode unaffected)", "error", probeErr)
+			} else {
+				sysboxRuntime = "available"
+				log.Info("sysbox runtime available: runtime_mode \"sysbox\" sandboxes can start")
+			}
+		}
+	}
 	// refreshUserTokens reloads workspace-user tokens from the database into
 	// the gate. Called at startup and after every user or org mutation, so
 	// created, edited, deactivated, deleted and regenerated tokens apply
@@ -2347,6 +2364,11 @@ func main() {
 		// up front, so the sandbox step renders "skip" instead of a button
 		// that can only ever answer 409.
 		sandboxStatus["pinned_by_env"] = strings.TrimSpace(os.Getenv("KERNEL_SANDBOX_IMAGE")) != ""
+		// Sysbox infrastructure verdict from the boot probe (docs/sysbox-
+		// sandbox.md §10): "available" or "unavailable: <причина>" — the wizard
+		// and the dashboard can warn before an operator picks runtime_mode
+		// "sysbox" on a host that cannot serve it.
+		sandboxStatus["sysbox_runtime"] = sysboxRuntime
 		writeJSON(w, 200, map[string]any{
 			"needs_setup":           !hasUserProjects(projects),
 			"auth_enabled":          gate.Enabled(),
@@ -10308,6 +10330,7 @@ func resolveAgentSandbox(ctx context.Context, ws *workspace.Store, a *workspace.
 			spec.TmpSize = profile.TmpSize
 			spec.CacheEnv = profile.CacheEnv
 			spec.DockerSocket = profile.DockerSocket
+			spec.RuntimeMode = profile.RuntimeMode
 		}
 	}
 	input.Sandbox = spec

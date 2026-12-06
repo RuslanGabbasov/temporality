@@ -58,6 +58,14 @@ type SandboxProfile struct {
 	// equivalent, so this is an explicit operator decision, custom profiles
 	// only, and it never travels through the model-driven profile builder.
 	DockerSocket bool `json:"docker_socket,omitempty"`
+	// RuntimeMode selects the OCI runtime contour of the sandbox container
+	// (docs/sysbox-sandbox.md §3.1): "standard" (classic Docker container) or
+	// "sysbox" (system container with its own inner Docker Engine). Empty is
+	// accepted as "standard" everywhere — old payloads and pre-migration rows
+	// keep their behavior (§12) — and the stored value is always canonical.
+	// kernel/sandbox.ParseRuntimeMode is the execution-side authority;
+	// validateSandboxRuntimeMode mirrors it for early save-time errors.
+	RuntimeMode string `json:"runtime_mode,omitempty"`
 	// Enabled is the uniform on/off switch (the trigger pattern): a disabled
 	// profile cannot be resolved for new runs; agents bound to it fail loudly
 	// at start instead of silently landing in another image.
@@ -148,6 +156,34 @@ func CacheSubdirs(cacheEnv []string) []string {
 	return dirs
 }
 
+// sandboxRuntimeModes is the closed set of runtime_mode values (docs/
+// sysbox-sandbox.md §3.1).
+var sandboxRuntimeModes = []string{"standard", "sysbox"}
+
+// canonicalSandboxRuntimeMode maps a wire value to its canonical form: the
+// empty string means "standard" (§12 — old payloads and pre-migration rows).
+func canonicalSandboxRuntimeMode(value string) string {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return "standard"
+	}
+	return v
+}
+
+// validateSandboxRuntimeMode mirrors sandbox.ParseRuntimeMode on the save
+// side: closed enum, unknown values rejected instead of silently downgrading
+// the isolation contour. TestSandboxRuntimeModeValidatorsAgree keeps the two
+// validators from drifting apart.
+func validateSandboxRuntimeMode(value string) error {
+	mode := canonicalSandboxRuntimeMode(value)
+	for _, known := range sandboxRuntimeModes {
+		if mode == known {
+			return nil
+		}
+	}
+	return fmt.Errorf("runtime_mode %q must be one of: %s", value, strings.Join(sandboxRuntimeModes, ", "))
+}
+
 // ValidateSandboxProfile checks a profile before save: id shape, required
 // name, digest-pinned image, byte-size resource fields and KEY=VALUE cache
 // entries pointing under /cache.
@@ -229,6 +265,19 @@ func ValidateSandboxProfile(p SandboxProfile) error {
 	// a builtin default and never a model decision.
 	if p.DockerSocket && p.Builtin {
 		return fmt.Errorf("builtin profiles cannot mount the docker socket")
+	}
+	// runtime_mode is a closed enum (docs/sysbox-sandbox.md §3.1); empty means
+	// "standard" (§12) and junk is rejected here instead of surfacing as an
+	// execution-time failure.
+	if err := validateSandboxRuntimeMode(p.RuntimeMode); err != nil {
+		return err
+	}
+	// In sysbox mode the sandbox runs its own inner Docker Engine and owns
+	// /var/run/docker.sock exclusively — mounting the host socket is forbidden
+	// (docs/sysbox-sandbox.md §4.3; kernel/sandbox enforces the same rule at
+	// the execution boundary with ErrHostSocketForbidden).
+	if canonicalSandboxRuntimeMode(p.RuntimeMode) == "sysbox" && p.DockerSocket {
+		return errors.New(`runtime_mode "sysbox" forbids docker_socket: the inner Docker Engine owns the socket exclusively (docs/sysbox-sandbox.md §4.3)`)
 	}
 	return nil
 }
@@ -638,12 +687,12 @@ func isValidResourceValue(field, value string) bool {
 	return digits != "" && strings.Trim(digits, "0123456789") == ""
 }
 
-const sandboxProfileColumns = `id, name, description, image, base, packages, toolchains, memory, cpus, scratch_size, tmp_size, cache_env, docker_socket, dockerfile_override, enabled, builtin, created_at, updated_at`
+const sandboxProfileColumns = `id, name, description, image, base, packages, toolchains, memory, cpus, scratch_size, tmp_size, cache_env, docker_socket, dockerfile_override, runtime_mode, enabled, builtin, created_at, updated_at`
 
 func scanSandboxProfile(row interface{ Scan(dest ...any) error }) (SandboxProfile, error) {
 	var p SandboxProfile
 	if err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Image, &p.Base, &p.Packages, &p.Toolchains,
-		&p.Memory, &p.CPUs, &p.ScratchSize, &p.TmpSize, &p.CacheEnv, &p.DockerSocket, &p.DockerfileOverride, &p.Enabled, &p.Builtin, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		&p.Memory, &p.CPUs, &p.ScratchSize, &p.TmpSize, &p.CacheEnv, &p.DockerSocket, &p.DockerfileOverride, &p.RuntimeMode, &p.Enabled, &p.Builtin, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return p, ErrNotFound
 		}
@@ -719,14 +768,15 @@ func (s *Store) CreateSandboxProfile(ctx context.Context, p *SandboxProfile) err
 	if err := ValidateSandboxProfile(*p); err != nil {
 		return err
 	}
+	p.RuntimeMode = canonicalSandboxRuntimeMode(p.RuntimeMode)
 	p.Builtin = false
 	now := time.Now().UTC()
 	p.CreatedAt = now
 	p.UpdatedAt = now
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO workspace_sandbox_profile (id, name, description, image, base, packages, toolchains, memory, cpus, scratch_size, tmp_size, cache_env, docker_socket, dockerfile_override, builtin, created_at, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,FALSE,$15,$15)`,
-		p.ID, p.Name, p.Description, p.Image, p.Base, p.Packages, p.Toolchains, p.Memory, p.CPUs, p.ScratchSize, p.TmpSize, p.CacheEnv, p.DockerSocket, p.DockerfileOverride, now)
+		`INSERT INTO workspace_sandbox_profile (id, name, description, image, base, packages, toolchains, memory, cpus, scratch_size, tmp_size, cache_env, docker_socket, dockerfile_override, runtime_mode, builtin, created_at, updated_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,FALSE,$16,$16)`,
+		p.ID, p.Name, p.Description, p.Image, p.Base, p.Packages, p.Toolchains, p.Memory, p.CPUs, p.ScratchSize, p.TmpSize, p.CacheEnv, p.DockerSocket, p.DockerfileOverride, p.RuntimeMode, now)
 	return err
 }
 
@@ -745,9 +795,9 @@ func (s *Store) UpdateSandboxProfile(ctx context.Context, p SandboxProfile) erro
 	}
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE workspace_sandbox_profile
-		 SET name=$2, description=$3, image=$4, base=$5, packages=$6, toolchains=$7, memory=$8, cpus=$9, scratch_size=$10, tmp_size=$11, cache_env=$12, docker_socket=$13, dockerfile_override=$14, updated_at=$15
+		 SET name=$2, description=$3, image=$4, base=$5, packages=$6, toolchains=$7, memory=$8, cpus=$9, scratch_size=$10, tmp_size=$11, cache_env=$12, docker_socket=$13, dockerfile_override=$14, runtime_mode=$15, updated_at=$16
 		 WHERE id=$1`,
-		p.ID, p.Name, p.Description, p.Image, p.Base, p.Packages, p.Toolchains, p.Memory, p.CPUs, p.ScratchSize, p.TmpSize, p.CacheEnv, p.DockerSocket, p.DockerfileOverride, time.Now().UTC())
+		p.ID, p.Name, p.Description, p.Image, p.Base, p.Packages, p.Toolchains, p.Memory, p.CPUs, p.ScratchSize, p.TmpSize, p.CacheEnv, p.DockerSocket, p.DockerfileOverride, p.RuntimeMode, time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -763,11 +813,15 @@ func (s *Store) UpdateSandboxProfile(ctx context.Context, p SandboxProfile) erro
 // rejects it explicitly (a silent drop would be a substitution, §4.3).
 // Editing a recipe invalidates the pinned image: the digest on the row would
 // silently not match what the recipe now produces — the same holds for the
-// operator override text (D2.3). Runtime-only edits (memory, cpus,
-// scratch/tmp sizes, cache env, docker socket, name/description) keep the
-// built image: они не требуют пересборки и не должны сбрасывать профиль в
-// «нужна сборка».
+// operator override text (D2.3) and for the runtime mode (docs/sysbox-
+// sandbox.md §3.1): a standard image carries no inner Docker Engine and a
+// sysbox image bakes one in, so a mode switch is a recipe change and needs a
+// rebuild. Runtime-only edits (memory, cpus, scratch/tmp sizes, cache env,
+// docker socket, name/description) keep the built image: они не требуют
+// пересборки и не должны сбрасывать профиль в «нужна сборка». Empty mode in
+// old payloads means "standard" (§12) and never invalidates the pin on its own.
 func prepareSandboxProfileUpdate(existing, incoming SandboxProfile) SandboxProfile {
+	incoming.RuntimeMode = canonicalSandboxRuntimeMode(incoming.RuntimeMode)
 	if existing.Builtin {
 		incoming.Name = existing.Name
 		incoming.Description = existing.Description
@@ -776,13 +830,17 @@ func prepareSandboxProfileUpdate(existing, incoming SandboxProfile) SandboxProfi
 		incoming.Base = ""
 		incoming.Packages = nil
 		incoming.DockerSocket = existing.DockerSocket
+		// Runtime mode is a recipe property and the catalog ships standard
+		// recipes only — a builtin stays on its stored mode, like its image.
+		incoming.RuntimeMode = canonicalSandboxRuntimeMode(existing.RuntimeMode)
 		incoming.Builtin = true
 		return incoming
 	}
 	incoming.Builtin = false
 	if existing.Base != incoming.Base ||
 		!equalStrings(existing.Packages, incoming.Packages) ||
-		existing.DockerfileOverride != incoming.DockerfileOverride {
+		existing.DockerfileOverride != incoming.DockerfileOverride ||
+		canonicalSandboxRuntimeMode(existing.RuntimeMode) != incoming.RuntimeMode {
 		// A recipe change invalidates the pinned digest.
 		incoming.Image = ""
 	} else if existing.Base != "" || existing.DockerfileOverride != "" {

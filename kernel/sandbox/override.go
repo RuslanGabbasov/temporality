@@ -163,18 +163,30 @@ func trimDockerfileContinuation(line string) (string, bool) {
 
 // OverrideDefinition builds the profile definition for an operator-authored
 // Dockerfile: the text travels verbatim into docker build stdin; the tag
-// follows the custom-profile convention so rebuilds overwrite in place.
-func OverrideDefinition(profileID, dockerfile string) (ProfileDefinition, error) {
+// follows the custom-profile convention so rebuilds overwrite in place. The
+// operator's recipe is never re-rendered — mode is optional metadata
+// (docs/sysbox-sandbox.md: a dockerfile_override is used as-is, the operator is
+// responsible for it) and defaults to standard.
+func OverrideDefinition(profileID, dockerfile string, modes ...RuntimeMode) (ProfileDefinition, error) {
 	if !sandboxProfileIDPattern.MatchString(profileID) {
 		return ProfileDefinition{}, fmt.Errorf("profile id %q does not match %s", profileID, sandboxProfileIDPattern.String())
+	}
+	mode := RuntimeStandard
+	if len(modes) > 0 {
+		mode = modes[0]
+	}
+	resolved, err := ParseRuntimeMode(string(mode))
+	if err != nil {
+		return ProfileDefinition{}, err
 	}
 	if err := ValidateDockerfileOverride(dockerfile); err != nil {
 		return ProfileDefinition{}, err
 	}
 	return ProfileDefinition{
-		Profile:    profileID,
-		Tag:        "temporality-sandbox-" + profileID + ":latest",
-		Dockerfile: dockerfile,
+		Profile:     profileID,
+		Tag:         "temporality-sandbox-" + profileID + ":latest",
+		Dockerfile:  dockerfile,
+		RuntimeMode: resolved,
 	}, nil
 }
 

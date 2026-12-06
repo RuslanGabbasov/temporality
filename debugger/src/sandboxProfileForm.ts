@@ -1,4 +1,4 @@
-import type { SandboxProfile } from './workspaceApi'
+import type { SandboxProfile, SandboxRuntimeMode } from './workspaceApi'
 
 /** Recipe source of the sandbox-profile form (spec 2026-10-21, D2.1/D6):
  *  exactly one of the composed base[+packages] recipe or the operator's full
@@ -26,6 +26,9 @@ export type SandboxProfileForm = {
   tmp_size: string
   cache_env: string
   docker_socket: boolean
+  /** Execution mode (docs/sysbox-sandbox.md §3.1/§3.2): standard Docker vs
+   *  the Sysbox sandbox with its own nested Docker Engine. */
+  runtime_mode: SandboxRuntimeMode
 }
 
 export const emptySandboxProfileForm: SandboxProfileForm = {
@@ -43,6 +46,7 @@ export const emptySandboxProfileForm: SandboxProfileForm = {
   tmp_size: '',
   cache_env: '',
   docker_socket: false,
+  runtime_mode: 'standard',
 }
 
 const commaList = (value: string) => value.split(',').map((s) => s.trim()).filter(Boolean)
@@ -51,6 +55,19 @@ const commaList = (value: string) => value.split(',').map((s) => s.trim()).filte
  *  existing override owns the form (D1), everything else builds from base. */
 export function recipeModeFor(profile: SandboxProfile | null): SandboxRecipeMode {
   return profile?.dockerfile_override?.trim() ? 'dockerfile' : 'base'
+}
+
+/** Execution mode of a stored profile (spec §3.1): a missing field is the
+ *  plain standard Docker mode. */
+export function runtimeModeFor(profile: SandboxProfile | null): SandboxRuntimeMode {
+  return profile?.runtime_mode === 'sysbox' ? 'sysbox' : 'standard'
+}
+
+/** An edit that flips the stored mode cannot apply to the live sandbox (spec
+ *  §3.2): the sandbox must be recreated and its temporary state may be lost —
+ *  the form warns the operator before saving. */
+export function runtimeModeChanged(editing: SandboxProfile | null, mode: SandboxRuntimeMode): boolean {
+  return !!editing && runtimeModeFor(editing) !== mode
 }
 
 /** Prefill when the operator switches into "own Dockerfile" (D6): the current
@@ -76,6 +93,7 @@ export function buildSandboxProfilePayload(
     tmp_size: form.tmp_size.trim(),
     cache_env: form.cache_env.split('\n').map((s) => s.trim()).filter(Boolean),
     docker_socket: form.docker_socket,
+    runtime_mode: form.runtime_mode,
   }
   if (mode === 'dockerfile') {
     return {

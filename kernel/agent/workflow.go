@@ -589,6 +589,12 @@ type SandboxSpec struct {
 	// carried here only because the run_command activity needs it at the
 	// execution boundary.
 	DockerSocket bool `json:"docker_socket,omitempty"`
+	// RuntimeMode selects the OCI runtime contour of the sandbox container
+	// (docs/sysbox-sandbox.md §3.1): ""/"standard" is the classic Docker
+	// container, "sysbox" runs a system container with its own inner Docker
+	// Engine. The activity parses it at the execution boundary and fails
+	// closed on unknown values — no silent downgrade of the contour.
+	RuntimeMode string `json:"runtime_mode,omitempty"`
 }
 
 type ToolResult struct {

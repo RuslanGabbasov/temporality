@@ -24,11 +24,14 @@ import {
   prefilledDockerfile,
   buildSandboxProfilePayload,
   recipeModeFor,
+  runtimeModeChanged,
+  runtimeModeFor,
   sandboxSaveBlocked,
   type DockerfileCheck,
   type SandboxProfileForm as ProfileForm,
   type SandboxRecipeMode,
 } from './sandboxProfileForm'
+import type { SandboxRuntimeMode } from './workspaceApi'
 import { observationApi } from './observationApi'
 import { useT } from './i18n'
 import { SandboxBuildProgress, useSandboxBuild } from './useSandboxBuild'
@@ -260,6 +263,7 @@ export default function Sandbox({ project }: { project?: string }) {
       tmp_size: p.tmp_size ?? '',
       cache_env: (p.cache_env ?? []).join('\n'),
       docker_socket: Boolean(p.docker_socket),
+      runtime_mode: runtimeModeFor(p),
     })
     setShowForm(true)
   }
@@ -322,6 +326,9 @@ export default function Sandbox({ project }: { project?: string }) {
         scratch_size: draft.scratch_size ?? '',
         tmp_size: draft.tmp_size ?? '',
         cache_env: '',
+        // The runtime mode is an operator decision made in the profile form
+        // (spec §3.2) — the draft lands on the standard mode.
+        runtime_mode: 'standard',
         // The builder never proposes the socket passthrough: it is an
         // operator-only decision made in the profile form.
         docker_socket: false,
@@ -401,6 +408,9 @@ export default function Sandbox({ project }: { project?: string }) {
                 {p.dockerfile_override?.trim() && <Tag type="teal" size="sm">{t('sandbox.override_tag')}</Tag>}
                 {(p.packages ?? []).map((pkg) => <Tag key={pkg} type="cool-gray" size="sm">{pkg}</Tag>)}
                 {p.docker_socket && <Tag type="red" size="sm">{t('sandbox.socket_tag') ?? 'docker socket'}</Tag>}
+                {p.runtime_mode === 'sysbox'
+                  ? <Tag type="magenta" size="sm">{t('sandbox.runtime_tag_sysbox')}</Tag>
+                  : <Tag type="warm-gray" size="sm">{t('sandbox.runtime_tag_standard')}</Tag>}
                 {p.image
                   ? (p.available
                       ? <Tag type="green" size="sm">{t('sandbox.built')}</Tag>
@@ -450,6 +460,43 @@ export default function Sandbox({ project }: { project?: string }) {
             <TextInput id="sp-id" labelText={t('sandbox.field_id')} value={form.id} disabled={!!editing} onChange={(e) => setForm({ ...form, id: e.target.value })} placeholder="rust" />
             <TextInput id="sp-name" labelText={t('sandbox.field_name')} value={form.name} disabled={!!editing?.builtin} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Rust toolchain" />
             <TextArea id="sp-desc" labelText={t('sandbox.field_description')} rows={2} value={form.description} disabled={!!editing?.builtin} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            <div>
+              <RadioButtonGroup
+                legendText={t('sandbox.runtime_mode_legend')}
+                name="sp-runtime-mode"
+                orientation="horizontal"
+                valueSelected={form.runtime_mode}
+                onChange={(selection) => setForm({ ...form, runtime_mode: selection as SandboxRuntimeMode })}
+              >
+                <RadioButton value="standard" labelText={t('sandbox.runtime_standard')} />
+                <RadioButton value="sysbox" labelText={t('sandbox.runtime_sysbox')} />
+              </RadioButtonGroup>
+              <p style={{ color: 'var(--tm-text-3)', fontSize: '0.72rem', margin: '0.25rem 0 0' }}>
+                {form.runtime_mode === 'sysbox' ? t('sandbox.runtime_sysbox_desc') : t('sandbox.runtime_standard_desc')}
+              </p>
+              {form.runtime_mode === 'sysbox' && (
+                <InlineNotification
+                  kind="warning"
+                  lowContrast
+                  hideCloseButton
+                  title={t('sandbox.runtime_sysbox_warning')}
+                  subtitle=""
+                  style={{ marginTop: '0.5rem', marginBottom: 0 }}
+                />
+              )}
+              {/* A mode flip cannot apply to the live sandbox (spec §3.2): it
+                  must be recreated and its temporary state may be lost. */}
+              {runtimeModeChanged(editing, form.runtime_mode) && (
+                <InlineNotification
+                  kind="warning"
+                  lowContrast
+                  hideCloseButton
+                  title={t('sandbox.runtime_change_warning')}
+                  subtitle=""
+                  style={{ marginTop: '0.5rem', marginBottom: 0 }}
+                />
+              )}
+            </div>
             {!editing?.builtin && (
               <RadioButtonGroup
                 legendText={t('sandbox.recipe_mode_legend')}
