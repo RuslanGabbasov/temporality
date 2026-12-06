@@ -91,6 +91,14 @@ Mock-server понимает операционный стиль команд (`
 
 ## 5. Smoke-тест
 
+- `desktop/crates/core/tests/mock_server_smoke.rs` — клиентский цикл против mock-server;
+- `desktop/scripts/e2e-live.js` — сквозной smoke против ЖИВОГО agent-kernel
+  (`node scripts/e2e-live.js http://localhost:8091 <token>`): ping → state → задачи →
+  inbox/triage → time-block → узлы → WS hello/subscribe + события в реальном времени.
+  Прогнан 2026-12-07 на стенде docker compose (postgres+temporal+journal) с ядром
+  из текущего кода: **PASS** (события `task.created`, `calendar.time_block_created`,
+  `execution.node_registered` дошли через `/v1/desktop/events` с курсором).
+
 ```sh
 cd desktop
 cargo test -p desktop-core --test mock_server_smoke
