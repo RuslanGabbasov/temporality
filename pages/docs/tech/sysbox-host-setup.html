@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup) — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/sysbox-host-setup.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/sysbox-host-setup.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/sysbox-host-setup.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup) — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/sysbox-host-setup.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup) — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/sysbox-host-setup.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row active" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</h1>
+
+<p>Дата: 2026-12-06. Проверено на: Ubuntu 26.04, ядро 6.x, sysbox-ce 0.7.1,
+Docker с containerd-бэкендом, sysbox-образ <code>alpine:3.21</code> + Docker Engine.</p>
+<p>Операторское руководство: как превратить хост в сервер, готовый запускать
+песочницы с <code>runtime_mode = &quot;sysbox&quot;</code> (системный контейнер с вложенным
+Docker Engine). Что такое sysbox-режим и как он устроен внутри платформы —
+в ТЗ: <a href="./sysbox-sandbox.html">docs/sysbox-sandbox.md</a>. Повседневная
+эксплуатация стека — в <a href="./runbook.html">docs/runbook.md</a>.</p>
+<p>Почему это отдельный документ: Sysbox не ставится «как обычная утилита».
+Он меняет способ запуска контейнеров на хосте, требует нескольких
+системных настроек и <strong>ломается на новых Ubuntu без одного обязательного
+шага с AppArmor</strong> (§5) — симптомы которого неочевидны. Все шаги ниже
+пройдены вживую, ошибки приведены дословно.</p>
+<hr>
+<h2 id="1-требования-к-серверу"><a class="anchor" href="#1-требования-к-серверу" aria-label="Section link">#</a>1. Требования к серверу</h2><table>
+<thead>
+<tr>
+<th>Требование</th>
+<th>Зачем</th>
+<th>Проверка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Linux kernel ≥ 5.12</td>
+<td>Sysbox использует idmapped mounts для изоляции ФС системного контейнера (на более старых ядрах — только Ubuntu + shiftfs)</td>
+<td><code>uname -r</code>; желательно увидеть <code>idmap</code> в <code>docker info</code> (<code>mountExtensions.idmap.enabled: true</code>)</td>
+</tr>
+<tr>
+<td>Поддерживаемый дистрибутив</td>
+<td>Sysbox CE распространяется пакетами <code>.deb</code>/<code>.rpm</code> (Ubuntu 20.04+, Debian, RHEL, Fedora…)</td>
+<td><code>cat /etc/os-release</code></td>
+</tr>
+<tr>
+<td>systemd</td>
+<td>Sysbox устанавливается как системные сервисы (<code>sysbox</code>, <code>sysbox-fs</code>, <code>sysbox-mgr</code>)</td>
+<td><code>ps -p 1</code></td>
+</tr>
+<tr>
+<td>Unprivileged user namespaces</td>
+<td>Системные контейнеры создаются <strong>без</strong> <code>privileged</code></td>
+<td>§4</td>
+</tr>
+<tr>
+<td>cgroup v2 (unified hierarchy)</td>
+<td>Вложенные контейнеры наследуют CPU/RAM/PID-лимиты песочницы</td>
+<td><code>stat -fc %T /sys/fs/cgroup</code> → <code>cgroup2fs</code></td>
+</tr>
+<tr>
+<td>Диск под sandbox root</td>
+<td>Образы, volumes и build cache вложенного docker живут в <code>scratch/</code> песочниц и удаляются вместе с ними</td>
+<td><code>df -h ${TEMPORALITY_SANDBOX_ROOT}</code></td>
+</tr>
+<tr>
+<td>Docker Engine на хосте</td>
+<td>Внешний Docker управляет жизненным циклом песочниц, Sysbox — только OCI runtime для них</td>
+<td><code>docker info</code></td>
+</tr>
+</tbody></table>
+<p>Ядро и дистрибутив должны быть свежими: мы проверяли связку
+«Ubuntu 26.04 + sysbox-ce 0.7.1». На старых связках могут потребоваться
+дополнительные шаги (shiftfs), здесь они не описываются.</p>
+<hr>
+<h2 id="2-установка-sysbox"><a class="anchor" href="#2-установка-sysbox" aria-label="Section link">#</a>2. Установка Sysbox</h2><pre><code class="language-bash"># 1. Скачать свежий sysbox-ce с github.com/nestybox/sysbox/releases
+#    (имя файла зависит от версии и архитектуры)
+uname -m    # x86_64 → amd64-пакет; проверить соответствие
+cd /tmp
+wget https://github.com/nestybox/sysbox/releases/download/v&lt;VERSION&gt;/sysbox-ce_&lt;VERSION&gt;-0.linux_amd64.deb
+
+# 2. Установить (поднимет сервисы и попытается зарегистрировать runtime)
+sudo apt install ./sysbox-ce_&lt;VERSION&gt;-0.linux_amd64.deb
+
+# 3. Проверить сервисы
+sudo systemctl status sysbox sysbox-fs sysbox-mgr --no-pager
+sysbox-runc --version &amp;&amp; sysbox-fs --version &amp;&amp; sysbox-mgr --version
+</code></pre>
+<p>Все три бинаря должны показывать <strong>одинаковую</strong> версию. Несогласованные
+версии после частичного обновления — источник непредсказуемых ошибок
+создания контейнеров.</p>
+<blockquote>
+<p>⚠️ Установка перезапускает Docker-демон. Контейнеры платформы на это
+время останавливаются и поднимаются по restart-политике compose-стека.
+Проводите вне активных запусков агентов.</p>
+</blockquote>
+<h3 id="21-регистрация-oci-runtime-у-docker"><a class="anchor" href="#21-регистрация-oci-runtime-у-docker" aria-label="Section link">#</a>2.1. Регистрация OCI runtime у Docker</h3><p>Установщик обычно прописывает runtime сам. Проверка (эта же команда
+используется платформой для readiness-проверки режима):</p>
+<pre><code class="language-bash">sudo docker info --format &#39;{{json .Runtimes}}&#39; | grep -o &#39;&quot;sysbox-runc&quot;&#39;
+# ожидаем: &quot;sysbox-runc&quot;
+</code></pre>
+<p>Если пусто — добавить в <code>/etc/docker/daemon.json</code> (сохранив существующие
+ключи файла):</p>
+<pre><code class="language-json">{
+  &quot;runtimes&quot;: {
+    &quot;sysbox-runc&quot;: {
+      &quot;path&quot;: &quot;/usr/bin/sysbox-runc&quot;
+    }
+  }
+}
+</code></pre>
+<pre><code class="language-bash">python3 -m json.tool /etc/docker/daemon.json &amp;&amp; sudo systemctl restart docker
+</code></pre>
+<blockquote>
+<p>⚠️ <strong>Реальный инцидент.</strong> При ручном редактировании <code>daemon.json</code> легко
+сломать JSON (пропущенная запятая, лишние скобки вокруг блока) — и
+<code>systemctl restart docker</code> уронит Docker целиком, вместе с платформой.
+Всегда прогоняйте <code>python3 -m json.tool</code> перед restart. Если Docker уже
+не стартует: <code>sudo mv /etc/docker/daemon.json /root/ &amp;&amp; sudo systemctl start docker</code> — демон поднимется без доп. конфигурации, файл чинится и
+возвращается спокойно.</p>
+</blockquote>
+<hr>
+<h2 id="3-системные-настройки"><a class="anchor" href="#3-системные-настройки" aria-label="Section link">#</a>3. Системные настройки</h2><pre><code class="language-bash"># User namespaces (на Debian может быть выключено по умолчанию)
+sudo sysctl kernel.unprivileged_userns_clone=1
+
+# Ubuntu 23.10+: AppArmor по умолчанию ограничивает unprivileged userns
+sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+</code></pre>
+<p>Закрепить, чтобы пережили перезагрузку (<code>/etc/sysctl.d/99-sysbox.conf</code>):</p>
+<pre><code>kernel.unprivileged_userns_clone = 1
+kernel.apparmor_restrict_unprivileged_userns = 0
+</code></pre>
+<hr>
+<h2 id="4-порядок-проверки-после-установки"><a class="anchor" href="#4-порядок-проверки-после-установки" aria-label="Section link">#</a>4. Порядок проверки после установки</h2><pre><code class="language-bash"># 1. Runtime зарегистрирован
+sudo docker info --format &#39;{{json .Runtimes}}&#39; | grep -o &#39;&quot;sysbox-runc&quot;&#39;
+
+# 2. Системный контейнер вообще создаётся (минимальный smoke)
+sudo docker run --runtime=sysbox-runc --rm alpine:3.21 true
+</code></pre>
+<p>Если шаг 2 падает — <strong>не трогайте платформу</strong>, сначала §5 и §7.</p>
+<hr>
+<h2 id="5-apparmor-и-fusermount3-обязательный-шаг-на-новых-ubuntu"><a class="anchor" href="#5-apparmor-и-fusermount3-обязательный-шаг-на-новых-ubuntu" aria-label="Section link">#</a>5. AppArmor и fusermount3 — обязательный шаг на новых Ubuntu</h2><h3 id="симптомы"><a class="anchor" href="#симптомы" aria-label="Section link">#</a>Симптомы</h3><p>Создание любого контейнера через <code>--runtime=sysbox-runc</code> завершается:</p>
+<pre><code class="language-text">docker: Error response from daemon: failed to create task for container:
+failed to create shim task: OCI runtime create failed:
+failed to pre-register with sysbox-fs: rpc error: code = Internal
+desc = Initialization error for container-id &lt;id&gt;
+</code></pre>
+<p>В журнале (<code>journalctl -u sysbox-fs</code>) параллельно:</p>
+<pre><code class="language-text">mount helper error: fusermount3: mount failed: Permission denied
+Container pre-registration error: unable to initialize fuseServer for
+container &lt;id&gt;: FuseServer InitWait error
+</code></pre>
+<p>В <code>dmesg</code> — настоящая причина:</p>
+<pre><code class="language-text">apparmor=&quot;DENIED&quot; operation=&quot;mount&quot; class=&quot;mount&quot; info=&quot;failed mntpnt match&quot;
+error=-13 profile=&quot;fusermount3&quot; name=&quot;/var/lib/sysboxfs/&lt;id&gt;/&quot;
+comm=&quot;fusermount3&quot; fstype=&quot;fuse&quot; srcname=&quot;sysboxfs&quot;
+</code></pre>
+<h3 id="причина"><a class="anchor" href="#причина" aria-label="Section link">#</a>Причина</h3><p>Sysbox-fs эмулирует <code>/proc</code> и <code>/sys</code> внутри системного контейнера через
+FUSE и монтирует файловую систему <code>sysboxfs</code> в <code>/var/lib/sysboxfs/&lt;id&gt;/</code>.
+Новые Ubuntu шлют жёсткий AppArmor-профиль <code>fusermount3</code>, который разрешает
+FUSE-монтирования только в «типовые» точки — <code>/var/lib/sysboxfs/**</code> в них
+не входит. Монтирование отклоняется, fuse-сервер не поднимается, и
+регистрация контейнера падает.</p>
+<h3 id="лечение"><a class="anchor" href="#лечение" aria-label="Section link">#</a>Лечение</h3><p>Быстрое (жалобы в лог, но без блокировки):</p>
+<pre><code class="language-bash">sudo apt install -y apparmor-utils     # если aa-complain отсутствует
+sudo aa-complain /etc/apparmor.d/fusermount3
+sudo systemctl restart sysbox
+sudo docker run --runtime=sysbox-runc --rm alpine:3.21 true   # должно пройти
+</code></pre>
+<p>Точечное (после того как smoke прошёл): разрешить только монтирование
+sysboxfs, добавив в <code>/etc/apparmor.d/local/fusermount3</code> (если основной
+профиль инклудит <code>local/</code>):</p>
+<pre><code>mount fstype=fuse options=(rw,nosuid,nodev) sysboxfs -&gt; /var/lib/sysboxfs/**,
+</code></pre>
+<pre><code class="language-bash">sudo apparmor_parser -r /etc/apparmor.d/fusermount3
+sudo aa-enforce /etc/apparmor.d/fusermount3
+sudo docker run --runtime=sysbox-runc --rm alpine:3.21 true   # снова проверить
+</code></pre>
+<p>Если точечное правило не помогает — оставляйте complain/disable: хост и
+так выделен под песочницы. Компромисс зафиксировать в этом документе.</p>
+<blockquote>
+<p>⚠️ <strong>Проверьте персистентность</strong>: после перезагрузки хоста убедитесь, что
+DENIED не вернулись (<code>sudo aa-status | grep fusermount3</code>, повторный smoke
+из §4). Режим complain, выставленный <code>aa-complain</code>, должен сохраняться,
+но это проверяется один раз на стенде — и фиксируется здесь.</p>
+</blockquote>
+<hr>
+<h2 id="6-образ-песочницы-sysbox"><a class="anchor" href="#6-образ-песочницы-sysbox" aria-label="Section link">#</a>6. Образ песочницы sysbox</h2><p>Вложенный Docker Engine, Docker CLI, Compose plugin и debug-тулкит
+(psql, redis-cli, dig, tcpdump, strace…) зашиты в образ песочницы.
+Рецепт: <code>sandbox/Dockerfile.sysbox</code> (+ зеркальная Go-константа, их
+синхронность держат тесты <code>kernel/sandbox</code>).</p>
+<p>Два способа собрать:</p>
+<ol>
+<li><strong>UI (основной)</strong>: создать профиль песочницы с «Режим исполнения» =
+Sysbox и нажать Build. Ядро соберёт образ через host Docker socket и
+запомнит digest в профиле.</li>
+<li><strong>Вручную</strong>: <code>./sandbox/build.sh sysbox</code> из чекаута репозитория —
+соберёт, верифицирует и напечатает запиненную ссылку
+<code>temporality-sandbox-sysbox@sha256:…</code> (для ручных экспериментов).</li>
+</ol>
+<p>Состав и соображения по нему — комментарии в <code>sandbox/Dockerfile.sysbox</code>.
+Точечные добавки (kcat, mosquitto-clients и т.п.) — поле <code>packages</code>
+профиля, оно дописывает свой слой <code>apk add</code>.</p>
+<blockquote>
+<p>⚠️ Поле «Dockerfile override» заменяет рецепт <strong>целиком</strong>, включая
+entrypoint, который поднимает вложенный Docker Engine. Для sysbox-профилей
+им пользуются только осознанно (и обязательно сохраняют boot-скрипт из
+рецепта); обычный способ добавить инструменты — <code>packages</code>.</p>
+</blockquote>
+<hr>
+<h2 id="7-приёмка-стенда-smoke"><a class="anchor" href="#7-приёмка-стенда-smoke" aria-label="Section link">#</a>7. Приёмка стенда (smoke)</h2><p>После сборки образа — в песочнице с sysbox-профилем:</p>
+<pre><code class="language-bash"># 1. Вложенный Engine жив: должны быть Client И Server
+docker version
+docker compose version
+
+# 2. Стенд из приёмки ТЗ §14.2
+docker network create test-network
+mkdir -p /scratch/demo &amp;&amp; cd /scratch/demo
+cat &gt; docker-compose.yml &lt;&lt;&#39;EOF&#39;
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: test
+    ports:
+      - &quot;5432:5432&quot;
+  redis:
+    image: redis:7
+  app:
+    image: nginx:alpine
+    ports:
+      - &quot;8080:80&quot;
+    depends_on:
+      - postgres
+      - redis
+EOF
+
+docker compose up -d &amp;&amp; docker compose ps
+psql -h 127.0.0.1 -U postgres -c &#39;select 1&#39;   # клиент уже в образе
+docker compose logs app
+docker compose down
+</code></pre>
+<p>Со стороны платформы: в <code>GET /v1/setup/status</code> блок sandbox должен
+содержать <code>sysbox_runtime: &quot;available&quot;</code> (boot-probe; если статус собран до
+установки Sysbox — перезапустить <code>agent-kernel</code>).</p>
+<hr>
+<h2 id="8-эксплуатация-и-диагностика"><a class="anchor" href="#8-эксплуатация-и-диагностика" aria-label="Section link">#</a>8. Эксплуатация и диагностика</h2><table>
+<thead>
+<tr>
+<th>Симптом</th>
+<th>Причина</th>
+<th>Действие</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Ошибка <code>sandbox runtime &quot;sysbox&quot; … no &quot;sysbox-runc&quot; OCI runtime registered</code> при запуске команды</td>
+<td>Runtime не зарегистрирован у демона (или демон не перезапущен)</td>
+<td>§2.1</td>
+</tr>
+<tr>
+<td><code>failed to pre-register with sysbox-fs … Initialization error</code></td>
+<td>AppArmor режет FUSE-монтирование sysboxfs</td>
+<td>§5</td>
+</tr>
+<tr>
+<td><code>inner Docker Engine failed to become ready within 90s</code> (в хвосте — <code>docker logs</code> песочницы)</td>
+<td>Вложенный dockerd не стартовал: конфликт портов, нет места, сломанный граф</td>
+<td>Смоук вручную (<code>docker run --runtime=sysbox-runc … sh</code>), журнал песочницы; бюджет настраивается <code>KERNEL_SANDBOX_SYSBOX_READY_TIMEOUT</code> (минуты или duration)</td>
+</tr>
+<tr>
+<td><code>sandbox runtime &quot;sysbox&quot; requested, but the host docker daemon …</code></td>
+<td>Хост не готов — это <strong>намеренный</strong> отказ без фолбэка в standard (ТЗ §4.1)</td>
+<td>Привести хост в порядок; не «чинить» переключением режима</td>
+</tr>
+<tr>
+<td>Warning <code>mount source …/scratch/…/.docker should be mounted in one container only</code></td>
+<td>sysbox-mgr видит, что один граф вложенного docker смонтирован в несколько контейнеров — обычно след повторных неудачных созданий</td>
+<td>Если остаётся при одном живом контейнере — пересоздать песочницу; следить, чтобы не рос список id</td>
+</tr>
+<tr>
+<td>Песочница «жрёт диск»</td>
+<td>Образы/volumes/build cache вложенного docker лежат в <code>scratch/&lt;project&gt;/&lt;run&gt;/.docker</code></td>
+<td>Удаление песочницы удаляет дерево; ручная уборка — <code>docs/sandbox-storage.md</code></td>
+</tr>
+</tbody></table>
+<p>Полезные команды:</p>
+<pre><code class="language-bash">sudo journalctl -u sysbox-fs -u sysbox-mgr -u sysbox --since &#39;-15 min&#39; --no-pager | tail -50
+sudo dmesg | tail -30          # AppArmor DENIED видны только здесь
+sudo aa-status | grep fusermount3
+</code></pre>
+<p>Ресурсы: внешний контейнер песочницы остаётся единственной точкой
+CPU/RAM/PID-лимитов — вложенные контейнеры наследуют его cgroup (ТЗ §7).
+Сколько бы памяти ни запросил compose-файл, больше лимита песочницы не
+достать. Дисковых квот на <code>scratch/</code> нет — действует уборка по возрасту
+(<code>docs/sandbox-storage.md</code>).</p>
+<p>Перезапуски: <code>systemctl restart docker</code> останавливает все песочницы;
+<code>systemctl restart sysbox</code> безопасен для платформы, но убивает регистрацию
+живых системных контейнеров — перезапускайте вне активных запусков.</p>
+<hr>
+<h2 id="9-ограничения-и-компромиссы"><a class="anchor" href="#9-ограничения-и-компромиссы" aria-label="Section link">#</a>9. Ограничения и компромиссы</h2><ul>
+<li><strong>Sysbox — не виртуализация.</strong> Все песочницы делят ядро хоста (ТЗ §13).
+Поэтому sysbox-режим включается только на специально подготовленной
+инфраструктуре — этот документ и есть определение «подготовленной».</li>
+<li><strong>Ослабление AppArmor <code>fusermount3</code></strong> (§5) — осознанный компромисс на
+выделенном хосте. Точечное правило предпочтительнее полного отключения.</li>
+<li><strong>Изоляция сохраняется</strong>: <code>privileged</code>, host socket, host network и host
+PID namespace для sysbox-песочниц запрещены на уровне платформы
+(fail-closed проверки в <code>kernel/sandbox</code>); агент получает root только
+внутри собственной системной среды.</li>
+<li><strong>Версии фиксируются</strong>: sysbox-ce обновляется вручную пакетом; версия
+должна быть одинаковой для <code>sysbox-runc</code>/<code>sysbox-fs</code>/<code>sysbox-mgr</code>.
+Обновления безопасности Sysbox отслеживать (ТЗ §13).</li>
+</ul>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="supervisor-model.html"><small>← Назад</small><strong>Модель-супервайзер: роль, кейсы и метрики человеческого фактора</strong></a>
+    <a class="pager-next" href="sysbox-sandbox.html"><small>Далее →</small><strong>ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

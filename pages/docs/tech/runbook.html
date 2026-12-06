@@ -94,11 +94,13 @@
 <a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
 <a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
 <a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
 <a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
 <a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
 <a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
 <a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
 <a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
 <a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
 <a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
 <a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
@@ -126,6 +128,10 @@
 </code></pre>
 <p>Сервисы: postgres (данные), journal (события), agent-kernel (workflow),
 debugger (UI), temporal (durable execution).</p>
+<p>Песочницы агентов запускаются через host Docker socket; для режима
+<code>sysbox</code> (вложенный Docker Engine в песочнице) хост требует отдельной
+подготовки — см. <a href="./sysbox-host-setup.html">docs/sysbox-host-setup.md</a>
+(установка Sysbox, системные настройки, AppArmor/fusermount3, smoke).</p>
 <hr>
 <h2 id="2-backup-restore-postgresql"><a class="anchor" href="#2-backup-restore-postgresql" aria-label="Section link">#</a>2. Backup / Restore PostgreSQL</h2><h3 id="backup"><a class="anchor" href="#backup" aria-label="Section link">#</a>Backup</h3><pre><code class="language-sh"># Пока контейнер работает
 docker compose exec postgres pg_dump -U temporality temporality \

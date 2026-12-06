@@ -25,6 +25,11 @@
 Сервисы: postgres (данные), journal (события), agent-kernel (workflow),
 debugger (UI), temporal (durable execution).
 
+Песочницы агентов запускаются через host Docker socket; для режима
+`sysbox` (вложенный Docker Engine в песочнице) хост требует отдельной
+подготовки — см. [docs/sysbox-host-setup.md](docs/sysbox-host-setup.md)
+(установка Sysbox, системные настройки, AppArmor/fusermount3, smoke).
+
 ---
 
 ## 2. Backup / Restore PostgreSQL

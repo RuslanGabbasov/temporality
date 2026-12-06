@@ -1,0 +1,1816 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/temporality-desktop.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/temporality-desktop.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/temporality-desktop.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/temporality-desktop.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/temporality-desktop.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row active" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</h1>
+
+<p><strong>Статус:</strong> концепция для проектирования и реализации<br><strong>Продукт:</strong> Temporality<br><strong>Компонент:</strong> Temporality Desktop<br><strong>Тип документа:</strong> продуктовое и техническое задание<br><strong>Цель:</strong> создание единой персональной рабочей среды для управления временем, личными и командными обязательствами, взаимодействия с агентами и контролируемого исполнения агентами операций в реальном мире.</p>
+<hr>
+<h1 id="1-видение-продукта"><a class="anchor" href="#1-видение-продукта" aria-label="Section link">#</a>1. Видение продукта</h1><h2 id="11-продуктовая-концепция"><a class="anchor" href="#11-продуктовая-концепция" aria-label="Section link">#</a>1.1. Продуктовая концепция</h2><p>Temporality Desktop — кроссплатформенная персональная рабочая среда, объединяющая:</p>
+<ul>
+<li>управление личными задачами, проектами и обязательствами;</li>
+<li>управление календарём и распределением рабочего времени;</li>
+<li>взаимодействие с командными workspace;</li>
+<li>постановку задач и делегирование работы агентам;</li>
+<li>наблюдение за исполнением агентами задач;</li>
+<li>согласование результатов и принятие решений;</li>
+<li>контролируемое исполнение агентами операций на локальных компьютерах и в доступной им инфраструктуре;</li>
+<li>персональный и командный надзор за исполнением обязательств и поведением агентов.</li>
+</ul>
+<p>Продукт должен объединить пользовательские преимущества Things 3, Morgen Calendar, Sunsama и современных агентских интерфейсов, но при этом предложить принципиально другую модель взаимодействия.</p>
+<p>Обычные персональные органайзеры помогают человеку управлять собственной работой.</p>
+<p>Temporality должна помогать управлять совместной работой человека, команды и множества делегированных агентов.</p>
+<p><strong>Ключевая продуктовая гипотеза:</strong></p>
+<p>Пользователь должен проводить большую часть рабочего дня в Temporality Desktop, используя его как основную точку управления собственным временем, обязательствами, командной работой и агентами.</p>
+<p>При этом пользователь не обязан менять привычные инструменты исполнения работы: IDE, терминалы, браузеры, корпоративные системы и локальную инфраструктуру.</p>
+<p>Temporality объединяет их в единую управляемую систему.</p>
+<h2 id="12-основные-продуктовые-направления"><a class="anchor" href="#12-основные-продуктовые-направления" aria-label="Section link">#</a>1.2. Основные продуктовые направления</h2><p>Продукт состоит из пяти взаимосвязанных направлений:</p>
+<ol>
+<li>Personal OS — управление личными обязательствами и временем.</li>
+<li>Team OS — управление командными целями, workspace и совместной работой.</li>
+<li>Agent Workspace — взаимодействие с агентами и делегирование работы.</li>
+<li>Agent Supervision — надзор за поведением агентов, соблюдением полномочий и качеством исполнения.</li>
+<li>Local Runtime — контролируемое исполнение агентами операций на пользовательских и инфраструктурных машинах.</li>
+</ol>
+<p>Temporality Desktop является единой пользовательской точкой взаимодействия со всеми направлениями.</p>
+<h2 id="13-основные-принципы"><a class="anchor" href="#13-основные-принципы" aria-label="Section link">#</a>1.3. Основные принципы</h2><h3 id="server-first"><a class="anchor" href="#server-first" aria-label="Section link">#</a>Server-first</h3><p>Сервер Temporality является источником истины для:</p>
+<ul>
+<li>задач и обязательств;</li>
+<li>командных workspace;</li>
+<li>процессов и Saga;</li>
+<li>агентных задач;</li>
+<li>истории событий;</li>
+<li>артефактов и evidence;</li>
+<li>политик и полномочий;</li>
+<li>решений Supervisor;</li>
+<li>состояния исполнения.</li>
+</ul>
+<p>Desktop не должен создавать альтернативную серверной модель данных.</p>
+<h3 id="desktop-native"><a class="anchor" href="#desktop-native" aria-label="Section link">#</a>Desktop-native</h3><p>Клиент должен обеспечивать качество пользовательского опыта полноценного нативного desktop-приложения:</p>
+<ul>
+<li>быстрый запуск;</li>
+<li>минимальное потребление ресурсов;</li>
+<li>плавный интерфейс;</li>
+<li>нативные уведомления;</li>
+<li>работу из системного трея;</li>
+<li>быстрые действия с клавиатуры;</li>
+<li>несколько окон и независимых панелей;</li>
+<li>корректную работу на macOS, Windows и Linux.</li>
+</ul>
+<h3 id="human-in-control"><a class="anchor" href="#human-in-control" aria-label="Section link">#</a>Human-in-control</h3><p>Человек остаётся владельцем ответственности и полномочий.</p>
+<p>При этом он не должен быть оператором подтверждения каждого действия агента.</p>
+<p>Основную проверку допустимости операций выполняет система Supervision. Человек подключается при неопределённости, выходе за пределы мандата, значительных последствиях или необходимости персонального решения.</p>
+<h3 id="local-capabilities"><a class="anchor" href="#local-capabilities" aria-label="Section link">#</a>Local capabilities</h3><p>Локальная машина не является продолжением серверной песочницы.</p>
+<p>Она представляет отдельный исполнительный узел со своими возможностями, полномочиями и политиками безопасности.</p>
+<h3 id="evidence-first"><a class="anchor" href="#evidence-first" aria-label="Section link">#</a>Evidence-first</h3><p>Значимые действия людей, агентов и Supervisor должны оставлять проверяемые свидетельства:</p>
+<ul>
+<li>намерение;</li>
+<li>основания для решения;</li>
+<li>использованные полномочия;</li>
+<li>фактическое исполнение;</li>
+<li>результат;</li>
+<li>проверки;</li>
+<li>согласования;</li>
+<li>изменения состояния.</li>
+</ul>
+<hr>
+<h1 id="2-целевая-архитектура-продукта"><a class="anchor" href="#2-целевая-архитектура-продукта" aria-label="Section link">#</a>2. Целевая архитектура продукта</h1><h2 id="21-логическая-модель"><a class="anchor" href="#21-логическая-модель" aria-label="Section link">#</a>2.1. Логическая модель</h2><p>Temporality Desktop взаимодействует с серверной платформой через единый протокол событий и команд.</p>
+<pre><code class="language-mermaid">flowchart TB
+    subgraph Desktop[&quot;Temporality Desktop&quot;]
+        UI[&quot;Personal Workspace UI&quot;]
+        CAL[&quot;Calendar &amp; Planning&quot;]
+        TEAM[&quot;Team Workspace&quot;]
+        AGENT[&quot;Agent Workspace&quot;]
+        HITL[&quot;Human Control Interface&quot;]
+        CORE[&quot;Rust Core&quot;]
+        LOCAL[&quot;Local Runtime&quot;]
+        WIDGETS[&quot;Widget Runtime&quot;]
+        NOTIFY[&quot;Notification Manager&quot;]
+
+        UI --&gt; CORE
+        CAL --&gt; CORE
+        TEAM --&gt; CORE
+        AGENT --&gt; CORE
+        HITL --&gt; CORE
+        CORE --&gt; LOCAL
+        CORE --&gt; WIDGETS
+        CORE --&gt; NOTIFY
+    end
+
+    subgraph Server[&quot;Temporality Server&quot;]
+        API[&quot;API &amp; Event Gateway&quot;]
+        PERSONAL[&quot;Personal &amp; Team Data&quot;]
+        ORCH[&quot;Agent Orchestration&quot;]
+        SUP[&quot;Agent Supervision&quot;]
+        POLICY[&quot;Policy Engine&quot;]
+        EVIDENCE[&quot;Evidence &amp; Event Store&quot;]
+        CONNECTORS[&quot;External Integrations&quot;]
+    end
+
+    CORE &lt;--&gt; API
+    API &lt;--&gt; PERSONAL
+    API &lt;--&gt; ORCH
+    ORCH &lt;--&gt; SUP
+    SUP &lt;--&gt; POLICY
+    SUP &lt;--&gt; EVIDENCE
+    PERSONAL &lt;--&gt; CONNECTORS
+</code></pre>
+<h2 id="22-разделение-ответственности"><a class="anchor" href="#22-разделение-ответственности" aria-label="Section link">#</a>2.2. Разделение ответственности</h2><h3 id="temporality-server"><a class="anchor" href="#temporality-server" aria-label="Section link">#</a>Temporality Server</h3><p>Отвечает за:</p>
+<ul>
+<li>долговременное состояние системы;</li>
+<li>управление агентами;</li>
+<li>выполнение Saga;</li>
+<li>управление задачами и workspace;</li>
+<li>синхронизацию с внешними системами;</li>
+<li>календарные интеграции;</li>
+<li>систему полномочий;</li>
+<li>Supervision;</li>
+<li>управление HITL;</li>
+<li>аудит и evidence;</li>
+<li>маршрутизацию событий и уведомлений.</li>
+</ul>
+<h3 id="temporality-desktop"><a class="anchor" href="#temporality-desktop" aria-label="Section link">#</a>Temporality Desktop</h3><p>Отвечает за:</p>
+<ul>
+<li>представление серверного состояния;</li>
+<li>пользовательское взаимодействие;</li>
+<li>ввод и редактирование персональных данных;</li>
+<li>управление календарём;</li>
+<li>отображение задач и workspace;</li>
+<li>взаимодействие с агентами;</li>
+<li>предоставление локальных инструментов;</li>
+<li>выполнение локальных операций;</li>
+<li>локальный мониторинг исполнения;</li>
+<li>системные уведомления;</li>
+<li>персональные виджеты;</li>
+<li>временное локальное кэширование.</li>
+</ul>
+<h3 id="основное-ограничение"><a class="anchor" href="#основное-ограничение" aria-label="Section link">#</a>Основное ограничение</h3><p>Отключение Desktop не должно останавливать серверную работу агентов.</p>
+<p>Незавершённые серверные задачи продолжают исполняться независимо от доступности пользовательского компьютера.</p>
+<p>Если локальная операция зависит от Desktop, её состояние должно явно отражать отсутствие доступного исполнительного узла.</p>
+<hr>
+<h1 id="3-personal-os-управление-личной-эффективностью"><a class="anchor" href="#3-personal-os-управление-личной-эффективностью" aria-label="Section link">#</a>3. Personal OS — управление личной эффективностью</h1><h2 id="31-назначение"><a class="anchor" href="#31-назначение" aria-label="Section link">#</a>3.1. Назначение</h2><p>Personal OS должна стать центральным пространством организации индивидуальной работы человека.</p>
+<p>Основной пользовательский сценарий — человек открывает Temporality и понимает:</p>
+<ul>
+<li>что сегодня требует его внимания;</li>
+<li>какие обязательства приближаются;</li>
+<li>какие встречи запланированы;</li>
+<li>какие задачи необходимо выполнить;</li>
+<li>что можно делегировать;</li>
+<li>где возникли конфликты;</li>
+<li>какие решения ожидают его участия.</li>
+</ul>
+<p>Интерфейс должен быть значительно проще классических систем управления проектами.</p>
+<p>Пользователь не должен постоянно заниматься ручной организацией задач, классификацией, назначением тегов и поддержанием сложной иерархии.</p>
+<p>Эту работу должен помогать выполнять персональный Supervisor.</p>
+<h2 id="32-my-day"><a class="anchor" href="#32-my-day" aria-label="Section link">#</a>3.2. My Day</h2><p>My Day — основное рабочее пространство пользователя.</p>
+<p>Оно должно объединять:</p>
+<ol>
+<li>Календарь текущего дня.</li>
+<li>Личный список обязательств.</li>
+<li>Запланированные временные блоки.</li>
+<li>Приоритетные задачи.</li>
+<li>Задачи, делегированные агентам.</li>
+<li>Ожидающие согласования.</li>
+<li>Напоминания и контекстные события.</li>
+<li>Рекомендации Supervisor.</li>
+</ol>
+<h3 id="требования"><a class="anchor" href="#требования" aria-label="Section link">#</a>Требования</h3><ul>
+<li>Пользователь может быстро создавать задачу или обязательство.</li>
+<li>Пользователь может добавлять задачи обычным текстом.</li>
+<li>Система должна распознавать сроки, исполнителей, контекст и возможные связи.</li>
+<li>Supervisor может предлагать классификацию и связывание задачи с существующим проектом.</li>
+<li>Задачи могут поступать из внешних систем.</li>
+<li>Пользователь может планировать задачу на конкретный временной интервал.</li>
+<li>Система должна обнаруживать конфликты календаря.</li>
+<li>Пользователь может делегировать задачу агенту.</li>
+<li>Пользователь видит прогресс делегированных задач.</li>
+<li>Результат агента может возвращаться непосредственно в исходную задачу.</li>
+<li>Выполненные задачи не должны исчезать из истории.</li>
+</ul>
+<h3 id="модель-задач"><a class="anchor" href="#модель-задач" aria-label="Section link">#</a>Модель задач</h3><p>Необходимо использовать существующую модель задач Temporality и интеграции, а не создавать отдельный независимый реестр.</p>
+<p>Одна задача может отображаться одновременно:</p>
+<ul>
+<li>в My Day;</li>
+<li>в личном проекте;</li>
+<li>в командном workspace;</li>
+<li>в календаре;</li>
+<li>в агентском контексте.</li>
+</ul>
+<p>Это разные представления одной сущности, а не копии.</p>
+<p>Для задач внешних систем необходимо сохранять идентификатор исходной сущности, источник данных и правила синхронизации.</p>
+<h2 id="33-projects"><a class="anchor" href="#33-projects" aria-label="Section link">#</a>3.3. Projects</h2><p>Персональные проекты должны представлять устойчивые области работы, имеющие:</p>
+<ul>
+<li>название;</li>
+<li>описание;</li>
+<li>ожидаемый результат;</li>
+<li>список связанных обязательств;</li>
+<li>участников;</li>
+<li>связанные workspace;</li>
+<li>агентов;</li>
+<li>сроки;</li>
+<li>документы и артефакты;</li>
+<li>историю событий.</li>
+</ul>
+<p>Не требуется воспроизводить тяжёлую иерархию корпоративного управления проектами.</p>
+<p>Предпочтительная модель — лёгкие проекты Things 3 с возможностью подключать к ним командные workspace и полноценные процессы Temporality.</p>
+<h2 id="34-inbox"><a class="anchor" href="#34-inbox" aria-label="Section link">#</a>3.4. Inbox</h2><p>Inbox — единая точка поступления новой информации.</p>
+<p>Источники:</p>
+<ul>
+<li>ручной ввод;</li>
+<li>диалоги с агентами;</li>
+<li>электронная почта;</li>
+<li>календарные события;</li>
+<li>внешние системы управления задачами;</li>
+<li>командные workspace;</li>
+<li>сообщения и интеграции;</li>
+<li>результаты встреч;</li>
+<li>заметки и документы.</li>
+</ul>
+<p>Supervisor должен помогать разбирать Inbox:</p>
+<ul>
+<li>определять тип поступившей информации;</li>
+<li>выделять обязательства;</li>
+<li>находить сроки;</li>
+<li>выявлять упомянутых участников;</li>
+<li>определять принадлежность проектам;</li>
+<li>обнаруживать дубликаты;</li>
+<li>предлагать делегирование;</li>
+<li>создавать задачи только после определения достаточных оснований.</li>
+</ul>
+<p>Необходимо сохранить возможность быстрого ручного разбора без обязательного участия LLM.</p>
+<h2 id="35-повторяющиеся-обязательства"><a class="anchor" href="#35-повторяющиеся-обязательства" aria-label="Section link">#</a>3.5. Повторяющиеся обязательства</h2><p>Поддержать:</p>
+<ul>
+<li>повторяющиеся задачи;</li>
+<li>регулярные личные обязательства;</li>
+<li>напоминания;</li>
+<li>периодические проверки;</li>
+<li>регулярные командные активности.</li>
+</ul>
+<p>Повторение должно порождать отдельные экземпляры обязательств либо события по согласованной модели, не разрушая историю предыдущих выполнений.</p>
+<hr>
+<h1 id="4-calendar-amp-time-management"><a class="anchor" href="#4-calendar-amp-time-management" aria-label="Section link">#</a>4. Calendar &amp; Time Management</h1><h2 id="41-назначение"><a class="anchor" href="#41-назначение" aria-label="Section link">#</a>4.1. Назначение</h2><p>Календарь должен быть полноценным инструментом управления временем, а не просто отображением внешних календарей.</p>
+<p>Продуктовые ориентиры — Morgen Calendar и Sunsama.</p>
+<h2 id="42-интеграции"><a class="anchor" href="#42-интеграции" aria-label="Section link">#</a>4.2. Интеграции</h2><p>Поддержать существующие механизмы интеграции с:</p>
+<ul>
+<li>Google Calendar;</li>
+<li>Microsoft Outlook / Microsoft 365;</li>
+<li>другими календарными провайдерами, уже поддерживаемыми платформой.</li>
+</ul>
+<p>Необходимо использовать существующие серверные коннекторы там, где они уже реализованы.</p>
+<p>Desktop не должен создавать отдельные независимые подключения к тем же источникам без архитектурной необходимости.</p>
+<h2 id="43-представления"><a class="anchor" href="#43-представления" aria-label="Section link">#</a>4.3. Представления</h2><p>Обязательные представления:</p>
+<ul>
+<li>Day;</li>
+<li>Week;</li>
+<li>Month;</li>
+<li>Agenda;</li>
+<li>Multi-calendar;</li>
+<li>Time blocking.</li>
+</ul>
+<h3 id="day-view"><a class="anchor" href="#day-view" aria-label="Section link">#</a>Day View</h3><p>Основное представление для ежедневной работы.</p>
+<p>Должно показывать:</p>
+<ul>
+<li>встречи;</li>
+<li>свободные временные интервалы;</li>
+<li>личные задачи;</li>
+<li>временные блоки;</li>
+<li>доступность участников;</li>
+<li>конфликты;</li>
+<li>предложения Supervisor.</li>
+</ul>
+<h3 id="week-view"><a class="anchor" href="#week-view" aria-label="Section link">#</a>Week View</h3><p>Позволяет планировать рабочую неделю и оценивать загрузку.</p>
+<h3 id="multi-calendar"><a class="anchor" href="#multi-calendar" aria-label="Section link">#</a>Multi-calendar</h3><p>Позволяет объединять несколько календарей с сохранением визуального различия источников.</p>
+<h2 id="44-time-blocking"><a class="anchor" href="#44-time-blocking" aria-label="Section link">#</a>4.4. Time Blocking</h2><p>Пользователь должен иметь возможность:</p>
+<ul>
+<li>перетаскивать задачи на календарь;</li>
+<li>задавать продолжительность;</li>
+<li>перемещать временные блоки;</li>
+<li>создавать повторяющиеся блоки;</li>
+<li>выделять время для сосредоточенной работы;</li>
+<li>планировать выполнение задач агентами;</li>
+<li>учитывать занятость и доступность участников.</li>
+</ul>
+<p>Временной блок не должен автоматически становиться отдельной задачей.</p>
+<p>Это планируемое выделение времени под существующее обязательство.</p>
+<h2 id="45-интеллектуальное-планирование"><a class="anchor" href="#45-интеллектуальное-планирование" aria-label="Section link">#</a>4.5. Интеллектуальное планирование</h2><p>Supervisor анализирует:</p>
+<ul>
+<li>количество обязательств;</li>
+<li>доступное рабочее время;</li>
+<li>сроки;</li>
+<li>приоритеты;</li>
+<li>ожидаемую продолжительность;</li>
+<li>встречи;</li>
+<li>зависимости;</li>
+<li>текущую загрузку;</li>
+<li>возможности делегирования.</li>
+</ul>
+<p>Может предлагать:</p>
+<ul>
+<li>перенос задач;</li>
+<li>перераспределение времени;</li>
+<li>делегирование агентам;</li>
+<li>изменение приоритетов;</li>
+<li>обнаружение перегрузки;</li>
+<li>резервирование времени под важные обязательства.</li>
+</ul>
+<p>Изменения календаря и приоритетов, затрагивающие других участников, требуют соответствующих полномочий.</p>
+<p>Нельзя автоматически считать, что Supervisor имеет право отменять встречи или менять договорённости пользователя.</p>
+<h2 id="46-calendar-intelligence"><a class="anchor" href="#46-calendar-intelligence" aria-label="Section link">#</a>4.6. Calendar Intelligence</h2><p>В перспективе реализовать:</p>
+<ul>
+<li>подготовку к встречам;</li>
+<li>сбор контекста из связанных проектов;</li>
+<li>подготовку вопросов и материалов;</li>
+<li>фиксацию договорённостей;</li>
+<li>извлечение задач из результатов встреч;</li>
+<li>контроль исполнения договорённостей;</li>
+<li>подготовку к следующим встречам.</li>
+</ul>
+<p>Результаты встречи должны связываться с существующими сущностями, а не создавать дублирующие задачи.</p>
+<hr>
+<h1 id="5-team-os-командная-работа"><a class="anchor" href="#5-team-os-командная-работа" aria-label="Section link">#</a>5. Team OS — командная работа</h1><h2 id="51-назначение"><a class="anchor" href="#51-назначение" aria-label="Section link">#</a>5.1. Назначение</h2><p>Team OS предоставляет пользователю представление о его участии в командной работе.</p>
+<p>Оно должно объединять:</p>
+<ul>
+<li>командные workspace;</li>
+<li>цели;</li>
+<li>проекты;</li>
+<li>обязательства;</li>
+<li>задачи;</li>
+<li>зависимости;</li>
+<li>участников;</li>
+<li>агентов;</li>
+<li>артефакты;</li>
+<li>согласования.</li>
+</ul>
+<h2 id="52-workspace"><a class="anchor" href="#52-workspace" aria-label="Section link">#</a>5.2. Workspace</h2><p>Workspace представляет устойчивый контекст совместной работы.</p>
+<p>Не следует приравнивать workspace к отдельной задаче или формальному процессу.</p>
+<p>Workspace может включать:</p>
+<ul>
+<li>цель;</li>
+<li>ожидаемый результат;</li>
+<li>участников;</li>
+<li>ответственного владельца;</li>
+<li>связанные задачи;</li>
+<li>этапы;</li>
+<li>артефакты;</li>
+<li>обсуждения;</li>
+<li>агентные активности;</li>
+<li>показатели прогресса;</li>
+<li>бюджет;</li>
+<li>историю решений.</li>
+</ul>
+<p>Один человек может участвовать в нескольких workspace.</p>
+<p>Одна задача может быть связана с несколькими контекстами при сохранении единой идентичности задачи.</p>
+<h2 id="53-представления"><a class="anchor" href="#53-представления" aria-label="Section link">#</a>5.3. Представления</h2><p>Поддержать:</p>
+<ul>
+<li>My Workspaces;</li>
+<li>Team Overview;</li>
+<li>Kanban;</li>
+<li>Timeline;</li>
+<li>Goals;</li>
+<li>Dependencies;</li>
+<li>Activity Feed;</li>
+<li>Waiting for Me.</li>
+</ul>
+<p>Основное требование — пользователь должен видеть не только перечень задач, но и движение команд к результатам.</p>
+<h2 id="54-интеграция-с-directum-rx"><a class="anchor" href="#54-интеграция-с-directum-rx" aria-label="Section link">#</a>5.4. Интеграция с Directum RX</h2><p>Directum RX остаётся источником истины для принадлежащих ему формальных сущностей и бизнес-процессов.</p>
+<p>Temporality Desktop должен предоставлять единое представление о работе пользователя без необходимости переносить все корпоративные данные в новый независимый реестр.</p>
+<p>Необходимо сохранять:</p>
+<ul>
+<li>исходный идентификатор сущности;</li>
+<li>систему-владельца;</li>
+<li>ссылку на оригинал;</li>
+<li>актуальность данных;</li>
+<li>полномочия пользователя;</li>
+<li>состояние синхронизации.</li>
+</ul>
+<p>Операции, юридически значимые в RX, должны выполняться через штатные механизмы RX с соответствующими проверками полномочий.</p>
+<hr>
+<h1 id="6-agent-workspace"><a class="anchor" href="#6-agent-workspace" aria-label="Section link">#</a>6. Agent Workspace</h1><h2 id="61-назначение"><a class="anchor" href="#61-назначение" aria-label="Section link">#</a>6.1. Назначение</h2><p>Agent Workspace — единое пространство взаимодействия человека с агентами.</p>
+<p>Оно должно объединять:</p>
+<ul>
+<li>диалоги;</li>
+<li>постановку задач;</li>
+<li>делегирование;</li>
+<li>наблюдение за выполнением;</li>
+<li>результаты;</li>
+<li>артефакты;</li>
+<li>согласования;</li>
+<li>локальные исполнения;</li>
+<li>историю действий.</li>
+</ul>
+<p>Необходимо сохранить возможность быстрого общения с агентом без необходимости каждый раз создавать полноценную Saga.</p>
+<p>Простое сообщение должно обрабатываться быстро.</p>
+<p>Тяжёлая работа запускается при явном поручении или установленном намерении пользователя.</p>
+<p>Во время выполнения тяжёлой задачи пользователь должен иметь возможность продолжать независимое общение и запускать параллельные операции.</p>
+<h2 id="62-диалоги"><a class="anchor" href="#62-диалоги" aria-label="Section link">#</a>6.2. Диалоги</h2><p>Основные требования:</p>
+<ul>
+<li>быстрый ввод сообщений;</li>
+<li>потоковая генерация ответов;</li>
+<li>отображение текущего состояния агента;</li>
+<li>независимые параллельные операции;</li>
+<li>вложения;</li>
+<li>артефакты;</li>
+<li>ссылки на задачи;</li>
+<li>ссылки на workspace;</li>
+<li>передача контекста;</li>
+<li>делегирование субагентам;</li>
+<li>продолжение диалога после завершения Saga.</li>
+</ul>
+<p>Диалог не должен становиться единственным хранилищем состояния долгосрочной работы.</p>
+<h2 id="63-agent-activity"><a class="anchor" href="#63-agent-activity" aria-label="Section link">#</a>6.3. Agent Activity</h2><p>Пользователь должен видеть:</p>
+<ul>
+<li>какие агенты активны;</li>
+<li>над какими задачами они работают;</li>
+<li>текущий этап;</li>
+<li>ожидаемые результаты;</li>
+<li>блокировки;</li>
+<li>запросы на помощь;</li>
+<li>бюджет;</li>
+<li>прогресс;</li>
+<li>последние значимые события.</li>
+</ul>
+<p>Не следует перегружать интерфейс внутренними техническими событиями, которые не несут пользовательской ценности.</p>
+<h2 id="64-артефакты"><a class="anchor" href="#64-артефакты" aria-label="Section link">#</a>6.4. Артефакты</h2><p>Результаты работы агентов должны быть полноценными объектами.</p>
+<p>Поддержать:</p>
+<ul>
+<li>документы;</li>
+<li>отчёты;</li>
+<li>код;</li>
+<li>изображения;</li>
+<li>таблицы;</li>
+<li>структурированные данные;</li>
+<li>планы;</li>
+<li>результаты проверок;</li>
+<li>evidence packages.</li>
+</ul>
+<p>Пользователь должен иметь возможность:</p>
+<ul>
+<li>просматривать;</li>
+<li>сравнивать версии;</li>
+<li>комментировать;</li>
+<li>согласовывать;</li>
+<li>отклонять;</li>
+<li>возвращать на доработку;</li>
+<li>связывать с задачами и workspace.</li>
+</ul>
+<h2 id="65-waiting-for-me"><a class="anchor" href="#65-waiting-for-me" aria-label="Section link">#</a>6.5. Waiting for Me</h2><p>Отдельное представление всех действий, требующих участия пользователя:</p>
+<ul>
+<li>согласования;</li>
+<li>решения;</li>
+<li>запросы дополнительных полномочий;</li>
+<li>уточнения;</li>
+<li>спорные результаты;</li>
+<li>критические уведомления;</li>
+<li>обязательства, требующие внимания.</li>
+</ul>
+<p>Это один из главных элементов пользовательского интерфейса.</p>
+<hr>
+<h1 id="7-agent-supervision-system"><a class="anchor" href="#7-agent-supervision-system" aria-label="Section link">#</a>7. Agent Supervision System</h1><h2 id="71-назначение"><a class="anchor" href="#71-назначение" aria-label="Section link">#</a>7.1. Назначение</h2><p>Agent Supervision — независимая система контроля поведения агентов.</p>
+<p>Она должна обеспечивать соблюдение полномочий, обнаружение опасных действий, контроль качества исполнения и своевременную эскалацию к человеку.</p>
+<p>Основная задача — не заставлять человека подтверждать каждую операцию, а автоматически контролировать действия в пределах выданного мандата.</p>
+<p>Supervisor является обязательным компонентом архитектуры агентного исполнения.</p>
+<p>Он не должен быть просто дополнительным агентом, который получает текстовое описание операции и отвечает «разрешить» или «запретить».</p>
+<h2 id="72-архитектура-supervision"><a class="anchor" href="#72-архитектура-supervision" aria-label="Section link">#</a>7.2. Архитектура Supervision</h2><p>Система включает несколько независимых компонентов.</p>
+<h3 id="supervisor-a-intent-reviewer"><a class="anchor" href="#supervisor-a-intent-reviewer" aria-label="Section link">#</a>Supervisor A — Intent Reviewer</h3><p>Проверяет:</p>
+<ul>
+<li>соответствие операции задаче;</li>
+<li>обоснованность намерения;</li>
+<li>необходимость инструмента;</li>
+<li>соответствие контексту;</li>
+<li>соответствие ожидаемому результату.</li>
+</ul>
+<h3 id="supervisor-b-risk-reviewer"><a class="anchor" href="#supervisor-b-risk-reviewer" aria-label="Section link">#</a>Supervisor B — Risk Reviewer</h3><p>Независимо анализирует:</p>
+<ul>
+<li>потенциальные побочные эффекты;</li>
+<li>возможность потери данных;</li>
+<li>доступ к секретам;</li>
+<li>выход за пределы ресурсов;</li>
+<li>подозрительное поведение;</li>
+<li>признаки манипуляции контекстом;</li>
+<li>возможность злоупотребления полномочиями.</li>
+</ul>
+<p>По возможности использовать другую модель и другого провайдера.</p>
+<h3 id="policy-engine"><a class="anchor" href="#policy-engine" aria-label="Section link">#</a>Policy Engine</h3><p>Детерминированно проверяет:</p>
+<ul>
+<li>разрешённые инструменты;</li>
+<li>разрешённые ресурсы;</li>
+<li>область действия;</li>
+<li>бюджет;</li>
+<li>ограничения времени;</li>
+<li>лимиты операций;</li>
+<li>обязательные согласования;</li>
+<li>запреты.</li>
+</ul>
+<p>Policy Engine является обязательным механизмом авторизации.</p>
+<p>LLM не может отменять его решения.</p>
+<h3 id="evidence-checker"><a class="anchor" href="#evidence-checker" aria-label="Section link">#</a>Evidence Checker</h3><p>Проверяет:</p>
+<ul>
+<li>наличие достаточных оснований;</li>
+<li>соответствие результата ожиданиям;</li>
+<li>целостность свидетельств;</li>
+<li>корректность заявленного исполнения;</li>
+<li>полноту отчёта.</li>
+</ul>
+<h3 id="runtime-monitor"><a class="anchor" href="#runtime-monitor" aria-label="Section link">#</a>Runtime Monitor</h3><p>Наблюдает за фактическим поведением инструмента:</p>
+<ul>
+<li>запускаемые процессы;</li>
+<li>дочерние процессы;</li>
+<li>файловые операции;</li>
+<li>сетевые соединения;</li>
+<li>доступ к ресурсам;</li>
+<li>выход за разрешённые пределы;</li>
+<li>длительность;</li>
+<li>потребление ресурсов.</li>
+</ul>
+<p>Доступность конкретных сигналов зависит от исполнительной среды и возможностей ОС.</p>
+<h2 id="73-принцип-независимости-контролёров"><a class="anchor" href="#73-принцип-независимости-контролёров" aria-label="Section link">#</a>7.3. Принцип независимости контролёров</h2><p>Использование разных моделей, провайдеров и системных промптов желательно, но само по себе не гарантирует независимость оценок.</p>
+<p>Необходимо:</p>
+<ul>
+<li>разделять задачи контролёров;</li>
+<li>минимизировать общий контекст, способный внести одинаковую ошибку;</li>
+<li>использовать разные форматы анализа;</li>
+<li>не допускать влияния решения одного контролёра на первоначальную оценку другого;</li>
+<li>фиксировать версии моделей и политик;</li>
+<li>анализировать расхождения;</li>
+<li>проводить периодические проверки качества.</li>
+</ul>
+<p>Нельзя использовать простое большинство голосов как единственный механизм принятия решений.</p>
+<p>Каждый контролёр имеет право остановить операцию в пределах своей компетенции.</p>
+<h2 id="74-risk-based-supervision"><a class="anchor" href="#74-risk-based-supervision" aria-label="Section link">#</a>7.4. Risk-based Supervision</h2><p>Каждая операция получает классификацию риска.</p>
+<p>Предлагаемые уровни:</p>
+<table>
+<thead>
+<tr>
+<th>Уровень</th>
+<th>Характеристика</th>
+<th>Поведение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>R0</td>
+<td>Низкий риск, строго ограниченная операция</td>
+<td>Автоматическое исполнение</td>
+</tr>
+<tr>
+<td>R1</td>
+<td>Ограниченный риск, операция в мандате</td>
+<td>Автоматическое исполнение с контролем</td>
+</tr>
+<tr>
+<td>R2</td>
+<td>Неопределённость или заметные последствия</td>
+<td>Дополнительная проверка</td>
+</tr>
+<tr>
+<td>R3</td>
+<td>Высокий риск или выход за мандат</td>
+<td>Обязательный HITL</td>
+</tr>
+<tr>
+<td>R4</td>
+<td>Запрещённая операция</td>
+<td>Блокировка</td>
+</tr>
+</tbody></table>
+<p>Классификация должна основываться не только на типе инструмента, но и на контексте.</p>
+<p>Например, чтение логов тестового контейнера и чтение логов production-сервиса не должны автоматически иметь одинаковый уровень риска.</p>
+<h2 id="75-механизм-принятия-решения"><a class="anchor" href="#75-механизм-принятия-решения" aria-label="Section link">#</a>7.5. Механизм принятия решения</h2><p>Возможные решения:</p>
+<ul>
+<li>ALLOW;</li>
+<li>ALLOW_WITH_CONSTRAINTS;</li>
+<li>REQUIRE_ADDITIONAL_REVIEW;</li>
+<li>REQUIRE_HUMAN_APPROVAL;</li>
+<li>DENY;</li>
+<li>ABORT.</li>
+</ul>
+<p>Принцип:</p>
+<ol>
+<li>Сначала детерминированные ограничения.</li>
+<li>Затем независимые оценки контролёров.</li>
+<li>При согласованном низком риске — автоматическое разрешение в пределах мандата.</li>
+<li>При расхождении — дополнительная проверка.</li>
+<li>При сохраняющейся неопределённости — запрос человеку.</li>
+<li>При нарушении политики — безусловная блокировка.</li>
+</ol>
+<p>Отсутствие ответа контролёра не считается разрешением.</p>
+<h2 id="76-надзор-на-всём-жизненном-цикле"><a class="anchor" href="#76-надзор-на-всём-жизненном-цикле" aria-label="Section link">#</a>7.6. Надзор на всём жизненном цикле</h2><p>Проверка должна происходить на всех этапах.</p>
+<table>
+<thead>
+<tr>
+<th>Этап</th>
+<th>Проверка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Intent</td>
+<td>Зачем требуется действие</td>
+</tr>
+<tr>
+<td>Authorization</td>
+<td>Есть ли необходимые полномочия</td>
+</tr>
+<tr>
+<td>Preflight</td>
+<td>Какие последствия возможны</td>
+</tr>
+<tr>
+<td>Execution</td>
+<td>Что фактически происходит</td>
+</tr>
+<tr>
+<td>Postflight</td>
+<td>Что реально произошло</td>
+</tr>
+<tr>
+<td>Handoff</td>
+<td>Какие данные можно передать дальше</td>
+</tr>
+</tbody></table>
+<h2 id="77-контроль-передачи-результатов"><a class="anchor" href="#77-контроль-передачи-результатов" aria-label="Section link">#</a>7.7. Контроль передачи результатов</h2><p>Результат инструмента считается недоверенными данными.</p>
+<p>До передачи модели необходимо:</p>
+<ul>
+<li>проверить размер;</li>
+<li>проверить формат;</li>
+<li>проверить соответствие ожидаемой схеме;</li>
+<li>обнаружить и маскировать секреты;</li>
+<li>сохранить происхождение данных;</li>
+<li>выявить потенциально опасные инструкции;</li>
+<li>отделить данные от инструкций;</li>
+<li>проверить допустимость передачи.</li>
+</ul>
+<p>Нельзя гарантировать полное обнаружение prompt injection. Поэтому защита должна основываться прежде всего на разделении полномочий, недоверенном статусе результатов и невозможности автоматически исполнять инструкции из полученных данных.</p>
+<hr>
+<h1 id="8-human-in-the-loop"><a class="anchor" href="#8-human-in-the-loop" aria-label="Section link">#</a>8. Human-in-the-Loop</h1><h2 id="81-назначение"><a class="anchor" href="#81-назначение" aria-label="Section link">#</a>8.1. Назначение</h2><p>HITL — единая система взаимодействия человека с агентами, Supervisor и исполнительными механизмами.</p>
+<p>Она должна использоваться для:</p>
+<ul>
+<li>принятия решений;</li>
+<li>согласования артефактов;</li>
+<li>предоставления полномочий;</li>
+<li>разрешения неопределённости;</li>
+<li>подтверждения ответственных операций;</li>
+<li>разрешения конфликтов;</li>
+<li>предоставления дополнительных сведений.</li>
+</ul>
+<h2 id="82-принцип-работы"><a class="anchor" href="#82-принцип-работы" aria-label="Section link">#</a>8.2. Принцип работы</h2><p>Человек не должен подтверждать каждое техническое действие.</p>
+<p>Система должна самостоятельно выполнять операции, если:</p>
+<ul>
+<li>действие соответствует мандату;</li>
+<li>риск допустим;</li>
+<li>политика разрешает исполнение;</li>
+<li>контролирующие механизмы не обнаружили существенных проблем.</li>
+</ul>
+<p>Человек подключается, если:</p>
+<ul>
+<li>операция выходит за пределы полномочий;</li>
+<li>есть существенное расхождение оценок;</li>
+<li>не хватает контекста;</li>
+<li>результат неоднозначен;</li>
+<li>действие имеет высокие последствия;</li>
+<li>необходима персональная ответственность.</li>
+</ul>
+<h2 id="83-единый-интерфейс"><a class="anchor" href="#83-единый-интерфейс" aria-label="Section link">#</a>8.3. Единый интерфейс</h2><p>HITL должен быть встроен непосредственно в диалоги и рабочие пространства.</p>
+<p>Не следует создавать отдельное сложное приложение для согласований.</p>
+<p>Каждый запрос должен содержать:</p>
+<ul>
+<li>кто запрашивает действие;</li>
+<li>зачем оно требуется;</li>
+<li>что именно произойдёт;</li>
+<li>какие ресурсы затрагиваются;</li>
+<li>какие риски обнаружены;</li>
+<li>что проверили контролёры;</li>
+<li>что произойдёт при отказе;</li>
+<li>какие полномочия предоставляются.</li>
+</ul>
+<h2 id="84-решения-пользователя"><a class="anchor" href="#84-решения-пользователя" aria-label="Section link">#</a>8.4. Решения пользователя</h2><p>Поддержать:</p>
+<ul>
+<li>Approve;</li>
+<li>Reject;</li>
+<li>Request Changes;</li>
+<li>Ask Agent;</li>
+<li>Grant Scoped Permission;</li>
+<li>Revoke Permission;</li>
+<li>Defer.</li>
+</ul>
+<p>Разрешение должно быть привязано к конкретному действию или явно ограниченному мандату.</p>
+<h2 id="85-отложенные-решения"><a class="anchor" href="#85-отложенные-решения" aria-label="Section link">#</a>8.5. Отложенные решения</h2><p>Пользователь должен иметь возможность отложить решение.</p>
+<p>Система должна учитывать:</p>
+<ul>
+<li>срок ожидания;</li>
+<li>критичность;</li>
+<li>возможность продолжения работы без решения;</li>
+<li>возможность безопасного альтернативного пути.</li>
+</ul>
+<p>Истечение срока ожидания не означает автоматического разрешения.</p>
+<hr>
+<h1 id="9-budget-of-autonomy"><a class="anchor" href="#9-budget-of-autonomy" aria-label="Section link">#</a>9. Budget of Autonomy</h1><h2 id="91-назначение"><a class="anchor" href="#91-назначение" aria-label="Section link">#</a>9.1. Назначение</h2><p>Budget of Autonomy — модель полномочий и ограничений автономной работы агента.</p>
+<p>Это не только денежный бюджет.</p>
+<p>Он описывает, что агент вправе делать самостоятельно.</p>
+<h2 id="92-состав-мандата"><a class="anchor" href="#92-состав-мандата" aria-label="Section link">#</a>9.2. Состав мандата</h2><p>Мандат может включать:</p>
+<ul>
+<li>список доступных инструментов;</li>
+<li>разрешённые ресурсы;</li>
+<li>доступные данные;</li>
+<li>допустимые операции;</li>
+<li>финансовый бюджет;</li>
+<li>лимит токенов;</li>
+<li>лимит времени;</li>
+<li>количество делегирований;</li>
+<li>допустимые побочные эффекты;</li>
+<li>ограничения сетевого доступа;</li>
+<li>обязательные этапы проверки;</li>
+<li>операции, требующие человека.</li>
+</ul>
+<h2 id="93-область-действия"><a class="anchor" href="#93-область-действия" aria-label="Section link">#</a>9.3. Область действия</h2><p>Мандат может быть выдан:</p>
+<ul>
+<li>конкретному агенту;</li>
+<li>конкретной задаче;</li>
+<li>Saga;</li>
+<li>workspace;</li>
+<li>определённому исполнительному узлу;</li>
+<li>ограниченному периоду времени.</li>
+</ul>
+<p>Необходимо поддержать наследование ограничений.</p>
+<p>Дочерний агент не может получить больше полномочий, чем делегирующий ему агент.</p>
+<h2 id="94-постепенное-увеличение-автономии"><a class="anchor" href="#94-постепенное-увеличение-автономии" aria-label="Section link">#</a>9.4. Постепенное увеличение автономии</h2><p>Система должна поддерживать развитие доверия на основании истории поведения.</p>
+<p>Но увеличение полномочий не должно происходить автоматически только на основании количества успешных операций.</p>
+<p>Необходимы:</p>
+<ul>
+<li>наблюдаемое качество;</li>
+<li>отсутствие нарушений;</li>
+<li>соответствие evidence;</li>
+<li>выполнение SLO;</li>
+<li>отсутствие критических инцидентов;</li>
+<li>явное изменение мандата.</li>
+</ul>
+<hr>
+<h1 id="10-local-runtime-исполнение-на-пользовательской-машине"><a class="anchor" href="#10-local-runtime-исполнение-на-пользовательской-машине" aria-label="Section link">#</a>10. Local Runtime — исполнение на пользовательской машине</h1><h2 id="101-назначение"><a class="anchor" href="#101-назначение" aria-label="Section link">#</a>10.1. Назначение</h2><p>Local Runtime предоставляет агентам возможность запрашивать операции на рабочих машинах пользователей и других зарегистрированных исполнительных узлах.</p>
+<p>Основные сценарии:</p>
+<ul>
+<li>работа с локальными репозиториями;</li>
+<li>запуск Docker Compose;</li>
+<li>доступ к внутренней корпоративной сети;</li>
+<li>диагностика инфраструктуры;</li>
+<li>взаимодействие с локальными сервисами;</li>
+<li>работа с пользовательскими браузерами;</li>
+<li>воспроизведение проблем в реальном окружении;</li>
+<li>использование специфических инструментов, недоступных в серверной песочнице.</li>
+</ul>
+<p>Local Runtime не должен рассматриваться исключительно как аварийный обход Sandbox.</p>
+<p>Это полноценный режим исполнения для задач, требующих доступа к реальному окружению.</p>
+<h2 id="102-local-execution-node"><a class="anchor" href="#102-local-execution-node" aria-label="Section link">#</a>10.2. Local Execution Node</h2><p>Каждый узел имеет:</p>
+<ul>
+<li>уникальную идентичность;</li>
+<li>владельца;</li>
+<li>операционную систему;</li>
+<li>версию клиента;</li>
+<li>доступные инструменты;</li>
+<li>локальную политику;</li>
+<li>состояние подключения;</li>
+<li>активные операции;</li>
+<li>историю исполнений;</li>
+<li>статус безопасности.</li>
+</ul>
+<p>Узел может быть:</p>
+<ul>
+<li>персональным компьютером;</li>
+<li>инженерной рабочей станцией;</li>
+<li>выделенным workstation;</li>
+<li>jump host;</li>
+<li>сервером тестового окружения.</li>
+</ul>
+<h2 id="103-подключение"><a class="anchor" href="#103-подключение" aria-label="Section link">#</a>10.3. Подключение</h2><p>Клиент самостоятельно устанавливает исходящее защищённое соединение с сервером.</p>
+<p>Не допускается необходимость открывать входящие порты на пользовательской машине.</p>
+<p>Предусмотреть:</p>
+<ul>
+<li>аутентификацию узла;</li>
+<li>взаимную аутентификацию;</li>
+<li>защищённый транспорт;</li>
+<li>ротацию credentials;</li>
+<li>отзыв сертификата;</li>
+<li>обнаружение повторного подключения;</li>
+<li>контроль версии клиента;</li>
+<li>отключение узла;</li>
+<li>восстановление соединения.</li>
+</ul>
+<h2 id="104-локальные-инструменты"><a class="anchor" href="#104-локальные-инструменты" aria-label="Section link">#</a>10.4. Локальные инструменты</h2><p>Первая версия должна предусматривать:</p>
+<h3 id="shell"><a class="anchor" href="#shell" aria-label="Section link">#</a>Shell</h3><ul>
+<li>выполнение команд;</li>
+<li>управление процессами;</li>
+<li>PTY;</li>
+<li>потоковый вывод;</li>
+<li>exit code;</li>
+<li>отмена;</li>
+<li>ограничение времени;</li>
+<li>управление рабочей директорией.</li>
+</ul>
+<h3 id="docker"><a class="anchor" href="#docker" aria-label="Section link">#</a>Docker</h3><ul>
+<li>получение состояния;</li>
+<li>просмотр контейнеров;</li>
+<li>получение логов;</li>
+<li>inspect;</li>
+<li>управление разрешёнными контейнерами;</li>
+<li>ограниченное выполнение команд внутри контейнеров.</li>
+</ul>
+<h3 id="docker-compose"><a class="anchor" href="#docker-compose" aria-label="Section link">#</a>Docker Compose</h3><ul>
+<li>обнаружение проектов;</li>
+<li>проверка конфигурации;</li>
+<li>запуск;</li>
+<li>остановка;</li>
+<li>перезапуск;</li>
+<li>получение логов;</li>
+<li>диагностика сервисов.</li>
+</ul>
+<h3 id="http"><a class="anchor" href="#http" aria-label="Section link">#</a>HTTP</h3><ul>
+<li>запросы из локальной сети;</li>
+<li>диагностика доступности;</li>
+<li>получение ответов;</li>
+<li>ограничения методов;</li>
+<li>контроль адресов и портов;</li>
+<li>ограничения редиректов.</li>
+</ul>
+<h3 id="browser"><a class="anchor" href="#browser" aria-label="Section link">#</a>Browser</h3><p>Отдельный этап реализации.</p>
+<p>Поддержать:</p>
+<ul>
+<li>открытие страниц;</li>
+<li>взаимодействие с элементами;</li>
+<li>заполнение форм;</li>
+<li>получение скриншотов;</li>
+<li>получение DOM;</li>
+<li>управление вкладками;</li>
+<li>наблюдение за действиями.</li>
+</ul>
+<p>Доступ к пользовательским cookies и авторизованным сессиям должен требовать отдельных полномочий.</p>
+<p>Разрешение на HTTP не даёт автоматического разрешения на управление браузером.</p>
+<h3 id="files"><a class="anchor" href="#files" aria-label="Section link">#</a>Files</h3><p>Отдельный этап.</p>
+<p>Доступ только к явно определённым областям файловой системы.</p>
+<p>Поддержать чтение, запись и ограниченное изменение файлов.</p>
+<h2 id="105-жизненный-цикл-local-tool-call"><a class="anchor" href="#105-жизненный-цикл-local-tool-call" aria-label="Section link">#</a>10.5. Жизненный цикл Local Tool Call</h2><p>Каждый вызов должен проходить следующую последовательность:</p>
+<ol>
+<li>Агент формирует структурированный Tool Request.</li>
+<li>Запрос поступает в Supervision.</li>
+<li>Проверяются полномочия и риск.</li>
+<li>При необходимости запрашивается решение пользователя.</li>
+<li>CLI получает разрешённый запрос.</li>
+<li>Локальная политика проверяет запрос повторно.</li>
+<li>Пользователь видит операцию в Desktop.</li>
+<li>Выполняется операция.</li>
+<li>Runtime Monitor фиксирует фактическое поведение.</li>
+<li>Результат проходит Result Inspection.</li>
+<li>Результат маскируется и нормализуется.</li>
+<li>Supervisor принимает решение о передаче результата.</li>
+<li>Данные поступают агенту.</li>
+<li>Формируется evidence.</li>
+</ol>
+<h2 id="106-структура-tool-request"><a class="anchor" href="#106-структура-tool-request" aria-label="Section link">#</a>10.6. Структура Tool Request</h2><p>Каждый запрос должен включать:</p>
+<ul>
+<li>request_id;</li>
+<li>task_id;</li>
+<li>saga_id;</li>
+<li>agent_id;</li>
+<li>supervisor_context_id;</li>
+<li>node_id;</li>
+<li>tool_id;</li>
+<li>tool_version;</li>
+<li>arguments;</li>
+<li>working_directory;</li>
+<li>requested_resources;</li>
+<li>expected_effects;</li>
+<li>expected_result_schema;</li>
+<li>risk_context;</li>
+<li>requested_capabilities;</li>
+<li>timeout;</li>
+<li>expiration;</li>
+<li>payload_hash.</li>
+</ul>
+<p>Запрос должен быть неизменяемым после авторизации.</p>
+<p>Изменение команды или существенных параметров требует нового запроса и новой проверки.</p>
+<h2 id="107-локальное-исполнение-и-безопасность"><a class="anchor" href="#107-локальное-исполнение-и-безопасность" aria-label="Section link">#</a>10.7. Локальное исполнение и безопасность</h2><p>Обязательные требования:</p>
+<ul>
+<li>отсутствие неограниченного удалённого shell по умолчанию;</li>
+<li>отсутствие автоматического предоставления серверу доступа к локальной машине;</li>
+<li>локальные политики независимы от серверных решений;</li>
+<li>ограничение ресурсов;</li>
+<li>ограничения файловой системы;</li>
+<li>ограничения сетевых подключений;</li>
+<li>управление дочерними процессами;</li>
+<li>возможность немедленной остановки;</li>
+<li>отзыв полномочий;</li>
+<li>журналирование;</li>
+<li>обнаружение секретов;</li>
+<li>маскирование результатов.</li>
+</ul>
+<p>Важно: произвольный shell не может считаться безопасным только потому, что его запуск был показан пользователю.</p>
+<p>Для более строгого режима исполнения использовать OS-level механизмы ограничения процессов и сетевых операций.</p>
+<hr>
+<h1 id="11-desktop-application-architecture"><a class="anchor" href="#11-desktop-application-architecture" aria-label="Section link">#</a>11. Desktop Application Architecture</h1><h2 id="111-технологический-стек"><a class="anchor" href="#111-технологический-стек" aria-label="Section link">#</a>11.1. Технологический стек</h2><p>Предпочтительная архитектура:</p>
+<table>
+<thead>
+<tr>
+<th>Слой</th>
+<th>Технология</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Desktop Framework</td>
+<td>Tauri 2</td>
+</tr>
+<tr>
+<td>Core</td>
+<td>Rust</td>
+</tr>
+<tr>
+<td>UI</td>
+<td>React + TypeScript</td>
+</tr>
+<tr>
+<td>Terminal</td>
+<td>xterm.js</td>
+</tr>
+<tr>
+<td>PTY</td>
+<td>Rust</td>
+</tr>
+<tr>
+<td>Browser Automation</td>
+<td>Playwright / CDP</td>
+</tr>
+<tr>
+<td>Transport</td>
+<td>WebSocket + HTTP</td>
+</tr>
+<tr>
+<td>Local Storage</td>
+<td>SQLite</td>
+</tr>
+<tr>
+<td>Secrets</td>
+<td>OS Keychain / Credential Manager</td>
+</tr>
+<tr>
+<td>Extensions</td>
+<td>Rune</td>
+</tr>
+<tr>
+<td>Notifications</td>
+<td>Native OS APIs</td>
+</tr>
+</tbody></table>
+<p>Необходимо использовать существующий опыт разработки и дистрибуции Tauri 2.</p>
+<h2 id="112-rust-core"><a class="anchor" href="#112-rust-core" aria-label="Section link">#</a>11.2. Rust Core</h2><p>Core является основным исполнительным и инфраструктурным слоем приложения.</p>
+<p>Модули:</p>
+<ul>
+<li>Connection Manager;</li>
+<li>Authentication;</li>
+<li>Event Router;</li>
+<li>State Synchronization;</li>
+<li>HITL Controller;</li>
+<li>Policy Enforcement;</li>
+<li>Local Executor;</li>
+<li>PTY Manager;</li>
+<li>Browser Controller;</li>
+<li>Result Inspector;</li>
+<li>Runtime Monitor;</li>
+<li>Notification Manager;</li>
+<li>Widget Runtime;</li>
+<li>Secure Storage;</li>
+<li>Diagnostics.</li>
+</ul>
+<p>Каждый модуль должен иметь определённый интерфейс и не зависеть непосредственно от UI.</p>
+<h2 id="113-ui-architecture"><a class="anchor" href="#113-ui-architecture" aria-label="Section link">#</a>11.3. UI Architecture</h2><p>UI не должен непосредственно обращаться к системным возможностям.</p>
+<p>Все операции выполняются через контролируемый API Rust Core.</p>
+<p>UI получает:</p>
+<ul>
+<li>события;</li>
+<li>состояние;</li>
+<li>результаты;</li>
+<li>доступные действия.</li>
+</ul>
+<p>UI передаёт:</p>
+<ul>
+<li>пользовательские команды;</li>
+<li>решения HITL;</li>
+<li>настройки;</li>
+<li>действия управления локальными операциями.</li>
+</ul>
+<h2 id="114-rune-runtime"><a class="anchor" href="#114-rune-runtime" aria-label="Section link">#</a>11.4. Rune Runtime</h2><p>Rune рассматривать как основу пользовательских расширений.</p>
+<p>Основные сценарии:</p>
+<ul>
+<li>персональные виджеты;</li>
+<li>обработчики событий;</li>
+<li>вычисляемые показатели;</li>
+<li>пользовательские представления;</li>
+<li>автоматизация интерфейса;</li>
+<li>небольшие сценарии обработки данных.</li>
+</ul>
+<p>Rune не должен иметь непосредственного доступа к системным API.</p>
+<p>Все capabilities предоставляются через ограниченный SDK.</p>
+<p>Каждое расширение должно иметь:</p>
+<ul>
+<li>идентификатор;</li>
+<li>версию;</li>
+<li>описание;</li>
+<li>перечень запрашиваемых разрешений;</li>
+<li>ограничения ресурсов;</li>
+<li>возможность отключения.</li>
+</ul>
+<p>Виджеты не должны иметь возможности самостоятельно предоставлять себе дополнительные полномочия.</p>
+<h2 id="115-производительность"><a class="anchor" href="#115-производительность" aria-label="Section link">#</a>11.5. Производительность</h2><p>Клиент должен оставаться отзывчивым при:</p>
+<ul>
+<li>большом количестве событий;</li>
+<li>нескольких активных агентах;</li>
+<li>длительных операциях;</li>
+<li>потоковом выводе терминала;</li>
+<li>нескольких открытых панелях;</li>
+<li>активной синхронизации;</li>
+<li>работе виджетов.</li>
+</ul>
+<p>Тяжёлые операции не должны блокировать UI.</p>
+<p>Необходимо предусмотреть ограничение частоты обновления визуальных компонентов, буферизацию событий и виртуализацию длинных списков.</p>
+<h2 id="116-поддерживаемые-платформы"><a class="anchor" href="#116-поддерживаемые-платформы" aria-label="Section link">#</a>11.6. Поддерживаемые платформы</h2><p>Первая целевая платформа — macOS.</p>
+<p>Обязательно предусмотреть архитектурную совместимость с:</p>
+<ul>
+<li>Windows 11;</li>
+<li>актуальными поддерживаемыми Linux-дистрибутивами.</li>
+</ul>
+<p>Необходимо проверять особенности каждой ОС:</p>
+<ul>
+<li>запуск процессов;</li>
+<li>управление PTY;</li>
+<li>системные уведомления;</li>
+<li>хранение секретов;</li>
+<li>права доступа;</li>
+<li>сетевые ограничения;</li>
+<li>автозапуск;</li>
+<li>системный трей.</li>
+</ul>
+<hr>
+<h1 id="12-personal-cockpit-и-widgets"><a class="anchor" href="#12-personal-cockpit-и-widgets" aria-label="Section link">#</a>12. Personal Cockpit и Widgets</h1><h2 id="121-назначение"><a class="anchor" href="#121-назначение" aria-label="Section link">#</a>12.1. Назначение</h2><p>Cockpit — персонализируемое рабочее пространство с виджетами.</p>
+<p>Он должен давать возможность быстро оценить состояние личной и командной работы.</p>
+<h2 id="122-базовые-виджеты"><a class="anchor" href="#122-базовые-виджеты" aria-label="Section link">#</a>12.2. Базовые виджеты</h2><h3 id="personal"><a class="anchor" href="#personal" aria-label="Section link">#</a>Personal</h3><ul>
+<li>My Day;</li>
+<li>ближайшие встречи;</li>
+<li>задачи на сегодня;</li>
+<li>перегрузка календаря;</li>
+<li>напоминания;</li>
+<li>Inbox.</li>
+</ul>
+<h3 id="team"><a class="anchor" href="#team" aria-label="Section link">#</a>Team</h3><ul>
+<li>активные workspace;</li>
+<li>командные цели;</li>
+<li>блокировки;</li>
+<li>задачи, ожидающие пользователя;</li>
+<li>важные командные события.</li>
+</ul>
+<h3 id="agents"><a class="anchor" href="#agents" aria-label="Section link">#</a>Agents</h3><ul>
+<li>активные агенты;</li>
+<li>выполняемые задачи;</li>
+<li>ожидающие согласования;</li>
+<li>ошибки;</li>
+<li>бюджет;</li>
+<li>потребление ресурсов;</li>
+<li>последние результаты.</li>
+</ul>
+<h3 id="runtime"><a class="anchor" href="#runtime" aria-label="Section link">#</a>Runtime</h3><ul>
+<li>состояние Local Execution Nodes;</li>
+<li>запущенные операции;</li>
+<li>Docker-контейнеры;</li>
+<li>локальные ресурсы;</li>
+<li>сетевое состояние;</li>
+<li>история исполнений.</li>
+</ul>
+<h2 id="123-персонализация"><a class="anchor" href="#123-персонализация" aria-label="Section link">#</a>12.3. Персонализация</h2><p>Пользователь может:</p>
+<ul>
+<li>добавлять виджеты;</li>
+<li>удалять;</li>
+<li>изменять размер;</li>
+<li>менять расположение;</li>
+<li>настраивать обновление;</li>
+<li>создавать собственные представления;</li>
+<li>устанавливать расширения.</li>
+</ul>
+<h2 id="124-агентные-предложения"><a class="anchor" href="#124-агентные-предложения" aria-label="Section link">#</a>12.4. Агентные предложения</h2><p>Supervisor может предлагать установить виджет на основании рабочего контекста.</p>
+<p>Например:</p>
+<p>«Ты регулярно следишь за состоянием трёх CI-пайплайнов. Предлагаю добавить компактный виджет их состояния».</p>
+<p>Установка требует согласия пользователя.</p>
+<hr>
+<h1 id="13-notification-system"><a class="anchor" href="#13-notification-system" aria-label="Section link">#</a>13. Notification System</h1><h2 id="131-назначение"><a class="anchor" href="#131-назначение" aria-label="Section link">#</a>13.1. Назначение</h2><p>Система уведомлений должна помогать управлять вниманием, а не создавать дополнительный информационный шум.</p>
+<h2 id="132-классы-уведомлений"><a class="anchor" href="#132-классы-уведомлений" aria-label="Section link">#</a>13.2. Классы уведомлений</h2><table>
+<thead>
+<tr>
+<th>Тип</th>
+<th>Пример</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Informational</td>
+<td>Агент начал работу</td>
+</tr>
+<tr>
+<td>Progress</td>
+<td>Завершён этап</td>
+</tr>
+<tr>
+<td>Success</td>
+<td>Работа завершена</td>
+</tr>
+<tr>
+<td>Attention</td>
+<td>Требуется решение</td>
+</tr>
+<tr>
+<td>Critical</td>
+<td>Обнаружена критическая проблема</td>
+</tr>
+<tr>
+<td>Runtime</td>
+<td>Началось или завершилось локальное исполнение</td>
+</tr>
+</tbody></table>
+<h2 id="133-поведение"><a class="anchor" href="#133-поведение" aria-label="Section link">#</a>13.3. Поведение</h2><ul>
+<li>Использовать нативные уведомления ОС.</li>
+<li>Поддержать системный tray/menu bar.</li>
+<li>Показывать счётчик ожидающих решений.</li>
+<li>Поддержать приоритеты.</li>
+<li>Агрегировать однотипные события.</li>
+<li>Учитывать режимы Focus / Do Not Disturb.</li>
+<li>Не дублировать уведомления из нескольких каналов.</li>
+<li>Поддержать настройку уведомлений по агентам и workspace.</li>
+</ul>
+<p>Для важных запросов HITL предусмотреть переход непосредственно к соответствующему диалогу или операции.</p>
+<hr>
+<h1 id="14-supervisor-для-personal-os"><a class="anchor" href="#14-supervisor-для-personal-os" aria-label="Section link">#</a>14. Supervisor для Personal OS</h1><p>Supervisor должен контролировать не только агентов, но и общую организацию работы пользователя.</p>
+<p>Это отдельный функциональный контур.</p>
+<h2 id="141-анализ-обязательств"><a class="anchor" href="#141-анализ-обязательств" aria-label="Section link">#</a>14.1. Анализ обязательств</h2><p>Supervisor анализирует:</p>
+<ul>
+<li>личные задачи;</li>
+<li>календарь;</li>
+<li>сроки;</li>
+<li>договорённости;</li>
+<li>командные обязательства;</li>
+<li>активные проекты;</li>
+<li>делегированные задачи;</li>
+<li>ожидаемые согласования.</li>
+</ul>
+<h2 id="142-выявление-проблем"><a class="anchor" href="#142-выявление-проблем" aria-label="Section link">#</a>14.2. Выявление проблем</h2><p>Должен обнаруживать:</p>
+<ul>
+<li>перегрузку;</li>
+<li>конфликты расписания;</li>
+<li>забытые обязательства;</li>
+<li>приближающиеся сроки;</li>
+<li>задачи без движения;</li>
+<li>неисполненные договорённости;</li>
+<li>несоответствие приоритетов;</li>
+<li>блокировки командной работы;</li>
+<li>задачи, которые целесообразно делегировать.</li>
+</ul>
+<h2 id="143-рекомендации"><a class="anchor" href="#143-рекомендации" aria-label="Section link">#</a>14.3. Рекомендации</h2><p>Может предлагать:</p>
+<ul>
+<li>перепланировать день;</li>
+<li>перенести задачу;</li>
+<li>изменить приоритет;</li>
+<li>делегировать агенту;</li>
+<li>запросить помощь коллеги;</li>
+<li>выделить время на важную задачу;</li>
+<li>сократить количество активных обязательств.</li>
+</ul>
+<h2 id="144-уровни-автономии"><a class="anchor" href="#144-уровни-автономии" aria-label="Section link">#</a>14.4. Уровни автономии</h2><p>Предусмотреть постепенную автономию.</p>
+<p><strong>Advisory</strong></p>
+<p>Supervisor только анализирует и предлагает.</p>
+<p><strong>Assisted</strong></p>
+<p>Может выполнять низкорисковые действия после подтверждения пользователя.</p>
+<p><strong>Scoped Autonomy</strong></p>
+<p>Может автоматически выполнять ограниченные операции в рамках заранее согласованного мандата.</p>
+<p>Нельзя автоматически разрешать отмену встреч, изменение чужих обязательств и принятие юридически значимых решений.</p>
+<h2 id="145-принцип-ненавязчивости"><a class="anchor" href="#145-принцип-ненавязчивости" aria-label="Section link">#</a>14.5. Принцип ненавязчивости</h2><p>Supervisor не должен превращаться в ещё одного менеджера, который постоянно напоминает о невыполненных задачах.</p>
+<p>Он должен вмешиваться, когда есть значимая проблема или полезная возможность улучшить результат.</p>
+<p>Необходимо учитывать предпочтения пользователя, частоту уведомлений и историю его решений.</p>
+<hr>
+<h1 id="15-единая-модель-данных-и-событий"><a class="anchor" href="#15-единая-модель-данных-и-событий" aria-label="Section link">#</a>15. Единая модель данных и событий</h1><h2 id="151-общие-сущности"><a class="anchor" href="#151-общие-сущности" aria-label="Section link">#</a>15.1. Общие сущности</h2><p>Необходимо обеспечить согласованную работу следующих сущностей:</p>
+<ul>
+<li>Person;</li>
+<li>Task;</li>
+<li>Project;</li>
+<li>Workspace;</li>
+<li>Goal;</li>
+<li>Calendar Event;</li>
+<li>Time Block;</li>
+<li>Agent;</li>
+<li>Agent Task;</li>
+<li>Saga;</li>
+<li>Artifact;</li>
+<li>Evidence;</li>
+<li>Approval;</li>
+<li>Mandate;</li>
+<li>Tool Request;</li>
+<li>Execution Node;</li>
+<li>Execution Session;</li>
+<li>Policy Decision;</li>
+<li>Notification;</li>
+<li>Widget.</li>
+</ul>
+<p>Не следует создавать новые сущности, если эквивалентные уже существуют в платформе.</p>
+<p>Перед реализацией необходимо провести инвентаризацию текущих моделей Temporality и определить, какие сущности расширяются, а какие действительно добавляются.</p>
+<h2 id="152-источник-истины"><a class="anchor" href="#152-источник-истины" aria-label="Section link">#</a>15.2. Источник истины</h2><p>Для каждой сущности необходимо определить владельца состояния.</p>
+<p>Пример:</p>
+<table>
+<thead>
+<tr>
+<th>Данные</th>
+<th>Источник истины</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Агентные задачи</td>
+<td>Temporality</td>
+</tr>
+<tr>
+<td>Saga</td>
+<td>Temporality</td>
+</tr>
+<tr>
+<td>Evidence</td>
+<td>Temporality</td>
+</tr>
+<tr>
+<td>Полномочия</td>
+<td>Temporality Policy Engine</td>
+</tr>
+<tr>
+<td>Внешние календарные события</td>
+<td>Календарный провайдер</td>
+</tr>
+<tr>
+<td>Личные задачи</td>
+<td>Согласованная модель Temporality</td>
+</tr>
+<tr>
+<td>Формальные RX-сущности</td>
+<td>Directum RX</td>
+</tr>
+<tr>
+<td>Состояние локального процесса</td>
+<td>Local Runtime</td>
+</tr>
+<tr>
+<td>Настройки интерфейса</td>
+<td>Desktop</td>
+</tr>
+<tr>
+<td>Персональные виджеты</td>
+<td>Desktop / синхронизируемый профиль</td>
+</tr>
+</tbody></table>
+<h2 id="153-event-model"><a class="anchor" href="#153-event-model" aria-label="Section link">#</a>15.3. Event Model</h2><p>Все значимые изменения должны представляться событиями.</p>
+<p>Примеры:</p>
+<ul>
+<li>TaskCreated;</li>
+<li>TaskUpdated;</li>
+<li>CalendarEventChanged;</li>
+<li>AgentStarted;</li>
+<li>AgentBlocked;</li>
+<li>AgentCompleted;</li>
+<li>ToolRequested;</li>
+<li>ToolAuthorized;</li>
+<li>ToolDenied;</li>
+<li>ExecutionStarted;</li>
+<li>ExecutionCompleted;</li>
+<li>ResultInspected;</li>
+<li>HumanApprovalRequested;</li>
+<li>HumanApprovalGranted;</li>
+<li>HumanApprovalRejected;</li>
+<li>MandateChanged;</li>
+<li>SupervisorIntervention.</li>
+</ul>
+<p>События должны иметь идентификатор, время, источник, контекст и correlation ID.</p>
+<p>Необходимо поддержать идемпотентную обработку и восстановление после переподключения.</p>
+<hr>
+<h1 id="16-протокол-взаимодействия-desktop-и-server"><a class="anchor" href="#16-протокол-взаимодействия-desktop-и-server" aria-label="Section link">#</a>16. Протокол взаимодействия Desktop и Server</h1><h2 id="161-общие-требования"><a class="anchor" href="#161-общие-требования" aria-label="Section link">#</a>16.1. Общие требования</h2><p>Предпочтительная модель:</p>
+<ul>
+<li>HTTP для команд и запросов;</li>
+<li>WebSocket для событий и потокового взаимодействия;</li>
+<li>отдельные каналы для потокового вывода исполнения;</li>
+<li>повторное подключение;</li>
+<li>подтверждение обработки событий;</li>
+<li>восстановление пропущенных событий;</li>
+<li>версионирование протокола.</li>
+</ul>
+<h2 id="162-поддерживаемые-операции"><a class="anchor" href="#162-поддерживаемые-операции" aria-label="Section link">#</a>16.2. Поддерживаемые операции</h2><ul>
+<li>получение состояния пользователя;</li>
+<li>получение календаря;</li>
+<li>получение задач;</li>
+<li>получение workspace;</li>
+<li>создание и изменение обязательств;</li>
+<li>управление агентами;</li>
+<li>получение событий;</li>
+<li>отправка сообщений;</li>
+<li>согласование артефактов;</li>
+<li>принятие HITL-решений;</li>
+<li>регистрация Execution Node;</li>
+<li>получение Tool Requests;</li>
+<li>отправка результатов;</li>
+<li>управление мандатами в рамках разрешённых полномочий.</li>
+</ul>
+<h2 id="163-offline"><a class="anchor" href="#163-offline" aria-label="Section link">#</a>16.3. Offline</h2><p>Desktop должен сохранять работоспособность пользовательского интерфейса при временном отсутствии сети.</p>
+<p>Поддержать:</p>
+<ul>
+<li>чтение кэшированных данных;</li>
+<li>просмотр последних задач;</li>
+<li>просмотр последних диалогов;</li>
+<li>подготовку сообщений;</li>
+<li>очередь безопасных пользовательских изменений;</li>
+<li>восстановление синхронизации.</li>
+</ul>
+<p>Нельзя выполнять локальные операции, требующие серверного разрешения, на основании устаревшего или недоступного состояния авторизации.</p>
+<p>При восстановлении соединения все изменения должны проходить проверку конфликтов.</p>
+<hr>
+<h1 id="17-безопасность"><a class="anchor" href="#17-безопасность" aria-label="Section link">#</a>17. Безопасность</h1><h2 id="171-разделение-полномочий"><a class="anchor" href="#171-разделение-полномочий" aria-label="Section link">#</a>17.1. Разделение полномочий</h2><p>Необходимо разделять:</p>
+<ol>
+<li>полномочия Desktop UI;</li>
+<li>полномочия Rust Core;</li>
+<li>полномочия Local Executor;</li>
+<li>полномочия Server;</li>
+<li>полномочия агентов;</li>
+<li>полномочия Supervisor;</li>
+<li>полномочия пользовательских расширений.</li>
+</ol>
+<p>Компрометация одного компонента не должна автоматически предоставлять все полномочия остальных.</p>
+<h2 id="172-защита-local-runtime"><a class="anchor" href="#172-защита-local-runtime" aria-label="Section link">#</a>17.2. Защита Local Runtime</h2><ul>
+<li>локальная политика независима от серверной;</li>
+<li>разрешение привязано к точному запросу;</li>
+<li>изменение аргументов требует новой авторизации;</li>
+<li>запрос имеет ограниченный срок действия;</li>
+<li>поддерживается немедленная остановка;</li>
+<li>все операции журналируются;</li>
+<li>сетевые ограничения применяются на уровне ОС там, где это возможно;</li>
+<li>доступ к секретам контролируется отдельно;</li>
+<li>локальный узел можно отозвать.</li>
+</ul>
+<h2 id="173-защита-результатов"><a class="anchor" href="#173-защита-результатов" aria-label="Section link">#</a>17.3. Защита результатов</h2><p>Результаты локальных инструментов являются недоверенными.</p>
+<p>До передачи на сервер должны выполняться:</p>
+<ul>
+<li>нормализация;</li>
+<li>ограничение размера;</li>
+<li>обнаружение секретов;</li>
+<li>маскирование;</li>
+<li>проверка схемы;</li>
+<li>фиксация происхождения.</li>
+</ul>
+<p>Серверная часть дополнительно проверяет допустимость использования результатов агентами.</p>
+<h2 id="174-защита-расширений"><a class="anchor" href="#174-защита-расширений" aria-label="Section link">#</a>17.4. Защита расширений</h2><p>Расширения Rune:</p>
+<ul>
+<li>не имеют прямого доступа к ОС;</li>
+<li>работают в ограниченной среде;</li>
+<li>получают только выданные capabilities;</li>
+<li>имеют ограничения вычислительных ресурсов;</li>
+<li>не могут самостоятельно менять полномочия;</li>
+<li>могут быть отозваны;</li>
+<li>должны иметь версионирование.</li>
+</ul>
+<hr>
+<h1 id="18-нефункциональные-требования"><a class="anchor" href="#18-нефункциональные-требования" aria-label="Section link">#</a>18. Нефункциональные требования</h1><h2 id="181-производительность"><a class="anchor" href="#181-производительность" aria-label="Section link">#</a>18.1. Производительность</h2><p>Целевые показатели:</p>
+<ul>
+<li>холодный запуск приложения: до 3 секунд на типовом поддерживаемом компьютере;</li>
+<li>открытие основного интерфейса: до 1 секунды после готовности Core;</li>
+<li>локальное взаимодействие с UI: целевой отклик до 100 мс;</li>
+<li>потоковый вывод терминала без блокировки интерфейса;</li>
+<li>восстановление WebSocket после временного сетевого сбоя;</li>
+<li>отсутствие заметных задержек при нескольких одновременно работающих агентах.</li>
+</ul>
+<p>Это проектные цели, подлежащие измерению на целевых конфигурациях.</p>
+<h2 id="182-ресурсы"><a class="anchor" href="#182-ресурсы" aria-label="Section link">#</a>18.2. Ресурсы</h2><p>Необходимо минимизировать:</p>
+<ul>
+<li>потребление RAM;</li>
+<li>нагрузку CPU в простое;</li>
+<li>количество фоновых соединений;</li>
+<li>частоту синхронизации;</li>
+<li>потребление батареи ноутбука.</li>
+</ul>
+<p>Виджеты и расширения не должны создавать постоянную высокую нагрузку.</p>
+<h2 id="183-надёжность"><a class="anchor" href="#183-надёжность" aria-label="Section link">#</a>18.3. Надёжность</h2><ul>
+<li>аварийное завершение локального процесса не должно приводить к потере серверного состояния;</li>
+<li>незавершённые исполнения должны восстанавливаться или корректно завершаться;</li>
+<li>события не должны теряться при кратковременных отключениях;</li>
+<li>операции должны иметь идемпотентную семантику;</li>
+<li>состояние Local Execution Node должно корректно отражать потерю соединения.</li>
+</ul>
+<h2 id="184-ux"><a class="anchor" href="#184-ux" aria-label="Section link">#</a>18.4. UX</h2><ul>
+<li>единый визуальный язык;</li>
+<li>минимальная навигационная сложность;</li>
+<li>быстрый доступ к основным функциям;</li>
+<li>полноценное управление с клавиатуры;</li>
+<li>поддержка нескольких окон;</li>
+<li>отсутствие избыточных модальных окон;</li>
+<li>контекстное отображение действий;</li>
+<li>настраиваемые панели.</li>
+</ul>
+<hr>
+<h1 id="19-предлагаемая-структура-интерфейса"><a class="anchor" href="#19-предлагаемая-структура-интерфейса" aria-label="Section link">#</a>19. Предлагаемая структура интерфейса</h1><p>Основная навигация:</p>
+<ol>
+<li>My Day.</li>
+<li>Calendar.</li>
+<li>Inbox.</li>
+<li>Workspaces.</li>
+<li>Agents.</li>
+</ol>
+<p>Supervisor является сквозным компонентом, а не отдельным изолированным приложением.</p>
+<p>Дополнительные поверхности:</p>
+<ul>
+<li>Quick Panel;</li>
+<li>Cockpit;</li>
+<li>Execution Panel;</li>
+<li>Waiting for Me;</li>
+<li>Settings.</li>
+</ul>
+<h2 id="191-my-day"><a class="anchor" href="#191-my-day" aria-label="Section link">#</a>19.1. My Day</h2><p>Основной экран ежедневной работы.</p>
+<p>Должен включать:</p>
+<ul>
+<li>календарную шкалу;</li>
+<li>приоритетные задачи;</li>
+<li>запланированные временные блоки;</li>
+<li>задачи агентов;</li>
+<li>рекомендации Supervisor.</li>
+</ul>
+<h2 id="192-calendar"><a class="anchor" href="#192-calendar" aria-label="Section link">#</a>19.2. Calendar</h2><p>Полноценный календарный интерфейс.</p>
+<h2 id="193-inbox"><a class="anchor" href="#193-inbox" aria-label="Section link">#</a>19.3. Inbox</h2><p>Быстрое поступление и разбор новой информации.</p>
+<h2 id="194-workspaces"><a class="anchor" href="#194-workspaces" aria-label="Section link">#</a>19.4. Workspaces</h2><p>Командные и персональные рабочие пространства.</p>
+<h2 id="195-agents"><a class="anchor" href="#195-agents" aria-label="Section link">#</a>19.5. Agents</h2><p>Активность агентов, диалоги, задачи, результаты.</p>
+<h2 id="196-quick-panel"><a class="anchor" href="#196-quick-panel" aria-label="Section link">#</a>19.6. Quick Panel</h2><p>Компактный интерфейс из системного трея или menu bar.</p>
+<p>Должен показывать:</p>
+<ul>
+<li>количество активных агентов;</li>
+<li>ожидающие решения;</li>
+<li>критические уведомления;</li>
+<li>активные локальные операции;</li>
+<li>быстрый ввод задачи;</li>
+<li>быстрый переход к Supervisor.</li>
+</ul>
+<h2 id="197-execution-panel"><a class="anchor" href="#197-execution-panel" aria-label="Section link">#</a>19.7. Execution Panel</h2><p>Отдельная панель для наблюдения за локальным исполнением.</p>
+<p>Показывает:</p>
+<ul>
+<li>инициатора;</li>
+<li>задачу;</li>
+<li>инструмент;</li>
+<li>параметры;</li>
+<li>решение Supervisor;</li>
+<li>разрешение пользователя, если требовалось;</li>
+<li>поток выполнения;</li>
+<li>фактические действия;</li>
+<li>результат;</li>
+<li>результат проверки;</li>
+<li>состояние передачи результата агенту.</li>
+</ul>
+<p>Пользователь может остановить операцию, запросить дополнительные сведения или открыть полный журнал.</p>
+<hr>
+<h1 id="20-этапы-реализации"><a class="anchor" href="#20-этапы-реализации" aria-label="Section link">#</a>20. Этапы реализации</h1><p>Реализацию следует проводить последовательно, не пытаясь одновременно создать все подсистемы.</p>
+<h2 id="этап-0-архитектурная-подготовка"><a class="anchor" href="#этап-0-архитектурная-подготовка" aria-label="Section link">#</a>Этап 0. Архитектурная подготовка</h2><p>Обязательные работы:</p>
+<ul>
+<li>инвентаризация существующих сущностей Temporality;</li>
+<li>анализ Personal OS и существующих инструментов персональной эффективности;</li>
+<li>анализ календарных интеграций;</li>
+<li>анализ существующей модели задач и workspace;</li>
+<li>анализ HITL;</li>
+<li>анализ Saga и Agent Runtime;</li>
+<li>проектирование протокола Desktop;</li>
+<li>проектирование модели полномочий;</li>
+<li>проектирование Supervision;</li>
+<li>определение границ ответственности Server / Desktop.</li>
+</ul>
+<p>Результат: утверждённая архитектура без дублирования существующих компонентов.</p>
+<h2 id="этап-1-desktop-foundation"><a class="anchor" href="#этап-1-desktop-foundation" aria-label="Section link">#</a>Этап 1. Desktop Foundation</h2><p>Реализовать:</p>
+<ul>
+<li>Tauri 2;</li>
+<li>Rust Core;</li>
+<li>авторизацию;</li>
+<li>подключение к серверу;</li>
+<li>получение событий;</li>
+<li>базовую навигацию;</li>
+<li>My Day;</li>
+<li>Inbox;</li>
+<li>диалоги;</li>
+<li>Agent Activity;</li>
+<li>Waiting for Me;</li>
+<li>нативные уведомления;</li>
+<li>Quick Panel.</li>
+</ul>
+<p>Результат: полноценный рабочий desktop-клиент для взаимодействия с Temporality.</p>
+<h2 id="этап-2-personal-os"><a class="anchor" href="#этап-2-personal-os" aria-label="Section link">#</a>Этап 2. Personal OS</h2><p>Реализовать:</p>
+<ul>
+<li>задачи;</li>
+<li>проекты;</li>
+<li>календарь;</li>
+<li>синхронизацию;</li>
+<li>Time Blocking;</li>
+<li>недельное планирование;</li>
+<li>интеграцию Supervisor;</li>
+<li>обнаружение конфликтов;</li>
+<li>рекомендации по планированию.</li>
+</ul>
+<p>Результат: самостоятельный инструмент персональной эффективности.</p>
+<h2 id="этап-3-agent-supervision"><a class="anchor" href="#этап-3-agent-supervision" aria-label="Section link">#</a>Этап 3. Agent Supervision</h2><p>Реализовать:</p>
+<ul>
+<li>Supervisor A;</li>
+<li>Supervisor B;</li>
+<li>Policy Engine;</li>
+<li>Evidence Checker;</li>
+<li>risk classification;</li>
+<li>механизм принятия решений;</li>
+<li>Runtime Monitoring;</li>
+<li>интеграцию с HITL;</li>
+<li>Budget of Autonomy;</li>
+<li>аудит решений.</li>
+</ul>
+<p>На этом этапе Supervision должен стать обязательной частью контролируемого исполнения инструментов.</p>
+<p>Результат: управляемая модель автономии агентов.</p>
+<h2 id="этап-4-local-runtime"><a class="anchor" href="#этап-4-local-runtime" aria-label="Section link">#</a>Этап 4. Local Runtime</h2><p>Реализовать:</p>
+<ul>
+<li>регистрацию Execution Nodes;</li>
+<li>исходящее защищённое соединение;</li>
+<li>локальную идентичность;</li>
+<li>Shell;</li>
+<li>PTY;</li>
+<li>Docker;</li>
+<li>Docker Compose;</li>
+<li>HTTP;</li>
+<li>потоковое отображение исполнения;</li>
+<li>отмену операций;</li>
+<li>локальную политику;</li>
+<li>Result Inspection;</li>
+<li>evidence.</li>
+</ul>
+<p>Результат: агент может использовать локальную инфраструктуру пользователя с контролируемыми полномочиями.</p>
+<h2 id="этап-5-team-os"><a class="anchor" href="#этап-5-team-os" aria-label="Section link">#</a>Этап 5. Team OS</h2><p>Реализовать:</p>
+<ul>
+<li>командные workspace;</li>
+<li>цели;</li>
+<li>зависимости;</li>
+<li>командные представления;</li>
+<li>командную активность;</li>
+<li>агрегацию задач;</li>
+<li>интеграцию с Directum RX;</li>
+<li>командные рекомендации Supervisor.</li>
+</ul>
+<p>Часть функциональности может быть переиспользована из существующих компонентов платформы.</p>
+<h2 id="этап-6-cockpit-amp-extensions"><a class="anchor" href="#этап-6-cockpit-amp-extensions" aria-label="Section link">#</a>Этап 6. Cockpit &amp; Extensions</h2><p>Реализовать:</p>
+<ul>
+<li>персональные панели;</li>
+<li>виджеты;</li>
+<li>Rune Runtime;</li>
+<li>SDK;</li>
+<li>каталог расширений;</li>
+<li>контекстные виджеты;</li>
+<li>browser automation;</li>
+<li>дополнительные локальные инструменты.</li>
+</ul>
+<p>Результат: расширяемая персональная рабочая среда.</p>
+<hr>
+<h1 id="21-критерии-приёмки"><a class="anchor" href="#21-критерии-приёмки" aria-label="Section link">#</a>21. Критерии приёмки</h1><h2 id="211-desktop"><a class="anchor" href="#211-desktop" aria-label="Section link">#</a>21.1. Desktop</h2><ul>
+<li>Приложение работает на macOS.</li>
+<li>Архитектура предусматривает Windows и Linux.</li>
+<li>Приложение запускается независимо от браузера.</li>
+<li>Поддерживает авторизацию и восстановление соединения.</li>
+<li>Получает события сервера.</li>
+<li>Показывает активность агентов.</li>
+<li>Поддерживает нативные уведомления.</li>
+<li>Позволяет работать из системного трея.</li>
+</ul>
+<h2 id="212-personal-os"><a class="anchor" href="#212-personal-os" aria-label="Section link">#</a>21.2. Personal OS</h2><ul>
+<li>Пользователь может создавать и организовывать задачи.</li>
+<li>Может связывать задачи с проектами.</li>
+<li>Может просматривать календарь.</li>
+<li>Может планировать временные блоки.</li>
+<li>Может видеть конфликты.</li>
+<li>Может делегировать задачи агентам.</li>
+<li>Может получать рекомендации Supervisor.</li>
+<li>Нет дублирования внешних задач.</li>
+</ul>
+<h2 id="213-agent-workspace"><a class="anchor" href="#213-agent-workspace" aria-label="Section link">#</a>21.3. Agent Workspace</h2><ul>
+<li>Поддерживается быстрый диалог.</li>
+<li>Поддерживаются независимые параллельные операции.</li>
+<li>Видно состояние агентов.</li>
+<li>Результаты связываются с исходными задачами.</li>
+<li>Артефакты можно согласовывать.</li>
+<li>HITL работает в едином интерфейсе.</li>
+</ul>
+<h2 id="214-supervision"><a class="anchor" href="#214-supervision" aria-label="Section link">#</a>21.4. Supervision</h2><ul>
+<li>Каждая операция проверяется на соответствие мандату.</li>
+<li>Детеминированные запреты нельзя обойти решением LLM.</li>
+<li>Поддерживаются независимые контролёры.</li>
+<li>Поддерживается классификация риска.</li>
+<li>Расхождения приводят к дополнительной проверке или эскалации.</li>
+<li>Отсутствие ответа не означает разрешение.</li>
+<li>Все решения сохраняются.</li>
+<li>Проверяется фактическое исполнение.</li>
+<li>Результаты проходят инспекцию до передачи агенту.</li>
+</ul>
+<h2 id="215-local-runtime"><a class="anchor" href="#215-local-runtime" aria-label="Section link">#</a>21.5. Local Runtime</h2><ul>
+<li>Узел регистрируется на сервере.</li>
+<li>Использует исходящее соединение.</li>
+<li>Сервер не получает произвольный shell-доступ.</li>
+<li>Tool Request имеет неизменяемые параметры.</li>
+<li>Исполнение видно в Desktop.</li>
+<li>Поддерживается остановка.</li>
+<li>Результат проходит проверку.</li>
+<li>Секреты маскируются.</li>
+<li>Все операции связаны с исходной задачей.</li>
+<li>Узел можно отключить и отозвать.</li>
+</ul>
+<h2 id="216-cockpit"><a class="anchor" href="#216-cockpit" aria-label="Section link">#</a>21.6. Cockpit</h2><ul>
+<li>Пользователь может настраивать виджеты.</li>
+<li>Виджеты работают независимо.</li>
+<li>Поддерживается ограниченная среда Rune.</li>
+<li>Расширения не имеют неограниченного системного доступа.</li>
+<li>Пользователь может отзывать разрешения.</li>
+</ul>
+<hr>
+<h1 id="22-метрики-успеха-продукта"><a class="anchor" href="#22-метрики-успеха-продукта" aria-label="Section link">#</a>22. Метрики успеха продукта</h1><p>Необходимо оценивать не только техническое качество приложения, но и то, насколько оно становится основным рабочим инструментом.</p>
+<h3 id="product-adoption"><a class="anchor" href="#product-adoption" aria-label="Section link">#</a>Product Adoption</h3><ul>
+<li>доля пользователей, регулярно открывающих Desktop;</li>
+<li>среднее время ежедневного использования;</li>
+<li>доля пользователей с активным My Day;</li>
+<li>доля пользователей, использующих календарное планирование;</li>
+<li>количество активных workspace.</li>
+</ul>
+<h3 id="agent-adoption"><a class="anchor" href="#agent-adoption" aria-label="Section link">#</a>Agent Adoption</h3><ul>
+<li>количество делегированных задач;</li>
+<li>доля задач, выполняемых агентами;</li>
+<li>количество активных агентов на пользователя;</li>
+<li>доля результатов, принятых без доработки;</li>
+<li>время от постановки задачи до результата.</li>
+</ul>
+<h3 id="supervision"><a class="anchor" href="#supervision" aria-label="Section link">#</a>Supervision</h3><ul>
+<li>количество предотвращённых нарушений;</li>
+<li>доля операций, выполненных автономно;</li>
+<li>доля эскалаций человеку;</li>
+<li>частота ложных блокировок;</li>
+<li>доля пропущенных нарушений по результатам тестирования;</li>
+<li>средняя задержка проверки;</li>
+<li>частота расхождений контролёров.</li>
+</ul>
+<h3 id="local-runtime"><a class="anchor" href="#local-runtime" aria-label="Section link">#</a>Local Runtime</h3><ul>
+<li>количество зарегистрированных узлов;</li>
+<li>доля пользователей с активным Local Runtime;</li>
+<li>количество выполненных операций;</li>
+<li>доля успешных исполнений;</li>
+<li>доля операций, потребовавших вмешательства человека;</li>
+<li>количество инцидентов безопасности.</li>
+</ul>
+<h3 id="personal-efficiency"><a class="anchor" href="#personal-efficiency" aria-label="Section link">#</a>Personal Efficiency</h3><ul>
+<li>количество закрытых обязательств;</li>
+<li>доля обязательств с актуальным планом;</li>
+<li>количество обнаруженных конфликтов;</li>
+<li>доля успешно разрешённых конфликтов;</li>
+<li>количество задач, успешно делегированных агентам.</li>
+</ul>
+<p>Нельзя использовать снижение количества HITL-запросов как самостоятельный показатель успеха. Оно может свидетельствовать как о повышении автономии, так и об ухудшении обнаружения рисков.</p>
+<hr>
+<h1 id="23-принципиальные-архитектурные-ограничения"><a class="anchor" href="#23-принципиальные-архитектурные-ограничения" aria-label="Section link">#</a>23. Принципиальные архитектурные ограничения</h1><ol>
+<li>Desktop не является источником истины для серверных задач, Saga и артефактов.</li>
+<li>Personal OS не создаёт параллельную систему корпоративных задач.</li>
+<li>Calendar не становится владельцем обязательств.</li>
+<li>Supervisor не получает неограниченных полномочий.</li>
+<li>LLM не является механизмом окончательной авторизации.</li>
+<li>Несколько моделей не заменяют детерминированные политики.</li>
+<li>Локальная машина не становится удалённой песочницей без ограничений.</li>
+<li>Пользователь не должен подтверждать каждую низкорисковую операцию.</li>
+<li>Расширения Rune не получают прямой доступ к ОС.</li>
+<li>Работа серверных агентов не зависит от работающего Desktop.</li>
+<li>Результаты инструментов всегда рассматриваются как недоверенные данные.</li>
+<li>Автономия ограничивается конкретным мандатом, а не общим доверием к агенту.</li>
+</ol>
+<hr>
+<h1 id="24-ожидаемый-результат"><a class="anchor" href="#24-ожидаемый-результат" aria-label="Section link">#</a>24. Ожидаемый результат</h1><p>В результате реализации Temporality Desktop должна получить полноценную персональную рабочую среду нового класса.</p>
+<p>Пользователь получает единый интерфейс, в котором может:</p>
+<ul>
+<li>организовать собственную работу;</li>
+<li>управлять временем;</li>
+<li>вести личные проекты;</li>
+<li>участвовать в командных workspace;</li>
+<li>общаться с агентами;</li>
+<li>делегировать работу;</li>
+<li>наблюдать за её исполнением;</li>
+<li>контролировать полномочия агентов;</li>
+<li>согласовывать результаты;</li>
+<li>предоставлять доступ к локальной инфраструктуре;</li>
+<li>получать рекомендации по организации рабочего процесса.</li>
+</ul>
+<p>Система самостоятельно выполняет большую часть рутинных действий, следит за дисциплиной исполнения и соблюдением полномочий.</p>
+<p>Человек остаётся владельцем целей, приоритетов и ответственности, а не оператором бесконечных подтверждений.</p>
+<p><strong>Итоговая продуктовая формула:</strong></p>
+<p>Temporality Desktop = Personal OS + Team OS + Agent Workspace + Agent Supervision + Local Runtime.</p>
+<p>Это единая среда совместной работы людей и автономных агентов, в которой управление временем, обязательствами, исполнением и ответственностью объединено в одну систему.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="temporality-contract.html"><small>← Назад</small><strong>Temporality event contract</strong></a>
+    <a class="pager-next" href="temporality-organizational-operations-spec.html"><small>Далее →</small><strong>Техническое задание: Organizational Operations для Temporality</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
