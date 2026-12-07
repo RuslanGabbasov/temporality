@@ -66,6 +66,9 @@ export function SettingsScreen() {
       .then(([settings, notifications, notificationList, authStatus]) => {
         if (cancelled) return;
         dispatch({ type: "load", settings, notifications });
+        if (settings.last_login) {
+          setLoginName(settings.last_login);
+        }
         setAuth(authStatus);
         setObservedOrigins(
           (notificationList as Notification[])
@@ -144,6 +147,11 @@ export function SettingsScreen() {
       setPassword("");
       setServerStatus(`Signed in: ${result.subject || result.user_id}`);
       setAuth(await client.invoke<ServerAuthStatus>("get_server_auth"));
+      // Адрес мог быть исправлен автоподбором (/kernel-api) — показываем его.
+      const fresh = await client.invoke<AppSettings>("get_settings").catch(() => null);
+      if (fresh) {
+        dispatch({ type: "load", settings: fresh, notifications: state.notifications });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // Сервер отдаёт одинаковый 401 на все причины (anti-enumeration):

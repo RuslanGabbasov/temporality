@@ -368,7 +368,7 @@ impl ServerApiClient {
     /// `GET /v1/desktop/calendar/conflicts?date=`.
     pub async fn calendar_conflicts(&self, date: &str) -> Result<Vec<protocol::CalendarConflict>, ServerApiError> {
         self.list_retry(
-            &format!("/v1/desktop/calendar/conflicts?date={}", encode_query(date)),
+            &format!("/v1/desktop/calendar/conflicts?date={}", encode_query(day_param(date))),
             &["conflicts", "calendar_conflicts"],
         )
         .await
@@ -380,7 +380,10 @@ impl ServerApiClient {
         date: &str,
     ) -> Result<Vec<protocol::PlanningSuggestion>, ServerApiError> {
         self.list_retry(
-            &format!("/v1/desktop/calendar/planning-suggestions?date={}", encode_query(date)),
+            &format!(
+                "/v1/desktop/calendar/planning-suggestions?date={}",
+                encode_query(day_param(date))
+            ),
             &["suggestions", "planning_suggestions"],
         )
         .await
@@ -778,6 +781,16 @@ fn status_error(status: u16, value: &Value) -> ServerApiError {
 
 fn is_retryable(error: &ServerApiError) -> bool {
     matches!(error, ServerApiError::Unavailable(_) | ServerApiError::Server { .. })
+}
+
+/// Сервер календаря принимает день в YYYY-MM-DD; полные ISO-даты клиентов
+/// сводятся к дню.
+fn day_param(date: &str) -> &str {
+    if date.len() > 10 {
+        &date[..10]
+    } else {
+        date
+    }
 }
 
 fn encode_query(value: &str) -> String {

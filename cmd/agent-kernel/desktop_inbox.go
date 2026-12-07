@@ -390,6 +390,7 @@ func (d *desktopAPI) collectInbox(ctx context.Context, userID string) ([]desktop
 func desktopInboxItemView(item *workspace.WorkInboxItem) desktopInboxItem {
 	return desktopInboxItem{
 		ID:              item.ID,
+		Source:          desktopInboxSourceFrom(item.SourceKind, item.SourceRef),
 		SourceKind:      item.SourceKind,
 		SourceRef:       item.SourceRef,
 		SourceTitle:     item.SourceTitle,
@@ -401,6 +402,23 @@ func desktopInboxItemView(item *workspace.WorkInboxItem) desktopInboxItem {
 		TriageHints:     desktopTriageHints(item),
 		ExtractedTaskID: item.AppliedTaskID,
 	}
+}
+
+// desktopInboxSourceFrom складывает источник в форму протокола (serde tag =
+// kind); неизвестные источники сводятся к note — клиентский enum закрытый.
+func desktopInboxSourceFrom(kind, ref string) desktopInboxSource {
+	src := desktopInboxSource{Kind: kind}
+	switch kind {
+	case "agent_dialog":
+		src.AgentID = ref
+	case "workspace":
+		src.WorkspaceID = ref
+	case "email", "calendar_event", "external_task_system", "meeting", "note", "manual":
+		// unit-варианты клиента: только kind
+	default:
+		src.Kind = "note"
+	}
+	return src
 }
 
 // desktopInboxState maps the work inbox states onto the desktop enum. A

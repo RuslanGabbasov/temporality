@@ -178,7 +178,8 @@ type desktopPlanningSuggestion struct {
 
 type desktopInboxItem struct {
 	ID              string              `json:"id"`
-	SourceKind      string              `json:"source_kind"`
+	Source          desktopInboxSource  `json:"source"`
+	SourceKind      string              `json:"source_kind,omitempty"`
 	SourceRef       string              `json:"source_ref,omitempty"`
 	SourceTitle     string              `json:"source_title,omitempty"`
 	Title           string              `json:"title"`
@@ -188,6 +189,13 @@ type desktopInboxItem struct {
 	State           string              `json:"state"`
 	TriageHints     []desktopTriageHint `json:"triage_hints"`
 	ExtractedTaskID string              `json:"extracted_task_id,omitempty"`
+}
+
+// desktopInboxSource — источник Inbox в форме протокола (serde tag = kind).
+type desktopInboxSource struct {
+	Kind        string `json:"kind"`
+	AgentID     string `json:"agent_id,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 type desktopTriageHint struct {
@@ -259,7 +267,7 @@ type desktopArtifact struct {
 	SizeBytes      *int64                   `json:"size_bytes,omitempty"`
 	CreatedAt      time.Time                `json:"created_at"`
 	CreatedBy      string                   `json:"created_by,omitempty"`
-	CurrentVersion int                      `json:"current_version"`
+	CurrentVersion string                   `json:"current_version"`
 	Versions       []desktopArtifactVersion `json:"versions"`
 	AgentTaskID    string                   `json:"agent_task_id,omitempty"`
 	TaskID         string                   `json:"task_id,omitempty"`
@@ -267,6 +275,7 @@ type desktopArtifact struct {
 }
 
 type desktopArtifactVersion struct {
+	ID        string    `json:"id"`
 	Version   int       `json:"version"`
 	Hash      string    `json:"content_hash,omitempty"`
 	Summary   string    `json:"summary,omitempty"`
@@ -313,14 +322,26 @@ type desktopHitlDecision struct {
 // desktopMandate — мандат автономии (§9 Budget of Autonomy): область
 // действия и карта лимитов; дочерний мандат не шире родителя.
 type desktopMandate struct {
-	ID        string         `json:"id"`
-	ScopeKind string         `json:"scope_kind"`
-	ScopeID   string         `json:"scope_id"`
-	Limits    map[string]any `json:"limits"`
-	IssuedBy  string         `json:"issued_by"`
-	ParentID  string         `json:"parent_id,omitempty"`
-	ExpiresAt *time.Time     `json:"expires_at,omitempty"`
-	Revoked   bool           `json:"revoked"`
+	ID        string             `json:"id"`
+	Scope     desktopMandateScope `json:"scope"`
+	ScopeKind string             `json:"scope_kind,omitempty"`
+	ScopeID   string             `json:"scope_id,omitempty"`
+	Limits    map[string]any     `json:"limits"`
+	IssuedBy  string             `json:"issued_by"`
+	ParentID  string             `json:"parent_id,omitempty"`
+	ExpiresAt *time.Time         `json:"expires_at,omitempty"`
+	Revoked   bool               `json:"revoked"`
+}
+
+// desktopMandateScope — область действия в форме протокола (serde tag = kind:
+// {kind: "task", task_id: ...} и т.д.).
+type desktopMandateScope struct {
+	Kind        string `json:"kind"`
+	AgentID     string `json:"agent_id,omitempty"`
+	TaskID      string `json:"task_id,omitempty"`
+	SagaID      string `json:"saga_id,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	NodeID      string `json:"node_id,omitempty"`
 }
 
 // desktopMandateCommand — команда протокола поверх мандата
@@ -522,8 +543,11 @@ type desktopSendMessageCommand struct {
 type desktopArtifactReviewCommand struct {
 	ArtifactID string `json:"artifact_id"`
 	Version    int    `json:"version"`
-	Action     string `json:"action"`
-	Comment    string `json:"comment,omitempty"`
+	// VersionID — идентификатор версии в форме протокола ("v3"); если задан,
+	// номер берётся из него.
+	VersionID string `json:"version_id,omitempty"`
+	Action    string `json:"action"`
+	Comment   string `json:"comment,omitempty"`
 }
 
 type desktopTriageCommand struct {

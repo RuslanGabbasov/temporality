@@ -84,6 +84,8 @@ pub fn run() {
         .setup(|app| {
             tray::init(app)?;
             notifications::init(app)?;
+            // Авто-вход: настройки + токен из Secure Storage, канал событий.
+            tauri::async_runtime::spawn(commands::server::bootstrap_autologin(app.handle().clone()));
             Ok(())
         })
         .run(tauri::generate_context!())

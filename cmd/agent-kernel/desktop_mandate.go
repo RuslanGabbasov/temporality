@@ -364,10 +364,30 @@ func desktopMandateFrom(m workspace.Mandate) desktopMandate {
 		limits = map[string]any{}
 	}
 	return desktopMandate{
-		ID: m.ID, ScopeKind: m.ScopeKind, ScopeID: m.ScopeID,
+		ID: m.ID, Scope: desktopMandateScopeFrom(m.ScopeKind, m.ScopeID),
+		ScopeKind: m.ScopeKind, ScopeID: m.ScopeID,
 		Limits: limits, IssuedBy: m.IssuedBy, ParentID: m.ParentID,
 		ExpiresAt: m.ExpiresAt, Revoked: m.Revoked(),
 	}
+}
+
+// desktopMandateScopeFrom складывает плоскую пару (kind, id) в область
+// действия формы протокола ({kind: "task", task_id: ...}).
+func desktopMandateScopeFrom(kind, id string) desktopMandateScope {
+	scope := desktopMandateScope{Kind: kind}
+	switch kind {
+	case "agent":
+		scope.AgentID = id
+	case "task":
+		scope.TaskID = id
+	case "saga":
+		scope.SagaID = id
+	case "workspace":
+		scope.WorkspaceID = id
+	case "node":
+		scope.NodeID = id
+	}
+	return scope
 }
 
 // ---------------------------------------------------------------------------

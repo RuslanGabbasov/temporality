@@ -18,6 +18,9 @@ pub struct AppSettings {
     /// Активный профиль подключения к серверу.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_profile_id: Option<String>,
+    /// Последний использованный логин (пароль хранится только в Secure Storage).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_login: Option<String>,
     /// Режим не беспокоить.
     pub do_not_disturb: bool,
     /// Автозапуск при входе в систему.
@@ -30,6 +33,7 @@ impl Default for AppSettings {
             theme: "system".to_string(),
             server_url: default_server_url(),
             server_profile_id: None,
+            last_login: None,
             do_not_disturb: false,
             launch_at_login: true,
         }

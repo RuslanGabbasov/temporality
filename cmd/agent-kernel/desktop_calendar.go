@@ -201,7 +201,7 @@ func (d *desktopAPI) registerDesktopCalendarRoutes(mux *http.ServeMux, gate *con
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		date, err := workdayDateParam(req, loc)
+		date, err := calDateParam(req, loc)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
@@ -228,7 +228,7 @@ func (d *desktopAPI) registerDesktopCalendarRoutes(mux *http.ServeMux, gate *con
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		date, err := workdayDateParam(req, loc)
+		date, err := calDateParam(req, loc)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
@@ -476,6 +476,20 @@ func (d *desktopAPI) calDepLookup(ctx context.Context) func(string) []workspace.
 // (kind overlap|meeting|deadline|capacity) маппится в ConflictKind протокола;
 // «meeting» (блок перекрывает встречу) — тоже пересечение событий. Kind
 // attendee_busy не вычисляется: free/busy участников в workday-математике нет.
+// calDateParam — workdayDateParam с допуском полных ISO-дат: клиент может
+// прислать date=2026-12-07T18:30:00Z, а математика дня требует YYYY-MM-DD.
+func calDateParam(req *http.Request, loc *time.Location) (string, error) {
+	q := req.URL.Query()
+	if date := q.Get("date"); len(date) > 10 {
+		clone := req.Clone(req.Context())
+		values := clone.URL.Query()
+		values.Set("date", date[:10])
+		clone.URL.RawQuery = values.Encode()
+		return workdayDateParam(clone, loc)
+	}
+	return workdayDateParam(req, loc)
+}
+
 func (d *desktopAPI) calDayConflicts(ctx context.Context, userID, date string, loc *time.Location) ([]desktopCalendarConflict, error) {
 	inputs, err := d.calDayInputs(ctx, userID, date, loc)
 	if err != nil {

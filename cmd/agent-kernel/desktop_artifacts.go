@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/temporality-project/temporality/controlplane"
@@ -152,7 +153,7 @@ func desktopArtifactFrom(artifact workspace.Artifact, versions []workspace.Artif
 		SizeBytes:      &size,
 		CreatedAt:      artifact.CreatedAt,
 		CreatedBy:      createdBy,
-		CurrentVersion: artifact.Version,
+		CurrentVersion: desktopArtifactVersionID(artifact.Version),
 		Versions:       []desktopArtifactVersion{},
 		AgentTaskID:    artifact.OriginRun,
 		ReviewState:    desktopArtifactReviewState(artifact.Status),
@@ -163,6 +164,7 @@ func desktopArtifactFrom(artifact workspace.Artifact, versions []workspace.Artif
 			summary = version.Title
 		}
 		out.Versions = append(out.Versions, desktopArtifactVersion{
+			ID:        desktopArtifactVersionID(version.Version),
 			Version:   version.Version,
 			Hash:      version.ContentHash,
 			Summary:   summary,
@@ -170,6 +172,25 @@ func desktopArtifactFrom(artifact workspace.Artifact, versions []workspace.Artif
 		})
 	}
 	return out
+}
+
+// desktopArtifactVersionID — идентификатор версии в форме протокола ("v3").
+func desktopArtifactVersionID(version int) string {
+	return fmt.Sprintf("v%d", version)
+}
+
+// desktopArtifactVersionNumber разбирает идентификатор версии ("v3" → 3);
+// принимает и чистое число — для совместимости с прежним полем `version`.
+func desktopArtifactVersionNumber(versionID string, fallback int) (int, bool) {
+	s := strings.TrimPrefix(versionID, "v")
+	if s == "" {
+		return fallback, fallback > 0
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 // desktopArtifactReviewState: статус версии → состояние согласования.
@@ -210,7 +231,7 @@ func (d *desktopAPI) serveArtifactReview(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	// Ревью всегда версии текущей редакции; устаревшая команда — конфликт.
-	if cmd.Version != 0 && cmd.Version != artifact.Version {
+	if requestedVersion, ok := desktopArtifactVersionNumber(cmd.VersionID, cmd.Version); ok && requestedVersion != artifact.Version {
 		writeError(w, http.StatusConflict, errors.New("the artifact has moved past the reviewed version"))
 		return
 	}

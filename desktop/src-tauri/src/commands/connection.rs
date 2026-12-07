@@ -14,7 +14,7 @@ use desktop_core::diagnostics::DiagnosticsSnapshot;
 use protocol::api::RegisterNodeCommand;
 use protocol::{ClientMessage, ExecutionNode, ServerMessage};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::broadcast;
 
 use crate::commands::server;
@@ -57,10 +57,30 @@ pub async fn post_auth_connect(
     let mut config = ConnectionConfig::new(base_url.to_string(), state.client_id.clone());
     config.access_token = token.clone();
     // Server-first команды используют тот же адрес и токен, что и WS-сессия.
-    let api = server::configure(state, base_url, token)?;
-    state.core.connection.connect(config).await.map_err(|error| error.to_string())?;
+    let api = server::configure(state, base_url, token.clone())?;
+    if let Err(error) = state.core.connection.connect(config).await {
+        // Канал событий не критичен для входа: команды работают и без него,
+        // а переподключение догонит (прокси может не поддерживать upgrade).
+        tracing::warn!("events channel not connected: {error}; retrying in background");
+        spawn_connection_retry(app.clone(), base_url.to_string(), token);
+    }
     bootstrap_after_connect(&state.core, api, state.runtime.node());
     Ok(())
+}
+
+/// Фоновые повторы подключения канала событий с нарастающей паузой.
+fn spawn_connection_retry(app: AppHandle, base_url: String, token: Option<String>) {
+    tauri::async_runtime::spawn(async move {
+        for attempt in 0u32..30 {
+            tokio::time::sleep(std::time::Duration::from_secs(5 + u64::from(attempt) * 5)).await;
+            let state = app.state::<AppState>();
+            let mut config = ConnectionConfig::new(base_url.clone(), state.client_id.clone());
+            config.access_token = token.clone();
+            if state.core.connection.connect(config).await.is_ok() {
+                return;
+            }
+        }
+    });
 }
 
 #[tauri::command(rename_all = "snake_case")]

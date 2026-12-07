@@ -873,6 +873,8 @@ export interface AppSettings {
   /** Адрес Temporality Server (agent-kernel); токен живёт в Secure Storage. */
   server_url?: string;
   server_profile_id?: string;
+  /** Последний логин (подставляется в форму; пароль — только Secure Storage). */
+  last_login?: string;
   do_not_disturb: boolean;
   launch_at_login: boolean;
 }

@@ -78,12 +78,15 @@ func TestDesktopArtifactsList(t *testing.T) {
 	first := byID["art-1"]
 	require.Equal(t, "report", first.Kind, "work → report")
 	require.Equal(t, "pending", first.ReviewState, "draft → pending")
-	require.Equal(t, 2, first.CurrentVersion)
+	require.Equal(t, "v2", first.CurrentVersion, "current_version — id версии формы протокола")
 	require.Equal(t, "run-1", first.AgentTaskID)
 	require.Equal(t, "run-1", first.CreatedBy)
 	require.Equal(t, "text/markdown", first.MimeType)
 	require.NotNil(t, first.SizeBytes)
 	require.NotNil(t, first.Versions)
+	for _, version := range first.Versions {
+		require.NotEmpty(t, version.ID, "у версии должен быть id")
+	}
 
 	require.Equal(t, "document", byID["art-2"].Kind, "reference → document")
 	require.Equal(t, "approved", byID["art-2"].ReviewState)

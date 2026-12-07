@@ -9,7 +9,7 @@ use desktop_core::state::QueuedMutation;
 use protocol::UserStateSnapshot;
 use serde::Serialize;
 use serde_json::Value;
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::state::AppState;
 
@@ -51,6 +51,84 @@ pub fn stored_token(app: &AppState) -> Option<String> {
         .flatten()
         .filter(|credentials| credentials.is_valid(chrono::Utc::now()))
         .map(|credentials| credentials.access_token)
+}
+
+/// Сохраняет настройки в settings.json (источник истины — Desktop, §15.2).
+pub fn persist_settings(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
+    let path = crate::commands::settings::settings_path(app)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(&*state.settings.read().map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string())?;
+    std::fs::write(path, bytes).map_err(|error| error.to_string())
+}
+
+fn password_entry_id(app: &AppState) -> String {
+    format!("{}::password", profile_id(app))
+}
+
+/// Запоминает логин и пароль для авто-входа: логин — в настройках, пароль —
+/// только в Secure Storage (Keychain / файл 0600, §17).
+fn remember_credentials(app: &tauri::AppHandle, state: &AppState, login: &str, password: &str) {
+    let _ = state.core.vault.save(
+        &password_entry_id(state),
+        &Credentials {
+            access_token: password.to_string(),
+            refresh_token: None,
+            expires_at: None,
+        },
+    );
+    if let Ok(mut settings) = state.settings.write() {
+        if settings.last_login.as_deref() != Some(login) {
+            settings.last_login = Some(login.to_string());
+        }
+    }
+    let _ = persist_settings(app, state);
+}
+
+/// Сохранённая пара логин/пароль (для авто-входа при перезапуске).
+fn stored_password(app: &AppState) -> Option<(String, String)> {
+    let login = app.settings.read().ok()?.last_login.clone()?;
+    if login.is_empty() {
+        return None;
+    }
+    let credentials = app.core.vault.load(&password_entry_id(app)).ok()??;
+    if credentials.access_token.is_empty() {
+        return None;
+    }
+    Some((login, credentials.access_token))
+}
+
+/// Авто-вход при старте приложения: восстанавливает настройки и токен из
+/// Secure Storage (или логин/пароль) и подключает канал событий. Без этого
+/// приходилось логиниться вручную после каждого перезапуска.
+pub async fn bootstrap_autologin(app: tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<AppState>();
+    if !state.settings_loaded.swap(true, Ordering::SeqCst) {
+        if let Ok(path) = crate::commands::settings::settings_path(&app) {
+            if let Ok(bytes) = std::fs::read(path) {
+                if let Ok(saved) = serde_json::from_slice::<crate::settings::AppSettings>(&bytes) {
+                    if let Ok(mut settings) = state.settings.write() {
+                        *settings = saved;
+                    }
+                }
+            }
+        }
+    }
+    let base_url = server_url(&state);
+    if let Some(token) = stored_token(&state) {
+        if crate::commands::connection::post_auth_connect(&app, &state, &base_url, Some(token))
+            .await
+            .is_ok()
+        {
+            return;
+        }
+    }
+    if let Some((login, password)) = stored_password(&state) {
+        let _ = login_server(app.clone(), state.clone(), login, password).await;
+    }
 }
 
 /// Конфигурирует клиент API: адрес + bearer-токен.
@@ -111,16 +189,7 @@ pub async fn resolve_base_url(app: &tauri::AppHandle, state: &AppState) -> Strin
                 if let Ok(mut settings) = state.settings.write() {
                     settings.server_url = candidate.clone();
                 }
-                if let Ok(path) = crate::commands::settings::settings_path(app) {
-                    if let Some(parent) = path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    if let Ok(bytes) = serde_json::to_vec_pretty(
-                        &*state.settings.read().unwrap(),
-                    ) {
-                        let _ = std::fs::write(path, bytes);
-                    }
-                }
+                let _ = persist_settings(app, state);
                 let _ = configure(state, candidate, stored_token(state));
             }
             return candidate.clone();
@@ -187,10 +256,11 @@ pub async fn login_server(
     password: String,
 ) -> Result<LoginResponse, String> {
     let base_url = resolve_base_url(&app, &state).await;
+    let login_name = login.trim().to_string();
     let client = ServerApiClient::new(&base_url)
         .map_err(|error| error.to_string())?
         .with_token(None);
-    let login = client.login(&login, &password).await.map_err(|error| {
+    let login = client.login(&login_name, &password).await.map_err(|error| {
         mark_unavailable(&state, &error);
         error.to_string()
     })?;
@@ -206,6 +276,8 @@ pub async fn login_server(
             },
         )
         .map_err(|error| error.to_string())?;
+    // Запоминаем логин и пароль (Secure Storage) — авто-вход при перезапуске.
+    remember_credentials(&app, &state, &login_name, &password);
     // Подключаем канал событий и забираем снимок — иначе индикатор Offline.
     crate::commands::connection::post_auth_connect(&app, &state, &base_url, Some(login.token.clone())).await?;
     if let Ok(mut user) = state.core.auth_user.write() {
