@@ -873,6 +873,9 @@ export class MockDesktopClient implements DesktopClient {
         );
         return undefined as unknown as T;
       }
+      case "save_artifact_file": {
+        return `/mock/${(args.name ?? "file") as string}` as T;
+      }
       case "list_artifacts":
       case "list_execution_nodes":
       case "list_execution_sessions":

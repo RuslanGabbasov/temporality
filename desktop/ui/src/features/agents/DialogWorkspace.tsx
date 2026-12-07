@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Agent, AgentTask, Artifact, DialogMessage } from "../../api/types";
 import { Badge, Button, EmptyState, Markdown, Select, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
+import { bytesToBase64 } from "../../api/base64";
 import { loadDialog, sendMessage } from "./api";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
 import { useLocale } from "../../i18n";
@@ -248,15 +249,11 @@ export function DialogWorkspace({
   // Файл → артефакт на сервере → чип вложения к сообщению.
   async function uploadFile(file: File): Promise<void> {
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      let binary = "";
-      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-      }
+      const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
       const artifact = await getDesktopClient().invoke<Artifact>("upload_chat_attachment", {
         name: file.name,
-        data_base64: btoa(binary),
-        dataBase64: btoa(binary),
+        data_base64: data,
+        dataBase64: data,
       });
       setDraftAttachments((prev) => [...prev, artifact.id]);
       flashNotice(artifact.title);

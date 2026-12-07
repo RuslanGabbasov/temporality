@@ -9,7 +9,7 @@ import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../
 import { Badge, Button, Card, EmptyState, Select, Spinner, cx, formatTime } from "../../design";
 import { diffLines, diffStats, type DiffRow } from "./artifactDiff";
 import { versionContent } from "./api";
-import { ArtifactBody, previewKind, useFullArtifact } from "./ArtifactPreview";
+import { ArtifactBody, downloadArtifact, previewKind, useFullArtifact } from "./ArtifactPreview";
 import { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
 import { useLocale } from "../../i18n";
 
@@ -60,6 +60,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const [editing, setEditing] = useState(false);
   const [draftText, setDraftText] = useState("");
   const [editError, setEditError] = useState<string | undefined>();
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const artifact = artifacts.find((a) => a.id === selectedId) ?? artifacts[0];
   const { artifact: loaded, loading: contentLoading } = useFullArtifact(artifact);
@@ -148,6 +149,20 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
           title={t("agents.versions")}
           actions={
             <div className="chip-row">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={bodyText === ""}
+                onClick={() => {
+                  if (!view) return;
+                  void downloadArtifact(view, bodyText).then((path) => {
+                    setSaveNotice(path !== null ? t("agents.savedShort") : t("agents.downloadFailed"));
+                    globalThis.setTimeout?.(() => setSaveNotice(null), 2000);
+                  });
+                }}
+              >
+                {saveNotice ?? t("agents.download")}
+              </Button>
               <Button
                 size="sm"
                 variant="secondary"

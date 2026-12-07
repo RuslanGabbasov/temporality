@@ -8,6 +8,9 @@ import { useEffect, useState } from "react";
 
 import type { Artifact, ArtifactReviewCommand } from "../../api/types";
 import { Badge, Button, EmptyState, Input, Markdown, Modal, Spinner, formatTime } from "../../design";
+import { highlightCode, languageFromMime } from "../../design/highlight";
+import { utf8ToBase64 } from "../../api/base64";
+import { getDesktopClient } from "../../api/client";
 import { loadArtifact } from "./api";
 import { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
 import { useLocale } from "../../i18n";
@@ -63,7 +66,32 @@ export function ArtifactBody({ artifact, content }: { artifact: Artifact; conten
   if (kind === "markdown") {
     return <Markdown content={content} />;
   }
-  return <pre className="artifact-content">{content}</pre>;
+  return (
+    <pre
+      className="artifact-content"
+      dangerouslySetInnerHTML={{
+        __html: highlightCode(content, languageFromMime(artifact.mime_type, artifact.title)),
+      }}
+    />
+  );
+}
+
+/**
+ * Сохранение артефакта файлом (в «Загрузки»): текст — utf-8,
+ * изображения и бинарные вложения — их base64 как есть.
+ */
+export async function downloadArtifact(artifact: Artifact, content: string): Promise<string | null> {
+  const { kind } = previewKind(artifact.mime_type, artifact.title);
+  const data = kind === "markdown" || kind === "text" ? utf8ToBase64(content) : content;
+  try {
+    return await getDesktopClient().invoke<string>("save_artifact_file", {
+      name: artifact.title,
+      data_base64: data,
+      dataBase64: data,
+    });
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -128,6 +156,11 @@ export function ArtifactPreview({ artifact, onClose, onReview }: ArtifactPreview
   const { artifact: full, loading } = useFullArtifact(artifact);
   const [copied, setCopied] = useState(false);
   const [reviewComment, setReviewComment] = useState("");
+  const [saveStatus, setSaveStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSaveStatus(null);
+  }, [artifact?.id]);
 
   useEffect(() => {
     if (!copied) return;
@@ -138,6 +171,12 @@ export function ArtifactPreview({ artifact, onClose, onReview }: ArtifactPreview
   const content = full?.content;
   const version = full ? (full.versions ?? []).find((v) => v.id === full.current_version)?.version : undefined;
 
+  const download = async () => {
+    if (full === null || content === undefined) return;
+    const path = await downloadArtifact(full, content);
+    setSaveStatus(path !== null ? t("agents.downloadSaved", { path }) : t("agents.downloadFailed"));
+  };
+
   return (
     <Modal
       open={full !== null}
@@ -145,16 +184,22 @@ export function ArtifactPreview({ artifact, onClose, onReview }: ArtifactPreview
       onClose={onClose}
       size="lg"
       footer={
-        <Button
-          variant="secondary"
-          disabled={!content}
-          onClick={() => {
-            if (!content) return;
-            void navigator.clipboard.writeText(content).then(() => setCopied(true));
-          }}
-        >
-          {copied ? t("common.copied") : t("common.copy")}
-        </Button>
+        <>
+          {saveStatus !== null && <span className="muted">{saveStatus}</span>}
+          <Button
+            variant="secondary"
+            disabled={!content}
+            onClick={() => {
+              if (!content) return;
+              void navigator.clipboard.writeText(content).then(() => setCopied(true));
+            }}
+          >
+            {copied ? t("common.copied") : t("common.copy")}
+          </Button>
+          <Button variant="secondary" disabled={!content} onClick={() => void download()}>
+            {t("agents.download")}
+          </Button>
+        </>
       }
     >
       {full && (

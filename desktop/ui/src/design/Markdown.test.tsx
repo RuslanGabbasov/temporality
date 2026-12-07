@@ -17,8 +17,10 @@ describe("Markdown", () => {
 
   it("renders fenced code blocks and inline code", () => {
     const html = render("Вызов `api()`:\n\n```rust\nfn main() {}\n```");
+    const text = html.replace(/<[^>]*>/g, "");
     expect(html).toContain("<pre>");
-    expect(html).toContain("fn main() {}");
+    expect(html).toContain("hljs-keyword"); // блоки кода подсвечиваются
+    expect(text).toContain("fn main() {}");
     expect(html).toContain("<code>api()</code>");
   });
 
@@ -38,7 +40,8 @@ describe("Markdown", () => {
 
   it("renders streamed partial markdown without crashing", () => {
     const html = render("Отвечаю...\n\n```js\nconst partial = tr");
-    expect(html).toContain("Отвечаю");
-    expect(html).toContain("const partial = tr");
+    const text = html.replace(/<[^>]*>/g, "");
+    expect(text).toContain("Отвечаю");
+    expect(text).toContain("const partial = tr");
   });
 });

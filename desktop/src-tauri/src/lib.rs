@@ -78,6 +78,7 @@ pub fn run() {
             commands::agents::get_artifact,
             commands::agents::update_artifact,
             commands::agents::upload_chat_attachment,
+            commands::agents::save_artifact_file,
             // hitl (S4)
             commands::hitl::list_hitl_requests,
             commands::hitl::decide_hitl,

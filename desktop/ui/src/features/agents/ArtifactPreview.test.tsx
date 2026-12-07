@@ -94,6 +94,8 @@ describe("ArtifactBody", () => {
   it("renders json payloads as text, not markdown", () => {
     const html = renderBody(artifact({ mime_type: "application/json" }), '{"a": 1}');
     expect(html).toContain("<pre");
-    expect(html).toContain("{&quot;a&quot;: 1}");
+    expect(html).toContain("hljs-attr");
+    expect(html).toContain("hljs-number");
+    expect(html).not.toContain("<h1>");
   });
 });
