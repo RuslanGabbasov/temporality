@@ -24,6 +24,62 @@ export interface TransferReport {
   ignored?: string[]
 }
 
+// Database backup (run history included) — size estimate up front and a live
+// progress snapshot while pg_dump runs (cmd/agent-kernel/backup.go).
+export interface BackupTopRelation {
+  relation: string
+  bytes: number
+  pretty: string
+}
+
+export interface BackupSize {
+  database_bytes: number
+  database_pretty: string
+  logical_bytes: number
+  logical_pretty: string
+  relations: number
+  top: BackupTopRelation[]
+}
+
+export interface BackupStatus {
+  id: string
+  op: string
+  state: string
+  phase: string
+  started_at: string
+  ended_at?: string
+  percent: number
+  bytes_written: number
+  estimated_bytes: number
+  total_relations: number
+  files_done: number
+  elapsed_seconds: number
+  eta_seconds?: number
+  file?: string
+  size_bytes?: number
+  size_pretty?: string
+  error?: string
+}
+
+export interface BackupFile {
+  id: string
+  file: string
+  size_bytes: number
+  size_pretty: string
+  created_at: string
+}
+
+export interface BackupSummary {
+  active: BackupStatus | null
+  backups: BackupFile[]
+}
+
+export interface BackupSchedule {
+  enabled: boolean
+  time: string // HH:MM (UTC)
+  retention: number
+}
+
 export interface OrgUnit {
   id: string
   parent_id?: string
@@ -1538,6 +1594,22 @@ export const workspaceApi = {
     request<JudgeConfig>('/v1/workspace/evaluation-judge'),
   updateJudgeConfig: (model: string) =>
     request<JudgeConfig>('/v1/workspace/evaluation-judge', { method: 'PUT', body: JSON.stringify({ model }) }),
+  // Database backup (run history included): size estimate, running dump with
+  // live progress, and finished artifacts. Admin-only (kernel RoleAdmin).
+  backupSize: () => request<BackupSize>('/v1/backup/size'),
+  backupList: () => request<BackupSummary>('/v1/backup'),
+  startBackup: () => request<{ id: string; status: string }>('/v1/backup', { method: 'POST' }),
+  downloadBackup: (id: string): Promise<Blob> =>
+    fetch(`${KERNEL_API}/v1/backup/${encodeURIComponent(id)}/download`, { headers: { ...authHeaders() } }).then(async (resp) => {
+      if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
+      return resp.blob()
+    }),
+
+  restoreBackup: (id: string, confirm: string) =>
+    request<{ id: string; status: string }>(`/v1/backup/${encodeURIComponent(id)}/restore`, { method: 'POST', body: JSON.stringify({ confirm }) }),
+  getBackupSchedule: () => request<BackupSchedule>('/v1/backup/schedule'),
+  setBackupSchedule: (s: BackupSchedule) => request<BackupSchedule>('/v1/backup/schedule', { method: 'PUT', body: JSON.stringify(s) }),
+
   // Supervisor panel (docs/supervisor-model.md): the models that work for the
   // administrator plus the human-attention estimate coefficients.
   getSupervisorSettings: () =>

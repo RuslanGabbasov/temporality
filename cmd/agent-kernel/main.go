@@ -8587,6 +8587,14 @@ func main() {
 	// Stand-to-stand transfer (docs/user/operations.md §2): export/import of
 	// skills and agents in the internal format. Admin-only.
 	registerTransferRoutes(mux, gate, ws)
+	// UI-triggered PostgreSQL backup (run history included) with a size estimate
+	// and live progress. Admin-only; the sandbox root is out of scope
+	// (scripts/backup.sh covers project files). Artifacts land under
+	// TEMPORALITY_BACKUP_DIR (default ./backups).
+	backupMgr := newBackupManager(databaseURL, env("TEMPORALITY_BACKUP_DIR", "backups"), ws, log)
+	registerBackupRoutes(mux, gate, backupMgr)
+	// Automatic daily backup at the configured UTC time + retention rotation.
+	backupMgr.startBackupScheduler(ctx, log)
 	// Egress control (docs/agent-behavior-monitoring.md §7): generate the
 	// proxy config from agent settings; agent CRUD nudges regeneration.
 	startEgressLoop(ctx, log, ws, env("KERNEL_DOCKER_BINARY", "docker"))

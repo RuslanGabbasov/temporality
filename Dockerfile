@@ -51,7 +51,7 @@ FROM alpine:3.22 AS agent-kernel
 # (root:docker on Linux hosts, root:root on Docker Desktop/OrbStack proxies)
 # and drops to the unprivileged user with that group attached — no per-host
 # GID configuration in .env.
-RUN adduser -D -u 10001 temporality && apk add --no-cache util-linux
+RUN adduser -D -u 10001 temporality && apk add --no-cache util-linux postgresql-client
 # In-process embedding model cache (semantic knowledge layer): the named
 # volume mounts here and inherits this ownership from the image.
 RUN mkdir -p /var/cache/rembed && chown temporality /var/cache/rembed

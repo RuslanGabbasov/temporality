@@ -28,6 +28,7 @@ import ChannelSettingsPage from './ChannelSettings'
 import InboundMessages from './InboundMessages'
 import SupervisorModel from './SupervisorModel'
 import Harness from './Harness'
+import Backup from './Backup'
 import LearningCenter from './learning/LearningCenter'
 import LessonRunner from './learning/LessonRunner'
 import LessonNudge from './learning/LessonNudge'
@@ -66,9 +67,10 @@ const Routes = {
   'supervisor-model': /^\/supervisor-model(\/|$)/,
   harness: /^\/harness(\/|$)/,
   learning: /^\/learning(\/|$)/,
+  backup: /^\/backup(\/|$)/,
 } as const
 
-type Page = 'dashboard' | 'supervisor' | 'experience' | 'agents' | 'teams' | 'knowledge' | 'workspace' | 'agent-config' | 'skills' | 'artifacts' | 'mcp' | 'secrets' | 'sandbox' | 'storage' | 'providers' | 'users' | 'triggers' | 'org' | 'org/activity' | 'org/work' | 'org/flow' | 'channels' | 'inbound' | 'supervisor-model' | 'harness' | 'learning'
+type Page = 'dashboard' | 'supervisor' | 'experience' | 'agents' | 'teams' | 'knowledge' | 'workspace' | 'agent-config' | 'skills' | 'artifacts' | 'mcp' | 'secrets' | 'sandbox' | 'storage' | 'providers' | 'users' | 'triggers' | 'org' | 'org/activity' | 'org/work' | 'org/flow' | 'channels' | 'inbound' | 'supervisor-model' | 'harness' | 'learning' | 'backup'
 
 function pageFor(pathname: string): Page {
   // /brief folded into the dashboard (navigate() rewrites the URL before
@@ -99,6 +101,7 @@ function pageFor(pathname: string): Page {
   if (Routes['supervisor-model'].test(pathname)) return 'supervisor-model'
   if (Routes.harness.test(pathname)) return 'harness'
   if (Routes.learning.test(pathname)) return 'learning'
+  if (Routes.backup.test(pathname)) return 'backup'
   return 'workspace'
 }
 
@@ -198,6 +201,8 @@ export default function App() {
             return <Harness />
           case 'learning':
             return <LearningCenter />
+          case 'backup':
+            return <Backup />
           default:
             return <ExperienceTimeline project={project} />
         }

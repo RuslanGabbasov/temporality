@@ -139,6 +139,7 @@ const CONFIG_GROUPS: { title: string; items: { path: string; label: string; admi
       { path: '/sandbox', label: 'nav.sandbox' },
       { path: '/secrets', label: 'nav.secrets' },
       { path: '/channels', label: 'nav.channels', adminOnly: true },
+      { path: '/backup', label: 'nav.backup', adminOnly: true },
     ],
   },
   // Organization operations (docs/temporality-organizational-operations-
