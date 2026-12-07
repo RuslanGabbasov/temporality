@@ -329,6 +329,11 @@
   box-shadow: var(--shadow-md, 0 4px 12px rgba(0, 0, 0, 0.18));
 }
 
+.timeline-entry--movable:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
 .timeline-entry-title {
   font-weight: 600;
   overflow-wrap: anywhere;

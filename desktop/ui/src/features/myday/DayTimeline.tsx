@@ -158,6 +158,23 @@ export function DayTimeline({
                 ...(dragging ? { transform: `translateY(${(drag!.deltaMinutes / 60) * drag!.pxPerHour}px)` } : {}),
               }}
               title={`${entry.title} · ${formatTime(entry.start)}–${formatTime(entry.end)}`}
+              tabIndex={entry.kind === "block" && onMoveBlock !== undefined ? 0 : undefined}
+              onKeyDown={(event) => {
+                if (onMoveBlock === undefined || entry.kind !== "block") return;
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                // Стрелки — шаг 15 минут, Shift — час (как drag по сетке).
+                const step = event.shiftKey ? 60 : 15;
+                const delta = clampDragDelta(
+                  minutesOfDay(entry.start),
+                  minutesOfDay(entry.end),
+                  event.key === "ArrowUp" ? -step : step,
+                  dayStartHour * 60,
+                  dayEndHour * 60,
+                );
+                if (delta === 0) return;
+                onMoveBlock(entry.id, addMinutes(entry.start, delta), addMinutes(entry.end, delta));
+              }}
               onPointerDown={(event) => beginDrag(event, entry)}
               onPointerMove={moveDrag}
               onPointerUp={endDrag}
