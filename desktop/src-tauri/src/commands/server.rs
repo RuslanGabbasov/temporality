@@ -206,7 +206,8 @@ pub async fn login_server(
             },
         )
         .map_err(|error| error.to_string())?;
-    configure(&state, &base_url, Some(login.token.clone()))?;
+    // Подключаем канал событий и забираем снимок — иначе индикатор Offline.
+    crate::commands::connection::post_auth_connect(&app, &state, &base_url, Some(login.token.clone())).await?;
     if let Ok(mut user) = state.core.auth_user.write() {
         *user = Some(if login.subject.is_empty() { login.user_id.clone() } else { login.subject.clone() });
     }
@@ -237,7 +238,8 @@ pub async fn set_server_token(
             },
         )
         .map_err(|error| error.to_string())?;
-    configure(&state, &base_url, Some(token))?;
+    // Подключаем канал событий и забираем снимок — иначе индикатор Offline.
+    crate::commands::connection::post_auth_connect(&app, &state, &base_url, Some(token)).await?;
     Ok(auth_status(&state, &base_url))
 }
 

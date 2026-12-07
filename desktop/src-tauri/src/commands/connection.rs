@@ -44,14 +44,31 @@ pub fn get_server_profile(state: State<'_, AppState>) -> Result<Option<ServerPro
     Ok(state.core.profile.read().map_err(|e| e.to_string())?.clone())
 }
 
+/// Подключает канал событий и забирает начальный снимок после успешной
+/// авторизации (login / ввод токена / смена адреса) — без этого индикатор
+/// соединения остаётся Offline, хотя API уже доступен.
+pub async fn post_auth_connect(
+    app: &AppHandle,
+    state: &AppState,
+    base_url: &str,
+    token: Option<String>,
+) -> Result<(), String> {
+    ensure_forwarder(app, &state.core);
+    let mut config = ConnectionConfig::new(base_url.to_string(), state.client_id.clone());
+    config.access_token = token.clone();
+    // Server-first команды используют тот же адрес и токен, что и WS-сессия.
+    let api = server::configure(state, base_url, token)?;
+    state.core.connection.connect(config).await.map_err(|error| error.to_string())?;
+    bootstrap_after_connect(&state.core, api, state.runtime.node());
+    Ok(())
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn connect_server(
     app: AppHandle,
     state: State<'_, AppState>,
     profile: ServerProfile,
 ) -> Result<(), String> {
-    ensure_forwarder(&app, &state.core);
-
     let token = state
         .core
         .vault
@@ -61,15 +78,8 @@ pub async fn connect_server(
         .filter(|credentials| credentials.is_valid(Utc::now()))
         .map(|credentials| credentials.access_token);
 
-    let mut config = ConnectionConfig::new(profile.base_url.clone(), state.client_id.clone());
-    config.access_token = token.clone();
-
-    // Server-first команды используют тот же адрес и токен, что и WS-сессия.
-    let api = server::configure(&state, &profile.base_url, token)?;
-    *state.core.profile.write().map_err(|e| e.to_string())? = Some(profile);
-
-    state.core.connection.connect(config).await.map_err(|e| e.to_string())?;
-    bootstrap_after_connect(&state.core, api, state.runtime.node());
+    post_auth_connect(&app, &state, &profile.base_url, token).await?;
+    *state.core.profile.write().map_err(|error| error.to_string())? = Some(profile);
     Ok(())
 }
 

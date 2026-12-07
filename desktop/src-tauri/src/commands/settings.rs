@@ -48,8 +48,15 @@ pub fn update_settings(
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
     state.settings_loaded.store(true, Ordering::SeqCst);
     *state.settings.write().map_err(|e| e.to_string())? = settings.clone();
-    // Адрес сервера применяется сразу: server-first команды используют новый API-клиент.
+    // Адрес сервера применяется сразу: server-first команды используют новый API-клиент,
+    // а канал событий переподключается к новому адресу (лучший эффорт).
     let token = server::stored_token(&state);
-    server::configure(&state, &settings.server_url, token)?;
+    server::configure(&state, &settings.server_url, token.clone())?;
+    let app2 = app.clone();
+    let base_url = settings.server_url.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app2.state::<AppState>();
+        let _ = crate::commands::connection::post_auth_connect(&app2, &state, &base_url, token).await;
+    });
     Ok(settings)
 }
