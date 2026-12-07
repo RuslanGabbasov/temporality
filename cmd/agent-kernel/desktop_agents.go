@@ -123,6 +123,15 @@ func (d *desktopAPI) registerDesktopAgentRoutes(mux *http.ServeMux, gate *contro
 			return
 		}
 		agentID := req.PathValue("id")
+		// Разговор (семантика веб-чата) в приоритете: история сообщений и ответы
+		// ассистента живут в conversation-движке. Ключи — оба формата потока
+		// диалога (по задаче агента и по агенту).
+		for _, key := range []string{"task:" + agentID, "agent:" + agentID, agentID} {
+			if messages, found := d.desktopConversationDialog(req.Context(), key); found {
+				writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "messages": messages})
+				return
+			}
+		}
 		messages, err := d.collectAgentDialog(req.Context(), userID, agentID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
@@ -645,6 +654,18 @@ func (d *desktopAPI) serveSendMessage(w http.ResponseWriter, req *http.Request, 
 	agentID := strings.TrimSpace(cmd.AgentID)
 	attachments := desktopEventStringSlice(stringSliceAny(cmd.AttachmentIDs))
 	now := time.Now().UTC()
+
+	// Основной путь (как в веб-чате): сообщение уходит в conversation-движок —
+	// ход ставится в очередь и диспетчер реально запускает работу агента (§6.2).
+	if conversation, ok := d.desktopConversationFor(req.Context(), userID, cmd, text); ok {
+		created, err := d.desktopPostConversationMessage(req.Context(), conversation, userID, text, attachments)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"message": desktopDialogFromConversation(created)})
+		return
+	}
 
 	// Путь 1: сообщение в существующий ран — run.user_note (логика
 	// POST /v1/agent/runs/{runID}/note: заметка журналируется и попадает в

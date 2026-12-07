@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AgentTask, Artifact, DialogMessage } from "../../api/types";
-import { Badge, Button, Card, EmptyState, Markdown, Modal, Spinner, cx, formatTime } from "../../design";
+import { Badge, Button, EmptyState, Markdown, Modal, Spinner, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
 import { loadArtifacts, loadDialog, sendMessage } from "./api";
 import { useLocale } from "../../i18n";
@@ -105,6 +105,26 @@ export function DialogWorkspace({
       cancelled = true;
     };
   }, [threadId, messages]);
+
+  // Ответы ассистента приходят асинхронно (ход в conversation-движке):
+  // пока поток открыт, подтягиваем новые сообщения и дописываем их в ленту.
+  useEffect(() => {
+    if (!threadId) return;
+    const timer = setInterval(() => {
+      void loadDialog(threadId)
+        .then((dialog) => {
+          setMessages((prev) => {
+            const current = prev[threadId] ?? [];
+            const known = new Set(current.map((message) => message.id));
+            const fresh = dialog.filter((message) => !known.has(message.id));
+            if (fresh.length === 0) return prev;
+            return { ...prev, [threadId]: [...current, ...fresh] };
+          });
+        })
+        .catch(() => undefined);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [threadId]);
 
   // Список артефактов для вложения загружается при открытии выбора (§6.2).
   useEffect(() => {
@@ -253,6 +273,17 @@ export function DialogWorkspace({
       setStreams((prev) => ({ ...prev, [threadId]: failStream(t("agents.noReply")) }));
       return;
     }
+    if (reply.role === "user") {
+      // Серверное эхо заменяет оптимистичное сообщение (не дублирует его).
+      setMessages((prev) => ({
+        ...prev,
+        [threadId]: (prev[threadId] ?? []).map((message) =>
+          message.id === userMessage.id ? reply : message,
+        ),
+      }));
+      setStreams((prev) => ({ ...prev, [threadId]: waitingStream() }));
+      return;
+    }
     setMessages((prev) => ({ ...prev, [threadId]: [...(prev[threadId] ?? []), reply] }));
     setStreams((prev) => ({ ...prev, [threadId]: startReveal(reply.content) }));
   }
@@ -309,6 +340,9 @@ export function DialogWorkspace({
 
             {thread.status === "completed" && (
               <div className="info-banner">{t("agents.workCompleted")}</div>
+            )}
+            {thread.blocked_reason && (
+              <div className="info-banner info-banner--danger">{thread.blocked_reason}</div>
             )}
 
             <div className="dialog-messages" ref={messagesRef}>
@@ -477,33 +511,6 @@ export function DialogWorkspace({
           </>
         )}
       </section>
-
-      <aside className="dialog-side">
-        <Card title={t("agents.taskCard")} subtitle={thread?.title}>
-          <dl className="kv">
-            <dt>{t("agents.statusLabel")}</dt>
-            <dd>{thread ? <StatusBadge status={thread.status} /> : "—"}</dd>
-            <dt>{t("agents.fieldStage")}</dt>
-            <dd>{thread?.stage ?? "—"}</dd>
-            <dt>{t("agents.fieldExpected")}</dt>
-            <dd>{thread?.expected_result ?? "—"}</dd>
-            <dt>{t("agents.fieldProgress")}</dt>
-            <dd>
-              <progress value={thread?.progress ?? 0} max={1} />
-              <span>{Math.round((thread?.progress ?? 0) * 100)}%</span>
-            </dd>
-            {thread?.blocked_reason && (
-              <>
-                <dt>{t("agents.fieldBlocked")}</dt>
-                <dd className="danger-text">{thread.blocked_reason}</dd>
-              </>
-            )}
-          </dl>
-          <p className="side-note">
-            {t("agents.taskSideNote")}
-          </p>
-        </Card>
-      </aside>
     </div>
   );
 }

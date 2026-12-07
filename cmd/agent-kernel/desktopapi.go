@@ -100,31 +100,39 @@ type desktopAPI struct {
 	// (optional; nil → закрывается только строка human_request).
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
 
+	// turns — диспетчер conversation-ходов: сообщения диалога запускают
+	// реальную работу агента (nil → fallback без conversation-движка).
+	turns *webTurnDispatcher
+	// conv — поверхность conversation-движка (та же БД, что и store).
+	conv conversationStore
+
 	// nodes: реестр Local Execution Nodes (store-backed, переживает рестарт).
 	nodes desktopNodeRegistry
 }
 
 type desktopRoutesDeps struct {
-	mux          *http.ServeMux
-	gate         *controlplane.Gate
-	store        desktopStore
-	events       desktopEventSink
-	wake         desktopWake
-	journalURL   string
-	sagas        workOSSagaLister
-	console      desktopExecConsoleTap
+	mux        *http.ServeMux
+	gate       *controlplane.Gate
+	store      desktopStore
+	events     desktopEventSink
+	wake       desktopWake
+	journalURL string
+	sagas      workOSSagaLister
+	console    desktopExecConsoleTap
+	turns      *webTurnDispatcher
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
-	log          *slog.Logger
+	log        *slog.Logger
 }
 
 // registerDesktopRoutes монтирует Desktop-протокол рядом с workOS-роутером.
 func registerDesktopRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws desktopStore,
 	events desktopEventSink, wake desktopWake, journalURL string, console desktopExecConsoleTap,
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error,
+	turns *webTurnDispatcher,
 	log *slog.Logger) {
 	registerDesktopRoutesWith(desktopRoutesDeps{
 		mux: mux, gate: gate, store: ws, events: events, wake: wake, journalURL: journalURL,
-		console: console, approvalHook: approvalHook, log: log,
+		console: console, approvalHook: approvalHook, turns: turns, log: log,
 	})
 }
 
@@ -135,8 +143,12 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 		wake:         deps.wake,
 		journalURL:   deps.journalURL,
 		sagas:        deps.sagas,
+		turns:        deps.turns,
 		approvalHook: deps.approvalHook,
 		log:          deps.log,
+	}
+	if conv, ok := deps.store.(conversationStore); ok {
+		d.conv = conv
 	}
 	if deps.console != nil {
 		desktopExecAgentConsole = deps.console

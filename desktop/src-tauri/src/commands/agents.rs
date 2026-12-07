@@ -199,21 +199,12 @@ pub async fn list_agent_tasks_via(app: &AppState) -> Result<Vec<AgentTask>, Stri
     Ok(store.agent_tasks.clone())
 }
 
-/// Диалог: `GET /v1/desktop/agents/{id}/dialog` (fallback — локальная ветка).
-/// Сервер держит диалог по идентификатору агента: задача агента резолвится
-/// через снимок состояния; незнакомый id передаётся как есть.
+/// Диалог: `GET /v1/desktop/agents/{id}/dialog`. Идентификатор передаётся как
+/// есть: сервер ищет разговор по ключам потока (task:<id>, agent:<id>), чтобы
+/// история сообщений и ответы ассистента совпали с отправкой.
 pub async fn list_dialog_via(app: &AppState, agent_task_id: String) -> Result<Vec<DialogMessage>, String> {
     if let Some(api) = server::api(app) {
-        let agent_id = app
-            .core
-            .state_sync
-            .snapshot()
-            .agent_tasks
-            .iter()
-            .find(|task| task.id.as_str() == agent_task_id)
-            .map(|task| task.agent_id.as_str().to_string())
-            .unwrap_or_else(|| agent_task_id.clone());
-        match api.agent_dialog(&agent_id).await {
+        match api.agent_dialog(&agent_task_id).await {
             Ok(dialog) => return Ok(dialog),
             Err(error) if error.is_recoverable() => server::mark_unavailable(app, &error),
             Err(error) => return Err(error.to_string()),
