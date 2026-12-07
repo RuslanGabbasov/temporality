@@ -47,6 +47,15 @@ if [ "$(id -u)" = "0" ]; then
       fi
     done
   fi
+  # The UI-triggered backup writes its dumps under TEMPORALITY_BACKUP_DIR.
+  # Same story as the sandbox root: docker auto-creates a bind-mount source
+  # root:root, and after the privilege drop the kernel (uid 10001) cannot
+  # mkdir inside it — «mkdir backups: permission denied». Create it and hand
+  # it to the unprivileged user while still root.
+  BACKUP_DIR="${TEMPORALITY_BACKUP_DIR:-/backups}"
+  mkdir -p "$BACKUP_DIR" 2>/dev/null || true
+  chown "$TARGET_UID:$TARGET_GID" "$BACKUP_DIR" 2>/dev/null || \
+    echo "WARN: could not chown $BACKUP_DIR — pre-create it and chown to $TARGET_UID:$TARGET_GID"
   # The docker CLI reads $HOME/.docker/config.json; the image ships HOME=/root,
   # which the dropped user cannot read — every invocation printed a WARNING and
   # could never use a config. Point the config at a writable location instead.

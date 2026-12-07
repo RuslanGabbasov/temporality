@@ -55,6 +55,9 @@ RUN adduser -D -u 10001 temporality && apk add --no-cache util-linux postgresql-
 # In-process embedding model cache (semantic knowledge layer): the named
 # volume mounts here and inherits this ownership from the image.
 RUN mkdir -p /var/cache/rembed && chown temporality /var/cache/rembed
+# UI-triggered backups land here by default (TEMPORALITY_BACKUP_DIR); owned by
+# the runtime user so it works even when the entrypoint runs non-root.
+RUN mkdir -p /backups && chown temporality /backups
 WORKDIR /app
 COPY --from=build /out/temporality-agent-kernel /usr/local/bin/temporality-agent-kernel
 COPY --from=build /out/test-mcp /usr/local/bin/test-mcp

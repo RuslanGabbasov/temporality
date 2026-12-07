@@ -8591,7 +8591,7 @@ func main() {
 	// and live progress. Admin-only; the sandbox root is out of scope
 	// (scripts/backup.sh covers project files). Artifacts land under
 	// TEMPORALITY_BACKUP_DIR (default ./backups).
-	backupMgr := newBackupManager(databaseURL, env("TEMPORALITY_BACKUP_DIR", "backups"), ws, log)
+	backupMgr := newBackupManager(databaseURL, env("TEMPORALITY_BACKUP_DIR", "/backups"), ws, log)
 	registerBackupRoutes(mux, gate, backupMgr)
 	// Automatic daily backup at the configured UTC time + retention rotation.
 	backupMgr.startBackupScheduler(ctx, log)

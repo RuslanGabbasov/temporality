@@ -270,6 +270,7 @@ services:
       # project's /workspace (agent files, chat artifacts). The old /tmp
       # default was wiped by host reboots (systemd-tmpfiles) and took the
       # workspaces with it.
+      TEMPORALITY_BACKUP_DIR: /backups
       KERNEL_SANDBOX_ROOT: ${TEMPORALITY_SANDBOX_ROOT:-/srv/temporality/sandbox}
       KERNEL_SANDBOX_IMAGE: ${KERNEL_SANDBOX_IMAGE:-${TEMPORALITY_SANDBOX_IMAGE:-}}
       # Sandbox resource knobs (optional): the pids limit was a hardcoded 128,
@@ -332,6 +333,11 @@ services:
       # start (mkdir -p /srv/temporality/sandbox) — compose does not create
       # host bind-mount sources.
       - ${TEMPORALITY_SANDBOX_ROOT:-/srv/temporality/sandbox}:${TEMPORALITY_SANDBOX_ROOT:-/srv/temporality/sandbox}
+      # UI-triggered backups: host ./backups ↔ /backups, the same directory the
+      # compose `backup` profile writes to. Docker auto-creates the host dir
+      # root:root; docker-entrypoint.sh chowns it to the kernel user before the
+      # privilege drop (without it: «mkdir backups: permission denied»).
+      - ./backups:/backups
     networks:
       - default
       - browser

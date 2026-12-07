@@ -24,8 +24,8 @@ func TestHumanBytes(t *testing.T) {
 }
 
 func TestSafeBackupID(t *testing.T) {
-	valid := []string{"20261207-150405", "abc"}
-	invalid := []string{"", ".", "..", "../etc/passwd", `a\b`, "x/y"}
+	valid := []string{"20261207-150405"}
+	invalid := []string{"", ".", "..", "../etc/passwd", "abc", `a\b`, "x/y", "sandbox-20261207-1500", "20261207-150405.tar.gz"}
 	for _, id := range valid {
 		if !safeBackupID(id) {
 			t.Errorf("safeBackupID(%q) = false, want true", id)

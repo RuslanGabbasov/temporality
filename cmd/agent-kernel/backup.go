@@ -55,6 +55,12 @@ type backupManager struct {
 
 func newBackupManager(databaseURL, root string, ws *workspace.Store, log *slog.Logger) *backupManager {
 	work := filepath.Join(root, ".work")
+	// Best-effort early check: the kernel runs unprivileged, so a backup dir it
+	// cannot create (the classic bind-mount root:root) fails every job with
+	// «permission denied». Surface it once at boot instead of at first use.
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		log.Warn("backup: directory not writable — backups will fail until TEMPORALITY_BACKUP_DIR is writable by the kernel user", "dir", root, "error", err.Error())
+	}
 	return &backupManager{
 		databaseURL: databaseURL,
 		root:        root,
@@ -224,6 +230,9 @@ func (m *backupManager) list() []backupFile {
 			continue
 		}
 		id := strings.TrimSuffix(e.Name(), ".tar.gz")
+		if !safeBackupID(id) {
+			continue
+		}
 		out = append(out, backupFile{
 			ID:         id,
 			File:       e.Name(),
@@ -866,11 +875,11 @@ func registerBackupRoutes(mux *http.ServeMux, gate *controlplane.Gate, m *backup
 	})
 }
 
-// safeBackupID rejects path traversal — the id is a timestamp string we build,
-// but the path joins into the root and must never escape it.
+// safeBackupID accepts only the timestamp ids this manager mints
+// (YYYYMMDD-HHMMSS). Parsing as that exact layout doubles as the path-traversal
+// guard (no "/", no "..", no foreign prefixes) and keeps the compose `backup`
+// service's differently-named archives (db-*, sandbox-*) out of the listing.
 func safeBackupID(id string) bool {
-	if id == "" || id == "." || id == ".." {
-		return false
-	}
-	return !strings.ContainsAny(id, "/\\")
+	_, err := time.Parse("20060102-150405", id)
+	return err == nil
 }
