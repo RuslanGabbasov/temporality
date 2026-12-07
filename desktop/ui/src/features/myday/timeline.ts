@@ -125,3 +125,24 @@ export function buildTimelineLayout(
 
   return { dayStartHour, dayEndHour, hours, entries: positioned, now: nowFraction };
 }
+
+/**
+ * Смещение перетаскивания блока (минуты), приведённое к видимому окну дня:
+ * блок не уезжает за шкалу.
+ */
+export function clampDragDelta(
+  startMinutes: number,
+  endMinutes: number,
+  deltaMinutes: number,
+  windowStartMinutes: number,
+  windowEndMinutes: number,
+): number {
+  let delta = deltaMinutes;
+  if (startMinutes + delta < windowStartMinutes) {
+    delta = windowStartMinutes - startMinutes;
+  }
+  if (endMinutes + delta > windowEndMinutes) {
+    delta = windowEndMinutes - endMinutes;
+  }
+  return delta;
+}

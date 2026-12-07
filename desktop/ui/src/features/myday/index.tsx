@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import type {
   Agent,
   AgentTask,
+  CalendarConflict,
   CalendarEvent,
   HITLRequestWithContext,
   Person,
@@ -55,6 +56,7 @@ import { QuickAdd } from "./QuickAdd";
 import { DayTimeline } from "./DayTimeline";
 import { Recommendations } from "./Recommendations";
 import { TaskEditModal } from "./TaskEditModal";
+import { CONFLICT_KIND_LABELS, detectConflicts } from "../calendar/conflicts";
 import "./myday.css";
 
 export interface MyDayScreenProps {
@@ -367,6 +369,63 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
 
   const groups = useMemo(() => groupTasksForDay(dayState.tasks, now), [dayState.tasks, now]);
   const obligations = [...groups.overdue, ...groups.dueToday, ...groups.scheduledToday, ...groups.unscheduled];
+
+  // Конфликты дня (—4.5): пересечения, перегрузка, риск срока — с действиями.
+  const conflicts = useMemo(
+    () =>
+      detectConflicts({
+        day: today,
+        events: dataState.data?.events ?? [],
+        blocks: dataState.data?.blocks ?? [],
+        tasks: dayState.tasks,
+        now,
+      }),
+    [today, dataState.data, dayState.tasks, now],
+  );
+
+  // Перемещение блока мышью (drag&drop шкалы) или действием конфликта.
+  const moveBlock = useCallback(
+    (blockId: string, start: Date, end: Date) => {
+      void client
+        .invoke("move_time_block", {
+          block_id: blockId,
+          blockId,
+          start: start.toISOString(),
+          end: end.toISOString(),
+        })
+        .then(() => dataState.reload())
+        .catch(() => setActionStatus(t("myday.moveFailed")));
+    },
+    [client, dataState.reload, t],
+  );
+
+  // Разрешение пересечения: блок уезжает за конец пересекающего занятия.
+  const shiftBlockPastOverlap = useCallback(
+    (conflict: CalendarConflict) => {
+      const blocks = dataState.data?.blocks ?? [];
+      const events = dataState.data?.events ?? [];
+      const block = conflict.overlapping_ids
+        .map((id) => blocks.find((item) => item.id === id))
+        .find((item) => item !== undefined);
+      if (block === undefined) return;
+      const others = [...events, ...blocks].filter(
+        (item) => item.id !== block.id && conflict.overlapping_ids.includes(item.id),
+      );
+      const lastEnd = others.reduce<Date | null>(
+        (acc, item) => {
+          const end = new Date(item.end);
+          return acc === null || end > acc ? end : acc;
+        },
+        null,
+      );
+      if (lastEnd === null) return;
+      const stepMs = 15 * 60_000;
+      const start = new Date(Math.ceil(lastEnd.getTime() / stepMs) * stepMs);
+      const durationMs = new Date(block.end).getTime() - new Date(block.start).getTime();
+      moveBlock(block.id, start, new Date(start.getTime() + durationMs));
+    },
+    [dataState.data, moveBlock],
+  );
   const pendingDecisions = (dataState.data?.hitl ?? []).filter(
     (r) => r.state === "pending" || r.state === "deferred",
   ).length;
@@ -422,10 +481,51 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
             blocks={dataState.data?.blocks ?? []}
             day={today}
             now={now}
+            onMoveBlock={moveBlock}
           />
         </section>
 
         <div className="myday-sections">
+          {conflicts.length > 0 && (
+            <section aria-label={t("myday.conflictsTitle")}>
+              <h2>{t("myday.conflictsTitle")}</h2>
+              <Card padded={false} className="task-list">
+                {conflicts.map((conflict, index) => {
+                  const conflictTask = dayState.tasks.find((task) => task.id === conflict.subject);
+                  const hasBlock = conflict.overlapping_ids.some((id) =>
+                    (dataState.data?.blocks ?? []).some((block) => block.id === id),
+                  );
+                  return (
+                    <div className="task-row" key={`${conflict.kind}-${index}`}>
+                      <div className="task-main">
+                        <div className="task-meta">
+                          <Badge tone="danger">{t(CONFLICT_KIND_LABELS[conflict.kind])}</Badge>
+                          <span>{conflict.message}</span>
+                        </div>
+                      </div>
+                      <div className="delegate-actions">
+                        {conflict.kind === "deadline_risk" && conflictTask !== undefined && (
+                          <Button size="sm" variant="secondary" onClick={() => setEditing(conflictTask)}>
+                            {t("myday.conflictOpenTask")}
+                          </Button>
+                        )}
+                        {conflict.kind === "event_overlap" && hasBlock && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => shiftBlockPastOverlap(conflict)}
+                          >
+                            {t("myday.conflictShiftBlock")}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </Card>
+            </section>
+          )}
+
           <section aria-label={t("myday.obligations")}>
             <h2>{t("myday.obligations")}</h2>
             {obligations.length === 0 ? (

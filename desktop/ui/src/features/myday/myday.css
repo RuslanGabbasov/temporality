@@ -316,6 +316,19 @@
   background: var(--color-success-soft);
 }
 
+.timeline-entry--movable {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.timeline-entry--dragging {
+  opacity: 0.85;
+  z-index: 2;
+  cursor: grabbing;
+  box-shadow: var(--shadow-md, 0 4px 12px rgba(0, 0, 0, 0.18));
+}
+
 .timeline-entry-title {
   font-weight: 600;
   overflow-wrap: anywhere;

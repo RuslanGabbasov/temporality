@@ -17,7 +17,7 @@ import type {
   TimeBlock,
 } from "../../api/types";
 
-import { conflictIdSet } from "./conflicts";
+import { conflictIdSet, CONFLICT_KIND_LABELS as CONFLICT_LABELS } from "./conflicts";
 import { computeAttendeeBusy, computeFreeGaps, dayAttendees } from "./freebusy";
 import { layoutItems, columnLeft, columnWidth, type LayoutSpan } from "./layout";
 import type { CreateBlockInput, TimedItem } from "./model";
@@ -45,17 +45,9 @@ import {
 } from "./time";
 import { sourceColor } from "./sources";
 import { useLocale } from "../../i18n";
-import type { MessageKey } from "../../i18n";
 
 export const PX_PER_HOUR = 52;
 const PX_PER_MIN = PX_PER_HOUR / 60;
-
-const CONFLICT_LABELS: Record<CalendarConflict["kind"], MessageKey> = {
-  event_overlap: "calendar.conflictKind.event_overlap",
-  overload: "calendar.conflictKind.overload",
-  deadline_risk: "calendar.conflictKind.deadline_risk",
-  attendee_busy: "calendar.conflictKind.attendee_busy",
-};
 
 export interface DayViewProps {
   day: Date;

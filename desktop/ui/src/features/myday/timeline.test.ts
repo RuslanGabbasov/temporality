@@ -1,4 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { clampDragDelta } from "./timeline";
+
+describe("clampDragDelta", () => {
+  it("keeps a free drag unchanged", () => {
+    expect(clampDragDelta(9 * 60, 10 * 60, 30, 7 * 60, 22 * 60)).toBe(30);
+  });
+
+  it("stops the block at the window edges", () => {
+    expect(clampDragDelta(7 * 60 + 30, 8 * 60 + 30, -60, 7 * 60, 22 * 60)).toBe(-30);
+    expect(clampDragDelta(21 * 60, 22 * 60, 60, 7 * 60, 22 * 60)).toBe(0);
+  });
+});
 
 import { buildTimelineLayout } from "./timeline";
 import type { TimelineEntry } from "./timeline";

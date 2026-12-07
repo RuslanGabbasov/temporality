@@ -12,6 +12,7 @@ import type {
   TimeBlock,
 } from "../../api/types";
 import { t } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
 import { workingMinutes } from "./model";
 import { freeMinutesBetween } from "./freebusy";
@@ -23,6 +24,14 @@ import {
   startOfDay,
   unionMinutes,
 } from "./time";
+
+/** Метки видов конфликтов: общий словарь шкал и экрана дня (My Day). */
+export const CONFLICT_KIND_LABELS: Record<CalendarConflict["kind"], MessageKey> = {
+  event_overlap: "calendar.conflictKind.event_overlap",
+  overload: "calendar.conflictKind.overload",
+  deadline_risk: "calendar.conflictKind.deadline_risk",
+  attendee_busy: "calendar.conflictKind.attendee_busy",
+};
 
 export interface ConflictInput {
   /** День, для которого выполняется детекция (локальная полночь). */
