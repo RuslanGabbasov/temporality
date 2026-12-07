@@ -143,6 +143,8 @@ export const ru = {
   "calendar.freeGaps": "Свободные интервалы",
   "calendar.freeStat": "свободно в рабочем времени {time}",
   "calendar.gridStep": "шаг сетки",
+  "calendar.workWeek": "Рабочая неделя",
+  "calendar.workWeekHint": "Показывать только Пн–Пт",
   "calendar.hasConflicts": "Есть конфликты",
   "calendar.legend": "Обозначения",
   "calendar.legendBlock": "временной блок",

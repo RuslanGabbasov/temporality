@@ -17,6 +17,7 @@ import { WeekView } from "./WeekView";
 import { computeFreeGaps } from "./freebusy";
 import type { CalendarViewId, CreateBlockInput, TimeGap } from "./model";
 import { CALENDAR_VIEWS, VIEW_TITLES, workingMinutes } from "./model";
+import { loadWorkWeek, storeWorkWeek } from "./prefs";
 import { baseBlockId, markSuggestionApplied } from "./store";
 import { planSuggestionAction } from "./suggestions";
 import { collectSources, filterBySources } from "./sources";
@@ -50,6 +51,7 @@ export function CalendarScreen() {
   const [view, setView] = useState<CalendarViewId>("day");
   const [anchor, setAnchor] = useState(() => new Date());
   const [snap, setSnap] = useState<SnapStep>(15);
+  const [workWeek, setWorkWeek] = useState(loadWorkWeek);
   const [visibleSources, setVisibleSources] = useState<Set<string> | null>(null);
   const [trayDuration, setTrayDuration] = useState(60);
   const [note, setNote] = useState<{ id: string; note: string } | null>(null);
@@ -235,6 +237,18 @@ export function CalendarScreen() {
           <strong className="cal-period-title">{periodTitle}</strong>
         </div>
         <div className="cal-toolbar-right">
+          <button
+            type="button"
+            className={`cal-btn${workWeek ? " cal-btn--on" : ""}`}
+            aria-pressed={workWeek}
+            title={t("calendar.workWeekHint")}
+            onClick={() => {
+              setWorkWeek(!workWeek);
+              storeWorkWeek(!workWeek);
+            }}
+          >
+            {t("calendar.workWeek")}
+          </button>
           <label className="cal-snap">
             {t("calendar.gridStep")}
             <select value={snap} onChange={(event) => setSnap(Number(event.target.value) as SnapStep)}>
@@ -293,6 +307,7 @@ export function CalendarScreen() {
               occurrences={occurrences}
               conflictsForDay={data.conflictsForDay}
               onCreateBlock={createBlock}
+              workWeek={workWeek}
               onOpenDay={(day) => {
                 setAnchor(day);
                 setView("day");

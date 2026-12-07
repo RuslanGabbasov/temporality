@@ -760,7 +760,6 @@
 
 .cal-week-head {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
   gap: var(--space-1);
 }
 
@@ -820,10 +819,22 @@
 
 .cal-week-body {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
   gap: var(--space-1);
   flex: 1;
   min-height: 320px;
+}
+
+.cal-week-gutter {
+  position: relative;
+}
+
+.cal-week-gutter-label {
+  position: absolute;
+  right: var(--space-2);
+  transform: translateY(-50%);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .cal-week-col {
@@ -831,7 +842,7 @@
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  min-height: 320px;
+  overflow: hidden;
 }
 
 .cal-week-bar {
@@ -855,6 +866,11 @@
 .cal-week-bar small {
   display: block;
   color: var(--color-text-muted);
+}
+
+.cal-btn--on {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
 }
 
 /* --- Month View ------------------------------------------------------------ */

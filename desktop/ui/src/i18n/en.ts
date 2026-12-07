@@ -143,6 +143,8 @@ export const en = {
   "calendar.freeGaps": "Free intervals",
   "calendar.freeStat": "free within working time {time}",
   "calendar.gridStep": "grid step",
+  "calendar.workWeek": "Work week",
+  "calendar.workWeekHint": "Show Mon–Fri only",
   "calendar.hasConflicts": "Has conflicts",
   "calendar.legend": "Legend",
   "calendar.legendBlock": "time block",
