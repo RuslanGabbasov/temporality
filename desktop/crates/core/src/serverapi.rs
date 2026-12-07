@@ -722,6 +722,8 @@ fn to_value<T: Serialize>(value: &T) -> Result<Value, ServerApiError> {
 
 /// Сущность из ответа: обёртка `{ "<key>": {...} }` или «голый» JSON сущности.
 fn decode<T: DeserializeOwned>(value: Value, keys: &[&str]) -> Result<T, ServerApiError> {
+    let mut value = value;
+    crate::wire_compat::normalize_wire(&mut value);
     for key in keys {
         if let Some(inner) = value.get(key) {
             if !inner.is_null() {
@@ -735,6 +737,8 @@ fn decode<T: DeserializeOwned>(value: Value, keys: &[&str]) -> Result<T, ServerA
 
 /// Список из ответа: JSON-массив или обёртка `{ "<key>": [...] }`.
 fn decode_list<T: DeserializeOwned>(value: Value, keys: &[&str]) -> Result<Vec<T>, ServerApiError> {
+    let mut value = value;
+    crate::wire_compat::normalize_wire(&mut value);
     if value.is_array() {
         return serde_json::from_value(value).map_err(|error| ServerApiError::Protocol(error.to_string()));
     }

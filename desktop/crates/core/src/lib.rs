@@ -23,3 +23,4 @@ pub mod state;
 mod testutil;
 pub mod tls;
 pub mod transport;
+pub mod wire_compat;
