@@ -239,8 +239,18 @@ fn parse_response(raw: &[u8]) -> Result<(u16, Value), ConnectionError> {
     let value = if body.is_empty() {
         Value::Null
     } else {
-        serde_json::from_slice(&body)
-            .map_err(|e| ConnectionError::Transport(format!("invalid http body: {e}")))?
+        serde_json::from_slice(&body).map_err(|e| {
+            // HTML вместо JSON — обычно URL указывает на веб-интерфейс (debugger),
+            // а не на API: в docker-compose API живёт по пути /kernel-api.
+            let preview = String::from_utf8_lossy(&body[..body.len().min(120)]).trim().to_string();
+            if preview.starts_with('<') {
+                ConnectionError::Transport(format!(
+                    "сервер вернул HTML вместо JSON: URL указывает на веб-интерфейс, а не на API; для agent-kernel через debugger добавьте путь /kernel-api (иначе — порт 8090). Фрагмент ответа: {preview}"
+                ))
+            } else {
+                ConnectionError::Transport(format!("invalid http body: {e}"))
+            }
+        })?
     };
     Ok((status, value))
 }
