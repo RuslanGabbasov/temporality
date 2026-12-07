@@ -261,23 +261,26 @@
 }
 
 .timeline-hours {
-  display: flex;
-  flex-direction: column;
+  position: relative;
   flex-shrink: 0;
   width: 44px;
 }
 
-.timeline-hour {
-  flex: 1;
-  position: relative;
-}
-
 .timeline-hour-label {
   position: absolute;
-  top: -6px;
   right: var(--space-2);
+  transform: translateY(-50%);
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.timeline-hours > .timeline-hour-label:first-child {
+  transform: translateY(0);
+}
+
+.timeline-hours > .timeline-hour-label:last-child {
+  transform: translateY(-100%);
 }
 
 .timeline-track {

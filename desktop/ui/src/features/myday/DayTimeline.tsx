@@ -122,9 +122,15 @@ export function DayTimeline({
     <div className="timeline">
       <div className="timeline-hours" aria-hidden="true">
         {layout.hours.map((h) => (
-          <div key={h} className="timeline-hour">
-            <span className="timeline-hour-label">{String(h).padStart(2, "0")}:00</span>
-          </div>
+          <span
+            key={h}
+            className="timeline-hour-label"
+            style={{
+              top: `${((h - layout.dayStartHour) / Math.max(1, layout.dayEndHour - layout.dayStartHour)) * 100}%`,
+            }}
+          >
+            {`${String(h).padStart(2, "0")}:00`}
+          </span>
         ))}
       </div>
 

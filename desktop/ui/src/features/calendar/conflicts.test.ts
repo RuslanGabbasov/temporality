@@ -7,6 +7,7 @@ import {
   conflictMinutes,
   detectConflicts,
   mergeConflicts,
+  planOverlapRestack,
 } from "./conflicts";
 
 const day = new Date(2026, 0, 5);
@@ -206,5 +207,70 @@ describe("conflicts: приоритет данных API", () => {
   it("conflictIdSet собирает все id, conflictMinutes — длительность", () => {
     expect(conflictIdSet(api)).toEqual(new Set(["e1", "e2"]));
     expect(conflictMinutes(api[0]!)).toBe(60);
+  });
+});
+
+describe("кластеризация пересечений", () => {
+  it("три блока в одном окне — один конфликт, а не три пары", () => {
+    const conflicts = detectConflicts({
+      day,
+      events: [],
+      blocks: [
+        { ...block("b1", 14.5, 15.5), title: "Фокус-время" },
+        { ...block("b2", 14.5, 15.5), title: "Фокус-время" },
+        { ...block("b3", 14.5, 15.5), title: "Фокус-время" },
+      ],
+      tasks: [],
+      now,
+    });
+    const overlaps = conflicts.filter((conflict) => conflict.kind === "event_overlap");
+    expect(overlaps).toHaveLength(1);
+    expect(overlaps[0]!.overlapping_ids).toEqual(["b1", "b2", "b3"]);
+    expect(overlaps[0]!.message).toContain("×3"); // одинаковые заголовки сжимаются в счётчик
+  });
+
+  it("цепочка пересечений сливается в один кластер", () => {
+    const conflicts = detectConflicts({
+      day,
+      events: [],
+      blocks: [block("b1", 10, 12), block("b2", 11, 13), block("b3", 12, 14)],
+      tasks: [],
+      now,
+    });
+    const overlaps = conflicts.filter((conflict) => conflict.kind === "event_overlap");
+    expect(overlaps).toHaveLength(1);
+    expect(overlaps[0]!.overlapping_ids).toEqual(["b1", "b2", "b3"]);
+  });
+});
+
+describe("planOverlapRestack", () => {
+  const at = (hour: number) => new Date(2026, 0, 5, hour, 0);
+
+  it("раскладывает блоки в очередь, сохраняя длительности", () => {
+    const moves = planOverlapRestack([
+      { id: "b1", start: at(14.5), end: at(15.5), movable: true },
+      { id: "b2", start: at(14.5), end: at(15.5), movable: true },
+      { id: "b3", start: at(14.5), end: at(15.5), movable: true },
+    ]);
+    // Первый блок остаётся, следующие уезжают после него по очереди.
+    expect(moves.map((move) => move.id)).toEqual(["b2", "b3"]);
+    expect(moves[0]!.start).toEqual(at(15.5));
+    expect(moves[0]!.end).toEqual(at(16.5));
+    expect(moves[1]!.start).toEqual(at(16.5));
+    expect(moves[1]!.end).toEqual(at(17.5));
+  });
+
+  it("встречи неподвижны — блоки обтекают их", () => {
+    const moves = planOverlapRestack([
+      { id: "e1", start: at(14), end: at(16), movable: false },
+      { id: "b1", start: at(14.5), end: at(15.5), movable: true },
+    ]);
+    expect(moves).toEqual([{ id: "b1", start: at(16), end: at(17) }]);
+  });
+
+  it("не трогает блоки, которым хватает места", () => {
+    expect(
+      planOverlapRestack([{ id: "b1", start: at(9), end: at(10), movable: true }]),
+    ).toEqual([]);
   });
 });

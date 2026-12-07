@@ -56,7 +56,7 @@ import { QuickAdd } from "./QuickAdd";
 import { DayTimeline } from "./DayTimeline";
 import { Recommendations } from "./Recommendations";
 import { TaskEditModal } from "./TaskEditModal";
-import { CONFLICT_KIND_LABELS, detectConflicts } from "../calendar/conflicts";
+import { CONFLICT_KIND_LABELS, detectConflicts, planOverlapRestack } from "../calendar/conflicts";
 import "./myday.css";
 
 export interface MyDayScreenProps {
@@ -391,47 +391,57 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
   );
 
   // Перемещение блока мышью (drag&drop шкалы) или действием конфликта.
-  const moveBlock = useCallback(
-    (blockId: string, start: Date, end: Date) => {
-      void client
-        .invoke("move_time_block", {
-          block_id: blockId,
-          blockId,
-          start: start.toISOString(),
-          end: end.toISOString(),
-        })
+  // Перемещение блоков мышью (drag&drop шкалы) или действием конфликта:
+  // изменения уходят одним батчем, данные перечитываются один раз.
+  const moveBlocks = useCallback(
+    (moves: readonly { id: string; start: Date; end: Date }[]) => {
+      void Promise.all(
+        moves.map((move) =>
+          client.invoke("move_time_block", {
+            block_id: move.id,
+            blockId: move.id,
+            start: move.start.toISOString(),
+            end: move.end.toISOString(),
+          }),
+        ),
+      )
         .then(() => dataState.reload())
         .catch(() => setActionStatus(t("myday.moveFailed")));
     },
     [client, dataState.reload, t],
   );
 
-  // Разрешение пересечения: блок уезжает за конец пересекающего занятия.
-  const shiftBlockPastOverlap = useCallback(
+  const moveBlock = useCallback(
+    (blockId: string, start: Date, end: Date) => moveBlocks([{ id: blockId, start, end }]),
+    [moveBlocks],
+  );
+
+  // Разрешение пересечения: блоки кластера раскладываются по времени …
+  // встречи неподвижны, длительности сохраняются (одно действие на кластер).
+  const restackConflict = useCallback(
     (conflict: CalendarConflict) => {
-      const blocks = dataState.data?.blocks ?? [];
-      const events = dataState.data?.events ?? [];
-      const block = conflict.overlapping_ids
-        .map((id) => blocks.find((item) => item.id === id))
-        .find((item) => item !== undefined);
-      if (block === undefined) return;
-      const others = [...events, ...blocks].filter(
-        (item) => item.id !== block.id && conflict.overlapping_ids.includes(item.id),
-      );
-      const lastEnd = others.reduce<Date | null>(
-        (acc, item) => {
-          const end = new Date(item.end);
-          return acc === null || end > acc ? end : acc;
-        },
-        null,
-      );
-      if (lastEnd === null) return;
-      const stepMs = 15 * 60_000;
-      const start = new Date(Math.ceil(lastEnd.getTime() / stepMs) * stepMs);
-      const durationMs = new Date(block.end).getTime() - new Date(block.start).getTime();
-      moveBlock(block.id, start, new Date(start.getTime() + durationMs));
+      const inCluster = (id: string) => conflict.overlapping_ids.includes(id);
+      const items = [
+        ...(dataState.data?.events ?? [])
+          .filter((event) => inCluster(event.id))
+          .map((event) => ({
+            id: event.id,
+            start: new Date(event.start),
+            end: new Date(event.end),
+            movable: false,
+          })),
+        ...(dataState.data?.blocks ?? [])
+          .filter((block) => inCluster(block.id))
+          .map((block) => ({
+            id: block.id,
+            start: new Date(block.start),
+            end: new Date(block.end),
+            movable: true,
+          })),
+      ];
+      moveBlocks(planOverlapRestack(items));
     },
-    [dataState.data, moveBlock],
+    [dataState.data, moveBlocks],
   );
   const pendingDecisions = (dataState.data?.hitl ?? []).filter(
     (r) => r.state === "pending" || r.state === "deferred",
@@ -520,9 +530,9 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                           <Button
                             size="sm"
                             variant="secondary"
-                            onClick={() => shiftBlockPastOverlap(conflict)}
+                            onClick={() => restackConflict(conflict)}
                           >
-                            {t("myday.conflictShiftBlock")}
+                            {t("myday.restack")}
                           </Button>
                         )}
                       </div>

@@ -74,29 +74,90 @@ function toTimed(events: readonly CalendarEvent[], blocks: readonly TimeBlock[])
   return [...fromEvents, ...fromBlocks].filter((item) => item.end > item.start);
 }
 
-/** Пересечения пар обязательств (встреча×встреча, блок×встреча, блок×блок). */
+/**
+ * Пересечения: кластер перекрывающихся обязательств — один конфликт
+ * (не пара на каждую пару: три блока в одном окне — одна строка, а не три).
+ */
 function detectOverlaps(items: readonly Timed[], timeZone?: string): CalendarConflict[] {
   const conflicts: CalendarConflict[] = [];
   const sorted = [...items].sort((a, b) => a.start.getTime() - b.start.getTime());
-  for (let i = 0; i < sorted.length; i += 1) {
-    for (let j = i + 1; j < sorted.length; j += 1) {
-      const a = sorted[i]!;
-      const b = sorted[j]!;
-      if (b.start.getTime() >= a.end.getTime()) break;
-      if (!intervalsOverlap(a, b)) continue;
-      const from = new Date(Math.max(a.start.getTime(), b.start.getTime()));
-      const to = new Date(Math.min(a.end.getTime(), b.end.getTime()));
+  let cluster: Timed[] = [];
+  let clusterEnd = Number.NEGATIVE_INFINITY;
+  const flush = () => {
+    if (cluster.length >= 2) {
+      const from = new Date(Math.min(...cluster.map((item) => item.start.getTime())));
+      const to = new Date(Math.max(...cluster.map((item) => item.end.getTime())));
       conflicts.push({
         kind: "event_overlap",
-        subject: a.title,
+        subject: cluster[0]!.title,
         start: from.toISOString(),
         end: to.toISOString(),
-        overlapping_ids: [a.id, b.id],
-        message: t("calendar.conflict.overlap", { a: a.title, b: b.title, from: formatTime(from, timeZone), to: formatTime(to, timeZone) }),
+        overlapping_ids: cluster.map((item) => item.id),
+        message: t("calendar.conflict.overlapCluster", {
+          items: summarizeTitles(cluster),
+          from: formatTime(from, timeZone),
+          to: formatTime(to, timeZone),
+        }),
       });
     }
+    cluster = [];
+    clusterEnd = Number.NEGATIVE_INFINITY;
+  };
+  for (const item of sorted) {
+    if (cluster.length > 0 && item.start.getTime() >= clusterEnd) flush();
+    cluster.push(item);
+    clusterEnd = Math.max(clusterEnd, item.end.getTime());
   }
+  flush();
   return conflicts;
+}
+
+/** «Фокус-время ×3» или «Встреча, Фокус-время» — сжатый состав кластера. */
+function summarizeTitles(items: readonly Timed[]): string {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    counts.set(item.title, (counts.get(item.title) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([title, count]) => (count > 1 ? `${title} ×${count}` : title))
+    .join(", ");
+}
+
+export interface RestackSlot {
+  id: string;
+  start: Date;
+  end: Date;
+}
+
+/**
+ * Раскладка кластера пересечений по времени (разрешение конфликта): блоки
+ * выстраиваются в очередь после неподвижных встреч и друг друга,
+ * длительности сохраняются. Возвращает только реально сдвигающиеся блоки.
+ */
+export function planOverlapRestack(
+  items: readonly { id: string; start: Date; end: Date; movable: boolean }[],
+): RestackSlot[] {
+  const sorted = [...items].sort((a, b) => {
+    const byStart = a.start.getTime() - b.start.getTime();
+    if (byStart !== 0) return byStart;
+    // Неподвижные (встречи) занимают место первыми — блоки обтекают их.
+    return Number(a.movable) - Number(b.movable);
+  });
+  const moves: RestackSlot[] = [];
+  let cursor = Number.NEGATIVE_INFINITY;
+  for (const item of sorted) {
+    const duration = item.end.getTime() - item.start.getTime();
+    const start = item.movable ? Math.max(item.start.getTime(), cursor) : item.start.getTime();
+    if (!item.movable) {
+      cursor = Math.max(cursor, item.end.getTime());
+      continue;
+    }
+    if (start !== item.start.getTime()) {
+      moves.push({ id: item.id, start: new Date(start), end: new Date(start + duration) });
+    }
+    cursor = start + duration;
+  }
+  return moves;
 }
 
 /** Перегрузка дня: обязательств больше, чем рабочего времени. */
