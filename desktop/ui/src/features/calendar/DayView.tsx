@@ -632,6 +632,7 @@ export function DayView({
             <label>
               {t("calendar.repeat")}
               <select
+                className="select"
                 value={draft.repeat}
                 onChange={(event) => setDraft({ ...draft, repeat: event.target.value as Draft["repeat"] })}
               >
@@ -642,7 +643,7 @@ export function DayView({
             </label>
             <label>
               {t("calendar.taskOptional")}
-              <select value={draft.taskId} onChange={(event) => setDraft({ ...draft, taskId: event.target.value })}>
+              <select className="select" value={draft.taskId} onChange={(event) => setDraft({ ...draft, taskId: event.target.value })}>
                 <option value="">{t("calendar.noTask")}</option>
                 {tasks.map((task) => (
                   <option key={task.id} value={task.id}>

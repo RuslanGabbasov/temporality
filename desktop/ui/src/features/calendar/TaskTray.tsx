@@ -38,6 +38,7 @@ export function TaskTray({ tasks, durationMinutes, onDurationChange, onPlanTask 
         <label className="cal-tray-duration">
           <span>{t("calendar.durationShort")}</span>
           <select
+            className="select"
             value={durationMinutes}
             onChange={(event) => onDurationChange(Number(event.target.value))}
             aria-label={t("calendar.newBlockDuration")}

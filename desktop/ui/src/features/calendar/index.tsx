@@ -251,7 +251,7 @@ export function CalendarScreen() {
           </button>
           <label className="cal-snap">
             {t("calendar.gridStep")}
-            <select value={snap} onChange={(event) => setSnap(Number(event.target.value) as SnapStep)}>
+            <select className="select" value={snap} onChange={(event) => setSnap(Number(event.target.value) as SnapStep)}>
               <option value={5}>{t("date.minutesShort", { m: 5 })}</option>
               <option value={15}>{t("date.minutesShort", { m: 15 })}</option>
             </select>

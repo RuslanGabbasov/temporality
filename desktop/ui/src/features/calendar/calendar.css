@@ -91,6 +91,13 @@
   font-size: var(--text-sm);
 }
 
+/* Селекты в тулбарах — в строку, не на всю ширину. */
+.cal-snap .select,
+.cal-tray-duration .select {
+  width: auto;
+  min-width: 104px;
+}
+
 /* --- Общие примитивы ------------------------------------------------------- */
 
 .cal-btn {
