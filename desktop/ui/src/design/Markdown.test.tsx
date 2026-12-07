@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { Markdown } from "./Markdown";
+
+function render(content: string): string {
+  return renderToStaticMarkup(<Markdown content={content} />);
+}
+
+describe("Markdown", () => {
+  it("renders headings, lists and paragraphs", () => {
+    const html = render("# Заголовок\n\n- первый\n- второй\n\nАбзац.");
+    expect(html).toContain("<h1>Заголовок</h1>");
+    expect(html).toContain("<li>первый</li>");
+    expect(html).toContain("<p>Абзац.</p>");
+  });
+
+  it("renders fenced code blocks and inline code", () => {
+    const html = render("Вызов `api()`:\n\n```rust\nfn main() {}\n```");
+    expect(html).toContain("<pre>");
+    expect(html).toContain("fn main() {}");
+    expect(html).toContain("<code>api()</code>");
+  });
+
+  it("renders gfm tables", () => {
+    const html = render("| A | B |\n|---|---|\n| 1 | 2 |");
+    expect(html).toContain("<table>");
+    expect(html).toContain("<th>A</th>");
+    expect(html).toContain("<td>1</td>");
+  });
+
+  it("opens links in a new window and keeps text intact", () => {
+    const html = render("См. [документацию](https://example.com/docs).");
+    expect(html).toContain('href="https://example.com/docs"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain("документацию");
+  });
+
+  it("renders streamed partial markdown without crashing", () => {
+    const html = render("Отвечаю...\n\n```js\nconst partial = tr");
+    expect(html).toContain("Отвечаю");
+    expect(html).toContain("const partial = tr");
+  });
+});

@@ -23,6 +23,8 @@ export { Tabs, TabPanel } from "./Tabs";
 export type { TabDef, TabPanelProps, TabsProps } from "./Tabs";
 export { EmptyState } from "./EmptyState";
 export type { EmptyStateProps } from "./EmptyState";
+export { Markdown } from "./Markdown";
+export type { MarkdownProps } from "./Markdown";
 export { Avatar, initials } from "./Avatar";
 export type { AvatarProps } from "./Avatar";
 export { Tooltip } from "./Tooltip";

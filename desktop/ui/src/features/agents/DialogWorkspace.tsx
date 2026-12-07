@@ -7,7 +7,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AgentTask, Artifact, DialogMessage } from "../../api/types";
-import { Badge, Button, Card, EmptyState, Modal, Spinner, cx, formatTime } from "../../design";
+import { Badge, Button, Card, EmptyState, Markdown, Modal, Spinner, cx, formatTime } from "../../design";
+import { getDesktopClient } from "../../api/client";
 import { loadArtifacts, loadDialog, sendMessage } from "./api";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
@@ -74,6 +75,8 @@ export function DialogWorkspace({
   const [attachLoading, setAttachLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const messagesRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottom = useRef(true);
 
   const threadId = selectedTaskId ?? tasks[0]?.id;
   const thread = tasks.find((t) => t.id === threadId);
@@ -146,11 +149,53 @@ export function DialogWorkspace({
     return () => clearInterval(timer);
   }, [streamingActive]);
 
+  // Авто-скролл «прилипает» к низу: прокручиваем при новых репликах, пока
+  // пользователь сам не отмотал вверх — тогда позиция сохраняется.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const el = messagesRef.current;
+    if (el === null) return;
+    const onScroll = () => {
+      stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [threadId]);
+
+  useEffect(() => {
+    if (stickToBottom.current) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
   }, [threadMessages, streams]);
 
   const busyCount = Object.values(streams).filter(isBusy).length;
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Короткая обратная связь над полем ввода («Скопировано», «Задача создана»).
+  function flashNotice(text: string): void {
+    setNotice(text);
+    setTimeout(() => setNotice(null), 2500);
+  }
+
+  async function copyMessage(content: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(content);
+      flashNotice(t("common.copied"));
+    } catch {
+      // без доступа к буферу обмена молча пропускаем
+    }
+  }
+
+  async function createTaskFromAnswer(content: string): Promise<void> {
+    const firstLine = content.split("\n").find((line) => line.trim().length > 0)?.trim() ?? "";
+    try {
+      await getDesktopClient().invoke("create_task", {
+        cmd: { text: firstLine.slice(0, 120), title: firstLine.slice(0, 120) },
+      });
+      flashNotice(t("agents.taskFromAnswerCreated"));
+    } catch {
+      flashNotice(t("common.error"));
+    }
+  }
 
   async function send(): Promise<void> {
     const text = draft.trim();
@@ -238,7 +283,7 @@ export function DialogWorkspace({
               <div className="info-banner">{t("agents.workCompleted")}</div>
             )}
 
-            <div className="dialog-messages">
+            <div className="dialog-messages" ref={messagesRef}>
               {(threadMessages ?? []).map((message, index) => {
                 const stream = streams[threadId];
                 const isLast = index === (threadMessages?.length ?? 0) - 1;
@@ -258,9 +303,23 @@ export function DialogWorkspace({
                       {streaming && <span className="stream-cursor">{t("agents.typing")}</span>}
                     </div>
                     <div className="message__content">
-                      {streaming ? stream!.shown : message.content}
+                      {message.role === "user" ? (
+                        <span className="message__plain">{message.content}</span>
+                      ) : (
+                        <Markdown content={streaming ? stream!.shown : message.content} />
+                      )}
                       {streaming && <span className="cursor" />}
                     </div>
+                    {message.role === "agent" && !streaming && message.content.trim().length > 0 && (
+                      <div className="message__actions">
+                        <Button size="sm" variant="ghost" onClick={() => void copyMessage(message.content)}>
+                          {t("common.copy")}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => void createTaskFromAnswer(message.content)}>
+                          {t("agents.createTaskFromAnswer")}
+                        </Button>
+                      </div>
+                    )}
                     {(attachmentIds.length > 0 || linkedTaskIds.length > 0) && (
                       <div className="message__links">
                         {attachmentIds.map((id) => (
@@ -318,6 +377,7 @@ export function DialogWorkspace({
                 }}
               />
               <div className="composer__actions">
+                {notice !== null && <span className="composer__notice">{notice}</span>}
                 <span className="composer__hint">
                   {busyCount > 0
                     ? t("agents.generatingHint", { count: busyCount })

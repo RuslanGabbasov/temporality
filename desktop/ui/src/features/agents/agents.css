@@ -418,3 +418,29 @@
     display: none;
   }
 }
+
+/* Текст пользователя — как набран; ответы агента рендерятся markdown. */
+.message__plain {
+  white-space: pre-wrap;
+}
+
+.message--agent .message__content {
+  max-width: 72ch;
+}
+
+/* Действия над ответом агента (копировать, в задачу). */
+.message__actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  opacity: 0.75;
+}
+
+.message__actions:hover {
+  opacity: 1;
+}
+
+.composer__notice {
+  color: var(--color-success);
+  font-size: var(--text-sm);
+}
