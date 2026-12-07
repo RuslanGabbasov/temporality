@@ -1,0 +1,121 @@
+/**
+ * Стили общей компонентной базы: строки задач и поручений, чекбоксы,
+ * прогресс. Визуальный язык — токены дизайн-системы.
+ */
+
+.task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+}
+
+.task-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  padding: 0;
+  background: none;
+  border: 1.5px solid var(--color-border);
+  border-radius: var(--radius-full);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.task-check:hover {
+  border-color: var(--color-success);
+}
+
+.task-check--on {
+  background: var(--color-success);
+  border-color: var(--color-success);
+}
+
+.task-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.task-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.task-title--done {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: 3px;
+}
+
+/* Строки виртуализированного списка фиксированной высоты: без переносов. */
+.vlist .task-row {
+  height: 100%;
+  overflow: hidden;
+}
+
+.vlist .task-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vlist .task-meta {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+/* --- Поручения агентам ---------------------------------------------------- */
+
+.agent-task-list {
+  overflow: hidden;
+}
+
+.agent-task-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.agent-task-row:last-child {
+  border-bottom: none;
+}
+
+.agent-task-main {
+  min-width: 0;
+}
+
+.agent-task-blocked {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--color-danger);
+}
+
+.progress {
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  transition: width var(--transition-fast);
+}

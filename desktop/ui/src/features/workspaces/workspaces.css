@@ -74,7 +74,6 @@
 }
 
 .stage-list li,
-.task-row,
 .dep-row,
 .feed-row {
   display: flex;

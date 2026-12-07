@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 
 import type { NotificationPriority, WidgetSpec } from "../../api/types";
 import { Badge, EmptyState, formatMinutes, formatPercent, formatTime, isSameDay, startOfDay } from "../../design";
+import { PRIORITY_TONE as TASK_PRIORITY_TONE } from "../../shared";
 import type { CockpitData } from "./widgetData";
 import { t } from "../../i18n";
 import {
@@ -216,7 +217,7 @@ export function renderWidgetBody(
             meta: (
               <>
                 {task.priority !== "normal" && (
-                  <Badge tone={task.priority === "critical" ? "danger" : task.priority === "high" ? "warning" : "info"}>
+                  <Badge tone={TASK_PRIORITY_TONE[task.priority]}>
                     {t(`priority.${task.priority}`)}
                   </Badge>
                 )}

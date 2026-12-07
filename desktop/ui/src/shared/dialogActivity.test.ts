@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { DialogMessage } from "../../api/types";
+import type { DialogMessage } from "../api/types";
 import { splitDialog } from "./dialogActivity";
 
 function message(overrides: Partial<DialogMessage> & { id: string }): DialogMessage {

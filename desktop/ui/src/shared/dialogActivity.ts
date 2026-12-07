@@ -4,7 +4,7 @@
  * сообщение таймлайна).
  */
 
-import type { DialogMessage } from "../../api/types";
+import type { DialogMessage } from "../api/types";
 
 export interface DialogActivityItem {
   id: string;

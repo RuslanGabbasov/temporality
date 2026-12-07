@@ -1,11 +1,11 @@
 /**
- * Метаданные артефактов для бейджей (kind, review_state): общий словарь
- * панели артефактов и модалки предпросмотра.
+ * Метки артефактов для бейджей (kind, review_state) — общий словарь
+ * панели артефактов, предпросмотра и карточек в чате.
  */
 
-import type { ArtifactKind, ArtifactReviewState } from "../../api/types";
-import type { BadgeTone } from "../../design";
-import type { MessageKey } from "../../i18n";
+import type { ArtifactKind, ArtifactReviewState } from "../api/types";
+import type { MessageKey } from "../i18n";
+import { REVIEW_STATE_TONE } from "./tones";
 
 export const KIND_TITLES: Record<ArtifactKind, MessageKey> = {
   document: "agents.kind.document",
@@ -26,9 +26,4 @@ export const REVIEW_TITLES: Record<ArtifactReviewState, MessageKey> = {
   changes_requested: "agents.reviewState.changes_requested",
 };
 
-export const REVIEW_TONES: Record<ArtifactReviewState, BadgeTone> = {
-  pending: "warning",
-  approved: "success",
-  rejected: "danger",
-  changes_requested: "info",
-};
+export const REVIEW_TONES = REVIEW_STATE_TONE;

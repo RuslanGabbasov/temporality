@@ -9,8 +9,9 @@ import { useCallback, useEffect, useState } from "react";
 
 import { getDesktopClient } from "../../api/client";
 import type { ExecutionNode, ExecutionSession, ServerMessage, ToolRequest } from "../../api/types";
+import { Badge } from "../../design";
 
-import { SessionDetailView, statusLabel } from "./detail";
+import { SessionDetailView, statusLabel, statusTone } from "./detail";
 import type { ExecutionEntry, ExecutionState } from "./model";
 import {
   applyServerMessage,
@@ -117,9 +118,9 @@ export function ExecutionPanel() {
                   setShowLog(false);
                 }}
               >
-                <span className={`exec-badge exec-badge--${entry.session.status}`}>
+                <Badge tone={statusTone(entry.session.status)}>
                   {statusLabel(entry.session.status)}
-                </span>
+                </Badge>
                 <span className="exec-entry__tool">{entry.request?.tool_id ?? entry.session.request_id}</span>
                 <span className="exec-muted">{formatTime(entry.session.started_at)}</span>
               </button>

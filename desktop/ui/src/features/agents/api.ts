@@ -16,6 +16,8 @@ import type {
   SendMessageCommand,
   UpdateArtifactCommand,
 } from "../../api/types";
+import { previewKind } from "../../shared";
+import { utf8ToBase64 } from "../../api/base64";
 import { demoArtifacts } from "./fixtures";
 import { t } from "../../i18n";
 
@@ -117,6 +119,24 @@ export async function reviewArtifact(cmd: ArtifactReviewCommand): Promise<Artifa
 export async function updateArtifact(cmd: UpdateArtifactCommand): Promise<Artifact | null> {
   try {
     return (await getDesktopClient().invoke<Artifact>("update_artifact", { cmd })) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Сохранение артефакта файлом (в «Загрузки»): текст — utf-8,
+ * изображения и бинарные вложения — их base64 как есть.
+ */
+export async function downloadArtifact(artifact: Artifact, content: string): Promise<string | null> {
+  const { kind } = previewKind(artifact.mime_type, artifact.title);
+  const data = kind === "markdown" || kind === "text" ? utf8ToBase64(content) : content;
+  try {
+    return await getDesktopClient().invoke<string>("save_artifact_file", {
+      name: artifact.title,
+      data_base64: data,
+      dataBase64: data,
+    });
   } catch {
     return null;
   }

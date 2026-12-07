@@ -12,7 +12,7 @@ import { getDesktopClient } from "../../api/client";
 import { bytesToBase64 } from "../../api/base64";
 import { loadDialog, sendMessage } from "./api";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
-import { splitDialog } from "./dialogActivity";
+import { splitDialog } from "../../shared";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import {

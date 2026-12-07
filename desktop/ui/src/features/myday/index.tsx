@@ -30,10 +30,7 @@ import {
   Skeleton,
   VirtualList,
   formatDayLabel,
-  formatDue,
   formatMinutes,
-  formatPercent,
-  isOverdue,
 } from "../../design";
 import { addDays, dayKey, startOfDay } from "../../design/format";
 import { tPlural, useLocale } from "../../i18n";
@@ -56,6 +53,7 @@ import { QuickAdd } from "./QuickAdd";
 import { DayTimeline } from "./DayTimeline";
 import { Recommendations } from "./Recommendations";
 import { TaskEditModal } from "./TaskEditModal";
+import { AgentTaskRow, TaskRow } from "../../shared";
 import { CONFLICT_KIND_LABELS, detectConflicts, planOverlapRestack } from "../calendar/conflicts";
 import "./myday.css";
 
@@ -66,94 +64,8 @@ export interface MyDayScreenProps {
   refreshKey?: number;
 }
 
-const PRIORITY_TONE: Record<Task["priority"], "danger" | "warning" | "neutral" | "info"> = {
-  critical: "danger",
-  high: "warning",
-  normal: "neutral",
-  low: "info",
-};
-
 const TASK_ROW_HEIGHT = 64;
 const TASK_LIST_HEIGHT = 420;
-
-function TaskRow({
-  task,
-  projects,
-  onToggle,
-}: {
-  task: Task;
-  projects: Project[];
-  onToggle: (task: Task) => void;
-}) {
-  const { t } = useLocale();
-  const project = projects.find((p) => p.id === task.project_id);
-  const completed = task.status === "completed";
-  return (
-    <div className="task-row">
-      <button
-        type="button"
-        className={`task-check${completed ? " task-check--on" : ""}`}
-        aria-label={completed ? t("myday.markActive") : t("myday.markComplete")}
-        onClick={(event) => {
-          event.stopPropagation();
-          onToggle(task);
-        }}
-      >
-        {completed ? "✓" : ""}
-      </button>
-      <div className="task-main">
-        <div className={`task-title${completed ? " task-title--done" : ""}`} title={task.title}>
-          {task.title}
-        </div>
-        <div className="task-meta">
-          {task.priority !== "normal" && (
-            <Badge tone={PRIORITY_TONE[task.priority]}>{t(`priority.${task.priority}`)}</Badge>
-          )}
-          {task.delegated_agent_id !== undefined && (
-            <Badge tone="info">{t("taskStatus.delegated")}</Badge>
-          )}
-          {task.due_at !== undefined && (
-            <Badge tone={isOverdue(task.due_at) && !completed ? "danger" : "neutral"}>
-              {formatDue(task.due_at)}
-            </Badge>
-          )}
-          {task.estimate_minutes !== undefined && (
-            <Badge tone="neutral">{formatMinutes(task.estimate_minutes)}</Badge>
-          )}
-          {project !== undefined && <Badge tone="info">{project.name}</Badge>}
-          {task.status === "inbox" && <Badge tone="neutral">{t("taskStatus.inbox")}</Badge>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function DelegatedRow({ task, agents }: { task: AgentTask; agents: Agent[] }) {
-  const { t } = useLocale();
-  const agent = agents.find((a) => a.id === task.agent_id);
-  const tone = task.status === "failed" ? "danger" : task.status === "completed" ? "success" : "info";
-  return (
-    <div className="agent-task-row">
-      <div className="agent-task-main">
-        <div className="task-title">{task.title}</div>
-        <div className="task-meta">
-          <Badge tone={tone}>{t(`agentStatus.${task.status}`)}</Badge>
-          <Badge tone="neutral">{agent ? agent.name : task.agent_id}</Badge>
-          {task.stage !== undefined && <Badge tone="neutral">{task.stage}</Badge>}
-          {task.progress !== undefined && <Badge tone="accent">{formatPercent(task.progress)}</Badge>}
-        </div>
-        {task.blocked_reason !== undefined && (
-          <div className="agent-task-blocked">{task.blocked_reason}</div>
-        )}
-      </div>
-      {task.progress !== undefined && (
-        <div className="progress" aria-hidden="true">
-          <div className="progress-bar" style={{ width: `${Math.round(task.progress * 100)}%` }} />
-        </div>
-      )}
-    </div>
-  );
-}
 
 export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
   const { locale, t } = useLocale();
@@ -587,7 +499,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                 {delegated.attention.length > 0 && (
                   <Card padded={false} className="agent-task-list">
                     {delegated.attention.map((task) => (
-                      <DelegatedRow
+                      <AgentTaskRow
                         key={task.id}
                         task={task}
                         agents={dataState.data?.agents ?? []}
@@ -602,7 +514,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                     </summary>
                     <Card padded={false} className="agent-task-list">
                       {delegated.recent.map((task) => (
-                        <DelegatedRow
+                        <AgentTaskRow
                           key={task.id}
                           task={task}
                           agents={dataState.data?.agents ?? []}

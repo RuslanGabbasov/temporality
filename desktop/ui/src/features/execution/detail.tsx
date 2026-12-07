@@ -2,6 +2,8 @@
 
 import type { ExecutionEntry, StreamLine } from "./model";
 import { formatTime } from "./model";
+import { Badge } from "../../design";
+import type { BadgeTone } from "../../design";
 import { t } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 
@@ -18,6 +20,22 @@ const STATUS_LABELS: Record<string, MessageKey> = {
 
 export function statusLabel(status: string): string {
   return STATUS_LABELS[status] !== undefined ? t(STATUS_LABELS[status]) : status;
+}
+
+/** Тон статуса операции — общий Badge ui-kit вместо своих .exec-badge. */
+const STATUS_TONES: Record<string, BadgeTone> = {
+  pending: "neutral",
+  authorized: "info",
+  awaiting_human: "warning",
+  running: "accent",
+  completed: "success",
+  failed: "danger",
+  denied: "danger",
+  cancelled: "neutral",
+};
+
+export function statusTone(status: string): BadgeTone {
+  return STATUS_TONES[status] ?? "neutral";
 }
 
 interface SessionDetailViewProps {
@@ -65,7 +83,7 @@ export function SessionDetailView({
   return (
     <div className="exec-detail">
       <div className="exec-detail__head">
-        <span className={`exec-badge exec-badge--${status}`}>{statusLabel(status)}</span>
+        <Badge tone={statusTone(status)}>{statusLabel(status)}</Badge>
         <span className="exec-detail__tool">{request ? `${request.tool_id}@${request.tool_version}` : session.request_id}</span>
       </div>
 

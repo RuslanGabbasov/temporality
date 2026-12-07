@@ -7,92 +7,10 @@
 import { useEffect, useState } from "react";
 
 import type { Artifact, ArtifactReviewCommand } from "../../api/types";
-import { Badge, Button, EmptyState, Input, Markdown, Modal, Spinner, formatTime } from "../../design";
-import { highlightCode, languageFromMime } from "../../design/highlight";
-import { utf8ToBase64 } from "../../api/base64";
-import { getDesktopClient } from "../../api/client";
-import { loadArtifact } from "./api";
-import { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
+import { Badge, Button, EmptyState, Input, Modal, Spinner, formatTime } from "../../design";
+import { ArtifactBody, KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "../../shared";
+import { downloadArtifact, loadArtifact } from "./api";
 import { useLocale } from "../../i18n";
-
-export type PreviewKind = "markdown" | "text" | "image" | "binary";
-
-const IMAGE_EXT_MIME: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-};
-
-/**
- * Как рендерить тело артефакта. Бинарные вложения хранят base64 под
- * `application/octet-stream-base64`, реальный mime берём из расширения имени.
- */
-export function previewKind(
-  mimeType: string | undefined,
-  title: string,
-): { kind: PreviewKind; mime: string } {
-  const mime = (mimeType ?? "").toLowerCase();
-  if (mime.startsWith("image/")) {
-    return { kind: "image", mime };
-  }
-  if (mime === "application/octet-stream-base64") {
-    const ext = title.toLowerCase().split(".").pop() ?? "";
-    const imageMime = IMAGE_EXT_MIME[ext];
-    return imageMime ? { kind: "image", mime: imageMime } : { kind: "binary", mime };
-  }
-  if (mime === "" || mime === "text/markdown") {
-    return { kind: "markdown", mime: "text/markdown" };
-  }
-  return { kind: "text", mime };
-}
-
-/** Тело артефакта по mime: markdown → рендер, текст → pre, изображение → data URL. */
-export function ArtifactBody({ artifact, content }: { artifact: Artifact; content: string }) {
-  const { t } = useLocale();
-  const { kind, mime } = previewKind(artifact.mime_type, artifact.title);
-  if (kind === "image") {
-    return (
-      <div className="artifact-preview__image">
-        <img src={`data:${mime};base64,${content}`} alt={artifact.title} />
-      </div>
-    );
-  }
-  if (kind === "binary") {
-    return <p className="muted">{t("agents.previewBinary")}</p>;
-  }
-  if (kind === "markdown") {
-    return <Markdown content={content} />;
-  }
-  return (
-    <pre
-      className="artifact-content"
-      dangerouslySetInnerHTML={{
-        __html: highlightCode(content, languageFromMime(artifact.mime_type, artifact.title)),
-      }}
-    />
-  );
-}
-
-/**
- * Сохранение артефакта файлом (в «Загрузки»): текст — utf-8,
- * изображения и бинарные вложения — их base64 как есть.
- */
-export async function downloadArtifact(artifact: Artifact, content: string): Promise<string | null> {
-  const { kind } = previewKind(artifact.mime_type, artifact.title);
-  const data = kind === "markdown" || kind === "text" ? utf8ToBase64(content) : content;
-  try {
-    return await getDesktopClient().invoke<string>("save_artifact_file", {
-      name: artifact.title,
-      data_base64: data,
-      dataBase64: data,
-    });
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Артефакт с телом документа: встроенный контент используется сразу, полный

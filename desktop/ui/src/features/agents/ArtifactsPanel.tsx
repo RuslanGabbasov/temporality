@@ -8,9 +8,15 @@ import { useMemo, useState } from "react";
 import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Select, Spinner, cx, formatTime } from "../../design";
 import { diffLines, diffStats, type DiffRow } from "./artifactDiff";
-import { versionContent } from "./api";
-import { ArtifactBody, downloadArtifact, previewKind, useFullArtifact } from "./ArtifactPreview";
-import { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
+import { downloadArtifact, versionContent } from "./api";
+import { useFullArtifact } from "./ArtifactPreview";
+import {
+  ArtifactBody,
+  KIND_TITLES,
+  REVIEW_TITLES,
+  REVIEW_TONES,
+  previewKind,
+} from "../../shared";
 import { useLocale } from "../../i18n";
 
 function DiffView({ rows }: { rows: DiffRow[] }) {

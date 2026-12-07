@@ -8,6 +8,7 @@ import { useState } from "react";
 
 import type { AgentTask, Goal, Task } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Input, cx, formatDue, formatPercent } from "../../design";
+import { GOAL_STATUS_TONE, TaskRow } from "../../shared";
 import {
   computeWorkspaceProgress,
   roleInWorkspace,
@@ -23,15 +24,6 @@ const ROLE_TITLES: Record<string, MessageKey> = {
   member: "workspaces.role.member",
   observer: "workspaces.role.observer",
   agent: "workspaces.role.agent",
-};
-
-const GOAL_TONES: Record<Goal["status"], "neutral" | "accent" | "success" | "warning" | "danger"> = {
-  proposed: "neutral",
-  active: "accent",
-  achieved: "success",
-  at_risk: "warning",
-  missed: "danger",
-  cancelled: "neutral",
 };
 
 export interface MyWorkspacesProps {
@@ -211,7 +203,7 @@ export function WorkspaceDetail({
           <ul className="plain-list">
             {workspaceGoals.map((goal) => (
               <li key={goal.id} className="task-row">
-                <Badge tone={GOAL_TONES[goal.status]}>{t(`goalStatus.${goal.status}`)}</Badge>
+                <Badge tone={GOAL_STATUS_TONE[goal.status]}>{t(`goalStatus.${goal.status}`)}</Badge>
                 <span>{goal.title}</span>
                 {goal.due_at && <span className="muted">· {t("workspaces.dueLabel", { date: formatDue(goal.due_at) })}</span>}
                 {goal.progress !== undefined && (
@@ -255,29 +247,18 @@ export function WorkspaceDetail({
         ) : (
           <ul className="plain-list">
             {workspaceTasks.map((task) => (
-              <li key={task.id} className="task-row">
-                <Badge
-                  tone={
-                    task.status === "completed"
-                      ? "success"
-                      : task.status === "blocked"
-                        ? "danger"
-                        : task.status === "delegated"
-                          ? "info"
-                          : "neutral"
+              <li key={task.id}>
+                <TaskRow
+                  task={task}
+                  showStatus
+                  extra={
+                    task.delegated_agent_id ? (
+                      <span className="muted">
+                        · {t("workspaces.agentLabel", { id: task.delegated_agent_id })}
+                      </span>
+                    ) : undefined
                   }
-                >
-                  {t(`taskStatus.${task.status}`)}
-                </Badge>
-                <span>{task.title}</span>
-                {task.due_at && (
-                  <span className="muted">
-                    · {t("workspaces.dueLabel", { date: formatDue(task.due_at) })}
-                  </span>
-                )}
-                {task.delegated_agent_id && (
-                  <span className="muted">· {t("workspaces.agentLabel", { id: task.delegated_agent_id })}</span>
-                )}
+                />
               </li>
             ))}
           </ul>

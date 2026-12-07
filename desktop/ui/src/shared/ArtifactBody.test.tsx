@@ -6,8 +6,8 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import type { Artifact } from "../../api/types";
-import { ArtifactBody, previewKind } from "./ArtifactPreview";
+import type { Artifact } from "../api/types";
+import { ArtifactBody, previewKind } from "./ArtifactBody";
 
 function artifact(overrides: Partial<Artifact> = {}): Artifact {
   return {
