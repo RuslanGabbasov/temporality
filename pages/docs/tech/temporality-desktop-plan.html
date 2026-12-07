@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Temporality Desktop — декомпозиция и план разработки — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/temporality-desktop-plan.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/temporality-desktop-plan.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/temporality-desktop-plan.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Temporality Desktop — декомпозиция и план разработки — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/temporality-desktop-plan.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Temporality Desktop — декомпозиция и план разработки — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/temporality-desktop-plan.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row active" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Temporality Desktop — декомпозиция и план разработки</h1>
+
+<p><strong>Статус:</strong> рабочий план реализации ТЗ <code>docs/temporality-desktop.md</code>
+<strong>Принцип:</strong> Этап 0 ТЗ (архитектурная подготовка) выполнен в объёме, необходимом для старта
+параллельных потоков; инвентаризация и границы ответственности уточняются по мере интеграции.</p>
+<hr>
+<h2 id="1-инвентаризация-существующих-моделей-этап-0"><a class="anchor" href="#1-инвентаризация-существующих-моделей-этап-0" aria-label="Section link">#</a>1. Инвентаризация существующих моделей (Этап 0)</h2><p>Перед реализацией проверено, какие сущности и контракты уже есть в платформе, чтобы не
+создавать параллельные модели данных (ограничение §23 ТЗ).</p>
+<table>
+<thead>
+<tr>
+<th>Сущность ТЗ</th>
+<th>Статус в платформе</th>
+<th>Решение для Desktop</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Event (единый конверт)</td>
+<td>Есть: <code>temporality.event/1</code> (HTTP/JSON, <code>POST /v1/observations/events</code>)</td>
+<td>Desktop использует тот же конверт; события приходят через WS-канал</td>
+</tr>
+<tr>
+<td>Agent Run / Frame / Saga</td>
+<td>Есть: <code>kernel/agent</code>, Temporal Workflow</td>
+<td>Только представление, модель не дублируется</td>
+</tr>
+<tr>
+<td>Artifact / Evidence</td>
+<td>Есть: artifact registry (<code>artifact_read</code>/<code>artifact_search</code>)</td>
+<td>Только представление + согласование версий</td>
+</tr>
+<tr>
+<td>Approval / HITL</td>
+<td>Есть: approval-события, <code>/v1/workspace/human-requests</code></td>
+<td>Desktop добавляет клиентские представления и решения</td>
+</tr>
+<tr>
+<td>Task / Project / Workspace</td>
+<td>Есть: <code>/v1/workspace/*</code>, personal-work-os</td>
+<td>Только представление и ввод; источник истины — сервер</td>
+</tr>
+<tr>
+<td>Calendar Event</td>
+<td>Есть: <code>kernel/calendar</code>, серверные коннекторы Google/M365</td>
+<td>Desktop не подключается к провайдерам напрямую</td>
+</tr>
+<tr>
+<td>Mandate / Policy</td>
+<td>Частично: permission profiles в kernel</td>
+<td>Новая доменная модель (Supervision), на сервере — источник истины</td>
+</tr>
+<tr>
+<td>Tool Request / Execution Node</td>
+<td>Нет (Local Runtime — новое направление)</td>
+<td>Новая модель; клиент — исполнительный узел</td>
+</tr>
+<tr>
+<td>Notification / Widget</td>
+<td>Нет на сервере</td>
+<td>Клиентская модель + серверные уведомления-события</td>
+</tr>
+</tbody></table>
+<p>Вывод: Desktop — тонкий клиент с локальным исполнительным узлом. Все серверные сущности
+проецируются, локально хранится только кэш, настройки UI, состояние узла и offline-очередь.</p>
+<h2 id="2-границы-ответственности-22-тз"><a class="anchor" href="#2-границы-ответственности-22-тз" aria-label="Section link">#</a>2. Границы ответственности (§2.2 ТЗ)</h2><ul>
+<li><strong>Server</strong> — источник истины: задачи, workspace, saga, агенты, evidence, политики, решения
+Supervisor, состояние исполнения, маршрутизация событий.</li>
+<li><strong>Desktop</strong> — представление, ввод, календарь UI, диалоги, локальные инструменты, локальный
+мониторинг, системные уведомления, виджеты, кэш и offline-очередь.</li>
+<li>Отключение Desktop не останавливает серверные агенты; недоступность узла явно отражается
+в состоянии локальных операций.</li>
+</ul>
+<h2 id="3-структура-кода"><a class="anchor" href="#3-структура-кода" aria-label="Section link">#</a>3. Структура кода</h2><pre><code>desktop/
+  Cargo.toml              # cargo workspace
+  package.json            # npm workspace + скрипты сборки/тестов
+  crates/
+    protocol/             # доменные типы, конверт событий, сообщения протокола (serde)
+    core/                 # Connection Manager, Auth, Event Router, State Sync, Offline Queue, Diagnostics
+    supervision/          # Risk Engine, Policy Engine, Mandate, Reviewers, Result Inspector, HITL, Audit
+    localruntime/         # Tool Request lifecycle, Local Policy, executors (Shell/PTY, Docker, Compose, HTTP, Files), Monitor
+    ext-runtime/          # Rune-расширения: capability SDK, песочница виджетов (Этап 6)
+  src-tauri/              # Tauri 2: команды, события, tray, нативные уведомления, окна
+  ui/                     # React + TypeScript + Vite
+    src/
+      app/                # оболочка, навигация, панели, command palette
+      design/             # токены и примитивы
+      api/                # typed-клиент: transport (tauri | mock), события, TS-типы
+      features/           # myday, inbox, calendar, workspaces, agents, hitl, execution, cockpit, settings
+  mock-server/            # dev-сервер протокола (HTTP+WS) для разработки и интеграционных тестов
+</code></pre>
+<p>Принципы:</p>
+<ol>
+<li><code>protocol</code> — единственный источник доменных типов; Rust- и TS-типы зеркальны.</li>
+<li><code>core</code>, <code>supervision</code>, <code>localruntime</code> — чистая логика без зависимостей от Tauri (тестируемы).</li>
+<li><code>src-tauri</code> — только wiring: команды, события, lifecycle ОС.</li>
+<li>UI не обращается к системным API напрямую — только через API Rust Core (§11.3).</li>
+<li>Каждый поток владеет своими файлами; общие файлы создаются на этапе каркаса.</li>
+</ol>
+<h2 id="4-протокол-desktop-server-16"><a class="anchor" href="#4-протокол-desktop-server-16" aria-label="Section link">#</a>4. Протокол Desktop ↔ Server (§16)</h2><ul>
+<li><strong>HTTP</strong> — команды и запросы (state, calendar, tasks, workspace, agents, messages, approvals,
+HITL-решения, регистрация узла, Tool Requests, результаты, мандаты).</li>
+<li><strong>WebSocket</strong> — поток событий: <code>hello → subscribe → event* → ack</code>; курсор для восстановления
+пропущенных событий; идемпотентность по <code>event_id</code>; версия протокола <code>temporality.desktop/1</code>.</li>
+<li><strong>Отдельный канал</strong> — потоковый вывод исполнения (execution stream), привязан к <code>tool_request_id</code>.</li>
+<li><strong>Offline</strong> (§16.3): чтение кэша, подготовка сообщений, очередь безопасных изменений с
+проверкой конфликтов при восстановлении; операции, требующие серверного разрешения, на
+устаревшей авторизации не выполняются.</li>
+</ul>
+<p>Подробные схемы сообщений — в <code>desktop/crates/protocol</code> (Rust) и <code>desktop/ui/src/api/types.ts</code>.</p>
+<h2 id="5-потоки-разработки"><a class="anchor" href="#5-потоки-разработки" aria-label="Section link">#</a>5. Потоки разработки</h2><table>
+<thead>
+<tr>
+<th>Поток</th>
+<th>Объём (по ТЗ)</th>
+<th>Владение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>S1 Core &amp; Transport</strong></td>
+<td>§11.2 Connection/Auth/Event Router/State Sync, §16 протокол, offline</td>
+<td><code>crates/core</code>, <code>src-tauri/src/commands/{connection,settings}</code>, <code>mock-server/</code></td>
+</tr>
+<tr>
+<td><strong>S2 UI Shell &amp; Personal OS</strong></td>
+<td>§3 задачи/проекты/inbox/повторы, §19.1 My Day, §18.4 UX</td>
+<td><code>ui/src/app</code>, <code>ui/src/design</code>, <code>ui/src/api</code>, <code>ui/src/features/{myday,inbox,settings}</code></td>
+</tr>
+<tr>
+<td><strong>S3 Calendar &amp; Time</strong></td>
+<td>§4 календарь, time blocking, конфликты, планирование</td>
+<td><code>ui/src/features/calendar</code>, <code>src-tauri/src/commands/calendar</code></td>
+</tr>
+<tr>
+<td><strong>S4 Agents, Team &amp; HITL</strong></td>
+<td>§5 workspace, §6 диалоги/артефакты, §8 HITL, §19.5–19.7</td>
+<td><code>ui/src/features/{agents,workspaces,hitl}</code>, <code>src-tauri/src/commands/{agents,hitl}</code></td>
+</tr>
+<tr>
+<td><strong>S5 Local Runtime</strong></td>
+<td>§10 целиком, §19.7 Execution Panel, §17.2–17.3</td>
+<td><code>crates/localruntime</code>, <code>ui/src/features/execution</code>, <code>src-tauri/src/commands/execution</code></td>
+</tr>
+<tr>
+<td><strong>S6 Supervision &amp; Shell OS</strong></td>
+<td>§7 Supervision, §9 Mandate, §13 уведомления, §19.6 Quick Panel, §12 cockpit</td>
+<td><code>crates/supervision</code>, <code>src-tauri/{notifications,tray}</code>, <code>ui/src/features/{cockpit,hitl}</code> (модели)</td>
+</tr>
+<tr>
+<td><strong>S7 Extensions (позже)</strong></td>
+<td>§11.4 Rune, §12 виджеты, §17.4</td>
+<td><code>crates/ext-runtime</code>, <code>ui/src/features/cockpit</code></td>
+</tr>
+</tbody></table>
+<p>Зависимости: все потоки опираются на <code>protocol</code> + каркас (<code>ui/src/api</code>, routes) — они созданы
+до старта потоков. S5 использует <code>supervision::inspect</code> (контракт задан в каркасе).</p>
+<h2 id="6-критерии-приёмки-по-волнам"><a class="anchor" href="#6-критерии-приёмки-по-волнам" aria-label="Section link">#</a>6. Критерии приёмки по волнам</h2><p><strong>Волна 1 (фундамент):</strong> приложение собирается (<code>cargo check</code>, <code>npm run build</code>), запускается,
+подключается к mock-серверу, получает события, базовая навигация работает.</p>
+<p><strong>Волна 2 (потоки):</strong> экраны My Day/Inbox/Calendar/Agents/Waiting for Me заполнены;
+Execution Panel показывает Tool Request lifecycle; Policy Engine и Risk Engine покрыты тестами.</p>
+<p><strong>Волна 3 (интеграция):</strong> offline-очередь, восстановление WS, уведомления + tray + Quick Panel,
+сквозной сценарий «задача → делегирование агенту → tool request → согласование → результат».</p>
+<p>Критерии §21 ТЗ проверяются по каждому направлению; полная проверка — после интеграции
+с реальным сервером (отдельная работа, Go-сторона).</p>
+<h2 id="7-сквозные-технические-решения"><a class="anchor" href="#7-сквозные-технические-решения" aria-label="Section link">#</a>7. Сквозные технические решения</h2><ul>
+<li>Rust: edition 2024, tokio, serde, thiserror, tracing; tauri 2 + plugins (notification, opener).</li>
+<li>UI: React 19 + TypeScript strict + Vite; состояние — лёгкий store поверх событий Core;
+виртуализация длинных списков; токены дизайна вместо хардкода.</li>
+<li>Тесты: <code>cargo test</code> по крейтам логики; vitest для UI-логики и редьюсеров; mock-server —
+для интеграционных сценариев транспорта.</li>
+<li>Безопасность (§17): секреты — Secure Storage (macOS Keychain; dev-fallback файл 0600),
+результаты инструментов — недоверенные данные, маскирование до передачи модели,
+политика локального узла независима от серверной.</li>
+</ul>
+<h2 id="8-статус-реализации-по-итогам-параллельной-разработки"><a class="anchor" href="#8-статус-реализации-по-итогам-параллельной-разработки" aria-label="Section link">#</a>8. Статус реализации (по итогам параллельной разработки)</h2><p>Волны потоков выполнены; всё собирается и тестируется:</p>
+<table>
+<thead>
+<tr>
+<th>Волна</th>
+<th>Потоки</th>
+<th>Результат</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Каркас</td>
+<td>—</td>
+<td>protocol (полная доменная модель), Tauri-shell, UI-оболочка, mock-клиент</td>
+</tr>
+<tr>
+<td>1</td>
+<td>S1 Core &amp; Transport, S2 UI Shell &amp; Personal OS, S3 Calendar, S4 Agents/Team/HITL, S5 Local Runtime, S6 Supervision &amp; OS Shell</td>
+<td>Этапы 1–4 ТЗ закрыты: Desktop Foundation, Personal OS, Agent Supervision, Local Runtime</td>
+</tr>
+<tr>
+<td>2</td>
+<td>S7 Cockpit &amp; Extensions, S8 Protocol &amp; Integration, S9 Personal Supervisor</td>
+<td>Этапы 5–6 ТЗ: Team OS, Cockpit + Rune-песочница, §14 Supervisor, offline-персистентность</td>
+</tr>
+<tr>
+<td>3</td>
+<td>S10 Backend Completion, S11 QA &amp; Acceptance</td>
+<td>Сквозные швы (делегирование, inbox, analyze_commitments), QA-сверка §21/§23, фиксы дефектов</td>
+</tr>
+</tbody></table>
+<p>Итоговая валидация: <code>cargo test --workspace</code> — 288 тестов, <code>vitest</code> — 309 тестов,
+<code>cargo build -p temporality-desktop</code> — приложение линкуется, mock-server smoke — зелёный.
+Приёмка по §21 и открытые ограничения — в <code>desktop/QA-REPORT.md</code>.</p>
+<p>Следующий шаг за рамками десктопа: реализация серверной стороны протокола
+<code>temporality.desktop/1</code> (HTTP <code>/v1/desktop/*</code> + WS канал событий) в Temporality Server
+и подключение к боевым <code>/v1/workspace/*</code>, <code>/v1/agent/*</code> — сейчас их место занимает
+in-memory/mock-транспорт, контракт к этому готов.</p>
+<h2 id="9-серверный-протокол-волна-4"><a class="anchor" href="#9-серверный-протокол-волна-4" aria-label="Section link">#</a>9. Серверный протокол (волна 4)</h2><p>Серверная сторона <code>temporality.desktop/1</code> реализована в <code>cmd/agent-kernel/desktop_*.go</code>
+(монтируется рядом с Personal Work OS API: тот же gate, self-scope, модели
+<code>workspace.Store</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Поток</th>
+<th>Объём</th>
+<th>Файлы</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>R1 State &amp; Tasks</td>
+<td>снапшот, задачи/проекты/workspace/goals, inbox с triage-КА</td>
+<td><code>desktop_tasks.go</code>, <code>desktop_inbox.go</code></td>
+</tr>
+<tr>
+<td>R2 Events WS</td>
+<td><code>/v1/desktop/events</code> (hello/subscribe/ack/resume/gap), кортеж-курсоры журнала, watermark-sweep work_task_event</td>
+<td><code>desktop_events.go</code>, <code>desktop_emit.go</code>, <code>workspace/desktopevents.go</code></td>
+</tr>
+<tr>
+<td>R3 HITL/Agents/Artifacts</td>
+<td>решения HITL → Temporal ApprovalSignal, диалоги/активность из журнала, согласование артефактов</td>
+<td><code>desktop_hitl.go</code>, <code>desktop_agents.go</code>, <code>desktop_artifacts.go</code></td>
+</tr>
+<tr>
+<td>R4 Nodes &amp; Execution</td>
+<td>реестр узлов, tool requests (payload_hash сверяется с Rust-эталоном), WS <code>/v1/desktop/execution</code>, мост agent.Console</td>
+<td><code>desktop_nodes.go</code>, <code>desktop_execution.go</code></td>
+</tr>
+<tr>
+<td>R5 Client Integration</td>
+<td>serverapi в desktop-core, server-first команды src-tauri с offline-fallback, Settings login</td>
+<td><code>desktop/crates/core/serverapi.rs</code>, <code>desktop/src-tauri/**</code></td>
+</tr>
+<tr>
+<td>R6 Calendar API</td>
+<td>time blocks, конфликты и replan-предложения поверх workday-математики</td>
+<td><code>desktop_calendar.go</code></td>
+</tr>
+</tbody></table>
+<p>Валидация: <code>go test ./cmd/agent-kernel/ ./workspace/...</code>, <code>cargo test --workspace</code>,
+<code>vitest</code> — зелёные; smoke клиента против mock-server. Детали стенда и ограничения —
+<code>desktop/INTEGRATION.md</code>.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="temporality-contract.html"><small>← Назад</small><strong>Temporality event contract</strong></a>
+    <a class="pager-next" href="temporality-desktop.html"><small>Далее →</small><strong>Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
