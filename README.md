@@ -84,11 +84,33 @@ make debugger-build # сборка статики UI
 | Journal | `observation/`, `cmd/temporality-journal` | append-only события, проекция знаний, подбор подсказок |
 | Agent Kernel | `kernel/`, `cmd/agent-kernel` | harness агента на Temporal: модельный шлюз, MCP, песочница, подтверждения, делегирование, навыки и артефакты с согласованием |
 | Workspace UI | `debugger/` | чат с агентом, трассы, карта знаний, настройки |
+| Desktop | `desktop/` | нативный клиент Temporality Desktop (Tauri 2 + Rust + React): задачи, календарь, агенты, HITL, Local Runtime |
 
 Подробная карта интерфейсов и внутренностей — в
 [документации](https://ruslangabbasov.github.io/temporality/docs/) и
 [`docs/architecture.md`](docs/architecture.md); схемы событий и контрактов —
 в [`schemas/`](schemas/).
+
+## Temporality Desktop
+
+Нативный desktop-клиент (Tauri 2, Rust-ядро, React/TypeScript UI) — каталог
+[`desktop/`](desktop/). Требования: Rust (stable), Node 22+, `tauri-cli`:
+
+```sh
+cargo install tauri-cli --locked     # один раз
+
+# dev-режим: окно приложения + vite с горячей перезагрузкой
+cd desktop/ui && npm install && cd ..
+cd src-tauri && cargo tauri dev
+
+# release-сборка: .app и .dmg в target/release/bundle/ (workspace desktop/)
+cd desktop/src-tauri && cargo tauri build
+```
+
+Приложение подключается к agent-kernel (протокол `temporality.desktop/1`, серверная
+сторона — в `cmd/agent-kernel/desktop_*.go`); без сервера работает на локальных
+данных с офлайн-очередью. Подробности сборки, dev-стенд без Tauri, тесты, TLS —
+в [`desktop/README.md`](desktop/README.md) и [`desktop/INTEGRATION.md`](desktop/INTEGRATION.md).
 
 ## Лицензия
 

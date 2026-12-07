@@ -49,21 +49,53 @@ REST-команды `/v1/desktop/*` + WS-события, bearer-авториза
 данных сессии, безопасные изменения уходят в offline-очередь и сверяются при
 восстановлении. Подробности, карта API и smoke-сценарии — в `INTEGRATION.md`.
 
-## Сборка и запуск на macOS
+## Сборка и запуск
+
+### Предварительные требования
+
+| Компонент | Версия | Примечание |
+|---|---|---|
+| Rust | stable (edition 2024) | `rustup` |
+| Node.js | 22+ | зависимости UI |
+| tauri-cli | 2.x | `cargo install tauri-cli --locked` |
+| Xcode Command Line Tools | — | только macOS (`xcode-select --install`) |
+
+Для Linux дополнительно: `webkit2gtk-4.1`, `libappindicator3-dev`, `libssl-dev`
+(пакеты `build-essential`/`curl`/`wget`/`file`); для Windows: Visual Studio
+Build Tools + WebView2 (встроен в Windows 11). Архитектурная совместимость
+с этими платформами заложена (§11.6 ТЗ), проверенные сборки — macOS.
+
+### Dev-режим (окно приложения)
 
 ```sh
-cd desktop/ui && npm install
-
-# dev-режим: vite + tauri (окно приложения, devUrl http://localhost:5173)
-cargo install tauri-cli --locked   # один раз
+cd desktop/ui && npm install     # один раз
 cd desktop/src-tauri && cargo tauri dev
+```
 
-# release-сборка .app/.dmg (frontendDist = ../ui/dist)
+`tauri dev` сам поднимает vite (devUrl `http://localhost:5173`) и запускает окно
+с Rust-ядром в debug-режиме. Без Tauri UI можно гонять отдельно — см. «Быстрый
+старт» выше (работает на mock-клиенте).
+
+### Release-сборка (.app / .dmg)
+
+```sh
 cd desktop/src-tauri && cargo tauri build
 ```
 
+Перед сборкой автоматически выполняется `npm --prefix ../ui run build`
+(`beforeBuildCommand`), затем Rust собирается в release и бандлер упаковывает
+приложение. Артефакты:
+
+- `desktop/target/release/bundle/macos/Temporality Desktop.app`;
+- `desktop/target/release/bundle/dmg/Temporality Desktop_0.1.0_aarch64.dmg`;
+- дебажный бинарь без бандла: `cargo build -p temporality-desktop` →
+  `desktop/target/debug/temporality-desktop`.
+
 Продукт: `Temporality Desktop` (identifier `com.temporality.desktop`), иконки и
-capabilities — в `src-tauri/{icons,capabilities}`.
+capabilities — в `src-tauri/{icons,capabilities}`, параметры окна/бандла —
+в `src-tauri/tauri.conf.json`. Подпись и нотаризация macOS (Developer ID) —
+через стандартные переменные окружения `APPLE_SIGNING_IDENTITY` и пр.,
+см. документацию Tauri 2.
 
 ## Проверки
 
