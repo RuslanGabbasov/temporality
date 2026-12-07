@@ -6,7 +6,7 @@
 import { useMemo, useState } from "react";
 
 import type { WidgetCategory, WidgetSpec } from "../../api/types";
-import { Badge, Button, Card, Input, Modal, Select, Toggle } from "../../design";
+import { Button, Card, Input, Modal, Select, Toggle } from "../../design";
 import { CATEGORY_LABELS, WIDGET_CATALOG, widgetIdFor, type WidgetCatalogEntry } from "./catalog";
 import { ExtensionScriptError, validateProgram, type ExtensionWidgetConfig } from "./extensionEngine";
 import { nextFreePosition } from "./WidgetGrid";
@@ -190,7 +190,6 @@ export function AddWidgetDialog({ open, existing, onClose, onAdd }: AddWidgetDia
         </section>
 
         <div className="cockpit-add-note">
-          <Badge tone="neutral">§12.4</Badge>
           {t("cockpit.consentNote")}
         </div>
       </div>
