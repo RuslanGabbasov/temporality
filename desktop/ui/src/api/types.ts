@@ -752,8 +752,9 @@ export interface UserStateSnapshot {
 
 export interface CreateTaskCommand {
   text: string;
-  /** Уже разобранный заголовок (если текст распознан на клиенте). */
   title?: string;
+  /** Полный текст (например, ответ агента, из которого создана задача). */
+  description?: string;
   project_id?: ProjectId;
   due_at?: string;
   scheduled_at?: string;
@@ -766,6 +767,7 @@ export interface CreateTaskCommand {
 export interface UpdateTaskCommand {
   task_id: TaskId;
   title?: string;
+  description?: string;
   status?: string;
   priority?: string;
   due_at?: string;

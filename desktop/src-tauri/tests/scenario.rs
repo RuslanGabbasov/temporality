@@ -57,6 +57,7 @@ fn task_delegation_tool_request_policy_inspection_result() {
     let cmd = CreateTaskCommand {
         text: "Собрать отчёт за неделю".into(),
         title: Some("Собрать отчёт".into()),
+        description: None,
         project_id: Some(ProjectId::new("project-1")),
         due_at: None,
         scheduled_at: None,

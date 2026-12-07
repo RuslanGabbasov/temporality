@@ -183,6 +183,7 @@ async fn client_full_cycle_against_mock_server() {
         .create_task(&CreateTaskCommand {
             text: "Задача из smoke".into(),
             title: None,
+            description: None,
             project_id: None,
             due_at: None,
             scheduled_at: None,
@@ -200,6 +201,7 @@ async fn client_full_cycle_against_mock_server() {
         .update_task(&UpdateTaskCommand {
             task_id: task.id.clone(),
             title: None,
+            description: None,
             status: Some("completed".into()),
             priority: None,
             due_at: None,

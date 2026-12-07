@@ -502,6 +502,7 @@ type desktopExecutionStreamChunk struct {
 type desktopCreateTaskCommand struct {
 	Text              string     `json:"text"`
 	Title             string     `json:"title,omitempty"`
+	Description       string     `json:"description,omitempty"`
 	Priority          string     `json:"priority,omitempty"`
 	EstimateMinutes   *int       `json:"estimate_minutes,omitempty"`
 	ProjectID         string     `json:"project_id,omitempty"`
@@ -512,6 +513,7 @@ type desktopCreateTaskCommand struct {
 
 type desktopUpdateTaskCommand struct {
 	Title           string     `json:"title,omitempty"`
+	Description     string     `json:"description,omitempty"`
 	Status          string     `json:"status,omitempty"`
 	Priority        string     `json:"priority,omitempty"`
 	DueAt           *time.Time `json:"due_at,omitempty"`

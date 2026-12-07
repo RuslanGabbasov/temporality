@@ -369,6 +369,10 @@ func desktopUpdateInput(cmd *desktopUpdateTaskCommand) (*workTaskInput, error) {
 		title := strings.TrimSpace(cmd.Title)
 		in.Title = &title
 	}
+	if cmd.Description != "" {
+		description := cmd.Description
+		in.Description = &description
+	}
 	if cmd.Status != "" {
 		status, ok := desktopStatusToWork(cmd.Status)
 		if !ok {

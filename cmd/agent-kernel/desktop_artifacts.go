@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 	"net/http"
 	"strconv"
 	"strings"
@@ -38,6 +39,59 @@ var desktopArtifactReviewActions = map[string]bool{
 }
 
 func (d *desktopAPI) registerDesktopArtifactRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
+	mux.HandleFunc("POST /v1/desktop/artifacts", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		var body struct {
+			Title       string `json:"title"`
+			Description string `json:"description,omitempty"`
+			Content     string `json:"content"`
+			MimeType    string `json:"mime_type"`
+		}
+		if !decodeDesktopBody(w, req, &body) {
+			return
+		}
+		title := strings.TrimSpace(body.Title)
+		if title == "" {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("title is required"))
+			return
+		}
+		createStore, ok := d.store.(desktopArtifactCreateStore)
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("artifact store unavailable"))
+			return
+		}
+		id := fmt.Sprintf("art-%s-%d", slugify(title), time.Now().UnixMilli())
+		artifact, err := (artifactRequest{
+			ID:          id,
+			Title:       title,
+			Description: body.Description,
+			Content:     body.Content,
+			MimeType:    body.MimeType,
+			Kind:        workspace.ArtifactKindWork,
+			Actor:       userID,
+		}).toArtifact("")
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		// Создание человеком — акт согласования (см. POST /v1/workspace/artifacts).
+		artifact.Status = workspace.ArtifactApproved
+		artifact.OriginType = "human"
+		artifact.OriginUser = userID
+		if err := createStore.CreateArtifact(req.Context(), &artifact); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"artifact": desktopArtifactFrom(artifact, nil)})
+	})
+
 	mux.HandleFunc("GET /v1/desktop/artifacts", func(w http.ResponseWriter, req *http.Request) {
 		if !gate.Allow(w, req, controlplane.RoleReader) {
 			return
@@ -379,3 +433,13 @@ func desktopArtifactActionState(action string) string {
 		return "pending"
 	}
 }
+
+// desktopArtifactCreateStore — создание артефактов; *workspace.Store его
+// предоставляет. Без него команда отвечает честной ошибкой.
+type desktopArtifactCreateStore interface {
+	CreateArtifact(ctx context.Context, artifact *workspace.Artifact) error
+}
+
+// registerDesktopArtifactCreateRoute: POST /v1/desktop/artifacts — создание
+// артефакта из файла (вложение к сообщению агента). Правила — как у
+// POST /v1/workspace/artifacts: создание человеком само по себе согласование.

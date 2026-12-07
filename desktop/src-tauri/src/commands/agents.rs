@@ -19,12 +19,10 @@ use protocol::api::{ArtifactReviewCommand, SendMessageCommand};
 use protocol::entities::agent::{AgentActivity, DialogMessage};
 #[cfg(test)]
 use protocol::entities::agent::AgentStatus;
-use protocol::entities::artifact::ArtifactReviewState;
+use protocol::entities::artifact::{ArtifactKind, ArtifactReviewState, ArtifactVersion};
+use protocol::ids::{AgentId, ArtifactId, ArtifactVersionId, MessageId};
 #[cfg(test)]
-use protocol::entities::artifact::{ArtifactKind, ArtifactVersion};
-use protocol::ids::{AgentId, ArtifactId, MessageId};
-#[cfg(test)]
-use protocol::ids::{AgentTaskId, ArtifactVersionId};
+use protocol::ids::AgentTaskId;
 use protocol::{AgentTask, Artifact};
 use tauri::State;
 
@@ -432,5 +430,76 @@ mod tests {
     fn seeded_task_lists_are_non_empty() {
         assert!(!block_on(list_agent_tasks_via(&app_state())).unwrap().is_empty());
         assert!(!block_on(list_agent_activity_via(&app_state())).unwrap().is_empty());
+    }
+}
+
+/// Загрузка файла для вложения к сообщению агента: создаёт артефакт на сервере
+/// (текст — как есть, бинарный — base64) и возвращает его для чипа вложения.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn upload_chat_attachment(
+    state: State<'_, AppState>,
+    name: String,
+    data_base64: String,
+) -> Result<Artifact, String> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.as_bytes())
+        .map_err(|error| format!("file could not be read: {error}"))?;
+    if bytes.len() > 4 << 20 {
+        return Err("file is too large (4 MB max)".into());
+    }
+    let (content, mime_type) = match String::from_utf8(bytes.clone()) {
+        Ok(text) => (text, guess_mime(&name).to_string()),
+        Err(_) => (
+            base64::engine::general_purpose::STANDARD.encode(&bytes),
+            "application/octet-stream-base64".to_string(),
+        ),
+    };
+    let title = name.clone();
+    if let Some(api) = server::api(&state) {
+        match api.create_artifact(&title, "", &content, &mime_type).await {
+            Ok(artifact) => return Ok(artifact),
+            Err(error) if error.is_recoverable() => server::mark_unavailable(&state, &error),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    // Без сервера — артефакт сессии: вложение уходит в сообщение, артефакт
+    // будет создан при первой синхронизации.
+    let now = Utc::now();
+    Ok(Artifact {
+        id: ArtifactId::new(format!("art-local-{}", now.timestamp_millis())),
+        kind: ArtifactKind::Document,
+        title,
+        mime_type: Some(mime_type),
+        size_bytes: Some(bytes.len() as u64),
+        created_at: now,
+        created_by: None,
+        current_version: ArtifactVersionId::new("v1"),
+        versions: vec![ArtifactVersion {
+            id: ArtifactVersionId::new("v1"),
+            version: 1,
+            content_hash: None,
+            uri: None,
+            summary: None,
+            created_at: now,
+        }],
+        agent_task_id: None,
+        task_id: None,
+        workspace_id: None,
+        review_state: ArtifactReviewState::Pending,
+    })
+}
+
+fn guess_mime(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    match lower.rsplit('.').next().unwrap_or("") {
+        "md" => "text/markdown",
+        "txt" | "log" | "rs" | "go" | "ts" | "tsx" | "js" | "py" | "sh" | "yaml" | "yml" => "text/plain",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
     }
 }

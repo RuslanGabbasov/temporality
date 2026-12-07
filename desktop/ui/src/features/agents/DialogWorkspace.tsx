@@ -50,6 +50,9 @@ export function StatusBadge({ status }: { status: AgentTask["status"] }) {
   );
 }
 
+/** Примеры запросов для пустого диалога — подставляются в поле ввода. */
+const EXAMPLE_KEYS: MessageKey[] = ["agents.example1", "agents.example2", "agents.example3"];
+
 export interface DialogWorkspaceProps {
   tasks: AgentTask[];
   artifacts: Artifact[];
@@ -76,6 +79,7 @@ export function DialogWorkspace({
   const [loadError, setLoadError] = useState<string | undefined>();
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const stickToBottom = useRef(true);
 
   const threadId = selectedTaskId ?? tasks[0]?.id;
@@ -189,9 +193,33 @@ export function DialogWorkspace({
     const firstLine = content.split("\n").find((line) => line.trim().length > 0)?.trim() ?? "";
     try {
       await getDesktopClient().invoke("create_task", {
-        cmd: { text: firstLine.slice(0, 120), title: firstLine.slice(0, 120) },
+        cmd: {
+          text: firstLine.slice(0, 120),
+          title: firstLine.slice(0, 120),
+          description: content,
+        },
       });
       flashNotice(t("agents.taskFromAnswerCreated"));
+    } catch {
+      flashNotice(t("common.error"));
+    }
+  }
+
+  // Файл → артефакт на сервере → чип вложения к сообщению.
+  async function uploadFile(file: File): Promise<void> {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      const artifact = await getDesktopClient().invoke<Artifact>("upload_chat_attachment", {
+        name: file.name,
+        data_base64: btoa(binary),
+        dataBase64: btoa(binary),
+      });
+      setDraftAttachments((prev) => [...prev, artifact.id]);
+      flashNotice(artifact.title);
     } catch {
       flashNotice(t("common.error"));
     }
@@ -284,6 +312,20 @@ export function DialogWorkspace({
             )}
 
             <div className="dialog-messages" ref={messagesRef}>
+              {(threadMessages ?? []).length === 0 && (
+                <div className="dialog-suggestions">
+                  {EXAMPLE_KEYS.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="chip chip--link"
+                      onClick={() => setDraft(t(key))}
+                    >
+                      {t(key)}
+                    </button>
+                  ))}
+                </div>
+              )}
               {(threadMessages ?? []).map((message, index) => {
                 const stream = streams[threadId];
                 const isLast = index === (threadMessages?.length ?? 0) - 1;
@@ -363,6 +405,19 @@ export function DialogWorkspace({
                 <Button size="sm" variant="secondary" onClick={() => setAttachOpen(true)}>
                   {t("agents.attachArtifact")}
                 </Button>
+                <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
+                  {t("agents.sendFile")}
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className="composer__file-input"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file !== undefined) void uploadFile(file);
+                  }}
+                />
               </div>
               <textarea
                 className="composer__input"

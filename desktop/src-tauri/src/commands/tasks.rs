@@ -342,6 +342,7 @@ mod tests {
         CreateTaskCommand {
             text: text.into(),
             title: None,
+            description: None,
             project_id: None,
             due_at: None,
             scheduled_at: None,
@@ -389,6 +390,7 @@ mod tests {
         let mut command = UpdateTaskCommand {
             task_id: task.id.clone(),
             title: Some("Новое имя".into()),
+            description: None,
             status: Some("completed".into()),
             priority: Some("critical".into()),
             due_at: None,

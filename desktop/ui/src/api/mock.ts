@@ -818,6 +818,19 @@ export class MockDesktopClient implements DesktopClient {
       }
       case "list_workspaces":
       case "list_goals":
+      case "upload_chat_attachment": {
+        const name = (args.name ?? "file.txt") as string;
+        return {
+          id: `art-local-${Math.random().toString(36).slice(2, 8)}`,
+          kind: "document",
+          title: name,
+          mime_type: "text/plain",
+          created_at: new Date().toISOString(),
+          current_version: "v1",
+          versions: [{ id: "v1", version: 1, created_at: new Date().toISOString() }],
+          review_state: "pending",
+        } as unknown as T;
+      }
       case "list_artifacts":
       case "list_execution_nodes":
       case "list_execution_sessions":

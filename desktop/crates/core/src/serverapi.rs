@@ -439,6 +439,24 @@ impl ServerApiClient {
             .await
     }
 
+    /// `POST /v1/desktop/artifacts` — создание артефакта (файл для агента).
+    pub async fn create_artifact(
+        &self,
+        title: &str,
+        description: &str,
+        content: &str,
+        mime_type: &str,
+    ) -> Result<protocol::Artifact, ServerApiError> {
+        let body = serde_json::json!({
+            "title": title,
+            "description": description,
+            "content": content,
+            "mime_type": mime_type,
+        });
+        self.entity("POST", "/v1/desktop/artifacts", Some(&body), &["artifact"])
+            .await
+    }
+
     /// `POST /v1/desktop/artifacts/{id}/review`.
     pub async fn review_artifact(
         &self,
@@ -893,6 +911,7 @@ mod tests {
         let cmd = protocol::api::CreateTaskCommand {
             text: "Из сервера".into(),
             title: None,
+            description: None,
             project_id: None,
             due_at: None,
             scheduled_at: None,
@@ -918,6 +937,7 @@ mod tests {
         let cmd = protocol::api::CreateTaskCommand {
             text: "x".into(),
             title: None,
+            description: None,
             project_id: None,
             due_at: None,
             scheduled_at: None,
