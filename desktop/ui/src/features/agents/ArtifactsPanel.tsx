@@ -5,11 +5,11 @@
 
 import { useMemo, useState } from "react";
 
-import type { Artifact, ArtifactReviewCommand } from "../../api/types";
+import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Select, Spinner, cx, formatTime } from "../../design";
 import { diffLines, diffStats, type DiffRow } from "./artifactDiff";
 import { versionContent } from "./api";
-import { ArtifactBody, useFullArtifact } from "./ArtifactPreview";
+import { ArtifactBody, previewKind, useFullArtifact } from "./ArtifactPreview";
 import { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
 import { useLocale } from "../../i18n";
 
@@ -45,9 +45,11 @@ export interface ArtifactsPanelProps {
     action: ArtifactReviewCommand["action"],
     comment: string,
   ) => void;
+  /** Правка тела: true — сохранено (approved открывает новую редакцию). */
+  onEdit: (cmd: UpdateArtifactCommand) => Promise<boolean>;
 }
 
-export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEdit }: ArtifactsPanelProps) {
   const { t } = useLocale();
   const [leftVersion, setLeftVersion] = useState<string>("");
   const [rightVersion, setRightVersion] = useState<string>("");
@@ -55,24 +57,39 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
   const [reviewComment, setReviewComment] = useState("");
   const [comment, setComment] = useState("");
   const [comments, setComments] = useState<Record<string, Comment[]>>({});
+  const [editing, setEditing] = useState(false);
+  const [draftText, setDraftText] = useState("");
+  const [editError, setEditError] = useState<string | undefined>();
 
   const artifact = artifacts.find((a) => a.id === selectedId) ?? artifacts[0];
-  const versions = artifact?.versions ?? [];
+  const { artifact: loaded, loading: contentLoading } = useFullArtifact(artifact);
+  const view = loaded ?? artifact;
+  const versions = view?.versions ?? [];
   const versionOptions = versions.map((v) => ({
     value: v.id,
-    label: `v${v.version} — ${formatTime(new Date(v.created_at))}`,
+    label: `v${v.version}${v.status === "draft" ? ` (${t("agents.versionDraft")})` : ""} — ${formatTime(new Date(v.created_at))}`,
   }));
   const left = leftVersion || versions[versions.length - 2]?.id || "";
-  const right = rightVersion || artifact?.current_version || "";
+  const right = rightVersion || view?.current_version || "";
 
   const rows = useMemo(() => {
-    if (!artifact || !compare) return [];
-    return diffLines(versionContent(artifact, left), versionContent(artifact, right));
-  }, [artifact, compare, left, right]);
+    if (!view || !compare) return [];
+    return diffLines(versionContent(view, left), versionContent(view, right));
+  }, [view, compare, left, right]);
   const stats = diffStats(rows);
-  const { artifact: fullArtifact, loading: contentLoading } = useFullArtifact(artifact);
-  const viewingCurrent = Boolean(artifact && right === artifact.current_version);
-  const previewContent = viewingCurrent ? fullArtifact?.content : undefined;
+  const bodyText = view ? versionContent(view, right) : "";
+  const viewKind = view ? previewKind(view.mime_type, view.title).kind : "text";
+  const editable = viewKind === "markdown" || viewKind === "text";
+
+  const saveEdit = async () => {
+    if (!view) return;
+    const ok = await onEdit({ artifact_id: view.id, content: draftText });
+    if (ok) {
+      setEditing(false);
+    } else {
+      setEditError(t("agents.editFailed"));
+    }
+  };
 
   if (!artifact) {
     return <EmptyState title={t("agents.noArtifacts")} description={t("agents.noArtifactsDesc")} />;
@@ -131,6 +148,18 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
           title={t("agents.versions")}
           actions={
             <div className="chip-row">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!editable}
+                onClick={() => {
+                  setDraftText(view ? (view.content ?? versionContent(view, view.current_version)) : "");
+                  setEditError(undefined);
+                  setEditing(true);
+                }}
+              >
+                {t("agents.editArtifact")}
+              </Button>
               <Button size="sm" variant="secondary" onClick={() => setCompare(!compare)}>
                 {compare ? t("agents.hideCompare") : t("agents.compareVersions")}
               </Button>
@@ -151,7 +180,24 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
               onValueChange={setRightVersion}
             />
           </div>
-          {compare ? (
+          {editing ? (
+            <div className="artifact-editor">
+              <textarea
+                className="artifact-content artifact-editor__input"
+                value={draftText}
+                onChange={(event) => setDraftText(event.target.value)}
+              />
+              {editError !== undefined && <div className="error-banner">{editError}</div>}
+              <div className="chip-row">
+                <Button size="sm" variant="primary" disabled={draftText.trim() === ""} onClick={() => void saveEdit()}>
+                  {t("common.save")}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setEditing(false)}>
+                  {t("common.cancel")}
+                </Button>
+              </div>
+            </div>
+          ) : compare ? (
             <>
               <p className="muted">
                 {t("agents.diffStats", { added: stats.added, removed: stats.removed, unchanged: stats.unchanged })}
@@ -162,12 +208,12 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
                 <DiffView rows={rows} />
               )}
             </>
-          ) : viewingCurrent && contentLoading ? (
+          ) : contentLoading ? (
             <Spinner label={t("agents.loading")} />
-          ) : previewContent ? (
-            <ArtifactBody artifact={artifact} content={previewContent} />
+          ) : bodyText !== "" ? (
+            <ArtifactBody artifact={view} content={bodyText} />
           ) : (
-            <pre className="artifact-content">{versionContent(artifact, right)}</pre>
+            <EmptyState compact title={t("agents.previewEmpty")} />
           )}
         </Card>
 

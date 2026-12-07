@@ -284,6 +284,10 @@ export interface ArtifactVersion {
   content_hash?: string;
   uri?: string;
   summary?: string;
+  /** Тело версии (для диффа и просмотра истории). */
+  content?: string;
+  /** Статус версии (draft / in_review / approved / rejected). */
+  status?: string;
   created_at: string;
 }
 
@@ -810,6 +814,14 @@ export interface ArtifactReviewCommand {
   version_id: ArtifactVersionId;
   action: "approve" | "reject" | "request_changes";
   comment?: string;
+}
+
+/** Правка артефакта: approved открывает новую редакцию (draft v+1). */
+export interface UpdateArtifactCommand {
+  artifact_id: ArtifactId;
+  title?: string;
+  description?: string;
+  content?: string;
 }
 
 export interface HITLDecisionCommand {

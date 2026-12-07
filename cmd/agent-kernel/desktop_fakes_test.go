@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -318,6 +319,57 @@ func (s *desktopTestStore) GetArtifactRange(_ context.Context, id string, offset
 		return workspace.Artifact{}, workspace.ErrNotFound
 	}
 	return *artifact, nil
+}
+
+// ---- правка артефактов (жизненный цикл редакций, упрощённый) ----
+
+var _ desktopArtifactEditor = (*desktopTestStore)(nil)
+
+func (s *desktopTestStore) SaveArtifactEdit(_ context.Context, artifact workspace.Artifact) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.artifacts[artifact.ID]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	if current.Status != workspace.ArtifactDraft && current.Status != workspace.ArtifactRejected {
+		return fmt.Errorf("%w: artifact is %s", workspace.ErrArtifactLocked, current.Status)
+	}
+	current.Title = artifact.Title
+	current.Description = artifact.Description
+	current.Content = artifact.Content
+	current.Status = workspace.ArtifactDraft
+	return nil
+}
+
+func (s *desktopTestStore) SaveArtifactNewVersion(_ context.Context, artifact workspace.Artifact) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.artifacts[artifact.ID]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	if current.Status != workspace.ArtifactApproved {
+		return fmt.Errorf("%w: artifact is %s", workspace.ErrArtifactLocked, current.Status)
+	}
+	// Упрощённо: ревизия — новая строка версии, живая approved остаётся.
+	s.versions[artifact.ID] = append([]workspace.ArtifactVersion{{
+		Version: current.Version + 1, Title: artifact.Title, Description: artifact.Description,
+		Content: artifact.Content, Status: workspace.ArtifactDraft, CreatedAt: time.Now().UTC(),
+	}}, s.versions[artifact.ID]...)
+	return nil
+}
+
+func (s *desktopTestStore) UpdateArtifactMeta(_ context.Context, artifact workspace.Artifact) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.artifacts[artifact.ID]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	current.Title = artifact.Title
+	current.Description = artifact.Description
+	return nil
 }
 
 func (s *desktopTestStore) ListArtifactVersions(_ context.Context, id string) ([]workspace.ArtifactVersion, error) {
@@ -746,6 +798,10 @@ func desktopGet(t *testing.T, server *desktopTestServer, token, path string) (in
 
 func desktopPost(t *testing.T, server *desktopTestServer, token, path, body string) (int, string) {
 	return desktopTestRequest(t, server, http.MethodPost, token, path, body)
+}
+
+func desktopPatch(t *testing.T, server *desktopTestServer, token, path, body string) (int, string) {
+	return desktopTestRequest(t, server, http.MethodPatch, token, path, body)
 }
 
 // desktopEventStub собирает событие журнала для фейк-журнала.

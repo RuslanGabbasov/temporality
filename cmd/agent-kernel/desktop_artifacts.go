@@ -141,6 +141,96 @@ func (d *desktopAPI) registerDesktopArtifactRoutes(mux *http.ServeMux, gate *con
 		writeJSON(w, http.StatusOK, map[string]any{"artifact": mapped})
 	})
 
+	// Редактирование артефакта (§6.4): черновик/отклонённый правится на месте,
+	// approved открывает новую редакцию (draft v+1), тело в ревью заблокировано.
+	// Мета-правка (заголовок/описание) не открывает редакцию ни в каком статусе.
+	mux.HandleFunc("PATCH /v1/desktop/artifacts/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		var body struct {
+			Title       *string `json:"title,omitempty"`
+			Description *string `json:"description,omitempty"`
+			Content     *string `json:"content,omitempty"`
+		}
+		if !decodeDesktopBody(w, req, &body) {
+			return
+		}
+		if body.Content == nil && body.Title == nil && body.Description == nil {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("nothing to update"))
+			return
+		}
+		if body.Title != nil && strings.TrimSpace(*body.Title) == "" {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("title must not be empty"))
+			return
+		}
+		ctx := req.Context()
+		artifact, err := d.store.GetArtifactRange(ctx, req.PathValue("id"), 0, 0)
+		if err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusNotFound, err)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !workspace.OrgVisible(artifact.OrgUnitID, desktopArtifactUnits(ctx)) {
+			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+			return
+		}
+		editor, ok := d.store.(desktopArtifactEditor)
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("artifact editing is not supported by the store"))
+			return
+		}
+		if body.Title != nil {
+			artifact.Title = strings.TrimSpace(*body.Title)
+		}
+		if body.Description != nil {
+			artifact.Description = *body.Description
+		}
+		newVersion := false
+		if body.Content != nil {
+			artifact.Content = *body.Content
+			if artifact.Status == workspace.ArtifactApproved {
+				newVersion = true
+				err = editor.SaveArtifactNewVersion(ctx, artifact)
+			} else {
+				err = editor.SaveArtifactEdit(ctx, artifact)
+			}
+		} else {
+			err = editor.UpdateArtifactMeta(ctx, artifact)
+		}
+		if err != nil {
+			writeError(w, artifactReviewErrorStatus(err), err)
+			return
+		}
+		_ = d.store.RecordAccessAudit(ctx, userID, "artifact.updated", "artifact", artifact.ID, map[string]any{
+			"title": artifact.Title, "new_version": newVersion,
+		})
+		d.emitDesktopEvent(ctx, userID, "artifact.updated", artifact.ID, map[string]any{
+			"artifact_id": artifact.ID, "new_version": newVersion, "actor": userID,
+		})
+		fresh, err := d.store.GetArtifactRange(ctx, artifact.ID, 0, 0)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		versions, err := d.store.ListArtifactVersions(ctx, artifact.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		mapped := desktopArtifactFrom(fresh, versions)
+		mapped.Content = fresh.Content
+		writeJSON(w, http.StatusOK, map[string]any{"artifact": mapped})
+	})
+
 	// Согласование артефакта (§6.4, §8.1): решение — оператор, только человек.
 	mux.HandleFunc("POST /v1/desktop/artifacts/{id}/review", func(w http.ResponseWriter, req *http.Request) {
 		if !gate.Allow(w, req, controlplane.RoleOperator) {
@@ -224,10 +314,25 @@ func desktopArtifactFrom(artifact workspace.Artifact, versions []workspace.Artif
 			Version:   version.Version,
 			Hash:      version.ContentHash,
 			Summary:   summary,
+			Content:   version.Content,
+			Status:    version.Status,
 			CreatedAt: version.CreatedAt,
 		})
+		// Открытая ревизия (draft/in_review/rejected) — решение ещё не принято.
+		if out.ReviewState == "approved" && desktopVersionNeedsReview(version.Status) {
+			out.ReviewState = "pending"
+		}
 	}
 	return out
+}
+
+// desktopVersionNeedsReview — версия ждёт решения (черновик ревизии).
+func desktopVersionNeedsReview(status string) bool {
+	switch status {
+	case workspace.ArtifactDraft, workspace.ArtifactInReview, workspace.ArtifactRejected:
+		return true
+	}
+	return false
 }
 
 // desktopArtifactVersionID — идентификатор версии в форме протокола ("v3").
@@ -439,7 +544,15 @@ func desktopArtifactActionState(action string) string {
 // desktopArtifactCreateStore — создание артефактов; *workspace.Store его
 // предоставляет. Без него команда отвечает честной ошибкой.
 type desktopArtifactCreateStore interface {
-	CreateArtifact(ctx context.Context, artifact *workspace.Artifact) error
+	CreateArtifact(context.Context, *workspace.Artifact) error
+}
+
+// desktopArtifactEditor — правка артефактов (жизненный цикл редакций
+// workspace: правка тела и мета-правки).
+type desktopArtifactEditor interface {
+	SaveArtifactEdit(ctx context.Context, artifact workspace.Artifact) error
+	SaveArtifactNewVersion(ctx context.Context, artifact workspace.Artifact) error
+	UpdateArtifactMeta(ctx context.Context, artifact workspace.Artifact) error
 }
 
 // registerDesktopArtifactCreateRoute: POST /v1/desktop/artifacts — создание

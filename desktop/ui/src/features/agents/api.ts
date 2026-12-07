@@ -14,6 +14,7 @@ import type {
   ArtifactReviewState,
   DialogMessage,
   SendMessageCommand,
+  UpdateArtifactCommand,
 } from "../../api/types";
 import { demoArtifacts } from "./fixtures";
 import { t } from "../../i18n";
@@ -112,7 +113,22 @@ export async function reviewArtifact(cmd: ArtifactReviewCommand): Promise<Artifa
   }
 }
 
-/** Текст версии артефакта для просмотра и сравнения (summary до появления content API). */
+/** Правка артефакта (§6.4): черновик на месте, approved → новая редакция. */
+export async function updateArtifact(cmd: UpdateArtifactCommand): Promise<Artifact | null> {
+  try {
+    return (await getDesktopClient().invoke<Artifact>("update_artifact", { cmd })) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Текст версии для просмотра и сравнения: реальное тело (content), для
+ * текущей версии — тело артефакта, иначе summary (старые данные без content).
+ */
 export function versionContent(artifact: Artifact, versionId: string): string {
-  return (artifact.versions ?? []).find((v) => v.id === versionId)?.summary ?? "";
+  const version = (artifact.versions ?? []).find((v) => v.id === versionId);
+  if (version?.content !== undefined) return version.content;
+  if (versionId === artifact.current_version && artifact.content !== undefined) return artifact.content;
+  return version?.summary ?? "";
 }

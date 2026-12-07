@@ -282,6 +282,9 @@ type desktopArtifactVersion struct {
 	Version   int       `json:"version"`
 	Hash      string    `json:"content_hash,omitempty"`
 	Summary   string    `json:"summary,omitempty"`
+	// Content — тело версии (для диффа и просмотра истории).
+	Content   string    `json:"content,omitempty"`
+	Status    string    `json:"status,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 

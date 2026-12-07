@@ -63,6 +63,12 @@ pub struct ArtifactVersion {
     pub uri: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// Тело версии (для диффа и просмотра истории).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    /// Статус версии (draft / in_review / approved / rejected).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 

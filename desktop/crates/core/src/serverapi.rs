@@ -468,6 +468,17 @@ impl ServerApiClient {
             .await
     }
 
+    /// `PATCH /v1/desktop/artifacts/{id}` — правка (approved → новая редакция).
+    pub async fn update_artifact(
+        &self,
+        cmd: &protocol::api::UpdateArtifactCommand,
+    ) -> Result<protocol::Artifact, ServerApiError> {
+        let body = to_value(cmd)?;
+        let path = format!("/v1/desktop/artifacts/{}", cmd.artifact_id.as_str());
+        self.entity_fallback("PATCH", &path, Some(&body), &["artifact"], "artifacts.update")
+            .await
+    }
+
     // -- HITL ---------------------------------------------------------------
 
     /// `GET /v1/desktop/hitl`.
@@ -716,6 +727,10 @@ fn route_mutation(operation: &str, payload: &Value) -> Option<(String, String)> 
         "artifacts.review" | "review_artifact" => Some((
             "POST".into(),
             format!("/v1/desktop/artifacts/{}/review", id("artifact_id")?),
+        )),
+        "artifacts.update" | "update_artifact" => Some((
+            "PATCH".into(),
+            format!("/v1/desktop/artifacts/{}", id("artifact_id")?),
         )),
         "nodes.register" => Some(("POST".into(), "/v1/desktop/nodes".into())),
         "results.submit" => Some((

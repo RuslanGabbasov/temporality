@@ -15,7 +15,7 @@ use chrono::Duration;
 #[cfg(test)]
 use serde_json::json;
 
-use protocol::api::{ArtifactReviewCommand, SendMessageCommand};
+use protocol::api::{ArtifactReviewCommand, SendMessageCommand, UpdateArtifactCommand};
 use protocol::entities::agent::{AgentActivity, DialogMessage};
 #[cfg(test)]
 use protocol::entities::agent::AgentStatus;
@@ -144,6 +144,8 @@ fn seed() -> AgentStore {
                     content_hash: None,
                     uri: None,
                     summary: Some("# Сводка\nЧерновик без пунктов действий.".to_string()),
+                    content: Some("# Сводка\nЧерновик без пунктов действий.".to_string()),
+                    status: Some("approved".to_string()),
                     created_at: now - Duration::hours(1),
                 },
                 ArtifactVersion {
@@ -155,6 +157,11 @@ fn seed() -> AgentStore {
                         "# Сводка\nПункты действия:\n- подготовить бюджет\n- назначить ревью"
                             .to_string(),
                     ),
+                    content: Some(
+                        "# Сводка\nПункты действия:\n- подготовить бюджет\n- назначить ревью"
+                            .to_string(),
+                    ),
+                    status: Some("draft".to_string()),
                     created_at: now - Duration::minutes(30),
                 },
             ],
@@ -356,6 +363,43 @@ async fn review_artifact_local(cmd: ArtifactReviewCommand) -> Result<Artifact, S
 }
 
 #[tauri::command]
+pub async fn update_artifact(state: State<'_, AppState>, cmd: UpdateArtifactCommand) -> Result<Artifact, String> {
+    update_artifact_via(&state, cmd).await
+}
+
+pub async fn update_artifact_via(app: &AppState, cmd: UpdateArtifactCommand) -> Result<Artifact, String> {
+    if let Some(api) = server::api(app) {
+        match api.update_artifact(&cmd).await {
+            Ok(artifact) => return Ok(artifact),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    let entity_id = cmd.artifact_id.as_str().to_string();
+                    server::enqueue(app, "artifacts.update", "artifact", entity_id, server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    update_artifact_local(cmd).await
+}
+
+async fn update_artifact_local(cmd: UpdateArtifactCommand) -> Result<Artifact, String> {
+    let mut store = store().lock().map_err(|e| e.to_string())?;
+    let artifact = store
+        .artifacts
+        .get_mut(&cmd.artifact_id)
+        .ok_or_else(|| format!("artifact not found: {}", cmd.artifact_id))?;
+    if let Some(title) = cmd.title {
+        artifact.title = title;
+    }
+    if let Some(content) = cmd.content {
+        artifact.content = Some(content);
+    }
+    Ok(artifact.clone())
+}
+
+#[tauri::command]
 pub async fn get_artifact(state: State<'_, AppState>, artifact_id: String) -> Result<Artifact, String> {
     get_artifact_via(&state, &artifact_id).await
 }
@@ -468,6 +512,41 @@ mod tests {
     }
 
     #[test]
+    fn update_artifact_applies_content() {
+        // Отдельный артефакт: тесты делят один статик-стор, seed не трогаем.
+        {
+            let mut store = store().lock().unwrap();
+            store.artifacts.insert(
+                ArtifactId::new("art-edit"),
+                Artifact {
+                    id: ArtifactId::new("art-edit"),
+                    kind: ArtifactKind::Document,
+                    title: "Правимый".to_string(),
+                    mime_type: Some("text/markdown".to_string()),
+                    content: Some("# Старое".to_string()),
+                    size_bytes: Some(8),
+                    created_at: Utc::now(),
+                    created_by: None,
+                    current_version: ArtifactVersionId::new("v1"),
+                    versions: vec![],
+                    agent_task_id: None,
+                    task_id: None,
+                    workspace_id: None,
+                    review_state: ArtifactReviewState::Pending,
+                },
+            );
+        }
+        let cmd = UpdateArtifactCommand {
+            artifact_id: ArtifactId::new("art-edit"),
+            title: None,
+            description: None,
+            content: Some("# Правка".to_string()),
+        };
+        let updated = block_on(update_artifact_via(&app_state(), cmd)).unwrap();
+        assert_eq!(updated.content.as_deref(), Some("# Правка"));
+    }
+
+    #[test]
     fn seeded_task_lists_are_non_empty() {
         assert!(!block_on(list_agent_tasks_via(&app_state())).unwrap().is_empty());
         assert!(!block_on(list_agent_activity_via(&app_state())).unwrap().is_empty());
@@ -523,6 +602,8 @@ pub async fn upload_chat_attachment(
             content_hash: None,
             uri: None,
             summary: None,
+            content: None,
+            status: None,
             created_at: now,
         }],
         agent_task_id: None,

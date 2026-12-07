@@ -11,6 +11,7 @@ import type {
   AgentTask,
   Artifact,
   ArtifactReviewCommand,
+  UpdateArtifactCommand,
 } from "../../api/types";
 import { Spinner, Tabs, TabPanel, EmptyState } from "../../design";
 import { useLocale } from "../../i18n";
@@ -18,7 +19,7 @@ import { AgentActivityPanel } from "./AgentActivityPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { DialogWorkspace } from "./DialogWorkspace";
-import { applyReview, loadActivity, loadAgentTasks, loadAgents, loadArtifacts, reviewArtifact } from "./api";
+import { applyReview, loadActivity, loadAgentTasks, loadAgents, loadArtifacts, reviewArtifact, updateArtifact } from "./api";
 import "./agents.css";
 
 type AgentsTab = "dialog" | "activity" | "artifacts";
@@ -76,6 +77,14 @@ export function AgentsScreen() {
 
   const openArtifact = useCallback((id: string) => {
     setPreviewArtifactId(id);
+  }, []);
+
+  // Правка артефакта: черновик на месте, approved → новая редакция (draft v+1).
+  const handleArtifactEdit = useCallback(async (cmd: UpdateArtifactCommand): Promise<boolean> => {
+    const updated = await updateArtifact(cmd);
+    if (updated === null) return false;
+    setArtifacts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    return true;
   }, []);
 
   // Новый диалог: черновой поток до первого сообщения; после отправки сервер
@@ -169,11 +178,16 @@ export function AgentsScreen() {
               selectedId={selectedArtifactId}
               onSelect={setSelectedArtifactId}
               onReview={handleReview}
+              onEdit={handleArtifactEdit}
             />
           </TabPanel>
         </>
       )}
-      <ArtifactPreview artifact={previewArtifact} onClose={() => setPreviewArtifactId(undefined)} />
+      <ArtifactPreview
+        artifact={previewArtifact}
+        onClose={() => setPreviewArtifactId(undefined)}
+        onReview={handleReview}
+      />
     </div>
   );
 }

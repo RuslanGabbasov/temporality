@@ -6,8 +6,8 @@
 
 import { useEffect, useState } from "react";
 
-import type { Artifact } from "../../api/types";
-import { Badge, Button, EmptyState, Markdown, Modal, Spinner, formatTime } from "../../design";
+import type { Artifact, ArtifactReviewCommand } from "../../api/types";
+import { Badge, Button, EmptyState, Input, Markdown, Modal, Spinner, formatTime } from "../../design";
 import { loadArtifact } from "./api";
 import { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
 import { useLocale } from "../../i18n";
@@ -92,12 +92,25 @@ export function useFullArtifact(
     };
   }, [id, embedded]);
 
+  const resolved = loaded && loaded.id === id ? loaded.full : null;
   if (!artifact) {
     return { artifact: null, loading: false };
   }
-  const resolved = loaded && loaded.id === id ? loaded.full : null;
+  if (resolved === null) {
+    return {
+      artifact,
+      loading: embedded === undefined && (loaded === null || loaded.id !== id),
+    };
+  }
+  // Полезная нагрузка (контент, версии) — из загрузки, состояние (решение по
+  // ревью, заголовок) — из списка: список обновляется сразу после действий.
   return {
-    artifact: resolved ? { ...artifact, ...resolved } : artifact,
+    artifact: {
+      ...resolved,
+      ...artifact,
+      content: artifact.content ?? resolved.content,
+      versions: artifact.versions.length > 0 ? artifact.versions : resolved.versions,
+    },
     loading: embedded === undefined && (loaded === null || loaded.id !== id),
   };
 }
@@ -106,12 +119,15 @@ export interface ArtifactPreviewProps {
   /** Известный артефакт (чип сообщения); контент дозагружается по id. */
   artifact: Artifact | null;
   onClose: () => void;
+  /** Решение по текущей версии (согласование есть и в ArtifactsPanel). */
+  onReview?: (artifact: Artifact, action: ArtifactReviewCommand["action"], comment: string) => void;
 }
 
-export function ArtifactPreview({ artifact, onClose }: ArtifactPreviewProps) {
+export function ArtifactPreview({ artifact, onClose, onReview }: ArtifactPreviewProps) {
   const { t } = useLocale();
   const { artifact: full, loading } = useFullArtifact(artifact);
   const [copied, setCopied] = useState(false);
+  const [reviewComment, setReviewComment] = useState("");
 
   useEffect(() => {
     if (!copied) return;
@@ -159,6 +175,47 @@ export function ArtifactPreview({ artifact, onClose }: ArtifactPreviewProps) {
             <ArtifactBody artifact={full} content={content} />
           ) : (
             <EmptyState compact title={t("agents.previewEmpty")} />
+          )}
+          {onReview && (
+            <div className="artifact-preview__review">
+              <Input
+                value={reviewComment}
+                onValueChange={setReviewComment}
+                placeholder={t("agents.reviewCommentPlaceholder")}
+              />
+              <div className="chip-row">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    onReview(full, "approve", reviewComment.trim());
+                    setReviewComment("");
+                  }}
+                >
+                  {t("agents.approve")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    onReview(full, "reject", reviewComment.trim());
+                    setReviewComment("");
+                  }}
+                >
+                  {t("agents.reject")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    onReview(full, "request_changes", reviewComment.trim());
+                    setReviewComment("");
+                  }}
+                >
+                  {t("agents.requestChanges")}
+                </Button>
+              </div>
+            </div>
           )}
         </>
       )}

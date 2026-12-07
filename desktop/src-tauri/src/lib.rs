@@ -73,6 +73,7 @@ pub fn run() {
             commands::agents::list_agent_activity,
             commands::agents::review_artifact,
             commands::agents::get_artifact,
+            commands::agents::update_artifact,
             commands::agents::upload_chat_attachment,
             // hitl (S4)
             commands::hitl::list_hitl_requests,

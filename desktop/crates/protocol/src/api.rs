@@ -158,6 +158,19 @@ pub struct ArtifactReviewCommand {
     pub comment: Option<String>,
 }
 
+/// Правка артефакта (§6.4): черновик правится на месте, approved открывает
+/// новую редакцию (draft v+1); мета-правка без content редакцию не открывает.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateArtifactCommand {
+    pub artifact_id: ArtifactId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+
 /// Решение HITL (§8.4).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HITLDecisionCommand {

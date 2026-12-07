@@ -394,6 +394,28 @@
   text-align: center;
 }
 
+.artifact-preview__review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.artifact-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.artifact-editor__input {
+  width: 100%;
+  min-height: 280px;
+  border: 1px solid var(--color-border);
+  resize: vertical;
+}
+
 .artifact-preview__image img {
   max-width: 100%;
   max-height: 60vh;

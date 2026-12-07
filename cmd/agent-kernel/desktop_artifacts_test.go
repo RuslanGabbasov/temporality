@@ -121,6 +121,74 @@ func TestDesktopArtifactGetWithVersions(t *testing.T) {
 	require.Equal(t, 404, status, body)
 }
 
+func TestDesktopArtifactEditDraft(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedArtifacts(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	// Черновик правится на месте, новые версии не появляются.
+	status, body := desktopPatch(t, server, "alicetoken", "/v1/desktop/artifacts/art-1",
+		`{"content":"# Новая версия отчёта"}`)
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		Artifact desktopArtifact `json:"artifact"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Equal(t, "# Новая версия отчёта", payload.Artifact.Content)
+	require.Len(t, payload.Artifact.Versions, 2, "правка черновика не открывает редакцию")
+
+	// Валидация: пустой заголовок и пустая команда.
+	status, _ = desktopPatch(t, server, "alicetoken", "/v1/desktop/artifacts/art-1", `{"title":"  "}`)
+	require.Equal(t, 422, status)
+	status, _ = desktopPatch(t, server, "alicetoken", "/v1/desktop/artifacts/art-1", `{}`)
+	require.Equal(t, 422, status)
+}
+
+func TestDesktopArtifactEditApprovedOpensRevision(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedArtifacts(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	// Правка approved → новая редакция (draft v+1), живая версия остаётся.
+	status, body := desktopPatch(t, server, "alicetoken", "/v1/desktop/artifacts/art-2",
+		`{"content":"# Ревизия справочника"}`)
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		Artifact desktopArtifact `json:"artifact"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Len(t, payload.Artifact.Versions, 1)
+	require.Equal(t, 2, payload.Artifact.Versions[0].Version)
+	require.Equal(t, "draft", payload.Artifact.Versions[0].Status)
+	require.Equal(t, "# Ревизия справочника", payload.Artifact.Versions[0].Content)
+	require.Equal(t, "pending", payload.Artifact.ReviewState, "открытая ревизия ждёт решения")
+}
+
+func TestDesktopArtifactEditMetaAndLocks(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedArtifacts(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	// Мета-правка не открывает редакцию ни в каком статусе.
+	status, body := desktopPatch(t, server, "alicetoken", "/v1/desktop/artifacts/art-2",
+		`{"title":"Справочник v2"}`)
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		Artifact desktopArtifact `json:"artifact"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Equal(t, "Справочник v2", payload.Artifact.Title)
+	require.Empty(t, payload.Artifact.Versions)
+	require.Equal(t, "approved", payload.Artifact.ReviewState)
+
+	// В ревью тело заблокировано (409), как и в web-версии.
+	status, _ = desktopPatch(t, server, "alicetoken", "/v1/desktop/artifacts/art-3", `{"content":"x"}`)
+	require.Equal(t, 409, status)
+
+	status, _ = desktopPatch(t, server, "alicetoken", "/v1/desktop/artifacts/nope", `{"content":"x"}`)
+	require.Equal(t, 404, status)
+}
+
 func TestDesktopArtifactReviewApprove(t *testing.T) {
 	store := newDesktopTestStore()
 	desktopSeedArtifacts(t, store)
