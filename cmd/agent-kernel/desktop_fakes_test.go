@@ -94,6 +94,17 @@ func (s *desktopTestStore) ListUsers(_ context.Context) ([]workspace.User, error
 	return out, nil
 }
 
+func (s *desktopTestStore) ListAgentsVisible(_ context.Context, _ []string) ([]workspace.Agent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]workspace.Agent, 0, len(s.agents))
+	for _, agent := range s.agents {
+		out = append(out, agent)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
 // ---- work-задачи ----
 
 func (s *desktopTestStore) ListWorkTasks(_ context.Context, f workspace.WorkTaskFilter) ([]workspace.WorkTask, error) {

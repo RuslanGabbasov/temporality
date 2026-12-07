@@ -108,6 +108,9 @@ func TestDesktopAgentTasksList(t *testing.T) {
 func TestDesktopAgentsCatalog(t *testing.T) {
 	store := newDesktopTestStore()
 	desktopSeedAgents(t, store)
+	// Агенты реестра без единого запуска — тоже в каталоге выбора.
+	store.agents["agent-4"] = workspace.Agent{ID: "agent-4", Name: "Ночной аналитик", Model: "mimo-v2"}
+	store.agents["agent-5"] = workspace.Agent{ID: "agent-5", Name: "QA-агент"}
 	store.human["ask-1"] = workspace.HumanRequest{
 		ID: "ask-1", RunID: "run-2", AgentID: "agent-2", Question: "жду ответа",
 		Status: workspace.HumanStatusPending, ResolvedUser: "alice",
@@ -126,7 +129,7 @@ func TestDesktopAgentsCatalog(t *testing.T) {
 	for _, agent := range payload.Agents {
 		byID[agent.ID] = agent
 	}
-	require.Len(t, byID, 3)
+	require.Len(t, byID, 5, "каталог = активность + весь реестр агентов")
 
 	require.Equal(t, "Research Agent", byID["agent-1"].Name)
 	require.Equal(t, "mimo-v2", byID["agent-1"].Model)
@@ -135,6 +138,9 @@ func TestDesktopAgentsCatalog(t *testing.T) {
 	require.Equal(t, "agent-3", byID["agent-3"].ID)
 	require.Equal(t, "agent-3", byID["agent-3"].Name, "без каталога имя = id")
 	require.Equal(t, "running", byID["agent-3"].Status, "делегирование в работе")
+	require.Equal(t, "Ночной аналитик", byID["agent-4"].Name, "агент без запусков берёт имя из реестра")
+	require.Equal(t, "idle", byID["agent-4"].Status)
+	require.Equal(t, "QA-агент", byID["agent-5"].Name)
 }
 
 func TestDesktopAgentActivityFromJournal(t *testing.T) {

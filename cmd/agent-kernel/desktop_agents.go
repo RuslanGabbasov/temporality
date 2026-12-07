@@ -46,6 +46,12 @@ type desktopAgentDirectory interface {
 	GetAgent(ctx context.Context, id string) (workspace.Agent, error)
 }
 
+// desktopAgentCatalog — полный реестр агентов (в отличие от активности:
+// агенты без запусков тоже должны быть в каталоге выбора).
+type desktopAgentCatalog interface {
+	ListAgentsVisible(ctx context.Context, units []string) ([]workspace.Agent, error)
+}
+
 // desktopDialogEventTypes — события журнала, из которых складывается диалог.
 var desktopDialogEventTypes = []string{
 	"run.user_note", "agent.message", "agent.summary",
@@ -486,6 +492,23 @@ func (d *desktopAPI) collectAgents(ctx context.Context, userID string) ([]deskto
 			add(task.Delegation.AgentID)
 			if task.Status == workspace.WorkStatusInProgress {
 				running[task.Delegation.AgentID] = true
+			}
+		}
+	}
+
+	// Полный каталог: реестр агентов дополняет активность — агенты без
+	// запусков тоже доступны (выбор агента для нового диалога/делегирования).
+	// Активные (по свежести) остаются первыми, остальные — по имени.
+	if catalog, ok := d.store.(desktopAgentCatalog); ok {
+		if registry, err := catalog.ListAgentsVisible(ctx, desktopArtifactUnits(ctx)); err == nil {
+			sort.SliceStable(registry, func(i, j int) bool {
+				if registry[i].Name != registry[j].Name {
+					return registry[i].Name < registry[j].Name
+				}
+				return registry[i].ID < registry[j].ID
+			})
+			for _, model := range registry {
+				add(model.ID)
 			}
 		}
 	}
