@@ -6,7 +6,6 @@
 
 import type { AgentTask, Goal, Task } from "../../api/types";
 import { Badge, Card, EmptyState, cx, formatDue, formatPercent } from "../../design";
-import { CURRENT_USER_ID } from "./fixtures";
 import {
   computeWorkspaceProgress,
   roleInWorkspace,
@@ -35,11 +34,19 @@ export interface MyWorkspacesProps {
   bundles: WorkspaceBundle[];
   tasks: Task[];
   goals: Goal[];
+  currentUserId: string;
   selectedId?: string;
   onSelect: (id: string) => void;
 }
 
-export function MyWorkspaces({ bundles, tasks, goals, selectedId, onSelect }: MyWorkspacesProps) {
+export function MyWorkspaces({
+  bundles,
+  tasks,
+  goals,
+  currentUserId,
+  selectedId,
+  onSelect,
+}: MyWorkspacesProps) {
   return (
     <div className="workspace-split">
       <aside className="workspace-list">
@@ -47,7 +54,7 @@ export function MyWorkspaces({ bundles, tasks, goals, selectedId, onSelect }: My
           const workspaceTasks = tasks.filter((t) => t.workspace_ids.includes(bundle.workspace.id));
           const workspaceGoals = goals.filter((g) => g.workspace_id === bundle.workspace.id);
           const progress = computeWorkspaceProgress(bundle.workspace, workspaceTasks, workspaceGoals);
-          const role = roleInWorkspace(bundle.workspace, CURRENT_USER_ID);
+          const role = roleInWorkspace(bundle.workspace, currentUserId);
           return (
             <Card
               key={bundle.workspace.id}
@@ -76,6 +83,7 @@ export function MyWorkspaces({ bundles, tasks, goals, selectedId, onSelect }: My
         bundle={bundles.find((b) => b.workspace.id === selectedId) ?? bundles[0]}
         tasks={tasks}
         goals={goals}
+        currentUserId={currentUserId}
       />
     </div>
   );
@@ -86,9 +94,16 @@ export interface WorkspaceDetailProps {
   tasks: Task[];
   goals: Goal[];
   agentTasks?: AgentTask[];
+  currentUserId: string;
 }
 
-export function WorkspaceDetail({ bundle, tasks, goals, agentTasks = [] }: WorkspaceDetailProps) {
+export function WorkspaceDetail({
+  bundle,
+  tasks,
+  goals,
+  agentTasks = [],
+  currentUserId,
+}: WorkspaceDetailProps) {
   if (!bundle) {
     return <EmptyState title="Workspace не выбран" description="Выберите workspace слева." />;
   }
@@ -107,7 +122,7 @@ export function WorkspaceDetail({ bundle, tasks, goals, agentTasks = [] }: Works
       <header>
         <h2>{workspace.name}</h2>
         <div className="chip-row">
-          <Badge tone="accent">{ROLE_TITLES[roleInWorkspace(workspace, CURRENT_USER_ID) ?? "member"]}</Badge>
+          <Badge tone="accent">{ROLE_TITLES[roleInWorkspace(workspace, currentUserId) ?? "member"]}</Badge>
           <Badge tone="neutral">участников: {workspace.members.length}</Badge>
           <Badge tone="neutral">агентов: {workspace.agent_ids.length}</Badge>
         </div>

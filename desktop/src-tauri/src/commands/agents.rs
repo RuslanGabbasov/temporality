@@ -37,11 +37,29 @@ impl AgentStore {
     }
 }
 
+#[cfg(test)]
 fn store() -> &'static Mutex<AgentStore> {
     static STORE: OnceLock<Mutex<AgentStore>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(seed()))
 }
 
+/// Прод-хранилище пустое: fallback без подключённого сервера не должен
+/// подмешивать демо-данные в интерфейс (§2.2 — источник истины сервер).
+#[cfg(not(test))]
+fn store() -> &'static Mutex<AgentStore> {
+    static STORE: OnceLock<Mutex<AgentStore>> = OnceLock::new();
+    STORE.get_or_init(|| {
+        Mutex::new(AgentStore {
+            agent_tasks: Vec::new(),
+            dialog: HashMap::new(),
+            activity: Vec::new(),
+            artifacts: HashMap::new(),
+            seq: 0,
+        })
+    })
+}
+
+#[cfg(test)]
 fn seed() -> AgentStore {
     let now = Utc::now();
     let agent_task = AgentTask {

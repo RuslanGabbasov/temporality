@@ -26,6 +26,7 @@ struct HitlStore {
     decisions: Vec<HITLDecision>,
 }
 
+#[cfg(test)]
 fn store() -> &'static Mutex<HitlStore> {
     static STORE: OnceLock<Mutex<HitlStore>> = OnceLock::new();
     STORE.get_or_init(|| {
@@ -36,6 +37,19 @@ fn store() -> &'static Mutex<HitlStore> {
     })
 }
 
+/// Прод-хранилище пустое: демо-запросы существуют только в тестах.
+#[cfg(not(test))]
+fn store() -> &'static Mutex<HitlStore> {
+    static STORE: OnceLock<Mutex<HitlStore>> = OnceLock::new();
+    STORE.get_or_init(|| {
+        Mutex::new(HitlStore {
+            requests: Vec::new(),
+            decisions: Vec::new(),
+        })
+    })
+}
+
+#[cfg(test)]
 fn seed_requests() -> Vec<HITLRequestWithContext> {
     let now = Utc::now();
     vec![

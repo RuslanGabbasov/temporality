@@ -1,11 +1,11 @@
 /**
- * Шлюз Team OS к Rust Core (§11.3). Задачи и задачи агентов берутся из штатных
- * команд транспорта; workspace/цели/активность — из демо-данных, пока State Sync
- * (S1) не предоставит серверные команды (источник истины — сервер, §2.2 ТЗ).
+ * Шлюз Team OS к Rust Core (§11.3). Источник истины — сервер (§2.2 ТЗ):
+ * в десктоп-приложении отдаются только реальные данные. Демо-фикстуры
+ * существуют исключительно для разработки UI в браузере (mock-режим).
  */
 
-import { getDesktopClient } from "../../api/client";
-import type { ActivityEntry, AgentTask, Goal, Task } from "../../api/types";
+import { getDesktopClient, isMockMode } from "../../api/client";
+import type { ActivityEntry, AgentTask, Goal, Task, Workspace } from "../../api/types";
 import {
   CURRENT_USER_ID,
   demoActivity,
@@ -24,25 +24,54 @@ function mergeById<T extends { id: string }>(demo: T[], live: T[]): T[] {
 /** Полные данные Team OS для экрана. */
 export async function loadTeamData(): Promise<TeamData> {
   const client = getDesktopClient();
-  const [liveTasks, liveAgentTasks] = await Promise.all([
+  const [liveTasks, liveAgentTasks, liveWorkspaces, liveGoals] = await Promise.all([
     client.invoke<Task[]>("list_tasks").catch(() => [] as Task[]),
     client.invoke<AgentTask[]>("list_agent_tasks").catch(() => [] as AgentTask[]),
+    client.invoke<Workspace[]>("list_workspaces").catch(() => [] as Workspace[]),
+    client.invoke<Goal[]>("list_goals").catch(() => [] as Goal[]),
   ]);
 
-  const bundles: WorkspaceBundle[] = demoBundles();
-  const goals: Goal[] = demoGoals();
-  const activity: ActivityEntry[] = demoActivity();
-  const tasks: Task[] = mergeById(demoTasks(), liveTasks);
-  const agentTasks: AgentTask[] = mergeById(demoAgentTasks(), liveAgentTasks);
+  if (isMockMode()) {
+    // Демо-данные — только браузерная разработка без сервера.
+    return {
+      bundles: demoBundles(),
+      goals: demoGoals(),
+      activity: demoActivity(),
+      tasks: mergeById(demoTasks(), liveTasks),
+      agentTasks: mergeById(demoAgentTasks(), liveAgentTasks),
+      currentUser: CURRENT_USER_ID,
+    };
+  }
 
-  return { bundles, goals, activity, tasks, agentTasks };
+  const bundles: WorkspaceBundle[] = liveWorkspaces.map((workspace) => ({
+    workspace,
+    stages: [],
+    decisions: [],
+    discussions: [],
+    dependencies: [],
+  }));
+  const auth = await client
+    .invoke<{ user_id?: string }>("get_server_auth")
+    .catch(() => null);
+  return {
+    bundles,
+    goals: liveGoals,
+    activity: [] as ActivityEntry[],
+    tasks: liveTasks,
+    agentTasks: liveAgentTasks,
+    currentUser: auth?.user_id ?? "",
+  };
 }
 
 /** Workspace пользователя с его ролью (§5.2). */
-export function myWorkspaces(bundles: WorkspaceBundle[]): WorkspaceBundle[] {
+export function myWorkspaces(bundles: WorkspaceBundle[], me: string): WorkspaceBundle[] {
+  if (!me) {
+    // Неизвестный пользователь (нет данных авторизации) — показываем все.
+    return bundles;
+  }
   return bundles.filter((bundle) =>
     bundle.workspace.members.some(
-      (member) => member.person_id === CURRENT_USER_ID && member.role !== "observer",
+      (member) => member.person_id === me && member.role !== "observer",
     ),
   );
 }

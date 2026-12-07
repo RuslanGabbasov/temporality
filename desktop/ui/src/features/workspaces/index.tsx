@@ -41,6 +41,7 @@ export function WorkspacesScreen() {
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [selectedId, setSelectedId] = useState<string | undefined>();
+  const [me, setMe] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
 
@@ -53,6 +54,7 @@ export function WorkspacesScreen() {
         setGoals(data.goals);
         setTasks(data.tasks);
         setAgentTasks(data.agentTasks);
+        setMe(data.currentUser);
         setActivity(data.activity);
         setArtifacts(loadedArtifacts);
         setSelectedId((prev) => prev ?? data.bundles[0]?.workspace.id);
@@ -68,7 +70,7 @@ export function WorkspacesScreen() {
     };
   }, []);
 
-  const mine = myWorkspaces(bundles);
+  const mine = myWorkspaces(bundles, me);
 
   return (
     <div className="screen workspaces-screen">
@@ -100,6 +102,7 @@ export function WorkspacesScreen() {
               bundles={mine}
               tasks={tasks}
               goals={goals}
+              currentUserId={me}
               selectedId={selectedId}
               onSelect={setSelectedId}
             />

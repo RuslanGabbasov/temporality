@@ -4,7 +4,7 @@
  * локальный фолбэк, чтобы экраны оставались рабочими до подключения сервера.
  */
 
-import { getDesktopClient } from "../../api/client";
+import { getDesktopClient, isMockMode } from "../../api/client";
 import type {
   AgentActivity,
   AgentTask,
@@ -31,13 +31,13 @@ export async function loadActivity(): Promise<AgentActivity[]> {
   return getDesktopClient().invoke<AgentActivity[]>("list_agent_activity");
 }
 
-/** Список артефактов; при недоступности команды — демо-данные. */
+/** Список артефактов; демо-фикстуры — только в mock-режиме разработки. */
 export async function loadArtifacts(): Promise<Artifact[]> {
   try {
     const artifacts = await getDesktopClient().invoke<Artifact[]>("list_artifacts");
-    return artifacts.length > 0 ? artifacts : demoArtifacts();
+    return artifacts.length === 0 && isMockMode() ? demoArtifacts() : artifacts;
   } catch {
-    return demoArtifacts();
+    return isMockMode() ? demoArtifacts() : [];
   }
 }
 

@@ -3,7 +3,7 @@
  * Недоступные команды (dev/mock-режим) не блокируют UI — применяется локальный фолбэк.
  */
 
-import { getDesktopClient } from "../../api/client";
+import { getDesktopClient, isMockMode } from "../../api/client";
 import type {
   Artifact,
   ArtifactReviewCommand,
@@ -31,8 +31,8 @@ export async function loadWaitingData(): Promise<WaitingSourceData> {
       .catch(() => [] as HitlItem[]),
     client
       .invoke<Artifact[]>("list_artifacts")
-      .then((list) => (list.length > 0 ? list : demoArtifacts()))
-      .catch(() => demoArtifacts()),
+      .then((list) => (list.length === 0 && isMockMode() ? demoArtifacts() : list))
+      .catch(() => (isMockMode() ? demoArtifacts() : [])),
     client.invoke<Task[]>("list_tasks").catch(() => [] as Task[]),
     client.invoke<Notification[]>("list_notifications").catch(() => [] as Notification[]),
   ]);

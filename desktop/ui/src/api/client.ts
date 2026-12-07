@@ -85,3 +85,12 @@ export function getDesktopClient(): DesktopClient {
 export function setDesktopClient(client: DesktopClient | null): void {
   cached = client;
 }
+
+/**
+ * Демо-данные (фикстуры экранов) допустимы только в mock-режиме — браузерная
+ * разработка UI. В десктоп-приложении с сервером показываются только
+ * реальные данные (§2.2 — сервер источник истины).
+ */
+export function isMockMode(): boolean {
+  return getDesktopClient() instanceof MockDesktopClient;
+}

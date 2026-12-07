@@ -73,4 +73,6 @@ export interface TeamData {
   activity: ActivityEntry[];
   tasks: Task[];
   agentTasks: AgentTask[];
+  /** Текущий пользователь (реальный id с сервера; в mock-режиме — демо-id). */
+  currentUser: string;
 }
