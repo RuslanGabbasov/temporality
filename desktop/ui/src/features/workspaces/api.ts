@@ -5,7 +5,7 @@
  */
 
 import { getDesktopClient, isMockMode } from "../../api/client";
-import type { ActivityEntry, AgentTask, Goal, Task, Workspace } from "../../api/types";
+import type { ActivityEntry, AgentTask, CreateGoalCommand, Goal, Task, Workspace } from "../../api/types";
 import {
   CURRENT_USER_ID,
   demoActivity,
@@ -19,6 +19,15 @@ import type { TeamData, WorkspaceBundle } from "./types";
 function mergeById<T extends { id: string }>(demo: T[], live: T[]): T[] {
   const liveIds = new Set(live.map((item) => item.id));
   return [...demo.filter((item) => !liveIds.has(item.id)), ...live];
+}
+
+/** Создание цели (Goal ↔ Saga): сервер создаёт сагу проекта. */
+export async function createGoal(cmd: CreateGoalCommand): Promise<Goal | null> {
+  try {
+    return (await getDesktopClient().invoke<Goal>("create_goal", { cmd })) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Полные данные Team OS для экрана. */

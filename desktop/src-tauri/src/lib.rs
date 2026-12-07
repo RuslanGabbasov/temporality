@@ -53,6 +53,7 @@ pub fn run() {
             commands::tasks::list_agents,
             commands::tasks::list_workspaces,
             commands::tasks::list_goals,
+            commands::tasks::create_goal,
             commands::tasks::list_artifacts,
             // inbox (S2)
             commands::inbox::list_inbox,

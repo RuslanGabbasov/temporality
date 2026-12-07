@@ -171,6 +171,17 @@ pub struct UpdateArtifactCommand {
     pub content: Option<String>,
 }
 
+/// Создание цели (§15.1: Goal ↔ Saga) — сага проекта, как в веб-версии.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateGoalCommand {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub workspace_id: WorkspaceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<TaskId>,
+}
+
 /// Решение HITL (§8.4).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HITLDecisionCommand {

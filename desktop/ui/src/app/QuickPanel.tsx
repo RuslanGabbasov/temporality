@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
-import type { Project, Task } from "../api/types";
+import type { Goal, Project, Task } from "../api/types";
 import { getDesktopClient } from "../api/client";
 import type { BadgeTone } from "../design";
 import { Badge, Button, Input, Tooltip, cx, moveSelection } from "../design";
@@ -92,6 +92,25 @@ export function QuickPanel({
     }
   };
 
+  // Цель — сага проекта (Goal ↔ Saga): нужен проект, #тег выбирает его.
+  const createGoal = async () => {
+    const title = parsed.title.trim();
+    if (title.length === 0) return;
+    if (project === undefined) {
+      setStatus(t("quick.goalNeedsProject"));
+      return;
+    }
+    try {
+      const goal = await getDesktopClient().invoke<Goal>("create_goal", {
+        cmd: { title, workspace_id: project.id },
+      });
+      setQuery("");
+      setStatus(t("quick.goalCreated", { title: goal.title }));
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : t("quick.createFailed"));
+    }
+  };
+
   const preview: PreviewChip[] = useMemo(() => {
     const chips: PreviewChip[] = [];
     if (parsed.dueAt !== undefined) {
@@ -132,6 +151,12 @@ export function QuickPanel({
             .filter(Boolean)
             .join(" · ") || undefined,
         run: () => void createTask(),
+      });
+      list.push({
+        id: "create-goal",
+        title: t("quick.createGoal", { title: parsed.title.trim() }),
+        hint: project ? `#${project.name}` : t("quick.goalNeedsProject"),
+        run: () => void createGoal(),
       });
     }
     for (const route of ROUTES) {

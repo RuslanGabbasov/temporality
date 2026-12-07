@@ -62,6 +62,17 @@
   padding-left: 18px;
 }
 
+.goal-add {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-2);
+}
+
+.goal-add .field {
+  flex: 1;
+}
+
 .stage-list li,
 .task-row,
 .dep-row,

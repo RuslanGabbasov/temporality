@@ -4,8 +4,10 @@
  * показатели прогресса, бюджет и история решений.
  */
 
+import { useState } from "react";
+
 import type { AgentTask, Goal, Task } from "../../api/types";
-import { Badge, Card, EmptyState, cx, formatDue, formatPercent } from "../../design";
+import { Badge, Button, Card, EmptyState, Input, cx, formatDue, formatPercent } from "../../design";
 import {
   computeWorkspaceProgress,
   roleInWorkspace,
@@ -39,6 +41,8 @@ export interface MyWorkspacesProps {
   currentUserId: string;
   selectedId?: string;
   onSelect: (id: string) => void;
+  /** Создание цели проекта (Goal ↔ Saga). */
+  onCreateGoal?: (workspaceId: string, title: string) => void;
 }
 
 export function MyWorkspaces({
@@ -48,6 +52,7 @@ export function MyWorkspaces({
   currentUserId,
   selectedId,
   onSelect,
+  onCreateGoal,
 }: MyWorkspacesProps) {
   const { t } = useLocale();
   return (
@@ -86,6 +91,7 @@ export function MyWorkspaces({
         tasks={tasks}
         goals={goals}
         currentUserId={currentUserId}
+        onCreateGoal={onCreateGoal}
       />
     </div>
   );
@@ -97,6 +103,7 @@ export interface WorkspaceDetailProps {
   goals: Goal[];
   agentTasks?: AgentTask[];
   currentUserId: string;
+  onCreateGoal?: (workspaceId: string, title: string) => void;
 }
 
 export function WorkspaceDetail({
@@ -105,8 +112,10 @@ export function WorkspaceDetail({
   goals,
   agentTasks = [],
   currentUserId,
+  onCreateGoal,
 }: WorkspaceDetailProps) {
   const { t } = useLocale();
+  const [goalDraft, setGoalDraft] = useState("");
   if (!bundle) {
     return <EmptyState title={t("workspaces.notSelected")} description={t("workspaces.notSelectedDesc")} />;
   }
@@ -211,6 +220,32 @@ export function WorkspaceDetail({
               </li>
             ))}
           </ul>
+        )}
+        {onCreateGoal !== undefined && (
+          <div className="goal-add">
+            <Input
+              value={goalDraft}
+              onValueChange={setGoalDraft}
+              placeholder={t("workspaces.goalTitleLabel")}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && goalDraft.trim() !== "") {
+                  onCreateGoal(workspace.id, goalDraft.trim());
+                  setGoalDraft("");
+                }
+              }}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={goalDraft.trim() === ""}
+              onClick={() => {
+                onCreateGoal(workspace.id, goalDraft.trim());
+                setGoalDraft("");
+              }}
+            >
+              {t("workspaces.newGoal")}
+            </Button>
+          </div>
         )}
       </Card>
 

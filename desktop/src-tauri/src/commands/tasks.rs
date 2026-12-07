@@ -9,10 +9,12 @@
 use std::sync::Mutex;
 
 use chrono::{DateTime, Utc};
-use protocol::api::{CreateTaskCommand, DelegateTaskCommand, UpdateTaskCommand, UserStateSnapshot};
+use protocol::api::{
+    CreateGoalCommand, CreateTaskCommand, DelegateTaskCommand, UpdateTaskCommand, UserStateSnapshot,
+};
 use protocol::{
-    Agent, AgentStatus, AgentTask, AgentTaskId, Artifact, ExternalSourceRef, Goal, Priority,
-    Project, Task, TaskId, TaskStatus, Workspace,
+    Agent, AgentStatus, AgentTask, AgentTaskId, Artifact, ExternalSourceRef, Goal, GoalId,
+    GoalStatus, Priority, Project, Task, TaskId, TaskStatus, Workspace, WorkspaceId,
 };
 use supervision::personal::{
     self, CommitmentSnapshot, IntrusivenessPolicy, SupervisorReport, DEFAULT_WORKDAY_MINUTES,
@@ -332,6 +334,38 @@ pub fn list_goals(state: State<'_, AppState>) -> Result<Vec<Goal>, String> {
     Ok(state.core.state_sync.snapshot().goals)
 }
 
+/// Создание цели (§15.1: Goal ↔ Saga) — сага проекта на сервере.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_goal(state: State<'_, AppState>, cmd: CreateGoalCommand) -> Result<Goal, String> {
+    create_goal_via(&state, cmd).await
+}
+
+pub async fn create_goal_via(app: &AppState, cmd: CreateGoalCommand) -> Result<Goal, String> {
+    if let Some(api) = server::api(app) {
+        match api.create_goal(&cmd).await {
+            Ok(goal) => return Ok(goal),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(app, "goals.create", "goal", "", server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    // Без сервера — цель сессии: создаётся на сервере при первой синхронизации.
+    Ok(Goal {
+        id: GoalId::new(format!("goal-local-{}", Utc::now().timestamp_millis())),
+        workspace_id: cmd.workspace_id,
+        title: cmd.title,
+        description: cmd.description,
+        status: GoalStatus::Active,
+        due_at: None,
+        progress: None,
+        updated_at: Utc::now(),
+    })
+}
+
 /// Артефакты из снимка состояния (сервер — источник истины, §15.2).
 #[tauri::command(rename_all = "snake_case")]
 pub fn list_artifacts(state: State<'_, AppState>) -> Result<Vec<Artifact>, String> {
@@ -367,6 +401,24 @@ mod tests {
         assert_eq!(task.title, "Прочитать ТЗ");
         assert_eq!(task.status, TaskStatus::Inbox);
         assert_eq!(task.priority, Priority::Normal);
+    }
+
+    #[tokio::test]
+    async fn create_goal_returns_active_goal() {
+        let goal = create_goal_via(
+            &app_state(),
+            CreateGoalCommand {
+                title: "Успеть к запуску".into(),
+                description: Some("все зелёное".into()),
+                workspace_id: WorkspaceId::new("ws-1"),
+                task_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(goal.title, "Успеть к запуску");
+        assert_eq!(goal.status, GoalStatus::Active);
+        assert!(goal.id.as_str().starts_with("goal-local-"));
     }
 
     #[tokio::test]

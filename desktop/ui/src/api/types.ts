@@ -147,6 +147,14 @@ export interface Goal {
   updated_at: string;
 }
 
+/** Создание цели (Goal ↔ Saga): цель живёт в проекте (workspace). */
+export interface CreateGoalCommand {
+  title: string;
+  description?: string;
+  workspace_id: WorkspaceId;
+  task_id?: TaskId;
+}
+
 export interface ActivityEntry {
   id: string;
   workspace_id: WorkspaceId;

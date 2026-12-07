@@ -468,6 +468,13 @@ impl ServerApiClient {
             .await
     }
 
+    /// `POST /v1/desktop/goals` — создание цели (сага проекта).
+    pub async fn create_goal(&self, cmd: &protocol::api::CreateGoalCommand) -> Result<protocol::Goal, ServerApiError> {
+        let body = to_value(cmd)?;
+        self.entity_fallback("POST", "/v1/desktop/goals", Some(&body), &["goal"], "goals.create")
+            .await
+    }
+
     /// `PATCH /v1/desktop/artifacts/{id}` — правка (approved → новая редакция).
     pub async fn update_artifact(
         &self,
@@ -732,6 +739,7 @@ fn route_mutation(operation: &str, payload: &Value) -> Option<(String, String)> 
             "PATCH".into(),
             format!("/v1/desktop/artifacts/{}", id("artifact_id")?),
         )),
+        "goals.create" | "create_goal" => Some(("POST".into(), "/v1/desktop/goals".into())),
         "nodes.register" => Some(("POST".into(), "/v1/desktop/nodes".into())),
         "results.submit" => Some((
             "POST".into(),

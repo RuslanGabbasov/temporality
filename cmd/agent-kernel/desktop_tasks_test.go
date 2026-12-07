@@ -669,7 +669,45 @@ func TestDesktopSnapshotWithoutSagas(t *testing.T) {
 	status, body := workGet(t, server, "readertoken", "/v1/desktop/state")
 	require.Equal(t, 200, status, body)
 	var snapshot desktopStateSnapshot
-	require.NoError(t, json.Unmarshal([]byte(body), &snapshot))
-	require.Empty(t, snapshot.Goals)
-	require.Empty(t, snapshot.Tasks)
-}
+		require.NoError(t, json.Unmarshal([]byte(body), &snapshot))
+		require.Empty(t, snapshot.Goals)
+		require.Empty(t, snapshot.Tasks)
+	}
+
+	// ---- goals (Goal ↔ Saga) ----
+
+	func TestDesktopGoalCreate(t *testing.T) {
+		store := newFakeDesktopStore()
+		events := &fakeDesktopEvents{}
+		server := newDesktopServer(t, store, events, nil)
+		defer server.Close()
+		require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{ID: "proj-1", Name: "Запуск", OwnerID: "reader"}))
+
+		status, body := workPost(t, server, "writertoken", "/v1/desktop/goals",
+			`{"title":"Успеть к запуску","description":"все зелёное","workspace_id":"proj-1"}`)
+		require.Equal(t, 201, status, body)
+		var payload struct {
+			Goal desktopGoal `json:"goal"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &payload))
+		require.Equal(t, "Успеть к запуску", payload.Goal.Title)
+		require.Equal(t, "все зелёное", payload.Goal.Description)
+		require.Equal(t, "proj-1", payload.Goal.WorkspaceID)
+		require.Equal(t, "active", payload.Goal.Status)
+		require.NotEmpty(t, payload.Goal.ID)
+
+		// Цель — событие saga.registered в журнале (event-sourced, как в вебе).
+		ev, ok := events.last("saga.registered")
+		require.True(t, ok)
+		require.Equal(t, payload.Goal.ID, ev.Data["saga_id"])
+		require.Equal(t, "human-ui", ev.Data["origin"])
+		require.Equal(t, "proj-1", ev.Context.Project)
+
+		// Валидация: без названия, без проекта, неизвестный проект.
+		status, _ = workPost(t, server, "writertoken", "/v1/desktop/goals", `{"title":"  ","workspace_id":"proj-1"}`)
+		require.Equal(t, 422, status)
+		status, _ = workPost(t, server, "writertoken", "/v1/desktop/goals", `{"title":"X"}`)
+		require.Equal(t, 422, status)
+		status, _ = workPost(t, server, "writertoken", "/v1/desktop/goals", `{"title":"X","workspace_id":"nope"}`)
+		require.Equal(t, 404, status)
+	}

@@ -824,6 +824,18 @@ export class MockDesktopClient implements DesktopClient {
       }
       case "list_workspaces":
       case "list_goals":
+        return [] as T;
+      case "create_goal": {
+        const cmd = args.cmd as { title: string; description?: string; workspace_id: string };
+        return {
+          id: `goal-local-${Math.random().toString(36).slice(2, 8)}`,
+          workspace_id: cmd.workspace_id,
+          title: cmd.title,
+          description: cmd.description,
+          status: "active",
+          updated_at: new Date().toISOString(),
+        } as T;
+      }
       case "upload_chat_attachment": {
         const name = (args.name ?? "file.txt") as string;
         return {

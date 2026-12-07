@@ -10,7 +10,7 @@ import type { ActivityEntry, AgentTask, Artifact, Goal, Task } from "../../api/t
 import { EmptyState, Spinner, Tabs, TabPanel } from "../../design";
 import { useLocale } from "../../i18n";
 import { loadArtifacts } from "../agents/api";
-import { loadTeamData, myWorkspaces } from "./api";
+import { loadTeamData, myWorkspaces, createGoal } from "./api";
 import { KanbanView, TimelineView } from "./BoardViews";
 import {
   ActivityFeed,
@@ -74,6 +74,13 @@ export function WorkspacesScreen() {
 
   const mine = myWorkspaces(bundles, me);
 
+  // Создание цели проекта: цель сразу появляется в списке (Goal ↔ Saga).
+  const handleCreateGoal = (workspaceId: string, title: string) => {
+    void createGoal({ title, workspace_id: workspaceId }).then((goal) => {
+      if (goal !== null) setGoals((prev) => [...prev, goal]);
+    });
+  };
+
   return (
     <div className="screen workspaces-screen">
       <h1>Workspaces</h1>
@@ -107,6 +114,7 @@ export function WorkspacesScreen() {
               currentUserId={me}
               selectedId={selectedId}
               onSelect={setSelectedId}
+              onCreateGoal={handleCreateGoal}
             />
           </TabPanel>
           <TabPanel id="team" active={view}>

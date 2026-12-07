@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -139,6 +140,69 @@ func (d *desktopAPI) registerDesktopTaskRoutes(mux *http.ServeMux, gate *control
 			return
 		}
 		writeJSON(w, status, map[string]any{"agent_task": agentTask})
+	})
+
+	// Создание цели (§15.1: Goal ↔ Saga): цель — сага проекта, событие
+	// saga.registered пишется в журнал (event-sourced, как в веб-версии).
+	mux.HandleFunc("POST /v1/desktop/goals", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		var cmd struct {
+			Title       string `json:"title"`
+			Description string `json:"description,omitempty"`
+			WorkspaceID string `json:"workspace_id"`
+			TaskID      string `json:"task_id,omitempty"`
+		}
+		if !decodeDesktopBody(w, req, &cmd) {
+			return
+		}
+		cmd.Title = strings.TrimSpace(cmd.Title)
+		cmd.WorkspaceID = strings.TrimSpace(cmd.WorkspaceID)
+		if cmd.Title == "" {
+			writeError(w, http.StatusUnprocessableEntity, workOSInvalid("title is required"))
+			return
+		}
+		if cmd.WorkspaceID == "" {
+			writeError(w, http.StatusUnprocessableEntity, workOSInvalid("workspace_id is required"))
+			return
+		}
+		ctx := req.Context()
+		if _, err := d.store.GetWorkProject(ctx, cmd.WorkspaceID); err != nil {
+			writeError(w, workOSErrStatus(err), workOSInvalid("workspace_id: project not found"))
+			return
+		}
+		// Сид — привязанная задача (ретраи сходятся к одному id) или nonce,
+		// чтобы цели с одинаковым названием не сливались.
+		seed := strings.TrimSpace(cmd.TaskID)
+		if seed == "" {
+			seed = fmt.Sprintf("%s\x00%s\x00%d", cmd.Title, userID, time.Now().UnixNano())
+		}
+		sagaID := agent.SagaID(cmd.Title, seed)
+		data := map[string]any{"saga_id": sagaID, "title": cmd.Title, "origin": "human-ui", "actor_id": userID}
+		if cmd.Description != "" {
+			data["goal"] = cmd.Description
+		}
+		if cmd.TaskID != "" {
+			data["task_id"] = cmd.TaskID
+		}
+		if err := emitSagaLifecycleEvent(ctx, d.events, "saga.registered", sagaID, cmd.WorkspaceID, cmd.TaskID, userID, data); err != nil {
+			writeError(w, http.StatusBadGateway, fmt.Errorf("recording the goal failed: %w", err))
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"goal": desktopGoal{
+			ID:          sagaID,
+			WorkspaceID: cmd.WorkspaceID,
+			Title:       cmd.Title,
+			Description: cmd.Description,
+			Status:      "active",
+			UpdatedAt:   time.Now().UTC(),
+		}})
 	})
 }
 
