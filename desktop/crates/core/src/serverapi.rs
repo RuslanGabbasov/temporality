@@ -296,6 +296,12 @@ impl ServerApiClient {
             .await
     }
 
+    /// `DELETE /v1/desktop/tasks/{id}/delegation` — отмена делегирования.
+    pub async fn undelegate_task(&self, task_id: &str) -> Result<protocol::Task, ServerApiError> {
+        self.entity("DELETE", &format!("/v1/desktop/tasks/{task_id}/delegation"), None, &["task"])
+            .await
+    }
+
     /// `POST /v1/desktop/tasks/{id}/delegate` → задача агента.
     pub async fn delegate_task(
         &self,
@@ -490,6 +496,11 @@ impl ServerApiClient {
         let body = to_value(cmd)?;
         self.entity_fallback("POST", "/v1/desktop/goals", Some(&body), &["goal"], "goals.create")
             .await
+    }
+
+    /// `GET /v1/desktop/users` — каталог людей (выбор исполнителя).
+    pub async fn list_users(&self) -> Result<Vec<protocol::Person>, ServerApiError> {
+        self.list_retry("/v1/desktop/users", &["users"]).await
     }
 
     /// `PATCH /v1/desktop/artifacts/{id}` — правка (approved → новая редакция).
@@ -764,6 +775,10 @@ fn route_mutation(operation: &str, payload: &Value) -> Option<(String, String)> 
         "tasks.recurrence.clear" | "clear_task_recurrence" => Some((
             "DELETE".into(),
             format!("/v1/desktop/tasks/{}/recurrence", id("task_id")?),
+        )),
+        "tasks.undelegate" | "undelegate_task" => Some((
+            "DELETE".into(),
+            format!("/v1/desktop/tasks/{}/delegation", id("task_id")?),
         )),
         "nodes.register" => Some(("POST".into(), "/v1/desktop/nodes".into())),
         "results.submit" => Some((

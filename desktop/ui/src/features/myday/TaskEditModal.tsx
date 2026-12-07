@@ -7,7 +7,13 @@
 
 import { useEffect, useState } from "react";
 
-import type { Agent, RecurrenceRule, Task, UpdateTaskCommand } from "../../api/types";
+import type {
+  Agent,
+  Person,
+  RecurrenceRule,
+  Task,
+  UpdateTaskCommand,
+} from "../../api/types";
 import { Badge, Button, Input, Modal, Select } from "../../design";
 import { useLocale } from "../../i18n";
 
@@ -65,6 +71,8 @@ export interface TaskEditModalProps {
   task: Task | null;
   /** Каталог агентов: выбор исполнителя при делегировании. */
   agents: Agent[];
+  /** Каталог людей: передача задачи человеку (§3.2). */
+  users: Person[];
   onClose: () => void;
   /**
    * Сохранение: cmd — только различающиеся поля (null — полей нет);
@@ -74,9 +82,19 @@ export interface TaskEditModalProps {
   onSave: (cmd: UpdateTaskCommand | null, recurrence: RecurrenceRule | null | undefined) => void;
   /** Делегирование агенту с ожидаемым результатом (§3.2). */
   onDelegate: (taskId: string, agentId: string, instructions: string) => void;
+  /** Отмена делегирования: задача возвращается владельцу. */
+  onUndelegate: (taskId: string) => void;
 }
 
-export function TaskEditModal({ task, agents, onClose, onSave, onDelegate }: TaskEditModalProps) {
+export function TaskEditModal({
+  task,
+  agents,
+  users,
+  onClose,
+  onSave,
+  onDelegate,
+  onUndelegate,
+}: TaskEditModalProps) {
   const { t } = useLocale();
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState<Task["priority"]>("normal");
@@ -88,6 +106,7 @@ export function TaskEditModal({ task, agents, onClose, onSave, onDelegate }: Tas
   const [interval, setInterval] = useState("1");
   const [delegateAgent, setDelegateAgent] = useState("");
   const [instructions, setInstructions] = useState("");
+  const [handOffUser, setHandOffUser] = useState("");
 
   useEffect(() => {
     if (task === null) return;
@@ -101,7 +120,8 @@ export function TaskEditModal({ task, agents, onClose, onSave, onDelegate }: Tas
     setInterval(String(task.recurrence?.interval ?? 1));
     setDelegateAgent(agents[0]?.id ?? "");
     setInstructions("");
-  }, [task, agents]);
+    setHandOffUser(users[0]?.id ?? "");
+  }, [task, agents, users]);
 
   if (task === null) return null;
 
@@ -215,11 +235,26 @@ export function TaskEditModal({ task, agents, onClose, onSave, onDelegate }: Tas
         <div className="task-edit__section">
           <span className="task-edit__title">{t("myday.delegation")}</span>
           {task.delegated_agent_id !== undefined ? (
-            <p className="muted">
-              {t("myday.delegatedTo", {
-                name: agents.find((agent) => agent.id === task.delegated_agent_id)?.name ?? task.delegated_agent_id,
-              })}
-            </p>
+            <>
+              <p className="muted">
+                <Badge tone="info">{t("taskStatus.delegated")}</Badge>{" "}
+                {t("myday.delegatedTo", {
+                  name: agents.find((agent) => agent.id === task.delegated_agent_id)?.name ?? task.delegated_agent_id,
+                })}
+              </p>
+              <div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    onUndelegate(task.id);
+                    onClose();
+                  }}
+                >
+                  {t("myday.undelegate")}
+                </Button>
+              </div>
+            </>
           ) : (
             <div className="task-edit__row">
               <Select
@@ -247,9 +282,26 @@ export function TaskEditModal({ task, agents, onClose, onSave, onDelegate }: Tas
               </Button>
             </div>
           )}
-          {task.delegated_agent_id !== undefined && (
-            <Badge tone="info">{t("taskStatus.delegated")}</Badge>
-          )}
+          <div className="task-edit__row">
+            <Select
+              label={t("myday.assigneeLabel")}
+              value={handOffUser}
+              options={users.map((user) => ({ value: user.id, label: user.display_name }))}
+              onValueChange={setHandOffUser}
+              disabled={users.length === 0}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={handOffUser === "" || handOffUser === task.assignee}
+              onClick={() => {
+                onSave({ task_id: task.id, assignee: handOffUser }, undefined);
+                onClose();
+              }}
+            >
+              {t("myday.handOff")}
+            </Button>
+          </div>
         </div>
       </div>
     </Modal>

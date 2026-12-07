@@ -15,7 +15,7 @@ use protocol::api::{
 };
 use protocol::{
     Agent, AgentStatus, AgentTask, AgentTaskId, Artifact, ExternalSourceRef, Goal, GoalId,
-    GoalStatus, Priority, Project, Task, TaskId, TaskStatus, Workspace, WorkspaceId,
+    GoalStatus, Person, Priority, Project, Task, TaskId, TaskStatus, Workspace,
 };
 use supervision::personal::{
     self, CommitmentSnapshot, IntrusivenessPolicy, SupervisorReport, DEFAULT_WORKDAY_MINUTES,
@@ -190,6 +190,9 @@ async fn update_task_local(cmd: UpdateTaskCommand) -> Result<Task, String> {
     }
     if cmd.scheduled_at.is_some() {
         record.task.scheduled_at = cmd.scheduled_at;
+    }
+    if cmd.assignee.is_some() {
+        record.task.assignee = cmd.assignee;
     }
     if cmd.estimate_minutes.is_some() {
         record.task.estimate_minutes = cmd.estimate_minutes;
@@ -428,6 +431,57 @@ pub async fn clear_task_recurrence_via(app: &AppState, task_id: TaskId) -> Resul
     Ok(())
 }
 
+/// `DELETE /v1/desktop/tasks/{id}/delegation` — отмена делегирования (§3.2):
+/// задача возвращается владельцу, статус — в планы.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn undelegate_task(state: State<'_, AppState>, task_id: TaskId) -> Result<Task, String> {
+    undelegate_task_via(&state, task_id).await
+}
+
+pub async fn undelegate_task_via(app: &AppState, task_id: TaskId) -> Result<Task, String> {
+    if let Some(api) = server::api(app) {
+        match api.undelegate_task(task_id.as_str()).await {
+            Ok(task) => return Ok(task),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    let entity_id = task_id.as_str().to_string();
+                    let payload = serde_json::json!({ "task_id": entity_id });
+                    server::enqueue(app, "tasks.undelegate", "task", entity_id, payload);
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let mut tasks = lock_tasks();
+    let record = tasks
+        .iter_mut()
+        .find(|record| record.task.id == task_id)
+        .ok_or_else(|| format!("задача не найдена: {}", task_id))?;
+    record.task.delegated_agent_id = None;
+    record.task.delegated_agent_task_id = None;
+    record.task.status = TaskStatus::Planned;
+    record.task.updated_at = Utc::now();
+    Ok(record.task.clone())
+}
+
+/// Каталог людей (§3.2): выбор исполнителя при делегировании человеку.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_users(state: State<'_, AppState>) -> Result<Vec<Person>, String> {
+    list_users_via(&state).await
+}
+
+pub async fn list_users_via(app: &AppState) -> Result<Vec<Person>, String> {
+    if let Some(api) = server::api(app) {
+        match api.list_users().await {
+            Ok(users) => return Ok(users),
+            Err(error) if error.is_recoverable() => server::mark_unavailable(app, &error),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(vec![])
+}
+
 /// Артефакты из снимка состояния (сервер — источник истины, §15.2).
 #[tauri::command(rename_all = "snake_case")]
 pub fn list_artifacts(state: State<'_, AppState>) -> Result<Vec<Artifact>, String> {
@@ -437,7 +491,7 @@ pub fn list_artifacts(state: State<'_, AppState>) -> Result<Vec<Artifact>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::ids::AgentId;
+    use protocol::ids::{AgentId, PersonId, WorkspaceId};
 
     fn app_state() -> AppState {
         AppState::new()
@@ -516,6 +570,7 @@ mod tests {
             description: None,
             status: Some("completed".into()),
             priority: Some("critical".into()),
+            assignee: None,
             due_at: None,
             scheduled_at: None,
             estimate_minutes: None,
@@ -531,6 +586,47 @@ mod tests {
 
         command.expected_version = Some(1);
         assert!(update_task_via(&app_state(), command).await.unwrap_err().contains("version conflict"));
+    }
+
+    #[tokio::test]
+    async fn update_task_applies_assignee() {
+        let task = create_task_via(&app_state(), cmd("Передать коллеге")).await.unwrap();
+        let command = UpdateTaskCommand {
+            task_id: task.id.clone(),
+            title: None,
+            description: None,
+            status: None,
+            priority: None,
+            assignee: Some(PersonId::new("alice")),
+            due_at: None,
+            scheduled_at: None,
+            estimate_minutes: None,
+            clear_due_at: false,
+            clear_scheduled_at: false,
+            expected_version: None,
+        };
+        let updated = update_task_via(&app_state(), command).await.unwrap();
+        assert_eq!(updated.assignee.map(|id| id.as_str().to_string()), Some("alice".to_string()));
+    }
+
+    #[tokio::test]
+    async fn undelegate_task_clears_delegation() {
+        let task = create_task_via(&app_state(), cmd("Поручить и вернуть")).await.unwrap();
+        let agent_task = delegate_task_via(
+            &app_state(),
+            DelegateTaskCommand {
+                task_id: task.id.clone(),
+                agent_id: AgentId::new("agent-1"),
+                instructions: Some("сделать".into()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(agent_task.agent_id.as_str(), "agent-1");
+
+        let restored = undelegate_task_via(&app_state(), task.id.clone()).await.unwrap();
+        assert!(restored.delegated_agent_id.is_none());
+        assert_eq!(restored.status, TaskStatus::Planned);
     }
 
     #[tokio::test]

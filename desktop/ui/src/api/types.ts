@@ -784,6 +784,8 @@ export interface UpdateTaskCommand {
   description?: string;
   status?: string;
   priority?: string;
+  /** Передача задачи человеку (делегирование, §3.2). */
+  assignee?: string;
   due_at?: string;
   scheduled_at?: string;
   estimate_minutes?: number;

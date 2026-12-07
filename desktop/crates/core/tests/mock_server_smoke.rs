@@ -204,6 +204,7 @@ async fn client_full_cycle_against_mock_server() {
             description: None,
             status: Some("completed".into()),
             priority: None,
+            assignee: None,
             due_at: None,
             scheduled_at: None,
             estimate_minutes: None,

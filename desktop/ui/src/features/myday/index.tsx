@@ -12,6 +12,7 @@ import type {
   AgentTask,
   CalendarEvent,
   HITLRequestWithContext,
+  Person,
   PlanningSuggestion,
   Project,
   RecurrenceRule,
@@ -164,6 +165,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
   const [agentChoices, setAgentChoices] = useState<Record<string, string>>({});
   const [actionStatus, setActionStatus] = useState<string | null>(null);
   const [editing, setEditing] = useState<Task | null>(null);
+  const [users, setUsers] = useState<Person[]>([]);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -173,6 +175,22 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
 
   const client = getDesktopClient();
   const today = useMemo(() => startOfDay(now), [now]);
+
+  // Люди для передачи задачи человеку (делегирование, —3.2).
+  useEffect(() => {
+    let cancelled = false;
+    void client
+      .invoke<Person[]>("list_users")
+      .then((loaded) => {
+        if (!cancelled) setUsers(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setUsers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client]);
 
   const dataState = useDayData(refreshKey);
   useEffect(() => {
@@ -291,6 +309,21 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
         });
     },
     [client, editing, t],
+  );
+
+  // Отмена делегирования: задача возвращается владельцу, статус — в планы.
+  const undelegateTask = useCallback(
+    (taskId: string) => {
+      void client
+        .invoke<Task>("undelegate_task", { task_id: taskId, taskId })
+        .then((restored) => {
+          dayDispatch({ type: "update", task: restored });
+        })
+        .catch(() => {
+          setActionStatus(t("myday.saveFailed"));
+        });
+    },
+    [client, t],
   );
 
   const resolveSuggestion = useCallback(
@@ -578,12 +611,14 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
       <TaskEditModal
         task={editing}
         agents={agents}
+        users={users}
         onClose={() => setEditing(null)}
         onSave={saveTask}
         onDelegate={(taskId, agentId, instructions) => {
           const target = dayState.tasks.find((task) => task.id === taskId);
           if (target !== undefined) delegateTask(target, agentId, instructions);
         }}
+        onUndelegate={undelegateTask}
       />
     </div>
   );

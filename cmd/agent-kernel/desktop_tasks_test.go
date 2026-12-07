@@ -674,6 +674,76 @@ func TestDesktopSnapshotWithoutSagas(t *testing.T) {
 		require.Empty(t, snapshot.Tasks)
 	}
 
+	// ---- делегирование человеку и отмена делегирования ----
+
+	func TestDesktopTaskAssignee(t *testing.T) {
+		store := newFakeDesktopStore()
+		events := &fakeDesktopEvents{}
+		server := newDesktopServer(t, store, events, nil)
+		defer server.Close()
+		store.users = append(store.users, workspace.User{ID: "alice", Name: "Алиса", Email: "alice@example.com", Active: true})
+		store.users = append(store.users, workspace.User{ID: "bob", Active: false})
+
+		// Каталог людей: только активные, пустое имя → id.
+		status, body := workGet(t, server, "readertoken", "/v1/desktop/users")
+		require.Equal(t, 200, status, body)
+		var users struct {
+			Users []desktopUser `json:"users"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &users))
+		require.Len(t, users.Users, 1)
+		require.Equal(t, "alice", users.Users[0].ID)
+		require.Equal(t, "Алиса", users.Users[0].DisplayName)
+		require.Equal(t, "alice@example.com", users.Users[0].Email)
+		require.Equal(t, "unknown", users.Users[0].Availability)
+
+		_, body = workPost(t, server, "readertoken", "/v1/desktop/tasks", `{"title":"Сводка"}`)
+		var created struct {
+			Task desktopTask `json:"task"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &created))
+
+		// Передача человеку — владелец задачи меняется.
+		status, body = workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+created.Task.ID, `{"assignee":"alice"}`)
+		require.Equal(t, 200, status, body)
+		var updated struct {
+			Task desktopTask `json:"task"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &updated))
+		require.Equal(t, "alice", updated.Task.Assignee)
+	}
+
+	func TestDesktopTaskUndelegate(t *testing.T) {
+		store := newFakeDesktopStore()
+		events := &fakeDesktopEvents{}
+		server := newDesktopServer(t, store, events, nil)
+		defer server.Close()
+		require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{ID: "proj-1", Name: "Запуск", OwnerID: "reader"}))
+		_, body := workPost(t, server, "readertoken", "/v1/desktop/tasks", `{"title":"Сводка","project_id":"proj-1"}`)
+		var created struct {
+			Task desktopTask `json:"task"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &created))
+		id := created.Task.ID
+		status, body := workPost(t, server, "readertoken", "/v1/desktop/tasks/"+id+"/delegate", `{"agent_id":"agent-1"}`)
+		require.Equal(t, 200, status, body)
+
+		// Отмена: агент отвязан, статус — в планы.
+		status, body = workDelete(t, server, "readertoken", "/v1/desktop/tasks/"+id+"/delegation")
+		require.Equal(t, 200, status, body)
+		var updated struct {
+			Task desktopTask `json:"task"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &updated))
+		require.Empty(t, updated.Task.DelegatedAgentID)
+		require.Equal(t, "planned", updated.Task.Status)
+		require.Contains(t, events.types(), "task.updated")
+
+		// Повторная отмена — 422.
+		status, _ = workDelete(t, server, "readertoken", "/v1/desktop/tasks/"+id+"/delegation")
+		require.Equal(t, 422, status)
+	}
+
 	// ---- goals (Goal ↔ Saga) ----
 
 	func TestDesktopGoalCreate(t *testing.T) {

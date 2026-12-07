@@ -56,6 +56,8 @@ pub fn run() {
             commands::tasks::create_goal,
             commands::tasks::set_task_recurrence,
             commands::tasks::clear_task_recurrence,
+            commands::tasks::undelegate_task,
+            commands::tasks::list_users,
             commands::tasks::list_artifacts,
             // inbox (S2)
             commands::inbox::list_inbox,

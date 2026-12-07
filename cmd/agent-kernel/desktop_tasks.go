@@ -142,6 +142,78 @@ func (d *desktopAPI) registerDesktopTaskRoutes(mux *http.ServeMux, gate *control
 		writeJSON(w, status, map[string]any{"agent_task": agentTask})
 	})
 
+	// Отмена делегирования (§3.2): задача отвязывается от агента, статус —
+	// в планы (зеркало delegateDesktopTask). Уже неделегированная — 422.
+	mux.HandleFunc("DELETE /v1/desktop/tasks/{id}/delegation", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		task, ok := d.visibleTask(req.Context(), req.PathValue("id"), userID)
+		if !ok {
+			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+			return
+		}
+		if task.Delegation == nil {
+			writeError(w, http.StatusUnprocessableEntity, workOSInvalid("the task is not delegated"))
+			return
+		}
+		old := *task
+		task.Delegation = nil
+		task.Status = workspace.WorkStatusReady
+		if err := d.store.UpdateWorkTask(req.Context(), task); err != nil {
+			writeError(w, workOSErrStatus(err), err)
+			return
+		}
+		for _, ev := range workTaskDiffEvents(old, task) {
+			d.recordTaskEvent(req.Context(), userID, task.ID, ev.kind, ev.payload)
+		}
+		_ = d.store.RecordAccessAudit(req.Context(), userID, "work_task.updated", "work_task", task.ID, map[string]any{
+			"title": task.Title, "delegation_cleared": true,
+		})
+		d.emitDesktopEvent(req.Context(), userID, "task.updated", task.ID, map[string]any{
+			"task_id": task.ID, "task": desktopTaskView(task), "delegation_cleared": true,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"task": desktopTaskView(task)})
+	})
+
+	// Каталог людей: выбор исполнителя при делегировании человеку (§3.2).
+	mux.HandleFunc("GET /v1/desktop/users", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		if _, ok := d.user(req); !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		users, err := d.store.ListUsers(req.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		out := []desktopUser{}
+		for _, user := range users {
+			if !user.Active {
+				continue
+			}
+			name := user.Name
+			if name == "" {
+				name = user.ID
+			}
+			out = append(out, desktopUser{
+				ID:           user.ID,
+				DisplayName:  name,
+				Email:        user.Email,
+				Availability: "unknown",
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"users": out})
+	})
+
 	// Создание цели (§15.1: Goal ↔ Saga): цель — сага проекта, событие
 	// saga.registered пишется в журнал (event-sourced, как в веб-версии).
 	mux.HandleFunc("POST /v1/desktop/goals", func(w http.ResponseWriter, req *http.Request) {
@@ -449,6 +521,10 @@ func desktopUpdateInput(cmd *desktopUpdateTaskCommand) (*workTaskInput, error) {
 			return nil, workOSInvalid("priority must be critical, high, normal or low")
 		}
 		in.Priority = &priority
+	}
+	if cmd.Assignee != "" {
+		assignee := strings.TrimSpace(cmd.Assignee)
+		in.OwnerID = &assignee
 	}
 	if cmd.DueAt != nil {
 		deadline := formatTimePtr(cmd.DueAt)

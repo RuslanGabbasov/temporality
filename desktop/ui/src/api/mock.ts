@@ -873,6 +873,36 @@ export class MockDesktopClient implements DesktopClient {
         );
         return undefined as unknown as T;
       }
+      case "list_users":
+        return [
+          {
+            id: "alice",
+            display_name: "Алиса",
+            email: "alice@example.com",
+            availability: "unknown",
+          },
+          {
+            id: "bob",
+            display_name: "Борис",
+            email: "bob@example.com",
+            availability: "unknown",
+          },
+        ] as T;
+      case "undelegate_task": {
+        const taskId = (args.task_id ?? args.taskId) as string;
+        this.tasks = this.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                delegated_agent_id: undefined,
+                delegated_agent_task_id: undefined,
+                status: "planned" as const,
+                updated_at: now(),
+              }
+            : t,
+        );
+        return this.tasks.find((t) => t.id === taskId) as T;
+      }
       case "save_artifact_file": {
         return `/mock/${(args.name ?? "file") as string}` as T;
       }

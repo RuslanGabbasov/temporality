@@ -126,6 +126,14 @@ type desktopGoal struct {
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
+// desktopUser — участник для выбора исполнителя (делегирование человеку).
+type desktopUser struct {
+	ID           string `json:"id"`
+	DisplayName  string `json:"display_name"`
+	Email        string `json:"email,omitempty"`
+	Availability string `json:"availability"`
+}
+
 // ---------------------------------------------------------------------------
 // Календарь / time blocking
 // ---------------------------------------------------------------------------
@@ -522,6 +530,7 @@ type desktopUpdateTaskCommand struct {
 	Description     string     `json:"description,omitempty"`
 	Status          string     `json:"status,omitempty"`
 	Priority        string     `json:"priority,omitempty"`
+	Assignee        string     `json:"assignee,omitempty"`
 	DueAt           *time.Time `json:"due_at,omitempty"`
 	ScheduledAt     *time.Time `json:"scheduled_at,omitempty"`
 	EstimateMinutes *int       `json:"estimate_minutes,omitempty"`
