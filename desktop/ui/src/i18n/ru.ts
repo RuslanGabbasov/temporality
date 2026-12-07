@@ -709,6 +709,7 @@ export const ru = {
   "myday.recurrenceInterval": "Интервал",
   "myday.delegation": "Делегирование",
   "myday.delegatedTo": "Делегировано: {name}",
+  "myday.delegatedDoneCount": "Завершённые за сутки ({count})",
   "myday.expectedResult": "Ожидаемый результат",
   "myday.undelegate": "Отменить делегирование",
   "myday.handOff": "Передать человеку",

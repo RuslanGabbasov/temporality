@@ -40,7 +40,7 @@ import { tPlural, useLocale } from "../../i18n";
 import { AutonomyToggle } from "./AutonomyToggle";
 import type { AutonomyLevel } from "./autonomy";
 import { dayReducer, initialDayState } from "./dayReducer";
-import { groupTasksForDay, todayLoadMinutes } from "./grouping";
+import { groupTasksForDay, splitDelegated, todayLoadMinutes } from "./grouping";
 import {
   analyzeCommitments,
   cardFromSuggestion,
@@ -370,6 +370,13 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
   const groups = useMemo(() => groupTasksForDay(dayState.tasks, now), [dayState.tasks, now]);
   const obligations = [...groups.overdue, ...groups.dueToday, ...groups.scheduledToday, ...groups.unscheduled];
 
+  // Поручения агентам: живые — за неделю, завершённые — за сутки (старые
+  // записи не заполняют My Day — полная история остаётся во вкладке Agents).
+  const delegated = useMemo(
+    () => splitDelegated(dataState.data?.agentTasks ?? [], now),
+    [dataState.data, now],
+  );
+
   // Конфликты дня (—4.5): пересечения, перегрузка, риск срока — с действиями.
   const conflicts = useMemo(
     () =>
@@ -563,18 +570,38 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
 
           <section aria-label={t("myday.delegated")}>
             <h2>{t("myday.delegated")}</h2>
-            {(dataState.data?.agentTasks ?? []).length === 0 ? (
+            {delegated.attention.length === 0 && delegated.recent.length === 0 ? (
               <EmptyState compact title={t("myday.noDelegated")} description={t("myday.noDelegatedDesc")} />
             ) : (
-              <Card padded={false} className="agent-task-list">
-                {(dataState.data?.agentTasks ?? []).map((task) => (
-                  <DelegatedRow
-                    key={task.id}
-                    task={task}
-                    agents={dataState.data?.agents ?? []}
-                  />
-                ))}
-              </Card>
+              <>
+                {delegated.attention.length > 0 && (
+                  <Card padded={false} className="agent-task-list">
+                    {delegated.attention.map((task) => (
+                      <DelegatedRow
+                        key={task.id}
+                        task={task}
+                        agents={dataState.data?.agents ?? []}
+                      />
+                    ))}
+                  </Card>
+                )}
+                {delegated.recent.length > 0 && (
+                  <details className="myday-details">
+                    <summary>
+                      {t("myday.delegatedDoneCount", { count: delegated.recent.length })}
+                    </summary>
+                    <Card padded={false} className="agent-task-list">
+                      {delegated.recent.map((task) => (
+                        <DelegatedRow
+                          key={task.id}
+                          task={task}
+                          agents={dataState.data?.agents ?? []}
+                        />
+                      ))}
+                    </Card>
+                  </details>
+                )}
+              </>
             )}
           </section>
 

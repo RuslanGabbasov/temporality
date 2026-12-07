@@ -3,7 +3,7 @@
  * Чистые функции — тестируются без DOM.
  */
 
-import type { Priority, Task } from "../../api/types";
+import type { AgentTask, Priority, Task } from "../../api/types";
 import { isSameDay, startOfDay } from "../../design/format";
 
 export interface DayGroups {
@@ -121,4 +121,29 @@ export function groupTasksForDay(tasks: Task[], now: Date = new Date()): DayGrou
 export function todayLoadMinutes(groups: DayGroups): number {
   const all = [...groups.overdue, ...groups.dueToday, ...groups.scheduledToday];
   return all.reduce((sum, t) => sum + (t.estimate_minutes ?? 0), 0);
+}
+
+/**
+ * Поручения агентам для My Day: шум старых записей не показывается —
+ * живые (не завершены) — за неделю, завершённые — за сутки; полная история
+ * остаётся во вкладке Agents.
+ */
+export function splitDelegated(
+  tasks: readonly AgentTask[],
+  now: Date,
+): { attention: AgentTask[]; recent: AgentTask[] } {
+  const weekAgo = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+  const dayAgo = now.getTime() - 24 * 60 * 60 * 1000;
+  const attention: AgentTask[] = [];
+  const recent: AgentTask[] = [];
+  for (const task of tasks) {
+    if (task.status === "completed") {
+      if (new Date(task.completed_at ?? task.updated_at).getTime() >= dayAgo) {
+        recent.push(task);
+      }
+    } else if (new Date(task.updated_at).getTime() >= weekAgo) {
+      attention.push(task);
+    }
+  }
+  return { attention, recent };
 }

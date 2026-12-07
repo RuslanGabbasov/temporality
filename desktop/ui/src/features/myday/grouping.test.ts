@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Task } from "../../api/types";
-import { groupTasksForDay, isRecentCompletion, sortTasks, todayLoadMinutes } from "./grouping";
+import type { AgentTask, Task } from "../../api/types";
+import { groupTasksForDay, isRecentCompletion, sortTasks, splitDelegated, todayLoadMinutes } from "./grouping";
 
 const NOW = new Date(2026, 11, 6, 14, 30); // 6 Dec 2026, Sun
 
@@ -100,5 +100,40 @@ describe("todayLoadMinutes", () => {
     ];
     const groups = groupTasksForDay(tasks, NOW);
     expect(todayLoadMinutes(groups)).toBe(90);
+  });
+});
+
+describe("splitDelegated", () => {
+  const agentTask = (overrides: Partial<AgentTask> & { id: string }): AgentTask => ({
+    agent_id: "agent-1",
+    title: `Delegated ${overrides.id}`,
+    status: "running",
+    artifact_ids: [],
+    created_at: iso(2026, 10, 1),
+    updated_at: iso(2026, 11, 6, 12),
+    ...overrides,
+  });
+
+  it("keeps live delegations for a week and completed ones for a day", () => {
+    const items = [
+      agentTask({ id: "live", updated_at: iso(2026, 11, 6, 12) }),
+      agentTask({ id: "recent-blocked", status: "blocked", updated_at: iso(2026, 11, 5, 12) }),
+      agentTask({ id: "stale-blocked", status: "blocked", updated_at: iso(2026, 10, 20, 12) }),
+      agentTask({
+        id: "fresh-done",
+        status: "completed",
+        completed_at: iso(2026, 11, 6, 10),
+        updated_at: iso(2026, 11, 6, 10),
+      }),
+      agentTask({
+        id: "old-done",
+        status: "completed",
+        completed_at: iso(2026, 10, 30, 10),
+        updated_at: iso(2026, 10, 30, 10),
+      }),
+    ];
+    const { attention, recent } = splitDelegated(items, NOW);
+    expect(attention.map((task) => task.id)).toEqual(["live", "recent-blocked"]);
+    expect(recent.map((task) => task.id)).toEqual(["fresh-done"]);
   });
 });

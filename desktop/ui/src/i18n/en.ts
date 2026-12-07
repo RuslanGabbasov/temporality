@@ -709,6 +709,7 @@ export const en = {
   "myday.recurrenceInterval": "Interval",
   "myday.delegation": "Delegation",
   "myday.delegatedTo": "Delegated to {name}",
+  "myday.delegatedDoneCount": "Completed, last 24h ({count})",
   "myday.expectedResult": "Expected result",
   "myday.undelegate": "Cancel delegation",
   "myday.handOff": "Hand off to a person",
