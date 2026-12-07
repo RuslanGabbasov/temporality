@@ -139,6 +139,7 @@ pub fn init(app: &App) -> tauri::Result<()> {
     let separator_2 = PredefinedMenuItem::separator(app)?;
     let open = MenuItem::with_id(app, "open-main", "Открыть Temporality", true, None::<&str>)?;
     let refresh_item = MenuItem::with_id(app, "refresh", "Обновить", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
@@ -154,6 +155,7 @@ pub fn init(app: &App) -> tauri::Result<()> {
             &separator_2,
             &open,
             &refresh_item,
+            &quit,
         ],
     )?;
 
@@ -185,6 +187,7 @@ pub fn init(app: &App) -> tauri::Result<()> {
             }
             "open-main" => show_main_window(app),
             "refresh" => refresh(app),
+            "quit" => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -192,8 +195,10 @@ pub fn init(app: &App) -> tauri::Result<()> {
                 show_main_window(tray.app_handle());
             }
         });
+    // Монохромная иконка трея: macOS рендерит template-иконки своим цветом
+    // меню-бара; цветная остаётся иконкой приложения.
     if let Some(icon) = app.default_window_icon().cloned() {
-        builder = builder.icon(icon);
+        builder = builder.icon_templated(icon);
     }
     let tray = builder.build(app)?;
     if let Ok(mut slot) = TRAY.write() {
