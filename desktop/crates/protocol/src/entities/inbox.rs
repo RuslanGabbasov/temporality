@@ -17,7 +17,7 @@ pub struct InboxItem {
     pub received_at: DateTime<Utc>,
     pub state: InboxItemState,
     /// Предложения Supervisor по разбору (тип, обязательства, сроки, участники, дубликаты).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub triage_hints: Vec<TriageHint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extracted_task_id: Option<TaskId>,

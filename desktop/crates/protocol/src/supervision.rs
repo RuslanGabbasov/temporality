@@ -87,9 +87,9 @@ pub struct DecisionConstraints {
     pub max_duration_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_bytes: Option<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub allowed_paths: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub allowed_hosts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -108,14 +108,14 @@ pub struct PolicyDecision {
     /// Основания решения (детерминированные правила + отчёты контролёров).
     pub reasons: Vec<DecisionReason>,
     /// Отчёты независимых контролёров.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub reviewer_reports: Vec<ReviewerReport>,
     /// Решение человека, если требовалось.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_decision: Option<crate::hitl::HITLDecision>,
     pub decided_at: DateTime<Utc>,
     /// Версии моделей и политик (§7.3).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub policy_versions: Vec<String>,
 }
 
@@ -149,10 +149,10 @@ pub struct ReviewerReport {
     pub reviewer_model: Option<String>,
     pub verdict: ReviewVerdict,
     pub summary: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub concerns: Vec<String>,
     /// Замеченные риски (потеря данных, секреты, выход за ресурсы, манипуляция контекстом).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub risk_flags: Vec<String>,
     #[serde(default)]
     pub context_id: Option<SupervisorContextId>,

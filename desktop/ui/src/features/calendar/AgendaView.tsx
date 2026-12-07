@@ -124,8 +124,8 @@ export function AgendaView({
                       {item.kind === "block" && item.block.recurrence && <span title={t("calendar.recurringBlock")}>↻ </span>}
                       {item.title}
                     </span>
-                    {item.kind === "event" && item.event.attendees.length > 0 && (
-                      <span className="cal-agenda-meta">{t("common.attendeesShort", { count: item.event.attendees.length })}</span>
+                    {item.kind === "event" && (item.event.attendees ?? []).length > 0 && (
+                      <span className="cal-agenda-meta">{t("common.attendeesShort", { count: (item.event.attendees ?? []).length })}</span>
                     )}
                     {item.kind === "block" && item.block.task_id && (
                       <span className="cal-agenda-meta">{t("calendar.forTask")}</span>

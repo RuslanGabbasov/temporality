@@ -35,7 +35,7 @@ export function computeWorkspaceProgress(
 
 /** Роль пользователя в workspace (§5.2: один человек — несколько workspace). */
 export function roleInWorkspace(workspace: Workspace, personId: string): WorkspaceRole | undefined {
-  return workspace.members.find((m) => m.person_id === personId)?.role;
+  return (workspace.members ?? []).find((m) => m.person_id === personId)?.role;
 }
 
 export interface WorkspaceSummary {
@@ -57,7 +57,7 @@ export function summarizeWorkspace(
     tasksDone: tasks.filter(isDone).length,
     goalsAtRisk: goals.filter((g) => g.status === "at_risk" || g.status === "missed").length,
     progress: computeWorkspaceProgress(bundle.workspace, tasks, goals),
-    membersCount: bundle.workspace.members.length,
+    membersCount: (bundle.workspace.members ?? []).length,
     agentsCount: bundle.workspace.agent_ids.length,
   };
 }

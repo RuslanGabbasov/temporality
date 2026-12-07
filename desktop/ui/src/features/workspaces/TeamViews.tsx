@@ -66,7 +66,7 @@ export function TeamOverview({ bundles, tasks, goals, agentTasks }: TeamOverview
         </div>
       </Card>
       {bundles.map((bundle) => {
-        const workspaceTasks = tasks.filter((t) => t.workspace_ids.includes(bundle.workspace.id));
+        const workspaceTasks = tasks.filter((t) => (t.workspace_ids ?? []).includes(bundle.workspace.id));
         const workspaceGoals = goals.filter((g) => g.workspace_id === bundle.workspace.id);
         const summary = summarizeWorkspace(bundle, workspaceTasks, workspaceGoals);
         return (

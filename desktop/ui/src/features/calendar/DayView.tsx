@@ -531,9 +531,9 @@ export function DayView({
                 >
                   <span className="cal-chip-title">{event.title}</span>
                   <span className="cal-chip-time">{formatTimeRange(new Date(event.start), new Date(event.end))}</span>
-                  {event.attendees.length > 0 && (
-                    <span className="cal-chip-meta" title={event.attendees.join(", ")}>
-                      {t("common.attendeesShort", { count: event.attendees.length })}
+                  {(event.attendees ?? []).length > 0 && (
+                    <span className="cal-chip-meta" title={(event.attendees ?? []).join(", ")}>
+                      {t("common.attendeesShort", { count: (event.attendees ?? []).length })}
                     </span>
                   )}
                   {event.location && <span className="cal-chip-meta">{event.location}</span>}

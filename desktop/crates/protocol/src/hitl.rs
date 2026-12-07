@@ -33,13 +33,13 @@ pub struct HITLRequest {
     /// Что именно произойдёт.
     pub effect_summary: String,
     /// Затрагиваемые ресурсы.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub affected_resources: Vec<String>,
     /// Обнаруженные риски.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub risks: Vec<String>,
     /// Что проверили контролёры (сводка).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub reviewer_summaries: Vec<String>,
     /// Что произойдёт при отказе.
     #[serde(default, skip_serializing_if = "Option::is_none")]

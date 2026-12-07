@@ -23,7 +23,7 @@ export function computeAttendeeBusy(
 ): FreeBusyInterval[] {
   const byPerson = new Map<PersonId, Interval[]>();
   for (const event of events) {
-    for (const personId of event.attendees) {
+    for (const personId of event.attendees ?? []) {
       const list = byPerson.get(personId) ?? [];
       list.push({ start: new Date(event.start), end: new Date(event.end) });
       byPerson.set(personId, list);
@@ -49,7 +49,7 @@ export function dayAttendees(events: readonly CalendarEvent[]): PersonId[] {
   const seen = new Set<PersonId>();
   const result: PersonId[] = [];
   for (const event of events) {
-    for (const personId of event.attendees) {
+    for (const personId of event.attendees ?? []) {
       if (!seen.has(personId)) {
         seen.add(personId);
         result.push(personId);

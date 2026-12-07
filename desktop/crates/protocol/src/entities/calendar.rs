@@ -20,7 +20,7 @@ pub struct CalendarEvent {
     pub all_day: bool,
     /// Идентификатор календаря-источника (визуальное различие источников, §4.3).
     pub calendar_id: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub attendees: Vec<PersonId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<String>,
@@ -68,7 +68,7 @@ pub struct CalendarConflict {
     pub subject: String,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub overlapping_ids: Vec<String>,
     pub message: String,
 }
@@ -95,7 +95,7 @@ pub struct PlanningSuggestion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rationale: Option<String>,
     /// Затрагиваемые сущности.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub target_ids: Vec<String>,
     /// Затрагивающие других участников изменения требуют полномочий (§4.5).
     #[serde(default)]

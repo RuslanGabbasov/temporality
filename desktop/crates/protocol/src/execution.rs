@@ -28,10 +28,10 @@ pub struct ToolRequest {
     pub arguments: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_directory: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub requested_resources: Vec<String>,
     /// Ожидаемые побочные эффекты (для проверки Intent/Preflight).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub expected_effects: Vec<String>,
     /// Ожидаемая схема результата (для Result Inspection).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39,7 +39,7 @@ pub struct ToolRequest {
     /// Контекст риска (окружение, чувствительность ресурса).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk_context: Option<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub requested_capabilities: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<u64>,
@@ -114,7 +114,7 @@ pub struct ToolResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_data: Option<Value>,
     /// Маскированные находки (секреты) — только метаданные, без значений.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub redactions: Vec<RedactionReport>,
     /// Происхождение данных для evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,16 +196,16 @@ pub struct ExecutionSession {
 /// Фактическое поведение, наблюдаемое Runtime Monitor (§7.2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct RuntimeObservation {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub processes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub child_processes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub file_operations: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub network_connections: Vec<String>,
     /// Выход за разрешённые пределы.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub violations: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peak_memory_bytes: Option<u64>,

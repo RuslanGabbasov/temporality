@@ -58,7 +58,7 @@ pub struct AgentTask {
     /// Использование бюджета мандата.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_used: Option<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub artifact_ids: Vec<ArtifactId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -77,9 +77,9 @@ pub struct DialogMessage {
     /// Потоковая генерация завершена.
     #[serde(default)]
     pub done: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub attachment_ids: Vec<ArtifactId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub linked_task_ids: Vec<TaskId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation_id: Option<CorrelationId>,

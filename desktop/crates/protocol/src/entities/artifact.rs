@@ -36,7 +36,7 @@ pub struct Artifact {
     pub created_by: Option<String>,
     /// Текущая версия.
     pub current_version: ArtifactVersionId,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub versions: Vec<ArtifactVersion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_task_id: Option<AgentTaskId>,

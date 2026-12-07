@@ -117,7 +117,7 @@ function idleDays(since: string, now: Date): number {
 }
 
 function eventWithAttendees(events: readonly CalendarEvent[], id: string): boolean {
-  return events.some((event) => event.id === id && event.attendees.length > 0);
+  return events.some((event) => event.id === id && (event.attendees ?? []).length > 0);
 }
 
 function makeCard(problem: SupervisorProblem, recommendation: SupervisorRecommendation): SupervisorCard {

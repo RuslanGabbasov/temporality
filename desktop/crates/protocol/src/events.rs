@@ -27,7 +27,7 @@ pub struct EventEnvelope {
     /// Полезная нагрузка конкретного типа события.
     pub data: Value,
     /// Ссылки на свидетельства (evidence refs).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub evidence: Vec<EvidenceRef>,
 }
 

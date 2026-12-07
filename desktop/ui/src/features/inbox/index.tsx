@@ -218,8 +218,8 @@ export function InboxScreen() {
                 >
                   <div className="inbox-row-top">
                     <span className="inbox-row-title">{item.title}</span>
-                    {item.triage_hints.length > 0 && (
-                      <span className="inbox-row-hints">{item.triage_hints.length}</span>
+                    {(item.triage_hints ?? []).length > 0 && (
+                      <span className="inbox-row-hints">{(item.triage_hints ?? []).length}</span>
                     )}
                   </div>
                   <div className="inbox-row-meta">

@@ -40,7 +40,7 @@ pub struct WidgetSpec {
     #[serde(default)]
     pub config: Value,
     /// Разрешения, выданные виджету-расширению (capabilities).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub granted_capabilities: Vec<String>,
     /// Владелец (для синхронизируемого профиля).
     #[serde(default, skip_serializing_if = "Option::is_none")]

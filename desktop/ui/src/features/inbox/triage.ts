@@ -171,9 +171,9 @@ export interface TaskGrounds {
  */
 export function deriveTaskGrounds(item: InboxItem): TaskGrounds {
   const usedHints: TriageHint[] = [];
-  const obligation = item.triage_hints.find((h) => h.kind === "obligation" && h.value.trim().length > 0);
-  const deadline = item.triage_hints.find((h) => h.kind === "deadline" && h.due_at);
-  const project = item.triage_hints.find((h) => h.kind === "project" && h.project_id);
+  const obligation = (item.triage_hints ?? []).find((h) => h.kind === "obligation" && h.value.trim().length > 0);
+  const deadline = (item.triage_hints ?? []).find((h) => h.kind === "deadline" && h.due_at);
+  const project = (item.triage_hints ?? []).find((h) => h.kind === "project" && h.project_id);
 
   let title = item.title;
   let titleSource: TaskGrounds["titleSource"] = "item";

@@ -48,7 +48,7 @@ pub struct Task {
     pub assignee: Option<PersonId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<ProjectId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub workspace_ids: Vec<WorkspaceId>,
     /// Задача делегирована агенту.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,7 +74,7 @@ pub struct RecurrenceRule {
     pub frequency: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interval: Option<u32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub by_weekday: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<DateTime<Utc>>,

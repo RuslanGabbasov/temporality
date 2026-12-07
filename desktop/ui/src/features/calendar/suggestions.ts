@@ -59,7 +59,7 @@ export function deriveSuggestions(input: SuggestionInput): PlanningSuggestion[] 
       }
       case "overload": {
         const involvesOthers = conflict.overlapping_ids.some((id) =>
-          events.some((e) => e.id === id && e.attendees.length > 0),
+          events.some((e) => e.id === id && (e.attendees ?? []).length > 0),
         );
         suggestions.push({
           id: "local-overload",

@@ -54,7 +54,7 @@ export function MyWorkspaces({
     <div className="workspace-split">
       <aside className="workspace-list">
         {bundles.map((bundle) => {
-          const workspaceTasks = tasks.filter((t) => t.workspace_ids.includes(bundle.workspace.id));
+          const workspaceTasks = tasks.filter((t) => (t.workspace_ids ?? []).includes(bundle.workspace.id));
           const workspaceGoals = goals.filter((g) => g.workspace_id === bundle.workspace.id);
           const progress = computeWorkspaceProgress(bundle.workspace, workspaceTasks, workspaceGoals);
           const role = roleInWorkspace(bundle.workspace, currentUserId);
@@ -111,7 +111,7 @@ export function WorkspaceDetail({
     return <EmptyState title={t("workspaces.notSelected")} description={t("workspaces.notSelectedDesc")} />;
   }
   const workspace = bundle.workspace;
-  const workspaceTasks = tasks.filter((t) => t.workspace_ids.includes(workspace.id));
+  const workspaceTasks = tasks.filter((t) => (t.workspace_ids ?? []).includes(workspace.id));
   const workspaceGoals = goals.filter((g) => g.workspace_id === workspace.id);
   const workspaceAgentTasks = agentTasks.filter((t) => t.workspace_id === workspace.id);
   const summary = summarizeWorkspace(bundle, workspaceTasks, workspaceGoals);
@@ -126,7 +126,7 @@ export function WorkspaceDetail({
         <h2>{workspace.name}</h2>
         <div className="chip-row">
           <Badge tone="accent">{t(ROLE_TITLES[roleInWorkspace(workspace, currentUserId) ?? "member"])}</Badge>
-          <Badge tone="neutral">{t("workspaces.membersBadge", { count: workspace.members.length })}</Badge>
+          <Badge tone="neutral">{t("workspaces.membersBadge", { count: (workspace.members ?? []).length })}</Badge>
           <Badge tone="neutral">{t("workspaces.agentsBadge", { count: workspace.agent_ids.length })}</Badge>
         </div>
       </header>
@@ -167,7 +167,7 @@ export function WorkspaceDetail({
 
       <Card title={t("workspaces.members")}>
         <div className="chip-row">
-          {workspace.members.map((member) => (
+          {(workspace.members ?? []).map((member) => (
             <span key={member.person_id} className="chip">
               {member.display_name ?? member.person_id} · {ROLE_TITLES[member.role] !== undefined ? t(ROLE_TITLES[member.role]) : member.role}
             </span>
@@ -269,10 +269,10 @@ export function WorkspaceDetail({
 
       <Card title={t("workspaces.artifacts")}>
         <div className="chip-row">
-          {workspace.artifact_ids.length === 0 ? (
+          {(workspace.artifact_ids ?? []).length === 0 ? (
             <span className="muted">—</span>
           ) : (
-            workspace.artifact_ids.map((id) => (
+            (workspace.artifact_ids ?? []).map((id) => (
               <span key={id} className="chip">
                 {id}
               </span>

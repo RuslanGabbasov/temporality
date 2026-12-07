@@ -53,7 +53,7 @@ function toTimed(events: readonly CalendarEvent[], blocks: readonly TimeBlock[])
     title: event.title,
     start: new Date(event.start),
     end: new Date(event.end),
-    attendees: event.attendees,
+    attendees: event.attendees ?? [],
   }));
   const fromBlocks: Timed[] = blocks.map((block) => ({
     id: block.id,

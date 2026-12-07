@@ -80,7 +80,7 @@ export function buildTeamWaiting(input: TeamWaitingInput, now: Date): TeamWaitin
     const stalled = nowMs - new Date(task.updated_at).getTime() >= STALL_MS;
     const overdue = task.due_at !== undefined && new Date(task.due_at).getTime() < nowMs;
     if (!stalled && !overdue) continue;
-    const workspaceId = task.workspace_ids[0];
+    const workspaceId = (task.workspace_ids ?? [])[0];
     items.push({
       id: `task:${task.id}`,
       kind: "stalled_task",

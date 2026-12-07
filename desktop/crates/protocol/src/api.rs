@@ -130,7 +130,7 @@ pub struct SendMessageCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_task_id: Option<AgentTaskId>,
     pub text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub attachment_ids: Vec<ArtifactId>,
 }
 

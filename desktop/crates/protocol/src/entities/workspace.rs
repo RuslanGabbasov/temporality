@@ -33,17 +33,17 @@ pub struct Workspace {
     pub expected_outcome: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<PersonId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub members: Vec<WorkspaceMember>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub goal_ids: Vec<GoalId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub task_ids: Vec<TaskId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub project_ids: Vec<ProjectId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub agent_ids: Vec<AgentId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub artifact_ids: Vec<ArtifactId>,
     /// Сводка прогресса 0.0..=1.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
