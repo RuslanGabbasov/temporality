@@ -5,38 +5,13 @@
 
 import { useMemo, useState } from "react";
 
-import type { Artifact, ArtifactKind, ArtifactReviewCommand, ArtifactReviewState } from "../../api/types";
-import { Badge, Button, Card, EmptyState, Select, cx, formatTime } from "../../design";
+import type { Artifact, ArtifactReviewCommand } from "../../api/types";
+import { Badge, Button, Card, EmptyState, Select, Spinner, cx, formatTime } from "../../design";
 import { diffLines, diffStats, type DiffRow } from "./artifactDiff";
 import { versionContent } from "./api";
+import { ArtifactBody, useFullArtifact } from "./ArtifactPreview";
+import { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
 import { useLocale } from "../../i18n";
-import type { MessageKey } from "../../i18n";
-
-const KIND_TITLES: Record<ArtifactKind, MessageKey> = {
-  document: "agents.kind.document",
-  report: "agents.kind.report",
-  code: "agents.kind.code",
-  image: "agents.kind.image",
-  table: "agents.kind.table",
-  structured_data: "agents.kind.structured_data",
-  plan: "agents.kind.plan",
-  check_result: "agents.kind.check_result",
-  evidence_package: "agents.kind.evidence_package",
-};
-
-const REVIEW_TITLES: Record<ArtifactReviewState, MessageKey> = {
-  pending: "agents.reviewState.pending",
-  approved: "agents.reviewState.approved",
-  rejected: "agents.reviewState.rejected",
-  changes_requested: "agents.reviewState.changes_requested",
-};
-
-const REVIEW_TONES: Record<ArtifactReviewState, "warning" | "success" | "danger" | "info"> = {
-  pending: "warning",
-  approved: "success",
-  rejected: "danger",
-  changes_requested: "info",
-};
 
 function DiffView({ rows }: { rows: DiffRow[] }) {
   return (
@@ -95,6 +70,9 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
     return diffLines(versionContent(artifact, left), versionContent(artifact, right));
   }, [artifact, compare, left, right]);
   const stats = diffStats(rows);
+  const { artifact: fullArtifact, loading: contentLoading } = useFullArtifact(artifact);
+  const viewingCurrent = Boolean(artifact && right === artifact.current_version);
+  const previewContent = viewingCurrent ? fullArtifact?.content : undefined;
 
   if (!artifact) {
     return <EmptyState title={t("agents.noArtifacts")} description={t("agents.noArtifactsDesc")} />;
@@ -184,6 +162,10 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
                 <DiffView rows={rows} />
               )}
             </>
+          ) : viewingCurrent && contentLoading ? (
+            <Spinner label={t("agents.loading")} />
+          ) : previewContent ? (
+            <ArtifactBody artifact={artifact} content={previewContent} />
           ) : (
             <pre className="artifact-content">{versionContent(artifact, right)}</pre>
           )}

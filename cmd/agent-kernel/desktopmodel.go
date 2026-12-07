@@ -264,6 +264,9 @@ type desktopArtifact struct {
 	Kind           string                   `json:"kind"`
 	Title          string                   `json:"title"`
 	MimeType       string                   `json:"mime_type,omitempty"`
+	// Content — тело документа (текст или base64 для бинарных вложений).
+	// Заполняется только в GET по id: списки контент не тащат.
+	Content        string                   `json:"content,omitempty"`
 	SizeBytes      *int64                   `json:"size_bytes,omitempty"`
 	CreatedAt      time.Time                `json:"created_at"`
 	CreatedBy      string                   `json:"created_by,omitempty"`

@@ -44,6 +44,21 @@ export async function loadArtifacts(): Promise<Artifact[]> {
   }
 }
 
+/** Полный артефакт с телом документа для предпросмотра (сервер отдаёт content только в GET по id). */
+export async function loadArtifact(id: string): Promise<Artifact | null> {
+  try {
+    return (
+      (await getDesktopClient().invoke<Artifact>("get_artifact", {
+        artifactId: id,
+        artifact_id: id,
+      })) ?? null
+    );
+  } catch {
+    // Демо-фикстуры — только в mock-режиме разработки.
+    return isMockMode() ? (demoArtifacts().find((artifact) => artifact.id === id) ?? null) : null;
+  }
+}
+
 /**
  * Отправка сообщения в диалог (§6.2). Возвращает ответ агента (или `null`,
  * если транспорт вернул только подтверждение отправки).

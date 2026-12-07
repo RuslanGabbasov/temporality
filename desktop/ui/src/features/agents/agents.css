@@ -376,6 +376,17 @@
   margin: 0;
 }
 
+.artifact-preview__image {
+  text-align: center;
+}
+
+.artifact-preview__image img {
+  max-width: 100%;
+  max-height: 60vh;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+
 .diff-view {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);

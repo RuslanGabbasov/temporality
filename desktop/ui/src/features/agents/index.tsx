@@ -14,6 +14,7 @@ import type {
 import { Spinner, Tabs, TabPanel, EmptyState } from "../../design";
 import { useLocale } from "../../i18n";
 import { AgentActivityPanel } from "./AgentActivityPanel";
+import { ArtifactPreview } from "./ArtifactPreview";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { DialogWorkspace } from "./DialogWorkspace";
 import { applyReview, loadActivity, loadAgentTasks, loadArtifacts, reviewArtifact } from "./api";
@@ -29,6 +30,7 @@ export function AgentsScreen() {
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>();
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | undefined>();
+  const [previewArtifactId, setPreviewArtifactId] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
 
@@ -69,9 +71,23 @@ export function AgentsScreen() {
   );
 
   const openArtifact = useCallback((id: string) => {
-    setTab("artifacts");
-    setSelectedArtifactId(id);
+    setPreviewArtifactId(id);
   }, []);
+
+  // Артефакт для предпросмотра: из списка; если чип ссылается на ещё не
+  // попавший в список артефакт — минимальная заглушка, контент придёт по id.
+  const previewArtifact =
+    previewArtifactId === undefined
+      ? null
+      : (artifacts.find((item) => item.id === previewArtifactId) ?? {
+          id: previewArtifactId,
+          kind: "document" as const,
+          title: previewArtifactId,
+          created_at: new Date().toISOString(),
+          current_version: "",
+          versions: [],
+          review_state: "pending" as const,
+        });
 
   return (
     <div className="screen agents-screen">
@@ -120,6 +136,7 @@ export function AgentsScreen() {
           </TabPanel>
         </>
       )}
+      <ArtifactPreview artifact={previewArtifact} onClose={() => setPreviewArtifactId(undefined)} />
     </div>
   );
 }

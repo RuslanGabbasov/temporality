@@ -292,6 +292,8 @@ export interface Artifact {
   kind: ArtifactKind;
   title: string;
   mime_type?: string;
+  /** Тело документа (текст или base64 для бинарных вложений); только в GET по id. */
+  content?: string;
   size_bytes?: number;
   created_at: string;
   created_by?: string;

@@ -130,6 +130,9 @@ fn seed() -> AgentStore {
             kind: ArtifactKind::Report,
             title: "Meeting notes summary".to_string(),
             mime_type: Some("text/markdown".to_string()),
+            content: Some(
+                "# Сводка\nПункты действия:\n- подготовить бюджет\n- назначить ревью".to_string(),
+            ),
             size_bytes: Some(2048),
             created_at: now - Duration::minutes(30),
             created_by: Some("agent-1".to_string()),
@@ -352,6 +355,40 @@ async fn review_artifact_local(cmd: ArtifactReviewCommand) -> Result<Artifact, S
     Ok(updated)
 }
 
+#[tauri::command]
+pub async fn get_artifact(state: State<'_, AppState>, artifact_id: String) -> Result<Artifact, String> {
+    get_artifact_via(&state, &artifact_id).await
+}
+
+/// Полный артефакт с телом документа (предпросмотр): сервер по GET id,
+/// офлайн — локальное хранилище и снимок состояния.
+pub async fn get_artifact_via(app: &AppState, artifact_id: &str) -> Result<Artifact, String> {
+    if let Some(api) = server::api(app) {
+        match api.get_artifact(artifact_id).await {
+            Ok(artifact) => return Ok(artifact),
+            Err(error) if error.is_recoverable() => server::mark_unavailable(app, &error),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    get_artifact_local(app, artifact_id)
+}
+
+fn get_artifact_local(app: &AppState, artifact_id: &str) -> Result<Artifact, String> {
+    if let Ok(store) = store().lock()
+        && let Some(artifact) = store.artifacts.get(&ArtifactId::new(artifact_id))
+    {
+        return Ok(artifact.clone());
+    }
+    app.core
+        .state_sync
+        .snapshot()
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.id.as_str() == artifact_id)
+        .cloned()
+        .ok_or_else(|| format!("artifact not found: {artifact_id}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,6 +455,19 @@ mod tests {
     }
 
     #[test]
+    fn get_artifact_returns_seeded_content() {
+        let artifact = block_on(get_artifact_via(&app_state(), "art-1")).unwrap();
+        assert_eq!(artifact.id.as_str(), "art-1");
+        let content = artifact.content.expect("seeded content");
+        assert!(content.contains("Пункты действия"));
+    }
+
+    #[test]
+    fn get_artifact_rejects_unknown_id() {
+        assert!(block_on(get_artifact_via(&app_state(), "art-missing")).is_err());
+    }
+
+    #[test]
     fn seeded_task_lists_are_non_empty() {
         assert!(!block_on(list_agent_tasks_via(&app_state())).unwrap().is_empty());
         assert!(!block_on(list_agent_activity_via(&app_state())).unwrap().is_empty());
@@ -462,6 +512,7 @@ pub async fn upload_chat_attachment(
         kind: ArtifactKind::Document,
         title,
         mime_type: Some(mime_type),
+        content: Some(content),
         size_bytes: Some(bytes.len() as u64),
         created_at: now,
         created_by: None,

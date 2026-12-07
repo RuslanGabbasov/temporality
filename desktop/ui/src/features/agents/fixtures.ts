@@ -14,6 +14,8 @@ export function demoArtifacts(): Artifact[] {
       kind: "report",
       title: "Сводка встречи по бюджету",
       mime_type: "text/markdown",
+      content:
+        "# Сводка встречи\nОбсуждение бюджета на квартал.\nПункты действий:\n- подготовить бюджет до пятницы\n- назначить ревью плана",
       size_bytes: 2048,
       created_at: t(2),
       created_by: "agent-1",
@@ -43,6 +45,7 @@ export function demoArtifacts(): Artifact[] {
       kind: "plan",
       title: "План миграции staging",
       mime_type: "text/markdown",
+      content: "# План миграции\n1. Бэкап конфигурации\n2. Обновление env\n3. Рестарт API",
       size_bytes: 1024,
       created_at: t(6),
       created_by: "agent-2",
@@ -64,6 +67,8 @@ export function demoArtifacts(): Artifact[] {
       kind: "evidence_package",
       title: "Пакет свидетельств: деплой staging",
       mime_type: "application/json",
+      content:
+        '{"intent":"deploy staging config","authorization":"mandate-1","execution":"tool-req-1","result":"ok","checks":["evidence:passed"]}',
       size_bytes: 4096,
       created_at: t(26),
       created_by: "agent-1",

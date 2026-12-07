@@ -18,6 +18,7 @@ func desktopSeedArtifacts(t *testing.T, store *desktopTestStore) {
 	store.artifacts["art-1"] = &workspace.Artifact{
 		ID: "art-1", Title: "Отчёт за неделю", Description: "сводка", Kind: workspace.ArtifactKindWork,
 		Status: workspace.ArtifactDraft, Version: 2, MimeType: "text/markdown", SizeBytes: 42,
+		Content:    "# Отчёт за неделю\n\nСодержимое отчёта.",
 		OriginType: "agent", OriginRun: "run-1",
 		CreatedAt: base, UpdatedAt: base,
 	}
@@ -89,6 +90,7 @@ func TestDesktopArtifactsList(t *testing.T) {
 	}
 
 	require.Equal(t, "document", byID["art-2"].Kind, "reference → document")
+	require.Empty(t, byID["art-1"].Content, "список артефактов не тащит контент")
 	require.Equal(t, "approved", byID["art-2"].ReviewState)
 	require.Equal(t, "alice", byID["art-2"].CreatedBy)
 	require.Equal(t, "pending", byID["art-3"].ReviewState, "in_review → pending")
@@ -112,6 +114,8 @@ func TestDesktopArtifactGetWithVersions(t *testing.T) {
 	require.Equal(t, "h2", payload.Artifact.Versions[0].Hash)
 	require.Equal(t, "вторая версия", payload.Artifact.Versions[0].Summary)
 	require.Equal(t, 1, payload.Artifact.Versions[1].Version)
+	require.Equal(t, "# Отчёт за неделю\n\nСодержимое отчёта.", payload.Artifact.Content,
+		"GET по id отдаёт тело документа для предпросмотра")
 
 	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/artifacts/nope")
 	require.Equal(t, 404, status, body)

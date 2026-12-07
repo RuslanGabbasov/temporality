@@ -7,9 +7,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { AgentTask, Artifact, DialogMessage } from "../../api/types";
-import { Badge, Button, EmptyState, Input, Markdown, Modal, Spinner, cx, formatTime } from "../../design";
+import { Badge, Button, EmptyState, Markdown, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
-import { loadArtifacts, loadDialog, sendMessage } from "./api";
+import { loadDialog, sendMessage } from "./api";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
@@ -74,10 +74,6 @@ export function DialogWorkspace({
   const [streams, setStreams] = useState<Record<string, StreamState>>({});
   const [draft, setDraft] = useState("");
   const [draftAttachments, setDraftAttachments] = useState<string[]>([]);
-  const [attachOpen, setAttachOpen] = useState(false);
-  const [attachChoices, setAttachChoices] = useState<Artifact[]>([]);
-  const [attachLoading, setAttachLoading] = useState(false);
-  const [attachQuery, setAttachQuery] = useState("");
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionSuppressed, setMentionSuppressed] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
@@ -113,19 +109,6 @@ export function DialogWorkspace({
     mentionToken !== null ? filterMentionOptions(mentionOptions, mentionToken.query).slice(0, 8) : [];
   const mentionOpen = mentionMatches.length > 0;
 
-  // Выбор артефакта: свежие вперёд, поиск по названию (длинный список
-  // без фильтра нечитаем).
-  const filteredAttachments = useMemo(() => {
-    const needle = attachQuery.trim().toLowerCase();
-    const sorted = [...attachChoices].sort((a, b) => b.created_at.localeCompare(a.created_at));
-    return needle === ""
-      ? sorted
-      : sorted.filter(
-          (artifact) =>
-            artifact.title.toLowerCase().includes(needle) || artifact.id.toLowerCase().includes(needle),
-        );
-  }, [attachChoices, attachQuery]);
-
   function applyMention(option: MentionOption): void {
     if (mentionToken === null) return;
     const result = insertMention(draft, mentionToken, option);
@@ -133,9 +116,9 @@ export function DialogWorkspace({
     setMentionSuppressed(true);
   }
 
-  /** Название артефакта по id: из пропсов или из свежего списка выбора. */
+  /** Название артефакта по id: из пропсов. */
   const attachmentTitle = (id: string): string =>
-    artifacts.find((a) => a.id === id)?.title ?? attachChoices.find((a) => a.id === id)?.title ?? id;
+    artifacts.find((a) => a.id === id)?.title ?? id;
 
   // Загрузка диалога при выборе потока.
   useEffect(() => {
@@ -172,27 +155,6 @@ export function DialogWorkspace({
     }, 5000);
     return () => clearInterval(timer);
   }, [threadId]);
-
-  // Список артефактов для вложения загружается при открытии выбора (§6.2).
-  useEffect(() => {
-    if (!attachOpen) return;
-    let cancelled = false;
-    setAttachLoading(true);
-    loadArtifacts()
-      .then((list) => {
-        if (cancelled) return;
-        setAttachChoices(list);
-        setAttachLoading(false);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setAttachChoices([]);
-        setAttachLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [attachOpen]);
 
   // Тик визуального стриминга: параллельные потоки развиваются независимо;
   // без активных потоков таймер не работает (§18.2).
@@ -491,9 +453,6 @@ export function DialogWorkspace({
                     ✕ {attachmentTitle(id)}
                   </button>
                 ))}
-                <Button size="sm" variant="secondary" onClick={() => setAttachOpen(true)}>
-                  {t("agents.attachArtifact")}
-                </Button>
                 <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
                   {t("agents.sendFile")}
                 </Button>
@@ -583,47 +542,6 @@ export function DialogWorkspace({
                 </Button>
               </div>
             </footer>
-
-            <Modal
-              open={attachOpen}
-              title={t("agents.pickArtifact")}
-              onClose={() => setAttachOpen(false)}
-              size="sm"
-            >
-              {attachLoading ? (
-                <Spinner />
-              ) : attachChoices.length === 0 ? (
-                <EmptyState title={t("agents.noArtifacts")} description={t("agents.noArtifactsDesc")} />
-              ) : (
-                <>
-                  <Input
-                    value={attachQuery}
-                    onValueChange={setAttachQuery}
-                    placeholder={t("agents.searchArtifacts")}
-                  />
-                  <div className="composer__picker-list">
-                    {filteredAttachments.map((artifact) => (
-                      <button
-                        key={artifact.id}
-                        type="button"
-                        className="chip chip--link"
-                        onClick={() => {
-                          setDraftAttachments((prev) =>
-                            prev.includes(artifact.id) ? prev : [...prev, artifact.id],
-                          );
-                          setAttachOpen(false);
-                        }}
-                      >
-                        {artifact.title}
-                      </button>
-                    ))}
-                    {filteredAttachments.length === 0 && (
-                      <p className="composer__picker-empty">{t("agents.noArtifacts")}</p>
-                    )}
-                  </div>
-                </>
-              )}
-            </Modal>
           </>
         )}
       </section>

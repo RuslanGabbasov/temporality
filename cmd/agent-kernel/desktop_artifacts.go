@@ -136,7 +136,9 @@ func (d *desktopAPI) registerDesktopArtifactRoutes(mux *http.ServeMux, gate *con
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"artifact": desktopArtifactFrom(artifact, versions)})
+		mapped := desktopArtifactFrom(artifact, versions)
+		mapped.Content = artifact.Content
+		writeJSON(w, http.StatusOK, map[string]any{"artifact": mapped})
 	})
 
 	// Согласование артефакта (§6.4, §8.1): решение — оператор, только человек.

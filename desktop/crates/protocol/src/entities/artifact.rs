@@ -29,6 +29,10 @@ pub struct Artifact {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
+    /// Тело документа (текст или base64 для бинарных вложений). Приходит
+    /// только в GET по id — списки контент не тащат.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<u64>,
     pub created_at: DateTime<Utc>,
