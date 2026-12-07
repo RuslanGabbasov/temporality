@@ -9,13 +9,22 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use chrono::{Duration, Utc};
+use chrono::Utc;
+#[cfg(test)]
+use chrono::Duration;
+#[cfg(test)]
 use serde_json::json;
 
 use protocol::api::{ArtifactReviewCommand, SendMessageCommand};
-use protocol::entities::agent::{AgentActivity, AgentStatus, DialogMessage};
-use protocol::entities::artifact::{ArtifactKind, ArtifactReviewState, ArtifactVersion};
-use protocol::ids::{AgentId, AgentTaskId, ArtifactId, ArtifactVersionId, MessageId};
+use protocol::entities::agent::{AgentActivity, DialogMessage};
+#[cfg(test)]
+use protocol::entities::agent::AgentStatus;
+use protocol::entities::artifact::ArtifactReviewState;
+#[cfg(test)]
+use protocol::entities::artifact::{ArtifactKind, ArtifactVersion};
+use protocol::ids::{AgentId, ArtifactId, MessageId};
+#[cfg(test)]
+use protocol::ids::{AgentTaskId, ArtifactVersionId};
 use protocol::{AgentTask, Artifact};
 use tauri::State;
 

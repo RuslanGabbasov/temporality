@@ -10,12 +10,17 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
+#[cfg(test)]
+use chrono::Duration;
 use tauri::State;
 
 use protocol::api::HITLDecisionCommand;
-use protocol::hitl::{HITLDecision, HITLDecisionKind, HITLRequest, HITLRequestState, HITLRequestWithContext};
+use protocol::hitl::{HITLDecision, HITLDecisionKind, HITLRequestState, HITLRequestWithContext};
+#[cfg(test)]
+use protocol::hitl::HITLRequest;
 use protocol::ids::ApprovalId;
+#[cfg(test)]
 use protocol::supervision::RiskLevel;
 
 use crate::commands::server;

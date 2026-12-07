@@ -333,7 +333,14 @@ impl ConnectionManager {
     }
 
     async fn establish(&self, config: &ConnectionConfig) -> Result<Box<dyn Transport>, ConnectionError> {
-        let mut transport = self.factory.connect(&config.ws_events_url()).await?;
+        // Таймаут на установку WS: без него зависший upgrade держал бы статус
+        // «connecting» вечно (никакой ретрай не стартует).
+        let mut transport = tokio::time::timeout(
+            Duration::from_secs(15),
+            self.factory.connect(&config.ws_events_url()),
+        )
+        .await
+        .map_err(|_| ConnectionError::Transport("websocket connect timed out".into()))??;
         let cursor = self.router.cursor();
         let ack = match perform_handshake(&mut *transport, config, cursor.clone()).await {
             Ok(ack) => ack,

@@ -128,6 +128,13 @@ pub async fn bootstrap_autologin(app: tauri::AppHandle) {
     }
     if let Some((login, password)) = stored_password(&state) {
         let _ = login_server(app.clone(), state.clone(), login, password).await;
+        return;
+    }
+    // Нет ни токена, ни сохранённой пары: нечего подключать — честный статус
+    // «требуется вход» вместо вечного «connecting».
+    state.core.diagnostics.set_connection_state("unauthenticated");
+    if let Ok(mut auth) = state.core.auth_state.write() {
+        *auth = "unauthenticated".to_string();
     }
 }
 

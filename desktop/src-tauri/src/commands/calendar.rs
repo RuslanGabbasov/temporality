@@ -33,21 +33,32 @@ fn lock_suggestions() -> std::sync::MutexGuard<'static, Vec<PlanningSuggestion>>
     PLANNING_SUGGESTIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// События календаря из снимка состояния сервера, пересекающие окно [from, to].
+/// События календаря, пересекающие окно [from, to]: живой запрос к серверу
+/// (снимок — фолбэк без сети), иначе экран остаётся пустым до WS-события.
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_calendar_events(
+pub async fn list_calendar_events(
     state: State<'_, AppState>,
     from: String,
     to: String,
 ) -> Result<Vec<CalendarEvent>, String> {
-    let events = state.core.state_sync.snapshot().calendar_events;
+    let mut events = if let Some(api) = server::api(&state) {
+        match api.fetch_state().await {
+            Ok(snapshot) => snapshot.calendar_events,
+            Err(error) => {
+                if error.is_recoverable() {
+                    server::mark_unavailable(&state, &error);
+                }
+                state.core.state_sync.snapshot().calendar_events
+            }
+        }
+    } else {
+        state.core.state_sync.snapshot().calendar_events
+    };
     let (Ok(from), Ok(to)) = (parse_instant(&from), parse_instant(&to)) else {
         return Ok(events);
     };
-    Ok(events
-        .into_iter()
-        .filter(|event| event.start < to && event.end > from)
-        .collect())
+    events.retain(|event| event.start < to && event.end > from);
+    Ok(events)
 }
 
 /// Конфликты дня: `GET /v1/desktop/calendar/conflicts?date=` (fallback — без конфликтов).

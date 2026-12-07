@@ -165,6 +165,14 @@ fn ensure_forwarder(app: &AppHandle, core: &Arc<CoreServices>) {
                 }
                 Ok(CoreEvent::Status(ConnectionStatus::Connected)) => {
                     recover_offline_queue(&core);
+                    // Снимок состояния при каждом соединении: экраны (календарь,
+                    // задачи) читают его и без снимка остаются пустыми.
+                    let resync_core = Arc::clone(&core);
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = resync_core.connection.resync().await {
+                            tracing::warn!("state resync on connect failed: {error}");
+                        }
+                    });
                 }
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
