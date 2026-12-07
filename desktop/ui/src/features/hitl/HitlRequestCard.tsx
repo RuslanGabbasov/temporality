@@ -40,30 +40,35 @@ const STATE_TITLES: Record<string, MessageKey> = {
 
 function PolicySummary({ decision }: { decision: PolicyDecision }) {
   const { t } = useLocale();
+  const allowedPaths = decision.constraints?.allowed_paths ?? [];
+  const allowedHosts = decision.constraints?.allowed_hosts ?? [];
+  const reports = decision.reviewer_reports ?? [];
   return (
     <div className="policy-summary">
       <div className="chip-row">
         <Badge tone="info">{t("workspaces.stageLabel", { value: decision.stage })}</Badge>
         <Badge tone="neutral">{t("hitl.supervisionDecision", { value: decision.decision })}</Badge>
-        <Badge tone={RISK_TONES[decision.risk]}>{t("hitl.riskLabel", { value: decision.risk })}</Badge>
+        <Badge tone={RISK_TONES[decision.risk] ?? "neutral"}>{t("hitl.riskLabel", { value: decision.risk })}</Badge>
       </div>
-      {(decision.constraints.allowed_paths.length > 0 ||
-        decision.constraints.allowed_hosts.length > 0) && (
+      {(allowedPaths.length > 0 || allowedHosts.length > 0) && (
         <div className="chip-row">
-          {decision.constraints.allowed_paths.map((path) => (
+          {allowedPaths.map((path) => (
             <span key={path} className="chip">пути: {path}</span>
           ))}
-          {decision.constraints.allowed_hosts.map((host) => (
+          {allowedHosts.map((host) => (
             <span key={host} className="chip">хосты: {host}</span>
           ))}
         </div>
       )}
-      {decision.reviewer_reports.map((report, index) => (
-        <p key={index} className="muted">
-          {report.reviewer}: <strong>{report.verdict}</strong> — {report.summary}
-          {report.concerns.length > 0 && <> (замечания: {report.concerns.join("; ")})</>}
-        </p>
-      ))}
+      {reports.map((report, index) => {
+        const concerns = report.concerns ?? [];
+        return (
+          <p key={index} className="muted">
+            {report.reviewer}: <strong>{report.verdict}</strong> — {report.summary}
+            {concerns.length > 0 && <> (замечания: {concerns.join("; ")})</>}
+          </p>
+        );
+      })}
     </div>
   );
 }
@@ -82,6 +87,10 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
 
   const request = item.request;
   if (!request) return null;
+  // Сервер может прислать запрос без списков — читаем их безопасно.
+  const affectedResources = request.affected_resources ?? [];
+  const risks = request.risks ?? [];
+  const reviewerSummaries = request.reviewer_summaries ?? [];
   const state = item.hitl_state ?? "pending";
   const kind = requestKind(request);
   const decidable = canDecide(state);
@@ -99,7 +108,7 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
       subtitle={
         <span className="chip-row">
           <Badge tone="accent">{t(REQUEST_KIND_TITLES[kind])}</Badge>
-          <Badge tone={RISK_TONES[request.risk]}>{t("hitl.riskBadge", { value: request.risk })}</Badge>
+          <Badge tone={RISK_TONES[request.risk] ?? "neutral"}>{t("hitl.riskBadge", { value: request.risk })}</Badge>
           {isCritical({ request }) && <Badge tone="danger">{t("hitl.critical")}</Badge>}
           <Badge tone={state === "expired" ? "danger" : state === "pending" ? "warning" : "neutral"}>
             {STATE_TITLES[state] !== undefined ? t(STATE_TITLES[state]) : state}
@@ -117,20 +126,20 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
         <dt>{t("hitl.resources")}</dt>
         <dd>
           <span className="chip-row">
-            {request.affected_resources.length === 0
+            {affectedResources.length === 0
               ? "—"
-              : request.affected_resources.map((resource) => (
+              : affectedResources.map((resource) => (
                   <span key={resource} className="chip">{resource}</span>
                 ))}
           </span>
         </dd>
         <dt>{t("hitl.risks")}</dt>
         <dd>
-          {request.risks.length === 0 ? (
+          {risks.length === 0 ? (
             t("hitl.noRisks")
           ) : (
             <ul className="plain-list">
-              {request.risks.map((risk) => (
+              {risks.map((risk) => (
                 <li key={risk}>{risk}</li>
               ))}
             </ul>
@@ -138,11 +147,11 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
         </dd>
         <dt>{t("hitl.reviewers")}</dt>
         <dd>
-          {request.reviewer_summaries.length === 0 ? (
+          {reviewerSummaries.length === 0 ? (
             "—"
           ) : (
             <ul className="plain-list">
-              {request.reviewer_summaries.map((summary) => (
+              {reviewerSummaries.map((summary) => (
                 <li key={summary}>{summary}</li>
               ))}
             </ul>

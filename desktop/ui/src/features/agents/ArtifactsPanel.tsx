@@ -82,11 +82,12 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
   const [comments, setComments] = useState<Record<string, Comment[]>>({});
 
   const artifact = artifacts.find((a) => a.id === selectedId) ?? artifacts[0];
-  const versionOptions = (artifact?.versions ?? []).map((v) => ({
+  const versions = artifact?.versions ?? [];
+  const versionOptions = versions.map((v) => ({
     value: v.id,
     label: `v${v.version} — ${formatTime(new Date(v.created_at))}`,
   }));
-  const left = leftVersion || artifact?.versions[artifact.versions.length - 2]?.id || "";
+  const left = leftVersion || versions[versions.length - 2]?.id || "";
   const right = rightVersion || artifact?.current_version || "";
 
   const rows = useMemo(() => {
@@ -225,7 +226,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
             </Button>
           </div>
           <p className="muted">
-            {t("agents.currentVersion", { current: artifact.versions.find((v) => v.id === artifact.current_version)?.version ?? "?", total: artifact.versions.length })}
+            {t("agents.currentVersion", { current: versions.find((v) => v.id === artifact.current_version)?.version ?? "?", total: versions.length })}
           </p>
         </Card>
 

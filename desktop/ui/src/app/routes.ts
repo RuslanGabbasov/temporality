@@ -1,5 +1,7 @@
 /** Реестр маршрутов приложения (§19 ТЗ: основная навигация и дополнительные поверхности). */
 
+import type { MessageKey } from "../i18n";
+
 export type RouteId =
   | "myday"
   | "calendar"
@@ -13,7 +15,8 @@ export type RouteId =
 
 export interface RouteDef {
   id: RouteId;
-  title: string;
+  /** Ключ локализации заголовка раздела (nav.*); рендерится через t(). */
+  titleKey: MessageKey;
   /** Основная навигация (sidebar) или дополнительная поверхность. */
   kind: "main" | "secondary";
   /** Маршрут открывается в боковой панели (Execution Panel). */
@@ -23,13 +26,13 @@ export interface RouteDef {
 }
 
 export const ROUTES: RouteDef[] = [
-  { id: "myday", title: "My Day", kind: "main", shortcut: "⌘1" },
-  { id: "calendar", title: "Calendar", kind: "main", shortcut: "⌘2" },
-  { id: "inbox", title: "Inbox", kind: "main", shortcut: "⌘3" },
-  { id: "workspaces", title: "Workspaces", kind: "main", shortcut: "⌘4" },
-  { id: "agents", title: "Agents", kind: "main", shortcut: "⌘5" },
-  { id: "waiting", title: "Waiting for Me", kind: "secondary" },
-  { id: "cockpit", title: "Cockpit", kind: "secondary" },
-  { id: "execution", title: "Execution", kind: "secondary", panel: true },
-  { id: "settings", title: "Settings", kind: "secondary" },
+  { id: "myday", titleKey: "nav.myday", kind: "main", shortcut: "⌘1" },
+  { id: "calendar", titleKey: "nav.calendar", kind: "main", shortcut: "⌘2" },
+  { id: "inbox", titleKey: "nav.inbox", kind: "main", shortcut: "⌘3" },
+  { id: "workspaces", titleKey: "nav.workspaces", kind: "main", shortcut: "⌘4" },
+  { id: "agents", titleKey: "nav.agents", kind: "main", shortcut: "⌘5" },
+  { id: "waiting", titleKey: "nav.waiting", kind: "secondary" },
+  { id: "cockpit", titleKey: "nav.cockpit", kind: "secondary" },
+  { id: "execution", titleKey: "nav.execution", kind: "secondary", panel: true },
+  { id: "settings", titleKey: "nav.settings", kind: "secondary" },
 ];

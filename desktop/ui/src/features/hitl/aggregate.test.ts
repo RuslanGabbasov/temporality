@@ -150,6 +150,70 @@ describe("buildWaitingItems", () => {
     expect(groups[0].key).toBe("critical");
     expect(countNeedsAction(items)).toBe(1);
   });
+
+  it("normalizes requests missing affected_resources/risks/reviewer_summaries", () => {
+    const broken = {
+      request: {
+        id: "approval-x",
+        requester: "agent-1",
+        reason: "Deploy staging configuration update",
+        effect_summary: "Restarts the staging API container",
+        risk: "R2",
+        created_at: "2026-12-06T10:00:00Z",
+        critical: false,
+      },
+      state: "pending",
+    } as unknown as HitlItem;
+    const items = buildWaitingItems(
+      { hitl: [broken], artifacts: [], tasks: [], notifications: [] },
+      NOW,
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0].request?.affected_resources).toEqual([]);
+    expect(items[0].request?.risks).toEqual([]);
+    expect(items[0].request?.reviewer_summaries).toEqual([]);
+  });
+
+  it("keeps provided request lists untouched when normalizing", () => {
+    const items = buildWaitingItems(
+      {
+        hitl: [
+          hitl("approval-1", {
+            request: {
+              ...hitl("approval-1").request,
+              affected_resources: ["db:staging"],
+              risks: ["restart"],
+              reviewer_summaries: ["rev-1: pass"],
+            },
+          }),
+        ],
+        artifacts: [],
+        tasks: [],
+        notifications: [],
+      },
+      NOW,
+    );
+    expect(items[0].request?.affected_resources).toEqual(["db:staging"]);
+    expect(items[0].request?.risks).toEqual(["restart"]);
+    expect(items[0].request?.reviewer_summaries).toEqual(["rev-1: pass"]);
+  });
+
+  it("skips hitl entries without a request body", () => {
+    const items = buildWaitingItems(
+      { hitl: [{ state: "pending" } as unknown as HitlItem], artifacts: [], tasks: [], notifications: [] },
+      NOW,
+    );
+    expect(items).toEqual([]);
+  });
+
+  it("does not crash on artifacts without versions", () => {
+    const items = buildWaitingItems(
+      { hitl: [], artifacts: [artifact({ versions: undefined })], tasks: [], notifications: [] },
+      NOW,
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe("artifact_review");
+  });
 });
 
 describe("groupWaiting", () => {

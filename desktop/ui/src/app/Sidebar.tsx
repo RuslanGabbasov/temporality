@@ -59,9 +59,9 @@ export function Sidebar({
   return (
     <nav className="sidebar">
       <div className="sidebar-brand">Temporality</div>
-      <div className="sidebar-group">{main.map((r) => renderItem(r.id, r.title, r.shortcut))}</div>
+      <div className="sidebar-group">{main.map((r) => renderItem(r.id, t(r.titleKey), r.shortcut))}</div>
       <div className="sidebar-separator" />
-      <div className="sidebar-group">{secondary.map((r) => renderItem(r.id, r.title))}</div>
+      <div className="sidebar-group">{secondary.map((r) => renderItem(r.id, t(r.titleKey)))}</div>
 
       <div className="sidebar-footer">
         {onOpenQuickPanel !== undefined && (

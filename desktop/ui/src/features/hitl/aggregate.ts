@@ -55,6 +55,22 @@ export function isOpenTask(task: Task): boolean {
   return task.status !== "completed" && task.status !== "cancelled";
 }
 
+/**
+ * Нормализация запроса: сервер может прислать объект без списков
+ * (affected_resources/risks/reviewer_summaries) — карточка читает их как есть,
+ * поэтому здесь гарантируем полный набор полей.
+ */
+export function normalizeRequest(request: HITLRequest): HITLRequest {
+  return {
+    ...request,
+    affected_resources: request.affected_resources ?? [],
+    risks: request.risks ?? [],
+    reviewer_summaries: request.reviewer_summaries ?? [],
+    risk: request.risk ?? "R0",
+    critical: request.critical ?? false,
+  };
+}
+
 /** Обязательство требует внимания: срок в ближайшие 24 часа, просрочка или застой. */
 export function needsAttention(task: Task, now: Date, stallMs: number = 72 * 60 * 60 * 1000): boolean {
   if (!isOpenTask(task)) return false;
@@ -65,23 +81,26 @@ export function needsAttention(task: Task, now: Date, stallMs: number = 72 * 60 
   return dueSoon || stalled;
 }
 
-function fromHitl(item: HitlItem, now: Date): WaitingItem {
+function fromHitl(item: HitlItem, now: Date): WaitingItem | null {
+  // Запрос без тела — мусорные данные; такие элементы не рендерим.
+  if (!item.request) return null;
   const state = resolveState(item, now);
+  const request = normalizeRequest(item.request);
   return {
-    id: `hitl:${item.request.id}`,
+    id: `hitl:${request.id}`,
     kind: "hitl",
-    title: item.request.reason,
-    detail: item.request.effect_summary,
-    created_at: item.request.created_at,
-    deadline: item.request.deadline,
-    critical: isCritical(item),
-    risk: item.request.risk,
+    title: request.reason,
+    detail: request.effect_summary,
+    created_at: request.created_at,
+    deadline: request.deadline,
+    critical: isCritical({ request }),
+    risk: request.risk,
     deferred_until: state === "deferred" ? item.deferred_until : undefined,
     resolved: state === "decided" || state === "cancelled",
-    request: item.request,
+    request,
     hitl_state: state,
     policy_decision: item.policy_decision,
-    link: { request_id: item.request.id },
+    link: { request_id: request.id },
   };
 }
 
@@ -92,7 +111,7 @@ function fromArtifact(artifact: Artifact): WaitingItem | null {
     id: `artifact:${artifact.id}`,
     kind: "artifact_review",
     title: t("hitl.reviewTitle", { title: artifact.title }),
-    detail: t("hitl.artifactDetail", { kind: t(`agents.kind.${artifact.kind}`), count: artifact.versions.length }),
+    detail: t("hitl.artifactDetail", { kind: t(`agents.kind.${artifact.kind}`), count: (artifact.versions ?? []).length }),
     created_at: artifact.created_at,
     critical: false,
     resolved: false,
@@ -138,20 +157,21 @@ export function buildWaitingItems(
   opts: { includeResolved?: boolean } = {},
 ): WaitingItem[] {
   const items: WaitingItem[] = [];
-  for (const item of input.hitl) {
+  for (const item of input.hitl ?? []) {
     const entry = fromHitl(item, now);
+    if (!entry) continue;
     if (entry.resolved && !opts.includeResolved) continue;
     items.push(entry);
   }
-  for (const artifact of input.artifacts) {
+  for (const artifact of input.artifacts ?? []) {
     const item = fromArtifact(artifact);
     if (item) items.push(item);
   }
-  for (const task of input.tasks) {
+  for (const task of input.tasks ?? []) {
     const item = fromTask(task, now);
     if (item) items.push(item);
   }
-  for (const notification of input.notifications) {
+  for (const notification of input.notifications ?? []) {
     const item = fromNotification(notification);
     if (item) items.push(item);
   }

@@ -27,14 +27,23 @@ export async function loadWaitingData(): Promise<WaitingSourceData> {
   const [hitl, artifacts, tasks, notifications] = await Promise.all([
     client
       .invoke<{ request: HitlItem["request"]; state: HitlItem["state"] }[]>("list_hitl_requests")
-      .then((items) => items as HitlItem[])
+      .then((items) => (items ?? []) as HitlItem[])
       .catch(() => [] as HitlItem[]),
     client
       .invoke<Artifact[]>("list_artifacts")
-      .then((list) => (list.length === 0 && isMockMode() ? demoArtifacts() : list))
+      .then((raw) => {
+        const list = raw ?? [];
+        return list.length === 0 && isMockMode() ? demoArtifacts() : list;
+      })
       .catch(() => (isMockMode() ? demoArtifacts() : [])),
-    client.invoke<Task[]>("list_tasks").catch(() => [] as Task[]),
-    client.invoke<Notification[]>("list_notifications").catch(() => [] as Notification[]),
+    client
+      .invoke<Task[]>("list_tasks")
+      .then((list) => list ?? [])
+      .catch(() => [] as Task[]),
+    client
+      .invoke<Notification[]>("list_notifications")
+      .then((list) => list ?? [])
+      .catch(() => [] as Notification[]),
   ]);
   return { hitl, artifacts, tasks, notifications };
 }

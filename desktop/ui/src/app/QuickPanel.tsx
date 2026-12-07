@@ -137,7 +137,7 @@ export function QuickPanel({
     for (const route of ROUTES) {
       list.push({
         id: `go-${route.id}`,
-        title: t("quick.goTo", { name: route.title }),
+        title: t("quick.goTo", { name: t(route.titleKey) }),
         hint: route.shortcut,
         run: () => {
           onNavigate(route.id);

@@ -7,8 +7,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AgentTask, Artifact, DialogMessage } from "../../api/types";
-import { Badge, Button, Card, EmptyState, cx, formatTime } from "../../design";
-import { loadDialog, sendMessage } from "./api";
+import { Badge, Button, Card, EmptyState, Modal, Spinner, cx, formatTime } from "../../design";
+import { loadArtifacts, loadDialog, sendMessage } from "./api";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import {
@@ -69,12 +69,19 @@ export function DialogWorkspace({
   const [streams, setStreams] = useState<Record<string, StreamState>>({});
   const [draft, setDraft] = useState("");
   const [draftAttachments, setDraftAttachments] = useState<string[]>([]);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [attachChoices, setAttachChoices] = useState<Artifact[]>([]);
+  const [attachLoading, setAttachLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const threadId = selectedTaskId ?? tasks[0]?.id;
   const thread = tasks.find((t) => t.id === threadId);
   const threadMessages = threadId ? messages[threadId] : undefined;
+
+  /** Название артефакта по id: из пропсов или из свежего списка выбора. */
+  const attachmentTitle = (id: string): string =>
+    artifacts.find((a) => a.id === id)?.title ?? attachChoices.find((a) => a.id === id)?.title ?? id;
 
   // Загрузка диалога при выборе потока.
   useEffect(() => {
@@ -91,6 +98,27 @@ export function DialogWorkspace({
       cancelled = true;
     };
   }, [threadId, messages]);
+
+  // Список артефактов для вложения загружается при открытии выбора (§6.2).
+  useEffect(() => {
+    if (!attachOpen) return;
+    let cancelled = false;
+    setAttachLoading(true);
+    loadArtifacts()
+      .then((list) => {
+        if (cancelled) return;
+        setAttachChoices(list);
+        setAttachLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setAttachChoices([]);
+        setAttachLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [attachOpen]);
 
   // Тик визуального стриминга: параллельные потоки развиваются независимо;
   // без активных потоков таймер не работает (§18.2).
@@ -215,6 +243,8 @@ export function DialogWorkspace({
                 const stream = streams[threadId];
                 const isLast = index === (threadMessages?.length ?? 0) - 1;
                 const streaming = Boolean(stream && isBusy(stream) && isLast && message.role === "agent");
+                const attachmentIds = message.attachment_ids ?? [];
+                const linkedTaskIds = message.linked_task_ids ?? [];
                 return (
                   <div
                     key={message.id}
@@ -231,19 +261,19 @@ export function DialogWorkspace({
                       {streaming ? stream!.shown : message.content}
                       {streaming && <span className="cursor" />}
                     </div>
-                    {(message.attachment_ids.length > 0 || message.linked_task_ids.length > 0) && (
+                    {(attachmentIds.length > 0 || linkedTaskIds.length > 0) && (
                       <div className="message__links">
-                        {message.attachment_ids.map((id) => (
+                        {attachmentIds.map((id) => (
                           <button
                             key={id}
                             type="button"
                             className="chip chip--link"
                             onClick={() => onOpenArtifact(id)}
                           >
-                            📎 {artifacts.find((a) => a.id === id)?.title ?? id}
+                            📎 {attachmentTitle(id)}
                           </button>
                         ))}
-                        {message.linked_task_ids.map((id) => (
+                        {linkedTaskIds.map((id) => (
                           <span key={id} className="chip">
                             задача: {id}
                           </span>
@@ -268,28 +298,12 @@ export function DialogWorkspace({
                     }
                     title={t("agents.removeAttachment")}
                   >
-                    ✕ {artifacts.find((a) => a.id === id)?.title ?? id}
+                    ✕ {attachmentTitle(id)}
                   </button>
                 ))}
-                <details className="composer__picker">
-                  <summary>{t("agents.attachArtifact")}</summary>
-                  <div className="composer__picker-list">
-                    {artifacts.map((artifact) => (
-                      <button
-                        key={artifact.id}
-                        type="button"
-                        className="chip chip--link"
-                        onClick={() =>
-                          setDraftAttachments((prev) =>
-                            prev.includes(artifact.id) ? prev : [...prev, artifact.id],
-                          )
-                        }
-                      >
-                        {artifact.title}
-                      </button>
-                    ))}
-                  </div>
-                </details>
+                <Button size="sm" variant="secondary" onClick={() => setAttachOpen(true)}>
+                  {t("agents.attachArtifact")}
+                </Button>
               </div>
               <textarea
                 className="composer__input"
@@ -314,6 +328,37 @@ export function DialogWorkspace({
                 </Button>
               </div>
             </footer>
+
+            <Modal
+              open={attachOpen}
+              title={t("agents.pickArtifact")}
+              onClose={() => setAttachOpen(false)}
+              size="sm"
+            >
+              {attachLoading ? (
+                <Spinner />
+              ) : attachChoices.length === 0 ? (
+                <EmptyState title={t("agents.noArtifacts")} description={t("agents.noArtifactsDesc")} />
+              ) : (
+                <div className="composer__picker-list">
+                  {attachChoices.map((artifact) => (
+                    <button
+                      key={artifact.id}
+                      type="button"
+                      className="chip chip--link"
+                      onClick={() => {
+                        setDraftAttachments((prev) =>
+                          prev.includes(artifact.id) ? prev : [...prev, artifact.id],
+                        );
+                        setAttachOpen(false);
+                      }}
+                    >
+                      {artifact.title}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Modal>
           </>
         )}
       </section>

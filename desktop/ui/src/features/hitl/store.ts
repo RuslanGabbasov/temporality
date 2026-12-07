@@ -56,8 +56,10 @@ class WaitingStore {
   async refresh(): Promise<void> {
     try {
       const data = await loadWaitingData();
-      this.hitlByRequest = new Map(data.hitl.map((item) => [item.request.id, item]));
-      this.artifactsById = new Map(data.artifacts.map((artifact) => [artifact.id, artifact]));
+      this.hitlByRequest = new Map(
+        data.hitl.filter((item) => item.request != null).map((item) => [item.request.id, item]),
+      );
+      this.artifactsById = new Map((data.artifacts ?? []).map((artifact) => [artifact.id, artifact]));
       const items = buildWaitingItems(data, new Date(), { includeResolved: true })
         .map((item) => {
           const overlay = this.overlays.get(item.id);

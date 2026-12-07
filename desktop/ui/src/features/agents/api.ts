@@ -18,24 +18,26 @@ import { demoArtifacts } from "./fixtures";
 import { t } from "../../i18n";
 
 export async function loadAgentTasks(): Promise<AgentTask[]> {
-  return getDesktopClient().invoke<AgentTask[]>("list_agent_tasks");
+  return (await getDesktopClient().invoke<AgentTask[]>("list_agent_tasks")) ?? [];
 }
 
 export async function loadDialog(agentTaskId: string): Promise<DialogMessage[]> {
-  return getDesktopClient().invoke<DialogMessage[]>("list_dialog", {
-    agentTaskId,
-    agent_task_id: agentTaskId,
-  });
+  return (
+    (await getDesktopClient().invoke<DialogMessage[]>("list_dialog", {
+      agentTaskId,
+      agent_task_id: agentTaskId,
+    })) ?? []
+  );
 }
 
 export async function loadActivity(): Promise<AgentActivity[]> {
-  return getDesktopClient().invoke<AgentActivity[]>("list_agent_activity");
+  return (await getDesktopClient().invoke<AgentActivity[]>("list_agent_activity")) ?? [];
 }
 
 /** Список артефактов; демо-фикстуры — только в mock-режиме разработки. */
 export async function loadArtifacts(): Promise<Artifact[]> {
   try {
-    const artifacts = await getDesktopClient().invoke<Artifact[]>("list_artifacts");
+    const artifacts = (await getDesktopClient().invoke<Artifact[]>("list_artifacts")) ?? [];
     return artifacts.length === 0 && isMockMode() ? demoArtifacts() : artifacts;
   } catch {
     return isMockMode() ? demoArtifacts() : [];
@@ -87,5 +89,5 @@ export async function reviewArtifact(cmd: ArtifactReviewCommand): Promise<Artifa
 
 /** Текст версии артефакта для просмотра и сравнения (summary до появления content API). */
 export function versionContent(artifact: Artifact, versionId: string): string {
-  return artifact.versions.find((v) => v.id === versionId)?.summary ?? "";
+  return (artifact.versions ?? []).find((v) => v.id === versionId)?.summary ?? "";
 }
