@@ -65,6 +65,39 @@ export function AppShell() {
     applyTheme(loadStoredTheme());
   }, []);
 
+  // Действия контекстного меню трея (§19.6): переходы в разделы и быстрый ввод
+  // задачи — события shell:// приходят из tray.rs.
+  useEffect(() => {
+    let unlistenNavigate: (() => void) | undefined;
+    let unlistenQuickTask: (() => void) | undefined;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        if (cancelled) return;
+        unlistenNavigate = await listen<string>("shell://navigate", (event) => {
+          const target =
+            event.payload === "waiting-for-me"
+              ? "waiting"
+              : event.payload === "supervisor"
+                ? "myday"
+                : event.payload;
+          if (ROUTES.some((route) => route.id === target)) {
+            setRoute(target as RouteId);
+          }
+        });
+        unlistenQuickTask = await listen("shell://quick-task", () => setQuickOpen(true));
+      } catch {
+        // вне Tauri (браузерная разработка) — событий трея нет
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unlistenNavigate?.();
+      unlistenQuickTask?.();
+    };
+  }, []);
+
   const countsState = useAsync(
     () =>
       Promise.all([
