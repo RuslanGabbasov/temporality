@@ -362,6 +362,8 @@ export const en = {
   "agents.example2": "Review the report and suggest edits",
   "agents.example3": "Plan my week from my tasks",
   "agents.searchArtifacts": "Search artifacts…",
+  "agents.emptyDialog": "Start a conversation",
+  "agents.emptyDialogHint": "Pick an example or write your own message",
   "common.error": "Error",
   "common.copied": "Copied",
   "common.copy": "Copy",

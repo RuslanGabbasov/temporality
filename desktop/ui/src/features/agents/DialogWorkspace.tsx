@@ -398,17 +398,21 @@ export function DialogWorkspace({
 
             <div className="dialog-messages" ref={messagesRef}>
               {(threadMessages ?? []).length === 0 && (
-                <div className="dialog-suggestions">
-                  {EXAMPLE_KEYS.map((key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      className="chip chip--link"
-                      onClick={() => setDraft(t(key))}
-                    >
-                      {t(key)}
-                    </button>
-                  ))}
+                <div className="dialog-empty">
+                  <h3>{t("agents.emptyDialog")}</h3>
+                  <p className="dialog-empty__hint">{t("agents.emptyDialogHint")}</p>
+                  <div className="dialog-suggestions">
+                    {EXAMPLE_KEYS.map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className="chip chip--link"
+                        onClick={() => setDraft(t(key))}
+                      >
+                        {t(key)}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
               {(threadMessages ?? []).map((message, index) => {
