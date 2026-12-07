@@ -3,14 +3,7 @@
    назначается детерминированно (features/calendar/sources.ts). */
 
 .cal-screen {
-  --cal-1: #4f6df5;
-  --cal-2: #2e9e5b;
-  --cal-3: #c77d0a;
-  --cal-4: #d23b3b;
-  --cal-5: #8e5bd8;
-  --cal-6: #0f8fa8;
-  --cal-7: #c2497e;
-  --cal-8: #5d7c3b;
+  /* Палитра источников — из design/tokens.css (--cal-1..8, брендовая гамма). */
 
   display: flex;
   flex-direction: column;
