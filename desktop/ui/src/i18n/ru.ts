@@ -219,6 +219,7 @@ export const ru = {
   "calendar.workTimeHint": "Рабочее время: {work}. Перетащите блок мышью для перемещения, потяните нижний край — чтобы изменить длительность (шаг {snap} мин).",
   "chips.mention": "Упоминание",
   "chips.unknownProjectNotLinked": "Неизвестный проект — не привязан",
+  "cockpit.arrange": "Упорядочить",
   "cockpit.addWidget": "Добавить виджет",
   "cockpit.allowPermission": "Разрешить {permission}",
   "cockpit.alreadyInstalled": "Уже установлен",

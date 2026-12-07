@@ -14,7 +14,7 @@ import { Badge, Button, Card, Skeleton } from "../../design";
 import { AddWidgetDialog } from "./AddWidgetDialog";
 import { WidgetGrid } from "./WidgetGrid";
 import { catalogEntry, widgetIdFor, type WidgetCatalogEntry } from "./catalog";
-import { relayout, type GridItem } from "./grid";
+import { packWidgets, relayout, type GridItem } from "./grid";
 import { initialWidgetsState, widgetFromSuggestion, widgetsReducer } from "./widgetsReducer";
 import { useCockpitData } from "./widgetData";
 import { t, tPlural, useLocale } from "../../i18n";
@@ -88,10 +88,16 @@ export function CockpitScreen() {
         let loaded = widgets;
         if (loaded.length === 0 && !seededThisSession) {
           seededThisSession = true;
-          loaded = SEED_KINDS.map((kind, index) => {
+          const seeded = SEED_KINDS.map((kind) => {
             const entry = catalogEntry(kind);
-            return entry !== undefined ? specFromEntry(entry, index * 2) : undefined;
+            return entry !== undefined ? specFromEntry(entry, 0) : undefined;
           }).filter((widget): widget is WidgetSpec => widget !== undefined);
+          // Базовый набор встаёт сеткой в несколько колонок, а не лентой.
+          const layout = packWidgets(seeded as GridItem[]);
+          loaded = seeded.map((widget) => ({
+            ...widget,
+            position: layout[widget.id] ?? widget.position,
+          }));
           for (const widget of loaded) saveWidget(widget, []);
         }
         dispatch({
@@ -154,6 +160,21 @@ export function CockpitScreen() {
     },
     [state.widgets, persistPlace],
   );
+
+  // Упорядочить: раскладка виджетов сеткой в несколько колонок (для профилей,
+  // накопленных вертикальной лентой в первой колонке).
+  const handleArrange = useCallback(() => {
+    const positions = packWidgets(state.widgets as GridItem[]);
+    for (const widget of state.widgets) {
+      const position = positions[widget.id];
+      if (position !== undefined) {
+        dispatch({ type: "place", widgetId: widget.id, position });
+      }
+    }
+    persistPlace(
+      state.widgets.map((widget) => ({ ...widget, position: positions[widget.id] ?? widget.position })),
+    );
+  }, [state.widgets, persistPlace]);
 
   const handleRemove = useCallback(
     (widgetId: string) => {
@@ -244,6 +265,11 @@ export function CockpitScreen() {
           <Button onClick={() => setEditing((value) => !value)} variant={editing ? "primary" : "secondary"}>
             {editing ? t("cockpit.done") : t("cockpit.edit")}
           </Button>
+          {editing && (
+            <Button onClick={handleArrange} variant="secondary">
+              {t("cockpit.arrange")}
+            </Button>
+          )}
           <Button onClick={reload} variant="ghost">
             {t("common.refresh")}
           </Button>

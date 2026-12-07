@@ -219,6 +219,7 @@ export const en = {
   "calendar.workTimeHint": "Working time: {work}. Drag a block with the mouse to move it, pull the bottom edge to change the duration (step {snap} min).",
   "chips.mention": "Mention",
   "chips.unknownProjectNotLinked": "Unknown project — not linked",
+  "cockpit.arrange": "Arrange",
   "cockpit.addWidget": "Add widget",
   "cockpit.allowPermission": "Allow {permission}",
   "cockpit.alreadyInstalled": "Already installed",

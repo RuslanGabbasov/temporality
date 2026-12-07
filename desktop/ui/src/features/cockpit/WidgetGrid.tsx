@@ -112,7 +112,12 @@ export function WidgetGrid({
       className={`cockpit-grid${editing ? " cockpit-grid--editing" : ""}`}
       style={{ gridAutoRows: `${CELL_H}px`, gap: GAP }}
       onDragOver={(event) => {
-        if (editing) event.preventDefault();
+        if (editing) {
+          // WebKit (macOS) не принимает дроп без явного dropEffect — без него
+          // курсор «возвращает» виджет на место.
+          event.dataTransfer.dropEffect = "move";
+          event.preventDefault();
+        }
       }}
       onDrop={(event) => {
         if (!editing) return;

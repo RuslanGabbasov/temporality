@@ -71,6 +71,32 @@ export function relayout(
   return result;
 }
 
+/**
+ * Авто-раскладка: виджеты заполняют сетку слева направо и сверху вниз,
+ * переносясь на новую строку, когда не помещаются по ширине.
+ */
+export function packWidgets(items: GridItem[], columns: number = GRID_COLUMNS): Record<string, WidgetPosition> {
+  const result: Record<string, WidgetPosition> = {};
+  let x = 0;
+  let rowY = 0;
+  let rowHeight = 0;
+  const ordered = [...items].sort(
+    (a, b) => a.position.y - b.position.y || a.position.x - b.position.x || a.id.localeCompare(b.id),
+  );
+  for (const item of ordered) {
+    const { w, h } = clampPosition(item.position, columns);
+    if (x + w > columns) {
+      x = 0;
+      rowY += rowHeight;
+      rowHeight = 0;
+    }
+    result[item.id] = { x, y: rowY, w, h };
+    x += w;
+    rowHeight = Math.max(rowHeight, h);
+  }
+  return result;
+}
+
 /** Перенос виджета в колонку/строку сетки (drag&drop). */
 export function moveItem(
   items: GridItem[],

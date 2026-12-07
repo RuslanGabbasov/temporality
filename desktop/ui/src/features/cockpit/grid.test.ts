@@ -4,6 +4,7 @@ import {
   GRID_COLUMNS,
   clampPosition,
   moveItem,
+  packWidgets,
   overlaps,
   relayout,
   resizeItem,
@@ -90,5 +91,32 @@ describe("resizeItem", () => {
   it("clamps size to the grid limits", () => {
     const positions = resizeItem([item("a", 0, 0)], "a", 99, 99);
     expect(positions["a"]).toEqual({ x: 0, y: 0, w: GRID_COLUMNS, h: 8 });
+  });
+});
+
+describe("packWidgets", () => {
+  it("fills the grid left to right and wraps to the next row", () => {
+    const positions = packWidgets([
+      { id: "a", position: { x: 0, y: 0, w: 4, h: 2 } },
+      { id: "b", position: { x: 0, y: 2, w: 4, h: 2 } },
+      { id: "c", position: { x: 0, y: 4, w: 4, h: 2 } },
+      { id: "d", position: { x: 0, y: 6, w: 4, h: 2 } },
+    ]);
+    expect(positions["a"]).toEqual({ x: 0, y: 0, w: 4, h: 2 });
+    expect(positions["b"]).toEqual({ x: 4, y: 0, w: 4, h: 2 });
+    expect(positions["c"]).toEqual({ x: 8, y: 0, w: 4, h: 2 });
+    expect(positions["d"]).toEqual({ x: 0, y: 2, w: 4, h: 2 });
+  });
+
+  it("respects column overflow with narrow widgets", () => {
+    const positions = packWidgets([
+      { id: "a", position: { x: 0, y: 0, w: 3, h: 1 } },
+      { id: "b", position: { x: 0, y: 1, w: 3, h: 1 } },
+      { id: "c", position: { x: 0, y: 2, w: 3, h: 1 } },
+      { id: "d", position: { x: 0, y: 3, w: 3, h: 1 } },
+      { id: "e", position: { x: 0, y: 4, w: 3, h: 1 } },
+    ]);
+    expect(positions["d"]).toEqual({ x: 9, y: 0, w: 3, h: 1 });
+    expect(positions["e"]).toEqual({ x: 0, y: 1, w: 3, h: 1 });
   });
 });
