@@ -364,6 +364,13 @@ in-memory/mock-транспорт, контракт к этому готов.</p
 <p>Валидация: <code>go test ./cmd/agent-kernel/ ./workspace/...</code>, <code>cargo test --workspace</code>,
 <code>vitest</code> — зелёные; smoke клиента против mock-server. Детали стенда и ограничения —
 <code>desktop/INTEGRATION.md</code>.</p>
+<h2 id="10-hardening-волна-закрытие-ограничений"><a class="anchor" href="#10-hardening-волна-закрытие-ограничений" aria-label="Section link">#</a>10. Hardening-волна (закрытие ограничений)</h2><p>Пятью параллельными потоками закрыты ключевые ограничения первой интеграции:
+персистентность Local Runtime (Postgres, переживает рестарт), свободные time-блоки,
+optimistic locking задач (<code>version_conflict</code>), повторяющиеся обязательства (§3.5),
+read-state уведомлений, мандаты автономии (§9 с наследованием и HITL-связкой),
+TLS-транспорт клиента (https/wss). Подробности — <code>desktop/INTEGRATION.md</code>.
+Остаются: реальные LLM-контролёры Supervisor A/B, Browser automation,
+Directum RX, сборки Windows/Linux, пересборка GHCR-образа agent-kernel.</p>
 
 
   <nav class="docs-pager">
