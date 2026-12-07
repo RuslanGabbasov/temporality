@@ -1,7 +1,7 @@
 /**
- * Team OS (�5, �19.4): My Workspaces, &#1082;&#1072;&#1088;&#1090;&#1086;&#1095;&#1082;&#1072; Workspace, Team Overview,
- * Kanban, Timeline, Goals, Dependencies, Activity Feed, Waiting for Me &#1082;&#1086;&#1084;&#1072;&#1085;&#1076;&#1085;&#1086;&#1075;&#1086;
- * &#1091;&#1088;&#1086;&#1074;&#1085;&#1103;. &#1069;&#1082;&#1088;&#1072;&#1085; &#1087;&#1086;&#1082;&#1072;&#1079;&#1099;&#1074;&#1072;&#1077;&#1090; &#1085;&#1077; &#1087;&#1077;&#1088;&#1077;&#1095;&#1077;&#1085;&#1100; &#1079;&#1072;&#1076;&#1072;&#1095;, &#1072; &#1076;&#1074;&#1080;&#1078;&#1077;&#1085;&#1080;&#1077; &#1082;&#1086;&#1084;&#1072;&#1085;&#1076; &#1082; &#1088;&#1077;&#1079;&#1091;&#1083;&#1100;&#1090;&#1072;&#1090;&#1072;&#1084;.
+ * Team OS (§5, §19.4): My Workspaces, карточка Workspace, Team Overview,
+ * Kanban, Timeline, Goals, Dependencies, Activity Feed, Waiting for Me командного
+ * уровня. Экран показывает не перечень задач, а движение команд к результатам.
  */
 
 import { useEffect, useState } from "react";
@@ -73,7 +73,7 @@ export function WorkspacesScreen() {
   return (
     <div className="screen workspaces-screen">
       <h1>Workspaces</h1>
-      {error && <div className="error-banner">&#1054;&#1096;&#1080;&#1073;&#1082;&#1072; &#1079;&#1072;&#1075;&#1088;&#1091;&#1079;&#1082;&#1080;: {error}</div>}
+      {error && <div className="error-banner">Ошибка загрузки: {error}</div>}
       <Tabs
         tabs={[
           { id: "my", label: `My Workspaces (${mine.length})` },
@@ -87,12 +87,12 @@ export function WorkspacesScreen() {
         ]}
         active={view}
         onChange={(id) => setView(id as WorkspacesView)}
-        ariaLabel="&#1055;&#1088;&#1077;&#1076;&#1089;&#1090;&#1072;&#1074;&#1083;&#1077;&#1085;&#1080;&#1103; Team OS"
+        ariaLabel="Представления Team OS"
       />
       {loading ? (
-        <Spinner label="&#1047;&#1072;&#1075;&#1088;&#1091;&#1079;&#1082;&#1072; Team OS" />
+        <Spinner label="Загрузка Team OS" />
       ) : bundles.length === 0 ? (
-        <EmptyState title="Workspace &#1087;&#1086;&#1082;&#1072; &#1085;&#1077;&#1090;" description="&#1050;&#1086;&#1084;&#1072;&#1085;&#1076;&#1085;&#1099;&#1077; &#1087;&#1088;&#1086;&#1089;&#1090;&#1088;&#1072;&#1085;&#1089;&#1090;&#1074;&#1072; &#1087;&#1086;&#1103;&#1074;&#1103;&#1090;&#1089;&#1103; &#1079;&#1076;&#1077;&#1089;&#1100;." />
+        <EmptyState title="Workspace пока нет" description="Командные пространства появятся здесь." />
       ) : (
         <>
           <TabPanel id="my" active={view}>

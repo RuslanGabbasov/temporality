@@ -1,8 +1,8 @@
 /**
- * Execution Panel (�19.7): &#1085;&#1072;&#1073;&#1083;&#1102;&#1076;&#1077;&#1085;&#1080;&#1077; &#1079;&#1072; &#1083;&#1086;&#1082;&#1072;&#1083;&#1100;&#1085;&#1099;&#1084; &#1080;&#1089;&#1087;&#1086;&#1083;&#1085;&#1077;&#1085;&#1080;&#1077;&#1084; &#1085;&#1072; &#1084;&#1072;&#1096;&#1080;&#1085;&#1077; &#1087;&#1086;&#1083;&#1100;&#1079;&#1086;&#1074;&#1072;&#1090;&#1077;&#1083;&#1103;.
+ * Execution Panel (§19.7): наблюдение за локальным исполнением на машине пользователя.
  *
- * &#1044;&#1072;&#1085;&#1085;&#1099;&#1077;: &#1082;&#1086;&#1084;&#1072;&#1085;&#1076;&#1099; `list_execution_nodes` / `list_execution_sessions`, &#1078;&#1080;&#1074;&#1086;&#1081; &#1087;&#1086;&#1090;&#1086;&#1082; �
- * &#1089;&#1086;&#1073;&#1099;&#1090;&#1080;&#1103; `execution_stream` &#1095;&#1077;&#1088;&#1077;&#1079; `getDesktopClient().subscribe`.
+ * Данные: команды `list_execution_nodes` / `list_execution_sessions`, живой поток …
+ * события `execution_stream` через `getDesktopClient().subscribe`.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -88,21 +88,21 @@ export function ExecutionPanel() {
   return (
     <div className="screen exec-panel">
       <h1>Execution Panel</h1>
-      <p className="screen-placeholder">&#1051;&#1086;&#1082;&#1072;&#1083;&#1100;&#1085;&#1086;&#1077; &#1080;&#1089;&#1087;&#1086;&#1083;&#1085;&#1077;&#1085;&#1080;&#1077; &#1086;&#1087;&#1077;&#1088;&#1072;&#1094;&#1080;&#1081; &#1072;&#1075;&#1077;&#1085;&#1090;&#1086;&#1074; (�10, �19.7).</p>
+      <p className="screen-placeholder">Локальное исполнение операций агентов (§10, §19.7).</p>
 
       {state.nodes.map((node: ExecutionNode) => (
         <div key={node.id} className="exec-node">
-          <strong>{node.owner}</strong> � {node.os} � client {node.client_version} �{" "}
-          <span className="exec-muted">{node.connection_state}</span> �{" "}
+          <strong>{node.owner}</strong> — {node.os} · client {node.client_version} «{" "}
+          <span className="exec-muted">{node.connection_state}</span> «{" "}
           <span className={node.security_status === "ok" ? "exec-ok" : "exec-bad"}>
             {node.security_status}
           </span>
-          <div className="exec-muted">&#1080;&#1085;&#1089;&#1090;&#1088;&#1091;&#1084;&#1077;&#1085;&#1090;&#1099;: {node.available_tools.join(", ")}</div>
+          <div className="exec-muted">инструменты: {node.available_tools.join(", ")}</div>
         </div>
       ))}
 
       {entries.length === 0 ? (
-        <p className="exec-empty">&#1040;&#1082;&#1090;&#1080;&#1074;&#1085;&#1099;&#1093; &#1086;&#1087;&#1077;&#1088;&#1072;&#1094;&#1080;&#1081; &#1085;&#1077;&#1090;. &#1054;&#1087;&#1077;&#1088;&#1072;&#1094;&#1080;&#1080; &#1072;&#1075;&#1077;&#1085;&#1090;&#1086;&#1074; &#1087;&#1086;&#1103;&#1074;&#1103;&#1090;&#1089;&#1103; &#1079;&#1076;&#1077;&#1089;&#1100;.</p>
+        <p className="exec-empty">Активных операций нет. Операции агентов появятся здесь.</p>
       ) : (
         <ul className="exec-list exec-entries">
           {entries.map((entry) => (

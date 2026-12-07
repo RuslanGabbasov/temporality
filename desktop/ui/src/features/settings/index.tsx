@@ -1,6 +1,6 @@
 /**
- * Settings � &#1087;&#1086;&#1076;&#1082;&#1083;&#1102;&#1095;&#1077;&#1085;&#1080;&#1077; &#1082; &#1089;&#1077;&#1088;&#1074;&#1077;&#1088;&#1091;, &#1090;&#1077;&#1084;&#1072;, &#1091;&#1074;&#1077;&#1076;&#1086;&#1084;&#1083;&#1077;&#1085;&#1080;&#1103; (�13), &#1072;&#1074;&#1090;&#1086;&#1079;&#1072;&#1087;&#1091;&#1089;&#1082;,
- * &#1087;&#1088;&#1080;&#1074;&#1072;&#1090;&#1085;&#1086;&#1089;&#1090;&#1100; &#1080; &#1076;&#1072;&#1085;&#1085;&#1099;&#1077; (&#1082;&#1101;&#1096;, offline-&#1086;&#1095;&#1077;&#1088;&#1077;&#1076;&#1100;) (�16.3).
+ * Settings — подключение к серверу, тема, уведомления (§13), автозапуск,
+ * приватность и данные (кэш, offline-очередь) (§16.3).
  */
 
 import { useEffect, useReducer, useState } from "react";
@@ -107,7 +107,7 @@ export function SettingsScreen() {
   const urlInfo = normalizeServerUrl(state.settings.server_url);
 
   const checkPing = async () => {
-    setServerStatus("Checking�");
+    setServerStatus("Checking«");
     try {
       const result = await getDesktopClient().invoke<ServerPing>("ping_server");
       setPing(result);
@@ -130,17 +130,17 @@ export function SettingsScreen() {
       setAuth(await getDesktopClient().invoke<ServerAuthStatus>("get_server_auth"));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      // &#1057;&#1077;&#1088;&#1074;&#1077;&#1088; &#1086;&#1090;&#1076;&#1072;&#1105;&#1090; &#1086;&#1076;&#1080;&#1085;&#1072;&#1082;&#1086;&#1074;&#1099;&#1081; 401 &#1085;&#1072; &#1074;&#1089;&#1077; &#1087;&#1088;&#1080;&#1095;&#1080;&#1085;&#1099; (anti-enumeration):
-      // &#1085;&#1077;&#1074;&#1077;&#1088;&#1085;&#1099;&#1081; &#1083;&#1086;&#1075;&#1080;&#1085;/&#1087;&#1072;&#1088;&#1086;&#1083;&#1100;, &#1087;&#1072;&#1088;&#1086;&#1083;&#1100; &#1085;&#1077; &#1079;&#1072;&#1076;&#1072;&#1085;, &#1085;&#1077;&#1072;&#1082;&#1090;&#1080;&#1074;&#1085;&#1099;&#1081; &#1091;&#1095;&#1105;&#1090;, SSO-only.
+      // Сервер отдаёт одинаковый 401 на все причины (anti-enumeration):
+      // неверный логин/пароль, пароль не задан, неактивный учёт, SSO-only.
       const hint = /401|unauthorized|invalid login/i.test(message)
-        ? `${message}. &#1055;&#1088;&#1086;&#1074;&#1077;&#1088;&#1100;&#1090;&#1077;: &#1083;&#1086;&#1075;&#1080;&#1085; � &#1080;&#1084;&#1103; &#1080;&#1083;&#1080; email; &#1091; &#1091;&#1095;&#1105;&#1090;&#1082;&#1080; &#1084;&#1086;&#1078;&#1077;&#1090; &#1073;&#1099;&#1090;&#1100; &#1085;&#1077; &#1079;&#1072;&#1076;&#1072;&#1085; &#1083;&#1086;&#1082;&#1072;&#1083;&#1100;&#1085;&#1099;&#1081; &#1087;&#1072;&#1088;&#1086;&#1083;&#1100; (&#1079;&#1072;&#1076;&#1072;&#1090;&#1100;: POST /v1/auth/password &#1089; &#1074;&#1072;&#1096;&#1080;&#1084; &#1090;&#1086;&#1082;&#1077;&#1085;&#1086;&#1084;); &#1087;&#1088;&#1080; &#1074;&#1082;&#1083;&#1102;&#1095;&#1105;&#1085;&#1085;&#1086;&#1084; SSO &#1087;&#1072;&#1088;&#1086;&#1083;&#1100;&#1085;&#1099;&#1081; &#1074;&#1093;&#1086;&#1076; &#1088;&#1072;&#1073;&#1086;&#1090;&#1072;&#1077;&#1090; &#1090;&#1086;&#1083;&#1100;&#1082;&#1086; &#1076;&#1083;&#1103; admin � &#1074; &#1101;&#1090;&#1086;&#1084; &#1089;&#1083;&#1091;&#1095;&#1072;&#1077; &#1074;&#1086;&#1081;&#1076;&#1080;&#1090;&#1077; &#1090;&#1086;&#1082;&#1077;&#1085;&#1086;&#1084; (&#1087;&#1086;&#1083;&#1077; &#1085;&#1080;&#1078;&#1077;).`
+        ? `${message}. Проверьте: логин — имя или email; у учётки может быть не задан локальный пароль (задать: POST /v1/auth/password с вашим токеном); при включённом SSO парольный вход работает только для admin — в этом случае войдите токеном (поле ниже).`
         : message;
       setServerStatus(hint);
     }
   };
 
   const saveToken = async () => {
-    setServerStatus("Saving token�");
+    setServerStatus("Saving token«");
     try {
       const status = await getDesktopClient().invoke<ServerAuthStatus>("set_server_token", { token });
       setToken("");
@@ -152,7 +152,7 @@ export function SettingsScreen() {
   };
 
   const syncNow = async () => {
-    setServerStatus("Syncing�");
+    setServerStatus("Syncing«");
     try {
       await getDesktopClient().invoke("sync_state");
       setServerStatus("State synced");
@@ -169,7 +169,7 @@ export function SettingsScreen() {
           <h1>Settings</h1>
           <div className="screen-subtitle">
             {state.loading
-              ? "Loading�"
+              ? "Loading«"
               : state.dirty
                 ? "Unsaved changes"
                 : state.savedAt
@@ -178,7 +178,7 @@ export function SettingsScreen() {
           </div>
         </div>
         <Button variant="primary" onClick={() => void save()} disabled={state.loading || state.saving}>
-          {state.saving ? "Saving�" : "Save changes"}
+          {state.saving ? "Saving«" : "Save changes"}
         </Button>
       </header>
 
@@ -192,7 +192,7 @@ export function SettingsScreen() {
       <div className="settings-sections">
         <Card
           title="Server connection"
-          subtitle="Temporality Server (agent-kernel): &#1072;&#1076;&#1088;&#1077;&#1089;, &#1072;&#1074;&#1090;&#1086;&#1088;&#1080;&#1079;&#1072;&#1094;&#1080;&#1103; &#1080; &#1089;&#1090;&#1072;&#1090;&#1091;&#1089; &#1087;&#1088;&#1086;&#1090;&#1086;&#1082;&#1086;&#1083;&#1072;."
+          subtitle="Temporality Server (agent-kernel): адрес, авторизация и статус протокола."
         >
           <div className="settings-grid">
             <Input
@@ -200,7 +200,7 @@ export function SettingsScreen() {
               value={state.settings.server_url ?? DEFAULT_SERVER_URL}
               onValueChange={(url) => dispatch({ type: "set_server_url", url })}
               placeholder={DEFAULT_SERVER_URL}
-              hint="http:// &#1080;&#1083;&#1080; https:// (https &#1074;&#1082;&#1083;&#1102;&#1095;&#1072;&#1077;&#1090; TLS &#1080; wss-&#1082;&#1072;&#1085;&#1072;&#1083; &#1089;&#1086;&#1073;&#1099;&#1090;&#1080;&#1081;); &#1087;&#1086; &#1091;&#1084;&#1086;&#1083;&#1095;&#1072;&#1085;&#1080;&#1102; � agent-kernel &#1080;&#1079; docker-compose (&#1087;&#1086;&#1088;&#1090; 8090)."
+              hint="http:// или https:// (https включает TLS и wss-канал событий); через debugger (порт 3000) укажите путь /kernel-api; по умолчанию — agent-kernel из docker-compose (порт 8090)."
             />
             <Input
               label="Server profile id"
@@ -221,16 +221,16 @@ export function SettingsScreen() {
               type="password"
               value={password}
               onValueChange={setPassword}
-              placeholder="��������"
-              hint="&#1058;&#1086;&#1082;&#1077;&#1085; &#1089;&#1086;&#1093;&#1088;&#1072;&#1085;&#1103;&#1077;&#1090;&#1089;&#1103; &#1090;&#1086;&#1083;&#1100;&#1082;&#1086; &#1074; Secure Storage (Keychain / &#1092;&#1072;&#1081;&#1083; 0600)."
+              placeholder="••••••••"
+              hint="Токен сохраняется только в Secure Storage (Keychain / файл 0600)."
             />
             <Input
               label="Bearer token"
               type="password"
               value={token}
               onValueChange={setToken}
-              placeholder="&#1074;&#1088;&#1091;&#1095;&#1085;&#1091;&#1102; &#1080;&#1083;&#1080; OIDC"
-              hint="&#1058;&#1086;&#1082;&#1077;&#1085; &#1089;&#1086;&#1093;&#1088;&#1072;&#1085;&#1103;&#1077;&#1090;&#1089;&#1103; &#1090;&#1086;&#1083;&#1100;&#1082;&#1086; &#1074; Secure Storage (Keychain / &#1092;&#1072;&#1081;&#1083; 0600)."
+              placeholder="вручную или OIDC"
+              hint="Токен сохраняется только в Secure Storage (Keychain / файл 0600)."
             />
           </div>
           <div className="settings-stats">
@@ -248,7 +248,7 @@ export function SettingsScreen() {
               {urlInfo === null ? (
                 <Badge tone="danger">invalid URL</Badge>
               ) : (
-                <code>{urlInfo.scheme} � {urlInfo.eventsScheme}</code>
+                <code>{urlInfo.scheme} · {urlInfo.eventsScheme}</code>
               )}
             </div>
             <div className="settings-stat">
@@ -263,18 +263,18 @@ export function SettingsScreen() {
             </div>
             <div className="settings-stat">
               <span className="settings-stat-label">Server time</span>
-              <span>{ping?.server_time ? new Date(ping.server_time).toLocaleTimeString() : "�"}</span>
+              <span>{ping?.server_time ? new Date(ping.server_time).toLocaleTimeString() : "—"}</span>
             </div>
             <div className="settings-stat">
               <span className="settings-stat-label">Last event</span>
-              <span>{view.lastEventAt ? new Date(view.lastEventAt).toLocaleTimeString() : "�"}</span>
+              <span>{view.lastEventAt ? new Date(view.lastEventAt).toLocaleTimeString() : "—"}</span>
             </div>
             <div className="settings-stat">
               <span className="settings-stat-label">Reconnect attempts</span>
               <span>{view.reconnectAttempts}</span>
             </div>
           </div>
-          <div className="settings-preview">{serverStatus ?? "&#1055;&#1086;&#1076;&#1082;&#1083;&#1102;&#1095;&#1077;&#1085;&#1080;&#1077; &#1085;&#1077; &#1087;&#1088;&#1086;&#1074;&#1077;&#1088;&#1103;&#1083;&#1086;&#1089;&#1100;."}</div>
+          <div className="settings-preview">{serverStatus ?? "Подключение не проверялось."}</div>
           <div className="settings-actions">
             <Button size="sm" variant="primary" onClick={() => void signIn()} disabled={!loginName || !password}>
               Sign in
@@ -307,11 +307,11 @@ export function SettingsScreen() {
               dispatch({ type: "set_theme", theme: theme as ThemeSetting });
               applyTheme(theme as ThemeSetting);
             }}
-            hint="Applied immediately; press �Save changes� to persist."
+            hint="Applied immediately; press «Save changes» to persist."
           />
         </Card>
 
-        <Card title="Notifications" subtitle="Attention management, not noise (�13.1).">
+        <Card title="Notifications" subtitle="Attention management, not noise (§13.1).">
           <Toggle
             checked={state.settings.do_not_disturb}
             onChange={(value) => dispatch({ type: "set_dnd", value })}
@@ -346,7 +346,7 @@ export function SettingsScreen() {
             })}
           </div>
           <div className="settings-preview">
-            Preview: a �progress� notification from{" "}
+            Preview: a «progress» notification from{" "}
             <code>{allOrigins[0] ?? "agent-1"}</code>{" "}
             {shouldNotify(
               {
@@ -375,11 +375,11 @@ export function SettingsScreen() {
           />
         </Card>
 
-        <Card title="Privacy & data" subtitle="Local cache and offline queue (�16.3).">
+        <Card title="Privacy & data" subtitle="Local cache and offline queue (§16.3).">
           <div className="settings-stats">
             <div className="settings-stat">
               <span className="settings-stat-label">Cached entities</span>
-              <span>{view.cachedEntities ?? "�"}</span>
+              <span>{view.cachedEntities ?? "—"}</span>
             </div>
             <div className="settings-stat">
               <span className="settings-stat-label">Offline queue</span>

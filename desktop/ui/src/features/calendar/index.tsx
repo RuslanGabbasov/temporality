@@ -1,6 +1,6 @@
 /**
- * &#1069;&#1082;&#1088;&#1072;&#1085; �Calendar� (�4, �19.2): Day / Week / Month / Agenda, multi-calendar,
- * time blocking, &#1082;&#1086;&#1085;&#1092;&#1083;&#1080;&#1082;&#1090;&#1099; &#1080; &#1087;&#1088;&#1077;&#1076;&#1083;&#1086;&#1078;&#1077;&#1085;&#1080;&#1103; Supervisor.
+ * Экран «Calendar» (§4, §19.2): Day / Week / Month / Agenda, multi-calendar,
+ * time blocking, конфликты и предложения Supervisor.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -98,7 +98,7 @@ export function CalendarScreen() {
     [view],
   );
 
-  // &#1041;&#1099;&#1089;&#1090;&#1088;&#1099;&#1077; &#1082;&#1083;&#1072;&#1074;&#1080;&#1096;&#1080;: D/W/M/A � &#1087;&#1088;&#1077;&#1076;&#1089;&#1090;&#1072;&#1074;&#1083;&#1077;&#1085;&#1080;&#1103;, T � &#1089;&#1077;&#1075;&#1086;&#1076;&#1085;&#1103;, &#8592;/&#8594; � &#1087;&#1077;&#1088;&#1080;&#1086;&#1076; (�18.4).
+  // Быстрые клавиши: D/W/M/A — представления, T — сегодня, ←/→ — период (§18.4).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
@@ -137,7 +137,7 @@ export function CalendarScreen() {
     [data],
   );
 
-  /** &#1055;&#1077;&#1088;&#1077;&#1084;&#1077;&#1097;&#1077;&#1085;&#1080;&#1077; &#1074;&#1093;&#1086;&#1078;&#1076;&#1077;&#1085;&#1080;&#1103; &#1089;&#1077;&#1088;&#1080;&#1080; &#1089;&#1076;&#1074;&#1080;&#1075;&#1072;&#1077;&#1090; &#1073;&#1072;&#1079;&#1086;&#1074;&#1099;&#1081; &#1073;&#1083;&#1086;&#1082; (&#1089;&#1077;&#1088;&#1080;&#1103; &#1094;&#1077;&#1083;&#1080;&#1082;&#1086;&#1084;). */
+  /** Перемещение вхождения серии сдвигает базовый блок (серия целиком). */
   const moveOccurrence = useCallback(
     (occurrence: TimeBlock, start: Date, end: Date) => {
       const base = data.blocks.find((block) => block.id === baseBlockId(occurrence.id));
@@ -188,7 +188,7 @@ export function CalendarScreen() {
 
   const dismissSuggestion = useCallback((suggestion: PlanningSuggestion) => {
     markSuggestionApplied(suggestion.id);
-    setNote({ id: suggestion.id, note: "&#1055;&#1088;&#1077;&#1076;&#1083;&#1086;&#1078;&#1077;&#1085;&#1080;&#1077; &#1087;&#1088;&#1086;&#1087;&#1091;&#1097;&#1077;&#1085;&#1086;." });
+    setNote({ id: suggestion.id, note: "Предложение пропущено." });
   }, []);
 
   const periodTitle = (() => {
@@ -196,7 +196,7 @@ export function CalendarScreen() {
       case "day":
         return formatDayTitle(anchor);
       case "week":
-        return `${formatShortDate(startOfWeek(anchor))} � ${formatShortDate(addDays(startOfWeek(anchor), 6))}`;
+        return `${formatShortDate(startOfWeek(anchor))} – ${formatShortDate(addDays(startOfWeek(anchor), 6))}`;
       case "month":
       case "agenda":
         return formatMonthTitle(anchor);
@@ -206,7 +206,7 @@ export function CalendarScreen() {
   return (
     <div className="screen cal-screen">
       <header className="cal-toolbar">
-        <div className="cal-views" role="tablist" aria-label="&#1055;&#1088;&#1077;&#1076;&#1089;&#1090;&#1072;&#1074;&#1083;&#1077;&#1085;&#1080;&#1103; &#1082;&#1072;&#1083;&#1077;&#1085;&#1076;&#1072;&#1088;&#1103;">
+        <div className="cal-views" role="tablist" aria-label="Представления календаря">
           {CALENDAR_VIEWS.map((id) => (
             <button
               key={id}
@@ -221,35 +221,35 @@ export function CalendarScreen() {
           ))}
         </div>
         <div className="cal-nav">
-          <button type="button" className="cal-btn" onClick={() => shift(-1)} aria-label="&#1055;&#1088;&#1077;&#1076;&#1099;&#1076;&#1091;&#1097;&#1080;&#1081; &#1087;&#1077;&#1088;&#1080;&#1086;&#1076;">
-            &#8592;
+          <button type="button" className="cal-btn" onClick={() => shift(-1)} aria-label="Предыдущий период">
+            ←
           </button>
           <button type="button" className="cal-btn" onClick={() => setAnchor(new Date())}>
-            &#1057;&#1077;&#1075;&#1086;&#1076;&#1085;&#1103;
+            Сегодня
           </button>
-          <button type="button" className="cal-btn" onClick={() => shift(1)} aria-label="&#1057;&#1083;&#1077;&#1076;&#1091;&#1102;&#1097;&#1080;&#1081; &#1087;&#1077;&#1088;&#1080;&#1086;&#1076;">
-            &#8594;
+          <button type="button" className="cal-btn" onClick={() => shift(1)} aria-label="Следующий период">
+            →
           </button>
           <strong className="cal-period-title">{periodTitle}</strong>
         </div>
         <div className="cal-toolbar-right">
           <label className="cal-snap">
-            &#1096;&#1072;&#1075; &#1089;&#1077;&#1090;&#1082;&#1080;
+            шаг сетки
             <select value={snap} onChange={(event) => setSnap(Number(event.target.value) as SnapStep)}>
-              <option value={5}>5 &#1084;&#1080;&#1085;</option>
-              <option value={15}>15 &#1084;&#1080;&#1085;</option>
+              <option value={5}>5 мин</option>
+              <option value={15}>15 мин</option>
             </select>
           </label>
           <button type="button" className="cal-btn" onClick={data.refresh}>
-            &#1054;&#1073;&#1085;&#1086;&#1074;&#1080;&#1090;&#1100;
+            Обновить
           </button>
-          {data.loading && <span className="cal-hint">&#1079;&#1072;&#1075;&#1088;&#1091;&#1079;&#1082;&#1072;�</span>}
+          {data.loading && <span className="cal-hint">загрузка…</span>}
         </div>
       </header>
 
       {data.error && (
         <p className="cal-error" role="alert">
-          &#1053;&#1077; &#1091;&#1076;&#1072;&#1083;&#1086;&#1089;&#1100; &#1079;&#1072;&#1075;&#1088;&#1091;&#1079;&#1080;&#1090;&#1100; &#1076;&#1072;&#1085;&#1085;&#1099;&#1077; &#1082;&#1072;&#1083;&#1077;&#1085;&#1076;&#1072;&#1088;&#1103;: {data.error}
+          Не удалось загрузить данные календаря: {data.error}
         </p>
       )}
 
@@ -257,16 +257,16 @@ export function CalendarScreen() {
         <aside className="cal-left">
           <CalendarSourcesList sources={sources} visible={visibleSources} onChange={setVisibleSources} />
           <section className="cal-panel cal-legend">
-            <h3>&#1054;&#1073;&#1086;&#1079;&#1085;&#1072;&#1095;&#1077;&#1085;&#1080;&#1103;</h3>
+            <h3>Обозначения</h3>
             <ul className="cal-legend-list">
-              <li><span className="cal-legend-swatch cal-legend-swatch--event" /> &#1074;&#1089;&#1090;&#1088;&#1077;&#1095;&#1072; &#1080;&#1079; &#1074;&#1085;&#1077;&#1096;&#1085;&#1077;&#1075;&#1086; &#1082;&#1072;&#1083;&#1077;&#1085;&#1076;&#1072;&#1088;&#1103;</li>
-              <li><span className="cal-legend-swatch cal-legend-swatch--block" /> &#1074;&#1088;&#1077;&#1084;&#1077;&#1085;&#1085;&#1086;&#1081; &#1073;&#1083;&#1086;&#1082;</li>
-              <li><span className="cal-legend-swatch cal-legend-swatch--focus" /> &#1092;&#1086;&#1082;&#1091;&#1089;-&#1074;&#1088;&#1077;&#1084;&#1103;</li>
-              <li><span className="cal-legend-swatch cal-legend-swatch--conflict" /> &#1082;&#1086;&#1085;&#1092;&#1083;&#1080;&#1082;&#1090;</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--event" /> встреча из внешнего календаря</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--block" /> временной блок</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--focus" /> фокус-время</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--conflict" /> конфликт</li>
             </ul>
             <p className="cal-hint">
-              &#1056;&#1072;&#1073;&#1086;&#1095;&#1077;&#1077; &#1074;&#1088;&#1077;&#1084;&#1103;: {formatDuration(workingMinutes())}. &#1055;&#1077;&#1088;&#1077;&#1090;&#1072;&#1097;&#1080;&#1090;&#1077; &#1073;&#1083;&#1086;&#1082; &#1084;&#1099;&#1096;&#1100;&#1102; &#1076;&#1083;&#1103; &#1087;&#1077;&#1088;&#1077;&#1084;&#1077;&#1097;&#1077;&#1085;&#1080;&#1103;,
-              &#1087;&#1086;&#1090;&#1103;&#1085;&#1080;&#1090;&#1077; &#1085;&#1080;&#1078;&#1085;&#1080;&#1081; &#1082;&#1088;&#1072;&#1081; � &#1095;&#1090;&#1086;&#1073;&#1099; &#1080;&#1079;&#1084;&#1077;&#1085;&#1080;&#1090;&#1100; &#1076;&#1083;&#1080;&#1090;&#1077;&#1083;&#1100;&#1085;&#1086;&#1089;&#1090;&#1100; (&#1096;&#1072;&#1075; {snap} &#1084;&#1080;&#1085;).
+              Рабочее время: {formatDuration(workingMinutes())}. Перетащите блок мышью для перемещения,
+              потяните нижний край — чтобы изменить длительность (шаг {snap} мин).
             </p>
           </section>
         </aside>
