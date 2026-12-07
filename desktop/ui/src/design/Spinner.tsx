@@ -1,4 +1,5 @@
 import { cx } from "./cx";
+import { useLocale } from "../i18n";
 
 export interface SpinnerProps {
   /** Текст для скринридеров и подписи рядом с индикатором. */
@@ -6,11 +7,12 @@ export interface SpinnerProps {
   className?: string;
 }
 
-export function Spinner({ label = "Loading", className }: SpinnerProps) {
+export function Spinner({ label, className }: SpinnerProps) {
+  const { t } = useLocale();
   return (
     <div className={cx("spinner-row", className)} role="status">
       <span className="spinner" aria-hidden="true" />
-      <span className="spinner-label">{label}</span>
+      <span className="spinner-label">{label ?? t("common.loading")}</span>
     </div>
   );
 }

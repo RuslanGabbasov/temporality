@@ -5,6 +5,8 @@
  */
 
 import type { AgentTask, Artifact, Goal, Task } from "../../api/types";
+import { t } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 import { isDone } from "./selectors";
 import type { WorkspaceBundle } from "./types";
 
@@ -48,7 +50,7 @@ function urgencyByDue(dueAt: string | undefined, now: Date): TeamUrgency {
 }
 
 function nameOf(bundles: WorkspaceBundle[], workspaceId: string | undefined): string {
-  return bundles.find((b) => b.workspace.id === workspaceId)?.workspace.name ?? "Без workspace";
+  return bundles.find((b) => b.workspace.id === workspaceId)?.workspace.name ?? t("workspaces.waiting.noWorkspace");
 }
 
 /** Собрать элементы командного Waiting for Me. */
@@ -66,8 +68,8 @@ export function buildTeamWaiting(input: TeamWaitingInput, now: Date): TeamWaitin
       title: goal.title,
       detail:
         goal.status === "missed"
-          ? "Цель провалена по сроку"
-          : "Цель под угрозой — требуется решение команды",
+          ? t("workspaces.waiting.goalMissed")
+          : t("workspaces.waiting.goalAtRisk"),
       urgency: goal.status === "missed" ? "overdue" : urgencyByDue(goal.due_at, now),
       due_at: goal.due_at,
     });
@@ -85,7 +87,7 @@ export function buildTeamWaiting(input: TeamWaitingInput, now: Date): TeamWaitin
       workspace_id: workspaceId ?? "",
       workspace_name: nameOf(input.bundles, workspaceId),
       title: task.title,
-      detail: overdue ? "Срок истёк, задача не завершена" : "Нет движения более 72 часов",
+      detail: overdue ? t("workspaces.waiting.taskOverdue") : t("workspaces.waiting.taskStalled"),
       urgency: overdue && task.priority === "critical" ? "critical" : urgencyByDue(task.due_at, now),
       due_at: task.due_at,
     });
@@ -101,8 +103,8 @@ export function buildTeamWaiting(input: TeamWaitingInput, now: Date): TeamWaitin
       title: agentTask.title,
       detail:
         agentTask.status === "failed"
-          ? "Задача агента завершилась ошибкой"
-          : `Заблокирована: ${agentTask.blocked_reason ?? "причина не указана"}`,
+          ? t("workspaces.waiting.agentFailed")
+          : t("workspaces.waiting.agentBlocked", { reason: agentTask.blocked_reason ?? t("workspaces.waiting.reasonMissing") }),
       urgency: agentTask.status === "failed" ? "critical" : "due_soon",
     });
   }
@@ -114,8 +116,8 @@ export function buildTeamWaiting(input: TeamWaitingInput, now: Date): TeamWaitin
       kind: "artifact_review",
       workspace_id: artifact.workspace_id ?? "",
       workspace_name: nameOf(input.bundles, artifact.workspace_id),
-      title: `Согласование: ${artifact.title}`,
-      detail: "Артефакт ожидает решения участника",
+      title: t("workspaces.waiting.reviewTitle", { title: artifact.title }),
+      detail: t("workspaces.waiting.reviewWaiting"),
       urgency: nowMs - new Date(artifact.created_at).getTime() >= 2 * DAY_MS ? "due_soon" : "normal",
     });
   }
@@ -130,8 +132,8 @@ export function buildTeamWaiting(input: TeamWaitingInput, now: Date): TeamWaitin
       kind: "budget_risk",
       workspace_id: bundle.workspace.id,
       workspace_name: bundle.workspace.name,
-      title: "Бюджет workspace близок к исчерпанию",
-      detail: `Использовано ${Math.round(ratio * 100)}% лимита`,
+      title: t("workspaces.waiting.budgetRisk"),
+      detail: t("workspaces.waiting.budgetUsed", { percent: Math.round(ratio * 100) }),
       urgency: ratio >= 1 ? "critical" : "due_soon",
     });
   }
@@ -147,18 +149,18 @@ export interface TeamWaitingGroup {
   items: TeamWaitingItem[];
 }
 
-const URGENCY_TITLES: Record<TeamUrgency, string> = {
-  critical: "Критичные",
-  overdue: "Просрочены",
-  due_soon: "Требуют внимания",
-  normal: "На контроле",
+const URGENCY_TITLES: Record<TeamUrgency, MessageKey> = {
+  critical: "workspaces.urgency.critical",
+  overdue: "workspaces.urgency.overdue",
+  due_soon: "workspaces.urgency.due_soon",
+  normal: "workspaces.urgency.normal",
 };
 
 /** Группировка командных элементов по срочности. */
 export function groupTeamWaiting(items: TeamWaitingItem[]): TeamWaitingGroup[] {
   return URGENCY_ORDER.map((urgency) => ({
     urgency,
-    title: URGENCY_TITLES[urgency],
+    title: t(URGENCY_TITLES[urgency]),
     items: items.filter((item) => item.urgency === urgency),
   })).filter((group) => group.items.length > 0);
 }

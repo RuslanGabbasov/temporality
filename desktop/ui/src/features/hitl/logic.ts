@@ -15,6 +15,8 @@ import type {
   MandateId,
   RiskLevel,
 } from "../../api/types";
+import { t } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
 /** Запрос с локальной метой отложенного решения (§8.5). */
 export type HitlItem = HITLRequestWithContext & { deferred_until?: string };
@@ -98,13 +100,13 @@ export function urgencyGroup(item: HitlItem, now: Date): UrgencyGroup {
   }
 }
 
-export const GROUP_TITLES: Record<UrgencyGroup, string> = {
-  critical: "Критичные",
-  overdue: "Просрочены",
-  due_soon: "Срок в ближайшие 24 часа",
-  deferred: "Отложенные",
-  upcoming: "Предстоящие",
-  no_deadline: "Без срока",
+export const GROUP_TITLES: Record<UrgencyGroup, MessageKey> = {
+  critical: "hitl.group.critical",
+  overdue: "hitl.group.overdue",
+  due_soon: "hitl.group.due_soon",
+  deferred: "hitl.group.deferred",
+  upcoming: "hitl.group.upcoming",
+  no_deadline: "hitl.group.no_deadline",
 };
 
 export const GROUP_ORDER: UrgencyGroup[] = [
@@ -133,7 +135,7 @@ export function groupByUrgency(items: HitlItem[], now: Date): HitlGroup[] {
   }
   return GROUP_ORDER.filter((key) => (groups.get(key)?.length ?? 0) > 0).map((key) => ({
     key,
-    title: GROUP_TITLES[key],
+    title: t(GROUP_TITLES[key]),
     items: groups.get(key)!,
   }));
 }
@@ -162,13 +164,13 @@ export function filterItems(items: HitlItem[], filter: WaitingFilter, now: Date)
 
 export type DeferOption = "in_30m" | "in_1h" | "in_4h" | "next_morning" | "in_3d" | "in_1w";
 
-export const DEFER_OPTIONS: { id: DeferOption; label: string }[] = [
-  { id: "in_30m", label: "Через 30 минут" },
-  { id: "in_1h", label: "Через час" },
-  { id: "in_4h", label: "Через 4 часа" },
-  { id: "next_morning", label: "Завтра утром (09:00)" },
-  { id: "in_3d", label: "Через 3 дня" },
-  { id: "in_1w", label: "Через неделю" },
+export const DEFER_OPTIONS: { id: DeferOption; labelKey: MessageKey }[] = [
+  { id: "in_30m", labelKey: "hitl.defer.in_30m" },
+  { id: "in_1h", labelKey: "hitl.defer.in_1h" },
+  { id: "in_4h", labelKey: "hitl.defer.in_4h" },
+  { id: "next_morning", labelKey: "hitl.defer.next_morning" },
+  { id: "in_3d", labelKey: "hitl.defer.in_3d" },
+  { id: "in_1w", labelKey: "hitl.defer.in_1w" },
 ];
 
 /** Ближайшее 09:00 локального времени. */
@@ -208,10 +210,10 @@ export function requestKind(request: HITLRequest): RequestKind {
   return "decision";
 }
 
-export const REQUEST_KIND_TITLES: Record<RequestKind, string> = {
-  approval: "Согласование",
-  decision: "Решение",
-  permission: "Запрос полномочий",
+export const REQUEST_KIND_TITLES: Record<RequestKind, MessageKey> = {
+  approval: "hitl.kind.approval",
+  decision: "hitl.kind.decision",
+  permission: "hitl.kind.permission",
 };
 
 export interface DecisionDraft {

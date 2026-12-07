@@ -18,6 +18,7 @@ import {
   viewRange,
 } from "./time";
 import { sourceColor } from "./sources";
+import { useLocale } from "../../i18n";
 
 export interface AgendaViewProps {
   anchor: Date;
@@ -42,6 +43,7 @@ export function AgendaView({
   conflictsForDay,
   onOpenDay,
 }: AgendaViewProps) {
+  const { t } = useLocale();
   const conflicted = useMemo(() => conflictIdSet(conflicts), [conflicts]);
 
   const days = useMemo<AgendaDay[]>(() => {
@@ -87,19 +89,19 @@ export function AgendaView({
   }, [anchor, events, occurrences, conflicts, conflictsForDay]);
 
   return (
-    <section className="cal-agenda" aria-label="Повестка">
+    <section className="cal-agenda" aria-label={t("calendar.view.agenda")}>
       {days.length === 0 ? (
-        <p className="cal-empty">На этот период обязательств нет.</p>
+        <p className="cal-empty">{t("calendar.agenda.empty")}</p>
       ) : (
         days.map(({ day, items, conflicts: conflictCount }) => (
           <div key={day.toISOString()} className="cal-agenda-day">
             <button type="button" className="cal-agenda-day-title" onClick={() => onOpenDay(day)}>
               {formatDayTitle(day)}
-              {isSameDay(day, new Date()) && <span className="cal-badge">сегодня</span>}
-              {conflictCount > 0 && <span className="cal-badge cal-badge--danger">конфликтов: {conflictCount}</span>}
+              {isSameDay(day, new Date()) && <span className="cal-badge">{t("calendar.agenda.today")}</span>}
+              {conflictCount > 0 && <span className="cal-badge cal-badge--danger">{t("calendar.agenda.conflicts", { count: conflictCount })}</span>}
             </button>
             {items.length === 0 ? (
-              <p className="cal-empty">Обязательств нет — день свободен.</p>
+              <p className="cal-empty">{t("calendar.agenda.freeDay")}</p>
             ) : (
               <ul className="cal-agenda-list">
                 {items.map((item) => (
@@ -118,17 +120,17 @@ export function AgendaView({
                       aria-hidden="true"
                     />
                     <span className="cal-agenda-title">
-                      {item.kind === "block" && item.block.focus && <span title="Фокус-время">★ </span>}
-                      {item.kind === "block" && item.block.recurrence && <span title="Повторяющийся блок">↻ </span>}
+                      {item.kind === "block" && item.block.focus && <span title={t("calendar.sugg.focusTime")}>★ </span>}
+                      {item.kind === "block" && item.block.recurrence && <span title={t("calendar.recurringBlock")}>↻ </span>}
                       {item.title}
                     </span>
                     {item.kind === "event" && item.event.attendees.length > 0 && (
-                      <span className="cal-agenda-meta">{item.event.attendees.length} уч.</span>
+                      <span className="cal-agenda-meta">{t("common.attendeesShort", { count: item.event.attendees.length })}</span>
                     )}
                     {item.kind === "block" && item.block.task_id && (
-                      <span className="cal-agenda-meta">под задачу</span>
+                      <span className="cal-agenda-meta">{t("calendar.forTask")}</span>
                     )}
-                    {conflicted.has(item.id) && <span className="cal-chip-conflict" title="Конфликт" />}
+                    {conflicted.has(item.id) && <span className="cal-chip-conflict" title={t("calendar.conflictTitle")} />}
                   </li>
                 ))}
               </ul>

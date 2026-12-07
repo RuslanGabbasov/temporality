@@ -7,16 +7,18 @@
 import { useState } from "react";
 
 import type { PlanningSuggestion } from "../../api/types";
+import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
-const KIND_LABELS: Record<string, string> = {
-  move_task: "Перенос задачи",
-  rebalance: "Перераспределение времени",
-  delegate: "Делегирование",
-  priority: "Приоритеты",
-  overload: "Перегрузка",
-  reserve_focus: "Резерв времени",
-  reserve_time: "Резерв времени",
-  negotiate_time: "Согласование времени",
+const KIND_LABELS: Record<string, MessageKey> = {
+  move_task: "calendar.suggKind.move_task",
+  rebalance: "calendar.suggKind.rebalance",
+  delegate: "calendar.suggKind.delegate",
+  priority: "calendar.suggKind.priority",
+  overload: "calendar.suggKind.overload",
+  reserve_focus: "calendar.suggKind.reserve_focus",
+  reserve_time: "calendar.suggKind.reserve_time",
+  negotiate_time: "calendar.suggKind.negotiate_time",
 };
 
 interface SuggestionPanelProps {
@@ -28,12 +30,13 @@ interface SuggestionPanelProps {
 }
 
 export function SuggestionPanel({ suggestions, note, onApply, onDismiss }: SuggestionPanelProps) {
+  const { t } = useLocale();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   return (
-    <section className="cal-suggestions" aria-label="Предложения Supervisor">
+    <section className="cal-suggestions" aria-label={t("calendar.supervisorSuggestions")}>
       <header className="cal-panel-header">
-        <h3>Предложения Supervisor</h3>
+        <h3>{t("calendar.supervisorSuggestions")}</h3>
         <span className="cal-panel-count">{suggestions.length}</span>
       </header>
       {note && (
@@ -42,19 +45,19 @@ export function SuggestionPanel({ suggestions, note, onApply, onDismiss }: Sugge
         </p>
       )}
       {suggestions.length === 0 ? (
-        <p className="cal-empty">Предложений нет — расписание сбалансировано.</p>
+        <p className="cal-empty">{t("calendar.noSuggestions")}</p>
       ) : (
         <ul className="cal-suggestion-list">
           {suggestions.map((suggestion) => {
-            const kindLabel = KIND_LABELS[suggestion.kind] ?? suggestion.kind;
+            const kindLabel = KIND_LABELS[suggestion.kind] !== undefined ? t(KIND_LABELS[suggestion.kind]) : suggestion.kind;
             const confirming = confirmingId === suggestion.id;
             return (
               <li key={suggestion.id} className="cal-suggestion-card">
                 <div className="cal-suggestion-top">
                   <span className="cal-suggestion-kind">{kindLabel}</span>
                   {suggestion.requires_authority && (
-                    <span className="cal-badge cal-badge--authority" title="Изменение затрагивает других участников">
-                      полномочия
+                    <span className="cal-badge cal-badge--authority" title={t("common.affectsOthers")}>
+                      {t("calendar.authorityBadge")}
                     </span>
                   )}
                 </div>
@@ -63,8 +66,7 @@ export function SuggestionPanel({ suggestions, note, onApply, onDismiss }: Sugge
                 {confirming ? (
                   <div className="cal-suggestion-confirm">
                     <p>
-                      Действие затрагивает других участников. Изменение календаря или договорённостей
-                      применяется только с вашего явного подтверждения.
+                      {t("calendar.suggConfirmNote")}
                     </p>
                     <div className="cal-suggestion-actions">
                       <button
@@ -75,10 +77,10 @@ export function SuggestionPanel({ suggestions, note, onApply, onDismiss }: Sugge
                           onApply(suggestion);
                         }}
                       >
-                        Подтвердить
+                        {t("common.confirm")}
                       </button>
                       <button type="button" className="cal-btn" onClick={() => setConfirmingId(null)}>
-                        Отмена
+                        {t("common.cancel")}
                       </button>
                     </div>
                   </div>
@@ -95,10 +97,10 @@ export function SuggestionPanel({ suggestions, note, onApply, onDismiss }: Sugge
                         }
                       }}
                     >
-                      Применить
+                      {t("common.apply")}
                     </button>
                     <button type="button" className="cal-btn" onClick={() => onDismiss(suggestion)}>
-                      Пропустить
+                      {t("common.skip")}
                     </button>
                   </div>
                 )}

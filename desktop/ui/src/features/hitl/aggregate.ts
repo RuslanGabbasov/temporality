@@ -15,6 +15,8 @@ import type {
 } from "../../api/types";
 import type { HitlItem } from "./logic";
 import { isCritical, resolveState } from "./logic";
+import { t } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
 export type WaitingKind = "hitl" | "artifact_review" | "obligation" | "notice";
 
@@ -89,8 +91,8 @@ function fromArtifact(artifact: Artifact): WaitingItem | null {
   return {
     id: `artifact:${artifact.id}`,
     kind: "artifact_review",
-    title: `Согласование: ${artifact.title}`,
-    detail: `Артефакт (${artifact.kind}), версий: ${artifact.versions.length}`,
+    title: t("hitl.reviewTitle", { title: artifact.title }),
+    detail: t("hitl.artifactDetail", { kind: t(`agents.kind.${artifact.kind}`), count: artifact.versions.length }),
     created_at: artifact.created_at,
     critical: false,
     resolved: false,
@@ -105,7 +107,7 @@ function fromTask(task: Task, now: Date): WaitingItem | null {
     id: `task:${task.id}`,
     kind: "obligation",
     title: task.title,
-    detail: overdue ? "Срок истёк" : "Требует внимания: скоро срок или нет движения",
+    detail: overdue ? t("hitl.taskOverdue") : t("hitl.taskNeedsAttention"),
     created_at: task.created_at,
     deadline: task.due_at,
     critical: overdue && task.priority === "critical",
@@ -158,12 +160,12 @@ export function buildWaitingItems(
 
 export type WaitingGroupKey = "critical" | "overdue" | "due_soon" | "deferred" | "rest";
 
-export const WAITING_GROUP_TITLES: Record<WaitingGroupKey, string> = {
-  critical: "Критичные",
-  overdue: "Просрочены",
-  due_soon: "Срок в ближайшие 24 часа",
-  deferred: "Отложенные",
-  rest: "Остальные",
+export const WAITING_GROUP_TITLES: Record<WaitingGroupKey, MessageKey> = {
+  critical: "hitl.waitingGroup.critical",
+  overdue: "hitl.waitingGroup.overdue",
+  due_soon: "hitl.waitingGroup.due_soon",
+  deferred: "hitl.waitingGroup.deferred",
+  rest: "hitl.waitingGroup.rest",
 };
 
 const WAITING_GROUP_ORDER: WaitingGroupKey[] = [
@@ -203,7 +205,7 @@ export function groupWaiting(items: WaitingItem[], now: Date): WaitingGroup[] {
   }
   return WAITING_GROUP_ORDER.filter((key) => (groups.get(key)?.length ?? 0) > 0).map((key) => ({
     key,
-    title: WAITING_GROUP_TITLES[key],
+    title: t(WAITING_GROUP_TITLES[key]),
     items: groups.get(key)!,
   }));
 }

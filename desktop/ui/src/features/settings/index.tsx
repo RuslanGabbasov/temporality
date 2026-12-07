@@ -27,6 +27,7 @@ import {
 } from "../../design";
 import type { ThemeSetting } from "../../design/theme";
 import { useConnectionStatus } from "../../app/connection";
+import { getStoredLanguage, resolveLocale, setLocale, storeLanguage, useLocale } from "../../i18n";
 import {
   NOTIFICATION_CLASS_ORDER,
   defaultNotificationSettings,
@@ -41,6 +42,7 @@ import "./settings.css";
 const DEFAULT_SERVER_URL = "http://localhost:8090";
 
 export function SettingsScreen() {
+  const { t } = useLocale();
   const [state, dispatch] = useReducer(settingsReducer, initialSettingsState);
   const [observedOrigins, setObservedOrigins] = useState<string[]>([]);
   const [password, setPassword] = useState("");
@@ -66,6 +68,9 @@ export function SettingsScreen() {
       .then(([settings, notifications, notificationList, authStatus]) => {
         if (cancelled) return;
         dispatch({ type: "load", settings, notifications });
+        const language = settings.language ?? getStoredLanguage();
+        storeLanguage(language);
+        setLocale(resolveLocale(language));
         if (settings.last_login) {
           setLoginName(settings.last_login);
         }
@@ -90,7 +95,7 @@ export function SettingsScreen() {
     const client = getDesktopClient();
     const normalized = normalizeServerUrl(state.settings.server_url);
     if (normalized === null) {
-      dispatch({ type: "save_failed", error: "Server URL must be http:// or https:// (e.g. https://server.example.com)" });
+      dispatch({ type: "save_failed", error: t("settings.invalidUrl") });
       return;
     }
     try {
@@ -110,11 +115,11 @@ export function SettingsScreen() {
   const urlInfo = normalizeServerUrl(state.settings.server_url);
 
   const checkPing = async () => {
-    setServerStatus("Checking«");
+    setServerStatus(t("settings.checking"));
     try {
       const result = await getDesktopClient().invoke<ServerPing>("ping_server");
       setPing(result);
-      setServerStatus(`Server: ${result.protocol_version}${result.server_time ? ` @ ${new Date(result.server_time).toLocaleTimeString()}` : ""}`);
+      setServerStatus(t("settings.serverStatus", { info: `${result.protocol_version}${result.server_time ? ` @ ${new Date(result.server_time).toLocaleTimeString()}` : ""}` }));
     } catch (err) {
       setPing(null);
       setServerStatus(err instanceof Error ? err.message : String(err));
@@ -122,13 +127,13 @@ export function SettingsScreen() {
   };
 
   const signIn = async () => {
-    setServerStatus("Signing in");
+    setServerStatus(t("settings.signingIn"));
     const client = getDesktopClient();
     // Вход идёт по адресу из поля: сначала фиксируем настройки, иначе
     // login_server возьмёт ранее сохранённый URL и уйдёт не туда.
     const normalized = normalizeServerUrl(state.settings.server_url);
     if (normalized === null) {
-      setServerStatus("Server URL must be http:// or https:// (e.g. http://host:3000/kernel-api)");
+      setServerStatus(t("settings.invalidUrl"));
       return;
     }
     try {
@@ -145,7 +150,7 @@ export function SettingsScreen() {
         password,
       });
       setPassword("");
-      setServerStatus(`Signed in: ${result.subject || result.user_id}`);
+      setServerStatus(t("settings.signedIn", { user: result.subject || result.user_id }));
       setAuth(await client.invoke<ServerAuthStatus>("get_server_auth"));
       // Адрес мог быть исправлен автоподбором (/kernel-api) — показываем его.
       const fresh = await client.invoke<AppSettings>("get_settings").catch(() => null);
@@ -157,29 +162,29 @@ export function SettingsScreen() {
       // Сервер отдаёт одинаковый 401 на все причины (anti-enumeration):
       // неверный логин/пароль, пароль не задан, неактивная учётка, SSO-only.
       const hint = /401|unauthorized|invalid login/i.test(message)
-        ? `${message}. Проверьте: логин — имя пользователя или email; у учётки может быть не задан локальный пароль (задать: POST /v1/auth/password с вашим токеном); при включённом SSO парольный вход работает только для admin — в этом случае войдите токеном (поле ниже).`
+        ? t("settings.loginErrorHint", { message })
         : message;
       setServerStatus(hint);
     }
   };
 
   const saveToken = async () => {
-    setServerStatus("Saving token«");
+    setServerStatus(t("settings.savingToken"));
     try {
       const status = await getDesktopClient().invoke<ServerAuthStatus>("set_server_token", { token });
       setToken("");
       setAuth(status);
-      setServerStatus("Token saved to secure storage");
+      setServerStatus(t("settings.tokenSaved"));
     } catch (err) {
       setServerStatus(err instanceof Error ? err.message : String(err));
     }
   };
 
   const syncNow = async () => {
-    setServerStatus("Syncing«");
+    setServerStatus(t("settings.syncing"));
     try {
       await getDesktopClient().invoke("sync_state");
-      setServerStatus("State synced");
+      setServerStatus(t("settings.stateSynced"));
       void connection.refresh();
     } catch (err) {
       setServerStatus(err instanceof Error ? err.message : String(err));
@@ -193,73 +198,73 @@ export function SettingsScreen() {
           <h1>Settings</h1>
           <div className="screen-subtitle">
             {state.loading
-              ? "Loading«"
+              ? t("settings.loading")
               : state.dirty
-                ? "Unsaved changes"
+                ? t("settings.unsaved")
                 : state.savedAt
-                  ? `Saved ${new Date(state.savedAt).toLocaleTimeString()}`
-                  : "All changes saved"}
+                  ? t("settings.savedAt", { time: new Date(state.savedAt).toLocaleTimeString() })
+                  : t("settings.allSaved")}
           </div>
         </div>
         <Button variant="primary" onClick={() => void save()} disabled={state.loading || state.saving}>
-          {state.saving ? "Saving«" : "Save changes"}
+          {state.saving ? t("settings.saving") : t("settings.save")}
         </Button>
       </header>
 
       {state.error !== undefined && (
-        <Card title="Something went wrong" subtitle={state.error}>
-          <Button onClick={() => void save()}>Retry save</Button>
+        <Card title={t("settings.errorTitle")} subtitle={state.error}>
+          <Button onClick={() => void save()}>{t("settings.retrySave")}</Button>
         </Card>
       )}
       {state.loading && <Skeleton lines={6} />}
 
       <div className="settings-sections">
         <Card
-          title="Server connection"
-          subtitle="Temporality Server (agent-kernel): адрес, авторизация и статус протокола."
+          title={t("settings.serverCard")}
+          subtitle={t("settings.serverCardSub")}
         >
           <div className="settings-grid">
             <Input
-              label="Server URL"
+              label={t("settings.serverUrl")}
               value={state.settings.server_url ?? DEFAULT_SERVER_URL}
               onValueChange={(url) => dispatch({ type: "set_server_url", url })}
               placeholder={DEFAULT_SERVER_URL}
-              hint="http:// или https:// (https включает TLS и wss-канал событий); через debugger (порт 3000) путь /kernel-api подбирается автоматически; по умолчанию — agent-kernel из docker-compose (порт 8090)."
+              hint={t("settings.serverUrlHint")}
             />
             <Input
-              label="Server profile id"
+              label={t("settings.serverProfileId")}
               value={state.settings.server_profile_id ?? ""}
               onValueChange={(profileId) => dispatch({ type: "set_server_profile", profileId })}
               placeholder="default"
-              hint="Stored locally; secrets live in the OS secure storage."
+              hint={t("settings.storedLocally")}
             />
             <Input
-              label="Login"
+              label={t("settings.login")}
               value={loginName}
               onValueChange={setLoginName}
               placeholder="user"
-              hint="Вход: имя пользователя или email (не id) + пароль → bearer-токен в Secure Storage."
+              hint={t("settings.loginHint")}
             />
             <Input
-              label="Password"
+              label={t("settings.password")}
               type="password"
               value={password}
               onValueChange={setPassword}
               placeholder="••••••••"
-              hint="Токен сохраняется только в Secure Storage (Keychain / файл 0600)."
+              hint={t("settings.tokenStorage")}
             />
             <Input
-              label="Bearer token"
+              label={t("settings.bearerToken")}
               type="password"
               value={token}
               onValueChange={setToken}
-              placeholder="вручную или OIDC"
-              hint="Токен сохраняется только в Secure Storage (Keychain / файл 0600)."
+              placeholder={t("settings.tokenSource")}
+              hint={t("settings.tokenStorage")}
             />
           </div>
           <div className="settings-stats">
             <div className="settings-stat">
-              <span className="settings-stat-label">State</span>
+              <span className="settings-stat-label">{t("settings.stateCol")}</span>
               <Badge tone={view.tone === "success" ? "success" : view.tone === "warning" ? "warning" : view.tone === "danger" ? "danger" : "neutral"}>
                 {view.label}
               </Badge>
@@ -268,82 +273,98 @@ export function SettingsScreen() {
               )}
             </div>
             <div className="settings-stat">
-              <span className="settings-stat-label">Scheme</span>
+              <span className="settings-stat-label">{t("settings.scheme")}</span>
               {urlInfo === null ? (
-                <Badge tone="danger">invalid URL</Badge>
+                <Badge tone="danger">{t("settings.invalidUrlShort")}</Badge>
               ) : (
                 <code>{urlInfo.scheme} · {urlInfo.eventsScheme}</code>
               )}
             </div>
             <div className="settings-stat">
-              <span className="settings-stat-label">Auth</span>
+              <span className="settings-stat-label">{t("settings.authCol")}</span>
               <Badge tone={auth?.auth_state === "authenticated" ? "success" : auth?.auth_state === "unauthenticated" ? "danger" : "neutral"}>
                 {auth?.auth_state ?? "unconfigured"}
               </Badge>
             </div>
             <div className="settings-stat">
-              <span className="settings-stat-label">Protocol</span>
+              <span className="settings-stat-label">{t("settings.protocolCol")}</span>
               <code>{ping?.protocol_version ?? view.protocolVersion}</code>
             </div>
             <div className="settings-stat">
-              <span className="settings-stat-label">Server time</span>
+              <span className="settings-stat-label">{t("settings.serverTime")}</span>
               <span>{ping?.server_time ? new Date(ping.server_time).toLocaleTimeString() : "—"}</span>
             </div>
             <div className="settings-stat">
-              <span className="settings-stat-label">Last event</span>
+              <span className="settings-stat-label">{t("settings.lastEvent")}</span>
               <span>{view.lastEventAt ? new Date(view.lastEventAt).toLocaleTimeString() : "—"}</span>
             </div>
             <div className="settings-stat">
-              <span className="settings-stat-label">Reconnect attempts</span>
+              <span className="settings-stat-label">{t("settings.reconnectAttempts")}</span>
               <span>{view.reconnectAttempts}</span>
             </div>
           </div>
-          <div className="settings-preview">{serverStatus ?? "Подключение не проверялось."}</div>
+          <div className="settings-preview">{serverStatus ?? t("settings.notChecked")}</div>
           <div className="settings-actions">
             <Button size="sm" variant="primary" onClick={() => void signIn()} disabled={!loginName || !password}>
-              Sign in
+              {t("settings.signIn")}
             </Button>
             <Button size="sm" onClick={() => void saveToken()} disabled={!token}>
-              Save token
+              {t("settings.saveToken")}
             </Button>
             <Button size="sm" onClick={() => void checkPing()}>
-              Check protocol
+              {t("settings.checkProtocol")}
             </Button>
             <Button size="sm" onClick={() => void syncNow()}>
-              Sync state
+              {t("settings.syncState")}
             </Button>
             <Button size="sm" onClick={() => void connection.refresh()}>
-              Refresh status
+              {t("settings.refreshStatus")}
             </Button>
           </div>
         </Card>
 
-        <Card title="Appearance">
+        <Card title={t("settings.appearance")}>
           <Select
-            label="Theme"
+            label={t("settings.theme")}
             value={state.settings.theme}
             options={[
-              { value: "system", label: "Follow system" },
-              { value: "light", label: "Light" },
-              { value: "dark", label: "Dark" },
+              { value: "system", label: t("settings.themeSystem") },
+              { value: "light", label: t("settings.themeLight") },
+              { value: "dark", label: t("settings.themeDark") },
             ]}
             onValueChange={(theme) => {
               dispatch({ type: "set_theme", theme: theme as ThemeSetting });
               applyTheme(theme as ThemeSetting);
             }}
-            hint="Applied immediately; press «Save changes» to persist."
+            hint={t("settings.themeHint")}
+          />
+          <Select
+            label={t("settings.language")}
+            value={state.settings.language ?? "system"}
+            options={[
+              { value: "system", label: t("settings.languageSystem") },
+              { value: "ru", label: t("settings.languageRu") },
+              { value: "en", label: t("settings.languageEn") },
+            ]}
+            onValueChange={(value) => {
+              const language = value as NonNullable<AppSettings["language"]>;
+              dispatch({ type: "set_language", value: language });
+              storeLanguage(language);
+              setLocale(resolveLocale(language));
+            }}
+            hint={t("settings.languageHint")}
           />
         </Card>
 
-        <Card title="Notifications" subtitle="Attention management, not noise (§13.1).">
+        <Card title={t("settings.notifications")} subtitle={t("settings.notificationsSub")}>
           <Toggle
             checked={state.settings.do_not_disturb}
             onChange={(value) => dispatch({ type: "set_dnd", value })}
-            label="Do Not Disturb"
-            hint="Only critical and urgent notifications reach you natively."
+            label={t("settings.dnd")}
+            hint={t("settings.dndHint")}
           />
           <Select
-            label="Minimum class shown natively"
+            label={t("settings.minClass")}
             value={state.notifications.min_native_class}
             options={NOTIFICATION_CLASS_ORDER.map((cls) => ({ value: cls, label: cls }))}
             onValueChange={(value) =>
@@ -351,10 +372,10 @@ export function SettingsScreen() {
             }
           />
           <div className="settings-origins">
-            <div className="field-label">Per-origin overrides</div>
+            <div className="field-label">{t("settings.perOrigin")}</div>
             {allOrigins.length === 0 && (
               <p className="settings-muted">
-                Origins appear here after the first notifications from agents and workspaces.
+                {t("settings.perOriginEmpty")}
               </p>
             )}
             {allOrigins.map((origin) => {
@@ -370,55 +391,54 @@ export function SettingsScreen() {
             })}
           </div>
           <div className="settings-preview">
-            Preview: a «progress» notification from{" "}
-            <code>{allOrigins[0] ?? "agent-1"}</code>{" "}
-            {shouldNotify(
-              {
-                id: "preview",
-                class: "progress",
-                priority: "normal",
-                title: "preview",
-                created_at: new Date().toISOString(),
-                read: false,
-                origin: allOrigins[0],
-              },
-              state.notifications,
-            )
-              ? "will be shown"
-              : "will be muted"}
-            .
+            {t("settings.preview", {
+              origin: allOrigins[0] ?? "agent-1",
+              outcome: shouldNotify(
+                {
+                  id: "preview",
+                  class: "progress",
+                  priority: "normal",
+                  title: "preview",
+                  created_at: new Date().toISOString(),
+                  read: false,
+                  origin: allOrigins[0],
+                },
+                state.notifications,
+              )
+                ? t("settings.willShow")
+                : t("settings.willMute"),
+            })}
           </div>
         </Card>
 
-        <Card title="Startup">
+        <Card title={t("settings.startup")}>
           <Toggle
             checked={state.settings.launch_at_login}
             onChange={(value) => dispatch({ type: "set_launch_at_login", value })}
-            label="Launch at login"
-            hint="Start Temporality when you log in to your computer."
+            label={t("settings.launchAtLogin")}
+            hint={t("settings.launchHint")}
           />
         </Card>
 
-        <Card title="Privacy & data" subtitle="Local cache and offline queue (§16.3).">
+        <Card title={t("settings.privacy")} subtitle={t("settings.privacySub")}>
           <div className="settings-stats">
             <div className="settings-stat">
-              <span className="settings-stat-label">Cached entities</span>
+              <span className="settings-stat-label">{t("settings.cachedEntities")}</span>
               <span>{view.cachedEntities ?? "—"}</span>
             </div>
             <div className="settings-stat">
-              <span className="settings-stat-label">Offline queue</span>
+              <span className="settings-stat-label">{t("settings.offlineQueue")}</span>
               <Badge tone={view.queuedMutations > 0 ? "warning" : "neutral"}>
-                {view.queuedMutations} pending
+                {t("settings.pendingBadge", { count: view.queuedMutations })}
               </Badge>
             </div>
             <div className="settings-stat">
-              <span className="settings-stat-label">Connection</span>
+              <span className="settings-stat-label">{t("settings.connectionLabel")}</span>
               <span>{view.label}</span>
             </div>
           </div>
           <p className="settings-muted">
-            Cached data never leaves this machine. Queued changes are checked for conflicts before
-            syncing; operations that need server authorisation are not run from stale state.
+            {t("settings.privacyNote")}
           </p>
         </Card>
       </div>

@@ -2,6 +2,7 @@
 
 import type { CalendarEvent, TimeBlock } from "../../api/types";
 import { EmptyState, formatTime } from "../../design";
+import { useLocale } from "../../i18n";
 import { buildTimelineLayout } from "./timeline";
 import type { TimelineEntry } from "./timeline";
 
@@ -22,6 +23,7 @@ export function DayTimeline({
   dayStartHour = 7,
   dayEndHour = 22,
 }: DayTimelineProps) {
+  const { t } = useLocale();
   const entries: TimelineEntry[] = [
     ...events.map((e) => ({
       id: e.id,
@@ -57,8 +59,8 @@ export function DayTimeline({
         {layout.entries.length === 0 && (
           <EmptyState
             compact
-            title="Nothing scheduled"
-            description="Meetings and time blocks for today will appear on this timeline."
+            title={t("myday.nothingScheduled")}
+            description={t("myday.nothingScheduledDesc")}
           />
         )}
         {layout.entries.map((entry) => (

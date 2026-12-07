@@ -12,6 +12,7 @@ import { getDesktopClient } from "../api/client";
 import type { BadgeTone } from "../design";
 import { Badge, Button, Input, Tooltip, cx, moveSelection } from "../design";
 import { formatDue, formatMinutes } from "../design/format";
+import { useLocale } from "../i18n";
 import { buildCreateTaskCmd, parseQuickTask } from "../features/myday/quickInput";
 import type { RouteId } from "./routes";
 import { ROUTES } from "./routes";
@@ -56,6 +57,7 @@ export function QuickPanel({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
+  const { locale, t } = useLocale();
 
   const parsed = useMemo(() => parseQuickTask(query), [query]);
   const projectTag = parsed.projectTag;
@@ -84,47 +86,47 @@ export function QuickPanel({
       }
       onTaskCreated(task);
       setQuery("");
-      setStatus(`Created: ${task.title}`);
+      setStatus(t("quick.created", { title: task.title }));
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : "Failed to create task");
+      setStatus(err instanceof Error ? err.message : t("quick.createFailed"));
     }
   };
 
   const preview: PreviewChip[] = useMemo(() => {
     const chips: PreviewChip[] = [];
     if (parsed.dueAt !== undefined) {
-      chips.push({ key: "due", label: formatDue(parsed.dueAt), tooltip: "Recognised deadline", tone: "accent" });
+      chips.push({ key: "due", label: formatDue(parsed.dueAt), tooltip: t("quick.chipDeadline"), tone: "accent" });
     }
     if (project) {
-      chips.push({ key: "project", label: `#${project.name}`, tooltip: "Project", tone: "info" });
+      chips.push({ key: "project", label: `#${project.name}`, tooltip: t("quick.chipProject"), tone: "info" });
     } else if (projectTag !== undefined) {
       chips.push({
         key: "project",
         label: `#${projectTag}?`,
-        tooltip: "Unknown project — kept out of the task",
+        tooltip: t("quick.chipUnknownProject"),
         tone: "warning",
       });
     }
     if (parsed.priority !== undefined) {
-      chips.push({ key: "priority", label: parsed.priority, tooltip: "Priority", tone: "neutral" });
+      chips.push({ key: "priority", label: parsed.priority, tooltip: t("quick.chipPriority"), tone: "neutral" });
     }
     if (parsed.estimateMinutes !== undefined) {
       chips.push({
         key: "estimate",
         label: formatMinutes(parsed.estimateMinutes),
-        tooltip: "Time estimate",
+        tooltip: t("quick.chipEstimate"),
         tone: "neutral",
       });
     }
     return chips;
-  }, [parsed, project, projectTag]);
+  }, [parsed, project, projectTag, locale]);
 
   const commands: Command[] = useMemo(() => {
     const list: Command[] = [];
     if (parsed.title.trim().length > 0) {
       list.push({
         id: "create-task",
-        title: `Create task “${parsed.title.trim()}”`,
+        title: t("quick.createTask", { title: parsed.title.trim() }),
         hint:
           [parsed.dueAt ? formatDue(parsed.dueAt) : "", project ? `#${project.name}` : ""]
             .filter(Boolean)
@@ -135,7 +137,7 @@ export function QuickPanel({
     for (const route of ROUTES) {
       list.push({
         id: `go-${route.id}`,
-        title: `Go to ${route.title}`,
+        title: t("quick.goTo", { name: route.title }),
         hint: route.shortcut,
         run: () => {
           onNavigate(route.id);
@@ -145,7 +147,7 @@ export function QuickPanel({
     }
     const q = query.trim().toLowerCase();
     return list.filter((c) => c.id === "create-task" || q.length === 0 || c.title.toLowerCase().includes(q));
-  }, [parsed, project, query, onNavigate, onClose]);
+  }, [parsed, project, query, onNavigate, onClose, locale]);
 
   if (!open) return null;
 
@@ -191,8 +193,8 @@ export function QuickPanel({
               setQuery(value);
               setActiveIndex(0);
             }}
-            placeholder="Add a task — “Send report tomorrow 15:00 #reporting !! ~30m”"
-            aria-label="Quick task input"
+            placeholder={t("quick.placeholder")}
+            aria-label={t("quick.inputLabel")}
           />
         </div>
 
@@ -216,7 +218,7 @@ export function QuickPanel({
             }}
           >
             <span className="counter-value">{counters.activeAgents}</span>
-            <span className="counter-label">Active agents</span>
+            <span className="counter-label">{t("quick.activeAgents")}</span>
           </button>
           <button
             type="button"
@@ -227,7 +229,7 @@ export function QuickPanel({
             }}
           >
             <span className="counter-value">{counters.pendingDecisions}</span>
-            <span className="counter-label">Decisions waiting</span>
+            <span className="counter-label">{t("quick.decisionsWaiting")}</span>
           </button>
           <button
             type="button"
@@ -238,11 +240,11 @@ export function QuickPanel({
             }}
           >
             <span className="counter-value">{counters.unreadNotifications}</span>
-            <span className="counter-label">Unread notifications</span>
+            <span className="counter-label">{t("quick.unreadNotifications")}</span>
           </button>
         </div>
 
-        <div className="quick-panel-commands" role="listbox" aria-label="Commands">
+        <div className="quick-panel-commands" role="listbox" aria-label={t("quick.commands")}>
           {commands.map((command, index) => (
             <div
               key={command.id}
@@ -256,16 +258,16 @@ export function QuickPanel({
               {command.hint !== undefined && <span className="quick-command-hint">{command.hint}</span>}
             </div>
           ))}
-          {commands.length === 0 && <div className="quick-command-empty">No commands</div>}
+          {commands.length === 0 && <div className="quick-command-empty">{t("quick.noCommands")}</div>}
         </div>
 
         <div className="quick-panel-footer">
           {status !== null && <span className="quick-panel-status">{status}</span>}
           <span className="quick-panel-keys">
-            <kbd>↑</kbd> <kbd>↓</kbd> navigate · <kbd>Enter</kbd> run · <kbd>Esc</kbd> close
+            <kbd>↑</kbd> <kbd>↓</kbd> {t("quick.keysNavigate")} · <kbd>Enter</kbd> {t("quick.keysRun")} · <kbd>Esc</kbd> {t("quick.keysClose")}
           </span>
           <Button size="sm" variant="ghost" onClick={onClose}>
-            Close
+            {t("common.close")}
           </Button>
         </div>
       </div>

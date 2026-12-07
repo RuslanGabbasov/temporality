@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { Task } from "../../api/types";
 
 import { formatDuration } from "./time";
+import { getLocaleTag, useLocale } from "../../i18n";
 
 export const TASK_DRAG_MIME = "application/x-temporality-task";
 
@@ -25,20 +26,21 @@ interface TaskTrayProps {
 const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
 
 export function TaskTray({ tasks, durationMinutes, onDurationChange, onPlanTask }: TaskTrayProps) {
+  const { t } = useLocale();
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
   const openTasks = tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
 
   return (
-    <section className="cal-tray" aria-label="Задачи для планирования">
+    <section className="cal-tray" aria-label={t("calendar.trayAria")}>
       <header className="cal-panel-header">
-        <h3>Задачи</h3>
+        <h3>{t("calendar.trayTitle")}</h3>
         <label className="cal-tray-duration">
-          <span>длит.</span>
+          <span>{t("calendar.durationShort")}</span>
           <select
             value={durationMinutes}
             onChange={(event) => onDurationChange(Number(event.target.value))}
-            aria-label="Длительность нового блока"
+            aria-label={t("calendar.newBlockDuration")}
           >
             {DURATION_OPTIONS.map((minutes) => (
               <option key={minutes} value={minutes}>
@@ -48,9 +50,9 @@ export function TaskTray({ tasks, durationMinutes, onDurationChange, onPlanTask 
           </select>
         </label>
       </header>
-      <p className="cal-hint">Перетащите задачу на шкалу — блок свяжется с задачей, но не станет новой задачей (§4.4).</p>
+      <p className="cal-hint">{t("calendar.trayHint")}</p>
       {openTasks.length === 0 ? (
-        <p className="cal-empty">Открытых задач нет.</p>
+        <p className="cal-empty">{t("calendar.noOpenTasks")}</p>
       ) : (
         <ul className="cal-tray-list">
           {openTasks.map((task) => (
@@ -73,14 +75,14 @@ export function TaskTray({ tasks, durationMinutes, onDurationChange, onPlanTask 
               <span className="cal-tray-title">{task.title}</span>
               <span className="cal-tray-meta">
                 {task.estimate_minutes ? formatDuration(task.estimate_minutes) : "—"}
-                {task.due_at ? ` · срок ${new Date(task.due_at).toLocaleDateString("ru-RU")}` : ""}
+                {task.due_at ? ` · ${t("calendar.dueAt", { date: new Date(task.due_at).toLocaleDateString(getLocaleTag()) })}` : ""}
               </span>
               <button
                 type="button"
                 className="cal-btn cal-btn--small"
                 onClick={() => onPlanTask(task, task.estimate_minutes && task.estimate_minutes > 0 ? task.estimate_minutes : durationMinutes)}
               >
-                Запланировать
+                {t("calendar.planTask")}
               </button>
             </li>
           ))}

@@ -10,22 +10,23 @@
  * решения никогда не выполняются автоматически — ни на одном уровне.
  */
 
+import type { MessageKey } from "../../i18n";
 import type { RecommendationKind } from "./personal";
 
 export type AutonomyLevel = "advisory" | "assisted" | "scoped";
 
 export const AUTONOMY_LEVELS: readonly AutonomyLevel[] = ["advisory", "assisted", "scoped"];
 
-export const AUTONOMY_LABELS: Record<AutonomyLevel, string> = {
-  advisory: "Advisory",
-  assisted: "Assisted",
-  scoped: "Scoped Autonomy",
+export const AUTONOMY_LABELS: Record<AutonomyLevel, MessageKey> = {
+  advisory: "autonomy.advisory",
+  assisted: "autonomy.assisted",
+  scoped: "autonomy.scoped",
 };
 
-export const AUTONOMY_HINTS: Record<AutonomyLevel, string> = {
-  advisory: "Supervisor только анализирует и предлагает — действия выполняете вы.",
-  assisted: "Низкорисковые действия выполняются после вашего подтверждения.",
-  scoped: "Авто-действия строго в мандате; встречи и чужие обязательства не изменяются автоматически.",
+export const AUTONOMY_HINTS: Record<AutonomyLevel, MessageKey> = {
+  advisory: "autonomy.hint.advisory",
+  assisted: "autonomy.hint.assisted",
+  scoped: "autonomy.hint.scoped",
 };
 
 export type SupervisorAction =

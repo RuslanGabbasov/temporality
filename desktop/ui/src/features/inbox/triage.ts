@@ -15,6 +15,8 @@ import type {
   Task,
   TriageHint,
 } from "../../api/types";
+import type { MessageKey } from "../../i18n";
+import { t } from "../../i18n";
 
 // --- Фильтры и сортировка ---------------------------------------------------
 
@@ -37,39 +39,31 @@ export const defaultInboxFilters: InboxFilters = {
   showProcessed: false,
 };
 
-export const SOURCE_FILTERS: Array<{ value: SourceFilter; label: string }> = [
-  { value: "all", label: "All" },
-  { value: "manual", label: "Manual" },
-  { value: "email", label: "Email" },
-  { value: "calendar_event", label: "Calendar" },
-  { value: "meeting", label: "Meetings" },
-  { value: "note", label: "Notes" },
-  { value: "agent_dialog", label: "Agent dialogs" },
-  { value: "workspace", label: "Workspace" },
-  { value: "external_task_system", label: "External" },
+const SOURCE_LABEL_KEYS: Record<string, MessageKey> = {
+  manual: "inbox.source.manual",
+  agent_dialog: "inbox.source.agent_dialog",
+  email: "inbox.source.email",
+  calendar_event: "inbox.source.calendar_event",
+  external_task_system: "inbox.source.external_task_system",
+  workspace: "inbox.source.workspace",
+  meeting: "inbox.source.meeting",
+  note: "inbox.source.note",
+};
+
+export const SOURCE_FILTERS: Array<{ value: SourceFilter; labelKey: MessageKey }> = [
+  { value: "all", labelKey: "inbox.filter.all" },
+  { value: "manual", labelKey: "inbox.filter.manual" },
+  { value: "email", labelKey: "inbox.filter.email" },
+  { value: "calendar_event", labelKey: "inbox.filter.calendar_event" },
+  { value: "meeting", labelKey: "inbox.filter.meeting" },
+  { value: "note", labelKey: "inbox.filter.note" },
+  { value: "agent_dialog", labelKey: "inbox.filter.agent_dialog" },
+  { value: "workspace", labelKey: "inbox.filter.workspace" },
+  { value: "external_task_system", labelKey: "inbox.filter.external_task_system" },
 ];
 
 export function sourceLabel(source: InboxSource): string {
-  switch (source.kind) {
-    case "manual":
-      return "Manual";
-    case "agent_dialog":
-      return "Agent dialog";
-    case "email":
-      return "Email";
-    case "calendar_event":
-      return "Calendar";
-    case "external_task_system":
-      return "External task system";
-    case "workspace":
-      return "Workspace";
-    case "meeting":
-      return "Meeting";
-    case "note":
-      return "Note";
-    default:
-      return "Unknown";
-  }
+  return t(SOURCE_LABEL_KEYS[source.kind] ?? "inbox.source.unknown");
 }
 
 const STATE_RANK: Record<InboxItemState, number> = {
@@ -126,20 +120,20 @@ export interface HintGroup {
   hints: TriageHint[];
 }
 
-const HINT_LABELS: Record<string, string> = {
-  type: "Type",
-  obligation: "Obligation",
-  deadline: "Deadline",
-  person: "Participants",
-  project: "Project",
-  duplicate: "Possible duplicate",
-  delegation: "Delegate",
+const HINT_LABELS: Record<string, MessageKey> = {
+  type: "inbox.hint.type",
+  obligation: "inbox.hint.obligation",
+  deadline: "inbox.hint.deadline",
+  person: "inbox.hint.person",
+  project: "inbox.hint.project",
+  duplicate: "inbox.hint.duplicate",
+  delegation: "inbox.hint.delegation",
 };
 
 const HINT_ORDER = ["type", "obligation", "deadline", "person", "project", "duplicate", "delegation"];
 
 export function hintLabel(kind: string): string {
-  return HINT_LABELS[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
+  return HINT_LABELS[kind] !== undefined ? t(HINT_LABELS[kind]) : kind.charAt(0).toUpperCase() + kind.slice(1);
 }
 
 /** Группировка подсказок по типу с устойчивым порядком. */

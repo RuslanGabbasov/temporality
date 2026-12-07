@@ -4,17 +4,18 @@
  */
 
 import type { CalendarEvent, RecurrenceRule, TaskId, TimeBlock } from "../../api/types";
+import type { MessageKey } from "../../i18n";
 
 /** Представления календаря (§4.3). */
 export type CalendarViewId = "day" | "week" | "month" | "agenda";
 
 export const CALENDAR_VIEWS: readonly CalendarViewId[] = ["day", "week", "month", "agenda"];
 
-export const VIEW_TITLES: Record<CalendarViewId, string> = {
-  day: "День",
-  week: "Неделя",
-  month: "Месяц",
-  agenda: "Повестка",
+export const VIEW_TITLES: Record<CalendarViewId, MessageKey> = {
+  day: "calendar.view.day",
+  week: "calendar.view.week",
+  month: "calendar.view.month",
+  agenda: "calendar.view.agenda",
 };
 
 /**

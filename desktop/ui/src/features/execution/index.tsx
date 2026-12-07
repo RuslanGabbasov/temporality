@@ -21,9 +21,11 @@ import {
   upsertSessions,
 } from "./model";
 
+import { useLocale } from "../../i18n";
 import "./execution.css";
 
 export function ExecutionPanel() {
+  const { t } = useLocale();
   const [state, setState] = useState<ExecutionState>(initialExecutionState);
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [showDetails, setShowDetails] = useState(true);
@@ -88,21 +90,21 @@ export function ExecutionPanel() {
   return (
     <div className="screen exec-panel">
       <h1>Execution Panel</h1>
-      <p className="screen-placeholder">Локальное исполнение операций агентов (§10, §19.7).</p>
+      <p className="screen-placeholder">{t("exec.subtitle")}</p>
 
       {state.nodes.map((node: ExecutionNode) => (
         <div key={node.id} className="exec-node">
-          <strong>{node.owner}</strong> — {node.os} · client {node.client_version} «{" "}
-          <span className="exec-muted">{node.connection_state}</span> «{" "}
+          <strong>{node.owner}</strong> — {node.os} · client {node.client_version} ·{" "}
+          <span className="exec-muted">{node.connection_state}</span> ·{" "}
           <span className={node.security_status === "ok" ? "exec-ok" : "exec-bad"}>
             {node.security_status}
           </span>
-          <div className="exec-muted">инструменты: {node.available_tools.join(", ")}</div>
+          <div className="exec-muted">{t("exec.toolsLabel", { list: node.available_tools.join(", ") })}</div>
         </div>
       ))}
 
       {entries.length === 0 ? (
-        <p className="exec-empty">Активных операций нет. Операции агентов появятся здесь.</p>
+        <p className="exec-empty">{t("exec.empty")}</p>
       ) : (
         <ul className="exec-list exec-entries">
           {entries.map((entry) => (

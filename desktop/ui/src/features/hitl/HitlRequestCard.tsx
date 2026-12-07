@@ -19,6 +19,8 @@ import {
   type DecisionDraft,
   type DeferOption,
 } from "./logic";
+import { getLocaleTag, useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
 const RISK_TONES: Record<RiskLevel, "neutral" | "info" | "warning" | "danger"> = {
   R0: "neutral",
@@ -28,21 +30,22 @@ const RISK_TONES: Record<RiskLevel, "neutral" | "info" | "warning" | "danger"> =
   R4: "danger",
 };
 
-const STATE_TITLES: Record<string, string> = {
-  pending: "Ожидает решения",
-  deferred: "Отложено",
-  decided: "Решено",
-  expired: "Срок истёк — решение не принято",
-  cancelled: "Отменено",
+const STATE_TITLES: Record<string, MessageKey> = {
+  pending: "hitl.state.pending",
+  deferred: "hitl.state.deferred",
+  decided: "hitl.state.decided",
+  expired: "hitl.state.expired",
+  cancelled: "hitl.state.cancelled",
 };
 
 function PolicySummary({ decision }: { decision: PolicyDecision }) {
+  const { t } = useLocale();
   return (
     <div className="policy-summary">
       <div className="chip-row">
-        <Badge tone="info">этап: {decision.stage}</Badge>
-        <Badge tone="neutral">решение Supervision: {decision.decision}</Badge>
-        <Badge tone={RISK_TONES[decision.risk]}>риск: {decision.risk}</Badge>
+        <Badge tone="info">{t("workspaces.stageLabel", { value: decision.stage })}</Badge>
+        <Badge tone="neutral">{t("hitl.supervisionDecision", { value: decision.decision })}</Badge>
+        <Badge tone={RISK_TONES[decision.risk]}>{t("hitl.riskLabel", { value: decision.risk })}</Badge>
       </div>
       {(decision.constraints.allowed_paths.length > 0 ||
         decision.constraints.allowed_hosts.length > 0) && (
@@ -72,6 +75,7 @@ export interface HitlRequestCardProps {
 }
 
 export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProps) {
+  const { t } = useLocale();
   const [comment, setComment] = useState("");
   const [deferOpen, setDeferOpen] = useState(false);
   const [deferOption, setDeferOption] = useState<DeferOption>("in_4h");
@@ -94,23 +98,23 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
       title={request.reason}
       subtitle={
         <span className="chip-row">
-          <Badge tone="accent">{REQUEST_KIND_TITLES[kind]}</Badge>
-          <Badge tone={RISK_TONES[request.risk]}>риск {request.risk}</Badge>
-          {isCritical({ request }) && <Badge tone="danger">критично</Badge>}
+          <Badge tone="accent">{t(REQUEST_KIND_TITLES[kind])}</Badge>
+          <Badge tone={RISK_TONES[request.risk]}>{t("hitl.riskBadge", { value: request.risk })}</Badge>
+          {isCritical({ request }) && <Badge tone="danger">{t("hitl.critical")}</Badge>}
           <Badge tone={state === "expired" ? "danger" : state === "pending" ? "warning" : "neutral"}>
-            {STATE_TITLES[state] ?? state}
+            {STATE_TITLES[state] !== undefined ? t(STATE_TITLES[state]) : state}
           </Badge>
         </span>
       }
     >
       <dl className="kv">
-        <dt>Кто запрашивает</dt>
+        <dt>{t("hitl.who")}</dt>
         <dd>{request.requester}</dd>
-        <dt>Зачем</dt>
+        <dt>{t("hitl.why")}</dt>
         <dd>{request.reason}</dd>
-        <dt>Что произойдёт</dt>
+        <dt>{t("hitl.effect")}</dt>
         <dd>{request.effect_summary}</dd>
-        <dt>Затрагиваемые ресурсы</dt>
+        <dt>{t("hitl.resources")}</dt>
         <dd>
           <span className="chip-row">
             {request.affected_resources.length === 0
@@ -120,10 +124,10 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
                 ))}
           </span>
         </dd>
-        <dt>Обнаруженные риски</dt>
+        <dt>{t("hitl.risks")}</dt>
         <dd>
           {request.risks.length === 0 ? (
-            "не обнаружены"
+            t("hitl.noRisks")
           ) : (
             <ul className="plain-list">
               {request.risks.map((risk) => (
@@ -132,7 +136,7 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
             </ul>
           )}
         </dd>
-        <dt>Что проверили контролёры</dt>
+        <dt>{t("hitl.reviewers")}</dt>
         <dd>
           {request.reviewer_summaries.length === 0 ? (
             "—"
@@ -144,15 +148,15 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
             </ul>
           )}
         </dd>
-        <dt>При отказе</dt>
+        <dt>{t("hitl.onReject")}</dt>
         <dd>{request.on_reject ?? "—"}</dd>
-        <dt>Предоставляемые полномочия</dt>
+        <dt>{t("hitl.grants")}</dt>
         <dd>{request.grants_permission ?? "—"}</dd>
-        <dt>Срок решения</dt>
+        <dt>{t("hitl.deadline")}</dt>
         <dd>
-          {request.deadline ? formatDue(request.deadline) : "без срока"}
+          {request.deadline ? formatDue(request.deadline) : t("hitl.noDeadline")}
           {item.deferred_until && (
-            <> · отложено до {formatDue(item.deferred_until)}</>
+            <> · {t("hitl.deferredUntil", { date: formatDue(item.deferred_until) })}</>
           )}
         </dd>
       </dl>
@@ -163,22 +167,22 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
         <div className="hitl-decisions">
           <textarea
             className="composer__input"
-            placeholder="Комментарий к решению / уточнение для агента…"
+            placeholder={t("hitl.commentPlaceholder")}
             value={comment}
             onChange={(e) => setComment(e.target.value)}
           />
           <div className="chip-row">
             <Button variant="primary" onClick={() => decide("approve")}>
-              Approve
+              {t("hitl.approve")}
             </Button>
             <Button variant="danger" onClick={() => decide("reject")}>
-              Reject
+              {t("hitl.reject")}
             </Button>
             <Button variant="secondary" onClick={() => decide("request_changes", { requested_changes: comment.trim() || undefined })}>
-              Request Changes
+              {t("hitl.requestChanges")}
             </Button>
             <Button variant="ghost" onClick={() => decide("ask_agent")}>
-              Ask Agent
+              {t("hitl.askAgent")}
             </Button>
             {request.grants_permission && (
               <Button
@@ -190,31 +194,31 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
                   })
                 }
               >
-                Grant Scoped Permission
+                {t("hitl.grantScoped")}
               </Button>
             )}
             <Button variant="ghost" onClick={() => decide("revoke_permission")}>
-              Revoke Permission
+              {t("hitl.revokePermission")}
             </Button>
             <Button variant="ghost" onClick={() => setDeferOpen(true)}>
-              Defer…
+              {t("hitl.deferAction")}
             </Button>
           </div>
           <p className="muted">
-            Разрешение привязано к конкретному действию или ограниченному мандату (§8.4).
+            {t("hitl.permissionNote")}
           </p>
         </div>
       )}
 
       <Modal
         open={deferOpen}
-        title="Отложить решение"
+        title={t("hitl.deferModalTitle")}
         onClose={() => setDeferOpen(false)}
         size="sm"
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeferOpen(false)}>
-              Отмена
+              {t("common.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -223,21 +227,20 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
                 setDeferOpen(false);
               }}
             >
-              Отложить
+              {t("hitl.deferActionConfirm")}
             </Button>
           </>
         }
       >
         <p className="muted">
-          Срок ожидания учитывается системой; его истечение НЕ разрешает запрос
-          автоматически (§8.5).
+          {t("hitl.deferNote")}
         </p>
         <Select
-          label="Вернуть в работу"
+          label={t("hitl.returnToWork")}
           value={deferOption}
-          options={DEFER_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
+          options={DEFER_OPTIONS.map((option) => ({ value: option.id, label: t(option.labelKey) }))}
           onValueChange={(value) => setDeferOption(value as DeferOption)}
-          hint={`Возврат: ${computeDeferUntil(new Date(), deferOption).toLocaleString("ru-RU")}`}
+          hint={t("hitl.returnAt", { date: computeDeferUntil(new Date(), deferOption).toLocaleString(getLocaleTag()) })}
         />
       </Modal>
     </Card>

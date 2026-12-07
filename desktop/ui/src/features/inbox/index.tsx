@@ -32,11 +32,13 @@ import {
   initialInboxState,
   sourceLabel,
 } from "./triage";
+import { getLocaleTag, useLocale } from "../../i18n";
 import "./inbox.css";
 
 const ROW_HEIGHT = 72;
 
 export function InboxScreen() {
+  const { t } = useLocale();
   const [state, dispatch] = useReducer(inboxReducer, initialInboxState);
   const [filters, setFilters] = useState<InboxFilters>(defaultInboxFilters);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -91,10 +93,10 @@ export function InboxScreen() {
     try {
       await client.invoke("triage_inbox_item", { item_id: item.id, action });
       dispatch({ type: "confirm", id: item.id });
-      setStatus(action === "dismiss" ? "Item dismissed" : "Item processed");
+      setStatus(action === "dismiss" ? t("inbox.itemDismissed") : t("inbox.itemProcessed"));
     } catch (err) {
       dispatch({ type: "fail", id: item.id, previousState });
-      setStatus(err instanceof Error ? err.message : "Triage failed");
+      setStatus(err instanceof Error ? err.message : t("inbox.triageFailed"));
     } finally {
       setBusy(false);
     }
@@ -116,14 +118,14 @@ export function InboxScreen() {
       dispatch({ type: "confirm", id: item.id });
       setStatus(
         warnings.length > 0
-          ? `Task created: ${task.title} (not confirmed: ${warnings.join(", ")})`
+          ? t("inbox.taskCreatedWithWarnings", { title: task.title, warnings: warnings.join(", ") })
           : mode === "delegate"
-            ? `Task created and delegated: ${task.title}`
-            : `Task created: ${task.title}`,
+            ? t("inbox.taskCreatedDelegated", { title: task.title })
+            : t("inbox.taskCreated", { title: task.title }),
       );
     } catch (err) {
       dispatch({ type: "fail", id: item.id, previousState });
-      setStatus(err instanceof Error ? err.message : "Failed to create task");
+      setStatus(err instanceof Error ? err.message : t("quick.createFailed"));
     } finally {
       setBusy(false);
     }
@@ -135,7 +137,7 @@ export function InboxScreen() {
         <div>
           <h1>Inbox</h1>
           <div className="screen-subtitle">
-            {state.items.filter((i) => i.state === "new" || i.state === "triaging").length} to triage
+            {t("inbox.toTriage", { count: state.items.filter((i) => i.state === "new" || i.state === "triaging").length })}
             {status !== null && <span className="inbox-status"> — {status}</span>}
           </div>
         </div>
@@ -145,30 +147,30 @@ export function InboxScreen() {
         <Input
           value={filters.query}
           onValueChange={(query) => setFilters((f) => ({ ...f, query }))}
-          placeholder="Search inbox«"
-          aria-label="Search inbox"
+          placeholder={t("inbox.searchPlaceholder")}
+          aria-label={t("inbox.searchAria")}
           inputClassName="inbox-search"
         />
         <Select
           value={filters.sort}
           options={[
-            { value: "newest", label: "Newest first" },
-            { value: "oldest", label: "Oldest first" },
-            { value: "state", label: "Needs attention first" },
+            { value: "newest", label: t("inbox.sortNewest") },
+            { value: "oldest", label: t("inbox.sortOldest") },
+            { value: "state", label: t("inbox.sortAttention") },
           ]}
           onValueChange={(sort) =>
             setFilters((f) => ({ ...f, sort: sort as InboxFilters["sort"] }))
           }
-          aria-label="Sort inbox"
+          aria-label={t("inbox.sortAria")}
         />
         <Toggle
           checked={filters.showProcessed}
           onChange={(showProcessed) => setFilters((f) => ({ ...f, showProcessed }))}
-          label="Show processed"
+          label={t("inbox.showProcessed")}
         />
       </div>
 
-      <div className="inbox-source-filters" role="group" aria-label="Filter by source">
+      <div className="inbox-source-filters" role="group" aria-label={t("inbox.filterBySource")}>
         {SOURCE_FILTERS.map((filter) => (
           <button
             key={filter.value}
@@ -179,14 +181,14 @@ export function InboxScreen() {
             )}
             onClick={() => setFilters((f) => ({ ...f, source: filter.value as SourceFilter }))}
           >
-            {filter.label}
+            {t(filter.labelKey)}
           </button>
         ))}
       </div>
 
       {error !== undefined && (
-        <Card title="Failed to load Inbox" subtitle={error}>
-          <Button onClick={() => setNonce((n) => n + 1)}>Retry</Button>
+        <Card title={t("inbox.loadFailed")} subtitle={error}>
+          <Button onClick={() => setNonce((n) => n + 1)}>{t("common.retry")}</Button>
         </Card>
       )}
       {loading && state.items.length === 0 && <Skeleton lines={6} />}
@@ -195,8 +197,8 @@ export function InboxScreen() {
         <div className="inbox-list-pane">
           {filtered.length === 0 && !loading ? (
             <EmptyState
-              title="Inbox is clear"
-              description="New information from email, meetings, notes and agent dialogs lands here for triage."
+              title={t("inbox.clear")}
+              description={t("inbox.clearDesc")}
             />
           ) : (
             <VirtualList
@@ -204,7 +206,7 @@ export function InboxScreen() {
               itemHeight={ROW_HEIGHT}
               height={560}
               getKey={(item) => item.id}
-              ariaLabel="Inbox items"
+              ariaLabel={t("inbox.itemsAria")}
               onActivate={(item) => dispatch({ type: "select", id: item.id })}
               renderItem={(item) => (
                 <div
@@ -222,8 +224,8 @@ export function InboxScreen() {
                   </div>
                   <div className="inbox-row-meta">
                     <span className="inbox-row-source">{sourceLabel(item.source)}</span>
-                    <span>{new Date(item.received_at).toLocaleDateString()}</span>
-                    {item.state !== "new" && <span className="inbox-row-state">{item.state}</span>}
+                    <span>{new Date(item.received_at).toLocaleDateString(getLocaleTag())}</span>
+                    {item.state !== "new" && <span className="inbox-row-state">{t(`inboxState.${item.state}`)}</span>}
                   </div>
                 </div>
               )}
@@ -234,8 +236,8 @@ export function InboxScreen() {
         <div className="inbox-detail-pane">
           {selected === null ? (
             <EmptyState
-              title="Nothing selected"
-              description="Choose an item on the left to see triage suggestions and actions."
+              title={t("inbox.nothingSelected")}
+              description={t("inbox.nothingSelectedDesc")}
             />
           ) : (
             <InboxItemDetail

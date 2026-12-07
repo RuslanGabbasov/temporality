@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   addDays,
@@ -11,6 +11,9 @@ import {
   isSameDay,
   startOfDay,
 } from "./format";
+import { setLocale } from "../i18n";
+
+beforeAll(() => setLocale("en"));
 
 const NOW = new Date(2026, 11, 6, 14, 30); // 6 Dec 2026, Sun
 

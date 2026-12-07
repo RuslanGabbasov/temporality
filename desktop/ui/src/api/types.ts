@@ -877,6 +877,8 @@ export interface AppSettings {
   last_login?: string;
   do_not_disturb: boolean;
   launch_at_login: boolean;
+  /** Язык интерфейса: system — по navigator.language. */
+  language?: "system" | "ru" | "en";
 }
 
 /** Ответ `GET /v1/desktop/ping`: версия протокола и серверное время. */

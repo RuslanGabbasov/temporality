@@ -11,6 +11,7 @@ import type {
   Task,
   TimeBlock,
 } from "../../api/types";
+import { t } from "../../i18n";
 
 import { workingMinutes } from "./model";
 import { freeMinutesBetween } from "./freebusy";
@@ -82,7 +83,7 @@ function detectOverlaps(items: readonly Timed[], timeZone?: string): CalendarCon
         start: from.toISOString(),
         end: to.toISOString(),
         overlapping_ids: [a.id, b.id],
-        message: `«${a.title}» пересекается с «${b.title}» (${formatTime(from, timeZone)}–${formatTime(to, timeZone)})`,
+        message: t("calendar.conflict.overlap", { a: a.title, b: b.title, from: formatTime(from, timeZone), to: formatTime(to, timeZone) }),
       });
     }
   }
@@ -101,11 +102,11 @@ function detectOverload(
   return [
     {
       kind: "overload",
-      subject: "Перегрузка дня",
+      subject: t("calendar.conflict.overloadSubject"),
       start: startOfDay(day).toISOString(),
       end: endOfDay(day).toISOString(),
       overlapping_ids: sorted.map((item) => item.id),
-      message: `Обязательства занимают ${formatDuration(busy)} при рабочем времени ${formatDuration(budget)}`,
+      message: t("calendar.conflict.overloadMessage", { busy: formatDuration(busy), budget: formatDuration(budget) }),
     },
   ];
 }
@@ -136,7 +137,7 @@ function detectDeadlineRisks(
       start: windowStart.toISOString(),
       end: due.toISOString(),
       overlapping_ids: [task.id],
-      message: `До срока «${task.title}» (${formatTime(due, timeZone)}) свободно ${formatDuration(free)} из необходимых ${formatDuration(estimate)}`,
+      message: t("calendar.conflict.deadlineRisk", { title: task.title, due: formatTime(due, timeZone), free: formatDuration(free), estimate: formatDuration(estimate) }),
     });
   }
   return conflicts;
@@ -164,7 +165,7 @@ function detectAttendeeBusy(items: readonly Timed[], timeZone?: string): Calenda
         start: from.toISOString(),
         end: to.toISOString(),
         overlapping_ids: [a.id, b.id],
-        message: `Участник ${shared.join(", ")} занят во «${a.title}» и «${b.title}» (${formatTime(from, timeZone)}–${formatTime(to, timeZone)})`,
+        message: t("calendar.conflict.attendeeBusy", { names: shared.join(", "), a: a.title, b: b.title, from: formatTime(from, timeZone), to: formatTime(to, timeZone) }),
       });
     }
   }

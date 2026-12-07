@@ -12,6 +12,7 @@ import type {
   ArtifactReviewCommand,
 } from "../../api/types";
 import { Spinner, Tabs, TabPanel, EmptyState } from "../../design";
+import { useLocale } from "../../i18n";
 import { AgentActivityPanel } from "./AgentActivityPanel";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { DialogWorkspace } from "./DialogWorkspace";
@@ -21,6 +22,7 @@ import "./agents.css";
 type AgentsTab = "dialog" | "activity" | "artifacts";
 
 export function AgentsScreen() {
+  const { t } = useLocale();
   const [tab, setTab] = useState<AgentsTab>("dialog");
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [activity, setActivity] = useState<AgentActivity[]>([]);
@@ -74,26 +76,26 @@ export function AgentsScreen() {
   return (
     <div className="screen agents-screen">
       <h1>Agents</h1>
-      {error && <div className="error-banner">Ошибка загрузки: {error}</div>}
+      {error && <div className="error-banner">{t("common.loadError", { error })}</div>}
       <Tabs
         tabs={[
-          { id: "dialog", label: "Диалоги" },
-          { id: "activity", label: `Активность (${tasks.filter((t) => t.status !== "completed").length})` },
-          { id: "artifacts", label: `Артефакты (${artifacts.length})` },
+          { id: "dialog", label: t("agents.tabDialogs") },
+          { id: "activity", label: t("agents.tabActivity", { count: tasks.filter((task) => task.status !== "completed").length }) },
+          { id: "artifacts", label: t("agents.tabArtifacts", { count: artifacts.length }) },
         ]}
         active={tab}
         onChange={(id) => setTab(id as AgentsTab)}
-        ariaLabel="Разделы Agent Workspace"
+        ariaLabel={t("agents.tabsAria")}
       />
       {loading ? (
-        <Spinner label="Загрузка Agent Workspace" />
+        <Spinner label={t("agents.loading")} />
       ) : (
         <>
           <TabPanel id="dialog" active={tab}>
             {tasks.length === 0 ? (
               <EmptyState
-                title="Диалогов пока нет"
-                description="Задачи агентов и диалоги появятся здесь."
+                title={t("agents.noDialogs")}
+                description={t("agents.noDialogsDesc")}
               />
             ) : (
               <DialogWorkspace

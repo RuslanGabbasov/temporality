@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { setDesktopClient } from "../../api/client";
 import type { DesktopClient } from "../../api/client";
 import type { ExecutionNode, ExecutionSession, ServerMessage } from "../../api/types";
+import { setLocale } from "../../i18n";
 
 import { SessionDetailView, statusLabel } from "./detail";
 import type { ExecutionEntry } from "./model";
@@ -105,6 +106,8 @@ const noopHandlers = {
   onStop: () => undefined,
   onDecide: () => undefined,
 };
+
+beforeAll(() => setLocale("ru"));
 
 describe("SessionDetailView", () => {
   it("shows initiator, tool, stream, observation, result and inspection", () => {

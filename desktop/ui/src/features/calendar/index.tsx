@@ -34,6 +34,7 @@ import {
   startOfWeek,
 } from "./time";
 import { useCalendarData } from "./useCalendarData";
+import { useLocale } from "../../i18n";
 
 import "./calendar.css";
 
@@ -45,6 +46,7 @@ const VIEW_KEYS: Record<string, CalendarViewId> = {
 };
 
 export function CalendarScreen() {
+  const { t } = useLocale();
   const [view, setView] = useState<CalendarViewId>("day");
   const [anchor, setAnchor] = useState(() => new Date());
   const [snap, setSnap] = useState<SnapStep>(15);
@@ -188,7 +190,7 @@ export function CalendarScreen() {
 
   const dismissSuggestion = useCallback((suggestion: PlanningSuggestion) => {
     markSuggestionApplied(suggestion.id);
-    setNote({ id: suggestion.id, note: "Предложение пропущено." });
+    setNote({ id: suggestion.id, note: t("calendar.suggestionSkipped") });
   }, []);
 
   const periodTitle = (() => {
@@ -206,7 +208,7 @@ export function CalendarScreen() {
   return (
     <div className="screen cal-screen">
       <header className="cal-toolbar">
-        <div className="cal-views" role="tablist" aria-label="Представления календаря">
+        <div className="cal-views" role="tablist" aria-label={t("calendar.viewsAria")}>
           {CALENDAR_VIEWS.map((id) => (
             <button
               key={id}
@@ -216,40 +218,40 @@ export function CalendarScreen() {
               className={view === id ? "cal-view-btn cal-view-btn--active" : "cal-view-btn"}
               onClick={() => setView(id)}
             >
-              {VIEW_TITLES[id]}
+              {t(VIEW_TITLES[id])}
             </button>
           ))}
         </div>
         <div className="cal-nav">
-          <button type="button" className="cal-btn" onClick={() => shift(-1)} aria-label="Предыдущий период">
+          <button type="button" className="cal-btn" onClick={() => shift(-1)} aria-label={t("calendar.prevPeriod")}>
             ←
           </button>
           <button type="button" className="cal-btn" onClick={() => setAnchor(new Date())}>
-            Сегодня
+            {t("calendar.today")}
           </button>
-          <button type="button" className="cal-btn" onClick={() => shift(1)} aria-label="Следующий период">
+          <button type="button" className="cal-btn" onClick={() => shift(1)} aria-label={t("calendar.nextPeriod")}>
             →
           </button>
           <strong className="cal-period-title">{periodTitle}</strong>
         </div>
         <div className="cal-toolbar-right">
           <label className="cal-snap">
-            шаг сетки
+            {t("calendar.gridStep")}
             <select value={snap} onChange={(event) => setSnap(Number(event.target.value) as SnapStep)}>
-              <option value={5}>5 мин</option>
-              <option value={15}>15 мин</option>
+              <option value={5}>{t("date.minutesShort", { m: 5 })}</option>
+              <option value={15}>{t("date.minutesShort", { m: 15 })}</option>
             </select>
           </label>
           <button type="button" className="cal-btn" onClick={data.refresh}>
-            Обновить
+            {t("common.refresh")}
           </button>
-          {data.loading && <span className="cal-hint">загрузка…</span>}
+          {data.loading && <span className="cal-hint">{t("calendar.loading")}</span>}
         </div>
       </header>
 
       {data.error && (
         <p className="cal-error" role="alert">
-          Не удалось загрузить данные календаря: {data.error}
+          {t("calendar.loadError", { error: data.error })}
         </p>
       )}
 
@@ -257,16 +259,15 @@ export function CalendarScreen() {
         <aside className="cal-left">
           <CalendarSourcesList sources={sources} visible={visibleSources} onChange={setVisibleSources} />
           <section className="cal-panel cal-legend">
-            <h3>Обозначения</h3>
+            <h3>{t("calendar.legend")}</h3>
             <ul className="cal-legend-list">
-              <li><span className="cal-legend-swatch cal-legend-swatch--event" /> встреча из внешнего календаря</li>
-              <li><span className="cal-legend-swatch cal-legend-swatch--block" /> временной блок</li>
-              <li><span className="cal-legend-swatch cal-legend-swatch--focus" /> фокус-время</li>
-              <li><span className="cal-legend-swatch cal-legend-swatch--conflict" /> конфликт</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--event" /> {t("calendar.legendEvent")}</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--block" /> {t("calendar.legendBlock")}</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--focus" /> {t("calendar.legendFocus")}</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--conflict" /> {t("calendar.legendConflict")}</li>
             </ul>
             <p className="cal-hint">
-              Рабочее время: {formatDuration(workingMinutes())}. Перетащите блок мышью для перемещения,
-              потяните нижний край — чтобы изменить длительность (шаг {snap} мин).
+              {t("calendar.workTimeHint", { work: formatDuration(workingMinutes()), snap })}
             </p>
           </section>
         </aside>

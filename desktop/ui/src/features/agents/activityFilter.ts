@@ -4,6 +4,7 @@
  */
 
 import type { AgentActivity, AgentTask } from "../../api/types";
+import { t } from "../../i18n";
 
 /** Технические типы событий, не несущие пользовательской ценности. */
 const NOISE_KINDS = new Set([
@@ -69,7 +70,7 @@ export function collectAttention(
         kind: "blocked",
         agent_task_id: task.id,
         agent_id: task.agent_id,
-        summary: `${task.title}: ${task.blocked_reason}`,
+        summary: t("agents.attentionBlocked", { title: task.title, reason: task.blocked_reason }),
         occurred_at: task.updated_at,
       });
     }
@@ -78,7 +79,7 @@ export function collectAttention(
         kind: "failed",
         agent_task_id: task.id,
         agent_id: task.agent_id,
-        summary: `${task.title}: задача завершилась ошибкой`,
+        summary: t("agents.attentionFailed", { title: task.title }),
         occurred_at: task.updated_at,
       });
     }

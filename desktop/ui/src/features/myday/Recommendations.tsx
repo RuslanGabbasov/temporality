@@ -8,18 +8,20 @@ import { useState } from "react";
 
 import { Badge, Button, Card, EmptyState } from "../../design";
 import type { AutonomyLevel, Clearance } from "./autonomy";
-import { AUTONOMY_LABELS, evaluateAutonomy } from "./autonomy";
+import { evaluateAutonomy } from "./autonomy";
 import type { RecommendationKind, Severity, SupervisorCard } from "./personal";
+import { tPlural, useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
-const KIND_LABELS: Record<RecommendationKind, string> = {
-  replan_day: "Replan the day",
-  move_task: "Move task",
-  change_priority: "Change priority",
-  delegate_to_agent: "Delegate to agent",
-  ask_colleague: "Ask a colleague",
-  reserve_time: "Reserve time",
-  reduce_commitments: "Reduce commitments",
-  custom: "Suggestion",
+const KIND_LABELS: Record<RecommendationKind, MessageKey> = {
+  replan_day: "myday.kind.replanDay",
+  move_task: "myday.kind.moveTask",
+  change_priority: "myday.kind.changePriority",
+  delegate_to_agent: "myday.kind.delegateToAgent",
+  ask_colleague: "myday.kind.askColleague",
+  reserve_time: "myday.kind.reserveTime",
+  reduce_commitments: "myday.kind.reduceCommitments",
+  custom: "myday.kind.custom",
 };
 
 const SEVERITY_TONE: Record<Severity, "danger" | "warning" | "neutral" | "info"> = {
@@ -29,10 +31,10 @@ const SEVERITY_TONE: Record<Severity, "danger" | "warning" | "neutral" | "info">
   low: "info",
 };
 
-const CLEARANCE_HINTS: Record<Clearance, string> = {
-  analysis_only: `${AUTONOMY_LABELS.advisory}: Supervisor only suggests — apply the change yourself.`,
-  requires_confirmation: "Requires your confirmation before anything is changed.",
-  auto_allowed: "Auto-allowed in Scoped Autonomy (within the mandate).",
+const CLEARANCE_HINTS: Record<Clearance, MessageKey> = {
+  analysis_only: "myday.clearance.analysisOnly",
+  requires_confirmation: "myday.clearance.requiresConfirmation",
+  auto_allowed: "myday.clearance.autoAllowed",
 };
 
 export interface RecommendationsProps {
@@ -44,14 +46,15 @@ export interface RecommendationsProps {
 }
 
 export function Recommendations({ cards, autonomy, onApply, onSnooze, onSuppress }: RecommendationsProps) {
+  const { t } = useLocale();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   if (cards.length === 0) {
     return (
       <EmptyState
         compact
-        title="No suggestions"
-        description="Supervisor will surface recommendations only when there is a real problem or opportunity."
+        title={t("myday.noSuggestions")}
+        description={t("myday.noSuggestionsDesc")}
       />
     );
   }
@@ -71,8 +74,8 @@ export function Recommendations({ cards, autonomy, onApply, onSnooze, onSuppress
             actions={
               <>
                 {recommendation.requires_authority && (
-                  <Badge tone="warning" title="Изменение затрагивает других участников">
-                    Needs authority
+                  <Badge tone="warning" title={t("common.affectsOthers")}>
+                    {t("myday.needsAuthority")}
                   </Badge>
                 )}
                 {confirming ? (
@@ -85,10 +88,10 @@ export function Recommendations({ cards, autonomy, onApply, onSnooze, onSuppress
                         onApply(card);
                       }}
                     >
-                      Confirm
+                      {t("common.confirm")}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => setConfirmingId(null)}>
-                      Cancel
+                      {t("common.cancel")}
                     </Button>
                   </>
                 ) : (
@@ -97,7 +100,7 @@ export function Recommendations({ cards, autonomy, onApply, onSnooze, onSuppress
                       size="sm"
                       variant="primary"
                       disabled={analysisOnly}
-                      title={CLEARANCE_HINTS[clearance]}
+                      title={t(CLEARANCE_HINTS[clearance])}
                       onClick={() => {
                         if (recommendation.requires_authority && clearance !== "auto_allowed") {
                           setConfirmingId(suggestion.id);
@@ -106,13 +109,13 @@ export function Recommendations({ cards, autonomy, onApply, onSnooze, onSuppress
                         }
                       }}
                     >
-                      Apply
+                      {t("myday.apply")}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => onSnooze(card)}>
-                      Later
+                      {t("myday.later")}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => onSuppress(card)}>
-                      Never suggest
+                      {t("myday.neverSuggest")}
                     </Button>
                   </>
                 )}
@@ -120,13 +123,13 @@ export function Recommendations({ cards, autonomy, onApply, onSnooze, onSuppress
             }
           >
             <div className="recommendation-kind">
-              <Badge tone={SEVERITY_TONE[card.severity]}>{card.severity}</Badge>
-              <Badge tone="neutral">{KIND_LABELS[recommendation.kind]}</Badge>
+              <Badge tone={SEVERITY_TONE[card.severity]}>{t(`severity.${card.severity}`)}</Badge>
+              <Badge tone="neutral">{t(KIND_LABELS[recommendation.kind])}</Badge>
               <span className="recommendation-problem">{problem.summary}</span>
             </div>
             {suggestion.target_ids.length > 0 && (
               <div className="recommendation-targets">
-                {suggestion.target_ids.length} related item{suggestion.target_ids.length === 1 ? "" : "s"}
+                {tPlural("myday.relatedItems", suggestion.target_ids.length)}
               </div>
             )}
           </Card>

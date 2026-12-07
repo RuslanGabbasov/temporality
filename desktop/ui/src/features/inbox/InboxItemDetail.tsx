@@ -28,6 +28,8 @@ import {
   sourceLabel,
   triageFormReducer,
 } from "./triage";
+import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 import "./inbox.css";
 
 export type DetailMode = "task" | "project" | "delegate";
@@ -44,17 +46,12 @@ export interface InboxItemDetailProps {
   onReopen: () => void;
 }
 
-const PRIORITY_OPTIONS: Array<{ value: Priority; label: string }> = [
-  { value: "low", label: "Low" },
-  { value: "normal", label: "Normal" },
-  { value: "high", label: "High" },
-  { value: "critical", label: "Critical" },
-];
+const PRIORITY_VALUES: Priority[] = ["low", "normal", "high", "critical"];
 
-const MODE_TITLES: Record<DetailMode, string> = {
-  task: "Create task from inbox item",
-  project: "Link to project",
-  delegate: "Delegate to agent",
+const MODE_TITLES: Record<DetailMode, MessageKey> = {
+  task: "inbox.createTaskTitle",
+  project: "inbox.linkToProject",
+  delegate: "inbox.delegateToAgent",
 };
 
 export function InboxItemDetail({
@@ -67,6 +64,7 @@ export function InboxItemDetail({
   onDismiss,
   onReopen,
 }: InboxItemDetailProps) {
+  const { t } = useLocale();
   const [mode, setMode] = useState<DetailMode | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,15 +86,15 @@ export function InboxItemDetail({
   const submit = async () => {
     if (mode === null) return;
     if (form.title.trim().length === 0) {
-      setError("Task title is required — a task cannot be created without grounds.");
+      setError(t("inbox.errTitleRequired"));
       return;
     }
     if (mode === "project" && form.projectId === "") {
-      setError("Select a project to link the item.");
+      setError(t("inbox.errSelectProject"));
       return;
     }
     if (mode === "delegate" && form.agentId === "") {
-      setError("Select an agent to delegate the task.");
+      setError(t("inbox.errSelectAgent"));
       return;
     }
     setError(null);
@@ -117,27 +115,27 @@ export function InboxItemDetail({
             <span>
               {formatDayLabel(received)} · {formatTime(received)}
             </span>
-            <Badge tone={item.state === "new" ? "accent" : "neutral"}>{item.state}</Badge>
+            <Badge tone={item.state === "new" ? "accent" : "neutral"}>{t(`inboxState.${item.state}`)}</Badge>
           </span>
         }
       >
         {item.body !== undefined && <p className="inbox-detail-body">{item.body}</p>}
         {item.source_url !== undefined && (
           <a className="inbox-detail-link" href={item.source_url} target="_blank" rel="noreferrer">
-            Open source
+            {t("inbox.openSource")}
           </a>
         )}
         {item.extracted_task_id !== undefined && (
           <div className="inbox-detail-extracted">
-            <Badge tone="success">linked task</Badge>
+            <Badge tone="success">{t("inbox.linkedTask")}</Badge>
             <code>{item.extracted_task_id}</code>
           </div>
         )}
       </Card>
 
-      <Card title="Supervisor suggestions" subtitle="Proposals only — nothing is applied automatically.">
+      <Card title={t("inbox.supervisorSuggestions")} subtitle={t("inbox.proposalsOnly")}>
         {hintGroups.length === 0 ? (
-          <p className="inbox-muted">No suggestions for this item. Manual triage is always available.</p>
+          <p className="inbox-muted">{t("inbox.noSuggestions")}</p>
         ) : (
           <div className="hint-groups">
             {hintGroups.map((group) => (
@@ -147,7 +145,7 @@ export function InboxItemDetail({
                   {group.hints.map((hint, index) => (
                     <Tooltip
                       key={`${group.kind}-${index}`}
-                      label={`Confidence ${hint.confidence !== undefined ? Math.round(hint.confidence * 100) + "%" : "n/a"}`}
+                      label={t("inbox.confidence", { value: hint.confidence !== undefined ? Math.round(hint.confidence * 100) + "%" : t("inbox.confidenceNA") })}
                     >
                       <Badge
                         tone={
@@ -165,7 +163,7 @@ export function InboxItemDetail({
                 </div>
                 {group.kind === "duplicate" && (
                   <div className="inbox-muted">
-                    A similar item exists — check before creating a duplicate task.
+                    {t("inbox.duplicateWarning")}
                   </div>
                 )}
               </div>
@@ -178,92 +176,92 @@ export function InboxItemDetail({
         {actionable && (
           <>
             <Button variant="primary" onClick={() => openModal("task")} disabled={busy}>
-              Create task…
+              {t("inbox.createTask")}
             </Button>
             <Button onClick={() => openModal("project")} disabled={busy}>
-              Link to project…
+              {t("inbox.linkToProjectShort")}
             </Button>
             <Button onClick={() => openModal("delegate")} disabled={busy}>
-              Delegate…
+              {t("inbox.delegateShort")}
             </Button>
             <Button variant="ghost" onClick={onProcess} disabled={busy}>
-              Mark processed
+              {t("inbox.markProcessed")}
             </Button>
             <Button variant="ghost" onClick={onDismiss} disabled={busy}>
-              Dismiss
+              {t("inbox.dismiss")}
             </Button>
           </>
         )}
         {!actionable && (
           <Button variant="ghost" onClick={onReopen} disabled={busy}>
-            Restore to inbox
+            {t("inbox.restore")}
           </Button>
         )}
       </div>
 
       <Modal
         open={mode !== null}
-        title={mode !== null ? MODE_TITLES[mode] : ""}
+        title={mode !== null ? t(MODE_TITLES[mode]) : ""}
         onClose={() => setMode(null)}
         footer={
           <>
             <Button variant="ghost" onClick={() => setMode(null)}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button variant="primary" onClick={() => void submit()} disabled={busy}>
-              {mode === "delegate" ? "Create and delegate" : mode === "project" ? "Create linked task" : "Create task"}
+              {mode === "delegate" ? t("inbox.createAndDelegate") : mode === "project" ? t("inbox.createLinked") : t("inbox.createTaskConfirm")}
             </Button>
           </>
         }
       >
         <div className="triage-form">
           <div className="grounds">
-            <div className="grounds-title">Grounds</div>
+            <div className="grounds-title">{t("inbox.grounds")}</div>
             <ul className="grounds-list">
               <li>
-                Title — from {grounds.titleSource === "hint" ? "“obligation” suggestion" : "the item itself"}
+                {t("inbox.groundsTitle", { source: grounds.titleSource === "hint" ? t("inbox.groundsFromHint") : t("inbox.groundsFromItem") })}
               </li>
               <li>
-                Deadline — {grounds.dueAt ? `from suggestion (${formatDayLabel(new Date(grounds.dueAt))})` : "none recognised"}
+                {t("inbox.groundsDeadline", { source: grounds.dueAt ? t("inbox.groundsDueFromSuggestion", { date: formatDayLabel(new Date(grounds.dueAt)) }) : t("inbox.groundsDueNone") })}
               </li>
-              <li>Project — {grounds.projectId ? "from suggestion" : "not recognised"}</li>
+              <li>{t("inbox.groundsProjectLine", { source: grounds.projectId ? t("inbox.groundsFromSuggestion") : t("inbox.groundsNotRecognised") })}</li>
               <li>
-                Enough grounds: {hasSufficientGrounds(grounds) ? "yes" : "no — enter a title manually"}
+                {t("inbox.groundsEnough", { value: hasSufficientGrounds(grounds) ? t("inbox.yes") : t("inbox.groundsNo") })}
               </li>
             </ul>
           </div>
 
           <Input
-            label="Task title"
+            label={t("inbox.taskTitle")}
             value={form.title}
             onValueChange={(title) => formDispatch({ type: "set_title", title })}
           />
           <Input
-            label="Due"
+            label={t("inbox.due")}
             type="datetime-local"
             value={form.dueAt}
             onValueChange={(dueAt) => formDispatch({ type: "set_due", dueAt })}
-            hint="Recognised deadline is prefilled — edit freely."
+            hint={t("inbox.dueHint")}
           />
           <div className="triage-form-row">
             <Select
-              label="Priority"
+              label={t("common.priority")}
               value={form.priority}
-              options={PRIORITY_OPTIONS}
+              options={PRIORITY_VALUES.map((value) => ({ value, label: t(`priority.${value}`) }))}
               onValueChange={(priority) =>
                 formDispatch({ type: "set_priority", priority: priority as Priority })
               }
             />
             <Select
-              label="Project"
+              label={t("common.project")}
               value={form.projectId}
-              options={[{ value: "", label: "— none —" }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
+              options={[{ value: "", label: t("common.noneOption") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
               onValueChange={(projectId) => formDispatch({ type: "set_project", projectId })}
             />
             <Select
-              label="Delegate to agent"
+              label={t("inbox.delegateToAgent")}
               value={form.agentId}
-              options={[{ value: "", label: "— no delegation —" }, ...agents.map((a) => ({ value: a.id, label: a.name }))]}
+              options={[{ value: "", label: t("inbox.noDelegation") }, ...agents.map((a) => ({ value: a.id, label: a.name }))]}
               onValueChange={(agentId) => formDispatch({ type: "set_agent", agentId })}
             />
           </div>

@@ -32,6 +32,7 @@ import {
   isOverdue,
 } from "../../design";
 import { addDays, dayKey, startOfDay } from "../../design/format";
+import { tPlural, useLocale } from "../../i18n";
 import { AutonomyToggle } from "./AutonomyToggle";
 import type { AutonomyLevel } from "./autonomy";
 import { dayReducer, initialDayState } from "./dayReducer";
@@ -70,6 +71,7 @@ const TASK_ROW_HEIGHT = 64;
 const TASK_LIST_HEIGHT = 420;
 
 function TaskRow({ task, projects }: { task: Task; projects: Project[] }) {
+  const { t } = useLocale();
   const project = projects.find((p) => p.id === task.project_id);
   const completed = task.status === "completed";
   return (
@@ -83,7 +85,7 @@ function TaskRow({ task, projects }: { task: Task; projects: Project[] }) {
         </div>
         <div className="task-meta">
           {task.priority !== "normal" && (
-            <Badge tone={PRIORITY_TONE[task.priority]}>{task.priority}</Badge>
+            <Badge tone={PRIORITY_TONE[task.priority]}>{t(`priority.${task.priority}`)}</Badge>
           )}
           {task.due_at !== undefined && (
             <Badge tone={isOverdue(task.due_at) && !completed ? "danger" : "neutral"}>
@@ -94,7 +96,7 @@ function TaskRow({ task, projects }: { task: Task; projects: Project[] }) {
             <Badge tone="neutral">{formatMinutes(task.estimate_minutes)}</Badge>
           )}
           {project !== undefined && <Badge tone="info">{project.name}</Badge>}
-          {task.status === "inbox" && <Badge tone="neutral">new</Badge>}
+          {task.status === "inbox" && <Badge tone="neutral">{t("taskStatus.inbox")}</Badge>}
         </div>
       </div>
     </div>
@@ -102,6 +104,7 @@ function TaskRow({ task, projects }: { task: Task; projects: Project[] }) {
 }
 
 function DelegatedRow({ task, agents }: { task: AgentTask; agents: Agent[] }) {
+  const { t } = useLocale();
   const agent = agents.find((a) => a.id === task.agent_id);
   const tone = task.status === "failed" ? "danger" : task.status === "completed" ? "success" : "info";
   return (
@@ -109,7 +112,7 @@ function DelegatedRow({ task, agents }: { task: AgentTask; agents: Agent[] }) {
       <div className="agent-task-main">
         <div className="task-title">{task.title}</div>
         <div className="task-meta">
-          <Badge tone={tone}>{task.status}</Badge>
+          <Badge tone={tone}>{t(`agentStatus.${task.status}`)}</Badge>
           <Badge tone="neutral">{agent ? agent.name : task.agent_id}</Badge>
           {task.stage !== undefined && <Badge tone="neutral">{task.stage}</Badge>}
           {task.progress !== undefined && <Badge tone="accent">{formatPercent(task.progress)}</Badge>}
@@ -128,6 +131,7 @@ function DelegatedRow({ task, agents }: { task: AgentTask; agents: Agent[] }) {
 }
 
 export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
+  const { locale, t } = useLocale();
   const [dayState, dayDispatch] = useReducer(dayReducer, initialDayState);
   const [suggestionsState, suggestionsDispatch] = useReducer(
     suggestionsReducer,
@@ -163,7 +167,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
     }),
     [dataState.data, now, dayState.tasks],
   );
-  const localCards = useMemo(() => deriveSupervisorCards(personalInput), [personalInput]);
+  const localCards = useMemo(() => deriveSupervisorCards(personalInput), [personalInput, locale]);
   // Сквозной вызов Personal Supervisor в Core; при недоступной команде — зеркало.
   const [analysedCards, setAnalysedCards] = useState<SupervisorCard[] | null>(null);
   useEffect(() => {
@@ -177,7 +181,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
   }, [personalInput]);
   const cards = useMemo(
     () => mergeCards(dataState.data?.suggestions ?? [], analysedCards ?? localCards),
-    [analysedCards, dataState.data, localCards],
+    [analysedCards, dataState.data, localCards, locale],
   );
 
   useEffect(() => {
@@ -257,10 +261,10 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
         .invoke("delegate_task", { cmd: { task_id: task.id, agent_id: agentId } })
         .then(() => {
           setDelegatedIds((prev) => new Set(prev).add(task.id));
-          setActionStatus(`Delegated «${task.title}» to the agent.`);
+          setActionStatus(t("myday.delegatedFlash", { title: task.title }));
         })
         .catch((err: unknown) => {
-          setActionStatus(err instanceof Error ? err.message : "Failed to delegate the task.");
+          setActionStatus(err instanceof Error ? err.message : t("myday.delegateFailed"));
         });
     },
     [client],
@@ -280,14 +284,13 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
         <div>
           <h1>My Day</h1>
           <div className="screen-subtitle">
-            {formatDayLabel(today, now)} — {obligations.length} obligation
-            {obligations.length === 1 ? "" : "s"}
-            {todayLoadMinutes(groups) > 0 && <> · est. {formatMinutes(todayLoadMinutes(groups))}</>}
+            {formatDayLabel(today, now)} — {tPlural("myday.obligationsCount", obligations.length)}
+            {todayLoadMinutes(groups) > 0 && <> · {t("myday.est", { time: formatMinutes(todayLoadMinutes(groups)) })}</>}
             {load.overloaded && (
               <>
                 {" · "}
-                <Badge tone="danger" title="Обязательств больше рабочего времени (§14.2)">
-                  Overload {formatMinutes(load.loadMinutes)} / {formatMinutes(load.budgetMinutes)}
+                <Badge tone="danger" title={t("myday.overloadTitle")}>
+                  {t("myday.overloadBadge", { used: formatMinutes(load.loadMinutes), budget: formatMinutes(load.budgetMinutes) })}
                 </Badge>
               </>
             )}
@@ -304,15 +307,15 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
       />
 
       {dataState.error !== undefined && (
-        <Card title="Failed to load My Day" subtitle={dataState.error}>
-          <Button onClick={dataState.reload}>Retry</Button>
+        <Card title={t("myday.loadFailed")} subtitle={dataState.error}>
+          <Button onClick={dataState.reload}>{t("common.retry")}</Button>
         </Card>
       )}
       {dataState.loading && dataState.data === undefined && <Skeleton lines={5} />}
 
       <div className="myday-grid">
-        <section className="myday-timeline" aria-label="Day timeline">
-          <h2>Timeline</h2>
+        <section className="myday-timeline" aria-label={t("myday.timelineAria")}>
+          <h2>{t("myday.timeline")}</h2>
           <DayTimeline
             events={dataState.data?.events ?? []}
             blocks={dataState.data?.blocks ?? []}
@@ -322,13 +325,13 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
         </section>
 
         <div className="myday-sections">
-          <section aria-label="Obligations">
-            <h2>Obligations</h2>
+          <section aria-label={t("myday.obligations")}>
+            <h2>{t("myday.obligations")}</h2>
             {obligations.length === 0 ? (
               <EmptyState
                 compact
-                title="Nothing due"
-                description="Tasks with deadlines and schedules for today will appear here."
+                title={t("myday.nothingDue")}
+                description={t("myday.nothingDueDesc")}
               />
             ) : (
               <VirtualList
@@ -338,12 +341,12 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                 getKey={(task) => task.id}
                 renderItem={renderTask}
                 onActivate={(task) => toggleComplete(task, task.status !== "completed")}
-                ariaLabel="Today's obligations"
+                ariaLabel={t("myday.todayObligations")}
               />
             )}
             {groups.upcoming.length > 0 && (
               <details className="myday-details">
-                <summary>Later ({groups.upcoming.length})</summary>
+                <summary>{t("myday.laterCount", { count: groups.upcoming.length })}</summary>
                 <VirtualList
                   items={groups.upcoming}
                   itemHeight={TASK_ROW_HEIGHT}
@@ -351,16 +354,16 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                   getKey={(task) => task.id}
                   renderItem={renderTask}
                   onActivate={(task) => toggleComplete(task, task.status !== "completed")}
-                  ariaLabel="Upcoming tasks"
+                  ariaLabel={t("myday.upcoming")}
                 />
               </details>
             )}
           </section>
 
-          <section aria-label="Delegated to agents">
-            <h2>Delegated to agents</h2>
+          <section aria-label={t("myday.delegated")}>
+            <h2>{t("myday.delegated")}</h2>
             {(dataState.data?.agentTasks ?? []).length === 0 ? (
-              <EmptyState compact title="No delegated tasks" description="Delegate a task and track its progress here." />
+              <EmptyState compact title={t("myday.noDelegated")} description={t("myday.noDelegatedDesc")} />
             ) : (
               <Card padded={false} className="agent-task-list">
                 {(dataState.data?.agentTasks ?? []).map((task) => (
@@ -374,26 +377,26 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
             )}
           </section>
 
-          <section aria-label="Waiting for approvals">
+          <section aria-label={t("myday.waitingApprovals")}>
             <Card
-              title="Waiting for approvals"
+              title={t("myday.waitingApprovals")}
               subtitle={
                 pendingDecisions > 0
-                  ? `${pendingDecisions} decision${pendingDecisions === 1 ? "" : "s"} need your input`
-                  : "Nothing is waiting for your decision"
+                  ? tPlural("myday.decisionsNeedInput", pendingDecisions)
+                  : t("myday.nothingWaiting")
               }
               actions={
                 <Button size="sm" onClick={onOpenWaiting} disabled={onOpenWaiting === undefined}>
-                  Review
+                  {t("myday.review")}
                 </Button>
               }
             >
-              {pendingDecisions > 0 && <Badge tone="warning">{pendingDecisions} pending</Badge>}
+              {pendingDecisions > 0 && <Badge tone="warning">{t("myday.pendingBadge", { count: pendingDecisions })}</Badge>}
             </Card>
           </section>
 
-          <section aria-label="Supervisor recommendations">
-            <h2>Supervisor recommendations</h2>
+          <section aria-label={t("myday.supervisorRecs")}>
+            <h2>{t("myday.supervisorRecs")}</h2>
             <AutonomyToggle value={autonomy} onChange={setAutonomy} />
             {actionStatus !== null && (
               <p className="myday-status" role="status">
@@ -410,17 +413,17 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
           </section>
 
           {stalled.length > 0 && (
-            <section aria-label="Tasks without movement">
-              <h2>Tasks without movement</h2>
+            <section aria-label={t("myday.stalled")}>
+              <h2>{t("myday.stalled")}</h2>
               <Card padded={false} className="task-list">
                 {stalled.map((task) => (
                   <div className="task-row" key={task.id}>
                     <div className="task-main">
                       <div className="task-title">{task.title}</div>
                       <div className="task-meta">
-                        <Badge tone="warning">{task.status}</Badge>
+                        <Badge tone="warning">{t(`taskStatus.${task.status}`)}</Badge>
                         <span className="recommendation-targets">
-                          no updates for {Math.floor((now.getTime() - new Date(task.updated_at).getTime()) / 86_400_000)} d
+                          {t("myday.noUpdates", { days: Math.floor((now.getTime() - new Date(task.updated_at).getTime()) / 86_400_000) })}
                         </span>
                       </div>
                     </div>
@@ -430,13 +433,13 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
             </section>
           )}
 
-          <section aria-label="Delegation candidates">
-            <h2>Delegation candidates</h2>
+          <section aria-label={t("myday.delegationCandidates")}>
+            <h2>{t("myday.delegationCandidates")}</h2>
             {candidates.length === 0 ? (
               <EmptyState
                 compact
-                title="No delegation candidates"
-                description="Routine tasks with an estimate of an hour or more can be handed to an agent."
+                title={t("myday.noCandidates")}
+                description={t("myday.noCandidatesDesc")}
               />
             ) : (
               <Card padded={false} className="task-list">
@@ -447,7 +450,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                       <div className="task-main">
                         <div className="task-title">{task.title}</div>
                         <div className="task-meta">
-                          <Badge tone="info">{task.priority}</Badge>
+                          <Badge tone="info">{t(`priority.${task.priority}`)}</Badge>
                           {task.estimate_minutes !== undefined && (
                             <Badge tone="neutral">{formatMinutes(task.estimate_minutes)}</Badge>
                           )}
@@ -456,7 +459,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                       <div className="delegate-actions">
                         <select
                           className="select"
-                          aria-label={`Agent for ${task.title}`}
+                          aria-label={t("myday.agentFor", { title: task.title })}
                           value={agentId}
                           disabled={agents.length === 0}
                           onChange={(event) =>
@@ -475,7 +478,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                           disabled={agentId === ""}
                           onClick={() => delegateTask(task, agentId)}
                         >
-                          Delegate
+                          {t("myday.delegate")}
                         </Button>
                       </div>
                     </div>
@@ -485,10 +488,10 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
             )}
           </section>
 
-          <section aria-label="Completed">
-            <h2>Completed</h2>
+          <section aria-label={t("myday.completed")}>
+            <h2>{t("myday.completed")}</h2>
             {groups.completed.length === 0 ? (
-              <EmptyState compact title="Nothing completed yet" description="Completed tasks stay here · history is never lost." />
+              <EmptyState compact title={t("myday.nothingCompleted")} description={t("myday.nothingCompletedDesc")} />
             ) : (
               <VirtualList
                 items={groups.completed}
@@ -497,7 +500,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                 getKey={(task) => task.id}
                 renderItem={renderTask}
                 onActivate={(task) => toggleComplete(task, false)}
-                ariaLabel="Completed tasks"
+                ariaLabel={t("myday.completedTasks")}
               />
             )}
           </section>

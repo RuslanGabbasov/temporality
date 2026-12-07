@@ -19,6 +19,7 @@ import type {
   TimeBlock,
 } from "../../api/types";
 import { getDesktopClient } from "../../api/client";
+import { t } from "../../i18n";
 import { addDays, startOfDay } from "../../design/format";
 
 import { suggestionFingerprint } from "./suggestions";
@@ -198,8 +199,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
     problems.push({
       kind: "overload",
       severity: load.loadMinutes * 2 > load.budgetMinutes * 3 ? "critical" : "high",
-      summary: `Перегрузка дня: ${load.loadMinutes} мин обязательств при бюджете ${load.budgetMinutes} мин`,
-      detail: "Обязательств больше рабочего времени: часть работы не поместится в день.",
+      summary: t("myday.personal.overloadSummary", { load: load.loadMinutes, budget: load.budgetMinutes }),
+      detail: t("myday.personal.overloadDetail"),
       target_ids: targets,
       due_at: dayEnd.toISOString(),
     });
@@ -222,8 +223,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
       problems.push({
         kind: "schedule_conflict",
         severity: a.external || b.external ? "high" : "medium",
-        summary: `Конфликт расписания: «${a.title}» и «${b.title}» пересекаются`,
-        detail: "Интервалы пересекаются — одно из обязательств нужно перенести.",
+        summary: t("myday.personal.conflictSummary", { a: a.title, b: b.title }),
+        detail: t("myday.personal.conflictDetail"),
         target_ids: [a.id, b.id],
         due_at: b.start.toISOString(),
       });
@@ -240,8 +241,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
         problems.push({
           kind: "forgotten_obligation",
           severity: due !== null && due.getTime() < now.getTime() + 3 * 24 * 60 * MINUTE_MS ? "high" : "medium",
-          summary: `Обязательство «${task.title}» не трогали ${idle} дн.`,
-          detail: "Обязательство давно не обновлялось и могло быть забыто.",
+          summary: t("myday.personal.forgottenSummary", { title: task.title, days: idle }),
+          detail: t("myday.personal.forgottenDetail"),
           target_ids: [task.id],
           ...(task.due_at !== undefined ? { due_at: task.due_at } : {}),
         });
@@ -254,8 +255,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
         problems.push({
           kind: "approaching_deadline",
           severity: "critical",
-          summary: `Срок задачи «${task.title}» пропущен`,
-          detail: "Срок истёк — обязательство не выполнено.",
+          summary: t("myday.personal.deadlineMissedSummary", { title: task.title }),
+          detail: t("myday.personal.deadlineMissedDetail"),
           target_ids: [task.id],
           due_at: task.due_at,
         });
@@ -263,8 +264,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
         problems.push({
           kind: "approaching_deadline",
           severity: "high",
-          summary: `Срок задачи «${task.title}» наступает скоро`,
-          detail: "Срок близко, но под задачу не выделено достаточно времени.",
+          summary: t("myday.personal.deadlineSoonSummary", { title: task.title }),
+          detail: t("myday.personal.deadlineSoonDetail"),
           target_ids: [task.id],
           due_at: task.due_at,
         });
@@ -278,11 +279,11 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
         problems.push({
           kind: "stalled_task",
           severity: task.status === "blocked" ? "high" : "medium",
-          summary: `Задача «${task.title}» без движения ${idle} дн.`,
+          summary: t("myday.personal.stalledSummary", { title: task.title, days: idle }),
           detail:
             task.status === "blocked"
-              ? "Задача заблокирована и не двигается."
-              : "Задача в работе, но прогресса давно нет.",
+              ? t("myday.personal.stalledBlockedDetail")
+              : t("myday.personal.stalledProgressDetail"),
           target_ids: [task.id],
           ...(task.due_at !== undefined ? { due_at: task.due_at } : {}),
         });
@@ -296,8 +297,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
         problems.push({
           kind: "priority_mismatch",
           severity: "medium",
-          summary: `Приоритет задачи «${task.title}» не соответствует сроку`,
-          detail: "Срок близко, но приоритет низкий: задача рискует не попасть в работу.",
+          summary: t("myday.personal.priorityMismatchSummary", { title: task.title }),
+          detail: t("myday.personal.priorityMismatchDetail"),
           target_ids: [task.id],
           due_at: task.due_at,
         });
@@ -308,8 +309,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
         problems.push({
           kind: "priority_mismatch",
           severity: "low",
-          summary: `Заявленный приоритет задачи «${task.title}» не подтверждается прогрессом`,
-          detail: "Высокий приоритет заявлен, но задача давно не двигалась.",
+          summary: t("myday.personal.priorityUnprovenSummary", { title: task.title }),
+          detail: t("myday.personal.priorityUnprovenDetail"),
           target_ids: [task.id],
           ...(task.due_at !== undefined ? { due_at: task.due_at } : {}),
         });
@@ -323,8 +324,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
         problems.push({
           kind: "team_blocker",
           severity: "high",
-          summary: `Командная задача «${task.title}» заблокирована`,
-          detail: "Блокировка командной задачи задерживает работу workspace.",
+          summary: t("myday.personal.teamBlockedSummary", { title: task.title }),
+          detail: t("myday.personal.teamBlockedDetail"),
           target_ids: targets,
           ...(task.due_at !== undefined ? { due_at: task.due_at } : {}),
         });
@@ -332,8 +333,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
         problems.push({
           kind: "team_blocker",
           severity: "medium",
-          summary: `Командное обязательство «${task.title}» просрочено`,
-          detail: "Сорвано командное обязательство — участники полагаются на результат.",
+          summary: t("myday.personal.teamOverdueSummary", { title: task.title }),
+          detail: t("myday.personal.teamOverdueDetail"),
           target_ids: targets,
           due_at: task.due_at,
         });
@@ -347,8 +348,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
         problems.push({
           kind: "delegation_candidate",
           severity: "low",
-          summary: `Задача «${task.title}» подходит для делегирования агенту`,
-          detail: `Оценка ${task.estimate_minutes} мин при приоритете «${task.priority}»: рутина может быть передана агенту.`,
+          summary: t("myday.personal.delegationSummary", { title: task.title }),
+          detail: t("myday.personal.delegationDetail", { minutes: task.estimate_minutes ?? 0, priority: t(`priority.${task.priority}`) }),
           target_ids: [task.id],
           ...(task.due_at !== undefined ? { due_at: task.due_at } : {}),
         });
@@ -362,8 +363,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
     problems.push({
       kind: "stalled_task",
       severity: "high",
-      summary: `Делегированная задача «${agentTask.title}» заблокирована`,
-      detail: agentTask.blocked_reason ?? "Агент остановлен и ждёт решения.",
+      summary: t("myday.personal.delegatedBlockedSummary", { title: agentTask.title }),
+      detail: agentTask.blocked_reason ?? t("myday.personal.agentStoppedDetail"),
       target_ids: [agentTask.id],
     });
   }
@@ -376,8 +377,8 @@ function detectProblems(input: PersonalInput): SupervisorProblem[] {
     problems.push({
       kind: "team_blocker",
       severity: "medium",
-      summary: `Согласование «${approval.request.reason}» ждёт решения больше суток`,
-      detail: "Отложенное согласование блокирует исполнителей.",
+      summary: t("myday.personal.approvalPendingSummary", { reason: approval.request.reason }),
+      detail: t("myday.personal.approvalPendingDetail"),
       target_ids: [approval.request.id],
     });
   }
@@ -397,20 +398,20 @@ function recommend(problem: SupervisorProblem, input: PersonalInput): Supervisor
         ? {
             ...base,
             kind: "reduce_commitments",
-            summary: "Сократить число активных обязательств",
+            summary: t("myday.personal.rec.reduceCommitments"),
             requires_authority: authorityFromEvents,
           }
         : {
             ...base,
             kind: "replan_day",
-            summary: "Перепланировать день",
+            summary: t("myday.personal.rec.replanDay"),
             requires_authority: authorityFromEvents,
           };
     case "schedule_conflict":
       return {
         ...base,
         kind: "move_task",
-        summary: "Перенести одно из пересекающихся событий",
+        summary: t("myday.personal.rec.moveOverlap"),
         requires_authority: authorityFromEvents,
       };
     case "forgotten_obligation":
@@ -418,7 +419,7 @@ function recommend(problem: SupervisorProblem, input: PersonalInput): Supervisor
       return {
         ...base,
         kind: "reserve_time",
-        summary: "Выделить время под обязательство до срока",
+        summary: t("myday.personal.rec.reserveTime"),
         requires_authority: false,
       };
     case "stalled_task": {
@@ -428,15 +429,15 @@ function recommend(problem: SupervisorProblem, input: PersonalInput): Supervisor
           agentTasks.some((a) => a.id === id),
       );
       return blocked
-        ? { ...base, kind: "ask_colleague", summary: "Запросить помощь коллеги", requires_authority: true }
-        : { ...base, kind: "move_task", summary: "Перепланировать задачу", requires_authority: false };
+        ? { ...base, kind: "ask_colleague", summary: t("myday.personal.rec.askColleague"), requires_authority: true }
+        : { ...base, kind: "move_task", summary: t("myday.personal.rec.replanTask"), requires_authority: false };
     }
     case "priority_mismatch": {
       const foreign = targets.some((id) => tasks.some((t) => t.id === id && t.assignee !== undefined));
       return {
         ...base,
         kind: "change_priority",
-        summary: "Изменить приоритет задачи",
+        summary: t("myday.personal.rec.changePriority"),
         requires_authority: foreign,
       };
     }
@@ -444,14 +445,14 @@ function recommend(problem: SupervisorProblem, input: PersonalInput): Supervisor
       return {
         ...base,
         kind: "ask_colleague",
-        summary: "Запросить помощь коллеги по командной работе",
+        summary: t("myday.personal.rec.askTeamColleague"),
         requires_authority: true,
       };
     case "delegation_candidate":
       return {
         ...base,
         kind: "delegate_to_agent",
-        summary: "Делегировать задачу агенту",
+        summary: t("myday.personal.rec.delegateToAgent"),
         requires_authority: false,
       };
     case "unkept_agreement":

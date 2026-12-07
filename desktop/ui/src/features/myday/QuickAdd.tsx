@@ -11,6 +11,7 @@ import { getDesktopClient } from "../../api/client";
 import { Input } from "../../design";
 import { buildCreateTaskCmd, parseQuickTask } from "./quickInput";
 import { ParsedChips } from "./ParsedChips";
+import { useLocale } from "../../i18n";
 
 export interface QuickAddProps {
   projects: Project[];
@@ -32,6 +33,7 @@ export function QuickAdd({
   onCreateError,
   autoFocus,
 }: QuickAddProps) {
+  const { t } = useLocale();
   const [value, setValue] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,10 +76,10 @@ export function QuickAdd({
       const cmd = buildCreateTaskCmd(parsed, project?.id);
       const task = await getDesktopClient().invoke<Task>("create_task", { cmd });
       onCreateSuccess(id, task);
-      flash(`Created: ${task.title}`);
+      flash(t("quick.created", { title: task.title }));
     } catch (err) {
       onCreateError(id);
-      flash(err instanceof Error ? err.message : "Failed to create task");
+      flash(err instanceof Error ? err.message : t("quick.createFailed"));
     } finally {
       setBusy(false);
     }
@@ -89,15 +91,15 @@ export function QuickAdd({
         autoFocus={autoFocus}
         value={value}
         onValueChange={setValue}
-        placeholder="Add a task — “Send report tomorrow 15:00 #project !! ~30m”"
-        aria-label="Quick task input"
+        placeholder={t("quick.placeholder")}
+        aria-label={t("quick.inputLabel")}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
             void submit();
           }
         }}
-        hint={status ?? "Enter — create. Dates, #project, priority (!!), ~estimates are recognised."}
+        hint={status ?? t("quick.hint")}
       />
       {parsed.tokens.length > 0 && <ParsedChips parsed={parsed} projects={projects} />}
     </div>

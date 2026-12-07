@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   addDays,
@@ -23,6 +23,9 @@ import {
   viewRange,
   weekRange,
 } from "./time";
+import { setLocale } from "../../i18n";
+
+beforeAll(() => setLocale("ru"));
 
 describe("time: дни и минуты", () => {
   it("конвертирует ISO (UTC) и обратно", () => {

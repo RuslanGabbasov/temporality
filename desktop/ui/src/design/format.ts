@@ -1,7 +1,9 @@
 /**
  * Форматирование дат и длительностей для экранов.
- * Чистые функции — тестируются без DOM. Язык интерфейса — английский.
+ * Чистые функции — тестируются без DOM. Локаль берётся из i18n-слоя.
  */
+
+import { t } from "../i18n";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -27,20 +29,33 @@ export function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * DAY_MS);
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAY_KEYS = ["date.wd.0", "date.wd.1", "date.wd.2", "date.wd.3", "date.wd.4", "date.wd.5", "date.wd.6"] as const;
+const MONTH_KEYS = [
+  "date.mon.0",
+  "date.mon.1",
+  "date.mon.2",
+  "date.mon.3",
+  "date.mon.4",
+  "date.mon.5",
+  "date.mon.6",
+  "date.mon.7",
+  "date.mon.8",
+  "date.mon.9",
+  "date.mon.10",
+  "date.mon.11",
+] as const;
 
 /** «Mon, 8 Dec» / «12 Dec» в зависимости от близости дня. */
 export function formatDayLabel(date: Date, now: Date = new Date()): string {
   const today = startOfDay(now);
   const target = startOfDay(date);
   const diffDays = Math.round((target.getTime() - today.getTime()) / DAY_MS);
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Tomorrow";
-  if (diffDays === -1) return "Yesterday";
-  const weekday = WEEKDAYS[target.getDay()];
+  if (diffDays === 0) return t("date.today");
+  if (diffDays === 1) return t("date.tomorrow");
+  if (diffDays === -1) return t("date.yesterday");
+  const weekday = t(WEEKDAY_KEYS[target.getDay()]);
   const day = target.getDate();
-  const month = MONTHS[target.getMonth()];
+  const month = t(MONTH_KEYS[target.getMonth()]);
   return diffDays > 1 && diffDays < 7 ? `${weekday}, ${day} ${month}` : `${day} ${month}`;
 }
 
@@ -72,9 +87,9 @@ export function formatMinutes(minutes: number | undefined): string {
   const total = Math.round(minutes);
   const h = Math.floor(total / 60);
   const m = total % 60;
-  if (h === 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
+  if (h === 0) return t("date.minutesShort", { m });
+  if (m === 0) return t("date.hoursShort", { h });
+  return t("date.hoursMinutesShort", { h, m });
 }
 
 /** «0.4» → «40%». */

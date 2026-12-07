@@ -9,6 +9,8 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentTask, Artifact, DialogMessage } from "../../api/types";
 import { Badge, Button, Card, EmptyState, cx, formatTime } from "../../design";
 import { loadDialog, sendMessage } from "./api";
+import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 import {
   completeStream,
   failStream,
@@ -20,13 +22,13 @@ import {
   type StreamState,
 } from "./streaming";
 
-export const STATUS_TITLES: Record<AgentTask["status"], string> = {
-  idle: "Ожидает",
-  running: "В работе",
-  waiting: "Ожидает ответа",
-  blocked: "Заблокирована",
-  failed: "Ошибка",
-  completed: "Завершена",
+export const STATUS_TITLES: Record<AgentTask["status"], MessageKey> = {
+  idle: "agentStatus.idle",
+  running: "agentStatus.running",
+  waiting: "agentStatus.waiting",
+  blocked: "agentStatus.blocked",
+  failed: "agentStatus.failed",
+  completed: "agentStatus.completed",
 };
 
 const STATUS_TONES: Record<AgentTask["status"], "neutral" | "accent" | "warning" | "danger" | "success"> = {
@@ -39,9 +41,10 @@ const STATUS_TONES: Record<AgentTask["status"], "neutral" | "accent" | "warning"
 };
 
 export function StatusBadge({ status }: { status: AgentTask["status"] }) {
+  const { t } = useLocale();
   return (
     <Badge tone={STATUS_TONES[status]} dot>
-      {STATUS_TITLES[status]}
+      {t(STATUS_TITLES[status])}
     </Badge>
   );
 }
@@ -61,6 +64,7 @@ export function DialogWorkspace({
   onSelectTask,
   onOpenArtifact,
 }: DialogWorkspaceProps) {
+  const { t } = useLocale();
   const [messages, setMessages] = useState<Record<string, DialogMessage[]>>({});
   const [streams, setStreams] = useState<Record<string, StreamState>>({});
   const [draft, setDraft] = useState("");
@@ -145,7 +149,7 @@ export function DialogWorkspace({
       attachment_ids: attachments,
     });
     if (!reply) {
-      setStreams((prev) => ({ ...prev, [threadId]: failStream("Ответ не получен") }));
+      setStreams((prev) => ({ ...prev, [threadId]: failStream(t("agents.noReply")) }));
       return;
     }
     setMessages((prev) => ({ ...prev, [threadId]: [...(prev[threadId] ?? []), reply] }));
@@ -156,14 +160,14 @@ export function DialogWorkspace({
     <div className="dialog-workspace">
       <aside className="thread-list">
         <div className="thread-list__header">
-          <span>Диалоги и задачи</span>
+          <span>{t("agents.dialogsAndTasks")}</span>
           {busyCount > 0 && (
-            <Badge tone="accent" dot title="Параллельные независимые операции">
-              {busyCount} активных
+            <Badge tone="accent" dot title={t("agents.parallelOps")}>
+              {t("agents.activeBadge", { count: busyCount })}
             </Badge>
           )}
         </div>
-        {tasks.length === 0 && <EmptyState compact title="Нет задач агентов" />}
+        {tasks.length === 0 && <EmptyState compact title={t("agents.noTasks")} />}
         {tasks.map((task) => {
           const stream = streams[task.id];
           return (
@@ -176,7 +180,7 @@ export function DialogWorkspace({
               <span className="thread-item__title">{task.title}</span>
               <span className="thread-item__meta">
                 <StatusBadge status={task.status} />
-                {stream && isBusy(stream) && <span className="stream-dot" aria-label="генерация" />}
+                {stream && isBusy(stream) && <span className="stream-dot" aria-label={t("agents.generating")} />}
               </span>
               {task.stage && <span className="thread-item__stage">{task.stage}</span>}
             </button>
@@ -185,9 +189,9 @@ export function DialogWorkspace({
       </aside>
 
       <section className="dialog-pane">
-        {loadError && <div className="error-banner">Ошибка загрузки диалога: {loadError}</div>}
+        {loadError && <div className="error-banner">{t("agents.dialogLoadError", { error: loadError })}</div>}
         {!thread || !threadId ? (
-          <EmptyState title="Выберите диалог" description="Слева — задачи агентов и диалоги." />
+          <EmptyState title={t("agents.selectDialog")} description={t("agents.selectDialogDesc")} />
         ) : (
           <>
             <header className="dialog-pane__header">
@@ -195,15 +199,15 @@ export function DialogWorkspace({
                 <h2>{thread.title}</h2>
                 <div className="dialog-pane__meta">
                   <StatusBadge status={thread.status} />
-                  {thread.stage && <Badge tone="info">этап: {thread.stage}</Badge>}
-                  {thread.workspace_id && <Badge tone="neutral">workspace: {thread.workspace_id}</Badge>}
-                  {thread.source_task_id && <Badge tone="neutral">задача: {thread.source_task_id}</Badge>}
+                  {thread.stage && <Badge tone="info">{t("workspaces.stageLabel", { value: thread.stage })}</Badge>}
+                  {thread.workspace_id && <Badge tone="neutral">{t("agents.workspaceLabel", { id: thread.workspace_id })}</Badge>}
+                  {thread.source_task_id && <Badge tone="neutral">{t("agents.taskLabel", { id: thread.source_task_id })}</Badge>}
                 </div>
               </div>
             </header>
 
             {thread.status === "completed" && (
-              <div className="info-banner">Работа завершена — диалог можно продолжить.</div>
+              <div className="info-banner">{t("agents.workCompleted")}</div>
             )}
 
             <div className="dialog-messages">
@@ -218,10 +222,10 @@ export function DialogWorkspace({
                   >
                     <div className="message__meta">
                       <Badge tone={message.role === "user" ? "accent" : "neutral"}>
-                        {message.role === "user" ? "Вы" : message.role === "agent" ? "Агент" : message.role}
+                        {message.role === "user" ? t("agents.you") : message.role === "agent" ? t("agents.agentRole") : message.role}
                       </Badge>
                       <span className="message__time">{formatTime(new Date(message.created_at))}</span>
-                      {streaming && <span className="stream-cursor">печатает…</span>}
+                      {streaming && <span className="stream-cursor">{t("agents.typing")}</span>}
                     </div>
                     <div className="message__content">
                       {streaming ? stream!.shown : message.content}
@@ -262,13 +266,13 @@ export function DialogWorkspace({
                     onClick={() =>
                       setDraftAttachments((prev) => prev.filter((attached) => attached !== id))
                     }
-                    title="Убрать вложение"
+                    title={t("agents.removeAttachment")}
                   >
                     ✕ {artifacts.find((a) => a.id === id)?.title ?? id}
                   </button>
                 ))}
                 <details className="composer__picker">
-                  <summary>Прикрепить артефакт</summary>
+                  <summary>{t("agents.attachArtifact")}</summary>
                   <div className="composer__picker-list">
                     {artifacts.map((artifact) => (
                       <button
@@ -290,7 +294,7 @@ export function DialogWorkspace({
               <textarea
                 className="composer__input"
                 value={draft}
-                placeholder="Сообщение агенту… (Enter — отправить, Shift+Enter — перенос)"
+                placeholder={t("agents.composerPlaceholder")}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
@@ -302,11 +306,11 @@ export function DialogWorkspace({
               <div className="composer__actions">
                 <span className="composer__hint">
                   {busyCount > 0
-                    ? `Идёт генерация: ${busyCount} — можно продолжать в других потоках`
-                    : "Простое сообщение обрабатывается быстро; тяжёлая работа — по явному поручению"}
+                    ? t("agents.generatingHint", { count: busyCount })
+                    : t("agents.composerHint")}
                 </span>
                 <Button variant="primary" onClick={() => void send()} disabled={!draft.trim()}>
-                  Отправить
+                  {t("agents.send")}
                 </Button>
               </div>
             </footer>
@@ -315,28 +319,28 @@ export function DialogWorkspace({
       </section>
 
       <aside className="dialog-side">
-        <Card title="Задача агента" subtitle={thread?.title}>
+        <Card title={t("agents.taskCard")} subtitle={thread?.title}>
           <dl className="kv">
-            <dt>Статус</dt>
+            <dt>{t("agents.statusLabel")}</dt>
             <dd>{thread ? <StatusBadge status={thread.status} /> : "—"}</dd>
-            <dt>Этап</dt>
+            <dt>{t("agents.fieldStage")}</dt>
             <dd>{thread?.stage ?? "—"}</dd>
-            <dt>Ожидаемый результат</dt>
+            <dt>{t("agents.fieldExpected")}</dt>
             <dd>{thread?.expected_result ?? "—"}</dd>
-            <dt>Прогресс</dt>
+            <dt>{t("agents.fieldProgress")}</dt>
             <dd>
               <progress value={thread?.progress ?? 0} max={1} />
               <span>{Math.round((thread?.progress ?? 0) * 100)}%</span>
             </dd>
             {thread?.blocked_reason && (
               <>
-                <dt>Блокировка</dt>
+                <dt>{t("agents.fieldBlocked")}</dt>
                 <dd className="danger-text">{thread.blocked_reason}</dd>
               </>
             )}
           </dl>
           <p className="side-note">
-            Долгая работа живёт в задаче (этап, прогресс, блокировки), а не в диалоге (§6.2).
+            {t("agents.taskSideNote")}
           </p>
         </Card>
       </aside>

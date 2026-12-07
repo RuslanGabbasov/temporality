@@ -13,12 +13,14 @@ import {
   summarizeWorkspace,
 } from "./selectors";
 import type { WorkspaceBundle } from "./types";
+import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
-const ROLE_TITLES: Record<string, string> = {
-  owner: "Владелец",
-  member: "Участник",
-  observer: "Наблюдатель",
-  agent: "Агент",
+const ROLE_TITLES: Record<string, MessageKey> = {
+  owner: "workspaces.role.owner",
+  member: "workspaces.role.member",
+  observer: "workspaces.role.observer",
+  agent: "workspaces.role.agent",
 };
 
 const GOAL_TONES: Record<Goal["status"], "neutral" | "accent" | "success" | "warning" | "danger"> = {
@@ -47,6 +49,7 @@ export function MyWorkspaces({
   selectedId,
   onSelect,
 }: MyWorkspacesProps) {
+  const { t } = useLocale();
   return (
     <div className="workspace-split">
       <aside className="workspace-list">
@@ -64,10 +67,9 @@ export function MyWorkspaces({
               title={bundle.workspace.name}
               subtitle={
                 <span className="chip-row">
-                  {role && <Badge tone="accent">{ROLE_TITLES[role] ?? role}</Badge>}
+                  {role && <Badge tone="accent">{ROLE_TITLES[role] !== undefined ? t(ROLE_TITLES[role]) : role}</Badge>}
                   <Badge tone="neutral">
-                    задач: {workspaceTasks.filter((t) => t.status === "completed").length}/
-                    {workspaceTasks.length}
+                    {t("workspaces.tasksBadge", { done: workspaceTasks.filter((task) => task.status === "completed").length, total: workspaceTasks.length })}
                   </Badge>
                 </span>
               }
@@ -104,8 +106,9 @@ export function WorkspaceDetail({
   agentTasks = [],
   currentUserId,
 }: WorkspaceDetailProps) {
+  const { t } = useLocale();
   if (!bundle) {
-    return <EmptyState title="Workspace не выбран" description="Выберите workspace слева." />;
+    return <EmptyState title={t("workspaces.notSelected")} description={t("workspaces.notSelectedDesc")} />;
   }
   const workspace = bundle.workspace;
   const workspaceTasks = tasks.filter((t) => t.workspace_ids.includes(workspace.id));
@@ -122,59 +125,59 @@ export function WorkspaceDetail({
       <header>
         <h2>{workspace.name}</h2>
         <div className="chip-row">
-          <Badge tone="accent">{ROLE_TITLES[roleInWorkspace(workspace, currentUserId) ?? "member"]}</Badge>
-          <Badge tone="neutral">участников: {workspace.members.length}</Badge>
-          <Badge tone="neutral">агентов: {workspace.agent_ids.length}</Badge>
+          <Badge tone="accent">{t(ROLE_TITLES[roleInWorkspace(workspace, currentUserId) ?? "member"])}</Badge>
+          <Badge tone="neutral">{t("workspaces.membersBadge", { count: workspace.members.length })}</Badge>
+          <Badge tone="neutral">{t("workspaces.agentsBadge", { count: workspace.agent_ids.length })}</Badge>
         </div>
       </header>
 
-      <Card title="Цель и ожидаемый результат">
+      <Card title={t("workspaces.goalOutcome")}>
         <p>{workspace.purpose ?? "—"}</p>
-        <p className="muted">Ожидаемый результат: {workspace.expected_outcome ?? "—"}</p>
+        <p className="muted">{t("workspaces.expectedOutcome", { value: workspace.expected_outcome ?? "—" })}</p>
       </Card>
 
-      <Card title="Показатели прогресса" subtitle="Движение к результату">
+      <Card title={t("workspaces.progressMetrics")} subtitle={t("workspaces.progressToOutcome")}>
         <div className="metric-row">
           <div className="metric">
             <span className="metric__value">{formatPercent(summary.progress)}</span>
-            <span className="metric__label">задач выполнено</span>
+            <span className="metric__label">{t("workspaces.metricTasksProgress")}</span>
             <progress value={summary.progress} max={1} />
           </div>
           <div className="metric">
             <span className="metric__value">{formatPercent(stagesProgress(bundle.stages))}</span>
-            <span className="metric__label">этапы завершены</span>
+            <span className="metric__label">{t("workspaces.metricStagesDone")}</span>
             <progress value={stagesProgress(bundle.stages)} max={1} />
           </div>
           <div className="metric">
             <span className="metric__value">{summary.goalsAtRisk}</span>
-            <span className="metric__label">целей под угрозой</span>
+            <span className="metric__label">{t("workspaces.metricGoalsAtRisk")}</span>
           </div>
           <div className="metric">
             <span className="metric__value">
               {budgetRatio === undefined ? "—" : formatPercent(budgetRatio)}
             </span>
-            <span className="metric__label">бюджет использован</span>
+            <span className="metric__label">{t("workspaces.metricBudget")}</span>
             {budgetRatio !== undefined && <progress value={budgetRatio} max={1} />}
           </div>
         </div>
         {budgetRatio !== undefined && budgetRatio >= 0.9 && (
-          <p className="danger-text">Бюджет близок к исчерпанию — требуется решение владельца.</p>
+          <p className="danger-text">{t("workspaces.budgetWarning")}</p>
         )}
       </Card>
 
-      <Card title="Участники">
+      <Card title={t("workspaces.members")}>
         <div className="chip-row">
           {workspace.members.map((member) => (
             <span key={member.person_id} className="chip">
-              {member.display_name ?? member.person_id} · {ROLE_TITLES[member.role] ?? member.role}
+              {member.display_name ?? member.person_id} · {ROLE_TITLES[member.role] !== undefined ? t(ROLE_TITLES[member.role]) : member.role}
             </span>
           ))}
         </div>
       </Card>
 
-      <Card title="Этапы">
+      <Card title={t("workspaces.stages")}>
         {bundle.stages.length === 0 ? (
-          <EmptyState compact title="Этапы не заданы" />
+          <EmptyState compact title={t("workspaces.noStages")} />
         ) : (
           <ul className="plain-list stage-list">
             {bundle.stages.map((stage) => (
@@ -182,28 +185,28 @@ export function WorkspaceDetail({
                 <Badge
                   tone={stage.status === "done" ? "success" : stage.status === "active" ? "accent" : "neutral"}
                 >
-                  {stage.status === "done" ? "готово" : stage.status === "active" ? "в работе" : "впереди"}
+                  {stage.status === "done" ? t("workspaces.stageDone") : stage.status === "active" ? t("workspaces.stageActive") : t("workspaces.stageUpcoming")}
                 </Badge>
                 <span>{stage.title}</span>
-                {stage.due_at && <span className="muted"> · срок: {formatDue(stage.due_at)}</span>}
+                {stage.due_at && <span className="muted"> · {t("workspaces.dueLabel", { date: formatDue(stage.due_at) })}</span>}
               </li>
             ))}
           </ul>
         )}
       </Card>
 
-      <Card title="Цели">
+      <Card title={t("workspaces.goals")}>
         {workspaceGoals.length === 0 ? (
-          <EmptyState compact title="Цели не заданы" />
+          <EmptyState compact title={t("workspaces.goalsEmpty")} />
         ) : (
           <ul className="plain-list">
             {workspaceGoals.map((goal) => (
               <li key={goal.id} className="task-row">
-                <Badge tone={GOAL_TONES[goal.status]}>{goal.status}</Badge>
+                <Badge tone={GOAL_TONES[goal.status]}>{t(`goalStatus.${goal.status}`)}</Badge>
                 <span>{goal.title}</span>
-                {goal.due_at && <span className="muted">· срок: {formatDue(goal.due_at)}</span>}
+                {goal.due_at && <span className="muted">· {t("workspaces.dueLabel", { date: formatDue(goal.due_at) })}</span>}
                 {goal.progress !== undefined && (
-                  <span className="muted">· прогресс: {formatPercent(goal.progress)}</span>
+                  <span className="muted">· {t("workspaces.progressLabel", { value: formatPercent(goal.progress) })}</span>
                 )}
               </li>
             ))}
@@ -211,9 +214,9 @@ export function WorkspaceDetail({
         )}
       </Card>
 
-      <Card title="Задачи">
+      <Card title={t("workspaces.tasks")}>
         {workspaceTasks.length === 0 ? (
-          <EmptyState compact title="Задач нет" />
+          <EmptyState compact title={t("workspaces.noTasks")} />
         ) : (
           <ul className="plain-list">
             {workspaceTasks.map((task) => (
@@ -229,16 +232,16 @@ export function WorkspaceDetail({
                           : "neutral"
                   }
                 >
-                  {task.status}
+                  {t(`taskStatus.${task.status}`)}
                 </Badge>
                 <span>{task.title}</span>
                 {task.due_at && (
                   <span className="muted">
-                    · срок: {formatDue(task.due_at)}
+                    · {t("workspaces.dueLabel", { date: formatDue(task.due_at) })}
                   </span>
                 )}
                 {task.delegated_agent_id && (
-                  <span className="muted">· агент: {task.delegated_agent_id}</span>
+                  <span className="muted">· {t("workspaces.agentLabel", { id: task.delegated_agent_id })}</span>
                 )}
               </li>
             ))}
@@ -246,17 +249,17 @@ export function WorkspaceDetail({
         )}
       </Card>
 
-      <Card title="Агентные активности">
+      <Card title={t("workspaces.agentActivity")}>
         {workspaceAgentTasks.length === 0 ? (
-          <EmptyState compact title="Агенты не привлечены" />
+          <EmptyState compact title={t("workspaces.noAgentTasks")} />
         ) : (
           <ul className="plain-list">
             {workspaceAgentTasks.map((task) => (
               <li key={task.id} className="task-row">
-                <Badge tone={task.status === "blocked" ? "danger" : "accent"}>{task.status}</Badge>
+                <Badge tone={task.status === "blocked" ? "danger" : "accent"}>{t(`agentStatus.${task.status}`)}</Badge>
                 <span>{task.title}</span>
                 <span className="muted">
-                  · этап: {task.stage ?? "—"} · ожидаемый результат: {task.expected_result ?? "—"}
+                  · {t("workspaces.stageLabel", { value: task.stage ?? "—" })} · {t("workspaces.expectedResultLabel", { value: task.expected_result ?? "—" })}
                 </span>
               </li>
             ))}
@@ -264,7 +267,7 @@ export function WorkspaceDetail({
         )}
       </Card>
 
-      <Card title="Артефакты">
+      <Card title={t("workspaces.artifacts")}>
         <div className="chip-row">
           {workspace.artifact_ids.length === 0 ? (
             <span className="muted">—</span>
@@ -278,9 +281,9 @@ export function WorkspaceDetail({
         </div>
       </Card>
 
-      <Card title="Обсуждения">
+      <Card title={t("workspaces.discussions")}>
         {bundle.discussions.length === 0 ? (
-          <EmptyState compact title="Обсуждений нет" />
+          <EmptyState compact title={t("workspaces.noDiscussions")} />
         ) : (
           <ul className="plain-list">
             {bundle.discussions.map((item) => (
@@ -294,9 +297,9 @@ export function WorkspaceDetail({
         )}
       </Card>
 
-      <Card title="История решений">
+      <Card title={t("workspaces.decisions")}>
         {bundle.decisions.length === 0 ? (
-          <EmptyState compact title="Решений пока нет" />
+          <EmptyState compact title={t("workspaces.noDecisions")} />
         ) : (
           <ul className="plain-list">
             {bundle.decisions.map((decision) => (

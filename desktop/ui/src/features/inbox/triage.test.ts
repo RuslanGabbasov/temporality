@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import type { InboxItem, Task, TriageHint } from "../../api/types";
+import { setLocale } from "../../i18n";
 import {
   applyTriageAction,
   createTaskFromTriage,
@@ -33,6 +34,8 @@ function item(overrides: Partial<InboxItem> & { id: string }): InboxItem {
 function hint(partial: Partial<TriageHint> & { kind: string }): TriageHint {
   return { value: "value", ...partial };
 }
+
+beforeAll(() => setLocale("en"));
 
 describe("filterInboxItems", () => {
   const items = [

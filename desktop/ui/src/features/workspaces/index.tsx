@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 
 import type { ActivityEntry, AgentTask, Artifact, Goal, Task } from "../../api/types";
 import { EmptyState, Spinner, Tabs, TabPanel } from "../../design";
+import { useLocale } from "../../i18n";
 import { loadArtifacts } from "../agents/api";
 import { loadTeamData, myWorkspaces } from "./api";
 import { KanbanView, TimelineView } from "./BoardViews";
@@ -33,6 +34,7 @@ type WorkspacesView =
   | "waiting";
 
 export function WorkspacesScreen() {
+  const { t } = useLocale();
   const [view, setView] = useState<WorkspacesView>("my");
   const [bundles, setBundles] = useState<WorkspaceBundle[]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
@@ -75,26 +77,26 @@ export function WorkspacesScreen() {
   return (
     <div className="screen workspaces-screen">
       <h1>Workspaces</h1>
-      {error && <div className="error-banner">Ошибка загрузки: {error}</div>}
+      {error && <div className="error-banner">{t("workspaces.loadError", { error })}</div>}
       <Tabs
         tabs={[
-          { id: "my", label: `My Workspaces (${mine.length})` },
-          { id: "team", label: "Team Overview" },
-          { id: "kanban", label: "Kanban" },
-          { id: "timeline", label: "Timeline" },
-          { id: "goals", label: `Goals (${goals.length})` },
-          { id: "deps", label: "Dependencies" },
-          { id: "activity", label: "Activity Feed" },
+          { id: "my", label: t("workspaces.tabMy", { count: mine.length }) },
+          { id: "team", label: t("workspaces.tabTeam") },
+          { id: "kanban", label: t("workspaces.tabKanban") },
+          { id: "timeline", label: t("workspaces.tabTimeline") },
+          { id: "goals", label: t("workspaces.tabGoals", { count: goals.length }) },
+          { id: "deps", label: t("workspaces.tabDeps") },
+          { id: "activity", label: t("workspaces.tabActivity") },
           { id: "waiting", label: "Waiting for Me" },
         ]}
         active={view}
         onChange={(id) => setView(id as WorkspacesView)}
-        ariaLabel="Представления Team OS"
+        ariaLabel={t("workspaces.viewsAria")}
       />
       {loading ? (
-        <Spinner label="Загрузка Team OS" />
+        <Spinner label={t("workspaces.loading")} />
       ) : bundles.length === 0 ? (
-        <EmptyState title="Workspace пока нет" description="Командные пространства появятся здесь." />
+        <EmptyState title={t("workspaces.empty")} description={t("workspaces.emptyDesc")} />
       ) : (
         <>
           <TabPanel id="my" active={view}>

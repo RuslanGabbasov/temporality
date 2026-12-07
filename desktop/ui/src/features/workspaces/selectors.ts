@@ -5,6 +5,8 @@
 
 import type { Goal, Task, Workspace, WorkspaceRole } from "../../api/types";
 import type { WorkspaceBundle, WorkspaceStage } from "./types";
+import { t } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
 /** Задача завершена. */
 export function isDone(task: Task): boolean {
@@ -68,20 +70,20 @@ export interface KanbanColumn {
   tasks: Task[];
 }
 
-export const KANBIN_COLUMN_ORDER: { key: Task["status"]; title: string }[] = [
-  { key: "inbox", title: "Входящие" },
-  { key: "planned", title: "Запланированы" },
-  { key: "in_progress", title: "В работе" },
-  { key: "delegated", title: "У агентов" },
-  { key: "blocked", title: "Заблокированы" },
-  { key: "completed", title: "Завершены" },
+export const KANBIN_COLUMN_ORDER: { key: Task["status"]; titleKey: MessageKey }[] = [
+  { key: "inbox", titleKey: "workspaces.col.inbox" },
+  { key: "planned", titleKey: "workspaces.col.planned" },
+  { key: "in_progress", titleKey: "workspaces.col.in_progress" },
+  { key: "delegated", titleKey: "workspaces.col.delegated" },
+  { key: "blocked", titleKey: "workspaces.col.blocked" },
+  { key: "completed", titleKey: "workspaces.col.completed" },
 ];
 
 /** Простой Kanban: группировка задач по статусу, отменённые скрыты. */
 export function kanbanColumns(tasks: Task[]): KanbanColumn[] {
   return KANBIN_COLUMN_ORDER.map((column) => ({
     key: column.key,
-    title: column.title,
+    title: t(column.titleKey),
     tasks: tasks.filter((t) => t.status === column.key),
   })).filter((column) => column.tasks.length > 0);
 }

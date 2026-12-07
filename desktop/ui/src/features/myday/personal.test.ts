@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import type {
   AgentTask,
@@ -11,6 +11,7 @@ import type {
   TimeBlock,
 } from "../../api/types";
 import { setDesktopClient } from "../../api/client";
+import { setLocale } from "../../i18n";
 import type { DesktopClient } from "../../api/client";
 
 import {
@@ -99,6 +100,8 @@ function approval(id: string, createdAt: string, state: HITLRequestWithContext["
 function input(overrides: Partial<PersonalInput> = {}): PersonalInput {
   return { now, tasks: [], events: [], blocks: [], ...overrides };
 }
+
+beforeAll(() => setLocale("ru"));
 
 describe("dayLoad: перегрузка дня", () => {
   it("считает события, блоки и непокрытые оценки задач", () => {

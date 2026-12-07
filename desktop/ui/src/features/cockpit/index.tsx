@@ -17,6 +17,7 @@ import { catalogEntry, widgetIdFor, type WidgetCatalogEntry } from "./catalog";
 import { relayout, type GridItem } from "./grid";
 import { initialWidgetsState, widgetFromSuggestion, widgetsReducer } from "./widgetsReducer";
 import { useCockpitData } from "./widgetData";
+import { t, tPlural, useLocale } from "../../i18n";
 import "./cockpit.css";
 
 /** Базовый набор виджетов нового профиля (§12.2). */
@@ -38,7 +39,7 @@ function specFromEntry(entry: WidgetCatalogEntry, y: number): WidgetSpec {
     id: widgetIdFor(entry.kind),
     kind: entry.kind,
     category: entry.category,
-    title: entry.title,
+    title: t(entry.titleKey),
     position: { x: 0, y, w: entry.size.w, h: entry.size.h },
     refresh_seconds: entry.refreshSeconds,
     config: entry.extension !== undefined ? (entry.extension as unknown as Record<string, unknown>) : {},
@@ -52,6 +53,7 @@ function withNormalizedLayout(widgets: WidgetSpec[]): WidgetSpec[] {
 }
 
 export function CockpitScreen() {
+  const { t } = useLocale();
   const client = getDesktopClient();
   const [state, dispatch] = useReducer(widgetsReducer, initialWidgetsState);
   const [editing, setEditing] = useState(false);
@@ -232,35 +234,34 @@ export function CockpitScreen() {
         <div>
           <h1>Cockpit</h1>
           <div className="screen-subtitle">
-            Персональное рабочее пространство — {state.widgets.length} виджет
-            {state.widgets.length === 1 ? "" : state.widgets.length < 5 ? "а" : "ов"}
+            {tPlural("cockpit.widgetCount", state.widgets.length)}
           </div>
         </div>
         <div className="cockpit-toolbar">
           <Button onClick={() => setAddOpen(true)} variant="primary">
-            Добавить виджет
+            {t("cockpit.addWidget")}
           </Button>
           <Button onClick={() => setEditing((value) => !value)} variant={editing ? "primary" : "secondary"}>
-            {editing ? "Готово" : "Изменить"}
+            {editing ? t("cockpit.done") : t("cockpit.edit")}
           </Button>
           <Button onClick={reload} variant="ghost">
-            Обновить
+            {t("common.refresh")}
           </Button>
         </div>
       </header>
 
       {state.suggestions.length > 0 && (
-        <section aria-label="Предложения Supervisor" className="cockpit-suggestions">
-          <h2>Предложения Supervisor</h2>
+        <section aria-label={t("cockpit.suggestions")} className="cockpit-suggestions">
+          <h2>{t("cockpit.suggestions")}</h2>
           {state.suggestions.map((suggestion) => (
             <Card key={suggestion.id} title={suggestion.title} subtitle={suggestion.rationale}>
               <div className="cockpit-suggestion-actions">
-                <Badge tone="accent">§12.4 — требуется согласие</Badge>
+                <Badge tone="accent">{t("cockpit.consentBadge")}</Badge>
                 <Button size="sm" variant="primary" onClick={() => handleAcceptSuggestion(suggestion)}>
-                  Установить
+                  {t("cockpit.install")}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => handleDeclineSuggestion(suggestion)}>
-                  Отклонить
+                  {t("cockpit.decline")}
                 </Button>
               </div>
             </Card>

@@ -18,6 +18,7 @@ import { summarizeWorkspace } from "./selectors";
 import { buildTeamWaiting, groupTeamWaiting, type TeamWaitingItem } from "./teamWaiting";
 import type { WorkspaceBundle } from "./types";
 import { DEPENDENCY_KIND_TITLES } from "./types";
+import { useLocale } from "../../i18n";
 
 const GOAL_TONES: Record<Goal["status"], "neutral" | "accent" | "success" | "warning" | "danger"> = {
   proposed: "neutral",
@@ -36,30 +37,31 @@ export interface TeamOverviewProps {
 }
 
 export function TeamOverview({ bundles, tasks, goals, agentTasks }: TeamOverviewProps) {
+  const { t } = useLocale();
   const openTasks = tasks.filter((t) => t.status !== "completed" && t.status !== "cancelled");
   return (
     <div className="team-overview">
-      <Card title="Сводка команды" subtitle="Движение к результатам">
+      <Card title={t("workspaces.teamSummary")} subtitle={t("workspaces.teamSummarySub")}>
         <div className="metric-row">
           <div className="metric">
             <span className="metric__value">{bundles.length}</span>
-            <span className="metric__label">workspace</span>
+            <span className="metric__label">{t("workspaces.metricWorkspaces")}</span>
           </div>
           <div className="metric">
             <span className="metric__value">{openTasks.length}</span>
-            <span className="metric__label">открытых задач</span>
+            <span className="metric__label">{t("workspaces.metricOpenTasks")}</span>
           </div>
           <div className="metric">
             <span className="metric__value">
               {goals.filter((g) => g.status === "at_risk" || g.status === "missed").length}
             </span>
-            <span className="metric__label">целей под угрозой</span>
+            <span className="metric__label">{t("workspaces.metricGoalsAtRisk")}</span>
           </div>
           <div className="metric">
             <span className="metric__value">
               {agentTasks.filter((t) => t.status === "running" || t.status === "waiting").length}
             </span>
-            <span className="metric__label">активных агентов</span>
+            <span className="metric__label">{t("workspaces.metricActiveAgents")}</span>
           </div>
         </div>
       </Card>
@@ -73,22 +75,22 @@ export function TeamOverview({ bundles, tasks, goals, agentTasks }: TeamOverview
             <div className="metric-row">
               <div className="metric">
                 <span className="metric__value">{formatPercent(summary.progress)}</span>
-                <span className="metric__label">прогресс</span>
+                <span className="metric__label">{t("workspaces.metricProgress")}</span>
                 <progress value={summary.progress} max={1} />
               </div>
               <div className="metric">
                 <span className="metric__value">
                   {summary.tasksDone}/{summary.tasksTotal}
                 </span>
-                <span className="metric__label">задач завершено</span>
+                <span className="metric__label">{t("workspaces.metricTasksDone")}</span>
               </div>
               <div className="metric">
                 <span className="metric__value">{summary.membersCount}</span>
-                <span className="metric__label">участников</span>
+                <span className="metric__label">{t("workspaces.metricMembers")}</span>
               </div>
               <div className="metric">
                 <span className="metric__value">{summary.goalsAtRisk}</span>
-                <span className="metric__label">целей под угрозой</span>
+                <span className="metric__label">{t("workspaces.metricGoalsAtRisk")}</span>
               </div>
             </div>
           </Card>
@@ -104,8 +106,9 @@ export interface GoalsViewProps {
 }
 
 export function GoalsView({ goals, bundles }: GoalsViewProps) {
+  const { t } = useLocale();
   if (goals.length === 0) {
-    return <EmptyState title="Целей нет" />;
+    return <EmptyState title={t("workspaces.noGoals")} />;
   }
   return (
     <div className="goals-view">
@@ -141,9 +144,10 @@ export interface DependenciesViewProps {
 }
 
 export function DependenciesView({ bundles }: DependenciesViewProps) {
+  const { t } = useLocale();
   const total = bundles.reduce((acc, bundle) => acc + bundle.dependencies.length, 0);
   if (total === 0) {
-    return <EmptyState title="Зависимостей нет" description="Связи между задачами и workspace появятся здесь." />;
+    return <EmptyState title={t("workspaces.noDeps")} description={t("workspaces.noDepsDesc")} />;
   }
   return (
     <div className="deps-view">
@@ -154,7 +158,7 @@ export function DependenciesView({ bundles }: DependenciesViewProps) {
               {bundle.dependencies.map((dependency) => (
                 <li key={dependency.id} className="dep-row">
                   <Badge tone={dependency.kind === "blocked_by" ? "danger" : dependency.kind === "external" ? "warning" : "info"}>
-                    {DEPENDENCY_KIND_TITLES[dependency.kind]}
+                    {t(DEPENDENCY_KIND_TITLES[dependency.kind])}
                   </Badge>
                   <span>
                     <strong>{dependency.from}</strong> → <strong>{dependency.to}</strong>
@@ -176,8 +180,9 @@ export interface ActivityFeedProps {
 }
 
 export function ActivityFeed({ activity, bundles }: ActivityFeedProps) {
+  const { t } = useLocale();
   if (activity.length === 0) {
-    return <EmptyState title="Активности нет" />;
+    return <EmptyState title={t("workspaces.noActivity")} />;
   }
   const sorted = [...activity].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   const days = new Map<string, ActivityEntry[]>();
@@ -226,6 +231,7 @@ export interface TeamWaitingViewProps {
 }
 
 export function TeamWaitingView({ bundles, tasks, goals, agentTasks, artifacts }: TeamWaitingViewProps) {
+  const { t } = useLocale();
   const items = buildTeamWaiting(
     { bundles, goals, tasks, agentTasks, artifacts },
     new Date(),
@@ -234,8 +240,8 @@ export function TeamWaitingView({ bundles, tasks, goals, agentTasks, artifacts }
   if (items.length === 0) {
     return (
       <EmptyState
-        title="Команде ничего не требуется"
-        description="Цели, задачи и бюджеты под контролем."
+        title={t("workspaces.waitingEmpty")}
+        description={t("workspaces.waitingEmptyDesc")}
       />
     );
   }

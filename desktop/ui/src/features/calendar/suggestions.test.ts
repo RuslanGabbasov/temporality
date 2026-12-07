@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import type {
   CalendarConflict,
@@ -7,6 +7,7 @@ import type {
   Task,
   TimeBlock,
 } from "../../api/types";
+import { setLocale } from "../../i18n";
 
 import { deriveSuggestions, mergeSuggestions, personalSuggestions, pickSuggestions, planSuggestionAction } from "./suggestions";
 
@@ -48,6 +49,8 @@ function conflict(kind: CalendarConflict["kind"], ids: string[], message = "ко
     message,
   };
 }
+
+beforeAll(() => setLocale("ru"));
 
 describe("mergeSuggestions: API + personal + локальные fallback (§4.5)", () => {
   const api: PlanningSuggestion[] = [

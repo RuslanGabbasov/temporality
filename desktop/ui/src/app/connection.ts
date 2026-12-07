@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { DiagnosticsSnapshot } from "../api/types";
+import { t } from "../i18n";
 import { getDesktopClient } from "../api/client";
 
 export interface ConnectionStatus extends DiagnosticsSnapshot {
@@ -32,7 +33,7 @@ export function deriveConnectionView(
 ): ConnectionView {
   const base: ConnectionView = {
     phase: "connecting",
-    label: "Connecting…",
+    label: t("connection.connecting"),
     tone: "neutral",
     queuedMutations: 0,
     reconnectAttempts: 0,
@@ -40,7 +41,7 @@ export function deriveConnectionView(
   };
 
   if (unreachable) {
-    return { ...base, phase: "offline", label: "Offline", tone: "danger" };
+    return { ...base, phase: "offline", label: t("connection.offline"), tone: "danger" };
   }
   if (!status) return base;
 
@@ -52,20 +53,20 @@ export function deriveConnectionView(
   if (state === "connected") {
     if (status.queued_mutations > 0) {
       phase = "degraded";
-      label = `Sync pending (${status.queued_mutations})`;
+      label = t("connection.syncPending", { count: status.queued_mutations });
       tone = "warning";
     } else {
       phase = "connected";
-      label = "Connected";
+      label = t("connection.connected");
       tone = "success";
     }
   } else if (state === "connecting" || state === "reconnecting" || state === "starting") {
     phase = "connecting";
-    label = "Connecting…";
+    label = t("connection.connecting");
     tone = "neutral";
   } else {
     phase = "offline";
-    label = "Offline";
+    label = t("connection.offline");
     tone = "danger";
   }
 

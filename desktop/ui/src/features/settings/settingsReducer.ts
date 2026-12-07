@@ -103,6 +103,7 @@ export type SettingsAction =
   | { type: "load"; settings: AppSettings; notifications: NotificationSettings }
   | { type: "load_error"; error: string }
   | { type: "set_theme"; theme: AppSettings["theme"] }
+  | { type: "set_language"; value: AppSettings["language"] }
   | { type: "set_server_url"; url: string }
   | { type: "set_server_profile"; profileId: string }
   | { type: "set_launch_at_login"; value: boolean }
@@ -140,6 +141,8 @@ export function settingsReducer(state: SettingsState, action: SettingsAction): S
       return { ...state, loading: false, error: action.error };
     case "set_theme":
       return { ...state, settings: { ...state.settings, theme: action.theme }, dirty: true };
+    case "set_language":
+      return { ...state, settings: { ...state.settings, language: action.value }, dirty: true };
     case "set_server_url":
       return {
         ...state,

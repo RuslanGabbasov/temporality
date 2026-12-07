@@ -22,6 +22,7 @@ import {
   unionMinutes,
 } from "./time";
 import { sourceColor } from "./sources";
+import { useLocale } from "../../i18n";
 
 export interface MonthViewProps {
   anchor: Date;
@@ -31,6 +32,8 @@ export interface MonthViewProps {
   onCreateBlock: (input: CreateBlockInput) => void;
   onOpenDay: (day: Date) => void;
 }
+
+const WEEKDAY_LABEL_KEYS = ["date.wd.1", "date.wd.2", "date.wd.3", "date.wd.4", "date.wd.5", "date.wd.6", "date.wd.0"] as const;
 
 const MAX_CHIPS = 3;
 
@@ -42,6 +45,7 @@ export function MonthView({
   onCreateBlock,
   onOpenDay,
 }: MonthViewProps) {
+  const { t } = useLocale();
   const days = useMemo(() => monthGridDays(anchor), [anchor]);
   const month = useMemo(() => monthRange(anchor), [anchor]);
 
@@ -81,10 +85,10 @@ export function MonthView({
   const budget = workingMinutes();
 
   return (
-    <section className="cal-month" aria-label="Месяц">
+    <section className="cal-month" aria-label={t("calendar.view.month")}>
       <div className="cal-month-weekdays" aria-hidden="true">
-        {["пн", "вт", "ср", "чт", "пт", "сб", "вс"].map((label) => (
-          <span key={label}>{label}</span>
+        {WEEKDAY_LABEL_KEYS.map((key) => (
+          <span key={key}>{t(key)}</span>
         ))}
       </div>
       <div className="cal-month-grid">
@@ -130,7 +134,7 @@ export function MonthView({
             >
               <span className="cal-month-day">
                 {formatShortDate(day)}
-                {conflicts.length > 0 && <span className="cal-dot cal-dot--danger" title="Есть конфликты" />}
+                {conflicts.length > 0 && <span className="cal-dot cal-dot--danger" title={t("calendar.hasConflicts")} />}
               </span>
               <span className={`cal-load cal-load--inline ${busy > budget ? "cal-load--over" : busy > budget * 0.75 ? "cal-load--high" : "cal-load--ok"}`}>
                 {formatDuration(busy)}

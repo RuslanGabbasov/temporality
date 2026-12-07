@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { cx } from "./cx";
+import { useLocale } from "../i18n";
 
 export interface ModalProps {
   open: boolean;
@@ -33,6 +34,7 @@ export function Modal({
   className,
   persistent,
 }: ModalProps) {
+  const { t } = useLocale();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -96,7 +98,7 @@ export function Modal({
           <h2 className="modal-title" id={titleId}>
             {title}
           </h2>
-          <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="modal-close" aria-label={t("common.close")} onClick={onClose}>
             ×
           </button>
         </div>

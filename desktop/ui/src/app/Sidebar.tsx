@@ -4,6 +4,7 @@ import type { ConnectionView } from "./connection";
 import type { RouteId } from "./routes";
 import { ROUTES } from "./routes";
 import { Badge, Button, Tooltip, cx } from "../design";
+import { tPlural, useLocale } from "../i18n";
 
 export interface SidebarProps {
   active: RouteId;
@@ -27,6 +28,7 @@ export function Sidebar({
   connection,
   onOpenQuickPanel,
 }: SidebarProps) {
+  const { t } = useLocale();
   const main = ROUTES.filter((r) => r.kind === "main");
   const secondary = ROUTES.filter((r) => r.kind === "secondary");
 
@@ -69,7 +71,7 @@ export function Sidebar({
           </Button>
         )}
         {connection !== undefined && (
-          <Tooltip label={`Protocol ${connection.protocolVersion}`} placement="top">
+          <Tooltip label={t("sidebar.protocol", { version: connection.protocolVersion })} placement="top">
             <div className={cx("connection-indicator", `connection-indicator--${connection.tone}`)}>
               <span className="connection-dot" aria-hidden="true" />
               <span className="connection-label">{connection.label}</span>
@@ -78,19 +80,19 @@ export function Sidebar({
         )}
         {connection !== undefined && connection.phase === "offline" && (
           <div className="connection-note">
-            Changes are queued and will sync after reconnection.
+            {t("sidebar.offlineNote")}
           </div>
         )}
         {(pendingDecisions > 0 || (activeAgents ?? 0) > 0) && (
           <div className="sidebar-status">
             {activeAgents !== undefined && activeAgents > 0 && (
               <Badge tone="info" dot>
-                {activeAgents} agent{activeAgents === 1 ? "" : "s"} running
+                {tPlural("sidebar.agentsRunning", activeAgents)}
               </Badge>
             )}
             {pendingDecisions > 0 && (
               <Badge tone="warning" dot>
-                {pendingDecisions} decision{pendingDecisions === 1 ? "" : "s"} waiting
+                {tPlural("sidebar.decisionsWaiting", pendingDecisions)}
               </Badge>
             )}
           </div>

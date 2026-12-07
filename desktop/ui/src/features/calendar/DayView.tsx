@@ -44,15 +44,17 @@ import {
   unionMinutes,
 } from "./time";
 import { sourceColor } from "./sources";
+import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
 export const PX_PER_HOUR = 52;
 const PX_PER_MIN = PX_PER_HOUR / 60;
 
-const CONFLICT_LABELS: Record<CalendarConflict["kind"], string> = {
-  event_overlap: "Пересечение",
-  overload: "Перегрузка",
-  deadline_risk: "Риск срока",
-  attendee_busy: "Занятость участника",
+const CONFLICT_LABELS: Record<CalendarConflict["kind"], MessageKey> = {
+  event_overlap: "calendar.conflictKind.event_overlap",
+  overload: "calendar.conflictKind.overload",
+  deadline_risk: "calendar.conflictKind.deadline_risk",
+  attendee_busy: "calendar.conflictKind.attendee_busy",
 };
 
 export interface DayViewProps {
@@ -112,6 +114,7 @@ export function DayView({
   onCreateBlock,
   onMoveOccurrence,
 }: DayViewProps) {
+  const { t } = useLocale();
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -207,7 +210,7 @@ export function DayView({
     const start = dateAtMinutes(day, draft.startMin);
     const end = dateAtMinutes(day, Math.max(draft.startMin + MIN_BLOCK_MINUTES, draft.endMin));
     const input: CreateBlockInput = {
-      title: draft.title.trim() || (draft.taskId ? "Время под задачу" : "Новый блок"),
+      title: draft.title.trim() || (draft.taskId ? t("calendar.timeForTask") : t("calendar.newBlock")),
       start,
       end,
       focus: draft.focus,
@@ -346,23 +349,23 @@ export function DayView({
   const busyMinutes = unionMinutes(spans);
 
   return (
-    <section className="cal-day" aria-label={`Расписание: ${formatDayTitle(day)}`}>
+    <section className="cal-day" aria-label={t("calendar.scheduleOf", { day: formatDayTitle(day) })}>
       <header className="cal-day-header">
         <h2>{formatDayTitle(day)}</h2>
         <div className="cal-day-stats">
-          <span className="cal-stat">занято {formatDuration(busyMinutes)}</span>
-          <span className="cal-stat">свободно в рабочем времени {formatDuration(freeMinutes)}</span>
+          <span className="cal-stat">{t("calendar.busyStat", { time: formatDuration(busyMinutes) })}</span>
+          <span className="cal-stat">{t("calendar.freeStat", { time: formatDuration(freeMinutes) })}</span>
           {conflicts.length > 0 && (
-            <span className="cal-stat cal-stat--danger">конфликтов: {conflicts.length}</span>
+            <span className="cal-stat cal-stat--danger">{t("calendar.agenda.conflicts", { count: conflicts.length })}</span>
           )}
         </div>
       </header>
 
       <div className="cal-day-panels">
         <div className="cal-panel">
-          <h4>Свободные интервалы</h4>
+          <h4>{t("calendar.freeGaps")}</h4>
           {freeGaps.length === 0 ? (
-            <p className="cal-empty">Свободных окон в рабочем времени нет.</p>
+            <p className="cal-empty">{t("calendar.noFreeGaps")}</p>
           ) : (
             <div className="cal-chip-row">
               {freeGaps.map((gap) => (
@@ -385,9 +388,9 @@ export function DayView({
         </div>
 
         <div className="cal-panel">
-          <h4>Занятость участников</h4>
+          <h4>{t("calendar.attendeeLoad")}</h4>
           {attendees.length === 0 ? (
-            <p className="cal-empty">Участников в событиях дня нет.</p>
+            <p className="cal-empty">{t("calendar.noAttendees")}</p>
           ) : (
             <div className="cal-busy">
               {attendees.slice(0, 6).map((person) => (
@@ -413,16 +416,16 @@ export function DayView({
         </div>
 
         <div className="cal-panel">
-          <h4>Личные задачи дня</h4>
+          <h4>{t("calendar.dayTasks")}</h4>
           {dayTasks.length === 0 ? (
-            <p className="cal-empty">Задач со сроком на этот день нет.</p>
+            <p className="cal-empty">{t("calendar.noDayTasks")}</p>
           ) : (
             <ul className="cal-day-tasks">
               {dayTasks.map((task) => (
                 <li key={task.id} className={conflictedIds.has(task.id) ? "cal-day-task cal-day-task--risk" : "cal-day-task"}>
                   <span>{task.title}</span>
                   <small>
-                    {task.due_at ? `срок ${formatTime(new Date(task.due_at))}` : "без срока"}
+                    {task.due_at ? t("calendar.dueAtTime", { time: formatTime(new Date(task.due_at)) }) : t("calendar.noDue")}
                     {task.estimate_minutes ? ` · ${formatDuration(task.estimate_minutes)}` : ""}
                   </small>
                 </li>
@@ -432,14 +435,14 @@ export function DayView({
         </div>
 
         <div className="cal-panel">
-          <h4>Конфликты</h4>
+          <h4>{t("calendar.conflictsTitle")}</h4>
           {conflicts.length === 0 ? (
-            <p className="cal-empty">Конфликтов не обнаружено.</p>
+            <p className="cal-empty">{t("calendar.noConflicts")}</p>
           ) : (
             <ul className="cal-conflict-list">
               {conflicts.map((conflict, index) => (
                 <li key={`${conflict.kind}-${index}`} className="cal-conflict cal-conflict--small">
-                  <span className={`cal-badge cal-badge--${conflict.kind}`}>{CONFLICT_LABELS[conflict.kind]}</span>
+                  <span className={`cal-badge cal-badge--${conflict.kind}`}>{t(CONFLICT_LABELS[conflict.kind])}</span>
                   <span className="cal-conflict-message">{conflict.message}</span>
                 </li>
               ))}
@@ -450,7 +453,7 @@ export function DayView({
 
       {allDayEvents.length > 0 && (
         <div className="cal-allday">
-          <span className="cal-allday-label">весь день</span>
+          <span className="cal-allday-label">{t("calendar.allDay")}</span>
           <div className="cal-allday-items">
             {allDayEvents.map((event) => (
               <span key={event.id} className="cal-chip cal-chip--event cal-chip--allday" style={{ borderLeftColor: sourceColor(event.calendar_id) }}>
@@ -473,7 +476,7 @@ export function DayView({
           className="cal-grid"
           ref={gridRef}
           role="grid"
-          aria-label="Временная шкала дня"
+          aria-label={t("calendar.dayTimeline")}
           tabIndex={0}
           onKeyDown={handleKeyDown}
           onDoubleClick={(event) => {
@@ -530,11 +533,11 @@ export function DayView({
                   <span className="cal-chip-time">{formatTimeRange(new Date(event.start), new Date(event.end))}</span>
                   {event.attendees.length > 0 && (
                     <span className="cal-chip-meta" title={event.attendees.join(", ")}>
-                      {event.attendees.length} уч.
+                      {t("common.attendeesShort", { count: event.attendees.length })}
                     </span>
                   )}
                   {event.location && <span className="cal-chip-meta">{event.location}</span>}
-                  {conflictedIds.has(event.id) && <span className="cal-chip-conflict" title="Конфликт" />}
+                  {conflictedIds.has(event.id) && <span className="cal-chip-conflict" title={t("calendar.conflictTitle")} />}
                 </div>
               );
             }
@@ -562,20 +565,20 @@ export function DayView({
                 onPointerCancel={endDrag}
               >
                 <span className="cal-chip-title">
-                  {block.focus && <span className="cal-chip-focus-mark" title="Фокус-время">★</span>}
-                  {block.recurrence && <span title="Повторяющийся блок">↻ </span>}
+                  {block.focus && <span className="cal-chip-focus-mark" title={t("calendar.sugg.focusTime")}>★</span>}
+                  {block.recurrence && <span title={t("calendar.recurringBlock")}>↻ </span>}
                   {block.title}
                 </span>
                 <span className="cal-chip-time">
                   {formatTimeRange(new Date(block.start), new Date(block.end))}
-                  {unsynced ? " · черновик" : ""}
+                  {unsynced ? ` · ${t("calendar.draftTag")}` : ""}
                 </span>
-                {block.task_id && <span className="cal-chip-meta">задача</span>}
-                {conflictedIds.has(block.id) && <span className="cal-chip-conflict" title="Конфликт" />}
+                {block.task_id && <span className="cal-chip-meta">{t("calendar.taskTag")}</span>}
+                {conflictedIds.has(block.id) && <span className="cal-chip-conflict" title={t("calendar.conflictTitle")} />}
                 <div
                   className="cal-resize"
                   role="separator"
-                  aria-label="Изменить длительность"
+                  aria-label={t("calendar.resize")}
                   onPointerDown={(event) => beginDrag(event, span, "resize")}
                   onPointerMove={handleDragMove}
                   onPointerUp={endDrag}
@@ -588,19 +591,19 @@ export function DayView({
       </div>
 
       {draft && (
-        <div className="cal-draft" role="dialog" aria-label="Новый временной блок">
-          <h4>Новый временной блок</h4>
+        <div className="cal-draft" role="dialog" aria-label={t("calendar.newBlockModal")}>
+          <h4>{t("calendar.newBlockModal")}</h4>
           <p className="cal-hint">
-            Блок — выделение времени под обязательство; задача из него не создаётся (§4.4).
+            {t("calendar.newBlockDesc")}
           </p>
           <div className="cal-draft-form">
             <label>
-              Название
+              {t("calendar.titleLabel")}
               <input
                 type="text"
                 value={draft.title}
                 autoFocus
-                placeholder="Например, фокус-время"
+                placeholder={t("calendar.titlePlaceholder")}
                 onChange={(event) => setDraft({ ...draft, title: event.target.value })}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") submitDraft();
@@ -609,7 +612,7 @@ export function DayView({
               />
             </label>
             <label>
-              Начало
+              {t("calendar.startTime")}
               <input
                 type="time"
                 step={snap * 60}
@@ -618,7 +621,7 @@ export function DayView({
               />
             </label>
             <label>
-              Конец
+              {t("calendar.endTime")}
               <input
                 type="time"
                 step={snap * 60}
@@ -632,27 +635,27 @@ export function DayView({
                 checked={draft.focus}
                 onChange={(event) => setDraft({ ...draft, focus: event.target.checked })}
               />
-              Фокус-время
+              {t("calendar.sugg.focusTime")}
             </label>
             <label>
-              Повтор
+              {t("calendar.repeat")}
               <select
                 value={draft.repeat}
                 onChange={(event) => setDraft({ ...draft, repeat: event.target.value as Draft["repeat"] })}
               >
-                <option value="none">не повторять</option>
-                <option value="daily">ежедневно</option>
-                <option value="weekly">еженедельно</option>
+                <option value="none">{t("calendar.repeatNone")}</option>
+                <option value="daily">{t("calendar.repeatDaily")}</option>
+                <option value="weekly">{t("calendar.repeatWeekly")}</option>
               </select>
             </label>
             <label>
-              Задача (необязательно)
+              {t("calendar.taskOptional")}
               <select value={draft.taskId} onChange={(event) => setDraft({ ...draft, taskId: event.target.value })}>
-                <option value="">без задачи</option>
+                <option value="">{t("calendar.noTask")}</option>
                 {tasks.map((task) => (
                   <option key={task.id} value={task.id}>
                     {task.title}
-                    {task.delegated_agent_id ? " (агент)" : ""}
+                    {task.delegated_agent_id ? ` (${t("calendar.agentTag")})` : ""}
                   </option>
                 ))}
               </select>
@@ -660,10 +663,10 @@ export function DayView({
           </div>
           <div className="cal-draft-actions">
             <button type="button" className="cal-btn cal-btn--primary" onClick={submitDraft}>
-              Создать
+              {t("common.create")}
             </button>
             <button type="button" className="cal-btn" onClick={() => setDraft(null)}>
-              Отмена
+              {t("common.cancel")}
             </button>
           </div>
         </div>

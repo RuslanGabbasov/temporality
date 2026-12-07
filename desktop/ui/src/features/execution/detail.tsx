@@ -2,20 +2,22 @@
 
 import type { ExecutionEntry, StreamLine } from "./model";
 import { formatTime } from "./model";
+import { t } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
-const STATUS_LABELS: Record<string, string> = {
-  pending: "Ожидает",
-  authorized: "Авторизован",
-  awaiting_human: "Ждёт решения",
-  running: "Исполняется",
-  completed: "Завершён",
-  failed: "Ошибка",
-  denied: "Отклонён",
-  cancelled: "Отменён",
+const STATUS_LABELS: Record<string, MessageKey> = {
+  pending: "exec.status.pending",
+  authorized: "exec.status.authorized",
+  awaiting_human: "exec.status.awaiting_human",
+  running: "exec.status.running",
+  completed: "exec.status.completed",
+  failed: "exec.status.failed",
+  denied: "exec.status.denied",
+  cancelled: "exec.status.cancelled",
 };
 
 export function statusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? status;
+  return STATUS_LABELS[status] !== undefined ? t(STATUS_LABELS[status]) : status;
 }
 
 interface SessionDetailViewProps {
@@ -32,7 +34,7 @@ interface SessionDetailViewProps {
 
 function StreamBlock({ lines }: { lines: StreamLine[] }) {
   if (lines.length === 0) {
-    return <p className="exec-empty">Поток пуст.</p>;
+    return <p className="exec-empty">{t("exec.streamEmpty")}</p>;
   }
   return (
     <div className="exec-stream">
@@ -68,44 +70,44 @@ export function SessionDetailView({
       </div>
 
       <section className="exec-section">
-        <h3>Запрос</h3>
+        <h3>{t("exec.request")}</h3>
         <dl className="exec-meta">
-          <dt>Инициатор</dt>
+          <dt>{t("exec.initiator")}</dt>
           <dd>{request?.agent_id ?? "—"}</dd>
-          <dt>Задача</dt>
+          <dt>{t("exec.task")}</dt>
           <dd>{request?.task_id ?? "—"}</dd>
-          <dt>Инструмент</dt>
+          <dt>{t("exec.tool")}</dt>
           <dd>{request ? `${request.tool_id} ${request.tool_version}` : "—"}</dd>
-          <dt>Начато</dt>
+          <dt>{t("exec.started")}</dt>
           <dd>{formatTime(session.started_at)}</dd>
-          <dt>Завершён</dt>
+          <dt>{t("exec.finished")}</dt>
           <dd>{formatTime(session.finished_at)}</dd>
         </dl>
         {request && (
           <details className="exec-params">
-            <summary>Параметры</summary>
+            <summary>{t("exec.params")}</summary>
             <pre>{JSON.stringify(request.arguments, null, 2)}</pre>
-            {request.working_directory && <p className="exec-muted">Каталог: {request.working_directory}</p>}
+            {request.working_directory && <p className="exec-muted">{t("exec.workdir", { path: request.working_directory })}</p>}
           </details>
         )}
       </section>
 
       <section className="exec-section">
-        <h3>Решение Supervisor</h3>
+        <h3>{t("exec.supervisorDecision")}</h3>
         {request ? (
           <p className="exec-muted">
-            Контекст: {request.supervisor_context_id ?? "не задан"}
-            {request.risk_context ? ` · риск: ${JSON.stringify(request.risk_context)}` : ""}
+            {t("exec.context", { value: request.supervisor_context_id ?? t("exec.notSet") })}
+            {request.risk_context ? ` · ${t("hitl.riskLabel", { value: JSON.stringify(request.risk_context) })}` : ""}
           </p>
         ) : (
-          <p className="exec-empty">Нет данных.</p>
+          <p className="exec-empty">{t("exec.noData")}</p>
         )}
         {policy && (
           <div className="exec-policy">
             <p>
-              Локальная политика:{" "}
+              {t("exec.policyLabel")}{" "}
               <strong className={policy.allowed ? "exec-ok" : "exec-bad"}>
-                {policy.allowed ? "разрешено" : "отклонено"}
+                {policy.allowed ? t("exec.allowed") : t("exec.denied")}
               </strong>
             </p>
             {policy.reasons.map((reason) => (
@@ -118,88 +120,88 @@ export function SessionDetailView({
       </section>
 
       <section className="exec-section">
-        <h3>Разрешение пользователя</h3>
+        <h3>{t("exec.userApproval")}</h3>
         {!entry.human_required && !policy?.require_human ? (
-          <p className="exec-muted">Не требовалось.</p>
+          <p className="exec-muted">{t("exec.notRequired")}</p>
         ) : entry.human_decision ? (
-          <p className="exec-muted">Решение: {entry.human_decision}</p>
+          <p className="exec-muted">{t("exec.decisionLabel", { value: entry.human_decision })}</p>
         ) : status === "awaiting_human" ? (
           <div className="exec-actions">
             <button type="button" onClick={() => onDecide("approve")} disabled={busy}>
-              Разрешить
+              {t("exec.allow")}
             </button>
             <button type="button" onClick={() => onDecide("reject")} disabled={busy}>
-              Отклонить
+              {t("exec.deny")}
             </button>
           </div>
         ) : (
-          <p className="exec-muted">Требовалось явное разрешение пользователя.</p>
+          <p className="exec-muted">{t("exec.humanRequired")}</p>
         )}
       </section>
 
       <section className="exec-section">
-        <h3>Поток выполнения</h3>
+        <h3>{t("exec.stream")}</h3>
         <StreamBlock lines={entry.lines} />
       </section>
 
       {showDetails && (
         <section className="exec-section">
-          <h3>Фактические действия</h3>
+          <h3>{t("exec.actions")}</h3>
           {observation ? (
             <ul className="exec-list">
               {(observation.processes ?? []).map((p) => (
-                <li key={`p-${p}`}>процесс: {p}</li>
+                <li key={`p-${p}`}>{t("exec.process", { value: p })}</li>
               ))}
               {(observation.child_processes ?? []).map((p) => (
-                <li key={`c-${p}`}>дочерний процесс: {p}</li>
+                <li key={`c-${p}`}>{t("exec.childProcess", { value: p })}</li>
               ))}
               {(observation.file_operations ?? []).map((f) => (
-                <li key={`f-${f}`}>файл: {f}</li>
+                <li key={`f-${f}`}>{t("exec.file", { value: f })}</li>
               ))}
               {(observation.network_connections ?? []).map((n) => (
-                <li key={`n-${n}`}>сеть: {n}</li>
+                <li key={`n-${n}`}>{t("exec.network", { value: n })}</li>
               ))}
               {(observation.violations ?? []).map((v) => (
                 <li key={`v-${v}`} className="exec-bad">
-                  выход за пределы: {v}
+                  {t("exec.violation", { value: v })}
                 </li>
               ))}
               {observation.peak_memory_bytes !== undefined && (
-                <li>пик памяти: {Math.round(observation.peak_memory_bytes / 1024)} KiB</li>
+                <li>{t("exec.peakMemory", { value: Math.round(observation.peak_memory_bytes / 1024) })}</li>
               )}
               {observation.cpu_seconds !== undefined && <li>CPU: {observation.cpu_seconds.toFixed(2)}s</li>}
             </ul>
           ) : (
-            <p className="exec-empty">Нет наблюдений.</p>
+            <p className="exec-empty">{t("exec.noObservations")}</p>
           )}
         </section>
       )}
 
       <section className="exec-section">
-        <h3>Результат</h3>
+        <h3>{t("exec.result")}</h3>
         {result ? (
           <>
             <p className="exec-muted">
               exit code: {result.exit_code ?? "—"}
-              {result.output_truncated ? " · вывод обрезан" : ""}
+              {result.output_truncated ? ` · ${t("exec.outputTruncated")}` : ""}
             </p>
             <pre className="exec-output">{result.output ?? ""}</pre>
           </>
         ) : (
-          <p className="exec-empty">Результат ещё не сформирован.</p>
+          <p className="exec-empty">{t("exec.noResult")}</p>
         )}
       </section>
 
       <section className="exec-section">
-        <h3>Результат проверки</h3>
+        <h3>{t("exec.inspection")}</h3>
         {inspection ? (
           <ul className="exec-list">
             {inspection.redactions.length === 0 && inspection.injection_flags.length === 0 && (
-              <li className="exec-ok">секреты и подозрительные инструкции не обнаружены</li>
+              <li className="exec-ok">{t("exec.clean")}</li>
             )}
             {inspection.redactions.map((r) => (
               <li key={r.kind} className="exec-bad">
-                замаскировано: {r.kind} × {r.count}
+                {t("exec.redacted", { kind: r.kind, count: r.count })}
               </li>
             ))}
             {inspection.injection_flags.map((f) => (
@@ -207,48 +209,48 @@ export function SessionDetailView({
                 injection: {f.rule} — {f.summary}
               </li>
             ))}
-            <li>схема: {inspection.schema_ok === null ? "не запрашивалась" : inspection.schema_ok ? "OK" : "нарушена"}</li>
-            {inspection.output_truncated && <li className="exec-bad">вывод превысил лимит и был обрезан</li>}
+            <li>{t("exec.schema", { value: inspection.schema_ok === null ? t("exec.schemaNotRequested") : inspection.schema_ok ? "OK" : t("exec.schemaBroken") })}</li>
+            {inspection.output_truncated && <li className="exec-bad">{t("exec.outputExceeded")}</li>}
           </ul>
         ) : (
-          <p className="exec-empty">Проверка не выполнялась.</p>
+          <p className="exec-empty">{t("exec.noInspection")}</p>
         )}
       </section>
 
       <section className="exec-section">
-        <h3>Передача результата агенту</h3>
+        <h3>{t("exec.handoff")}</h3>
         <p className={`exec-handoff exec-handoff--${entry.handoff}`}>
           {entry.handoff === "delivered"
-            ? "Передан агенту (данные замаскированы и нормализованы)."
+            ? t("exec.handoff.delivered")
             : entry.handoff === "inspected"
-              ? "Прошёл проверку, ожидает передачи."
-              : "Ожидает результата."}
+              ? t("exec.handoff.inspected")
+              : t("exec.handoff.pending")}
         </p>
       </section>
 
       {entry.error && (
         <section className="exec-section">
-          <h3>Ошибка</h3>
+          <h3>{t("exec.error")}</h3>
           <p className="exec-bad">{entry.error}</p>
         </section>
       )}
 
       <div className="exec-actions">
         <button type="button" onClick={onStop} disabled={busy || !running}>
-          Стоп
+          {t("exec.stop")}
         </button>
         <button type="button" onClick={onToggleDetails}>
-          {showDetails ? "Скрыть сведения" : "Запросить сведения"}
+          {showDetails ? t("exec.hideDetails") : t("exec.requestDetails")}
         </button>
         <button type="button" onClick={onToggleLog}>
-          {showLog ? "Скрыть журнал" : "Полный журнал"}
+          {showLog ? t("exec.hideLog") : t("exec.fullLog")}
         </button>
       </div>
       {actionError && <p className="exec-bad">{actionError}</p>}
 
       {showLog && (
         <section className="exec-section">
-          <h3>Полный журнал</h3>
+          <h3>{t("exec.fullLog")}</h3>
           <pre className="exec-output">
             {entry.journal.length > 0
               ? entry.journal.join("\n")

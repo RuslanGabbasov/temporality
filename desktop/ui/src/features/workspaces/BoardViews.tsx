@@ -5,6 +5,7 @@
 import type { Task } from "../../api/types";
 import { Badge, Card, EmptyState, formatDayLabel, formatDue } from "../../design";
 import { kanbanColumns, timelineBuckets } from "./selectors";
+import { useLocale } from "../../i18n";
 
 const PRIORITY_TONES: Record<Task["priority"], "neutral" | "info" | "warning" | "danger"> = {
   low: "neutral",
@@ -18,9 +19,10 @@ export interface KanbanViewProps {
 }
 
 export function KanbanView({ tasks }: KanbanViewProps) {
+  const { t } = useLocale();
   const columns = kanbanColumns(tasks);
   if (columns.length === 0) {
-    return <EmptyState title="Задач нет" description="Kanban появится, когда появятся задачи." />;
+    return <EmptyState title={t("workspaces.noTasks")} description={t("workspaces.kanbanEmptyDesc")} />;
   }
   return (
     <div className="kanban">
@@ -32,9 +34,9 @@ export function KanbanView({ tasks }: KanbanViewProps) {
           {column.tasks.map((task) => (
             <Card key={task.id} className="kanban__card" title={task.title}>
               <div className="chip-row">
-                <Badge tone={PRIORITY_TONES[task.priority]}>{task.priority}</Badge>
+                <Badge tone={PRIORITY_TONES[task.priority]}>{t(`priority.${task.priority}`)}</Badge>
                 {task.due_at && <Badge tone="neutral">{formatDue(task.due_at)}</Badge>}
-                {task.delegated_agent_id && <Badge tone="info">агент: {task.delegated_agent_id}</Badge>}
+                {task.delegated_agent_id && <Badge tone="info">{t("workspaces.agentLabel", { id: task.delegated_agent_id })}</Badge>}
               </div>
             </Card>
           ))}
@@ -50,6 +52,7 @@ export interface TimelineViewProps {
 }
 
 export function TimelineView({ tasks, days = 14 }: TimelineViewProps) {
+  const { t } = useLocale();
   const now = new Date();
   const from = new Date(now);
   from.setHours(0, 0, 0, 0);
@@ -61,7 +64,7 @@ export function TimelineView({ tasks, days = 14 }: TimelineViewProps) {
   return (
     <div className="timeline">
       <p className="muted">
-        Ближайшие {days} дней · задач с датами: {planned} из {tasks.length} (без дат в таймлайн не попадают)
+        {t("workspaces.timelineSummary", { days, planned, total: tasks.length })}
       </p>
       {buckets.map((bucket) => (
         <div key={bucket.start.toISOString()} className="timeline__row">
@@ -74,7 +77,7 @@ export function TimelineView({ tasks, days = 14 }: TimelineViewProps) {
                 <span key={task.id} className="timeline__task">
                   <strong>{task.title}</strong>
                   <span className="muted">
-                    {task.status}
+                    {t(`taskStatus.${task.status}`)}
                     {task.due_at ? ` · ${formatDue(task.due_at)}` : ""}
                   </span>
                 </span>

@@ -10,6 +10,7 @@ import type {
   Task,
   Workspace,
 } from "../../api/types";
+import type { MessageKey } from "../../i18n";
 
 export interface WorkspaceBudget {
   limit_usd?: number;
@@ -49,11 +50,11 @@ export interface Dependency {
   note?: string;
 }
 
-export const DEPENDENCY_KIND_TITLES: Record<Dependency["kind"], string> = {
-  blocked_by: "Заблокировано",
-  handoff: "Передача результата",
-  related: "Связано",
-  external: "Внешняя система",
+export const DEPENDENCY_KIND_TITLES: Record<Dependency["kind"], MessageKey> = {
+  blocked_by: "workspaces.dep.blocked_by",
+  handoff: "workspaces.dep.handoff",
+  related: "workspaces.dep.related",
+  external: "workspaces.dep.external",
 };
 
 /** Workspace со всеми данными для карточки (§5.2). */

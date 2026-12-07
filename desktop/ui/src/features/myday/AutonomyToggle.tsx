@@ -7,6 +7,7 @@
 import { Badge, Select } from "../../design";
 import type { AutonomyLevel } from "./autonomy";
 import { AUTONOMY_HINTS, AUTONOMY_LABELS, AUTONOMY_LEVELS } from "./autonomy";
+import { useLocale } from "../../i18n";
 
 export interface AutonomyToggleProps {
   value: AutonomyLevel;
@@ -14,18 +15,19 @@ export interface AutonomyToggleProps {
 }
 
 export function AutonomyToggle({ value, onChange }: AutonomyToggleProps) {
+  const { t } = useLocale();
   return (
     <div className="autonomy-toggle">
       <Select
         label={
           <>
-            Supervisor autonomy <Badge tone="info">{AUTONOMY_LABELS[value]}</Badge>
+            {t("autonomy.toggleLabel")} <Badge tone="info">{t(AUTONOMY_LABELS[value])}</Badge>
           </>
         }
         value={value}
-        options={AUTONOMY_LEVELS.map((level) => ({ value: level, label: AUTONOMY_LABELS[level] }))}
+        options={AUTONOMY_LEVELS.map((level) => ({ value: level, label: t(AUTONOMY_LABELS[level]) }))}
         onValueChange={(next) => onChange(next as AutonomyLevel)}
-        hint={AUTONOMY_HINTS[value]}
+        hint={t(AUTONOMY_HINTS[value])}
       />
     </div>
   );

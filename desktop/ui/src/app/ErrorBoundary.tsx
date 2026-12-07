@@ -1,5 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
+import { t } from "../i18n";
+
 interface ErrorBoundaryProps {
   children: ReactNode;
   /** Подпись области (например, название виджета) для сообщения об ошибке. */
@@ -32,18 +34,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
     return (
       <div className="error-boundary">
-        <h2>Ошибка интерфейса{this.props.scope ? `: ${this.props.scope}` : ""}</h2>
+        <h2>{t("error.renderTitle")}{this.props.scope ? `: ${this.props.scope}` : ""}</h2>
         <p className="error-boundary__message">{error.message}</p>
         <details>
-          <summary>Подробности</summary>
+          <summary>{t("error.details")}</summary>
           <pre className="error-boundary__stack">{error.stack}</pre>
         </details>
         <div className="error-boundary__actions">
           <button type="button" onClick={() => this.setState({ error: null })}>
-            Попробовать снова
+            {t("error.tryAgain")}
           </button>
           <button type="button" onClick={() => window.location.reload()}>
-            Перезагрузить интерфейс
+            {t("error.reload")}
           </button>
         </div>
       </div>

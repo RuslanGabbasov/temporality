@@ -23,6 +23,7 @@ import {
   weekRange,
 } from "./time";
 import { sourceColor } from "./sources";
+import { useLocale } from "../../i18n";
 
 const PX_PER_HOUR = 26;
 const PX_PER_MIN = PX_PER_HOUR / 60;
@@ -49,6 +50,7 @@ export function WeekView({
   onCreateBlock,
   onOpenDay,
 }: WeekViewProps) {
+  const { t } = useLocale();
   const { from } = useMemo(() => weekRange(anchor), [anchor]);
   const days = useMemo(
     () => Array.from({ length: 7 }, (_, index) => addDaysIndex(from, index)),
@@ -98,7 +100,7 @@ export function WeekView({
   const budget = workingMinutes();
 
   return (
-    <section className="cal-week" aria-label="Планирование недели">
+    <section className="cal-week" aria-label={t("calendar.weekPlanning")}>
       <div className="cal-week-head">
         {columns.map(({ day, spans }) => {
           const busy = unionMinutes(spans);
@@ -111,7 +113,7 @@ export function WeekView({
               type="button"
               className={`cal-week-day${isSameDay(day, new Date()) ? " cal-week-day--today" : ""}`}
               onClick={() => onOpenDay(day)}
-              title={`Открыть день: ${formatDayTitle(day)}`}
+              title={t("calendar.openDay", { day: formatDayTitle(day) })}
             >
               <span className="cal-week-day-title">{formatDayTitle(day)}</span>
               <span className={`cal-load ${loadClass}`}>
@@ -168,7 +170,7 @@ export function WeekView({
                   title={`${span.title} (${formatTimeRange(span.start, span.end)})`}
                   onDoubleClick={() => onOpenDay(day)}
                 >
-                  {span.focus && <span title="Фокус-время">★ </span>}
+                  {span.focus && <span title={t("calendar.sugg.focusTime")}>★ </span>}
                   {span.title}
                   <small>{formatTime(span.start)}</small>
                 </div>

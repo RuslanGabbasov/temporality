@@ -22,6 +22,7 @@ import { computeFreeGaps } from "./freebusy";
 import { addMinutes, formatDuration, formatTime, startOfDay } from "./time";
 import { deriveSupervisorCards } from "../myday/personal";
 import { suggestionFingerprint } from "../myday/suggestions";
+import { t } from "../../i18n";
 
 export interface SuggestionInput {
   day: Date;
@@ -49,7 +50,7 @@ export function deriveSuggestions(input: SuggestionInput): PlanningSuggestion[] 
         suggestions.push({
           id: `local-deadline-${task.id}`,
           kind: "move_task",
-          summary: `Освободить время под «${task.title}» до срока`,
+          summary: t("calendar.sugg.moveSummary", { title: task.title }),
           rationale: conflict.message,
           target_ids: [task.id],
           requires_authority: false,
@@ -63,8 +64,8 @@ export function deriveSuggestions(input: SuggestionInput): PlanningSuggestion[] 
         suggestions.push({
           id: "local-overload",
           kind: "overload",
-          summary: "Снизить загрузку дня",
-          rationale: `${conflict.message}. Предлагается перенести часть обязательств на соседние дни.`,
+          summary: t("calendar.sugg.overloadSummary"),
+          rationale: t("calendar.sugg.overloadRationale", { message: conflict.message }),
           target_ids: conflict.overlapping_ids,
           requires_authority: involvesOthers,
         });
@@ -74,8 +75,8 @@ export function deriveSuggestions(input: SuggestionInput): PlanningSuggestion[] 
         suggestions.push({
           id: `local-attendee-${conflict.overlapping_ids.join("-")}`,
           kind: "negotiate_time",
-          summary: "Согласовать время с участниками",
-          rationale: `${conflict.message}. Перенос встречи затрагивает других участников и требует вашего решения.`,
+          summary: t("calendar.sugg.negotiateSummary"),
+          rationale: t("calendar.sugg.negotiateRationale", { message: conflict.message }),
           target_ids: conflict.overlapping_ids,
           requires_authority: true,
         });
@@ -93,8 +94,8 @@ export function deriveSuggestions(input: SuggestionInput): PlanningSuggestion[] 
       suggestions.push({
         id: "local-reserve-focus",
         kind: "reserve_focus",
-        summary: "Зарезервировать фокус-время",
-        rationale: `В дне есть свободное окно ${formatTime(gap.start, timeZone)}–${formatTime(gap.end, timeZone)}: стоит выделить время под сосредоточенную работу (§4.4).`,
+        summary: t("calendar.sugg.reserveFocusSummary"),
+        rationale: t("calendar.sugg.reserveFocusRationale", { range: `${formatTime(gap.start, timeZone)}–${formatTime(gap.end, timeZone)}` }),
         target_ids: [],
         requires_authority: false,
       });
@@ -108,8 +109,8 @@ export function deriveSuggestions(input: SuggestionInput): PlanningSuggestion[] 
       suggestions.push({
         id: `local-delegate-${task.id}`,
         kind: "delegate",
-        summary: `Делегировать агенту «${task.title}»`,
-        rationale: `Оценка ${formatDuration(estimate)} при приоритете «${task.priority}»: рутина может быть передана агенту, вы остаётесь согласующим (§5).`,
+        summary: t("calendar.sugg.delegateSummary", { title: task.title }),
+        rationale: t("calendar.sugg.delegateRationale", { estimate: formatDuration(estimate), priority: t(`priority.${task.priority}`) }),
         target_ids: [task.id],
         requires_authority: false,
       });
@@ -120,8 +121,8 @@ export function deriveSuggestions(input: SuggestionInput): PlanningSuggestion[] 
         suggestions.push({
           id: `local-schedule-${task.id}`,
           kind: "reserve_time",
-          summary: `Зарезервировать время под «${task.title}»`,
-          rationale: `У задачи есть срок (${formatTime(due, timeZone)}), но нет запланированного времени.`,
+          summary: t("calendar.sugg.scheduleSummary", { title: task.title }),
+          rationale: t("calendar.sugg.scheduleRationale", { due: formatTime(due, timeZone) }),
           target_ids: [task.id],
           requires_authority: false,
         });
@@ -207,17 +208,17 @@ export function planSuggestionAction(
     case "reserve_focus": {
       const gap = gaps.find((g) => g.end.getTime() - g.start.getTime() >= 60 * 60_000) ?? gaps[0];
       if (!gap) {
-        return { kind: "acknowledge", note: "В дне нет свободного окна — время не зарезервировано." };
+        return { kind: "acknowledge", note: t("calendar.sugg.noWindow") };
       }
       return {
         kind: "create_block",
         input: {
-          title: "Фокус-время",
+          title: t("calendar.sugg.focusTime"),
           start: gap.start,
           end: addMinutes(gap.start, Math.min(60, gapMinutes(gap))),
           focus: true,
         },
-        note: `Фокус-время зарезервировано на ${formatTime(gap.start, context.timeZone)}.`,
+        note: t("calendar.sugg.focusReserved", { time: formatTime(gap.start, context.timeZone) }),
       };
     }
     case "move_task":
@@ -225,14 +226,14 @@ export function planSuggestionAction(
       const taskId = suggestion.target_ids.find((id) => context.tasks.some((t) => t.id === id));
       const task = context.tasks.find((t) => t.id === taskId);
       if (!task) {
-        return { kind: "acknowledge", note: "Задача не найдена в списке дня." };
+        return { kind: "acknowledge", note: t("calendar.sugg.taskNotFound") };
       }
       const estimate = task.estimate_minutes && task.estimate_minutes > 0 ? task.estimate_minutes : 60;
       const gap = gaps.find((g) => gapMinutes(g) >= estimate);
       if (!gap) {
         return {
           kind: "acknowledge",
-          note: `Свободного окна на ${formatDuration(estimate)} нет — перенесите обязательство вручную.`,
+          note: t("calendar.sugg.noGapForEstimate", { estimate: formatDuration(estimate) }),
         };
       }
       return {
@@ -243,15 +244,15 @@ export function planSuggestionAction(
           end: addMinutes(gap.start, estimate),
           taskId: task.id,
         },
-        note: `Время под «${task.title}» зарезервировано на ${formatTime(gap.start, context.timeZone)}.`,
+        note: t("calendar.sugg.timeReserved", { title: task.title, time: formatTime(gap.start, context.timeZone) }),
       };
     }
     default:
       return {
         kind: "acknowledge",
         note: suggestion.requires_authority
-          ? "Изменение отмечено: применение к календарю с участниками требует ваших полномочий и подтверждения участников."
-          : "Предложение отмечено как рассмотренное.",
+          ? t("calendar.sugg.markedAuthority")
+          : t("calendar.sugg.markedReviewed"),
       };
   }
 }

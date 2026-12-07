@@ -15,6 +15,7 @@ import type {
   SendMessageCommand,
 } from "../../api/types";
 import { demoArtifacts } from "./fixtures";
+import { t } from "../../i18n";
 
 export async function loadAgentTasks(): Promise<AgentTask[]> {
   return getDesktopClient().invoke<AgentTask[]>("list_agent_tasks");
@@ -53,9 +54,7 @@ export async function sendMessage(cmd: SendMessageCommand): Promise<DialogMessag
     return {
       id: `local-${Date.now()}`,
       role: "agent",
-      content:
-        "Сообщение принято локально (демо-режим: транспорт send_message недоступен). " +
-        "Ответ агента появится здесь после подключения к Temporality Server.",
+      content: t("agents.localStub"),
       created_at: new Date().toISOString(),
       done: true,
       attachment_ids: [],

@@ -3,6 +3,8 @@
  * Чистые функции без DOM: покрываются vitest (time.test.ts).
  */
 
+import { getLocaleTag, t } from "../../i18n";
+
 export const MS_PER_MINUTE = 60_000;
 export const MINUTES_PER_DAY = 24 * 60;
 
@@ -181,7 +183,7 @@ export function unionMinutes(intervals: readonly Interval[]): number {
 // --- Форматирование (данные в UTC, отображение локально) ---------------------
 
 const timeFormatter = (timeZone?: string) =>
-  new Intl.DateTimeFormat("ru-RU", {
+  new Intl.DateTimeFormat(getLocaleTag(), {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
@@ -189,7 +191,7 @@ const timeFormatter = (timeZone?: string) =>
   });
 
 const dayTitleFormatter = (timeZone?: string) =>
-  new Intl.DateTimeFormat("ru-RU", {
+  new Intl.DateTimeFormat(getLocaleTag(), {
     weekday: "short",
     day: "numeric",
     month: "long",
@@ -197,10 +199,10 @@ const dayTitleFormatter = (timeZone?: string) =>
   });
 
 const monthTitleFormatter = (timeZone?: string) =>
-  new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone });
+  new Intl.DateTimeFormat(getLocaleTag(), { month: "long", year: "numeric", timeZone });
 
 const shortDateFormatter = (timeZone?: string) =>
-  new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone });
+  new Intl.DateTimeFormat(getLocaleTag(), { day: "numeric", month: "short", timeZone });
 
 /** «14:30». */
 export function formatTime(date: Date, timeZone?: string): string {
@@ -232,9 +234,9 @@ export function formatDuration(minutes: number): string {
   const total = Math.max(0, Math.round(minutes));
   const hours = Math.floor(total / 60);
   const rest = total % 60;
-  if (hours === 0) return `${rest} мин`;
-  if (rest === 0) return `${hours} ч`;
-  return `${hours} ч ${rest} мин`;
+  if (hours === 0) return t("date.minutesShort", { m: rest });
+  if (rest === 0) return t("date.hoursShort", { h: hours });
+  return t("date.hoursMinutesShort", { h: hours, m: rest });
 }
 
 /** Часовой пояс отображения (локальный). */

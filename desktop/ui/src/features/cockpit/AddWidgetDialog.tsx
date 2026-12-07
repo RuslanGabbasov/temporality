@@ -11,13 +11,15 @@ import { CATEGORY_LABELS, WIDGET_CATALOG, widgetIdFor, type WidgetCatalogEntry }
 import { ExtensionScriptError, validateProgram, type ExtensionWidgetConfig } from "./extensionEngine";
 import { nextFreePosition } from "./WidgetGrid";
 import type { GridItem } from "./grid";
+import { t, useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
-const REFRESH_OPTIONS = [
-  { value: "15", label: "Обновлять каждые 15 сек" },
-  { value: "30", label: "Обновлять каждые 30 сек" },
-  { value: "60", label: "Обновлять каждую минуту" },
-  { value: "300", label: "Обновлять каждые 5 минут" },
-  { value: "0", label: "Только по событиям" },
+const REFRESH_OPTIONS: Array<{ value: string; labelKey: MessageKey }> = [
+  { value: "15", labelKey: "cockpit.refresh15" },
+  { value: "30", labelKey: "cockpit.refresh30" },
+  { value: "60", labelKey: "cockpit.refresh60" },
+  { value: "300", labelKey: "cockpit.refresh300" },
+  { value: "0", labelKey: "cockpit.refreshEvents" },
 ];
 
 const CATEGORY_ORDER: WidgetCategory[] = ["personal", "team", "agents", "runtime", "extension"];
@@ -40,7 +42,7 @@ export function buildWidget(
     id: widgetIdFor(entry.kind),
     kind: entry.kind,
     category: entry.category,
-    title: entry.title,
+    title: t(entry.titleKey),
     position: nextFreePosition(existing as GridItem[], entry.size),
     refresh_seconds: refreshSeconds,
     config: entry.extension !== undefined ? (entry.extension as unknown as Record<string, unknown>) : {},
@@ -59,9 +61,10 @@ export function approvedPermissions(
 }
 
 export function AddWidgetDialog({ open, existing, onClose, onAdd }: AddWidgetDialogProps) {
+  useLocale();
   const [refresh, setRefresh] = useState("60");
   const [consent, setConsent] = useState<Record<string, boolean>>({});
-  const [customTitle, setCustomTitle] = useState("Моё представление");
+  const [customTitle, setCustomTitle] = useState(t("cockpit.customViewDefault"));
   const [customScript, setCustomScript] = useState(`{
   "tasks": count(tasks),
   "open": count(where(tasks, 'status', '!=', 'completed'))
@@ -105,7 +108,7 @@ export function AddWidgetDialog({ open, existing, onClose, onAdd }: AddWidgetDia
         id,
         kind: "custom_view",
         category: "extension",
-        title: customTitle || "Моё представление",
+        title: customTitle || t("cockpit.customViewDefault"),
         position: nextFreePosition(existing as GridItem[], { w: 4, h: 2 }),
         refresh_seconds: Number(refresh),
         config: config as unknown as Record<string, unknown>,
@@ -117,12 +120,12 @@ export function AddWidgetDialog({ open, existing, onClose, onAdd }: AddWidgetDia
   };
 
   return (
-    <Modal open={open} title="Добавить виджет" onClose={onClose} size="lg">
+    <Modal open={open} title={t("cockpit.addWidget")} onClose={onClose} size="lg">
       <div className="cockpit-add">
         <Select
-          label="Интервал обновления"
+          label={t("cockpit.refreshInterval")}
           value={refresh}
-          options={REFRESH_OPTIONS}
+          options={REFRESH_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
           onValueChange={setRefresh}
         />
 
@@ -130,14 +133,14 @@ export function AddWidgetDialog({ open, existing, onClose, onAdd }: AddWidgetDia
           const entries = WIDGET_CATALOG.filter((entry) => entry.category === category);
           if (entries.length === 0) return null;
           return (
-            <section key={category} aria-label={CATEGORY_LABELS[category]}>
-              <h3>{CATEGORY_LABELS[category]}</h3>
+            <section key={category} aria-label={t(CATEGORY_LABELS[category])}>
+              <h3>{t(CATEGORY_LABELS[category])}</h3>
               <div className="cockpit-add-grid">
                 {entries.map((entry) => {
                   const installed = installedKinds.has(entry.kind);
                   const permissions = entry.extension?.manifest.requested_permissions ?? [];
                   return (
-                    <Card key={entry.kind} title={entry.title} subtitle={entry.description}>
+                    <Card key={entry.kind} title={t(entry.titleKey)} subtitle={t(entry.descriptionKey)}>
                       {permissions.map((permission) => (
                         <Toggle
                           key={permission}
@@ -145,8 +148,8 @@ export function AddWidgetDialog({ open, existing, onClose, onAdd }: AddWidgetDia
                           onChange={(checked) =>
                             setConsent((prev) => ({ ...prev, [`${entry.kind}:${permission}`]: checked }))
                           }
-                          label={`Разрешить ${permission}`}
-                          hint="Возможность выдаётся только с вашего согласия"
+                          label={t("cockpit.allowPermission", { permission })}
+                          hint={t("cockpit.consentOnly")}
                         />
                       ))}
                       <Button
@@ -155,7 +158,7 @@ export function AddWidgetDialog({ open, existing, onClose, onAdd }: AddWidgetDia
                         disabled={installed}
                         onClick={() => addEntry(entry)}
                       >
-                        {installed ? "Уже установлен" : "Установить"}
+                        {installed ? t("cockpit.alreadyInstalled") : t("cockpit.install")}
                       </Button>
                     </Card>
                   );
@@ -165,31 +168,30 @@ export function AddWidgetDialog({ open, existing, onClose, onAdd }: AddWidgetDia
           );
         })}
 
-        <section aria-label="Своё представление">
-          <h3>Своё представление</h3>
-          <Card title="Выражения поверх данных" subtitle="config → computed state, без доступа к ОС">
+        <section aria-label={t("cockpit.customView")}>
+          <h3>{t("cockpit.customView")}</h3>
+          <Card title={t("cockpit.expressions")} subtitle={t("cockpit.expressionsSub")}>
             <Input
-              label="Название"
+              label={t("common.title")}
               value={customTitle}
               onValueChange={setCustomTitle}
             />
             <Input
-              label="Сценарий (карта выражений)"
+              label={t("cockpit.scriptField")}
               value={customScript}
               onValueChange={setCustomScript}
-              hint={'Например: {"open": count(tasks)}'}
+              hint={t("cockpit.scriptHint")}
               error={customError ?? undefined}
             />
             <Button variant="primary" size="sm" onClick={addCustomView}>
-              Создать представление
+              {t("cockpit.createView")}
             </Button>
           </Card>
         </section>
 
         <div className="cockpit-add-note">
           <Badge tone="neutral">§12.4</Badge>
-          Установка виджета происходит только по вашему явному согласию; расширение не может
-          выдать себе полномочия само.
+          {t("cockpit.consentNote")}
         </div>
       </div>
     </Modal>

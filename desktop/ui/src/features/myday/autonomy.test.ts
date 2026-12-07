@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
+import { setLocale, t } from "../../i18n";
 import type { AutonomyLevel, SupervisorAction } from "./autonomy";
 import {
   AUTONOMY_HINTS,
@@ -27,6 +28,7 @@ const ALL_ACTIONS: SupervisorAction[] = [
 ];
 
 describe("уровни автономии Supervisor (§14.4)", () => {
+  beforeAll(() => setLocale("ru"));
   it("Advisory — только анализ для любых действий", () => {
     for (const action of ALL_ACTIONS) {
       expect(evaluateAutonomy(action, "advisory")).toBe("analysis_only");
@@ -68,9 +70,9 @@ describe("уровни автономии Supervisor (§14.4)", () => {
 
   it("уровни имеют ограничения в подсказках", () => {
     for (const level of LEVELS) {
-      expect(AUTONOMY_HINTS[level].length).toBeGreaterThan(10);
+      expect(t(AUTONOMY_HINTS[level]).length).toBeGreaterThan(10);
     }
-    expect(AUTONOMY_HINTS.scoped).toContain("мандате");
-    expect(AUTONOMY_HINTS.scoped).toContain("автоматически");
+    expect(t(AUTONOMY_HINTS.scoped)).toContain("мандате");
+    expect(t(AUTONOMY_HINTS.scoped)).toContain("автоматически");
   });
 });

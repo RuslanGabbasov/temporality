@@ -14,12 +14,14 @@ import {
   latestSignificant,
 } from "./activityFilter";
 import { StatusBadge } from "./DialogWorkspace";
+import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
-const ATTENTION_TITLES = {
-  blocked: "Блокировка",
-  help_requested: "Запрос помощи",
-  failed: "Сбой",
-} as const;
+const ATTENTION_TITLES: Record<"blocked" | "help_requested" | "failed", MessageKey> = {
+  blocked: "agents.attentionKind.blocked",
+  help_requested: "agents.attentionKind.help_requested",
+  failed: "agents.attentionKind.failed",
+};
 
 function BudgetChips({ budget }: { budget: Record<string, unknown> | undefined }) {
   if (!budget || Object.keys(budget).length === 0) return <span>—</span>;
@@ -40,6 +42,7 @@ export interface AgentActivityPanelProps {
 }
 
 export function AgentActivityPanel({ tasks, activity }: AgentActivityPanelProps) {
+  const { t } = useLocale();
   const [showTechnical, setShowTechnical] = useState(false);
   const attention = collectAttention(tasks, activity);
   const events = showTechnical
@@ -50,11 +53,11 @@ export function AgentActivityPanel({ tasks, activity }: AgentActivityPanelProps)
   return (
     <div className="activity-panel">
       {attention.length > 0 && (
-        <Card title="Требуют внимания" subtitle="Блокировки и запросы помощи">
+        <Card title={t("agents.attentionTitle")} subtitle={t("agents.attentionSubtitle")}>
           {attention.map((item, index) => (
             <div key={`${item.kind}-${index}`} className="attention-row">
               <Badge tone={item.kind === "failed" ? "danger" : "warning"}>
-                {ATTENTION_TITLES[item.kind]}
+                {t(ATTENTION_TITLES[item.kind])}
               </Badge>
               <span>{item.summary}</span>
               <span className="muted">{formatTime(new Date(item.occurred_at))}</span>
@@ -64,15 +67,15 @@ export function AgentActivityPanel({ tasks, activity }: AgentActivityPanelProps)
       )}
 
       <Card
-        title="Активные агенты"
-        subtitle="Над чем работают сейчас"
+        title={t("agents.activeAgents")}
+        subtitle={t("agents.activeAgentsSub")}
         actions={
           <Badge tone="accent" dot>
-            {active.length} активных
+            {t("agents.activeBadge", { count: active.length })}
           </Badge>
         }
       >
-        {tasks.length === 0 && <EmptyState compact title="Нет задач агентов" description="Запустите задачу из диалога." />}
+        {tasks.length === 0 && <EmptyState compact title={t("agents.noTasks")} description={t("agents.noTasksDesc")} />}
         {tasks.map((task) => (
           <div key={task.id} className={cx("agent-task-card", task.status === "blocked" && "agent-task-card--blocked")}>
             <div className="agent-task-card__head">
@@ -80,24 +83,24 @@ export function AgentActivityPanel({ tasks, activity }: AgentActivityPanelProps)
               <StatusBadge status={task.status} />
             </div>
             <dl className="kv">
-              <dt>Агент</dt>
+              <dt>{t("agents.fieldAgent")}</dt>
               <dd>{task.agent_id}</dd>
-              <dt>Текущий этап</dt>
+              <dt>{t("agents.fieldStage")}</dt>
               <dd>{task.stage ?? "—"}</dd>
-              <dt>Ожидаемый результат</dt>
+              <dt>{t("agents.fieldExpected")}</dt>
               <dd>{task.expected_result ?? "—"}</dd>
-              <dt>Прогресс</dt>
+              <dt>{t("agents.fieldProgress")}</dt>
               <dd>
                 <progress value={task.progress ?? 0} max={1} />
                 <span>{formatPercent(task.progress ?? 0)}</span>
               </dd>
-              <dt>Бюджет</dt>
+              <dt>{t("agents.fieldBudget")}</dt>
               <dd>
                 <BudgetChips budget={task.budget_used} />
               </dd>
               {task.blocked_reason && (
                 <>
-                  <dt>Блокировка</dt>
+                  <dt>{t("agents.fieldBlocked")}</dt>
                   <dd className="danger-text">{task.blocked_reason}</dd>
                 </>
               )}
@@ -107,18 +110,18 @@ export function AgentActivityPanel({ tasks, activity }: AgentActivityPanelProps)
       </Card>
 
       <Card
-        title="Последние значимые события"
+        title={t("agents.recentEvents")}
         actions={
           <Toggle
             checked={showTechnical}
             onChange={setShowTechnical}
-            label="Технические события"
-            hint="Внутренние события скрыты по умолчанию (§6.3)"
+            label={t("agents.technicalToggle")}
+            hint={t("agents.technicalHint")}
           />
         }
       >
         {events.length === 0 && (
-          <EmptyState compact title="Событий пока нет" description="Значимые события появятся по мере работы агентов." />
+          <EmptyState compact title={t("agents.noEvents")} description={t("agents.noEventsDesc")} />
         )}
         <ul className="event-list">
           {events.map((event, index) => (
@@ -134,7 +137,7 @@ export function AgentActivityPanel({ tasks, activity }: AgentActivityPanelProps)
         </ul>
         {!showTechnical && activity.length > filterSignificant(activity).length && (
           <p className="muted">
-            Скрыто технических событий: {activity.length - filterSignificant(activity).length}
+            {t("agents.hiddenTechnical", { count: activity.length - filterSignificant(activity).length })}
           </p>
         )}
       </Card>

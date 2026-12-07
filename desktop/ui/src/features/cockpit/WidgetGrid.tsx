@@ -12,16 +12,18 @@ import { GRID_COLUMNS, clampPosition, type GridItem } from "./grid";
 import { renderWidgetBody } from "./widgetViews";
 import { ErrorBoundary } from "../../app/ErrorBoundary";
 import type { CockpitData } from "./widgetData";
+import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
 const CELL_H = 104;
 const GAP = 12;
 
-const REFRESH_OPTIONS = [
-  { value: "15", label: "15 сек" },
-  { value: "30", label: "30 сек" },
-  { value: "60", label: "1 мин" },
-  { value: "300", label: "5 мин" },
-  { value: "0", label: "только по событиям" },
+const REFRESH_OPTIONS: Array<{ value: string; labelKey: MessageKey }> = [
+  { value: "15", labelKey: "cockpit.refreshShort15" },
+  { value: "30", labelKey: "cockpit.refreshShort30" },
+  { value: "60", labelKey: "cockpit.refreshShort60" },
+  { value: "300", labelKey: "cockpit.refreshShort300" },
+  { value: "0", labelKey: "cockpit.refreshShortEvents" },
 ];
 
 export interface WidgetGridProps {
@@ -45,6 +47,7 @@ export function WidgetGrid({
   onToggleExtension,
   onRefreshSeconds,
 }: WidgetGridProps) {
+  const { t } = useLocale();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [resizePreview, setResizePreview] = useState<{ id: string; w: number; h: number } | null>(null);
@@ -157,11 +160,11 @@ export function WidgetGrid({
                 <span className="cockpit-widget-actions">
                   <Select
                     value={String(widget.refresh_seconds)}
-                    options={REFRESH_OPTIONS}
+                    options={REFRESH_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
                     onValueChange={(value) => onRefreshSeconds(widget.id, Number(value))}
                     className="cockpit-refresh-select"
                   />
-                  <Button size="sm" variant="ghost" onClick={() => onRemove(widget.id)} title="Удалить виджет">
+                  <Button size="sm" variant="ghost" onClick={() => onRemove(widget.id)} title={t("cockpit.deleteWidget")}>
                     ✕
                   </Button>
                 </span>

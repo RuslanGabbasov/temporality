@@ -9,24 +9,26 @@ import type { Artifact, ArtifactKind, ArtifactReviewCommand, ArtifactReviewState
 import { Badge, Button, Card, EmptyState, Select, cx, formatTime } from "../../design";
 import { diffLines, diffStats, type DiffRow } from "./artifactDiff";
 import { versionContent } from "./api";
+import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 
-const KIND_TITLES: Record<ArtifactKind, string> = {
-  document: "Документ",
-  report: "Отчёт",
-  code: "Код",
-  image: "Изображение",
-  table: "Таблица",
-  structured_data: "Структурированные данные",
-  plan: "План",
-  check_result: "Результат проверки",
-  evidence_package: "Evidence package",
+const KIND_TITLES: Record<ArtifactKind, MessageKey> = {
+  document: "agents.kind.document",
+  report: "agents.kind.report",
+  code: "agents.kind.code",
+  image: "agents.kind.image",
+  table: "agents.kind.table",
+  structured_data: "agents.kind.structured_data",
+  plan: "agents.kind.plan",
+  check_result: "agents.kind.check_result",
+  evidence_package: "agents.kind.evidence_package",
 };
 
-const REVIEW_TITLES: Record<ArtifactReviewState, string> = {
-  pending: "Ожидает согласования",
-  approved: "Согласован",
-  rejected: "Отклонён",
-  changes_requested: "На доработке",
+const REVIEW_TITLES: Record<ArtifactReviewState, MessageKey> = {
+  pending: "agents.reviewState.pending",
+  approved: "agents.reviewState.approved",
+  rejected: "agents.reviewState.rejected",
+  changes_requested: "agents.reviewState.changes_requested",
 };
 
 const REVIEW_TONES: Record<ArtifactReviewState, "warning" | "success" | "danger" | "info"> = {
@@ -71,6 +73,7 @@ export interface ArtifactsPanelProps {
 }
 
 export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: ArtifactsPanelProps) {
+  const { t } = useLocale();
   const [leftVersion, setLeftVersion] = useState<string>("");
   const [rightVersion, setRightVersion] = useState<string>("");
   const [compare, setCompare] = useState(false);
@@ -93,7 +96,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
   const stats = diffStats(rows);
 
   if (!artifact) {
-    return <EmptyState title="Артефактов пока нет" description="Результаты работы агентов появятся здесь." />;
+    return <EmptyState title={t("agents.noArtifacts")} description={t("agents.noArtifactsDesc")} />;
   }
 
   const artifactComments = comments[artifact.id] ?? [];
@@ -101,7 +104,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
   return (
     <div className="artifacts-panel">
       <aside className="artifact-list">
-        <div className="thread-list__header">Артефакты</div>
+        <div className="thread-list__header">{t("agents.artifacts")}</div>
         {artifacts.map((item) => (
           <button
             key={item.id}
@@ -116,8 +119,8 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
           >
             <span className="thread-item__title">{item.title}</span>
             <span className="thread-item__meta">
-              <Badge tone="neutral">{KIND_TITLES[item.kind]}</Badge>
-              <Badge tone={REVIEW_TONES[item.review_state]}>{REVIEW_TITLES[item.review_state]}</Badge>
+              <Badge tone="neutral">{t(KIND_TITLES[item.kind])}</Badge>
+              <Badge tone={REVIEW_TONES[item.review_state]}>{t(REVIEW_TITLES[item.review_state])}</Badge>
             </span>
           </button>
         ))}
@@ -128,42 +131,42 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
           <div>
             <h2>{artifact.title}</h2>
             <div className="dialog-pane__meta">
-              <Badge tone="neutral">{KIND_TITLES[artifact.kind]}</Badge>
-              <Badge tone={REVIEW_TONES[artifact.review_state]}>{REVIEW_TITLES[artifact.review_state]}</Badge>
+              <Badge tone="neutral">{t(KIND_TITLES[artifact.kind])}</Badge>
+              <Badge tone={REVIEW_TONES[artifact.review_state]}>{t(REVIEW_TITLES[artifact.review_state])}</Badge>
               {artifact.mime_type && <Badge tone="info">{artifact.mime_type}</Badge>}
               {artifact.size_bytes !== undefined && (
-                <Badge tone="neutral">{Math.round(artifact.size_bytes / 1024)} КБ</Badge>
+                <Badge tone="neutral">{t("agents.sizeKb", { size: Math.round(artifact.size_bytes / 1024) })}</Badge>
               )}
-              <Badge tone="neutral">создал: {artifact.created_by ?? "—"}</Badge>
+              <Badge tone="neutral">{t("agents.createdBy", { name: artifact.created_by ?? "—" })}</Badge>
             </div>
           </div>
         </header>
 
         <div className="chip-row">
-          {artifact.agent_task_id && <span className="chip">задача агента: {artifact.agent_task_id}</span>}
-          {artifact.task_id && <span className="chip">задача: {artifact.task_id}</span>}
-          {artifact.workspace_id && <span className="chip">workspace: {artifact.workspace_id}</span>}
+          {artifact.agent_task_id && <span className="chip">{t("agents.artifactAgentTask", { id: artifact.agent_task_id })}</span>}
+          {artifact.task_id && <span className="chip">{t("agents.taskLabel", { id: artifact.task_id })}</span>}
+          {artifact.workspace_id && <span className="chip">{t("agents.workspaceLabel", { id: artifact.workspace_id })}</span>}
         </div>
 
         <Card
-          title="Версии"
+          title={t("agents.versions")}
           actions={
             <div className="chip-row">
               <Button size="sm" variant="secondary" onClick={() => setCompare(!compare)}>
-                {compare ? "Скрыть сравнение" : "Сравнить версии"}
+                {compare ? t("agents.hideCompare") : t("agents.compareVersions")}
               </Button>
             </div>
           }
         >
           <div className="version-controls">
             <Select
-              label="Левая версия"
+              label={t("agents.leftVersion")}
               value={left}
               options={versionOptions}
               onValueChange={setLeftVersion}
             />
             <Select
-              label="Правая версия"
+              label={t("agents.rightVersion")}
               value={right}
               options={versionOptions}
               onValueChange={setRightVersion}
@@ -172,10 +175,10 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
           {compare ? (
             <>
               <p className="muted">
-                Изменения: +{stats.added} / −{stats.removed} (без изменений: {stats.unchanged})
+                {t("agents.diffStats", { added: stats.added, removed: stats.removed, unchanged: stats.unchanged })}
               </p>
               {rows.length === 0 ? (
-                <EmptyState compact title="Версии идентичны" />
+                <EmptyState compact title={t("agents.versionsIdentical")} />
               ) : (
                 <DiffView rows={rows} />
               )}
@@ -185,10 +188,10 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
           )}
         </Card>
 
-        <Card title="Согласование" subtitle="Approve / Reject / Request Changes (§6.4)">
+        <Card title={t("agents.review")} subtitle={t("agents.reviewSub")}>
           <textarea
             className="composer__input"
-            placeholder="Комментарий к решению (необязательно)"
+            placeholder={t("agents.reviewCommentPlaceholder")}
             value={reviewComment}
             onChange={(e) => setReviewComment(e.target.value)}
           />
@@ -200,7 +203,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
                 setReviewComment("");
               }}
             >
-              Согласовать
+              {t("agents.approve")}
             </Button>
             <Button
               variant="danger"
@@ -209,7 +212,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
                 setReviewComment("");
               }}
             >
-              Отклонить
+              {t("agents.reject")}
             </Button>
             <Button
               variant="secondary"
@@ -218,17 +221,15 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
                 setReviewComment("");
               }}
             >
-              Вернуть на доработку
+              {t("agents.requestChanges")}
             </Button>
           </div>
           <p className="muted">
-            Текущая версия v
-            {artifact.versions.find((v) => v.id === artifact.current_version)?.version ?? "?"} из{" "}
-            {artifact.versions.length}
+            {t("agents.currentVersion", { current: artifact.versions.find((v) => v.id === artifact.current_version)?.version ?? "?", total: artifact.versions.length })}
           </p>
         </Card>
 
-        <Card title={`Комментарии (${artifactComments.length})`}>
+        <Card title={t("agents.commentsCount", { count: artifactComments.length })}>
           <ul className="comment-list">
             {artifactComments.map((item, index) => (
               <li key={index}>
@@ -240,7 +241,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
           </ul>
           <textarea
             className="composer__input"
-            placeholder="Добавить комментарий…"
+            placeholder={t("agents.addCommentPlaceholder")}
             value={comment}
             onChange={(e) => setComment(e.target.value)}
           />
@@ -252,13 +253,13 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview }: Ar
                 ...prev,
                 [artifact.id]: [
                   ...(prev[artifact.id] ?? []),
-                  { author: "Вы", text: comment.trim(), created_at: new Date().toISOString() },
+                  { author: t("agents.you"), text: comment.trim(), created_at: new Date().toISOString() },
                 ],
               }));
               setComment("");
             }}
           >
-            Добавить комментарий
+            {t("agents.addComment")}
           </Button>
         </Card>
       </section>
