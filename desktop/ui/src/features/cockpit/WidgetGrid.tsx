@@ -8,7 +8,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 
 import type { WidgetPosition, WidgetSpec } from "../../api/types";
 import { Badge, Button, Select } from "../../design";
-import { GRID_COLUMNS, clampPosition, type GridItem } from "./grid";
+import { GRID_COLUMNS, MIN_WIDGET_H, MIN_WIDGET_W, clampPosition, overlaps, type GridItem } from "./grid";
 import { renderWidgetBody } from "./widgetViews";
 import { ErrorBoundary } from "../../app/ErrorBoundary";
 import type { CockpitData } from "./widgetData";
@@ -194,6 +194,18 @@ export function nextFreePosition(
   items: GridItem[],
   size: { w: number; h: number },
 ): WidgetPosition {
+  const w = Math.min(Math.max(size.w, MIN_WIDGET_W), GRID_COLUMNS);
+  const h = Math.max(size.h, MIN_WIDGET_H);
+  // Первое свободное место слева направо и сверху вниз: виджеты встают в
+  // несколько колонок, а не вертикальной лентой в первую.
   const bottom = items.reduce((max, item) => Math.max(max, item.position.y + item.position.h), 0);
-  return clampPosition({ x: 0, y: bottom, w: size.w, h: size.h });
+  for (let y = 0; y <= bottom; y += 1) {
+    for (let x = 0; x + w <= GRID_COLUMNS; x += 1) {
+      const candidate = { x, y, w, h };
+      if (items.every((item) => !overlaps(item.position, candidate))) {
+        return clampPosition(candidate);
+      }
+    }
+  }
+  return clampPosition({ x: 0, y: bottom, w, h });
 }

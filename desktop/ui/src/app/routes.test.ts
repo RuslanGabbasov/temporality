@@ -17,7 +17,7 @@ const RU_TITLES: Record<string, string> = {
   workspaces: "Пространства",
   agents: "Агенты",
   waiting: "Ждут меня",
-  cockpit: "Кокпит",
+  cockpit: "Дашборд",
   execution: "Исполнение",
   settings: "Настройки",
 };
@@ -29,7 +29,7 @@ const EN_TITLES: Record<string, string> = {
   workspaces: "Workspaces",
   agents: "Agents",
   waiting: "Waiting for Me",
-  cockpit: "Cockpit",
+  cockpit: "Dashboard",
   execution: "Execution",
   settings: "Settings",
 };
