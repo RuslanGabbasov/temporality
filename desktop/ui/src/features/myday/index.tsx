@@ -14,6 +14,7 @@ import type {
   HITLRequestWithContext,
   PlanningSuggestion,
   Project,
+  RecurrenceRule,
   Task,
   TimeBlock,
   UpdateTaskCommand,
@@ -104,6 +105,9 @@ function TaskRow({
         <div className="task-meta">
           {task.priority !== "normal" && (
             <Badge tone={PRIORITY_TONE[task.priority]}>{t(`priority.${task.priority}`)}</Badge>
+          )}
+          {task.delegated_agent_id !== undefined && (
+            <Badge tone="info">{t("taskStatus.delegated")}</Badge>
           )}
           {task.due_at !== undefined && (
             <Badge tone={isOverdue(task.due_at) && !completed ? "danger" : "neutral"}>
@@ -253,18 +257,40 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
   );
 
   // Сохранение правок из модалки: изменённые поля уходят одним PATCH.
+  // Сохранение правок из модалки: изменённые поля уходят одним PATCH,
+  // правило повтора — отдельной командой (undefined — правило не трогать).
   const saveTask = useCallback(
-    (cmd: UpdateTaskCommand) => {
+    (cmd: UpdateTaskCommand | null, recurrence: RecurrenceRule | null | undefined) => {
+      const withRecurrence = (task: Task): Task =>
+        recurrence === undefined ? task : { ...task, recurrence: recurrence ?? undefined };
+      const saveRecurrence = (taskId: string) => {
+        if (recurrence === undefined) return;
+        const call =
+          recurrence === null
+            ? client.invoke("clear_task_recurrence", { task_id: taskId, taskId })
+            : client.invoke("set_task_recurrence", {
+                cmd: { task_id: taskId, ...recurrence },
+              });
+        void call.catch(() => setActionStatus(t("myday.saveFailed")));
+      };
+      if (cmd === null) {
+        if (editing !== null) {
+          dayDispatch({ type: "update", task: withRecurrence(editing) });
+          saveRecurrence(editing.id);
+        }
+        return;
+      }
       void client
         .invoke<Task>("update_task", { cmd })
         .then((updated) => {
-          dayDispatch({ type: "update", task: updated });
+          dayDispatch({ type: "update", task: withRecurrence(updated) });
+          saveRecurrence(cmd.task_id);
         })
         .catch(() => {
           setActionStatus(t("myday.saveFailed"));
         });
     },
-    [client, t],
+    [client, editing, t],
   );
 
   const resolveSuggestion = useCallback(
@@ -290,9 +316,11 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
   );
 
   const delegateTask = useCallback(
-    (task: Task, agentId: string) => {
+    (task: Task, agentId: string, instructions?: string) => {
       void client
-        .invoke("delegate_task", { cmd: { task_id: task.id, agent_id: agentId } })
+        .invoke("delegate_task", {
+          cmd: { task_id: task.id, agent_id: agentId, instructions: instructions || undefined },
+        })
         .then(() => {
           setDelegatedIds((prev) => new Set(prev).add(task.id));
           setActionStatus(t("myday.delegatedFlash", { title: task.title }));
@@ -301,7 +329,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
           setActionStatus(err instanceof Error ? err.message : t("myday.delegateFailed"));
         });
     },
-    [client],
+    [client, t],
   );
 
   const groups = useMemo(() => groupTasksForDay(dayState.tasks, now), [dayState.tasks, now]);
@@ -547,7 +575,16 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
         </div>
       </div>
 
-      <TaskEditModal task={editing} onClose={() => setEditing(null)} onSave={saveTask} />
+      <TaskEditModal
+        task={editing}
+        agents={agents}
+        onClose={() => setEditing(null)}
+        onSave={saveTask}
+        onDelegate={(taskId, agentId, instructions) => {
+          const target = dayState.tasks.find((task) => task.id === taskId);
+          if (target !== undefined) delegateTask(target, agentId, instructions);
+        }}
+      />
     </div>
   );
 }

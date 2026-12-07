@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { fromLocalInput, toLocalInput } from "./TaskEditModal";
+import { buildRecurrenceRule, fromLocalInput, toLocalInput } from "./TaskEditModal";
 
 describe("toLocalInput", () => {
   it("formats iso as the local datetime-local value", () => {
@@ -35,5 +35,29 @@ describe("fromLocalInput", () => {
   it("round-trips through toLocalInput", () => {
     const iso = new Date(2026, 0, 1, 9, 5).toISOString();
     expect(fromLocalInput(toLocalInput(iso))).toBe(iso);
+  });
+});
+
+describe("buildRecurrenceRule", () => {
+  it("returns null for the empty frequency (no repeat)", () => {
+    expect(buildRecurrenceRule("", "1")).toBeNull();
+  });
+
+  it("builds the rule with a normalized interval", () => {
+    expect(buildRecurrenceRule("weekly", "2")).toEqual({
+      frequency: "weekly",
+      interval: 2,
+      by_weekday: [],
+    });
+    expect(buildRecurrenceRule("daily", "0")).toEqual({
+      frequency: "daily",
+      interval: 1,
+      by_weekday: [],
+    });
+    expect(buildRecurrenceRule("monthly", "не число")).toEqual({
+      frequency: "monthly",
+      interval: 1,
+      by_weekday: [],
+    });
   });
 });

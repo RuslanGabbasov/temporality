@@ -54,6 +54,8 @@ pub fn run() {
             commands::tasks::list_workspaces,
             commands::tasks::list_goals,
             commands::tasks::create_goal,
+            commands::tasks::set_task_recurrence,
+            commands::tasks::clear_task_recurrence,
             commands::tasks::list_artifacts,
             // inbox (S2)
             commands::inbox::list_inbox,

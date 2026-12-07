@@ -279,6 +279,23 @@ impl ServerApiClient {
         self.fire("DELETE", &format!("/v1/desktop/tasks/{task_id}"), None).await
     }
 
+    /// `PUT /v1/desktop/tasks/{id}/recurrence` — правило повторяющейся задачи.
+    pub async fn set_recurrence(&self, cmd: &protocol::api::SetRecurrenceCommand) -> Result<(), ServerApiError> {
+        let body = to_value(&cmd.rule)?;
+        self.fire(
+            "PUT",
+            &format!("/v1/desktop/tasks/{}/recurrence", cmd.task_id.as_str()),
+            Some(&body),
+        )
+        .await
+    }
+
+    /// `DELETE /v1/desktop/tasks/{id}/recurrence` — остановить серию.
+    pub async fn clear_recurrence(&self, task_id: &str) -> Result<(), ServerApiError> {
+        self.fire("DELETE", &format!("/v1/desktop/tasks/{task_id}/recurrence"), None)
+            .await
+    }
+
     /// `POST /v1/desktop/tasks/{id}/delegate` → задача агента.
     pub async fn delegate_task(
         &self,
@@ -740,6 +757,14 @@ fn route_mutation(operation: &str, payload: &Value) -> Option<(String, String)> 
             format!("/v1/desktop/artifacts/{}", id("artifact_id")?),
         )),
         "goals.create" | "create_goal" => Some(("POST".into(), "/v1/desktop/goals".into())),
+        "tasks.recurrence" | "set_task_recurrence" => Some((
+            "PUT".into(),
+            format!("/v1/desktop/tasks/{}/recurrence", id("task_id")?),
+        )),
+        "tasks.recurrence.clear" | "clear_task_recurrence" => Some((
+            "DELETE".into(),
+            format!("/v1/desktop/tasks/{}/recurrence", id("task_id")?),
+        )),
         "nodes.register" => Some(("POST".into(), "/v1/desktop/nodes".into())),
         "results.submit" => Some((
             "POST".into(),

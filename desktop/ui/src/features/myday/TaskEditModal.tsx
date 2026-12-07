@@ -1,13 +1,14 @@
 /**
  * Редактор задачи: клик по строке задачи открывает форму (название, приоритет,
- * статус, оценка, срок, расписание). Отметка выполнения остаётся чекбоксом
- * строки; пустая дата очищает срок (clear_* в команде обновления).
+ * статус, оценка, срок, расписание), правило повторяющейся задачи (§3.5) и
+ * делегирование агенту (§3.2). Отметка выполнения остаётся чекбоксом строки;
+ * пустая дата очищает срок (clear_* в команде обновления).
  */
 
 import { useEffect, useState } from "react";
 
-import type { Task, UpdateTaskCommand } from "../../api/types";
-import { Button, Input, Modal, Select } from "../../design";
+import type { Agent, RecurrenceRule, Task, UpdateTaskCommand } from "../../api/types";
+import { Badge, Button, Input, Modal, Select } from "../../design";
 import { useLocale } from "../../i18n";
 
 const STATUS_OPTIONS: Task["status"][] = [
@@ -20,6 +21,12 @@ const STATUS_OPTIONS: Task["status"][] = [
 ];
 
 const PRIORITY_OPTIONS: Task["priority"][] = ["low", "normal", "high", "critical"];
+
+const FREQUENCY_KEYS: Record<string, "myday.recurrenceDaily" | "myday.recurrenceWeekly" | "myday.recurrenceMonthly"> = {
+  daily: "myday.recurrenceDaily",
+  weekly: "myday.recurrenceWeekly",
+  monthly: "myday.recurrenceMonthly",
+};
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -40,14 +47,36 @@ export function fromLocalInput(value: string): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-export interface TaskEditModalProps {
-  task: Task | null;
-  onClose: () => void;
-  /** Отправка изменений: только различающиеся поля, даты можно очистить. */
-  onSave: (cmd: UpdateTaskCommand) => void;
+/**
+ * Правило повтора из формы: пустая частота — повтора нет; интервал меньше 1
+ * нормализуется до 1 (как сервер).
+ */
+export function buildRecurrenceRule(frequency: string, interval: string): RecurrenceRule | null {
+  if (frequency === "") return null;
+  const parsed = Number.parseInt(interval, 10);
+  return {
+    frequency,
+    interval: Number.isFinite(parsed) && parsed >= 1 ? parsed : 1,
+    by_weekday: [],
+  };
 }
 
-export function TaskEditModal({ task, onClose, onSave }: TaskEditModalProps) {
+export interface TaskEditModalProps {
+  task: Task | null;
+  /** Каталог агентов: выбор исполнителя при делегировании. */
+  agents: Agent[];
+  onClose: () => void;
+  /**
+   * Сохранение: cmd — только различающиеся поля (null — полей нет);
+   * recurrence — правило повтора: undefined не трогает, null останавливает
+   * серию, правило устанавливает/обновляет.
+   */
+  onSave: (cmd: UpdateTaskCommand | null, recurrence: RecurrenceRule | null | undefined) => void;
+  /** Делегирование агенту с ожидаемым результатом (§3.2). */
+  onDelegate: (taskId: string, agentId: string, instructions: string) => void;
+}
+
+export function TaskEditModal({ task, agents, onClose, onSave, onDelegate }: TaskEditModalProps) {
   const { t } = useLocale();
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState<Task["priority"]>("normal");
@@ -55,6 +84,10 @@ export function TaskEditModal({ task, onClose, onSave }: TaskEditModalProps) {
   const [estimate, setEstimate] = useState("");
   const [due, setDue] = useState("");
   const [scheduled, setScheduled] = useState("");
+  const [frequency, setFrequency] = useState("");
+  const [interval, setInterval] = useState("1");
+  const [delegateAgent, setDelegateAgent] = useState("");
+  const [instructions, setInstructions] = useState("");
 
   useEffect(() => {
     if (task === null) return;
@@ -64,7 +97,11 @@ export function TaskEditModal({ task, onClose, onSave }: TaskEditModalProps) {
     setEstimate(task.estimate_minutes !== undefined ? String(task.estimate_minutes) : "");
     setDue(toLocalInput(task.due_at));
     setScheduled(toLocalInput(task.scheduled_at));
-  }, [task]);
+    setFrequency(task.recurrence?.frequency ?? "");
+    setInterval(String(task.recurrence?.interval ?? 1));
+    setDelegateAgent(agents[0]?.id ?? "");
+    setInstructions("");
+  }, [task, agents]);
 
   if (task === null) return null;
 
@@ -90,7 +127,11 @@ export function TaskEditModal({ task, onClose, onSave }: TaskEditModalProps) {
       const value = fromLocalInput(scheduled);
       if (value !== undefined && value !== task.scheduled_at) cmd.scheduled_at = value;
     }
-    onSave(cmd);
+    const nextRule = buildRecurrenceRule(frequency, interval);
+    const recurrenceChanged =
+      (nextRule?.frequency ?? "") !== (task.recurrence?.frequency ?? "") ||
+      (nextRule?.interval ?? 1) !== (task.recurrence?.interval ?? 1);
+    onSave(Object.keys(cmd).length > 1 ? cmd : null, recurrenceChanged ? nextRule : undefined);
     onClose();
   };
 
@@ -146,6 +187,69 @@ export function TaskEditModal({ task, onClose, onSave }: TaskEditModalProps) {
             value={scheduled}
             onValueChange={setScheduled}
           />
+        </div>
+
+        <div className="task-edit__section">
+          <div className="task-edit__row">
+            <Select
+              label={t("myday.recurrence")}
+              value={frequency}
+              options={[
+                { value: "", label: t("myday.recurrenceNone") },
+                ...Object.entries(FREQUENCY_KEYS).map(([value, key]) => ({ value, label: t(key) })),
+              ]}
+              onValueChange={setFrequency}
+            />
+            {frequency !== "" && (
+              <Input
+                label={t("myday.recurrenceInterval")}
+                type="number"
+                min={1}
+                value={interval}
+                onValueChange={setInterval}
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="task-edit__section">
+          <span className="task-edit__title">{t("myday.delegation")}</span>
+          {task.delegated_agent_id !== undefined ? (
+            <p className="muted">
+              {t("myday.delegatedTo", {
+                name: agents.find((agent) => agent.id === task.delegated_agent_id)?.name ?? task.delegated_agent_id,
+              })}
+            </p>
+          ) : (
+            <div className="task-edit__row">
+              <Select
+                label={t("agents.dialogAgent")}
+                value={delegateAgent}
+                options={agents.map((agent) => ({ value: agent.id, label: agent.name }))}
+                onValueChange={setDelegateAgent}
+                disabled={agents.length === 0}
+              />
+              <Input
+                label={t("myday.expectedResult")}
+                value={instructions}
+                onValueChange={setInstructions}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={delegateAgent === ""}
+                onClick={() => {
+                  onDelegate(task.id, delegateAgent, instructions.trim());
+                  onClose();
+                }}
+              >
+                {t("myday.delegate")}
+              </Button>
+            </div>
+          )}
+          {task.delegated_agent_id !== undefined && (
+            <Badge tone="info">{t("taskStatus.delegated")}</Badge>
+          )}
         </div>
       </div>
     </Modal>

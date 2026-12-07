@@ -10,7 +10,8 @@ use std::sync::Mutex;
 
 use chrono::{DateTime, Utc};
 use protocol::api::{
-    CreateGoalCommand, CreateTaskCommand, DelegateTaskCommand, UpdateTaskCommand, UserStateSnapshot,
+    CreateGoalCommand, CreateTaskCommand, DelegateTaskCommand, SetRecurrenceCommand,
+    UpdateTaskCommand, UserStateSnapshot,
 };
 use protocol::{
     Agent, AgentStatus, AgentTask, AgentTaskId, Artifact, ExternalSourceRef, Goal, GoalId,
@@ -364,6 +365,67 @@ pub async fn create_goal_via(app: &AppState, cmd: CreateGoalCommand) -> Result<G
         progress: None,
         updated_at: Utc::now(),
     })
+}
+
+/// `PUT /v1/desktop/tasks/{id}/recurrence` — правило повторяющейся задачи (§3.5).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_task_recurrence(state: State<'_, AppState>, cmd: SetRecurrenceCommand) -> Result<(), String> {
+    set_task_recurrence_via(&state, cmd).await
+}
+
+pub async fn set_task_recurrence_via(app: &AppState, cmd: SetRecurrenceCommand) -> Result<(), String> {
+    if let Some(api) = server::api(app) {
+        match api.set_recurrence(&cmd).await {
+            Ok(()) => return Ok(()),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    let entity_id = cmd.task_id.as_str().to_string();
+                    server::enqueue(app, "tasks.recurrence", "task", entity_id, server::payload(&cmd));
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let mut tasks = lock_tasks();
+    let record = tasks
+        .iter_mut()
+        .find(|record| record.task.id == cmd.task_id)
+        .ok_or_else(|| format!("задача не найдена: {}", cmd.task_id))?;
+    record.task.recurrence = Some(cmd.rule);
+    record.task.updated_at = Utc::now();
+    Ok(())
+}
+
+/// `DELETE /v1/desktop/tasks/{id}/recurrence` — остановить серию (§3.5).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn clear_task_recurrence(state: State<'_, AppState>, task_id: TaskId) -> Result<(), String> {
+    clear_task_recurrence_via(&state, task_id).await
+}
+
+pub async fn clear_task_recurrence_via(app: &AppState, task_id: TaskId) -> Result<(), String> {
+    if let Some(api) = server::api(app) {
+        match api.clear_recurrence(task_id.as_str()).await {
+            Ok(()) => return Ok(()),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    let entity_id = task_id.as_str().to_string();
+                    let payload = serde_json::json!({ "task_id": entity_id });
+                    server::enqueue(app, "tasks.recurrence.clear", "task", entity_id, payload);
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let mut tasks = lock_tasks();
+    let record = tasks
+        .iter_mut()
+        .find(|record| record.task.id == task_id)
+        .ok_or_else(|| format!("задача не найдена: {}", task_id))?;
+    record.task.recurrence = None;
+    record.task.updated_at = Utc::now();
+    Ok(())
 }
 
 /// Артефакты из снимка состояния (сервер — источник истины, §15.2).

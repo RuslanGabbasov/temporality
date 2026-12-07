@@ -849,6 +849,30 @@ export class MockDesktopClient implements DesktopClient {
           review_state: "pending",
         } as unknown as T;
       }
+      case "set_task_recurrence": {
+        const cmd = args.cmd as { task_id: string; frequency: string; interval?: number; by_weekday?: string[] };
+        this.tasks = this.tasks.map((t) =>
+          t.id === cmd.task_id
+            ? {
+                ...t,
+                recurrence: {
+                  frequency: cmd.frequency,
+                  interval: cmd.interval ?? 1,
+                  by_weekday: cmd.by_weekday ?? [],
+                },
+                updated_at: now(),
+              }
+            : t,
+        );
+        return undefined as unknown as T;
+      }
+      case "clear_task_recurrence": {
+        const taskId = (args.task_id ?? args.taskId) as string;
+        this.tasks = this.tasks.map((t) =>
+          t.id === taskId ? { ...t, recurrence: undefined, updated_at: now() } : t,
+        );
+        return undefined as unknown as T;
+      }
       case "list_artifacts":
       case "list_execution_nodes":
       case "list_execution_sessions":

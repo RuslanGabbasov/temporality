@@ -182,6 +182,14 @@ pub struct CreateGoalCommand {
     pub task_id: Option<TaskId>,
 }
 
+/// Установка правила повторяющейся задачи (§3.5): тело запроса — правило.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetRecurrenceCommand {
+    pub task_id: TaskId,
+    #[serde(flatten)]
+    pub rule: RecurrenceRule,
+}
+
 /// Решение HITL (§8.4).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HITLDecisionCommand {
