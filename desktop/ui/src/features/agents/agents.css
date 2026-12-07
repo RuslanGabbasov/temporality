@@ -242,6 +242,56 @@
 }
 
 /* Выбор агента нового диалога — компактный, в ряд с подсказкой. */
+/* Лента активности ходов: прогресс — тихие строки, а не пузыри таймлайна. */
+.dialog-activity {
+  margin: var(--space-2) 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.dialog-activity summary {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  cursor: pointer;
+}
+
+.dialog-activity-live {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog-activity-count {
+  flex-shrink: 0;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+}
+
+.dialog-activity-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 160px;
+  overflow-y: auto;
+  margin-top: var(--space-1);
+}
+
+.dialog-activity-line {
+  display: flex;
+  gap: var(--space-1);
+  align-items: baseline;
+}
+
+.dialog-activity-prefix {
+  color: var(--color-accent);
+}
+
+.dialog-activity-time {
+  margin-left: auto;
+}
+
 .composer__agent {
   flex-direction: row;
   align-items: center;

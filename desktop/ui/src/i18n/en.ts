@@ -371,6 +371,7 @@ export const en = {
   "agents.downloadFailed": "Failed to save the file",
   "agents.savedShort": "Saved",
   "agents.taskFromAnswerCreated": "Task created",
+  "agents.turnsCount": "turns: {count}",
   "agents.sendFile": "File",
   "agents.example1": "Summarize the meeting notes",
   "agents.example2": "Review the report and suggest edits",

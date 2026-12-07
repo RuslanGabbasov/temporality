@@ -273,17 +273,16 @@ func TestDesktopAgentDialogHistory(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &payload))
 	require.Equal(t, "agent-1", payload.AgentID)
-	require.Len(t, payload.Messages, 4)
+	require.Len(t, payload.Messages, 3, "старты ходов не пузырятся в таймлайне")
 
-	require.Equal(t, "system", payload.Messages[0].Role)
-	require.Equal(t, "Ход 1 начат", payload.Messages[0].Content)
-	require.Equal(t, "user", payload.Messages[1].Role)
-	require.Equal(t, "добавь выводы", payload.Messages[1].Content)
-	require.Equal(t, "run-1", payload.Messages[1].CorrelationID)
-	require.Equal(t, "system", payload.Messages[2].Role)
-	require.Equal(t, "Ход 1 завершён", payload.Messages[2].Content)
-	require.Equal(t, "agent", payload.Messages[3].Role)
-	require.Equal(t, "выводы готовы", payload.Messages[3].Content)
+	require.Equal(t, "user", payload.Messages[0].Role)
+	require.Equal(t, "добавь выводы", payload.Messages[0].Content)
+	require.Equal(t, "run-1", payload.Messages[0].CorrelationID)
+	require.Equal(t, "system", payload.Messages[1].Role)
+	require.Equal(t, "turn", payload.Messages[1].Kind, "завершение хода — строка ленты активности")
+	require.Equal(t, "Ход 1 завершён", payload.Messages[1].Content)
+	require.Equal(t, "agent", payload.Messages[2].Role)
+	require.Equal(t, "выводы готовы", payload.Messages[2].Content)
 }
 
 func TestDesktopFindRunMatchesRunID(t *testing.T) {

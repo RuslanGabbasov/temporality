@@ -697,13 +697,17 @@ func desktopDialogMessageFrom(ev observation.Event) (desktopDialogMessage, bool)
 		message.Role = "agent"
 		message.Content = desktopEventText(ev, "answer")
 	case "turn.started":
-		message.Role = "system"
-		message.Content = desktopTurnLabel(ev) + " начат"
+		// Ходы — не пузыри таймлайна: пары «начат/завершён» шумят ленту диалога.
+		// Прогресс живёт в ленте активности UI (как в веб-версии), старт хода
+		// подразумевается завершением предыдущего.
+		return desktopDialogMessage{}, false
 	case "turn.completed":
 		message.Role = "system"
+		message.Kind = "turn"
 		message.Content = desktopTurnLabel(ev) + " завершён"
 	case "turn.failed":
 		message.Role = "system"
+		message.Kind = "turn_failed"
 		message.Content = desktopTurnLabel(ev) + ": сбой"
 	default:
 		return desktopDialogMessage{}, false

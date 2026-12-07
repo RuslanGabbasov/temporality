@@ -83,6 +83,10 @@ pub struct DialogMessage {
     pub linked_task_ids: Vec<TaskId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation_id: Option<CorrelationId>,
+    /// Служебные сообщения: `turn` — прогресс хода (лента активности в UI),
+    /// `turn_failed` — сбой хода (видимое сообщение в таймлайне).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// Сводка активности агента для Agent Activity (§6.3): только значимые события.

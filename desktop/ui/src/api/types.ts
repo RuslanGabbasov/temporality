@@ -260,6 +260,8 @@ export interface DialogMessage {
   attachment_ids: ArtifactId[];
   linked_task_ids: TaskId[];
   correlation_id?: string;
+  /** Служебные сообщения: `turn` — прогресс хода, `turn_failed` — сбой. */
+  kind?: string;
 }
 
 export interface AgentActivity {

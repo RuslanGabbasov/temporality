@@ -371,6 +371,7 @@ export const ru = {
   "agents.downloadFailed": "Не удалось сохранить файл",
   "agents.savedShort": "Сохранено",
   "agents.taskFromAnswerCreated": "Задача создана",
+  "agents.turnsCount": "ходов: {count}",
   "agents.sendFile": "Файл",
   "agents.example1": "Собери выжимку из заметок встречи",
   "agents.example2": "Проверь отчёт и предложи правки",

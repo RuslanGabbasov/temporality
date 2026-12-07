@@ -100,6 +100,7 @@ fn seed() -> AgentStore {
             attachment_ids: vec![],
             linked_task_ids: vec!["task-2".into()],
             correlation_id: None,
+            kind: None,
         }],
     );
 
@@ -282,6 +283,7 @@ async fn send_message_local(cmd: SendMessageCommand) -> Result<DialogMessage, St
             attachment_ids: cmd.attachment_ids.clone(),
             linked_task_ids: vec![],
             correlation_id: None,
+            kind: None,
         });
 
     // Локальная заглушка до подключения к серверу: настоящий ответ агента придёт
@@ -299,6 +301,7 @@ async fn send_message_local(cmd: SendMessageCommand) -> Result<DialogMessage, St
         attachment_ids: vec![],
         linked_task_ids: vec![],
         correlation_id: Some(user_msg_id.into()),
+        kind: None,
     };
     store.dialog.entry(thread).or_default().push(reply.clone());
     Ok(reply)

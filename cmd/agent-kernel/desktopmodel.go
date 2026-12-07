@@ -252,6 +252,9 @@ type desktopDialogMessage struct {
 	AttachmentIDs []string  `json:"attachment_ids"`
 	LinkedTaskIDs []string  `json:"linked_task_ids"`
 	CorrelationID string    `json:"correlation_id,omitempty"`
+	// Kind различает служебные сообщения: turn — прогресс хода (лента
+	// активности в UI), turn_failed — сбой хода (видимое сообщение).
+	Kind string `json:"kind,omitempty"`
 }
 
 type desktopAgentActivity struct {
