@@ -361,6 +361,7 @@ export const ru = {
   "agents.example1": "Собери выжимку из заметок встречи",
   "agents.example2": "Проверь отчёт и предложи правки",
   "agents.example3": "Сделай план на неделю из моих задач",
+  "agents.searchArtifacts": "Поиск по артефактам…",
   "common.error": "Ошибка",
   "common.copied": "Скопировано",
   "common.copy": "Копировать",

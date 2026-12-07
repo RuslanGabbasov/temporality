@@ -123,20 +123,22 @@ func (d *desktopAPI) registerDesktopAgentRoutes(mux *http.ServeMux, gate *contro
 			return
 		}
 		agentID := req.PathValue("id")
-		// Разговор (семантика веб-чата) в приоритете: история сообщений и ответы
-		// ассистента живут в conversation-движке. Ключи — оба формата потока
-		// диалога (по задаче агента и по агенту).
+		// Разговор (семантика веб-чата) + прежняя история из журнала ранов:
+		// старые беседы не пропадают, новые сообщения и ответы ассистента —
+		// поверх. Ключи разговора — оба формата потока (task:/agent:).
+		var conversation []desktopDialogMessage
 		for _, key := range []string{"task:" + agentID, "agent:" + agentID, agentID} {
 			if messages, found := d.desktopConversationDialog(req.Context(), key); found {
-				writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "messages": messages})
-				return
+				conversation = messages
+				break
 			}
 		}
-		messages, err := d.collectAgentDialog(req.Context(), userID, agentID)
+		legacy, err := d.collectAgentDialog(req.Context(), userID, d.desktopAgentIDFor(req.Context(), agentID))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+		messages := desktopMergeDialogs(conversation, legacy)
 		writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "messages": messages})
 	})
 

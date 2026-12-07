@@ -463,3 +463,54 @@
 .composer__file-input {
   display: none;
 }
+
+/* Автосаггест упоминаний над полем ввода (аналог MentionMenu веба). */
+.composer__input-wrap {
+  position: relative;
+}
+
+.mention-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 4px);
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  z-index: 20;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.mention-option {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mention-option--active {
+  background: var(--color-accent-soft);
+}
+
+.mention-option__sub {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.composer__picker-empty {
+  color: var(--color-text-muted);
+  padding: var(--space-3);
+}

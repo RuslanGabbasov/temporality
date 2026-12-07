@@ -4,12 +4,13 @@
  * в AgentTask, диалог — только представление.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { AgentTask, Artifact, DialogMessage } from "../../api/types";
-import { Badge, Button, EmptyState, Markdown, Modal, Spinner, cx, formatTime } from "../../design";
+import { Badge, Button, EmptyState, Input, Markdown, Modal, Spinner, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
 import { loadArtifacts, loadDialog, sendMessage } from "./api";
+import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import {
@@ -76,6 +77,9 @@ export function DialogWorkspace({
   const [attachOpen, setAttachOpen] = useState(false);
   const [attachChoices, setAttachChoices] = useState<Artifact[]>([]);
   const [attachLoading, setAttachLoading] = useState(false);
+  const [attachQuery, setAttachQuery] = useState("");
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionSuppressed, setMentionSuppressed] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
@@ -85,6 +89,49 @@ export function DialogWorkspace({
   const threadId = selectedTaskId ?? tasks[0]?.id;
   const thread = tasks.find((t) => t.id === threadId);
   const threadMessages = threadId ? messages[threadId] : undefined;
+
+  // Упоминания «@»: автосаггест по задачам и артефактам (аналог MentionMenu веба).
+  const mentionOptions = useMemo<MentionOption[]>(
+    () => [
+      ...tasks.map((task) => ({
+        value: task.id,
+        label: task.title,
+        sub: t("agents.agentRole"),
+        rank: 1,
+      })),
+      ...artifacts.map((artifact) => ({
+        value: artifact.id,
+        label: artifact.title,
+        sub: t("agents.artifacts"),
+        rank: 2,
+      })),
+    ],
+    [tasks, artifacts, t],
+  );
+  const mentionToken = mentionSuppressed ? null : mentionTokenAt(draft);
+  const mentionMatches =
+    mentionToken !== null ? filterMentionOptions(mentionOptions, mentionToken.query).slice(0, 8) : [];
+  const mentionOpen = mentionMatches.length > 0;
+
+  // Выбор артефакта: свежие вперёд, поиск по названию (длинный список
+  // без фильтра нечитаем).
+  const filteredAttachments = useMemo(() => {
+    const needle = attachQuery.trim().toLowerCase();
+    const sorted = [...attachChoices].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return needle === ""
+      ? sorted
+      : sorted.filter(
+          (artifact) =>
+            artifact.title.toLowerCase().includes(needle) || artifact.id.toLowerCase().includes(needle),
+        );
+  }, [attachChoices, attachQuery]);
+
+  function applyMention(option: MentionOption): void {
+    if (mentionToken === null) return;
+    const result = insertMention(draft, mentionToken, option);
+    setDraft(result.text);
+    setMentionSuppressed(true);
+  }
 
   /** Название артефакта по id: из пропсов или из свежего списка выбора. */
   const attachmentTitle = (id: string): string =>
@@ -244,6 +291,10 @@ export function DialogWorkspace({
       flashNotice(t("common.error"));
     }
   }
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [draft]);
 
   async function send(): Promise<void> {
     const text = draft.trim();
@@ -453,18 +504,69 @@ export function DialogWorkspace({
                   }}
                 />
               </div>
-              <textarea
-                className="composer__input"
-                value={draft}
-                placeholder={t("agents.composerPlaceholder")}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void send();
-                  }
-                }}
-              />
+              <div className="composer__input-wrap">
+                {mentionOpen && (
+                  <ul className="mention-menu" role="listbox">
+                    {mentionMatches.map((option, index) => (
+                      <li key={option.value}>
+                        <button
+                          type="button"
+                          className={cx(
+                            "mention-option",
+                            index === mentionIndex && "mention-option--active",
+                          )}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                            applyMention(option);
+                          }}
+                        >
+                          <span className="mention-option__label">{option.label}</span>
+                          {option.sub !== undefined && (
+                            <span className="mention-option__sub">{option.sub}</span>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <textarea
+                  className="composer__input"
+                  value={draft}
+                  placeholder={t("agents.composerPlaceholder")}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    setMentionSuppressed(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (mentionOpen) {
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setMentionIndex((index) => (index + 1) % mentionMatches.length);
+                        return;
+                      }
+                      if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setMentionIndex((index) => (index - 1 + mentionMatches.length) % mentionMatches.length);
+                        return;
+                      }
+                      if (e.key === "Enter" || e.key === "Tab") {
+                        e.preventDefault();
+                        applyMention(mentionMatches[mentionIndex] ?? mentionMatches[0]);
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setMentionSuppressed(true);
+                        return;
+                      }
+                    }
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void send();
+                    }
+                  }}
+                />
+              </div>
               <div className="composer__actions">
                 {notice !== null && <span className="composer__notice">{notice}</span>}
                 <span className="composer__hint">
@@ -489,23 +591,33 @@ export function DialogWorkspace({
               ) : attachChoices.length === 0 ? (
                 <EmptyState title={t("agents.noArtifacts")} description={t("agents.noArtifactsDesc")} />
               ) : (
-                <div className="composer__picker-list">
-                  {attachChoices.map((artifact) => (
-                    <button
-                      key={artifact.id}
-                      type="button"
-                      className="chip chip--link"
-                      onClick={() => {
-                        setDraftAttachments((prev) =>
-                          prev.includes(artifact.id) ? prev : [...prev, artifact.id],
-                        );
-                        setAttachOpen(false);
-                      }}
-                    >
-                      {artifact.title}
-                    </button>
-                  ))}
-                </div>
+                <>
+                  <Input
+                    value={attachQuery}
+                    onValueChange={setAttachQuery}
+                    placeholder={t("agents.searchArtifacts")}
+                  />
+                  <div className="composer__picker-list">
+                    {filteredAttachments.map((artifact) => (
+                      <button
+                        key={artifact.id}
+                        type="button"
+                        className="chip chip--link"
+                        onClick={() => {
+                          setDraftAttachments((prev) =>
+                            prev.includes(artifact.id) ? prev : [...prev, artifact.id],
+                          );
+                          setAttachOpen(false);
+                        }}
+                      >
+                        {artifact.title}
+                      </button>
+                    ))}
+                    {filteredAttachments.length === 0 && (
+                      <p className="composer__picker-empty">{t("agents.noArtifacts")}</p>
+                    )}
+                  </div>
+                </>
               )}
             </Modal>
           </>

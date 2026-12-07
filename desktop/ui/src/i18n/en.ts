@@ -361,6 +361,7 @@ export const en = {
   "agents.example1": "Summarize the meeting notes",
   "agents.example2": "Review the report and suggest edits",
   "agents.example3": "Plan my week from my tasks",
+  "agents.searchArtifacts": "Search artifacts…",
   "common.error": "Error",
   "common.copied": "Copied",
   "common.copy": "Copy",

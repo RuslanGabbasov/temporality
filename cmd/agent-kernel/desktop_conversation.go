@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"strings"
 	"time"
 
@@ -21,7 +22,8 @@ type desktopConversationResolver interface {
 }
 
 // desktopConversationFor находит разговор потока диалога или создаёт новый,
-// привязывая его к потоку через BindConversationSource.
+// привязывая его к потоку через BindConversationSource. Разговор другого
+// пользователя не переиспользуется.
 func (d *desktopAPI) desktopConversationFor(
 	ctx context.Context,
 	userID string,
@@ -34,7 +36,9 @@ func (d *desktopAPI) desktopConversationFor(
 	threadKey := desktopThreadKey(cmd)
 	if resolver, ok := d.conv.(desktopConversationResolver); ok {
 		if conversation, err := resolver.ResolveConversationSource(ctx, "", "desktop", threadKey); err == nil {
-			return conversation, true
+			if conversation.OwnerID == "" || conversation.OwnerID == userID {
+				return conversation, true
+			}
 		}
 	}
 	conversation := &workspace.Conversation{
@@ -119,6 +123,35 @@ func (d *desktopAPI) desktopPostConversationMessage(
 		d.turns.dispatch(conversation, created)
 	}
 	return created, nil
+}
+
+// desktopAgentIDFor резолвит идентификатор потока диалога в агента: задача
+// агента несёт агента в делегировании; неизвестный id возвращается как есть.
+func (d *desktopAPI) desktopAgentIDFor(ctx context.Context, id string) string {
+	if task, err := d.store.GetWorkTask(ctx, id); err == nil && task.Delegation != nil && task.Delegation.AgentID != "" {
+		return task.Delegation.AgentID
+	}
+	return id
+}
+
+// desktopMergeDialogs объединяет историю разговора и прежние сообщения
+// (журнал ранов): дедупликация по id, порядок — по времени.
+func desktopMergeDialogs(conversation, legacy []desktopDialogMessage) []desktopDialogMessage {
+	seen := make(map[string]bool, len(conversation)+len(legacy))
+	out := make([]desktopDialogMessage, 0, len(conversation)+len(legacy))
+	for _, group := range [][]desktopDialogMessage{conversation, legacy} {
+		for _, message := range group {
+			if seen[message.ID] {
+				continue
+			}
+			seen[message.ID] = true
+			out = append(out, message)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
+	return out
 }
 
 // desktopThreadKey — ключ потока диалога для привязки разговора.
