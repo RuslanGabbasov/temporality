@@ -270,22 +270,6 @@ export function CalendarScreen() {
       )}
 
       <div className="cal-body">
-        <aside className="cal-left">
-          <CalendarSourcesList sources={sources} visible={visibleSources} onChange={setVisibleSources} />
-          <section className="cal-panel cal-legend">
-            <h3>{t("calendar.legend")}</h3>
-            <ul className="cal-legend-list">
-              <li><span className="cal-legend-swatch cal-legend-swatch--event" /> {t("calendar.legendEvent")}</li>
-              <li><span className="cal-legend-swatch cal-legend-swatch--block" /> {t("calendar.legendBlock")}</li>
-              <li><span className="cal-legend-swatch cal-legend-swatch--focus" /> {t("calendar.legendFocus")}</li>
-              <li><span className="cal-legend-swatch cal-legend-swatch--conflict" /> {t("calendar.legendConflict")}</li>
-            </ul>
-            <p className="cal-hint">
-              {t("calendar.workTimeHint", { work: formatDuration(workingMinutes()), snap })}
-            </p>
-          </section>
-        </aside>
-
         <div className="cal-main">
           {view === "day" && (
             <DayView
@@ -355,6 +339,19 @@ export function CalendarScreen() {
             onApply={applySuggestion}
             onDismiss={dismissSuggestion}
           />
+          <CalendarSourcesList sources={sources} visible={visibleSources} onChange={setVisibleSources} />
+          <section className="cal-panel cal-legend">
+            <h3>{t("calendar.legend")}</h3>
+            <ul className="cal-legend-list">
+              <li><span className="cal-legend-swatch cal-legend-swatch--event" /> {t("calendar.legendEvent")}</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--block" /> {t("calendar.legendBlock")}</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--focus" /> {t("calendar.legendFocus")}</li>
+              <li><span className="cal-legend-swatch cal-legend-swatch--conflict" /> {t("calendar.legendConflict")}</li>
+            </ul>
+            <p className="cal-hint">
+              {t("calendar.workTimeHint", { work: formatDuration(workingMinutes()), snap })}
+            </p>
+          </section>
         </aside>
       </div>
     </div>
