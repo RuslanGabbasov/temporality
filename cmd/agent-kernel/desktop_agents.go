@@ -125,20 +125,19 @@ func (d *desktopAPI) registerDesktopAgentRoutes(mux *http.ServeMux, gate *contro
 		agentID := req.PathValue("id")
 		// Разговор (семантика веб-чата) + прежняя история из журнала ранов:
 		// старые беседы не пропадают, новые сообщения и ответы ассистента —
-		// поверх. Ключи разговора — оба формата потока (task:/agent:).
-		var conversation []desktopDialogMessage
-		for _, key := range []string{"task:" + agentID, "agent:" + agentID, agentID} {
-			if messages, found := d.desktopConversationDialog(req.Context(), key); found {
-				conversation = messages
-				break
-			}
-		}
+		// поверх. Разговор ищется по ключам потока, id разговора и связи рана.
+		conversation, _ := d.desktopConversationDialog(req.Context(), userID, agentID)
 		legacy, err := d.collectAgentDialog(req.Context(), userID, d.desktopAgentIDFor(req.Context(), agentID))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		messages := desktopMergeDialogs(conversation, legacy)
+		runLegacy, err := d.collectRunDialog(req.Context(), userID, agentID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		messages := desktopMergeDialogs(desktopMergeDialogs(conversation, legacy), runLegacy)
 		writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "messages": messages})
 	})
 
@@ -252,7 +251,105 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 		})
 	}
 
+	// Разговоры без рана (прямые чаты веба и новые диалоги десктопа) —
+	// диалоговые потоки: содержимое читается из разговора целиком.
+	d.appendConversationThreads(ctx, userID, &out, seen)
+
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+	return out, nil
+}
+
+// appendConversationThreads дописывает в список разговоры пользователя,
+// не представленные ранами/делегациями (см. collectAgentTasks).
+func (d *desktopAPI) appendConversationThreads(ctx context.Context, userID string, out *[]desktopAgentTask, seen map[string]bool) {
+	if d.conv == nil {
+		return
+	}
+	lister, ok := d.conv.(interface {
+		ListConversationsByOwner(ctx context.Context, ownerID string, limit int) ([]workspace.Conversation, error)
+	})
+	if !ok {
+		return
+	}
+	conversations, err := lister.ListConversationsByOwner(ctx, userID, desktopRunLimit)
+	if err != nil {
+		return
+	}
+	for _, conversation := range conversations {
+		if !desktopConversationOwnedBy(conversation, userID) {
+			continue
+		}
+		threadID := desktopConversationThreadID(conversation)
+		if seen[threadID] {
+			continue
+		}
+		if links, err := d.conv.ListConversationTasks(ctx, conversation.ID); err == nil && desktopConversationLinked(links, seen) {
+			continue // разговор показан через свой ран/делегацию
+		}
+		seen[threadID] = true
+		title := conversation.Title
+		if title == "" {
+			title = "Диалог"
+		}
+		*out = append(*out, desktopAgentTask{
+			ID:          threadID,
+			AgentID:     conversation.AgentID,
+			Title:       title,
+			Status:      "idle",
+			ArtifactIDs: []string{},
+			CreatedAt:   conversation.CreatedAt,
+			UpdatedAt:   conversation.UpdatedAt,
+		})
+	}
+}
+
+// desktopConversationThreadID — идентификатор потока диалога разговора:
+// ключ привязки desktop-потока (task:/agent:) либо сам id разговора.
+func desktopConversationThreadID(conversation workspace.Conversation) string {
+	var metadata struct {
+		DesktopThread string `json:"desktop_thread"`
+	}
+	_ = json.Unmarshal(conversation.Metadata, &metadata)
+	key := strings.TrimSpace(metadata.DesktopThread)
+	if strings.HasPrefix(key, "task:") || strings.HasPrefix(key, "agent:") {
+		if id := strings.TrimSpace(strings.SplitN(key, ":", 2)[1]); id != "" {
+			return id
+		}
+	}
+	return conversation.ID
+}
+
+// desktopConversationLinked — разговор уже представлен в списке через ран
+// или задачу делегирования из набора seen.
+func desktopConversationLinked(links []workspace.ConversationTask, seen map[string]bool) bool {
+	for _, link := range links {
+		if seen[link.RunID] || seen[link.TaskID] {
+			return true
+		}
+	}
+	return false
+}
+
+// collectRunDialog — журнал самого рана (заметки пользователя и ответы
+// агента до conversation-движка): для потоков-ранов их история живёт в
+// событиях журнала наблюдений.
+func (d *desktopAPI) collectRunDialog(ctx context.Context, userID, threadID string) ([]desktopDialogMessage, error) {
+	run, ok := d.desktopFindRun(ctx, userID, "", threadID)
+	if !ok {
+		return []desktopDialogMessage{}, nil
+	}
+	events := d.desktopJournalEvents(ctx, url.Values{
+		"run":   {desktopRunIDOf(run)},
+		"types": {strings.Join(desktopDialogEventTypes, ",")},
+		"limit": {"200"},
+		"order": {"asc"},
+	})
+	out := []desktopDialogMessage{}
+	for _, ev := range events {
+		if message, ok := desktopDialogMessageFrom(ev); ok {
+			out = append(out, message)
+		}
+	}
 	return out, nil
 }
 

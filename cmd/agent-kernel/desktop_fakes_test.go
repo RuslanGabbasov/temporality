@@ -652,6 +652,13 @@ type desktopTestServer struct {
 
 func newDesktopTestServer(t *testing.T, store *desktopTestStore, journalURL string) *desktopTestServer {
 	t.Helper()
+	return newDesktopTestServerWith(t, store, journalURL, nil)
+}
+
+// newDesktopTestServerWith — сервер с опциональной conversation-поверхностью
+// (d.conv): тесты диалогов и разговоров.
+func newDesktopTestServerWith(t *testing.T, store *desktopTestStore, journalURL string, conv conversationStore) *desktopTestServer {
+	t.Helper()
 	gate, err := controlplane.NewGate("readertoken:reader:reader:*\nalicetoken:alice:operator:*\nbobtoken:bob:writer:*")
 	require.NoError(t, err)
 	outbox := &desktopTestOutbox{}
@@ -660,6 +667,7 @@ func newDesktopTestServer(t *testing.T, store *desktopTestStore, journalURL stri
 		events:     outbox,
 		log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		journalURL: journalURL,
+		conv:       conv,
 	}
 	d.nodes.init()
 	mux := http.NewServeMux()

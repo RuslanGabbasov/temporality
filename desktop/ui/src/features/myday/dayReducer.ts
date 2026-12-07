@@ -16,6 +16,7 @@ export type DayAction =
   | { type: "add_optimistic"; task: Task }
   | { type: "confirm_add"; tempId: string; task: Task }
   | { type: "fail_add"; tempId: string }
+  | { type: "update"; task: Task }
   | { type: "toggle_complete"; taskId: string; completed: boolean; at: string };
 
 export const initialDayState: DayState = { tasks: [], pendingIds: [] };
@@ -56,6 +57,8 @@ export function dayReducer(state: DayState, action: DayAction): DayState {
         tasks: state.tasks.filter((t) => t.id !== action.tempId),
         pendingIds: state.pendingIds.filter((id) => id !== action.tempId),
       };
+    case "update":
+      return { ...state, tasks: upsert(state.tasks, action.task) };
     case "toggle_complete":
       return {
         ...state,

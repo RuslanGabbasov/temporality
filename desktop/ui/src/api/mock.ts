@@ -635,6 +635,9 @@ export class MockDesktopClient implements DesktopClient {
           priority?: string;
           due_at?: string;
           scheduled_at?: string;
+          estimate_minutes?: number;
+          clear_due_at?: boolean;
+          clear_scheduled_at?: boolean;
         };
         this.tasks = this.tasks.map((t) =>
           t.id === cmdArgs.task_id
@@ -643,8 +646,11 @@ export class MockDesktopClient implements DesktopClient {
                 title: cmdArgs.title ?? t.title,
                 status: (cmdArgs.status as Task["status"]) ?? t.status,
                 priority: (cmdArgs.priority as Task["priority"]) ?? t.priority,
-                due_at: cmdArgs.due_at ?? t.due_at,
-                scheduled_at: cmdArgs.scheduled_at ?? t.scheduled_at,
+                due_at: cmdArgs.clear_due_at ? undefined : (cmdArgs.due_at ?? t.due_at),
+                scheduled_at: cmdArgs.clear_scheduled_at
+                  ? undefined
+                  : (cmdArgs.scheduled_at ?? t.scheduled_at),
+                estimate_minutes: cmdArgs.estimate_minutes ?? t.estimate_minutes,
                 completed_at:
                   cmdArgs.status === "completed" ? now() : cmdArgs.status ? undefined : t.completed_at,
                 updated_at: now(),

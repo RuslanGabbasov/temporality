@@ -254,6 +254,35 @@ func (s *Store) GetConversation(ctx context.Context, id string) (Conversation, e
 	return c, err
 }
 
+// ListConversationsByOwner returns a user's conversations, most recently
+// updated first. The desktop thread list uses it to show chats that have no
+// run behind them (direct web and desktop conversations).
+func (s *Store) ListConversationsByOwner(ctx context.Context, ownerID string, limit int) ([]Conversation, error) {
+	if strings.TrimSpace(ownerID) == "" {
+		return nil, errors.New("owner id is required")
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+conversationColumns+` FROM conversation WHERE owner_id=$1
+		 ORDER BY updated_at DESC, id DESC LIMIT $2`, ownerID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Conversation{}
+	for rows.Next() {
+		var c Conversation
+		if err := rows.Scan(&c.ID, &c.OrganizationID, &c.OwnerID, &c.AgentID, &c.Status, &c.Title,
+			&c.LastMessageSequence, &c.ContextVersion, &c.Metadata, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // BindConversationSource associates a stable transport chat/room with a
 // conversation. A transport identity cannot silently be rebound to another
 // conversation; callers must explicitly migrate the mapping if needed.

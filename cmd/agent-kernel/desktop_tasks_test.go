@@ -307,6 +307,16 @@ func TestDesktopTaskUpdate(t *testing.T) {
 	require.NotNil(t, stored.EstimatedMinutes)
 	require.Equal(t, 15, *stored.EstimatedMinutes)
 
+	// clear_* drops the dates again; a PATCH that does not speak about them keeps them.
+	status, body = workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+id,
+		`{"clear_due_at":true,"clear_scheduled_at":true}`)
+	require.Equal(t, 200, status, body)
+	stored, err = store.GetWorkTask(context.Background(), id)
+	require.NoError(t, err)
+	require.Nil(t, stored.Deadline)
+	require.Nil(t, stored.ScheduledStart)
+	require.Equal(t, "none", stored.DeadlineType)
+
 	// validation: empty title, unknown status/priority, bad version.
 	status, _ = workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+id, `{"title":"  "}`)
 	require.Equal(t, 422, status)

@@ -6,6 +6,7 @@
 
 import { getDesktopClient, isMockMode } from "../../api/client";
 import type {
+  Agent,
   AgentActivity,
   AgentTask,
   Artifact,
@@ -32,6 +33,15 @@ export async function loadDialog(agentTaskId: string): Promise<DialogMessage[]> 
 
 export async function loadActivity(): Promise<AgentActivity[]> {
   return (await getDesktopClient().invoke<AgentActivity[]>("list_agent_activity")) ?? [];
+}
+
+/** Каталог агентов: выбор собеседника нового диалога. */
+export async function loadAgents(): Promise<Agent[]> {
+  try {
+    return (await getDesktopClient().invoke<Agent[]>("list_agents")) ?? [];
+  } catch {
+    return [];
+  }
 }
 
 /** Список артефактов; демо-фикстуры — только в mock-режиме разработки. */

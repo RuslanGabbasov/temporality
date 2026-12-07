@@ -361,8 +361,7 @@ func (d *desktopAPI) delegateDesktopTask(ctx context.Context, userID, taskID str
 // ---- request shaping ----
 
 // desktopUpdateInput translates the desktop update command onto the workOS
-// task input. nil keeps a field untouched — the command model has no way to
-// clear due_at/scheduled_at, so a clearing PATCH is not expressible.
+// task input. nil keeps a field untouched; clear_* explicitly drop a date.
 func desktopUpdateInput(cmd *desktopUpdateTaskCommand) (*workTaskInput, error) {
 	in := &workTaskInput{}
 	if cmd.Title != "" {
@@ -397,6 +396,14 @@ func desktopUpdateInput(cmd *desktopUpdateTaskCommand) (*workTaskInput, error) {
 	}
 	if cmd.EstimateMinutes != nil {
 		in.EstimatedMinutes = cmd.EstimateMinutes
+	}
+	if cmd.ClearDueAt {
+		empty := ""
+		in.Deadline = &empty
+	}
+	if cmd.ClearScheduledAt {
+		empty := ""
+		in.ScheduledStart = &empty
 	}
 	return in, nil
 }

@@ -97,6 +97,14 @@ pub struct UpdateTaskCommand {
     pub due_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_at: Option<DateTime<Utc>>,
+    /// Оценка времени в минутах.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_minutes: Option<u32>,
+    /// Явная очистка дат: команда без флагов поля не трогает.
+    #[serde(default)]
+    pub clear_due_at: bool,
+    #[serde(default)]
+    pub clear_scheduled_at: bool,
     /// Версия для оптимистической блокировки при offline-очереди (§16.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_version: Option<u64>,

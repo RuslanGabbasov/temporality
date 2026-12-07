@@ -206,6 +206,9 @@ async fn client_full_cycle_against_mock_server() {
             priority: None,
             due_at: None,
             scheduled_at: None,
+            estimate_minutes: None,
+            clear_due_at: false,
+            clear_scheduled_at: false,
             expected_version: Some(999),
         })
         .await

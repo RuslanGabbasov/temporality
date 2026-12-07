@@ -6,8 +6,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { AgentTask, Artifact, DialogMessage } from "../../api/types";
-import { Badge, Button, EmptyState, Markdown, cx, formatTime } from "../../design";
+import type { Agent, AgentTask, Artifact, DialogMessage } from "../../api/types";
+import { Badge, Button, EmptyState, Markdown, Select, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
 import { loadDialog, sendMessage } from "./api";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
@@ -57,17 +57,27 @@ const EXAMPLE_KEYS: MessageKey[] = ["agents.example1", "agents.example2", "agent
 export interface DialogWorkspaceProps {
   tasks: AgentTask[];
   artifacts: Artifact[];
+  /** Каталог агентов: выбор собеседника нового диалога. */
+  agents: Agent[];
+  /** Черновые потоки «Новый диалог» (ещё без разговора на сервере). */
+  draftIds: string[];
   selectedTaskId?: string;
   onSelectTask: (id: string) => void;
   onOpenArtifact: (id: string) => void;
+  onNewDialog: () => void;
+  onDraftAgent: (id: string, agentId: string) => void;
 }
 
 export function DialogWorkspace({
   tasks,
   artifacts,
+  agents,
+  draftIds,
   selectedTaskId,
   onSelectTask,
   onOpenArtifact,
+  onNewDialog,
+  onDraftAgent,
 }: DialogWorkspaceProps) {
   const { t } = useLocale();
   const [messages, setMessages] = useState<Record<string, DialogMessage[]>>({});
@@ -85,6 +95,7 @@ export function DialogWorkspace({
   const threadId = selectedTaskId ?? tasks[0]?.id;
   const thread = tasks.find((t) => t.id === threadId);
   const threadMessages = threadId ? messages[threadId] : undefined;
+  const isDraft = threadId !== undefined && draftIds.includes(threadId);
 
   // Упоминания «@»: автосаггест по задачам и артефактам (аналог MentionMenu веба).
   const mentionOptions = useMemo<MentionOption[]>(
@@ -306,6 +317,9 @@ export function DialogWorkspace({
       <aside className="thread-list">
         <div className="thread-list__header">
           <span>{t("agents.dialogsAndTasks")}</span>
+          <Button size="sm" variant="secondary" onClick={onNewDialog}>
+            {t("agents.newDialog")}
+          </Button>
           {busyCount > 0 && (
             <Badge tone="accent" dot title={t("agents.parallelOps")}>
               {t("agents.activeBadge", { count: busyCount })}
@@ -532,6 +546,15 @@ export function DialogWorkspace({
               </div>
               <div className="composer__actions">
                 {notice !== null && <span className="composer__notice">{notice}</span>}
+                {isDraft && (
+                  <Select
+                    className="composer__agent"
+                    label={t("agents.dialogAgent")}
+                    value={thread?.agent_id ?? ""}
+                    options={agents.map((agent) => ({ value: agent.id, label: agent.name }))}
+                    onValueChange={(agentId) => threadId && onDraftAgent(threadId, agentId)}
+                  />
+                )}
                 <span className="composer__hint">
                   {busyCount > 0
                     ? t("agents.generatingHint", { count: busyCount })

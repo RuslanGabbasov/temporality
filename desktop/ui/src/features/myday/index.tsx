@@ -16,6 +16,7 @@ import type {
   Project,
   Task,
   TimeBlock,
+  UpdateTaskCommand,
 } from "../../api/types";
 import { getDesktopClient } from "../../api/client";
 import {
@@ -51,6 +52,7 @@ import { suggestionFingerprint, suggestionsReducer, initialSuggestionsState } fr
 import { QuickAdd } from "./QuickAdd";
 import { DayTimeline } from "./DayTimeline";
 import { Recommendations } from "./Recommendations";
+import { TaskEditModal } from "./TaskEditModal";
 import "./myday.css";
 
 export interface MyDayScreenProps {
@@ -70,15 +72,31 @@ const PRIORITY_TONE: Record<Task["priority"], "danger" | "warning" | "neutral" |
 const TASK_ROW_HEIGHT = 64;
 const TASK_LIST_HEIGHT = 420;
 
-function TaskRow({ task, projects }: { task: Task; projects: Project[] }) {
+function TaskRow({
+  task,
+  projects,
+  onToggle,
+}: {
+  task: Task;
+  projects: Project[];
+  onToggle: (task: Task) => void;
+}) {
   const { t } = useLocale();
   const project = projects.find((p) => p.id === task.project_id);
   const completed = task.status === "completed";
   return (
     <div className="task-row">
-      <span className={`task-check${completed ? " task-check--on" : ""}`} aria-hidden="true">
+      <button
+        type="button"
+        className={`task-check${completed ? " task-check--on" : ""}`}
+        aria-label={completed ? t("myday.markActive") : t("myday.markComplete")}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggle(task);
+        }}
+      >
         {completed ? "✓" : ""}
-      </span>
+      </button>
       <div className="task-main">
         <div className={`task-title${completed ? " task-title--done" : ""}`} title={task.title}>
           {task.title}
@@ -141,6 +159,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
   const [delegatedIds, setDelegatedIds] = useState<Set<string>>(() => new Set());
   const [agentChoices, setAgentChoices] = useState<Record<string, string>>({});
   const [actionStatus, setActionStatus] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Task | null>(null);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -233,6 +252,21 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
     [client],
   );
 
+  // Сохранение правок из модалки: изменённые поля уходят одним PATCH.
+  const saveTask = useCallback(
+    (cmd: UpdateTaskCommand) => {
+      void client
+        .invoke<Task>("update_task", { cmd })
+        .then((updated) => {
+          dayDispatch({ type: "update", task: updated });
+        })
+        .catch(() => {
+          setActionStatus(t("myday.saveFailed"));
+        });
+    },
+    [client, t],
+  );
+
   const resolveSuggestion = useCallback(
     (card: SupervisorCard, action: "accept" | "snooze" | "suppress") => {
       const id = card.suggestion.id;
@@ -276,7 +310,13 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
     (r) => r.state === "pending" || r.state === "deferred",
   ).length;
 
-  const renderTask = (task: Task) => <TaskRow task={task} projects={projects} />;
+  const renderTask = (task: Task) => (
+    <TaskRow
+      task={task}
+      projects={projects}
+      onToggle={(target) => toggleComplete(target, target.status !== "completed")}
+    />
+  );
 
   return (
     <div className="screen myday">
@@ -340,7 +380,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                 height={Math.min(TASK_LIST_HEIGHT, obligations.length * TASK_ROW_HEIGHT)}
                 getKey={(task) => task.id}
                 renderItem={renderTask}
-                onActivate={(task) => toggleComplete(task, task.status !== "completed")}
+                onActivate={setEditing}
                 ariaLabel={t("myday.todayObligations")}
               />
             )}
@@ -353,7 +393,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                   height={Math.min(TASK_LIST_HEIGHT, groups.upcoming.length * TASK_ROW_HEIGHT)}
                   getKey={(task) => task.id}
                   renderItem={renderTask}
-                  onActivate={(task) => toggleComplete(task, task.status !== "completed")}
+                  onActivate={setEditing}
                   ariaLabel={t("myday.upcoming")}
                 />
               </details>
@@ -499,13 +539,15 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
                 height={Math.min(TASK_LIST_HEIGHT, groups.completed.length * TASK_ROW_HEIGHT)}
                 getKey={(task) => task.id}
                 renderItem={renderTask}
-                onActivate={(task) => toggleComplete(task, false)}
+                onActivate={setEditing}
                 ariaLabel={t("myday.completedTasks")}
               />
             )}
           </section>
         </div>
       </div>
+
+      <TaskEditModal task={editing} onClose={() => setEditing(null)} onSave={saveTask} />
     </div>
   );
 }

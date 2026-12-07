@@ -3,9 +3,10 @@
  * Экран объединяет постановку задач, наблюдение за выполнением и результаты.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type {
+  Agent,
   AgentActivity,
   AgentTask,
   Artifact,
@@ -17,7 +18,7 @@ import { AgentActivityPanel } from "./AgentActivityPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { DialogWorkspace } from "./DialogWorkspace";
-import { applyReview, loadActivity, loadAgentTasks, loadArtifacts, reviewArtifact } from "./api";
+import { applyReview, loadActivity, loadAgentTasks, loadAgents, loadArtifacts, reviewArtifact } from "./api";
 import "./agents.css";
 
 type AgentsTab = "dialog" | "activity" | "artifacts";
@@ -28,6 +29,8 @@ export function AgentsScreen() {
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [activity, setActivity] = useState<AgentActivity[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [drafts, setDrafts] = useState<AgentTask[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>();
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | undefined>();
   const [previewArtifactId, setPreviewArtifactId] = useState<string | undefined>();
@@ -36,12 +39,13 @@ export function AgentsScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([loadAgentTasks(), loadActivity(), loadArtifacts()])
-      .then(([loadedTasks, loadedActivity, loadedArtifacts]) => {
+    Promise.all([loadAgentTasks(), loadActivity(), loadArtifacts(), loadAgents()])
+      .then(([loadedTasks, loadedActivity, loadedArtifacts, loadedAgents]) => {
         if (cancelled) return;
         setTasks(loadedTasks);
         setActivity(loadedActivity);
         setArtifacts(loadedArtifacts);
+        setAgents(loadedAgents);
         setSelectedTaskId((prev) => prev ?? loadedTasks[0]?.id);
         setLoading(false);
       })
@@ -73,6 +77,35 @@ export function AgentsScreen() {
   const openArtifact = useCallback((id: string) => {
     setPreviewArtifactId(id);
   }, []);
+
+  // Новый диалог: черновой поток до первого сообщения; после отправки сервер
+  // создаёт разговор с тем же ключом, поток остаётся на месте без скачков.
+  const handleNewDialog = useCallback(() => {
+    const id = `dialog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const at = new Date().toISOString();
+    setDrafts((prev) => [
+      {
+        id,
+        agent_id: agents[0]?.id ?? "",
+        title: t("agents.newDialog"),
+        status: "idle",
+        artifact_ids: [],
+        created_at: at,
+        updated_at: at,
+      },
+      ...prev,
+    ]);
+    setSelectedTaskId(id);
+  }, [agents, t]);
+
+  const handleDraftAgent = useCallback((id: string, agentId: string) => {
+    setDrafts((prev) => prev.map((draft) => (draft.id === id ? { ...draft, agent_id: agentId } : draft)));
+  }, []);
+
+  const allTasks = useMemo(() => {
+    const draftIds = new Set(drafts.map((draft) => draft.id));
+    return [...drafts, ...tasks.filter((task) => !draftIds.has(task.id))];
+  }, [drafts, tasks]);
 
   // Артефакт для предпросмотра: из списка; если чип ссылается на ещё не
   // попавший в список артефакт — минимальная заглушка, контент придёт по id.
@@ -115,11 +148,15 @@ export function AgentsScreen() {
               />
             ) : (
               <DialogWorkspace
-                tasks={tasks}
+                tasks={allTasks}
                 artifacts={artifacts}
+                agents={agents}
+                draftIds={drafts.map((draft) => draft.id)}
                 selectedTaskId={selectedTaskId}
                 onSelectTask={setSelectedTaskId}
                 onOpenArtifact={openArtifact}
+                onNewDialog={handleNewDialog}
+                onDraftAgent={handleDraftAgent}
               />
             )}
           </TabPanel>

@@ -21,6 +21,53 @@ type desktopConversationResolver interface {
 	ResolveConversationSource(ctx context.Context, organizationID, source, sourceConversationID string) (workspace.Conversation, error)
 }
 
+// desktopThreadResolver — поверхность поиска разговора диалогового потока:
+// привязка источника, разговор по id, связь рана с разговором.
+type desktopThreadResolver interface {
+	desktopConversationResolver
+	GetConversation(ctx context.Context, id string) (workspace.Conversation, error)
+	FindConversationTaskByRunID(ctx context.Context, runID string) (workspace.ConversationTask, error)
+}
+
+// desktopConversationOwnedBy — разговор либо без владельца (системный),
+// либо принадлежит пользователю; чужие разговоры не используются.
+func desktopConversationOwnedBy(conversation workspace.Conversation, userID string) bool {
+	return conversation.OwnerID == "" || conversation.OwnerID == userID
+}
+
+// desktopThreadConversation находит разговор диалогового потока: привязанные
+// ключи (desktop), сам разговор по id (прямые чаты веба), разговор рана
+// (веб-запуски через ConversationTask). found=false — разговора нет.
+func (d *desktopAPI) desktopThreadConversation(ctx context.Context, userID, threadID string) (workspace.Conversation, bool) {
+	resolver, ok := d.conv.(desktopThreadResolver)
+	if !ok {
+		return workspace.Conversation{}, false
+	}
+	for _, key := range desktopThreadKeys(threadID) {
+		if conversation, err := resolver.ResolveConversationSource(ctx, "", "desktop", key); err == nil && desktopConversationOwnedBy(conversation, userID) {
+			return conversation, true
+		}
+	}
+	if conversation, err := resolver.GetConversation(ctx, threadID); err == nil && desktopConversationOwnedBy(conversation, userID) {
+		return conversation, true
+	}
+	if link, err := resolver.FindConversationTaskByRunID(ctx, threadID); err == nil && link.ConversationID != "" {
+		if conversation, err := resolver.GetConversation(ctx, link.ConversationID); err == nil && desktopConversationOwnedBy(conversation, userID) {
+			return conversation, true
+		}
+	}
+	return workspace.Conversation{}, false
+}
+
+// desktopThreadKeys — ключи привязки потока диалога (в порядке приоритета).
+func desktopThreadKeys(threadID string) []string {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" {
+		return []string{"adhoc"}
+	}
+	return []string{"task:" + threadID, "agent:" + threadID, threadID}
+}
+
 // desktopConversationFor находит разговор потока диалога или создаёт новый,
 // привязывая его к потоку через BindConversationSource. Разговор другого
 // пользователя не переиспользуется.
@@ -33,14 +80,10 @@ func (d *desktopAPI) desktopConversationFor(
 	if d.conv == nil {
 		return workspace.Conversation{}, false
 	}
-	threadKey := desktopThreadKey(cmd)
-	if resolver, ok := d.conv.(desktopConversationResolver); ok {
-		if conversation, err := resolver.ResolveConversationSource(ctx, "", "desktop", threadKey); err == nil {
-			if conversation.OwnerID == "" || conversation.OwnerID == userID {
-				return conversation, true
-			}
-		}
+	if conversation, ok := d.desktopThreadConversation(ctx, userID, desktopCommandThreadID(cmd)); ok {
+		return conversation, true
 	}
+	threadKey := desktopThreadKey(cmd)
 	conversation := &workspace.Conversation{
 		ID:       "conv-" + shortID(),
 		OwnerID:  userID,
@@ -57,16 +100,9 @@ func (d *desktopAPI) desktopConversationFor(
 
 // desktopConversationDialog отдаёт историю разговора потока диалога
 // (found=false — разговора для ключа нет).
-func (d *desktopAPI) desktopConversationDialog(ctx context.Context, threadKey string) ([]desktopDialogMessage, bool) {
-	if d.conv == nil {
-		return nil, false
-	}
-	resolver, ok := d.conv.(desktopConversationResolver)
-	if !ok {
-		return nil, false
-	}
-	conversation, err := resolver.ResolveConversationSource(ctx, "", "desktop", threadKey)
-	if err != nil {
+func (d *desktopAPI) desktopConversationDialog(ctx context.Context, userID, threadID string) ([]desktopDialogMessage, bool) {
+	conversation, found := d.desktopThreadConversation(ctx, userID, threadID)
+	if !found {
 		return nil, false
 	}
 	history, err := d.conv.ListConversationMessages(ctx, conversation.ID, 0, 200)
@@ -163,6 +199,14 @@ func desktopThreadKey(cmd desktopSendMessageCommand) string {
 		return "agent:" + id
 	}
 	return "adhoc"
+}
+
+// desktopCommandThreadID — идентификатор потока диалога команды.
+func desktopCommandThreadID(cmd desktopSendMessageCommand) string {
+	if id := strings.TrimSpace(cmd.AgentTaskID); id != "" {
+		return id
+	}
+	return strings.TrimSpace(cmd.AgentID)
 }
 
 func desktopThreadMetadata(threadKey string) json.RawMessage {

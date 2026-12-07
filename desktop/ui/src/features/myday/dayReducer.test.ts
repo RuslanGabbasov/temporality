@@ -80,4 +80,18 @@ describe("dayReducer", () => {
     expect(state.tasks[0].status).toBe("planned");
     expect(state.tasks[0].completed_at).toBeUndefined();
   });
+
+  it("applies edits from the task editor in place", () => {
+    let state = dayReducer(initialDayState, {
+      type: "load",
+      tasks: [task({ id: "t1" }), task({ id: "t2" })],
+    });
+    state = dayReducer(state, {
+      type: "update",
+      task: task({ id: "t1", title: "Новое имя", priority: "high", status: "planned" }),
+    });
+    expect(state.tasks.map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(state.tasks[0].title).toBe("Новое имя");
+    expect(state.tasks[0].priority).toBe("high");
+  });
 });

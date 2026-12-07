@@ -188,6 +188,15 @@ async fn update_task_local(cmd: UpdateTaskCommand) -> Result<Task, String> {
     if cmd.scheduled_at.is_some() {
         record.task.scheduled_at = cmd.scheduled_at;
     }
+    if cmd.estimate_minutes.is_some() {
+        record.task.estimate_minutes = cmd.estimate_minutes;
+    }
+    if cmd.clear_due_at {
+        record.task.due_at = None;
+    }
+    if cmd.clear_scheduled_at {
+        record.task.scheduled_at = None;
+    }
     record.task.updated_at = Utc::now();
     record.version += 1;
     Ok(record.task.clone())
@@ -395,6 +404,9 @@ mod tests {
             priority: Some("critical".into()),
             due_at: None,
             scheduled_at: None,
+            estimate_minutes: None,
+            clear_due_at: false,
+            clear_scheduled_at: false,
             expected_version: Some(1),
         };
         let updated = update_task_via(&app_state(), command.clone()).await.unwrap();

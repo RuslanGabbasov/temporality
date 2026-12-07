@@ -522,7 +522,10 @@ type desktopUpdateTaskCommand struct {
 	DueAt           *time.Time `json:"due_at,omitempty"`
 	ScheduledAt     *time.Time `json:"scheduled_at,omitempty"`
 	EstimateMinutes *int       `json:"estimate_minutes,omitempty"`
-	ExpectedVersion *int64     `json:"expected_version,omitempty"`
+	// Clear* — явная очистка дат: команда без этих флагов поля не трогает.
+	ClearDueAt       bool   `json:"clear_due_at,omitempty"`
+	ClearScheduledAt bool   `json:"clear_scheduled_at,omitempty"`
+	ExpectedVersion  *int64 `json:"expected_version,omitempty"`
 }
 
 type desktopDelegateTaskCommand struct {

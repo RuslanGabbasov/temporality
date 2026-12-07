@@ -774,6 +774,10 @@ export interface UpdateTaskCommand {
   priority?: string;
   due_at?: string;
   scheduled_at?: string;
+  estimate_minutes?: number;
+  /** Явная очистка даты (поле не трогается без флага). */
+  clear_due_at?: boolean;
+  clear_scheduled_at?: boolean;
   expected_version?: number;
 }
 

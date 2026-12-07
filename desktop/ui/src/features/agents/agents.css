@@ -241,6 +241,20 @@
   font-size: var(--text-sm);
 }
 
+/* Выбор агента нового диалога — компактный, в ряд с подсказкой. */
+.composer__agent {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 220px;
+}
+
+.composer__agent .field-label {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
 .composer__picker summary {
   cursor: pointer;
   color: var(--color-accent);
