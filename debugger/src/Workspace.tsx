@@ -1013,6 +1013,17 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     return () => window.clearInterval(timer)
   }, [hasLiveDirectTurn])
 
+  // Ран, запущенный лидом посреди direct-хода (start_background_task), обязан
+  // появиться сразу: пузырь рана и чипы задач монтируются из convTasks, а тот
+  // обновлялся только при смене беседы — ран «не появлялся в интерфейсе» до
+  // переключения вкладок или F5. Пока ход жив — поллим задачи беседы.
+  useEffect(() => {
+    if (!activeConvId || !hasLiveDirectTurn) return
+    refreshConvTasks(activeConvId)
+    const timer = window.setInterval(() => refreshConvTasks(activeConvId), 5000)
+    return () => window.clearInterval(timer)
+  }, [activeConvId, hasLiveDirectTurn, refreshConvTasks])
+
   useEffect(() => {
     if (!activeConvId || loading) return
     let cursor = conversationMessageCursors.current.get(activeConvId)
@@ -1040,6 +1051,9 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           const messages = recoverDirectAnswers(c.messages, durable, messageCursor.parentSourceIDs)
           return messages === c.messages ? c : { ...c, messages }
         }))
+        // Чужой ответ (другое устройство, пропущенный ход) мог нести запущенный
+        // ран — задачи беседы (чипы + пузыри) догоняем сразу.
+        refreshConvTasks(activeConvId)
       } catch { /* Keep the local transcript while the server is unavailable. */ }
       finally { refreshing = false }
     }
@@ -1051,7 +1065,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [activeConvId, loading])
+  }, [activeConvId, loading, refreshConvTasks]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Наблюдение одного direct-хода: SSE-стрим токенов для картинки (ответ и
   // reasoning попадают в бабл СтРИМом) и durable-поллинг как терминатор.
@@ -1164,6 +1178,9 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                 return { ...c, messages }
               }))
               opts.onAnswered?.()
+              // Ответ мог включать запущенные лидом раны (start_background_task):
+              // чипы задач и пузыри ранов догоняем сразу, без смены беседы.
+              refreshConvTasks(opts.convId)
               directTurnStreams.current.delete(key)
               es?.close()
               return
@@ -2857,6 +2874,9 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             // Транскрипт догоняет дебаунс-пушем (2 с) — ручной PUT с
             // устаревшим снапшотом делал то же самое, но грязнее.
             clearSendErrors(conv.id)
+            // Ответ мог включать запущенные лидом раны (start_background_task):
+            // чипы задач и пузыри ранов — сразу, не при смене беседы.
+            refreshConvTasks(conv.id)
             directAssistantID = null
             return
           }
