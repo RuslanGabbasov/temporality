@@ -33,7 +33,11 @@
   "bundle": {
     "active": true,
     "targets": ["app", "dmg"],
-    "icon": ["icons/icon.png"],
+    "icon": [
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
     "category": "Productivity",
     "shortDescription": "Personal & Agentic Operating Environment",
     "longDescription": "Temporality Desktop — персональная рабочая среда управления временем, обязательствами и агентами."
