@@ -3,6 +3,7 @@ import { Button, Heading, InlineNotification, NumberInput, Stack, Tag, TextInput
 import { Add, Renew } from '@carbon/icons-react'
 import AppModal from './Modal'
 import {
+  ApiError,
   workspaceApi,
   type BackupFile,
   type BackupSchedule,
@@ -15,6 +16,16 @@ import { useT } from './i18n'
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : 'Request failed'
+}
+
+// 502/503/504 and network refusals are the kernel-down story: the global
+// «kernel is restarting» overlay explains them. A redundant inline "HTTP 503"
+// here is just noise and reads like the backup itself broke, so these are not
+// surfaced as the page's own error — real backup failures (4xx/5xx with a
+// message) still are.
+function isTransport(f: unknown): boolean {
+  if (f instanceof ApiError) return f.status === 502 || f.status === 503 || f.status === 504
+  return true // non-ApiError: fetch/network failure
 }
 
 // mm:ss (or h:mm:ss) for the elapsed / ETA readout — a backup that «takes till
@@ -106,6 +117,12 @@ export default function Backup() {
   const [schedBusy, setSchedBusy] = useState(false)
   const [schedSaved, setSchedSaved] = useState(false)
 
+  // Real backup failures show inline; transport failures (kernel restarting)
+  // are the overlay's story and must not paint a stale banner here.
+  const report = useCallback((f: unknown) => {
+    if (!isTransport(f)) setError(message(f))
+  }, [])
+
   useEffect(() => {
     let alive = true
     void whoami().then((w) => {
@@ -117,18 +134,19 @@ export default function Backup() {
   }, [])
 
   const loadSize = useCallback(async () => {
-    try { setSize(await workspaceApi.backupSize()) } catch (f) { setError(message(f)) }
-  }, [])
+    try { setSize(await workspaceApi.backupSize()); setError('') } catch (f) { report(f) }
+  }, [report])
   const loadList = useCallback(async () => {
-    try { setSummary(await workspaceApi.backupList()) } catch (f) { setError(message(f)) }
-  }, [])
+    try { setSummary(await workspaceApi.backupList()); setError('') } catch (f) { report(f) }
+  }, [report])
   const loadSchedule = useCallback(async () => {
     try {
       const s = await workspaceApi.getBackupSchedule()
       setSched(s)
       setSchedDraft({ enabled: s.enabled, time: s.time || '03:00', retention: String(s.retention) })
-    } catch (f) { setError(message(f)) }
-  }, [])
+      setError('')
+    } catch (f) { report(f) }
+  }, [report])
 
   useEffect(() => {
     if (!canAdmin) return
@@ -151,7 +169,7 @@ export default function Backup() {
     try {
       await workspaceApi.startBackup()
       await loadList()
-    } catch (f) { setError(message(f)) }
+    } catch (f) { report(f) }
     finally { setBusy(false) }
   }
 
@@ -164,7 +182,7 @@ export default function Backup() {
       setRestoreTarget(null)
       setConfirmText('')
       await loadList()
-    } catch (f) { setError(message(f)) }
+    } catch (f) { report(f) }
     finally { setBusy(false) }
   }
 
@@ -180,7 +198,7 @@ export default function Backup() {
       })
       setSched(s)
       setSchedSaved(true)
-    } catch (f) { setError(message(f)) }
+    } catch (f) { report(f) }
     finally { setSchedBusy(false) }
   }
 
@@ -194,7 +212,7 @@ export default function Backup() {
       link.download = `${id}.tar.gz`
       link.click()
       URL.revokeObjectURL(url)
-    } catch (f) { setError(message(f)) }
+    } catch (f) { report(f) }
   }
 
   if (checked && !canAdmin) {
@@ -233,6 +251,7 @@ export default function Backup() {
                 <div style={{ fontSize: '1.25rem', fontWeight: 600 }}>{size.relations}</div>
               </div>
             </div>
+            <p style={{ fontSize: '0.72rem', color: 'var(--tm-text-3)', margin: '0.75rem 0 0' }}>{t('backup.size_hint')}</p>
             {size.top.length > 0 && (
               <div style={{ marginTop: '1rem' }}>
                 <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--tm-text-3)', marginBottom: '0.35rem' }}>{t('backup.top_tables')}</div>
@@ -251,7 +270,7 @@ export default function Backup() {
           <Button renderIcon={Add} disabled={busy || !!active} onClick={() => void run()}>
             {active ? t('backup.running') : t('backup.run')}
           </Button>
-          <Button kind="ghost" renderIcon={Renew} disabled={busy} onClick={() => { void loadSize(); void loadList() }}>{t('backup.refresh')}</Button>
+          <Button kind="ghost" renderIcon={Renew} disabled={busy} onClick={() => { void loadSize(); void loadList(); void loadSchedule() }}>{t('backup.refresh')}</Button>
         </div>
 
         {active && <ActivePanel job={active} t={t} />}
