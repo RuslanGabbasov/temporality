@@ -121,7 +121,7 @@ function ExtensionBody({
       {state}
       <div className="cockpit-extension-meta">
         {manifest?.requested_permissions?.map((permission) => (
-          <Badge key={permission} tone={widget.granted_capabilities.includes(permission) ? "accent" : "neutral"}>
+          <Badge key={permission} tone={(widget.granted_capabilities ?? []).includes(permission) ? "accent" : "neutral"}>
             {permission}
           </Badge>
         ))}
@@ -201,7 +201,7 @@ export function renderWidgetBody(
           rows={upcoming.slice(0, 5).map((event) => ({
             key: event.id,
             title: event.title,
-            meta: `${formatTime(new Date(event.start))} · ${event.attendees.length} уч.`,
+            meta: `${formatTime(new Date(event.start))} · ${(event.attendees ?? []).length} уч.`,
           }))}
         />
       );
@@ -275,7 +275,7 @@ export function renderWidgetBody(
             .map((workspace) => ({
               key: workspace.id,
               title: workspace.name,
-              meta: workspace.progress !== undefined ? formatPercent(workspace.progress) : `${workspace.members.length} уч.`,
+              meta: workspace.progress !== undefined ? formatPercent(workspace.progress) : `${(workspace.members ?? []).length} уч.`,
             }))}
         />
       );
@@ -338,7 +338,7 @@ export function renderWidgetBody(
             .map((event) => ({
               key: event.id,
               title: event.title,
-              meta: `${formatTime(new Date(event.start))} · ${event.attendees.length} уч.`,
+              meta: `${formatTime(new Date(event.start))} · ${(event.attendees ?? []).length} уч.`,
             }))}
         />
       );

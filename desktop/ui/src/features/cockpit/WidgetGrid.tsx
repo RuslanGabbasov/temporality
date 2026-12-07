@@ -10,6 +10,7 @@ import type { WidgetPosition, WidgetSpec } from "../../api/types";
 import { Badge, Button, Select } from "../../design";
 import { GRID_COLUMNS, clampPosition, type GridItem } from "./grid";
 import { renderWidgetBody } from "./widgetViews";
+import { ErrorBoundary } from "../../app/ErrorBoundary";
 import type { CockpitData } from "./widgetData";
 
 const CELL_H = 104;
@@ -144,8 +145,8 @@ export function WidgetGrid({
               onDragEnd={() => setDragId(null)}
             >
               <span className="cockpit-widget-title">{widget.title}</span>
-              {widget.granted_capabilities.length > 0 && (
-                <Badge tone="accent">{widget.granted_capabilities.length} capabilities</Badge>
+              {(widget.granted_capabilities ?? []).length > 0 && (
+                <Badge tone="accent">{(widget.granted_capabilities ?? []).length} capabilities</Badge>
               )}
               {widget.category === "extension" && (
                 <Badge tone="info">
@@ -167,7 +168,9 @@ export function WidgetGrid({
               )}
             </header>
             <div className="cockpit-widget-body">
-              {renderWidgetBody(widget, data, now, (enabled) => onToggleExtension(widget.id, enabled))}
+              <ErrorBoundary scope={widget.title}>
+                {renderWidgetBody(widget, data, now, (enabled) => onToggleExtension(widget.id, enabled))}
+              </ErrorBoundary>
             </div>
             {editing && (
               <div
