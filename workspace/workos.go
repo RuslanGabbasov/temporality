@@ -229,6 +229,7 @@ type WorkTask struct {
 	Expectation      *WorkExpectation `json:"expectation"`
 	Delegation       *WorkDelegation  `json:"delegation"`
 	Sort             int              `json:"sort"`
+	Version          int64            `json:"version,omitempty"` // optimistic locking, bumped by every update
 	CreatedAt        time.Time        `json:"created_at"`
 	UpdatedAt        time.Time        `json:"updated_at"`
 	CompletedAt      *time.Time       `json:"completed_at"`
@@ -381,7 +382,7 @@ func jsonbStruct(raw []byte, dst any) {
 const workTaskColumns = `id, title, description, intent, status, priority, owner_id, created_by,
 	deadline, deadline_type, scheduled_start, scheduled_end, estimated_minutes, actual_minutes,
 	project_id, saga_id, parent_task_id, tags, context_refs, source_refs, expectation, delegation,
-	sort, created_at, updated_at, completed_at`
+	sort, created_at, updated_at, completed_at, version`
 
 // scanWorkTask reads one row into a task (legacy sync columns are write-only).
 func scanWorkTask(row pgx.Row) (*WorkTask, error) {
@@ -391,7 +392,7 @@ func scanWorkTask(row pgx.Row) (*WorkTask, error) {
 		&t.OwnerID, &t.CreatedBy, &t.Deadline, &t.DeadlineType, &t.ScheduledStart, &t.ScheduledEnd,
 		&t.EstimatedMinutes, &t.ActualMinutes, &t.ProjectID, &t.SagaID, &t.ParentTaskID,
 		&t.Tags, &contextRefs, &sourceRefs, &expectation, &delegation,
-		&t.Sort, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt)
+		&t.Sort, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -468,13 +469,29 @@ func (s *Store) GetWorkTask(ctx context.Context, id string) (*WorkTask, error) {
 	return t, err
 }
 
+// ErrVersionConflict reports an optimistic-locking failure: the row moved
+// past the version the caller based its edit on.
+var ErrVersionConflict = errors.New("version conflict")
+
 // UpdateWorkTask rewrites one task by id. Callers read-modify-write the row;
-// the legacy sync columns follow the model fields. deadline and due carry the
-// SAME value but need their own parameters: due is DATE (the old user_todo
-// column) while deadline is TIMESTAMPTZ — binding one parameter to both made
-// Postgres deduce conflicting types (SQLSTATE 42P08) and every task update
-// 500'd (2026-12-02 «при выполнении задачи»).
+// the legacy sync columns follow the model fields and work_task.version
+// increments on every write (t.Version carries the new value). deadline and
+// due carry the SAME value but need their own parameters: due is DATE (the
+// old user_todo column) while deadline is TIMESTAMPTZ — binding one parameter
+// to both made Postgres deduce conflicting types (SQLSTATE 42P08) and every
+// task update 500'd (2026-12-02 «при выполнении задачи»).
 func (s *Store) UpdateWorkTask(ctx context.Context, t *WorkTask) error {
+	return s.updateWorkTask(ctx, t, nil)
+}
+
+// UpdateWorkTaskVersioned is the optimistic-locking variant: the rewrite only
+// lands while work_task.version still equals expectedVersion, so an edit based
+// on a stale read fails with ErrVersionConflict instead of silently winning.
+func (s *Store) UpdateWorkTaskVersioned(ctx context.Context, t *WorkTask, expectedVersion int64) error {
+	return s.updateWorkTask(ctx, t, &expectedVersion)
+}
+
+func (s *Store) updateWorkTask(ctx context.Context, t *WorkTask, expectedVersion *int64) error {
 	t.UpdatedAt = time.Now().UTC()
 	t.Status = NormalizeWorkStatus(t.Status)
 	t.Priority = NormalizeWorkPriority(t.Priority)
@@ -486,27 +503,46 @@ func (s *Store) UpdateWorkTask(ctx context.Context, t *WorkTask) error {
 	if t.SourceRefs == nil {
 		t.SourceRefs = []WorkContextRef{}
 	}
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE work_task SET title = $2, description = $3, intent = $4, status = $5, priority = $6,
+	q := `UPDATE work_task SET title = $2, description = $3, intent = $4, status = $5, priority = $6,
 			owner_id = $7, created_by = $8, deadline = $9, deadline_type = $10,
 			scheduled_start = $11, scheduled_end = $12, estimated_minutes = $13, actual_minutes = $14,
 			project_id = $15, saga_id = $16, parent_task_id = $17, tags = $18, context_refs = $19,
 			source_refs = $20, expectation = $21, delegation = $22, sort = $23, updated_at = $24,
-			completed_at = $25, user_id = $7, grp = $26, due = $27
-		 WHERE id = $1`,
+			completed_at = $25, user_id = $7, grp = $26, due = $27, version = version + 1
+		 WHERE id = $1`
+	args := []any{
 		t.ID, t.Title, t.Description, t.Intent, t.Status, t.Priority, t.OwnerID, t.CreatedBy,
 		t.Deadline, t.DeadlineType, t.ScheduledStart, t.ScheduledEnd, t.EstimatedMinutes, t.ActualMinutes,
 		t.ProjectID, t.SagaID, t.ParentTaskID,
 		textArray(t.Tags), jsonbBytes(t.ContextRefs), jsonbBytes(t.SourceRefs),
 		jsonbBytes(t.Expectation), jsonbBytes(t.Delegation),
-		t.Sort, t.UpdatedAt, t.CompletedAt, WorkGTDGroup(t.Status), t.Deadline)
+		t.Sort, t.UpdatedAt, t.CompletedAt, WorkGTDGroup(t.Status), t.Deadline,
+	}
+	if expectedVersion != nil {
+		q += ` AND version = $28`
+		args = append(args, *expectedVersion)
+	}
+	err := s.pool.QueryRow(ctx, q+` RETURNING version`, args...).Scan(&t.Version)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if expectedVersion == nil {
+		return ErrNotFound
+	}
+	// No row written: the id is wrong or the base version is stale — probe.
+	var version int64
+	err = s.pool.QueryRow(ctx, `SELECT version FROM work_task WHERE id = $1`, t.ID).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	t.Version = version
+	return ErrVersionConflict
 }
 
 // DeleteWorkTask removes one task with its satellites.
@@ -1039,12 +1075,15 @@ func (s *Store) DeleteWorkInboxItem(ctx context.Context, userID, id string) erro
 // FIRST block for list display; this table is the timeline's source of truth.
 type WorkTaskBlock struct {
 	ID        string    `json:"id"`
-	TaskID    string    `json:"task_id"`
+	TaskID    string    `json:"task_id"` // empty for free blocks (stored as NULL)
 	Start     time.Time `json:"start"`
 	End       time.Time `json:"end"`
 	Kind      string    `json:"kind"` // task | focus | buffer | meeting
 	Note      string    `json:"note,omitempty"`
 	CreatedBy string    `json:"created_by,omitempty"`
+	// UserID is the free-block owner (blocks without a task); task blocks keep
+	// scoping through the task.
+	UserID    string    `json:"user_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -1062,23 +1101,32 @@ func NormalizeWorkBlockKind(s string) string {
 }
 
 // CreateWorkTaskBlock stores one working session. The row must carry its id;
-// end must be after start (the handler validates).
+// end must be after start (the handler validates). A free block carries no
+// task (task_id NULL) and scopes by user_id.
 func (s *Store) CreateWorkTaskBlock(ctx context.Context, b *WorkTaskBlock) error {
 	if b.CreatedAt.IsZero() {
 		b.CreatedAt = time.Now().UTC()
 	}
 	b.Kind = NormalizeWorkBlockKind(b.Kind)
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO work_task_block (id, task_id, start_at, end_at, kind, note, created_by, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		b.ID, b.TaskID, b.Start, b.End, b.Kind, b.Note, b.CreatedBy, b.CreatedAt)
+		`INSERT INTO work_task_block (id, task_id, start_at, end_at, kind, note, created_by, user_id, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		b.ID, nullText(b.TaskID), b.Start, b.End, b.Kind, b.Note, b.CreatedBy, b.UserID, b.CreatedAt)
 	return err
+}
+
+// nullText maps the empty string to SQL NULL.
+func nullText(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // ListWorkTaskBlocks returns the sessions of one task in time order.
 func (s *Store) ListWorkTaskBlocks(ctx context.Context, taskID string) ([]WorkTaskBlock, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, task_id, start_at, end_at, kind, note, created_by, created_at
+		`SELECT id, COALESCE(task_id, '') AS task_id, start_at, end_at, kind, note, created_by, user_id, created_at
 		 FROM work_task_block WHERE task_id = $1 ORDER BY start_at`, taskID)
 	if err != nil {
 		return nil, err
@@ -1091,7 +1139,7 @@ func (s *Store) ListWorkTaskBlocks(ctx context.Context, taskID string) ([]WorkTa
 // (the timeline/load reads one day or week per query).
 func (s *Store) ListWorkTaskBlocksBetween(ctx context.Context, start, end time.Time) ([]WorkTaskBlock, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, task_id, start_at, end_at, kind, note, created_by, created_at
+		`SELECT id, COALESCE(task_id, '') AS task_id, start_at, end_at, kind, note, created_by, user_id, created_at
 		 FROM work_task_block WHERE start_at < $2 AND end_at > $1 ORDER BY start_at`, start, end)
 	if err != nil {
 		return nil, err
@@ -1104,7 +1152,7 @@ func scanWorkBlocks(rows pgx.Rows) ([]WorkTaskBlock, error) {
 	result := []WorkTaskBlock{}
 	for rows.Next() {
 		var b WorkTaskBlock
-		if err := rows.Scan(&b.ID, &b.TaskID, &b.Start, &b.End, &b.Kind, &b.Note, &b.CreatedBy, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.TaskID, &b.Start, &b.End, &b.Kind, &b.Note, &b.CreatedBy, &b.UserID, &b.CreatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, b)

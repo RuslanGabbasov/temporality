@@ -1,5 +1,6 @@
 //! Транспорт потокового протокола (§16.1 ТЗ): абстракция [`Transport`] над WebSocket,
-//! боевая реализация на `tokio-tungstenite` и in-memory duplex для тестов.
+//! боевая реализация на `tokio-tungstenite` (`ws://` — plain, `wss://` — TLS через
+//! [`crate::tls`]) и in-memory duplex для тестов.
 
 use std::pin::Pin;
 
@@ -8,9 +9,10 @@ use protocol::{ClientMessage, ServerMessage};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{connect_async_tls_with_config, Connector, MaybeTlsStream, WebSocketStream};
 
 use crate::connection::ConnectionError;
+use crate::tls::TlsOptions;
 
 /// Future в trait-методах транспорта (объектно-безопасный API).
 pub type BoxFuture<'a, T> = Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
@@ -74,13 +76,31 @@ impl Transport for WsTransport {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WsTransportFactory;
 
-impl TransportFactory for WsTransportFactory {
-    fn connect(&self, url: &str) -> BoxFuture<'static, Result<Box<dyn Transport>, ConnectionError>> {
+impl WsTransportFactory {
+    /// Подключение с явной TLS-конфигурацией (тесты, dev-режим).
+    /// `ws://` — plain, `wss://` — TLS-хендшейк с проверкой сертификата по `tls`.
+    pub fn connect_with(
+        url: &str,
+        tls: TlsOptions,
+    ) -> BoxFuture<'static, Result<Box<dyn Transport>, ConnectionError>> {
         let url = url.to_string();
         Box::pin(async move {
-            let (ws, _response) = connect_async(&url).await.map_err(|e| ConnectionError::Transport(e.to_string()))?;
+            let connector = if url.starts_with("wss://") {
+                Some(Connector::NativeTls(tls.connector()?))
+            } else {
+                None
+            };
+            let (ws, _response) = connect_async_tls_with_config(&url, None, false, connector)
+                .await
+                .map_err(|e| ConnectionError::Transport(e.to_string()))?;
             Ok(Box::new(WsTransport { ws }) as Box<dyn Transport>)
         })
+    }
+}
+
+impl TransportFactory for WsTransportFactory {
+    fn connect(&self, url: &str) -> BoxFuture<'static, Result<Box<dyn Transport>, ConnectionError>> {
+        WsTransportFactory::connect_with(url, TlsOptions::from_env())
     }
 }
 
@@ -170,5 +190,35 @@ impl TransportFactory for InMemoryTransportFactory {
                 .map(|t| Box::new(t) as Box<dyn Transport>)
                 .ok_or_else(|| ConnectionError::Transport("no in-memory transports left".into()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil;
+
+    #[tokio::test]
+    async fn wss_transport_connects_with_trusted_root() {
+        let (port, server) = testutil::spawn_wss_server().await;
+        let mut transport = WsTransportFactory::connect_with(
+            &format!("wss://localhost:{port}"),
+            testutil::trusted_options(),
+        )
+        .await
+        .expect("wss connect");
+        transport.send_msg(ClientMessage::Ping).await.expect("send");
+        let msg = transport.recv_msg().await.expect("recv");
+        assert!(matches!(msg, Some(ServerMessage::Pong)));
+        transport.close_msg().await.expect("close");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn wss_transport_rejects_untrusted_certificate() {
+        let (port, _server) = testutil::spawn_wss_server().await;
+        let result =
+            WsTransportFactory::connect_with(&format!("wss://localhost:{port}"), TlsOptions::default()).await;
+        assert!(result.is_err(), "strict verification must reject self-signed cert");
     }
 }

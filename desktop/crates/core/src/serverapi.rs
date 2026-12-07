@@ -23,6 +23,17 @@ use crate::state::{MutationError, MutationExecutor, QueuedMutation};
 /// Адрес agent-kernel по умолчанию (порт `KERNEL_HTTP_ADDR` в docker-compose).
 pub const DEFAULT_SERVER_URL: &str = "http://localhost:8090";
 
+/// Нормализация базового адреса сервера: только `http://`/`https://`, без
+/// завершающих `/`; пустой адрес — [`DEFAULT_SERVER_URL`].
+pub fn normalize_base_url(url: &str) -> Result<String, ConnectionError> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Ok(DEFAULT_SERVER_URL.to_string());
+    }
+    HttpClient::new(url)?;
+    Ok(url.trim_end_matches('/').to_string())
+}
+
 /// Типизированная ошибка вызова серверного API.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ServerApiError {
@@ -1031,5 +1042,26 @@ mod tests {
             Some(("POST".into(), "/v1/desktop/tool-requests/r1/result".into()))
         );
         assert_eq!(route_mutation("unknown.op", &payload), None);
+    }
+
+    #[test]
+    fn ws_base_maps_http_to_ws_and_https_to_wss() {
+        assert_eq!(ws_base("http://localhost:8090"), "ws://localhost:8090");
+        assert_eq!(ws_base("https://server.example.com/"), "wss://server.example.com");
+        assert_eq!(ws_base("https://server.example.com:8443"), "wss://server.example.com:8443");
+    }
+
+    #[test]
+    fn normalize_base_url_accepts_http_and_https_only() {
+        assert_eq!(normalize_base_url("https://example.com/").unwrap(), "https://example.com");
+        assert_eq!(normalize_base_url("http://example.com:8090///").unwrap(), "http://example.com:8090");
+        assert_eq!(normalize_base_url("  ").unwrap(), DEFAULT_SERVER_URL);
+        assert!(normalize_base_url("ws://example.com").is_err());
+        assert!(normalize_base_url("example.com").is_err());
+    }
+
+    #[test]
+    fn server_api_client_accepts_https_base_url() {
+        assert!(ServerApiClient::new("https://example.com").is_ok());
     }
 }

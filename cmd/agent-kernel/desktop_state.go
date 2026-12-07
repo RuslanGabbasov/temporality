@@ -67,6 +67,7 @@ func (d *desktopAPI) buildSnapshot(ctx context.Context, userID string) (desktopS
 		Agents:            []desktopAgent{},
 		Artifacts:         []desktopArtifact{},
 		HitlRequests:      []desktopHitlRequestCtx{},
+		Mandates:          []desktopMandate{},
 		ExecutionNodes:    []desktopExecutionNode{},
 		ExecutionSessions: []desktopExecutionSession{},
 		Notifications:     []desktopNotification{},
@@ -170,6 +171,14 @@ func (d *desktopAPI) buildSnapshot(ctx context.Context, userID string) (desktopS
 			return err
 		}
 		snapshot.HitlRequests = items
+		return nil
+	})
+	fill(func(ctx context.Context, uid string) error {
+		items, err := d.collectMandates(ctx, uid)
+		if err != nil {
+			return err
+		}
+		snapshot.Mandates = items
 		return nil
 	})
 	fill(func(ctx context.Context, uid string) error {

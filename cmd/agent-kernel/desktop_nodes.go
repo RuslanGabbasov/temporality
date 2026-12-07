@@ -8,14 +8,17 @@ package main
 // клиента, а недоступность узла отражается явно: протухший heartbeat
 // (> desktopNodeStaleAfter) читается как connection_state="unavailable".
 //
-// Реестр in-memory (персистентность — следующий шаг): desktopAPI фиксирован и
-// несёт ровно одно поле nodes, поэтому tool request сессии и подписчики
-// WS-канала исполнения живут здесь же.
+// Персистентность: узлы и tool requests хранятся через desktopRuntimeStore
+// (workspace-таблицы desktop_execution_node/desktop_tool_request, миграция
+// 0052) — очередь операций и реестр переживают рестарт ядра. Здесь же живут
+// WS-подписчики канала исполнения (эфемерное состояние соединений) и in-memory
+// fallback для desktopStore без персистентной поверхности.
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -23,6 +26,7 @@ import (
 	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/workspace"
 )
 
 // desktopNodeStaleAfter — протухание heartbeat: старше — узел показывается
@@ -37,24 +41,48 @@ const (
 	desktopNodeUnavailable  = "unavailable"
 )
 
-type desktopNodeRegistry struct {
-	mu    sync.Mutex
-	nodes map[string]desktopExecutionNode
+// desktopRuntimeStore — опциональная персистентность Local Runtime поверх
+// desktopStore (*workspace.Store): реестр узлов и очередь tool requests
+// переживают рестарт ядра. desktopStore этой поверхности не несёт, поэтому
+// подключение — type assertion (паттерн desktop_agents.go/desktop_events.go).
+type desktopRuntimeStore interface {
+	UpsertExecutionNode(ctx context.Context, node workspace.DesktopExecutionNode) (bool, error)
+	GetExecutionNode(ctx context.Context, id string) (workspace.DesktopExecutionNode, error)
+	ListExecutionNodes(ctx context.Context, owner string) ([]workspace.DesktopExecutionNode, error)
+	RevokeExecutionNode(ctx context.Context, id string) error
+	TouchNodeHeartbeat(ctx context.Context, id string, at time.Time) error
 
-	// Состояние исполнения: зарегистрированные tool request сессии и живые
-	// подписчики канала /v1/desktop/execution (см. desktop_execution.go).
+	InsertToolRequest(ctx context.Context, req workspace.DesktopToolRequest) (bool, error)
+	GetToolRequest(ctx context.Context, requestID string) (workspace.DesktopToolRequest, error)
+	ListToolRequests(ctx context.Context, f workspace.DesktopToolRequestFilter) ([]workspace.DesktopToolRequest, error)
+	UpdateToolRequestStatus(ctx context.Context, requestID, status string,
+		finishedAt *time.Time, result *workspace.DesktopToolResult) (bool, error)
+}
+
+var _ desktopRuntimeStore = (*workspace.Store)(nil)
+
+// desktopNodeRegistry — живое состояние Local Runtime: WS-bus канала
+// исполнения, момент старта процесса (восстановление «running»-сессий) и
+// рабочий набор записей запросов. Записи — in-memory fallback персистентности
+// для desktopStore без desktopRuntimeStore и write-through кэш поверх store
+// (их читают смежные поверхности, desktop_mandate.go).
+type desktopNodeRegistry struct {
+	mu       sync.Mutex
+	nodes    map[string]workspace.DesktopExecutionNode
 	requests map[string]*desktopExecRequestRec
 	subs     map[*desktopExecSub]struct{}
+	bootAt   time.Time
 }
 
 func (r *desktopNodeRegistry) init() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.bootAt = time.Now().UTC()
 	r.resetLocked()
 }
 
 func (r *desktopNodeRegistry) resetLocked() {
-	r.nodes = map[string]desktopExecutionNode{}
+	r.nodes = map[string]workspace.DesktopExecutionNode{}
 	r.requests = map[string]*desktopExecRequestRec{}
 	r.subs = map[*desktopExecSub]struct{}{}
 }
@@ -67,6 +95,30 @@ func (r *desktopNodeRegistry) ensureLocked() {
 	}
 }
 
+// cacheRec держит запись запроса в рабочем наборе реестра.
+func (r *desktopNodeRegistry) cacheRec(rec *desktopExecRequestRec) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ensureLocked()
+	if rec != nil {
+		r.requests[rec.payload.RequestID] = rec
+	}
+}
+
+// memory — in-memory реализация desktopRuntimeStore поверх карт реестра.
+func (r *desktopNodeRegistry) memory() desktopMemoryRuntime {
+	return desktopMemoryRuntime{reg: r}
+}
+
+// desktopRuntime — реестр исполнения запроса: персистентный store, если
+// desktopStore его несёт, иначе in-memory реестр.
+func (d *desktopAPI) desktopRuntime() desktopRuntimeStore {
+	if rt, ok := d.store.(desktopRuntimeStore); ok {
+		return rt
+	}
+	return d.nodes.memory()
+}
+
 // desktopExecID — короткий непредсказуемый идентификатор (session-*, wssession-*).
 func desktopExecID(prefix string) string {
 	var b [8]byte
@@ -75,41 +127,46 @@ func desktopExecID(prefix string) string {
 }
 
 // ---------------------------------------------------------------------------
-// Реестр: узлы
+// Модель ↔ строка хранилища
 // ---------------------------------------------------------------------------
 
-func (r *desktopNodeRegistry) getNode(id string) (desktopExecutionNode, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.ensureLocked()
-	node, ok := r.nodes[id]
-	return node, ok
-}
-
-// putNode регистрирует/перерегистрирует узел и возвращает предыдущее
-// существование идентификатора.
-func (r *desktopNodeRegistry) putNode(node desktopExecutionNode) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.ensureLocked()
-	_, existed := r.nodes[node.ID]
-	r.nodes[node.ID] = node
-	return existed
-}
-
-// listNodes отдаёт узлы владельца; протухание heartbeat отражается при чтении.
-func (r *desktopNodeRegistry) listNodes(owner string) []desktopExecutionNode {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.ensureLocked()
-	out := []desktopExecutionNode{}
-	for _, node := range r.nodes {
-		if node.Owner != owner {
-			continue
-		}
-		out = append(out, desktopNodeLiveness(node, time.Now().UTC()))
+// desktopExecNodeRow — строка узла для хранилища. registeredAt — момент
+// регистрации (перерегистрация обновляет его), RevokedAt всегда nil:
+// регистрация полностью заменяет строку и снимает отзыв.
+func desktopExecNodeRow(node desktopExecutionNode, registeredAt time.Time) workspace.DesktopExecutionNode {
+	return workspace.DesktopExecutionNode{
+		ID:             node.ID,
+		Owner:          node.Owner,
+		OS:             node.OS,
+		ClientVersion:  node.ClientVersion,
+		AvailableTools: node.AvailableTools,
+		SecurityStatus: node.SecurityStatus,
+		RegisteredAt:   registeredAt,
+		LastSeenAt:     node.LastSeenAt,
 	}
-	return out
+}
+
+// desktopExecNodeModel — модель узла из строки; состояние подключения
+// выводится из revoked_at (персистентный факт отзыва).
+func desktopExecNodeModel(row workspace.DesktopExecutionNode) desktopExecutionNode {
+	state := desktopNodeConnected
+	if row.RevokedAt != nil {
+		state = desktopNodeRevoked
+	}
+	tools := row.AvailableTools
+	if tools == nil {
+		tools = []string{}
+	}
+	return desktopExecutionNode{
+		ID:              row.ID,
+		Owner:           row.Owner,
+		OS:              row.OS,
+		ClientVersion:   row.ClientVersion,
+		AvailableTools:  tools,
+		ConnectionState: state,
+		SecurityStatus:  row.SecurityStatus,
+		LastSeenAt:      row.LastSeenAt,
+	}
 }
 
 // desktopNodeLiveness применяет правило протухания heartbeat: подключённый узел
@@ -122,6 +179,168 @@ func desktopNodeLiveness(node desktopExecutionNode, now time.Time) desktopExecut
 		node.ConnectionState = desktopNodeUnavailable
 	}
 	return node
+}
+
+// ---------------------------------------------------------------------------
+// In-memory fallback (desktopStore без desktopRuntimeStore)
+// ---------------------------------------------------------------------------
+
+// desktopMemoryRuntime повторяет семантику SQL-методов *workspace.Store на
+// картах реестра: upsert с отзывом, атомарный статус-переход, ErrNotFound.
+type desktopMemoryRuntime struct {
+	reg *desktopNodeRegistry
+}
+
+var _ desktopRuntimeStore = desktopMemoryRuntime{}
+
+func (m desktopMemoryRuntime) UpsertExecutionNode(_ context.Context, node workspace.DesktopExecutionNode) (bool, error) {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	_, existed := m.reg.nodes[node.ID]
+	m.reg.nodes[node.ID] = node
+	return existed, nil
+}
+
+func (m desktopMemoryRuntime) GetExecutionNode(_ context.Context, id string) (workspace.DesktopExecutionNode, error) {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	node, ok := m.reg.nodes[id]
+	if !ok {
+		return workspace.DesktopExecutionNode{}, workspace.ErrNotFound
+	}
+	return node, nil
+}
+
+func (m desktopMemoryRuntime) ListExecutionNodes(_ context.Context, owner string) ([]workspace.DesktopExecutionNode, error) {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	out := []workspace.DesktopExecutionNode{}
+	for _, node := range m.reg.nodes {
+		if node.Owner == owner {
+			out = append(out, node)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].RegisteredAt.Equal(out[j].RegisteredAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].RegisteredAt.Before(out[j].RegisteredAt)
+	})
+	return out, nil
+}
+
+func (m desktopMemoryRuntime) RevokeExecutionNode(_ context.Context, id string) error {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	node, ok := m.reg.nodes[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	now := time.Now().UTC()
+	node.RevokedAt = &now
+	m.reg.nodes[id] = node
+	return nil
+}
+
+func (m desktopMemoryRuntime) TouchNodeHeartbeat(_ context.Context, id string, at time.Time) error {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	node, ok := m.reg.nodes[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	node.LastSeenAt = &at
+	m.reg.nodes[id] = node
+	return nil
+}
+
+func (m desktopMemoryRuntime) InsertToolRequest(_ context.Context, req workspace.DesktopToolRequest) (bool, error) {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	if _, exists := m.reg.requests[req.RequestID]; exists {
+		return false, nil
+	}
+	rec, err := desktopExecReqRec(req)
+	if err != nil {
+		return false, err
+	}
+	m.reg.requests[req.RequestID] = rec
+	return true, nil
+}
+
+func (m desktopMemoryRuntime) GetToolRequest(_ context.Context, requestID string) (workspace.DesktopToolRequest, error) {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	rec, ok := m.reg.requests[requestID]
+	if !ok {
+		return workspace.DesktopToolRequest{}, workspace.ErrNotFound
+	}
+	return desktopExecReqRow(rec)
+}
+
+func (m desktopMemoryRuntime) ListToolRequests(_ context.Context, f workspace.DesktopToolRequestFilter) ([]workspace.DesktopToolRequest, error) {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	recs := make([]*desktopExecRequestRec, 0, len(m.reg.requests))
+	for _, rec := range m.reg.requests {
+		if f.UserID != "" && rec.userID != f.UserID {
+			continue
+		}
+		if f.NodeID != "" && rec.payload.NodeID != f.NodeID {
+			continue
+		}
+		if f.Status != "" && rec.status != f.Status {
+			continue
+		}
+		if f.Open && desktopExecIsTerminal(rec.status) {
+			continue
+		}
+		recs = append(recs, rec)
+	}
+	sort.Slice(recs, func(i, j int) bool {
+		if recs[i].startedAt.Equal(recs[j].startedAt) {
+			return recs[i].payload.RequestID < recs[j].payload.RequestID
+		}
+		return recs[i].startedAt.Before(recs[j].startedAt)
+	})
+	out := make([]workspace.DesktopToolRequest, 0, len(recs))
+	for _, rec := range recs {
+		row, err := desktopExecReqRow(rec)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+func (m desktopMemoryRuntime) UpdateToolRequestStatus(_ context.Context, requestID, status string,
+	finishedAt *time.Time, result *workspace.DesktopToolResult) (bool, error) {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	rec, ok := m.reg.requests[requestID]
+	if !ok || desktopExecIsTerminal(rec.status) || rec.status == status {
+		return false, nil
+	}
+	rec.status = status
+	rec.finishedAt = finishedAt
+	if status == desktopExecStatusRunning && rec.runningAt == nil {
+		now := time.Now().UTC()
+		rec.runningAt = &now
+	}
+	if result != nil {
+		rec.result = desktopExecResultModel(requestID, result)
+	}
+	return true, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -157,10 +376,14 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			})
 			return
 		}
-		if existing, exists := d.nodes.getNode(node.ID); exists && existing.Owner != userID {
+		rt := d.desktopRuntime()
+		if existing, err := rt.GetExecutionNode(req.Context(), node.ID); err == nil && existing.Owner != userID {
 			writeError(w, http.StatusConflict, &desktopAPIError{
 				Code: "node_conflict", Message: "node id is registered to another owner",
 			})
+			return
+		} else if err != nil && !errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
 		// Владелец и состояние подключения назначаются сервером: владелец —
@@ -181,7 +404,11 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 		now := time.Now().UTC()
 		node.LastSeenAt = &now
 
-		existed := d.nodes.putNode(node)
+		existed, err := rt.UpsertExecutionNode(req.Context(), desktopExecNodeRow(node, now))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_node.registered",
 			"execution_node", node.ID, map[string]any{"client_version": node.ClientVersion, "os": node.OS}); err != nil {
 			d.log.Warn("desktop: node audit failed", "node", node.ID, "err", err)
@@ -210,7 +437,12 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			writeError(w, http.StatusUnauthorized, errUnauthorized)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"nodes": d.nodes.listNodes(userID)})
+		nodes, err := d.desktopExecNodes(req.Context(), userID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes})
 	})
 
 	// DELETE /v1/desktop/nodes/{id} — отзыв узла: все сессии отменяются.
@@ -224,13 +456,20 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			return
 		}
 		nodeID := req.PathValue("id")
-		node, exists := d.nodes.getNode(nodeID)
+		node, exists, err := d.desktopExecNode(req.Context(), nodeID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 		if !exists || node.Owner != userID {
 			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown node"})
 			return
 		}
+		if err := d.desktopRuntime().RevokeExecutionNode(req.Context(), nodeID); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 		node.ConnectionState = desktopNodeRevoked
-		d.nodes.putNode(node)
 		// Отзыв немедленно останавливает локальное исполнение (§17.2):
 		// незавершённые запросы узла отменяются, их сессии закрываются.
 		d.cancelNodeToolRequests(req.Context(), nodeID)
@@ -255,7 +494,11 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			return
 		}
 		nodeID := req.PathValue("id")
-		node, exists := d.nodes.getNode(nodeID)
+		node, exists, err := d.desktopExecNode(req.Context(), nodeID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 		if !exists || node.Owner != userID {
 			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown node"})
 			return
@@ -265,11 +508,40 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			return
 		}
 		now := time.Now().UTC()
+		if err := d.desktopRuntime().TouchNodeHeartbeat(req.Context(), nodeID, now); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 		node.LastSeenAt = &now
 		node.ConnectionState = desktopNodeConnected
-		d.nodes.putNode(node)
 		writeJSON(w, http.StatusOK, map[string]any{"node": node})
 	})
+}
+
+// desktopExecNode — один узел реестра (сырое состояние, без liveness).
+func (d *desktopAPI) desktopExecNode(ctx context.Context, nodeID string) (desktopExecutionNode, bool, error) {
+	row, err := d.desktopRuntime().GetExecutionNode(ctx, nodeID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return desktopExecutionNode{}, false, nil
+	}
+	if err != nil {
+		return desktopExecutionNode{}, false, err
+	}
+	return desktopExecNodeModel(row), true, nil
+}
+
+// desktopExecNodes — узлы владельца с правилом протухания heartbeat.
+func (d *desktopAPI) desktopExecNodes(ctx context.Context, owner string) ([]desktopExecutionNode, error) {
+	rows, err := d.desktopRuntime().ListExecutionNodes(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]desktopExecutionNode, 0, len(rows))
+	now := time.Now().UTC()
+	for _, row := range rows {
+		out = append(out, desktopNodeLiveness(desktopExecNodeModel(row), now))
+	}
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -278,8 +550,7 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 
 // collectExecutionNodes — узлы пользователя для снимка состояния.
 func (d *desktopAPI) collectExecutionNodes(ctx context.Context, userID string) ([]desktopExecutionNode, error) {
-	_ = ctx
-	return d.nodes.listNodes(userID), nil
+	return d.desktopExecNodes(ctx, userID)
 }
 
 // sortDesktopExecutionSessions делает выдачу снимка детерминированной.
@@ -295,15 +566,13 @@ func sortDesktopExecutionSessions(sessions []desktopExecutionSession) {
 // collectExecutionSessions — сессии исполнения пользователя: одна сессия на
 // каждый зарегистрированный tool request (protocol::execution::ExecutionSession).
 func (d *desktopAPI) collectExecutionSessions(ctx context.Context, userID string) ([]desktopExecutionSession, error) {
-	_ = ctx
-	d.nodes.mu.Lock()
-	defer d.nodes.mu.Unlock()
-	d.nodes.ensureLocked()
+	recs, err := d.desktopExecRequests(ctx, workspace.DesktopToolRequestFilter{UserID: userID})
+	if err != nil {
+		return nil, err
+	}
+	d.recoverDesktopExecRequests(ctx, recs)
 	out := []desktopExecutionSession{}
-	for _, rec := range d.nodes.requests {
-		if rec.userID != userID {
-			continue
-		}
+	for _, rec := range recs {
 		session := desktopExecutionSession{
 			ID:        rec.sessionID,
 			RequestID: rec.payload.RequestID,

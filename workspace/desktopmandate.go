@@ -1,0 +1,384 @@
+package workspace
+
+// Мандаты автономии (docs/temporality-desktop.md §9 Budget of Autonomy) и
+// персистентное состояние уведомлений (§13) для Desktop Gateway:
+// desktop_mandate, desktop_notification_read, desktop_notification_settings
+// (migrations/workspace/0055_desktop_notify_mandate.*). Мандат связывает
+// область действия (агент/задача/saga/workspace/узел или запрос) с картой
+// лимитов; наследование ограничено правилом «дочерний не шире родителя»
+// (protocol::Mandate::inheritance_violations).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Mandate — мандат автономии. Пустой parent_id — мандат без родителя,
+// нулевой revoked_at — не отозван.
+type Mandate struct {
+	ID        string
+	UserID    string
+	ScopeKind string
+	ScopeID   string
+	Limits    map[string]any
+	IssuedBy  string
+	ParentID  string
+	ExpiresAt *time.Time
+	RevokedAt *time.Time
+	CreatedAt time.Time
+}
+
+// Revoked — мандат отозван явно.
+func (m Mandate) Revoked() bool { return m.RevokedAt != nil }
+
+// ActiveAt — мандат действителен: не отозван и не истёк
+// (protocol::Mandate::is_active).
+func (m Mandate) ActiveAt(now time.Time) bool {
+	return m.RevokedAt == nil && (m.ExpiresAt == nil || m.ExpiresAt.After(now))
+}
+
+const mandateColumns = `id, user_id, scope_kind, scope_id, limits, issued_by, parent_id, expires_at, revoked_at, created_at`
+
+func scanMandate(scanner interface{ Scan(dest ...any) error }) (Mandate, error) {
+	var m Mandate
+	var limits []byte
+	var expiresAt, revokedAt *time.Time
+	err := scanner.Scan(&m.ID, &m.UserID, &m.ScopeKind, &m.ScopeID, &limits,
+		&m.IssuedBy, &m.ParentID, &expiresAt, &revokedAt, &m.CreatedAt)
+	if err != nil {
+		return m, err
+	}
+	if len(limits) > 0 {
+		_ = json.Unmarshal(limits, &m.Limits)
+	}
+	if m.Limits == nil {
+		m.Limits = map[string]any{}
+	}
+	m.ExpiresAt, m.RevokedAt = expiresAt, revokedAt
+	return m, nil
+}
+
+// CreateMandate вставляет новый мандат. ID назначает вызывающий; коллизия
+// идентификатора ничего не меняет (повтор не создаёт второй мандат).
+func (s *Store) CreateMandate(ctx context.Context, m *Mandate) error {
+	if m.ID == "" || m.UserID == "" || m.ScopeKind == "" || m.ScopeID == "" {
+		return errors.New("id, user_id, scope_kind and scope_id are required")
+	}
+	if m.Limits == nil {
+		m.Limits = map[string]any{}
+	}
+	limits, err := json.Marshal(m.Limits)
+	if err != nil {
+		return err
+	}
+	var expiresAt any
+	if m.ExpiresAt != nil {
+		expiresAt = *m.ExpiresAt
+	}
+	_, err = s.pool.Exec(ctx,
+		`INSERT INTO desktop_mandate (id, user_id, scope_kind, scope_id, limits, issued_by, parent_id, expires_at, created_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+		 ON CONFLICT (id) DO NOTHING`,
+		m.ID, m.UserID, m.ScopeKind, m.ScopeID, limits, m.IssuedBy, m.ParentID, expiresAt)
+	return err
+}
+
+// GetMandate возвращает мандат по id независимо от статуса (отозванные и
+// истёкшие доступны для чтения — как revoked/revoked_at в протоколе).
+func (s *Store) GetMandate(ctx context.Context, id string) (Mandate, error) {
+	row := s.pool.QueryRow(ctx, `SELECT `+mandateColumns+` FROM desktop_mandate WHERE id = $1`, id)
+	m, err := scanMandate(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Mandate{}, ErrNotFound
+	}
+	return m, err
+}
+
+// ListMandates возвращает мандаты пользователя; activeOnly оставляет только
+// действительные — не отозванные и не истёкшие.
+func (s *Store) ListMandates(ctx context.Context, userID string, activeOnly bool) ([]Mandate, error) {
+	query := `SELECT ` + mandateColumns + ` FROM desktop_mandate WHERE user_id = $1`
+	if activeOnly {
+		query += ` AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`
+	}
+	query += ` ORDER BY created_at DESC, id DESC`
+	rows, err := s.pool.Query(ctx, query, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Mandate{}
+	for rows.Next() {
+		m, err := scanMandate(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// RevokeMandate отзывает мандат. Первый отзыв фиксирует revoked_at и возвращает
+// true; повторный (или отзыв уже истёкшего) ничего не меняет и возвращает
+// false — событие mandate.changed эмитится только на реальном переходе.
+func (s *Store) RevokeMandate(ctx context.Context, id string, at time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE desktop_mandate SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL`, id, at)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() > 0 {
+		return true, nil
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM desktop_mandate WHERE id = $1)`, id).Scan(&exists); err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, ErrNotFound
+	}
+	return false, nil
+}
+
+// NarrowMandate сужает лимиты мандата (проверка «только ⊆» — на стороне
+// вызывающего, см. MandateLimitsViolations).
+func (s *Store) NarrowMandate(ctx context.Context, id string, limits map[string]any) error {
+	if limits == nil {
+		limits = map[string]any{}
+	}
+	encoded, err := json.Marshal(limits)
+	if err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE desktop_mandate SET limits = $2 WHERE id = $1`, id, encoded)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Уведомления: read-state (§13) и настройки (§13.3)
+// ---------------------------------------------------------------------------
+
+// NotificationSettings — настройки уведомлений пользователя: Focus/Do Not
+// Disturb, минимальный нативный класс и переопределения по источникам
+// (агент, workspace, supervisor) вида origin → включено.
+type NotificationSettings struct {
+	UserID         string
+	DoNotDisturb   bool
+	MinNativeClass string
+	PerOrigin      map[string]bool
+}
+
+// MarkNotificationsRead помечает ключи уведомлений прочитанными. Идемпотентно:
+// уже прочитанные ключи сохраняют исходный read_at.
+func (s *Store) MarkNotificationsRead(ctx context.Context, userID string, keys []string, at time.Time) error {
+	if userID == "" || len(keys) == 0 {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO desktop_notification_read (user_id, notification_key, read_at)
+		 SELECT $1, k, $3 FROM unnest($2::text[]) AS k
+		 ON CONFLICT (user_id, notification_key) DO NOTHING`,
+		userID, keys, at)
+	return err
+}
+
+// ListNotificationReadKeys возвращает подмножество keys, уже прочитанных
+// пользователем (ключи без записи в таблице считаются непрочитанными).
+func (s *Store) ListNotificationReadKeys(ctx context.Context, userID string, keys []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if userID == "" || len(keys) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT notification_key FROM desktop_notification_read
+		 WHERE user_id = $1 AND notification_key = ANY($2)`, userID, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		out[key] = true
+	}
+	return out, rows.Err()
+}
+
+// GetNotificationSettings возвращает настройки пользователя; без строки
+// — нулевые (DND выключен, классы не ограничены, переопределений нет).
+func (s *Store) GetNotificationSettings(ctx context.Context, userID string) (NotificationSettings, error) {
+	settings := NotificationSettings{UserID: userID, PerOrigin: map[string]bool{}}
+	var perOrigin []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT do_not_disturb, min_native_class, per_origin FROM desktop_notification_settings WHERE user_id = $1`,
+		userID).Scan(&settings.DoNotDisturb, &settings.MinNativeClass, &perOrigin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return settings, nil
+	}
+	if err != nil {
+		return NotificationSettings{}, err
+	}
+	if len(perOrigin) > 0 {
+		_ = json.Unmarshal(perOrigin, &settings.PerOrigin)
+	}
+	if settings.PerOrigin == nil {
+		settings.PerOrigin = map[string]bool{}
+	}
+	return settings, nil
+}
+
+// PutNotificationSettings сохраняет настройки пользователя (upsert).
+func (s *Store) PutNotificationSettings(ctx context.Context, userID string, settings NotificationSettings) error {
+	if userID == "" {
+		return errors.New("user_id is required")
+	}
+	if settings.PerOrigin == nil {
+		settings.PerOrigin = map[string]bool{}
+	}
+	perOrigin, err := json.Marshal(settings.PerOrigin)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx,
+		`INSERT INTO desktop_notification_settings (user_id, do_not_disturb, min_native_class, per_origin)
+		 VALUES ($1,$2,$3,$4)
+		 ON CONFLICT (user_id) DO UPDATE SET
+		   do_not_disturb = EXCLUDED.do_not_disturb,
+		   min_native_class = EXCLUDED.min_native_class,
+		   per_origin = EXCLUDED.per_origin`,
+		userID, settings.DoNotDisturb, settings.MinNativeClass, perOrigin)
+	return err
+}
+
+// ---------------------------------------------------------------------------
+// Наследование лимитов (protocol::Mandate::inheritance_violations)
+// ---------------------------------------------------------------------------
+
+// mandateSetKeys — лимиты-множества: дочерний набор обязан быть подмножеством
+// родительского (элемент родителя может быть паттерном `*` или `prefix*`).
+var mandateSetKeys = []string{
+	"allowed_tools", "allowed_resources", "allowed_data", "allowed_operations",
+	"allowed_side_effects", "required_checks", "human_required",
+}
+
+// mandateBudgetKeys — лимиты-бюджеты: дочернее значение не больше родительского.
+var mandateBudgetKeys = []string{"max_cost", "max_tokens", "max_duration_seconds", "max_delegations"}
+
+// MandateLimitsViolations проверяет правило «дочерний мандат не шире
+// родителя»: множественные лимиты — по подмножеству, бюджеты/токены/время — ≤.
+// Отсутствующий у родителя лимит неограничен (как Option::None в Rust);
+// пустой список нарушений — допустимое наследование/сужение.
+func MandateLimitsViolations(child, parent map[string]any) []string {
+	violations := []string{}
+	for _, key := range mandateSetKeys {
+		violations = append(violations, mandateSubsetViolations(key, child[key], parent[key])...)
+	}
+	if childNet, ok := child["network_policy"].(map[string]any); ok {
+		if parentNet, ok := parent["network_policy"].(map[string]any); ok {
+			violations = append(violations,
+				mandateSubsetViolations("network.allowed_hosts", childNet["allowed_hosts"], parentNet["allowed_hosts"])...)
+		}
+	}
+	for _, key := range mandateBudgetKeys {
+		childValue, ok := mandateNumber(child[key])
+		if !ok {
+			continue
+		}
+		parentValue, ok := mandateNumber(parent[key])
+		if ok && childValue > parentValue {
+			violations = append(violations, fmt.Sprintf("%s %v exceeds parent %v", key, childValue, parentValue))
+		}
+	}
+	return violations
+}
+
+func mandateSubsetViolations(field string, child, parent any) []string {
+	childItems, ok := mandateStrings(child)
+	if !ok {
+		return nil
+	}
+	parentItems, ok := mandateStrings(parent)
+	if !ok {
+		return nil // у родителя лимит не задан → неограничен
+	}
+	violations := []string{}
+	for _, item := range childItems {
+		permitted := false
+		for _, pattern := range parentItems {
+			if item == pattern || mandatePatternMatches(pattern, item) {
+				permitted = true
+				break
+			}
+		}
+		if !permitted {
+			violations = append(violations, fmt.Sprintf("%s: '%s' not permitted by parent mandate", field, item))
+		}
+	}
+	return violations
+}
+
+// mandatePatternMatches: `*` — любой элемент, `prefix*` — по префиксу
+// (protocol::mandate::matches_pattern).
+func mandatePatternMatches(pattern, value string) bool {
+	if pattern == "*" {
+		return true
+	}
+	if len(pattern) > 0 && pattern[len(pattern)-1] == '*' {
+		return len(value) >= len(pattern)-1 && value[:len(pattern)-1] == pattern[:len(pattern)-1]
+	}
+	return false
+}
+
+func mandateStrings(v any) ([]string, bool) {
+	switch items := v.(type) {
+	case []string:
+		return items, true
+	case []any:
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			s, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func mandateNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}

@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -36,6 +37,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/workspace"
 )
 
 const (
@@ -139,12 +141,17 @@ type desktopToolStreamInput struct {
 
 // desktopExecRequestRec — серверное состояние одного tool request: запрос
 // неизменяем после приёма, меняются только статус, результат и метки времени.
+// Запись персистентна (desktop_tool_request, миграция 0052) и переживает
+// рестарт ядра; startedAt — момент авторизации (session start), runningAt —
+// переход в running (по нему восстанавливаются «running»-сессии без живого
+// процесса после рестарта).
 type desktopExecRequestRec struct {
 	userID     string
 	payload    desktopToolRequestPayload
 	status     string
 	sessionID  string
 	startedAt  time.Time
+	runningAt  *time.Time
 	finishedAt *time.Time
 	result     *desktopToolResult
 }
@@ -157,6 +164,199 @@ func (rec *desktopExecRequestRec) view() desktopToolRequestView {
 		StartedAt:                 rec.startedAt,
 		FinishedAt:                rec.finishedAt,
 		Result:                    rec.result,
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Модель ↔ строка хранилища (desktop_tool_request)
+// ---------------------------------------------------------------------------
+
+// desktopExecReqRow — строка хранилища одного запроса (payload + lifecycle).
+func desktopExecReqRow(rec *desktopExecRequestRec) (workspace.DesktopToolRequest, error) {
+	p := rec.payload
+	arguments, err := json.Marshal(p.Arguments)
+	if err != nil {
+		return workspace.DesktopToolRequest{}, err
+	}
+	row := workspace.DesktopToolRequest{
+		RequestID:             p.RequestID,
+		UserID:                rec.userID,
+		NodeID:                p.NodeID,
+		TaskID:                p.TaskID,
+		SagaID:                p.SagaID,
+		AgentID:               p.AgentID,
+		SupervisorContextID:   p.SupervisorCtxID,
+		ToolID:                p.ToolID,
+		ToolVersion:           p.ToolVersion,
+		Arguments:             arguments,
+		WorkingDirectory:      p.WorkingDir,
+		RequestedResources:    p.RequestedResources,
+		ExpectedEffects:       p.ExpectedEffects,
+		ExpectedResultSchema:  p.ExpectedResultSchema,
+		RiskContext:           p.RiskContext,
+		RequestedCapabilities: p.RequestedCapabilities,
+		Project:               p.Project,
+		OperationID:           p.OperationID,
+		PayloadHash:           p.PayloadHash,
+		TimeoutSeconds:        p.TimeoutSeconds,
+		ExpiresAt:             p.Expiration,
+		CreatedAt:             p.CreatedAt,
+		AuthorizedAt:          rec.startedAt,
+		StartedAt:             rec.runningAt,
+		FinishedAt:            rec.finishedAt,
+		SessionID:             rec.sessionID,
+		Status:                rec.status,
+		Result:                desktopExecResultRow(rec.result),
+	}
+	return row, nil
+}
+
+// desktopExecReqRec — запись запроса из строки хранилища. Числовые литералы
+// аргументов сохраняются (json.Number): payload_hash сверяется по канонической
+// форме serde_json, где 1 и 1.0 — разные значения.
+func desktopExecReqRec(row workspace.DesktopToolRequest) (*desktopExecRequestRec, error) {
+	rec := &desktopExecRequestRec{
+		userID: row.UserID,
+		payload: desktopToolRequestPayload{
+			desktopToolRequest: desktopToolRequest{
+				RequestID:          row.RequestID,
+				TaskID:             row.TaskID,
+				SagaID:             row.SagaID,
+				AgentID:            row.AgentID,
+				SupervisorCtxID:    row.SupervisorContextID,
+				NodeID:             row.NodeID,
+				ToolID:             row.ToolID,
+				ToolVersion:        row.ToolVersion,
+				WorkingDir:         row.WorkingDirectory,
+				RequestedResources: row.RequestedResources,
+				ExpectedEffects:    row.ExpectedEffects,
+				TimeoutSeconds:     row.TimeoutSeconds,
+				Expiration:         row.ExpiresAt,
+				PayloadHash:        row.PayloadHash,
+				CreatedAt:          row.CreatedAt,
+			},
+			ExpectedResultSchema:  row.ExpectedResultSchema,
+			RiskContext:           row.RiskContext,
+			RequestedCapabilities: row.RequestedCapabilities,
+			OperationID:           row.OperationID,
+			Project:               row.Project,
+		},
+		status:     row.Status,
+		sessionID:  row.SessionID,
+		startedAt:  row.AuthorizedAt,
+		runningAt:  row.StartedAt,
+		finishedAt: row.FinishedAt,
+		result:     desktopExecResultModel(row.RequestID, row.Result),
+	}
+	if len(row.Arguments) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(row.Arguments))
+		dec.UseNumber()
+		if err := dec.Decode(&rec.payload.Arguments); err != nil {
+			return nil, err
+		}
+	}
+	return rec, nil
+}
+
+// desktopExecResultRow — строка результата из модели.
+func desktopExecResultRow(res *desktopToolResult) *workspace.DesktopToolResult {
+	if res == nil {
+		return nil
+	}
+	row := &workspace.DesktopToolResult{
+		Status:          res.Status,
+		ExitCode:        res.ExitCode,
+		Output:          res.Output,
+		OutputTruncated: res.OutputTruncated,
+		ResultData:      res.ResultData,
+		FinishedAt:      res.FinishedAt,
+	}
+	if len(res.Redactions) > 0 {
+		row.Redactions, _ = json.Marshal(res.Redactions)
+	}
+	if res.Provenance != nil {
+		row.Provenance, _ = json.Marshal(res.Provenance)
+	}
+	return row
+}
+
+// desktopExecResultModel — модель результата из строки.
+func desktopExecResultModel(requestID string, row *workspace.DesktopToolResult) *desktopToolResult {
+	if row == nil {
+		return nil
+	}
+	res := &desktopToolResult{
+		RequestID:       requestID,
+		Status:          row.Status,
+		ExitCode:        row.ExitCode,
+		Output:          row.Output,
+		OutputTruncated: row.OutputTruncated,
+		ResultData:      row.ResultData,
+		FinishedAt:      row.FinishedAt,
+	}
+	if len(row.Redactions) > 0 {
+		_ = json.Unmarshal(row.Redactions, &res.Redactions)
+	}
+	if len(row.Provenance) > 0 {
+		res.Provenance = &desktopToolProvenance{}
+		if err := json.Unmarshal(row.Provenance, res.Provenance); err != nil {
+			res.Provenance = nil
+		}
+	}
+	return res
+}
+
+// desktopExecRequest — один запрос реестра (false — неизвестный request_id).
+func (d *desktopAPI) desktopExecRequest(ctx context.Context, requestID string) (*desktopExecRequestRec, bool, error) {
+	row, err := d.desktopRuntime().GetToolRequest(ctx, requestID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	rec, err := desktopExecReqRec(row)
+	if err != nil {
+		return nil, false, err
+	}
+	d.nodes.cacheRec(rec)
+	return rec, true, nil
+}
+
+// desktopExecRequests — запросы реестра по фильтру.
+func (d *desktopAPI) desktopExecRequests(ctx context.Context, f workspace.DesktopToolRequestFilter) ([]*desktopExecRequestRec, error) {
+	rows, err := d.desktopRuntime().ListToolRequests(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*desktopExecRequestRec, 0, len(rows))
+	for _, row := range rows {
+		rec, err := desktopExecReqRec(row)
+		if err != nil {
+			return nil, err
+		}
+		d.nodes.cacheRec(rec)
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// recoverDesktopExecRequests — ленивое восстановление после рестарта ядра:
+// «running»-запросы, стартовавшие до старта процесса, вёл утраченный процесс —
+// они закрываются как failed при чтении. Очередь (authorized/awaiting_human)
+// при этом остаётся узлу и переживает рестарт без изменений.
+func (d *desktopAPI) recoverDesktopExecRequests(ctx context.Context, recs []*desktopExecRequestRec) {
+	for _, rec := range recs {
+		if rec.status != desktopExecStatusRunning {
+			continue
+		}
+		at := rec.runningAt
+		if at == nil {
+			at = &rec.startedAt
+		}
+		if at.Before(d.nodes.bootAt) {
+			d.finalizeToolRequest(ctx, rec, desktopExecStatusFailed, map[string]any{"reason": "kernel_restart"})
+		}
 	}
 }
 
@@ -580,15 +780,22 @@ func (d *desktopAPI) emitToolEvent(ctx context.Context, userID string, payload d
 // подписчикам WS terminal-кадр (status-чанк + done). Идемпотентно: повторный
 // вызов возвращает false.
 func (d *desktopAPI) finalizeToolRequest(ctx context.Context, rec *desktopExecRequestRec, status string, extra map[string]any) bool {
-	now := time.Now().UTC()
-	d.nodes.mu.Lock()
 	if desktopExecIsTerminal(rec.status) {
-		d.nodes.mu.Unlock()
+		return false
+	}
+	now := time.Now().UTC()
+	updated, err := d.desktopRuntime().UpdateToolRequestStatus(ctx, rec.payload.RequestID, status, &now, nil)
+	if err != nil {
+		d.log.Warn("desktop: tool request finalize failed", "request", rec.payload.RequestID, "err", err)
+		return false
+	}
+	if !updated {
 		return false
 	}
 	rec.status = status
 	rec.finishedAt = &now
-	d.nodes.broadcastExecLocked(desktopExecFrame{
+	d.nodes.cacheRec(rec)
+	d.nodes.broadcastExec(desktopExecFrame{
 		ToolRequestID: rec.payload.RequestID,
 		SessionID:     rec.sessionID,
 		Stream:        "status",
@@ -596,7 +803,6 @@ func (d *desktopAPI) finalizeToolRequest(ctx context.Context, rec *desktopExecRe
 		Terminal:      true,
 	}, rec.userID)
 	userID, payload, sessionID := rec.userID, rec.payload, rec.sessionID
-	d.nodes.mu.Unlock()
 
 	switch status {
 	case desktopExecStatusCompleted:
@@ -617,17 +823,13 @@ func (d *desktopAPI) finalizeToolRequest(ctx context.Context, rec *desktopExecRe
 // cancelNodeToolRequests отменяет незавершённые запросы узла (отзыв узла —
 // немедленная остановка, §17.2).
 func (d *desktopAPI) cancelNodeToolRequests(ctx context.Context, nodeID string) int {
-	d.nodes.mu.Lock()
-	d.nodes.ensureLocked()
-	targets := []*desktopExecRequestRec{}
-	for _, rec := range d.nodes.requests {
-		if rec.payload.NodeID == nodeID && !desktopExecIsTerminal(rec.status) {
-			targets = append(targets, rec)
-		}
+	recs, err := d.desktopExecRequests(ctx, workspace.DesktopToolRequestFilter{NodeID: nodeID, Open: true})
+	if err != nil {
+		d.log.Warn("desktop: tool request list failed", "node", nodeID, "err", err)
+		return 0
 	}
-	d.nodes.mu.Unlock()
 	count := 0
-	for _, rec := range targets {
+	for _, rec := range recs {
 		if d.finalizeToolRequest(ctx, rec, desktopExecStatusCancelled, map[string]any{"reason": "node_revoked"}) {
 			count++
 		}
@@ -724,7 +926,11 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 		}
 
 		// Узел должен существовать и не быть отозванным.
-		node, exists := d.nodes.getNode(payload.NodeID)
+		node, exists, err := d.desktopExecNode(req.Context(), payload.NodeID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 		if !exists {
 			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
 				Code: "unknown_node", Message: "node_id is not registered",
@@ -744,21 +950,6 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 			return
 		}
 
-		d.nodes.mu.Lock()
-		d.nodes.ensureLocked()
-		if existing, dup := d.nodes.requests[payload.RequestID]; dup {
-			same := existing.payload.PayloadHash == payload.PayloadHash
-			view := existing.view()
-			d.nodes.mu.Unlock()
-			// Идемпотентная повторная доставка — ок; другое содержимое под
-			// тем же id — нарушение привязки разрешения к точному запросу.
-			if !same {
-				writeError(w, http.StatusUnprocessableEntity, errDesktopExecPayloadMismatch)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"tool_request": view})
-			return
-		}
 		if payload.CreatedAt.IsZero() {
 			payload.CreatedAt = now
 		}
@@ -775,9 +966,42 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 			sessionID: desktopExecID("session-"),
 			startedAt: now,
 		}
-		d.nodes.requests[payload.RequestID] = rec
+		row, err := desktopExecReqRow(rec)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: "invalid_request", Message: "arguments are not serializable: " + err.Error(),
+			})
+			return
+		}
+		rt := d.desktopRuntime()
+		inserted, err := rt.InsertToolRequest(req.Context(), row)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !inserted {
+			// Идемпотентная повторная доставка — ок; другое содержимое под тем
+			// же id — нарушение привязки разрешения к точному запросу.
+			existing, err := rt.GetToolRequest(req.Context(), payload.RequestID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			if existing.PayloadHash != payload.PayloadHash {
+				writeError(w, http.StatusUnprocessableEntity, errDesktopExecPayloadMismatch)
+				return
+			}
+			existingRec, err := desktopExecReqRec(existing)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"tool_request": existingRec.view()})
+			return
+		}
 		// authorized → pending в очереди узла: запрос ждёт исполнения.
-		d.nodes.broadcastExecLocked(desktopExecFrame{
+		d.nodes.cacheRec(rec)
+		d.nodes.broadcastExec(desktopExecFrame{
 			ToolRequestID: rec.payload.RequestID,
 			SessionID:     rec.sessionID,
 			Stream:        "status",
@@ -785,7 +1009,6 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 		}, rec.userID)
 		view := rec.view()
 		userID, sessionID := rec.userID, rec.sessionID
-		d.nodes.mu.Unlock()
 
 		d.emitToolEvent(req.Context(), userID, payload, sessionID, desktopExecStatusAuthorized, "tool.requested", nil)
 		d.emitToolEvent(req.Context(), userID, payload, sessionID, desktopExecStatusAuthorized, "tool.authorized", nil)
@@ -812,27 +1035,28 @@ func (d *desktopAPI) handleToolRequestList(gate *controlplane.Gate) http.Handler
 		nodeID := req.URL.Query().Get("node_id")
 		statusFilter := req.URL.Query().Get("status")
 		if nodeID != "" {
-			node, exists := d.nodes.getNode(nodeID)
+			node, exists, err := d.desktopExecNode(req.Context(), nodeID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
 			if !exists || node.Owner != userID {
 				writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown node"})
 				return
 			}
 		}
-		d.nodes.mu.Lock()
+		recs, err := d.desktopExecRequests(req.Context(), workspace.DesktopToolRequestFilter{
+			UserID: userID, NodeID: nodeID, Status: statusFilter,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		d.recoverDesktopExecRequests(req.Context(), recs)
 		views := []desktopToolRequestView{}
-		for _, rec := range d.nodes.requests {
-			if rec.userID != userID {
-				continue
-			}
-			if nodeID != "" && rec.payload.NodeID != nodeID {
-				continue
-			}
-			if statusFilter != "" && rec.status != statusFilter {
-				continue
-			}
+		for _, rec := range recs {
 			views = append(views, rec.view())
 		}
-		d.nodes.mu.Unlock()
 		sort.SliceStable(views, func(i, j int) bool {
 			if views[i].StartedAt.Equal(views[j].StartedAt) {
 				return views[i].RequestID < views[j].RequestID
@@ -878,16 +1102,28 @@ func (d *desktopAPI) handleToolRequestResult(gate *controlplane.Gate) http.Handl
 		if result.FinishedAt == nil {
 			result.FinishedAt = &now
 		}
-		d.nodes.mu.Lock()
-		d.nodes.ensureLocked()
-		rec, exists := d.nodes.requests[id]
+		rec, exists, err := d.desktopExecRequest(req.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 		if !exists || !desktopExecCanManage(rec.userID, actorID) {
-			d.nodes.mu.Unlock()
 			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown tool request"})
 			return
 		}
 		if desktopExecIsTerminal(rec.status) {
-			d.nodes.mu.Unlock()
+			writeError(w, http.StatusConflict, &desktopAPIError{
+				Code: "already_finished", Message: "tool request is already in a terminal state",
+			})
+			return
+		}
+		updated, err := d.desktopRuntime().UpdateToolRequestStatus(req.Context(), id,
+			result.Status, result.FinishedAt, desktopExecResultRow(&result))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !updated {
 			writeError(w, http.StatusConflict, &desktopAPIError{
 				Code: "already_finished", Message: "tool request is already in a terminal state",
 			})
@@ -896,7 +1132,8 @@ func (d *desktopAPI) handleToolRequestResult(gate *controlplane.Gate) http.Handl
 		rec.result = &result
 		rec.status = result.Status
 		rec.finishedAt = result.FinishedAt
-		d.nodes.broadcastExecLocked(desktopExecFrame{
+		d.nodes.cacheRec(rec)
+		d.nodes.broadcastExec(desktopExecFrame{
 			ToolRequestID: rec.payload.RequestID,
 			SessionID:     rec.sessionID,
 			Stream:        "status",
@@ -904,7 +1141,6 @@ func (d *desktopAPI) handleToolRequestResult(gate *controlplane.Gate) http.Handl
 			Terminal:      true,
 		}, rec.userID)
 		userID, payload, sessionID := rec.userID, rec.payload, rec.sessionID
-		d.nodes.mu.Unlock()
 
 		extra := map[string]any{}
 		if result.ExitCode != nil {
@@ -941,22 +1177,21 @@ func (d *desktopAPI) handleToolRequestCancel(gate *controlplane.Gate) http.Handl
 			return
 		}
 		id := req.PathValue("id")
-		d.nodes.mu.Lock()
-		d.nodes.ensureLocked()
-		rec, exists := d.nodes.requests[id]
+		rec, exists, err := d.desktopExecRequest(req.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 		if !exists || !desktopExecCanManage(rec.userID, actorID) {
-			d.nodes.mu.Unlock()
 			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown tool request"})
 			return
 		}
 		if desktopExecIsTerminal(rec.status) {
-			d.nodes.mu.Unlock()
 			writeError(w, http.StatusConflict, &desktopAPIError{
 				Code: "already_finished", Message: "tool request is already in a terminal state",
 			})
 			return
 		}
-		d.nodes.mu.Unlock()
 
 		d.finalizeToolRequest(req.Context(), rec, desktopExecStatusCancelled, map[string]any{"reason": "cancelled_by_operator"})
 		if err := d.store.RecordAccessAudit(req.Context(), actorID, "tool_request.cancelled", "tool_request", id, nil); err != nil {
@@ -999,16 +1234,16 @@ func (d *desktopAPI) handleToolRequestStream(gate *controlplane.Gate) http.Handl
 		}
 
 		statusEvent := ""
-		d.nodes.mu.Lock()
-		d.nodes.ensureLocked()
-		rec, exists := d.nodes.requests[id]
+		rec, exists, err := d.desktopExecRequest(req.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 		if !exists || !desktopExecCanManage(rec.userID, actorID) {
-			d.nodes.mu.Unlock()
 			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown tool request"})
 			return
 		}
 		if desktopExecIsTerminal(rec.status) {
-			d.nodes.mu.Unlock()
 			writeError(w, http.StatusConflict, &desktopAPIError{
 				Code: "already_finished", Message: "tool request is already in a terminal state",
 			})
@@ -1017,20 +1252,39 @@ func (d *desktopAPI) handleToolRequestStream(gate *controlplane.Gate) http.Handl
 		if in.Stream == "status" {
 			word := strings.TrimSpace(in.Chunk)
 			if word == desktopExecStatusRunning && (rec.status == desktopExecStatusAuthorized || rec.status == desktopExecStatusAwaiting) {
-				rec.status = desktopExecStatusRunning
-				statusEvent = "started"
+				now := time.Now().UTC()
+				updated, err := d.desktopRuntime().UpdateToolRequestStatus(req.Context(), id,
+					desktopExecStatusRunning, nil, nil)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, err)
+					return
+				}
+				if updated {
+					rec.status = desktopExecStatusRunning
+					rec.runningAt = &now
+					d.nodes.cacheRec(rec)
+					statusEvent = "started"
+				} else {
+					// Гонка с финальным переходом: терминальное состояние финально.
+					if current, found, err := d.desktopExecRequest(req.Context(), id); err == nil && found && desktopExecIsTerminal(current.status) {
+						writeError(w, http.StatusConflict, &desktopAPIError{
+							Code: "already_finished", Message: "tool request is already in a terminal state",
+						})
+						return
+					}
+					statusEvent = "status"
+				}
 			} else {
 				statusEvent = "status"
 			}
 		}
-		d.nodes.broadcastExecLocked(desktopExecFrame{
+		d.nodes.broadcastExec(desktopExecFrame{
 			ToolRequestID: rec.payload.RequestID,
 			SessionID:     rec.sessionID,
 			Stream:        in.Stream,
 			Chunk:         in.Chunk,
 		}, rec.userID)
 		userID, payload, sessionID, status := rec.userID, rec.payload, rec.sessionID, rec.status
-		d.nodes.mu.Unlock()
 
 		switch statusEvent {
 		case "started":
@@ -1069,11 +1323,12 @@ func (d *desktopAPI) handleExecutionStream(gate *controlplane.Gate) http.Handler
 		terminalPending := ""
 		pendingSessionID := ""
 		if requestID != "" {
-			d.nodes.mu.Lock()
-			d.nodes.ensureLocked()
-			rec, found := d.nodes.requests[requestID]
+			rec, found, err := d.desktopExecRequest(req.Context(), requestID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
 			if !found || rec.userID != userID {
-				d.nodes.mu.Unlock()
 				writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown tool request"})
 				return
 			}
@@ -1081,7 +1336,6 @@ func (d *desktopAPI) handleExecutionStream(gate *controlplane.Gate) http.Handler
 				terminalPending = rec.status
 				pendingSessionID = rec.sessionID
 			}
-			d.nodes.mu.Unlock()
 		}
 
 		// Origin-проверка не нужна: клиент — Tauri (tauri://localhost), а не

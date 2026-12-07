@@ -15,4 +15,6 @@ tracing = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }
 futures-util = "0.3"
-tokio-tungstenite = "0.26"
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+native-tls = "0.2"
+tokio-native-tls = "0.3"

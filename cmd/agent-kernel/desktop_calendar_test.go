@@ -313,15 +313,15 @@ func TestDesktopTimeBlockCreateValidation(t *testing.T) {
 		Status: workspace.WorkStatusReady, OwnerID: "writer", CreatedBy: "writer"})
 	start, end := day.rfc3339(day.at(10, 0)), day.rfc3339(day.at(11, 0))
 
-	// блоки без задачи не поддерживаются: work_task_block.task_id NOT NULL
+	// блок без задачи (free) требует title — fallback на название задачи нет
 	status, raw := workPost(t, server, "readertoken", "/v1/desktop/time-blocks",
-		fmt.Sprintf(`{"title":"Свободно","start":%q,"end":%q}`, start, end))
+		fmt.Sprintf(`{"title":"","start":%q,"end":%q}`, start, end))
 	require.Equal(t, 422, status, raw)
-	require.Contains(t, raw, "task_id")
+	require.Contains(t, raw, "title")
 
-	// пустой task_id — та же ошибка
+	// пустой/пробельный task_id — тоже free-блок, title тоже обязателен
 	status, _ = workPost(t, server, "readertoken", "/v1/desktop/time-blocks",
-		fmt.Sprintf(`{"title":"X","start":%q,"end":%q,"task_id":"  "}`, start, end))
+		fmt.Sprintf(`{"title":"  ","start":%q,"end":%q,"task_id":"  "}`, start, end))
 	require.Equal(t, 422, status)
 
 	// end == start
@@ -363,6 +363,129 @@ func TestDesktopTimeBlockCreateValidation(t *testing.T) {
 	// ничего не создано и событий нет
 	require.Empty(t, store.blocks)
 	require.Empty(t, sink.types())
+}
+
+// ---- free-блоки (§4.4 «выделение времени для сосредоточенной работы») ----
+
+func TestDesktopTimeBlockCreateFree(t *testing.T) {
+	store := newFakeDesktopCalendarStore()
+	sink := &fakeDesktopCalendarSink{}
+	server := newDesktopCalendarServer(t, store, sink)
+	defer server.Close()
+	day := newCalTestDay()
+	seedCalTask(store, workspace.WorkTask{ID: "task-a", Title: "Отчёт",
+		Status: workspace.WorkStatusReady, OwnerID: "reader", CreatedBy: "reader"})
+
+	// free-блок: без task_id, kind focus (focus=true), владелец — создатель
+	body := fmt.Sprintf(`{"title":"Фокус: отчёт","start":%q,"end":%q,"focus":true}`,
+		day.rfc3339(day.at(9, 0)), day.rfc3339(day.at(11, 0)))
+	status, raw := workPost(t, server, "readertoken", "/v1/desktop/time-blocks", body)
+	require.Equal(t, 201, status, raw)
+	var created struct {
+		TimeBlock desktopTimeBlock `json:"time_block"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &created))
+	tb := created.TimeBlock
+	require.Empty(t, tb.TaskID)
+	require.Equal(t, "Фокус: отчёт", tb.Title)
+	require.Equal(t, "focus", tb.Kind)
+	require.True(t, tb.Focus)
+
+	row := store.blocks[tb.ID]
+	require.NotNil(t, row)
+	require.Empty(t, row.TaskID)
+	require.Equal(t, "reader", row.UserID)
+	require.Equal(t, "reader", row.CreatedBy)
+
+	// зеркало ScheduledStart/ScheduledEnd задачи не тронуто — оно только для
+	// блоков с task_id (§7.2)
+	task := store.tasks["task-a"]
+	require.Nil(t, task.ScheduledStart)
+	require.Nil(t, task.ScheduledEnd)
+	require.Equal(t, workspace.WorkStatusReady, task.Status)
+
+	require.Equal(t, []string{"calendar.time_block_created"}, sink.types())
+	require.Equal(t, "", sink.last().Data["task_id"])
+	require.Equal(t, tb.ID, sink.last().Data["time_block_id"])
+
+	// focus=false → kind "buffer"
+	body = fmt.Sprintf(`{"title":"Перерыв","start":%q,"end":%q}`,
+		day.rfc3339(day.at(12, 0)), day.rfc3339(day.at(12, 30)))
+	status, raw = workPost(t, server, "readertoken", "/v1/desktop/time-blocks", body)
+	require.Equal(t, 201, status, raw)
+	require.NoError(t, json.Unmarshal([]byte(raw), &created))
+	require.Equal(t, "buffer", created.TimeBlock.Kind)
+	require.False(t, created.TimeBlock.Focus)
+}
+
+func TestDesktopTimeBlockFreeSelfScope(t *testing.T) {
+	store := newFakeDesktopCalendarStore()
+	sink := &fakeDesktopCalendarSink{}
+	server := newDesktopCalendarServer(t, store, sink)
+	defer server.Close()
+	day := newCalTestDay()
+	seedCalTask(store, workspace.WorkTask{ID: "task-a", Title: "Отчёт",
+		Status: workspace.WorkStatusReady, OwnerID: "reader", CreatedBy: "reader"})
+	seedCalBlock(store, workspace.WorkTaskBlock{ID: "blk-mine",
+		Start: day.at(9, 0), End: day.at(10, 0), Kind: "focus", Note: "Мой фокус",
+		UserID: "reader", CreatedBy: "reader"})
+	seedCalBlock(store, workspace.WorkTaskBlock{ID: "blk-theirs",
+		Start: day.at(11, 0), End: day.at(12, 0), Kind: "buffer", Note: "Чужой фокус",
+		UserID: "writer", CreatedBy: "writer"})
+
+	// self-scope: в снимке только свой free-блок
+	blocks, err := desktopCalendarAPI(store, nil).collectTimeBlocks(context.Background(), "reader")
+	require.NoError(t, err)
+	require.Len(t, blocks, 1)
+	require.Equal(t, "blk-mine", blocks[0].ID)
+	require.Equal(t, "Мой фокус", blocks[0].Title)
+	require.Empty(t, blocks[0].TaskID)
+	require.Equal(t, "focus", blocks[0].Kind)
+
+	// PATCH своего free-блока: перенос + переименование + focus → buffer
+	body := fmt.Sprintf(`{"start":%q,"end":%q,"title":"Глубокая работа","focus":false}`,
+		day.rfc3339(day.at(14, 0)), day.rfc3339(day.at(16, 0)))
+	status, raw := workPatch(t, server, "readertoken", "/v1/desktop/time-blocks/blk-mine", body)
+	require.Equal(t, 200, status, raw)
+	var updated struct {
+		TimeBlock desktopTimeBlock `json:"time_block"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &updated))
+	tb := updated.TimeBlock
+	require.Empty(t, tb.TaskID)
+	require.Equal(t, "Глубокая работа", tb.Title)
+	require.Equal(t, "buffer", tb.Kind)
+	require.True(t, tb.Start.Equal(day.at(14, 0)))
+	require.Equal(t, "reader", store.blocks["blk-mine"].UserID)
+	// зеркало задачи не тронуто (§7.2)
+	require.Nil(t, store.tasks["task-a"].ScheduledStart)
+
+	// пустой title free-блока недопустим — без изменений
+	status, _ = workPatch(t, server, "readertoken", "/v1/desktop/time-blocks/blk-mine", `{"title":"  "}`)
+	require.Equal(t, 422, status)
+	require.Equal(t, "Глубокая работа", store.blocks["blk-mine"].Note)
+
+	// чужой free-блок: PATCH/DELETE → 404, строка не тронута
+	status, _ = workPatch(t, server, "readertoken", "/v1/desktop/time-blocks/blk-theirs", `{"focus":true}`)
+	require.Equal(t, 404, status)
+	require.Equal(t, "buffer", store.blocks["blk-theirs"].Kind)
+	status, _ = workDelete(t, server, "readertoken", "/v1/desktop/time-blocks/blk-theirs")
+	require.Equal(t, 404, status)
+	require.NotNil(t, store.blocks["blk-theirs"])
+
+	// DELETE своего free-блока
+	status, raw = workDelete(t, server, "readertoken", "/v1/desktop/time-blocks/blk-mine")
+	require.Equal(t, 200, status, raw)
+	var deleted struct {
+		Deleted     bool   `json:"deleted"`
+		TimeBlockID string `json:"time_block_id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &deleted))
+	require.True(t, deleted.Deleted)
+	_, ok := store.blocks["blk-mine"]
+	require.False(t, ok)
+	require.Contains(t, sink.types(), "calendar.time_block_deleted")
+	require.Nil(t, store.tasks["task-a"].ScheduledStart)
 }
 
 // ---- PATCH /v1/desktop/time-blocks/{id} ----

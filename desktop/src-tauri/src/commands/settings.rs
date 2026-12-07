@@ -36,6 +36,11 @@ pub fn update_settings(
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
     let path = settings_path(&app)?;
+    // Валидация и нормализация адреса до сохранения: только http/https,
+    // без завершающего '/' (https:// включает TLS и wss:// для событий).
+    let mut settings = settings;
+    settings.server_url =
+        desktop_core::serverapi::normalize_base_url(&settings.server_url).map_err(|error| error.to_string())?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

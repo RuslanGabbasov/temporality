@@ -732,4 +732,17 @@ mod tests {
         });
         assert!(error.to_string().contains("conflict"));
     }
+
+    #[test]
+    fn ws_events_url_maps_http_to_ws_and_https_to_wss() {
+        assert_eq!(ws_events_url("http://localhost:8090"), "ws://localhost:8090/v1/desktop/events");
+        assert_eq!(
+            ws_events_url("https://server.example.com/"),
+            "wss://server.example.com/v1/desktop/events"
+        );
+        assert_eq!(
+            ws_events_url("https://server.example.com:8443/base/"),
+            "wss://server.example.com:8443/base/v1/desktop/events"
+        );
+    }
 }

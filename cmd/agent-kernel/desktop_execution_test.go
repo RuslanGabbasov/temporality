@@ -9,6 +9,7 @@ package main
 // на serde_json 1.0.154 + sha2 0.10.9 — тех же версиях, что в desktop/Cargo.lock.
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"strconv"
@@ -453,4 +454,83 @@ func TestDesktopToolResultOutputLimit(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(resp), &envelope))
 	require.True(t, envelope.Result.OutputTruncated)
 	require.Len(t, envelope.Result.Output, desktopExecOutputLimit)
+}
+
+// Персистентность Local Runtime: после «рестарта» ядра (новый store поверх тех
+// же данных) узел и очередь tool requests переживают его, «running»-сессии без
+// живого процесса закрываются как failed при чтении, а lifecycle запроса
+// продолжается (повторная доставка идемпотентна).
+func TestDesktopRuntimeSurvivesRestart(t *testing.T) {
+	server, _, store, _ := newDesktopExecTestServer(t)
+	defer server.Close()
+	desktopExecRegisterNode(t, server, "node-1")
+
+	// req-queue — в очереди узла, req-run уже исполняется.
+	status, resp := desktopExecPost(t, server, "internaltoken", "/v1/desktop/tool-requests",
+		desktopExecTestReq{RequestID: "req-queue", NodeID: "node-1", ArgsJSON: `{"command":"ls"}`}.body(t))
+	require.Equal(t, 201, status, resp)
+	var created struct {
+		ToolRequest desktopToolRequestView `json:"tool_request"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(resp), &created))
+	sessionID := created.ToolRequest.SessionID
+
+	status, resp = desktopExecPost(t, server, "internaltoken", "/v1/desktop/tool-requests",
+		desktopExecTestReq{RequestID: "req-run", NodeID: "node-1", ArgsJSON: `{"command":"sleep"}`}.body(t))
+	require.Equal(t, 201, status, resp)
+	status, resp = desktopExecPost(t, server, "operatortoken", "/v1/desktop/tool-requests/req-run/stream",
+		`{"stream":"status","chunk":"running"}`)
+	require.Equal(t, 200, status, resp)
+
+	// Рестарт ядра: новый store поверх тех же данных.
+	server2, d2, _, sink2 := desktopExecRestart(t, store.runtime)
+	defer server2.Close()
+
+	// Узел пережил рестарт (heartbeat свежий — connected).
+	status, body := desktopExecGet(t, server2, "operatortoken", "/v1/desktop/nodes")
+	require.Equal(t, 200, status, body)
+	require.Contains(t, body, `"id":"node-1"`)
+	require.Contains(t, body, `"connection_state":"connected"`)
+
+	// Очередь пережила рестарт; «running» без живого процесса — failed.
+	status, body = desktopExecGet(t, server2, "operatortoken", "/v1/desktop/tool-requests?node_id=node-1")
+	require.Equal(t, 200, status, body)
+	var queue struct {
+		ToolRequests []desktopToolRequestView `json:"tool_requests"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &queue))
+	require.Len(t, queue.ToolRequests, 2)
+	byID := map[string]desktopToolRequestView{}
+	for _, view := range queue.ToolRequests {
+		byID[view.RequestID] = view
+	}
+	require.Equal(t, "authorized", byID["req-queue"].Status)
+	require.Equal(t, "failed", byID["req-run"].Status)
+	require.NotNil(t, byID["req-run"].FinishedAt)
+	require.Nil(t, byID["req-run"].Result)
+	require.Contains(t, sink2.types(), "tool.failed")
+
+	// Запрос из очереди дорабатывается после рестарта: идемпотентная
+	// повторная доставка возвращает тот же session_id, результат завершает.
+	status, resp = desktopExecPost(t, server2, "internaltoken", "/v1/desktop/tool-requests",
+		desktopExecTestReq{RequestID: "req-queue", NodeID: "node-1", ArgsJSON: `{"command":"ls"}`}.body(t))
+	require.Equal(t, 200, status, resp)
+	require.NoError(t, json.Unmarshal([]byte(resp), &created))
+	require.Equal(t, sessionID, created.ToolRequest.SessionID)
+
+	status, resp = desktopExecPost(t, server2, "operatortoken", "/v1/desktop/tool-requests/req-queue/result",
+		`{"request_id":"req-queue","status":"completed","exit_code":0,"output":"ok"}`)
+	require.Equal(t, 200, status, resp)
+	require.Contains(t, resp, `"status":"completed"`)
+
+	// Сессии исполнения видны после рестарта (снимок состояния).
+	sessions, err := d2.collectExecutionSessions(context.Background(), "operator")
+	require.NoError(t, err)
+	require.Len(t, sessions, 2)
+	statuses := map[string]string{}
+	for _, session := range sessions {
+		statuses[session.RequestID] = session.Status
+	}
+	require.Equal(t, "completed", statuses["req-queue"])
+	require.Equal(t, "failed", statuses["req-run"])
 }

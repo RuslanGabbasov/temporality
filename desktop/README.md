@@ -39,10 +39,13 @@ npm run dev              # http://localhost:5173
 
 Клиент ходит в реальный сервер протокола `temporality.desktop/1` (server-first):
 REST-команды `/v1/desktop/*` + WS-события, bearer-авторизация, offline-очередь
-(§16.3 ТЗ). Настройка — в Settings: Server URL (по умолчанию
+(§16.3 ТЗ). Настройка — в Settings: Server URL (`http://` или `https://` —
+при https команды идут поверх TLS, события — по `wss://`; по умолчанию
 `http://localhost:8090` — agent-kernel из docker-compose), вход паролем
 (`POST /v1/auth/login`) или ввод токена (Secure Storage), статус протокола
-(`GET /v1/desktop/ping`). При недоступном сервере команды работают на локальных
+(`GET /v1/desktop/ping`). TLS-стек — native-tls (системные корни, строгая
+проверка; самоподписанные сертификаты — через `TEMPORALITY_TLS_CA`, см.
+`INTEGRATION.md`). При недоступном сервере команды работают на локальных
 данных сессии, безопасные изменения уходят в offline-очередь и сверяются при
 восстановлении. Подробности, карта API и smoke-сценарии — в `INTEGRATION.md`.
 
@@ -67,11 +70,11 @@ capabilities — в `src-tauri/{icons,capabilities}`.
 ```sh
 cd desktop
 cargo check --workspace
-cargo test --workspace          # 300 тестов + smoke против mock-server
+cargo test --workspace          # 313 тестов + smoke против mock-server (вкл. TLS https/wss)
 
 cd ui
 npm run typecheck
-npx vitest run                  # 310 тестов
+npx vitest run                  # 314 тестов
 npm run build                   # tsc + vite production-сборка
 
 cd mock-server && npm test      # smoke: HTTP + WS + gap + execution stream
@@ -85,7 +88,7 @@ cargo test -p desktop-core --test mock_server_smoke   # полный цикл к
 | Подсистема | Состояние |
 |---|---|
 | Desktop shell (окно, tray, нативные уведомления, настройки) | готово |
-| Connection/Auth (handshake, reconnect с backoff, offline-очередь, diagnostics) | готово (транспорт WS + HTTP-клиент без TLS, см. QA-REPORT) |
+| Connection/Auth (handshake, reconnect с backoff, offline-очередь, diagnostics) | готово (HTTP/HTTPS + WS/WSS через native-tls, см. `INTEGRATION.md`) |
 | Server API (serverapi: задачи, inbox, time blocks, агенты, артефакты, HITL, узлы, tool requests, login/ping) | готово (интеграция — `INTEGRATION.md`; серверная сторона — параллельный поток) |
 | Personal OS (My Day, Quick Add, Inbox-разбор, календарь, time blocks, конфликты, рекомендации) | готово (server-first + локальный фолбэк/offline-очередь) |
 | Agent Workspace (диалоги со стримингом, активность, артефакты, согласование) | готово (server-first; ответы агентов — из событий сервера, локальная заглушка до подключения) |

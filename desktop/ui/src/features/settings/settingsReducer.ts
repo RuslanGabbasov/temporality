@@ -16,6 +16,46 @@ export const defaultNotificationSettings: NotificationSettings = {
   per_origin: [],
 };
 
+// --- Server URL (http/https → ws/wss) ----------------------------------------
+
+export type ServerScheme = "http" | "https";
+export type EventsScheme = "ws" | "wss";
+
+export interface ServerUrlInfo {
+  /** Нормализованный адрес без завершающих '/'; undefined — адрес по умолчанию. */
+  url?: string;
+  scheme: ServerScheme;
+  /** WS-схема канала событий: https → wss. */
+  eventsScheme: EventsScheme;
+}
+
+/**
+ * Нормализация Server URL: только `http://`/`https://`, без завершающих '/';
+ * https включает TLS и wss-канал событий. Пустое значение — адрес по умолчанию,
+ * всё остальное — ошибка (`null`).
+ */
+export function normalizeServerUrl(raw: string | undefined): ServerUrlInfo | null {
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed === "") {
+    return { url: undefined, scheme: "http", eventsScheme: "ws" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const scheme: ServerScheme | null =
+    parsed.protocol === "https:" ? "https" : parsed.protocol === "http:" ? "http" : null;
+  if (scheme === null || parsed.host === "") return null;
+  const path = parsed.pathname.replace(/\/+$/, "");
+  return {
+    url: `${scheme}://${parsed.host}${path}`,
+    scheme,
+    eventsScheme: scheme === "https" ? "wss" : "ws",
+  };
+}
+
 /** Классы по возрастанию значимости (§13.2); runtime — уровень «прогресса» исполнения. */
 export const NOTIFICATION_CLASS_ORDER: NotificationClass[] = [
   "informational",

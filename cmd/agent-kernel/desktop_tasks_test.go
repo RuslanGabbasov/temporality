@@ -266,7 +266,7 @@ func TestDesktopTaskUpdate(t *testing.T) {
 
 	// status → completed stamps completed_at and records the diff events.
 	status, body := workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+id,
-		`{"status":"completed","priority":"critical","expected_version":1}`)
+		`{"status":"completed","priority":"critical","expected_version":0}`)
 	require.Equal(t, 200, status, body)
 	var done struct {
 		Task desktopTask `json:"task"`
@@ -316,6 +316,101 @@ func TestDesktopTaskUpdate(t *testing.T) {
 	require.Equal(t, 422, status)
 	status, _ = workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+id, `{"expected_version":-1}`)
 	require.Equal(t, 422, status)
+}
+
+// versionedDesktopStore — fakeDesktopStore с семантикой work_task.version
+// (workspace.Store): UpdateWorkTask инкрементирует версию,
+// UpdateWorkTaskVersioned сверяет expected_version (оптимистическая блокировка).
+type versionedDesktopStore struct {
+	*fakeDesktopStore
+}
+
+var _ desktopTaskVersionedUpdater = (*versionedDesktopStore)(nil)
+
+func (s *versionedDesktopStore) UpdateWorkTask(ctx context.Context, t *workspace.WorkTask) error {
+	cur, err := s.fakeDesktopStore.GetWorkTask(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	t.Version = cur.Version + 1
+	return s.fakeDesktopStore.UpdateWorkTask(ctx, t)
+}
+
+func (s *versionedDesktopStore) UpdateWorkTaskVersioned(ctx context.Context, t *workspace.WorkTask, expectedVersion int64) error {
+	cur, err := s.fakeDesktopStore.GetWorkTask(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	if cur.Version != expectedVersion {
+		t.Version = cur.Version
+		return workspace.ErrVersionConflict
+	}
+	t.Version = expectedVersion + 1
+	return s.fakeDesktopStore.UpdateWorkTask(ctx, t)
+}
+
+func TestDesktopTaskUpdateVersioning(t *testing.T) {
+	store := &versionedDesktopStore{fakeDesktopStore: newFakeDesktopStore()}
+	events := &fakeDesktopEvents{}
+	server := newDesktopServer(t, store, events, nil)
+	defer server.Close()
+
+	_, body := workPost(t, server, "readertoken", "/v1/desktop/tasks", `{"title":"Отчёт"}`)
+	var created struct {
+		Task desktopTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	id := created.Task.ID
+	require.Equal(t, int64(0), created.Task.Version)
+
+	// успешный PATCH с версией: задача возвращается с версией +1
+	status, body := workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+id,
+		`{"status":"in_progress","expected_version":0}`)
+	require.Equal(t, 200, status, body)
+	var updated struct {
+		Task desktopTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &updated))
+	require.Equal(t, int64(1), updated.Task.Version)
+	require.Equal(t, "in_progress", updated.Task.Status)
+
+	// устаревшая версия — 409 version_conflict с server_version
+	status, body = workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+id,
+		`{"status":"completed","expected_version":0}`)
+	require.Equal(t, 409, status, body)
+	var conflict struct {
+		Code          string `json:"code"`
+		Message       string `json:"message"`
+		Conflict      bool   `json:"conflict"`
+		ServerVersion int64  `json:"server_version"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &conflict))
+	require.Equal(t, "version_conflict", conflict.Code)
+	require.NotEmpty(t, conflict.Message)
+	require.True(t, conflict.Conflict)
+	require.Equal(t, int64(1), conflict.ServerVersion)
+
+	// конфликт ничего не изменил и не осветил события
+	stored, err := store.GetWorkTask(context.Background(), id)
+	require.NoError(t, err)
+	require.Equal(t, workspace.WorkStatusInProgress, stored.Status)
+	require.Equal(t, int64(1), stored.Version)
+	require.NotContains(t, events.types(), "task.completed")
+
+	// свежая версия работает и снова инкрементирует
+	status, body = workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+id,
+		`{"status":"completed","expected_version":1}`)
+	require.Equal(t, 200, status, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &updated))
+	require.Equal(t, int64(2), updated.Task.Version)
+
+	// без expected_version — прежнее поведение, версия всё равно растёт
+	status, body = workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+id,
+		`{"priority":"high"}`)
+	require.Equal(t, 200, status, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &updated))
+	require.Equal(t, int64(3), updated.Task.Version)
+	require.Equal(t, "high", updated.Task.Priority)
 }
 
 func TestDesktopTaskVisibility(t *testing.T) {

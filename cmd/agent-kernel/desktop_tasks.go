@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -32,6 +33,23 @@ type desktopTaskParticipantLister interface {
 
 type desktopExecTaskCreator interface {
 	CreateTask(ctx context.Context, t *workspace.Task) error
+}
+
+// desktopTaskVersionedUpdater — оптимистическая блокировка записи задачи
+// (UpdateWorkTaskVersioned со сверкой expected_version); *workspace.Store её
+// реализует, стор без неё получает неатомарную сверку версии до записи.
+type desktopTaskVersionedUpdater interface {
+	UpdateWorkTaskVersioned(ctx context.Context, t *workspace.WorkTask, expectedVersion int64) error
+}
+
+// desktopVersionConflictError — 409 version_conflict: клиент прислал
+// устаревший expected_version. Несёт server_version для тела ответа.
+type desktopVersionConflictError struct {
+	serverVersion int64
+}
+
+func (e *desktopVersionConflictError) Error() string {
+	return fmt.Sprintf("version conflict: expected_version is stale, server_version=%d", e.serverVersion)
 }
 
 func (d *desktopAPI) registerDesktopTaskRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
@@ -71,6 +89,14 @@ func (d *desktopAPI) registerDesktopTaskRoutes(mux *http.ServeMux, gate *control
 		}
 		task, status, err := d.updateDesktopTask(req.Context(), userID, req.PathValue("id"), &cmd)
 		if err != nil {
+			var conflict *desktopVersionConflictError
+			if errors.As(err, &conflict) {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"code": "version_conflict", "message": conflict.Error(),
+					"conflict": true, "server_version": conflict.serverVersion,
+				})
+				return
+			}
 			writeError(w, status, err)
 			return
 		}
@@ -180,8 +206,9 @@ func (d *desktopAPI) createDesktopTask(ctx context.Context, userID string, cmd *
 
 // updateDesktopTask is PATCH /v1/desktop/tasks/{id}: the desktop command is a
 // subset of the workOS task input, translated onto it so status flips keep
-// completed_at and the deadline type in sync. expected_version is validated
-// but ignored — work_task rows carry no version column.
+// completed_at and the deadline type in sync. expected_version enforces
+// optimistic locking: a stale base fails with desktopVersionConflictError
+// (409 + server_version) instead of silently overwriting.
 func (d *desktopAPI) updateDesktopTask(ctx context.Context, userID, taskID string, cmd *desktopUpdateTaskCommand) (*workspace.WorkTask, int, error) {
 	task, ok := d.visibleTask(ctx, taskID, userID)
 	if !ok {
@@ -198,7 +225,11 @@ func (d *desktopAPI) updateDesktopTask(ctx context.Context, userID, taskID strin
 	if err := applyWorkTaskInput(task, in); err != nil {
 		return nil, workOSErrStatus(err), err
 	}
-	if err := d.store.UpdateWorkTask(ctx, task); err != nil {
+	if err := d.updateVersioned(ctx, task, cmd.ExpectedVersion); err != nil {
+		var conflict *desktopVersionConflictError
+		if errors.As(err, &conflict) {
+			return nil, http.StatusConflict, conflict
+		}
 		return nil, workOSErrStatus(err), err
 	}
 	for _, ev := range workTaskDiffEvents(old, task) {
@@ -213,6 +244,30 @@ func (d *desktopAPI) updateDesktopTask(ctx context.Context, userID, taskID strin
 			map[string]any{"task_id": task.ID, "task": desktopTaskView(task)})
 	}
 	return task, http.StatusOK, nil
+}
+
+// updateVersioned пишет задачу с проверкой expected_version (work_task.version):
+// расхождение — desktopVersionConflictError с текущей версией строки. Без
+// версии — прежнее поведение (простая запись); атомарная проверка доступна
+// сторам с desktopTaskVersionedUpdater, остальные сверяют версию до записи.
+func (d *desktopAPI) updateVersioned(ctx context.Context, task *workspace.WorkTask, expected *int64) error {
+	if expected == nil {
+		return d.store.UpdateWorkTask(ctx, task)
+	}
+	if *expected != task.Version {
+		return &desktopVersionConflictError{serverVersion: task.Version}
+	}
+	updater, ok := d.store.(desktopTaskVersionedUpdater)
+	if !ok {
+		return d.store.UpdateWorkTask(ctx, task)
+	}
+	if err := updater.UpdateWorkTaskVersioned(ctx, task, *expected); err != nil {
+		if errors.Is(err, workspace.ErrVersionConflict) {
+			return &desktopVersionConflictError{serverVersion: task.Version}
+		}
+		return err
+	}
+	return nil
 }
 
 // deleteDesktopTask is DELETE /v1/desktop/tasks/{id} (the workOS delete: the
@@ -395,6 +450,7 @@ func desktopTaskView(t *workspace.WorkTask) desktopTask {
 		WorkspaceIDs:    []string{},
 		CreatedAt:       t.CreatedAt,
 		UpdatedAt:       t.UpdatedAt,
+		Version:         t.Version,
 		CompletedAt:     t.CompletedAt,
 	}
 	if t.ProjectID != "" {
@@ -495,7 +551,35 @@ func (d *desktopAPI) collectTasks(ctx context.Context, userID string) ([]desktop
 		}
 		out = append(out, desktopTaskView(&tasks[i]))
 	}
+	d.attachTaskRecurrences(ctx, out)
 	return out, nil
+}
+
+// desktopRecurrenceLister — опциональный store-хук правил повторения (§3.5);
+// без него списки просто не несут recurrence.
+type desktopRecurrenceLister interface {
+	ListRecurrencesForTasks(ctx context.Context, taskIDs []string) (map[string]workspace.WorkRecurrence, error)
+}
+
+// attachTaskRecurrences наполняет desktopTask.Recurrence для списков задач.
+func (d *desktopAPI) attachTaskRecurrences(ctx context.Context, tasks []desktopTask) {
+	lister, ok := d.store.(desktopRecurrenceLister)
+	if !ok || len(tasks) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(tasks))
+	for i := range tasks {
+		ids = append(ids, tasks[i].ID)
+	}
+	rules, err := lister.ListRecurrencesForTasks(ctx, ids)
+	if err != nil || len(rules) == 0 {
+		return
+	}
+	for i := range tasks {
+		if r, found := rules[tasks[i].ID]; found {
+			tasks[i].Recurrence = desktopRecurrenceFrom(&r)
+		}
+	}
 }
 
 func (d *desktopAPI) collectProjects(ctx context.Context, userID string) ([]desktopProject, error) {

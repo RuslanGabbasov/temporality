@@ -8674,6 +8674,7 @@ func main() {
 	// Delegation result sweep (docs/personal-work-os-audit.md §7.4): reconcile
 	// agent delegations with their runs every ~3 minutes.
 	StartWorkDelegationSweep(ctx, log, ws)
+	StartWorkRecurrenceSweep(ctx, log, ws)
 	// Calendar integration (docs/personal-work-os-audit.md §8): self-scoped
 	// calendar connections (CalDAV / Exchange EWS / ICS) with sealed
 	// credentials — same master key as the secrets routes.

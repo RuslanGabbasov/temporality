@@ -1,15 +1,21 @@
 //! HTTP API Desktop ↔ Server (§16.1 ТЗ): команды и запросы состояния поверх HTTP/1.1.
 //!
-//! Минимальный клиент без сторонних зависимостей (только tokio TCP): поддерживается
-//! `http://`; для `https://` требуется TLS-транспорт (ограничение S1).
+//! Минимальный клиент без HTTP-библиотек (hand-rolled HTTP/1.1 поверх tokio):
+//! `http://` — plain TCP, `https://` — TLS ([`crate::tls`], native-tls). Транспорт —
+//! enum [`HttpStream`] (TcpStream | TlsStream), чтение/запись — generic AsyncRead+AsyncWrite.
 
+use std::io::Result as IoResult;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::net::TcpStream;
 
 use crate::connection::ConnectionError;
 use crate::state::{MutationError, MutationExecutor, QueuedMutation};
+use crate::tls::TlsOptions;
 use futures_util::future::BoxFuture;
 
 #[derive(Debug, Clone)]
@@ -17,19 +23,20 @@ struct HttpBase {
     host: String,
     port: u16,
     prefix: String,
+    tls: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct HttpClient {
-    base: HttpBase,
-    token: Option<String>,
-}
-
-impl HttpClient {
-    pub fn new(base_url: &str) -> Result<Self, ConnectionError> {
-        let rest = base_url
-            .strip_prefix("http://")
-            .ok_or_else(|| ConnectionError::Transport(format!("unsupported base url (http only): {base_url}")))?;
+impl HttpBase {
+    fn parse(base_url: &str) -> Result<Self, ConnectionError> {
+        let (tls, rest) = if let Some(rest) = base_url.strip_prefix("https://") {
+            (true, rest)
+        } else if let Some(rest) = base_url.strip_prefix("http://") {
+            (false, rest)
+        } else {
+            return Err(ConnectionError::Transport(format!(
+                "unsupported base url (http/https only): {base_url}"
+            )));
+        };
         let (authority, path) = match rest.split_once('/') {
             Some((authority, path)) => (authority, format!("/{path}")),
             None => (rest, String::new()),
@@ -40,12 +47,73 @@ impl HttpClient {
                 port.parse()
                     .map_err(|_| ConnectionError::Transport(format!("invalid port in {base_url}")))?,
             ),
-            None => (authority.to_string(), 80),
+            None => (authority.to_string(), if tls { 443 } else { 80 }),
         };
+        if host.is_empty() {
+            return Err(ConnectionError::Transport(format!("invalid base url (empty host): {base_url}")));
+        }
+        Ok(Self { host, port, prefix: path.trim_end_matches('/').to_string(), tls })
+    }
+}
+
+/// Поток запроса: plain TCP или TLS-сессия поверх TCP (точка расширения транспорта).
+enum HttpStream {
+    Plain(TcpStream),
+    Tls(tokio_native_tls::TlsStream<TcpStream>),
+}
+
+impl AsyncRead for HttpStream {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<IoResult<()>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_read(cx, buf),
+            Self::Tls(stream) => Pin::new(stream).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for HttpStream {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<IoResult<usize>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_write(cx, buf),
+            Self::Tls(stream) => Pin::new(stream).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_flush(cx),
+            Self::Tls(stream) => Pin::new(stream).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_shutdown(cx),
+            Self::Tls(stream) => Pin::new(stream).poll_shutdown(cx),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HttpClient {
+    base: HttpBase,
+    token: Option<String>,
+    tls_options: TlsOptions,
+}
+
+impl HttpClient {
+    pub fn new(base_url: &str) -> Result<Self, ConnectionError> {
         Ok(Self {
-            base: HttpBase { host, port, prefix: path },
+            base: HttpBase::parse(base_url)?,
             token: None,
+            tls_options: TlsOptions::from_env(),
         })
+    }
+
+    /// Явная TLS-конфигурация (тесты, dev-режим): корневые сертификаты и т.п.
+    pub fn with_tls_options(mut self, tls_options: TlsOptions) -> Self {
+        self.tls_options = tls_options;
+        self
     }
 
     pub fn with_token(mut self, token: Option<String>) -> Self {
@@ -92,30 +160,24 @@ impl HttpClient {
         }
         request.push_str("\r\n");
 
-        let mut stream = tokio::net::TcpStream::connect((self.base.host.as_str(), self.base.port))
-            .await
-            .map_err(|e| ConnectionError::Transport(e.to_string()))?;
-        stream
-            .write_all(request.as_bytes())
-            .await
-            .map_err(|e| ConnectionError::Transport(e.to_string()))?;
-        if !payload.is_empty() {
-            stream
-                .write_all(&payload)
-                .await
-                .map_err(|e| ConnectionError::Transport(e.to_string()))?;
-        }
-        stream
-            .shutdown()
-            .await
-            .map_err(|e| ConnectionError::Transport(e.to_string()))?;
-
-        let mut raw = Vec::new();
-        stream
-            .read_to_end(&mut raw)
-            .await
-            .map_err(|e| ConnectionError::Transport(e.to_string()))?;
+        let mut stream = self.connect().await?;
+        let raw = exchange(&mut stream, request.as_bytes(), &payload).await?;
         parse_response(&raw)
+    }
+
+    /// TCP (+ TLS для `https://`) соединение с сервером.
+    async fn connect(&self) -> Result<HttpStream, ConnectionError> {
+        let tcp = TcpStream::connect((self.base.host.as_str(), self.base.port))
+            .await
+            .map_err(|e| ConnectionError::Transport(e.to_string()))?;
+        if !self.base.tls {
+            return Ok(HttpStream::Plain(tcp));
+        }
+        let connector = tokio_native_tls::TlsConnector::from(self.tls_options.connector()?);
+        let tls = connector.connect(&self.base.host, tcp).await.map_err(|e| {
+            ConnectionError::Transport(format!("tls handshake with {}:{port} failed: {e}", self.base.host, port = self.base.port))
+        })?;
+        Ok(HttpStream::Tls(tls))
     }
 
     async fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ConnectionError> {
@@ -128,6 +190,33 @@ impl HttpClient {
             Err(_) => Err(ConnectionError::Transport(format!("http status {status}"))),
         }
     }
+}
+
+/// Обмен request/response поверх generic-потока (plain и TLS единообразно).
+/// Полу-закрытие (shutdown) не используется: на macOS `SSLClose` гасит TLS-сессию
+/// раньше, чем уходит буфер запроса; ответ читается до EOF (`Connection: close`).
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    request: &[u8],
+    payload: &[u8],
+) -> Result<Vec<u8>, ConnectionError> {
+    stream
+        .write_all(request)
+        .await
+        .map_err(|e| ConnectionError::Transport(e.to_string()))?;
+    if !payload.is_empty() {
+        stream
+            .write_all(payload)
+            .await
+            .map_err(|e| ConnectionError::Transport(e.to_string()))?;
+    }
+    stream.flush().await.map_err(|e| ConnectionError::Transport(e.to_string()))?;
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .await
+        .map_err(|e| ConnectionError::Transport(e.to_string()))?;
+    Ok(raw)
 }
 
 fn parse_response(raw: &[u8]) -> Result<(u16, Value), ConnectionError> {
@@ -226,6 +315,7 @@ impl MutationExecutor for HttpMutationExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil;
 
     #[tokio::test]
     async fn client_gets_json_over_http() {
@@ -258,7 +348,54 @@ mod tests {
     }
 
     #[test]
-    fn rejects_https_base_url() {
-        assert!(HttpClient::new("https://example.com").is_err());
+    fn base_url_parsing_accepts_http_and_https() {
+        let plain = HttpBase::parse("http://example.com").unwrap();
+        assert_eq!((plain.host.as_str(), plain.port, plain.tls), ("example.com", 80, false));
+        let tls = HttpBase::parse("https://example.com").unwrap();
+        assert_eq!((tls.host.as_str(), tls.port, tls.tls), ("example.com", 443, true));
+        let custom = HttpBase::parse("https://example.com:8443/base/").unwrap();
+        assert_eq!(custom.port, 8443);
+        assert_eq!(custom.prefix, "/base");
+    }
+
+    #[test]
+    fn base_url_parsing_rejects_bad_urls() {
+        assert!(HttpBase::parse("ftp://example.com").is_err());
+        assert!(HttpBase::parse("example.com").is_err());
+        assert!(HttpBase::parse("https://").is_err());
+        assert!(HttpBase::parse("http://example.com:notaport").is_err());
+    }
+
+    #[tokio::test]
+    async fn client_gets_json_over_https_with_trusted_root() {
+        let (port, server) = testutil::spawn_https_server().await;
+        let client = HttpClient::new(&format!("https://localhost:{port}"))
+            .unwrap()
+            .with_tls_options(testutil::trusted_options());
+        let value = client.request("GET", "/ping", None).await.unwrap();
+        assert_eq!(value["value"], 7);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn https_rejects_untrusted_certificate() {
+        let (port, _server) = testutil::spawn_https_server().await;
+        let client = HttpClient::new(&format!("https://localhost:{port}"))
+            .unwrap()
+            .with_tls_options(TlsOptions::default());
+        let result = client.request("GET", "/ping", None).await;
+        assert!(result.is_err(), "strict verification must reject self-signed cert");
+    }
+
+    #[tokio::test]
+    async fn https_insecure_dev_flag_skips_verification() {
+        let (port, server) = testutil::spawn_https_server().await;
+        let options = TlsOptions { extra_root_ca: None, accept_invalid_certs: true };
+        let client = HttpClient::new(&format!("https://localhost:{port}"))
+            .unwrap()
+            .with_tls_options(options);
+        let value = client.request("GET", "/ping", None).await.unwrap();
+        assert_eq!(value["ok"], true);
+        server.await.unwrap();
     }
 }

@@ -259,3 +259,43 @@ func TestDesktopExecutionWSConsoleBridge(t *testing.T) {
 	require.Equal(t, "50%", chunk.Chunk)
 	console.Done("proj-1", "run-1/turn/01/call-1", 0)
 }
+
+// Канал исполнения работает после «рестарта» ядра: узел дорабатывает запрос
+// из пережившей рестарт очереди, подписчик получает живой вывод и терминальный
+// статус как обычно.
+func TestDesktopExecutionWSStreamsAfterRestart(t *testing.T) {
+	server, _, store, _ := newDesktopExecTestServer(t)
+	defer server.Close()
+	desktopExecRegisterNode(t, server, "node-1")
+	body := desktopExecTestReq{RequestID: "req-1", NodeID: "node-1", ArgsJSON: `{"command":"echo hi"}`}.body(t)
+	status, resp := desktopExecPost(t, server, "internaltoken", "/v1/desktop/tool-requests", body)
+	require.Equal(t, 201, status, resp)
+	var created struct {
+		ToolRequest desktopToolRequestView `json:"tool_request"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(resp), &created))
+	sessionID := created.ToolRequest.SessionID
+
+	server2, _, _, _ := desktopExecRestart(t, store.runtime)
+	defer server2.Close()
+
+	conn := desktopExecDial(t, server2, "operatortoken", "/v1/desktop/execution?tool_request_id=req-1")
+	ack := desktopExecHello(t, conn, "temporality.desktop/1")
+	require.Equal(t, "hello_ack", ack.Type)
+
+	status, resp = desktopExecPost(t, server2, "operatortoken", "/v1/desktop/tool-requests/req-1/stream",
+		`{"stream":"stdout","chunk":"after restart"}`)
+	require.Equal(t, 200, status, resp)
+	chunk := desktopExecReadChunk(t, conn)
+	require.Equal(t, "req-1", chunk.ToolRequestID)
+	require.Equal(t, sessionID, chunk.SessionID)
+	require.Equal(t, "after restart", chunk.Chunk)
+	require.Equal(t, int64(0), *chunk.Seq)
+
+	status, _ = desktopExecPost(t, server2, "operatortoken", "/v1/desktop/tool-requests/req-1/cancel", "")
+	require.Equal(t, 200, status)
+	chunk = desktopExecReadChunk(t, conn)
+	require.Equal(t, "status", chunk.Stream)
+	require.Equal(t, "cancelled", chunk.Chunk)
+	desktopExecExpectClose(t, conn, websocket.StatusNormalClosure)
+}

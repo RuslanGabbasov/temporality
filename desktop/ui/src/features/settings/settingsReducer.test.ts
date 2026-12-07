@@ -4,6 +4,7 @@ import type { Notification, NotificationSettings } from "../../api/types";
 import {
   defaultNotificationSettings,
   knownOrigins,
+  normalizeServerUrl,
   notificationClassRank,
   settingsReducer,
   initialSettingsState,
@@ -127,5 +128,45 @@ describe("knownOrigins", () => {
   it("merges configured and observed origins", () => {
     const origins = knownOrigins(["agent-2", undefined, ""], [["agent-1", true]]);
     expect(origins).toEqual(["agent-1", "agent-2"]);
+  });
+});
+
+describe("normalizeServerUrl", () => {
+  it("accepts http and https and strips trailing slashes", () => {
+    expect(normalizeServerUrl("http://localhost:8090/")).toEqual({
+      url: "http://localhost:8090",
+      scheme: "http",
+      eventsScheme: "ws",
+    });
+    expect(normalizeServerUrl("https://server.example.com/base///")).toEqual({
+      url: "https://server.example.com/base",
+      scheme: "https",
+      eventsScheme: "wss",
+    });
+    expect(normalizeServerUrl("  https://server.example.com:8443  ")).toEqual({
+      url: "https://server.example.com:8443",
+      scheme: "https",
+      eventsScheme: "wss",
+    });
+  });
+
+  it("maps https to wss events scheme", () => {
+    expect(normalizeServerUrl("https://server.example.com")?.eventsScheme).toBe("wss");
+    expect(normalizeServerUrl("http://server.example.com")?.eventsScheme).toBe("ws");
+    expect(normalizeServerUrl("HTTPS://server.example.com")?.scheme).toBe("https");
+  });
+
+  it("treats empty value as the default address", () => {
+    expect(normalizeServerUrl(undefined)).toEqual({ url: undefined, scheme: "http", eventsScheme: "ws" });
+    expect(normalizeServerUrl("   ")).toEqual({ url: undefined, scheme: "http", eventsScheme: "ws" });
+  });
+
+  it("rejects other schemes and malformed urls", () => {
+    expect(normalizeServerUrl("ws://server.example.com")).toBeNull();
+    expect(normalizeServerUrl("wss://server.example.com")).toBeNull();
+    expect(normalizeServerUrl("ftp://server.example.com")).toBeNull();
+    expect(normalizeServerUrl("server.example.com")).toBeNull();
+    expect(normalizeServerUrl("http://")).toBeNull();
+    expect(normalizeServerUrl("https://example.com:badport")).toBeNull();
   });
 });

@@ -1,8 +1,11 @@
 package main
 
 // Tests for the Local Execution Nodes surface (docs/temporality-desktop.md
-// §10.2): the workos_test.go pattern — an in-memory fake implementing the
-// desktop store interface, a real RBAC gate and httptest-based requests.
+// §10.2): the workos_test.go pattern — a fake store implementing the persistent
+// Local Runtime surface (desktopRuntimeStore, SQL semantics), a real RBAC gate
+// and httptest-based requests. One fake runtime instance is shared across
+// kernel «restarts» (a new store over the same data): the node registry and the
+// tool request queue must survive them.
 
 import (
 	"context"
@@ -19,12 +22,153 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/workspace"
 )
 
+// desktopExecFakeRuntime — in-memory реализация desktopRuntimeStore с
+// семантикой SQL-методов *workspace.Store (upsert с отзывом, атомарный
+// статус-переход, ErrNotFound). Инстанс разделяется между «рестартами» ядра.
+type desktopExecFakeRuntime struct {
+	mu       sync.Mutex
+	nodes    map[string]workspace.DesktopExecutionNode
+	requests map[string]workspace.DesktopToolRequest
+}
+
+var _ desktopRuntimeStore = (*desktopExecFakeRuntime)(nil)
+
+func newDesktopExecFakeRuntime() *desktopExecFakeRuntime {
+	return &desktopExecFakeRuntime{
+		nodes:    map[string]workspace.DesktopExecutionNode{},
+		requests: map[string]workspace.DesktopToolRequest{},
+	}
+}
+
+func (r *desktopExecFakeRuntime) UpsertExecutionNode(_ context.Context, node workspace.DesktopExecutionNode) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, existed := r.nodes[node.ID]
+	r.nodes[node.ID] = node
+	return existed, nil
+}
+
+func (r *desktopExecFakeRuntime) GetExecutionNode(_ context.Context, id string) (workspace.DesktopExecutionNode, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	node, ok := r.nodes[id]
+	if !ok {
+		return workspace.DesktopExecutionNode{}, workspace.ErrNotFound
+	}
+	return node, nil
+}
+
+func (r *desktopExecFakeRuntime) ListExecutionNodes(_ context.Context, owner string) ([]workspace.DesktopExecutionNode, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []workspace.DesktopExecutionNode{}
+	for _, node := range r.nodes {
+		if node.Owner == owner {
+			out = append(out, node)
+		}
+	}
+	return out, nil
+}
+
+func (r *desktopExecFakeRuntime) RevokeExecutionNode(_ context.Context, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	node, ok := r.nodes[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	now := time.Now().UTC()
+	node.RevokedAt = &now
+	r.nodes[id] = node
+	return nil
+}
+
+func (r *desktopExecFakeRuntime) TouchNodeHeartbeat(_ context.Context, id string, at time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	node, ok := r.nodes[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	node.LastSeenAt = &at
+	r.nodes[id] = node
+	return nil
+}
+
+func (r *desktopExecFakeRuntime) InsertToolRequest(_ context.Context, req workspace.DesktopToolRequest) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.requests[req.RequestID]; exists {
+		return false, nil
+	}
+	r.requests[req.RequestID] = req
+	return true, nil
+}
+
+func (r *desktopExecFakeRuntime) GetToolRequest(_ context.Context, requestID string) (workspace.DesktopToolRequest, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	req, ok := r.requests[requestID]
+	if !ok {
+		return workspace.DesktopToolRequest{}, workspace.ErrNotFound
+	}
+	return req, nil
+}
+
+func (r *desktopExecFakeRuntime) ListToolRequests(_ context.Context, f workspace.DesktopToolRequestFilter) ([]workspace.DesktopToolRequest, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []workspace.DesktopToolRequest{}
+	for _, req := range r.requests {
+		if f.UserID != "" && req.UserID != f.UserID {
+			continue
+		}
+		if f.NodeID != "" && req.NodeID != f.NodeID {
+			continue
+		}
+		if f.Status != "" && req.Status != f.Status {
+			continue
+		}
+		if f.Open && desktopExecIsTerminal(req.Status) {
+			continue
+		}
+		out = append(out, req)
+	}
+	return out, nil
+}
+
+func (r *desktopExecFakeRuntime) UpdateToolRequestStatus(_ context.Context, requestID, status string,
+	finishedAt *time.Time, result *workspace.DesktopToolResult) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	req, ok := r.requests[requestID]
+	if !ok || desktopExecIsTerminal(req.Status) || req.Status == status {
+		return false, nil
+	}
+	req.Status = status
+	req.FinishedAt = finishedAt
+	if status == desktopExecStatusRunning && req.StartedAt == nil {
+		now := time.Now().UTC()
+		req.StartedAt = &now
+	}
+	if result != nil {
+		clone := *result
+		req.Result = &clone
+	}
+	r.requests[requestID] = req
+	return true, nil
+}
+
 // desktopExecFakeStore satisfies the desktop gateway storage surface without a
-// database: only RecordAccessAudit is exercised by the execution nodes flow.
+// database: RecordAccessAudit is exercised by the execution nodes flow, the
+// Local Runtime state lives in the shared desktopExecFakeRuntime.
 type desktopExecFakeStore struct {
 	desktopStore
+	runtime *desktopExecFakeRuntime
+
 	mu     sync.Mutex
 	audits []desktopExecAudit
 }
@@ -37,6 +181,7 @@ type desktopExecAudit struct {
 }
 
 var _ desktopStore = (*desktopExecFakeStore)(nil)
+var _ desktopRuntimeStore = (*desktopExecFakeStore)(nil)
 
 func (f *desktopExecFakeStore) RecordAccessAudit(_ context.Context, actor, action, entityKind, entityID string, _ map[string]any) error {
 	f.mu.Lock()
@@ -55,6 +200,43 @@ func (f *desktopExecFakeStore) actions() []string {
 		out = append(out, audit.Action)
 	}
 	return out
+}
+
+func (f *desktopExecFakeStore) UpsertExecutionNode(ctx context.Context, node workspace.DesktopExecutionNode) (bool, error) {
+	return f.runtime.UpsertExecutionNode(ctx, node)
+}
+
+func (f *desktopExecFakeStore) GetExecutionNode(ctx context.Context, id string) (workspace.DesktopExecutionNode, error) {
+	return f.runtime.GetExecutionNode(ctx, id)
+}
+
+func (f *desktopExecFakeStore) ListExecutionNodes(ctx context.Context, owner string) ([]workspace.DesktopExecutionNode, error) {
+	return f.runtime.ListExecutionNodes(ctx, owner)
+}
+
+func (f *desktopExecFakeStore) RevokeExecutionNode(ctx context.Context, id string) error {
+	return f.runtime.RevokeExecutionNode(ctx, id)
+}
+
+func (f *desktopExecFakeStore) TouchNodeHeartbeat(ctx context.Context, id string, at time.Time) error {
+	return f.runtime.TouchNodeHeartbeat(ctx, id, at)
+}
+
+func (f *desktopExecFakeStore) InsertToolRequest(ctx context.Context, req workspace.DesktopToolRequest) (bool, error) {
+	return f.runtime.InsertToolRequest(ctx, req)
+}
+
+func (f *desktopExecFakeStore) GetToolRequest(ctx context.Context, requestID string) (workspace.DesktopToolRequest, error) {
+	return f.runtime.GetToolRequest(ctx, requestID)
+}
+
+func (f *desktopExecFakeStore) ListToolRequests(ctx context.Context, f2 workspace.DesktopToolRequestFilter) ([]workspace.DesktopToolRequest, error) {
+	return f.runtime.ListToolRequests(ctx, f2)
+}
+
+func (f *desktopExecFakeStore) UpdateToolRequestStatus(ctx context.Context, requestID, status string,
+	finishedAt *time.Time, result *workspace.DesktopToolResult) (bool, error) {
+	return f.runtime.UpdateToolRequestStatus(ctx, requestID, status, finishedAt, result)
 }
 
 // desktopExecFakeSink records the journal events the gateway emits.
@@ -96,9 +278,21 @@ func (s *desktopExecFakeSink) has(eventType string) bool {
 // can age heartbeats and inspect sessions directly.
 func newDesktopExecTestServer(t *testing.T) (*httptest.Server, *desktopAPI, *desktopExecFakeStore, *desktopExecFakeSink) {
 	t.Helper()
+	return desktopExecServe(t, newDesktopExecFakeRuntime())
+}
+
+// desktopExecRestart поднимает новое ядро поверх тех же данных store —
+// «рестарт» сервера: реестр узлов и очередь tool requests обязаны пережить его.
+func desktopExecRestart(t *testing.T, runtime *desktopExecFakeRuntime) (*httptest.Server, *desktopAPI, *desktopExecFakeStore, *desktopExecFakeSink) {
+	t.Helper()
+	return desktopExecServe(t, runtime)
+}
+
+func desktopExecServe(t *testing.T, runtime *desktopExecFakeRuntime) (*httptest.Server, *desktopAPI, *desktopExecFakeStore, *desktopExecFakeSink) {
+	t.Helper()
 	gate, err := controlplane.NewGate("readertoken:reader:reader:*\noperatortoken:operator:operator:*\notheroperator:other:operator:*\ninternaltoken:kernel-internal:operator:*")
 	require.NoError(t, err)
-	store := &desktopExecFakeStore{}
+	store := &desktopExecFakeStore{runtime: runtime}
 	sink := &desktopExecFakeSink{}
 	d := &desktopAPI{
 		store:  store,
@@ -156,17 +350,16 @@ func desktopExecRegisterNode(t *testing.T, server *httptest.Server, nodeID strin
 	return body
 }
 
-// desktopExecAgeNodeLastSeen ages a node's heartbeat directly in the registry
+// desktopExecAgeNodeLastSeen ages a node's heartbeat in the runtime store
 // (the stale-heartbeat window is wall-clock based).
-func desktopExecAgeNodeLastSeen(t *testing.T, d *desktopAPI, nodeID string, age time.Duration) {
+func desktopExecAgeNodeLastSeen(t *testing.T, rt desktopRuntimeStore, nodeID string, age time.Duration) {
 	t.Helper()
-	d.nodes.mu.Lock()
-	defer d.nodes.mu.Unlock()
-	node, ok := d.nodes.nodes[nodeID]
-	require.True(t, ok, "node %s must be registered", nodeID)
+	node, err := rt.GetExecutionNode(context.Background(), nodeID)
+	require.NoError(t, err, "node %s must be registered", nodeID)
 	old := time.Now().UTC().Add(-age)
 	node.LastSeenAt = &old
-	d.nodes.nodes[nodeID] = node
+	_, err = rt.UpsertExecutionNode(context.Background(), node)
+	require.NoError(t, err)
 }
 
 func desktopExecDecodeNode(t *testing.T, body string) desktopExecutionNode {
@@ -233,7 +426,7 @@ func TestDesktopNodeRegistrationAndList(t *testing.T) {
 }
 
 func TestDesktopNodeHeartbeatStaleness(t *testing.T) {
-	server, d, _, _ := newDesktopExecTestServer(t)
+	server, _, store, _ := newDesktopExecTestServer(t)
 	defer server.Close()
 	desktopExecRegisterNode(t, server, "node-1")
 
@@ -243,7 +436,7 @@ func TestDesktopNodeHeartbeatStaleness(t *testing.T) {
 	require.Contains(t, body, `"connection_state":"connected"`)
 
 	// Протухший heartbeat > 2 мин при чтении отражается явно (§2.2).
-	desktopExecAgeNodeLastSeen(t, d, "node-1", 3*time.Minute)
+	desktopExecAgeNodeLastSeen(t, store, "node-1", 3*time.Minute)
 	status, body = desktopExecGet(t, server, "operatortoken", "/v1/desktop/nodes")
 	require.Equal(t, 200, status)
 	require.Contains(t, body, `"connection_state":"unavailable"`)
@@ -329,4 +522,40 @@ func TestDesktopCollectExecutionNodesAndSessions(t *testing.T) {
 	own, err := d.collectExecutionSessions(context.Background(), "reader")
 	require.NoError(t, err)
 	require.Empty(t, own)
+}
+
+// Идемпотентность повторной регистрации: регистрация того же узла после
+// рестарта ядра возвращает 200 и не плодит дубликаты реестра.
+func TestDesktopNodeRegistrationIdempotentAcrossRestart(t *testing.T) {
+	server, _, store, _ := newDesktopExecTestServer(t)
+	defer server.Close()
+	desktopExecRegisterNode(t, server, "node-1")
+
+	server2, _, _, _ := desktopExecRestart(t, store.runtime)
+	defer server2.Close()
+
+	// Узел пережил рестарт и виден владельцу.
+	status, body := desktopExecGet(t, server2, "operatortoken", "/v1/desktop/nodes")
+	require.Equal(t, 200, status, body)
+	require.Contains(t, body, `"id":"node-1"`)
+	require.Contains(t, body, `"connection_state":"connected"`)
+
+	// Перерегистрация после рестарта — идемпотентна (200, один узел).
+	status, body = desktopExecPost(t, server2, "operatortoken", "/v1/desktop/nodes",
+		`{"node":{"id":"node-1","os":"macos"},"attestation":"sig"}`)
+	require.Equal(t, 200, status, body)
+	status, body = desktopExecGet(t, server2, "operatortoken", "/v1/desktop/nodes")
+	require.Equal(t, 200, status)
+	var list struct {
+		Nodes []desktopExecutionNode `json:"nodes"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	require.Len(t, list.Nodes, 1)
+	require.Equal(t, "operator", list.Nodes[0].Owner)
+
+	// Чужой владелец по-прежнему не может занять id.
+	status, body = desktopExecPost(t, server2, "otheroperator", "/v1/desktop/nodes",
+		`{"node":{"id":"node-1","os":"linux"},"attestation":"sig"}`)
+	require.Equal(t, 409, status, body)
+	require.Contains(t, body, "node_conflict")
 }

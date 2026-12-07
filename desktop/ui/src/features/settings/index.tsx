@@ -32,6 +32,7 @@ import {
   defaultNotificationSettings,
   initialSettingsState,
   knownOrigins,
+  normalizeServerUrl,
   settingsReducer,
   shouldNotify,
 } from "./settingsReducer";
@@ -84,9 +85,16 @@ export function SettingsScreen() {
   const save = async () => {
     dispatch({ type: "save_started" });
     const client = getDesktopClient();
+    const normalized = normalizeServerUrl(state.settings.server_url);
+    if (normalized === null) {
+      dispatch({ type: "save_failed", error: "Server URL must be http:// or https:// (e.g. https://server.example.com)" });
+      return;
+    }
     try {
       await Promise.all([
-        client.invoke("update_settings", { settings: state.settings }),
+        client.invoke("update_settings", {
+          settings: { ...state.settings, server_url: normalized.url },
+        }),
         client.invoke("update_notification_settings", { settings: state.notifications }),
       ]);
       dispatch({ type: "save_finished", at: new Date().toISOString() });
@@ -96,6 +104,7 @@ export function SettingsScreen() {
   };
 
   const allOrigins = knownOrigins(observedOrigins, state.notifications.per_origin);
+  const urlInfo = normalizeServerUrl(state.settings.server_url);
 
   const checkPing = async () => {
     setServerStatus("Checking…");
@@ -185,7 +194,7 @@ export function SettingsScreen() {
               value={state.settings.server_url ?? DEFAULT_SERVER_URL}
               onValueChange={(url) => dispatch({ type: "set_server_url", url })}
               placeholder={DEFAULT_SERVER_URL}
-              hint="&#1055;&#1086; &#1091;&#1084;&#1086;&#1083;&#1095;&#1072;&#1085;&#1080;&#1102; — agent-kernel &#1080;&#1079; docker-compose (&#1087;&#1086;&#1088;&#1090; 8090)."
+              hint="http:// &#1080;&#1083;&#1080; https:// (https &#1074;&#1082;&#1083;&#1102;&#1095;&#1072;&#1077;&#1090; TLS &#1080; wss-&#1082;&#1072;&#1085;&#1072;&#1083; &#1089;&#1086;&#1073;&#1099;&#1090;&#1080;&#1081;); &#1087;&#1086; &#1091;&#1084;&#1086;&#1083;&#1095;&#1072;&#1085;&#1080;&#1102; — agent-kernel &#1080;&#1079; docker-compose (&#1087;&#1086;&#1088;&#1090; 8090)."
             />
             <Input
               label="Server profile id"
@@ -224,6 +233,17 @@ export function SettingsScreen() {
               <Badge tone={view.tone === "success" ? "success" : view.tone === "warning" ? "warning" : view.tone === "danger" ? "danger" : "neutral"}>
                 {view.label}
               </Badge>
+              {urlInfo !== null && (
+                <Badge tone={urlInfo.eventsScheme === "wss" ? "success" : "neutral"}>{urlInfo.eventsScheme}</Badge>
+              )}
+            </div>
+            <div className="settings-stat">
+              <span className="settings-stat-label">Scheme</span>
+              {urlInfo === null ? (
+                <Badge tone="danger">invalid URL</Badge>
+              ) : (
+                <code>{urlInfo.scheme} · {urlInfo.eventsScheme}</code>
+              )}
             </div>
             <div className="settings-stat">
               <span className="settings-stat-label">Auth</span>

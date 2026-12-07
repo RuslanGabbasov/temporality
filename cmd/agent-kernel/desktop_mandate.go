@@ -1,0 +1,476 @@
+package main
+
+// Мандаты автономии Desktop-протокола (§9 Budget of Autonomy):
+//
+//	POST /v1/desktop/mandates            — выдать мандат (parent опционален)
+//	GET  /v1/desktop/mandates            — действительные мандаты пользователя
+//	GET  /v1/desktop/mandates/{id}       — мандат по id
+//	POST /v1/desktop/mandates/{id}/narrow — сузить лимиты (только ⊆)
+//	POST /v1/desktop/mandates/{id}/revoke — отозвать (событие mandate.changed)
+//
+// Self-scope: пользователь видит и ведёт только свои мандаты. Наследование —
+// «дочерний не шире родителя»: множественные лимиты по подмножеству, бюджеты
+// ≤ родительских (workspace.MandateLimitsViolations); нарушение — 422 с
+// деталями. Хранилище — workspace/desktopmandate.go (desktop_mandate).
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+// desktopMandateStore — поверхность мандатов; опциональна, как и прочие
+// расширения desktopStore (см. desktopRunTaskStore и др.).
+type desktopMandateStore interface {
+	CreateMandate(ctx context.Context, m *workspace.Mandate) error
+	GetMandate(ctx context.Context, id string) (workspace.Mandate, error)
+	ListMandates(ctx context.Context, userID string, activeOnly bool) ([]workspace.Mandate, error)
+	RevokeMandate(ctx context.Context, id string, at time.Time) (bool, error)
+	NarrowMandate(ctx context.Context, id string, limits map[string]any) error
+}
+
+var _ desktopMandateStore = (*workspace.Store)(nil)
+
+// desktopMandateScopeKinds — области действия (§9.3) плюс request-области
+// HITL-мандатов (tool request / human request).
+var desktopMandateScopeKinds = map[string]bool{
+	"agent": true, "task": true, "saga": true, "workspace": true, "node": true,
+	"tool_request": true, "human_request": true,
+}
+
+func (d *desktopAPI) registerDesktopMandateRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
+	// Выдача мандата — акт полномочий: оператор и выше.
+	mux.HandleFunc("POST /v1/desktop/mandates", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleOperator) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.mandateStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("mandate storage is not available"))
+			return
+		}
+		cmd, ok := decodeDesktopMandateCommand(w, req)
+		if !ok {
+			return
+		}
+		if cmd.Action != "" && cmd.Action != "grant" {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("action must be grant; use the narrow and revoke endpoints"))
+			return
+		}
+		now := time.Now().UTC()
+		draft := cmd.Mandate
+		if err := desktopValidateMandateDraft(draft, now); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		if draft.ParentID != "" {
+			if !d.checkMandateParent(w, req, store, userID, draft) {
+				return
+			}
+		}
+		mandate := &workspace.Mandate{
+			ID: desktopMandateID(), UserID: userID,
+			ScopeKind: draft.ScopeKind, ScopeID: draft.ScopeID,
+			Limits: draft.Limits, IssuedBy: userID, ParentID: draft.ParentID,
+			ExpiresAt: draft.ExpiresAt, CreatedAt: now,
+		}
+		if err := store.CreateMandate(req.Context(), mandate); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		d.emitMandateChanged(req.Context(), userID, "grant", *mandate)
+		writeJSON(w, http.StatusOK, map[string]any{"mandate": desktopMandateFrom(*mandate)})
+	})
+
+	// Действительные мандаты пользователя: без отозванных и истёкших.
+	mux.HandleFunc("GET /v1/desktop/mandates", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.mandateStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("mandate storage is not available"))
+			return
+		}
+		mandates, err := store.ListMandates(req.Context(), userID, true)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		out := make([]desktopMandate, 0, len(mandates))
+		for _, m := range mandates {
+			out = append(out, desktopMandateFrom(m))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mandates": out})
+	})
+
+	mux.HandleFunc("GET /v1/desktop/mandates/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.mandateStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("mandate storage is not available"))
+			return
+		}
+		mandate, ok := d.ownedMandate(w, req, store, req.PathValue("id"), userID)
+		if !ok {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mandate": desktopMandateFrom(mandate)})
+	})
+
+	// Сужение: новые лимиты обязаны быть подмножеством текущих.
+	mux.HandleFunc("POST /v1/desktop/mandates/{id}/narrow", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleOperator) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.mandateStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("mandate storage is not available"))
+			return
+		}
+		cmd, ok := decodeDesktopMandateCommand(w, req)
+		if !ok {
+			return
+		}
+		limits := cmd.Mandate.Limits
+		if limits == nil {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("limits is required"))
+			return
+		}
+		mandate, ok := d.ownedMandate(w, req, store, req.PathValue("id"), userID)
+		if !ok {
+			return
+		}
+		if violations := workspace.MandateLimitsViolations(limits, mandate.Limits); len(violations) > 0 {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+				"error":      "narrowed limits exceed current mandate limits",
+				"violations": violations,
+			})
+			return
+		}
+		if err := store.NarrowMandate(req.Context(), mandate.ID, limits); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		mandate.Limits = limits
+		d.emitMandateChanged(req.Context(), userID, "narrow", mandate)
+		writeJSON(w, http.StatusOK, map[string]any{"mandate": desktopMandateFrom(mandate)})
+	})
+
+	// Отзыв идемпотентен; событие mandate.changed — только на реальном переходе.
+	mux.HandleFunc("POST /v1/desktop/mandates/{id}/revoke", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleOperator) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.mandateStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("mandate storage is not available"))
+			return
+		}
+		mandate, ok := d.ownedMandate(w, req, store, req.PathValue("id"), userID)
+		if !ok {
+			return
+		}
+		transitioned, err := store.RevokeMandate(req.Context(), mandate.ID, time.Now().UTC())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		updated, err := store.GetMandate(req.Context(), mandate.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if transitioned {
+			d.emitMandateChanged(req.Context(), userID, "revoke", updated)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mandate": desktopMandateFrom(updated)})
+	})
+}
+
+// checkMandateParent — родитель обязан существовать, принадлежать пользователю
+// и быть действительным, а лимиты — не шире родительских (§9.3).
+func (d *desktopAPI) checkMandateParent(w http.ResponseWriter, req *http.Request, store desktopMandateStore, userID string, draft desktopMandate) bool {
+	parent, err := store.GetMandate(req.Context(), draft.ParentID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		writeError(w, http.StatusNotFound, errors.New("parent mandate not found"))
+		return false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return false
+	}
+	if parent.UserID != userID {
+		writeError(w, http.StatusForbidden, errors.New("parent mandate belongs to another user"))
+		return false
+	}
+	if !parent.ActiveAt(time.Now().UTC()) {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("parent mandate is not active"))
+		return false
+	}
+	if violations := workspace.MandateLimitsViolations(draft.Limits, parent.Limits); len(violations) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":      "child mandate exceeds parent limits",
+			"violations": violations,
+		})
+		return false
+	}
+	return true
+}
+
+// ownedMandate читает мандат и проверяет self-scope: чужой мандат закрыт 403.
+func (d *desktopAPI) ownedMandate(w http.ResponseWriter, req *http.Request, store desktopMandateStore, id, userID string) (workspace.Mandate, bool) {
+	mandate, err := store.GetMandate(req.Context(), id)
+	if errors.Is(err, workspace.ErrNotFound) {
+		writeError(w, http.StatusNotFound, err)
+		return workspace.Mandate{}, false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return workspace.Mandate{}, false
+	}
+	if mandate.UserID != userID {
+		writeError(w, http.StatusForbidden, errors.New("this mandate belongs to another user"))
+		return workspace.Mandate{}, false
+	}
+	return mandate, true
+}
+
+// collectMandates — действующие мандаты пользователя для снимка состояния.
+func (d *desktopAPI) collectMandates(ctx context.Context, userID string) ([]desktopMandate, error) {
+	store, ok := d.mandateStore()
+	if !ok {
+		return nil, nil
+	}
+	mandates, err := store.ListMandates(ctx, userID, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]desktopMandate, 0, len(mandates))
+	for i := range mandates {
+		out = append(out, desktopMandateFrom(mandates[i]))
+	}
+	return out, nil
+}
+
+func (d *desktopAPI) mandateStore() (desktopMandateStore, bool) {
+	store, ok := d.store.(desktopMandateStore)
+	return store, ok
+}
+
+// emitMandateChanged — событие mandate.changed (protocol::events) на выдаче,
+// сужении и отзыве мандата.
+func (d *desktopAPI) emitMandateChanged(ctx context.Context, userID, action string, m workspace.Mandate) {
+	d.emitDesktopEvent(ctx, userID, "mandate.changed", m.ID, map[string]any{
+		"action":     action,
+		"mandate_id": m.ID,
+		"mandate":    desktopMandateFrom(m),
+	})
+}
+
+// decodeDesktopMandateCommand принимает команду протокола ({action, mandate}),
+// обёртку ({mandate: {...}}), плоское тело мандата и ({limits: {...}}) для
+// narrow.
+func decodeDesktopMandateCommand(w http.ResponseWriter, req *http.Request) (desktopMandateCommand, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 1<<16))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return desktopMandateCommand{}, false
+	}
+	var cmd desktopMandateCommand
+	_ = json.Unmarshal(body, &cmd)
+	if cmd.Mandate.ScopeKind == "" && cmd.Mandate.ScopeID == "" && cmd.Mandate.ID == "" && cmd.Mandate.Limits == nil {
+		var flat desktopMandate
+		if err := json.Unmarshal(body, &flat); err == nil {
+			cmd.Mandate = flat
+		}
+	}
+	if cmd.Mandate.ScopeKind == "" && cmd.Mandate.ScopeID == "" && cmd.Mandate.Limits == nil {
+		var bare struct {
+			Limits map[string]any `json:"limits"`
+		}
+		if err := json.Unmarshal(body, &bare); err == nil && bare.Limits != nil {
+			cmd.Mandate.Limits = bare.Limits
+		}
+	}
+	if cmd.Mandate.ScopeKind == "" && cmd.Mandate.ScopeID == "" && cmd.Mandate.Limits == nil {
+		writeError(w, http.StatusBadRequest, errors.New("mandate body is required"))
+		return desktopMandateCommand{}, false
+	}
+	return cmd, true
+}
+
+func desktopValidateMandateDraft(draft desktopMandate, now time.Time) error {
+	if !desktopMandateScopeKinds[draft.ScopeKind] {
+		return errors.New("scope_kind must be agent, task, saga, workspace, node, tool_request or human_request")
+	}
+	if draft.ScopeID == "" {
+		return errors.New("scope_id is required")
+	}
+	if draft.ExpiresAt != nil && !draft.ExpiresAt.After(now) {
+		return errors.New("expires_at must be in the future")
+	}
+	return nil
+}
+
+// desktopMandateID — короткий непредсказуемый идентификатор мандата.
+func desktopMandateID() string {
+	var buf [8]byte
+	_, _ = rand.Read(buf[:])
+	return "mand-" + strconv.FormatInt(time.Now().UTC().UnixNano(), 10) + "-" + hex.EncodeToString(buf[:])
+}
+
+// desktopMandateFrom проецирует хранимый мандат в модель протокола
+// (protocol::Mandate: revoked вместо revoked_at).
+func desktopMandateFrom(m workspace.Mandate) desktopMandate {
+	limits := m.Limits
+	if limits == nil {
+		limits = map[string]any{}
+	}
+	return desktopMandate{
+		ID: m.ID, ScopeKind: m.ScopeKind, ScopeID: m.ScopeID,
+		Limits: limits, IssuedBy: m.IssuedBy, ParentID: m.ParentID,
+		ExpiresAt: m.ExpiresAt, Revoked: m.Revoked(),
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Мандаты HITL-решений (§8.4 → §9)
+// ---------------------------------------------------------------------------
+
+// desktopMandateOutcome — мандат-итог решения пользователя; в response
+// human_request он превращается в granted_mandate_id / mandate_status.
+type desktopMandateOutcome struct {
+	Status    string // active | revoked | none | not_supported
+	GrantedID string
+	RevokedID string
+}
+
+// hitlMandateScope — область мандата HITL-решения: tool request, если операция
+// запроса принадлежит tool request реестра узлов (мост
+// tool_request_id↔operation_id, desktop_execution.go), иначе сам human request.
+func (d *desktopAPI) hitlMandateScope(row workspace.HumanRequest) (string, string) {
+	d.nodes.mu.Lock()
+	defer d.nodes.mu.Unlock()
+	for _, rec := range d.nodes.requests {
+		if rec != nil && rec.payload.OperationID == row.ID {
+			return "tool_request", rec.payload.RequestID
+		}
+	}
+	return "human_request", row.ID
+}
+
+// hitlGrantMandate — ограниченный мандат решения grant_scoped_permission:
+// область — запрос (tool request / human request), срок — дедлайн запроса или
+// 24 часа, без делегирований; выдал — пользователь.
+func (d *desktopAPI) hitlGrantMandate(ctx context.Context, store desktopMandateStore, row workspace.HumanRequest, userID string, now time.Time) (desktopMandateOutcome, error) {
+	kind, scopeID := d.hitlMandateScope(row)
+	expires := now.Add(24 * time.Hour)
+	if row.ExpiresAt != nil && row.ExpiresAt.After(now) {
+		expires = *row.ExpiresAt
+	}
+	mandate := &workspace.Mandate{
+		ID:        desktopMandateID(),
+		UserID:    userID,
+		ScopeKind: kind,
+		ScopeID:   scopeID,
+		Limits:    desktopHitlMandateLimits(row),
+		IssuedBy:  userID,
+		ExpiresAt: &expires,
+		CreatedAt: now,
+	}
+	if err := store.CreateMandate(ctx, mandate); err != nil {
+		return desktopMandateOutcome{}, err
+	}
+	d.emitMandateChanged(ctx, userID, "grant", *mandate)
+	return desktopMandateOutcome{Status: "active", GrantedID: mandate.ID}, nil
+}
+
+// hitlRevokeMandate — revoke_permission отзывает последний действительный
+// мандат запроса (область запроса — как при выдаче).
+func (d *desktopAPI) hitlRevokeMandate(ctx context.Context, store desktopMandateStore, row workspace.HumanRequest, userID string, now time.Time) (desktopMandateOutcome, error) {
+	kind, scopeID := d.hitlMandateScope(row)
+	mandates, err := store.ListMandates(ctx, userID, true)
+	if err != nil {
+		return desktopMandateOutcome{}, err
+	}
+	last := -1
+	for i := range mandates {
+		m := mandates[i]
+		scoped := m.ScopeKind == kind && m.ScopeID == scopeID
+		if !scoped && m.ScopeID != row.ID {
+			continue
+		}
+		if last < 0 || m.CreatedAt.After(mandates[last].CreatedAt) {
+			last = i
+		}
+	}
+	if last < 0 {
+		return desktopMandateOutcome{Status: "none"}, nil
+	}
+	revoked := mandates[last]
+	transitioned, err := store.RevokeMandate(ctx, revoked.ID, now)
+	if err != nil {
+		return desktopMandateOutcome{}, err
+	}
+	if transitioned {
+		revoked.RevokedAt = &now
+		d.emitMandateChanged(ctx, userID, "revoke", revoked)
+	}
+	return desktopMandateOutcome{Status: "revoked", RevokedID: revoked.ID}, nil
+}
+
+// applyHitlMandate — мандат-операция решения пользователя: выдача
+// ограниченного мандата или отзыв последнего мандата запроса.
+func (d *desktopAPI) applyHitlMandate(ctx context.Context, store desktopMandateStore, row workspace.HumanRequest, decision desktopHitlDecision, userID string, now time.Time) (desktopMandateOutcome, error) {
+	if decision.Decision == "grant_scoped_permission" {
+		return d.hitlGrantMandate(ctx, store, row, userID, now)
+	}
+	return d.hitlRevokeMandate(ctx, store, row, userID, now)
+}
+
+// desktopHitlMandateLimits — «ограниченный» набор лимитов HITL-мандата: только
+// ресурсы карточки запроса, запрошенная операция и запрет делегирований.
+func desktopHitlMandateLimits(row workspace.HumanRequest) map[string]any {
+	return map[string]any{
+		"allowed_resources":  append([]string{}, row.Options...),
+		"allowed_operations": []string{"exec"},
+		"max_delegations":    0,
+	}
+}

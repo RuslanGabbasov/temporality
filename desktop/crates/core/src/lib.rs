@@ -8,7 +8,8 @@
 //! - [`events`] — Event Router: идемпотентная маршрутизация событий подписчикам;
 //! - [`state`] — State Synchronization: снимки, дельты, offline-очередь, конфликты;
 //! - [`persistence`] — сохранение offline-очереди и курсора событий на диск;
-//! - [`diagnostics`] — диагностика соединения и синхронизации.
+//! - [`diagnostics`] — диагностика соединения и синхронизации;
+//! - [`tls`] — TLS-конфигурация клиента (native-tls: системные корни, dev-расширения).
 
 pub mod auth;
 pub mod connection;
@@ -18,4 +19,7 @@ pub mod http;
 pub mod persistence;
 pub mod serverapi;
 pub mod state;
+#[cfg(test)]
+mod testutil;
+pub mod tls;
 pub mod transport;

@@ -100,21 +100,21 @@ type desktopAPI struct {
 	// (optional; nil → закрывается только строка human_request).
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
 
-	// nodes: реестр Local Execution Nodes (in-memory до появления таблицы).
+	// nodes: реестр Local Execution Nodes (store-backed, переживает рестарт).
 	nodes desktopNodeRegistry
 }
 
 type desktopRoutesDeps struct {
-	mux        *http.ServeMux
-	gate       *controlplane.Gate
-	store      desktopStore
-	events     desktopEventSink
-	wake       desktopWake
-	journalURL string
-	sagas      workOSSagaLister
-	console    desktopExecConsoleTap
+	mux          *http.ServeMux
+	gate         *controlplane.Gate
+	store        desktopStore
+	events       desktopEventSink
+	wake         desktopWake
+	journalURL   string
+	sagas        workOSSagaLister
+	console      desktopExecConsoleTap
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
-	log        *slog.Logger
+	log          *slog.Logger
 }
 
 // registerDesktopRoutes монтирует Desktop-протокол рядом с workOS-роутером.
@@ -151,6 +151,9 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 	d.registerDesktopArtifactRoutes(deps.mux, deps.gate)
 	d.registerDesktopHitlRoutes(deps.mux, deps.gate)
 	d.registerDesktopNodeRoutes(deps.mux, deps.gate)
+	d.registerDesktopMandateRoutes(deps.mux, deps.gate)
+	d.registerDesktopNotifyRoutes(deps.mux, deps.gate)
+	d.registerDesktopRecurrenceRoutes(deps.mux, deps.gate)
 	d.registerDesktopEventRoutes(deps.mux, deps.gate)
 	d.registerDesktopExecutionRoutes(deps.mux, deps.gate)
 }
@@ -175,13 +178,13 @@ func (d *desktopAPI) emitDesktopEvent(ctx context.Context, userID, eventType, en
 	}
 	data["user_id"] = userID
 	ev := observation.Event{
-		Schema:    observation.Schema,
-		EventID:   "desktop/" + eventType + "/" + entityID + "/" + time.Now().UTC().Format("20060102T150405.000000000"),
+		Schema:     observation.Schema,
+		EventID:    "desktop/" + eventType + "/" + entityID + "/" + time.Now().UTC().Format("20060102T150405.000000000"),
 		OccurredAt: time.Now().UTC(),
-		Source:    observation.Source{ID: "desktop", Integration: "temporality-desktop", Version: "1"},
-		Context:   observation.Context{Task: entityID, Actor: observation.Actor{ID: userID, Type: "user"}},
-		Type:      eventType,
-		Data:      data,
+		Source:     observation.Source{ID: "desktop", Integration: "temporality-desktop", Version: "1"},
+		Context:    observation.Context{Task: entityID, Actor: observation.Actor{ID: userID, Type: "user"}},
+		Type:       eventType,
+		Data:       data,
 	}
 	if err := d.events.Enqueue(ctx, ev); err != nil {
 		d.log.Warn("desktop: event enqueue failed", "type", eventType, "err", err)

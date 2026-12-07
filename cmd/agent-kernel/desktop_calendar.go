@@ -5,17 +5,18 @@ package main
 //
 // Поверхность:
 //
-//	POST   /v1/desktop/time-blocks                   — создать блок задачи
+//	POST   /v1/desktop/time-blocks                   — создать блок (задачи или свободный)
 //	PATCH  /v1/desktop/time-blocks/{id}              — перенести/изменить блок
 //	DELETE /v1/desktop/time-blocks/{id}              — удалить блок
 //	GET    /v1/desktop/calendar/conflicts            — конфликты дня
 //	GET    /v1/desktop/calendar/planning-suggestions — предложения replan
 //
-// Блоки — строки work_task_block: владение через задачу (task_id NOT NULL —
-// «свободных» блоков без задачи схема не хранит, v1 принимает только блоки
-// задач). Конфликты и предложения собираются детерминированной математикой
-// «Мой день» (workos.go: buildWorkdayView / buildWorkdayReplan) — той же
-// арифметикой, что живёт /v1/dashboard/workday.
+// Блоки — строки work_task_block: блоки задач (task_id) и свободные блоки
+// без задачи (§4.4 «выделение времени для сосредоточенной работы»,
+// kind focus|buffer) — владение через user_id. Конфликты и предложения
+// собираются детерминированной математикой «Мой день» (workos.go:
+// buildWorkdayView / buildWorkdayReplan) — той же арифметикой, что живёт
+// /v1/dashboard/workday.
 
 import (
 	"context"
@@ -46,36 +47,42 @@ func (d *desktopAPI) registerDesktopCalendarRoutes(mux *http.ServeMux, gate *con
 		if !decodeDesktopBody(w, req, &cmd) {
 			return
 		}
-		taskID := strings.TrimSpace(cmd.TaskID)
-		if taskID == "" {
-			// Ограничение v1: work_task_block.task_id NOT NULL — блок без задачи
-			// («свободное время») схема не хранит.
-			writeError(w, http.StatusUnprocessableEntity,
-				workOSInvalid("task_id обязателен: блоки без задачи не поддерживаются"))
-			return
-		}
 		start, end, err := desktopBlockWindow(cmd.Start, cmd.End)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err)
 			return
 		}
-		task, ok := d.calOwnedTask(req.Context(), taskID, userID)
-		if !ok {
-			writeError(w, http.StatusUnprocessableEntity,
-				workOSInvalid("задача не найдена или недоступна"))
-			return
-		}
 		block := &workspace.WorkTaskBlock{
-			ID: "blk-" + shortID(), TaskID: task.ID, Start: start, End: end,
-			Kind: desktopTimeBlockKind(cmd.Focus), Note: workTruncate(cmd.Title, workCapValue),
-			CreatedBy: userID,
+			ID: "blk-" + shortID(), Start: start, End: end,
+			Note: workTruncate(cmd.Title, workCapValue), CreatedBy: userID, UserID: userID,
+		}
+		var task *workspace.WorkTask
+		if taskID := strings.TrimSpace(cmd.TaskID); taskID == "" {
+			// Свободный блок (§4.4 «выделение времени для сосредоточенной
+			// работы»): без задачи, self-scope по user_id, kind focus|buffer.
+			if strings.TrimSpace(cmd.Title) == "" {
+				writeError(w, http.StatusUnprocessableEntity,
+					workOSInvalid("title обязателен для блока без задачи"))
+				return
+			}
+			block.Kind = desktopTimeBlockKind(cmd.Focus, true)
+		} else {
+			var ok bool
+			task, ok = d.calOwnedTask(req.Context(), taskID, userID)
+			if !ok {
+				writeError(w, http.StatusUnprocessableEntity,
+					workOSInvalid("задача не найдена или недоступна"))
+				return
+			}
+			block.TaskID = task.ID
+			block.Kind = desktopTimeBlockKind(cmd.Focus, false)
 		}
 		if err := d.store.CreateWorkTaskBlock(req.Context(), block); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
 		d.calSyncMirror(req.Context(), userID, task)
-		out := desktopTimeBlockFromRow(block, task.Title)
+		out := desktopTimeBlockFromRow(block, desktopTaskTitle(task))
 		d.emitDesktopEvent(req.Context(), userID, "calendar.time_block_created", block.ID, map[string]any{
 			"time_block_id": block.ID, "task_id": block.TaskID, "time_block": out,
 		})
@@ -96,7 +103,7 @@ func (d *desktopAPI) registerDesktopCalendarRoutes(mux *http.ServeMux, gate *con
 			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
 			return
 		}
-		task, ok := d.calOwnedTask(req.Context(), block.TaskID, userID)
+		task, ok := d.calBlockAccess(req.Context(), block, userID)
 		if !ok {
 			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
 			return
@@ -119,10 +126,15 @@ func (d *desktopAPI) registerDesktopCalendarRoutes(mux *http.ServeMux, gate *con
 		}
 		block.Start, block.End = start, end
 		if cmd.Title != nil {
+			if block.TaskID == "" && strings.TrimSpace(*cmd.Title) == "" {
+				writeError(w, http.StatusUnprocessableEntity,
+					workOSInvalid("title обязателен для блока без задачи"))
+				return
+			}
 			block.Note = workTruncate(*cmd.Title, workCapValue)
 		}
 		if cmd.Focus != nil {
-			block.Kind = desktopTimeBlockKind(*cmd.Focus)
+			block.Kind = desktopTimeBlockKind(*cmd.Focus, block.TaskID == "")
 		}
 		if err := d.store.UpdateWorkTaskBlock(req.Context(), block); err != nil {
 			if errors.Is(err, workspace.ErrNotFound) {
@@ -133,7 +145,7 @@ func (d *desktopAPI) registerDesktopCalendarRoutes(mux *http.ServeMux, gate *con
 			return
 		}
 		d.calSyncMirror(req.Context(), userID, task)
-		out := desktopTimeBlockFromRow(block, task.Title)
+		out := desktopTimeBlockFromRow(block, desktopTaskTitle(task))
 		d.emitDesktopEvent(req.Context(), userID, "calendar.time_block_updated", block.ID, map[string]any{
 			"time_block_id": block.ID, "task_id": block.TaskID, "time_block": out,
 		})
@@ -154,7 +166,7 @@ func (d *desktopAPI) registerDesktopCalendarRoutes(mux *http.ServeMux, gate *con
 			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
 			return
 		}
-		task, ok := d.calOwnedTask(req.Context(), block.TaskID, userID)
+		task, ok := d.calBlockAccess(req.Context(), block, userID)
 		if !ok {
 			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
 			return
@@ -256,8 +268,8 @@ func (d *desktopAPI) collectCalendarEvents(ctx context.Context, userID string) (
 }
 
 // collectTimeBlocks — блоки снимка (окно ±90 дней). Заголовок — note блока,
-// иначе название задачи. Self-scope: у строк work_task_block нет user_id,
-// владение проверяется через задачу (как в «Мой день»: owner или creator).
+// иначе название задачи. Self-scope: free-блоки (без задачи) — по user_id,
+// блоки задач — через задачу (как в «Мой день»: owner или creator).
 func (d *desktopAPI) collectTimeBlocks(ctx context.Context, userID string) ([]desktopTimeBlock, error) {
 	now := time.Now().UTC()
 	blocks, err := d.store.ListWorkTaskBlocksBetween(ctx,
@@ -270,6 +282,12 @@ func (d *desktopAPI) collectTimeBlocks(ctx context.Context, userID string) ([]de
 	skipped := map[string]bool{}
 	for i := range blocks {
 		b := &blocks[i]
+		if b.TaskID == "" {
+			if b.UserID == userID {
+				out = append(out, desktopTimeBlockFromRow(b, ""))
+			}
+			continue
+		}
 		if skipped[b.TaskID] {
 			continue
 		}
@@ -313,12 +331,17 @@ func desktopTimeBlockFromRow(b *workspace.WorkTaskBlock, taskTitle string) deskt
 	}
 }
 
-// desktopTimeBlockKind — команда протокола различает фокус и обычный блок.
-func desktopTimeBlockKind(focus bool) string {
-	if focus {
+// desktopTimeBlockKind — команда протокола различает фокус и обычный блок;
+// свободный блок без задачи несёт kind focus|buffer.
+func desktopTimeBlockKind(focus, free bool) string {
+	switch {
+	case focus:
 		return "focus"
+	case free:
+		return "buffer"
+	default:
+		return "task"
 	}
-	return "task"
 }
 
 // desktopBlockWindow валидирует окно блока по норме workBlockWindow: границы
@@ -359,10 +382,32 @@ func (d *desktopAPI) calOwnedTask(ctx context.Context, taskID, userID string) (*
 	return nil, false
 }
 
+// calBlockAccess — владение блоком: free-блок (без задачи) принадлежит
+// создателю (user_id), блок задачи — через задачу (owner или creator).
+// Возвращает задачу блока (nil для free-блока).
+func (d *desktopAPI) calBlockAccess(ctx context.Context, b *workspace.WorkTaskBlock, userID string) (*workspace.WorkTask, bool) {
+	if b.TaskID == "" {
+		return nil, b.UserID == userID
+	}
+	return d.calOwnedTask(ctx, b.TaskID, userID)
+}
+
+// desktopTaskTitle — название задачи блока; free-блок несёт только note.
+func desktopTaskTitle(task *workspace.WorkTask) string {
+	if task == nil {
+		return ""
+	}
+	return task.Title
+}
+
 // calSyncMirror — зеркало ScheduledStart/ScheduledEnd задачи после мутации
 // блока (§7.2): та же норма, что у /v1/dashboard/blocks/*, — её держит
 // workos.syncTaskScheduleMirror, вызываем её поверх того же хранилища.
+// Free-блоки (без задачи) зеркала не имеют.
 func (d *desktopAPI) calSyncMirror(ctx context.Context, userID string, task *workspace.WorkTask) {
+	if task == nil {
+		return
+	}
 	ws, ok := d.store.(workOSStore)
 	if !ok {
 		return

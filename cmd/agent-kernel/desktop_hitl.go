@@ -54,9 +54,8 @@ var desktopHitlEventTypes = map[string]string{
 	"revoke_permission":       "human.permission_revoked",
 }
 
-// desktopHitlPermissionKinds — решения о полномочиях: серверная мандат-модель
-// отсутствует (§9 Budget of Autonomy не реализован на backend), поэтому
-// решение фиксируется в response без выдачи мандата.
+// desktopHitlPermissionKinds — решения о полномочиях (§8.4 → §9): они
+// выдают/отзывают мандат автономии, когда хранилище мандатов подключено.
 var desktopHitlPermissionKinds = map[string]bool{
 	"grant_scoped_permission": true,
 	"revoke_permission":       true,
@@ -158,6 +157,24 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 	}
 
 	response := desktopHitlResponseJSON(decision)
+	// §9: grant_scoped_permission выдаёт ограниченный мандат, revoke_permission
+	// отзывает последний мандат запроса (desktop_mandate.go). Мандат-поверхность
+	// опциональна, как и прочие расширения desktopStore; без неё полномочия
+	// фиксируются в response без мандата. Мандат создаётся до закрытия строки,
+	// чтобы сбой не оставил отвеченное решение без полномочий.
+	outcome := desktopMandateOutcome{Status: "not_supported"}
+	if desktopHitlPermissionKinds[decision.Decision] {
+		if store, ok := d.mandateStore(); ok {
+			outcome, err = d.applyHitlMandate(req.Context(), store, row, decision, userID, now)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+		}
+		payload := desktopHitlResponsePayload(decision, outcome)
+		encoded, _ := json.Marshal(payload)
+		response = string(encoded)
+	}
 	answered, transitioned, err := d.store.AnswerHumanRequest(req.Context(), requestID, response, userID)
 	if err != nil {
 		if errors.Is(err, workspace.ErrNotFound) {
@@ -187,10 +204,18 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 	_ = d.store.RecordAccessAudit(req.Context(), userID, workspace.AuditHumanAnswered, "human_request", requestID, map[string]any{
 		"decision": decision.Decision, "run_id": row.RunID,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"request":  desktopHitlRequestCtx{Request: desktopHitlRequestFrom(answered), State: desktopHitlState(answered.Status)},
 		"decision": decision,
-	})
+	}
+	if desktopHitlPermissionKinds[decision.Decision] {
+		body["granted_mandate_id"] = desktopStringOrNil(outcome.GrantedID)
+		body["mandate_status"] = outcome.Status
+		if outcome.RevokedID != "" {
+			body["revoked_mandate_id"] = outcome.RevokedID
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 // collectHitlRequests — открытые запросы пользователя для Waiting for Me.
@@ -309,20 +334,40 @@ func decodeDesktopHitlDecision(w http.ResponseWriter, req *http.Request) (deskto
 }
 
 // desktopHitlResponseJSON — тело ответа human_request: само решение целиком,
-// для полномочий — фиксация отсутствия мандат-модели (§8.4/§9).
+// для полномочий — мандат-статус решения (§8.4/§9). Без выданного мандата
+// (мандат-поверхность не подключена) статус not_supported.
 func desktopHitlResponseJSON(decision desktopHitlDecision) string {
+	encoded, _ := json.Marshal(desktopHitlResponsePayload(decision, desktopMandateOutcome{Status: "not_supported"}))
+	return string(encoded)
+}
+
+// desktopHitlResponsePayload — payload ответа human_request; outcome несёт
+// итог мандат-операции: grant → granted_mandate_id, revoke →
+// revoked_mandate_id (§9).
+func desktopHitlResponsePayload(decision desktopHitlDecision, outcome desktopMandateOutcome) map[string]any {
 	payload := map[string]any{
 		"decision": decision.Decision,
 		"comment":  decision.Comment,
 		"reason":   decision.Reason,
 	}
 	if desktopHitlPermissionKinds[decision.Decision] {
-		payload["granted_mandate_id"] = nil
-		payload["mandate_status"] = "not_supported"
-		payload["mandate_note"] = "scoped mandates are not modeled on the server; the decision is recorded without a mandate"
+		payload["granted_mandate_id"] = desktopStringOrNil(outcome.GrantedID)
+		payload["mandate_status"] = outcome.Status
+		if outcome.RevokedID != "" {
+			payload["revoked_mandate_id"] = outcome.RevokedID
+		}
+		if outcome.Status == "not_supported" {
+			payload["mandate_note"] = "mandate storage is not available; the decision is recorded without a mandate"
+		}
 	}
-	encoded, _ := json.Marshal(payload)
-	return string(encoded)
+	return payload
+}
+
+func desktopStringOrNil(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 func desktopHitlDecisionReason(decision desktopHitlDecision) string {

@@ -36,7 +36,9 @@ Mock-server понимает операционный стиль команд (`
 Всё в **Settings → Server connection**:
 
 1. **Server URL** — по умолчанию `http://localhost:8090` (agent-kernel из docker-compose);
-   сохраняется в `settings.json` вместе с остальными настройками.
+   принимается `http://` или `https://` (TLS — см. «TLS: https:// и wss://» ниже),
+   нормализуется (без завершающего `/`), сохраняется в `settings.json` вместе с
+   остальными настройками. Схема (`http · ws` / `https · wss`) показана в статусе.
 2. **Авторизация** — либо логин+пароль (`Sign in` → `POST /v1/auth/login` {login, password}
    → bearer-токен), либо ввод токена вручную (`Save token`, для OIDC-токена, выданного
    внешним способом). Токен хранится только в Secure Storage: macOS Keychain
@@ -46,6 +48,45 @@ Mock-server понимает операционный стиль команд (`
 
 Команды Tauri: `ping_server`, `login_server`, `set_server_token`, `get_server_auth`,
 `sync_state`; WS-подключение — `connect_server` (та же база и токен, что у REST API).
+
+### TLS: `https://` и `wss://`
+
+При `https://` REST-запросы идут поверх TLS, WS-каналы событий/исполнения
+автоматически переключаются на `wss://` (преобразование в `ws_events_url`/`ws_base`
+`crates/core`; схема `wss` показана в индикаторе подключения Settings).
+
+TLS-стек — **native-tls** (на macOS — системный Secure Transport/Security.framework,
+без дополнительного тулчейна): корни — системный trust store, проверка сертификатов
+**строгая по умолчанию**. Дополнительные расширения — env-переменные процесса:
+
+| Переменная | Эффект |
+|---|---|
+| `TEMPORALITY_TLS_CA=/path/ca.pem` | добавить свой корневой сертификат (PEM) к доверенным — для самоподписанных сертификатов |
+| `TEMPORALITY_TLS_INSECURE=1` | отключить проверку сертификатов. **Только dev**: соединение уязвимо для MITM |
+
+**Рекомендуемый прод-стенд — reverse-proxy с TLS** перед agent-kernel (сам сервер
+протокола работает на plaintext HTTP внутри периметра):
+
+```sh
+# caddy (автоматические сертификаты) либо nginx + Let's Encrypt
+caddy reverse-proxy --from server.example.com --to localhost:8090
+```
+
+Затем в Settings → Server URL: `https://server.example.com` — команды пойдут на
+`https://server.example.com/v1/desktop/*`, события — на
+`wss://server.example.com/v1/desktop/events` через тот же TLS.
+
+**Самоподписанный сертификат** (dev/интеграционный стенд):
+
+1. Сгенерировать с SAN на имя хоста и сроком ≤398 дней (ограничение macOS SecTrust):
+   `openssl req -x509 -newkey rsa:2048 -nodes -days 390 -keyout key.pem -out cert.pem -subj "/CN=server.example.com" -addext "subjectAltName=DNS:server.example.com"`.
+2. Доверить ему: либо `TEMPORALITY_TLS_CA=cert.pem`, либо системный trust store macOS
+   (`security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain cert.pem`).
+3. `TEMPORALITY_TLS_INSECURE=1` — только для локальной отладки, не для стендов с реальными данными.
+
+Клиентские тесты гоняют минимальный TLS-сервер (HTTPS и WSS) с самоподписанным
+сертификатом `crates/core/testdata/`: успешный запрос/рукопожатие при доверенном
+корне и отказ при невалидном сертификате (строгая проверка).
 
 ## 3. Карты API
 
@@ -130,8 +171,12 @@ retry GET, формы ответов (`{task: …}` и «голая» сущно
 
 **Ограничения / что осталось**:
 
-1. **Только `http://`** — минимальный HTTP-клиент без TLS (ограничение S1 из QA-REPORT);
-   `https://`/`wss://` требует TLS-транспорта.
+1. **TLS-транспорт готов** (`https://`/`wss://`, native-tls, строгая проверка;
+   ограничение S1 из QA-REPORT снято — см. «TLS: https:// и wss://» в §2).
+   Ограничения TLS: самоподписанные сертификаты требуют явного доверия
+   (`TEMPORALITY_TLS_CA` или системный trust store), `TEMPORALITY_TLS_INSECURE=1`
+   — только dev; тестовый сертификат `crates/core/testdata/` живёт ≤398 дней
+   (ограничение macOS SecTrust) — перегенерировать тем же openssl-командом при истечении.
 2. **WS `/v1/desktop/events` реализован на сервере** (`cmd/agent-kernel/desktop_events.go`):
    hello/subscribe/ack/resume/gap, кортеж-курсоры журнала, live-доставка через
    eventWake + watermark-sweep work_task_event; клиентская сторона готова и проверена
@@ -155,6 +200,26 @@ time-blocks/календаря/агентов/артефактов/HITL/узло
 в durable outbox журнала; HITL-решения сигналят в Temporal-workflow (ApprovalSignal);
 живой вывод инструментов — мостом из agent.Console. Тесты: `go test ./cmd/agent-kernel/`
 (включая WS-сценарии и payload_hash против Rust-эталона).
+
+**Hardening-волна** (что закрыто сверх первой интеграции):
+
+- **Персистентность Local Runtime**: реестр узлов и очередь tool requests в Postgres
+  (`desktop_execution_node`, `desktop_tool_request`) — переживают рестарт ядра
+  (проверено живым прогоном); осиротевшие running-сессии закрываются при recovery.
+- **Свободные time-блоки**: блоки без задачи (фокус/буфер) с self-scope по `user_id`.
+- **Optimistic locking**: `work_task.version`; PATCH с `expected_version` →
+  `409 {"code":"version_conflict","server_version":N}`.
+- **Повторяющиеся обязательства** (§3.5): правила `daily|weekly|monthly` на задаче,
+  каждый выпуск — отдельная дочерняя задача (история цела); sweep ~1ч;
+  `PUT/GET/DELETE /v1/desktop/tasks/{id}/recurrence`, `GET /v1/desktop/recurrence/instances`.
+- **Read-state уведомлений**: `POST /v1/desktop/notifications/read`,
+  `GET|PUT /v1/desktop/notifications/settings` (DND, min class, per-origin).
+- **Мандаты автономии** (§9): `POST/GET /v1/desktop/mandates`, `/narrow`, `/revoke`;
+  наследование «дочерний не шире родителя» (422 с violations); HITL
+  `grant_scoped_permission` создаёт ограниченный мандат, `revoke_permission` —
+  отзывает; мандаты в снимке `/v1/desktop/state`.
+- **TLS**: `https://`/`wss://` в клиенте (native-tls, системные корни;
+  `TEMPORALITY_TLS_CA` для своего корня, `TEMPORALITY_TLS_INSECURE=1` — dev-only).
 7. **Heartbeat узла** — регистрация выполняется при подключении; периодический
    heartbeat не спланирован (эндпоинт готов; протухание >2 мин сервер помечает
    `unavailable`).
