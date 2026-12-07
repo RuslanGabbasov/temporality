@@ -165,8 +165,18 @@ describe("normalizeServerUrl", () => {
     expect(normalizeServerUrl("ws://server.example.com")).toBeNull();
     expect(normalizeServerUrl("wss://server.example.com")).toBeNull();
     expect(normalizeServerUrl("ftp://server.example.com")).toBeNull();
-    expect(normalizeServerUrl("server.example.com")).toBeNull();
     expect(normalizeServerUrl("http://")).toBeNull();
     expect(normalizeServerUrl("https://example.com:badport")).toBeNull();
+  });
+
+  it("accepts host without scheme by assuming http://", () => {
+    expect(normalizeServerUrl("server.example.com")).toEqual({
+      url: "http://server.example.com",
+      scheme: "http",
+      eventsScheme: "ws",
+    });
+    expect(normalizeServerUrl("172.16.44.103:3000/kernel-api")?.url).toBe(
+      "http://172.16.44.103:3000/kernel-api",
+    );
   });
 });

@@ -71,15 +71,62 @@ pub fn configure(
     Ok(client)
 }
 
-/// Клиент для одиночных запросов (ping, sync): сконфигурированный или из настроек.
-pub fn api_or_settings(app: &AppState) -> Result<std::sync::Arc<ServerApiClient>, String> {
-    if let Some(client) = api(app) {
-        return Ok(client);
+/// Кандидаты API-адреса: исходный и с хвостом /kernel-api (debugger-прокси).
+/// Пользователь не должен знать внутренние пути сервера — рабочий кандидат
+/// подбирается автоматически и фиксируется в настройках.
+pub fn kernel_api_candidates(base: &str) -> Vec<String> {
+    let trimmed = base.trim_end_matches('/');
+    if trimmed.ends_with("/kernel-api") {
+        return vec![trimmed.to_string()];
     }
-    let client = ServerApiClient::new(&server_url(app))
-        .map_err(|error| error.to_string())?
-        .with_token(stored_token(app));
-    Ok(std::sync::Arc::new(client))
+    vec![trimmed.to_string(), format!("{trimmed}/kernel-api")]
+}
+
+/// Это наш API: успех или JSON-ответ с ошибкой авторизации (веб-интерфейс и
+/// статика nginx отвечают HTML или 404/405 — это не наш адрес).
+async fn probe_api(app: &AppState, base: &str) -> bool {
+    let Ok(client) = ServerApiClient::new(base) else {
+        return false;
+    };
+    match client.with_token(stored_token(app)).ping().await {
+        Ok(_) => true,
+        Err(ServerApiError::Unauthorized(_)) | Err(ServerApiError::Forbidden(_)) => true,
+        Err(ServerApiError::Server { status, .. }) => {
+            (400..500).contains(&status) && status != 404 && status != 405
+        }
+        _ => false,
+    }
+}
+
+/// Подбирает рабочий API-адрес (см. [`kernel_api_candidates`]): если по
+/// исходному адресу отвечает веб-интерфейс, пробуется хвост /kernel-api;
+/// удачный кандидат сохраняется в настройки.
+pub async fn resolve_base_url(app: &tauri::AppHandle, state: &AppState) -> String {
+    let base = server_url(state);
+    let candidates = kernel_api_candidates(&base);
+    for (index, candidate) in candidates.iter().enumerate() {
+        if probe_api(state, candidate).await {
+            if index > 0 {
+                // Исправленный адрес фиксируем: дальше все команды ходят по нему.
+                if let Ok(mut settings) = state.settings.write() {
+                    settings.server_url = candidate.clone();
+                }
+                if let Ok(path) = crate::commands::settings::settings_path(app) {
+                    if let Some(parent) = path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if let Ok(bytes) = serde_json::to_vec_pretty(
+                        &*state.settings.read().unwrap(),
+                    ) {
+                        let _ = std::fs::write(path, bytes);
+                    }
+                }
+                let _ = configure(state, candidate, stored_token(state));
+            }
+            return candidate.clone();
+        }
+    }
+    base
 }
 
 /// Сервер недоступен / отверг учётные данные: offline-индикатор UI (§16.3).
@@ -118,18 +165,28 @@ pub fn enqueue(
 
 /// `GET /v1/desktop/ping` — версия протокола и серверное время для Settings.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn ping_server(state: State<'_, AppState>) -> Result<PingResponse, String> {
-    api_or_settings(&state)?.ping().await.map_err(|error| error.to_string())
+pub async fn ping_server(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PingResponse, String> {
+    let base_url = resolve_base_url(&app, &state).await;
+    ServerApiClient::new(&base_url)
+        .map_err(|error| error.to_string())?
+        .with_token(stored_token(&state))
+        .ping()
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// `POST /v1/auth/login`: логин + пароль → bearer-токен в Secure Storage (§17.1).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn login_server(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     login: String,
     password: String,
 ) -> Result<LoginResponse, String> {
-    let base_url = server_url(&state);
+    let base_url = resolve_base_url(&app, &state).await;
     let client = ServerApiClient::new(&base_url)
         .map_err(|error| error.to_string())?
         .with_token(None);
@@ -158,11 +215,16 @@ pub async fn login_server(
 
 /// Ручной ввод bearer-токена (OIDC или выданный вручную) в Secure Storage.
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_server_token(state: State<'_, AppState>, token: String) -> Result<ServerAuthStatus, String> {
+pub async fn set_server_token(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    token: String,
+) -> Result<ServerAuthStatus, String> {
     let token = token.trim().to_string();
     if token.is_empty() {
         return Err("токен не может быть пустым".into());
     }
+    let base_url = resolve_base_url(&app, &state).await;
     state
         .core
         .vault
@@ -175,7 +237,6 @@ pub fn set_server_token(state: State<'_, AppState>, token: String) -> Result<Ser
             },
         )
         .map_err(|error| error.to_string())?;
-    let base_url = server_url(&state);
     configure(&state, &base_url, Some(token))?;
     Ok(auth_status(&state, &base_url))
 }
@@ -207,8 +268,14 @@ fn auth_status(app: &AppState, base_url: &str) -> ServerAuthStatus {
 
 /// `GET /v1/desktop/state`: полный снимок в State Sync (начальная загрузка / gap, §16.3).
 #[tauri::command(rename_all = "snake_case")]
-pub async fn sync_state(state: State<'_, AppState>) -> Result<UserStateSnapshot, String> {
-    let api = api_or_settings(&state)?;
+pub async fn sync_state(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<UserStateSnapshot, String> {
+    let base_url = resolve_base_url(&app, &state).await;
+    let api = ServerApiClient::new(&base_url)
+        .map_err(|error| error.to_string())?
+        .with_token(stored_token(&state));
     let snapshot = api.fetch_state().await.map_err(|error| {
         mark_unavailable(&state, &error);
         error.to_string()
@@ -223,4 +290,35 @@ pub async fn sync_state(state: State<'_, AppState>) -> Result<UserStateSnapshot,
     }
     state.core.diagnostics.set_connection_state("connected");
     Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kernel_api_candidates;
+
+    #[test]
+    fn kernel_api_candidate_appends_suffix() {
+        assert_eq!(
+            kernel_api_candidates("http://172.16.44.103:3000"),
+            vec![
+                "http://172.16.44.103:3000".to_string(),
+                "http://172.16.44.103:3000/kernel-api".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn kernel_api_candidate_respects_existing_suffix() {
+        assert_eq!(
+            kernel_api_candidates("http://host:3000/kernel-api/"),
+            vec!["http://host:3000/kernel-api".to_string()]
+        );
+        assert_eq!(
+            kernel_api_candidates("http://host:8090"),
+            vec![
+                "http://host:8090".to_string(),
+                "http://host:8090/kernel-api".to_string()
+            ]
+        );
+    }
 }

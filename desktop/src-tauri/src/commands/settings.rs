@@ -10,7 +10,7 @@ use crate::commands::server;
 use crate::settings::AppSettings;
 use crate::state::AppState;
 
-fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map(|dir| dir.join("settings.json"))

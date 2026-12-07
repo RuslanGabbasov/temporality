@@ -41,7 +41,8 @@ export function normalizeServerUrl(raw: string | undefined): ServerUrlInfo | nul
   }
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    // Адрес без схемы («host:3000») — предполагаем http://.
+    parsed = new URL(trimmed.includes("://") ? trimmed : `http://${trimmed}`);
   } catch {
     return null;
   }
