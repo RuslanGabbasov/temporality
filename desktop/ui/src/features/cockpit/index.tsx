@@ -232,7 +232,7 @@ export function CockpitScreen() {
     <div className="screen cockpit">
       <header className="screen-header">
         <div>
-          <h1>Cockpit</h1>
+          <h1>{t("nav.cockpit")}</h1>
           <div className="screen-subtitle">
             {tPlural("cockpit.widgetCount", state.widgets.length)}
           </div>

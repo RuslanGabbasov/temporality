@@ -136,16 +136,16 @@ export function WidgetGrid({
               gridColumn: `${position.x + 1} / span ${preview?.w ?? position.w}`,
               gridRow: `${position.y + 1} / span ${preview?.h ?? position.h}`,
             }}
+            draggable={editing}
+            onDragStart={(event) => {
+              event.dataTransfer.setData("text/plain", widget.id);
+              event.dataTransfer.effectAllowed = "move";
+              setDragId(widget.id);
+            }}
+            onDragEnd={() => setDragId(null)}
           >
             <header
               className="cockpit-widget-header"
-              draggable={editing}
-              onDragStart={(event) => {
-                event.dataTransfer.setData("text/plain", widget.id);
-                event.dataTransfer.effectAllowed = "move";
-                setDragId(widget.id);
-              }}
-              onDragEnd={() => setDragId(null)}
             >
               <span className="cockpit-widget-title">{widget.title}</span>
               {(widget.granted_capabilities ?? []).length > 0 && (
