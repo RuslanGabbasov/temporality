@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { compactTokens } from '@temporality/ui-core'
 import { Select, SelectItem } from '@carbon/react'
 import { useT } from './i18n'
 import { orgApi, type OrgUsageResponse } from './orgApi'
@@ -7,13 +8,6 @@ import type { OrgUnit } from './workspaceApi'
 // §24 usage stats: the org_month_usage table as a unit × month grid — the
 // same rows the monthly policy admission gate enforces, so what a unit SEES
 // here is exactly what LIMITS it.
-
-const compactTokens = (n: number): string => {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`
-  return String(n)
-}
 
 const compactCost = (n: number): string => {
   if (n >= 1000) return `$${(n / 1000).toFixed(1)}k`

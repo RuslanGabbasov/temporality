@@ -1,6 +1,8 @@
 import type { ObservationEvent } from './observationApi'
 import { eventInfo } from './eventCatalog'
 import type { Locale } from './locales'
+import { formatDuration, pseudoToolLabel } from '@temporality/ui-core'
+export { formatDuration, pseudoToolLabel }
 
 const hintTriggerKey: Record<string, string> = {
   'task.priming': 'runs.hint_trigger_task',
@@ -130,30 +132,6 @@ export function shortTime(iso: string) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString()
 }
 
-/** Compact human duration for budget tiles: 2h 5m / 4m 30s / 12s / 900ms —
- *  units ride the active locale when a translate fn is given («2ч 5м»);
- *  without one the English abbreviations stay (tests, logs). */
-export function formatDuration(ms: number, t?: TranslateFn): string {
-	const unit = (key: string, fallback: string) => {
-		if (!t) return fallback
-		const label = t(key)
-		return label !== key ? label : fallback
-	}
-	if (!Number.isFinite(ms) || ms <= 0) return `0${unit('runs.time.s', 's')}`
-	if (ms < 1000) return `${Math.round(ms)}${unit('runs.time.ms', 'ms')}`
-	const totalSeconds = Math.floor(ms / 1000)
-	const d = Math.floor(totalSeconds / 86400)
-	const h = Math.floor((totalSeconds % 86400) / 3600)
-	const m = Math.floor((totalSeconds % 3600) / 60)
-	const s = totalSeconds % 60
-	// Day-scale work (a long-lived project's totals) reads as «сутки», not as
-	// four-digit hour counts.
-	if (d > 0) return h > 0 ? `${d}${unit('runs.time.d', 'd')} ${h}${unit('runs.time.h', 'h')}` : `${d}${unit('runs.time.d', 'd')}`
-	if (h > 0) return m > 0 ? `${h}${unit('runs.time.h', 'h')} ${m}${unit('runs.time.m', 'm')}` : `${h}${unit('runs.time.h', 'h')}`
-	if (m > 0) return s > 0 ? `${m}${unit('runs.time.m', 'm')} ${s}${unit('runs.time.s', 's')}` : `${m}${unit('runs.time.m', 'm')}`
-	return `${s}${unit('runs.time.s', 's')}`
-}
-
 /** Human-approval budget tooltip: the full breakdown behind a compact cell.
  * Structural on purpose — works for ApprovalStats from any rollup shape.
  * human (persistent HAB/HWT, docs/supervisor-model.md §5) appends the
@@ -261,13 +239,6 @@ function formatBytes(bytes: number): string {
  * "team", and DAG execution reports the "plan" tool — those two are product
  * concepts, not real tools, so they get localized labels. Real tool ids
  * (run_command, skill_*, mcp__server__tool) stay verbatim on purpose. */
-export function pseudoToolLabel(tool: unknown, t: TranslateFn): string {
-  const name = typeof tool === 'string' && tool ? tool : 'tool'
-  if (name === 'team') return t('runs.event.team')
-  if (name === 'plan') return t('runs.event.plan')
-  return name
-}
-
 /** Gate events share one payload shape (agent, proposal, cause, run); the
  * agent answers "whose gate", the proposal and run tie the row to the apply
  * it decided. Long uuids collapse to a short handle. */

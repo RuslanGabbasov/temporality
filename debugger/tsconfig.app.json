@@ -16,7 +16,11 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
-    "types": ["vite/client", "vitest/globals"]
+    "types": ["vite/client", "vitest/globals"],
+    "paths": {
+      "@temporality/ui-core": ["../packages/ui-core/src/index.ts"],
+      "@temporality/ui-core/*": ["../packages/ui-core/src/*"]
+    }
   },
   "include": ["src"]
 }

@@ -5,6 +5,12 @@ import react from "@vitejs/plugin-react";
 // In Tauri dev the app is served on 5173 (see src-tauri/tauri.conf.json devUrl).
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      // Общая компонентная база клиентов (packages/ui-core).
+      "@temporality/ui-core": new URL("../../packages/ui-core/src", import.meta.url).pathname,
+    },
+  },
   server: {
     port: 5173,
     strictPort: true,

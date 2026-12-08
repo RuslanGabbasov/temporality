@@ -14,7 +14,11 @@
     "resolveJsonModule": true,
     "allowImportingTsExtensions": false,
     "noEmit": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": {
+      "@temporality/ui-core": ["../../packages/ui-core/src/index.ts"],
+      "@temporality/ui-core/*": ["../../packages/ui-core/src/*"]
+    }
   },
   "include": ["src", "vite.config.ts"]
 }

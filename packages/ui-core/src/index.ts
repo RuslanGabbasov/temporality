@@ -1,0 +1,31 @@
+/**
+ * @temporality/ui-core — общая компонентная база клиентов (web + desktop):
+ * бизнес-логика, пользовательское поведение, форматирование. Визуализация —
+ * в приложениях через их ui-kit и дизайн-токены (см. README).
+ */
+
+export { compactTokens, formatDuration, pluralT, type TranslateFn } from "./format";
+export {
+  chatFragmentLine,
+  formatStreamEvent,
+  pseudoToolLabel,
+  squashQuestion,
+  toolArgDetail,
+  type ChatStreamLine,
+} from "./chat/streamEvents";
+export { previewKind, type PreviewKind } from "./artifact";
+export {
+  DIALOG_KIND_TURN,
+  DIALOG_KIND_TURN_FAILED,
+  splitDialog,
+  type DialogActivityItem,
+  type DialogMessageLike,
+} from "./dialog";
+export {
+  AGENT_STATUS_TONE,
+  GOAL_STATUS_TONE,
+  PRIORITY_TONE,
+  REVIEW_STATE_TONE,
+  TASK_STATUS_TONE,
+  type Tone,
+} from "./status";

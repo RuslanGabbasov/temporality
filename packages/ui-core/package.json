@@ -1,0 +1,11 @@
+{
+  "name": "@temporality/ui-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Общая компонентная база клиентов (web + desktop): бизнес-логика, поведение, форматирование. Визуализация — в приложениях через их ui-kit и дизайн-токены.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  }
+}
