@@ -11,7 +11,8 @@ import KernelDownOverlay from './KernelDownOverlay'
 import Workspace from './Workspace'
 import Agents from './Agents'
 import Teams from './Teams'
-import TeamOS from './TeamOS'
+// Team OS скрыт из клиента до готовности (см. nav-пункт в Layout.tsx).
+// import TeamOS from './TeamOS'
 import Providers from './Providers'
 import Users from './Users'
 import Triggers from './Triggers'
@@ -42,7 +43,7 @@ const Routes = {
   experience: /^\/experience(\/|$)/,
   agents: /^\/agents(\/|$)/,
   teams: /^\/teams(\/|$)/,
-  teamos: /^\/teamos(\/|$)/,
+  // teamos: /^\/teamos(\/|$)/, — скрыт до готовности
   knowledge: /^\/knowledge(\/|$)/,
   // The map lives as a tab of the knowledge explorer now; the standalone
   // route from its brief standalone era redirects into that tab.
@@ -72,7 +73,7 @@ const Routes = {
   backup: /^\/backup(\/|$)/,
 } as const
 
-type Page = 'dashboard' | 'supervisor' | 'experience' | 'agents' | 'teams' | 'teamos' | 'knowledge' | 'workspace' | 'agent-config' | 'skills' | 'artifacts' | 'mcp' | 'secrets' | 'sandbox' | 'storage' | 'providers' | 'users' | 'triggers' | 'org' | 'org/activity' | 'org/work' | 'org/flow' | 'channels' | 'inbound' | 'supervisor-model' | 'harness' | 'learning' | 'backup'
+type Page = 'dashboard' | 'supervisor' | 'experience' | 'agents' | 'teams' | 'knowledge' | 'workspace' | 'agent-config' | 'skills' | 'artifacts' | 'mcp' | 'secrets' | 'sandbox' | 'storage' | 'providers' | 'users' | 'triggers' | 'org' | 'org/activity' | 'org/work' | 'org/flow' | 'channels' | 'inbound' | 'supervisor-model' | 'harness' | 'learning' | 'backup'
 
 function pageFor(pathname: string): Page {
   // /brief folded into the dashboard (navigate() rewrites the URL before
@@ -81,7 +82,6 @@ function pageFor(pathname: string): Page {
   if (Routes.supervisor.test(pathname)) return 'supervisor'
   if (Routes.agents.test(pathname)) return 'agents'
   if (Routes.teams.test(pathname)) return 'teams'
-  if (Routes.teamos.test(pathname)) return 'teamos'
   if (Routes.knowledge.test(pathname)) return 'knowledge'
   if (Routes.workspace.test(pathname)) return 'workspace'
   if (Routes.experience.test(pathname)) return 'experience'
@@ -160,8 +160,6 @@ export default function App() {
             return <AgentRuns project={project} />
           case 'teams':
             return <Teams project={project} />
-          case 'teamos':
-            return <TeamOS />
           case 'knowledge':
             return <KnowledgeExplorer project={project} />
           case 'workspace':

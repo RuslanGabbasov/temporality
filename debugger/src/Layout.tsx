@@ -49,7 +49,8 @@ interface LayoutProps {
 // Primary work surfaces — always visible in the header.
 const NAV_ITEMS = [
   { path: '/workspace', label: 'nav.workspace' },
-  { path: '/teamos', label: 'nav.teamos' },
+  // Team OS скрыт до готовности — вернуть вместе с роутом/рендером в App.tsx:
+  // { path: '/teamos', label: 'nav.teamos' },
   // The system dashboard (docs/system-dashboard.md) is everyone's surface
   // now: «Мой день» is its first tab (the personal landing), the operational
   // tabs (activity/supervisor/users/usage) stay gated inside the page by
