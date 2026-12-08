@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`) — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/desktop-ux-acceptance.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/desktop-ux-acceptance.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/desktop-ux-acceptance.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`) — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/desktop-ux-acceptance.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`) — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/desktop-ux-acceptance.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row active" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</h1>
+
+<p>Дата: 2026-12-08. Метод: автоматическая сверка критериев §11 с кодом и
+тестовой базой; визуальная приёмка (§11.6) — ручной чек-лист ниже.</p>
+<h2 id="1-тестовая-база-прогнано-на-момент-приёмки"><a class="anchor" href="#1-тестовая-база-прогнано-на-момент-приёмки" aria-label="Section link">#</a>1. Тестовая база (прогнано на момент приёмки)</h2><table>
+<thead>
+<tr>
+<th>Набор</th>
+<th>Команда</th>
+<th>Результат</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Сервер (ядро, диалоги, HITL, локальное исполнение)</td>
+<td><code>go test ./cmd/agent-kernel/ ./workspace/...</code></td>
+<td>ok</td>
+</tr>
+<tr>
+<td>Desktop core (протокол, localruntime, serverapi, супервизия)</td>
+<td><code>cargo test --workspace</code> (из <code>desktop/</code>)</td>
+<td>15 сьютов ok</td>
+</tr>
+<tr>
+<td>Desktop UI (лента, чат, артефакты, редактор, diff, замечания)</td>
+<td><code>npx vitest run</code> (из <code>desktop/ui/</code>)</td>
+<td>57 файлов, 440 тестов ok</td>
+</tr>
+<tr>
+<td>Web debugger (эталон поведения; страховка переносов в ui-core)</td>
+<td><code>npx vitest run</code> (из <code>debugger/</code>)</td>
+<td>128 файлов, 1226 тестов ok</td>
+</tr>
+<tr>
+<td>Сборки</td>
+<td><code>npm run build</code> (оба клиента)</td>
+<td>ok</td>
+</tr>
+</tbody></table>
+<h2 id="2-сверка-критериев"><a class="anchor" href="#2-сверка-критериев" aria-label="Section link">#</a>2. Сверка критериев</h2><h3 id="21-чат-111"><a class="anchor" href="#21-чат-111" aria-label="Section link">#</a>2.1. Чат (§11.1)</h3><table>
+<thead>
+<tr>
+<th>Критерий</th>
+<th>Статус</th>
+<th>Где в коде</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Единая лента сообщений и событий исполнения</td>
+<td>✅</td>
+<td><code>packages/ui-core/src/chat/timeline.ts</code> (<code>buildTimeline</code>/<code>groupTimeline</code>), <code>desktop/ui/src/features/agents/DialogWorkspace.tsx</code></td>
+</tr>
+<tr>
+<td>Вызовы инструментов — понятное представление</td>
+<td>✅</td>
+<td><code>TimelineBlocks.tsx</code> (<code>ToolCallBlock</code>: имя, действие, состояние, длительность)</td>
+</tr>
+<tr>
+<td>Результаты инструментов доступны</td>
+<td>✅</td>
+<td>там же: вывод, аргументы, ошибка (details)</td>
+</tr>
+<tr>
+<td>HITL-запросы в контексте диалога</td>
+<td>✅</td>
+<td><code>QuestionBlock</code> + действия Согласовать/Отклонить/Отложить → <code>decide_hitl</code></td>
+</tr>
+<tr>
+<td>Ответ на HITL продолжается в том же контексте</td>
+<td>✅</td>
+<td>опрос диалога (5 с) закрывает карточку событием <code>human.answered</code></td>
+</tr>
+<tr>
+<td>Технические события не захламляют ленту</td>
+<td>✅</td>
+<td>неизвестные события молчат; активность сворачивается группами</td>
+</tr>
+<tr>
+<td>Потоковая передача не теряет и не смешивает события</td>
+<td>✅</td>
+<td>сообщения и потоки ключуются по потоку; опрос дозаполняет по id (дубли исключены)</td>
+</tr>
+<tr>
+<td>Композер работает во время операции</td>
+<td>✅</td>
+<td>ввод/отправка не блокируются никогда (§4.6)</td>
+</tr>
+</tbody></table>
+<h3 id="22-параллельные-операции-112"><a class="anchor" href="#22-параллельные-операции-112" aria-label="Section link">#</a>2.2. Параллельные операции (§11.2)</h3><table>
+<thead>
+<tr>
+<th>Критерий</th>
+<th>Статус</th>
+<th>Где в коде</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Вторая независимая операция во время первой</td>
+<td>✅</td>
+<td>композер всегда активен; <code>streams</code>/<code>messages</code> — по потокам</td>
+</tr>
+<tr>
+<td>События операций не смешиваются</td>
+<td>✅</td>
+<td>состояние ключуется по <code>threadId</code></td>
+</tr>
+<tr>
+<td>Отмена одной операции без остальных</td>
+<td>✅</td>
+<td>«Остановить» в композере и в блоке инструмента → отмена конкретного хода/рана/запроса</td>
+</tr>
+<tr>
+<td>Восстановление после перезапуска</td>
+<td>✅</td>
+<td>черновики (<code>drafts.ts</code>), диалоги/статусы — с сервера; неизвестное состояние не показывается активным (§9.3)</td>
+</tr>
+</tbody></table>
+<h3 id="23-артефакты-113"><a class="anchor" href="#23-артефакты-113" aria-label="Section link">#</a>2.3. Артефакты (§11.3)</h3><table>
+<thead>
+<tr>
+<th>Критерий</th>
+<th>Статус</th>
+<th>Где в коде</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Сложные Markdown-документы</td>
+<td>✅</td>
+<td><code>design/Markdown.tsx</code> (react-markdown + GFM)</td>
+</tr>
+<tr>
+<td>Таблицы, код, Mermaid, ссылки</td>
+<td>✅</td>
+<td><code>design/MermaidDiagram.tsx</code> (тема из токенов), ссылки <code>artifact:</code>/<code>#якоря</code></td>
+</tr>
+<tr>
+<td>Outline</td>
+<td>✅</td>
+<td><code>shared/DocumentOutline.tsx</code> (логика — <code>ui-core/document.ts</code>)</td>
+</tr>
+<tr>
+<td>Выделение фрагмента + замечание</td>
+<td>✅</td>
+<td><code>shared/useFragmentNoteMenu.ts</code>, <code>shared/FragmentNotes.tsx</code></td>
+</tr>
+<tr>
+<td>Замечания сохраняются и восстанавливаются</td>
+<td>✅</td>
+<td>web API annotations (<code>GET/POST/DELETE /v1/workspace/artifacts/{id}/annotations</code>); привязка — версия + офсеты + цитата</td>
+</tr>
+<tr>
+<td>Редактирование и сохранение</td>
+<td>✅</td>
+<td><code>features/agents/ArtifactEditor.tsx</code> (MDXEditor, общий плагин-набор <code>ui-core/editor.tsx</code>, mdxroundtrip-тест веба), защита от потери правок</td>
+</tr>
+<tr>
+<td>Версии и содержательное сравнение</td>
+<td>✅</td>
+<td><code>shared/RichDiff.tsx</code> (блочный diff <code>ui-core/markdownDiff.ts</code> + «что изменилось»), «Вернуть эту версию»</td>
+</tr>
+</tbody></table>
+<h3 id="24-local-runtime-114"><a class="anchor" href="#24-local-runtime-114" aria-label="Section link">#</a>2.4. Local Runtime (§11.4)</h3><table>
+<thead>
+<tr>
+<th>Критерий</th>
+<th>Статус</th>
+<th>Где в коде</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Вызов локального инструмента без ручного перехода</td>
+<td>✅</td>
+<td>автоисполнитель узла (<code>commands/execution.rs::spawn_auto_executor</code>)</td>
+</tr>
+<tr>
+<td>Политика и Supervision</td>
+<td>✅</td>
+<td>канонический Tool Request (<code>payload_hash</code>, идемпотентность — <code>desktop_execution.go</code>), повторная проверка политики на узле</td>
+</tr>
+<tr>
+<td>Разрешение в контексте диалога</td>
+<td>✅</td>
+<td><code>awaiting_human</code> → карточка HITL (<code>human.requested</code>) → решение → переворот запроса (<code>closeLocalExecApproval</code>)</td>
+</tr>
+<tr>
+<td>Результат в исходную операцию агента</td>
+<td>✅</td>
+<td>мост ядра (<code>desktop_localexec.go</code>) дожидается терминала и нормализует ToolResult</td>
+</tr>
+<tr>
+<td>Ошибки и отмена</td>
+<td>✅</td>
+<td>denied/cancelled/timeout → честные ошибки; история запросов сохраняется</td>
+</tr>
+<tr>
+<td>Нет обходного пути мимо проверок</td>
+<td>✅</td>
+<td>весь путь через канонический API; без сервера — честный отказ</td>
+</tr>
+</tbody></table>
+<h3 id="25-team-os-115-спот-чек"><a class="anchor" href="#25-team-os-115-спот-чек" aria-label="Section link">#</a>2.5. Team OS (§11.5) — спот-чек</h3><table>
+<thead>
+<tr>
+<th>Критерий</th>
+<th>Статус</th>
+<th>Комментарий</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Неподдержанные данные не показываются как реальные</td>
+<td>✅</td>
+<td>клиентские поверхности Team OS — на реальных <code>/v1/desktop/*</code>; нет демо-подстановок</td>
+</tr>
+<tr>
+<td>Ошибки не маскируются пустыми массивами</td>
+<td>✅</td>
+<td>поиск <code>catch(() =&gt; [])</code> по обоим клиентам — маскировок нет</td>
+</tr>
+<tr>
+<td>Поддержанные сущности — на реальных API</td>
+<td>✅</td>
+<td><code>serverapi.rs</code> (team_*/workspaces), <code>teamosApi.ts</code></td>
+</tr>
+<tr>
+<td>Отсутствие функции не ломает навигацию и не даёт фиктивных данных</td>
+<td>✅</td>
+<td>честные ошибки/пустые состояния</td>
+</tr>
+</tbody></table>
+<p>Полноценная приёмка Team OS по §7 — отдельным проходом (транш ваш).</p>
+<h2 id="3-ручная-визуальная-приёмка-116"><a class="anchor" href="#3-ручная-визуальная-приёмка-116" aria-label="Section link">#</a>3. Ручная визуальная приёмка (§11.6)</h2><p>Скриншоты до/после — на вашей стороне; сравнивать при одинаковых размерах окна.</p>
+<ul>
+<li><input disabled="" type="checkbox"> обычный диалог (переписка, активность свёрнута);</li>
+<li><input disabled="" type="checkbox"> активное исполнение (индикаторы потоков, счётчик активных операций);</li>
+<li><input disabled="" type="checkbox"> вызов инструмента (локальный: блок в ленте + «Остановить»);</li>
+<li><input disabled="" type="checkbox"> HITL-запрос (карточка с действиями, ответ в ленте);</li>
+<li><input disabled="" type="checkbox"> делегирование (блок агента-собеседника, состояния);</li>
+<li><input disabled="" type="checkbox"> несколько параллельных операций (два потока, независимые индикаторы);</li>
+<li><input disabled="" type="checkbox"> длинный артефакт (outline, прокрутка, подсветка раздела);</li>
+<li><input disabled="" type="checkbox"> редактирование артефакта (MDXEditor, «есть несохранённые изменения»);</li>
+<li><input disabled="" type="checkbox"> ошибка загрузки (баннер, без маскировки пустым списком);</li>
+<li><input disabled="" type="checkbox"> пустое состояние (диалог, артефакты, замечания);</li>
+<li><input disabled="" type="checkbox"> восстановление после перезапуска (черновики, статусы, ожидающие решения).</li>
+</ul>
+<p>Размеры окна: узкий (&lt;1100 px: панели сворачиваются, рейл под документом),
+обычный, широкий (контекстная панель до 340 px). Темы: светлая/тёмная
+(диаграммы и редактор следуют теме).</p>
+<h2 id="4-известные-ограничения"><a class="anchor" href="#4-известные-ограничения" aria-label="Section link">#</a>4. Известные ограничения</h2><ol>
+<li><strong>Транспорт событий чата — опрос диалога (5 с)</strong>, а не SSE: поведенческий
+паритет с вебом по §4.7 достигнут на уровне модели ленты, но живой стрим
+веба (пословый) десктопу недоступен — «визуальный стриминг» проявляет
+полученный ответ.</li>
+<li><strong>«План и подзадачи» в контекстной панели</strong> не реализованы: серверной
+модели плана для диалога нет; фиктивные данные не создаются (§2.4).</li>
+<li><strong>Пересборки</strong>: серверный образ (ядро + desktop-роуты) и десктоп-приложение
+(Rust-часть: автоисполнитель, annotations, редактор).</li>
+<li><strong>Замечания к фрагментам</strong>: <code>resolved</code>-состояние отображается, но его
+заполнение — в вашем TeamOS-API (<code>SetArtifactAnnotationResolved</code>); до
+серверной поддержки замечания остаются открытыми.</li>
+</ol>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="conversational-runtime.html"><small>← Назад</small><strong>Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</strong></a>
+    <a class="pager-next" href="desktop-ux-audit.html"><small>Далее →</small><strong>Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Team OS Backend Implementation — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/team-os.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/team-os.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/team-os.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Team OS Backend Implementation — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/team-os.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Team OS Backend Implementation — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/team-os.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row active" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Team OS Backend Implementation</h1>
+
+<h2 id="1-цель"><a class="anchor" href="#1-цель" aria-label="Section link">#</a>1. Цель</h2><p>Реализовать серверную модель Team OS, которая позволит использовать командные рабочие пространства как полноценную среду организации и выполнения работы людей и агентов.</p>
+<p>Существующая клиентская реализация уже содержит представления Workspace, Goal, Task, Activity и связанные UI-компоненты. Однако серверная модель пока покрывает только часть отображаемых сущностей.</p>
+<p>Необходимо развить backend так, чтобы клиент получал реальные данные через стабильные API и проекции, а не имитировал отсутствующую функциональность.</p>
+<p>Эта работа ведётся независимо от Desktop UX Improvement. Команды могут разрабатывать backend и клиент параллельно, согласовав контракты и временно ограничив отображение неподдержанных данных.</p>
+<h2 id="2-принципы-реализации"><a class="anchor" href="#2-принципы-реализации" aria-label="Section link">#</a>2. Принципы реализации</h2><h3 id="21-сервер-источник-истины"><a class="anchor" href="#21-сервер-источник-истины" aria-label="Section link">#</a>2.1. Сервер — источник истины</h3><p>Все сущности, состояния, связи и агрегированные показатели Team OS должны формироваться на сервере.</p>
+<p>Клиент не должен самостоятельно вычислять бизнес-состояние из случайного набора событий или хранить собственную альтернативную модель.</p>
+<h3 id="22-не-подменять-существующую-модель-новой"><a class="anchor" href="#22-не-подменять-существующую-модель-новой" aria-label="Section link">#</a>2.2. Не подменять существующую модель новой</h3><p>Перед разработкой необходимо изучить текущие сущности и механизмы:</p>
+<ul>
+<li><code>workspace.WorkProject</code>;</li>
+<li><code>workspace.WorkTask</code>;</li>
+<li>Saga / Goal projections;</li>
+<li><code>workspace.Artifact</code>;</li>
+<li>Agent Activity journal;</li>
+<li>HumanRequest / HITL;</li>
+<li>существующие API <code>/v1/desktop/...</code>.</li>
+</ul>
+<p>Новые сущности должны дополнять существующую архитектуру, а не дублировать её.</p>
+<h3 id="23-события-и-проекции"><a class="anchor" href="#23-события-и-проекции" aria-label="Section link">#</a>2.3. События и проекции</h3><p>Там, где состояние является результатом деятельности агентов и людей, необходимо сохранять связь с исходными событиями.</p>
+<p>Проекции Team OS должны быть восстанавливаемыми и согласованными с источником событий.</p>
+<p>Для изменяемых пользовательских сущностей допустимы транзакционные CRUD-механизмы, если они соответствуют текущей архитектуре.</p>
+<h3 id="24-не-создавать-ui-зависимую-модель"><a class="anchor" href="#24-не-создавать-ui-зависимую-модель" aria-label="Section link">#</a>2.4. Не создавать UI-зависимую модель</h3><p>Backend API должен быть пригоден не только для Desktop, но и для Web, мобильного клиента, агентов и внешних интеграций.</p>
+<p>Не проектировать API как набор методов, обслуживающих исключительно конкретные карточки и экраны Desktop.</p>
+<h2 id="3-область-реализации"><a class="anchor" href="#3-область-реализации" aria-label="Section link">#</a>3. Область реализации</h2><p>Необходимо реализовать следующие функциональные области:</p>
+<ol>
+<li>Workspace.</li>
+<li>Goal.</li>
+<li>Task.</li>
+<li>Dependencies.</li>
+<li>Stages.</li>
+<li>Discussions.</li>
+<li>Activity.</li>
+<li>Decisions / HITL.</li>
+<li>Budget и cost accounting.</li>
+<li>Artifacts и их связи с рабочим контекстом.</li>
+<li>Сводные проекции Team OS.</li>
+</ol>
+<p>При этом сначала нужно провести инвентаризацию текущих сущностей и определить, какие части уже реализованы. Нельзя создавать вторые сущности для уже существующих объектов.</p>
+<h2 id="4-workspace"><a class="anchor" href="#4-workspace" aria-label="Section link">#</a>4. Workspace</h2><h3 id="41-назначение"><a class="anchor" href="#41-назначение" aria-label="Section link">#</a>4.1. Назначение</h3><p>Workspace — долговременный контекст командной работы, объединяющий цели, задачи, участников, артефакты и активность.</p>
+<p>Workspace не должен быть просто папкой задач или экраном с агрегированными карточками.</p>
+<h3 id="42-данные"><a class="anchor" href="#42-данные" aria-label="Section link">#</a>4.2. Данные</h3><p>Workspace должен предоставлять:</p>
+<ul>
+<li>идентификатор;</li>
+<li>название;</li>
+<li>описание;</li>
+<li>состояние;</li>
+<li>владельца;</li>
+<li>участников;</li>
+<li>даты создания и изменения;</li>
+<li>связанные цели;</li>
+<li>связанные задачи;</li>
+<li>связанные артефакты;</li>
+<li>агрегированную активность.</li>
+</ul>
+<p>Необходимо определить правила доступа и видимости Workspace.</p>
+<h3 id="43-api"><a class="anchor" href="#43-api" aria-label="Section link">#</a>4.3. API</h3><p>Проверить и расширить существующий контракт <code>workspace.WorkProject</code> и API Desktop state.</p>
+<p>Обеспечить:</p>
+<ul>
+<li>получение списка доступных Workspace;</li>
+<li>получение Workspace по ID;</li>
+<li>создание;</li>
+<li>изменение метаданных;</li>
+<li>архивирование или закрытие;</li>
+<li>управление участниками;</li>
+<li>получение связанных объектов.</li>
+</ul>
+<p>Не вводить отдельную сущность только ради Desktop.</p>
+<h2 id="5-goals"><a class="anchor" href="#5-goals" aria-label="Section link">#</a>5. Goals</h2><h3 id="51-назначение"><a class="anchor" href="#51-назначение" aria-label="Section link">#</a>5.1. Назначение</h3><p>Goal — ожидаемый результат командной работы, который имеет владельца, критерии достижения и связанные действия.</p>
+<p>Goal должен быть самостоятельной сущностью, а не просто текстовым полем в Workspace.</p>
+<h3 id="52-данные"><a class="anchor" href="#52-данные" aria-label="Section link">#</a>5.2. Данные</h3><p>Минимальный состав:</p>
+<ul>
+<li>ID;</li>
+<li>Workspace ID;</li>
+<li>название;</li>
+<li>описание;</li>
+<li>владелец;</li>
+<li>состояние;</li>
+<li>критерии достижения;</li>
+<li>срок;</li>
+<li>приоритет;</li>
+<li>родительская цель, если поддерживается иерархия;</li>
+<li>связанные задачи;</li>
+<li>связанные артефакты;</li>
+<li>история изменений.</li>
+</ul>
+<p>Отдельно определить модель прогресса. Не допускать произвольного процента выполнения, который не имеет формального источника.</p>
+<p>Прогресс может вычисляться на основании измеримых критериев или связанных результатов. Способ вычисления должен быть определён для каждого типа Goal.</p>
+<h3 id="53-api"><a class="anchor" href="#53-api" aria-label="Section link">#</a>5.3. API</h3><p>Расширить существующий <code>POST /v1/desktop/goals</code> и связанные операции.</p>
+<p>Поддержать:</p>
+<ul>
+<li>создание;</li>
+<li>чтение;</li>
+<li>изменение;</li>
+<li>смену состояния;</li>
+<li>назначение владельца;</li>
+<li>связывание с Workspace;</li>
+<li>связывание с задачами и артефактами;</li>
+<li>получение истории изменений.</li>
+</ul>
+<p>Не дублировать Goal и Saga projection. Определить, какая сущность является источником истины, а какая — представлением для чтения.</p>
+<h2 id="6-tasks"><a class="anchor" href="#6-tasks" aria-label="Section link">#</a>6. Tasks</h2><h3 id="61-назначение"><a class="anchor" href="#61-назначение" aria-label="Section link">#</a>6.1. Назначение</h3><p>Task — единица конкретной работы человека или агента, выполняемая в контексте Workspace и/или Goal.</p>
+<p>Использовать существующую <code>workspace.WorkTask</code> и текущие механизмы работы с задачами.</p>
+<h3 id="62-данные"><a class="anchor" href="#62-данные" aria-label="Section link">#</a>6.2. Данные</h3><p>Проверить наличие и при необходимости дополнить:</p>
+<ul>
+<li>ID;</li>
+<li>Workspace ID;</li>
+<li>Goal ID;</li>
+<li>название;</li>
+<li>описание;</li>
+<li>состояние;</li>
+<li>приоритет;</li>
+<li>исполнитель;</li>
+<li>автор;</li>
+<li>срок;</li>
+<li>время создания и изменения;</li>
+<li>дата начала и завершения;</li>
+<li>тип исполнителя;</li>
+<li>связи с артефактами;</li>
+<li>связи с агентскими операциями;</li>
+<li>история изменений.</li>
+</ul>
+<p>Поддержать назначение как человеку, так и агенту, если это соответствует текущей модели субъектов.</p>
+<h3 id="63-операции"><a class="anchor" href="#63-операции" aria-label="Section link">#</a>6.3. Операции</h3><p>Обеспечить:</p>
+<ul>
+<li>создание;</li>
+<li>чтение;</li>
+<li>изменение;</li>
+<li>завершение;</li>
+<li>повторное открытие;</li>
+<li>назначение и переназначение;</li>
+<li>делегирование агенту;</li>
+<li>изменение приоритета;</li>
+<li>изменение срока;</li>
+<li>связывание с Goal и Workspace;</li>
+<li>получение истории.</li>
+</ul>
+<p>Проверить уже существующие CRUD, delegation и recurrence API. Не создавать дублирующие endpoints.</p>
+<h3 id="64-связь-с-агентскими-операциями"><a class="anchor" href="#64-связь-с-агентскими-операциями" aria-label="Section link">#</a>6.4. Связь с агентскими операциями</h3><p>Не смешивать Task и Run.</p>
+<p>Task описывает единицу работы, а Run — конкретную попытку исполнения агентом.</p>
+<p>Одна Task может иметь несколько операций исполнения, в том числе повторных или делегированных.</p>
+<p>Нужно обеспечить трассировку:</p>
+<p>Task → Run(s) → Activity / Artifacts / Decisions.</p>
+<p>Состояние Task не должно автоматически становиться завершённым только потому, что один Run завершился успешно. Правило завершения должно учитывать смысл задачи и возможное подтверждение результата человеком.</p>
+<h2 id="7-dependencies"><a class="anchor" href="#7-dependencies" aria-label="Section link">#</a>7. Dependencies</h2><h3 id="71-назначение"><a class="anchor" href="#71-назначение" aria-label="Section link">#</a>7.1. Назначение</h3><p>Dependencies позволяют фиксировать отношения между задачами и другими объектами рабочего пространства.</p>
+<p>Необходимо определить поддерживаемые типы связей. Минимально рассмотреть:</p>
+<ul>
+<li>блокирует;</li>
+<li>зависит от;</li>
+<li>связана с;</li>
+<li>является подзадачей.</li>
+</ul>
+<p>Не вводить универсальный граф произвольных отношений без чёткой семантики.</p>
+<h3 id="72-данные-и-ограничения"><a class="anchor" href="#72-данные-и-ограничения" aria-label="Section link">#</a>7.2. Данные и ограничения</h3><p>Для связи хранить:</p>
+<ul>
+<li>ID;</li>
+<li>тип связи;</li>
+<li>исходную сущность;</li>
+<li>целевую сущность;</li>
+<li>автора;</li>
+<li>время создания;</li>
+<li>причину или пояснение, если оно задано.</li>
+</ul>
+<p>Проверять:</p>
+<ul>
+<li>отсутствие самоссылок;</li>
+<li>отсутствие дубликатов;</li>
+<li>допустимость типов связей;</li>
+<li>циклы там, где они нарушают смысл зависимости;</li>
+<li>доступ пользователя к обеим сущностям.</li>
+</ul>
+<h3 id="73-api"><a class="anchor" href="#73-api" aria-label="Section link">#</a>7.3. API</h3><p>Поддержать:</p>
+<ul>
+<li>получение связей объекта;</li>
+<li>создание связи;</li>
+<li>удаление связи;</li>
+<li>проверку допустимости связи;</li>
+<li>получение зависимостей для Workspace и Goal.</li>
+</ul>
+<p>Не вычислять зависимости только на клиенте.</p>
+<h2 id="8-stages"><a class="anchor" href="#8-stages" aria-label="Section link">#</a>8. Stages</h2><h3 id="81-назначение"><a class="anchor" href="#81-назначение" aria-label="Section link">#</a>8.1. Назначение</h3><p>Stage — этап работы внутри Workspace или Goal.</p>
+<p>Необходимо определить, является ли Stage самостоятельной сущностью или упорядоченной конфигурацией рабочего процесса.</p>
+<p>Не следует автоматически превращать все Workspace в формальные процессы. Модель должна оставаться пригодной для гибкой командной работы.</p>
+<h3 id="82-данные"><a class="anchor" href="#82-данные" aria-label="Section link">#</a>8.2. Данные</h3><p>Рассмотреть:</p>
+<ul>
+<li>ID;</li>
+<li>Workspace ID;</li>
+<li>Goal ID, если применимо;</li>
+<li>название;</li>
+<li>описание;</li>
+<li>порядок;</li>
+<li>состояние;</li>
+<li>даты;</li>
+<li>критерии перехода;</li>
+<li>связанные задачи.</li>
+</ul>
+<p>Не вводить обязательные этапы для каждого Workspace.</p>
+<h3 id="83-api"><a class="anchor" href="#83-api" aria-label="Section link">#</a>8.3. API</h3><p>Обеспечить:</p>
+<ul>
+<li>получение этапов;</li>
+<li>создание;</li>
+<li>изменение;</li>
+<li>изменение порядка;</li>
+<li>переход состояния;</li>
+<li>связывание задач;</li>
+<li>удаление или архивирование.</li>
+</ul>
+<h2 id="9-discussions"><a class="anchor" href="#9-discussions" aria-label="Section link">#</a>9. Discussions</h2><h3 id="91-назначение"><a class="anchor" href="#91-назначение" aria-label="Section link">#</a>9.1. Назначение</h3><p>Discussion — предметное обсуждение внутри Workspace или Goal.</p>
+<p>Не нужно создавать второй мессенджер. Обсуждение должно дополнять существующую систему диалогов и сообщений.</p>
+<p>До реализации необходимо определить границу между:</p>
+<ul>
+<li>сообщением в обычном диалоге;</li>
+<li>обсуждением в рабочем пространстве;</li>
+<li>комментарием к задаче;</li>
+<li>замечанием к артефакту;</li>
+<li>запросом HITL.</li>
+</ul>
+<p>Эти сущности могут иметь разные сценарии и сроки жизни, но не должны дублировать друг друга.</p>
+<h3 id="92-модель"><a class="anchor" href="#92-модель" aria-label="Section link">#</a>9.2. Модель</h3><p>Предпочтительно использовать существующую модель сообщений и диалогов там, где это возможно, добавив связь с Workspace, Goal или Task.</p>
+<p>Если необходима отдельная сущность Discussion, обосновать её самостоятельную семантику и определить связь с сообщениями.</p>
+<h3 id="93-api"><a class="anchor" href="#93-api" aria-label="Section link">#</a>9.3. API</h3><p>Поддержать:</p>
+<ul>
+<li>список обсуждений в контексте объекта;</li>
+<li>создание обсуждения;</li>
+<li>получение сообщений;</li>
+<li>отправку сообщения;</li>
+<li>закрытие обсуждения;</li>
+<li>ссылки на обсуждения из задач и артефактов.</li>
+</ul>
+<p>Обеспечить права доступа и аудит.</p>
+<h2 id="10-activity"><a class="anchor" href="#10-activity" aria-label="Section link">#</a>10. Activity</h2><h3 id="101-назначение"><a class="anchor" href="#101-назначение" aria-label="Section link">#</a>10.1. Назначение</h3><p>Activity — единая хронология значимых изменений и действий в Workspace.</p>
+<p>Текущий <code>collectAgentActivity</code> и <code>/v1/desktop/agents/activity</code> покрывают только часть активности, преимущественно события Run.</p>
+<p>Необходимо расширить модель до событий командной работы.</p>
+<h3 id="102-типы-активности"><a class="anchor" href="#102-типы-активности" aria-label="Section link">#</a>10.2. Типы активности</h3><p>Рассмотреть:</p>
+<ul>
+<li>создание и изменение Workspace;</li>
+<li>создание и изменение Goal;</li>
+<li>создание и изменение Task;</li>
+<li>назначение исполнителя;</li>
+<li>изменение срока и приоритета;</li>
+<li>создание и изменение зависимости;</li>
+<li>переход между Stage;</li>
+<li>начало и завершение Run;</li>
+<li>делегирование;</li>
+<li>создание и изменение Artifact;</li>
+<li>комментарии и обсуждения;</li>
+<li>запросы HITL;</li>
+<li>принятие решений;</li>
+<li>согласование результата.</li>
+</ul>
+<h3 id="103-требования-к-событию"><a class="anchor" href="#103-требования-к-событию" aria-label="Section link">#</a>10.3. Требования к событию</h3><p>Каждое событие должно содержать:</p>
+<ul>
+<li>ID;</li>
+<li>тип;</li>
+<li>время;</li>
+<li>автора или субъекта действия;</li>
+<li>объект действия;</li>
+<li>контекст Workspace;</li>
+<li>ссылку на исходную сущность;</li>
+<li>краткое описание;</li>
+<li>необходимые данные для отображения;</li>
+<li>ссылку на исходное событие, если оно существует.</li>
+</ul>
+<p>Не дублировать полные документы и большие payload в Activity.</p>
+<h3 id="104-api"><a class="anchor" href="#104-api" aria-label="Section link">#</a>10.4. API</h3><p>Поддержать:</p>
+<ul>
+<li>получение Activity Workspace;</li>
+<li>получение Activity Goal;</li>
+<li>получение Activity Task;</li>
+<li>фильтрацию по типу;</li>
+<li>фильтрацию по периоду;</li>
+<li>пагинацию;</li>
+<li>стабильную сортировку;</li>
+<li>получение событий с момента заданного cursor.</li>
+</ul>
+<p>Предусмотреть инкрементальную загрузку и обновление.</p>
+<h2 id="11-decisions-hitl"><a class="anchor" href="#11-decisions-hitl" aria-label="Section link">#</a>11. Decisions / HITL</h2><h3 id="111-назначение"><a class="anchor" href="#111-назначение" aria-label="Section link">#</a>11.1. Назначение</h3><p>Decision — решение, которое требуется от человека или другого уполномоченного субъекта в рамках командной работы.</p>
+<p>Использовать существующие HumanRequest и HITL-механизмы.</p>
+<p>Не создавать независимую систему подтверждений для Team OS.</p>
+<h3 id="112-контекст"><a class="anchor" href="#112-контекст" aria-label="Section link">#</a>11.2. Контекст</h3><p>Каждый запрос должен иметь возможность ссылаться на:</p>
+<ul>
+<li>Workspace;</li>
+<li>Goal;</li>
+<li>Task;</li>
+<li>Run;</li>
+<li>Artifact;</li>
+<li>исходное событие.</li>
+</ul>
+<p>Не все связи обязательны. Запрос может относиться непосредственно к Run или Artifact.</p>
+<h3 id="113-api-и-проекции"><a class="anchor" href="#113-api-и-проекции" aria-label="Section link">#</a>11.3. API и проекции</h3><p>Обеспечить:</p>
+<ul>
+<li>получение запросов по Workspace;</li>
+<li>получение запросов по пользователю;</li>
+<li>получение запросов по Task и Goal;</li>
+<li>отображение статуса;</li>
+<li>принятие решения;</li>
+<li>отклонение;</li>
+<li>передачу ответа агенту;</li>
+<li>историю решения.</li>
+</ul>
+<p>Не дублировать логику авторизации и переходов состояний HITL.</p>
+<h2 id="12-budget-и-cost-accounting"><a class="anchor" href="#12-budget-и-cost-accounting" aria-label="Section link">#</a>12. Budget и Cost Accounting</h2><h3 id="121-назначение"><a class="anchor" href="#121-назначение" aria-label="Section link">#</a>12.1. Назначение</h3><p>Team OS должен предоставлять информацию о стоимости выполнения работы агентами.</p>
+<p>Нельзя показывать условные бюджетные цифры без источника.</p>
+<h3 id="122-источники"><a class="anchor" href="#122-источники" aria-label="Section link">#</a>12.2. Источники</h3><p>Проверить существующий <code>kernel/cost</code> и связанные механизмы учёта.</p>
+<p>Определить, какие показатели реально доступны:</p>
+<ul>
+<li>стоимость Run;</li>
+<li>расход токенов;</li>
+<li>модель;</li>
+<li>стоимость по инструментам;</li>
+<li>стоимость по агентам;</li>
+<li>стоимость по Task;</li>
+<li>стоимость по Goal;</li>
+<li>стоимость по Workspace.</li>
+</ul>
+<p>Не считать агрегаты на клиенте из неполной выборки событий.</p>
+<h3 id="123-бюджеты"><a class="anchor" href="#123-бюджеты" aria-label="Section link">#</a>12.3. Бюджеты</h3><p>Отдельно определить модель бюджетных ограничений:</p>
+<ul>
+<li>лимит Workspace;</li>
+<li>лимит Goal;</li>
+<li>лимит Task или Run;</li>
+<li>владелец лимита;</li>
+<li>период действия;</li>
+<li>правила предупреждений;</li>
+<li>правила остановки или запроса подтверждения.</li>
+</ul>
+<p>Бюджет и фактическая стоимость — разные сущности. Не смешивать их.</p>
+<h3 id="124-api"><a class="anchor" href="#124-api" aria-label="Section link">#</a>12.4. API</h3><p>Предоставить агрегированные показатели с указанием периода, валюты, источника и полноты данных.</p>
+<p>Если данные неполные, API должен сообщать об этом явно.</p>
+<h2 id="13-artifacts"><a class="anchor" href="#13-artifacts" aria-label="Section link">#</a>13. Artifacts</h2><p>Использовать существующую <code>workspace.Artifact</code> и модель версий.</p>
+<p>Необходимо обеспечить связь артефактов с:</p>
+<ul>
+<li>Workspace;</li>
+<li>Goal;</li>
+<li>Task;</li>
+<li>Run;</li>
+<li>Discussion или Decision, если это требуется сценарием.</li>
+</ul>
+<p>Проверить существующие операции:</p>
+<ul>
+<li>создание;</li>
+<li>получение;</li>
+<li>изменение;</li>
+<li>список версий;</li>
+<li>получение версии;</li>
+<li>сравнение версий;</li>
+<li>review;</li>
+<li>согласование.</li>
+</ul>
+<p>Отдельно реализовать серверный API для annotations, если он ещё не доступен через общий контракт Desktop.</p>
+<p>Клиентский контракт должен позволять:</p>
+<ul>
+<li>получить замечания;</li>
+<li>создать замечание;</li>
+<li>изменить его состояние;</li>
+<li>связать замечание с конкретным фрагментом;</li>
+<li>получить замечания для версии артефакта.</li>
+</ul>
+<p>Аннотации должны сохранять устойчивую привязку к содержимому документа.</p>
+<h2 id="14-сводные-проекции-team-os"><a class="anchor" href="#14-сводные-проекции-team-os" aria-label="Section link">#</a>14. Сводные проекции Team OS</h2><p>Не следует заставлять клиента собирать Team OS из десятков независимых запросов.</p>
+<p>Необходимо определить набор read-моделей, оптимизированных для рабочих сценариев.</p>
+<p>Минимально:</p>
+<h3 id="141-workspace-overview"><a class="anchor" href="#141-workspace-overview" aria-label="Section link">#</a>14.1. Workspace Overview</h3><p>Содержит:</p>
+<ul>
+<li>основную информацию Workspace;</li>
+<li>цели;</li>
+<li>задачи;</li>
+<li>участников;</li>
+<li>активность;</li>
+<li>ожидающие решения;</li>
+<li>связанные артефакты;</li>
+<li>доступные агрегированные показатели.</li>
+</ul>
+<h3 id="142-goal-overview"><a class="anchor" href="#142-goal-overview" aria-label="Section link">#</a>14.2. Goal Overview</h3><p>Содержит:</p>
+<ul>
+<li>описание Goal;</li>
+<li>владельца;</li>
+<li>критерии достижения;</li>
+<li>состояние;</li>
+<li>прогресс с указанием способа расчёта;</li>
+<li>связанные задачи;</li>
+<li>связанные артефакты;</li>
+<li>зависимости;</li>
+<li>активность;</li>
+<li>ожидающие решения.</li>
+</ul>
+<h3 id="143-task-overview"><a class="anchor" href="#143-task-overview" aria-label="Section link">#</a>14.3. Task Overview</h3><p>Содержит:</p>
+<ul>
+<li>описание задачи;</li>
+<li>исполнителя;</li>
+<li>состояние;</li>
+<li>срок;</li>
+<li>зависимости;</li>
+<li>связанные Run;</li>
+<li>связанные артефакты;</li>
+<li>ожидающие решения;</li>
+<li>историю активности.</li>
+</ul>
+<h3 id="144-согласованность-проекций"><a class="anchor" href="#144-согласованность-проекций" aria-label="Section link">#</a>14.4. Согласованность проекций</h3><p>Определить:</p>
+<ul>
+<li>источник каждой проекции;</li>
+<li>механизм обновления;</li>
+<li>допустимую задержку;</li>
+<li>поведение при ошибке обновления;</li>
+<li>возможность перестроения;</li>
+<li>версию схемы;</li>
+<li>правила пагинации.</li>
+</ul>
+<p>Не обещать строгую синхронность, если проекция обновляется асинхронно. API должен позволять клиенту понимать актуальность данных.</p>
+<h2 id="15-доступ-и-безопасность"><a class="anchor" href="#15-доступ-и-безопасность" aria-label="Section link">#</a>15. Доступ и безопасность</h2><p>Проверить и обеспечить права доступа ко всем новым сущностям.</p>
+<p>Не ограничиваться проверкой доступа к Workspace при выдаче списка.</p>
+<p>Проверять права при:</p>
+<ul>
+<li>чтении сущности;</li>
+<li>создании;</li>
+<li>изменении;</li>
+<li>удалении;</li>
+<li>создании связей;</li>
+<li>получении Activity;</li>
+<li>принятии Decision;</li>
+<li>работе с Artifact и annotations.</li>
+</ul>
+<p>Учитывать субъектов-агентов и существующую модель прав Temporality.</p>
+<p>Агент не должен автоматически получать все права пользователя или владельца Workspace. Права агента должны проверяться по действующим правилам делегирования и субъектного доступа.</p>
+<p>Все значимые изменения должны иметь автора и аудит.</p>
+<h2 id="16-контракты-api"><a class="anchor" href="#16-контракты-api" aria-label="Section link">#</a>16. Контракты API</h2><p>Для каждого ресурса определить:</p>
+<ul>
+<li>endpoint;</li>
+<li>HTTP method;</li>
+<li>request schema;</li>
+<li>response schema;</li>
+<li>ошибки;</li>
+<li>авторизацию;</li>
+<li>пагинацию;</li>
+<li>фильтры;</li>
+<li>сортировку;</li>
+<li>правила изменения состояния;</li>
+<li>идемпотентность операций, где она необходима.</li>
+</ul>
+<p>Контракты должны быть описаны в OpenAPI или принятом в проекте формате.</p>
+<p>Не менять существующие API без анализа обратной совместимости.</p>
+<p>Для Desktop state API необходимо обеспечить понятную семантику частичных ошибок. Ошибка одного блока не должна приводить к маскировке отсутствующих данных или потере всех остальных успешно загруженных данных.</p>
+<h2 id="17-план-реализации"><a class="anchor" href="#17-план-реализации" aria-label="Section link">#</a>17. План реализации</h2><h3 id="этап-1-инвентаризация"><a class="anchor" href="#этап-1-инвентаризация" aria-label="Section link">#</a>Этап 1. Инвентаризация</h3><p>Проверить фактическое состояние:</p>
+<ul>
+<li><code>workspace.WorkProject</code>;</li>
+<li><code>workspace.WorkTask</code>;</li>
+<li>Goal и Saga projections;</li>
+<li>Activity journal;</li>
+<li>HumanRequest;</li>
+<li>Cost;</li>
+<li>Artifact и revisions;</li>
+<li>Desktop API.</li>
+</ul>
+<p>Результат — таблица:</p>
+<table>
+<thead>
+<tr>
+<th>Область</th>
+<th>Существующая сущность</th>
+<th>Источник истины</th>
+<th>Текущий API</th>
+<th>Что отсутствует</th>
+</tr>
+</thead>
+</table>
+<p>Не начинать с создания новых сущностей до завершения инвентаризации.</p>
+<h3 id="этап-2-базовая-модель-workspace-goal-task"><a class="anchor" href="#этап-2-базовая-модель-workspace-goal-task" aria-label="Section link">#</a>Этап 2. Базовая модель Workspace / Goal / Task</h3><p>Довести базовые сущности и связи до согласованного состояния.</p>
+<p>Обеспечить:</p>
+<ul>
+<li>единые идентификаторы;</li>
+<li>корректные связи;</li>
+<li>права доступа;</li>
+<li>историю изменений;</li>
+<li>стабильные API;</li>
+<li>read-модели.</li>
+</ul>
+<h3 id="этап-3-dependencies-и-stages"><a class="anchor" href="#этап-3-dependencies-и-stages" aria-label="Section link">#</a>Этап 3. Dependencies и Stages</h3><p>Реализовать семантику зависимостей и этапов.</p>
+<p>Не вводить обязательную процессную модель для всех Workspace.</p>
+<h3 id="этап-4-activity-и-decisions"><a class="anchor" href="#этап-4-activity-и-decisions" aria-label="Section link">#</a>Этап 4. Activity и Decisions</h3><p>Расширить Activity до командной хронологии.</p>
+<p>Интегрировать HumanRequest/HITL с Workspace, Goal и Task.</p>
+<h3 id="этап-5-discussions-и-artifacts"><a class="anchor" href="#этап-5-discussions-и-artifacts" aria-label="Section link">#</a>Этап 5. Discussions и Artifacts</h3><p>Определить связь обсуждений с существующими диалогами и сообщениями.</p>
+<p>Расширить связи Artifact и реализовать серверные annotations.</p>
+<h3 id="этап-6-cost-и-budget"><a class="anchor" href="#этап-6-cost-и-budget" aria-label="Section link">#</a>Этап 6. Cost и Budget</h3><p>Интегрировать cost accounting.</p>
+<p>Отделить фактические расходы от лимитов и бюджетных политик.</p>
+<h3 id="этап-7-сводные-проекции"><a class="anchor" href="#этап-7-сводные-проекции" aria-label="Section link">#</a>Этап 7. Сводные проекции</h3><p>Реализовать Workspace Overview, Goal Overview и Task Overview.</p>
+<p>Проверить производительность и инкрементальное обновление.</p>
+<h3 id="этап-8-интеграция-с-клиентами"><a class="anchor" href="#этап-8-интеграция-с-клиентами" aria-label="Section link">#</a>Этап 8. Интеграция с клиентами</h3><p>Опубликовать контракты и обеспечить совместимость с Desktop и Web.</p>
+<p>Подготовить тестовые сценарии на реальных данных.</p>
+<h2 id="18-параллельная-разработка-с-desktop-ux"><a class="anchor" href="#18-параллельная-разработка-с-desktop-ux" aria-label="Section link">#</a>18. Параллельная разработка с Desktop UX</h2><p>Backend и Desktop UX разрабатываются параллельно.</p>
+<p>Для этого необходимо:</p>
+<ol>
+<li>Зафиксировать контракты существующих сущностей и API.</li>
+<li>Определить новые API, которые появятся в ходе реализации.</li>
+<li>Согласовать схемы до начала клиентской интеграции.</li>
+<li>Не менять существующие контракты без уведомления владельца клиентской интеграции.</li>
+<li>Поддерживать обратную совместимость на время перехода.</li>
+<li>Предоставить тестовые ответы и fixtures, соответствующие реальным схемам.</li>
+<li>Не выдавать fixtures за production-данные.</li>
+</ol>
+<p>Desktop на первом этапе работает с уже поддержанными сущностями. Новые блоки подключаются по мере готовности API.</p>
+<p>Не нужно останавливать клиентскую разработку ради ожидания всего Team OS backend.</p>
+<h2 id="19-тестирование"><a class="anchor" href="#19-тестирование" aria-label="Section link">#</a>19. Тестирование</h2><p>Обязательные категории тестов:</p>
+<ul>
+<li>CRUD для каждой сущности;</li>
+<li>права доступа;</li>
+<li>запрет недопустимых связей;</li>
+<li>переходы состояний;</li>
+<li>история изменений;</li>
+<li>корректность Activity;</li>
+<li>связь Run с Task;</li>
+<li>связь Decision с исходным контекстом;</li>
+<li>работа с версиями Artifact;</li>
+<li>annotations;</li>
+<li>агрегация стоимости;</li>
+<li>актуальность проекций;</li>
+<li>восстановление проекций;</li>
+<li>пагинация;</li>
+<li>инкрементальная загрузка;</li>
+<li>обратная совместимость API.</li>
+</ul>
+<p>Проверить конкурентные изменения: два пользователя или агент и пользователь могут одновременно изменять одну и ту же сущность.</p>
+<p>Определить правила разрешения конфликтов и возврата актуального состояния.</p>
+<h2 id="20-критерии-приёмки"><a class="anchor" href="#20-критерии-приёмки" aria-label="Section link">#</a>20. Критерии приёмки</h2><p>Backend Team OS считается готовым, когда:</p>
+<ol>
+<li>Workspace, Goal и Task имеют определённые источники истины.</li>
+<li>Все операции доступны через стабильные API.</li>
+<li>Сущности связаны между собой без дублирования.</li>
+<li>Dependencies и Stages имеют формальную семантику.</li>
+<li>Activity отражает значимые действия людей и агентов.</li>
+<li>HITL-запросы доступны в контексте командной работы.</li>
+<li>Artifacts связаны с Workspace, Goal, Task и Run.</li>
+<li>Annotations доступны через серверный API.</li>
+<li>Cost accounting предоставляет проверяемые агрегаты.</li>
+<li>Бюджетные ограничения отделены от фактических расходов.</li>
+<li>Сводные проекции доступны без необходимости собирать их на клиенте из множества запросов.</li>
+<li>Все операции проверяют права доступа.</li>
+<li>Проекции восстанавливаются и имеют понятную семантику актуальности.</li>
+<li>Desktop и Web могут использовать одинаковые контракты.</li>
+<li>Ошибки и неполнота данных явно отражаются в API.</li>
+</ol>
+<h2 id="21-что-не-входит-в-эту-задачу"><a class="anchor" href="#21-что-не-входит-в-эту-задачу" aria-label="Section link">#</a>21. Что не входит в эту задачу</h2><p>Не нужно:</p>
+<ul>
+<li>переписывать Desktop UI;</li>
+<li>создавать отдельную серверную модель только для Desktop;</li>
+<li>дублировать существующие Task, Artifact, HumanRequest и Run;</li>
+<li>создавать второй механизм сообщений вместо интеграции с существующим;</li>
+<li>вводить формальный workflow для каждого Workspace;</li>
+<li>рассчитывать бюджет на клиенте;</li>
+<li>показывать неподтверждённые агрегаты;</li>
+<li>связывать Task и Run как одну сущность;</li>
+<li>считать завершение Run автоматическим завершением Task.</li>
+</ul>
+<p>Главный результат — Team OS получает полноценную серверную модель командной работы, на которую могут опираться Desktop, Web и агентское исполнение.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="system-dashboard.html"><small>← Назад</small><strong>Дашборд здоровья системы (System Dashboard)</strong></a>
+    <a class="pager-next" href="temporality-agent-collaboration-implementation.html"><small>Далее →</small><strong>Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
