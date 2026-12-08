@@ -71,7 +71,6 @@ export function DialogWorkspace({
   // Черновики композера по потокам (§4.6): несохранённый текст и вложения
   // переживают переключение потоков и перезапуск приложения.
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>(() => loadDrafts(getDraftStorage()));
-  const [catalogOpen, setCatalogOpen] = useState(false);
   // Контекстная панель (§3.2): сворачивается; на узких окнах стартует свёрнутой.
   const [panelOpen, setPanelOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 1200,
@@ -164,12 +163,6 @@ export function DialogWorkspace({
   /** Название артефакта по id: из пропсов. */
   const attachmentTitle = (id: string): string =>
     artifacts.find((a) => a.id === id)?.title ?? id;
-
-  // Артефакты-вложения из каталога (§4.6): уже прикреплённые не показываем.
-  const attachableArtifacts = useMemo(
-    () => artifacts.filter((artifact) => !draftAttachments.includes(artifact.id)),
-    [artifacts, draftAttachments],
-  );
 
   // Загрузка диалога при выборе потока.
   useEffect(() => {
@@ -589,31 +582,7 @@ export function DialogWorkspace({
                     if (file !== undefined) void uploadFile(file);
                   }}
                 />
-                <Button size="sm" variant="secondary" onClick={() => setCatalogOpen((open) => !open)}>
-                  {t("agents.attachFromCatalog")}
-                </Button>
               </div>
-              {catalogOpen && (
-                <div className="dialog-suggestions">
-                  <span className="composer__hint">{t("agents.pickArtifact")}</span>
-                  {attachableArtifacts.length === 0 && (
-                    <span className="muted">{t("agents.noArtifactsToAttach")}</span>
-                  )}
-                  {attachableArtifacts.map((artifact) => (
-                    <button
-                      key={artifact.id}
-                      type="button"
-                      className="chip chip--link"
-                      onClick={() => {
-                        setDraftAttachments((prev) => [...prev, artifact.id]);
-                        setCatalogOpen(false);
-                      }}
-                    >
-                      📎 {artifact.title}
-                    </button>
-                  ))}
-                </div>
-              )}
               <div className="composer__input-wrap">
                 {mentionOpen && (
                   <ul className="mention-menu" role="listbox">
