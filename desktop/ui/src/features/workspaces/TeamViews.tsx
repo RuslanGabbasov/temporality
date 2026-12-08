@@ -3,31 +3,23 @@
  * Activity Feed и Waiting for Me командного уровня.
  */
 
-import type { ActivityEntry, AgentTask, Artifact, Goal, Task } from "../../api/types";
+import type { ActivityEntry, AgentTask, Artifact, Goal, GoalStatus, Task } from "../../api/types";
 import {
   Badge,
+  Button,
   Card,
   EmptyState,
   cx,
   dayKey,
   formatDayLabel,
   formatDue,
-  formatPercent,
+  formatPercentValue,
 } from "../../design";
-import { summarizeWorkspace } from "./selectors";
+import { GOAL_TRANSITIONS, GOAL_TONES, summarizeWorkspace } from "./selectors";
 import { buildTeamWaiting, groupTeamWaiting, type TeamWaitingItem } from "./teamWaiting";
 import type { WorkspaceBundle } from "./types";
 import { DEPENDENCY_KIND_TITLES } from "./types";
 import { useLocale } from "../../i18n";
-
-const GOAL_TONES: Record<Goal["status"], "neutral" | "accent" | "success" | "warning" | "danger"> = {
-  proposed: "neutral",
-  active: "accent",
-  achieved: "success",
-  at_risk: "warning",
-  missed: "danger",
-  cancelled: "neutral",
-};
 
 export interface TeamOverviewProps {
   bundles: WorkspaceBundle[];
@@ -74,9 +66,9 @@ export function TeamOverview({ bundles, tasks, goals, agentTasks }: TeamOverview
             <p className="muted">{bundle.workspace.purpose}</p>
             <div className="metric-row">
               <div className="metric">
-                <span className="metric__value">{formatPercent(summary.progress)}</span>
+                <span className="metric__value">{formatPercentValue(summary.progress)}</span>
                 <span className="metric__label">{t("workspaces.metricProgress")}</span>
-                <progress value={summary.progress} max={1} />
+                <progress value={(summary.progress ?? 0) / 100} max={1} />
               </div>
               <div className="metric">
                 <span className="metric__value">
@@ -103,38 +95,81 @@ export function TeamOverview({ bundles, tasks, goals, agentTasks }: TeamOverview
 export interface GoalsViewProps {
   goals: Goal[];
   bundles: WorkspaceBundle[];
+  /** Смена статуса цели (машина §5.3 на сервере). */
+  onSetStatus?: (goalId: string, status: GoalStatus) => void;
+  /** Архивирование цели (DELETE = archive). */
+  onArchive?: (goalId: string) => void;
 }
 
-export function GoalsView({ goals, bundles }: GoalsViewProps) {
+export function GoalsView({ goals, bundles, onSetStatus, onArchive }: GoalsViewProps) {
   const { t } = useLocale();
   if (goals.length === 0) {
     return <EmptyState title={t("workspaces.noGoals")} />;
   }
   return (
     <div className="goals-view">
-      {goals.map((goal) => (
-        <Card
-          key={goal.id}
-          title={goal.title}
-          subtitle={
-            <span className="chip-row">
-              <Badge tone={GOAL_TONES[goal.status]}>{goal.status}</Badge>
-              <Badge tone="neutral">
-                {bundles.find((b) => b.workspace.id === goal.workspace_id)?.workspace.name ?? goal.workspace_id}
-              </Badge>
-              {goal.due_at && <Badge tone="neutral">срок: {formatDue(goal.due_at)}</Badge>}
-            </span>
-          }
-        >
-          {goal.description && <p className="muted">{goal.description}</p>}
-          {goal.progress !== undefined && (
-            <>
-              <progress value={goal.progress} max={1} />
-              <span className="muted"> {formatPercent(goal.progress)}</span>
-            </>
-          )}
-        </Card>
-      ))}
+      {goals.map((goal) => {
+        const nextStatuses = GOAL_TRANSITIONS[goal.status] ?? [];
+        return (
+          <Card
+            key={goal.id}
+            title={goal.title}
+            subtitle={
+              <span className="chip-row">
+                <Badge tone={GOAL_TONES[goal.status]}>{t(`goalStatus.${goal.status}`)}</Badge>
+                <Badge tone="neutral">
+                  {bundles.find((b) => b.workspace.id === goal.workspace_id)?.workspace.name ?? goal.workspace_id}
+                </Badge>
+                {goal.priority && <Badge tone="neutral">{goal.priority}</Badge>}
+                {goal.due_at && <Badge tone="neutral">{t("workspaces.dueLabel", { date: formatDue(goal.due_at) })}</Badge>}
+              </span>
+            }
+          >
+            {goal.description && <p className="muted">{goal.description}</p>}
+            <div className="chip-row">
+              {/* Прогресс считает сервер (§5.2); absent — «не вычислим». */}
+              <span className="muted">{t("workspaces.progressLabel", { value: formatPercentValue(goal.progress) })}</span>
+              <progress value={(goal.progress ?? 0) / 100} max={1} />
+            </div>
+            {(goal.criteria ?? []).length > 0 && (
+              <ul className="plain-list">
+                {(goal.criteria ?? []).map((criterion) => (
+                  <li key={criterion.id} className="task-row">
+                    <Badge tone={criterion.kind === "checkbox" ? (criterion.done ? "success" : "neutral") : "info"}>
+                      {criterion.kind === "checkbox"
+                        ? criterion.done
+                          ? "✓"
+                          : "○"
+                        : `${criterion.current ?? 0}/${criterion.target ?? 100}`}
+                    </Badge>
+                    <span>{criterion.title ?? criterion.id}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(onSetStatus !== undefined || onArchive !== undefined) && (
+              <div className="chip-row">
+                {onSetStatus !== undefined &&
+                  nextStatuses.map((status) => (
+                    <Button
+                      key={status}
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => onSetStatus(goal.id, status)}
+                    >
+                      {t(`goalStatus.${status}`)}
+                    </Button>
+                  ))}
+                {onArchive !== undefined && (
+                  <Button size="sm" variant="secondary" onClick={() => onArchive(goal.id)}>
+                    {t("workspaces.goalArchive")}
+                  </Button>
+                )}
+              </div>
+            )}
+          </Card>
+        );
+      })}
     </div>
   );
 }
@@ -177,11 +212,15 @@ export function DependenciesView({ bundles }: DependenciesViewProps) {
 export interface ActivityFeedProps {
   activity: ActivityEntry[];
   bundles: WorkspaceBundle[];
+  /** Есть ли ещё страницы (next_cursor от сервера, §10). */
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
 }
 
-export function ActivityFeed({ activity, bundles }: ActivityFeedProps) {
+export function ActivityFeed({ activity, bundles, hasMore, loadingMore, onLoadMore }: ActivityFeedProps) {
   const { t } = useLocale();
-  if (activity.length === 0) {
+  if (activity.length === 0 && !hasMore) {
     return <EmptyState title={t("workspaces.noActivity")} />;
   }
   const sorted = [...activity].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
@@ -211,6 +250,11 @@ export function ActivityFeed({ activity, bundles }: ActivityFeedProps) {
           </Card>
         </section>
       ))}
+      {hasMore && onLoadMore !== undefined && (
+        <Button variant="secondary" disabled={loadingMore} onClick={onLoadMore}>
+          {loadingMore ? t("workspaces.loading") : t("workspaces.loadMore")}
+        </Button>
+      )}
     </div>
   );
 }

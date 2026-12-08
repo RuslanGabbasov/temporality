@@ -363,9 +363,17 @@ pub async fn create_goal_via(app: &AppState, cmd: CreateGoalCommand) -> Result<G
         workspace_id: cmd.workspace_id,
         title: cmd.title,
         description: cmd.description,
-        status: GoalStatus::Active,
+        status: GoalStatus::Draft,
+        owner_id: None,
+        priority: None,
+        parent_goal_id: None,
+        saga_id: None,
+        progress_kind: None,
         due_at: None,
         progress: None,
+        criteria: Vec::new(),
+        created_at: Some(Utc::now()),
+        task_ids: Vec::new(),
         updated_at: Utc::now(),
     })
 }
@@ -520,7 +528,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_goal_returns_active_goal() {
+    async fn create_goal_returns_draft_goal() {
         let goal = create_goal_via(
             &app_state(),
             CreateGoalCommand {
@@ -528,12 +536,19 @@ mod tests {
                 description: Some("все зелёное".into()),
                 workspace_id: WorkspaceId::new("ws-1"),
                 task_id: None,
+                owner_id: None,
+                priority: None,
+                due_at: None,
+                parent_goal_id: None,
+                progress_kind: None,
+                criteria: Vec::new(),
             },
         )
         .await
         .unwrap();
         assert_eq!(goal.title, "Успеть к запуску");
-        assert_eq!(goal.status, GoalStatus::Active);
+        // Сервер создаёт рабочую модель цели в draft (§5.3); локальный фолбэк — тоже.
+        assert_eq!(goal.status, GoalStatus::Draft);
         assert!(goal.id.as_str().starts_with("goal-local-"));
     }
 

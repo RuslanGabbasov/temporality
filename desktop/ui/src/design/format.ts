@@ -97,3 +97,9 @@ export function formatPercent(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) return "";
   return `${Math.round(Math.min(1, Math.max(0, value)) * 100)}%`;
 }
+
+/** Значение уже в ПРОЦЕНТАХ 0..100 (считает сервер, §5.2): «60» → «60%», absent → «—». */
+export function formatPercentValue(value: number | undefined): string {
+  if (value === undefined || !Number.isFinite(value)) return "—";
+  return `${Math.round(Math.min(100, Math.max(0, value)))}%`;
+}

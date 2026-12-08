@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import type { Goal, Task, Workspace } from "../../api/types";
 import {
-  computeWorkspaceProgress,
+  GOAL_TRANSITIONS,
   kanbanColumns,
   roleInWorkspace,
   stagesProgress,
   summarizeWorkspace,
   timelineBuckets,
+  workspaceProgressPercent,
 } from "./selectors";
 import type { WorkspaceBundle } from "./types";
 
@@ -67,22 +68,22 @@ const bundle: WorkspaceBundle = {
   dependencies: [],
 };
 
-describe("computeWorkspaceProgress", () => {
-  it("computes done ratio from tasks", () => {
-    const tasks = [
-      task({ status: "completed" }),
-      task({ status: "completed" }),
-      task({ status: "in_progress" }),
-      task({ status: "cancelled" }),
-    ];
-    expect(computeWorkspaceProgress(workspace(), tasks)).toBeCloseTo(0.75);
+describe("workspaceProgressPercent", () => {
+  it("passes server percent through and clamps to 0..100", () => {
+    expect(workspaceProgressPercent(workspace({ progress: 60 }))).toBe(60);
+    expect(workspaceProgressPercent(workspace({ progress: 150 }))).toBe(100);
+    expect(workspaceProgressPercent(workspace({ progress: -5 }))).toBe(0);
   });
 
-  it("falls back to goals progress, then workspace progress", () => {
-    expect(
-      computeWorkspaceProgress(workspace(), [], [goal({ progress: 0.5 }), goal({ progress: 1 })]),
-    ).toBeCloseTo(0.75);
-    expect(computeWorkspaceProgress(workspace({ progress: 0.3 }), [])).toBeCloseTo(0.3);
+  it("undefined or non-finite progress is not computable", () => {
+    expect(workspaceProgressPercent(workspace({}))).toBeUndefined();
+    expect(workspaceProgressPercent(workspace({ progress: Number.NaN }))).toBeUndefined();
+  });
+
+  it("goal transitions mirror the server machine (§5.3)", () => {
+    expect(GOAL_TRANSITIONS.draft).toEqual(["active", "cancelled"]);
+    expect(GOAL_TRANSITIONS.active).toContain("achieved");
+    expect(GOAL_TRANSITIONS.achieved).toEqual(["active"]);
   });
 });
 
@@ -107,7 +108,16 @@ describe("summarizeWorkspace", () => {
       membersCount: 2,
       agentsCount: 1,
     });
-    expect(summary.progress).toBeCloseTo(0.5);
+    // Прогресс — серверный процент, не клиентский расчёт.
+    expect(summary.progress).toBeUndefined();
+  });
+
+  it("exposes server percent as-is", () => {
+    const serverPercent: WorkspaceBundle = {
+      ...bundle,
+      workspace: workspace({ progress: 72 }),
+    };
+    expect(summarizeWorkspace(serverPercent, [], []).progress).toBe(72);
   });
 });
 
@@ -159,12 +169,12 @@ describe("timelineBuckets", () => {
 });
 
 describe("stagesProgress", () => {
-  it("computes done share of stages", () => {
+  it("computes completed share of stages", () => {
     expect(
       stagesProgress([
-        { id: "s1", title: "A", status: "done" },
-        { id: "s2", title: "B", status: "active" },
-        { id: "s3", title: "C", status: "upcoming" },
+        { id: "s1", title: "A", position: 0, status: "completed" },
+        { id: "s2", title: "B", position: 1, status: "active" },
+        { id: "s3", title: "C", position: 2, status: "planned" },
       ]),
     ).toBeCloseTo(1 / 3);
     expect(stagesProgress([])).toBe(0);

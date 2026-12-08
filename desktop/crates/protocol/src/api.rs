@@ -174,8 +174,23 @@ pub struct UpdateArtifactCommand {
     pub content: Option<String>,
 }
 
+/// Критерий цели в команде создания (§5.2): сервер считает по нему прогресс.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateGoalCriterion {
+    pub title: String,
+    /// checkbox | count | percent.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<f64>,
+    #[serde(default)]
+    pub done: bool,
+}
+
 /// Создание цели (§15.1: Goal ↔ Saga) — сага проекта, как в веб-версии.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Team OS-поля (§5.2) необязательны: критерии/владелец/срок у рабочей модели.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CreateGoalCommand {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,6 +198,19 @@ pub struct CreateGoalCommand {
     pub workspace_id: WorkspaceId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<TaskId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_goal_id: Option<String>,
+    /// criteria | tasks | manual (§5.2); по умолчанию сервер выбирает сам.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub criteria: Vec<CreateGoalCriterion>,
 }
 
 /// Установка правила повторяющейся задачи (§3.5): тело запроса — правило.

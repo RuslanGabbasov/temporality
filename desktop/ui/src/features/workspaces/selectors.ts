@@ -14,23 +14,13 @@ export function isDone(task: Task): boolean {
 }
 
 /**
- * Прогресс 0..1: доля завершённых задач; при отсутствии задач — прогресс целей,
- * затем заявленный прогресс workspace.
+ * Серверный прогресс workspace в ПРОЦЕНТАХ 0..100 (§14.4, считает сервер);
+ * absent/нечисловой — не вычислим, UI показывает «—». Клиентский расчёт
+ * процентов запрещён (§5.2).
  */
-export function computeWorkspaceProgress(
-  workspace: Workspace,
-  tasks: Task[],
-  goals: Goal[] = [],
-): number {
-  if (tasks.length > 0) {
-    return tasks.filter(isDone).length / tasks.length;
-  }
-  const withProgress = goals.filter((g) => g.progress !== undefined);
-  if (withProgress.length > 0) {
-    const sum = withProgress.reduce((acc, g) => acc + (g.progress ?? 0), 0);
-    return Math.min(1, Math.max(0, sum / withProgress.length));
-  }
-  return Math.min(1, Math.max(0, workspace.progress ?? 0));
+export function workspaceProgressPercent(workspace: Workspace): number | undefined {
+  if (workspace.progress === undefined || !Number.isFinite(workspace.progress)) return undefined;
+  return Math.min(100, Math.max(0, workspace.progress));
 }
 
 /** Роль пользователя в workspace (§5.2: один человек — несколько workspace). */
@@ -42,7 +32,8 @@ export interface WorkspaceSummary {
   tasksTotal: number;
   tasksDone: number;
   goalsAtRisk: number;
-  progress: number;
+  /** Серверный процент 0..100; undefined — не вычислим (показываем «—»). */
+  progress: number | undefined;
   membersCount: number;
   agentsCount: number;
 }
@@ -56,11 +47,44 @@ export function summarizeWorkspace(
     tasksTotal: tasks.length,
     tasksDone: tasks.filter(isDone).length,
     goalsAtRisk: goals.filter((g) => g.status === "at_risk" || g.status === "missed").length,
-    progress: computeWorkspaceProgress(bundle.workspace, tasks, goals),
+    progress: workspaceProgressPercent(bundle.workspace),
     membersCount: (bundle.workspace.members ?? []).length,
     agentsCount: bundle.workspace.agent_ids.length,
   };
 }
+
+/** Машина переходов цели (§5.3) — зеркально серверу, для кнопок UI. */
+export const GOAL_TRANSITIONS: Record<Goal["status"], Goal["status"][]> = {
+  draft: ["active", "cancelled"],
+  active: ["paused", "achieved", "missed", "cancelled"],
+  paused: ["active", "cancelled"],
+  achieved: ["active"],
+  missed: ["active"],
+  cancelled: ["active"],
+  // легаси-статусы прежнего desktop-view
+  proposed: ["active", "cancelled"],
+  at_risk: ["paused", "achieved", "missed", "cancelled"],
+};
+
+/** Тоны статусов целей: серверные §5.3 + легаси (ui-core не знает draft/paused). */
+export const GOAL_TONES: Record<Goal["status"], "neutral" | "accent" | "success" | "warning" | "danger"> = {
+  draft: "neutral",
+  active: "accent",
+  paused: "warning",
+  achieved: "success",
+  missed: "danger",
+  cancelled: "neutral",
+  proposed: "neutral",
+  at_risk: "warning",
+};
+
+/** Тоны статусов этапов §8. */
+export const STAGE_TONES: Record<WorkspaceStage["status"], "neutral" | "accent" | "success" | "warning"> = {
+  planned: "neutral",
+  active: "accent",
+  completed: "success",
+  skipped: "warning",
+};
 
 // --- Kanban (§5.3) -----------------------------------------------------------
 
@@ -143,10 +167,10 @@ export function timelineBuckets(
   return buckets;
 }
 
-// --- Этапы (§5.2) -----------------------------------------------------------
+// --- Этапы (§8) -------------------------------------------------------------
 
 /** Прогресс этапов: завершено / всего. */
 export function stagesProgress(stages: WorkspaceStage[]): number {
   if (stages.length === 0) return 0;
-  return stages.filter((s) => s.status === "done").length / stages.length;
+  return stages.filter((s) => s.status === "completed").length / stages.length;
 }

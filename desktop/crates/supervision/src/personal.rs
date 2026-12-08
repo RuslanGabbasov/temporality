@@ -1622,8 +1622,16 @@ mod tests {
             title: title.into(),
             description: None,
             status,
+            owner_id: None,
+            priority: None,
+            parent_goal_id: None,
+            saga_id: None,
+            progress_kind: None,
             due_at: None,
             progress: None,
+            criteria: Vec::new(),
+            created_at: None,
+            task_ids: Vec::new(),
             updated_at: at(5, 9, 0),
         }
     }

@@ -14,3 +14,4 @@ pub mod notifications;
 pub mod server;
 pub mod settings;
 pub mod tasks;
+pub mod teamos;

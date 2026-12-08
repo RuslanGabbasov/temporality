@@ -595,6 +595,589 @@ impl ServerApiClient {
         }
     }
 
+    // -- Team OS: workspaces (§4) --------------------------------------------
+
+    /// `GET /v1/desktop/workspaces` — workspace владельца/участника.
+    pub async fn list_workspaces(&self) -> Result<Vec<protocol::Workspace>, ServerApiError> {
+        self.list_retry("/v1/desktop/workspaces", &["workspaces"]).await
+    }
+
+    /// `POST /v1/desktop/workspaces` → `{workspace_id, name}`.
+    pub async fn create_workspace(
+        &self,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<Value, ServerApiError> {
+        let mut body = serde_json::json!({ "name": name });
+        if let Some(description) = description {
+            body["description"] = Value::String(description.to_string());
+        }
+        self.call("POST", "/v1/desktop/workspaces", Some(&body)).await
+    }
+
+    /// `PATCH /v1/desktop/workspaces/{id}` — name/description/archived.
+    pub async fn update_workspace(&self, id: &str, body: &Value) -> Result<Value, ServerApiError> {
+        self.call("PATCH", &format!("/v1/desktop/workspaces/{id}"), Some(body))
+            .await
+    }
+
+    /// `GET /v1/desktop/workspaces/{id}/members`.
+    pub async fn workspace_members(
+        &self,
+        id: &str,
+    ) -> Result<Vec<protocol::WorkspaceMember>, ServerApiError> {
+        self.list_retry(
+            &format!("/v1/desktop/workspaces/{id}/members"),
+            &["members"],
+        )
+        .await
+    }
+
+    /// `POST /v1/desktop/workspaces/{id}/members` {user_id, role?}.
+    pub async fn add_workspace_member(
+        &self,
+        id: &str,
+        user_id: &str,
+        role: Option<&str>,
+    ) -> Result<(), ServerApiError> {
+        let mut body = serde_json::json!({ "user_id": user_id });
+        if let Some(role) = role {
+            body["role"] = Value::String(role.to_string());
+        }
+        self.fire(
+            "POST",
+            &format!("/v1/desktop/workspaces/{id}/members"),
+            Some(&body),
+        )
+        .await
+    }
+
+    /// `DELETE /v1/desktop/workspaces/{id}/members/{user_id}`.
+    pub async fn remove_workspace_member(&self, id: &str, user_id: &str) -> Result<(), ServerApiError> {
+        self.fire(
+            "DELETE",
+            &format!("/v1/desktop/workspaces/{id}/members/{user_id}"),
+            None,
+        )
+        .await
+    }
+
+    /// `GET /v1/desktop/workspaces/{id}/overview` (schema teamos.workspace_overview/1).
+    pub async fn workspace_overview(&self, id: &str) -> Result<Value, ServerApiError> {
+        self.call_retry("GET", &format!("/v1/desktop/workspaces/{id}/overview"))
+            .await
+    }
+
+    /// `GET /v1/desktop/workspaces/{id}/dependencies` — граф рёбер workspace.
+    pub async fn workspace_dependencies(&self, id: &str) -> Result<Value, ServerApiError> {
+        self.call_retry("GET", &format!("/v1/desktop/workspaces/{id}/dependencies"))
+            .await
+    }
+
+    // -- Team OS: этапы (§8) -------------------------------------------------
+
+    /// `GET /v1/desktop/workspaces/{id}/stages` — в порядке позиции.
+    pub async fn list_stages(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<protocol::WorkspaceStage>, ServerApiError> {
+        self.list_retry(
+            &format!("/v1/desktop/workspaces/{workspace_id}/stages"),
+            &["stages"],
+        )
+        .await
+    }
+
+    /// `POST /v1/desktop/workspaces/{id}/stages` {title, goal_id?, description?, entry_criteria?}.
+    pub async fn create_stage(
+        &self,
+        workspace_id: &str,
+        body: &Value,
+    ) -> Result<protocol::WorkspaceStage, ServerApiError> {
+        self.entity(
+            "POST",
+            &format!("/v1/desktop/workspaces/{workspace_id}/stages"),
+            Some(body),
+            &["stage"],
+        )
+        .await
+    }
+
+    /// `POST /v1/desktop/workspaces/{id}/stages/reorder` {stage_ids} — полный порядок.
+    pub async fn reorder_stages(&self, workspace_id: &str, stage_ids: &[String]) -> Result<(), ServerApiError> {
+        let body = serde_json::json!({ "stage_ids": stage_ids });
+        self.fire(
+            "POST",
+            &format!("/v1/desktop/workspaces/{workspace_id}/stages/reorder"),
+            Some(&body),
+        )
+        .await
+    }
+
+    /// `PATCH /v1/desktop/stages/{id}` — title/description/даты; статус в обход
+    /// машины — 422.
+    pub async fn update_stage(
+        &self,
+        stage_id: &str,
+        body: &Value,
+    ) -> Result<protocol::WorkspaceStage, ServerApiError> {
+        self.entity("PATCH", &format!("/v1/desktop/stages/{stage_id}"), Some(body), &["stage"])
+            .await
+    }
+
+    /// `POST /v1/desktop/stages/{id}/transition` {status} — машина §8.2.
+    pub async fn transition_stage(
+        &self,
+        stage_id: &str,
+        status: &str,
+    ) -> Result<protocol::WorkspaceStage, ServerApiError> {
+        let body = serde_json::json!({ "status": status });
+        self.entity(
+            "POST",
+            &format!("/v1/desktop/stages/{stage_id}/transition"),
+            Some(&body),
+            &["stage"],
+        )
+        .await
+    }
+
+    /// `DELETE /v1/desktop/stages/{id}` — архивирование этапа.
+    pub async fn archive_stage(&self, stage_id: &str) -> Result<(), ServerApiError> {
+        self.fire("DELETE", &format!("/v1/desktop/stages/{stage_id}"), None)
+            .await
+    }
+
+    // -- Team OS: цели (§5) --------------------------------------------------
+
+    /// `GET /v1/desktop/goals?workspace_id=&status=&include_archived=`.
+    pub async fn list_goals(
+        &self,
+        workspace_id: Option<&str>,
+        status: Option<&str>,
+        include_archived: bool,
+    ) -> Result<Vec<protocol::Goal>, ServerApiError> {
+        let path = query_path(
+            "/v1/desktop/goals",
+            &[
+                ("workspace_id", workspace_id.map(str::to_string)),
+                ("status", status.map(str::to_string)),
+                (
+                    "include_archived",
+                    if include_archived { Some("true".into()) } else { None },
+                ),
+            ],
+        );
+        self.list_retry(&path, &["goals"]).await
+    }
+
+    /// `GET /v1/desktop/goals/{id}`.
+    pub async fn get_goal(&self, goal_id: &str) -> Result<protocol::Goal, ServerApiError> {
+        self.entity_retry(&format!("/v1/desktop/goals/{goal_id}"), &["goal"])
+            .await
+    }
+
+    /// `PATCH /v1/desktop/goals/{id}` — title/description/owner/priority/due_at/criteria.
+    pub async fn update_goal(&self, goal_id: &str, body: &Value) -> Result<protocol::Goal, ServerApiError> {
+        self.entity("PATCH", &format!("/v1/desktop/goals/{goal_id}"), Some(body), &["goal"])
+            .await
+    }
+
+    /// `DELETE /v1/desktop/goals/{id}` — архивирование (не из списка по умолчанию).
+    pub async fn archive_goal(&self, goal_id: &str) -> Result<(), ServerApiError> {
+        self.fire("DELETE", &format!("/v1/desktop/goals/{goal_id}"), None)
+            .await
+    }
+
+    /// `POST /v1/desktop/goals/{id}/status` {status} — машина §5.3, невалидный
+    /// переход — 422.
+    pub async fn set_goal_status(&self, goal_id: &str, status: &str) -> Result<protocol::Goal, ServerApiError> {
+        let body = serde_json::json!({ "status": status });
+        self.entity(
+            "POST",
+            &format!("/v1/desktop/goals/{goal_id}/status"),
+            Some(&body),
+            &["goal"],
+        )
+        .await
+    }
+
+    /// `GET /v1/desktop/goals/{id}/history?cursor=&limit=` — лента цели
+    /// ({items, next_cursor, has_more}).
+    pub async fn goal_history(
+        &self,
+        goal_id: &str,
+        cursor: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<protocol::ActivityPage, ServerApiError> {
+        let path = query_path(
+            &format!("/v1/desktop/goals/{goal_id}/history"),
+            &[
+                ("cursor", cursor.map(str::to_string)),
+                ("limit", limit.map(|value| value.to_string())),
+            ],
+        );
+        self.entity_retry(&path, &[]).await
+    }
+
+    /// `GET /v1/desktop/goals/{id}/overview` (schema teamos.goal_overview/1).
+    pub async fn goal_overview(&self, goal_id: &str) -> Result<Value, ServerApiError> {
+        self.call_retry("GET", &format!("/v1/desktop/goals/{goal_id}/overview"))
+            .await
+    }
+
+    // -- Team OS: обсуждения (§9) ---------------------------------------------
+
+    /// `GET /v1/desktop/discussions?workspace_id=` — с message_count.
+    pub async fn list_discussions(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<protocol::WorkspaceDiscussion>, ServerApiError> {
+        let path = query_path(
+            "/v1/desktop/discussions",
+            &[("workspace_id", Some(workspace_id.to_string()))],
+        );
+        self.list_retry(&path, &["discussions"]).await
+    }
+
+    /// `POST /v1/desktop/discussions` {workspace_id, title, body?}.
+    pub async fn create_discussion(
+        &self,
+        workspace_id: &str,
+        title: &str,
+        body: Option<&str>,
+    ) -> Result<protocol::WorkspaceDiscussion, ServerApiError> {
+        let mut payload = serde_json::json!({ "workspace_id": workspace_id, "title": title });
+        if let Some(body) = body {
+            payload["body"] = Value::String(body.to_string());
+        }
+        self.entity("POST", "/v1/desktop/discussions", Some(&payload), &["discussion"])
+            .await
+    }
+
+    /// `GET /v1/desktop/discussions/{id}`.
+    pub async fn get_discussion(
+        &self,
+        id: &str,
+    ) -> Result<protocol::WorkspaceDiscussion, ServerApiError> {
+        self.entity_retry(&format!("/v1/desktop/discussions/{id}"), &["discussion"])
+            .await
+    }
+
+    /// `PATCH /v1/desktop/discussions/{id}` — title/goal_id/task_id/artifact_id.
+    pub async fn update_discussion(
+        &self,
+        id: &str,
+        body: &Value,
+    ) -> Result<protocol::WorkspaceDiscussion, ServerApiError> {
+        self.entity(
+            "PATCH",
+            &format!("/v1/desktop/discussions/{id}"),
+            Some(body),
+            &["discussion"],
+        )
+        .await
+    }
+
+    /// `GET /v1/desktop/discussions/{id}/messages`.
+    pub async fn discussion_messages(
+        &self,
+        id: &str,
+    ) -> Result<Vec<protocol::DiscussionMessage>, ServerApiError> {
+        self.list_retry(
+            &format!("/v1/desktop/discussions/{id}/messages"),
+            &["messages"],
+        )
+        .await
+    }
+
+    /// `POST /v1/desktop/discussions/{id}/messages` {body, author_kind?}
+    /// — 409 для закрытого обсуждения.
+    pub async fn post_discussion_message(
+        &self,
+        id: &str,
+        body: &str,
+        author_kind: Option<&str>,
+    ) -> Result<protocol::DiscussionMessage, ServerApiError> {
+        let mut payload = serde_json::json!({ "body": body });
+        if let Some(author_kind) = author_kind {
+            payload["author_kind"] = Value::String(author_kind.to_string());
+        }
+        self.entity(
+            "POST",
+            &format!("/v1/desktop/discussions/{id}/messages"),
+            Some(&payload),
+            &["message"],
+        )
+        .await
+    }
+
+    /// `POST /v1/desktop/discussions/{id}/close`.
+    pub async fn close_discussion(
+        &self,
+        id: &str,
+    ) -> Result<protocol::WorkspaceDiscussion, ServerApiError> {
+        self.entity(
+            "POST",
+            &format!("/v1/desktop/discussions/{id}/close"),
+            Some(&serde_json::json!({})),
+            &["discussion"],
+        )
+        .await
+    }
+
+    /// `POST /v1/desktop/discussions/{id}/reopen`.
+    pub async fn reopen_discussion(
+        &self,
+        id: &str,
+    ) -> Result<protocol::WorkspaceDiscussion, ServerApiError> {
+        self.entity(
+            "POST",
+            &format!("/v1/desktop/discussions/{id}/reopen"),
+            Some(&serde_json::json!({})),
+            &["discussion"],
+        )
+        .await
+    }
+
+    // -- Team OS: активность (§10) --------------------------------------------
+
+    /// `GET /v1/desktop/activity` — лента; нужен хотя бы один scope
+    /// (workspace_id/goal_id/task_id), иначе 422. Пагинация назад по
+    /// `cursor` (next_cursor), инкрементально — `since`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn team_activity(
+        &self,
+        workspace_id: Option<&str>,
+        goal_id: Option<&str>,
+        task_id: Option<&str>,
+        kinds: Option<&str>,
+        actor: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        cursor: Option<&str>,
+        since: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<protocol::ActivityPage, ServerApiError> {
+        let path = query_path(
+            "/v1/desktop/activity",
+            &[
+                ("workspace_id", workspace_id.map(str::to_string)),
+                ("goal_id", goal_id.map(str::to_string)),
+                ("task_id", task_id.map(str::to_string)),
+                ("kinds", kinds.map(str::to_string)),
+                ("actor", actor.map(str::to_string)),
+                ("from", from.map(str::to_string)),
+                ("to", to.map(str::to_string)),
+                ("cursor", cursor.map(str::to_string)),
+                ("since", since.map(str::to_string)),
+                ("limit", limit.map(|value| value.to_string())),
+            ],
+        );
+        self.entity_retry(&path, &[]).await
+    }
+
+    // -- Team OS: бюджеты и затраты (§12) --------------------------------------
+
+    /// `GET /v1/desktop/budgets?scope_kind=&scope_id=` (scope_kind: workspace|goal|task).
+    pub async fn list_budgets(
+        &self,
+        scope_kind: &str,
+        scope_id: &str,
+    ) -> Result<Vec<protocol::WorkBudget>, ServerApiError> {
+        let path = query_path(
+            "/v1/desktop/budgets",
+            &[
+                ("scope_kind", Some(scope_kind.to_string())),
+                ("scope_id", Some(scope_id.to_string())),
+            ],
+        );
+        self.list_retry(&path, &["budgets"]).await
+    }
+
+    /// `POST /v1/desktop/budgets` — {scope_kind, scope_id, limit_usd?/limit_tokens?,
+    /// period_kind?, warn_threshold_pct?, on_exceed?}; без лимита или с
+    /// отрицательным — 422.
+    pub async fn create_budget(&self, body: &Value) -> Result<protocol::WorkBudget, ServerApiError> {
+        self.entity("POST", "/v1/desktop/budgets", Some(body), &["budget"])
+            .await
+    }
+
+    /// `PATCH /v1/desktop/budgets/{id}` — лимиты/порог/действие.
+    pub async fn update_budget(&self, id: &str, body: &Value) -> Result<protocol::WorkBudget, ServerApiError> {
+        self.entity("PATCH", &format!("/v1/desktop/budgets/{id}"), Some(body), &["budget"])
+            .await
+    }
+
+    /// `DELETE /v1/desktop/budgets/{id}` — архивирование.
+    pub async fn archive_budget(&self, id: &str) -> Result<(), ServerApiError> {
+        self.fire("DELETE", &format!("/v1/desktop/budgets/{id}"), None)
+            .await
+    }
+
+    /// `GET /v1/desktop/cost/summary?scope=&scope_id=` — затраты + бюджеты
+    /// scope; `complete: false` + `note`, если журнал стоимости неполон.
+    pub async fn cost_summary(&self, scope: &str, scope_id: &str) -> Result<protocol::CostSummary, ServerApiError> {
+        let path = query_path(
+            "/v1/desktop/cost/summary",
+            &[
+                ("scope", Some(scope.to_string())),
+                ("scope_id", Some(scope_id.to_string())),
+            ],
+        );
+        self.entity_retry(&path, &[]).await
+    }
+
+    // -- Team OS: задачи и артефакты (§7, §13) ----------------------------------
+
+    /// `GET /v1/desktop/tasks/{id}/overview` (schema teamos.task_overview/1).
+    pub async fn task_overview(&self, task_id: &str) -> Result<Value, ServerApiError> {
+        self.call_retry("GET", &format!("/v1/desktop/tasks/{task_id}/overview"))
+            .await
+    }
+
+    /// `POST /v1/desktop/tasks/{id}/dependencies` {linked_task_id, kind} —
+    /// цикл → 409, самоссылка → 422.
+    pub async fn add_task_dependency(
+        &self,
+        task_id: &str,
+        linked_task_id: &str,
+        kind: &str,
+    ) -> Result<Value, ServerApiError> {
+        let body = serde_json::json!({ "linked_task_id": linked_task_id, "kind": kind });
+        self.call(
+            "POST",
+            &format!("/v1/desktop/tasks/{task_id}/dependencies"),
+            Some(&body),
+        )
+        .await
+    }
+
+    /// `DELETE /v1/desktop/tasks/{id}/dependencies/{linked_task_id}?kind=`.
+    pub async fn remove_task_dependency(
+        &self,
+        task_id: &str,
+        linked_task_id: &str,
+        kind: Option<&str>,
+    ) -> Result<(), ServerApiError> {
+        let path = query_path(
+            &format!("/v1/desktop/tasks/{task_id}/dependencies/{linked_task_id}"),
+            &[("kind", kind.map(str::to_string))],
+        );
+        self.fire("DELETE", &path, None).await
+    }
+
+    /// `GET /v1/desktop/tasks/{id}/artifacts` → `{artifact_ids}`.
+    pub async fn task_artifacts(&self, task_id: &str) -> Result<Vec<String>, ServerApiError> {
+        let value = self
+            .call_retry("GET", &format!("/v1/desktop/tasks/{task_id}/artifacts"))
+            .await?;
+        Ok(value
+            .get("artifact_ids")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// `POST /v1/desktop/tasks/{id}/artifacts` {artifact_id?}.
+    pub async fn link_task_artifact(&self, task_id: &str, artifact_id: Option<&str>) -> Result<(), ServerApiError> {
+        let mut body = serde_json::json!({});
+        if let Some(artifact_id) = artifact_id {
+            body["artifact_id"] = Value::String(artifact_id.to_string());
+        }
+        self.fire(
+            "POST",
+            &format!("/v1/desktop/tasks/{task_id}/artifacts"),
+            Some(&body),
+        )
+        .await
+    }
+
+    /// `DELETE /v1/desktop/tasks/{id}/artifacts/{artifact_id}`.
+    pub async fn unlink_task_artifact(&self, task_id: &str, artifact_id: &str) -> Result<(), ServerApiError> {
+        self.fire(
+            "DELETE",
+            &format!("/v1/desktop/tasks/{task_id}/artifacts/{artifact_id}"),
+            None,
+        )
+        .await
+    }
+
+    /// `POST /v1/desktop/artifacts/{id}/annotations/{annotation_id}/resolve` {resolved}.
+    pub async fn resolve_artifact_annotation(
+        &self,
+        artifact_id: &str,
+        annotation_id: &str,
+        resolved: bool,
+    ) -> Result<Value, ServerApiError> {
+        let body = serde_json::json!({ "resolved": resolved });
+        self.call(
+            "POST",
+            &format!(
+                "/v1/desktop/artifacts/{artifact_id}/annotations/{annotation_id}/resolve"
+            ),
+            Some(&body),
+        )
+        .await
+    }
+
+    // -- Team OS: HITL-контекст и фильтры (§11) ----------------------------------
+
+    /// `PATCH /v1/desktop/hitl/{id}/context` {workspace_id?, goal_id?, task_id?, artifact_id?}.
+    pub async fn update_hitl_context(
+        &self,
+        request_id: &str,
+        workspace_id: Option<&str>,
+        goal_id: Option<&str>,
+        task_id: Option<&str>,
+        artifact_id: Option<&str>,
+    ) -> Result<Value, ServerApiError> {
+        let mut body = serde_json::json!({});
+        if let Some(value) = workspace_id {
+            body["workspace_id"] = Value::String(value.to_string());
+        }
+        if let Some(value) = goal_id {
+            body["goal_id"] = Value::String(value.to_string());
+        }
+        if let Some(value) = task_id {
+            body["task_id"] = Value::String(value.to_string());
+        }
+        if let Some(value) = artifact_id {
+            body["artifact_id"] = Value::String(value.to_string());
+        }
+        self.call(
+            "PATCH",
+            &format!("/v1/desktop/hitl/{request_id}/context"),
+            Some(&body),
+        )
+        .await
+    }
+
+    /// `GET /v1/desktop/hitl` с фильтрами workspace_id/goal_id/task_id/state.
+    pub async fn list_hitl_filtered(
+        &self,
+        workspace_id: Option<&str>,
+        goal_id: Option<&str>,
+        task_id: Option<&str>,
+        state: Option<&str>,
+    ) -> Result<Vec<protocol::HITLRequestWithContext>, ServerApiError> {
+        let path = query_path(
+            "/v1/desktop/hitl",
+            &[
+                ("workspace_id", workspace_id.map(str::to_string)),
+                ("goal_id", goal_id.map(str::to_string)),
+                ("task_id", task_id.map(str::to_string)),
+                ("state", state.map(str::to_string)),
+            ],
+        );
+        self.list_retry(&path, &["hitl_requests", "requests", "hitl"])
+            .await
+    }
+
     // -- Узлы исполнения -----------------------------------------------------
 
     /// `POST /v1/desktop/nodes` (регистрация Local Execution Node).
@@ -947,6 +1530,22 @@ fn encode_query(value: &str) -> String {
     out
 }
 
+/// Путь с query-параметрами: пустые/отсутствующие значения пропускаются.
+fn query_path(path: &str, params: &[(&str, Option<String>)]) -> String {
+    let mut out = String::from(path);
+    let mut separator = if path.contains('?') { "&" } else { "?" };
+    for (key, value) in params {
+        if let Some(value) = value.as_deref().filter(|value| !value.is_empty()) {
+            out.push_str(separator);
+            out.push_str(key);
+            out.push('=');
+            out.push_str(&encode_query(value));
+            separator = "&";
+        }
+    }
+    out
+}
+
 fn ws_base(base_url: &str) -> String {
     let (scheme, rest) = match base_url.strip_prefix("https://") {
         Some(rest) => ("wss", rest),
@@ -1221,5 +1820,301 @@ mod tests {
     #[test]
     fn server_api_client_accepts_https_base_url() {
         assert!(ServerApiClient::new("https://example.com").is_ok());
+    }
+
+    // -- Team OS (§4–§13) -----------------------------------------------------
+
+    fn workspace_body() -> String {
+        r#"{"workspaces":[{"id":"ws-1","name":"Команда","status":"active","owner_id":"person-1","progress":42.5,"stage_ids":["st-1"],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}"#.into()
+    }
+
+    fn stage_body() -> String {
+        r#"{"id":"st-1","workspace_id":"ws-1","title":"Подготовка","position":0,"status":"planned","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}"#.into()
+    }
+
+    fn goal_body(status: &str) -> String {
+        format!(
+            r#"{{"id":"g-1","workspace_id":"ws-1","title":"Запуск","status":"{status}","owner_id":"person-1","priority":"high","progress_kind":"criteria","progress":60,"criteria":[{{"id":"c-1","kind":"percent","title":"Готовность","weight":1,"current":60}}],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}}"#
+        )
+    }
+
+    fn discussion_body(state: &str) -> String {
+        format!(
+            r#"{{"id":"d-1","workspace_id":"ws-1","title":"Релиз","state":"{state}","message_count":2,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}}"#
+        )
+    }
+
+    #[tokio::test]
+    async fn teamos_workspace_routes_and_wrappers() {
+        let (port, requests) = fake_server(vec![
+            response("200 OK", &workspace_body()),
+            response("200 OK", r#"{"workspace_id":"ws-2","name":"Новый"}"#),
+            response("200 OK", r#"{"workspace_id":"ws-1","name":"Переименована"}"#),
+            response("200 OK", r#"{"members":[{"person_id":"person-1","role":"owner","display_name":"Аня"}]}"#),
+            response("200 OK", r#"{"ok":true}"#),
+            response("200 OK", r#"{"ok":true}"#),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        let workspaces = api.list_workspaces().await.unwrap();
+        assert_eq!(workspaces.len(), 1);
+        assert_eq!(workspaces[0].status.as_deref(), Some("active"));
+        assert_eq!(workspaces[0].progress, Some(42.5));
+        assert_eq!(workspaces[0].stage_ids, vec!["st-1".to_string()]);
+
+        let created = api.create_workspace("Новый", Some("описание")).await.unwrap();
+        assert_eq!(created["workspace_id"], "ws-2");
+        api.update_workspace("ws-1", &json!({"name": "Переименована"})).await.unwrap();
+        let members = api.workspace_members("ws-1").await.unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].person_id.as_str(), "person-1");
+        api.add_workspace_member("ws-1", "person-2", Some("member")).await.unwrap();
+        api.remove_workspace_member("ws-1", "person-2").await.unwrap();
+
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].starts_with("GET /v1/desktop/workspaces "), "{}", requests[0]);
+        assert!(requests[1].starts_with("POST /v1/desktop/workspaces "));
+        assert!(requests[1].contains("\"description\":\"описание\""));
+        assert!(requests[2].starts_with("PATCH /v1/desktop/workspaces/ws-1 "));
+        assert!(requests[3].starts_with("GET /v1/desktop/workspaces/ws-1/members "));
+        assert!(requests[4].starts_with("POST /v1/desktop/workspaces/ws-1/members "));
+        assert!(requests[4].contains("\"role\":\"member\""));
+        assert!(requests[5].starts_with("DELETE /v1/desktop/workspaces/ws-1/members/person-2 "));
+    }
+
+    #[tokio::test]
+    async fn teamos_stage_routes_reorder_transition_archive() {
+        let (port, requests) = fake_server(vec![
+            response("200 OK", r#"{"stages":[{"id":"st-1","workspace_id":"ws-1","title":"Подготовка","position":0,"status":"planned"}]}"#),
+            response("200 OK", &format!(r#"{{"stage":{}}}"#, stage_body())),
+            response("200 OK", r#"{"ok":true}"#),
+            response("200 OK", &format!(r#"{{"stage":{{"id":"st-1","title":"Подготовка","position":0,"status":"active"}}}}"#)),
+            response("200 OK", r#"{"ok":true}"#),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        let stages = api.list_stages("ws-1").await.unwrap();
+        assert_eq!(stages.len(), 1);
+        assert_eq!(stages[0].status, "planned");
+        let created = api
+            .create_stage("ws-1", &json!({"title": "Подготовка", "goal_id": "g-1"}))
+            .await
+            .unwrap();
+        assert_eq!(created.id.as_str(), "st-1");
+        api.reorder_stages("ws-1", &["st-1".to_string(), "st-2".to_string()])
+            .await
+            .unwrap();
+        let active = api.transition_stage("st-1", "active").await.unwrap();
+        assert_eq!(active.status, "active");
+        api.archive_stage("st-1").await.unwrap();
+
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].starts_with("GET /v1/desktop/workspaces/ws-1/stages "));
+        assert!(requests[1].starts_with("POST /v1/desktop/workspaces/ws-1/stages "));
+        assert!(requests[1].contains("\"goal_id\":\"g-1\""));
+        assert!(requests[2].starts_with("POST /v1/desktop/workspaces/ws-1/stages/reorder "));
+        assert!(requests[2].contains("\"stage_ids\":[\"st-1\",\"st-2\"]"));
+        assert!(requests[3].starts_with("POST /v1/desktop/stages/st-1/transition "));
+        assert!(requests[3].contains("\"status\":\"active\""));
+        assert!(requests[4].starts_with("DELETE /v1/desktop/stages/st-1 "));
+    }
+
+    #[tokio::test]
+    async fn teamos_goal_routes_parse_percent_progress_and_criteria() {
+        let (port, requests) = fake_server(vec![
+            response("200 OK", &format!(r#"{{"goals":[{}]}}"#, goal_body("active"))),
+            response("200 OK", &format!(r#"{{"goal":{}}}"#, goal_body("achieved"))),
+            response("200 OK", r#"{"ok":true}"#),
+            response("200 OK", &format!(r#"{{"goal":{}}}"#, goal_body("paused"))),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        let goals = api.list_goals(Some("ws-1"), Some("active"), true).await.unwrap();
+        assert_eq!(goals.len(), 1);
+        assert_eq!(goals[0].progress, Some(60.0));
+        assert_eq!(goals[0].status, protocol::GoalStatus::Active);
+        assert_eq!(goals[0].criteria.len(), 1);
+        assert_eq!(goals[0].criteria[0].kind, "percent");
+
+        let achieved = api.set_goal_status("g-1", "achieved").await.unwrap();
+        assert_eq!(achieved.status, protocol::GoalStatus::Achieved);
+        api.archive_goal("g-1").await.unwrap();
+        api.update_goal("g-1", &json!({"title": "Переименована"})).await.unwrap();
+
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].contains(
+            "GET /v1/desktop/goals?workspace_id=ws-1&status=active&include_archived=true "
+        ));
+        assert!(requests[1].starts_with("POST /v1/desktop/goals/g-1/status "));
+        assert!(requests[1].contains("\"status\":\"achieved\""));
+        assert!(requests[2].starts_with("DELETE /v1/desktop/goals/g-1 "));
+        assert!(requests[3].starts_with("PATCH /v1/desktop/goals/g-1 "));
+    }
+
+    #[tokio::test]
+    async fn teamos_goal_history_and_activity_pages_parse_cursor() {
+        let activity = r#"{"items":[{"id":5,"kind":"goal.created","actor":"person-1","workspace_id":"ws-1","goal_id":"g-1","summary":"Цель создана","occurred_at":"2026-01-01T00:00:00Z"}],"next_cursor":"3","has_more":true}"#;
+        let (port, requests) = fake_server(vec![
+            response("200 OK", activity),
+            response("200 OK", activity),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        let page = api
+            .team_activity(Some("ws-1"), None, None, None, None, None, None, Some("3"), None, Some(20))
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].kind, "goal.created");
+        assert_eq!(page.next_cursor, "3");
+        assert!(page.has_more);
+
+        let history = api.goal_history("g-1", Some("7"), Some(10)).await.unwrap();
+        assert_eq!(history.items.len(), 1);
+
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].contains(
+            "GET /v1/desktop/activity?workspace_id=ws-1&cursor=3&limit=20 "
+        ));
+        assert!(requests[1].contains("GET /v1/desktop/goals/g-1/history?cursor=7&limit=10 "));
+    }
+
+    #[tokio::test]
+    async fn teamos_discussions_flow_and_conflict_mapping() {
+        let (port, requests) = fake_server(vec![
+            response("200 OK", &format!(r#"{{"discussions":[{}]}}"#, discussion_body("open"))),
+            response("200 OK", &format!(r#"{{"discussion":{}}}"#, discussion_body("open"))),
+            response("200 OK", r#"{"messages":[{"id":1,"discussion_id":"d-1","author_id":"person-1","author_kind":"human","body":"Привет","created_at":"2026-01-01T00:00:00Z"}]}"#),
+            response("200 OK", r#"{"message":{"id":2,"discussion_id":"d-1","author_id":"person-1","author_kind":"human","body":"Готово"}}"#),
+            response("200 OK", &format!(r#"{{"discussion":{}}}"#, discussion_body("closed"))),
+            response("409 Conflict", r#"{"ok":false,"code":"discussion_closed","message":"closed"}"#),
+            response("200 OK", &format!(r#"{{"discussion":{}}}"#, discussion_body("open"))),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        let discussions = api.list_discussions("ws-1").await.unwrap();
+        assert_eq!(discussions.len(), 1);
+        assert_eq!(discussions[0].state, "open");
+        assert_eq!(discussions[0].message_count, Some(2));
+
+        let created = api.create_discussion("ws-1", "Релиз", Some("первое сообщение")).await.unwrap();
+        assert_eq!(created.id.as_str(), "d-1");
+        let messages = api.discussion_messages("d-1").await.unwrap();
+        assert_eq!(messages.len(), 1);
+        let posted = api.post_discussion_message("d-1", "Готово", Some("human")).await.unwrap();
+        assert_eq!(posted.body, "Готово");
+        let closed = api.close_discussion("d-1").await.unwrap();
+        assert_eq!(closed.state, "closed");
+        // Сообщение в закрытое обсуждение — 409.
+        assert!(matches!(
+            api.post_discussion_message("d-1", "поздно", None).await,
+            Err(ServerApiError::Conflict { .. })
+        ));
+        let reopened = api.reopen_discussion("d-1").await.unwrap();
+        assert_eq!(reopened.state, "open");
+
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].contains("GET /v1/desktop/discussions?workspace_id=ws-1 "));
+        assert!(requests[1].starts_with("POST /v1/desktop/discussions "));
+        assert!(requests[1].contains("\"body\":\"первое сообщение\""));
+        assert!(requests[2].starts_with("GET /v1/desktop/discussions/d-1/messages "));
+        assert!(requests[3].starts_with("POST /v1/desktop/discussions/d-1/messages "));
+        assert!(requests[4].starts_with("POST /v1/desktop/discussions/d-1/close "));
+        assert!(requests[6].starts_with("POST /v1/desktop/discussions/d-1/reopen "));
+    }
+
+    #[tokio::test]
+    async fn teamos_budgets_and_cost_summary_parse() {
+        let budget = r#"{"id":"b-1","scope_kind":"workspace","scope_id":"ws-1","limit_usd":50.0,"period_kind":"total","warn_threshold_pct":80,"on_exceed":"warn"}"#;
+        let summary = format!(
+            r#"{{"scope":"workspace","scope_id":"ws-1","workspace_id":"ws-1","complete":false,"note":"журнал не запечатан","spend":{{"total_cost_usd":12.5,"total_tokens":1500,"prompt_tokens":1000,"completion_tokens":500,"cached_tokens":100,"run_count":3,"model_calls":5,"elapsed_ms":9000,"active_ms":600}},"budgets":[{budget}]}}"#
+        );
+        let (port, requests) = fake_server(vec![
+            response("200 OK", &format!(r#"{{"budgets":[{budget}]}}"#)),
+            response("200 OK", &format!(r#"{{"budget":{budget}}}"#)),
+            response("200 OK", r#"{"ok":true}"#),
+            response("200 OK", &summary),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        let budgets = api.list_budgets("workspace", "ws-1").await.unwrap();
+        assert_eq!(budgets.len(), 1);
+        assert_eq!(budgets[0].limit_usd, Some(50.0));
+
+        let created = api
+            .create_budget(&json!({"scope_kind": "workspace", "scope_id": "ws-1", "limit_usd": 50.0, "on_exceed": "warn"}))
+            .await
+            .unwrap();
+        assert_eq!(created.id.as_str(), "b-1");
+        api.archive_budget("b-1").await.unwrap();
+
+        let summary = api.cost_summary("workspace", "ws-1").await.unwrap();
+        assert_eq!(summary.scope, "workspace");
+        assert!(!summary.complete);
+        assert_eq!(summary.spend.total_cost_usd, 12.5);
+        assert_eq!(summary.spend.total_tokens, 1500);
+        assert_eq!(summary.budgets.len(), 1);
+
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].contains("GET /v1/desktop/budgets?scope_kind=workspace&scope_id=ws-1 "));
+        assert!(requests[1].starts_with("POST /v1/desktop/budgets "));
+        assert!(requests[2].starts_with("DELETE /v1/desktop/budgets/b-1 "));
+        assert!(requests[3].contains("GET /v1/desktop/cost/summary?scope=workspace&scope_id=ws-1 "));
+    }
+
+    #[tokio::test]
+    async fn teamos_task_dependencies_artifacts_and_hitl_context() {
+        let (port, requests) = fake_server(vec![
+            response("200 OK", r#"{"ok":true,"linked":2}"#),
+            response("200 OK", r#"{"ok":true}"#),
+            response("200 OK", r#"{"artifact_ids":["a-1","a-2"]}"#),
+            response("200 OK", r#"{"ok":true}"#),
+            response("200 OK", r#"{"ok":true,"context":{}}"#),
+            response("200 OK", r#"{"hitl_requests":[]}"#),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        api.add_task_dependency("t-9", "t-2", "blocks").await.unwrap();
+        api.remove_task_dependency("t-9", "t-2", Some("blocks")).await.unwrap();
+        let artifacts = api.task_artifacts("t-9").await.unwrap();
+        assert_eq!(artifacts, vec!["a-1".to_string(), "a-2".to_string()]);
+        api.link_task_artifact("t-9", Some("a-3")).await.unwrap();
+        api.update_hitl_context("h-1", Some("ws-1"), Some("g-1"), None, None).await.unwrap();
+        let hitl = api.list_hitl_filtered(Some("ws-1"), None, None, Some("pending")).await.unwrap();
+        assert!(hitl.is_empty());
+
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].starts_with("POST /v1/desktop/tasks/t-9/dependencies "));
+        assert!(requests[0].contains("\"kind\":\"blocks\""));
+        assert!(requests[1].starts_with("DELETE /v1/desktop/tasks/t-9/dependencies/t-2?kind=blocks "));
+        assert!(requests[2].starts_with("GET /v1/desktop/tasks/t-9/artifacts "));
+        assert!(requests[3].starts_with("POST /v1/desktop/tasks/t-9/artifacts "));
+        assert!(requests[4].starts_with("PATCH /v1/desktop/hitl/h-1/context "));
+        assert!(requests[4].contains("\"workspace_id\":\"ws-1\""));
+        assert!(requests[4].contains("\"goal_id\":\"g-1\""));
+        assert!(requests[5].contains("GET /v1/desktop/hitl?workspace_id=ws-1&state=pending "));
+    }
+
+    #[test]
+    fn query_path_skips_empty_values_and_encodes() {
+        assert_eq!(
+            query_path("/v1/desktop/goals", &[
+                ("workspace_id", Some("ws 1".into())),
+                ("status", None),
+                ("include_archived", Some("".into())),
+            ]),
+            "/v1/desktop/goals?workspace_id=ws%201"
+        );
+        assert_eq!(
+            query_path("/x?a=1", &[("b", Some("2".into()))]),
+            "/x?a=1&b=2"
+        );
     }
 }

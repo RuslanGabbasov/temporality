@@ -49,6 +49,7 @@ export {
   formatDue,
   formatMinutes,
   formatPercent,
+  formatPercentValue,
   formatTime,
   isOverdue,
   isSameDay,
