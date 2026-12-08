@@ -223,26 +223,35 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
               >
                 {t("agents.editArtifact")}
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => setCompare(!compare)}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={versions.length < 2 && !compare}
+                onClick={() => setCompare(!compare)}
+              >
                 {compare ? t("agents.hideCompare") : t("agents.compareVersions")}
               </Button>
             </div>
           }
         >
-          <div className="version-controls">
-            <Select
-              label={t("agents.leftVersion")}
-              value={left}
-              options={versionOptions}
-              onValueChange={setLeftVersion}
-            />
-            <Select
-              label={t("agents.rightVersion")}
-              value={right}
-              options={versionOptions}
-              onValueChange={setRightVersion}
-            />
-          </div>
+          {/* Контролы версий — часть сравнения (§6.6): вне режима diff
+              выбор «левой/правой» бессмысленен. */}
+          {compare && (
+            <div className="version-controls">
+              <Select
+                label={t("agents.leftVersion")}
+                value={left}
+                options={versionOptions}
+                onValueChange={setLeftVersion}
+              />
+              <Select
+                label={t("agents.rightVersion")}
+                value={right}
+                options={versionOptions}
+                onValueChange={setRightVersion}
+              />
+            </div>
+          )}
           {editing ? (
             <div className="artifact-editor-pane">
               <Suspense fallback={<Spinner label={t("agents.loading")} />}>

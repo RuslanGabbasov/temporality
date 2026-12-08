@@ -96,6 +96,7 @@ export const ru = {
   "agents.revertDone": "Версия восстановлена — создана новая редакция",
   "agents.revertFailed": "Не удалось вернуть версию",
   "agents.editDirty": "Есть несохранённые изменения",
+  "agents.editRichFallback": "Документ содержит конструкции, недоступные для WYSIWYG — правка ведётся исходным текстом и сохранится без искажений",
   "agents.editCancelConfirm": "Отменить изменения?",
   "common.delete": "Удалить",
   "agents.outlineTitle": "Содержание",

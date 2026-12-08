@@ -96,6 +96,7 @@ export const en = {
   "agents.revertDone": "Version restored — a new revision was created",
   "agents.revertFailed": "Failed to restore the version",
   "agents.editDirty": "Unsaved changes",
+  "agents.editRichFallback": "The document contains constructs the rich editor cannot parse — edit it as source text; it saves without distortion",
   "agents.editCancelConfirm": "Discard changes?",
   "common.delete": "Delete",
   "agents.outlineTitle": "Contents",

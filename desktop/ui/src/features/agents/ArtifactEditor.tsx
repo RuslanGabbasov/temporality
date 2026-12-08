@@ -4,6 +4,11 @@
  * плагинов ui-core (эталон — ArtifactEditor веба, покрыт тестом mdxroundtrip);
  * тема следует приложению. Компонент грузится лениво — тяжёлый бандл
  * редактора оплачивается только при начале правки.
+ *
+ * Артефакты бывают произвольным markdown: сырые `<id>` в таблицах, XML- и
+ * HTML-примеры, которые MDX-парсер не переваривает. Такой документ правится
+ * исходным текстом: сохранность текста важнее WYSIWYG, искажение недопустимо
+ * (§6.5 «обработку ошибок сохранения»).
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -12,6 +17,7 @@ import "@mdxeditor/editor/style.css";
 
 import { artifactEditorPlugins } from "@temporality/ui-core/editor";
 import { systemPrefersDark } from "../../design/theme";
+import { useLocale } from "../../i18n";
 
 export function ArtifactEditor({
   markdown,
@@ -22,7 +28,11 @@ export function ArtifactEditor({
   onChange: (value: string) => void;
   onReady?: (methods: { getMarkdown: () => string }) => void;
 }) {
+  const { t } = useLocale();
   const ref = useRef<MDXEditorMethods | null>(null);
+  // MDX-парсер отверг документ (сырые конструкции в тексте) — правка ведётся
+  // исходником: это тот же текст, без потерь и без error-состояния редактора.
+  const [richFailed, setRichFailed] = useState(false);
   // Палитра MDXEditor управляется классом темы — она должна следовать за
   // темой приложения, а не за жёстко зашитой тёмной. Перерисовка по смене
   // атрибута темы обновляет класс редактора.
@@ -42,6 +52,19 @@ export function ArtifactEditor({
     if (onReady && ref.current) onReady({ getMarkdown: () => ref.current!.getMarkdown() });
   }, [onReady]);
 
+  if (richFailed) {
+    return (
+      <div className="artifact-editor-pane">
+        <p className="muted">{t("agents.editRichFallback")}</p>
+        <textarea
+          className="composer__input artifact-editor__source"
+          value={markdown}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="artifact-editor">
       <MDXEditor
@@ -49,6 +72,7 @@ export function ArtifactEditor({
         className={dark ? "dark-theme" : "light-theme"}
         markdown={markdown}
         onChange={onChange}
+        onError={() => setRichFailed(true)}
         plugins={artifactEditorPlugins()}
       />
     </div>
