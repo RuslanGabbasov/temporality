@@ -368,7 +368,10 @@
 <li><strong>«План и подзадачи» в контекстной панели</strong> не реализованы: серверной
 модели плана для диалога нет; фиктивные данные не создаются (§2.4).</li>
 <li><strong>Пересборки</strong>: серверный образ (ядро + desktop-роуты) и десктоп-приложение
-(Rust-часть: автоисполнитель, annotations, редактор).</li>
+(Rust-часть: автоисполнитель, annotations, редактор).
+Сборка web-образа — из корня репозитория (общая база <code>packages/ui-core</code>
+входит в контекст):
+<code>docker build -f debugger/Dockerfile .</code> (или <code>docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build</code> — контекст уже указан).</li>
 <li><strong>Замечания к фрагментам</strong>: <code>resolved</code>-состояние отображается, но его
 заполнение — в вашем TeamOS-API (<code>SetArtifactAnnotationResolved</code>); до
 серверной поддержки замечания остаются открытыми.</li>
