@@ -3,7 +3,7 @@
  * согласование / отклонение / возврат на доработку, связи с задачами и workspace.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 
 import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Select, Spinner, cx, formatTime } from "../../design";
@@ -18,9 +18,15 @@ import {
   KIND_TITLES,
   REVIEW_TITLES,
   REVIEW_TONES,
+  RichDiff,
   previewKind,
 } from "../../shared";
 import { useArtifactAnnotations } from "./useArtifactAnnotations";
+
+// Тяжёлый бандл редактора (MDXEditor) грузится только при начале правки.
+const ArtifactEditorLazy = lazy(() =>
+  import("./ArtifactEditor").then((module) => ({ default: module.ArtifactEditor })),
+);
 import { useLocale } from "../../i18n";
 
 function DiffView({ rows }: { rows: DiffRow[] }) {
@@ -69,6 +75,8 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const [comments, setComments] = useState<Record<string, Comment[]>>({});
   const [editing, setEditing] = useState(false);
   const [draftText, setDraftText] = useState("");
+  const [editBaseline, setEditBaseline] = useState("");
+  const [cancelArmed, setCancelArmed] = useState(false);
   const [editError, setEditError] = useState<string | undefined>();
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   // Тело документа — корень для outline (§6.3): заголовкам проставляются
@@ -95,6 +103,9 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const bodyVersion = versions.find((v) => v.id === right)?.version;
   const viewKind = view ? previewKind(view.mime_type, view.title).kind : "text";
   const editable = viewKind === "markdown" || viewKind === "text";
+  // Правка не должна теряться молча (§6.5): грязный черновик требует
+  // подтверждённой отмены.
+  const dirty = editing && draftText !== editBaseline;
   // Замечания к фрагментам (§6.4): выделение → попап, метки в документе,
   // список с навигацией; активны только в режиме просмотра тела.
   const notes = useArtifactAnnotations({
@@ -110,9 +121,20 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
     const ok = await onEdit({ artifact_id: view.id, content: draftText });
     if (ok) {
       setEditing(false);
+      setCancelArmed(false);
     } else {
       setEditError(t("agents.editFailed"));
     }
+  };
+
+  // Возврат к предыдущей версии (§6.5): её содержимое становится новой
+  // редакцией — история не переписывается.
+  const revertToVersion = async (versionId: string) => {
+    if (!view) return;
+    const ok = await onEdit({ artifact_id: view.id, content: versionContent(view, versionId) });
+    setSaveNotice(ok ? t("agents.revertDone") : t("agents.revertFailed"));
+    globalThis.setTimeout?.(() => setSaveNotice(null), 2500);
+    if (ok) setCompare(false);
   };
 
   if (!artifact) {
@@ -191,7 +213,10 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
                 variant="secondary"
                 disabled={!editable}
                 onClick={() => {
-                  setDraftText(view ? (view.content ?? versionContent(view, view.current_version)) : "");
+                  const initial = view ? (view.content ?? versionContent(view, view.current_version)) : "";
+                  setDraftText(initial);
+                  setEditBaseline(initial);
+                  setCancelArmed(false);
                   setEditError(undefined);
                   setEditing(true);
                 }}
@@ -219,32 +244,58 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
             />
           </div>
           {editing ? (
-            <div className="artifact-editor">
-              <textarea
-                className="artifact-content artifact-editor__input"
-                value={draftText}
-                onChange={(event) => setDraftText(event.target.value)}
-              />
+            <div className="artifact-editor-pane">
+              <Suspense fallback={<Spinner label={t("agents.loading")} />}>
+                <ArtifactEditorLazy key={view?.id ?? "editor"} markdown={draftText} onChange={setDraftText} />
+              </Suspense>
+              {dirty && <p className="muted">{t("agents.editDirty")}</p>}
               {editError !== undefined && <div className="error-banner">{editError}</div>}
               <div className="chip-row">
-                <Button size="sm" variant="primary" disabled={draftText.trim() === ""} onClick={() => void saveEdit()}>
+                <Button size="sm" variant="primary" disabled={draftText.trim() === "" || !dirty} onClick={() => void saveEdit()}>
                   {t("common.save")}
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => setEditing(false)}>
-                  {t("common.cancel")}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    // Грязный черновик отменяется только подтверждённо (§6.5).
+                    if (dirty && !cancelArmed) {
+                      setCancelArmed(true);
+                      return;
+                    }
+                    setCancelArmed(false);
+                    setEditing(false);
+                  }}
+                >
+                  {cancelArmed ? t("agents.editCancelConfirm") : t("common.cancel")}
                 </Button>
               </div>
             </div>
           ) : compare ? (
             <>
-              <p className="muted">
-                {t("agents.diffStats", { added: stats.added, removed: stats.removed, unchanged: stats.unchanged })}
-              </p>
-              {rows.length === 0 ? (
-                <EmptyState compact title={t("agents.versionsIdentical")} />
-              ) : (
-                <DiffView rows={rows} />
-              )}
+              <div className="chip-row">
+                <Button size="sm" variant="secondary" onClick={() => void revertToVersion(left)}>
+                  {t("agents.revertVersion")}
+                </Button>
+              </div>
+              <RichDiff
+                oldText={versionContent(view, left)}
+                newText={bodyText}
+                oldLabel={`v${versions.find((v) => v.id === left)?.version ?? "?"}`}
+                newLabel={`v${versions.find((v) => v.id === right)?.version ?? "?"}`}
+                format={viewKind === "markdown" ? "markdown" : "text"}
+              />
+              <details className="rich-diff__raw">
+                <summary>{t("agents.lineDiff")}</summary>
+                <p className="muted">
+                  {t("agents.diffStats", { added: stats.added, removed: stats.removed, unchanged: stats.unchanged })}
+                </p>
+                {rows.length === 0 ? (
+                  <EmptyState compact title={t("agents.versionsIdentical")} />
+                ) : (
+                  <DiffView rows={rows} />
+                )}
+              </details>
             </>
           ) : contentLoading ? (
             <Spinner label={t("agents.loading")} />

@@ -27,6 +27,20 @@ export {
   type TimelineToolItem,
   type ToolCallState,
 } from "./chat/timeline";
+export {
+  blockSignature,
+  diffMarkdown,
+  diffWords,
+  segmentMarkdown,
+  type DiffRow,
+  type DiffRowKind,
+  type MarkdownDiff,
+  type MdBlock,
+  type MdBlockKind,
+  type WordChange,
+  type WordOp,
+} from "./markdownDiff";
+export { diffText } from "./textDiff";
 export { previewKind, type PreviewKind } from "./artifact";
 export {
   isInternalHref,

@@ -658,17 +658,106 @@
   border-top: 1px solid var(--color-border);
 }
 
-.artifact-editor {
+/* Редактор артефакта (§6.5): рабочая поверхность правки + мост темы MDXEditor
+   на дизайн-токены приложения (как --tm-* веба, но наши). */
+.artifact-editor-pane {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
 
-.artifact-editor__input {
-  width: 100%;
-  min-height: 280px;
+.artifact-editor {
   border: 1px solid var(--color-border);
-  resize: vertical;
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+
+.artifact-editor .mdxeditor {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  min-height: 16rem;
+  max-height: calc(100vh - 18rem);
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  /* Полный словарь семантических переменных MDXEditor: каждый цвет
+     редактора разрешается в токен приложения — обе темы рисуют
+     связный редактор без тёмных остатков. */
+  --basePageBg: var(--color-bg);
+  --baseBase: var(--color-surface);
+  --baseBgSubtle: var(--color-surface);
+  --baseBg: var(--color-surface);
+  --baseBgHover: var(--color-surface-2);
+  --baseBgActive: var(--color-surface-3);
+  --baseLine: var(--color-border);
+  --baseBorder: var(--color-border);
+  --baseBorderHover: var(--color-text-muted);
+  --baseSolid: var(--color-text-muted);
+  --baseSolidHover: var(--color-text);
+  --baseText: var(--color-text);
+  --baseTextContrast: var(--color-text);
+  --accentBase: var(--color-accent);
+  --accentBgSubtle: var(--color-surface);
+  --accentBg: var(--color-surface-2);
+  --accentBgHover: var(--color-surface-3);
+  --accentBgActive: var(--color-surface-3);
+  --accentLine: var(--color-accent);
+  --accentBorder: var(--color-accent);
+  --accentBorderHover: var(--color-accent);
+  --accentSolid: var(--color-accent);
+  --accentSolidHover: var(--color-accent-hover);
+  --accentText: var(--color-accent);
+  --accentTextContrast: #ffffff;
+  --admonitionTipBg: var(--color-surface);
+  --admonitionTipBorder: var(--color-accent);
+  --admonitionInfoBg: var(--color-surface);
+  --admonitionInfoBorder: var(--color-success);
+  --admonitionCautionBg: var(--color-surface);
+  --admonitionCautionBorder: var(--color-warning);
+  --admonitionDangerBg: var(--color-surface);
+  --admonitionDangerBorder: var(--color-danger);
+  --admonitionNoteBg: var(--color-surface);
+  --admonitionNoteBorder: var(--color-border);
+  --error-color: var(--color-danger);
+}
+
+.artifact-editor .mdxeditor [data-toolbar] {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.artifact-editor .mdxeditor [data-editor-container] {
+  padding: var(--space-3);
+  min-height: 14rem;
+}
+
+/* Типографика тела повторяет читаемый вид — правка не «перескакивает». */
+.artifact-editor .mdxeditor h1 {
+  font-size: 1.15rem;
+}
+
+.artifact-editor .mdxeditor h2 {
+  font-size: 1.02rem;
+}
+
+.artifact-editor .mdxeditor h3,
+.artifact-editor .mdxeditor h4 {
+  font-size: 0.92rem;
+}
+
+.artifact-editor .mdxeditor code {
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  border-radius: 4px;
+  padding: 0.08em 0.3em;
+}
+
+.artifact-editor .mdxeditor .cm-editor {
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
 }
 
 .artifact-preview__image img {

@@ -24,6 +24,7 @@ export { ArtifactBody, previewKind } from "./ArtifactBody";
 export type { PreviewKind } from "./ArtifactBody";
 export { DocumentOutline } from "./DocumentOutline";
 export { AnnotationList, FragmentNotePopup } from "./FragmentNotes";
+export { RichDiff } from "./RichDiff";
 export { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
 export { splitDialog } from "./dialogActivity";
 export type { DialogActivityItem } from "./dialogActivity";

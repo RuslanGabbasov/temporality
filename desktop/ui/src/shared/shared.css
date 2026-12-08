@@ -251,3 +251,142 @@
 .annotation-list__comment {
   font-size: var(--text-sm);
 }
+
+/* Содержательное сравнение версий (§6.6): блоки смысла, а не строки. */
+.rich-diff__head {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-2);
+}
+
+.rich-diff__count--add {
+  color: var(--color-success);
+}
+
+.rich-diff__count--mod {
+  color: var(--color-warning);
+}
+
+.rich-diff__count--del {
+  color: var(--color-danger);
+}
+
+.rich-diff__row {
+  margin: var(--space-2) 0;
+}
+
+.rich-diff__pair {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.rich-diff__panel {
+  flex: 1;
+  min-width: 240px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  background: transparent;
+}
+
+.rich-diff__panel--add {
+  border-left-color: var(--color-success);
+  background: var(--color-success-soft);
+}
+
+.rich-diff__panel--del {
+  border-left-color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.rich-diff__panel-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-1);
+}
+
+.rich-diff__panel-body {
+  font-size: var(--text-sm);
+}
+
+.rich-diff__what {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  margin-top: var(--space-1);
+}
+
+.rich-diff__words {
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  margin: var(--space-1) 0 0;
+  word-break: break-word;
+}
+
+.rich-diff__words--source {
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+}
+
+.rich-diff__word {
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.rich-diff__word--add {
+  background: var(--color-success-soft);
+  color: var(--color-text);
+}
+
+.rich-diff__word--del {
+  background: var(--color-danger-soft);
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.rich-diff__word--same {
+  color: var(--color-text-muted);
+}
+
+.rich-diff__same-toggle {
+  background: none;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-2);
+}
+
+.rich-diff__same-body {
+  margin-top: var(--space-1);
+  opacity: 0.75;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rich-diff__source {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
+
+.rich-diff__raw {
+  margin-top: var(--space-3);
+}
+
+.rich-diff__raw summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

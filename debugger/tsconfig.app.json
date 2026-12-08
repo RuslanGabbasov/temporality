@@ -19,7 +19,8 @@
     "types": ["vite/client", "vitest/globals"],
     "paths": {
       "@temporality/ui-core": ["../packages/ui-core/src/index.ts"],
-      "@temporality/ui-core/*": ["../packages/ui-core/src/*"]
+      "@temporality/ui-core/*": ["../packages/ui-core/src/*"],
+      "@mdxeditor/editor": ["./node_modules/@mdxeditor/editor"]
     }
   },
   "include": ["src"]
