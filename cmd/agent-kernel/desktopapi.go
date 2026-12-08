@@ -100,6 +100,10 @@ type desktopAPI struct {
 	// (optional; nil → закрывается только строка human_request).
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
 
+	// cancelRun — отмена исполнения рана (Temporal cancel, §9.2 плана UX;
+	// optional; nil → отменяются только ходы conversation-движка).
+	cancelRun func(ctx context.Context, runID, project string) error
+
 	// turns — диспетчер conversation-ходов: сообщения диалога запускают
 	// реальную работу агента (nil → fallback без conversation-движка).
 	turns *webTurnDispatcher
@@ -121,6 +125,7 @@ type desktopRoutesDeps struct {
 	console    desktopExecConsoleTap
 	turns      *webTurnDispatcher
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
+	cancelRun  func(ctx context.Context, runID, project string) error
 	log        *slog.Logger
 }
 
@@ -128,11 +133,12 @@ type desktopRoutesDeps struct {
 func registerDesktopRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws desktopStore,
 	events desktopEventSink, wake desktopWake, journalURL string, console desktopExecConsoleTap,
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error,
+	cancelRun func(ctx context.Context, runID, project string) error,
 	turns *webTurnDispatcher,
 	log *slog.Logger) {
 	registerDesktopRoutesWith(desktopRoutesDeps{
 		mux: mux, gate: gate, store: ws, events: events, wake: wake, journalURL: journalURL,
-		console: console, approvalHook: approvalHook, turns: turns, log: log,
+		console: console, approvalHook: approvalHook, cancelRun: cancelRun, turns: turns, log: log,
 	})
 }
 
@@ -145,6 +151,7 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 		sagas:        deps.sagas,
 		turns:        deps.turns,
 		approvalHook: deps.approvalHook,
+		cancelRun:    deps.cancelRun,
 		log:          deps.log,
 	}
 	if conv, ok := deps.store.(conversationStore); ok {

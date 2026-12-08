@@ -93,6 +93,27 @@ export async function sendMessage(cmd: SendMessageCommand): Promise<DialogMessag
   }
 }
 
+/**
+ * Остановка текущей генерации или операции потока (§4.6/§9.2 плана UX):
+ * ход conversation-движка или ран. «finished» — в полёте ничего нет (сервер
+ * честно ответил), «failed» — состояние неизвестно (связь/команда).
+ */
+export type CancelOutcome = "stopped" | "finished" | "failed";
+
+export async function cancelOperation(agentTaskId: string, messageId: string): Promise<CancelOutcome> {
+  try {
+    const cancelled = await getDesktopClient().invoke<boolean>("cancel_agent_task", {
+      taskId: agentTaskId,
+      task_id: agentTaskId,
+      messageId,
+      message_id: messageId,
+    });
+    return cancelled ? "stopped" : "finished";
+  } catch {
+    return "failed";
+  }
+}
+
 /** Локальное применение решения по артефакту (фолбэк dev/mock-режима). */
 export function applyReview(
   artifact: Artifact,

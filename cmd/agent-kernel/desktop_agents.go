@@ -176,6 +176,25 @@ func (d *desktopAPI) registerDesktopAgentRoutes(mux *http.ServeMux, gate *contro
 		}
 		d.serveSendMessage(w, req, userID, cmd)
 	})
+
+	// Остановка текущей генерации или операции (§4.6/§9.2 плана UX): ход
+	// conversation-движка обрывается как в веб-чате, ран — отменой workflow;
+	// история операции сохраняется.
+	mux.HandleFunc("POST /v1/desktop/agent-tasks/{id}/cancel", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		var cmd struct {
+			MessageID string `json:"message_id"`
+		}
+		_ = json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<16)).Decode(&cmd)
+		d.serveCancelAgentTask(w, req, userID, req.PathValue("id"), cmd.MessageID)
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -882,6 +901,30 @@ func (d *desktopAPI) serveSendMessage(w http.ResponseWriter, req *http.Request, 
 		LinkedTaskIDs: []string{},
 		CorrelationID: taskID,
 	}})
+}
+
+// serveCancelAgentTask — остановка текущей генерации или операции потока
+// (§4.6/§9.2 плана UX). Приоритет — ход conversation-движка (основной путь
+// сообщений); затем ран (run.user_note-потоки). cancelled=false честно
+// сообщает, что в полёте ничего нет (§9.3).
+func (d *desktopAPI) serveCancelAgentTask(w http.ResponseWriter, req *http.Request, userID, taskID, messageID string) {
+	if conversation, ok := d.desktopThreadConversation(req.Context(), userID, taskID); ok && d.turns != nil {
+		if d.turns.cancelTurn(conversation.ID, messageID) {
+			_ = d.store.RecordAccessAudit(req.Context(), userID, "agent_task.cancelled", "conversation", conversation.ID, map[string]any{"task_id": taskID, "message_id": messageID})
+			writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+			return
+		}
+	}
+	if run, ok := d.desktopFindRun(req.Context(), userID, "", taskID); ok && d.cancelRun != nil {
+		if err := d.cancelRun(req.Context(), desktopRunIDOf(run), run.ProjectID); err != nil {
+			writeError(w, http.StatusConflict, err)
+			return
+		}
+		_ = d.store.RecordAccessAudit(req.Context(), userID, "agent_task.cancelled", "run", desktopRunIDOf(run), map[string]any{"task_id": taskID})
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cancelled": false})
 }
 
 // desktopFindRun ищет ран по идентификатору задачи агента среди ранов

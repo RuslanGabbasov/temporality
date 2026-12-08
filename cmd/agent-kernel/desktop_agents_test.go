@@ -370,6 +370,65 @@ func TestDesktopDialogDelegationEvents(t *testing.T) {
 	require.Equal(t, "agent-2", payload.Messages[1].Data["from_agent"])
 }
 
+func TestDesktopCancelAgentTaskStopsRun(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	server := newDesktopTestServer(t, store, "")
+	capture := &desktopCancelRunCapture{}
+	server.api.cancelRun = capture.call
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/agent-tasks/run-1/cancel", `{"message_id":""}`)
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		Cancelled bool `json:"cancelled"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.True(t, payload.Cancelled)
+	// Отмена уходит в workflow рана с его проектом (§9.2).
+	require.Equal(t, []string{"run-1|proj-1"}, capture.calls)
+}
+
+func TestDesktopCancelAgentTaskStopsTurn(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	conv.addConversation(workspace.Conversation{ID: "conv-1", OwnerID: "alice"})
+	server := newDesktopTestServerWith(t, store, "", conv)
+	cancelled := false
+	flight := &webTurnFlight{cancel: func() { cancelled = true }}
+	dispatcher := &webTurnDispatcher{store: conv}
+	dispatcher.inFlight.Store("conv-1:m-1", flight)
+	server.api.turns = dispatcher
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/agent-tasks/conv-1/cancel", `{"message_id":"m-1"}`)
+	require.Equal(t, 200, status, body)
+	require.Contains(t, body, `"cancelled":true`)
+	// Ход conversation-движка обрывается как в веб-чате (cancelTurn).
+	require.True(t, flight.userCancelled.Load())
+	require.True(t, cancelled)
+}
+
+func TestDesktopCancelAgentTaskNothingInFlight(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/agent-tasks/unknown/cancel", `{"message_id":""}`)
+	require.Equal(t, 200, status, body)
+	// В полёте ничего нет — честный false, а не имитация успеха (§9.3).
+	require.Contains(t, body, `"cancelled":false`)
+}
+
+// desktopCancelRunCapture фиксирует вызовы cancelRun (Temporal в тестах нет).
+type desktopCancelRunCapture struct {
+	calls []string
+}
+
+func (c *desktopCancelRunCapture) call(_ context.Context, runID, project string) error {
+	c.calls = append(c.calls, runID+"|"+project)
+	return nil
+}
+
 func TestDesktopFindRunMatchesRunID(t *testing.T) {
 	store := newDesktopTestStore()
 	desktopSeedAgents(t, store)

@@ -440,6 +440,20 @@ impl ServerApiClient {
             .await
     }
 
+    /// `POST /v1/desktop/agent-tasks/{id}/cancel` — остановка текущей
+    /// генерации или операции потока (§4.6 плана UX). false — в полёте
+    /// ничего нет (уже завершилось или неизвестно).
+    pub async fn cancel_agent_task(&self, task_id: &str, message_id: &str) -> Result<bool, ServerApiError> {
+        let body = serde_json::json!({ "message_id": message_id });
+        self.entity(
+            "POST",
+            &format!("/v1/desktop/agent-tasks/{task_id}/cancel"),
+            Some(&body),
+            &["cancelled"],
+        )
+        .await
+    }
+
     /// `GET /v1/desktop/agents/{id}/dialog`.
     pub async fn agent_dialog(&self, agent_id: &str) -> Result<Vec<protocol::DialogMessage>, ServerApiError> {
         self.list_retry(

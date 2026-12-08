@@ -60,6 +60,11 @@ export function failStream(message: string): StreamState {
   return { phase: "error", shown: "", error: message };
 }
 
+/** Остановка генерации пользователем: поток закрывается в конечное состояние. */
+export function cancelStream(state: StreamState): StreamState {
+  return { ...state, phase: "done" };
+}
+
 /** Активна ли генерация (показывается индикатор). */
 export function isBusy(state: StreamState): boolean {
   return state.phase === "waiting" || state.phase === "streaming";

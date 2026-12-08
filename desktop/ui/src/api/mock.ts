@@ -744,6 +744,9 @@ export class MockDesktopClient implements DesktopClient {
         return this.agents as T;
       case "list_dialog":
         return this.dialog as T;
+      case "cancel_agent_task":
+        // Демо-режим: генерация визуальная — остановка всегда успешна.
+        return true as T;
       case "list_notifications":
         return this.notifications as T;
       case "mark_notification_read": {

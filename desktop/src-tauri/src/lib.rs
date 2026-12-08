@@ -75,6 +75,7 @@ pub fn run() {
             commands::agents::list_agent_tasks,
             commands::agents::list_dialog,
             commands::agents::send_message,
+            commands::agents::cancel_agent_task,
             commands::agents::list_agent_activity,
             commands::agents::review_artifact,
             commands::agents::get_artifact,

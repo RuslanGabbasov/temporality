@@ -8672,7 +8672,12 @@ func main() {
 		}
 		return temporalClient.SignalWorkflow(ctx, workflowID, "", agent.ApprovalSignal, approval)
 	}
-	registerDesktopRoutes(mux, gate, ws, events, wake, observationURL, activities.Console, desktopApprovalHook, webTurns, log)
+	// Отмена исполнения десктопом (§9.2 плана UX): тот же Temporal-cancel,
+	// что и POST /v1/agent/runs/{runID}/cancel.
+	desktopCancelRun := func(ctx context.Context, runID, project string) error {
+		return temporalClient.CancelWorkflow(ctx, workflowIDFor(activities.SourceID, project, runID), "")
+	}
+	registerDesktopRoutes(mux, gate, ws, events, wake, observationURL, activities.Console, desktopApprovalHook, desktopCancelRun, webTurns, log)
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every
 	// call), so an agent plans and executes the starter's tasks on their

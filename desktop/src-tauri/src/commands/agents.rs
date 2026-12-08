@@ -259,6 +259,31 @@ pub async fn send_message_via(app: &AppState, cmd: SendMessageCommand) -> Result
     send_message_local(cmd).await
 }
 
+/// Остановка текущей генерации или операции потока (§4.6 плана UX): ход
+/// conversation-движка или ран. false — в полёте ничего нет (§9.3).
+#[tauri::command]
+pub async fn cancel_agent_task(state: State<'_, AppState>, task_id: String, message_id: String) -> Result<bool, String> {
+    cancel_agent_task_via(&state, task_id, message_id).await
+}
+
+pub async fn cancel_agent_task_via(app: &AppState, task_id: String, message_id: String) -> Result<bool, String> {
+    if let Some(api) = server::api(app) {
+        match api.cancel_agent_task(&task_id, &message_id).await {
+            Ok(cancelled) => Ok(cancelled),
+            Err(error) => {
+                // Состояние неизвестно: честная ошибка, а не имитация успеха (§9.3).
+                if error.is_recoverable() {
+                    server::mark_unavailable(app, &error);
+                }
+                Err(error.to_string())
+            }
+        }
+    } else {
+        // Локальный режим: визуальная генерация останавливается локально.
+        Ok(true)
+    }
+}
+
 async fn send_message_local(cmd: SendMessageCommand) -> Result<DialogMessage, String> {
     let mut store = store().lock().map_err(|e| e.to_string())?;
     let thread = cmd

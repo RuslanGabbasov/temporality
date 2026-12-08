@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   appendDelta,
+  cancelStream,
   completeStream,
   failStream,
   idleStream,
@@ -52,6 +53,15 @@ describe("streaming", () => {
     expect(state.phase).toBe("error");
     expect(state.error).toBe("transport unavailable");
     expect(isBusy(state)).toBe(false);
+  });
+
+  it("user cancel closes the stream to a terminal state", () => {
+    const state = cancelStream(revealStep(startReveal("hello world"), 5));
+    expect(state.phase).toBe("done");
+    expect(state.shown).toBe("hello");
+    expect(isBusy(state)).toBe(false);
+    // Ожидание тоже закрывается — индикатор не висит после остановки.
+    expect(cancelStream(waitingStream()).phase).toBe("done");
   });
 
   it("idle stream is not busy", () => {

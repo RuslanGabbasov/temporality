@@ -10,13 +10,15 @@ import type { Agent, AgentTask, Artifact, DialogMessage } from "../../api/types"
 import { Badge, Button, EmptyState, Markdown, Select, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
 import { bytesToBase64 } from "../../api/base64";
-import { loadDialog, sendMessage } from "./api";
+import { cancelOperation, loadDialog, sendMessage } from "./api";
+import { emptyDraft, getDraftStorage, loadDrafts, saveDrafts, type ComposerDraft } from "./drafts";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
 import { buildTimeline, groupTimeline } from "@temporality/ui-core";
 import { ActivityGroup, DelegationBlock, QuestionBlock, ToolCallBlock } from "./TimelineBlocks";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import {
+  cancelStream,
   completeStream,
   failStream,
   isBusy,
@@ -85,8 +87,10 @@ export function DialogWorkspace({
   const { t, locale } = useLocale();
   const [messages, setMessages] = useState<Record<string, DialogMessage[]>>({});
   const [streams, setStreams] = useState<Record<string, StreamState>>({});
-  const [draft, setDraft] = useState("");
-  const [draftAttachments, setDraftAttachments] = useState<string[]>([]);
+  // Черновики композера по потокам (§4.6): несохранённый текст и вложения
+  // переживают переключение потоков и перезапуск приложения.
+  const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>(() => loadDrafts(getDraftStorage()));
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionSuppressed, setMentionSuppressed] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
@@ -99,6 +103,27 @@ export function DialogWorkspace({
   const thread = tasks.find((t) => t.id === threadId);
   const threadMessages = threadId ? messages[threadId] : undefined;
   const isDraft = threadId !== undefined && draftIds.includes(threadId);
+  // Текущий черновик композера — из карты черновиков активного потока.
+  const draftEntry = (threadId !== undefined ? drafts[threadId] : undefined) ?? emptyDraft();
+  const draft = draftEntry.text;
+  const draftAttachments = draftEntry.attachments;
+  const setDraft = (text: string): void => {
+    if (threadId === undefined) return;
+    setDrafts((prev) => ({ ...prev, [threadId]: { ...(prev[threadId] ?? emptyDraft()), text } }));
+  };
+  const setDraftAttachments = (update: (prev: string[]) => string[]): void => {
+    if (threadId === undefined) return;
+    setDrafts((prev) => {
+      const current = prev[threadId] ?? emptyDraft();
+      return { ...prev, [threadId]: { ...current, attachments: update(current.attachments) } };
+    });
+  };
+
+  // Черновики сохраняются отложенно: не пишем в хранилище на каждый символ.
+  useEffect(() => {
+    const timer = setTimeout(() => saveDrafts(getDraftStorage(), drafts), 300);
+    return () => clearTimeout(timer);
+  }, [drafts]);
   // Пузыри — переписка; ходы агента живут в тихой ленте активности
   // (как в веб-версии — прогресс не засоряет таймлайн).
   // Единая лента общения и исполнения (§4.1 плана UX): переписка, ходы,
@@ -151,6 +176,12 @@ export function DialogWorkspace({
   const attachmentTitle = (id: string): string =>
     artifacts.find((a) => a.id === id)?.title ?? id;
 
+  // Артефакты-вложения из каталога (§4.6): уже прикреплённые не показываем.
+  const attachableArtifacts = useMemo(
+    () => artifacts.filter((artifact) => !draftAttachments.includes(artifact.id)),
+    [artifacts, draftAttachments],
+  );
+
   // Загрузка диалога при выборе потока.
   useEffect(() => {
     if (!threadId || messages[threadId] !== undefined) return;
@@ -174,13 +205,26 @@ export function DialogWorkspace({
     const timer = setInterval(() => {
       void loadDialog(threadId)
         .then((dialog) => {
+          const arrived: string[] = [];
           setMessages((prev) => {
             const current = prev[threadId] ?? [];
             const known = new Set(current.map((message) => message.id));
             const fresh = dialog.filter((message) => !known.has(message.id));
             if (fresh.length === 0) return prev;
+            const reply = fresh.filter((message) => message.role === "agent").pop();
+            if (reply !== undefined) arrived.push(reply.content);
             return { ...prev, [threadId]: [...current, ...fresh] };
           });
+          // Ответ агента закрывает ожидание: поток проявляет его текст
+          // (визуальный стриминг), а не висит индикатором вечно.
+          const arrivedReply = arrived[arrived.length - 1];
+          if (arrivedReply !== undefined) {
+            setStreams((prev) => {
+              const state = prev[threadId];
+              if (state === undefined || !isBusy(state)) return prev;
+              return { ...prev, [threadId]: startReveal(arrivedReply) };
+            });
+          }
         })
         .catch(() => undefined);
     }, 5000);
@@ -232,6 +276,8 @@ export function DialogWorkspace({
   }, [threadMessages, streams]);
 
   const busyCount = Object.values(streams).filter(isBusy).length;
+  const currentStream = threadId !== undefined ? streams[threadId] : undefined;
+  const currentBusy = currentStream !== undefined && isBusy(currentStream);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Короткая обратная связь над полем ввода («Скопировано», «Задача создана»).
@@ -285,6 +331,25 @@ export function DialogWorkspace({
     setMentionIndex(0);
   }, [draft]);
 
+  // Остановка генерации или операции (§4.6/§9.2): сервер — источник истины;
+  // при неизвестном состоянии поток не закрываем — статус уточнит опрос (§9.3).
+  async function stopGeneration(): Promise<void> {
+    if (!threadId) return;
+    const lastUserMessageId =
+      [...(threadMessages ?? [])].reverse().find((message) => message.role === "user")?.id ?? "";
+    const outcome = await cancelOperation(threadId, lastUserMessageId);
+    if (outcome === "failed") {
+      flashNotice(t("agents.stopFailed"));
+      return;
+    }
+    setStreams((prev) => {
+      const state = prev[threadId];
+      if (state === undefined) return prev;
+      return { ...prev, [threadId]: cancelStream(state) };
+    });
+    flashNotice(outcome === "stopped" ? t("agents.generationStopped") : t("agents.alreadyFinished"));
+  }
+
   async function send(): Promise<void> {
     const text = draft.trim();
     if (!text || !threadId) return;
@@ -300,8 +365,7 @@ export function DialogWorkspace({
     };
     setMessages((prev) => ({ ...prev, [threadId]: [...(prev[threadId] ?? []), userMessage] }));
     setStreams((prev) => ({ ...prev, [threadId]: waitingStream() }));
-    setDraft("");
-    setDraftAttachments([]);
+    setDrafts((prev) => ({ ...prev, [threadId]: emptyDraft() }));
 
     const reply = await sendMessage({
       agent_id: thread?.agent_id,
@@ -510,7 +574,31 @@ export function DialogWorkspace({
                     if (file !== undefined) void uploadFile(file);
                   }}
                 />
+                <Button size="sm" variant="secondary" onClick={() => setCatalogOpen((open) => !open)}>
+                  {t("agents.attachFromCatalog")}
+                </Button>
               </div>
+              {catalogOpen && (
+                <div className="dialog-suggestions">
+                  <span className="composer__hint">{t("agents.pickArtifact")}</span>
+                  {attachableArtifacts.length === 0 && (
+                    <span className="muted">{t("agents.noArtifactsToAttach")}</span>
+                  )}
+                  {attachableArtifacts.map((artifact) => (
+                    <button
+                      key={artifact.id}
+                      type="button"
+                      className="chip chip--link"
+                      onClick={() => {
+                        setDraftAttachments((prev) => [...prev, artifact.id]);
+                        setCatalogOpen(false);
+                      }}
+                    >
+                      📎 {artifact.title}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="composer__input-wrap">
                 {mentionOpen && (
                   <ul className="mention-menu" role="listbox">
@@ -590,6 +678,11 @@ export function DialogWorkspace({
                     ? t("agents.generatingHint", { count: busyCount })
                     : t("agents.composerHint")}
                 </span>
+                {currentBusy && (
+                  <Button variant="danger" onClick={() => void stopGeneration()}>
+                    {t("agents.stopGeneration")}
+                  </Button>
+                )}
                 <Button variant="primary" onClick={() => void send()} disabled={!draft.trim()}>
                   {t("agents.send")}
                 </Button>
