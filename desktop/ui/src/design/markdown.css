@@ -171,3 +171,29 @@
   max-width: 100%;
   height: auto;
 }
+
+/* Метки замечаний к фрагментам (§6.4): привязка видна в тексте. */
+mark.artifact-ann {
+  background: var(--color-accent-soft);
+  border-bottom: 2px solid var(--color-accent);
+  cursor: pointer;
+}
+
+mark.artifact-ann[data-kind="change"] {
+  background: var(--color-warning-soft);
+  border-bottom-color: var(--color-warning);
+}
+
+mark.artifact-ann[data-kind="approve"] {
+  background: var(--color-success-soft);
+  border-bottom-color: var(--color-success);
+}
+
+mark.artifact-ann[data-kind="reject"] {
+  background: var(--color-danger-soft);
+  border-bottom-color: var(--color-danger);
+}
+
+mark.artifact-ann--active {
+  outline: 2px solid var(--color-accent);
+}

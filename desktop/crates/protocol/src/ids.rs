@@ -93,6 +93,10 @@ id_type!(
     ArtifactVersionId
 );
 id_type!(
+    /// Замечание к фрагменту артефакта.
+    ArtifactAnnotationId
+);
+id_type!(
     /// Пакет свидетельств.
     EvidenceId
 );

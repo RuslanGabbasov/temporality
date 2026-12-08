@@ -123,18 +123,43 @@ export interface Workspace {
   purpose?: string;
   expected_outcome?: string;
   owner_id?: PersonId;
+  /** Жизненный цикл Team OS (§4.2): active | archived. */
+  status?: "active" | "archived";
   members: WorkspaceMember[];
   goal_ids: GoalId[];
   task_ids: TaskId[];
   project_ids: ProjectId[];
   agent_ids: AgentId[];
   artifact_ids: ArtifactId[];
+  /** Этапы workspace (§8): порядок id = позиция. */
+  stage_ids?: string[];
+  /** Прогресс в ПРОЦЕНТАХ 0..100, считает сервер; absent — не вычислим. */
   progress?: number;
   created_at: string;
   updated_at: string;
 }
 
-export type GoalStatus = "proposed" | "active" | "achieved" | "at_risk" | "missed" | "cancelled";
+export type GoalStatus =
+  | "draft"
+  | "active"
+  | "paused"
+  | "achieved"
+  | "missed"
+  | "cancelled"
+  // легаси-статусы прежнего desktop-view
+  | "proposed"
+  | "at_risk";
+
+/** Критерий цели (§5.2): checkbox{done}, count{target,current}, percent{current}. */
+export interface GoalCriterion {
+  id: string;
+  kind: "checkbox" | "count" | "percent";
+  title?: string;
+  weight?: number;
+  done?: boolean;
+  current?: number;
+  target?: number;
+}
 
 export interface Goal {
   id: GoalId;
@@ -142,8 +167,19 @@ export interface Goal {
   title: string;
   description?: string;
   status: GoalStatus;
+  owner_id?: PersonId;
+  priority?: string;
+  parent_goal_id?: GoalId;
+  /** Связь с исполнительным представлением (сага проекта). */
+  saga_id?: string;
+  /** Как считается прогресс: criteria | tasks | manual. */
+  progress_kind?: "criteria" | "tasks" | "manual";
   due_at?: string;
+  /** ПРОЦЕНТЫ 0..100 с сервера (§5.2); absent — не вычислим, показываем «—». */
   progress?: number;
+  criteria?: GoalCriterion[];
+  created_at?: string;
+  task_ids?: TaskId[];
   updated_at: string;
 }
 
@@ -157,7 +193,8 @@ export interface CreateGoalCommand {
 
 export interface ActivityEntry {
   id: string;
-  workspace_id: WorkspaceId;
+  /** Сервер может не присылать workspace у записи (task-scope). */
+  workspace_id?: WorkspaceId;
   occurred_at: string;
   actor: string;
   event_type: string;
@@ -317,6 +354,27 @@ export interface Artifact {
   task_id?: TaskId;
   workspace_id?: WorkspaceId;
   review_state: ArtifactReviewState;
+}
+
+/**
+ * Замечание к фрагменту артефакта (§6.4): привязка к тексту — версия + офсеты
+ * + цитата (устойчивая к правкам копия фрагмента).
+ */
+export interface ArtifactAnnotation {
+  id: string;
+  version: number;
+  kind: "comment" | "change" | "approve" | "reject";
+  quote: string;
+  start_offset: number;
+  end_offset: number;
+  replacement?: string;
+  comment?: string;
+  created_by: string;
+  created_at: string;
+  /** Состояние обработки (Team OS); старые серверы не присылают — открыто. */
+  resolved?: boolean;
+  resolved_by?: string;
+  resolved_at?: string;
 }
 
 // --- Inbox ------------------------------------------------------------------

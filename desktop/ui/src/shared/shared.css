@@ -125,15 +125,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  flex: 0 0 clamp(160px, 22%, 240px);
-  position: sticky;
-  top: 0;
-  max-height: 70vh;
-  overflow-y: auto;
-}
-
-.doc-outline--collapsed {
-  flex-basis: auto;
 }
 
 .doc-outline__title,
@@ -160,4 +151,103 @@
 .doc-outline__item--active {
   background: var(--color-accent-soft);
   color: var(--color-accent);
+}
+
+/* Попапы замечания по выделению (§6.4). */
+.doc-note-menu,
+.doc-note-editor {
+  position: fixed;
+  z-index: 60;
+  transform: translate(-50%, -100%);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 320px;
+}
+
+.doc-note-editor--below {
+  transform: translate(-50%, 0);
+}
+
+.doc-note-menu {
+  flex-direction: row;
+  gap: var(--space-1);
+}
+
+.doc-note-menu__pick {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  color: var(--color-text);
+}
+
+.doc-note-menu__pick--change {
+  color: var(--color-warning);
+}
+
+.doc-note-menu__pick--approve {
+  color: var(--color-success);
+}
+
+.doc-note-menu__pick--reject {
+  color: var(--color-danger);
+}
+
+.doc-note-editor__title {
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-sm);
+}
+
+.doc-note-editor__quote {
+  margin: 0;
+  padding-left: var(--space-2);
+  border-left: 3px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+/* Список замечаний документа (§6.4). */
+.annotation-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.annotation-list__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.annotation-list__item:hover {
+  background: var(--color-surface-2);
+}
+
+.annotation-list__item--active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.annotation-list__quote {
+  font-size: var(--text-sm);
+  font-style: italic;
+  color: var(--color-text-muted);
+}
+
+.annotation-list__comment {
+  font-size: var(--text-sm);
 }

@@ -8,7 +8,8 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Artifact, ArtifactReviewCommand } from "../../api/types";
 import { Badge, Button, EmptyState, Input, Modal, Spinner, formatTime } from "../../design";
-import { ArtifactBody, DocumentOutline, KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "../../shared";
+import { ArtifactBody, AnnotationList, DocumentOutline, FragmentNotePopup, KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "../../shared";
+import { useArtifactAnnotations } from "./useArtifactAnnotations";
 import { downloadArtifact, loadArtifact } from "./api";
 import { useLocale } from "../../i18n";
 
@@ -91,6 +92,14 @@ export function ArtifactPreview({ artifact, onClose, onReview, onOpenArtifact }:
 
   const content = full?.content;
   const version = full ? (full.versions ?? []).find((v) => v.id === full.current_version)?.version : undefined;
+  // Замечания к фрагментам (§6.4) — тот же сценарий, что и в панели артефактов.
+  const notes = useArtifactAnnotations({
+    artifactId: full?.id,
+    version,
+    content: content ?? "",
+    bodyRef,
+    enabled: content !== undefined && content !== "",
+  });
 
   const download = async () => {
     if (full === null || content === undefined) return;
@@ -138,12 +147,33 @@ export function ArtifactPreview({ artifact, onClose, onReview, onOpenArtifact }:
           {loading ? (
             <Spinner label={t("agents.loading")} />
           ) : content ? (
-            <div className="artifact-viewer__body">
-              <DocumentOutline content={content} rootRef={bodyRef} />
-              <div ref={bodyRef} className="artifact-viewer__doc">
-                <ArtifactBody artifact={full} content={content} onArtifactRef={onOpenArtifact} />
+            <>
+              <div className="artifact-viewer__body">
+                <aside className="artifact-viewer__rail">
+                  <DocumentOutline content={content} rootRef={bodyRef} />
+                  <AnnotationList
+                    items={notes.items}
+                    activeId={notes.activeId}
+                    onActivate={notes.focus}
+                    onDelete={(id) => void notes.remove(id)}
+                  />
+                  {notes.error !== undefined && <p className="danger-text">{notes.error}</p>}
+                </aside>
+                <div ref={bodyRef} className="artifact-viewer__doc">
+                  <ArtifactBody artifact={full} content={content} onArtifactRef={onOpenArtifact} />
+                </div>
               </div>
-            </div>
+              {notes.menu !== null && (
+                <FragmentNotePopup
+                  menu={notes.menu}
+                  draft={notes.draft}
+                  setDraft={notes.setDraft}
+                  busy={notes.busy}
+                  onSave={() => void notes.saveDraft()}
+                  onCancel={notes.close}
+                />
+              )}
+            </>
           ) : (
             <EmptyState compact title={t("agents.previewEmpty")} />
           )}

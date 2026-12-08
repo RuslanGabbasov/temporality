@@ -11,13 +11,16 @@ import { diffLines, diffStats, type DiffRow } from "./artifactDiff";
 import { downloadArtifact, versionContent } from "./api";
 import { useFullArtifact } from "./ArtifactPreview";
 import {
+  AnnotationList,
   ArtifactBody,
   DocumentOutline,
+  FragmentNotePopup,
   KIND_TITLES,
   REVIEW_TITLES,
   REVIEW_TONES,
   previewKind,
 } from "../../shared";
+import { useArtifactAnnotations } from "./useArtifactAnnotations";
 import { useLocale } from "../../i18n";
 
 function DiffView({ rows }: { rows: DiffRow[] }) {
@@ -89,8 +92,18 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   }, [view, compare, left, right]);
   const stats = diffStats(rows);
   const bodyText = view ? versionContent(view, right) : "";
+  const bodyVersion = versions.find((v) => v.id === right)?.version;
   const viewKind = view ? previewKind(view.mime_type, view.title).kind : "text";
   const editable = viewKind === "markdown" || viewKind === "text";
+  // Замечания к фрагментам (§6.4): выделение → попап, метки в документе,
+  // список с навигацией; активны только в режиме просмотра тела.
+  const notes = useArtifactAnnotations({
+    artifactId: view?.id,
+    version: bodyVersion,
+    content: bodyText,
+    bodyRef,
+    enabled: !editing && !compare && bodyText !== "",
+  });
 
   const saveEdit = async () => {
     if (!view) return;
@@ -236,12 +249,33 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
           ) : contentLoading ? (
             <Spinner label={t("agents.loading")} />
           ) : bodyText !== "" ? (
-            <div className="artifact-viewer__body">
-              <DocumentOutline content={bodyText} rootRef={bodyRef} />
-              <div ref={bodyRef} className="artifact-viewer__doc">
-                <ArtifactBody artifact={view} content={bodyText} onArtifactRef={onSelect} />
+            <>
+              <div className="artifact-viewer__body">
+                <aside className="artifact-viewer__rail">
+                  <DocumentOutline content={bodyText} rootRef={bodyRef} />
+                  <AnnotationList
+                    items={notes.items}
+                    activeId={notes.activeId}
+                    onActivate={notes.focus}
+                    onDelete={(id) => void notes.remove(id)}
+                  />
+                  {notes.error !== undefined && <p className="danger-text">{notes.error}</p>}
+                </aside>
+                <div ref={bodyRef} className="artifact-viewer__doc">
+                  <ArtifactBody artifact={view} content={bodyText} onArtifactRef={onSelect} />
+                </div>
               </div>
-            </div>
+              {notes.menu !== null && (
+                <FragmentNotePopup
+                  menu={notes.menu}
+                  draft={notes.draft}
+                  setDraft={notes.setDraft}
+                  busy={notes.busy}
+                  onSave={() => void notes.saveDraft()}
+                  onCancel={notes.close}
+                />
+              )}
+            </>
           ) : (
             <EmptyState compact title={t("agents.previewEmpty")} />
           )}

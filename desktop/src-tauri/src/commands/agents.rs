@@ -19,7 +19,7 @@ use protocol::api::{ArtifactReviewCommand, SendMessageCommand, UpdateArtifactCom
 use protocol::entities::agent::{AgentActivity, DialogMessage};
 #[cfg(test)]
 use protocol::entities::agent::AgentStatus;
-use protocol::entities::artifact::{ArtifactKind, ArtifactReviewState, ArtifactVersion};
+use protocol::entities::artifact::{ArtifactAnnotation, ArtifactKind, ArtifactReviewState, ArtifactVersion};
 use protocol::ids::{AgentId, ArtifactId, ArtifactVersionId, MessageId};
 #[cfg(test)]
 use protocol::ids::AgentTaskId;
@@ -282,6 +282,69 @@ pub async fn cancel_agent_task_via(app: &AppState, task_id: String, message_id: 
         // Локальный режим: визуальная генерация останавливается локально.
         Ok(true)
     }
+}
+
+/// Замечания к фрагментам артефакта (§6.4 плана UX): список версии, создание
+/// и удаление. Источник истины — сервер (web API annotations, §2.2): без
+/// сервера команда честно отказывает, а не рисует пустой список.
+#[tauri::command]
+pub async fn list_artifact_annotations(
+    state: State<'_, AppState>,
+    artifact_id: String,
+    version: i32,
+) -> Result<Vec<ArtifactAnnotation>, String> {
+    let api = server::api(&state).ok_or("server connection is required for annotations")?;
+    api.artifact_annotations(&artifact_id, version).await.map_err(|error| {
+        if error.is_recoverable() {
+            server::mark_unavailable(&state, &error);
+        }
+        error.to_string()
+    })
+}
+
+#[tauri::command]
+pub async fn add_artifact_annotation(
+    state: State<'_, AppState>,
+    artifact_id: String,
+    version: i32,
+    start_offset: i32,
+    end_offset: i32,
+    kind: String,
+    quote: String,
+    replacement: String,
+    comment: String,
+) -> Result<ArtifactAnnotation, String> {
+    let api = server::api(&state).ok_or("server connection is required for annotations")?;
+    let body = serde_json::json!({
+        "version": version,
+        "start_offset": start_offset,
+        "end_offset": end_offset,
+        "kind": kind,
+        "quote": quote,
+        "replacement": replacement,
+        "comment": comment,
+    });
+    api.add_artifact_annotation(&artifact_id, &body).await.map_err(|error| {
+        if error.is_recoverable() {
+            server::mark_unavailable(&state, &error);
+        }
+        error.to_string()
+    })
+}
+
+#[tauri::command]
+pub async fn delete_artifact_annotation(
+    state: State<'_, AppState>,
+    artifact_id: String,
+    annotation_id: String,
+) -> Result<(), String> {
+    let api = server::api(&state).ok_or("server connection is required for annotations")?;
+    api.delete_artifact_annotation(&artifact_id, &annotation_id).await.map_err(|error| {
+        if error.is_recoverable() {
+            server::mark_unavailable(&state, &error);
+        }
+        error.to_string()
+    })
 }
 
 async fn send_message_local(cmd: SendMessageCommand) -> Result<DialogMessage, String> {

@@ -747,6 +747,26 @@ export class MockDesktopClient implements DesktopClient {
       case "cancel_agent_task":
         // Демо-режим: генерация визуальная — остановка всегда успешна.
         return true as T;
+      case "list_artifact_annotations":
+        return [] as T;
+      case "add_artifact_annotation": {
+        const now = new Date().toISOString();
+        return {
+          id: `ann-${Date.now()}`,
+          version: args.version ?? 1,
+          kind: args.kind ?? "comment",
+          quote: args.quote ?? "",
+          start_offset: args.start_offset ?? 0,
+          end_offset: args.end_offset ?? 0,
+          replacement: args.replacement,
+          comment: args.comment,
+          created_by: "demo",
+          created_at: now,
+          resolved: false,
+        } as T;
+      }
+      case "delete_artifact_annotation":
+        return undefined as T;
       case "list_notifications":
         return this.notifications as T;
       case "mark_notification_read": {

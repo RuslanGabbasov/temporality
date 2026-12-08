@@ -10,6 +10,7 @@ import type {
   AgentActivity,
   AgentTask,
   Artifact,
+  ArtifactAnnotation,
   ArtifactReviewCommand,
   ArtifactReviewState,
   DialogMessage,
@@ -112,6 +113,53 @@ export async function cancelOperation(agentTaskId: string, messageId: string): P
   } catch {
     return "failed";
   }
+}
+
+/** Замечания к фрагментам артефакта (§6.4): сервер — источник истины; ошибки
+ *  не маскируются пустыми списками (§2.4) — они пробрасываются вызывающему. */
+export interface AnnotationInput {
+  version: number;
+  start_offset: number;
+  end_offset: number;
+  kind: ArtifactAnnotation["kind"];
+  quote: string;
+  replacement?: string;
+  comment?: string;
+}
+
+export async function loadAnnotations(artifactId: string, version: number): Promise<ArtifactAnnotation[]> {
+  return (
+    (await getDesktopClient().invoke<ArtifactAnnotation[]>("list_artifact_annotations", {
+      artifactId,
+      artifact_id: artifactId,
+      version,
+    })) ?? []
+  );
+}
+
+export async function addAnnotation(artifactId: string, input: AnnotationInput): Promise<ArtifactAnnotation> {
+  return await getDesktopClient().invoke<ArtifactAnnotation>("add_artifact_annotation", {
+    artifactId,
+    artifact_id: artifactId,
+    version: input.version,
+    start_offset: input.start_offset,
+    startOffset: input.start_offset,
+    end_offset: input.end_offset,
+    endOffset: input.end_offset,
+    kind: input.kind,
+    quote: input.quote,
+    replacement: input.replacement ?? "",
+    comment: input.comment ?? "",
+  });
+}
+
+export async function deleteAnnotation(artifactId: string, annotationId: string): Promise<void> {
+  await getDesktopClient().invoke("delete_artifact_annotation", {
+    artifactId,
+    artifact_id: artifactId,
+    annotationId,
+    annotation_id: annotationId,
+  });
 }
 
 /** Локальное применение решения по артефакту (фолбэк dev/mock-режима). */

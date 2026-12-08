@@ -454,6 +454,50 @@ impl ServerApiClient {
         .await
     }
 
+    /// `GET /v1/workspace/artifacts/{id}/annotations?version=` — замечания
+    /// к фрагментам версии документа (§6.4 плана UX).
+    pub async fn artifact_annotations(
+        &self,
+        artifact_id: &str,
+        version: i32,
+    ) -> Result<Vec<protocol::ArtifactAnnotation>, ServerApiError> {
+        self.list_retry(
+            &format!("/v1/workspace/artifacts/{artifact_id}/annotations?version={version}"),
+            &["annotations"],
+        )
+        .await
+    }
+
+    /// `POST /v1/workspace/artifacts/{id}/annotations` → созданное замечание
+    /// (сервер отдаёт сущность без обёртки).
+    pub async fn add_artifact_annotation(
+        &self,
+        artifact_id: &str,
+        body: &Value,
+    ) -> Result<protocol::ArtifactAnnotation, ServerApiError> {
+        self.entity(
+            "POST",
+            &format!("/v1/workspace/artifacts/{artifact_id}/annotations"),
+            Some(body),
+            &["annotation"],
+        )
+        .await
+    }
+
+    /// `DELETE /v1/workspace/artifacts/{id}/annotations/{annotation_id}`.
+    pub async fn delete_artifact_annotation(
+        &self,
+        artifact_id: &str,
+        annotation_id: &str,
+    ) -> Result<(), ServerApiError> {
+        self.fire(
+            "DELETE",
+            &format!("/v1/workspace/artifacts/{artifact_id}/annotations/{annotation_id}"),
+            None,
+        )
+        .await
+    }
+
     /// `GET /v1/desktop/agents/{id}/dialog`.
     pub async fn agent_dialog(&self, agent_id: &str) -> Result<Vec<protocol::DialogMessage>, ServerApiError> {
         self.list_retry(

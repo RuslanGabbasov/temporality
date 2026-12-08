@@ -4,7 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{
-    AgentTaskId, ArtifactId, ArtifactVersionId, EvidenceId, PersonId, TaskId, WorkspaceId,
+    AgentTaskId, ArtifactAnnotationId, ArtifactId, ArtifactVersionId, EvidenceId, PersonId, TaskId,
+    WorkspaceId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,4 +115,31 @@ pub struct EvidenceItem {
     pub hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
+}
+
+/// Замечание к фрагменту артефакта (§6.4 плана UX): привязка к тексту —
+/// версия + офсеты + цитата (устойчивая к правкам копия фрагмента).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactAnnotation {
+    pub id: ArtifactAnnotationId,
+    pub version: i32,
+    /// comment | change | approve | reject.
+    pub kind: String,
+    pub quote: String,
+    pub start_offset: i32,
+    pub end_offset: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    pub created_by: String,
+    pub created_at: DateTime<Utc>,
+    /// Состояние обработки (Team OS): закрыто ли замечание; старые серверы
+    /// поля не присылают — считается открытым.
+    #[serde(default)]
+    pub resolved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<DateTime<Utc>>,
 }
