@@ -103,6 +103,10 @@ const assistantToolBudgetNudge = "The tool budget is exhausted. Answer now using
 type directTool struct {
 	def llm.ToolDef
 	run func(ctx context.Context, args map[string]any) (string, error)
+	// timeout — бюджет одного вызова; 0 — лёгкий lookup (directToolTimeout).
+	// Инструменты-операции (локальное исполнение) несут свой, больший бюджет:
+	// запуск команды на машине пользователя — не поиск за 2 секунды.
+	timeout time.Duration
 }
 
 // directToolDeps wires the lookups. Nil workspace functions mean the
@@ -210,11 +214,17 @@ func (t directTool) execute(ctx context.Context, call llm.ToolCall, timeout time
 	if call.ArgsError != "" {
 		return "error: tool arguments did not parse: " + call.ArgsError + " — fix the arguments and call the tool again"
 	}
+	if t.timeout > 0 {
+		timeout = t.timeout
+	}
 	toolCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result, err := t.run(toolCtx, call.Args)
 	if err != nil {
 		if toolCtx.Err() != nil {
+			if t.timeout > 0 {
+				return "error: the operation timed out — the request was stopped; report that honestly and continue with what you have"
+			}
 			return "error: the lookup timed out — answer without it or with less data"
 		}
 		return "error: " + err.Error()

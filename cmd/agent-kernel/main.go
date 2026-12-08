@@ -533,6 +533,9 @@ func main() {
 		os.Exit(1)
 	}
 	activities.UsageReport = costAPI.UsageReport
+	// Локальные инструменты (§5 плана UX): вызовы local_* в ранах идут
+	// каноническим Tool Request на узел пользователя (desktopLocalExec).
+	activities.LocalExec = desktopLocalExecutor{newDesktopLocalExec(ws)}
 	// The uncertain-operations scan narrows its window when even the newest
 	// slice of it overflows the pagination cap (busy-installation global
 	// listing). Make the narrowing loud: a silently degraded scan reads as

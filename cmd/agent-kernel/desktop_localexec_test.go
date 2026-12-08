@@ -89,7 +89,7 @@ func TestLocalExecToolRequestRoundTrip(t *testing.T) {
 	x := newDesktopLocalExec(store)
 	x.poll = 5 * time.Millisecond
 
-	out, err := x.run(context.Background(), "alice", "proj-1", localExecToolSpecs[0], map[string]any{"command": "echo hello"})
+	out, err := x.runLocal(context.Background(), "alice", "proj-1", "shell", map[string]any{"command": "echo hello"}, "op-1")
 	require.NoError(t, err)
 	require.Equal(t, "exit_code=0\nhello", out)
 	require.True(t, store.inserted)
@@ -99,6 +99,10 @@ func TestLocalExecToolRequestRoundTrip(t *testing.T) {
 	require.Equal(t, expected, store.request.PayloadHash)
 	require.Equal(t, "shell", store.request.ToolID)
 	require.Equal(t, "node-1", store.request.NodeID)
+	// operationID делает id запроса детерминированным: повтор активности
+	// склеивается идемпотентной вставкой и не исполняет инструмент дважды (§5.3).
+	require.Equal(t, "req-op-1", store.request.RequestID)
+	require.Equal(t, "op-1", store.request.OperationID)
 }
 
 func TestLocalExecCancellationStopsTheRequest(t *testing.T) {
@@ -112,7 +116,7 @@ func TestLocalExecCancellationStopsTheRequest(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 		cancel()
 	}()
-	_, err := x.run(ctx, "alice", "", localExecToolSpecs[0], map[string]any{"command": "sleep 30"})
+	_, err := x.runLocal(ctx, "alice", "", "shell", map[string]any{"command": "sleep 30"}, "")
 	require.Error(t, err)
 	require.Contains(t, store.updated, desktopExecStatusCancelled)
 }
@@ -124,14 +128,14 @@ func TestLocalExecDeniedResultIsAnError(t *testing.T) {
 	x := newDesktopLocalExec(store)
 	x.poll = 5 * time.Millisecond
 
-	_, err := x.run(context.Background(), "alice", "", localExecToolSpecs[0], map[string]any{"command": "rm -rf /"})
+	_, err := x.runLocal(context.Background(), "alice", "", "shell", map[string]any{"command": "rm -rf /"}, "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "denied")
 }
 
 func TestLocalExecRequiresANode(t *testing.T) {
 	x := newDesktopLocalExec(&fakeLocalExecStore{})
-	_, err := x.run(context.Background(), "alice", "", localExecToolSpecs[0], map[string]any{"command": "ls"})
+	_, err := x.runLocal(context.Background(), "alice", "", "shell", map[string]any{"command": "ls"}, "")
 	require.Error(t, err)
 
 	// Без узла инструменты не предлагаются модели вовсе.
@@ -173,7 +177,7 @@ func TestLocalExecApprovalFlipsTheRequest(t *testing.T) {
 
 func TestLocalExecToolsMapToRuntimeContracts(t *testing.T) {
 	tools := buildLocalExecTools(localExecFixture(), "alice", "proj-1")
-	require.Len(t, tools, len(localExecToolSpecs))
+	require.Len(t, tools, 5)
 	names := map[string]string{}
 	for _, tool := range tools {
 		names[tool.def.Name] = tool.def.Parameters["required"].([]string)[0]

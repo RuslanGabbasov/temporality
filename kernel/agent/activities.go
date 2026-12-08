@@ -117,6 +117,11 @@ type Activities struct {
 	MCPReload func()
 	SourceID  string
 	Sandbox   SandboxRunner
+	// LocalExec — мост к локальному исполнению пользователя (§5.2 плана UX):
+	// инструменты local_* исполняются на узле машины пользователя, а не в
+	// песочнице. nil → инструменты не предлагаются модели (optional; injected
+	// by main — как и остальные поверхности Activities).
+	LocalExec LocalExecutor
 	// Secrets resolves agent-granted secret names into values at the execution
 	// boundary; nil disables secret injection (tests, env-only setups).
 	Secrets *SecretBroker
@@ -342,10 +347,18 @@ var killOperationTool = llm.ToolDef{
 // model-visible set the way kill_operation once did: callable in every run
 // but advertised in none, because ToolDefsFor simply forgot it.
 func (a *Activities) sandboxToolDefs() []llm.ToolDef {
-	if !sandboxConfigured(a.Sandbox) {
-		return nil
+	var defs []llm.ToolDef
+	if sandboxConfigured(a.Sandbox) {
+		defs = append(defs, runCommandTool, killOperationTool)
+		defs = append(defs, fileToolDefs...)
 	}
-	return append([]llm.ToolDef{runCommandTool, killOperationTool}, fileToolDefs...)
+	// Локальные инструменты (§5.2) входят в тот же общий набор: инструмент не
+	// может «выпасть» из модель-видимого списка, оставаясь вызываемым. Они не
+	// зависят от песочницы — исполняются на узле пользователя.
+	if a.LocalExec != nil {
+		defs = append(defs, localExecToolDefs...)
+	}
+	return defs
 }
 
 // BuiltinToolDefs returns kernel tools plus the sandbox surface (run_command
@@ -1613,6 +1626,27 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 			return ToolResult{}, errors.New("echo requires text")
 		}
 		return ToolResult{Content: value}, nil
+	case "local_shell", "local_docker", "local_compose", "local_http", "local_files":
+		// Локальное исполнение (§5.2 плана UX): канонический Tool Request узла
+		// и ожидание результата живут в gateway; ошибка приходит текстом —
+		// ход не умирает, модель адаптируется (отмена/отказ — окончательные
+		// исходы, повторное исполнение исключено идемпотентным запросом).
+		if a.LocalExec == nil {
+			return ToolResult{Content: "error: local execution is not configured for this kernel"}, nil
+		}
+		out, err := a.LocalExec.RunLocalTool(ctx, LocalToolCall{
+			ToolName:    request.Name,
+			Arguments:   request.Arguments,
+			OwnerID:     request.ActorID,
+			Project:     request.Project,
+			TaskID:      request.TaskID,
+			AgentID:     request.AgentID,
+			OperationID: request.OperationID,
+		})
+		if err != nil {
+			return ToolResult{Content: "error: " + err.Error()}, nil
+		}
+		return ToolResult{Content: out}, nil
 	case "run_command":
 		if !sandboxConfigured(a.Sandbox) {
 			return ToolResult{}, errors.New("sandbox is not configured")
