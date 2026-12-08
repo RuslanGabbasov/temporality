@@ -1,0 +1,196 @@
+/**
+ * Единая лента общения и исполнения: события журнала собираются в блоки
+ * инструментов, вопросы HITL и строки активности; технический шум молчит.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import { buildTimeline, groupTimeline, type TimelineMessageLike } from "@temporality/ui-core";
+
+const t = (key: string): string => key;
+
+function msg(overrides: Partial<TimelineMessageLike> & { id: string }): TimelineMessageLike {
+  return {
+    role: "user",
+    content: "текст",
+    created_at: "2026-12-07T12:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("buildTimeline", () => {
+  it("собирает переписку, активность, инструменты и вопросы в одну хронологию", () => {
+    const items = buildTimeline(
+      [
+        msg({ id: "u", role: "user", content: "запусти проверку" }),
+        msg({ id: "t1", role: "system", kind: "turn", content: "Ход 1 завершён" }),
+        msg({
+          id: "tool-1",
+          role: "system",
+          kind: "tool",
+          event: "tool.started",
+          data: { operation_id: "op-1", tool: "run_command", arguments: '{"command":["ls"]}' },
+        }),
+        msg({
+          id: "tool-2",
+          role: "system",
+          kind: "tool",
+          event: "tool.completed",
+          data: { operation_id: "op-1", output: "ok", exit_code: 0 },
+        }),
+        msg({
+          id: "ev-1",
+          role: "system",
+          kind: "event",
+          event: "model.completed",
+          data: { turn: 3, total_tokens: 1200 },
+        }),
+        msg({
+          id: "q-1",
+          role: "system",
+          kind: "hitl",
+          event: "human.requested",
+          data: { question: "Продолжить?" },
+        }),
+        msg({ id: "a", role: "agent", content: "готово" }),
+      ],
+      t,
+      "ru",
+    );
+    expect(items.map((item) => item.kind)).toEqual([
+      "message",
+      "activity",
+      "tool",
+      "activity",
+      "question",
+      "message",
+    ]);
+  });
+
+  it("склеивает события инструмента в один блок с результатом", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "tool-1",
+          role: "system",
+          kind: "tool",
+          event: "tool.started",
+          data: { operation_id: "op-1", tool: "run_command", arguments: '{"command":["ls"]}' },
+        }),
+        msg({
+          id: "tool-2",
+          role: "system",
+          kind: "tool",
+          event: "tool.completed",
+          data: { operation_id: "op-1", output: "file.txt", exit_code: 0 },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    expect(items).toHaveLength(1);
+    const block = items[0]!;
+    expect(block.kind).toBe("tool");
+    if (block.kind !== "tool") throw new Error("kind");
+    expect(block.tool).toBe("run_command");
+    expect(block.state).toBe("done");
+    expect(block.output).toBe("file.txt");
+    expect(block.exitCode).toBe(0);
+    expect(block.detail).toContain("ls");
+    expect(block.finishedAt).toBeDefined();
+  });
+
+  it("ошибка и блокировка инструмента видны в состоянии блока", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "tool-1",
+          role: "system",
+          kind: "tool",
+          event: "tool.started",
+          data: { operation_id: "op-1", tool: "local_shell" },
+        }),
+        msg({
+          id: "tool-2",
+          role: "system",
+          kind: "tool",
+          event: "tool.blocked",
+          data: { operation_id: "op-1", reason: "approval_timeout" },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    const block = items[0]!;
+    if (block.kind !== "tool") throw new Error("kind");
+    expect(block.state).toBe("blocked");
+    expect(block.error).toBe("approval_timeout");
+  });
+
+  it("неизвестные технические события не попадают в ленту", () => {
+    const items = buildTimeline(
+      [
+        msg({ id: "u", role: "user", content: "вопрос" }),
+        msg({ id: "e", role: "system", kind: "event", event: "heartbeat.timeout", data: {} }),
+      ],
+      t,
+      "ru",
+    );
+    expect(items.map((item) => item.kind)).toEqual(["message"]);
+  });
+
+  it("вопросы HITL сохраняют состояние и ответ", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "q-1",
+          role: "system",
+          kind: "hitl",
+          event: "human.requested",
+          data: { request_id: "r1", question: "Утвердить деплой?" },
+        }),
+        msg({
+          id: "q-2",
+          role: "system",
+          kind: "hitl",
+          event: "human.answered",
+          data: { request_id: "r1", response: "да" },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    expect(items).toHaveLength(1);
+    const question = items[0]!;
+    if (question.kind !== "question") throw new Error("kind");
+    expect(question.state).toBe("answered");
+    expect(question.answer).toBe("да");
+  });
+});
+
+describe("groupTimeline", () => {
+  it("соседние строки активности сворачиваются в одну группу", () => {
+    const items = buildTimeline(
+      [
+        msg({ id: "t1", role: "system", kind: "turn", content: "Ход 1 завершён" }),
+        msg({
+          id: "e1",
+          role: "system",
+          kind: "event",
+          event: "model.completed",
+          data: { turn: 2 },
+        }),
+        msg({ id: "a", role: "agent", content: "ответ" }),
+        msg({ id: "t2", role: "system", kind: "turn", content: "Ход 2 завершён" }),
+      ],
+      t,
+      "ru",
+    );
+    const nodes = groupTimeline(items);
+    expect(nodes.map((node) => node.type)).toEqual(["activity", "message", "activity"]);
+    if (nodes[0]!.type !== "activity") throw new Error("type");
+    expect(nodes[0]!.items).toHaveLength(2);
+    if (nodes[2]!.type !== "activity") throw new Error("type");
+    expect(nodes[2]!.items).toHaveLength(1);
+  });
+});
