@@ -13,7 +13,7 @@
 # host once (2026-10-30): go build spawns one compiler process per core and
 # vite holds the whole module graph in one heap. The images accept caps:
 #   docker build --build-arg GOFLAGS="-p=2" --target agent-kernel .
-#   docker build --build-arg NPM_MAX_OLD_SPACE=2048 debugger
+#   docker build -f debugger/Dockerfile --build-arg NPM_MAX_OLD_SPACE=2048 .
 # The deployment path needs none of this — pull the published images.
 services:
   journal:
@@ -23,7 +23,10 @@ services:
 
   debugger:
     build:
-      context: debugger
+      # Контекст — корень репозитория: общая база packages/ui-core нужна
+      # сборке веба (алиасы ../packages/ui-core/src).
+      context: .
+      dockerfile: debugger/Dockerfile
 
   agent-kernel:
     build:

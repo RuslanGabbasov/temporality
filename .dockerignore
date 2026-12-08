@@ -1,6 +1,6 @@
 # Allowlist: the Dockerfile COPYs exactly these paths. Everything else in the
-# checkout — the multi-gigabyte .sandbox agent workspaces, debugger/ with its
-# node_modules, .git history, bin/ — must stay out of the build context:
+# checkout — the multi-gigabyte .sandbox agent workspaces, .git history, bin/,
+# локальные node_modules и dist — must stay out of the build context:
 # context transfer of that bulk dominated build time on slower servers.
 *
 !go.mod
@@ -16,3 +16,12 @@
 !migrations
 !docker-entrypoint.sh
 !LICENSE
+# Web debugger собирается тем же контекстом (debugger/Dockerfile): нужны его
+# исходники и общая база packages/ui-core — но без локальных артефактов
+# установки (в образ ставится своё node_modules).
+!debugger
+!packages
+debugger/node_modules
+debugger/dist
+debugger/.vite
+packages/ui-core/node_modules
