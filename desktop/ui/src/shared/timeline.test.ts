@@ -166,6 +166,90 @@ describe("buildTimeline", () => {
     expect(question.state).toBe("answered");
     expect(question.answer).toBe("да");
   });
+
+  it("ключ вопроса — operation_id запроса (id для решений карточки)", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "q-1",
+          role: "system",
+          kind: "hitl",
+          event: "human.requested",
+          data: { operation_id: "hitl-1", question: "Утвердить деплой?" },
+        }),
+        msg({
+          id: "q-2",
+          role: "system",
+          kind: "hitl",
+          event: "human.answered",
+          data: { operation_id: "hitl-1", response: "да" },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    expect(items).toHaveLength(1);
+    const question = items[0]!;
+    if (question.kind !== "question") throw new Error("kind");
+    expect(question.id).toBe("hitl-1");
+    expect(question.state).toBe("answered");
+  });
+
+  it("делегирование агентов склеивается по собеседнику в один блок", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "d-1",
+          role: "system",
+          kind: "event",
+          event: "agent.asked",
+          data: { request_id: "req-1", to_agent: "researcher", to_run: "run-2", payload: "сводка" },
+        }),
+        msg({
+          id: "d-2",
+          role: "system",
+          kind: "event",
+          event: "agent.answer.received",
+          data: { request_id: "req-1", from_agent: "researcher", from_run: "run-2", payload: "готово" },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    expect(items).toHaveLength(1);
+    const block = items[0]!;
+    if (block.kind !== "delegation") throw new Error("kind");
+    expect(block.peer).toBe("researcher");
+    expect(block.state).toBe("answered");
+    expect(block.lines.map((line) => line.id)).toEqual(["d-1", "d-2"]);
+  });
+
+  it("истёкший запрос делегирования виден как сбой, а не молчит", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "d-1",
+          role: "system",
+          kind: "event",
+          event: "agent.asked",
+          data: { request_id: "req-1", to_run: "run-2" },
+        }),
+        msg({
+          id: "d-2",
+          role: "system",
+          kind: "event",
+          event: "agent.ask_expired",
+          data: { request_id: "req-1", to_run: "run-2", timeout_seconds: 30 },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    expect(items).toHaveLength(1);
+    const block = items[0]!;
+    if (block.kind !== "delegation") throw new Error("kind");
+    expect(block.state).toBe("failed");
+  });
 });
 
 describe("groupTimeline", () => {
@@ -192,5 +276,34 @@ describe("groupTimeline", () => {
     expect(nodes[0]!.items).toHaveLength(2);
     if (nodes[2]!.type !== "activity") throw new Error("type");
     expect(nodes[2]!.items).toHaveLength(1);
+  });
+
+  it("блоки делегирования идут отдельными узлами ленты", () => {
+    const items = buildTimeline(
+      [
+        msg({ id: "u", role: "user", content: "запроси сводку" }),
+        msg({
+          id: "d-1",
+          role: "system",
+          kind: "event",
+          event: "agent.asked",
+          data: { request_id: "req-1", to_agent: "researcher" },
+        }),
+        msg({
+          id: "d-2",
+          role: "system",
+          kind: "event",
+          event: "agent.answer.received",
+          data: { request_id: "req-1", from_agent: "researcher" },
+        }),
+        msg({ id: "a", role: "agent", content: "готово" }),
+      ],
+      t,
+      "ru",
+    );
+    const nodes = groupTimeline(items);
+    expect(nodes.map((node) => node.type)).toEqual(["message", "delegation", "message"]);
+    if (nodes[1]!.type !== "delegation") throw new Error("type");
+    expect(nodes[1]!.item.state).toBe("answered");
   });
 });

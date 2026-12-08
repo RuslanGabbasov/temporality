@@ -339,6 +339,37 @@ func TestDesktopDialogExecutionEvents(t *testing.T) {
 	require.Equal(t, "Продолжить?", question.Data["question"])
 }
 
+func TestDesktopDialogDelegationEvents(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	base := time.Date(2026, 12, 7, 11, 30, 0, 0, time.UTC)
+	journal := &desktopTestJournal{events: []observation.Event{
+		desktopEventStub("agent.asked", "run-1", "alice", base, map[string]any{
+			"request_id": "req-1", "to_run": "run-2", "to_agent": "agent-2", "payload": "сводка",
+		}),
+		desktopEventStub("agent.answer.received", "run-1", "alice", base.Add(time.Minute), map[string]any{
+			"request_id": "req-1", "from_run": "run-2", "from_agent": "agent-2", "payload": "готово",
+		}),
+	}}
+	server := newDesktopTestServer(t, store, journal.server(t).URL)
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agents/agent-1/dialog")
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		Messages []desktopDialogMessage `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Len(t, payload.Messages, 2)
+
+	// Переписка агентов — сырой журнал для блоков делегирования (ui-core).
+	require.Equal(t, "event", payload.Messages[0].Kind)
+	require.Equal(t, "agent.asked", payload.Messages[0].Event)
+	require.Equal(t, "agent-2", payload.Messages[0].Data["to_agent"])
+	require.Equal(t, "event", payload.Messages[1].Kind)
+	require.Equal(t, "agent.answer.received", payload.Messages[1].Event)
+	require.Equal(t, "agent-2", payload.Messages[1].Data["from_agent"])
+}
+
 func TestDesktopFindRunMatchesRunID(t *testing.T) {
 	store := newDesktopTestStore()
 	desktopSeedAgents(t, store)
