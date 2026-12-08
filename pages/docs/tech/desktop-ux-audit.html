@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`) — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/desktop-ux-audit.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/desktop-ux-audit.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/desktop-ux-audit.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`) — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/desktop-ux-audit.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`) — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/desktop-ux-audit.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row active" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</h1>
+
+<p>Технический документ: карта экранов, сопоставление с веб-клиентом, дублирование,
+источники данных, неподдерживаемые функции (с корневой причиной) и предлагаемые
+изменения по этапам 2–4. План работ — <code>docs/desktop-ux-improvement.md</code> (§11).</p>
+<hr>
+<h2 id="1-карта-экранов-и-компонентов"><a class="anchor" href="#1-карта-экранов-и-компонентов" aria-label="Section link">#</a>1. Карта экранов и компонентов</h2><h3 id="desktop-desktopuisrc"><a class="anchor" href="#desktop-desktopuisrc" aria-label="Section link">#</a>Desktop (<code>desktop/ui/src/</code>)</h3><table>
+<thead>
+<tr>
+<th>Слой</th>
+<th>Файлы</th>
+<th>Содержимое</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Shell</td>
+<td><code>app/AppShell.tsx</code>, <code>app/Sidebar.tsx</code>, <code>app/routes.ts</code>, <code>app/QuickPanel.tsx</code></td>
+<td>навигация, ⌘K, tray-мост (<code>shell://quick-task</code>)</td>
+</tr>
+<tr>
+<td>Агенты</td>
+<td><code>features/agents/</code>: <code>index.tsx</code>, <code>DialogWorkspace.tsx</code>, <code>ArtifactsPanel.tsx</code>, <code>ArtifactPreview.tsx</code>, <code>AgentActivityPanel.tsx</code>, <code>api.ts</code>, <code>streaming.ts</code>, <code>mentions.ts</code></td>
+<td>диалог, предпросмотр артефактов, лента активности</td>
+</tr>
+<tr>
+<td>My Day</td>
+<td><code>features/myday/</code>: <code>index.tsx</code>, <code>TaskEditModal.tsx</code>, <code>DayTimeline.tsx</code>, <code>QuickAdd.tsx</code>, <code>Recommendations.tsx</code>, <code>grouping.ts</code>, <code>quickInput.ts</code>, <code>personal.ts</code></td>
+<td>день, задачи, повторы, делегирование</td>
+</tr>
+<tr>
+<td>Календарь</td>
+<td><code>features/calendar/</code>: <code>DayView/WeekView/MonthView/AgendaView</code>, <code>conflicts.ts</code>, <code>snap.ts</code>, <code>store.ts</code>, <code>suggestions.ts</code></td>
+<td>неделя/день, DnD, конфликты</td>
+</tr>
+<tr>
+<td>Team OS</td>
+<td><code>features/workspaces/</code>: <code>index.tsx</code>, <code>WorkspaceOverview.tsx</code>, <code>BoardViews.tsx</code>, <code>TeamViews.tsx</code>, <code>api.ts</code></td>
+<td>workspaces, цели, канбан, зависимости</td>
+</tr>
+<tr>
+<td>Прочее</td>
+<td><code>features/{inbox,hitl,execution,cockpit,settings}</code></td>
+<td>входящие, Waiting for Me, Execution Panel, виджеты, настройки</td>
+</tr>
+<tr>
+<td>База</td>
+<td><code>shared/</code> + <code>packages/ui-core</code></td>
+<td>строки задач/поручений, тона статусов, тела артефактов, лента диалога</td>
+</tr>
+<tr>
+<td>UI-kit</td>
+<td><code>design/</code></td>
+<td>Button/Input/Select/Modal/Badge/Markdown/VirtualList + токены</td>
+</tr>
+</tbody></table>
+<h3 id="web-debuggersrc-эталон-опыта"><a class="anchor" href="#web-debuggersrc-эталон-опыта" aria-label="Section link">#</a>Web (<code>debugger/src/</code>) — эталон опыта</h3><table>
+<thead>
+<tr>
+<th>Сценарий</th>
+<th>Файлы-эталоны</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Чат</td>
+<td><code>Workspace.tsx</code> (~4k строк): лента стрима (<code>formatStreamEvent</code>), question-карточки (<code>HumanForm</code>), планы (<code>PlanGraph</code>), дерево делегаций (<code>DelegationTree</code>), материалы (<code>MediaViewer</code>), презентации (<code>PresentationView</code>), консоль рана (<code>ConsoleOutput</code>), упоминания (<code>MentionMenu</code>)</td>
+</tr>
+<tr>
+<td>Артефакты</td>
+<td><code>Artifacts.tsx</code>, <code>ArtifactEditor.tsx</code> (mdxroundtrip!), <code>DocumentOutline.tsx</code>, <code>useFragmentNoteMenu.ts</code>, <code>RichDiff.tsx</code>, <code>markdownDiff.ts</code>, <code>MermaidDiagram.tsx</code>, <code>artifactLinks.ts</code>, <code>filePreview.ts</code>, <code>imageResolution.ts</code></td>
+</tr>
+<tr>
+<td>Прочее</td>
+<td>Supervisor, Triggers, Skills/MCP, Org*, Dashboard, KnowledgeExplorer, Storage, Sandbox</td>
+</tr>
+</tbody></table>
+<p><strong>Вывод:</strong> эталон чата и артефактов — это не пара файлов, а связанный стек; переносить нужно сценарии (слоями через <code>packages/ui-core</code>), а не внешний вид.</p>
+<hr>
+<h2 id="2-сопоставление-desktop-web-по-сценариям"><a class="anchor" href="#2-сопоставление-desktop-web-по-сценариям" aria-label="Section link">#</a>2. Сопоставление Desktop ↔ Web (по сценариям)</h2><table>
+<thead>
+<tr>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop сейчас</th>
+<th>Разрыв</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Лента чата</td>
+<td><code>formatStreamEvent</code>, фрагменты ответов, tool-блоки, вопросы HITL, карточки планов</td>
+<td>пузыри + тихая лента ходов (<code>splitDialog</code>)</td>
+<td><strong>tool-блоки, вопрос-карточки, планы, фрагменты</strong> — их нет</td>
+</tr>
+<tr>
+<td>Потоковая выдача</td>
+<td>стрим-строки + reveal</td>
+<td>reveal + «печатает»</td>
+<td>частично</td>
+</tr>
+<tr>
+<td>Вопросы агента (HITL)</td>
+<td>карточка с кнопками прямо в чате (<code>HumanForm</code>)</td>
+<td>отдельный экран Waiting + карточка в My Day</td>
+<td><strong>в контексте диалога нет</strong></td>
+</tr>
+<tr>
+<td>Запуск работы</td>
+<td><code>start_background_task</code> из хода, карточка DISPATCH_TASK</td>
+<td>команды чата запускают ходы</td>
+<td>ок</td>
+</tr>
+<tr>
+<td>Артефакты: просмотр</td>
+<td><code>Markdown.tsx</code> (таблицы, mermaid, ссылки на файлы/артефакты), <code>DocumentOutline</code></td>
+<td><code>shared/ArtifactBody</code> (markdown/текст/картинки), без mermaid/ссылок/навигации</td>
+<td><strong>mermaid, outline, ссылки</strong></td>
+</tr>
+<tr>
+<td>Артефакты: правка</td>
+<td><code>ArtifactEditor</code> (mdx-roundtrip, unsaved guard, ревизии)</td>
+<td>textarea в панели + PATCH-ревизии (сервер ок)</td>
+<td><strong>редактор уровня веба</strong></td>
+</tr>
+<tr>
+<td>Замечания по фрагментам</td>
+<td><code>useFragmentNoteMenu</code> + annotations API</td>
+<td>нет (в API десктопа annotations не заведены)</td>
+<td><strong>нет сценария</strong></td>
+</tr>
+<tr>
+<td>Diff</td>
+<td><code>RichDiff</code>/<code>markdownDiff</code></td>
+<td>построчный <code>artifactDiff</code></td>
+<td>ок для базы, веб богаче</td>
+</tr>
+<tr>
+<td>Локальные инструменты</td>
+<td>через ядро (см. §5)</td>
+<td>узел и UI есть, агент их не вызывает</td>
+<td><strong>цепь не замкнута</strong></td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="3-дублирование-логики"><a class="anchor" href="#3-дублирование-логики" aria-label="Section link">#</a>3. Дублирование логики</h2><p>Уже схлопнуто (коммиты <code>2534922e</code>, <code>c5794217</code>):</p>
+<ul>
+<li><code>packages/ui-core</code> — <code>formatStreamEvent</code>/<code>chatFragmentLine</code>/<code>toolArgDetail</code>/<code>pseudoToolLabel</code>, <code>formatDuration</code>/<code>compactTokens</code>/<code>pluralT</code>, <code>previewKind</code>, <code>splitDialog</code>, тона статусов. Веб и десктоп потребляют одну реализацию (веб — через реэкспорты, тесты веба — страховка).</li>
+<li><code>desktop/ui/src/shared</code> — TaskRow/AgentTaskRow, токены статусов, ArtifactBody.</li>
+</ul>
+<p>Остатки дублирования (в план Этапа 2–3):</p>
+<table>
+<thead>
+<tr>
+<th>Дубль</th>
+<th>Где</th>
+<th>Решение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Markdown-рендер</td>
+<td><code>design/Markdown.tsx</code> vs <code>debugger/src/Markdown.tsx</code></td>
+<td>вынести pipeline в ui-core (gfm+breaks+подсветка+линки), веб добавляет mermaid/presentations поверх</td>
+</tr>
+<tr>
+<td>Строки «результатов» (артефакты в ленте)</td>
+<td>чипы <code>DialogWorkspace</code> vs карточки <code>Workspace.tsx</code></td>
+<td>общий ArtifactCard/ссылки через ui-core</td>
+</tr>
+<tr>
+<td>Редактор артефакта</td>
+<td><code>TaskEditModal</code>-подобные textarea vs <code>ArtifactEditor</code></td>
+<td>перенос логики веб-редактора в ui-core</td>
+</tr>
+<tr>
+<td>Временные форматы</td>
+<td><code>design/format.ts</code> vs <code>eventSummary</code>/<code>format.ts</code> веба</td>
+<td>частично в ui-core (<code>formatDuration</code>), остальное по мере переноса</td>
+</tr>
+<tr>
+<td>Статусы HITL/задач</td>
+<td><code>hitl/</code>, <code>myday/</code>, <code>workspaces/</code></td>
+<td>покрыто <code>shared/tones</code> — проверить остатки</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="4-карта-источников-данных-server-first"><a class="anchor" href="#4-карта-источников-данных-server-first" aria-label="Section link">#</a>4. Карта источников данных (server-first)</h2><table>
+<thead>
+<tr>
+<th>Сущность</th>
+<th>Источник истины</th>
+<th>Desktop API</th>
+<th>Чтение</th>
+<th>Запись</th>
+<th>Комментарий</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Workspace</td>
+<td><code>workspace.WorkProject</code> (проекция Team OS: <code>collectWorkspaces</code>, <code>desktop_tasks.go:767</code>)</td>
+<td><code>GET /v1/desktop/state</code></td>
+<td>✅</td>
+<td>❌</td>
+<td>запись — только веб-контрактами</td>
+</tr>
+<tr>
+<td>Goal</td>
+<td>Saga (проекция <code>collectGoals</code>)</td>
+<td><code>GET state</code>, <code>POST /v1/desktop/goals</code></td>
+<td>✅</td>
+<td>✅ создание</td>
+<td>переименование/переходы статусов — нет</td>
+</tr>
+<tr>
+<td>Task</td>
+<td><code>workspace.WorkTask</code></td>
+<td><code>tasks</code> CRUD + delegate + recurrence</td>
+<td>✅</td>
+<td>✅</td>
+<td>ок</td>
+</tr>
+<tr>
+<td>Dependencies</td>
+<td><strong>нет серверной сущности в десктоп-протоколе</strong></td>
+<td>—</td>
+<td>❌</td>
+<td>❌</td>
+<td>UI рисует пустой список</td>
+</tr>
+<tr>
+<td>Activity</td>
+<td>журнал событий (<code>collectAgentActivity</code>)</td>
+<td><code>GET /v1/desktop/agents/activity</code></td>
+<td>✅</td>
+<td>—</td>
+<td>только события ранов</td>
+</tr>
+<tr>
+<td>Budget</td>
+<td><code>kernel/cost</code> (в вебе <code>runCost</code>/<code>taskCost</code>)</td>
+<td><strong>нет в протоколе</strong></td>
+<td>❌</td>
+<td>❌</td>
+<td>UI показывает бюджетные метрики из пустоты</td>
+</tr>
+<tr>
+<td>Decisions</td>
+<td>HumanRequest / HITL</td>
+<td><code>list_hitl_requests</code> + decision</td>
+<td>✅</td>
+<td>✅</td>
+<td>ок</td>
+</tr>
+<tr>
+<td>Stages / обсуждения</td>
+<td><strong>нет</strong></td>
+<td>—</td>
+<td>❌</td>
+<td>❌</td>
+<td>пустые карточки</td>
+</tr>
+<tr>
+<td>Артефакты</td>
+<td><code>workspace.Artifact</code> + ревизии</td>
+<td>artifacts CRUD/versions/review</td>
+<td>✅</td>
+<td>✅</td>
+<td>версии/дифф есть; annotations — только веб-API</td>
+</tr>
+<tr>
+<td>Диалоги</td>
+<td>Conversation + журнал ранов</td>
+<td>dialogs/messages</td>
+<td>✅</td>
+<td>✅</td>
+<td>ок</td>
+</tr>
+<tr>
+<td>Local Runtime</td>
+<td><code>desktop_execution_node</code> / <code>desktop_tool_request</code></td>
+<td>nodes/tool-requests/streams</td>
+<td>✅</td>
+<td>⚠️</td>
+<td>см. §5</td>
+</tr>
+</tbody></table>
+<p><strong>Нарушения server-first в текущем UI</strong> (§7 → правки в Этапе 4):</p>
+<ul>
+<li><code>features/workspaces/api.ts::loadTeamData()</code> <strong>подавляет ошибки</strong> (<code>.catch(() =&gt; [])</code>) и возвращает <code>stages/decisions/discussions/dependencies = []</code>, <code>budget: undefined</code> — пустые контейнеры выглядят как данные.</li>
+<li><code>WorkspaceOverview.tsx</code> рисует секции «Бюджет/Этапы/Обсуждения/Решения/Зависимости» поверх этих пустот.</li>
+<li><code>mock.ts</code> содержит демо-объекты (допустимо только для dev — проверить, что в прод-сборке не подмешиваются: <code>isMockMode()</code> ограничивает ✅).</li>
+</ul>
+<hr>
+<h2 id="5-неподдерживаемые-функции-local-runtime-корневая-причина"><a class="anchor" href="#5-неподдерживаемые-функции-local-runtime-корневая-причина" aria-label="Section link">#</a>5. Неподдерживаемые функции: Local Runtime (корневая причина)</h2><p>Проверка от 2026-12-08: агент, запущенный из desktop-чата, отказался от вызова локальных
+тул-кол. Причина найдена — <strong>цепь исполнения не замкнута на стороне ядра</strong>.</p>
+<h3 id="что-реализовано-существует-и-работает"><a class="anchor" href="#что-реализовано-существует-и-работает" aria-label="Section link">#</a>Что реализовано (существует и работает)</h3><ul>
+<li><strong>Узел внутри десктопа</strong>: <code>desktop/crates/localruntime</code> — lifecycle Tool Request
+(машина статусов Pending → Authorized → AwaitingHuman → Running →
+Completed/Failed/Denied/Cancelled, <code>tool_request.rs</code>), локальная политика
+(<code>policy.rs</code>), исполнители Shell/PTY, Docker, Compose, HTTP, Files
+(<code>executor/*</code>), Runtime Monitor (<code>monitor.rs</code>).</li>
+<li><strong>Серверная поверхность</strong>: <code>cmd/agent-kernel/desktop_nodes.go</code> (реестр узлов,
+<code>desktop_tool_request</code>, WS-рассылка <code>broadcastExec</code>), <code>desktop_execution.go</code>
+(<code>POST /v1/desktop/tool-requests</code> — в доке назван «приём ToolRequest (от
+ядра/агента)», мост <code>tool_request_id↔operation_id</code> с agent.Console).</li>
+<li><strong>Клиентская часть</strong>: <code>desktop/src-tauri/src/commands/execution.rs</code>
+(<code>execute_tool_request</code> — повторная проверка политики, поток <code>execution_stream</code>,
+отправка результата на сервер; <code>cancel_tool_request</code>), UI <code>features/execution</code>.</li>
+</ul>
+<h3 id="чего-нет-разрыв"><a class="anchor" href="#чего-нет-разрыв" aria-label="Section link">#</a>Чего нет (разрыв)</h3><ol>
+<li><strong>Ядро не создаёт Tool Request.</strong> В <code>kernel/</code> нет ни одного упоминания
+<code>tool_request</code>/<code>tool-requests</code> — <code>POST /v1/desktop/tool-requests</code> не вызывает
+никто. Единственный путь создать запрос сегодня — ручной (UI Execution Panel).</li>
+<li><strong>У агента нет локальных инструментов.</strong> <code>Activities::RunTool</code>
+(<code>kernel/agent/activities.go:1588</code>) исполняет инструменты только в серверной
+песочнице (<code>sandbox.Request</code>). Диалоговые тиры (<code>conversationassistanttools.go</code>,
+<code>conversationdirecttools.go</code>) отдают модели личные/поисковые инструменты и
+<code>start_background_task</code> — ни один не ведёт на локальный узел.</li>
+<li><strong>Результат не возвращается в ход</strong>: нет обратного моста «Tool Request →
+ToolResult хода» (в веб-концепции §10.5 шаги 10–13: Result Inspection →
+маскирование → решение Supervisor → данные агенту).</li>
+</ol>
+<h3 id="что-требуется-доделать-предложение-по-105"><a class="anchor" href="#что-требуется-доделать-предложение-по-105" aria-label="Section link">#</a>Что требуется доделать (предложение по §10.5)</h3><ol>
+<li>Инструменты локального исполнения в тире агента (состав по §10.4:
+<code>local_shell</code>, <code>local_docker</code>, <code>local_compose</code>, <code>local_http</code>, <code>local_files</code>)
+с диспатчем: вызов → <code>POST /v1/desktop/tool-requests</code> (та же каноника
+<code>payload_hash</code>) → Supervision (риск/HITL уже реализованы: <code>supervision</code> crate,
+<code>desktop_hitl.go</code>).</li>
+<li>Ожидание результата в ходе: подписка на завершение запроса (WS/поллинг),
+Result Inspection (есть в <code>supervision</code>) → нормализация → <code>ToolResult</code>.</li>
+<li>Отрисовка вызовов в ленте диалога (§4.3 «В») с действиями
+разрешить/отклонить/отменить прямо в контексте (критерий Local Runtime ×2).</li>
+<li>Runtime Monitor — только диагностика узлов (§6), не смешивать с работой.</li>
+</ol>
+<p>Оценка: правка лежит в <code>kernel/agent</code> (реестр инструментов + RunTool-маршрут),
+<code>cmd/agent-kernel/desktop_execution.go</code> (каноника запроса уже готова) и в
+отрисовке чата. Серверная механика (жизненный цикл, политика, безопасность §17.2)
+<strong>сохраняется без изменений</strong> — это доделывание недостающего звена, не переписывание.</p>
+<h3 id="прочие-неподдерживаемые-функции"><a class="anchor" href="#прочие-неподдерживаемые-функции" aria-label="Section link">#</a>Прочие неподдерживаемые функции</h3><ul>
+<li>Замечания по выделенным фрагментам артефакта (annotations) — в desktop-протокол
+не заведены (веб-API <code>artifacts/{id}/annotations</code> существует).</li>
+<li>Бюджеты/этапы/обсуждения/зависимости Team OS (см. §4).</li>
+<li>Отмена/перезапуск рана из чата (в вебе есть) — в desktop-протоколе нет
+контракта отмены рана.</li>
+</ul>
+<hr>
+<h2 id="6-переиспользование-целевая-схема"><a class="anchor" href="#6-переиспользование-целевая-схема" aria-label="Section link">#</a>6. Переиспользование: целевая схема</h2><ul>
+<li><code>packages/ui-core</code> — логика/поведение/форматирование (растёт на веб-эталоне:
+следующие кандидаты — <code>formatStreamEvent</code>-потребление десктопом, markdown
+pipeline, <code>useFragmentNoteMenu</code>-логика, diff-логика).</li>
+<li><code>desktop/ui/src/shared</code> + <code>design/</code> — скин десктопа (компоненты базы через
+токены).</li>
+<li>Web остаётся на Carbon, но его поведенческие модули уезжают в ui-core
+реэкспортами (как сделано для <code>formatStreamEvent</code>).</li>
+</ul>
+<hr>
+<h2 id="7-целевая-композиция-приложения"><a class="anchor" href="#7-целевая-композиция-приложения" aria-label="Section link">#</a>7. Целевая композиция приложения</h2><p>Навигация (§8):</p>
+<ul>
+<li><strong>Основная</strong>: Мой день, Календарь, Входящие, Рабочие пространства, Агентские
+диалоги, <strong>Ожидают моего решения</strong> (<code>waiting</code> → в основную группу).</li>
+<li><strong>Вторичная/контекстная</strong>: Cockpit, Настройки. Execution как раздел
+исчезает: работа инструментов — в контексте чата/задачи (§6), технический
+<strong>Runtime Monitor</strong> живёт в «Настройки → Локальная среда» + индикатор
+узла в строке соединения (не добавляем основной раздел).</li>
+</ul>
+<p>Композиция чата (§4.1): слева диалоги, центр — переписка с лентой активности и
+блоками инструментов, справа — сворачиваемая контекстная панель (задачи,
+операции, артефакты агента, профиль агента).</p>
+<p>Артефакты (§5.5): модалка — только быстрый просмотр вложений; документы —
+отдельная рабочая поверхность с outline слева и действиями (правка/ревизии/
+замечания/согласование).</p>
+<hr>
+<h2 id="8-изменения-по-этапам-конкретные-файлы"><a class="anchor" href="#8-изменения-по-этапам-конкретные-файлы" aria-label="Section link">#</a>8. Изменения по этапам (конкретные файлы)</h2><h3 id="этап-2-чат"><a class="anchor" href="#этап-2-чат" aria-label="Section link">#</a>Этап 2. Чат</h3><ol>
+<li>Лента: подключить <code>formatStreamEvent</code> из ui-core к данным десктопа —
+события журнала рана (<code>desktop_agents.go: desktopDialogEventTypes</code>) добавить
+<code>model.completed</code>, <code>tool.*</code> и маппить в активность; i18n-ключи <code>chat.stream.*</code>
+портировать в <code>desktop/ui/src/i18n</code>.
+Файлы: <code>cmd/agent-kernel/desktop_agents.go</code>, <code>desktopmodel.go</code>,
+<code>desktop/ui/src/features/agents/DialogWorkspace.tsx</code>, <code>shared/dialogActivity.ts</code>.</li>
+<li>Tool-блоки в ленте (сворачиваемые, §4.3 В) поверх <code>splitDialog</code>.</li>
+<li>Вопросы HITL в контексте чата: карточка с ответом/разрешением поверх
+<code>hitl</code>-логики (<code>features/hitl/HitlRequestCard</code> → общий компонент).</li>
+<li>Композер: вложения артефактов (чипы есть — вернуть выбор из каталога
+компактным меню), отмена отправки, восстановление текста при ошибке.</li>
+<li>Правая контекстная панель (сворачиваемая) — задачи/артефакты/агент.</li>
+</ol>
+<h3 id="этап-3-артефакты"><a class="anchor" href="#этап-3-артефакты" aria-label="Section link">#</a>Этап 3. Артефакты</h3><ol>
+<li>Просмотрщик: перенести <code>Markdown.tsx</code> веба в ui-core (таблицы, mermaid,
+ссылки на файлы/артефакты), поверх — <code>shared/ArtifactBody</code>.</li>
+<li><code>DocumentOutline</code> → панель навигации рядом с документом.</li>
+<li>Замечания по фрагментам: сначала desktop-контракт annotations
+(зеркало <code>GET/POST /v1/workspace/artifacts/{id}/annotations</code>), затем
+<code>useFragmentNoteMenu</code>-сценарий.</li>
+<li>Редактор: логика <code>ArtifactEditor</code> (mdxroundtrip, unsaved guard) в ui-core;
+в десктопе — рабочая поверхность вместо textarea.</li>
+<li>Diff: <code>markdownDiff</code>/<code>RichDiff</code> как улучшение поверх текущего <code>artifactDiff</code>.</li>
+</ol>
+<h3 id="этап-4-композиция-и-local-runtime"><a class="anchor" href="#этап-4-композиция-и-local-runtime" aria-label="Section link">#</a>Этап 4. Композиция и Local Runtime</h3><ol>
+<li>Навигация по §7 (waiting → основная, Execution → Runtime Monitor в настройки).</li>
+<li><strong>Local Runtime</strong>: доделать цепь «агент → Tool Request → узел → результат»
+(раздел 5) + показ вызовов в чате.</li>
+<li>Team OS: урезать до обеспеченного (таблица §4), ошибки — не пустыми
+состояниями; бюджеты/этапы/обсуждения/зависимости убрать до контрактов.</li>
+<li><code>loadTeamData()</code> — убрать <code>.catch(() =&gt; [])</code>: ошибки показывать явно.</li>
+</ol>
+<hr>
+<h2 id="9-критерии-готовности-этапа-самопроверка"><a class="anchor" href="#9-критерии-готовности-этапа-самопроверка" aria-label="Section link">#</a>9. Критерии готовности этапа (самопроверка)</h2><ul>
+<li><input disabled="" type="checkbox"> Аудит согласован с планом §11 — этот документ.</li>
+<li><input disabled="" type="checkbox"> Каждый пункт изменений привязан к файлам и серверным контрактам.</li>
+<li><input disabled="" type="checkbox"> Новых фиктивных сущностей не добавлено.</li>
+<li><input disabled="" type="checkbox"> Регрессий веб-клиента нет (его тесты — страховка переносов).</li>
+</ul>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="conversational-runtime.html"><small>← Назад</small><strong>Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</strong></a>
+    <a class="pager-next" href="desktop-ux-first.html"><small>Далее →</small><strong>Temporality Desktop — UX-хартия и приоритеты</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
