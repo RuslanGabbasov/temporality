@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/temporality-project/temporality/controlplane"
 	kernelagent "github.com/temporality-project/temporality/kernel/agent"
@@ -1285,6 +1287,16 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	} else if routingContext != "" {
 		messages = append(messages, llm.Message{Role: "system", Content: routingContext})
 	}
+	// Images ride the message being answered: the triggering human message
+	// carries vision blocks, older history keeps the reference line —
+	// re-attaching every historical image would bloat every turn's prompt.
+	trigger := -1
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].SenderType == "human" {
+			trigger = i
+			break
+		}
+	}
 	charsLeft := 30000
 	selected := make([]llm.Message, 0, len(history))
 	for i := len(history) - 1; i >= 0; i-- {
@@ -1292,7 +1304,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		// Every channel renders identically (§12.5): text plus attachments for
 		// all messages — the old matrix-only gate left channel attachments
 		// invisible to the turn, which is why files used to be declined.
-		text := conversationMessageWithFiles(message)
+		text, images := conversationMessageForModel(ctx, store, message, i == trigger)
 		if !matrixThread && len(text) > charsLeft {
 			text = text[len(text)-charsLeft:]
 		}
@@ -1303,7 +1315,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		if message.SenderType == "agent" {
 			role = "assistant"
 		}
-		selected = append(selected, llm.Message{Role: role, Content: text})
+		selected = append(selected, llm.Message{Role: role, Content: text, Images: images})
 		charsLeft -= len(text)
 		if !matrixThread && charsLeft <= 0 {
 			break
@@ -1476,4 +1488,87 @@ func conversationMessageWithFiles(message workspace.ConversationMessage) string 
 		text += "\nВложения (JSON): " + string(files)
 	}
 	return text
+}
+
+// artifactContentSource is the artifact surface the transcript builder needs
+// (*workspace.Store in production; a fake in tests).
+type artifactContentSource interface {
+	GetArtifactRange(ctx context.Context, id string, offset, limit int) (workspace.Artifact, error)
+}
+
+// conversationAttachmentIDs extracts artifact ids from the desktop attachment
+// payload: desktop chat messages store a bare JSON array of artifact ids.
+// Channel messages carry InboundFile objects instead — those never parse as
+// []string, so the two shapes are unambiguous.
+func conversationAttachmentIDs(raw json.RawMessage) []string {
+	var ids []string
+	if len(raw) == 0 || json.Unmarshal(raw, &ids) != nil || len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// attachmentArtifactPayload decodes a stored artifact body into raw bytes.
+// Desktop uploads keep binaries base64 (mime «application/octet-stream-
+// base64»); older rows may carry a raw mime over an encoded body — when the
+// body is not valid UTF-8 text, base64 is tried before giving up.
+func attachmentArtifactPayload(artifact workspace.Artifact) []byte {
+	content := artifact.Content
+	base64Marked := strings.Contains(strings.ToLower(artifact.MimeType), "base64")
+	if !base64Marked && utf8.ValidString(content) {
+		return []byte(content)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.NewReplacer("\n", "", "\r", "", " ", "").Replace(content))
+	if err != nil {
+		return []byte(content)
+	}
+	return decoded
+}
+
+// conversationMessageForModel renders one conversation message for the model
+// prompt: the text plus every attachment the transport left on the message.
+// Channel files (InboundFile JSON) keep the §12.5 JSON rendering. Desktop
+// attachments are workspace artifact ids (a bare string array): the artifact
+// is loaded and, for images small enough, inlined as a vision block on the
+// message being answered — a chat screenshot must be SEEN, not named (the
+// model otherwise honestly reports that no attachment arrived). Images in
+// older messages and non-image artifacts render as artifact_read pointers so
+// re-reading history never bloats the prompt with stale pixels.
+func conversationMessageForModel(ctx context.Context, store artifactContentSource, message workspace.ConversationMessage, attachImages bool) (string, []llm.ImageBlock) {
+	text := conversationMessageText(message.Content)
+	if files := conversationTranscriptFiles(message.Attachments); len(files) != 0 {
+		return text + "\nВложения (JSON): " + string(files), nil
+	}
+	ids := conversationAttachmentIDs(message.Attachments)
+	if len(ids) == 0 {
+		return text, nil
+	}
+	var builder strings.Builder
+	builder.WriteString(text)
+	var images []llm.ImageBlock
+	for _, id := range ids {
+		artifact, err := store.GetArtifactRange(ctx, id, 0, 0)
+		if err != nil {
+			fmt.Fprintf(&builder, "\nВложение %s недоступно: %v", id, err)
+			continue
+		}
+		payload := attachmentArtifactPayload(artifact)
+		if !attachImages || len(payload) == 0 || len(payload) > kernelagent.ImageSourceCap() {
+			fmt.Fprintf(&builder, "\nВложение: %s (артефакт %s, %s) — содержимое читается через artifact_read", artifact.Title, artifact.ID, artifact.MimeType)
+			continue
+		}
+		if block, summary, blockErr := kernelagent.PrepareImageBlock(payload); blockErr == nil {
+			images = append(images, block)
+			fmt.Fprintf(&builder, "\nВложение: %s (артефакт %s) — %s", artifact.Title, artifact.ID, summary)
+			continue
+		}
+		fmt.Fprintf(&builder, "\nВложение: %s (артефакт %s, %s) — содержимое читается через artifact_read", artifact.Title, artifact.ID, artifact.MimeType)
+	}
+	return builder.String(), images
 }

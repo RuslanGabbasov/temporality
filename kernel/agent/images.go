@@ -117,6 +117,19 @@ func (m imageMeta) summary() string {
 		m.mime, m.width, m.height, change, m.bytes, m.sum)
 }
 
+// ImageSourceCap reports the raw-source byte cap for image payloads: the
+// conversation runtime applies it to chat attachment bodies before decoding.
+func ImageSourceCap() int { return imageSourceCap }
+
+// PrepareImageBlock turns raw image bytes into a vision block plus a one-line
+// summary for the model transcript. Exported door for the conversation
+// runtime (desktop chat attachments ride the prompt directly); the workflow
+// tools keep the private path.
+func PrepareImageBlock(data []byte) (llm.ImageBlock, string, error) {
+	block, meta, err := prepareImageBlock(data)
+	return block, meta.summary(), err
+}
+
 // prepareImageBlock turns raw image bytes into a vision block. Small PNG/
 // JPEG/WebP files pass through untouched; anything oversized is downscaled to
 // imageMaxSide on the long side and re-encoded (JPEG for photo-ish sources,
