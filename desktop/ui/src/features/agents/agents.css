@@ -385,6 +385,35 @@
   font-size: var(--text-sm);
 }
 
+.dialog-question__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.dialog-delegation {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.dialog-delegation--waiting {
+  border-left-color: var(--color-warning);
+}
+
+.dialog-delegation--failed {
+  border-left-color: var(--color-danger);
+}
+
 .composer__agent {
   flex-direction: row;
   align-items: center;

@@ -4,16 +4,21 @@
  * (§4.5) — визуализация десктопа над общей моделью ui-core.
  */
 
+import { useState } from "react";
+
 import type {
   TimelineActivityItem,
+  TimelineDelegationItem,
   TimelineQuestionItem,
   TimelineToolItem,
 } from "@temporality/ui-core";
-import { formatDuration } from "@temporality/ui-core";
+import { AGENT_STATUS_TONE, formatDuration } from "@temporality/ui-core";
 
-import { Badge, cx } from "../../design";
+import type { HITLDecisionKind } from "../../api/types";
+import { Badge, Button, cx } from "../../design";
 import type { BadgeTone } from "../../design";
 import { useLocale } from "../../i18n";
+import { decideRequest, deferRequest } from "../hitl/api";
 
 /** Группа соседних строк активности — свёрнутая история ходов и событий. */
 export function ActivityGroup({ items }: { items: TimelineActivityItem[] }) {
@@ -105,9 +110,26 @@ const QUESTION_TONES: Record<string, BadgeTone> = {
   rejected: "danger",
 };
 
-/** Карточка вопроса HITL в контексте диалога (§4.5). */
+/** Карточка вопроса HITL в контексте диалога (§4.5): ответ и решения на месте. */
 export function QuestionBlock({ item }: { item: TimelineQuestionItem }) {
   const { t } = useLocale();
+  const [comment, setComment] = useState("");
+  const [decided, setDecided] = useState(false);
+
+  const decide = (kind: HITLDecisionKind): void => {
+    setDecided(true);
+    // Сервер — источник истины: состояние карточки придёт опросом диалога
+    // (событие human.*), кнопки блокируются локально до обновления.
+    void decideRequest({
+      request_id: item.id,
+      decision: kind,
+      decided_by: "user",
+      decided_at: new Date().toISOString(),
+      comment: comment.trim() || undefined,
+    });
+    setComment("");
+  };
+
   return (
     <div className={cx("dialog-question", `dialog-question--${item.state}`)}>
       <div className="tool-call__head">
@@ -121,6 +143,69 @@ export function QuestionBlock({ item }: { item: TimelineQuestionItem }) {
           <strong>{t("agents.questionAnswer")}:</strong> {item.answer}
         </p>
       )}
+      {item.state === "pending" && (
+        <div className="dialog-question__actions">
+          <textarea
+            className="composer__input"
+            placeholder={t("hitl.commentPlaceholder")}
+            value={comment}
+            disabled={decided}
+            onChange={(e) => setComment(e.target.value)}
+          />
+          <div className="chip-row">
+            <Button size="sm" variant="primary" disabled={decided} onClick={() => decide("approve")}>
+              {t("hitl.approve")}
+            </Button>
+            <Button size="sm" variant="danger" disabled={decided} onClick={() => decide("reject")}>
+              {t("hitl.reject")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={decided}
+              onClick={() => {
+                setDecided(true);
+                void deferRequest(item.id);
+              }}
+            >
+              {t("hitl.deferAction")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const DELEGATION_TONES: Record<string, BadgeTone> = {
+  waiting: AGENT_STATUS_TONE.waiting ?? "warning",
+  answered: AGENT_STATUS_TONE.completed ?? "success",
+  failed: AGENT_STATUS_TONE.failed ?? "danger",
+};
+
+const DELEGATION_STATE_KEYS: Record<string, "agentStatus.waiting" | "hitlState.answered" | "agentStatus.failed"> = {
+  waiting: "agentStatus.waiting",
+  answered: "hitlState.answered",
+  failed: "agentStatus.failed",
+};
+
+/** Переписка с агентом-собеседником (§4.4): компактный блок обмена. */
+export function DelegationBlock({ item }: { item: TimelineDelegationItem }) {
+  const { t } = useLocale();
+  return (
+    <div className={cx("dialog-delegation", `dialog-delegation--${item.state}`)}>
+      <div className="tool-call__head">
+        <Badge tone={DELEGATION_TONES[item.state] ?? "neutral"}>
+          {t(DELEGATION_STATE_KEYS[item.state] ?? "agentStatus.waiting")}
+        </Badge>
+        <span className="tool-call__name">{item.peer}</span>
+      </div>
+      {item.lines.map((line) => (
+        <div key={line.id} className="dialog-activity-line">
+          <span className="dialog-activity-prefix">›</span>
+          <span>{line.text}</span>
+        </div>
+      ))}
     </div>
   );
 }

@@ -43,6 +43,7 @@ export interface TimelineToolItem {
 
 export interface TimelineQuestionItem {
   kind: "question";
+  /** id запроса (operation_id ask_human = id HITL-запроса) — для решений. */
   id: string;
   question: string;
   at: string;
@@ -51,11 +52,23 @@ export interface TimelineQuestionItem {
   policy?: string;
 }
 
+export interface TimelineDelegationItem {
+  kind: "delegation";
+  /** Агент-собеседник (to_agent/to_run для запроса, from_* для ответа). */
+  id: string;
+  peer: string;
+  at: string;
+  state: "waiting" | "answered" | "failed";
+  /** Форматированные строки переписки агентов по хронологии. */
+  lines: { id: string; text: string }[];
+}
+
 export type TimelineItem =
   | TimelineMessageItem
   | TimelineActivityItem
   | TimelineToolItem
-  | TimelineQuestionItem;
+  | TimelineQuestionItem
+  | TimelineDelegationItem;
 
 /** Строка протокола диалога (минимальная форма, достаточная для ленты). */
 export interface TimelineMessageLike {
@@ -84,6 +97,20 @@ const QUESTION_STATES: Record<string, QuestionState> = {
   "human.rejected": "rejected",
 };
 
+type DelegationState = "waiting" | "answered" | "failed";
+
+// Переписка агентов (§4.4 плана UX): события сотрудничества собираются
+// в компактные блоки по собеседнику. "line" — события без смены состояния.
+const DELEGATION_EVENTS: Record<string, DelegationState | "line"> = {
+  "agent.asked": "waiting",
+  "agent.answer.received": "answered",
+  "agent.replied": "answered",
+  "agent.ask_expired": "failed",
+  "agent.ask_undeliverable": "failed",
+  "agent.message.received": "line",
+  "agent.followup_started": "line",
+};
+
 /**
  * Собирает таймлайн из строк протокола. События исполнения форматируются
  * общей семантикой formatStreamEvent; события, которые честно молчат
@@ -97,6 +124,43 @@ export function buildTimeline(
   const items: TimelineItem[] = [];
   const toolIndex = new Map<string, TimelineToolItem>();
   const questionIndex = new Map<string, TimelineQuestionItem>();
+  const delegationIndex = new Map<string, TimelineDelegationItem>();
+
+  const upsertDelegation = (message: TimelineMessageLike) => {
+    const data = message.data ?? {};
+    // Собеседник: цель запроса (to_*) или отправитель ответа (from_*).
+    const peer =
+      str(data, "to_agent") ||
+      str(data, "to_run") ||
+      str(data, "from_agent") ||
+      str(data, "from_run") ||
+      str(data, "agent") ||
+      str(data, "to") ||
+      "?";
+    let item = delegationIndex.get(peer);
+    if (!item) {
+      item = {
+        kind: "delegation",
+        id: peer,
+        peer,
+        at: message.created_at,
+        state: "waiting",
+        lines: [],
+      };
+      delegationIndex.set(peer, item);
+      items.push(item);
+    }
+    const transition = DELEGATION_EVENTS[message.event ?? ""] ?? "line";
+    if (transition !== "line") {
+      item.state = transition;
+    }
+    const text = message.event
+      ? formatStreamEvent(message.event, { data }, t, locale)
+      : null;
+    if (text) {
+      item.lines.push({ id: message.id, text });
+    }
+  };
 
   const upsertTool = (message: TimelineMessageLike) => {
     const data = message.data ?? {};
@@ -145,7 +209,9 @@ export function buildTimeline(
 
   const upsertQuestion = (message: TimelineMessageLike) => {
     const data = message.data ?? {};
-    const key = str(data, "request_id") || str(data, "id") || message.id;
+    // operation_id события = id HITL-запроса (desktop_hitl.go): на нём
+    // завязаны решения карточки (decide_hitl/defer_hitl).
+    const key = str(data, "operation_id") || str(data, "request_id") || str(data, "id") || message.id;
     let item = questionIndex.get(key);
     if (!item) {
       item = {
@@ -169,6 +235,10 @@ export function buildTimeline(
   };
 
   for (const message of messages) {
+    if (message.event !== undefined && DELEGATION_EVENTS[message.event] !== undefined) {
+      upsertDelegation(message);
+      continue;
+    }
     if (message.kind === "tool") {
       upsertTool(message);
       continue;
@@ -204,7 +274,8 @@ export type TimelineNode =
   | { type: "message"; item: TimelineMessageItem }
   | { type: "activity"; items: TimelineActivityItem[] }
   | { type: "tool"; item: TimelineToolItem }
-  | { type: "question"; item: TimelineQuestionItem };
+  | { type: "question"; item: TimelineQuestionItem }
+  | { type: "delegation"; item: TimelineDelegationItem };
 
 /**
  * Группирует соседние строки активности в сворачиваемую историю: лента
@@ -229,6 +300,10 @@ export function groupTimeline(items: readonly TimelineItem[]): TimelineNode[] {
     }
     if (item.kind === "tool") {
       nodes.push({ type: "tool", item });
+      continue;
+    }
+    if (item.kind === "delegation") {
+      nodes.push({ type: "delegation", item });
       continue;
     }
     nodes.push({ type: "question", item });

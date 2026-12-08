@@ -18,6 +18,7 @@ export {
   groupTimeline,
   type QuestionState,
   type TimelineActivityItem,
+  type TimelineDelegationItem,
   type TimelineItem,
   type TimelineMessageItem,
   type TimelineMessageLike,

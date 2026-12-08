@@ -13,7 +13,7 @@ import { bytesToBase64 } from "../../api/base64";
 import { loadDialog, sendMessage } from "./api";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
 import { buildTimeline, groupTimeline } from "@temporality/ui-core";
-import { ActivityGroup, QuestionBlock, ToolCallBlock } from "./TimelineBlocks";
+import { ActivityGroup, DelegationBlock, QuestionBlock, ToolCallBlock } from "./TimelineBlocks";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import {
@@ -416,6 +416,9 @@ export function DialogWorkspace({
                 }
                 if (node.type === "question") {
                   return <QuestionBlock key={node.item.id} item={node.item} />;
+                }
+                if (node.type === "delegation") {
+                  return <DelegationBlock key={node.item.id} item={node.item} />;
                 }
                 const message = node.item.message as DialogMessage;
                 const stream = streams[threadId];

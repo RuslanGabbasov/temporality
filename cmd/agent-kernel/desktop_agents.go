@@ -60,6 +60,10 @@ var desktopDialogEventTypes = []string{
 	// HITL и лента активности — UI форматирует их общей семантикой ui-core.
 	"model.completed", "tool.started", "tool.completed", "tool.failed", "tool.blocked",
 	"human.requested", "human.answered", "human.cancelled", "human.timed_out", "human.rejected", "human.reasked",
+	// Переписка агентов (§4.4 плана UX): запросы и ответы собираются в UI
+	// в компактные блоки делегирования по собеседнику.
+	"agent.asked", "agent.answer.received", "agent.message.received", "agent.replied",
+	"agent.followup_started", "agent.ask_expired", "agent.ask_undeliverable",
 	"run.started", "run.completed", "run.failed",
 	"artifact.authored", "artifact.updated",
 }
