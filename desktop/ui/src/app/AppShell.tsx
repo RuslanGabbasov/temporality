@@ -20,7 +20,7 @@ import { InboxScreen } from "../features/inbox";
 import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
 import { WaitingForMeScreen } from "../features/hitl";
-import { ExecutionPanel } from "../features/execution";
+
 import { CockpitScreen } from "../features/cockpit";
 import { SettingsScreen } from "../features/settings";
 
@@ -56,7 +56,6 @@ export function AppShell() {
   const [route, setRoute] = useState<RouteId>("myday");
   const [quickOpen, setQuickOpen] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
-  const executionOpen = route === "execution";
 
   const connection = useConnectionStatus();
   const connectionView: ConnectionView = connection.view;
@@ -162,9 +161,6 @@ export function AppShell() {
         return <CockpitScreen />;
       case "settings":
         return <SettingsScreen />;
-      case "execution":
-        // Execution Panel — боковая поверхность; слева остаётся текущий рабочий экран.
-        return <MyDayScreen onOpenWaiting={() => setRoute("waiting")} refreshKey={dataVersion} />;
     }
   };
 
@@ -180,11 +176,6 @@ export function AppShell() {
         onOpenQuickPanel={() => setQuickOpen(true)}
       />
       <main className="app-content">{screen()}</main>
-      {executionOpen && (
-        <aside className="execution-panel">
-          <ExecutionPanel />
-        </aside>
-      )}
       <QuickPanel
         open={quickOpen}
         onClose={() => setQuickOpen(false)}

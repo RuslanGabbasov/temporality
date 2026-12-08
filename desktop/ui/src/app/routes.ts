@@ -10,7 +10,6 @@ export type RouteId =
   | "agents"
   | "waiting"
   | "cockpit"
-  | "execution"
   | "settings";
 
 export interface RouteDef {
@@ -33,6 +32,5 @@ export const ROUTES: RouteDef[] = [
   { id: "agents", titleKey: "nav.agents", kind: "main", shortcut: "⌘5" },
   { id: "waiting", titleKey: "nav.waiting", kind: "secondary" },
   { id: "cockpit", titleKey: "nav.cockpit", kind: "secondary" },
-  { id: "execution", titleKey: "nav.execution", kind: "secondary", panel: true },
   { id: "settings", titleKey: "nav.settings", kind: "secondary" },
 ];

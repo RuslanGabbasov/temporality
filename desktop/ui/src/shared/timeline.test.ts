@@ -167,6 +167,53 @@ describe("buildTimeline", () => {
     expect(question.answer).toBe("да");
   });
 
+  it("локальные вызовы несут request_id для остановки; отмена и отказ видны в блоке", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "x-1",
+          role: "system",
+          kind: "tool",
+          event: "tool.requested",
+          data: { operation_id: "req-1", request_id: "req-1", tool: "shell" },
+        }),
+        msg({
+          id: "x-2",
+          role: "system",
+          kind: "tool",
+          event: "tool.cancelled",
+          data: { operation_id: "req-1", request_id: "req-1", tool: "shell" },
+        }),
+        msg({
+          id: "x-3",
+          role: "system",
+          kind: "tool",
+          event: "tool.requested",
+          data: { operation_id: "req-2", request_id: "req-2", tool: "http" },
+        }),
+        msg({
+          id: "x-4",
+          role: "system",
+          kind: "tool",
+          event: "tool.denied",
+          data: { operation_id: "req-2", request_id: "req-2", tool: "http", reason: "policy" },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    expect(items).toHaveLength(2);
+    const cancelled = items[0]!;
+    if (cancelled.kind !== "tool") throw new Error("kind");
+    expect(cancelled.tool).toBe("shell");
+    expect(cancelled.requestId).toBe("req-1");
+    expect(cancelled.state).toBe("failed");
+    const denied = items[1]!;
+    if (denied.kind !== "tool") throw new Error("kind");
+    expect(denied.state).toBe("blocked");
+    expect(denied.error).toBe("policy");
+  });
+
   it("ключ вопроса — operation_id запроса (id для решений карточки)", () => {
     const items = buildTimeline(
       [

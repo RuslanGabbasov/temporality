@@ -37,6 +37,7 @@ import {
   settingsReducer,
   shouldNotify,
 } from "./settingsReducer";
+import { LocalEnvironment } from "./LocalEnvironment";
 import "./settings.css";
 
 const DEFAULT_SERVER_URL = "http://localhost:8090";
@@ -418,6 +419,10 @@ export function SettingsScreen() {
             label={t("settings.launchAtLogin")}
             hint={t("settings.launchHint")}
           />
+        </Card>
+
+        <Card title={t("settings.localEnvironment")} subtitle={t("settings.localEnvironmentSub")}>
+          <LocalEnvironment />
         </Card>
 
         <Card title={t("settings.privacy")} subtitle={t("settings.privacySub")}>

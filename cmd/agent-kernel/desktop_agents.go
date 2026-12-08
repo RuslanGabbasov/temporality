@@ -56,9 +56,11 @@ type desktopAgentCatalog interface {
 var desktopDialogEventTypes = []string{
 	"run.user_note", "agent.message", "agent.summary",
 	"turn.started", "turn.completed", "turn.failed",
-	// События исполнения (§4.2–4.3 плана UX): блоки инструментов, вопросы
+	// События исполнения (§4.2–§4.3 плана UX): блоки инструментов, вопросы
 	// HITL и лента активности — UI форматирует их общей семантикой ui-core.
 	"model.completed", "tool.started", "tool.completed", "tool.failed", "tool.blocked",
+	// Локальное исполнение (§5.4): вызов, остановка и отказ видны в ленте.
+	"tool.requested", "tool.cancelled", "tool.denied",
 	"human.requested", "human.answered", "human.cancelled", "human.timed_out", "human.rejected", "human.reasked",
 	// Переписка агентов (§4.4 плана UX): запросы и ответы собираются в UI
 	// в компактные блоки делегирования по собеседнику.

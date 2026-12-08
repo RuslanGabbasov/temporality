@@ -68,8 +68,12 @@ const TOOL_STATE_KEYS: Record<string, "agents.toolRunning" | "agents.toolDone" |
   blocked: "agents.toolBlocked",
 };
 
-/** Блок вызова инструмента: имя, действие, состояние, результат (§4.3). */
-export function ToolCallBlock({ item }: { item: TimelineToolItem }) {
+/** Блок вызова инструмента: имя, действие, состояние, результат (§4.3);
+ *  запущенный локальный вызов можно остановить прямо из ленты (§5.4). */
+export function ToolCallBlock({ item, onCancel }: {
+  item: TimelineToolItem;
+  onCancel?: (requestId: string) => void;
+}) {
   const { t } = useLocale();
   const durationMs =
     item.finishedAt !== undefined
@@ -83,6 +87,11 @@ export function ToolCallBlock({ item }: { item: TimelineToolItem }) {
         {item.detail && <span className="tool-call__detail">{item.detail}</span>}
         {durationMs !== undefined && Number.isFinite(durationMs) && (
           <span className="tool-call__time">{formatDuration(durationMs)}</span>
+        )}
+        {item.state === "running" && item.requestId !== undefined && onCancel !== undefined && (
+          <Button size="sm" variant="danger" onClick={() => onCancel(item.requestId!)}>
+            {t("agents.stopGeneration")}
+          </Button>
         )}
       </div>
       {(item.arguments !== undefined || item.output !== undefined || item.error !== undefined) && (

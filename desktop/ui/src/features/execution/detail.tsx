@@ -42,12 +42,13 @@ interface SessionDetailViewProps {
   entry: ExecutionEntry;
   showDetails: boolean;
   showLog: boolean;
-  busy: boolean;
+  busy?: boolean;
   actionError?: string;
   onToggleDetails: () => void;
   onToggleLog: () => void;
-  onStop: () => void;
-  onDecide: (decision: "approve" | "reject") => void;
+  /** Действия есть в рабочей поверхности; мониторинг в Settings — без них. */
+  onStop?: () => void;
+  onDecide?: (decision: "approve" | "reject") => void;
 }
 
 function StreamBlock({ lines }: { lines: StreamLine[] }) {
@@ -143,7 +144,7 @@ export function SessionDetailView({
           <p className="exec-muted">{t("exec.notRequired")}</p>
         ) : entry.human_decision ? (
           <p className="exec-muted">{t("exec.decisionLabel", { value: entry.human_decision })}</p>
-        ) : status === "awaiting_human" ? (
+        ) : status === "awaiting_human" && onDecide ? (
           <div className="exec-actions">
             <button type="button" onClick={() => onDecide("approve")} disabled={busy}>
               {t("exec.allow")}
@@ -254,9 +255,11 @@ export function SessionDetailView({
       )}
 
       <div className="exec-actions">
-        <button type="button" onClick={onStop} disabled={busy || !running}>
-          {t("exec.stop")}
-        </button>
+        {onStop && (
+          <button type="button" onClick={onStop} disabled={busy || !running}>
+            {t("exec.stop")}
+          </button>
+        )}
         <button type="button" onClick={onToggleDetails}>
           {showDetails ? t("exec.hideDetails") : t("exec.requestDetails")}
         </button>

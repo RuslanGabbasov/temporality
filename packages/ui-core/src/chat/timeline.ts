@@ -32,6 +32,8 @@ export interface TimelineToolItem {
   tool: string;
   at: string;
   state: ToolCallState;
+  /** id запроса локального исполнения — по нему блок останавливается (§5.4). */
+  requestId?: string;
   arguments?: string;
   /** Краткое описание действия из аргументов (toolArgDetail). */
   detail?: string;
@@ -173,6 +175,7 @@ export function buildTimeline(
         tool: str(data, "tool") || str(data, "name") || "tool",
         at: message.created_at,
         state: "running",
+        requestId: str(data, "request_id") || undefined,
       };
       toolIndex.set(key, item);
       items.push(item);
@@ -199,6 +202,24 @@ export function buildTimeline(
         break;
       }
       case "tool.blocked": {
+        item.state = "blocked";
+        item.error = str(data, "reason") || item.error;
+        item.finishedAt = message.created_at;
+        break;
+      }
+      case "tool.requested": {
+        // Запрос локального исполнения: блок появляется в момент вызова и
+        // дальше показывает ход выполнения (§5.4).
+        item.requestId = str(data, "request_id") || item.requestId;
+        break;
+      }
+      case "tool.cancelled": {
+        item.state = "failed";
+        item.error = str(data, "reason") || item.error;
+        item.finishedAt = message.created_at;
+        break;
+      }
+      case "tool.denied": {
         item.state = "blocked";
         item.error = str(data, "reason") || item.error;
         item.finishedAt = message.created_at;

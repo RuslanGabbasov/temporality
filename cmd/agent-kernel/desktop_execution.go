@@ -837,8 +837,10 @@ func (d *desktopAPI) bridgeConsoleOutput(rec *desktopExecRequestRec) {
 func (d *desktopAPI) emitToolEvent(ctx context.Context, userID string, payload desktopToolRequestPayload, sessionID, status, eventType string, extra map[string]any) {
 	data := map[string]any{
 		"request_id":   payload.RequestID,
+		"operation_id": payload.RequestID,
 		"node_id":      payload.NodeID,
 		"tool_id":      payload.ToolID,
+		"tool":         payload.ToolID,
 		"tool_version": payload.ToolVersion,
 		"agent_id":     payload.AgentID,
 		"session_id":   sessionID,

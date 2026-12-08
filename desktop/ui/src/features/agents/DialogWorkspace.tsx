@@ -395,6 +395,14 @@ export function DialogWorkspace({
     setStreams((prev) => ({ ...prev, [threadId]: startReveal(reply.content) }));
   }
 
+  /** Остановка локальной операции из ленты (§5.4): отмена запроса на сервере и
+   *  узле; состояние придёт событием журнала (tool.cancelled). */
+  const cancelTool = (requestId: string): void => {
+    void getDesktopClient()
+      .invoke("cancel_tool_request", { requestId, request_id: requestId })
+      .catch(() => flashNotice(t("agents.stopFailed")));
+  };
+
   return (
     <div className={cx("dialog-workspace", panelOpen && "dialog-workspace--panel")}>
       <aside className="thread-list">
@@ -480,7 +488,7 @@ export function DialogWorkspace({
                   return <ActivityGroup key={`act-${node.items[0]!.id}`} items={node.items} />;
                 }
                 if (node.type === "tool") {
-                  return <ToolCallBlock key={node.item.id} item={node.item} />;
+                  return <ToolCallBlock key={node.item.id} item={node.item} onCancel={cancelTool} />;
                 }
                 if (node.type === "question") {
                   return <QuestionBlock key={node.item.id} item={node.item} />;
