@@ -79,6 +79,10 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const [cancelArmed, setCancelArmed] = useState(false);
   const [editError, setEditError] = useState<string | undefined>();
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  // Боковые панели просмотрщика сворачиваются (§3.2): список артефактов и
+  // рейл «Содержание/Замечания» не должны сжимать документ в узкую колонку.
+  const [listOpen, setListOpen] = useState(true);
+  const [railOpen, setRailOpen] = useState(true);
   // Тело документа — корень для outline (§6.3): заголовкам проставляются
   // якоря, переходы и подсветка раздела синхронизируются с прокруткой.
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -144,8 +148,9 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const artifactComments = comments[artifact.id] ?? [];
 
   return (
-    <div className="artifacts-panel">
-      <aside className="artifact-list">
+    <div className={cx("artifacts-panel", !listOpen && "artifacts-panel--solo")}>
+      {listOpen && (
+        <aside className="artifact-list">
         <div className="thread-list__header">{t("agents.artifacts")}</div>
         {artifacts.map((item) => (
           <button
@@ -167,6 +172,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
           </button>
         ))}
       </aside>
+      )}
 
       <section className="artifact-viewer">
         <header className="artifact-viewer__header">
@@ -181,6 +187,25 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
               )}
               <Badge tone="neutral">{t("agents.createdBy", { name: artifact.created_by ?? "—" })}</Badge>
             </div>
+          </div>
+          {/* Тумблеры боковых панелей: документу нужна ширина (§3.2). */}
+          <div className="chip-row">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={listOpen}
+              onClick={() => setListOpen((open) => !open)}
+            >
+              {t("agents.artifacts")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={railOpen}
+              onClick={() => setRailOpen((open) => !open)}
+            >
+              {t("agents.outlineTitle")}
+            </Button>
           </div>
         </header>
 
@@ -200,10 +225,18 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
                 disabled={bodyText === ""}
                 onClick={() => {
                   if (!view) return;
-                  void downloadArtifact(view, bodyText).then((path) => {
-                    setSaveNotice(path !== null ? t("agents.savedShort") : t("agents.downloadFailed"));
-                    globalThis.setTimeout?.(() => setSaveNotice(null), 2000);
-                  });
+                  void downloadArtifact(view, bodyText)
+                    .then((path) => {
+                      setSaveNotice(path !== "" ? t("agents.savedShort") : t("agents.downloadFailed"));
+                    })
+                    .catch((error: unknown) => {
+                      setSaveNotice(
+                        `${t("agents.downloadFailed")}: ${error instanceof Error ? error.message : String(error)}`,
+                      );
+                    })
+                    .finally(() => {
+                      globalThis.setTimeout?.(() => setSaveNotice(null), 4000);
+                    });
                 }}
               >
                 {saveNotice ?? t("agents.download")}
@@ -311,16 +344,18 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
           ) : bodyText !== "" ? (
             <>
               <div className="artifact-viewer__body">
-                <aside className="artifact-viewer__rail">
-                  <DocumentOutline content={bodyText} rootRef={bodyRef} />
-                  <AnnotationList
-                    items={notes.items}
-                    activeId={notes.activeId}
-                    onActivate={notes.focus}
-                    onDelete={(id) => void notes.remove(id)}
-                  />
-                  {notes.error !== undefined && <p className="danger-text">{notes.error}</p>}
-                </aside>
+                {railOpen && (
+                  <aside className="artifact-viewer__rail">
+                    <DocumentOutline content={bodyText} rootRef={bodyRef} />
+                    <AnnotationList
+                      items={notes.items}
+                      activeId={notes.activeId}
+                      onActivate={notes.focus}
+                      onDelete={(id) => void notes.remove(id)}
+                    />
+                    {notes.error !== undefined && <p className="danger-text">{notes.error}</p>}
+                  </aside>
+                )}
                 <div ref={bodyRef} className="artifact-viewer__doc">
                   <ArtifactBody artifact={view} content={bodyText} onArtifactRef={onSelect} />
                 </div>

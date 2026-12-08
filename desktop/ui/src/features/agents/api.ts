@@ -197,18 +197,47 @@ export async function updateArtifact(cmd: UpdateArtifactCommand): Promise<Artifa
  * Сохранение артефакта файлом (в «Загрузки»): текст — utf-8,
  * изображения и бинарные вложения — их base64 как есть.
  */
-export async function downloadArtifact(artifact: Artifact, content: string): Promise<string | null> {
+/**
+ * Имя файла артефакта для сохранения: заголовок + корректное расширение по
+ * типу содержимого (без расширения файл «не работает» — не открывается
+ * ассоциацией и теряется в «Загрузках»).
+ */
+export function artifactFileName(artifact: Artifact): string {
+  const title = artifact.title.trim() || artifact.id;
+  if (/\.[A-Za-z0-9]{1,8}$/.test(title)) return title;
+  const { kind, mime } = previewKind(artifact.mime_type, artifact.title);
+  const ext =
+    kind === "markdown"
+      ? ".md"
+      : kind === "text"
+        ? mime.includes("json")
+          ? ".json"
+          : mime.includes("yaml")
+            ? ".yaml"
+            : ".txt"
+        : kind === "image"
+          ? mime.includes("jpeg")
+            ? ".jpg"
+            : mime.includes("webp")
+              ? ".webp"
+              : ".png"
+          : ".bin";
+  return title + ext;
+}
+
+/**
+ * Сохранение артефакта в «Загрузки». Ошибка не проглатывается: причина
+ * возвращается вызывающему и показывается пользователю (§6.5).
+ */
+export async function downloadArtifact(artifact: Artifact, content: string): Promise<string> {
   const { kind } = previewKind(artifact.mime_type, artifact.title);
   const data = kind === "markdown" || kind === "text" ? utf8ToBase64(content) : content;
-  try {
-    return await getDesktopClient().invoke<string>("save_artifact_file", {
-      name: artifact.title,
-      data_base64: data,
-      dataBase64: data,
-    });
-  } catch {
-    return null;
-  }
+  const path = await getDesktopClient().invoke<string>("save_artifact_file", {
+    name: artifactFileName(artifact),
+    data_base64: data,
+    dataBase64: data,
+  });
+  return path ?? "";
 }
 
 /**

@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Artifact } from "../../api/types";
-import { versionContent } from "./api";
+import { artifactFileName, versionContent } from "./api";
 
 function artifact(overrides: Partial<Artifact> = {}): Artifact {
   return {
@@ -47,5 +47,14 @@ describe("versionContent", () => {
   it("falls back to the summary when no body is available", () => {
     expect(versionContent(artifact(), "v1")).toBe("сводка первой");
     expect(versionContent(artifact({ versions: [] }), "v3")).toBe("");
+  });
+});
+
+describe("artifactFileName", () => {
+  it("добавляет расширение по типу содержимого и сохраняет явное", () => {
+    expect(artifactFileName(artifact({ title: "Смета", mime_type: "text/markdown" }))).toBe("Смета.md");
+    expect(artifactFileName(artifact({ title: "Лог", mime_type: "text/plain" }))).toBe("Лог.txt");
+    expect(artifactFileName(artifact({ title: "Отчёт.md" }))).toBe("Отчёт.md");
+    expect(artifactFileName(artifact({ title: "", id: "art-7" }))).toBe("art-7.md");
   });
 });

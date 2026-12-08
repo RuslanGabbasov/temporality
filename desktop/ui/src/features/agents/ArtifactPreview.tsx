@@ -103,8 +103,14 @@ export function ArtifactPreview({ artifact, onClose, onReview, onOpenArtifact }:
 
   const download = async () => {
     if (full === null || content === undefined) return;
-    const path = await downloadArtifact(full, content);
-    setSaveStatus(path !== null ? t("agents.downloadSaved", { path }) : t("agents.downloadFailed"));
+    try {
+      const path = await downloadArtifact(full, content);
+      setSaveStatus(path !== "" ? t("agents.downloadSaved", { path }) : t("agents.downloadFailed"));
+    } catch (error) {
+      setSaveStatus(
+        `${t("agents.downloadFailed")}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   };
 
   return (
