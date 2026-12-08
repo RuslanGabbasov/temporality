@@ -187,6 +187,7 @@ export function AgentsScreen() {
         artifact={previewArtifact}
         onClose={() => setPreviewArtifactId(undefined)}
         onReview={handleReview}
+        onOpenArtifact={openArtifact}
       />
     </div>
   );

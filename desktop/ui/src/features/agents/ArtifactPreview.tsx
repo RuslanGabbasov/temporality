@@ -4,11 +4,11 @@
  * согласование остаётся в ArtifactsPanel, здесь — только просмотр и копирование.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Artifact, ArtifactReviewCommand } from "../../api/types";
 import { Badge, Button, EmptyState, Input, Modal, Spinner, formatTime } from "../../design";
-import { ArtifactBody, KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "../../shared";
+import { ArtifactBody, DocumentOutline, KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "../../shared";
 import { downloadArtifact, loadArtifact } from "./api";
 import { useLocale } from "../../i18n";
 
@@ -67,11 +67,14 @@ export interface ArtifactPreviewProps {
   onClose: () => void;
   /** Решение по текущей версии (согласование есть и в ArtifactsPanel). */
   onReview?: (artifact: Artifact, action: ArtifactReviewCommand["action"], comment: string) => void;
+  /** Ссылка `artifact:<id>` внутри документа — открыть связанный артефакт (§6.2). */
+  onOpenArtifact?: (id: string) => void;
 }
 
-export function ArtifactPreview({ artifact, onClose, onReview }: ArtifactPreviewProps) {
+export function ArtifactPreview({ artifact, onClose, onReview, onOpenArtifact }: ArtifactPreviewProps) {
   const { t } = useLocale();
   const { artifact: full, loading } = useFullArtifact(artifact);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [reviewComment, setReviewComment] = useState("");
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
@@ -135,7 +138,12 @@ export function ArtifactPreview({ artifact, onClose, onReview }: ArtifactPreview
           {loading ? (
             <Spinner label={t("agents.loading")} />
           ) : content ? (
-            <ArtifactBody artifact={full} content={content} />
+            <div className="artifact-viewer__body">
+              <DocumentOutline content={content} rootRef={bodyRef} />
+              <div ref={bodyRef} className="artifact-viewer__doc">
+                <ArtifactBody artifact={full} content={content} onArtifactRef={onOpenArtifact} />
+              </div>
+            </div>
           ) : (
             <EmptyState compact title={t("agents.previewEmpty")} />
           )}

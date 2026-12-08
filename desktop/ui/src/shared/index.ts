@@ -22,6 +22,7 @@ export { AgentTaskRow } from "./AgentTaskRow";
 export type { AgentTaskRowProps } from "./AgentTaskRow";
 export { ArtifactBody, previewKind } from "./ArtifactBody";
 export type { PreviewKind } from "./ArtifactBody";
+export { DocumentOutline } from "./DocumentOutline";
 export { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
 export { splitDialog } from "./dialogActivity";
 export type { DialogActivityItem } from "./dialogActivity";

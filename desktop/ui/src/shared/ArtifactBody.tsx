@@ -12,7 +12,16 @@ import { previewKind } from "@temporality/ui-core";
 export { previewKind, type PreviewKind } from "@temporality/ui-core";
 import { useLocale } from "../i18n";
 
-export function ArtifactBody({ artifact, content }: { artifact: Artifact; content: string }) {
+export function ArtifactBody({
+  artifact,
+  content,
+  onArtifactRef,
+}: {
+  artifact: Artifact;
+  content: string;
+  /** Ссылка `artifact:<id>` в документе — открыть связанный артефакт (§6.2). */
+  onArtifactRef?: (artifactId: string) => void;
+}) {
   const { t } = useLocale();
   const { kind, mime } = previewKind(artifact.mime_type, artifact.title);
   if (content === "") {
@@ -29,7 +38,7 @@ export function ArtifactBody({ artifact, content }: { artifact: Artifact; conten
     return <p className="muted">{t("agents.previewBinary")}</p>;
   }
   if (kind === "markdown") {
-    return <Markdown content={content} />;
+    return <Markdown content={content} onArtifactRef={onArtifactRef} />;
   }
   return (
     <pre

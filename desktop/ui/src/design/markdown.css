@@ -161,3 +161,13 @@
 .hljs-strong {
   font-weight: var(--weight-semibold);
 }
+
+/* Mermaid-диаграммы (§6.2): SVG вписан в ширину документа. */
+.mermaid-diagram {
+  overflow-x: auto;
+}
+
+.mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+}

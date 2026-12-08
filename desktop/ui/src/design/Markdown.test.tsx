@@ -44,4 +44,22 @@ describe("Markdown", () => {
     expect(text).toContain("Отвечаю");
     expect(text).toContain("const partial = tr");
   });
+
+  it("renders mermaid blocks as diagram slots, not code", () => {
+    const html = render("До\n\n```mermaid\ngraph TD; A-->B\n```\n\nПосле");
+    expect(html).not.toContain("graph TD"); // исходник не показывается как код
+    expect(html).toContain("muted"); // слот диаграммы (рендер — эффект, в SSR пустой)
+  });
+
+  it("keeps artifact: links in-app and anchors for in-document jumps", () => {
+    const html = render("См. [спецификацию](artifact:art-1) и [установку](#setup).");
+    expect(html).toContain('href="artifact:art-1"');
+    expect(html).toContain('href="#setup"');
+    expect(html).not.toContain('href="artifact:art-1" target="_blank"');
+  });
+
+  it("separates a blockquote from a following table so the table renders", () => {
+    const html = render("> цитата\n| A |\n|---|\n| 1 |");
+    expect(html).toContain("<table>");
+  });
 });

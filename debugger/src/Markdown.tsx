@@ -3,6 +3,10 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
 import MermaidDiagram from './MermaidDiagram'
+import { isInternalHref, normalizeBlockquoteTable, parseArtifactRef, splitMermaidSegments } from '@temporality/ui-core'
+// Общая логика документов живёт в @temporality/ui-core; реэкспорт держит
+// прежние имена модуля для потребителей и тестов.
+export { normalizeBlockquoteTable, splitMermaidSegments }
 import { IN_APP_STORAGE_PATH, resolveImageSource, useResolvedImage } from './imageResolution'
 import { workspaceFileExists, type FileExistence } from './fileExistence'
 
@@ -24,24 +28,7 @@ const MARKDOWN_LINK_SEGMENT_RE = /(!\[[^\]]*\]\([^)]*\)|\[[^\]]*\]\([^)]*\))/g
 // span loses its ticks around the link). Spans without a path stay verbatim.
 const INLINE_CODE_SEGMENT_RE = /(`[^`\n]+`)/g
 
-// ```mermaid fenced blocks render as diagrams, not as code — agents emit
-// them in artifacts and answers (ER charts, sequences, state machines).
-const MERMAID_SEGMENT_RE = /```mermaid\n([\s\S]*?)```/g
 
-/** Split content into mermaid chart bodies and the markdown between them.
- *  Pure, exported for tests. */
-export function splitMermaidSegments(content: string): Array<{ kind: 'markdown'; text: string } | { kind: 'mermaid'; chart: string }> {
-  const segments: Array<{ kind: 'markdown'; text: string } | { kind: 'mermaid'; chart: string }> = []
-  let cursor = 0
-  for (const match of content.matchAll(MERMAID_SEGMENT_RE)) {
-    const start = match.index ?? 0
-    if (start > cursor) segments.push({ kind: 'markdown', text: content.slice(cursor, start) })
-    segments.push({ kind: 'mermaid', chart: match[1] })
-    cursor = start + match[0].length
-  }
-  if (cursor < content.length) segments.push({ kind: 'markdown', text: content.slice(cursor) })
-  return segments
-}
 
 // A workspace path referenced in prose. Three shapes: the sandbox-absolute
 // form agents write ("/workspace/out/report.md", "workspace/inbox/file.zip"),
@@ -147,44 +134,17 @@ function pathFromFilesUrl(href: string): string | null {
   }
 }
 
-// In-document links: «See [Setup](#setup)» — handled by the reader surface
-// (the artifacts page scrolls to the section), never a new tab.
-function isInternalHref(href: string | undefined): boolean {
-  return !!href && href.startsWith('#')
-}
+
 
 // Cross-artifact links: [Runbook](artifact:a1). The artifacts page opens the
 // referenced document in place; react-markdown's default URL transform
 // strips unknown schemes, so the artifact: scheme is allow-listed here.
 export function artifactUrlTransform(url: string): string {
-  if (/^artifact:(?:\/\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?$/.test(url)) return url
+  if (parseArtifactRef(url) !== null) return url
   return defaultUrlTransform(url)
 }
 
-// A blockquote line immediately followed by a table line (no blank line
-// between) makes CommonMark fold the WHOLE table into the quote as lazy
-// continuation — agents emit this shape now and then and the table renders as
-// one giant quoted paragraph (artifact ref-ui-ux-guidelines-web-p1). The fix
-// is one blank line after the quote; pure, exported for tests.
-export function normalizeBlockquoteTable(content: string): string {
-  const lines = content.split('\n')
-  const out: string[] = []
-  let inCode = false
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (/^\s*(```|~~~)/.test(line)) inCode = !inCode
-    out.push(line)
-    if (inCode) continue
-    const isQuote = /^\s*>\s?\S/.test(line)
-    const next = lines[i + 1]
-    const nextIsTable = next !== undefined && /^\s*\|/.test(next)
-    const nextNotBlank = next !== undefined && next.trim() !== ''
-    if (isQuote && nextNotBlank && nextIsTable) {
-      out.push('')
-    }
-  }
-  return out.join('\n')
-}
+
 
 // Memoized: the chat re-renders on every token delta, stream line and the
 // 1Hz metrics ticker — without memo, EVERY bubble's markdown re-parses on

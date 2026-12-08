@@ -511,7 +511,10 @@ export function DialogWorkspace({
                       {message.role === "user" ? (
                         <span className="message__plain">{message.content}</span>
                       ) : (
-                        <Markdown content={streaming ? stream!.shown : message.content} />
+                        <Markdown
+                          content={streaming ? stream!.shown : message.content}
+                          onArtifactRef={onOpenArtifact}
+                        />
                       )}
                       {streaming && <span className="cursor" />}
                     </div>

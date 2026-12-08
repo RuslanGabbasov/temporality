@@ -119,3 +119,45 @@
   background: var(--color-accent);
   transition: width var(--transition-fast);
 }
+
+/* Outline документа (§6.3): навигация по структуре рядом с текстом. */
+.doc-outline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 0 0 clamp(160px, 22%, 240px);
+  position: sticky;
+  top: 0;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.doc-outline--collapsed {
+  flex-basis: auto;
+}
+
+.doc-outline__title,
+.doc-outline__item {
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.doc-outline__title {
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
+}
+
+.doc-outline__item:hover {
+  background: var(--color-surface-2);
+}
+
+.doc-outline__item--active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}

@@ -3,7 +3,7 @@
  * согласование / отклонение / возврат на доработку, связи с задачами и workspace.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Select, Spinner, cx, formatTime } from "../../design";
@@ -12,6 +12,7 @@ import { downloadArtifact, versionContent } from "./api";
 import { useFullArtifact } from "./ArtifactPreview";
 import {
   ArtifactBody,
+  DocumentOutline,
   KIND_TITLES,
   REVIEW_TITLES,
   REVIEW_TONES,
@@ -67,6 +68,9 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const [draftText, setDraftText] = useState("");
   const [editError, setEditError] = useState<string | undefined>();
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  // Тело документа — корень для outline (§6.3): заголовкам проставляются
+  // якоря, переходы и подсветка раздела синхронизируются с прокруткой.
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
   const artifact = artifacts.find((a) => a.id === selectedId) ?? artifacts[0];
   const { artifact: loaded, loading: contentLoading } = useFullArtifact(artifact);
@@ -232,7 +236,12 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
           ) : contentLoading ? (
             <Spinner label={t("agents.loading")} />
           ) : bodyText !== "" ? (
-            <ArtifactBody artifact={view} content={bodyText} />
+            <div className="artifact-viewer__body">
+              <DocumentOutline content={bodyText} rootRef={bodyRef} />
+              <div ref={bodyRef} className="artifact-viewer__doc">
+                <ArtifactBody artifact={view} content={bodyText} onArtifactRef={onSelect} />
+              </div>
+            </div>
           ) : (
             <EmptyState compact title={t("agents.previewEmpty")} />
           )}

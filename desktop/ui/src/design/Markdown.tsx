@@ -1,38 +1,130 @@
-import { isValidElement, memo, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import { isValidElement, memo, useRef, type ReactNode } from "react";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
+import {
+  isInternalHref,
+  normalizeBlockquoteTable,
+  parseArtifactRef,
+  splitMermaidSegments,
+} from "@temporality/ui-core";
 import { cx } from "./cx";
 import { highlightCode, languageFromClassName } from "./highlight";
+import { MermaidDiagram } from "./MermaidDiagram";
 import "./markdown.css";
 
 export interface MarkdownProps {
   content: string;
   className?: string;
+  /** Ссылка на другой артефакт (`artifact:<id>`) — открыть его в приложении. */
+  onArtifactRef?: (artifactId: string) => void;
 }
 
 /**
  * Рендер markdown-контента (ответы агентов, артефакты) — тот же стек, что и в
  * вебе: react-markdown + GFM (таблицы, списки задач) + переносы строк как в
- * чатах. Ссылки открываются во внешнем браузере; javascript: URL отбрасываются
- * встроенной защитой react-markdown.
+ * чатах. ```mermaid блоки рисуются диаграммами; ссылки `artifact:<id>`
+ * открывают связанный артефакт в приложении (§6.2/§6.7), якорные `#раздел` —
+ * прокручивают к разделу. Внешние ссылки открываются в браузере; javascript:
+ * URL отбрасываются встроенной защитой react-markdown.
  */
-export const Markdown = memo(function Markdown({ content, className }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ content, className, onArtifactRef }: MarkdownProps) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const normalized = normalizeBlockquoteTable(content);
+  const segments = normalized.includes("```mermaid") ? splitMermaidSegments(normalized) : null;
   return (
-    <div className={cx("markdown", className)}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
-        components={{
-          a: (props) => <a {...omitNode(props)} target="_blank" rel="noreferrer" />,
-          pre: (props) => <HighlightedPre {...omitNode(props)} />,
-        }}
-      >
-        {content}
-      </ReactMarkdown>
+    <div className={cx("markdown", className)} ref={rootRef}>
+      {segments === null ? (
+        <MarkdownSegment content={normalized} onArtifactRef={onArtifactRef} rootRef={rootRef} />
+      ) : (
+        segments.map((segment, index) =>
+          segment.kind === "mermaid" ? (
+            <MermaidDiagram key={`m${index}`} chart={segment.chart} />
+          ) : (
+            <MarkdownSegment
+              key={`t${index}`}
+              content={segment.text}
+              onArtifactRef={onArtifactRef}
+              rootRef={rootRef}
+            />
+          ),
+        )
+      )}
     </div>
   );
 });
+
+interface SegmentProps {
+  content: string;
+  onArtifactRef?: (artifactId: string) => void;
+  rootRef: React.RefObject<HTMLDivElement | null>;
+}
+
+function MarkdownSegment({ content, onArtifactRef, rootRef }: SegmentProps) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, remarkBreaks]}
+      urlTransform={(url) => (parseArtifactRef(url) !== null ? url : defaultUrlTransform(url))}
+      components={{
+        a: (props) => {
+          const { href, children, ...rest } = omitNode(props) as {
+            href?: string;
+            children?: ReactNode;
+          } & Record<string, unknown>;
+          const artifactId = parseArtifactRef(href);
+          if (artifactId !== null) {
+            return (
+              <a
+                href={href}
+                {...rest}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onArtifactRef?.(artifactId);
+                }}
+              >
+                {children}
+              </a>
+            );
+          }
+          if (isInternalHref(href)) {
+            return (
+              <a
+                href={href}
+                {...rest}
+                onClick={(event) => {
+                  event.preventDefault();
+                  scrollToHeading(rootRef.current, (href ?? "").slice(1));
+                }}
+              >
+                {children}
+              </a>
+            );
+          }
+          return (
+            <a href={href} target="_blank" rel="noreferrer" {...rest}>
+              {children}
+            </a>
+          );
+        },
+        pre: (props) => <HighlightedPre {...omitNode(props)} />,
+      }}
+    >
+      {content}
+    </ReactMarkdown>
+  );
+}
+
+/** Внутридокументальный переход: заголовкам якоря проставляет DocumentOutline. */
+function scrollToHeading(root: HTMLDivElement | null, id: string): void {
+  if (root === null || id === "") return;
+  for (const el of Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
+    if ((el as HTMLElement).id === id) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+  }
+}
 
 /** Блок кода с подсветкой синтаксиса (P1 просмотрщик). */
 function HighlightedPre({ children, ...rest }: { children?: ReactNode }) {

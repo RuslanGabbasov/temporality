@@ -29,6 +29,21 @@ export {
 } from "./chat/timeline";
 export { previewKind, type PreviewKind } from "./artifact";
 export {
+  isInternalHref,
+  normalizeBlockquoteTable,
+  parseArtifactRef,
+  parseOutline,
+  resolveHeadingEls,
+  splitMermaidSegments,
+  type MarkdownSegment,
+  type OutlineHeading,
+} from "./document";
+export {
+  normalizeErDiagram,
+  readableOnFill,
+  repairFlowchartIds,
+} from "./mermaid";
+export {
   DIALOG_KIND_TURN,
   DIALOG_KIND_TURN_FAILED,
   splitDialog,
