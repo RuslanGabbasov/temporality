@@ -136,6 +136,9 @@ pub fn run() {
         ])
         .setup(|app| {
             tray::init(app)?;
+            // Узел сам подхватывает запросы локального исполнения (§5.2):
+            // агенту не нужен ручной переход в Execution Panel.
+            commands::execution::spawn_auto_executor(app.handle().clone());
             notifications::init(app)?;
             // Авто-вход: настройки + токен из Secure Storage, канал событий.
             tauri::async_runtime::spawn(commands::server::bootstrap_autologin(app.handle().clone()));

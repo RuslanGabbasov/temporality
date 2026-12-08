@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use desktop_core::serverapi::ServerApiClient;
 use desktop_core::state::{QueuedMutation, StateSync};
@@ -69,26 +69,95 @@ pub async fn execute_tool_request(
         Some("reject") => Some(HumanDecision::reject("desktop-user")),
         _ => None,
     };
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<ExecutionStreamChunk>(512);
-    let runtime_for_result = Arc::clone(&runtime);
+    let (tx, rx) = tokio::sync::mpsc::channel::<ExecutionStreamChunk>(512);
     let session = runtime
         .begin_execution(request.clone(), human, tx)
         .map_err(|e| e.to_string())?;
-    let api = server::api(&state);
+    watch_execution(&app, &state, request.request_id.as_str().to_string(), rx);
+    Ok(session)
+}
+
+/// Наблюдение за исполнением: поток в UI, терминальный результат — на сервер;
+/// запрос, требующий решения человека (§5.2 шаг 5), уходит в awaiting_human —
+/// сервер поднимает карточку разрешения в диалоге.
+fn watch_execution(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    request_id: String,
+    mut rx: tokio::sync::mpsc::Receiver<ExecutionStreamChunk>,
+) {
+    let runtime = Arc::clone(&state.runtime);
+    let api = server::api(state);
     let state_sync = Arc::clone(&state.core.state_sync);
-    let request_id = request.request_id.as_str().to_string();
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(chunk) = rx.recv().await {
             let message = ServerMessage::ExecutionStream(chunk);
             let _ = app.emit(SERVER_MESSAGE_EVENT, serde_json::json!({ "message": message }));
         }
-        let finished = runtime_for_result
+        let finished = runtime
             .sessions()
             .into_iter()
             .find(|session| session.request_id.as_str() == request_id);
+        if matches!(finished.as_ref().map(|s| s.status), Some(ToolRequestStatus::AwaitingHuman)) {
+            if let Some(api) = api {
+                let body = serde_json::json!({ "stream": "status", "chunk": "awaiting_human" });
+                if let Err(error) = api.stream_tool_request(&request_id, &body).await {
+                    tracing::warn!("awaiting_human status report failed: {error}");
+                }
+            }
+            return;
+        }
         submit_result(api, state_sync, request_id, finished);
     });
-    Ok(session)
+}
+
+/// Автоисполнение запросов локального узла (§5.2 плана UX): узел сам
+/// подхватывает запросы в статусе authorized — агенту не нужен ручной
+/// переход в Execution Panel. Запрос после approve пользователя
+/// возвращается в authorized и выполняется повторно с решением.
+pub fn spawn_auto_executor(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut attempted: std::collections::HashSet<String> = std::collections::HashSet::new();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let state = app.state::<AppState>();
+            let Some(api) = server::api(&state) else { continue };
+            let node_id = state.runtime.node().id.as_str().to_string();
+            let views = match api.list_tool_request_views().await {
+                Ok(views) => views,
+                Err(error) => {
+                    if error.is_recoverable() {
+                        server::mark_unavailable(&state, &error);
+                    }
+                    continue;
+                }
+            };
+            for view in views {
+                if view.request.node_id.as_str() != node_id {
+                    continue;
+                }
+                let request_id = view.request.request_id.as_str().to_string();
+                match view.status.as_str() {
+                    "authorized" => {
+                        // Повторный запуск после approve несёт решение человека.
+                        let approved = attempted.contains(&request_id);
+                        attempted.insert(request_id.clone());
+                        let human = approved.then(|| HumanDecision::approve("desktop-user"));
+                        let runtime = Arc::clone(&state.runtime);
+                        let (tx, rx) = tokio::sync::mpsc::channel::<ExecutionStreamChunk>(512);
+                        if runtime.begin_execution(view.request.clone(), human, tx).is_ok() {
+                            watch_execution(&app, &state, request_id, rx);
+                        }
+                    }
+                    "awaiting_human" | "running" | "pending" => {}
+                    _ => {
+                        attempted.remove(&request_id);
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// Отправка результата инструмента на сервер; offline — в очередь (§16.3).
@@ -109,7 +178,9 @@ fn submit_result(
         // Сервер принимает только терминальные статусы результата: completed | failed.
         let status = match finished.map(|session| session.status) {
             Some(ToolRequestStatus::Completed) => ToolRequestStatus::Completed,
-            Some(ToolRequestStatus::Failed) | Some(ToolRequestStatus::Cancelled) => ToolRequestStatus::Failed,
+            Some(ToolRequestStatus::Failed)
+            | Some(ToolRequestStatus::Cancelled)
+            | Some(ToolRequestStatus::Denied) => ToolRequestStatus::Failed,
             _ => ToolRequestStatus::Completed,
         };
         let cmd = SubmitToolResultCommand {

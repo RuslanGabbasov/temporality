@@ -1225,6 +1225,13 @@ impl ServerApiClient {
             .await
     }
 
+    /// `GET /v1/desktop/tool-requests` со статусом — очередь автоисполнения
+    /// узла (§5.2 плана UX): канонический запрос + его серверный статус.
+    pub async fn list_tool_request_views(&self) -> Result<Vec<ToolRequestView>, ServerApiError> {
+        self.list_retry("/v1/desktop/tool-requests", &["tool_requests", "requests"])
+            .await
+    }
+
     /// `POST /v1/desktop/tool-requests/{id}/result` — тело: «голый» ToolResult.
     pub async fn submit_tool_result(
         &self,
@@ -1440,6 +1447,15 @@ fn route_mutation(operation: &str, payload: &Value) -> Option<(String, String)> 
 
 fn to_value<T: Serialize>(value: &T) -> Result<Value, ServerApiError> {
     serde_json::to_value(value).map_err(|error| ServerApiError::Protocol(error.to_string()))
+}
+
+/// Строка очереди запросов локального исполнения: канонический запрос и его
+/// серверный статус (authorized / awaiting_human / running / терминальные).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ToolRequestView {
+    #[serde(flatten)]
+    pub request: protocol::ToolRequest,
+    pub status: String,
 }
 
 /// Сущность из ответа: обёртка `{ "<key>": {...} }` или «голый» JSON сущности.

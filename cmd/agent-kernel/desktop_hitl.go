@@ -207,10 +207,15 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 		return
 	}
 
+	// Решение по запросу локального исполнения (§5.2 шаг 5 плана UX): approve
+	// возвращает запрос узлу (повторный запуск с решением), отказ закрывает
+	// его. Workflow тут нет — RunID несёт Tool Request, сигнал рана неприменим.
+	localExecApproval := d.closeLocalExecApproval(req.Context(), row, decision.Decision)
+
 	// approve/reject прокидываются в Temporal-workflow рана (main.go:1436),
 	// когда хук подключён. Хук идёт до закрытия строки, чтобы сбой сигнала не
 	// оставил закрытый запрос без возобновления рана (409 → повтор позже).
-	if d.approvalHook != nil && (decision.Decision == "approve" || decision.Decision == "reject") {
+	if !localExecApproval && d.approvalHook != nil && (decision.Decision == "approve" || decision.Decision == "reject") {
 		approved := decision.Decision == "approve"
 		if err := d.approvalHook(req.Context(), row.RunID, row.ID, approved, nil, desktopHitlDecisionReason(decision), userID); err != nil {
 			writeError(w, http.StatusConflict, err)

@@ -380,6 +380,89 @@ type desktopExecSub struct {
 	ch        chan desktopExecFrame
 }
 
+// requestHumanApproval — запрос разрешения пользователя в контексте диалога
+// (§5.2 шаг 5 плана UX): карточка HITL в ленте диалога; её решение
+// переворачивает Tool Request (closeLocalExecApproval). Корреляция —
+// row.RunID несёт id запроса исполнения.
+func (d *desktopAPI) requestHumanApproval(ctx context.Context, rec *desktopExecRequestRec) {
+	requestID := rec.payload.RequestID
+	hreqID := "hreq-" + requestID
+	creator, ok := d.store.(interface {
+		CreateHumanRequest(ctx context.Context, r *workspace.HumanRequest) error
+	})
+	if !ok {
+		d.log.Warn("local exec human request unavailable: store cannot create human requests", "request", requestID)
+		return
+	}
+	question := "Разрешить локальный инструмент «" + rec.payload.ToolID + "» на вашей машине?"
+	row := &workspace.HumanRequest{
+		ID:        hreqID,
+		RunID:     requestID,
+		ProjectID: rec.payload.Project,
+		AgentID:   rec.payload.AgentID,
+		Question:  question,
+		Context:   desktopExecArgsSummary(rec.payload.Arguments),
+		Options:   []string{"approve", "reject"},
+		Status:    workspace.HumanStatusPending,
+	}
+	if err := creator.CreateHumanRequest(ctx, row); err != nil {
+		d.log.Warn("local exec human request create", "request", requestID, "error", err)
+		return
+	}
+	d.emitDesktopEvent(ctx, rec.userID, "human.requested", hreqID, map[string]any{
+		"question":     question,
+		"context":      row.Context,
+		"operation_id": hreqID,
+	})
+}
+
+// desktopExecArgsSummary — краткая сводка аргументов для карточки запроса.
+func desktopExecArgsSummary(args map[string]any) string {
+	parts := make([]string, 0, len(args))
+	for key, value := range args {
+		text := strings.TrimSpace(fmt.Sprint(value))
+		if len(text) > 60 {
+			text = text[:60] + "…"
+		}
+		parts = append(parts, key+"="+text)
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "; ")
+}
+
+// closeLocalExecApproval — решение пользователя по запросу локального
+// исполнения (§5.2 шаг 5): approve возвращает запрос в очередь узла
+// (повторный запуск с решением), прочие решения закрывают его как denied.
+// false — строка не относится к локальному исполнению.
+func (d *desktopAPI) closeLocalExecApproval(ctx context.Context, row workspace.HumanRequest, decision string) bool {
+	rec, found, err := d.desktopExecRequest(ctx, row.RunID)
+	if err != nil || !found || rec.status != desktopExecStatusAwaiting {
+		return false
+	}
+	target := desktopExecStatusDenied
+	var finished *time.Time
+	if decision == "approve" {
+		target = desktopExecStatusAuthorized
+	} else {
+		now := time.Now().UTC()
+		finished = &now
+	}
+	updated, err := d.desktopRuntime().UpdateToolRequestStatus(ctx, row.RunID, target, finished, nil)
+	if err != nil || !updated {
+		return false
+	}
+	rec.status = target
+	d.nodes.cacheRec(rec)
+	d.nodes.broadcastExec(desktopExecFrame{
+		ToolRequestID: rec.payload.RequestID,
+		SessionID:     rec.sessionID,
+		Stream:        "status",
+		Chunk:         target,
+		Terminal:      target == desktopExecStatusDenied,
+	}, rec.userID)
+	return true
+}
+
 // ---------------------------------------------------------------------------
 // Payload hash: точный Go-порт ToolRequest::compute_payload_hash
 // ---------------------------------------------------------------------------
@@ -1251,7 +1334,18 @@ func (d *desktopAPI) handleToolRequestStream(gate *controlplane.Gate) http.Handl
 		}
 		if in.Stream == "status" {
 			word := strings.TrimSpace(in.Chunk)
-			if word == desktopExecStatusRunning && (rec.status == desktopExecStatusAuthorized || rec.status == desktopExecStatusAwaiting) {
+			if word == desktopExecStatusAwaiting && rec.status == desktopExecStatusAuthorized {
+				// Политика узла требует решения человека (§5.2 шаг 5): запрос
+				// разрешения уходит в контекст диалога (карточка HITL в ленте).
+				updated, err := d.desktopRuntime().UpdateToolRequestStatus(req.Context(), id,
+					desktopExecStatusAwaiting, nil, nil)
+				if err == nil && updated {
+					rec.status = desktopExecStatusAwaiting
+					d.nodes.cacheRec(rec)
+					d.requestHumanApproval(req.Context(), rec)
+				}
+				statusEvent = "status"
+			} else if word == desktopExecStatusRunning && (rec.status == desktopExecStatusAuthorized || rec.status == desktopExecStatusAwaiting) {
 				now := time.Now().UTC()
 				updated, err := d.desktopRuntime().UpdateToolRequestStatus(req.Context(), id,
 					desktopExecStatusRunning, nil, nil)

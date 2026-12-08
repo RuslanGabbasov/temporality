@@ -138,6 +138,39 @@ func TestLocalExecRequiresANode(t *testing.T) {
 	require.Nil(t, buildLocalExecTools(&fakeLocalExecStore{}, "alice", ""))
 }
 
+func TestLocalExecApprovalFlipsTheRequest(t *testing.T) {
+	store := newDesktopTestStore()
+	server := newDesktopTestServer(t, store, "")
+	d := server.api
+	rt := d.desktopRuntime()
+	row := workspace.DesktopToolRequest{RequestID: "req-x", UserID: "alice", Status: desktopExecStatusAuthorized}
+	inserted, err := rt.InsertToolRequest(context.Background(), row)
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	// Строка без awaiting_human — не запрос разрешения локального исполнения.
+	require.False(t, d.closeLocalExecApproval(context.Background(), workspace.HumanRequest{RunID: "req-x"}, "approve"))
+
+	// approve возвращает запрос в очередь узла (повторный запуск с решением).
+	_, err = rt.UpdateToolRequestStatus(context.Background(), "req-x", desktopExecStatusAwaiting, nil, nil)
+	require.NoError(t, err)
+	require.True(t, d.closeLocalExecApproval(context.Background(), workspace.HumanRequest{RunID: "req-x"}, "approve"))
+	got, err := rt.GetToolRequest(context.Background(), "req-x")
+	require.NoError(t, err)
+	require.Equal(t, desktopExecStatusAuthorized, got.Status)
+
+	// Отказ закрывает запрос терминально — узел его не выполнит.
+	_, err = rt.UpdateToolRequestStatus(context.Background(), "req-x", desktopExecStatusAwaiting, nil, nil)
+	require.NoError(t, err)
+	require.True(t, d.closeLocalExecApproval(context.Background(), workspace.HumanRequest{RunID: "req-x"}, "reject"))
+	got, err = rt.GetToolRequest(context.Background(), "req-x")
+	require.NoError(t, err)
+	require.Equal(t, desktopExecStatusDenied, got.Status)
+
+	// Неизвестный RunID — обычный HITL, не локальное исполнение.
+	require.False(t, d.closeLocalExecApproval(context.Background(), workspace.HumanRequest{RunID: "nope"}, "approve"))
+}
+
 func TestLocalExecToolsMapToRuntimeContracts(t *testing.T) {
 	tools := buildLocalExecTools(localExecFixture(), "alice", "proj-1")
 	require.Len(t, tools, len(localExecToolSpecs))
