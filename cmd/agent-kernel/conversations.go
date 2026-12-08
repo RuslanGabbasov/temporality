@@ -1239,8 +1239,16 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 			}
 		}
 		turnTools = buildConversationAssistantTools(activities, store, conversation, projectID, origin, conversationLaunchRegistry.Load())
+		// Локальные инструменты (§5 плана UX) — только когда у владельца
+		// есть узел исполнения: агенту незачем звать недоступное.
+		if store != nil {
+			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID)...)
+		}
 	} else {
 		turnTools = buildConversationDirectTools(activities, store, conversation, projectID)
+		if store != nil {
+			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID)...)
+		}
 	}
 	if matrixThread {
 		if assistantTurn {
