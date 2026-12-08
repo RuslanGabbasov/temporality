@@ -10,6 +10,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -84,6 +86,34 @@ func localExecHasNode(nodes []workspace.DesktopExecutionNode) bool {
 	return false
 }
 
+// desktopExecSafeID — URL-безопасный фрагмент идентификатора. id запроса
+// живёт в путях API (/v1/desktop/tool-requests/{id}/result|cancel|stream):
+// слеши и спецсимволы ломают маршрутизацию — результат не доходит до
+// сервера и запрос «виснет» до таймаута. Детерминированность сохраняется:
+// одинаковый operation_id даёт одинаковый id (идемпотентность повторов).
+func desktopExecSafeID(raw string) string {
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if len(s) > 120 {
+		// Составные id (bgtask-…/run/turn/…/call_…) длинные: читаемый префикс
+		// + хеш хвоста — коллизии исключены, строка остаётся стабильной.
+		sum := sha256.Sum256([]byte(raw))
+		s = s[:88] + "-" + hex.EncodeToString(sum[:8])
+	}
+	if s == "" {
+		s = desktopExecID("op-")
+	}
+	return s
+}
+
 // runLocal — канонический Tool Request и ожидание результата (§5.2 шаги 2–9).
 // При наличии operationID идентификатор запроса детерминирован: повтор
 // активности или повторная доставка склеиваются идемпотентной вставкой —
@@ -108,7 +138,7 @@ func (x *desktopLocalExec) runLocal(
 	now := time.Now().UTC()
 	requestID := desktopExecID("req-")
 	if operationID != "" {
-		requestID = "req-" + operationID
+		requestID = "req-" + desktopExecSafeID(operationID)
 	}
 	timeout := int64(600)
 	payload := desktopToolRequestPayload{
@@ -169,13 +199,13 @@ func (x *desktopLocalExec) await(ctx context.Context, requestID string, deadline
 			finished := time.Now().UTC()
 			_, _ = x.runtime.UpdateToolRequestStatus(context.Background(), requestID,
 				desktopExecStatusCancelled, &finished, nil)
-			return "", fmt.Errorf("local tool %s cancelled: %w", requestID, ctx.Err())
+			return "", fmt.Errorf("local tool cancelled: %w", ctx.Err())
 		case <-ticker.C:
 			if time.Now().After(deadline) {
 				finished := time.Now().UTC()
 				_, _ = x.runtime.UpdateToolRequestStatus(context.Background(), requestID,
 					desktopExecStatusFailed, &finished, nil)
-				return "", fmt.Errorf("local tool %s timed out on the execution node", requestID)
+				return "", fmt.Errorf("local tool timed out on the execution node")
 			}
 		}
 	}
@@ -188,7 +218,7 @@ func localExecNormalize(row workspace.DesktopToolRequest) (string, error) {
 		if row.Status == desktopExecStatusCompleted {
 			return "ok", nil
 		}
-		return "", fmt.Errorf("local tool %s finished with status %s", row.RequestID, row.Status)
+		return "", fmt.Errorf("local tool finished with status %s", row.Status)
 	}
 	content := res.Output
 	if res.OutputTruncated {
@@ -209,16 +239,30 @@ func localExecNormalize(row workspace.DesktopToolRequest) (string, error) {
 	}
 }
 
-// pickNode — узел исполнения владельца диалога: первый неотозванный.
+// pickNode — узел исполнения владельца: самый свежий по heartbeat
+// (старые регистрации после переустановок не должны принимать запросы).
 func (x *desktopLocalExec) pickNode(ctx context.Context, ownerID string) (workspace.DesktopExecutionNode, error) {
 	nodes, err := x.runtime.ListExecutionNodes(ctx, ownerID)
 	if err != nil {
 		return workspace.DesktopExecutionNode{}, err
 	}
+	best := workspace.DesktopExecutionNode{}
+	bestSeen := time.Time{}
+	found := false
 	for _, node := range nodes {
-		if node.RevokedAt == nil {
-			return node, nil
+		if node.RevokedAt != nil {
+			continue
+		}
+		seen := time.Time{}
+		if node.LastSeenAt != nil {
+			seen = *node.LastSeenAt
+		}
+		if !found || seen.After(bestSeen) {
+			best, bestSeen, found = node, seen, true
 		}
 	}
-	return workspace.DesktopExecutionNode{}, fmt.Errorf("no local execution node is registered for this user")
+	if !found {
+		return workspace.DesktopExecutionNode{}, fmt.Errorf("no local execution node is registered for this user")
+	}
+	return best, nil
 }

@@ -175,6 +175,32 @@ func TestLocalExecApprovalFlipsTheRequest(t *testing.T) {
 	require.False(t, d.closeLocalExecApproval(context.Background(), workspace.HumanRequest{RunID: "nope"}, "approve"))
 }
 
+func TestLocalExecRequestIDsAreURLSafe(t *testing.T) {
+	// id запроса живёт в путях API (/tool-requests/{id}/result|cancel|stream):
+	// слеши ломают маршрутизацию — результат не доходит и запрос виснет.
+	raw := "bgtask-64812e0f757fd63d51a2c8984552c9b6-run/turn/01/call_9ba1d3bb9b534bcba3e19697"
+	id := desktopExecSafeID(raw)
+	require.NotContains(t, id, "/")
+	require.Equal(t, id, desktopExecSafeID(raw)) // детерминировано — повторы склеиваются
+	require.LessOrEqual(t, len(id), 120)
+	// Короткий id сохраняется читаемым.
+	require.Equal(t, "op-1", desktopExecSafeID("op-1"))
+}
+
+func TestLocalExecPicksTheFreshestNode(t *testing.T) {
+	older := time.Now().Add(-time.Hour)
+	newer := time.Now()
+	store := &fakeLocalExecStore{nodes: []workspace.DesktopExecutionNode{
+		{ID: "node-old", Owner: "alice", LastSeenAt: &older},
+		{ID: "node-new", Owner: "alice", LastSeenAt: &newer},
+	}}
+	x := newDesktopLocalExec(store)
+	node, err := x.pickNode(context.Background(), "alice")
+	require.NoError(t, err)
+	// Старые регистрации после переустановок не должны принимать запросы.
+	require.Equal(t, "node-new", node.ID)
+}
+
 func TestLocalExecToolsMapToRuntimeContracts(t *testing.T) {
 	tools := buildLocalExecTools(localExecFixture(), "alice", "proj-1")
 	require.Len(t, tools, 5)
