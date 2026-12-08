@@ -177,13 +177,13 @@ export function QuestionBlock({ item }: { item: TimelineQuestionItem }) {
   );
 }
 
-const DELEGATION_TONES: Record<string, BadgeTone> = {
+export const DELEGATION_TONES: Record<string, BadgeTone> = {
   waiting: AGENT_STATUS_TONE.waiting ?? "warning",
   answered: AGENT_STATUS_TONE.completed ?? "success",
   failed: AGENT_STATUS_TONE.failed ?? "danger",
 };
 
-const DELEGATION_STATE_KEYS: Record<string, "agentStatus.waiting" | "hitlState.answered" | "agentStatus.failed"> = {
+export const DELEGATION_STATE_KEYS: Record<string, "agentStatus.waiting" | "hitlState.answered" | "agentStatus.failed"> = {
   waiting: "agentStatus.waiting",
   answered: "hitlState.answered",
   failed: "agentStatus.failed",

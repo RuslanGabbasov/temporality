@@ -13,7 +13,7 @@ import {
   filterSignificant,
   latestSignificant,
 } from "./activityFilter";
-import { StatusBadge } from "./DialogWorkspace";
+import { StatusBadge } from "./StatusBadge";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 

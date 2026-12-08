@@ -13,8 +13,11 @@ import { bytesToBase64 } from "../../api/base64";
 import { cancelOperation, loadDialog, sendMessage } from "./api";
 import { emptyDraft, getDraftStorage, loadDrafts, saveDrafts, type ComposerDraft } from "./drafts";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
-import { buildTimeline, groupTimeline } from "@temporality/ui-core";
+import { AGENT_ACTIVE_STATUSES, buildTimeline, groupTimeline } from "@temporality/ui-core";
 import { ActivityGroup, DelegationBlock, QuestionBlock, ToolCallBlock } from "./TimelineBlocks";
+import { buildContextModel } from "./contextModel";
+import { DialogContextPanel } from "./DialogContextPanel";
+import { StatusBadge } from "./StatusBadge";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import {
@@ -29,35 +32,13 @@ import {
   type StreamState,
 } from "./streaming";
 
-export const STATUS_TITLES: Record<AgentTask["status"], MessageKey> = {
-  idle: "agentStatus.idle",
-  running: "agentStatus.running",
-  waiting: "agentStatus.waiting",
-  blocked: "agentStatus.blocked",
-  failed: "agentStatus.failed",
-  completed: "agentStatus.completed",
-};
-
-const STATUS_TONES: Record<AgentTask["status"], "neutral" | "accent" | "warning" | "danger" | "success"> = {
-  idle: "neutral",
-  running: "accent",
-  waiting: "warning",
-  blocked: "danger",
-  failed: "danger",
-  completed: "success",
-};
-
-export function StatusBadge({ status }: { status: AgentTask["status"] }) {
-  const { t } = useLocale();
-  return (
-    <Badge tone={STATUS_TONES[status]} dot>
-      {t(STATUS_TITLES[status])}
-    </Badge>
-  );
-}
-
 /** Примеры запросов для пустого диалога — подставляются в поле ввода. */
 const EXAMPLE_KEYS: MessageKey[] = ["agents.example1", "agents.example2", "agents.example3"];
+
+/** Активна ли операция по серверному статусу (§9/§9.3 плана UX). */
+function isServerActive(task: AgentTask): boolean {
+  return AGENT_ACTIVE_STATUSES.has(task.status);
+}
 
 export interface DialogWorkspaceProps {
   tasks: AgentTask[];
@@ -91,6 +72,10 @@ export function DialogWorkspace({
   // переживают переключение потоков и перезапуск приложения.
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>(() => loadDrafts(getDraftStorage()));
   const [catalogOpen, setCatalogOpen] = useState(false);
+  // Контекстная панель (§3.2): сворачивается; на узких окнах стартует свёрнутой.
+  const [panelOpen, setPanelOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 1200,
+  );
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionSuppressed, setMentionSuppressed] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
@@ -134,6 +119,10 @@ export function DialogWorkspace({
     [threadMessages, t, locale],
   );
   const nodes = useMemo(() => groupTimeline(timeline), [timeline]);
+  const contextModel = useMemo(
+    () => buildContextModel(thread, threadMessages ?? [], timeline, artifacts),
+    [thread, threadMessages, timeline, artifacts],
+  );
   const lastMessageId = useMemo(() => {
     for (let i = timeline.length - 1; i >= 0; i -= 1) {
       const item = timeline[i]!;
@@ -275,9 +264,23 @@ export function DialogWorkspace({
     }
   }, [threadMessages, streams]);
 
-  const busyCount = Object.values(streams).filter(isBusy).length;
+  // Активные операции (§9): клиентский стрим ИЛИ известный «в полёте» статус
+  // сервера. Неизвестные состояния активностью не считаются (§9.3).
+  const activeCount = useMemo(() => {
+    const ids = new Set<string>([...tasks.map((task) => task.id), ...Object.keys(streams)]);
+    let count = 0;
+    for (const id of ids) {
+      const task = tasks.find((candidate) => candidate.id === id);
+      const stream = streams[id];
+      if ((stream !== undefined && isBusy(stream)) || (task !== undefined && isServerActive(task))) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [tasks, streams]);
   const currentStream = threadId !== undefined ? streams[threadId] : undefined;
   const currentBusy = currentStream !== undefined && isBusy(currentStream);
+  const currentActive = currentBusy || (thread !== undefined && isServerActive(thread));
   const [notice, setNotice] = useState<string | null>(null);
 
   // Короткая обратная связь над полем ввода («Скопировано», «Задача создана»).
@@ -393,22 +396,23 @@ export function DialogWorkspace({
   }
 
   return (
-    <div className="dialog-workspace">
+    <div className={cx("dialog-workspace", panelOpen && "dialog-workspace--panel")}>
       <aside className="thread-list">
         <div className="thread-list__header">
           <span>{t("agents.dialogsAndTasks")}</span>
           <Button size="sm" variant="secondary" onClick={onNewDialog}>
             {t("agents.newDialog")}
           </Button>
-          {busyCount > 0 && (
+          {activeCount > 0 && (
             <Badge tone="accent" dot title={t("agents.parallelOps")}>
-              {t("agents.activeBadge", { count: busyCount })}
+              {t("agents.activeBadge", { count: activeCount })}
             </Badge>
           )}
         </div>
         {tasks.length === 0 && <EmptyState compact title={t("agents.noTasks")} />}
         {tasks.map((task) => {
           const stream = streams[task.id];
+          const active = (stream !== undefined && isBusy(stream)) || isServerActive(task);
           return (
             <button
               key={task.id}
@@ -419,7 +423,7 @@ export function DialogWorkspace({
               <span className="thread-item__title">{task.title}</span>
               <span className="thread-item__meta">
                 <StatusBadge status={task.status} />
-                {stream && isBusy(stream) && <span className="stream-dot" aria-label={t("agents.generating")} />}
+                {active && <span className="stream-dot" aria-label={t("agents.generating")} />}
               </span>
               {task.stage && <span className="thread-item__stage">{task.stage}</span>}
             </button>
@@ -434,15 +438,15 @@ export function DialogWorkspace({
         ) : (
           <>
             <header className="dialog-pane__header">
-              <div>
-                <h2>{thread.title}</h2>
-                <div className="dialog-pane__meta">
-                  <StatusBadge status={thread.status} />
-                  {thread.stage && <Badge tone="info">{t("workspaces.stageLabel", { value: thread.stage })}</Badge>}
-                  {thread.workspace_id && <Badge tone="neutral">{t("agents.workspaceLabel", { id: thread.workspace_id })}</Badge>}
-                  {thread.source_task_id && <Badge tone="neutral">{t("agents.taskLabel", { id: thread.source_task_id })}</Badge>}
-                </div>
-              </div>
+              <h2>{thread.title}</h2>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-pressed={panelOpen}
+                onClick={() => setPanelOpen((open) => !open)}
+              >
+                {t("agents.contextPanel")}
+              </Button>
             </header>
 
             {thread.status === "completed" && (
@@ -674,11 +678,11 @@ export function DialogWorkspace({
                   />
                 )}
                 <span className="composer__hint">
-                  {busyCount > 0
-                    ? t("agents.generatingHint", { count: busyCount })
+                  {activeCount > 0
+                    ? t("agents.generatingHint", { count: activeCount })
                     : t("agents.composerHint")}
                 </span>
-                {currentBusy && (
+                {currentActive && (
                   <Button variant="danger" onClick={() => void stopGeneration()}>
                     {t("agents.stopGeneration")}
                   </Button>
@@ -691,6 +695,14 @@ export function DialogWorkspace({
           </>
         )}
       </section>
+      {panelOpen && thread !== undefined && (
+        <DialogContextPanel
+          thread={thread}
+          model={contextModel}
+          agents={agents}
+          onOpenArtifact={onOpenArtifact}
+        />
+      )}
     </div>
   );
 }

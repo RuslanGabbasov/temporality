@@ -36,6 +36,7 @@ export {
   type DialogMessageLike,
 } from "./dialog";
 export {
+  AGENT_ACTIVE_STATUSES,
   AGENT_STATUS_TONE,
   GOAL_STATUS_TONE,
   PRIORITY_TONE,

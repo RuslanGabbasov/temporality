@@ -32,6 +32,11 @@ export const AGENT_STATUS_TONE: Record<string, Tone> = {
   completed: "success",
 };
 
+// Статусы, при которых операция ещё в полёте (§9 плана UX): показывать
+// активность и разрешать остановку. Неизвестные статусы сюда не попадают —
+// неизвестное состояние не показывается как активное (§9.3).
+export const AGENT_ACTIVE_STATUSES: ReadonlySet<string> = new Set(["running", "waiting"]);
+
 export const GOAL_STATUS_TONE: Record<string, Tone> = {
   proposed: "neutral",
   active: "accent",
