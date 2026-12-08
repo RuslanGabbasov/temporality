@@ -56,6 +56,12 @@ type desktopAgentCatalog interface {
 var desktopDialogEventTypes = []string{
 	"run.user_note", "agent.message", "agent.summary",
 	"turn.started", "turn.completed", "turn.failed",
+	// События исполнения (§4.2–4.3 плана UX): блоки инструментов, вопросы
+	// HITL и лента активности — UI форматирует их общей семантикой ui-core.
+	"model.completed", "tool.started", "tool.completed", "tool.failed", "tool.blocked",
+	"human.requested", "human.answered", "human.cancelled", "human.timed_out", "human.rejected", "human.reasked",
+	"run.started", "run.completed", "run.failed",
+	"artifact.authored", "artifact.updated",
 }
 
 // desktopActivityEventTypes — значимые события Agent Activity (§6.3):
@@ -732,10 +738,29 @@ func desktopDialogMessageFrom(ev observation.Event) (desktopDialogMessage, bool)
 		message.Role = "system"
 		message.Kind = "turn_failed"
 		message.Content = desktopTurnLabel(ev) + ": сбой"
+	case "tool.started", "tool.completed", "tool.failed", "tool.blocked":
+		// Блок вызова инструмента (§4.3 плана UX): имя, параметры, состояние
+		// и результат собираются в UI из событий по operation_id.
+		message.Role = "system"
+		message.Kind = "tool"
+		message.Event = ev.Type
+		message.Data = ev.Data
+	case "human.requested", "human.answered", "human.cancelled", "human.timed_out", "human.rejected", "human.reasked":
+		// Вопрос и решение — карточка HITL в контексте диалога (§4.5).
+		message.Role = "system"
+		message.Kind = "hitl"
+		message.Event = ev.Type
+		message.Data = ev.Data
 	default:
-		return desktopDialogMessage{}, false
+		// Остальные события ленты исполнения (model.completed, run.*,
+		// artifact.*) — компактные строки активности: UI форматирует их
+		// общей семантикой ui-core (formatStreamEvent), как веб-клиент.
+		message.Role = "system"
+		message.Kind = "event"
+		message.Event = ev.Type
+		message.Data = ev.Data
 	}
-	if message.Content == "" {
+	if message.Content == "" && message.Event == "" {
 		return desktopDialogMessage{}, false
 	}
 	return message, true

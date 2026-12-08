@@ -292,6 +292,99 @@
   margin-left: auto;
 }
 
+/* --- Блоки ленты: инструменты и вопросы HITL ------------------------------ */
+
+.tool-call {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+
+.tool-call--running {
+  border-left-color: var(--color-accent);
+}
+
+.tool-call--done {
+  border-left-color: var(--color-success);
+}
+
+.tool-call--failed,
+.tool-call--blocked {
+  border-left-color: var(--color-danger);
+}
+
+.tool-call__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.tool-call__name {
+  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.tool-call__detail {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 50ch;
+}
+
+.tool-call__time {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.tool-call__details {
+  margin-top: var(--space-2);
+}
+
+.tool-call__details summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.tool-call__error {
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+
+.dialog-question {
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-soft);
+}
+
+.dialog-question--answered,
+.dialog-question--cancelled,
+.dialog-question--rejected,
+.dialog-question--timed_out {
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+}
+
+.dialog-question__text {
+  margin-top: var(--space-2);
+  font-weight: 500;
+}
+
+.dialog-question__answer {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+}
+
 .composer__agent {
   flex-direction: row;
   align-items: center;

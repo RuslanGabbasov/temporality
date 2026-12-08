@@ -291,6 +291,54 @@ func TestDesktopAgentDialogHistory(t *testing.T) {
 	require.Equal(t, "выводы готовы", payload.Messages[2].Content)
 }
 
+func TestDesktopDialogExecutionEvents(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	base := time.Date(2026, 12, 7, 11, 0, 0, 0, time.UTC)
+	journal := &desktopTestJournal{events: []observation.Event{
+		desktopEventStub("tool.started", "run-1", "alice", base, map[string]any{
+			"tool": "run_command", "operation_id": "op-1", "tool_call_id": "call-1",
+			"arguments": `{"command":["ls"]}`,
+		}),
+		desktopEventStub("tool.completed", "run-1", "alice", base.Add(time.Minute), map[string]any{
+			"tool": "run_command", "operation_id": "op-1", "output": "ok", "exit_code": float64(0),
+		}),
+		desktopEventStub("model.completed", "run-1", "alice", base.Add(2*time.Minute), map[string]any{
+			"turn": float64(3), "total_tokens": float64(1200),
+		}),
+		desktopEventStub("human.requested", "run-1", "alice", base.Add(3*time.Minute), map[string]any{
+			"question": "Продолжить?",
+		}),
+	}}
+	server := newDesktopTestServer(t, store, journal.server(t).URL)
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agents/agent-1/dialog")
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		Messages []desktopDialogMessage `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Len(t, payload.Messages, 4)
+
+	// Инструменты — структурированные строки для блоков (kind tool).
+	toolStart := payload.Messages[0]
+	require.Equal(t, "tool", toolStart.Kind)
+	require.Equal(t, "tool.started", toolStart.Event)
+	require.Equal(t, "op-1", toolStart.Data["operation_id"])
+	require.Equal(t, "tool", payload.Messages[1].Kind)
+	require.Equal(t, "tool.completed", payload.Messages[1].Event)
+
+	// События исполнения — сырой журнал для ленты активности (ui-core).
+	require.Equal(t, "event", payload.Messages[2].Kind)
+	require.Equal(t, "model.completed", payload.Messages[2].Event)
+
+	// Вопросы HITL — карточки в контексте диалога.
+	question := payload.Messages[3]
+	require.Equal(t, "hitl", question.Kind)
+	require.Equal(t, "human.requested", question.Event)
+	require.Equal(t, "Продолжить?", question.Data["question"])
+}
+
 func TestDesktopFindRunMatchesRunID(t *testing.T) {
 	store := newDesktopTestStore()
 	desktopSeedAgents(t, store)

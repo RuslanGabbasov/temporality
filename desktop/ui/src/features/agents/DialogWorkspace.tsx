@@ -12,7 +12,8 @@ import { getDesktopClient } from "../../api/client";
 import { bytesToBase64 } from "../../api/base64";
 import { loadDialog, sendMessage } from "./api";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
-import { splitDialog } from "../../shared";
+import { buildTimeline, groupTimeline } from "@temporality/ui-core";
+import { ActivityGroup, QuestionBlock, ToolCallBlock } from "./TimelineBlocks";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import {
@@ -81,7 +82,7 @@ export function DialogWorkspace({
   onNewDialog,
   onDraftAgent,
 }: DialogWorkspaceProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [messages, setMessages] = useState<Record<string, DialogMessage[]>>({});
   const [streams, setStreams] = useState<Record<string, StreamState>>({});
   const [draft, setDraft] = useState("");
@@ -100,7 +101,21 @@ export function DialogWorkspace({
   const isDraft = threadId !== undefined && draftIds.includes(threadId);
   // Пузыри — переписка; ходы агента живут в тихой ленте активности
   // (как в веб-версии — прогресс не засоряет таймлайн).
-  const { bubbles, activity } = useMemo(() => splitDialog(threadMessages ?? []), [threadMessages]);
+  // Единая лента общения и исполнения (§4.1 плана UX): переписка, ходы,
+  // блоки инструментов и вопросы HITL — в одной хронологии; соседние
+  // технические строки сворачиваются в группу активности.
+  const timeline = useMemo(
+    () => buildTimeline(threadMessages ?? [], (key, vars) => t(key as MessageKey, vars), locale),
+    [threadMessages, t, locale],
+  );
+  const nodes = useMemo(() => groupTimeline(timeline), [timeline]);
+  const lastMessageId = useMemo(() => {
+    for (let i = timeline.length - 1; i >= 0; i -= 1) {
+      const item = timeline[i]!;
+      if (item.kind === "message") return item.message.id;
+    }
+    return undefined;
+  }, [timeline]);
 
   // Упоминания «@»: автосаггест по задачам и артефактам (аналог MentionMenu веба).
   const mentionOptions = useMemo<MentionOption[]>(
@@ -392,10 +407,21 @@ export function DialogWorkspace({
                   </div>
                 </div>
               )}
-              {bubbles.map((message, index) => {
+              {nodes.map((node) => {
+                if (node.type === "activity") {
+                  return <ActivityGroup key={`act-${node.items[0]!.id}`} items={node.items} />;
+                }
+                if (node.type === "tool") {
+                  return <ToolCallBlock key={node.item.id} item={node.item} />;
+                }
+                if (node.type === "question") {
+                  return <QuestionBlock key={node.item.id} item={node.item} />;
+                }
+                const message = node.item.message as DialogMessage;
                 const stream = streams[threadId];
-                const isLast = index === bubbles.length - 1;
-                const streaming = Boolean(stream && isBusy(stream) && isLast && message.role === "agent");
+                const streaming = Boolean(
+                  stream && isBusy(stream) && message.id === lastMessageId && message.role === "agent",
+                );
                 const attachmentIds = message.attachment_ids ?? [];
                 const linkedTaskIds = message.linked_task_ids ?? [];
                 return (
@@ -450,33 +476,6 @@ export function DialogWorkspace({
                   </div>
                 );
               })}
-              {activity.length > 0 && (
-                <div className="dialog-activity">
-                  <details>
-                    <summary>
-                      <span className="dialog-activity-live">
-                        › {activity[activity.length - 1].text}
-                      </span>
-                      {activity.length > 1 && (
-                        <span className="dialog-activity-count">
-                          {t("agents.turnsCount", { count: activity.length })}
-                        </span>
-                      )}
-                    </summary>
-                    <div className="dialog-activity-feed">
-                      {activity.map((item) => (
-                        <div key={item.id} className="dialog-activity-line">
-                          <span className="dialog-activity-prefix">›</span>
-                          <span>{item.text}</span>
-                          <span className="dialog-activity-time">
-                            {formatTime(new Date(item.at))}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                </div>
-              )}
               <div ref={bottomRef} />
             </div>
 

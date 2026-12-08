@@ -13,6 +13,19 @@ export {
   toolArgDetail,
   type ChatStreamLine,
 } from "./chat/streamEvents";
+export {
+  buildTimeline,
+  groupTimeline,
+  type QuestionState,
+  type TimelineActivityItem,
+  type TimelineItem,
+  type TimelineMessageItem,
+  type TimelineMessageLike,
+  type TimelineNode,
+  type TimelineQuestionItem,
+  type TimelineToolItem,
+  type ToolCallState,
+} from "./chat/timeline";
 export { previewKind, type PreviewKind } from "./artifact";
 export {
   DIALOG_KIND_TURN,

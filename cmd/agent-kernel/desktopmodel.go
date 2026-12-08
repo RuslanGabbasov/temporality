@@ -255,6 +255,11 @@ type desktopDialogMessage struct {
 	// Kind различает служебные сообщения: turn — прогресс хода (лента
 	// активности в UI), turn_failed — сбой хода (видимое сообщение).
 	Kind string `json:"kind,omitempty"`
+	// Event + Data — сырое событие журнала (tool.* / human.* / прочие):
+	// UI форматирует его общей семантикой ui-core (formatStreamEvent),
+	// как веб-клиент; kind говорит, каким блоком его показать.
+	Event string         `json:"event,omitempty"`
+	Data  map[string]any `json:"data,omitempty"`
 }
 
 type desktopAgentActivity struct {
