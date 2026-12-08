@@ -18,8 +18,6 @@ export interface RouteDef {
   titleKey: MessageKey;
   /** Основная навигация (sidebar) или дополнительная поверхность. */
   kind: "main" | "secondary";
-  /** Маршрут открывается в боковой панели (Execution Panel). */
-  panel?: boolean;
   /** Подсказка горячей клавиши (§18.4). */
   shortcut?: string;
 }
@@ -30,7 +28,9 @@ export const ROUTES: RouteDef[] = [
   { id: "inbox", titleKey: "nav.inbox", kind: "main", shortcut: "⌘3" },
   { id: "workspaces", titleKey: "nav.workspaces", kind: "main", shortcut: "⌘4" },
   { id: "agents", titleKey: "nav.agents", kind: "main", shortcut: "⌘5" },
-  { id: "waiting", titleKey: "nav.waiting", kind: "secondary" },
+  // Waiting for Me — основной раздел (§3.1): решения пользователя — часть
+  // ежедневного рабочего контекста, а не вторичная поверхность.
+  { id: "waiting", titleKey: "nav.waiting", kind: "main", shortcut: "⌘6" },
   { id: "cockpit", titleKey: "nav.cockpit", kind: "secondary" },
   { id: "settings", titleKey: "nav.settings", kind: "secondary" },
 ];

@@ -912,7 +912,6 @@ export const en = {
   "nav.agents": "Agents",
   "nav.calendar": "Calendar",
   "nav.cockpit": "Dashboard",
-  "nav.execution": "Execution",
   "nav.inbox": "Inbox",
   "nav.myday": "My Day",
   "nav.settings": "Settings",

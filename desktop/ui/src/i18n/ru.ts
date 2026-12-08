@@ -912,7 +912,6 @@ export const ru = {
   "nav.agents": "Агенты",
   "nav.calendar": "Календарь",
   "nav.cockpit": "Дашборд",
-  "nav.execution": "Исполнение",
   "nav.inbox": "Входящие",
   "nav.myday": "Мой день",
   "nav.settings": "Настройки",

@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { getDesktopClient } from "../../api/client";
 import type { ExecutionNode, ExecutionSession, ServerMessage } from "../../api/types";
-import { Badge } from "../../design";
+import { Badge, EmptyState } from "../../design";
 import { useLocale } from "../../i18n";
 import { SessionDetailView, statusLabel, statusTone } from "../execution/detail";
 import type { ExecutionEntry, ExecutionState } from "../execution/model";
@@ -61,7 +61,7 @@ export function LocalEnvironment() {
 
   return (
     <div className="exec-panel">
-      {loadError !== undefined && <p className="exec-bad">{loadError}</p>}
+      {loadError !== undefined && <div className="error-banner">{loadError}</div>}
       {state.nodes.map((node: ExecutionNode) => (
         <div key={node.id} className="exec-node">
           <strong>{node.owner}</strong> — {node.os} · client {node.client_version} ·{" "}
@@ -77,7 +77,7 @@ export function LocalEnvironment() {
       {state.nodes.length === 0 && <p className="exec-muted">{t("settings.noLocalNodes")}</p>}
 
       {entries.length === 0 ? (
-        <p className="exec-empty">{t("exec.empty")}</p>
+        <EmptyState compact title={t("exec.empty")} />
       ) : (
         <ul className="exec-list exec-entries">
           {entries.map((entry) => (

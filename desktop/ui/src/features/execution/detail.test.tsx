@@ -1,15 +1,11 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { setDesktopClient } from "../../api/client";
-import type { DesktopClient } from "../../api/client";
-import type { ExecutionNode, ExecutionSession, ServerMessage } from "../../api/types";
 import { setLocale } from "../../i18n";
 
 import { SessionDetailView, statusLabel } from "./detail";
 import type { ExecutionEntry } from "./model";
 import { applyStreamChunk, initialExecutionState, orderedEntries } from "./model";
-import { ExecutionPanel } from "./index";
 
 function chunk(
   stream: "stdout" | "stderr" | "status",
@@ -186,45 +182,4 @@ describe("SessionDetailView", () => {
   });
 });
 
-describe("ExecutionPanel", () => {
-  it("renders without a live runtime and refreshes from commands", async () => {
-    const node: ExecutionNode = {
-      id: "node-1",
-      owner: "ruslan",
-      os: "macos",
-      client_version: "0.1.0",
-      available_tools: ["shell", "docker"],
-      connection_state: "connected",
-      security_status: "ok",
-    };
-    const session: ExecutionSession = {
-      id: "session-1",
-      request_id: "req-1",
-      node_id: "node-1",
-      started_at: "2026-12-06T09:59:30Z",
-      status: "running",
-    };
-    const invoke = vi.fn(async (cmd: string) => {
-      if (cmd === "list_execution_nodes") return [node] as unknown[];
-      if (cmd === "list_execution_sessions") return [session] as unknown[];
-      return [];
-    });
-    const handlers: ((msg: ServerMessage) => void)[] = [];
-    const client: DesktopClient = {
-      invoke: invoke as unknown as DesktopClient["invoke"],
-      subscribe: (handler) => {
-        handlers.push(handler);
-        return () => undefined;
-      },
-      send: () => undefined,
-    };
-    setDesktopClient(client);
-    try {
-      const html = renderToStaticMarkup(<ExecutionPanel />);
-      expect(html).toContain("Execution Panel");
-      expect(html).toContain("Локальное исполнение операций агентов");
-    } finally {
-      setDesktopClient(null);
-    }
-  });
-});
+

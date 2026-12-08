@@ -76,15 +76,6 @@
   padding: var(--space-5) var(--space-6);
 }
 
-.execution-panel {
-  width: 420px;
-  flex-shrink: 0;
-  border-left: 1px solid var(--color-border);
-  background: var(--color-surface);
-  overflow-y: auto;
-  padding: var(--space-4);
-}
-
 .screen h1 {
   font-size: var(--text-xl);
   margin: 0 0 var(--space-4);
