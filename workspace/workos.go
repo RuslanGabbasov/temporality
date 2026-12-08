@@ -223,6 +223,8 @@ type WorkTask struct {
 	ProjectID        string           `json:"project_id"`
 	SagaID           string           `json:"saga_id"`
 	ParentTaskID     string           `json:"parent_task_id"`
+	GoalID           string           `json:"goal_id"`
+	StageID          string           `json:"stage_id"`
 	Tags             []string         `json:"tags"`
 	ContextRefs      []WorkContextRef `json:"context_refs"`
 	SourceRefs       []WorkContextRef `json:"source_refs"`
@@ -381,7 +383,7 @@ func jsonbStruct(raw []byte, dst any) {
 
 const workTaskColumns = `id, title, description, intent, status, priority, owner_id, created_by,
 	deadline, deadline_type, scheduled_start, scheduled_end, estimated_minutes, actual_minutes,
-	project_id, saga_id, parent_task_id, tags, context_refs, source_refs, expectation, delegation,
+	project_id, saga_id, parent_task_id, goal_id, stage_id, tags, context_refs, source_refs, expectation, delegation,
 	sort, created_at, updated_at, completed_at, version`
 
 // scanWorkTask reads one row into a task (legacy sync columns are write-only).
@@ -391,6 +393,7 @@ func scanWorkTask(row pgx.Row) (*WorkTask, error) {
 	err := row.Scan(&t.ID, &t.Title, &t.Description, &t.Intent, &t.Status, &t.Priority,
 		&t.OwnerID, &t.CreatedBy, &t.Deadline, &t.DeadlineType, &t.ScheduledStart, &t.ScheduledEnd,
 		&t.EstimatedMinutes, &t.ActualMinutes, &t.ProjectID, &t.SagaID, &t.ParentTaskID,
+		&t.GoalID, &t.StageID,
 		&t.Tags, &contextRefs, &sourceRefs, &expectation, &delegation,
 		&t.Sort, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.Version)
 	if err != nil {
@@ -445,13 +448,13 @@ func (s *Store) CreateWorkTask(ctx context.Context, t *WorkTask) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO work_task (id, title, description, intent, status, priority, owner_id, created_by,
 			deadline, deadline_type, scheduled_start, scheduled_end, estimated_minutes, actual_minutes,
-			project_id, saga_id, parent_task_id, tags, context_refs, source_refs, expectation, delegation,
+			project_id, saga_id, parent_task_id, goal_id, stage_id, tags, context_refs, source_refs, expectation, delegation,
 			sort, created_at, updated_at, completed_at, user_id, grp, due)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-			$18, $19, $20, $21, $22, $23, $24, $25, $26, $7, $27, $28)`,
+			$18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $7, $29, $30)`,
 		t.ID, t.Title, t.Description, t.Intent, t.Status, t.Priority, t.OwnerID, t.CreatedBy,
 		t.Deadline, t.DeadlineType, t.ScheduledStart, t.ScheduledEnd, t.EstimatedMinutes, t.ActualMinutes,
-		t.ProjectID, t.SagaID, t.ParentTaskID,
+		t.ProjectID, t.SagaID, t.ParentTaskID, t.GoalID, t.StageID,
 		textArray(t.Tags), jsonbBytes(t.ContextRefs), jsonbBytes(t.SourceRefs),
 		jsonbBytes(t.Expectation), jsonbBytes(t.Delegation),
 		t.Sort, t.CreatedAt, t.UpdatedAt, t.CompletedAt,
@@ -506,20 +509,21 @@ func (s *Store) updateWorkTask(ctx context.Context, t *WorkTask, expectedVersion
 	q := `UPDATE work_task SET title = $2, description = $3, intent = $4, status = $5, priority = $6,
 			owner_id = $7, created_by = $8, deadline = $9, deadline_type = $10,
 			scheduled_start = $11, scheduled_end = $12, estimated_minutes = $13, actual_minutes = $14,
-			project_id = $15, saga_id = $16, parent_task_id = $17, tags = $18, context_refs = $19,
-			source_refs = $20, expectation = $21, delegation = $22, sort = $23, updated_at = $24,
-			completed_at = $25, user_id = $7, grp = $26, due = $27, version = version + 1
+			project_id = $15, saga_id = $16, parent_task_id = $17, goal_id = $18, stage_id = $19,
+			tags = $20, context_refs = $21, source_refs = $22, expectation = $23, delegation = $24,
+			sort = $25, updated_at = $26, completed_at = $27, user_id = $7, grp = $28, due = $29,
+			version = version + 1
 		 WHERE id = $1`
 	args := []any{
 		t.ID, t.Title, t.Description, t.Intent, t.Status, t.Priority, t.OwnerID, t.CreatedBy,
 		t.Deadline, t.DeadlineType, t.ScheduledStart, t.ScheduledEnd, t.EstimatedMinutes, t.ActualMinutes,
-		t.ProjectID, t.SagaID, t.ParentTaskID,
+		t.ProjectID, t.SagaID, t.ParentTaskID, t.GoalID, t.StageID,
 		textArray(t.Tags), jsonbBytes(t.ContextRefs), jsonbBytes(t.SourceRefs),
 		jsonbBytes(t.Expectation), jsonbBytes(t.Delegation),
 		t.Sort, t.UpdatedAt, t.CompletedAt, WorkGTDGroup(t.Status), t.Deadline,
 	}
 	if expectedVersion != nil {
-		q += ` AND version = $28`
+		q += ` AND version = $30`
 		args = append(args, *expectedVersion)
 	}
 	err := s.pool.QueryRow(ctx, q+` RETURNING version`, args...).Scan(&t.Version)
@@ -581,22 +585,31 @@ type WorkTaskFilter struct {
 	Statuses      []string
 	ProjectID     string
 	SagaID        string
+	GoalID        string
+	StageID       string
 	Tags          []string
 	ParticipantID string // narrow to one participant's tasks (§3.5 «По участникам»)
 	Query         string
 	Due           string // '' | overdue | today | week | none
 	Sort          string // '' | deadline | priority | updated | created
-	Limit         int
-	Offset        int
+	// WorkspaceScope widens the viewer clause: besides owner/creator/participant,
+	// a member of the task's workspace (work_project_member) sees the task — the
+	// Team OS reads of a shared context. UserID stays the viewer.
+	WorkspaceScope bool
+	Limit          int
+	Offset         int
 }
 
 // where renders the WHERE clause and the positional args of a filter.
 func (f WorkTaskFilter) where() (string, []any) {
 	args := []any{f.UserID}
-	clauses := []string{
-		`(t.owner_id = $1 OR t.created_by = $1 OR EXISTS (
-			SELECT 1 FROM work_task_participant p WHERE p.task_id = t.id AND p.user_id = $1))`,
+	viewer := `(t.owner_id = $1 OR t.created_by = $1 OR EXISTS (
+			SELECT 1 FROM work_task_participant p WHERE p.task_id = t.id AND p.user_id = $1))`
+	if f.WorkspaceScope {
+		viewer += ` OR EXISTS (
+			SELECT 1 FROM work_project_member m WHERE m.project_id = t.project_id AND m.user_id = $1)`
 	}
+	clauses := []string{viewer}
 	if len(f.Statuses) > 0 {
 		parts := make([]string, 0, len(f.Statuses))
 		for _, st := range f.Statuses {
@@ -612,6 +625,14 @@ func (f WorkTaskFilter) where() (string, []any) {
 	if f.SagaID != "" {
 		args = append(args, f.SagaID)
 		clauses = append(clauses, `t.saga_id = $`+itoa(len(args)))
+	}
+	if f.GoalID != "" {
+		args = append(args, f.GoalID)
+		clauses = append(clauses, `t.goal_id = $`+itoa(len(args)))
+	}
+	if f.StageID != "" {
+		args = append(args, f.StageID)
+		clauses = append(clauses, `t.stage_id = $`+itoa(len(args)))
 	}
 	if f.ParticipantID != "" {
 		args = append(args, f.ParticipantID)
@@ -762,9 +783,22 @@ func (s *Store) ListWorkTaskDependencies(ctx context.Context, taskID string) ([]
 	return result, rows.Err()
 }
 
-// AddWorkTaskDependency links two tasks; a duplicate link is a no-op.
+// AddWorkTaskDependency links two tasks; a duplicate link is a no-op. For
+// ordering kinds (blocks/depends_on, docs/team-os.md §7.2) the link must keep
+// the task graph acyclic: we reject the edge when a path already exists in the
+// same direction, otherwise projections (§14) would deadlock their ordering.
 func (s *Store) AddWorkTaskDependency(ctx context.Context, d *WorkTaskDependency) error {
 	d.Kind = NormalizeDependencyKind(d.Kind)
+	if d.TaskID == d.LinkedTaskID {
+		return errors.New("task cannot depend on itself")
+	}
+	if d.Kind == "blocks" || d.Kind == "depends_on" {
+		if cycle, err := s.hasTaskDependencyCycle(ctx, d.TaskID, d.LinkedTaskID); err != nil {
+			return err
+		} else if cycle {
+			return ErrConflict
+		}
+	}
 	if d.CreatedAt.IsZero() {
 		d.CreatedAt = time.Now().UTC()
 	}
@@ -774,6 +808,50 @@ func (s *Store) AddWorkTaskDependency(ctx context.Context, d *WorkTaskDependency
 		 ON CONFLICT (task_id, linked_task_id, kind) DO NOTHING`,
 		d.TaskID, d.LinkedTaskID, d.Kind, d.CreatedAt, d.CreatedBy)
 	return err
+}
+
+// hasTaskDependencyCycle reports whether adding task→linked (in an ordering
+// kind) closes a cycle: true when linked already reaches task via ordering
+// edges. self=true (task==linked) is handled by the caller.
+func (s *Store) hasTaskDependencyCycle(ctx context.Context, taskID, linkedID string) (bool, error) {
+	// Собираем все упорядочивающие рёбра один раз и обходим в памяти — граф
+	// задач ограничен, полный BFS в SQL был бы дороже и сложнее в отладке.
+	rows, err := s.pool.Query(ctx,
+		`SELECT task_id, linked_task_id FROM work_task_dependency WHERE kind IN ('blocks','depends_on')`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	adj := map[string][]string{}
+	for rows.Next() {
+		var from, to string
+		if err := rows.Scan(&from, &to); err != nil {
+			return false, err
+		}
+		adj[from] = append(adj[from], to)
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	// Направление зависимости: edges уже нормализованы к task → linked
+	// (blocks) либо являются семантически тем же упорядочиванием в обратной
+	// записи (depends_on = linked blocks task), поэтому обход от linked
+	// покрывает оба вида: ищем путь linked → … → task.
+	visited := map[string]bool{}
+	queue := []string{linkedID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur == taskID {
+			return true, nil
+		}
+		if visited[cur] {
+			continue
+		}
+		visited[cur] = true
+		queue = append(queue, adj[cur]...)
+	}
+	return false, nil
 }
 
 // RemoveWorkTaskDependency drops one dependency row.
@@ -794,7 +872,10 @@ func (s *Store) RemoveWorkTaskDependency(ctx context.Context, taskID, linkedTask
 	return nil
 }
 
-// RecordWorkTaskEvent appends one history entry (§8).
+// RecordWorkTaskEvent appends one history entry (§8) and mirrors it into the
+// unified Team OS activity feed (docs/team-os.md §10) with the task's context
+// (workspace/goal). The mirror is best-effort: the per-task history stays the
+// source of truth, a feed failure never fails the write.
 func (s *Store) RecordWorkTaskEvent(ctx context.Context, e *WorkTaskEvent) error {
 	if e.Payload == nil {
 		e.Payload = json.RawMessage(`{}`)
@@ -802,10 +883,14 @@ func (s *Store) RecordWorkTaskEvent(ctx context.Context, e *WorkTaskEvent) error
 	if e.CreatedAt.IsZero() {
 		e.CreatedAt = time.Now().UTC()
 	}
-	return s.pool.QueryRow(ctx,
+	if err := s.pool.QueryRow(ctx,
 		`INSERT INTO work_task_event (task_id, actor, kind, payload, created_at)
 		 VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		e.TaskID, e.Actor, e.Kind, []byte(e.Payload), e.CreatedAt).Scan(&e.ID)
+		e.TaskID, e.Actor, e.Kind, []byte(e.Payload), e.CreatedAt).Scan(&e.ID); err != nil {
+		return err
+	}
+	s.mirrorTaskEventToActivity(ctx, e)
+	return nil
 }
 
 // ListWorkTaskEvents returns the newest-first history of one task.

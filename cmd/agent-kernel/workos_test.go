@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -358,6 +359,35 @@ func (f *fakeWorkOSStore) AddWorkTaskDependency(_ context.Context, d *workspace.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d.Kind = workspace.NormalizeDependencyKind(d.Kind)
+	// Семантика реального стора (workspace/workos.go): самоссылка запрещена,
+	// упорядочивающие связи не могут создать цикл — при попытке ErrConflict.
+	if d.TaskID == d.LinkedTaskID {
+		return errors.New("task cannot depend on itself")
+	}
+	if d.Kind == "blocks" || d.Kind == "depends_on" {
+		adj := map[string][]string{}
+		for taskID, rows := range f.dependencies {
+			for _, e := range rows {
+				if e.Kind == "blocks" || e.Kind == "depends_on" {
+					adj[taskID] = append(adj[taskID], e.LinkedTaskID)
+				}
+			}
+		}
+		visited := map[string]bool{}
+		queue := []string{d.LinkedTaskID}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			if cur == d.TaskID {
+				return workspace.ErrConflict
+			}
+			if visited[cur] {
+				continue
+			}
+			visited[cur] = true
+			queue = append(queue, adj[cur]...)
+		}
+	}
 	if d.CreatedAt.IsZero() {
 		d.CreatedAt = time.Now().UTC()
 	}

@@ -20,7 +20,8 @@ import (
 
 const humanRequestColumns = `id, run_id, project_id, agent_id, agent_version, recipient, resolved_user, question, context,
 options, schema, status, channel, thread_ref, source_message_ref, response, answered_by, timeout_seconds, timeout_policy,
-execution_identity_id, created_at, delivered_at, answered_at, expires_at, matrix_conversation_id, matrix_approval_hash`
+execution_identity_id, created_at, delivered_at, answered_at, expires_at, matrix_conversation_id, matrix_approval_hash,
+goal_id, task_id, artifact_id`
 
 func scanHumanRequest(scanner interface{ Scan(dest ...any) error }) (HumanRequest, error) {
 	var r HumanRequest
@@ -29,7 +30,8 @@ func scanHumanRequest(scanner interface{ Scan(dest ...any) error }) (HumanReques
 	err := scanner.Scan(&r.ID, &r.RunID, &r.ProjectID, &r.AgentID, &r.AgentVersion, &r.Recipient, &r.ResolvedUser,
 		&r.Question, &r.Context, &options, &schema, &r.Status, &r.Channel, &r.ThreadRef, &r.SourceMessageRef, &r.Response, &r.AnsweredBy,
 		&r.TimeoutSeconds, &r.TimeoutPolicy, &r.ExecutionIdentityID,
-		&r.CreatedAt, &deliveredAt, &answeredAt, &expiresAt, &r.MatrixConversationID, &r.MatrixApprovalHash)
+		&r.CreatedAt, &deliveredAt, &answeredAt, &expiresAt, &r.MatrixConversationID, &r.MatrixApprovalHash,
+		&r.GoalID, &r.TaskID, &r.ArtifactID)
 	if err != nil {
 		return r, err
 	}
@@ -74,12 +76,12 @@ func insertHumanRequest(ctx context.Context, db interface {
 		`INSERT INTO human_request
 		 (id, run_id, project_id, agent_id, agent_version, recipient, resolved_user, question, context, options, schema,
 		  status, channel, thread_ref, source_message_ref, timeout_seconds, timeout_policy, execution_identity_id, created_at, expires_at,
-		  matrix_conversation_id, matrix_approval_hash)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now(),$19,$20,$21)
+		  matrix_conversation_id, matrix_approval_hash, goal_id, task_id, artifact_id)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now(),$19,$20,$21,$22,$23,$24)
 		 ON CONFLICT (id) DO NOTHING`,
 		r.ID, r.RunID, r.ProjectID, r.AgentID, r.AgentVersion, r.Recipient, r.ResolvedUser, r.Question, r.Context,
 		marshalStrings(r.Options), nullableJSON(r.Schema), r.Status, r.Channel, r.ThreadRef, r.SourceMessageRef, r.TimeoutSeconds, r.TimeoutPolicy,
-		r.ExecutionIdentityID, expiresAt, r.MatrixConversationID, r.MatrixApprovalHash)
+		r.ExecutionIdentityID, expiresAt, r.MatrixConversationID, r.MatrixApprovalHash, r.GoalID, r.TaskID, r.ArtifactID)
 	return err
 }
 
@@ -582,4 +584,84 @@ func (s *Store) ListHumanRequestsByRun(ctx context.Context, runID string) ([]Hum
 		result = append(result, r)
 	}
 	return result, rows.Err()
+}
+
+// HumanRequestContextFilter is the Team OS object scoping (docs/team-os.md
+// §11.3): requests by workspace (project), goal or task. Only the set fields
+// narrow the list.
+type HumanRequestContextFilter struct {
+	Project  string
+	GoalID   string
+	TaskID   string
+	Status   string
+	OnlyOpen bool
+}
+
+// ListHumanRequestsByContext serves the Team OS decision queries (§11.3):
+// запросы по Workspace, Task и Goal.
+func (s *Store) ListHumanRequestsByContext(ctx context.Context, f HumanRequestContextFilter) ([]HumanRequest, error) {
+	query := `SELECT ` + humanRequestColumns + ` FROM human_request WHERE 1=1`
+	args := []any{}
+	if f.Project != "" {
+		args = append(args, f.Project)
+		query += ` AND project_id = $` + strconv.Itoa(len(args))
+	}
+	if f.GoalID != "" {
+		args = append(args, f.GoalID)
+		query += ` AND goal_id = $` + strconv.Itoa(len(args))
+	}
+	if f.TaskID != "" {
+		args = append(args, f.TaskID)
+		query += ` AND task_id = $` + strconv.Itoa(len(args))
+	}
+	if f.Status != "" {
+		args = append(args, f.Status)
+		query += ` AND status = $` + strconv.Itoa(len(args))
+	}
+	if f.OnlyOpen {
+		query += ` AND status IN ('pending','delivered')`
+	}
+	query += ` ORDER BY created_at DESC LIMIT 200`
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []HumanRequest{}
+	for rows.Next() {
+		r, err := scanHumanRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, r)
+	}
+	return result, rows.Err()
+}
+
+// SetHumanRequestContext links a request to its Team OS objects (§11.2) —
+// only filling blanks; a row never loses an already recorded reference.
+func (s *Store) SetHumanRequestContext(ctx context.Context, id, project, goalID, taskID, artifactID string) (HumanRequest, error) {
+	r, err := s.GetHumanRequest(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	if project != "" && r.ProjectID == "" {
+		r.ProjectID = project
+	}
+	if goalID != "" && r.GoalID == "" {
+		r.GoalID = goalID
+	}
+	if taskID != "" && r.TaskID == "" {
+		r.TaskID = taskID
+	}
+	if artifactID != "" && r.ArtifactID == "" {
+		r.ArtifactID = artifactID
+	}
+	_, err = s.pool.Exec(ctx,
+		`UPDATE human_request SET project_id=$2, goal_id=$3, task_id=$4, artifact_id=$5 WHERE id=$1`,
+		r.ID, r.ProjectID, r.GoalID, r.TaskID, r.ArtifactID)
+	if err != nil {
+		return r, err
+	}
+	return r, nil
 }

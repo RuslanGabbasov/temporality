@@ -751,8 +751,10 @@ func TestDesktopSnapshotWithoutSagas(t *testing.T) {
 		events := &fakeDesktopEvents{}
 		server := newDesktopServer(t, store, events, nil)
 		defer server.Close()
-		require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{ID: "proj-1", Name: "Запуск", OwnerID: "reader"}))
+		require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{ID: "proj-1", Name: "Запуск", OwnerID: "writer"}))
 
+		// Мутации workspace-объектов — владелец (§15), поэтому owner proj-1 —
+		// writer: читающий токен не пройдёт и gate (роль reader).
 		status, body := workPost(t, server, "writertoken", "/v1/desktop/goals",
 			`{"title":"Успеть к запуску","description":"все зелёное","workspace_id":"proj-1"}`)
 		require.Equal(t, 201, status, body)

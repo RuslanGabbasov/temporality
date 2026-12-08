@@ -250,6 +250,8 @@ func (d *desktopAPI) registerDesktopArtifactRoutes(mux *http.ServeMux, gate *con
 }
 
 // collectArtifacts — артефакты, видимые пользователю (орг-цепочка юнитов).
+// TaskID заполняется из связей задач ↔ артефакты (docs/team-os.md §13),
+// если хранилище поддерживает командные связи; первая связь — каноничная.
 func (d *desktopAPI) collectArtifacts(ctx context.Context, _ string) ([]desktopArtifact, error) {
 	artifacts, err := d.store.ListArtifactsVisible(ctx, desktopArtifactUnits(ctx))
 	if err != nil {
@@ -257,7 +259,15 @@ func (d *desktopAPI) collectArtifacts(ctx context.Context, _ string) ([]desktopA
 	}
 	out := []desktopArtifact{}
 	for _, artifact := range artifacts {
-		out = append(out, desktopArtifactFrom(artifact, nil))
+		view := desktopArtifactFrom(artifact, nil)
+		if st, ok := d.store.(interface {
+			ListTasksForArtifact(ctx context.Context, artifactID string) ([]string, error)
+		}); ok {
+			if taskIDs, err := st.ListTasksForArtifact(ctx, artifact.ID); err == nil && len(taskIDs) > 0 {
+				view.TaskID = taskIDs[0]
+			}
+		}
+		out = append(out, view)
 	}
 	return out, nil
 }

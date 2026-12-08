@@ -72,10 +72,66 @@ func (d *desktopAPI) registerDesktopHitlRoutes(mux *http.ServeMux, gate *control
 			writeError(w, http.StatusUnauthorized, errUnauthorized)
 			return
 		}
-		requests, err := d.collectHitlRequests(req.Context(), userID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
+		ctx := req.Context()
+		q := req.URL.Query()
+		// Team OS-фильтры (docs/team-os.md §11.3): запросы по workspace/goal/task.
+		// Любой из фильтров переключает на контекстный запрос (§15: доступ
+		// проверяется по workspace каждого найденного запроса); без фильтров —
+		// прежнее личное «Waiting for Me».
+		workspaceID := strings.TrimSpace(q.Get("workspace_id"))
+		goalID := strings.TrimSpace(q.Get("goal_id"))
+		taskID := strings.TrimSpace(q.Get("task_id"))
+		stateFilter := strings.TrimSpace(q.Get("state"))
+		var requests []desktopHitlRequestCtx
+		if workspaceID != "" || goalID != "" || taskID != "" {
+			st, hasTeam := d.teamOS()
+			if !hasTeam {
+				writeError(w, http.StatusNotImplemented, teamOSUnavailable())
+				return
+			}
+			if workspaceID != "" {
+				if _, ok := d.visibleWorkspace(ctx, workspaceID, userID); !ok {
+					writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+					return
+				}
+			}
+			rows, err := st.ListHumanRequestsByContext(ctx, workspace.HumanRequestContextFilter{
+				Project: workspaceID,
+				GoalID:  goalID,
+				TaskID:  taskID,
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			// §15: контекстный список шире личного — оставляем только запросы,
+			// адресованные пользователю или доступному ему workspace.
+			for _, row := range rows {
+				if !desktopHitlAddressedTo(row, userID) &&
+					(row.ProjectID == "" || !d.canReadWorkspace(ctx, row.ProjectID, userID)) {
+					continue
+				}
+				state := desktopHitlState(row.Status)
+				if stateFilter != "" && state != stateFilter {
+					continue
+				}
+				requests = append(requests, desktopHitlRequestCtx{Request: desktopHitlRequestFrom(row), State: state})
+			}
+		} else {
+			rows, err := d.collectHitlRequests(ctx, userID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			for _, r := range rows {
+				if stateFilter != "" && r.State != stateFilter {
+					continue
+				}
+				requests = append(requests, r)
+			}
+		}
+		if requests == nil {
+			requests = []desktopHitlRequestCtx{}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
 	})
@@ -127,6 +183,12 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 
 	// §8.5: defer ничего не разрешает — ни строка, ни ран не меняются.
 	if decision.Decision == "defer" {
+		d.recordTeamActivity(req.Context(), &workspace.WorkActivity{
+			Kind: "decision.deferred", Actor: userID, ProjectID: row.ProjectID,
+			GoalID: row.GoalID, TaskID: row.TaskID, ArtifactID: row.ArtifactID, RunID: row.RunID,
+			Summary: "решение отложено: " + truncSummary(row.Question, 60),
+			Payload: mustJSON(map[string]any{"request_id": requestID, "decision": "defer"}),
+		})
 		d.emitDesktopEvent(req.Context(), userID, "human.decision_deferred", requestID, map[string]any{
 			"request_id": requestID,
 			"run_id":     row.RunID,
@@ -190,8 +252,15 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 		return
 	}
 	// Только реальный переход журналирует вердикт и событие — как в
-	// POST /v1/agent/runs/{runID}/approval (main.go).
+	// POST /v1/agent/runs/{runID}/approval (main.go). Решение также попадает
+	// в ленту Team OS (§10.2 «принятие решений») с контекстом запроса.
 	emitHitlVerdict(req.Context(), d.events, answered)
+	d.recordTeamActivity(req.Context(), &workspace.WorkActivity{
+		Kind: "decision.recorded", Actor: userID, ProjectID: answered.ProjectID,
+		GoalID: answered.GoalID, TaskID: answered.TaskID, ArtifactID: answered.ArtifactID, RunID: answered.RunID,
+		Summary: "решение (" + decision.Decision + "): " + truncSummary(answered.Question, 60),
+		Payload: mustJSON(map[string]any{"request_id": requestID, "decision": decision.Decision}),
+	})
 	d.emitDesktopEvent(req.Context(), userID, desktopHitlEventTypes[decision.Decision], requestID, map[string]any{
 		"request_id":   requestID,
 		"run_id":       row.RunID,
@@ -258,6 +327,11 @@ func desktopHitlRequestFrom(row workspace.HumanRequest) desktopHitlRequest {
 		Risk:              risk,
 		RunID:             row.RunID,
 		OperationID:       row.ID,
+		// Team OS контекст (docs/team-os.md §11.2): workspace = project_id.
+		WorkspaceID:       row.ProjectID,
+		GoalID:            row.GoalID,
+		TaskID:            row.TaskID,
+		ArtifactID:        row.ArtifactID,
 		CreatedAt:         row.CreatedAt,
 		Deadline:          row.ExpiresAt,
 		Critical:          critical,

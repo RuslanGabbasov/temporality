@@ -129,7 +129,13 @@ type HumanRequest struct {
 	TimeoutSeconds      int        `json:"timeout_seconds,omitempty"`
 	TimeoutPolicy       string     `json:"timeout_policy,omitempty"`
 	ExecutionIdentityID string     `json:"execution_identity_id,omitempty"`
-	CreatedAt           time.Time  `json:"created_at"`
+	// Team OS context (docs/team-os.md §11.2): произвольные ссылки на цель,
+	// задачу и артефакт; project_id остаётся = workspace. Заполняются при
+	// создании или позже через SetHumanRequestContext (только пустые поля).
+	GoalID     string     `json:"goal_id,omitempty"`
+	TaskID     string     `json:"task_id,omitempty"`
+	ArtifactID string     `json:"artifact_id,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 	DeliveredAt         *time.Time `json:"delivered_at,omitempty"`
 	AnsweredAt          *time.Time `json:"answered_at,omitempty"`
 	ExpiresAt           *time.Time `json:"expires_at,omitempty"`

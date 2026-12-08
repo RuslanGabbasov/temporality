@@ -58,6 +58,8 @@ type ArtifactReview struct {
 }
 
 // ArtifactAnnotation pins reviewer feedback to an exact text fragment and version.
+// Resolved-поля (docs/team-os.md §11, §13) позволяют закрывать замечание как
+// решение HITL:ResolvedBy/ResolvedAt фиксируют, кто и когда закрыл.
 type ArtifactAnnotation struct {
 	ID          string    `json:"id"`
 	Version     int       `json:"version"`
@@ -69,6 +71,10 @@ type ArtifactAnnotation struct {
 	Comment     string    `json:"comment,omitempty"`
 	CreatedBy   string    `json:"created_by"`
 	CreatedAt   time.Time `json:"created_at"`
+	// Team OS: признак закрытия замечания; nil ResolvedAt = открыто.
+	Resolved    bool       `json:"resolved"`
+	ResolvedBy  string     `json:"resolved_by,omitempty"`
+	ResolvedAt  *time.Time `json:"resolved_at,omitempty"`
 }
 
 // ReviewDecision is one reviewer's answer inside a review round. Group
@@ -131,21 +137,63 @@ func (s *Store) AddArtifactAnnotation(ctx context.Context, artifactID string, ve
 	return a, err
 }
 
+const artifactAnnotationColumns = `id, artifact_version, kind, quote, start_offset, end_offset, replacement, comment, created_by, created_at, resolved, resolved_by, resolved_at`
+
+func scanArtifactAnnotation(row pgx.Row) (ArtifactAnnotation, error) {
+	var a ArtifactAnnotation
+	var resolvedAt *time.Time
+	if err := row.Scan(&a.ID, &a.Version, &a.Kind, &a.Quote, &a.StartOffset, &a.EndOffset, &a.Replacement, &a.Comment, &a.CreatedBy, &a.CreatedAt, &a.Resolved, &a.ResolvedBy, &resolvedAt); err != nil {
+		return a, err
+	}
+	a.ResolvedAt = resolvedAt
+	return a, nil
+}
+
 func (s *Store) ListArtifactAnnotations(ctx context.Context, artifactID string, version int) ([]ArtifactAnnotation, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, artifact_version, kind, quote, start_offset, end_offset, replacement, comment, created_by, created_at FROM workspace_artifact_annotation WHERE artifact_id=$1 AND artifact_version=$2 ORDER BY created_at`, artifactID, version)
+	rows, err := s.pool.Query(ctx, `SELECT `+artifactAnnotationColumns+` FROM workspace_artifact_annotation WHERE artifact_id=$1 AND artifact_version=$2 ORDER BY created_at`, artifactID, version)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	items := []ArtifactAnnotation{}
 	for rows.Next() {
-		var a ArtifactAnnotation
-		if err := rows.Scan(&a.ID, &a.Version, &a.Kind, &a.Quote, &a.StartOffset, &a.EndOffset, &a.Replacement, &a.Comment, &a.CreatedBy, &a.CreatedAt); err != nil {
+		a, err := scanArtifactAnnotation(rows)
+		if err != nil {
 			return nil, err
 		}
 		items = append(items, a)
 	}
 	return items, rows.Err()
+}
+
+// SetArtifactAnnotationResolved закрывает (или переоткрывает) замечание
+// ревью (docs/team-os.md §11.3, §13): решение HITL помечает аннотацию,
+// сохраняя автора и текст. Фиксируется в work_activity вызывающей стороной.
+func (s *Store) SetArtifactAnnotationResolved(ctx context.Context, artifactID, annotationID, userID string, resolved bool) (ArtifactAnnotation, error) {
+	var resolvedAt any
+	var resolvedBy any
+	if resolved {
+		resolvedAt = time.Now().UTC()
+		resolvedBy = userID
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE workspace_artifact_annotation SET resolved=$3, resolved_by=$4, resolved_at=$5
+		 WHERE id=$1 AND artifact_id=$2`,
+		annotationID, artifactID, resolved, resolvedBy, resolvedAt)
+	if err != nil {
+		return ArtifactAnnotation{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return ArtifactAnnotation{}, ErrNotFound
+	}
+	// Возвращаем актуальную строку; версия не важна для поиска по id.
+	row, err := scanArtifactAnnotation(s.pool.QueryRow(ctx,
+		`SELECT `+artifactAnnotationColumns+` FROM workspace_artifact_annotation WHERE id=$1 AND artifact_id=$2`,
+		annotationID, artifactID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ArtifactAnnotation{}, ErrNotFound
+	}
+	return row, err
 }
 
 // DeleteArtifactAnnotation removes one review note — the author may retract

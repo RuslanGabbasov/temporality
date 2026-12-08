@@ -83,13 +83,17 @@ func TestScanHumanRequestIncludesAgentVersion(t *testing.T) {
 	now := time.Now()
 	values := sliceRow{"op-1", "run-1", "proj", "agent-a", 7, "user:ruslan", "ruslan",
 		"Deploy?", "", []byte(`["yes","no"]`), nil, "answered", "web", "", "", "yes", "ruslan",
-		300, "fallback", "", now, nil, nil, nil, "", ""}
+		300, "fallback", "", now, nil, nil, nil, "", "", "goal-1", "", ""}
 	request, err := scanHumanRequest(values)
 	require.NoError(t, err)
 	require.Equal(t, 7, request.AgentVersion)
 	require.Equal(t, []string{"yes", "no"}, request.Options)
 	require.Equal(t, "answered", request.Status)
 	require.Nil(t, request.Schema)
+	// Team OS context columns close the list (team-os.md §6.4).
+	require.Equal(t, "goal-1", request.GoalID)
+	require.Empty(t, request.TaskID)
+	require.Empty(t, request.ArtifactID)
 }
 
 // TestAgentVersionIsWrittenOnlyAtCreation guards the §3.1 immutability

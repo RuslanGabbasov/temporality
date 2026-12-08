@@ -112,6 +112,10 @@ type desktopAPI struct {
 
 	// nodes: реестр Local Execution Nodes (store-backed, переживает рестарт).
 	nodes desktopNodeRegistry
+
+	// cost — журнал стоимости для Team OS cost/summary (§12); optional:
+	// nil → сводка отвечает complete:false с пояснением.
+	cost desktopCostSource
 }
 
 type desktopRoutesDeps struct {
@@ -126,6 +130,7 @@ type desktopRoutesDeps struct {
 	turns      *webTurnDispatcher
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
 	cancelRun  func(ctx context.Context, runID, project string) error
+	cost       desktopCostSource
 	log        *slog.Logger
 }
 
@@ -135,10 +140,11 @@ func registerDesktopRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws deskt
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error,
 	cancelRun func(ctx context.Context, runID, project string) error,
 	turns *webTurnDispatcher,
+	costAPI desktopCostSource,
 	log *slog.Logger) {
 	registerDesktopRoutesWith(desktopRoutesDeps{
 		mux: mux, gate: gate, store: ws, events: events, wake: wake, journalURL: journalURL,
-		console: console, approvalHook: approvalHook, cancelRun: cancelRun, turns: turns, log: log,
+		console: console, approvalHook: approvalHook, cancelRun: cancelRun, turns: turns, cost: costAPI, log: log,
 	})
 }
 
@@ -152,6 +158,7 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 		turns:        deps.turns,
 		approvalHook: deps.approvalHook,
 		cancelRun:    deps.cancelRun,
+		cost:         deps.cost,
 		log:          deps.log,
 	}
 	if conv, ok := deps.store.(conversationStore); ok {
@@ -175,6 +182,7 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 	d.registerDesktopRecurrenceRoutes(deps.mux, deps.gate)
 	d.registerDesktopEventRoutes(deps.mux, deps.gate)
 	d.registerDesktopExecutionRoutes(deps.mux, deps.gate)
+	d.registerTeamOSRoutes(deps.mux, deps.gate)
 }
 
 // ---------------------------------------------------------------------------

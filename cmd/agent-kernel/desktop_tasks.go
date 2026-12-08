@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
-	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -214,68 +213,8 @@ func (d *desktopAPI) registerDesktopTaskRoutes(mux *http.ServeMux, gate *control
 		writeJSON(w, http.StatusOK, map[string]any{"users": out})
 	})
 
-	// Создание цели (§15.1: Goal ↔ Saga): цель — сага проекта, событие
-	// saga.registered пишется в журнал (event-sourced, как в веб-версии).
-	mux.HandleFunc("POST /v1/desktop/goals", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleWriter) {
-			return
-		}
-		userID, ok := d.user(req)
-		if !ok {
-			writeError(w, http.StatusUnauthorized, errUnauthorized)
-			return
-		}
-		var cmd struct {
-			Title       string `json:"title"`
-			Description string `json:"description,omitempty"`
-			WorkspaceID string `json:"workspace_id"`
-			TaskID      string `json:"task_id,omitempty"`
-		}
-		if !decodeDesktopBody(w, req, &cmd) {
-			return
-		}
-		cmd.Title = strings.TrimSpace(cmd.Title)
-		cmd.WorkspaceID = strings.TrimSpace(cmd.WorkspaceID)
-		if cmd.Title == "" {
-			writeError(w, http.StatusUnprocessableEntity, workOSInvalid("title is required"))
-			return
-		}
-		if cmd.WorkspaceID == "" {
-			writeError(w, http.StatusUnprocessableEntity, workOSInvalid("workspace_id is required"))
-			return
-		}
-		ctx := req.Context()
-		if _, err := d.store.GetWorkProject(ctx, cmd.WorkspaceID); err != nil {
-			writeError(w, workOSErrStatus(err), workOSInvalid("workspace_id: project not found"))
-			return
-		}
-		// Сид — привязанная задача (ретраи сходятся к одному id) или nonce,
-		// чтобы цели с одинаковым названием не сливались.
-		seed := strings.TrimSpace(cmd.TaskID)
-		if seed == "" {
-			seed = fmt.Sprintf("%s\x00%s\x00%d", cmd.Title, userID, time.Now().UnixNano())
-		}
-		sagaID := agent.SagaID(cmd.Title, seed)
-		data := map[string]any{"saga_id": sagaID, "title": cmd.Title, "origin": "human-ui", "actor_id": userID}
-		if cmd.Description != "" {
-			data["goal"] = cmd.Description
-		}
-		if cmd.TaskID != "" {
-			data["task_id"] = cmd.TaskID
-		}
-		if err := emitSagaLifecycleEvent(ctx, d.events, "saga.registered", sagaID, cmd.WorkspaceID, cmd.TaskID, userID, data); err != nil {
-			writeError(w, http.StatusBadGateway, fmt.Errorf("recording the goal failed: %w", err))
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"goal": desktopGoal{
-			ID:          sagaID,
-			WorkspaceID: cmd.WorkspaceID,
-			Title:       cmd.Title,
-			Description: cmd.Description,
-			Status:      "active",
-			UpdatedAt:   time.Now().UTC(),
-		}})
-	})
+	// Создание целей перенесено в desktop_teamos.go (§5.3): рабочая модель
+	// цели — work_goal; легаси saga-only путь остаётся фоллбэком там же.
 }
 
 // ---- commands ----
@@ -302,6 +241,8 @@ func (d *desktopAPI) createDesktopTask(ctx context.Context, userID string, cmd *
 	if cmd.EstimateMinutes != nil && *cmd.EstimateMinutes < 0 {
 		return nil, http.StatusUnprocessableEntity, workOSInvalid("estimate_minutes must be >= 0")
 	}
+	goalID := strings.TrimSpace(cmd.GoalID)
+	stageID := strings.TrimSpace(cmd.StageID)
 	task := &workspace.WorkTask{
 		ID:               "task-" + shortID(),
 		Title:            workTruncate(title, workCapTitle),
@@ -314,6 +255,8 @@ func (d *desktopAPI) createDesktopTask(ctx context.Context, userID string, cmd *
 		ScheduledStart:   cmd.ScheduledAt,
 		EstimatedMinutes: cmd.EstimateMinutes,
 		ProjectID:        strings.TrimSpace(cmd.ProjectID),
+		GoalID:           goalID,
+		StageID:          stageID,
 		Tags:             []string{},
 		ContextRefs:      []workspace.WorkContextRef{},
 		SourceRefs:       []workspace.WorkContextRef{},
@@ -360,6 +303,15 @@ func (d *desktopAPI) updateDesktopTask(ctx context.Context, userID, taskID strin
 	old := *task
 	if err := applyWorkTaskInput(task, in); err != nil {
 		return nil, workOSErrStatus(err), err
+	}
+	// Team OS (§6.3): перенос задачи между целью/этапом — set-only, пустое
+	// значение поле не трогает; явный сброс не нужен (архив цели чистит
+	// привязки на сервере).
+	if goalID := strings.TrimSpace(cmd.GoalID); goalID != "" {
+		task.GoalID = goalID
+	}
+	if stageID := strings.TrimSpace(cmd.StageID); stageID != "" {
+		task.StageID = stageID
 	}
 	if err := d.updateVersioned(ctx, task, cmd.ExpectedVersion); err != nil {
 		var conflict *desktopVersionConflictError
@@ -599,6 +551,8 @@ func desktopTaskView(t *workspace.WorkTask) desktopTask {
 		Assignee:        t.OwnerID,
 		ProjectID:       t.ProjectID,
 		WorkspaceIDs:    []string{},
+		GoalID:          t.GoalID,
+		StageID:         t.StageID,
 		CreatedAt:       t.CreatedAt,
 		UpdatedAt:       t.UpdatedAt,
 		Version:         t.Version,
@@ -762,17 +716,20 @@ func (d *desktopAPI) collectProjects(ctx context.Context, userID string) ([]desk
 }
 
 // collectWorkspaces is the Team OS projection (§5.2): a WorkProject is the
-// shared work context — members are the people behind its tasks, goal ids are
-// the project's live sagas, task ids are the user-visible tasks of the project.
+// shared work context — members are the workspace roster (work_project_member,
+// with a derived fallback), goal ids are the project's live goals, task ids
+// are the user-visible tasks of the project. Progress считается сервером
+// (§14.4) по статистике задач — клиент его не вычисляет.
 func (d *desktopAPI) collectWorkspaces(ctx context.Context, userID string) ([]desktopWorkspace, error) {
 	projects, err := d.store.ListWorkProjects(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := d.store.ListWorkTasks(ctx, workspace.WorkTaskFilter{UserID: userID})
+	tasks, err := d.store.ListWorkTasks(ctx, workspace.WorkTaskFilter{UserID: userID, WorkspaceScope: true})
 	if err != nil {
 		return nil, err
 	}
+	stageLister, hasStages := d.store.(desktopStageLister)
 	out := make([]desktopWorkspace, 0, len(projects))
 	for i := range projects {
 		p := &projects[i]
@@ -785,9 +742,34 @@ func (d *desktopAPI) collectWorkspaces(ctx context.Context, userID string) ([]de
 			GoalIDs: []string{}, TaskIDs: []string{},
 			CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 		}
+		ws.Status = "archived"
+		if !p.Archived {
+			ws.Status = "active"
+		}
+		done, total := 0, 0
 		for j := range tasks {
-			if tasks[j].ProjectID == p.ID {
-				ws.TaskIDs = append(ws.TaskIDs, tasks[j].ID)
+			if tasks[j].ProjectID != p.ID {
+				continue
+			}
+			ws.TaskIDs = append(ws.TaskIDs, tasks[j].ID)
+			if tasks[j].Status != workspace.WorkStatusCancelled && tasks[j].Status != workspace.WorkStatusArchived {
+				total++
+				if tasks[j].Status == workspace.WorkStatusDone {
+					done++
+				}
+			}
+		}
+		if total > 0 {
+			pct := float32(done) / float32(total) * 100
+			ws.Progress = &pct
+		}
+		if hasStages {
+			stages, err := stageLister.ListWorkStages(ctx, p.ID, false)
+			if err == nil {
+				ws.StageIDs = []string{}
+				for _, st := range stages {
+					ws.StageIDs = append(ws.StageIDs, st.ID)
+				}
 			}
 		}
 		if d.sagas != nil {
@@ -805,40 +787,82 @@ func (d *desktopAPI) collectWorkspaces(ctx context.Context, userID string) ([]de
 	return out, nil
 }
 
-// collectGoals projects the live sagas onto desktop goals (§15.1: Goal ↔
-// Saga): a goal per saga, deduped across projects, always active — saga
-// lifecycle is owned by the kernel.
-func (d *desktopAPI) collectGoals(ctx context.Context, _ string) ([]desktopGoal, error) {
+// collectGoals projects Team OS goals (§5): рабочая модель — work_goal
+// (прогресс считает сервер), легаси-саги без work_goal остаются в списке
+// для обратной совместимости. Сортировка: новые сверху.
+func (d *desktopAPI) collectGoals(ctx context.Context, userID string) ([]desktopGoal, error) {
 	goals := []desktopGoal{}
-	if d.sagas == nil {
-		return goals, nil
-	}
-	projects, err := d.store.ListWorkProjects(ctx)
-	if err != nil {
-		return nil, err
-	}
 	seen := map[string]bool{}
-	for i := range projects {
-		for _, saga := range d.sagas(ctx, projects[i].ID) {
-			if saga.ID == "" || seen[saga.ID] {
-				continue
+	if lister, ok := d.store.(desktopGoalLister); ok {
+		rows, err := lister.ListWorkGoals(ctx, workspace.WorkGoalFilter{})
+		if err != nil {
+			return nil, err
+		}
+		stats, hasStats := d.store.(desktopGoalTaskStats)
+		for i := range rows {
+			g := &rows[i]
+			seen[g.SagaID] = true
+			seen[g.ID] = true
+			view := desktopGoalView(g)
+			if hasStats {
+				done, total, err := stats.WorkGoalTaskStats(ctx, g.ID)
+				if err == nil {
+					if p := workspace.ComputeGoalProgress(g.ProgressKind, g.Criteria, g.Progress, done, total); p != nil {
+						pct := float32(*p)
+						view.Progress = &pct
+					}
+				}
 			}
-			seen[saga.ID] = true
-			goals = append(goals, desktopGoal{
-				ID:          saga.ID,
-				WorkspaceID: projects[i].ID,
-				Title:       saga.Title,
-				Description: saga.Goal,
-				Status:      "active",
-				UpdatedAt:   time.Now().UTC(),
-			})
+			goals = append(goals, view)
+		}
+	}
+	if d.sagas != nil {
+		projects, err := d.store.ListWorkProjects(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range projects {
+			for _, saga := range d.sagas(ctx, projects[i].ID) {
+				if saga.ID == "" || seen[saga.ID] || seen[saga.ID+":"+projects[i].ID] {
+					continue
+				}
+				seen[saga.ID] = true
+				seen[saga.ID+":"+projects[i].ID] = true
+				goals = append(goals, desktopGoal{
+					ID:          saga.ID,
+					WorkspaceID: projects[i].ID,
+					Title:       saga.Title,
+					Description: saga.Goal,
+					Status:      "active",
+					SagaID:      saga.ID,
+					UpdatedAt:   time.Now().UTC(),
+				})
+			}
 		}
 	}
 	return goals, nil
 }
 
-// projectMembers derives the collaboration roster of a project: the project
-// owner plus owners and participants of its tasks.
+// desktopGoalLister — опциональная поверхность рабочих целей (§5.3);
+// сторы без Team OS продолжают отдавать легаси saga-only цели.
+type desktopGoalLister interface {
+	ListWorkGoals(ctx context.Context, f workspace.WorkGoalFilter) ([]workspace.WorkGoal, error)
+}
+
+// desktopGoalTaskStats — опциональная статистика задач цели для расчёта
+// прогресса на сервере (§14.4: клиент не вычисляет прогресс сам).
+type desktopGoalTaskStats interface {
+	WorkGoalTaskStats(ctx context.Context, goalID string) (done, total int, err error)
+}
+
+// desktopStageLister — опциональный список этапов workspace (§8).
+type desktopStageLister interface {
+	ListWorkStages(ctx context.Context, projectID string, includeArchived bool) ([]workspace.WorkStage, error)
+}
+
+// projectMembers derives the collaboration roster of a project: the persisted
+// roster (work_project_member, §4.2) when the store carries it, otherwise the
+// project owner plus owners and participants of its tasks.
 func (d *desktopAPI) projectMembers(ctx context.Context, project *workspace.WorkProject, tasks []workspace.WorkTask) []desktopWorkspaceMember {
 	names := d.userNames(ctx)
 	members := []desktopWorkspaceMember{}
@@ -854,6 +878,16 @@ func (d *desktopAPI) projectMembers(ctx context.Context, project *workspace.Work
 		})
 	}
 	add(project.OwnerID, "owner")
+	if lister, ok := d.store.(desktopProjectMemberLister); ok {
+		if roster, err := lister.ListWorkProjectMembers(ctx, project.ID); err == nil {
+			for _, m := range roster {
+				add(m.UserID, m.Role)
+			}
+			if len(members) > 0 {
+				return members
+			}
+		}
+	}
 	lister, hasParticipants := d.store.(desktopTaskParticipantLister)
 	for i := range tasks {
 		t := &tasks[i]

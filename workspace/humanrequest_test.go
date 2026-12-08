@@ -16,13 +16,17 @@ func TestScanHumanRequestIncludesThreadRef(t *testing.T) {
 	now := time.Now()
 	values := sliceRow{"op-2", "run-2", "proj", "agent-a", 3, "user:ruslan", "ruslan",
 		"Ship?", "", []byte(`[]`), nil, "delivered", "slackbot", "1697000000.000100", "", "", "",
-		0, "fallback", "", now, nil, nil, nil, "conversation-a", "version-a"}
+		0, "fallback", "", now, nil, nil, nil, "conversation-a", "version-a", "goal-2", "task-2", "artifact-2"}
 	request, err := scanHumanRequest(values)
 	require.NoError(t, err)
 	require.Equal(t, "1697000000.000100", request.ThreadRef)
 	require.Equal(t, "slackbot", request.Channel)
 	require.Equal(t, "conversation-a", request.MatrixConversationID)
 	require.Equal(t, "version-a", request.MatrixApprovalHash)
+	// Team OS context rides at the tail of the shared column list (team-os.md §6.4).
+	require.Equal(t, "goal-2", request.GoalID)
+	require.Equal(t, "task-2", request.TaskID)
+	require.Equal(t, "artifact-2", request.ArtifactID)
 }
 
 // TestThreadRefIsWrittenOnlyWhenEmpty guards the fill-when-empty contract of
