@@ -31,6 +31,7 @@ const DOC = [
 let root: Root
 let container: HTMLElement
 let bodyRoot: HTMLElement
+let scroller: HTMLElement | null
 
 function mount(content: string) {
   container = document.createElement('div')
@@ -55,6 +56,8 @@ afterEach(() => {
   act(() => root?.unmount())
   container?.remove()
   bodyRoot?.remove()
+  scroller?.remove()
+  scroller = null
 })
 
 describe('OutlineTree', () => {
@@ -78,6 +81,35 @@ describe('OutlineTree', () => {
     expect(scrollTo).toHaveBeenCalledOnce()
     // window.scrollY (0) + heading top (500) − the header offset + margin.
     expect(scrollTo).toHaveBeenCalledWith({ top: 390, behavior: 'smooth' })
+  })
+
+  it('прокручивает скролл-контейнер клиента, а не окно (модалка/панель)', () => {
+    mount(DOC)
+    // Тело внутри собственного скролл-контейнера (как в десктоп-панели):
+    // window.scrollTo там ничего не делает — скроллится контейнер.
+    scroller = document.createElement('div')
+    scroller.style.overflowY = 'auto'
+    document.body.appendChild(scroller)
+    scroller.appendChild(bodyRoot)
+    Object.defineProperty(scroller, 'clientHeight', { value: 400 })
+    Object.defineProperty(scroller, 'scrollHeight', { value: 2000 })
+    Object.defineProperty(scroller, 'scrollTop', { value: 200, writable: true })
+    scroller.getBoundingClientRect = () =>
+      ({ top: 40, bottom: 440, left: 0, right: 800, width: 800, height: 400, x: 0, y: 40, toJSON: () => '' }) as DOMRect
+    const heading = bodyRoot.querySelector('h2') as HTMLElement
+    vi.spyOn(heading, 'getBoundingClientRect').mockReturnValue({ top: 500, bottom: 560, width: 100, height: 60, left: 0, right: 100, x: 0, y: 500, toJSON: () => '' } as DOMRect)
+    const windowScroll = vi.fn()
+    window.scrollTo = windowScroll as typeof window.scrollTo
+    const containerScroll = vi.fn()
+    scroller.scrollTo = containerScroll as typeof scroller.scrollTo
+    const setup = [...container.querySelectorAll<HTMLElement>('.artifact-outline-item')]
+      .find((el) => el.textContent === 'Setup')!
+    act(() => { setup.click() })
+    expect(containerScroll).toHaveBeenCalledOnce()
+    // Посадка с веб-отступом: scrollTop (200) + top (500) − кромка контейнера
+    // (40) − REACH_OFFSET (130) + 20.
+    expect(containerScroll).toHaveBeenCalledWith({ top: 550, behavior: 'smooth' })
+    expect(windowScroll).not.toHaveBeenCalled()
   })
 
   it('collapses and expands on the title click', () => {

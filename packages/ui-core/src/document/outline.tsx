@@ -29,6 +29,40 @@ export interface OutlineTreeProps {
   toggleHint?: string
   /** Иконка-шеврон; получает size/rotate-стиль веб-эталона. */
   Icon?: ComponentType<OutlineIconProps>
+  /** Переход к заголовку; по умолчанию — общая посадка с веб-отступом
+   *  REACH_OFFSET в ближайший скролл-контейнер (окно — как в вебе). */
+  onJump?: (el: HTMLElement) => void
+}
+
+/** Ближайший скроллящийся предок (панель/модалка клиента); null — страница
+ *  скроллится окном (веб). В jsdom раскладки нет — всегда окно. */
+function scrollParentOf(el: HTMLElement): HTMLElement | null {
+  let node: HTMLElement | null = el.parentElement
+  while (node !== null) {
+    const style = getComputedStyle(node)
+    const scrolls = style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay'
+    if (scrolls && node.clientHeight > 0 && node.scrollHeight > node.clientHeight) return node
+    node = node.parentElement
+  }
+  return null
+}
+
+// Посадка веба: заголовок встаёт под верхней кромкой скролл-порта
+// (REACH_OFFSET − 20). Математика одна для окна и для контейнера клиента —
+// window.scrollTo ничего не делает внутри собственного скролла десктопа.
+function jumpToHeading(el: HTMLElement): void {
+  const rect = el.getBoundingClientRect()
+  // jsdom reports a zero rect (no layout) — scrolling there is meaningless.
+  if (rect.top === 0 && rect.bottom === 0) return
+  const scroller = scrollParentOf(el)
+  if (scroller === null) {
+    window.scrollTo({ top: window.scrollY + rect.top - REACH_OFFSET + 20, behavior: 'smooth' })
+    return
+  }
+  scroller.scrollTo({
+    top: scroller.scrollTop + rect.top - scroller.getBoundingClientRect().top - REACH_OFFSET + 20,
+    behavior: 'smooth',
+  })
 }
 
 /**
@@ -37,7 +71,7 @@ export interface OutlineTreeProps {
  * section highlights as the page scrolls. Hidden when the document has fewer
  * than two headings — a single section gives nothing to jump to.
  */
-export function OutlineTree({ content, rootRef, title, toggleHint, Icon }: OutlineTreeProps): ReactNode {
+export function OutlineTree({ content, rootRef, title, toggleHint, Icon, onJump }: OutlineTreeProps): ReactNode {
   const outline = useMemo(() => parseOutline(content), [content])
   const [activeId, setActiveId] = useState('')
   const [open, setOpen] = useState(true)
@@ -75,10 +109,12 @@ export function OutlineTree({ content, rootRef, title, toggleHint, Icon }: Outli
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update) }
     update()
-    window.addEventListener('scroll', schedule, { passive: true })
+    // capture: прокрутка контейнера клиента (модалка, панель) не всплывает —
+    // ловим её на пути вниз; окно (веб) ловится тем же слушателем.
+    window.addEventListener('scroll', schedule, { passive: true, capture: true })
     window.addEventListener('resize', schedule)
     return () => {
-      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('scroll', schedule, { capture: true })
       window.removeEventListener('resize', schedule)
       if (frame) cancelAnimationFrame(frame)
     }
@@ -92,10 +128,11 @@ export function OutlineTree({ content, rootRef, title, toggleHint, Icon }: Outli
     const el = resolveHeadingEls(root, outline)[index]
     if (!el) return
     setActiveId(outline[index].id)
-    const rect = el.getBoundingClientRect()
-    // jsdom reports a zero rect (no layout) — scrolling there is meaningless.
-    if (rect.top === 0 && rect.bottom === 0) return
-    window.scrollTo({ top: window.scrollY + rect.top - REACH_OFFSET + 20, behavior: 'smooth' })
+    if (onJump) {
+      onJump(el)
+      return
+    }
+    jumpToHeading(el)
   }
 
   const minLevel = Math.min(...outline.map((item) => item.level))

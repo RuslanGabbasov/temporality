@@ -75,10 +75,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const [cancelArmed, setCancelArmed] = useState(false);
   const [editError, setEditError] = useState<string | undefined>();
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
-  // Боковые панели просмотрщика сворачиваются (§3.2): список артефактов и
-  // рейл «Содержание/Замечания» не должны сжимать документ в узкую колонку.
   const [listOpen, setListOpen] = useState(true);
-  const [railOpen, setRailOpen] = useState(true);
 
   const artifact = artifacts.find((a) => a.id === selectedId) ?? artifacts[0];
   const { artifact: loaded, loading: contentLoading } = useFullArtifact(artifact);
@@ -172,7 +169,9 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
               <Badge tone="neutral">{t("agents.createdBy", { name: artifact.created_by ?? "—" })}</Badge>
             </div>
           </div>
-          {/* Тумблеры боковых панелей: документу нужна ширина (§3.2). */}
+          {/* Одно управление хромом: список артефактов показать/скрыть —
+              с явной подписью действия (§3.2). Содержание документа
+              сворачивается своей шеврон-кнопкой в статье (как в вебе). */}
           <div className="chip-row">
             <Button
               size="sm"
@@ -180,15 +179,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
               aria-pressed={listOpen}
               onClick={() => setListOpen((open) => !open)}
             >
-              {t("agents.artifacts")}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-pressed={railOpen}
-              onClick={() => setRailOpen((open) => !open)}
-            >
-              {t("agents.outlineTitle")}
+              {listOpen ? "‹" : "›"} {listOpen ? t("agents.hideArtifactList") : t("agents.showArtifactList")}
             </Button>
           </div>
         </header>
@@ -332,7 +323,6 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
               version={bodyVersion}
               enabled={!editing && !compare}
               onArtifactRef={onSelect}
-              railOpen={railOpen}
             />
           ) : (
             <EmptyState compact title={t("agents.previewEmpty")} />

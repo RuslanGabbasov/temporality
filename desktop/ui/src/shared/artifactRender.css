@@ -126,11 +126,15 @@ a.artifact-mention:hover { border-color: var(--color-accent); }
   font-size: var(--text-sm);
 }
 
-/* ── Список замечаний (artifact-review-rail) ─────────────────────────────── */
+/* ── Список замечаний (artifact-review-rail) ───────────────────────────── */
+/* Под телом документа — как в веб-эталоне: тонкая полоса-индекс. */
 .artifact-review-rail {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-2);
 }
 .artifact-review-rail-header {
   display: flex;
@@ -158,12 +162,22 @@ a.artifact-mention:hover { border-color: var(--color-accent); }
 }
 
 /* ── Outline дерева (artifact-outline) ─────────────────────────────────────
- * Семантика сворачивания — веб-эталон: заголовок с шевроном, свёрнутый
- * вариант сжимается до шеврона. Живёт в левом рейле просмотрщика. */
+ * Семантика — веб-эталон: рельс 200px рядом с документом (липкий),
+ * свёрнутый вариант сжимается до МАЛЕНЬКОЙ кнопки-шеврона (width: auto),
+ * отдавая ширину тексту. */
 .artifact-outline {
+  flex: 0 0 auto;
+  width: 200px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  max-height: 70vh;
+  overflow-y: auto;
+  border-left: 1px solid var(--color-border);
+  padding: var(--space-1) 0 var(--space-2) var(--space-2);
 }
 .artifact-outline-title {
   display: flex;
@@ -208,7 +222,12 @@ a.artifact-mention:hover { border-color: var(--color-accent); }
   background: var(--color-accent-soft);
   color: var(--color-accent);
 }
-/* Свёрнутый: колонка сжимается до одинокого шеврона (§3.2). */
+/* Свёрнутый: рельс сжимается до одинокого шеврона — маленькая кнопка
+   отдаёт ширину документу (§3.2, как в вебе). */
+.artifact-outline.collapsed {
+  width: auto;
+  padding: var(--space-1) var(--space-1) var(--space-2) var(--space-1);
+}
 .artifact-outline.collapsed .artifact-outline-title {
   justify-content: center;
   padding: var(--space-1);

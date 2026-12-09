@@ -18,6 +18,12 @@
   grid-template-columns: 260px minmax(0, 1fr);
 }
 
+/* Артефакты: список + просмотрщик; порядок важен — правило свёрнутого
+   списка (ниже) должно переопределять колонки (§3.2). */
+.artifacts-panel {
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+
 .dialog-pane__header {
   display: flex;
   align-items: center;
@@ -25,14 +31,15 @@
   gap: var(--space-2);
 }
 
-/* Тело просмотрщика артефакта: outline слева, документ справа (§6.3). */
+/* Тело просмотрщика артефакта: документ — широкий герой, содержание —
+   компактный рельс справа (как в вебе, §6.3). */
 .artifact-viewer__body {
   display: flex;
   align-items: flex-start;
   gap: var(--space-4);
 }
 
-/* Список артефактов свёрнут — документ получает всю ширину (§3.2). */
+/* Список артефактов свёрнут — документ занимает всю ширину (§3.2). */
 .artifacts-panel--solo {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -49,26 +56,10 @@
   min-width: 0;
 }
 
-/* Левый рейл просмотрщика: outline + замечания (§6.3/§6.4). */
-.artifact-viewer__rail {
-  flex: 0 0 clamp(180px, 24%, 280px);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  position: sticky;
-  top: 0;
-  max-height: 70vh;
-  overflow-y: auto;
-}
-
 @media (max-width: 1100px) {
   .artifact-viewer__body {
     flex-direction: column;
   }
-}
-
-.artifacts-panel {
-  grid-template-columns: 260px minmax(0, 1fr);
 }
 
 .thread-list,

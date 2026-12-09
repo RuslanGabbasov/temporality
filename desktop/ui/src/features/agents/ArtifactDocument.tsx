@@ -33,8 +33,6 @@ export interface ArtifactDocumentProps {
   enabled?: boolean;
   /** Ссылка `artifact:<id>` в документе — открыть связанный артефакт (§6.2). */
   onArtifactRef?: (artifactId: string) => void;
-  /** Левый рейл (содержание + замечания) видим (§3.2: сворачиваемый). */
-  railOpen?: boolean;
 }
 
 export function ArtifactDocument({
@@ -43,7 +41,6 @@ export function ArtifactDocument({
   version,
   enabled = true,
   onArtifactRef,
-  railOpen = true,
 }: ArtifactDocumentProps) {
   const { t } = useLocale();
   // Тело документа — корень для outline (якоря, подсветка раздела) и для
@@ -78,36 +75,35 @@ export function ArtifactDocument({
 
   return (
     <>
+      {/* Раскладка — веб-эталон: документ — широкий герой, содержание —
+          компактный рельс с шевроном (сворачивается в кнопку, отдавая
+          ширину тексту), замечания — под телом. */}
       <div className="artifact-viewer__body">
-        {railOpen && (
-          <aside className="artifact-viewer__rail">
-            <DocumentOutline content={content} rootRef={bodyRef} />
-            {notes.items.length > 0 && (
-              <AnnotationList
-                items={notes.items}
-                activeId={notes.activeId}
-                title={
-                  <strong>
-                    {t("agents.notesTitle")} · {notes.items.length}
-                  </strong>
-                }
-                kindLabel={kindLabel}
-                meta={meta}
-                onSelect={notes.focus}
-                renderActions={(item) => (
-                  <Button size="sm" variant="ghost" onClick={() => void notes.remove(item.id)}>
-                    {t("common.delete")}
-                  </Button>
-                )}
-              />
-            )}
-            {notes.error !== undefined && <p className="danger-text">{notes.error}</p>}
-          </aside>
-        )}
         <div ref={bodyRef} className="artifact-viewer__doc">
           <ArtifactBody artifact={artifact} content={content} onArtifactRef={onArtifactRef} />
         </div>
+        <DocumentOutline content={content} rootRef={bodyRef} />
       </div>
+      {notes.items.length > 0 && (
+        <AnnotationList
+          items={notes.items}
+          activeId={notes.activeId}
+          title={
+            <strong>
+              {t("agents.notesTitle")} · {notes.items.length}
+            </strong>
+          }
+          kindLabel={kindLabel}
+          meta={meta}
+          onSelect={notes.focus}
+          renderActions={(item) => (
+            <Button size="sm" variant="ghost" onClick={() => void notes.remove(item.id)}>
+              {t("common.delete")}
+            </Button>
+          )}
+        />
+      )}
+      {notes.error !== undefined && <p className="danger-text">{notes.error}</p>}
       {/* Содержимое активного замечания у фрагмента: цитата/замена/комментарий
           и удаление — чтение не требует прокрутки к рейлу. Скрыт, пока открыто
           создание нового — поверхности не сталкиваются. */}
