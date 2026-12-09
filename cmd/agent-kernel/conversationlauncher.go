@@ -89,6 +89,10 @@ type conversationTaskLauncher struct {
 	costPrices cost.Config
 	quotas     *quota.Limiter
 	events     conversationEventOutbox
+	// resolveRun merges the stored run row with its live Temporal state — the
+	// same lazy materialization the run API uses. The continuation path needs
+	// it to settle links stuck 'active' over a finished run.
+	resolveRun func(ctx context.Context, project, runID string) (workspace.Run, error)
 	log        *slog.Logger
 }
 
@@ -160,6 +164,11 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 	if err == nil {
 		if existing.TaskID != taskID || existing.ProjectID != project.ID {
 			return StartBackgroundTaskResult{}, workspace.ErrConflict
+		}
+		// The delivery promise is re-driven on the replay too: a crash between
+		// the run write and the enqueue must not leave the answer undeliverable.
+		if err := l.enqueueRunAnswerDelivery(ctx, conversation, project.ID, runID); err != nil {
+			return StartBackgroundTaskResult{}, err
 		}
 		result.Status = existing.Status
 		result.Created = false
@@ -259,6 +268,11 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 		}
 	}
 	if err := l.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID); err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
+	// The launch includes its delivery promise (§13.3): the outbox row lands
+	// the answer in the talk and settles the link when the run finishes.
+	if err := l.enqueueRunAnswerDelivery(ctx, conversation, project.ID, runID); err != nil {
 		return StartBackgroundTaskResult{}, err
 	}
 	emitConversationRuntimeEvent(ctx, l.events, taskStarted, conversation.ID, "", taskID, runID, map[string]any{"project_id": project.ID})
@@ -390,6 +404,21 @@ func (l *conversationTaskLauncher) AmendBackgroundTask(ctx context.Context, conv
 		return StartBackgroundTaskResult{}, workspace.ErrNotFound
 	}
 	if !workspace.CanContinueMatrixTask(link.Status) {
+		// The previous run may have finished without a delivered result (a
+		// pre-launcher link, a lost outbox row): settle the link from the run's
+		// actual state before refusing — a finished task is never stuck
+		// uncontinuable.
+		l.redeliverMissingResult(ctx, conversation, link)
+		if refreshed, lerr := l.ws.ListConversationTasks(ctx, conversation.ID); lerr == nil {
+			for _, candidate := range refreshed {
+				if candidate.TaskID == taskID {
+					link = candidate
+					break
+				}
+			}
+		}
+	}
+	if !workspace.CanContinueMatrixTask(link.Status) {
 		return StartBackgroundTaskResult{}, errors.New("продолжение доступно после доставки итога предыдущего запуска")
 	}
 	sender, err := senderUser(ctx, l.ws, conversation.OwnerID)
@@ -403,6 +432,11 @@ func (l *conversationTaskLauncher) AmendBackgroundTask(ctx context.Context, conv
 	runID := matrixContinuationRunID(taskID, origin.ID)
 	result := StartBackgroundTaskResult{TaskID: taskID, RunID: runID, ProjectID: task.ProjectID, Status: "active", Title: task.Title}
 	if existing, getErr := l.ws.GetRun(ctx, runID); getErr == nil {
+		// The delivery promise is re-driven on the replay too: a crash between
+		// the run write and the enqueue must not leave the answer undeliverable.
+		if err := l.enqueueRunAnswerDelivery(ctx, conversation, task.ProjectID, runID); err != nil {
+			return StartBackgroundTaskResult{}, err
+		}
 		result.Created = false
 		result.Status = existing.Status
 		return result, nil
@@ -462,9 +496,100 @@ func (l *conversationTaskLauncher) AmendBackgroundTask(ctx context.Context, conv
 	if err := l.ws.ActivateMatrixConversationTask(ctx, conversation.ID, taskID, runID); err != nil {
 		return StartBackgroundTaskResult{}, err
 	}
+	// The launch includes its delivery promise (§13.3) — same as a fresh one.
+	if err := l.enqueueRunAnswerDelivery(ctx, conversation, task.ProjectID, runID); err != nil {
+		return StartBackgroundTaskResult{}, err
+	}
 	emitConversationRuntimeEvent(ctx, l.events, taskAmended, conversation.ID, "", taskID, runID, map[string]any{"project_id": task.ProjectID, "amends_run": link.RunID})
 	result.Created = true
 	return result, nil
+}
+
+// enqueueRunAnswerDelivery makes the result delivery durable BEFORE the run
+// produces anything (docs/conversational-runtime.md §13.3): the outbox row
+// outlives the kernel, and the delivery loop lands the answer in the talk
+// the work was requested from — the origin Matrix thread, the channel chat
+// or the web conversation record — and settles the task link. Idempotent by
+// the deterministic event id: a replayed launch re-enqueues the same row.
+func (l *conversationTaskLauncher) enqueueRunAnswerDelivery(ctx context.Context, conversation workspace.Conversation, projectID, runID string) error {
+	source, address, err := l.ws.ConversationTransportSource(ctx, conversation.ID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		// A talk without a transport row is a web conversation by definition.
+		source, address = workspaceConversationChannel, conversation.ID
+	} else if err != nil {
+		return err
+	}
+	event, err := runAnswerEventFor(conversation, source, address, projectID, runID)
+	if err != nil {
+		return err
+	}
+	return l.ws.EnqueueConversationOutboxEvent(ctx, &event)
+}
+
+// runAnswerEventFor builds the durable delivery promise for one conversation
+// run (§13.3) — pure so the transport shapes stay unit-testable. The event id
+// is deterministic per run, matching the pre-launcher dispatch vocabulary
+// ("matrix-task-result-…") so delivery stays recognizable in diagnostics.
+func runAnswerEventFor(conversation workspace.Conversation, source, address, projectID, runID string) (workspace.ConversationOutboxEvent, error) {
+	payload := runAnswerPayload{
+		RunID: runID, Project: projectID, Channel: source, Address: address,
+		ConversationID: conversation.ID,
+	}
+	id := "task-result-" + runID
+	if source == "matrix" {
+		// The result rides the origin thread like the channel dispatch:
+		// deliverMatrixTaskResult posts it into the thread, registers the
+		// receipt and settles the link.
+		thread, ok := matrixOriginForTurn(conversation, "matrix")
+		if !ok {
+			return workspace.ConversationOutboxEvent{}, fmt.Errorf("matrix talk %s has no thread origin", conversation.ID)
+		}
+		id = "matrix-task-result-" + runID
+		payload.Address = thread.RoomID
+		payload.MatrixReply = &conversationMessagePayload{
+			Channel: "matrix", Address: thread.RoomID, Thread: thread.RootEventID,
+			MatrixBotID: thread.BotID, MatrixOwnerID: conversation.OwnerID,
+			MatrixTransactionID: id,
+		}
+	}
+	payloadJSON, err := json.Marshal(payload)
+	if err != nil {
+		return workspace.ConversationOutboxEvent{}, err
+	}
+	return workspace.ConversationOutboxEvent{
+		ID: id, OrganizationID: conversation.OrganizationID, ConversationID: conversation.ID,
+		EventType: workspace.OutboxRunAnswer, Payload: payloadJSON,
+	}, nil
+}
+
+// redeliverMissingResult heals a link stuck non-terminal over a finished run
+// (§7.4): the delivery row may never have existed (pre-launcher links) or may
+// have been lost, while the run itself is terminal. It resolves the run's
+// actual state (the row alone stays "started" forever), lands the missing
+// task_result message and settles the link — a finished task is continuable
+// without manual surgery. Matrix threads additionally get their thread
+// delivery re-promised; the append is idempotent by the stable message id.
+// Best-effort: any uncertainty keeps the link untouched.
+func (l *conversationTaskLauncher) redeliverMissingResult(ctx context.Context, conversation workspace.Conversation, link workspace.ConversationTask) {
+	if l.resolveRun == nil || link.RunID == "" {
+		return
+	}
+	run, err := l.resolveRun(ctx, link.ProjectID, link.RunID)
+	if err != nil || liveRunStatus(run.Status) {
+		return
+	}
+	recordConversationRunResult(ctx, l.ws, l.log, runAnswerPayload{
+		RunID: link.RunID, Project: link.ProjectID, Channel: workspaceConversationChannel,
+		Address: conversation.ID, ConversationID: conversation.ID,
+	}, run)
+	thread, hasThread := matrixOriginForTurn(conversation, "matrix")
+	if hasThread && thread.RoomID != "" {
+		// The thread delivery never happened either — re-promise it. The
+		// deterministic event id makes this a no-op when one already exists.
+		if err := l.enqueueRunAnswerDelivery(ctx, conversation, link.ProjectID, link.RunID); err != nil {
+			l.log.Warn("conversation task redelivery", "task", link.TaskID, "run", link.RunID, "error", err)
+		}
+	}
 }
 
 // CancelBackgroundTask (§11.4): the task's active run goes through the

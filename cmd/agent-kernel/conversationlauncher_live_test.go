@@ -245,6 +245,149 @@ func TestLiveConversationLaunchRedriveFaultInjection(t *testing.T) {
 	require.Len(t, temporal.launches(), 4)
 }
 
+// TestLiveConversationTaskDeliversAndContinues pins the incident contract of
+// 2026-12-08 («продолжение доступно после доставки итога предыдущего
+// запуска» over a finished run): the launch writes its durable delivery
+// promise, the settled-out web delivery lands the answer and closes the
+// link, and the continuation over a delivered result succeeds — including
+// the self-heal of links stuck 'active' over a finished run.
+func TestLiveConversationTaskDeliversAndContinues(t *testing.T) {
+	store, db := liveDiagStore(t)
+	ctx := context.Background()
+	suffix := fmt.Sprint(time.Now().UnixNano())
+	owner, agentID, projectID := "result-user-"+suffix, "result-agent-"+suffix, "result-project-"+suffix
+	convID := "result-conv-" + suffix
+
+	_, err := db.ExecContext(ctx, `INSERT INTO workspace_user (id, name, role, active) VALUES ($1, 'Result owner', 'admin', true)`, owner)
+	require.NoError(t, err)
+	require.NoError(t, store.CreateAgent(ctx, &workspace.Agent{ID: agentID, Name: "Result executor", Model: "result-model", Provider: "result-test", Enabled: true}))
+	require.NoError(t, store.CreateProject(ctx, &workspace.Project{ID: projectID, Name: "Result", DefaultAgentID: agentID, IntakeEnabled: true}))
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: convID, OwnerID: owner, AgentID: "lead"}))
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			`DELETE FROM conversation_outbox WHERE conversation_id=$1`,
+			`DELETE FROM conversation_task WHERE conversation_id=$1`,
+			`DELETE FROM conversation_turn WHERE conversation_id=$1`,
+			`DELETE FROM conversation_message WHERE conversation_id=$1`,
+			`DELETE FROM conversation WHERE id=$1`,
+		} {
+			_, _ = db.ExecContext(ctx, stmt, convID)
+		}
+		for _, stmt := range []string{
+			`DELETE FROM workspace_run WHERE project_id=$1`,
+			`DELETE FROM workspace_task WHERE project_id=$1`,
+			`DELETE FROM workspace_project WHERE id=$1`,
+		} {
+			_, _ = db.ExecContext(ctx, stmt, projectID)
+		}
+		_, _ = db.ExecContext(ctx, `DELETE FROM workspace_agent WHERE id=$1`, agentID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM workspace_user WHERE id=$1`, owner)
+	})
+
+	temporal := &redriveTemporalStub{}
+	resolveRun := func(_ context.Context, _, runID string) (workspace.Run, error) {
+		run, err := store.GetRun(ctx, runID)
+		if err != nil {
+			return workspace.Run{}, err
+		}
+		if run.Status == "started" {
+			// The row alone stays "started" forever — merge the live state the
+			// way resolveRunState does.
+			run.Status, run.Answer = "completed", "Итог работы"
+			require.NoError(t, store.UpdateRunStatus(ctx, run.ID, run.Status, run.Answer, run.Turns, ""))
+		}
+		return run, nil
+	}
+	launcher := &conversationTaskLauncher{
+		ws: store, temporal: temporal, events: &captureConversationOutbox{},
+		sourceID: "live-result", taskQueue: "test-task-queue", log: slog.Default(), resolveRun: resolveRun,
+	}
+	conversation := workspace.Conversation{ID: convID, OwnerID: owner, AgentID: "lead"}
+
+	originID := "result-origin-" + suffix
+	_, _, err = store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
+		ID: originID, ConversationID: convID, SenderType: "human", SenderID: owner,
+		Source: "workspace_chat", Status: "completed", Content: json.RawMessage(`{"text":"сделай работу"}`),
+	})
+	require.NoError(t, err)
+	taskID, runID := conversationLaunchIDs(convID, originID)
+
+	// The launch reserves its durable delivery promise: the outbox row exists
+	// before any answer, keyed deterministically by the run.
+	_, err = launcher.StartBackgroundTask(ctx, conversation, workspace.ConversationMessage{
+		ID: originID, ConversationID: convID, SenderType: "human", SenderID: owner,
+	}, StartBackgroundTaskRequest{Title: "Работа", Objective: "Сделать работу", ProjectID: projectID})
+	require.NoError(t, err)
+	status, err := store.ConversationOutboxStatus(ctx, convID, "task-result-"+runID)
+	require.NoError(t, err, "the launch enqueues its run_answer delivery")
+	require.Equal(t, "pending", status)
+
+	// The incident state: the run finished, the link never settled (the
+	// delivery row of a pre-fix deployment never existed). The web delivery
+	// lands the answer and closes the link.
+	require.NoError(t, store.UpdateRunStatus(ctx, runID, "completed", "Итог работы", 3, ""))
+	eventPayload, err := json.Marshal(runAnswerPayload{
+		RunID: runID, Project: projectID, Channel: workspaceConversationChannel,
+		Address: convID, ConversationID: convID,
+	})
+	require.NoError(t, err)
+	outboxLoop := &conversationOutboxLoop{
+		store: store, resolveRun: resolveRun, log: slog.Default(),
+	}
+	outboxLoop.deliver(ctx, workspace.ConversationOutboxEvent{
+		ID: "task-result-" + runID, ConversationID: convID, EventType: workspace.OutboxRunAnswer, Payload: eventPayload,
+	})
+	assertStatus := func(taskID, want string, msgAndArgs ...interface{}) {
+		t.Helper()
+		for _, link := range mustConversationTasks(t, ctx, store, convID) {
+			if link.TaskID == taskID {
+				require.Equal(t, want, link.Status, msgAndArgs...)
+				return
+			}
+		}
+		t.Fatalf("no conversation_task link for %s", taskID)
+	}
+	assertStatus(taskID, "completed")
+	messages, err := store.ListConversationMessages(ctx, convID, 0, 50)
+	require.NoError(t, err)
+	var delivered bool
+	for _, message := range messages {
+		if message.Source == "task_result" && message.SourceMessageID == runID {
+			delivered = true
+		}
+	}
+	require.True(t, delivered, "the answer lands in the talk as a task_result message")
+
+	// A stuck pre-fix link ('active' over a finished run, no delivery row)
+	// heals on the continuation attempt instead of refusing forever.
+	taskID2, runID2 := conversationLaunchIDs(convID, originID+"-stuck")
+	origin2 := originID + "-stuck"
+	_, _, err = store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
+		ID: origin2, ConversationID: convID, SenderType: "human", SenderID: owner,
+		Source: "workspace_chat", Status: "completed", Content: json.RawMessage(`{"text":"ещё работа"}`),
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ReserveConversationTask(ctx, conversation, origin2, workspace.Task{ID: taskID2, ProjectID: projectID, AgentID: agentID, Title: "Застрявшая", Prompt: "Цель"}, runID2, ""))
+	require.NoError(t, store.ActivateMatrixConversationTask(ctx, convID, taskID2, runID2))
+	require.NoError(t, store.CreateRun(ctx, &workspace.Run{ID: runID2, RunID: runID2, TaskID: taskID2, ProjectID: projectID, AgentID: agentID, Status: "completed", Answer: "Итог застрявшей"}))
+	temporal.already = true
+	amendOriginID := origin2 + "-amend"
+	_, _, err = store.AppendConversationMessage(ctx, &workspace.ConversationMessage{
+		ID: amendOriginID, ConversationID: convID, SenderType: "human", SenderID: owner,
+		Source: "workspace_chat", Status: "completed", Content: json.RawMessage(`{"text":"доделай пуш"}`),
+	})
+	require.NoError(t, err)
+	_, err = launcher.AmendBackgroundTask(ctx, conversation, workspace.ConversationMessage{
+		ID: amendOriginID, ConversationID: convID, SenderType: "human", SenderID: owner,
+	}, taskID2, "доделай пуш")
+	require.NoError(t, err, "the continuation over a healed link proceeds")
+	assertStatus(taskID2, "active", "the amend flips the healed link to its new run")
+	amendRunID := matrixContinuationRunID(taskID2, amendOriginID)
+	status, err = store.ConversationOutboxStatus(ctx, convID, "task-result-"+amendRunID)
+	require.NoError(t, err)
+	require.Equal(t, "pending", status, "the amend reserves its own delivery promise")
+}
+
 func mustConversationTasks(t *testing.T, ctx context.Context, store *workspace.Store, convID string) []workspace.ConversationTask {
 	t.Helper()
 	links, err := store.ListConversationTasks(ctx, convID)

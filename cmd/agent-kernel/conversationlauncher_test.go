@@ -89,6 +89,52 @@ func TestBuildBackgroundTaskPrompt(t *testing.T) {
 	require.Contains(t, prompt, "parent-1")
 }
 
+// TestRunAnswerEventForTransports pins the durable delivery promise shapes
+// (§13.3): the web talk delivers through the conversation record itself, the
+// Matrix talk through its origin thread — both with a deterministic event id
+// so a replayed launch re-enqueues the same row instead of a second delivery.
+func TestRunAnswerEventForTransports(t *testing.T) {
+	// Web: no transport — the record is the delivery.
+	web, err := runAnswerEventFor(workspace.Conversation{ID: "conv-1", OwnerID: "u1", OrganizationID: "org-1"},
+		workspaceConversationChannel, "conv-1", "omni", "run-1")
+	require.NoError(t, err)
+	require.Equal(t, "task-result-run-1", web.ID)
+	require.Equal(t, workspace.OutboxRunAnswer, web.EventType)
+	require.Equal(t, "org-1", web.OrganizationID)
+	require.Equal(t, "conv-1", web.ConversationID)
+	var webPayload runAnswerPayload
+	require.NoError(t, json.Unmarshal(web.Payload, &webPayload))
+	require.Equal(t, runAnswerPayload{RunID: "run-1", Project: "omni", Channel: "workspace", Address: "conv-1", ConversationID: "conv-1"}, webPayload)
+
+	// Matrix: the result rides the origin thread, with the transaction id
+	// carry the event id so Matrix deduplicates a replay.
+	thread := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$a"}
+	metadata, err := json.Marshal(thread)
+	require.NoError(t, err)
+	matrixTalk := workspace.Conversation{ID: thread.conversationID(), OwnerID: "owner", OrganizationID: "org-1", Metadata: metadata}
+	matrix, err := runAnswerEventFor(matrixTalk, "matrix", thread.RoomID, "omni", "run-2")
+	require.NoError(t, err)
+	require.Equal(t, "matrix-task-result-run-2", matrix.ID)
+	var matrixPayload runAnswerPayload
+	require.NoError(t, json.Unmarshal(matrix.Payload, &matrixPayload))
+	require.Equal(t, "matrix", matrixPayload.Channel)
+	require.Equal(t, thread.RoomID, matrixPayload.Address)
+	require.Equal(t, thread.RoomID, matrixPayload.MatrixReply.Address)
+	require.Equal(t, thread.RootEventID, matrixPayload.MatrixReply.Thread)
+	require.Equal(t, thread.BotID, matrixPayload.MatrixReply.MatrixBotID)
+	require.Equal(t, "owner", matrixPayload.MatrixReply.MatrixOwnerID)
+	require.Equal(t, matrix.ID, matrixPayload.MatrixReply.MatrixTransactionID)
+
+	// A talk whose metadata carries a foreign thread refuses: the result must
+	// not land in somebody else's thread.
+	other := thread
+	other.RootEventID = "$b"
+	foreignMetadata, err := json.Marshal(other)
+	require.NoError(t, err)
+	_, err = runAnswerEventFor(workspace.Conversation{ID: "conv-other", OwnerID: "owner", Metadata: foreignMetadata}, "matrix", other.RoomID, "omni", "run-3")
+	require.Error(t, err)
+}
+
 // stubLaunchStarter captures what the tool forwards — the server-side
 // identity must come from the captured turn context, never from the model's
 // arguments (§5.2/§14.1).

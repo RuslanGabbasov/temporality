@@ -8757,7 +8757,7 @@ func main() {
 	convLauncher := &conversationTaskLauncher{
 		log: log, ws: ws, activities: activities, temporal: temporalClient,
 		taskQueue: taskQueue, sourceID: activities.SourceID, costPrices: costPrices, quotas: quotas,
-		events: events,
+		events: events, resolveRun: resolveRunState,
 	}
 	conversationLaunchRegistry.Store(convLauncher)
 	go func() {
@@ -8865,6 +8865,7 @@ func main() {
 	go (&conversationOutboxLoop{
 		store:  ws,
 		lookup: func(channel string) *channelInboundLoop { return outboxLoops[channel] },
+		resolveRun: resolveRunState,
 		onTurn: func(message workspace.ConversationMessage) {
 			if message.Source == "workspace_chat" {
 				// Веб-чат: зомби-ходы (рестарт между ответом и статусом) или

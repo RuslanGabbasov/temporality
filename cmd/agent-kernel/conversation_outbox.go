@@ -35,6 +35,11 @@ type conversationTurnStore interface {
 	AttachConversationLead(context.Context, string, string, string) error
 }
 
+// workspaceConversationChannel is the transport of web conversations: they
+// have no channel driver — a run answer «delivered» there is the record
+// itself (the task_result message and the settled task link).
+const workspaceConversationChannel = "workspace"
+
 // runAnswerPayload carries an outbox run_answer event: the durable promise to
 // deliver one agent run's final answer to the chat it was requested from.
 type runAnswerPayload struct {
@@ -111,6 +116,10 @@ const (
 type conversationOutboxLoop struct {
 	store          outboxStore
 	lookup         func(channel string) *channelInboundLoop
+	// resolveRun merges the stored run row with its live Temporal state for
+	// transports without their own loop (web conversations): the row alone
+	// stays "started" forever.
+	resolveRun     func(ctx context.Context, project, runID string) (workspace.Run, error)
 	onTurn         func(message workspace.ConversationMessage) // stale-turn recovery hook
 	log            *slog.Logger
 	matrixProgress map[string]*matrixProgressAttempt
@@ -194,7 +203,9 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 	case matrixPendingReply:
 		step, stepErr = loop.reconcileMatrixPendingReply(ctx, event, typed)
 	case runAnswerPayload:
-		if typed.MatrixReply != nil && loop.journal != nil {
+		if typed.Channel == workspaceConversationChannel {
+			step, stepErr = l.deliverWorkspaceTaskResult(ctx, typed)
+		} else if typed.MatrixReply != nil && loop.journal != nil {
 			step, stepErr = l.deliverMatrixResultWithProgress(ctx, event.ID, loop, typed)
 		} else {
 			step, stepErr = loop.deliverOutboxRunAnswer(ctx, typed)
@@ -222,9 +233,11 @@ func (l *conversationOutboxLoop) deliver(ctx context.Context, event workspace.Co
 			l.log.Warn("outbox complete", "event", event.ID, "error", err)
 		}
 	case outboxRetrySoon:
-		// Итог Matrix-треда ждём до завершения запуска, даже после перезапуска Kernel.
+		// Итог задачи разговора ждём до завершения запуска на любом транспорте
+		// (ран может жить часами), даже после перезапуска Kernel.
 		runAnswer, isRunAnswer := payload.(runAnswerPayload)
-		if event.EventType != matrixPendingReplyEvent && (!isRunAnswer || runAnswer.MatrixReply == nil) && time.Since(event.CreatedAt) > 2*time.Hour {
+		if event.EventType != matrixPendingReplyEvent && (!isRunAnswer ||
+			(runAnswer.MatrixReply == nil && runAnswer.Channel != workspaceConversationChannel)) && time.Since(event.CreatedAt) > 2*time.Hour {
 			l.fail(ctx, event, errors.New("run answer delivery gave up after 2h"))
 			return
 		}
@@ -321,6 +334,11 @@ func (l *conversationOutboxLoop) resolveEventTransport(event workspace.Conversat
 		var p runAnswerPayload
 		if err := json.Unmarshal(event.Payload, &p); err != nil {
 			return nil, nil, fmt.Errorf("decode run_answer payload: %w", err)
+		}
+		if p.Channel == workspaceConversationChannel {
+			// Web conversations have no transport loop: the delivery is the
+			// conversation record itself (see deliverWorkspaceTaskResult).
+			return nil, p, nil
 		}
 		channel, payload = p.Channel, p
 	case workspace.OutboxConversationMessage, "question":
@@ -601,6 +619,42 @@ func (l *channelInboundLoop) deliverMatrixTaskResult(ctx context.Context, payloa
 	return outboxDone, nil
 }
 
+// deliverWorkspaceTaskResult lands a conversation task's final answer in the
+// web talk (docs/conversational-runtime.md §13.3): there is no transport —
+// the record IS the delivery. The answer appends as an idempotent
+// task_result message, the lead binding sticks and the task link settles to
+// its terminal status, which re-opens continuations of the task.
+func (l *conversationOutboxLoop) deliverWorkspaceTaskResult(ctx context.Context, payload runAnswerPayload) (outboxStep, error) {
+	if l.resolveRun == nil {
+		return outboxFailed, errors.New("workspace task result requires a run resolver")
+	}
+	run, err := l.resolveRun(ctx, payload.Project, payload.RunID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		// The launcher writes the run row before the delivery promise, so a
+		// missing row means the launch died: settle the link failed — an
+		// honest terminal state keeps the task continuable.
+		if store, canStore := l.store.(conversationTurnStore); canStore {
+			if task, tErr := store.FindConversationTaskByRunID(ctx, payload.RunID); tErr == nil {
+				if err := store.FinishMatrixConversationTask(ctx, task.ConversationID, task.TaskID, task.RunID, "failed"); err != nil {
+					return outboxFailed, err
+				}
+			}
+		}
+		l.log.Warn("workspace task result without a run", "run", payload.RunID, "conversation", payload.ConversationID)
+		return outboxDone, nil
+	}
+	if err != nil || liveRunStatus(run.Status) {
+		// A resolver outage or a live run — recheck on the next cycle.
+		return outboxRetrySoon, nil
+	}
+	store, canStore := l.store.(conversationTurnStore)
+	if !canStore {
+		return outboxFailed, errors.New("workspace task result requires a conversation store")
+	}
+	recordConversationRunResult(ctx, store, l.log, payload, run)
+	return outboxDone, nil
+}
+
 // sendRunAnswer posts the final answer with the rich-text-then-plain
 // fallback (docs/channels.md §13) and rides the visual/file extras. A send
 // failure is retryable: the outbox redelivers with backoff instead of the
@@ -637,9 +691,16 @@ func (l *channelInboundLoop) sendRunAnswer(ctx context.Context, settings agent.C
 // an agent message (idempotent by the run id), and the lead agent that did
 // the work becomes the conversation's voice for future direct turns.
 func (l *channelInboundLoop) recordConversationRunResult(ctx context.Context, payload runAnswerPayload, run workspace.Run) {
+	store, canStore := l.store.(conversationTurnStore)
+	if !canStore {
+		return
+	}
+	recordConversationRunResult(ctx, store, l.log, payload, run)
+}
+
+func recordConversationRunResult(ctx context.Context, store conversationTurnStore, log *slog.Logger, payload runAnswerPayload, run workspace.Run) {
 	conversation := workspace.Conversation{}
-	resolver, canResolve := l.store.(conversationIngressStore)
-	if canResolve {
+	if resolver, canResolve := any(store).(conversationIngressStore); canResolve {
 		if resolved, err := resolver.ResolveConversationSource(ctx, "", payload.Channel, payload.Address); err == nil {
 			conversation = resolved
 		}
@@ -650,16 +711,12 @@ func (l *channelInboundLoop) recordConversationRunResult(ctx context.Context, pa
 	if conversation.ID == "" {
 		return
 	}
-	store, canStore := l.store.(conversationTurnStore)
-	if !canStore {
-		return
-	}
 	// The lead binding is fill-only: the first agent that served this chat
 	// keeps the voice (a later routed run from a different project must not
 	// silently re-target the conversation).
 	if run.AgentID != "" {
 		if err := store.AttachConversationLead(ctx, conversation.ID, run.AgentID, run.ProjectID); err != nil && !errors.Is(err, workspace.ErrNotFound) {
-			l.log.Warn("conversation lead attach", "conversation", conversation.ID, "run", payload.RunID, "error", err)
+			log.Warn("conversation lead attach", "conversation", conversation.ID, "run", payload.RunID, "error", err)
 		}
 	}
 	task, err := store.FindConversationTaskByRunID(ctx, payload.RunID)
@@ -673,11 +730,11 @@ func (l *channelInboundLoop) recordConversationRunResult(ctx context.Context, pa
 		}
 		if task.Status != status {
 			if err := store.LinkConversationTask(ctx, conversation.ID, task.OriginMessageID, task.TaskID, task.RunID, task.ProjectID, status); err != nil {
-				l.log.Warn("conversation task settle", "conversation", conversation.ID, "run", payload.RunID, "error", err)
+				log.Warn("conversation task settle", "conversation", conversation.ID, "run", payload.RunID, "error", err)
 			}
 		}
 	} else if !errors.Is(err, workspace.ErrNotFound) {
-		l.log.Warn("conversation task lookup", "conversation", conversation.ID, "run", payload.RunID, "error", err)
+		log.Warn("conversation task lookup", "conversation", conversation.ID, "run", payload.RunID, "error", err)
 		return
 	}
 	// The result message: the answer itself when the run produced one, an
@@ -706,7 +763,7 @@ func (l *channelInboundLoop) recordConversationRunResult(ctx context.Context, pa
 		SourceMessageID: payload.RunID,
 		Status:          "completed",
 	}); err != nil && !errors.Is(err, workspace.ErrConflict) {
-		l.log.Warn("conversation result message", "conversation", conversation.ID, "run", payload.RunID, "error", err)
+		log.Warn("conversation result message", "conversation", conversation.ID, "run", payload.RunID, "error", err)
 	}
 }
 

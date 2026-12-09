@@ -1106,6 +1106,114 @@ func TestOutboxLoopFailsEventWithoutTransport(t *testing.T) {
 	require.Equal(t, []string{"ev-2"}, store.failures, "no transport: the event goes through the fail path, its backoff ladder keeps the backlog alive")
 }
 
+// workspaceResultStore pairs the outbox bookkeeping with a conversation
+// store — the shape of the production workspace.Store that the web-delivery
+// path (run_answer on the workspace transport) needs from one value.
+type workspaceResultStore struct {
+	*fakeOutboxStore
+	*fakeConversationInboundStore
+}
+
+// TestOutboxLoopDeliversWorkspaceTaskResult: a conversation task's run_answer
+// on the web transport needs no channel driver — the delivery IS the record.
+// The answer lands as an idempotent task_result message and the task link
+// settles to its terminal status, which re-opens continuations.
+func TestOutboxLoopDeliversWorkspaceTaskResult(t *testing.T) {
+	ctx := context.Background()
+	store := &workspaceResultStore{
+		fakeOutboxStore:              &fakeOutboxStore{retries: map[string]time.Duration{}},
+		fakeConversationInboundStore: newFakeConversationInboundStore(),
+	}
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: "conv-1", OwnerID: "u1"}))
+	require.NoError(t, store.LinkConversationTask(ctx, "conv-1", "origin-1", "task-1", "run-1", "omni", "active"))
+	payload, err := json.Marshal(runAnswerPayload{
+		RunID: "run-1", Project: "omni", Channel: workspaceConversationChannel,
+		Address: "conv-1", ConversationID: "conv-1",
+	})
+	require.NoError(t, err)
+	loop := &conversationOutboxLoop{
+		store: store,
+		resolveRun: func(_ context.Context, _, runID string) (workspace.Run, error) {
+			return workspace.Run{ID: runID, TaskID: "task-1", ProjectID: "omni", Status: "completed", Answer: "Итог работы", AgentID: "agent-1"}, nil
+		},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	loop.deliver(ctx, workspace.ConversationOutboxEvent{ID: "ev-ws", EventType: workspace.OutboxRunAnswer, Payload: payload, CreatedAt: time.Now()})
+	require.Equal(t, []string{"ev-ws"}, store.completed, "web delivery needs no transport loop")
+	links, err := store.ListConversationTasks(ctx, "conv-1")
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	require.Equal(t, "completed", links[0].Status, "the settled link re-opens continuations")
+	messages, err := store.ListConversationMessages(ctx, "conv-1", 0, 10)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Equal(t, "task_result", messages[0].Source)
+	require.Equal(t, "run-1", messages[0].SourceMessageID)
+}
+
+// TestOutboxLoopSettlesWorkspaceTaskWithoutRun: the delivery promise is
+// written only after the run row exists, so a missing row means the launch
+// died — the link settles failed instead of retrying forever, keeping the
+// task continuable.
+func TestOutboxLoopSettlesWorkspaceTaskWithoutRun(t *testing.T) {
+	ctx := context.Background()
+	store := &workspaceResultStore{
+		fakeOutboxStore:              &fakeOutboxStore{retries: map[string]time.Duration{}},
+		fakeConversationInboundStore: newFakeConversationInboundStore(),
+	}
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: "conv-1", OwnerID: "u1"}))
+	require.NoError(t, store.LinkConversationTask(ctx, "conv-1", "origin-1", "task-1", "run-1", "omni", "active"))
+	payload, err := json.Marshal(runAnswerPayload{
+		RunID: "run-1", Project: "omni", Channel: workspaceConversationChannel,
+		Address: "conv-1", ConversationID: "conv-1",
+	})
+	require.NoError(t, err)
+	loop := &conversationOutboxLoop{
+		store: store,
+		resolveRun: func(context.Context, string, string) (workspace.Run, error) {
+			return workspace.Run{}, workspace.ErrNotFound
+		},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	loop.deliver(ctx, workspace.ConversationOutboxEvent{ID: "ev-ws", EventType: workspace.OutboxRunAnswer, Payload: payload, CreatedAt: time.Now()})
+	require.Equal(t, []string{"ev-ws"}, store.completed, "a launch that never wrote its run is terminal, not retryable")
+	links, err := store.ListConversationTasks(ctx, "conv-1")
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	require.Equal(t, "failed", links[0].Status)
+}
+
+// TestOutboxLoopWorkspaceRunAnswerWaitsPastTwoHours: runs of conversation
+// tasks live hours (a real 2.5h run happened), so the 2h give-up that caps
+// stale channel answers must not kill their web delivery — the link would
+// stick 'active' and the task would lose its continuation.
+func TestOutboxLoopWorkspaceRunAnswerWaitsPastTwoHours(t *testing.T) {
+	ctx := context.Background()
+	store := &workspaceResultStore{
+		fakeOutboxStore:              &fakeOutboxStore{retries: map[string]time.Duration{}},
+		fakeConversationInboundStore: newFakeConversationInboundStore(),
+	}
+	payload, err := json.Marshal(runAnswerPayload{
+		RunID: "run-long", Project: "omni", Channel: workspaceConversationChannel,
+		Address: "conv-1", ConversationID: "conv-1",
+	})
+	require.NoError(t, err)
+	loop := &conversationOutboxLoop{
+		store: store,
+		resolveRun: func(context.Context, string, string) (workspace.Run, error) {
+			return workspace.Run{ID: "run-long", Status: "running"}, nil
+		},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	loop.deliver(ctx, workspace.ConversationOutboxEvent{
+		ID: "ev-long", EventType: workspace.OutboxRunAnswer, Payload: payload,
+		CreatedAt: time.Now().Add(-3 * time.Hour),
+	})
+	require.Empty(t, store.completed)
+	require.Empty(t, store.failures, "a conversation task's result waits for its run, however long")
+	require.Equal(t, 1, store.retryCount("ev-long"), "the event requeues for the next poll")
+}
+
 // newOutboxTransportLoop builds the transport half of a channel loop for
 // outbox delivery tests: a real matrix driver aimed at the fake homeserver.
 func newOutboxTransportLoop(t *testing.T, server *httptest.Server, channel string) *channelInboundLoop {
