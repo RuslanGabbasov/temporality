@@ -31,13 +31,22 @@ import { SagaComboBox } from './ProjectOverview'
 import RichDiff from './RichDiff'
 import { ArtifactEditor } from './ArtifactEditor'
 import type { User } from './workspaceApi'
-import Markdown from './Markdown'
 import DocumentOutline from './DocumentOutline'
 import MediaViewer, { type MediaViewerPayload } from './MediaViewer'
 import { loadWorkspaceFilePreview, isWorkspaceDirectoryPath, storageBrowseUrl } from './filePreview'
-import { linkifyArtifactMentions, referencedArtifactIds, stripArtifactMentions, type ArtifactRefInfo } from './artifactLinks'
-import { useArtifactBodyLinks } from './useArtifactBodyLinks'
+import { referencedArtifactIds, type ArtifactRefInfo } from './artifactLinks'
+import { useArtifactBodyLinks, BodyLinkHintView } from './useArtifactBodyLinks'
 import { useFragmentNoteMenu } from './useFragmentNoteMenu'
+// Общее тело артефакта и замечания — @temporality/ui-core (эталон — веб):
+// подсветка меток, навигация к фрагментам, попап/список замечаний — одна
+// логика для обоих клиентов; форма правки и кнопки действий — здесь.
+import {
+  AnnotationList,
+  AnnotationNotePopover,
+  focusAnnotationRange,
+  useAnnotationNoteAnchor,
+  useArtifactBodyDecorations,
+} from '@temporality/ui-core'
 import { copyText } from './clipboard'
 import { projectBudget, type SagaRollup } from './kernelApi'
 
@@ -51,62 +60,9 @@ export function humanArtifactSize(bytes: number): string {
 }
 
 // ── Fragment review highlights (docs/artifact-lifecycle.md §7) ─────────────
-// Annotated ranges in the rendered body carry a persistent <mark> tinted by
-// verdict kind: the document itself shows what reviewers flagged, the rail
-// below is the index. The anchors are text offsets of the RENDERED document
-// (the same coordinates the kernel stores at capture time), so the marks are
-// re-wrapped after every render — markdown re-renders discard foreign DOM.
-function stripAnnotationHighlights(root: HTMLElement | null) {
-  root?.querySelectorAll('mark.artifact-ann').forEach((mark) => {
-    const parent = mark.parentNode
-    if (!parent) return
-    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark)
-    mark.remove()
-    parent.normalize()
-  })
-}
-
-// The rail groups by verdict weight: rejects first — they block the round —
-// then change requests, comments, approvals last.
-function annotationKindPriority(kind: string): number {
-  switch (kind) {
-    case 'reject': return 0
-    case 'change': return 1
-    case 'comment': return 2
-    default: return 3 // approve
-  }
-}
-
-function highlightAnnotationRange(root: HTMLElement, item: { id: string; kind: string; start_offset: number; end_offset: number; comment?: string; replacement?: string }) {
-  if (item.start_offset < 0 || item.end_offset < 0) return
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  let node: Node | null
-  let cursor = 0
-  while ((node = walker.nextNode())) {
-    const text = node.textContent ?? ''
-    const nodeEnd = cursor + text.length
-    if (nodeEnd <= item.start_offset) { cursor = nodeEnd; continue }
-    if (cursor >= item.end_offset) break
-    const from = Math.max(item.start_offset, cursor) - cursor
-    const to = Math.min(item.end_offset, nodeEnd) - cursor
-    if (to > from) {
-      const textNode = node as Text
-      const wrap = document.createElement('mark')
-      wrap.className = 'artifact-ann'
-      wrap.dataset.kind = item.kind
-      wrap.dataset.annId = item.id
-      // Hover hint right on the fragment: the note's substance without a
-      // scroll to the rail (kind + replacement/comment, capped).
-      const hint = [item.comment, item.replacement ? `→ ${item.replacement}` : ''].filter(Boolean).join(' · ')
-      if (hint) wrap.title = hint.slice(0, 300)
-      const sub = document.createRange()
-      sub.setStart(textNode, from)
-      sub.setEnd(textNode, to)
-      try { sub.surroundContents(wrap) } catch { /* cross-node boundary — the segment stays unwrapped */ }
-    }
-    cursor = nodeEnd
-  }
-}
+// Аннотированные фрагменты тела несут постоянный <mark> по вердикту; метки,
+// офсеты и навигация — общая логика @temporality/ui-core/document/annotations
+// (эталон — веб), повторное применение после рендера — useArtifactBodyDecorations.
 
 type ArtifactForm = Partial<Artifact>
 
@@ -555,97 +511,30 @@ export default function Artifacts({ project }: { project?: string }) {
     () => annotations.filter((item) => item.version === displayedVersion),
     [annotations, displayedVersion],
   )
-  useEffect(() => {
-    const root = artifactBodyRef.current
-    if (!root || !selected || selected.provider === 'url' || diffMode || bodyEditing) return
-    const apply = () => {
-      // Mentions re-wrap first-and-last: the anchors must not survive into
-      // the annotation offset math (they wrap, never retype text).
-      stripArtifactMentions(root)
-      stripAnnotationHighlights(root)
-      for (const item of annotationsForVersion) highlightAnnotationRange(root, item)
-      root.querySelectorAll('mark.artifact-ann').forEach((mark) => {
-        const html = mark as HTMLElement
-        html.classList.toggle('artifact-ann-active', Boolean(activeAnnotation) && html.dataset.annId === activeAnnotation)
-      })
-      // Mention chips go in last — after the annotation marks — so the
-      // annotation ranges never split across them.
-      linkifyArtifactMentions(root)
-    }
-    const first = window.setTimeout(apply, 60)
-    const second = window.setTimeout(apply, 700)
-    return () => { window.clearTimeout(first); window.clearTimeout(second); stripAnnotationHighlights(root); stripArtifactMentions(root) }
-  }, [selected, displayedVersion, bodyText, annotationsForVersion, diffMode, bodyEditing, activeAnnotation])
+  useArtifactBodyDecorations({
+    enabled: Boolean(selected && selected.provider !== 'url' && !diffMode && !bodyEditing),
+    rootRef: artifactBodyRef,
+    content: bodyText,
+    marks: annotationsForVersion,
+    activeId: activeAnnotation,
+  })
 
   // Clicking a highlight in the text opens the note popover right at the
   // fragment (kind, quote, comment, replacement, author — and edit/retract
   // actions); the rail stays as the index and still focuses a fragment when
   // its note is clicked there.
   const [annPopoverEdit, setAnnPopoverEdit] = useState(false)
-  const [annPopoverAnchor, setAnnPopoverAnchor] = useState<{ left: number; top: number; placement: 'below' | 'above' } | null>(null)
   const annPopoverRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const root = artifactBodyRef.current
-    if (!root) return
-    const onClick = (event: Event) => {
-      const target = (event.target as HTMLElement).closest('mark.artifact-ann') as HTMLElement | null
-      if (!target?.dataset.annId) return
-      event.preventDefault()
-      setAnnPopoverEdit(false)
-      setActiveAnnotation((current) => {
-        const next = current === target.dataset.annId ? '' : (target.dataset.annId ?? '')
-        if (!next) setAnnPopoverAnchor(null)
-        return next
-      })
-    }
-    root.addEventListener('click', onClick)
-    return () => root.removeEventListener('click', onClick)
-  }, [selected, bodyEditing, diffMode])
-
-  // Anchor the popover to the active fragment's viewport rect (position:
-  // fixed on the popover — document-space coordinates would shift by every
-  // positioned ancestor, landing the popover far from the fragment): below
-  // the mark when there is room, above when not; follow scroll/resize so it
-  // stays glued to the text.
   const activeItem = activeAnnotation ? annotationsForVersion.find((item) => item.id === activeAnnotation) : undefined
-  useEffect(() => {
-    if (!activeAnnotation || !activeItem) { setAnnPopoverAnchor(null); return }
-    const anchor = () => {
-      const mark = artifactBodyRef.current?.querySelector(`mark.artifact-ann[data-ann-id='${CSS.escape(activeAnnotation)}']`) as HTMLElement | null
-      if (!mark) { setAnnPopoverAnchor(null); return }
-      const rect = mark.getBoundingClientRect()
-      const below = window.innerHeight - rect.bottom
-      const openUp = below < 190 && below <= rect.top
-      setAnnPopoverAnchor({
-        left: Math.min(Math.max(12, rect.left), window.innerWidth - 372),
-        top: openUp ? Math.max(12, rect.top - 6) : rect.bottom + 6,
-        placement: openUp ? 'above' : 'below',
-      })
-    }
-    anchor()
-    const onMove = () => anchor()
-    window.addEventListener('scroll', onMove, true)
-    window.addEventListener('resize', onMove)
-    return () => {
-      window.removeEventListener('scroll', onMove, true)
-      window.removeEventListener('resize', onMove)
-    }
-  }, [activeAnnotation, activeItem, displayedVersion, bodyText])
-
-  // Clicks outside the popover (and outside its mark) release the pin — the
-  // same outside-dismiss the selection menu already follows.
-  useEffect(() => {
-    if (!activeAnnotation) return
-    const onDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement
-      if (target.closest('.artifact-note-popover')) return
-      if (target.closest('mark.artifact-ann')) return
-      setActiveAnnotation('')
-      setAnnPopoverEdit(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [activeAnnotation])
+  // Клики по меткам, внешний клик и якорь попапа — общая логика ui-core.
+  const { anchor: annPopoverAnchor } = useAnnotationNoteAnchor({
+    rootRef: artifactBodyRef,
+    activeId: activeAnnotation,
+    activeItem,
+    contentKey: bodyText,
+    onActiveChange: (next) => { setAnnPopoverEdit(false); setActiveAnnotation(next) },
+    onDismiss: () => { setActiveAnnotation(''); setAnnPopoverEdit(false) },
+  })
 
   // ── Fragment-note popup, the Notion model (docs/artifact-lifecycle.md §7) ──
   // The menu lives on `selectionchange`, not on mouseup: it tracks the live
@@ -1710,49 +1599,9 @@ export default function Artifacts({ project }: { project?: string }) {
               const root = artifactBodyRef.current
               if (!root) return
               setActiveAnnotation(item.id)
-              // The persistent <mark> is the anchor: when it exists (the render
-              // settled), scroll to it — no native selection needed.
-              const mark = root.querySelector(`mark.artifact-ann[data-ann-id='${CSS.escape(item.id)}']`)
-              if (mark) {
-                mark.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                return
-              }
-              const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-              let node: Node | null
-              let cursor = 0
-              let startNode: Node | null = null, endNode: Node | null = null, startLocal = 0, endLocal = 0
-              while ((node = walker.nextNode())) {
-                const text = node.textContent ?? ''
-                const length = text.length
-                if (item.start_offset >= 0 && !startNode && item.start_offset >= cursor && item.start_offset <= cursor + length) { startNode = node; startLocal = item.start_offset - cursor }
-                if (item.end_offset >= 0 && item.end_offset <= cursor + length && item.end_offset >= cursor) { endNode = node; endLocal = item.end_offset - cursor; break }
-                cursor += length
-              }
-              if (!startNode || !endNode) {
-                const exactQuote = item.quote
-                const allText = root.textContent ?? ''
-                let occurrence = item.start_offset >= 0 && allText.slice(item.start_offset, item.start_offset + exactQuote.length) === exactQuote ? item.start_offset : -1
-                if (occurrence < 0) occurrence = allText.indexOf(exactQuote)
-                if (occurrence < 0 || (occurrence !== item.start_offset && allText.indexOf(exactQuote, occurrence + 1) >= 0)) return
-                item = { ...item, start_offset: occurrence, end_offset: occurrence + exactQuote.length }
-                cursor = 0
-                const fallbackWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-                while ((node = fallbackWalker.nextNode())) {
-                  const length = node.textContent?.length ?? 0
-                  if (!startNode && item.start_offset >= cursor && item.start_offset <= cursor + length) { startNode = node; startLocal = item.start_offset - cursor }
-                  if (item.end_offset >= cursor && item.end_offset <= cursor + length) { endNode = node; endLocal = item.end_offset - cursor; break }
-                  cursor += length
-                }
-              }
-              if (!startNode || !endNode) return
-              const range = document.createRange()
-              range.setStart(startNode, startLocal)
-              range.setEnd(endNode, endLocal)
-              const rect = range.getBoundingClientRect()
-              window.scrollTo({ top: window.scrollY + rect.top - 120, behavior: 'smooth' })
-              const selection = window.getSelection()
-              selection?.removeAllRanges()
-              selection?.addRange(range)
+              // The persistent <mark> is the anchor; when it is missing the
+              // fragment is located by offsets/quote — общая навигация ui-core.
+              focusAnnotationRange(root, item)
             }
             const defaultBase = compareOptions.filter((o) => o.version < displayedVersion)[0] ?? compareOptions.find((o) => o.version !== displayedVersion)
             const baseOption = compareOptions.find((o) => o.version === (diffBase ?? defaultBase?.version))
@@ -2205,15 +2054,7 @@ export default function Artifacts({ project }: { project?: string }) {
                       {/* Hover hints for the body's cross-links: footnote text
                           at the reference, the target artifact's title/status
                           at mentions and artifact: links. */}
-                      {bodyLinks.hint && (
-                        <div
-                          className={`artifact-link-popover${bodyLinks.hint.placement === 'above' ? ' above' : ''}`}
-                          style={{ left: bodyLinks.hint.x, top: bodyLinks.hint.y }}
-                        >
-                          <div className="artifact-link-popover-title">{bodyLinks.hint.title}</div>
-                          {bodyLinks.hint.body && <div className="artifact-link-popover-body">{bodyLinks.hint.body}</div>}
-                        </div>
-                      )}
+                      <BodyLinkHintView hint={bodyLinks.hint} />
                       {/* Clicking inside either popup must NOT collapse the
                           selection — the menu survives until an explicit
                           dismiss (outside click, Escape, scroll). Inputs are
@@ -2269,25 +2110,18 @@ export default function Artifacts({ project }: { project?: string }) {
 					    replacement, comment, author — with edit/retract right here,
 					    so reading a remark never means scrolling to the rail. Hidden
 					    while the selection draft editor is up — one overlay at a
-					    time, or the two collide over its Save button. */}
+					    time, or the two collide over its Save button. Общая разметка
+					    попапа — AnnotationNotePopover (ui-core); форма правки и
+					    кнопки действий — «кожа» веба. */}
 					{activeItem && annPopoverAnchor && !annotationDraft && !selectionMenu && (
-                          						<div
-                          							ref={annPopoverRef}
-                          							className={`artifact-note-popover${annPopoverAnchor.placement === 'above' ? ' above' : ''}`}
-                          							style={{ left: annPopoverAnchor.left, top: annPopoverAnchor.top }}
-                          							onMouseDown={(event) => event.preventDefault()}
+                          						<AnnotationNotePopover
+                          							item={activeItem}
+                          							anchor={annPopoverAnchor}
+                          							kindLabel={t(`artifacts.annotation_${activeItem.kind}`) ?? activeItem.kind}
+                          							meta={`${userNameOf(activeItem.created_by)} · ${fmtTime(activeItem.created_at)}`}
+                          							editing={annPopoverEdit}
+                          							popoverRef={annPopoverRef}
                           						>
-                          							<div className="artifact-note-popover-head">
-                          								<strong style={{ fontSize: '0.75rem' }}>{t(`artifacts.annotation_${activeItem.kind}`) ?? activeItem.kind}</strong>
-                          								<span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{userNameOf(activeItem.created_by)} · {fmtTime(activeItem.created_at)}</span>
-                          							</div>
-                          							<blockquote className="artifact-note-popover-quote">{activeItem.quote}</blockquote>
-                          							{!annPopoverEdit && (
-                          								<>
-                          									{activeItem.replacement && <p className="artifact-note-popover-line">→ {activeItem.replacement}</p>}
-                          									{activeItem.comment && <p className="artifact-note-popover-line">{activeItem.comment}</p>}
-                          								</>
-                          							)}
 							{annPopoverEdit && (
 								<div style={{ display: 'grid', gap: '0.4rem', marginTop: '0.35rem' }}>
 									{activeItem.kind === 'change' && <TextArea id="artifact-note-edit-replacement" labelText={t('artifacts.annotation_replacement') ?? 'Suggested replacement'} value={annEditDraft.replacement} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setAnnEditDraft({ ...annEditDraft, replacement: e.target.value })} rows={3} autoFocus />}
@@ -2312,39 +2146,26 @@ export default function Artifacts({ project }: { project?: string }) {
 									<Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('artifacts.annotation_delete') ?? 'Retract note'} tooltipPosition="top" style={{ marginLeft: 'auto' }} onClick={() => void removeAnnotation(activeItem)} />
 								)}
 							</div>
-                          						</div>
+                          						</AnnotationNotePopover>
                           					)}
                       {annotationsForVersion.length > 0 && (
-                        <div className="artifact-review-rail">
-                          <div className="artifact-review-rail-header">
-                            <strong>{t('artifacts.annotations_title') ?? 'Review notes'} · {annotationsForVersion.length}</strong>
-                          </div>
-                          {[...annotationsForVersion].sort((a, b) => annotationKindPriority(a.kind) - annotationKindPriority(b.kind)).map((item) => (
-                            <div key={item.id} data-note-id={item.id}>
-                              <button
-                                className={`artifact-review-note${activeAnnotation === item.id ? ' artifact-review-note-active' : ''}`}
-                                type="button"
-                                onClick={() => focusAnnotation(item)}
-                                style={{ borderLeftColor: item.kind === 'reject' ? 'var(--tm-danger)' : item.kind === 'approve' ? 'var(--tm-success)' : 'var(--tm-amber)', width: 'calc(100% - 2rem)', display: 'inline-block' }}
-                              >
-                                <strong style={{ fontSize: '0.75rem' }}>{t(`artifacts.annotation_${item.kind}`) ?? item.kind}</strong>
-                                <blockquote style={{ margin: '0.25rem 0', fontSize: '0.78rem' }}>{item.quote}</blockquote>
-                                {item.replacement && <p style={{ fontSize: '0.78rem' }}>→ {item.replacement}</p>}
-                                {item.comment && <p style={{ fontSize: '0.78rem' }}>{item.comment}</p>}
-                                <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{userNameOf(item.created_by)} · {fmtTime(item.created_at)}</span>
-                              </button>
-                              {canDeleteAnnotation(item) && (
-                                <button
-                                  type="button"
-                                  aria-label={t('action.delete') ?? 'Delete'}
-                                  title={t('artifacts.annotation_delete') ?? 'Retract note'}
-                                  onClick={() => void removeAnnotation(item)}
-                                  style={{ background: 'none', border: 0, cursor: 'pointer', color: 'var(--tm-text-3)', fontSize: '0.72rem', padding: '0 0.3rem', verticalAlign: 'top' }}
-                                >✕</button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
+                        <AnnotationList
+                          items={annotationsForVersion}
+                          activeId={activeAnnotation}
+                          title={<strong>{t('artifacts.annotations_title') ?? 'Review notes'} · {annotationsForVersion.length}</strong>}
+                          kindLabel={(kind) => t(`artifacts.annotation_${kind}`) ?? kind}
+                          meta={(item) => `${userNameOf(item.created_by)} · ${fmtTime(item.created_at)}`}
+                          onSelect={focusAnnotation}
+                          renderActions={(item) => (canDeleteAnnotation(item) ? (
+                            <button
+                              type="button"
+                              aria-label={t('action.delete') ?? 'Delete'}
+                              title={t('artifacts.annotation_delete') ?? 'Retract note'}
+                              onClick={() => void removeAnnotation(item)}
+                              style={{ background: 'none', border: 0, cursor: 'pointer', color: 'var(--tm-text-3)', fontSize: '0.72rem', padding: '0 0.3rem', verticalAlign: 'top' }}
+                            >✕</button>
+                          ) : null)}
+                        />
                       )}
                       {bodyTruncated && !showRevisionBody && (
                         <p style={{ color: 'var(--tm-text-3)', fontSize: '0.72rem', marginTop: '0.5rem' }}>

@@ -1,30 +1,25 @@
 /**
- * Замечания к фрагментам (§6.4 плана UX): попап создания по выделению
- * (выбор типа → черновик с цитатой) и список замечаний с навигацией к
- * фрагментам и состоянием обработки. Визуализация — дизайн-токены приложения.
+ * Попап создания замечания по выделению (§6.4 плана UX): выбор типа → черновик
+ * с цитатой. Контроллер выделения — общий useFragmentNoteMenu
+ * (@temporality/ui-core, эталон — веб), список/подсветка замечаний — общие
+ * AnnotationList/метки из того же пакета; здесь только «кожа» формы.
  */
 
-import type { ArtifactAnnotation } from "../api/types";
-import { Badge, Button, cx, formatTime } from "../design";
-import type { BadgeTone } from "../design";
+import {
+  ANNOTATION_KINDS,
+  type AnnotationKind,
+  type FragmentNoteDraft,
+  type FragmentNoteMenu,
+} from "@temporality/ui-core";
+import { Button, cx } from "../design";
 import { useLocale } from "../i18n";
 import type { MessageKey } from "../i18n";
-import { squashQuestion } from "@temporality/ui-core";
-import { ANNOTATION_KINDS, type AnnotationKind } from "./annotations";
-import type { FragmentNoteDraft, FragmentNoteMenu } from "./useFragmentNoteMenu";
 
 const KIND_KEYS: Record<AnnotationKind, MessageKey> = {
   comment: "agents.noteKindComment",
   change: "agents.noteKindChange",
   approve: "agents.noteKindApprove",
   reject: "agents.noteKindReject",
-};
-
-const KIND_TONES: Record<string, BadgeTone> = {
-  comment: "neutral",
-  change: "warning",
-  approve: "success",
-  reject: "danger",
 };
 
 /** Попап создания замечания по выделению: сначала выбор типа, затем черновик. */
@@ -110,62 +105,5 @@ export function FragmentNotePopup({
         </Button>
       </div>
     </div>
-  );
-}
-
-/** Список замечаний документа: переход к фрагменту, состояние обработки, удаление. */
-export function AnnotationList({
-  items,
-  activeId,
-  onActivate,
-  onDelete,
-}: {
-  items: ArtifactAnnotation[];
-  activeId: string;
-  onActivate: (id: string) => void;
-  onDelete: (id: string) => void;
-}) {
-  const { t } = useLocale();
-  return (
-    <section className="annotation-list">
-      <h3 className="context-block__title">{t("agents.notesTitle")}</h3>
-      {items.length === 0 && <p className="muted">{t("agents.notesEmpty")}</p>}
-      {items.map((item) => (
-        <div
-          key={item.id}
-          className={cx("annotation-list__item", activeId === item.id && "annotation-list__item--active")}
-          role="button"
-          tabIndex={0}
-          onClick={() => onActivate(item.id)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") onActivate(item.id);
-          }}
-        >
-          <span className="chip-row">
-            <Badge tone={KIND_TONES[item.kind] ?? "neutral"}>{t(KIND_KEYS[item.kind as AnnotationKind] ?? "agents.noteKindComment")}</Badge>
-            {item.resolved === true && <Badge tone="success">{t("agents.noteResolved")}</Badge>}
-          </span>
-          <span className="annotation-list__quote">{squashQuestion(item.quote, 80)}</span>
-          {item.comment !== undefined && item.comment !== "" && (
-            <span className="annotation-list__comment">{item.comment}</span>
-          )}
-          <span className="muted">
-            {t("agents.createdBy", { name: item.created_by })} · {formatTime(new Date(item.created_at))}
-          </span>
-          <span className="chip-row">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={(event) => {
-                event.stopPropagation();
-                onDelete(item.id);
-              }}
-            >
-              {t("common.delete")}
-            </Button>
-          </span>
-        </div>
-      ))}
-    </section>
   );
 }

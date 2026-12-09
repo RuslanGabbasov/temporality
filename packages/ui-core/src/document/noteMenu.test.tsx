@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Меню замечания по выделению (§6.4): открытие на живом выделении внутри
- * документа — порт контракта веб-эталона.
+ * документа — контракт веб-эталона (перенесён из desktop/ui).
  */
 
 import { act } from "react";
@@ -9,7 +9,10 @@ import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 
-import { useFragmentNoteMenu } from "./useFragmentNoteMenu";
+import { useFragmentNoteMenu } from "./noteMenu";
+
+// React 19 требует явной отметки тестового окружения для act(...).
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 function Harness({ enabled }: { enabled: boolean }) {
   const ref = useRef<HTMLDivElement>(null);

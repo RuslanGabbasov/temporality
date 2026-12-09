@@ -51,7 +51,63 @@ export {
   splitMermaidSegments,
   type MarkdownSegment,
   type OutlineHeading,
-} from "./document";
+} from "./document/segments";
+export {
+  ARTIFACT_MENTION_RE,
+  FILES_URL_PREFIX,
+  artifactIdFromHref,
+  footnoteIndex,
+  footnoteReferenceOrder,
+  linkifyArtifactMentions,
+  linkifyWorkspacePaths,
+  parseFootnotes,
+  pathFromFilesUrl,
+  referencedArtifactIds,
+  stripArtifactMentions,
+  type ArtifactRefInfo,
+  type ArtifactRefResolver,
+  type FootnoteDef,
+} from "./document/links";
+export {
+  BodyLinkHintView,
+  useArtifactBodyLinks,
+  type BodyLinkHint,
+} from "./document/bodyLinks";
+export {
+  MarkdownBody,
+  type MarkdownBodySlots,
+  type MarkdownTextProps,
+} from "./document/markdown";
+export {
+  OutlineTree,
+  type OutlineIconProps,
+  type OutlineTreeProps,
+} from "./document/outline";
+export {
+  ANNOTATION_KINDS,
+  annotationKindPriority,
+  findAnnotationMark,
+  focusAnnotationRange,
+  highlightAnnotationRange,
+  locateQuoteOffset,
+  setActiveAnnotationMarks,
+  stripAnnotationHighlights,
+  type AnnotationAnchor,
+  type AnnotationKind,
+  type AnnotationRecord,
+} from "./document/annotations";
+export { useArtifactBodyDecorations } from "./document/decorations";
+export {
+  useFragmentNoteMenu,
+  type FragmentNoteDraft,
+  type FragmentNoteMenu,
+} from "./document/noteMenu";
+export {
+  AnnotationList,
+  AnnotationNotePopover,
+  useAnnotationNoteAnchor,
+  type AnnotationPopoverAnchor,
+} from "./document/notes";
 export {
   normalizeErDiagram,
   readableOnFill,
@@ -73,3 +129,44 @@ export {
   TASK_STATUS_TONE,
   type Tone,
 } from "./status";
+// Presentation Engine: единый рендер Presentation IR (компоненты, диаграммы,
+// схема слотов платформы) — см. ./presentation/view.tsx и README.
+export {
+  MarkdownWithPresentations,
+  PresentationBlock,
+  PresentationView,
+  SlotsProvider,
+  erMermaid,
+  mindmapMermaid,
+  sanitizeMindmapLabel,
+  splitMarkdownBlocks,
+  translitId,
+  type MindNodeIR,
+  type PresentationAction,
+  type PresentationComponent,
+  type PresentationDocument,
+  type PresentationFormProps,
+  type PresentationFormSchema,
+  type PresentationFormFieldSchema,
+  type PresentationImageProps,
+  type PresentationInteract,
+  type PresentationMarkdownProps,
+  type PresentationMermaidProps,
+  type PresentationNotificationProps,
+  type PresentationSlots,
+  type PresentationTagProps,
+  type PresentationTone,
+} from "./presentation/view";
+export {
+  HeatmapView,
+  HistogramView,
+  RadarView,
+  SankeyView,
+  ScatterView,
+  SwimlaneView,
+  TreemapView,
+  routeSwimlaneEdge,
+  swArrowPoints,
+  type SwimlaneGeom,
+  type SwimlaneRect,
+} from "./presentation/viz";

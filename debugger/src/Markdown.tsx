@@ -7,134 +7,15 @@ import { isInternalHref, normalizeBlockquoteTable, parseArtifactRef, splitMermai
 // Общая логика документов живёт в @temporality/ui-core; реэкспорт держит
 // прежние имена модуля для потребителей и тестов.
 export { normalizeBlockquoteTable, splitMermaidSegments }
+export { linkifyWorkspacePaths } from '@temporality/ui-core'
+import { MarkdownBody, type MarkdownBodySlots, type MarkdownTextProps } from '@temporality/ui-core/document/markdown'
+import { pathFromFilesUrl } from '@temporality/ui-core'
 import { IN_APP_STORAGE_PATH, resolveImageSource, useResolvedImage } from './imageResolution'
 import { workspaceFileExists, type FileExistence } from './fileExistence'
 
-const FILES_URL_PREFIX = '/kernel-api/v1/workspace/projects/'
-
-// Segments that must never be linkified: fenced code blocks and markdown
-// links/images. A `![alt](/workspace/x.png)` or `[text](docs/x.md)` is ALREADY
-// a link: wrapping the path inside its parentheses nests one markdown link
-// inside another, the renderer decodes it as literal text (the «картинки
-// перестали рендериться» regression of the artifacts linkify pass) — so link
-// syntax splits out untouched. Fenced blocks stay code — their paths are
-// examples, not references.
-const FENCED_SEGMENT_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~)/g
-const MARKDOWN_LINK_SEGMENT_RE = /(!\[[^\]]*\]\([^)]*\)|\[[^\]]*\]\([^)]*\))/g
-// Inline code spans are the OPPOSITE: «файл в `docs/spec.md`» and "как код
-// оформил" are exactly how people and agents point at files — a span whose
-// content contains a workspace path is unwrapped and its paths linkified
-// (a markdown link INSIDE the backticks would render as literal text, so the
-// span loses its ticks around the link). Spans without a path stay verbatim.
-const INLINE_CODE_SEGMENT_RE = /(`[^`\n]+`)/g
-
-
-
-// A workspace path referenced in prose. Three shapes: the sandbox-absolute
-// form agents write ("/workspace/out/report.md", "workspace/inbox/file.zip"),
-// a root-absolute form inside the workspace — «/docs/client-vulns-inventory.md»
-// (leading slash, at least one directory step, a real extension: /etc/hosts or
-// /api/v1/events stay untouched) — and a bare relative path
-// ("scripts/fetch-mcp-secrets.mjs") with the same directory+extension floor,
-// so prose like "v1.2.3" or "github.com/org/repo" stays untouched. The leading
-// boundary avoids mid-word matches; markdown emphasis characters (* _ ~ = +)
-// are boundaries too — bolded file names ("**docs/spec.md**", the most common
-// shape in agent answers and artifact bodies) must linkify; a URL never
-// matches because ":" is neither a boundary nor a path character.
-const WORKSPACE_PATH_RE = /(^|[\s(\[<"«'*_~=+])(\/?workspace\/[A-Za-z0-9][A-Za-z0-9._/-]*|\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{2,12}|[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{2,12})/g
-
-// The path the file API resolves inside the project's workspace area: it is
-// always area-relative ("out/report.md"). Stripped: a leading "/workspace",
-// the bare "workspace/" form and the root-absolute leading slash — otherwise
-// "/docs/x.md" and "workspace/inbox/f.zip" 404 — and the href matches what
-// the storage file route expects as well.
-function fileApiPath(path: string): string {
-	return path.replace(/^\/?workspace\//, '').replace(/^\//, '')
-}
-
-// Turns workspace paths outside fenced blocks and markdown links into real
-// download/preview links — including inside inline code spans, the form
-// people and agents use most («как код оформил»).
-export function linkifyWorkspacePaths(content: string, projectId: string): string {
-	return content
-		.split(FENCED_SEGMENT_RE)
-		.map((segment, index) => {
-			if (index % 2 === 1) return segment
-			return segment
-				.split(MARKDOWN_LINK_SEGMENT_RE)
-				.map((part, partIndex) => (partIndex % 2 === 1 ? part : linkifyPlainPaths(part, projectId)))
-				.join('')
-		})
-		.join('')
-}
-
-// The outer transform of one plain-text piece: wrap bare workspace paths, and
-// unwrap inline code spans that contain a FILE path (the span's backticks
-// would render a markdown link as literal text). A code span with a pathless
-// object (`ls /workspace/out` — a directory, a command) stays verbatim.
-function linkifyPlainPaths(segment: string, projectId: string): string {
-	return segment
-		.split(INLINE_CODE_SEGMENT_RE)
-		.map((chunk, index) => {
-			if (index % 2 === 1) {
-				const inner = chunk.slice(1, -1)
-				// A pure path span — the WHOLE code span is one /workspace
-				// path (the most common artifact-reference shape, often a
-				// DIRECTORY: «артефакты — в `/workspace/reports/x/`») —
-				// unwraps to a link even without an extension. Spans with
-				// extra words (a command «ls /workspace/out», prose) keep
-				// their code styling unless they hold a file path.
-				if (/^\s*\/?workspace\/\S+\/?\s*$/.test(inner) || containsFilePath(inner)) {
-					WORKSPACE_PATH_RE.lastIndex = 0
-					return wrapPaths(inner, projectId)
-				}
-				return chunk
-			}
-			return wrapPaths(chunk, projectId)
-		})
-		.join('')
-}
-
-// containsFilePath reports whether the text holds a workspace path that ends
-// in a file (the last segment carries an extension): those are references a
-// reader can open. Directory-ish and command-like spans stay code.
-function containsFilePath(text: string): boolean {
-	const re = new RegExp(WORKSPACE_PATH_RE.source, 'g')
-	let match: RegExpExecArray | null
-	while ((match = re.exec(text)) !== null) {
-		const last = (match[2].split('/').pop() ?? '')
-		if (/\.[A-Za-z0-9]{2,12}$/.test(last)) return true
-	}
-	return false
-}
-
-// wrapPaths wraps every bare workspace path of one plain-text piece into a
-// markdown link. Trailing punctuation (a sentence dot, an underscore run)
-// stays outside the link; a trailing SLASH survives into the link's path
-// parameter — it marks a DIRECTORY, which the click handlers open in the
-// storage browser instead of trying to download.
-function wrapPaths(text: string, projectId: string): string {
-	return text.replace(WORKSPACE_PATH_RE, (_match, lead: string, rawPath: string) => {
-		const isDir = /\/$/.test(rawPath)
-		const path = rawPath.replace(/[._/-]+$/, '')
-		const trail = rawPath.slice(path.length)
-		const target = isDir ? `${fileApiPath(path)}/` : fileApiPath(path)
-		const url = `${FILES_URL_PREFIX}${encodeURIComponent(projectId)}/files?path=${encodeURIComponent(target)}`
-		return `${lead}[${rawPath.replace(/[._-]+$/, '')}](${url})${trail}`
-	})
-}
-
-function pathFromFilesUrl(href: string): string | null {
-  try {
-    if (!href.startsWith(FILES_URL_PREFIX)) return null
-    const url = new URL(href, window.location.origin)
-    return url.searchParams.get('path')
-  } catch {
-    return null
-  }
-}
-
-
+// The platform end of the shared files-URL convention (ui-core
+// document/links.ts): the href carries ?path=<area-relative path>, the click
+// routes to the file preview instead of a download.
 
 // Cross-artifact links: [Runbook](artifact:a1). The artifacts page opens the
 // referenced document in place; react-markdown's default URL transform
@@ -143,8 +24,6 @@ export function artifactUrlTransform(url: string): string {
   if (parseArtifactRef(url) !== null) return url
   return defaultUrlTransform(url)
 }
-
-
 
 // Memoized: the chat re-renders on every token delta, stream line and the
 // 1Hz metrics ticker — without memo, EVERY bubble's markdown re-parses on
@@ -155,17 +34,12 @@ export function artifactUrlTransform(url: string): string {
 // stable project id.
 export default memo(MarkdownBase, (prev, next) => prev.content === next.content && prev.onFile === next.onFile && prev.project === next.project)
 
+// The segmentation/mermaid-split render of the body pipeline lives in
+// @temporality/ui-core (document/markdown.tsx — эталон общий с десктопом);
+// здесь — стек отрисовки markdown (react-markdown) и его платформенные
+// адаптеры ссылок/картинок.
 function MarkdownBase({ content, onFile, project }: { content: string; onFile?: (path: string) => void; project?: string }) {
-  const normalized = normalizeBlockquoteTable(content)
-  const segments = normalized.includes('```mermaid') ? splitMermaidSegments(normalized) : null
-  if (segments) {
-    return <div className="markdown-body">
-      {segments.map((segment, index) => segment.kind === 'mermaid'
-        ? <MermaidDiagram key={`m${index}`} chart={segment.chart} />
-        : <MarkdownSegment key={`t${index}`} content={segment.text} onFile={onFile} project={project} />)}
-    </div>
-  }
-  return <div className="markdown-body"><MarkdownSegment content={normalized} onFile={onFile} project={project} /></div>
+  return <MarkdownBody content={content} project={project} onFile={onFile} slots={MARKDOWN_SLOTS} />
 }
 
 // A markdown image. In-app references (`/workspace/<rel>`, `/cache/<rel>`) sit
@@ -249,7 +123,7 @@ function WorkspaceFileLink({ href, filePath, project, onFile, children }: {
   )
 }
 
-const MarkdownSegment = memo(function MarkdownSegment({ content, onFile, project }: { content: string; onFile?: (path: string) => void; project?: string }) {
+const MarkdownSegment = memo(function MarkdownSegment({ content, onFile, project }: MarkdownTextProps) {
   return <ReactMarkdown
     remarkPlugins={[remarkGfm, remarkBreaks]}
     urlTransform={artifactUrlTransform}
@@ -274,3 +148,7 @@ const MarkdownSegment = memo(function MarkdownSegment({ content, onFile, project
     }}
   >{content}</ReactMarkdown>
 })
+
+// Слоты стека отрисовки для общей сегментации тела (объявлены после
+// MarkdownSegment — константа ссылается на него).
+const MARKDOWN_SLOTS: MarkdownBodySlots = { Text: MarkdownSegment, Mermaid: MermaidDiagram }

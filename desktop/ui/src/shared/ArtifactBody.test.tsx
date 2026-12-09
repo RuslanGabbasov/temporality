@@ -60,6 +60,35 @@ describe("ArtifactBody", () => {
     expect(html).toContain("<strong>Жирный</strong>");
   });
 
+  it("renders presentation fences as live blocks (диаграммы и KPI — как в вебе)", () => {
+    const fence = [
+      "```presentation",
+      JSON.stringify({
+        version: "1.0",
+        type: "presentation",
+        content: [
+          { type: "kpi", items: [{ label: "p95", value: 42, unit: "ms" }] },
+          { type: "chart", chartType: "bar", data: { labels: ["a", "b"], values: [1, 2] } },
+          { type: "markdown", content: "**вывод**" },
+        ],
+      }),
+      "```",
+    ].join("\n");
+    const html = renderBody(artifact(), `До.\n\n${fence}\n\nПосле.`);
+    // Живые блоки IR, а не текст забора: KPI-карточка и SVG-диаграмма.
+    expect(html).toContain("presentation-kpi");
+    expect(html).toContain("presentation-chart-svg");
+    expect(html).toContain("presentation-markdown");
+    // Исходник забора не показывается как код.
+    expect(html).not.toContain("```presentation");
+  });
+
+  it("renders mermaid fences through the diagram slot, not as code", () => {
+    const html = renderBody(artifact(), "До.\n\n```mermaid\ngraph TD; A-->B\n```\n\nПосле.");
+    expect(html).not.toContain("graph TD"); // исходник скрыт — рисует слот диаграммы
+    expect(html).toContain("muted"); // SSR-заглушка слота (рендер — эффект)
+  });
+
   it("renders plain text in a preformatted block", () => {
     const html = renderBody(artifact({ mime_type: "text/plain", title: "log.txt" }), "строка 1\nстрока 2");
     expect(html).toContain("<pre");

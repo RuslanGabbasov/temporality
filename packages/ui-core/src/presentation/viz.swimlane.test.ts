@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { routeSwimlaneEdge, type SwimlaneGeom, type SwimlaneRect } from './PresentationViz2'
+import { routeSwimlaneEdge, type SwimlaneGeom, type SwimlaneRect } from './viz'
 
 // The router must never cut through a box: the old midpoint elbow went
 // straight through nodes whenever the target sat in the same column or to

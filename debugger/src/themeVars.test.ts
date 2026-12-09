@@ -6,27 +6,33 @@ import { describe, expect, it } from 'vitest'
 // chart labels BLACK on the dark canvas (the «чёрный текст на тёмном
 // фоне» complaint) — an undefined var in a presentation attribute has no
 // fallback at all. This guard scans every source string for var(--tm-…) and
-// requires the name to be declared in carbon.scss (the only stylesheet the
-// app loads). The scss itself cannot be imported (?raw on .scss comes back
-// empty through vitest's CSS pipeline), so it is read from disk — both the
-// debugger cwd and the repo-root cwd are accepted.
+// requires the name to be declared in the stylesheets the app loads:
+// carbon.scss and the shared presentation.css of @temporality/ui-core (оба
+// читаются с диска — ?raw на .scss/css в vitest пуст через CSS-пайплайн;
+// принимаются оба cwd — debugger и корень репозитория).
 
 const sources = import.meta.glob('./*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
 function readCss(): string {
-  for (const candidate of ['src/carbon.scss', 'debugger/src/carbon.scss']) {
-    try {
-      return readFileSync(candidate, 'utf8')
-    } catch { /* try the next cwd */ }
-  }
-  return ''
+  const sheets = [
+    ['src/carbon.scss', 'debugger/src/carbon.scss'],
+    ['../packages/ui-core/src/presentation/presentation.css', 'packages/ui-core/src/presentation/presentation.css'],
+  ]
+  return sheets.map((candidates) => {
+    for (const candidate of candidates) {
+      try {
+        return readFileSync(candidate, 'utf8')
+      } catch { /* try the next cwd */ }
+    }
+    return ''
+  }).join('\n')
 }
 
 const css = readCss()
 const defined = new Set([...css.matchAll(/(--tm-[a-z0-9-]+)\s*:/g)].map((m) => m[1]))
 
 describe('theme variable hygiene', () => {
-  it('every var(--tm-…) used in src or in carbon.scss itself is defined', () => {
+  it('every var(--tm-…) used in src or in the stylesheets themselves is defined', () => {
     expect(css.length).toBeGreaterThan(1000) // the stylesheet really loaded
     const missing: string[] = []
     const scan = (path: string, content: string) => {

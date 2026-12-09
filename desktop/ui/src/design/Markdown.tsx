@@ -1,13 +1,14 @@
-import { isValidElement, memo, useRef, type ReactNode } from "react";
+import { createContext, isValidElement, memo, useContext, useMemo, useRef, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
 import {
   isInternalHref,
-  normalizeBlockquoteTable,
   parseArtifactRef,
-  splitMermaidSegments,
+  MarkdownBody,
+  type MarkdownBodySlots,
+  type MarkdownTextProps,
 } from "@temporality/ui-core";
 import { cx } from "./cx";
 import { highlightCode, languageFromClassName } from "./highlight";
@@ -21,47 +22,39 @@ export interface MarkdownProps {
   onArtifactRef?: (artifactId: string) => void;
 }
 
+// Окружение сегментов: общий MarkdownBody вызывает слоты Text/Mermaid без
+// платформенных пропсов — корень для якорных переходов и обработчик ссылок
+// на артефакты живут здесь (стабильные компоненты слотов, без перемонтирования).
+interface MarkdownEnv {
+  rootRef: React.RefObject<HTMLDivElement | null>;
+  onArtifactRef?: (artifactId: string) => void;
+}
+
+const MarkdownEnvContext = createContext<MarkdownEnv>({ rootRef: { current: null } });
+
 /**
  * Рендер markdown-контента (ответы агентов, артефакты) — тот же стек, что и в
  * вебе: react-markdown + GFM (таблицы, списки задач) + переносы строк как в
- * чатах. ```mermaid блоки рисуются диаграммами; ссылки `artifact:<id>`
+ * чатах. Сегментация markdown/mermaid — общая логика ui-core (MarkdownBody,
+ * эталон — веб): ```mermaid блоки рисуются диаграммами; ссылки `artifact:<id>`
  * открывают связанный артефакт в приложении (§6.2/§6.7), якорные `#раздел` —
  * прокручивают к разделу. Внешние ссылки открываются в браузере; javascript:
  * URL отбрасываются встроенной защитой react-markdown.
  */
 export const Markdown = memo(function Markdown({ content, className, onArtifactRef }: MarkdownProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const normalized = normalizeBlockquoteTable(content);
-  const segments = normalized.includes("```mermaid") ? splitMermaidSegments(normalized) : null;
+  const env = useMemo<MarkdownEnv>(() => ({ rootRef, onArtifactRef }), [onArtifactRef]);
   return (
-    <div className={cx("markdown", className)} ref={rootRef}>
-      {segments === null ? (
-        <MarkdownSegment content={normalized} onArtifactRef={onArtifactRef} rootRef={rootRef} />
-      ) : (
-        segments.map((segment, index) =>
-          segment.kind === "mermaid" ? (
-            <MermaidDiagram key={`m${index}`} chart={segment.chart} />
-          ) : (
-            <MarkdownSegment
-              key={`t${index}`}
-              content={segment.text}
-              onArtifactRef={onArtifactRef}
-              rootRef={rootRef}
-            />
-          ),
-        )
-      )}
-    </div>
+    <MarkdownEnvContext.Provider value={env}>
+      <MarkdownBody content={content} slots={MARKDOWN_SLOTS} className={cx("markdown", className)} rootRef={rootRef} />
+    </MarkdownEnvContext.Provider>
   );
 });
 
-interface SegmentProps {
-  content: string;
-  onArtifactRef?: (artifactId: string) => void;
-  rootRef: React.RefObject<HTMLDivElement | null>;
-}
+const MARKDOWN_SLOTS: MarkdownBodySlots = { Text: MarkdownSegment, Mermaid: MermaidDiagram };
 
-function MarkdownSegment({ content, onArtifactRef, rootRef }: SegmentProps) {
+function MarkdownSegment({ content }: MarkdownTextProps) {
+  const { rootRef, onArtifactRef } = useContext(MarkdownEnvContext);
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkBreaks]}

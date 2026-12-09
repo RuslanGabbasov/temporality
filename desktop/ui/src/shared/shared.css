@@ -120,39 +120,6 @@
   transition: width var(--transition-fast);
 }
 
-/* Outline документа (§6.3): навигация по структуре рядом с текстом. */
-.doc-outline {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.doc-outline__title,
-.doc-outline__item {
-  text-align: left;
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.doc-outline__title {
-  font-weight: var(--weight-semibold);
-  color: var(--color-text);
-}
-
-.doc-outline__item:hover {
-  background: var(--color-surface-2);
-}
-
-.doc-outline__item--active {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-}
-
 /* Попапы замечания по выделению (§6.4). */
 .doc-note-menu,
 .doc-note-editor {
@@ -214,42 +181,6 @@
   font-size: var(--text-sm);
   max-height: 96px;
   overflow-y: auto;
-}
-
-/* Список замечаний документа (§6.4). */
-.annotation-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.annotation-list__item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.annotation-list__item:hover {
-  background: var(--color-surface-2);
-}
-
-.annotation-list__item--active {
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
-}
-
-.annotation-list__quote {
-  font-size: var(--text-sm);
-  font-style: italic;
-  color: var(--color-text-muted);
-}
-
-.annotation-list__comment {
-  font-size: var(--text-sm);
 }
 
 /* Содержательное сравнение версий (§6.6): блоки смысла, а не строки. */

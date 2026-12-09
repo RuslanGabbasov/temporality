@@ -14,6 +14,42 @@
   отрисованные примитивами дизайн-системы десктопа; веб — Carbon-слой
   над той же логикой.
 
+## Модули
+
+- `src/document/` — тело документа (markdown/mermaid-сегментация,
+  перекрёстные ссылки и сноски, hover-подсказки), outline-дерево заголовков
+  и inline-замечания (модель, метки `<mark class="artifact-ann">`,
+  попап/список, контроллер выделения). Эталон — веб (`debugger/src`).
+- `src/presentation/` — единый рендер Presentation Engine: IR-компоненты
+  (`view.tsx`), SVG-диаграммы (`viz.tsx`), членение
+  markdown/presentation-блоков (`markdownBlocks.ts`) и общие стили
+  (`presentation.css`).
+- `src/chat/` — лента активности чата и таймлайн.
+- `src/editor.tsx` — WYSIWYG-редактор артефактов (MDXEditor).
+
+## Инъекция платформы (слоты)
+
+Унифицированные компоненты не импортируют ui-kit приложения: платформенные
+примитивы (теги, уведомления, рендер markdown/mermaid, картинки, HITL-формы,
+иконки, действия) подаются пропсами/слотами тонкими обёртками клиентов.
+
+- `PresentationSlots` (`src/presentation/types.ts`) — тег, уведомление,
+  markdown, mermaid, картинка, форма, скачивание файла; подаётся через
+  `SlotsProvider` (см. `debugger/src/PresentationView.tsx` — Carbon-обёртка).
+- `MarkdownBody` (`src/document/markdown.tsx`) — слоты `Text`/`Mermaid`
+  (стек отрисовки markdown у каждого клиента свой).
+- `OutlineTree` (`src/document/outline.tsx`) — `Icon` + подписи заголовка.
+- `AnnotationNotePopover`/`AnnotationList` (`src/document/notes.tsx`) —
+  `children`/`renderActions` для форм правки и кнопок действий.
+
+## Класс-контракт
+
+Рендер опирается на стабильные классы `presentation-*` (общие стили —
+`src/presentation/presentation.css`, импортируется приложениями после их
+собственной «кожи») и `artifact-*` (стилизуют приложения; эталон —
+`debugger/src/carbon.scss`). Цвета и размеры — только через дизайн-токены
+`--tm-*`, чтобы оба клиента темизировали один и тот же рендер.
+
 ## Правила переноса
 
 1. Сюда переезжает только то, что нужно обоим клиентам (или является
@@ -22,3 +58,9 @@
    существующими тестами клиента-источника.
 3. Клиенты потребляют пакет через алиас `@temporality/ui-core`
    (vite + tsconfig paths); алиасы уже подключены в обоих клиентах.
+
+## Проверка
+
+`npm run typecheck` (tsc --noEmit) и `npm test` (vitest, jsdom) — пакет
+дополнительно проверяется сборками клиентов (их tsc компилирует исходники
+пакета через алиасы).

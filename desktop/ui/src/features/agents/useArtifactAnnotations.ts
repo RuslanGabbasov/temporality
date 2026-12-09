@@ -1,37 +1,41 @@
 /**
  * Работа с замечаниями к фрагментам документа (§6.4 плана UX): загрузка и
- * сохранение через API (сервер — источник истины), подсветка фрагментов в
- * отрендеренном документе, навигация «замечание ↔ фрагмент» и создание по
- * выделению (useFragmentNoteMenu).
+ * сохранение через API (сервер — источник истины). Подсветка фрагментов,
+ * метки, попап активного замечания и навигация «замечание ↔ фрагмент» —
+ * общая логика @temporality/ui-core (эталон — веб): useArtifactBodyDecorations,
+ * useAnnotationNoteAnchor, focusAnnotationRange, useFragmentNoteMenu.
  */
 
 import { useCallback, useEffect, useState, type RefObject } from "react";
 
 import type { ArtifactAnnotation } from "../../api/types";
 import {
-  findAnnotationMark,
-  stripAnnotationHighlights,
-  wrapAnnotationRange,
   annotationKindPriority,
-} from "../../shared/annotations";
-import {
+  focusAnnotationRange,
+  useAnnotationNoteAnchor,
+  useArtifactBodyDecorations,
   useFragmentNoteMenu,
+  type AnnotationPopoverAnchor,
   type FragmentNoteDraft,
   type FragmentNoteMenu,
-} from "../../shared/useFragmentNoteMenu";
+} from "@temporality/ui-core";
 import { useLocale } from "../../i18n";
 import { addAnnotation, deleteAnnotation, loadAnnotations } from "./api";
 
 export interface ArtifactNotes {
   items: ArtifactAnnotation[];
   activeId: string;
+  /** Активное замечание и якорь его попапа у фрагмента (клик по метке). */
+  activeItem: ArtifactAnnotation | undefined;
+  anchor: AnnotationPopoverAnchor | null;
+  setActive: (id: string) => void;
   menu: FragmentNoteMenu | null;
   draft: FragmentNoteDraft | null;
   setDraft: (draft: FragmentNoteDraft | null) => void;
   close: () => void;
   saveDraft: () => Promise<void>;
   remove: (id: string) => Promise<void>;
-  focus: (id: string) => void;
+  focus: (item: ArtifactAnnotation) => void;
   busy: boolean;
   error?: string;
 }
@@ -53,6 +57,8 @@ export function useArtifactAnnotations(opts: {
   const { menu, draft, setDraft, close } = useFragmentNoteMenu({
     enabled: enabled && artifactId !== undefined && version !== undefined,
     rootRef: bodyRef,
+    // Свёртывание выделения при вводе в попап создания — не отмена.
+    insideSelectors: ".doc-note-menu, .doc-note-editor",
   });
 
   // Замечания версии; ошибка честно показывается, а не маскируется пустым
@@ -74,32 +80,20 @@ export function useArtifactAnnotations(opts: {
     };
   }, [artifactId, version]);
 
-  // Подсветка фрагментов: после каждого рендера тела перенаносим метки
-  // (как в вебе: снять старые, проставить по офсетам версии) и включаем
-  // активную.
-  useEffect(() => {
-    const root = bodyRef.current;
-    if (!root) return;
-    stripAnnotationHighlights(root);
-    for (const item of items) wrapAnnotationRange(root, item);
-    if (activeId !== "") {
-      findAnnotationMark(root, activeId)?.classList.add("artifact-ann--active");
-    }
-  }, [items, activeId, content, bodyRef]);
+  // Метки фрагментов и mention-чипы поверх тела: снять/перенаносить после
+  // каждого рендера — общая логика ui-core (как в вебе).
+  useArtifactBodyDecorations({ enabled, rootRef: bodyRef, content, marks: items, activeId });
 
-  // Клик по метке фрагмента — переключение активного замечания.
-  useEffect(() => {
-    const root = bodyRef.current;
-    if (!root) return;
-    const onClick = (event: Event) => {
-      const target = (event.target as HTMLElement).closest("mark.artifact-ann") as HTMLElement | null;
-      const id = target?.dataset.annId;
-      if (!id) return;
-      setActiveId((current) => (current === id ? "" : id));
-    };
-    root.addEventListener("click", onClick);
-    return () => root.removeEventListener("click", onClick);
-  }, [bodyRef]);
+  const activeItem = activeId !== "" ? items.find((item) => item.id === activeId) : undefined;
+  // Клик по метке — попап с содержанием замечания; клик вне — снять выбор.
+  const { anchor } = useAnnotationNoteAnchor({
+    rootRef: bodyRef,
+    activeId,
+    activeItem,
+    contentKey: content,
+    onActiveChange: setActiveId,
+    onDismiss: () => setActiveId(""),
+  });
 
   const saveDraft = useCallback(async () => {
     if (menu === null || draft === null || artifactId === undefined || version === undefined) return;
@@ -140,18 +134,18 @@ export function useArtifactAnnotations(opts: {
     [artifactId, t],
   );
 
-  // «Перейти от замечания к месту документа» (§6.4): метка — якорь.
+  // «Перейти от замечания к месту документа» (§6.4): метка — якорь, поиск
+  // по офсетам/цитате — общая навигация ui-core.
   const focus = useCallback(
-    (id: string) => {
-      setActiveId(id);
+    (item: ArtifactAnnotation) => {
+      setActiveId(item.id);
       const root = bodyRef.current;
-      const mark = root ? findAnnotationMark(root, id) : null;
-      if (mark) mark.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (root) focusAnnotationRange(root, item);
     },
     [bodyRef],
   );
 
-  return { items, activeId, menu, draft, setDraft, close, saveDraft, remove, focus, busy, error };
+  return { items, activeId, activeItem, anchor, setActive: setActiveId, menu, draft, setDraft, close, saveDraft, remove, focus, busy, error };
 }
 
 function sortByAnchor(items: ArtifactAnnotation[]): ArtifactAnnotation[] {

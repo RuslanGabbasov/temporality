@@ -3,7 +3,7 @@
  * согласование / отклонение / возврат на доработку, связи с задачами и workspace.
  */
 
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 
 import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Select, Spinner, cx, formatTime } from "../../design";
@@ -11,17 +11,13 @@ import { diffLines, diffStats, type DiffRow } from "./artifactDiff";
 import { downloadArtifact, versionContent } from "./api";
 import { useFullArtifact } from "./ArtifactPreview";
 import {
-  AnnotationList,
-  ArtifactBody,
-  DocumentOutline,
-  FragmentNotePopup,
   KIND_TITLES,
   REVIEW_TITLES,
   REVIEW_TONES,
   RichDiff,
   previewKind,
 } from "../../shared";
-import { useArtifactAnnotations } from "./useArtifactAnnotations";
+import { ArtifactDocument } from "./ArtifactDocument";
 
 // Тяжёлый бандл редактора (MDXEditor) грузится только при начале правки.
 const ArtifactEditorLazy = lazy(() =>
@@ -83,9 +79,6 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   // рейл «Содержание/Замечания» не должны сжимать документ в узкую колонку.
   const [listOpen, setListOpen] = useState(true);
   const [railOpen, setRailOpen] = useState(true);
-  // Тело документа — корень для outline (§6.3): заголовкам проставляются
-  // якоря, переходы и подсветка раздела синхронизируются с прокруткой.
-  const bodyRef = useRef<HTMLDivElement | null>(null);
 
   const artifact = artifacts.find((a) => a.id === selectedId) ?? artifacts[0];
   const { artifact: loaded, loading: contentLoading } = useFullArtifact(artifact);
@@ -110,15 +103,6 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   // Правка не должна теряться молча (§6.5): грязный черновик требует
   // подтверждённой отмены.
   const dirty = editing && draftText !== editBaseline;
-  // Замечания к фрагментам (§6.4): выделение → попап, метки в документе,
-  // список с навигацией; активны только в режиме просмотра тела.
-  const notes = useArtifactAnnotations({
-    artifactId: view?.id,
-    version: bodyVersion,
-    content: bodyText,
-    bodyRef,
-    enabled: !editing && !compare && bodyText !== "",
-  });
 
   const saveEdit = async () => {
     if (!view) return;
@@ -342,35 +326,14 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
           ) : contentLoading ? (
             <Spinner label={t("agents.loading")} />
           ) : bodyText !== "" ? (
-            <>
-              <div className="artifact-viewer__body">
-                {railOpen && (
-                  <aside className="artifact-viewer__rail">
-                    <DocumentOutline content={bodyText} rootRef={bodyRef} />
-                    <AnnotationList
-                      items={notes.items}
-                      activeId={notes.activeId}
-                      onActivate={notes.focus}
-                      onDelete={(id) => void notes.remove(id)}
-                    />
-                    {notes.error !== undefined && <p className="danger-text">{notes.error}</p>}
-                  </aside>
-                )}
-                <div ref={bodyRef} className="artifact-viewer__doc">
-                  <ArtifactBody artifact={view} content={bodyText} onArtifactRef={onSelect} />
-                </div>
-              </div>
-              {notes.menu !== null && (
-                <FragmentNotePopup
-                  menu={notes.menu}
-                  draft={notes.draft}
-                  setDraft={notes.setDraft}
-                  busy={notes.busy}
-                  onSave={() => void notes.saveDraft()}
-                  onCancel={notes.close}
-                />
-              )}
-            </>
+            <ArtifactDocument
+              artifact={view}
+              content={bodyText}
+              version={bodyVersion}
+              enabled={!editing && !compare}
+              onArtifactRef={onSelect}
+              railOpen={railOpen}
+            />
           ) : (
             <EmptyState compact title={t("agents.previewEmpty")} />
           )}

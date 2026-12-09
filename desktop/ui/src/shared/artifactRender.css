@@ -1,0 +1,215 @@
+/* Унифицированный рендер артефактов (@temporality/ui-core) в «коже»
+ * десктопа: класс-хуки presentation-* / artifact-* стилизуются дизайн-токенами
+ * приложения, layout/UX — эталон веба. Подключается ПОСЛЕ
+ * @temporality/ui-core/presentation/presentation.css (см. ArtifactBody.tsx).
+ */
+
+/* ── Токенный мост ─────────────────────────────────────────────────────────
+ * presentation.css пакета читает --tm-*; алиасы на семантические токены
+ * приложения темизируются вместе с ними (позднее связывание CSS-переменных). */
+:root {
+  --tm-bg: var(--color-bg);
+  --tm-elevated: var(--color-surface-2);
+  --tm-surface: var(--color-surface);
+  --tm-border: var(--color-border);
+  --tm-text: var(--color-text);
+  --tm-text-2: var(--color-text-muted);
+  --tm-text-3: var(--color-text-muted);
+}
+
+/* Палитра диаграмм — брендовая гамма приложения (электрический синий и
+ * фиолетовый запрещены спецификацией); перекрывает дефолты presentation.css
+ * (селектор покрывает обе темы). */
+:root,
+:root[data-theme="light"],
+:root[data-theme="dark"] {
+  --tm-chart-1: #2a6b63;
+  --tm-chart-2: #5c7f7a;
+  --tm-chart-3: #5e887a;
+  --tm-chart-4: #e09b5a;
+  --tm-chart-5: #b96b61;
+  --tm-chart-6: #8a96a3;
+}
+
+/* ── Уведомления презентаций (слот Notification) ─────────────────────────── */
+.artifact-notification {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-info);
+  border-radius: var(--radius-sm);
+  background: var(--color-info-soft);
+  font-size: var(--text-sm);
+}
+.artifact-notification strong {
+  display: block;
+  font-weight: var(--weight-semibold);
+}
+.artifact-notification--success { border-left-color: var(--color-success); background: var(--color-success-soft); }
+.artifact-notification--warning { border-left-color: var(--color-warning); background: var(--color-warning-soft); }
+.artifact-notification--danger { border-left-color: var(--color-danger); background: var(--color-danger-soft); }
+
+/* Поля HITL-форм презентаций (слот Form). */
+.presentation-keyvalue-row__label {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.presentation-keyvalue-row__value {
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+/* ── Метки замечаний (artifact-ann) ────────────────────────────────────────
+ * Подсветка фрагментов поверх текста: полупрозрачная «маркерная» заливка,
+ * активное замечание — обводка акцентом (layout — веб-эталон). */
+mark.artifact-ann {
+  background: transparent;
+  color: inherit;
+  padding: 0 1px;
+  border-radius: 3px;
+  cursor: pointer;
+  box-shadow: inset 0 -0.45em 0 var(--ann-tint, var(--color-warning-soft));
+}
+mark.artifact-ann[data-kind="approve"] { --ann-tint: var(--color-success-soft); }
+mark.artifact-ann[data-kind="reject"] { --ann-tint: var(--color-danger-soft); }
+mark.artifact-ann[data-kind="comment"],
+mark.artifact-ann[data-kind="change"] { --ann-tint: var(--color-warning-soft); }
+mark.artifact-ann.artifact-ann-active {
+  background: var(--ann-tint);
+  outline: 1px solid var(--color-accent);
+}
+
+/* ── Mention-чипы (@artifact:<id>) ───────────────────────────────────────── */
+a.artifact-mention {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background: var(--color-surface-3);
+  border: 1px solid var(--color-border);
+  color: var(--color-accent);
+  font-size: 0.92em;
+  line-height: 1.4;
+  text-decoration: none;
+  white-space: nowrap;
+}
+a.artifact-mention:hover { border-color: var(--color-accent); }
+
+/* ── Попап активного замечания (artifact-note-popover) ───────────────────── */
+.artifact-note-popover {
+  position: fixed;
+  z-index: 60;
+  width: min(360px, calc(100vw - 24px));
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.artifact-note-popover.above { transform: translateY(-100%); }
+.artifact-note-popover-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.artifact-note-popover-quote {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-2);
+  border-left: 3px solid var(--color-warning);
+  font-size: var(--text-sm);
+  max-height: 4.5rem;
+  overflow: auto;
+  color: var(--color-text-muted);
+}
+.artifact-note-popover-line {
+  margin: var(--space-1) 0;
+  font-size: var(--text-sm);
+}
+
+/* ── Список замечаний (artifact-review-rail) ─────────────────────────────── */
+.artifact-review-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.artifact-review-rail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.artifact-review-note {
+  display: block;
+  text-align: left;
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface-2);
+  cursor: pointer;
+  font: inherit;
+}
+.artifact-review-note:hover { background: var(--color-surface-3); }
+.artifact-review-note.artifact-review-note-active {
+  outline: 1px solid var(--color-accent);
+}
+
+/* ── Outline дерева (artifact-outline) ─────────────────────────────────────
+ * Семантика сворачивания — веб-эталон: заголовок с шевроном, свёрнутый
+ * вариант сжимается до шеврона. Живёт в левом рейле просмотрщика. */
+.artifact-outline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.artifact-outline-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.artifact-outline-title:hover {
+  color: var(--color-text);
+  background: var(--color-surface-2);
+}
+.artifact-outline-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-outline-item:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+.artifact-outline-item.active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+/* Свёрнутый: колонка сжимается до одинокого шеврона (§3.2). */
+.artifact-outline.collapsed .artifact-outline-title {
+  justify-content: center;
+  padding: var(--space-1);
+}

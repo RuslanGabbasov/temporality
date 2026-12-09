@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { ScatterView } from './PresentationViz2'
+import { ScatterView } from './viz'
 
 // The competitive map's captions: the Y title stands vertically in the left
 // margin (it used to lie horizontal across the tick labels, clipped to 12
