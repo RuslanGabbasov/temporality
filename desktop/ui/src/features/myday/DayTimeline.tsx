@@ -119,7 +119,12 @@ export function DayTimeline({
   };
 
   return (
-    <div className="timeline">
+    <div
+      className="timeline"
+      style={{
+        ["--timeline-intervals"]: Math.max(1, layout.dayEndHour - layout.dayStartHour),
+      } as React.CSSProperties}
+    >
       <div className="timeline-hours" aria-hidden="true">
         {layout.hours.map((h) => (
           <span

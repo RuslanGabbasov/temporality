@@ -62,19 +62,19 @@ export function TimelineView({ tasks, days = 14 }: TimelineViewProps) {
   const planned = buckets.reduce((acc, bucket) => acc + bucket.tasks.length, 0);
 
   return (
-    <div className="timeline">
+    <div className="ws-timeline">
       <p className="muted">
         {t("workspaces.timelineSummary", { days, planned, total: tasks.length })}
       </p>
       {buckets.map((bucket) => (
-        <div key={bucket.start.toISOString()} className="timeline__row">
-          <div className="timeline__date">{formatDayLabel(bucket.start, now)}</div>
-          <div className="timeline__tasks">
+        <div key={bucket.start.toISOString()} className="ws-timeline__row">
+          <div className="ws-timeline__date">{formatDayLabel(bucket.start, now)}</div>
+          <div className="ws-timeline__tasks">
             {bucket.tasks.length === 0 ? (
               <span className="muted">—</span>
             ) : (
               bucket.tasks.map((task) => (
-                <span key={task.id} className="timeline__task">
+                <span key={task.id} className="ws-timeline__task">
                   <strong>{task.title}</strong>
                   <span className="muted">
                     {t(`taskStatus.${task.status}`)}
