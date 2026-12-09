@@ -1972,7 +1972,15 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 			workflow.Sleep(ctx, time.Duration(verdict.WaitSeconds)*time.Second)
 			gateQueuedTotal = workflow.Now(ctx).Sub(queuedAt)
 			if err := workflow.ExecuteActivity(gateCtx, ActivityModelGateVerdict, ModelGateAdmission{RunID: input.RunID, MemoryMB: gateMemoryMB, QuotaMB: input.MemoryBudgetMB, QuotaRuns: input.MaxConcurrentRuns, ScratchKey: gateScratchKey}).Get(ctx, &verdict); err != nil {
-				break
+				// A failed re-poll is not an answer: the ctx still holds the stale
+				// WaitSeconds, and break here would fall through to the expired
+				// path — the 2026-12-08 incident failed 4-minute-old runs that way
+				// instead of waiting out the 6h queue bound. Wait one poll cycle
+				// and re-verdict; the loop's ModelGateQueueTimeout check still
+				// ends a genuinely stuck queue.
+				workflow.Sleep(ctx, 10*time.Second)
+				gateQueuedTotal = workflow.Now(ctx).Sub(queuedAt)
+				continue
 			}
 			if verdict.WaitSeconds == 0 {
 				break
@@ -1996,8 +2004,16 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 			if err := emit(activityCtx, state, "run.queued_expired", map[string]any{"queued_for_seconds": int(gateQueuedTotal.Seconds())}); err != nil {
 				return result, err
 			}
-			result.Status = "failed"
+			// queued_expired is a lifecycle marker, not a terminal: without
+			// run.failed the journal-based runs list reads this run as live
+			// forever (the 2026-12-08 zombies sat there for a day).
 			result.Answer = "The server stayed at capacity too long — this request was queued and never started. Nothing ran; retry when the load drops."
+			if err := emit(activityCtx, state, "run.failed", map[string]any{
+				"error": result.Answer, "error_type": "queued_expired", "queued_for_seconds": int(gateQueuedTotal.Seconds()),
+			}); err != nil {
+				return result, err
+			}
+			result.Status = "failed"
 			return result, nil
 		}
 		if err := emit(activityCtx, state, "run.queued_cleared", map[string]any{"queued_for_seconds": int(gateQueuedTotal.Seconds())}); err != nil {
