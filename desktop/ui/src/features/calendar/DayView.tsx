@@ -1,6 +1,8 @@
 /**
- * Day View (§4.3): основное представление дня — встречи, временные блоки,
- * свободные интервалы, занятость участников, конфликты и личные задачи.
+ * Day View (§4.3): основное представление дня — временная шкала (герой экрана)
+ * с тонкой контекстной строкой сверху: свободно/занято/конфликты и шаг сетки.
+ * Конфликты, «Занятость участников» и «Свободные интервалы» — по требованию
+ * (раскрываются из контекстной строки), задачи дня живут в правом лотке.
  *
  * Time blocking (§4.4): drag&drop задач на шкалу, перетаскивание и изменение
  * длительности блоков мышью с snap 5/15 минут, двойной клик по слоту — быстрое
@@ -44,7 +46,7 @@ import {
   unionMinutes,
 } from "./time";
 import { sourceColor } from "./sources";
-import { useLocale } from "../../i18n";
+import { tPlural, useLocale } from "../../i18n";
 
 export const PX_PER_HOUR = 52;
 const PX_PER_MIN = PX_PER_HOUR / 60;
@@ -57,6 +59,8 @@ export interface DayViewProps {
   tasks: Task[];
   conflicts: CalendarConflict[];
   snap: SnapStep;
+  /** Шаг сетки живёт в контекстной строке шкалы. */
+  onSnapChange: (snap: SnapStep) => void;
   isUnsynced: (id: string) => boolean;
   onCreateBlock: (input: CreateBlockInput) => void;
   /** Перемещение/изменение размера вхождения; контейнер сдвигает серию целиком. */
@@ -102,6 +106,7 @@ export function DayView({
   tasks,
   conflicts,
   snap,
+  onSnapChange,
   isUnsynced,
   onCreateBlock,
   onMoveOccurrence,
@@ -113,6 +118,9 @@ export function DayView({
   const [drag, setDrag] = useState<DragState | null>(null);
   const [cursorMin, setCursorMin] = useState(() => Math.round(minutesOfDay(new Date()) / 30) * 30);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // Вторичные данные (конфликты, занятость, свободные окна) — по требованию.
+  const [showConflicts, setShowConflicts] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
 
   const dayStart = startOfDay(day);
   const dayEnd = endOfDay(day);
@@ -158,18 +166,6 @@ export function DayView({
   const attendees = useMemo(() => dayAttendees(timedEvents), [timedEvents]);
   const busyByPerson = useMemo(() => computeAttendeeBusy(timedEvents), [timedEvents]);
   const conflictedIds = useMemo(() => conflictIdSet(conflicts), [conflicts]);
-
-  const dayTasks = useMemo(
-    () =>
-      tasks.filter((task) => {
-        if (task.status === "completed" || task.status === "cancelled") return false;
-        return (
-          (task.due_at && isSameDay(new Date(task.due_at), day)) ||
-          (task.scheduled_at && isSameDay(new Date(task.scheduled_at), day))
-        );
-      }),
-    [tasks, dayKey(day)],
-  );
 
   // Автопрокрутка к текущему времени/рабочему окну при открытии дня.
   useEffect(() => {
@@ -342,106 +338,114 @@ export function DayView({
 
   return (
     <section className="cal-day" aria-label={t("calendar.scheduleOf", { day: formatDayTitle(day) })}>
-      <header className="cal-day-header">
-        <h2>{formatDayTitle(day)}</h2>
-        <div className="cal-day-stats">
-          <span className="cal-stat">{t("calendar.busyStat", { time: formatDuration(busyMinutes) })}</span>
-          <span className="cal-stat">{t("calendar.freeStat", { time: formatDuration(freeMinutes) })}</span>
-          {conflicts.length > 0 && (
-            <span className="cal-stat cal-stat--danger">{t("calendar.agenda.conflicts", { count: conflicts.length })}</span>
-          )}
-        </div>
-      </header>
-
-      <div className="cal-day-panels">
-        <div className="cal-panel">
-          <h4>{t("calendar.freeGaps")}</h4>
-          {freeGaps.length === 0 ? (
-            <p className="cal-empty">{t("calendar.noFreeGaps")}</p>
-          ) : (
-            <div className="cal-chip-row">
-              {freeGaps.map((gap) => (
-                <button
-                  key={gap.start.toISOString()}
-                  type="button"
-                  className="cal-chip-button"
-                  onClick={() =>
-                    openDraft(
-                      minutesOfDay(gap.start),
-                      Math.min(minutesOfDay(gap.start) + 60, minutesOfDay(gap.end)),
-                    )
-                  }
-                >
-                  {formatTimeRange(gap.start, gap.end)} · {formatDuration(Math.round((gap.end.getTime() - gap.start.getTime()) / 60_000))}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="cal-panel">
-          <h4>{t("calendar.attendeeLoad")}</h4>
-          {attendees.length === 0 ? (
-            <p className="cal-empty">{t("calendar.noAttendees")}</p>
-          ) : (
-            <div className="cal-busy">
-              {attendees.slice(0, 6).map((person) => (
-                <div key={person} className="cal-busy-row">
-                  <span className="cal-busy-person" title={person}>{person}</span>
-                  <div className="cal-busy-track">
-                    {(busyByPerson.filter((interval) => interval.person_id === person)).map((interval) => (
-                      <span
-                        key={`${interval.start}-${interval.end}`}
-                        className="cal-busy-segment"
-                        style={{
-                          left: `${(minutesOfDay(new Date(interval.start)) / (24 * 60)) * 100}%`,
-                          width: `${(Math.max(15, (new Date(interval.end).getTime() - new Date(interval.start).getTime()) / 60_000) / (24 * 60)) * 100}%`,
-                        }}
-                        title={formatTimeRange(new Date(interval.start), new Date(interval.end))}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="cal-panel">
-          <h4>{t("calendar.dayTasks")}</h4>
-          {dayTasks.length === 0 ? (
-            <p className="cal-empty">{t("calendar.noDayTasks")}</p>
-          ) : (
-            <ul className="cal-day-tasks">
-              {dayTasks.map((task) => (
-                <li key={task.id} className={conflictedIds.has(task.id) ? "cal-day-task cal-day-task--risk" : "cal-day-task"}>
-                  <span>{task.title}</span>
-                  <small>
-                    {task.due_at ? t("calendar.dueAtTime", { time: formatTime(new Date(task.due_at)) }) : t("calendar.noDue")}
-                    {task.estimate_minutes ? ` · ${formatDuration(task.estimate_minutes)}` : ""}
-                  </small>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div className="cal-panel">
-          <h4>{t("calendar.conflictsTitle")}</h4>
-          {conflicts.length === 0 ? (
-            <p className="cal-empty">{t("calendar.noConflicts")}</p>
-          ) : (
-            <ul className="cal-conflict-list">
-              {conflicts.map((conflict, index) => (
-                <li key={`${conflict.kind}-${index}`} className="cal-conflict cal-conflict--small">
-                  <span className={`cal-badge cal-badge--${conflict.kind}`}>{t(CONFLICT_LABELS[conflict.kind])}</span>
-                  <span className="cal-conflict-message">{conflict.message}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+      <div className="cal-day-strip">
+        <span className="cal-strip-chip">{t("calendar.freeStat", { time: formatDuration(freeMinutes) })}</span>
+        <span className="cal-strip-chip">{t("calendar.busyStat", { time: formatDuration(busyMinutes) })}</span>
+        {conflicts.length > 0 ? (
+          <button
+            type="button"
+            className="cal-strip-chip cal-strip-chip--toggle cal-strip-chip--danger"
+            aria-expanded={showConflicts}
+            aria-controls="cal-day-conflicts"
+            aria-label={t("calendar.conflictsToggle")}
+            onClick={() => setShowConflicts((open) => !open)}
+          >
+            {tPlural("calendar.stripConflicts", conflicts.length)}
+          </button>
+        ) : (
+          <span className="cal-strip-chip">{t("calendar.stripNoConflicts")}</span>
+        )}
+        <label className="cal-snap">
+          {t("calendar.gridStep")}
+          <select
+            className="select"
+            value={snap}
+            onChange={(event) => onSnapChange(Number(event.target.value) as SnapStep)}
+          >
+            <option value={5}>{t("date.minutesShort", { m: 5 })}</option>
+            <option value={15}>{t("date.minutesShort", { m: 15 })}</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          className="cal-strip-chip cal-strip-chip--toggle"
+          aria-expanded={showDetails}
+          aria-controls="cal-day-details"
+          onClick={() => setShowDetails((open) => !open)}
+        >
+          {t("calendar.stripDetails")}
+        </button>
       </div>
+
+      {showConflicts && conflicts.length > 0 && (
+        <div className="cal-day-disclosure" id="cal-day-conflicts">
+          <ul className="cal-conflict-list">
+            {conflicts.map((conflict, index) => (
+              <li key={`${conflict.kind}-${index}`} className="cal-conflict cal-conflict--small">
+                <span className={`cal-badge cal-badge--${conflict.kind}`}>{t(CONFLICT_LABELS[conflict.kind])}</span>
+                <span className="cal-conflict-message">{conflict.message}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {showDetails && (
+        <div className="cal-day-panels" id="cal-day-details">
+          <div className="cal-panel">
+            <h4>{t("calendar.attendeeLoad")}</h4>
+            {attendees.length === 0 ? (
+              <p className="cal-empty">{t("calendar.noAttendees")}</p>
+            ) : (
+              <div className="cal-busy">
+                {attendees.slice(0, 6).map((person) => (
+                  <div key={person} className="cal-busy-row">
+                    <span className="cal-busy-person" title={person}>{person}</span>
+                    <div className="cal-busy-track">
+                      {(busyByPerson.filter((interval) => interval.person_id === person)).map((interval) => (
+                        <span
+                          key={`${interval.start}-${interval.end}`}
+                          className="cal-busy-segment"
+                          style={{
+                            left: `${(minutesOfDay(new Date(interval.start)) / (24 * 60)) * 100}%`,
+                            width: `${(Math.max(15, (new Date(interval.end).getTime() - new Date(interval.start).getTime()) / 60_000) / (24 * 60)) * 100}%`,
+                          }}
+                          title={formatTimeRange(new Date(interval.start), new Date(interval.end))}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="cal-panel">
+            <h4>{t("calendar.freeGaps")}</h4>
+            {freeGaps.length === 0 ? (
+              <p className="cal-empty">{t("calendar.noFreeGaps")}</p>
+            ) : (
+              <div className="cal-chip-row">
+                {freeGaps.map((gap) => (
+                  <button
+                    key={gap.start.toISOString()}
+                    type="button"
+                    className="cal-chip-button"
+                    onClick={() =>
+                      openDraft(
+                        minutesOfDay(gap.start),
+                        Math.min(minutesOfDay(gap.start) + 60, minutesOfDay(gap.end)),
+                      )
+                    }
+                  >
+                    {formatTimeRange(gap.start, gap.end)} · {formatDuration(Math.round((gap.end.getTime() - gap.start.getTime()) / 60_000))}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {allDayEvents.length > 0 && (
         <div className="cal-allday">

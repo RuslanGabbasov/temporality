@@ -249,13 +249,6 @@ export function CalendarScreen() {
           >
             {t("calendar.workWeek")}
           </button>
-          <label className="cal-snap">
-            {t("calendar.gridStep")}
-            <select className="select" value={snap} onChange={(event) => setSnap(Number(event.target.value) as SnapStep)}>
-              <option value={5}>{t("date.minutesShort", { m: 5 })}</option>
-              <option value={15}>{t("date.minutesShort", { m: 15 })}</option>
-            </select>
-          </label>
           <button type="button" className="cal-btn" onClick={data.refresh}>
             {t("common.refresh")}
           </button>
@@ -279,6 +272,7 @@ export function CalendarScreen() {
               tasks={data.tasks}
               conflicts={data.conflicts}
               snap={snap}
+              onSnapChange={setSnap}
               isUnsynced={data.isUnsynced}
               onCreateBlock={createBlock}
               onMoveOccurrence={moveOccurrence}
@@ -329,6 +323,8 @@ export function CalendarScreen() {
         <aside className="cal-right">
           <TaskTray
             tasks={data.tasks}
+            day={anchor}
+            conflicts={data.conflicts}
             durationMinutes={trayDuration}
             onDurationChange={setTrayDuration}
             onPlanTask={planTask}

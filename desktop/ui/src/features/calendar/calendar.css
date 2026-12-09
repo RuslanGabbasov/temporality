@@ -350,27 +350,60 @@
 .cal-day {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
   height: 100%;
   min-height: 0;
   overflow-y: auto;
 }
 
-.cal-day-header {
+/* Контекстная строка: тонкая приглушённая строка-читалка над шкалой. */
+.cal-day-strip {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-4);
-}
-
-.cal-day-stats {
-  display: flex;
-  gap: var(--space-3);
-  font-size: var(--text-sm);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
 
-.cal-stat--danger {
+.cal-strip-chip {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.cal-strip-chip--toggle {
+  border: 1px solid transparent;
+  background: none;
+  font: inherit;
+  color: var(--color-text-muted);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.cal-strip-chip--toggle:hover {
+  border-color: var(--color-border);
+  color: var(--color-text);
+  background: var(--color-surface-2);
+}
+
+.cal-strip-chip--toggle[aria-expanded="true"] {
+  border-color: var(--color-border);
+  color: var(--color-text);
+  background: var(--color-surface-2);
+}
+
+.cal-strip-chip--danger {
   color: var(--color-danger);
+}
+
+/* Раскрытые вторичные данные (конфликты, занятость, свободные окна). */
+.cal-day-disclosure {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
 }
 
 .cal-day-panels {
@@ -438,32 +471,6 @@
   background: var(--color-warning);
   border-radius: 5px;
   opacity: 0.85;
-}
-
-.cal-day-tasks {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.cal-day-task {
-  display: flex;
-  flex-direction: column;
-  font-size: var(--text-sm);
-  padding-left: var(--space-2);
-  border-left: 3px solid var(--color-border);
-}
-
-.cal-day-task small {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.cal-day-task--risk {
-  border-left-color: var(--color-danger);
 }
 
 .cal-conflict-list {
@@ -1040,6 +1047,11 @@
   padding: var(--space-3);
 }
 
+.cal-tray-filter {
+  display: flex;
+  gap: 2px;
+}
+
 .cal-tray-duration {
   display: flex;
   align-items: center;
@@ -1081,6 +1093,10 @@
   opacity: 0.5;
 }
 
+.cal-tray-item--risk {
+  border-left: 3px solid var(--color-danger);
+}
+
 .cal-tray-title {
   font-size: var(--text-sm);
   font-weight: 600;
@@ -1092,6 +1108,32 @@
 }
 
 /* --- Предложения Supervisor ------------------------------------------------ */
+
+.cal-collapse-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--color-text);
+  padding: 0;
+  cursor: pointer;
+}
+
+.cal-collapse-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: 600;
+}
+
+.cal-collapse-caret {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
 
 .cal-suggestion-note {
   background: var(--color-accent-soft);

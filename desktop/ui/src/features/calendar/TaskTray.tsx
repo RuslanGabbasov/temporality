@@ -1,10 +1,14 @@
-/** Лоток задач для time blocking: drag&drop задачи на шкалу (§4.4). */
+/** Лоток задач для time blocking: drag&drop задачи на шкалу (§4.4).
+ * Единый список задач: «дня» — задачи со сроком/расписанием на выбранный день,
+ * «все» — все открытые. Заменяет отдельную панель «Личные задачи дня».
+ */
 
 import { useState } from "react";
 
-import type { Task } from "../../api/types";
+import type { CalendarConflict, Task } from "../../api/types";
 
-import { formatDuration } from "./time";
+import { conflictIdSet } from "./conflicts";
+import { formatDuration, formatTime, isSameDay } from "./time";
 import { getLocaleTag, useLocale } from "../../i18n";
 
 export const TASK_DRAG_MIME = "application/x-temporality-task";
@@ -17,6 +21,10 @@ export interface TaskDragPayload {
 
 interface TaskTrayProps {
   tasks: Task[];
+  /** День, для которого работает фильтр «дня». */
+  day: Date;
+  /** Конфликты дня: задачи из зоны риска помечаются красной меткой. */
+  conflicts: CalendarConflict[];
   durationMinutes: number;
   onDurationChange: (minutes: number) => void;
   /** Клавиатурная альтернатива drag&drop: запланировать задачу без мыши. */
@@ -25,16 +33,46 @@ interface TaskTrayProps {
 
 const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
 
-export function TaskTray({ tasks, durationMinutes, onDurationChange, onPlanTask }: TaskTrayProps) {
+type TrayFilter = "day" | "all";
+
+export function TaskTray({ tasks, day, conflicts, durationMinutes, onDurationChange, onPlanTask }: TaskTrayProps) {
   const { t } = useLocale();
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<TrayFilter>("day");
 
   const openTasks = tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
+  const dayTasks = openTasks.filter(
+    (task) =>
+      (task.due_at && isSameDay(new Date(task.due_at), day)) ||
+      (task.scheduled_at && isSameDay(new Date(task.scheduled_at), day)),
+  );
+  const visibleTasks = filter === "day" ? dayTasks : openTasks;
+  const riskIds = conflictIdSet(conflicts);
 
   return (
     <section className="cal-tray" aria-label={t("calendar.trayAria")}>
       <header className="cal-panel-header">
         <h3>{t("calendar.trayTitle")}</h3>
+        <div className="cal-tray-filter" role="tablist" aria-label={t("calendar.trayTitle")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === "day"}
+            className={`cal-btn cal-btn--small${filter === "day" ? " cal-btn--on" : ""}`}
+            onClick={() => setFilter("day")}
+          >
+            {t("calendar.trayFilterDay")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === "all"}
+            className={`cal-btn cal-btn--small${filter === "all" ? " cal-btn--on" : ""}`}
+            onClick={() => setFilter("all")}
+          >
+            {t("calendar.trayFilterAll")}
+          </button>
+        </div>
         <label className="cal-tray-duration">
           <span>{t("calendar.durationShort")}</span>
           <select
@@ -52,14 +90,20 @@ export function TaskTray({ tasks, durationMinutes, onDurationChange, onPlanTask 
         </label>
       </header>
       <p className="cal-hint">{t("calendar.trayHint")}</p>
-      {openTasks.length === 0 ? (
-        <p className="cal-empty">{t("calendar.noOpenTasks")}</p>
+      {visibleTasks.length === 0 ? (
+        <p className="cal-empty">{filter === "day" ? t("calendar.noDayTasks") : t("calendar.noOpenTasks")}</p>
       ) : (
         <ul className="cal-tray-list">
-          {openTasks.map((task) => (
+          {visibleTasks.map((task) => (
             <li
               key={task.id}
-              className={`cal-tray-item${draggingId === task.id ? " cal-tray-item--dragging" : ""}`}
+              className={[
+                "cal-tray-item",
+                draggingId === task.id ? "cal-tray-item--dragging" : "",
+                riskIds.has(task.id) ? "cal-tray-item--risk" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
               draggable
               onDragStart={(event) => {
                 const payload: TaskDragPayload = {
@@ -76,7 +120,15 @@ export function TaskTray({ tasks, durationMinutes, onDurationChange, onPlanTask 
               <span className="cal-tray-title">{task.title}</span>
               <span className="cal-tray-meta">
                 {task.estimate_minutes ? formatDuration(task.estimate_minutes) : "—"}
-                {task.due_at ? ` · ${t("calendar.dueAt", { date: new Date(task.due_at).toLocaleDateString(getLocaleTag()) })}` : ""}
+                {task.due_at
+                  ? ` · ${
+                      filter === "day"
+                        ? t("calendar.dueAtTime", { time: formatTime(new Date(task.due_at)) })
+                        : t("calendar.dueAt", { date: new Date(task.due_at).toLocaleDateString(getLocaleTag()) })
+                    }`
+                  : filter === "day"
+                    ? ` · ${t("calendar.noDue")}`
+                    : ""}
               </span>
               <button
                 type="button"
