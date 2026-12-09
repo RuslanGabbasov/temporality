@@ -3,7 +3,7 @@
  * time blocking, конфликты и предложения Supervisor.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { PlanningSuggestion, Task, TimeBlock } from "../../api/types";
 
@@ -55,6 +55,25 @@ export function CalendarScreen() {
   const [visibleSources, setVisibleSources] = useState<Set<string> | null>(null);
   const [trayDuration, setTrayDuration] = useState(60);
   const [note, setNote] = useState<{ id: string; note: string } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
+
+  // &#1055;&#1086;&#1087;&#1072;&#1087; &#1085;&#1072;&#1089;&#1090;&#1088;&#1086;&#1077;&#1082; &#1074;&#1080;&#1076;&#1072;: &#1079;&#1072;&#1082;&#1088;&#1099;&#1090;&#1080;&#1077; &#1087;&#1086; &#1082;&#1083;&#1080;&#1082;&#1091; &#1074;&#1085;&#1077; &#1080; Escape.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onPointerDown = (event: MouseEvent): void => {
+      if (settingsRef.current && !settingsRef.current.contains(event.target as Node)) setSettingsOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setSettingsOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [settingsOpen]);
 
   const data = useCalendarData(view, anchor);
 
@@ -237,18 +256,46 @@ export function CalendarScreen() {
           <strong className="cal-period-title">{periodTitle}</strong>
         </div>
         <div className="cal-toolbar-right">
-          <button
-            type="button"
-            className={`cal-btn${workWeek ? " cal-btn--on" : ""}`}
-            aria-pressed={workWeek}
-            title={t("calendar.workWeekHint")}
-            onClick={() => {
-              setWorkWeek(!workWeek);
-              storeWorkWeek(!workWeek);
-            }}
-          >
-            {t("calendar.workWeek")}
-          </button>
+          <div className="cal-settings" ref={settingsRef}>
+            <button
+              type="button"
+              className={`cal-btn${settingsOpen ? " cal-btn--on" : ""}`}
+              aria-expanded={settingsOpen}
+              aria-label={t("calendar.viewSettings")}
+              title={t("calendar.viewSettings")}
+              onClick={() => setSettingsOpen((open) => !open)}
+            >
+              &#9881;
+            </button>
+            {settingsOpen && (
+              <div className="cal-settings-popup" role="dialog" aria-label={t("calendar.viewSettings")}>
+                <p className="cal-settings-title">{t("calendar.viewSettings")}</p>
+                <button
+                  type="button"
+                  className={`cal-btn${workWeek ? " cal-btn--on" : ""}`}
+                  aria-pressed={workWeek}
+                  title={t("calendar.workWeekHint")}
+                  onClick={() => {
+                    setWorkWeek(!workWeek);
+                    storeWorkWeek(!workWeek);
+                  }}
+                >
+                  {t("calendar.workWeek")}
+                </button>
+                <label className="cal-snap">
+                  {t("calendar.gridStep")}
+                  <select
+                    className="select"
+                    value={snap}
+                    onChange={(event) => setSnap(Number(event.target.value) as SnapStep)}
+                  >
+                    <option value={5}>{t("date.minutesShort", { m: 5 })}</option>
+                    <option value={15}>{t("date.minutesShort", { m: 15 })}</option>
+                  </select>
+                </label>
+              </div>
+            )}
+          </div>
           <button type="button" className="cal-btn" onClick={data.refresh}>
             {t("common.refresh")}
           </button>
@@ -272,7 +319,6 @@ export function CalendarScreen() {
               tasks={data.tasks}
               conflicts={data.conflicts}
               snap={snap}
-              onSnapChange={setSnap}
               isUnsynced={data.isUnsynced}
               onCreateBlock={createBlock}
               onMoveOccurrence={moveOccurrence}

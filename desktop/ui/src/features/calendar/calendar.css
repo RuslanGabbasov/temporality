@@ -91,6 +91,33 @@
   font-size: var(--text-sm);
 }
 
+.cal-settings {
+  position: relative;
+}
+
+.cal-settings-popup {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 190px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  box-shadow: var(--shadow-md);
+}
+
+.cal-settings-title {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
 /* Селекты в тулбарах — в строку, не на всю ширину. */
 .cal-snap .select,
 .cal-tray-duration .select {
@@ -398,40 +425,12 @@
   color: var(--color-danger);
 }
 
-/* Раскрытые вторичные данные (конфликты, занятость, свободные окна). */
-.cal-day-disclosure {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-3);
-}
+/* Раскрытые вторичные данные (занятость участников). */
 
 .cal-day-panels {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: var(--space-3);
-}
-
-.cal-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
-.cal-chip-button {
-  border: 1px solid var(--color-border);
-  background: var(--color-surface-2);
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-xs);
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.cal-chip-button:hover {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
 }
 
 .cal-busy {
@@ -473,29 +472,6 @@
   opacity: 0.85;
 }
 
-.cal-conflict-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.cal-conflict {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
-.cal-conflict--small {
-  font-size: var(--text-xs);
-}
-
-.cal-conflict-message {
-  color: var(--color-text-muted);
-}
-
 .cal-allday {
   display: flex;
   align-items: baseline;
@@ -519,6 +495,39 @@
 }
 
 /* --- Шкала времени -------------------------------------------------------- */
+
+/* Пустые слоты: «+» по наведению, клик — быстрое создание блока. */
+.cal-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  cursor: pointer;
+}
+
+.cal-slot-plus {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 18px;
+  height: 18px;
+  border: 1px dashed var(--color-border);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.cal-slot:hover .cal-slot-plus {
+  opacity: 1;
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
 
 .cal-scroll {
   display: flex;
@@ -687,14 +696,24 @@
   color: #fff;
 }
 
+/* Значок «!»: конфликт элемента, описание — в подсказке при наведении. */
 .cal-chip-conflict {
   position: absolute;
   top: 2px;
   right: 2px;
-  width: 8px;
-  height: 8px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--color-danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+
+.cal-chip-conflict::after {
+  content: "!";
 }
 
 .cal-resize {

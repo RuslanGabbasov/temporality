@@ -1,12 +1,14 @@
 /**
  * Day View (§4.3): основное представление дня — временная шкала (герой экрана)
- * с тонкой контекстной строкой сверху: свободно/занято/конфликты и шаг сетки.
- * Конфликты, «Занятость участников» и «Свободные интервалы» — по требованию
- * (раскрываются из контекстной строки), задачи дня живут в правом лотке.
+ * с тонкой контекстной строкой сверху: свободно/занято/конфликты.
+ * Конфликты отмечены значком «!» прямо на элементах шкалы (описание —
+ * по наведению), занятость участников раскрывается по требованию,
+ * задачи дня живут в правом лотке. Свободное место видно на самой шкале:
+ * наведение на пустой слот показывает «+», клик создаёт блок.
  *
  * Time blocking (§4.4): drag&drop задач на шкалу, перетаскивание и изменение
- * длительности блоков мышью с snap 5/15 минут, двойной клик по слоту — быстрое
- * создание, клавиатурная навигация по шкале.
+ * длительности блоков мышью с snap 5/15 минут, клик/двойной клик по слоту —
+ * быстрое создание, клавиатурная навигация по шкале.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -19,7 +21,7 @@ import type {
   TimeBlock,
 } from "../../api/types";
 
-import { conflictIdSet, CONFLICT_KIND_LABELS as CONFLICT_LABELS } from "./conflicts";
+import { CONFLICT_KIND_LABELS as CONFLICT_LABELS } from "./conflicts";
 import { computeAttendeeBusy, computeFreeGaps, dayAttendees } from "./freebusy";
 import { layoutItems, columnLeft, columnWidth, type LayoutSpan } from "./layout";
 import type { CreateBlockInput, TimedItem } from "./model";
@@ -59,8 +61,6 @@ export interface DayViewProps {
   tasks: Task[];
   conflicts: CalendarConflict[];
   snap: SnapStep;
-  /** Шаг сетки живёт в контекстной строке шкалы. */
-  onSnapChange: (snap: SnapStep) => void;
   isUnsynced: (id: string) => boolean;
   onCreateBlock: (input: CreateBlockInput) => void;
   /** Перемещение/изменение размера вхождения; контейнер сдвигает серию целиком. */
@@ -106,7 +106,6 @@ export function DayView({
   tasks,
   conflicts,
   snap,
-  onSnapChange,
   isUnsynced,
   onCreateBlock,
   onMoveOccurrence,
@@ -118,8 +117,7 @@ export function DayView({
   const [drag, setDrag] = useState<DragState | null>(null);
   const [cursorMin, setCursorMin] = useState(() => Math.round(minutesOfDay(new Date()) / 30) * 30);
   const [draft, setDraft] = useState<Draft | null>(null);
-  // Вторичные данные (конфликты, занятость, свободные окна) — по требованию.
-  const [showConflicts, setShowConflicts] = useState(false);
+  // Вторичные данные (занятость участников) — по требованию.
   const [showDetails, setShowDetails] = useState(false);
 
   const dayStart = startOfDay(day);
@@ -165,7 +163,19 @@ export function DayView({
   const freeGaps = useMemo(() => computeFreeGaps(day, spans), [day, spans]);
   const attendees = useMemo(() => dayAttendees(timedEvents), [timedEvents]);
   const busyByPerson = useMemo(() => computeAttendeeBusy(timedEvents), [timedEvents]);
-  const conflictedIds = useMemo(() => conflictIdSet(conflicts), [conflicts]);
+  // Конфликтные элементы: id → подписи для подсказки при наведении на «!».
+  const conflictNotes = useMemo(() => {
+    const notes = new Map<string, string[]>();
+    for (const conflict of conflicts) {
+      const label = `${t(CONFLICT_LABELS[conflict.kind])}: ${conflict.message}`;
+      for (const id of conflict.overlapping_ids) {
+        const list = notes.get(id) ?? [];
+        list.push(label);
+        notes.set(id, list);
+      }
+    }
+    return notes;
+  }, [conflicts, t]);
 
   // Автопрокрутка к текущему времени/рабочему окну при открытии дня.
   useEffect(() => {
@@ -342,30 +352,10 @@ export function DayView({
         <span className="cal-strip-chip">{t("calendar.freeStat", { time: formatDuration(freeMinutes) })}</span>
         <span className="cal-strip-chip">{t("calendar.busyStat", { time: formatDuration(busyMinutes) })}</span>
         {conflicts.length > 0 ? (
-          <button
-            type="button"
-            className="cal-strip-chip cal-strip-chip--toggle cal-strip-chip--danger"
-            aria-expanded={showConflicts}
-            aria-controls="cal-day-conflicts"
-            aria-label={t("calendar.conflictsToggle")}
-            onClick={() => setShowConflicts((open) => !open)}
-          >
-            {tPlural("calendar.stripConflicts", conflicts.length)}
-          </button>
+          <span className="cal-strip-chip cal-strip-chip--danger">{tPlural("calendar.stripConflicts", conflicts.length)}</span>
         ) : (
           <span className="cal-strip-chip">{t("calendar.stripNoConflicts")}</span>
         )}
-        <label className="cal-snap">
-          {t("calendar.gridStep")}
-          <select
-            className="select"
-            value={snap}
-            onChange={(event) => onSnapChange(Number(event.target.value) as SnapStep)}
-          >
-            <option value={5}>{t("date.minutesShort", { m: 5 })}</option>
-            <option value={15}>{t("date.minutesShort", { m: 15 })}</option>
-          </select>
-        </label>
         <button
           type="button"
           className="cal-strip-chip cal-strip-chip--toggle"
@@ -373,22 +363,9 @@ export function DayView({
           aria-controls="cal-day-details"
           onClick={() => setShowDetails((open) => !open)}
         >
-          {t("calendar.stripDetails")}
+          {t("calendar.attendeeLoad")}
         </button>
       </div>
-
-      {showConflicts && conflicts.length > 0 && (
-        <div className="cal-day-disclosure" id="cal-day-conflicts">
-          <ul className="cal-conflict-list">
-            {conflicts.map((conflict, index) => (
-              <li key={`${conflict.kind}-${index}`} className="cal-conflict cal-conflict--small">
-                <span className={`cal-badge cal-badge--${conflict.kind}`}>{t(CONFLICT_LABELS[conflict.kind])}</span>
-                <span className="cal-conflict-message">{conflict.message}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
 
       {showDetails && (
         <div className="cal-day-panels" id="cal-day-details">
@@ -415,31 +392,6 @@ export function DayView({
                       ))}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="cal-panel">
-            <h4>{t("calendar.freeGaps")}</h4>
-            {freeGaps.length === 0 ? (
-              <p className="cal-empty">{t("calendar.noFreeGaps")}</p>
-            ) : (
-              <div className="cal-chip-row">
-                {freeGaps.map((gap) => (
-                  <button
-                    key={gap.start.toISOString()}
-                    type="button"
-                    className="cal-chip-button"
-                    onClick={() =>
-                      openDraft(
-                        minutesOfDay(gap.start),
-                        Math.min(minutesOfDay(gap.start) + 60, minutesOfDay(gap.end)),
-                      )
-                    }
-                  >
-                    {formatTimeRange(gap.start, gap.end)} · {formatDuration(Math.round((gap.end.getTime() - gap.start.getTime()) / 60_000))}
-                  </button>
                 ))}
               </div>
             )}
@@ -489,6 +441,23 @@ export function DayView({
             <div key={hour} className="cal-hour-line" style={{ top: hour * PX_PER_HOUR }} />
           ))}
 
+          {/* Пустые слоты: «+» по наведению, клик — быстрое создание блока. */}
+          {Array.from({ length: 24 }, (_, hour) => (
+            <div
+              key={`slot-${hour}`}
+              className="cal-slot"
+              style={{ top: hour * PX_PER_HOUR, height: PX_PER_HOUR }}
+              title={t("calendar.slotCreate")}
+              aria-hidden="true"
+              onClick={(event) => {
+                const min = snapMinutes(minuteFromEvent(event.clientY), snap);
+                openDraft(min, min + 60);
+              }}
+            >
+              <span className="cal-slot-plus">+</span>
+            </div>
+          ))}
+
           {isToday && (
             <div className="cal-now-line" style={{ top: minutesOfDay(now) * PX_PER_MIN }}>
               <span className="cal-now-label">{formatTime(now)}</span>
@@ -533,7 +502,9 @@ export function DayView({
                     </span>
                   )}
                   {event.location && <span className="cal-chip-meta">{event.location}</span>}
-                  {conflictedIds.has(event.id) && <span className="cal-chip-conflict" title={t("calendar.conflictTitle")} />}
+                  {conflictNotes.has(event.id) && (
+                    <span className="cal-chip-conflict" title={conflictNotes.get(event.id)!.join("\n")} />
+                  )}
                 </div>
               );
             }
@@ -570,7 +541,9 @@ export function DayView({
                   {unsynced ? ` · ${t("calendar.draftTag")}` : ""}
                 </span>
                 {block.task_id && <span className="cal-chip-meta">{t("calendar.taskTag")}</span>}
-                {conflictedIds.has(block.id) && <span className="cal-chip-conflict" title={t("calendar.conflictTitle")} />}
+                {conflictNotes.has(block.id) && (
+                  <span className="cal-chip-conflict" title={conflictNotes.get(block.id)!.join("\n")} />
+                )}
                 <div
                   className="cal-resize"
                   role="separator"
