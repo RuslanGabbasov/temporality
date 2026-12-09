@@ -484,27 +484,38 @@ export function DayView({
               left: `${columnLeft(column, columns)}%`,
               width: `${columnWidth(columns)}%`,
             };
+            // Строки текста по доступной высоте: обрезки не должны слепаться в кашу.
+            const textLines = height >= 68 ? 4 : height >= 50 ? 3 : height >= 34 ? 2 : 1;
+            const showTime = textLines >= 2;
+            const showMeta = textLines >= 3 && columns <= 2;
+            const showMetaExtra = textLines >= 4 && columns <= 2;
+            const conflictTitle = conflictNotes.get(span.item.id)?.join("\n");
             if (span.item.kind === "event") {
               const { event } = span.item;
               return (
                 <div
                   key={span.item.id}
-                  className="cal-chip cal-chip--event"
+                  className={["cal-chip", "cal-chip--event", conflictTitle ? "cal-chip--conflict" : ""].filter(Boolean).join(" ")}
                   style={{ ...style, borderLeftColor: sourceColor(event.calendar_id) }}
                   title={`${event.title} (${formatTimeRange(new Date(event.start), new Date(event.end))})`}
                   onDoubleClick={(clickEvent) => clickEvent.stopPropagation()}
                 >
                   <span className="cal-chip-title">{event.title}</span>
-                  <span className="cal-chip-time">{formatTimeRange(new Date(event.start), new Date(event.end))}</span>
-                  {(event.attendees ?? []).length > 0 && (
+                  {showTime && (
+                    <span className="cal-chip-time">{formatTimeRange(new Date(event.start), new Date(event.end))}</span>
+                  )}
+                  {showMeta && (event.attendees ?? []).length > 0 && (
                     <span className="cal-chip-meta" title={(event.attendees ?? []).join(", ")}>
                       {t("common.attendeesShort", { count: (event.attendees ?? []).length })}
                     </span>
                   )}
-                  {event.location && <span className="cal-chip-meta">{event.location}</span>}
-                  {conflictNotes.has(event.id) && (
-                    <span className="cal-chip-conflict" title={conflictNotes.get(event.id)!.join("\n")} />
+                  {showMeta && (event.attendees ?? []).length === 0 && event.location && (
+                    <span className="cal-chip-meta">{event.location}</span>
                   )}
+                  {showMetaExtra && (event.attendees ?? []).length > 0 && event.location && (
+                    <span className="cal-chip-meta">{event.location}</span>
+                  )}
+                  {conflictTitle && <span className="cal-chip-conflict" title={conflictTitle} />}
                 </div>
               );
             }
@@ -519,6 +530,7 @@ export function DayView({
                   block.focus ? "cal-chip--focus" : "",
                   block.recurrence ? "cal-chip--recurring" : "",
                   unsynced ? "cal-chip--unsynced" : "",
+                  conflictTitle ? "cal-chip--conflict" : "",
                   active ? "cal-chip--dragging" : "",
                 ]
                   .filter(Boolean)
@@ -536,14 +548,14 @@ export function DayView({
                   {block.recurrence && <span title={t("calendar.recurringBlock")}>↻ </span>}
                   {block.title}
                 </span>
-                <span className="cal-chip-time">
-                  {formatTimeRange(new Date(block.start), new Date(block.end))}
-                  {unsynced ? ` · ${t("calendar.draftTag")}` : ""}
-                </span>
-                {block.task_id && <span className="cal-chip-meta">{t("calendar.taskTag")}</span>}
-                {conflictNotes.has(block.id) && (
-                  <span className="cal-chip-conflict" title={conflictNotes.get(block.id)!.join("\n")} />
+                {showTime && (
+                  <span className="cal-chip-time">
+                    {formatTimeRange(new Date(block.start), new Date(block.end))}
+                    {unsynced ? ` · ${t("calendar.draftTag")}` : ""}
+                  </span>
                 )}
+                {showMeta && block.task_id && <span className="cal-chip-meta">{t("calendar.taskTag")}</span>}
+                {conflictTitle && <span className="cal-chip-conflict" title={conflictTitle} />}
                 <div
                   className="cal-resize"
                   role="separator"

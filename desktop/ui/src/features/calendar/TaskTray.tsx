@@ -3,7 +3,7 @@
  * «все» — все открытые. Заменяет отдельную панель «Личные задачи дня».
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { CalendarConflict, Task } from "../../api/types";
 
@@ -29,16 +29,48 @@ interface TaskTrayProps {
   onDurationChange: (minutes: number) => void;
   /** Клавиатурная альтернатива drag&drop: запланировать задачу без мыши. */
   onPlanTask: (task: Task, durationMinutes: number) => void;
+  /** Подсветить и показать задачу (переход из карточки Supervisor). */
+  focusTaskId?: string | null;
 }
 
 const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
 
 type TrayFilter = "day" | "all";
 
-export function TaskTray({ tasks, day, conflicts, durationMinutes, onDurationChange, onPlanTask }: TaskTrayProps) {
+export function TaskTray({ tasks, day, conflicts, durationMinutes, onDurationChange, onPlanTask, focusTaskId }: TaskTrayProps) {
   const { t } = useLocale();
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [filter, setFilter] = useState<TrayFilter>("day");
+  const [durationOpen, setDurationOpen] = useState(false);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const durationRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+
+  // Комбобокс длительности: закрытие по клику вне и Escape.
+  useEffect(() => {
+    if (!durationOpen) return;
+    const onPointerDown = (event: MouseEvent): void => {
+      if (durationRef.current && !durationRef.current.contains(event.target as Node)) setDurationOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setDurationOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [durationOpen]);
+
+  // Переход к задаче из карточки Supervisor: показать все задачи и подсветить цель.
+  useEffect(() => {
+    if (!focusTaskId) return;
+    setFilter("all");
+    setFlashId(focusTaskId);
+    const timer = window.setTimeout(() => setFlashId(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [focusTaskId]);
 
   const openTasks = tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
   const dayTasks = openTasks.filter(
@@ -48,6 +80,12 @@ export function TaskTray({ tasks, day, conflicts, durationMinutes, onDurationCha
   );
   const visibleTasks = filter === "day" ? dayTasks : openTasks;
   const riskIds = conflictIdSet(conflicts);
+
+  useEffect(() => {
+    if (!focusTaskId) return;
+    const node = listRef.current?.querySelector(`[data-task-id="${focusTaskId}"]`);
+    node?.scrollIntoView?.({ block: "nearest" });
+  }, [focusTaskId, visibleTasks]);
 
   return (
     <section className="cal-tray" aria-label={t("calendar.trayAria")}>
@@ -73,34 +111,57 @@ export function TaskTray({ tasks, day, conflicts, durationMinutes, onDurationCha
             {t("calendar.trayFilterAll")}
           </button>
         </div>
-        <label className="cal-tray-duration">
+        <div className="cal-tray-duration">
           <span>{t("calendar.durationShort")}</span>
-          <select
-            className="select"
-            value={durationMinutes}
-            onChange={(event) => onDurationChange(Number(event.target.value))}
-            aria-label={t("calendar.newBlockDuration")}
-          >
-            {DURATION_OPTIONS.map((minutes) => (
-              <option key={minutes} value={minutes}>
-                {formatDuration(minutes)}
-              </option>
-            ))}
-          </select>
-        </label>
+          <div className="cal-combo" ref={durationRef}>
+            <button
+              type="button"
+              className="cal-btn cal-btn--small cal-combo-btn"
+              aria-haspopup="listbox"
+              aria-expanded={durationOpen}
+              aria-label={t("calendar.newBlockDuration")}
+              onClick={() => setDurationOpen((open) => !open)}
+            >
+              <span>{formatDuration(durationMinutes)}</span>
+              <span className="cal-combo-caret" aria-hidden="true">
+                {durationOpen ? "▴" : "▾"}
+              </span>
+            </button>
+            {durationOpen && (
+              <ul className="cal-combo-popup" role="listbox" aria-label={t("calendar.newBlockDuration")}>
+                {DURATION_OPTIONS.map((minutes) => (
+                  <li key={minutes} role="option" aria-selected={minutes === durationMinutes}>
+                    <button
+                      type="button"
+                      className={`cal-combo-option${minutes === durationMinutes ? " cal-combo-option--active" : ""}`}
+                      onClick={() => {
+                        onDurationChange(minutes);
+                        setDurationOpen(false);
+                      }}
+                    >
+                      {formatDuration(minutes)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
       </header>
       <p className="cal-hint">{t("calendar.trayHint")}</p>
       {visibleTasks.length === 0 ? (
         <p className="cal-empty">{filter === "day" ? t("calendar.noDayTasks") : t("calendar.noOpenTasks")}</p>
       ) : (
-        <ul className="cal-tray-list">
+        <ul className="cal-tray-list" ref={listRef}>
           {visibleTasks.map((task) => (
             <li
               key={task.id}
+              data-task-id={task.id}
               className={[
                 "cal-tray-item",
                 draggingId === task.id ? "cal-tray-item--dragging" : "",
                 riskIds.has(task.id) ? "cal-tray-item--risk" : "",
+                flashId === task.id ? "cal-tray-item--focus" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}

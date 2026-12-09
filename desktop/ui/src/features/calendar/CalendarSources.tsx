@@ -52,7 +52,9 @@ export function CalendarSourcesList({ sources, visible, onChange }: CalendarSour
                   <span className="cal-source-dot" style={{ background: source.color }} aria-hidden="true" />
                   <span className="cal-source-label">
                     {source.label}
-                    <small className="cal-source-system">{source.system}</small>
+                    <small className="cal-source-system">
+                      {source.system === "local" ? t("calendar.systemLocal") : source.system}
+                    </small>
                   </span>
                   <span className="cal-source-count">{source.eventsCount + source.blocksCount}</span>
                 </label>

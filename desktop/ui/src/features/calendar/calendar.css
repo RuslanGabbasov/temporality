@@ -119,8 +119,7 @@
 }
 
 /* Селекты в тулбарах — в строку, не на всю ширину. */
-.cal-snap .select,
-.cal-tray-duration .select {
+.cal-snap .select {
   width: auto;
   min-width: 104px;
 }
@@ -246,6 +245,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
 }
@@ -671,6 +671,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .cal-chip-time {
@@ -678,6 +680,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .cal-chip-meta {
@@ -686,6 +690,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .cal-chip-focus-mark {
@@ -714,6 +720,11 @@
 
 .cal-chip-conflict::after {
   content: "!";
+}
+
+/* Место под значок, чтобы он не налезал на текст. */
+.cal-chip--conflict {
+  padding-right: 18px;
 }
 
 .cal-resize {
@@ -1079,13 +1090,64 @@
   color: var(--color-text-muted);
 }
 
-.cal-tray-duration select {
-  font: inherit;
-  padding: 1px var(--space-1);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+/* Комбобокс длительности: одна кнопка, список раскрывается по клику. */
+.cal-combo {
+  position: relative;
+}
+
+.cal-combo-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 96px;
+}
+
+.cal-combo-caret {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.cal-combo-popup {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  list-style: none;
+  margin: 0;
+  padding: var(--space-1);
+  min-width: 124px;
   background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cal-combo-option {
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  background: none;
+  font-family: inherit;
+  font-size: var(--text-sm);
   color: var(--color-text);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cal-combo-option:hover {
+  background: var(--color-surface-2);
+}
+
+.cal-combo-option--active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
 }
 
 .cal-tray-list {
@@ -1114,6 +1176,12 @@
 
 .cal-tray-item--risk {
   border-left: 3px solid var(--color-danger);
+}
+
+/* Подсветка при переходе к задаче из карточки Supervisor. */
+.cal-tray-item--focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent-soft);
 }
 
 .cal-tray-title {
@@ -1193,6 +1261,37 @@
   color: var(--color-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.cal-suggestion-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.cal-suggestion-target {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  padding: 1px var(--space-2);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-suggestion-target--link {
+  font-family: inherit;
+  cursor: pointer;
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.cal-suggestion-target--link:hover {
+  filter: brightness(1.06);
 }
 
 .cal-suggestion-summary {

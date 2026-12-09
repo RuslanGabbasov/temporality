@@ -56,6 +56,7 @@ export function CalendarScreen() {
   const [trayDuration, setTrayDuration] = useState(60);
   const [note, setNote] = useState<{ id: string; note: string } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
 
   // &#1055;&#1086;&#1087;&#1072;&#1087; &#1085;&#1072;&#1089;&#1090;&#1088;&#1086;&#1077;&#1082; &#1074;&#1080;&#1076;&#1072;: &#1079;&#1072;&#1082;&#1088;&#1099;&#1090;&#1080;&#1077; &#1087;&#1086; &#1082;&#1083;&#1080;&#1082;&#1091; &#1074;&#1085;&#1077; &#1080; Escape.
@@ -374,12 +375,17 @@ export function CalendarScreen() {
             durationMinutes={trayDuration}
             onDurationChange={setTrayDuration}
             onPlanTask={planTask}
+            focusTaskId={focusTaskId}
           />
           <SuggestionPanel
             suggestions={data.suggestions}
+            tasks={data.tasks}
+            blocks={data.blocks}
+            events={data.events}
             note={note}
             onApply={applySuggestion}
             onDismiss={dismissSuggestion}
+            onOpenTask={setFocusTaskId}
           />
           <CalendarSourcesList sources={sources} visible={visibleSources} onChange={setVisibleSources} />
           <section className="cal-panel cal-legend">

@@ -6,16 +6,20 @@
  * требуют явного подтверждения — Supervisor не отменяет встречи сам.
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
-import type { PlanningSuggestion } from "../../api/types";
+import type { CalendarEvent, PlanningSuggestion, Task, TimeBlock } from "../../api/types";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 
 const KIND_LABELS: Record<string, MessageKey> = {
   move_task: "calendar.suggKind.move_task",
+  replan_day: "calendar.suggKind.replan_day",
   rebalance: "calendar.suggKind.rebalance",
+  reduce_commitments: "calendar.suggKind.reduce_commitments",
   delegate: "calendar.suggKind.delegate",
+  ask_colleague: "calendar.suggKind.ask_colleague",
+  change_priority: "calendar.suggKind.change_priority",
   priority: "calendar.suggKind.priority",
   overload: "calendar.suggKind.overload",
   reserve_focus: "calendar.suggKind.reserve_focus",
@@ -25,16 +29,37 @@ const KIND_LABELS: Record<string, MessageKey> = {
 
 interface SuggestionPanelProps {
   suggestions: PlanningSuggestion[];
+  /** Задачи/блоки/события — для разрешения target_ids в названия. */
+  tasks: Task[];
+  blocks: TimeBlock[];
+  events: CalendarEvent[];
   /** Последнее применённое действие с пояснением. */
   note: { id: string; note: string } | null;
   onApply: (suggestion: PlanningSuggestion) => void;
   onDismiss: (suggestion: PlanningSuggestion) => void;
+  /** Перейти к задаче в лотке «Задачи». */
+  onOpenTask?: (taskId: string) => void;
 }
 
-export function SuggestionPanel({ suggestions, note, onApply, onDismiss }: SuggestionPanelProps) {
+interface SuggestionTarget {
+  id: string;
+  title: string;
+  kind: "task" | "block" | "event";
+}
+
+export function SuggestionPanel({ suggestions, tasks, blocks, events, note, onApply, onDismiss, onOpenTask }: SuggestionPanelProps) {
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+
+  // target_ids → названия: карточка должна ясно называть, о чём она пишет.
+  const targetById = useMemo(() => {
+    const map = new Map<string, SuggestionTarget>();
+    for (const task of tasks) map.set(task.id, { id: task.id, title: task.title, kind: "task" });
+    for (const block of blocks) map.set(block.id, { id: block.id, title: block.title, kind: "block" });
+    for (const event of events) map.set(event.id, { id: event.id, title: event.title, kind: "event" });
+    return map;
+  }, [tasks, blocks, events]);
 
   return (
     <section className="cal-suggestions" aria-label={t("calendar.supervisorSuggestions")}>
@@ -63,8 +88,14 @@ export function SuggestionPanel({ suggestions, note, onApply, onDismiss }: Sugge
           ) : (
             <ul className="cal-suggestion-list">
               {suggestions.map((suggestion) => {
-                const kindLabel = KIND_LABELS[suggestion.kind] !== undefined ? t(KIND_LABELS[suggestion.kind]) : suggestion.kind;
+                const kindLabel =
+                  KIND_LABELS[suggestion.kind] !== undefined
+                    ? t(KIND_LABELS[suggestion.kind])
+                    : suggestion.kind.replace(/_/g, " ");
                 const confirming = confirmingId === suggestion.id;
+                const targets = suggestion.target_ids
+                  .map((id) => targetById.get(id))
+                  .filter((target): target is SuggestionTarget => target !== undefined);
                 return (
                   <li key={suggestion.id} className="cal-suggestion-card">
                     <div className="cal-suggestion-top">
@@ -75,6 +106,33 @@ export function SuggestionPanel({ suggestions, note, onApply, onDismiss }: Sugge
                         </span>
                       )}
                     </div>
+                    {targets.length > 0 && (
+                      <div className="cal-suggestion-targets">
+                        {targets.map((target) => {
+                          const label =
+                            target.kind === "task"
+                              ? t("calendar.suggTargetTask", { title: target.title })
+                              : target.kind === "block"
+                                ? t("calendar.suggTargetBlock", { title: target.title })
+                                : t("calendar.suggTargetEvent", { title: target.title });
+                          return target.kind === "task" && onOpenTask ? (
+                            <button
+                              key={target.id}
+                              type="button"
+                              className="cal-suggestion-target cal-suggestion-target--link"
+                              title={t("calendar.suggJumpToTask")}
+                              onClick={() => onOpenTask(target.id)}
+                            >
+                              {label}
+                            </button>
+                          ) : (
+                            <span key={target.id} className="cal-suggestion-target">
+                              {label}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
                     <p className="cal-suggestion-summary">{suggestion.summary}</p>
                     {suggestion.rationale && <p className="cal-suggestion-rationale">{suggestion.rationale}</p>}
                     {confirming ? (
