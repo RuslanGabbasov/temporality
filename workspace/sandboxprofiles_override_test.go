@@ -142,6 +142,35 @@ func TestPrepareSandboxProfileUpdateResetsImageOnBaseEdit(t *testing.T) {
 	require.Empty(t, edited.Image, "base recipe edit must reset the pinned image")
 }
 
+// A BUILT recipe profile legitimately stores base+image (the build's own pin,
+// written by SetCustomProfileImage). A runtime-only PUT folds onto that pin —
+// and must validate clean instead of failing the create-time XOR forever.
+func TestValidateSandboxProfileUpdateKeepsBuiltPin(t *testing.T) {
+	digest := "repo@sha256:" + strings.Repeat("ab", 32)
+	base := SandboxProfile{ID: "qa-tools", Name: "QA", Base: "python", Packages: []string{"gcc"}, Image: digest}
+
+	// Runtime-only edit: the folded row keeps the pin and validates clean.
+	runtime := prepareSandboxProfileUpdate(base, SandboxProfile{ID: "qa-tools", Name: "QA", Base: "python", Packages: []string{"gcc"}, Memory: "4g"})
+	require.Equal(t, digest, runtime.Image, "runtime edit must keep the built pin")
+	require.NoError(t, validateSandboxProfileUpdate(base, runtime))
+
+	// Same for an override-text profile with its built pin.
+	override := SandboxProfile{ID: "op-recipe", Name: "OP", DockerfileOverride: "FROM alpine:3.20\n", Image: digest}
+	overrideRuntime := prepareSandboxProfileUpdate(override, SandboxProfile{ID: "op-recipe", Name: "OP", DockerfileOverride: "FROM alpine:3.20\n", Memory: "4g"})
+	require.NoError(t, validateSandboxProfileUpdate(override, overrideRuntime))
+
+	// A PUT carrying a DIFFERENT digest alongside the recipe is still a
+	// hand-typed image — rejected; rebuild instead.
+	retyped := runtime
+	retyped.Image = "repo@sha256:" + strings.Repeat("cd", 32)
+	err := validateSandboxProfileUpdate(base, retyped)
+	require.ErrorContains(t, err, "must not set an image directly")
+
+	// The strict XOR still holds where it belongs — on raw rows a caller
+	// hands to ValidateSandboxProfile (create path).
+	require.Error(t, ValidateSandboxProfile(base))
+}
+
 // AC-10: the field serializes under dockerfile_override and stays out of the
 // JSON when empty (omitempty).
 func TestSandboxProfileDockerfileOverrideJSON(t *testing.T) {

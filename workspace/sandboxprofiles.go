@@ -790,7 +790,7 @@ func (s *Store) UpdateSandboxProfile(ctx context.Context, p SandboxProfile) erro
 		return err
 	}
 	p = prepareSandboxProfileUpdate(existing, p)
-	if err := ValidateSandboxProfile(p); err != nil {
+	if err := validateSandboxProfileUpdate(existing, p); err != nil {
 		return err
 	}
 	tag, err := s.pool.Exec(ctx,
@@ -854,6 +854,22 @@ func prepareSandboxProfileUpdate(existing, incoming SandboxProfile) SandboxProfi
 		incoming.Image = existing.Image
 	}
 	return incoming
+}
+
+// validateSandboxProfileUpdate validates the FOLDED row of an update with the
+// create-time recipe XOR (base/override ⇒ no hand-typed image). A recipe
+// profile's kept pin is different: SetCustomProfileImage writes the build's
+// own digest into the row, so the stored state is legitimately base+image —
+// validating it strictly made every runtime-only edit (memory, cpus, cache
+// env) of a BUILT recipe profile fail with «must not set an image directly»
+// forever. The pin is trusted only verbatim: a PUT that carries a DIFFERENT
+// digest alongside a recipe is still rejected — rebuild instead.
+func validateSandboxProfileUpdate(existing, p SandboxProfile) error {
+	recipePin := (existing.Base != "" || existing.DockerfileOverride != "") && p.Image == existing.Image
+	if recipePin {
+		p.Image = ""
+	}
+	return ValidateSandboxProfile(p)
 }
 
 // SetSandboxProfileImage pins a freshly built digest into a builtin profile
