@@ -935,6 +935,13 @@
   gap: var(--space-1);
 }
 
+/* Рабочая неделя (Пн–Пт): настройка действует и на месяц — в сетке
+   нет лишних колонок с субботами и воскресеньями. */
+.cal-month--workweek .cal-month-weekdays,
+.cal-month--workweek .cal-month-grid {
+  grid-template-columns: repeat(5, 1fr);
+}
+
 .cal-month-cell {
   display: flex;
   flex-direction: column;

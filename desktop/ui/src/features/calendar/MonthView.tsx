@@ -5,8 +5,10 @@
 import { useMemo } from "react";
 
 import type { CalendarConflict, CalendarEvent, TimeBlock } from "../../api/types";
+import { cx } from "../../design";
 
 import { workingMinutes, type CreateBlockInput } from "./model";
+import { isWorkday } from "./weekWindow";
 import { TASK_DRAG_MIME, type TaskDragPayload } from "./TaskTray";
 import { MIN_BLOCK_MINUTES } from "./snap";
 import {
@@ -31,6 +33,9 @@ export interface MonthViewProps {
   conflictsForDay: (day: Date) => CalendarConflict[];
   onCreateBlock: (input: CreateBlockInput) => void;
   onOpenDay: (day: Date) => void;
+  /** Рабочая неделя (Пн–Пт): настройка действует и на месяц — лишних
+   *  колонок с субботами/воскресеньями в сетке нет. */
+  workWeek: boolean;
 }
 
 const WEEKDAY_LABEL_KEYS = ["date.wd.1", "date.wd.2", "date.wd.3", "date.wd.4", "date.wd.5", "date.wd.6", "date.wd.0"] as const;
@@ -44,9 +49,15 @@ export function MonthView({
   conflictsForDay,
   onCreateBlock,
   onOpenDay,
+  workWeek,
 }: MonthViewProps) {
   const { t } = useLocale();
-  const days = useMemo(() => monthGridDays(anchor), [anchor]);
+  const days = useMemo(() => {
+    const all = monthGridDays(anchor);
+    return workWeek ? all.filter(isWorkday) : all;
+  }, [anchor, workWeek]);
+  // Пн–Пт при рабочей неделе; полный набор — без неё.
+  const weekdayKeys = workWeek ? WEEKDAY_LABEL_KEYS.slice(0, 5) : WEEKDAY_LABEL_KEYS;
   const month = useMemo(() => monthRange(anchor), [anchor]);
 
   const itemsByDay = useMemo(() => {
@@ -85,9 +96,9 @@ export function MonthView({
   const budget = workingMinutes();
 
   return (
-    <section className="cal-month" aria-label={t("calendar.view.month")}>
+    <section className={cx("cal-month", workWeek && "cal-month--workweek")} aria-label={t("calendar.view.month")}>
       <div className="cal-month-weekdays" aria-hidden="true">
-        {WEEKDAY_LABEL_KEYS.map((key) => (
+        {weekdayKeys.map((key) => (
           <span key={key}>{t(key)}</span>
         ))}
       </div>
