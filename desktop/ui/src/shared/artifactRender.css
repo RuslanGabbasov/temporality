@@ -205,6 +205,11 @@ a.artifact-mention:hover { border-color: var(--color-accent); }
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
   cursor: pointer;
+  /* Пункты не сжимаются в полоски: рельс — колонка с потолком 70vh,
+     у элементов с overflow: hidden нулевой минимальный размер и flex
+     втискивал длинное «Содержание» в слайвы (жалоба «мелким шрифтом
+     цвета фона написаны заголовки»); переполнение скроллится. */
+  flex-shrink: 0;
 }
 .artifact-outline-title:hover {
   color: var(--color-text);
@@ -227,6 +232,7 @@ a.artifact-mention:hover { border-color: var(--color-accent); }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .artifact-outline-item:hover {
   background: var(--color-surface-2);

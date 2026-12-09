@@ -45,6 +45,10 @@ describe("стили artifact-рендера (контракт)", () => {
       expect(block).toContain("background: none");
       // Подпись цветётся явно — не наследуется от заливки.
       expect(block).toContain("color: var(--color-text-muted)");
+      // Пункты не сжимаются flex-колонкой рельса (потолок 70vh): иначе
+      // длинное «Содержание» втискивается в слайвы («мелким шрифтом цвета
+      // фона») вместо скролла — у overflow:hidden нулевой минимум.
+      expect(block).toContain("flex-shrink: 0");
     }
   });
 
