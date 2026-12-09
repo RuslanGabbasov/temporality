@@ -1234,6 +1234,11 @@ func (d *desktopAPI) handleToolRequestResult(gate *controlplane.Gate) http.Handl
 		if result.OutputTruncated {
 			extra["output_truncated"] = true
 		}
+		if result.Output != "" {
+			// Лента диалога показывает результат прямо в блоке инструмента
+			// (§5.4); вывод уже маскирован узлом (Result Inspection).
+			extra["output"] = result.Output
+		}
 		if result.Status == desktopExecStatusCompleted {
 			d.emitToolEvent(req.Context(), userID, payload, sessionID, result.Status, "execution.completed", extra)
 			d.emitToolEvent(req.Context(), userID, payload, sessionID, result.Status, "tool.completed", extra)

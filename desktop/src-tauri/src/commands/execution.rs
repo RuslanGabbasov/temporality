@@ -108,7 +108,11 @@ fn watch_execution(
             }
             return;
         }
-        submit_result(api, state_sync, request_id, finished);
+        // Полный результат рантайма: вывод после Result Inspection, exit_code,
+        // редакции (§5.2 шаги 7–8) — раньше они отбрасывались, и агент
+        // получал пустой ответ при «успехе» и безмолвный «failed» при ошибке.
+        let result = runtime.record(&request_id).and_then(|record| record.result);
+        submit_result(api, state_sync, request_id, finished.map(|session| session.status), result);
     });
 }
 
@@ -165,37 +169,40 @@ fn submit_result(
     api: Option<Arc<ServerApiClient>>,
     state_sync: Arc<StateSync>,
     request_id: String,
-    finished: Option<ExecutionSession>,
+    session_status: Option<ToolRequestStatus>,
+    result: Option<ToolResult>,
 ) {
     let Some(api) = api else {
         return;
     };
     tauri::async_runtime::spawn(async move {
-        let finished_at = finished
-            .as_ref()
-            .and_then(|session| session.finished_at)
-            .unwrap_or_else(Utc::now);
-        // Сервер принимает только терминальные статусы результата: completed | failed.
-        let status = match finished.map(|session| session.status) {
+        // Запасной путь без записи рантайма (рестарт посреди исполнения):
+        // статус сессии — единственное достоверно известное.
+        let fallback_status = match session_status {
             Some(ToolRequestStatus::Completed) => ToolRequestStatus::Completed,
-            Some(ToolRequestStatus::Failed)
-            | Some(ToolRequestStatus::Cancelled)
-            | Some(ToolRequestStatus::Denied) => ToolRequestStatus::Failed,
+            Some(ToolRequestStatus::Failed | ToolRequestStatus::Cancelled | ToolRequestStatus::Denied) => {
+                ToolRequestStatus::Failed
+            }
             _ => ToolRequestStatus::Completed,
         };
-        let cmd = SubmitToolResultCommand {
-            result: ToolResult {
-                request_id: ToolRequestId::new(request_id.clone()),
-                status,
-                exit_code: None,
-                output: None,
-                output_truncated: None,
-                result_data: None,
-                redactions: Vec::new(),
-                provenance: None,
-                finished_at,
-            },
+        let mut result = result.unwrap_or_else(|| ToolResult {
+            request_id: ToolRequestId::new(request_id.clone()),
+            status: fallback_status,
+            exit_code: None,
+            output: None,
+            output_truncated: None,
+            result_data: None,
+            redactions: Vec::new(),
+            provenance: None,
+            finished_at: Utc::now(),
+        });
+        // Сервер принимает только терминальные статусы результата: completed | failed.
+        result.request_id = ToolRequestId::new(request_id.clone());
+        result.status = match result.status {
+            ToolRequestStatus::Completed => ToolRequestStatus::Completed,
+            _ => ToolRequestStatus::Failed,
         };
+        let cmd = SubmitToolResultCommand { result };
         match api.submit_tool_result(&cmd).await {
             Ok(()) => {}
             Err(error) if error.is_offline() => {
