@@ -43,6 +43,7 @@ import { useFragmentNoteMenu } from './useFragmentNoteMenu'
 import {
   AnnotationList,
   AnnotationNotePopover,
+  FragmentNotePopup,
   focusAnnotationRange,
   useAnnotationNoteAnchor,
   useArtifactBodyDecorations,
@@ -2060,54 +2061,38 @@ export default function Artifacts({ project }: { project?: string }) {
                       {/* Clicking inside either popup must NOT collapse the
                           selection — the menu survives until an explicit
                           dismiss (outside click, Escape, scroll). Inputs are
-                          exempt from the hold: the caret belongs to them. */}
-                      {selectionMenu && !annotationDraft && (
-                        <div
-                          className={`artifact-selection-menu${selectionMenu.below ? ' below' : ''}`}
-                          style={{ left: selectionMenu.x, top: selectionMenu.y }}
-                          onMouseDown={(event) => { if (!(event.target as HTMLElement).closest('input, textarea')) event.preventDefault() }}
+                          exempt from the hold: the caret belongs to them.
+                          Общий попап (ui-core): фаза вердиктов и фаза черновика —
+                          та же разметка, что в десктопе; «кожа» — Carbon-иконки,
+                          формы и кнопки. */}
+                      {selectionMenu && (
+                        <FragmentNotePopup
+                          menu={selectionMenu}
+                          draft={annotationDraft}
+                          setDraft={setAnnotationDraft}
+                          kindLabel={(kind) => t(`artifacts.annotation_${kind}`) ?? kind}
+                          icons={{
+                            comment: <Chat size={20} style={{ color: 'var(--tm-amber)' }} />,
+                            change: <Edit size={20} style={{ color: 'var(--tm-teal)' }} />,
+                            approve: <Checkmark size={20} style={{ color: 'var(--tm-success)' }} />,
+                            reject: <Close size={20} style={{ color: 'var(--tm-danger)' }} />,
+                          }}
+                          renderField={(field, value, onChange) =>
+                            field === 'replacement' ? (
+                              <TextArea id="artifact-annotation-replacement" labelText={t('artifacts.annotation_replacement') ?? 'Suggested replacement'} value={value} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => onChange(e.target.value)} rows={3} autoFocus />
+                            ) : (
+                              <TextArea id="artifact-annotation-comment" labelText={t('artifacts.annotation_comment') ?? 'Comment'} value={value} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => onChange(e.target.value)} rows={2} autoFocus />
+                            )
+                          }
                         >
-                          {/* Verdict icons, colored and large: the dark-on-dark
-                              text row was unreadable, and the verdicts read
-                              instantly as green-check / red-cross. */}
-                          {([
-                            ['comment', Chat, 'var(--tm-amber)'],
-                            ['change', Edit, 'var(--tm-teal)'],
-                            ['approve', Checkmark, 'var(--tm-success)'],
-                            ['reject', Close, 'var(--tm-danger)'],
-                          ] as const).map(([kind, Icon, color]) => (
-                            <button
-                              key={kind}
-                              type="button"
-                              className={`artifact-ann-pick artifact-ann-pick-${kind}`}
-                              title={t(`artifacts.annotation_${kind}`) ?? kind}
-                              aria-label={t(`artifacts.annotation_${kind}`) ?? kind}
-                              onClick={() => setAnnotationDraft({ quote: selectionMenu.quote, kind, comment: '', replacement: '' })}
-                            >
-                              <Icon size={20} style={{ color }} />
-                            </button>
-                          							))}
-                          							<span className="artifact-ann-pick-divider" />
-                          							{/* No close button: any click outside, Escape and a collapsed
-                          							    selection already dismiss the menu (selectionchange). */}
-                          						</div>
-                          					)}
-                      {selectionMenu && annotationDraft && (
-                        <div
-                          className={`artifact-annotation-editor${selectionMenu.below ? ' below' : ''}`}
-                          style={{ left: selectionMenu.x, top: selectionMenu.y }}
-                          onMouseDown={(event) => { if (!(event.target as HTMLElement).closest('input, textarea')) event.preventDefault() }}
-                        >
-                          <div className="artifact-annotation-editor-title">{t(`artifacts.annotation_${annotationDraft.kind}`) ?? annotationDraft.kind}</div>
-                          <blockquote>{annotationDraft.quote}</blockquote>
-                          {annotationDraft.kind === 'change' && <TextArea id="artifact-annotation-replacement" labelText={t('artifacts.annotation_replacement') ?? 'Suggested replacement'} value={annotationDraft.replacement} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setAnnotationDraft({ ...annotationDraft, replacement: e.target.value })} rows={3} autoFocus />}
-                          {annotationDraft.kind !== 'approve' && annotationDraft.kind !== 'reject' && <TextArea id="artifact-annotation-comment" labelText={t('artifacts.annotation_comment') ?? 'Comment'} value={annotationDraft.comment} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setAnnotationDraft({ ...annotationDraft, comment: e.target.value })} rows={2} autoFocus />}
-                          							<Stack orientation="horizontal" gap={2}>
-                          								<Button size="sm" disabled={busy || (annotationDraft.kind === 'change' && !annotationDraft.replacement.trim())} onClick={() => void saveAnnotation()}>{t('action.save') ?? 'Save'}</Button>
-                          								<Button size="sm" kind="ghost" onClick={closeSelectionMenu}>{t('action.cancel') ?? 'Cancel'}</Button>
-                          							</Stack>
-                          						</div>
-                          					)}
+                          {annotationDraft && (
+                            <Stack orientation="horizontal" gap={2}>
+                              <Button size="sm" disabled={busy || (annotationDraft.kind === 'change' && !annotationDraft.replacement.trim())} onClick={() => void saveAnnotation()}>{t('action.save') ?? 'Save'}</Button>
+                              <Button size="sm" kind="ghost" onClick={closeSelectionMenu}>{t('action.cancel') ?? 'Cancel'}</Button>
+                            </Stack>
+                          )}
+                        </FragmentNotePopup>
+                      )}
 					{/* The active fragment's note, pinned to the text: kind, quote,
 					    replacement, comment, author — with edit/retract right here,
 					    so reading a remark never means scrolling to the rail. Hidden

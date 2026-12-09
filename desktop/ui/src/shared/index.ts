@@ -23,7 +23,7 @@ export type { AgentTaskRowProps } from "./AgentTaskRow";
 export { ArtifactBody, previewKind } from "./ArtifactBody";
 export type { PreviewKind } from "./ArtifactBody";
 export { DocumentOutline, ChevronIcon } from "./DocumentOutline";
-export { FragmentNotePopup } from "./FragmentNotes";
+export { FragmentNotePopup, NOTE_KIND_KEYS } from "./FragmentNotes";
 export { RichDiff } from "./RichDiff";
 export { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "./artifactMeta";
 export { splitDialog } from "./dialogActivity";

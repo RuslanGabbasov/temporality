@@ -12,17 +12,9 @@ import type { Artifact } from "../../api/types";
 import type { ArtifactAnnotation } from "../../api/types";
 import { Button, formatTime } from "../../design";
 import { AnnotationList, AnnotationNotePopover, parseArtifactRef, type AnnotationKind } from "@temporality/ui-core";
-import { ArtifactBody, DocumentOutline, FragmentNotePopup } from "../../shared";
-import { useLocale, type MessageKey } from "../../i18n";
+import { ArtifactBody, DocumentOutline, FragmentNotePopup, NOTE_KIND_KEYS } from "../../shared";
+import { useLocale } from "../../i18n";
 import { useArtifactAnnotations, type ArtifactNotes } from "./useArtifactAnnotations";
-
-// Локализованные имена вердиктов (ключи i18n приложения).
-const KIND_KEYS: Record<AnnotationKind, MessageKey> = {
-  comment: "agents.noteKindComment",
-  change: "agents.noteKindChange",
-  approve: "agents.noteKindApprove",
-  reject: "agents.noteKindReject",
-};
 
 export interface ArtifactDocumentProps {
   artifact: Artifact;
@@ -70,7 +62,7 @@ export function ArtifactDocument({
     return () => root.removeEventListener("click", onClick);
   }, [onArtifactRef]);
 
-  const kindLabel = (kind: string) => t(KIND_KEYS[kind as AnnotationKind] ?? "agents.noteKindComment");
+  const kindLabel = (kind: string) => t(NOTE_KIND_KEYS[kind as AnnotationKind] ?? "agents.noteKindComment");
   const meta = (item: ArtifactAnnotation) => `${item.created_by} · ${formatTime(new Date(item.created_at))}`;
 
   return (

@@ -7,12 +7,15 @@
  * `artifact-review-*`.
  */
 
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import {
+  ANNOTATION_KINDS,
   annotationKindPriority,
   findAnnotationMark,
+  type AnnotationKind,
   type AnnotationRecord,
 } from "./annotations";
+import type { FragmentNoteDraft, FragmentNoteMenu } from "./noteMenu";
 
 // ── активное замечание: якорь, клики по меткам, внешний клик ──────────────
 
@@ -159,7 +162,96 @@ export function AnnotationNotePopover<T extends AnnotationRecord>({ item, anchor
   );
 }
 
-// ── список замечаний (рейл-индекс) ────────────────────────────────────────
+// ── попап создания замечания по выделению (фазы: вердикт → черновик) ───────
+
+/** Поля формы черновика по вердикту: «замена» — только для правки,
+ *  комментарий — для всего, кроме быстрых вердиктов. */
+export function fragmentNoteFields(kind: AnnotationKind): Array<"replacement" | "comment"> {
+  if (kind === "approve" || kind === "reject") return [];
+  return kind === "change" ? ["replacement", "comment"] : ["comment"];
+}
+
+/**
+ * Попап создания замечания по выделению (эталон — Artifacts.tsx веба):
+ * выбор вердикта иконками, затем черновик с цитатой. Общая разметка
+ * `artifact-selection-menu*` / `artifact-annotation-editor*` и поведение;
+ * иконки вердиктов, поля формы и кнопки действий — «кожа» платформы.
+ */
+export function FragmentNotePopup({ menu, draft, setDraft, kindLabel, icons, renderField, children }: {
+  menu: FragmentNoteMenu;
+  draft: FragmentNoteDraft | null;
+  setDraft: (draft: FragmentNoteDraft | null) => void;
+  /** Локализованное имя вердикта (web: t(`artifacts.annotation_${kind}`)). */
+  kindLabel: (kind: AnnotationKind) => string;
+  /** Иконки вердиктов платформы (web — Carbon, desktop — свои глифы). */
+  icons: Record<AnnotationKind, ReactNode>;
+  /** Поле формы платформы; по умолчанию — простой textarea. */
+  renderField?: (
+    field: "replacement" | "comment",
+    value: string,
+    onChange: (next: string) => void,
+  ) => ReactNode;
+  /** Кнопки действий платформы (сохранить/отмена) фазы черновика. */
+  children?: ReactNode;
+}) {
+  // Клик по попапу не сбрасывает выделение документа (клик по полям ввода —
+  // исключение: каретка принадлежит им).
+  const holdSelection = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!(event.target as HTMLElement).closest("input, textarea")) event.preventDefault();
+  };
+  const style = { left: menu.x, top: menu.y };
+  if (draft === null) {
+    return (
+      <div
+        className={`artifact-selection-menu${menu.below ? " below" : ""}`}
+        style={style}
+        onMouseDown={holdSelection}
+      >
+        {ANNOTATION_KINDS.map((kind) => (
+          <button
+            key={kind}
+            type="button"
+            className={`artifact-ann-pick artifact-ann-pick-${kind}`}
+            title={kindLabel(kind)}
+            aria-label={kindLabel(kind)}
+            onClick={() => setDraft({ quote: menu.quote, kind, comment: "", replacement: "" })}
+          >
+            {icons[kind]}
+          </button>
+        ))}
+        <span className="artifact-ann-pick-divider" />
+      </div>
+    );
+  }
+  const setField = (field: "replacement" | "comment", next: string) =>
+    setDraft(field === "replacement" ? { ...draft, replacement: next } : { ...draft, comment: next });
+  return (
+    <div
+      className={`artifact-annotation-editor${menu.below ? " below" : ""}`}
+      style={style}
+      onMouseDown={holdSelection}
+    >
+      <div className="artifact-annotation-editor-title">{kindLabel(draft.kind)}</div>
+      <blockquote>{draft.quote}</blockquote>
+      {fragmentNoteFields(draft.kind).map((field) =>
+        renderField ? (
+          <Fragment key={field}>{renderField(field, draft[field], (next) => setField(field, next))}</Fragment>
+        ) : (
+          <textarea
+            key={field}
+            className="artifact-annotation-field"
+            value={draft[field]}
+            onChange={(event) => setField(field, event.target.value)}
+            autoFocus
+          />
+        ),
+      )}
+      {children}
+    </div>
+  );
+}
+
+// ── список замечаний (рейл-индекс) ────────────────────────────────────────────────
 
 function kindBorderLeft(kind: string): string {
   return kind === "reject" ? "var(--tm-danger)" : kind === "approve" ? "var(--tm-success)" : "var(--tm-amber)";

@@ -120,6 +120,8 @@ export {
 export {
   AnnotationList,
   AnnotationNotePopover,
+  FragmentNotePopup,
+  fragmentNoteFields,
   useAnnotationNoteAnchor,
   type AnnotationPopoverAnchor,
 } from "./document/notes";

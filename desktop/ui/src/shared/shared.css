@@ -120,9 +120,10 @@
   transition: width var(--transition-fast);
 }
 
-/* Попапы замечания по выделению (§6.4). */
-.doc-note-menu,
-.doc-note-editor {
+/* Попапы замечания по выделению (§6.4): общий FragmentNotePopup (ui-core) —
+   та же разметка, что в вебе; токены приложения. */
+.artifact-selection-menu,
+.artifact-annotation-editor {
   position: fixed;
   z-index: 60;
   transform: translate(-50%, -100%);
@@ -137,46 +138,51 @@
   max-width: 320px;
 }
 
-.doc-note-editor--below {
+/* Ниже выделения (не хватает места сверху): якорь — верхний край попапа. */
+.artifact-selection-menu.below,
+.artifact-annotation-editor.below {
   transform: translate(-50%, 0);
 }
 
-.doc-note-menu {
+.artifact-selection-menu {
   flex-direction: row;
+  align-items: center;
   gap: var(--space-1);
+  padding: var(--space-1);
 }
 
-.doc-note-menu__pick {
+.artifact-ann-pick {
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  background: var(--color-surface-2);
-  padding: var(--space-1) var(--space-2);
-  font-size: var(--text-sm);
+  background: transparent;
   cursor: pointer;
-  color: var(--color-text);
 }
 
-.doc-note-menu__pick--change {
-  color: var(--color-warning);
+.artifact-ann-pick:hover {
+  background: var(--color-surface-2);
 }
 
-.doc-note-menu__pick--approve {
-  color: var(--color-success);
+.artifact-ann-pick-divider {
+  width: 1px;
+  height: 26px;
+  background: var(--color-border);
+  margin: 0 2px;
 }
 
-.doc-note-menu__pick--reject {
-  color: var(--color-danger);
-}
-
-.doc-note-editor__title {
+.artifact-annotation-editor-title {
   font-weight: var(--weight-semibold);
   font-size: var(--text-sm);
 }
 
-.doc-note-editor__quote {
+.artifact-annotation-editor blockquote {
   margin: 0;
   padding-left: var(--space-2);
-  border-left: 3px solid var(--color-border);
+  border-left: 3px solid var(--color-warning);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   max-height: 96px;
