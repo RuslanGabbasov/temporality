@@ -11,6 +11,8 @@ import { compactTokens, formatDuration, pluralT, type TranslateFn } from "../for
 export interface ChatStreamLine {
   text: string;
   fragment?: boolean;
+  /** Тайминг шага трассы («+2s») — правый край строки; заполняет десктоп. */
+  time?: string;
 }
 
 /** Compact human label for pseudo-tools: team/plan read as words, not ids. */

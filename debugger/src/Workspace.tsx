@@ -101,6 +101,9 @@ import { useI18n, pluralT } from './i18n'
 import { pseudoToolLabel, formatDuration, friendlyRunFailure } from './eventSummary'
 import { chatFragmentLine, formatStreamEvent, type ChatStreamLine } from '@temporality/ui-core'
 export { chatFragmentLine, formatStreamEvent, squashQuestion, toolArgDetail } from '@temporality/ui-core'
+// Лента активности пузыря — общий view-слой (packages/ui-core/src/chat/view.tsx):
+// тот же компонент рисует таймлайн чата в десктопе.
+import { ChatStreamLines } from '@temporality/ui-core/chat/view'
 import { TimeHint } from './timeHint'
 import { buildChatPrompt } from './chatPrompt'
 import { copyText } from './clipboard'
@@ -519,30 +522,6 @@ function hintQueryForFollowUp(messages: ChatMessage[]): string {
   }
   if (!reportTail) return phrase
   return phrase ? `${reportTail}\n\nНовое сообщение пользователя: ${phrase}` : reportTail
-}
-
-/** Live-activity feed with capped height. Auto-scrolls to the newest line
- * unless the user has scrolled up to read earlier activity. */
-function ChatStreamLines({ lines }: { lines: ChatStreamLine[] }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const mounted = useRef(false)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    if (!mounted.current || el.scrollHeight - el.scrollTop - el.clientHeight < 48) {
-      el.scrollTop = el.scrollHeight
-    }
-    mounted.current = true
-  }, [lines.length])
-  return (
-    <div ref={ref} className="chat-activity-scroll">
-      {lines.map((line, li) => (
-        <div key={li} className={line.fragment ? 'chat-stream-line chat-stream-fragment' : 'chat-stream-line'}>
-          <span className="chat-stream-prefix">›</span>{line.text}
-        </div>
-      ))}
-    </div>
-  )
 }
 
 /** Interactive HITL card (docs/interactive-HITL.md §5): pending questions

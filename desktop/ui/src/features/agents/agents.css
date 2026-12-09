@@ -257,12 +257,17 @@
 .message__content {
   white-space: pre-wrap;
   background: var(--color-surface-2);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
   padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
 }
 
 .message--user .message__content {
-  background: var(--color-accent-soft);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
 }
 
 .message__links {
@@ -338,180 +343,88 @@
 }
 
 /* Выбор агента нового диалога — компактный, в ряд с подсказкой. */
-/* Лента активности ходов: прогресс — тихие строки, а не пузыри таймлайна. */
-.dialog-activity {
-  margin: var(--space-2) 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
 
-.dialog-activity summary {
-  display: flex;
-  gap: var(--space-2);
-  align-items: baseline;
-  cursor: pointer;
-}
-
-.dialog-activity-live {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dialog-activity-count {
-  flex-shrink: 0;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: 9px;
-}
-
-.dialog-activity-feed {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 160px;
-  overflow-y: auto;
-  margin-top: var(--space-1);
-}
-
-.dialog-activity-line {
-  display: flex;
-  gap: var(--space-1);
-  align-items: baseline;
-}
-
-.dialog-activity-prefix {
-  color: var(--color-accent);
-}
-
-.dialog-activity-time {
-  margin-left: auto;
-}
-
-/* --- Блоки ленты: инструменты и вопросы HITL ------------------------------ */
-
-.tool-call {
-  margin: var(--space-2) 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-left: 3px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-2);
-}
-
-.tool-call--running {
-  border-left-color: var(--color-accent);
-}
-
-.tool-call--done {
-  border-left-color: var(--color-success);
-}
-
-.tool-call--failed,
-.tool-call--blocked {
-  border-left-color: var(--color-danger);
-}
-
-.tool-call__head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.tool-call__name {
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-}
-
-.tool-call__detail {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 50ch;
-}
-
-.tool-call__time {
-  margin-left: auto;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.tool-call__details {
-  margin-top: var(--space-2);
-}
-
-.tool-call__details summary {
-  cursor: pointer;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.tool-call__error {
-  color: var(--color-danger);
-  font-size: var(--text-sm);
-}
-
-/* Строка трассы: иконка шага, сводка результата, код выхода, сырые данные. */
-.tool-call__icon {
-  color: var(--color-text-muted);
-}
-
-.tool-call__result {
-  margin-top: var(--space-1);
-  font-size: var(--text-sm);
-}
-
-.tool-call__output {
-  color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: block;
-}
-
-.tool-call__exit {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  padding: 0 var(--space-1);
-  border: 1px solid var(--color-border);
-  border-radius: 9px;
-  white-space: nowrap;
-}
-
-.tool-call__exit--ok {
-  color: var(--color-success);
-  border-color: var(--color-success);
-}
-
-.tool-call__exit--fail {
-  color: var(--color-danger);
-  border-color: var(--color-danger);
-}
-
-.tool-call__detail-label {
-  display: block;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.tool-call__raw summary {
-  cursor: pointer;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
 
 .dialog-question {
   margin: var(--space-2) 0;
   padding: var(--space-3);
   border: 1px solid var(--color-warning);
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
   background: var(--color-warning-soft);
+}
+
+.dialog-question__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dialog-question__label {
+  font-weight: 600;
+}
+
+/* Лента активности чата — как в вебе (Workspace.tsx): тихие моно-строки.
+   Классы общие с веб-клиентом (ChatStreamLines в ui-core), токены — свои. */
+.event-feed {
+  margin: var(--space-1) 0 var(--space-2);
+}
+
+.chat-activity-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.chat-stream-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  line-height: 1.6;
+}
+
+.chat-stream-prefix {
+  color: var(--color-accent);
+}
+
+.chat-stream-time {
+  margin-left: auto;
+  padding-left: var(--space-2);
+  white-space: nowrap;
+}
+
+.chat-stream-fragment {
+  color: var(--color-text);
+}
+
+.chat-tool-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.chat-tool-line__error {
+  color: var(--color-danger);
+}
+
+.chat-tool-stop,
+.chat-tool-toggle {
+  background: none;
+  border: none;
+  padding: 0 var(--space-1);
+  cursor: pointer;
+  color: var(--color-accent);
+  font-size: var(--text-sm);
+}
+
+.chat-tool-details {
+  flex-basis: 100%;
+  margin-top: var(--space-1);
 }
 
 .dialog-question--answered,
@@ -541,25 +454,7 @@
   border-top: 1px solid var(--color-border);
 }
 
-.dialog-delegation {
-  margin: var(--space-2) 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-left: 3px solid var(--color-accent);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
 
-.dialog-delegation--waiting {
-  border-left-color: var(--color-warning);
-}
-
-.dialog-delegation--failed {
-  border-left-color: var(--color-danger);
-}
 
 .composer__agent {
   flex-direction: row;

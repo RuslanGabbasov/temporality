@@ -4,7 +4,7 @@
  * в AgentTask, диалог — только представление.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Agent, AgentTask, Artifact, DialogMessage } from "../../api/types";
 import { Badge, Button, EmptyState, Markdown, Select, cx, formatTime } from "../../design";
@@ -13,8 +13,8 @@ import { bytesToBase64 } from "../../api/base64";
 import { cancelOperation, loadDialog, sendMessage } from "./api";
 import { emptyDraft, getDraftStorage, loadDrafts, saveDrafts, type ComposerDraft } from "./drafts";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
-import { AGENT_ACTIVE_STATUSES, buildTimeline, groupTimeline } from "@temporality/ui-core";
-import { ActivityGroup, DelegationBlock, QuestionBlock, ToolCallBlock } from "./TimelineBlocks";
+import { AGENT_ACTIVE_STATUSES, buildTimeline, groupTimeline, type TimelineNode } from "@temporality/ui-core";
+import { EventFeed, QuestionBlock } from "./TimelineBlocks";
 import { StatusBadge } from "./StatusBadge";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
@@ -554,87 +554,99 @@ export function DialogWorkspace({
                   </div>
                 </div>
               )}
-              {nodes.map((node) => {
-                if (node.type === "activity") {
-                  return (
-                    <ActivityGroup
-                      key={`act-${node.items[0]!.id}`}
-                      items={node.items}
+              {(() => {
+                // Рендер как в веб-клиенте: пузыри сообщений, между ними —
+                // тихая лента активности хода (общий ChatStreamLines),
+                // вопросы HITL — интерактивные карточки.
+                const blocks: ReactNode[] = [];
+                let feed: TimelineNode[] = [];
+                const flushFeed = (): void => {
+                  if (feed.length === 0) return;
+                  blocks.push(
+                    <EventFeed
+                      key={`feed-${blocks.length}`}
+                      nodes={feed}
                       elapsed={elapsedById}
-                    />
+                      onCancelTool={cancelTool}
+                    />,
+                  );
+                  feed = [];
+                };
+                for (const node of nodes) {
+                  if (node.type === "activity" || node.type === "tool" || node.type === "delegation") {
+                    feed.push(node);
+                    continue;
+                  }
+                  flushFeed();
+                  if (node.type === "question") {
+                    blocks.push(<QuestionBlock key={node.item.id} item={node.item} />);
+                    continue;
+                  }
+                  const message = node.item.message as DialogMessage;
+                  const stream = streams[threadId];
+                  const streaming = Boolean(
+                    stream && isBusy(stream) && message.id === lastMessageId && message.role === "agent",
+                  );
+                  const attachmentIds = message.attachment_ids ?? [];
+                  const linkedTaskIds = message.linked_task_ids ?? [];
+                  blocks.push(
+                    <div
+                      key={message.id}
+                      className={cx("message", message.role === "user" && "message--user")}
+                    >
+                      <div className="message__meta">
+                        <Badge tone={message.role === "user" ? "accent" : "neutral"}>
+                          {message.role === "user" ? t("agents.you") : message.role === "agent" ? t("agents.agentRole") : message.role}
+                        </Badge>
+                        <span className="message__time">{formatTime(new Date(message.created_at))}</span>
+                        {streaming && <span className="stream-cursor">{t("agents.typing")}</span>}
+                      </div>
+                      <div className="message__content">
+                        {message.role === "user" ? (
+                          <span className="message__plain">{message.content}</span>
+                        ) : (
+                          <Markdown
+                            content={streaming ? stream!.shown : message.content}
+                            onArtifactRef={onOpenArtifact}
+                          />
+                        )}
+                        {streaming && <span className="cursor" />}
+                      </div>
+                      {message.role === "agent" && !streaming && message.content.trim().length > 0 && (
+                        <div className="message__actions">
+                          <Button size="sm" variant="ghost" onClick={() => void copyMessage(message.content)}>
+                            {t("common.copy")}
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => void createTaskFromAnswer(message.content)}>
+                            {t("agents.createTaskFromAnswer")}
+                          </Button>
+                        </div>
+                      )}
+                      {(attachmentIds.length > 0 || linkedTaskIds.length > 0) && (
+                        <div className="message__links">
+                          {attachmentIds.map((id) => (
+                            <button
+                              key={id}
+                              type="button"
+                              className="chip chip--link"
+                              onClick={() => onOpenArtifact(id)}
+                            >
+                              📎 {attachmentTitle(id)}
+                            </button>
+                          ))}
+                          {linkedTaskIds.map((id) => (
+                            <span key={id} className="chip">
+                              {t("agents.taskLabel", { id })}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>,
                   );
                 }
-                if (node.type === "tool") {
-                  return <ToolCallBlock key={node.item.id} item={node.item} onCancel={cancelTool} />;
-                }
-                if (node.type === "question") {
-                  return <QuestionBlock key={node.item.id} item={node.item} />;
-                }
-                if (node.type === "delegation") {
-                  return <DelegationBlock key={node.item.id} item={node.item} />;
-                }
-                const message = node.item.message as DialogMessage;
-                const stream = streams[threadId];
-                const streaming = Boolean(
-                  stream && isBusy(stream) && message.id === lastMessageId && message.role === "agent",
-                );
-                const attachmentIds = message.attachment_ids ?? [];
-                const linkedTaskIds = message.linked_task_ids ?? [];
-                return (
-                  <div
-                    key={message.id}
-                    className={cx("message", message.role === "user" && "message--user")}
-                  >
-                    <div className="message__meta">
-                      <Badge tone={message.role === "user" ? "accent" : "neutral"}>
-                        {message.role === "user" ? t("agents.you") : message.role === "agent" ? t("agents.agentRole") : message.role}
-                      </Badge>
-                      <span className="message__time">{formatTime(new Date(message.created_at))}</span>
-                      {streaming && <span className="stream-cursor">{t("agents.typing")}</span>}
-                    </div>
-                    <div className="message__content">
-                      {message.role === "user" ? (
-                        <span className="message__plain">{message.content}</span>
-                      ) : (
-                        <Markdown
-                          content={streaming ? stream!.shown : message.content}
-                          onArtifactRef={onOpenArtifact}
-                        />
-                      )}
-                      {streaming && <span className="cursor" />}
-                    </div>
-                    {message.role === "agent" && !streaming && message.content.trim().length > 0 && (
-                      <div className="message__actions">
-                        <Button size="sm" variant="ghost" onClick={() => void copyMessage(message.content)}>
-                          {t("common.copy")}
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => void createTaskFromAnswer(message.content)}>
-                          {t("agents.createTaskFromAnswer")}
-                        </Button>
-                      </div>
-                    )}
-                    {(attachmentIds.length > 0 || linkedTaskIds.length > 0) && (
-                      <div className="message__links">
-                        {attachmentIds.map((id) => (
-                          <button
-                            key={id}
-                            type="button"
-                            className="chip chip--link"
-                            onClick={() => onOpenArtifact(id)}
-                          >
-                            📎 {attachmentTitle(id)}
-                          </button>
-                        ))}
-                        {linkedTaskIds.map((id) => (
-                          <span key={id} className="chip">
-                            {t("agents.taskLabel", { id })}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                flushFeed();
+                return blocks;
+              })()}
               <div ref={bottomRef} />
             </div>
 
