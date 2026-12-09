@@ -14,7 +14,7 @@ import type { FragmentNoteDraft, FragmentNoteMenu } from "./noteMenu";
 // React 19 требует явной отметки тестового окружения для act(...).
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const MENU: FragmentNoteMenu = { x: 10, y: 20, below: false, quote: "Цитата", start: 0, end: 6 };
+const MENU: FragmentNoteMenu = { x: 10, y: 20, below: false, quote: "Цитата", start: 0, end: 6, seq: 0 };
 
 const TITLES: Record<string, string> = {
   comment: "Примечание",

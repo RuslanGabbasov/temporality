@@ -2,7 +2,10 @@
 
 .markdown {
   line-height: 1.55;
-  overflow-wrap: break-word;
+  /* Длинные неразрывные токены (id, пути, URL) переносятся в любом месте —
+     слово не должно растягивать колонку тела (anywhere влияет и на
+     min-content — флекс-колонка не раздувается). */
+  overflow-wrap: anywhere;
 }
 
 .markdown > * + * {

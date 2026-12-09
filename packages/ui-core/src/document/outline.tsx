@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
-import { parseOutline, resolveHeadingEls } from './segments'
+import { parseOutline, resolveHeadingEls, type OutlineHeading } from './segments'
 
 /** The viewport offset under which a heading counts as "reached" — the app
  *  header plus a comfortable margin. */
@@ -137,6 +137,12 @@ export function OutlineTree({ content, rootRef, title, toggleHint, Icon, onJump 
 
   const minLevel = Math.min(...outline.map((item) => item.level))
 
+  // Подпись пункта не бывает пустой: текст из заголовка (инлайн-код/ссылки/
+  // форматирование уже сняты parseOutline), а если извлечение оставило только
+  // невидимые символы (пробелы, zero-width) — остаётся slug-якорь.
+  const labelOf = (item: OutlineHeading): string =>
+    item.text.replace(/[\s\u200b\u200c\u200d\ufeff]/g, "") !== "" ? item.text : item.id
+
   return (
     <nav className={`artifact-outline${open ? '' : ' collapsed'}`} aria-label={title}>
       <button
@@ -157,10 +163,10 @@ export function OutlineTree({ content, rootRef, title, toggleHint, Icon, onJump 
           type="button"
           className={`artifact-outline-item${activeId === item.id ? ' active' : ''}`}
           style={{ paddingLeft: `${0.3 + (item.level - minLevel) * 0.65}rem` }}
-          title={item.text}
+          title={labelOf(item)}
           onClick={() => jumpTo(index)}
         >
-          {item.text}
+          {labelOf(item)}
         </button>
       ))}
     </nav>

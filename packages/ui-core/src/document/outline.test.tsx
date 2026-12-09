@@ -133,4 +133,42 @@ describe('OutlineTree', () => {
     expect(bodyRoot.querySelector('h2')?.id).toBe('setup')
     expect(bodyRoot.querySelector('h3')?.id).toBe('details')
   })
+
+  it('подписи не пустеют для заголовков из кода/ссылок/форматирования', () => {
+    // Регрессия «пустых блоков»: заголовки, целиком состоящие из инлайн-кода,
+    // ссылки или выделения, обязаны дать читаемую подпись.
+    const doc = [
+      '## `Кодовый заголовок`',
+      '',
+      'текст',
+      '',
+      '## [Ссылочный заголовок](https://example.com/x)',
+      '',
+      'текст',
+      '',
+      '## **Жирный заголовок**',
+      '',
+      'текст',
+      '',
+      '## `ext-bots-api/omni-bots` — статус',
+      '',
+      'текст',
+    ].join('\n')
+    mount(doc)
+    const labels = [...container.querySelectorAll('.artifact-outline-item')].map((el) => el.textContent ?? '')
+    expect(labels).toEqual(['Кодовый заголовок', 'Ссылочный заголовок', 'Жирный заголовок', 'ext-bots-api/omni-bots — статус'])
+    for (const label of labels) expect(label.trim()).not.toBe('')
+  })
+
+  it('пустая подпись заменяется якорем-слагом, а не пустым блоком', () => {
+    // Заголовок из невидимых символов (zero-width) — parseOutline оставляет
+    // только невидимый текст; кнопка обязана показывать якорь.
+    const doc = ['## \u200b', '', 'текст', '', '## Обычный', '', 'текст'].join('\n')
+    mount(doc)
+    const labels = [...container.querySelectorAll('.artifact-outline-item')].map((el) => el.textContent ?? '')
+    expect(labels).toHaveLength(2)
+    for (const label of labels) expect(label.trim()).not.toBe('')
+    expect(labels[0]).toBe('section')
+    expect(labels[1]).toBe('Обычный')
+  })
 })

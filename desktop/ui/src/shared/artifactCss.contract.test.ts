@@ -21,6 +21,8 @@ function readCss(candidates: string[]): string {
 }
 
 const skin = readCss(["src/shared/artifactRender.css", "desktop/ui/src/shared/artifactRender.css"]);
+const agents = readCss(["src/features/agents/agents.css", "desktop/ui/src/features/agents/agents.css"]);
+const markdownSkin = readCss(["src/design/markdown.css", "desktop/ui/src/design/markdown.css"]);
 const shared = readCss([
   "../../packages/ui-core/src/presentation/presentation.css",
   "../packages/ui-core/src/presentation/presentation.css",
@@ -57,5 +59,19 @@ describe("стили artifact-рендера (контракт)", () => {
     expect(block).not.toBe("");
     expect(block).toContain("overflow-x: auto");
     expect(block).toContain("max-width: 100%");
+  });
+
+  it("тело документа замкнуто по горизонтали — ничто не выпирает на рельс", () => {
+    // Регрессия «пустых блоков без текста»: пролёты длинных токенов/чипов
+    // поверх рельса топили подписи «Содержания».
+    const doc = rule(agents, ".artifact-viewer__doc");
+    expect(doc).not.toBe("");
+    expect(doc).toContain("overflow-x: clip");
+    // Длинные токены переносятся, а не растягивают колонку.
+    expect(rule(markdownSkin, ".markdown")).toContain("overflow-wrap: anywhere");
+    // Чипы упоминаний не разрываются (как в вебе), но сжимаются в колонке.
+    const chip = rule(skin, "a.artifact-mention");
+    expect(chip).toContain("max-width: 100%");
+    expect(chip).toContain("text-overflow: ellipsis");
   });
 });
