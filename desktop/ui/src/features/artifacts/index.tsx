@@ -1,0 +1,83 @@
+/**
+ * Раздел «Артефакты» (§6): собственная навигационная секция — изучение
+ * версий, сравнение, комментарии и согласование результатов агентов.
+ * Тело — ArtifactsPanel (перенесён из вкладки Agent Workspace).
+ */
+
+import { useCallback, useEffect, useState } from "react";
+
+import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../../api/types";
+import { Spinner, EmptyState } from "../../design";
+import { useLocale } from "../../i18n";
+import { ArtifactsPanel } from "../agents/ArtifactsPanel";
+import { applyReview, loadArtifacts, reviewArtifact, updateArtifact } from "../agents/api";
+import "../agents/agents.css";
+
+export function ArtifactsScreen() {
+  const { t } = useLocale();
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [selectedId, setSelectedId] = useState<string | undefined>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | undefined>();
+
+  useEffect(() => {
+    let cancelled = false;
+    loadArtifacts()
+      .then((loaded) => {
+        if (cancelled) return;
+        setArtifacts(loaded);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : String(err));
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleReview = useCallback(
+    (artifact: Artifact, action: ArtifactReviewCommand["action"], comment: string) => {
+      void reviewArtifact({
+        artifact_id: artifact.id,
+        version_id: artifact.current_version,
+        action,
+        comment: comment.trim() || undefined,
+      }).then((updated) => {
+        const next = updated ?? applyReview(artifact, action);
+        setArtifacts((prev) => prev.map((item) => (item.id === next.id ? next : item)));
+      });
+    },
+    [],
+  );
+
+  // Правка артефакта: черновик на месте, approved → новая редакция (draft v+1).
+  const handleEdit = useCallback(async (cmd: UpdateArtifactCommand): Promise<boolean> => {
+    const updated = await updateArtifact(cmd);
+    if (updated === null) return false;
+    setArtifacts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    return true;
+  }, []);
+
+  return (
+    <div className="screen agents-screen">
+      <h1>{t("nav.artifacts")}</h1>
+      {error && <div className="error-banner">{t("common.loadError", { error })}</div>}
+      {loading ? (
+        <Spinner label={t("agents.loading")} />
+      ) : artifacts.length === 0 ? (
+        <EmptyState title={t("agents.noArtifacts")} description={t("agents.noArtifactsDesc")} />
+      ) : (
+        <ArtifactsPanel
+          artifacts={artifacts}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          onReview={handleReview}
+          onEdit={handleEdit}
+        />
+      )}
+    </div>
+  );
+}

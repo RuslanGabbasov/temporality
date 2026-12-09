@@ -11,18 +11,16 @@ import type {
   AgentTask,
   Artifact,
   ArtifactReviewCommand,
-  UpdateArtifactCommand,
 } from "../../api/types";
 import { Spinner, Tabs, TabPanel, EmptyState } from "../../design";
 import { useLocale } from "../../i18n";
 import { AgentActivityPanel } from "./AgentActivityPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
-import { ArtifactsPanel } from "./ArtifactsPanel";
 import { DialogWorkspace } from "./DialogWorkspace";
-import { applyReview, loadActivity, loadAgentTasks, loadAgents, loadArtifacts, reviewArtifact, updateArtifact } from "./api";
+import { applyReview, loadActivity, loadAgentTasks, loadAgents, loadArtifacts, reviewArtifact } from "./api";
 import "./agents.css";
 
-type AgentsTab = "dialog" | "activity" | "artifacts";
+type AgentsTab = "dialog" | "activity";
 
 export function AgentsScreen() {
   const { t } = useLocale();
@@ -33,7 +31,6 @@ export function AgentsScreen() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [drafts, setDrafts] = useState<AgentTask[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>();
-  const [selectedArtifactId, setSelectedArtifactId] = useState<string | undefined>();
   const [previewArtifactId, setPreviewArtifactId] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
@@ -77,14 +74,6 @@ export function AgentsScreen() {
 
   const openArtifact = useCallback((id: string) => {
     setPreviewArtifactId(id);
-  }, []);
-
-  // Правка артефакта: черновик на месте, approved → новая редакция (draft v+1).
-  const handleArtifactEdit = useCallback(async (cmd: UpdateArtifactCommand): Promise<boolean> => {
-    const updated = await updateArtifact(cmd);
-    if (updated === null) return false;
-    setArtifacts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-    return true;
   }, []);
 
   // Новый диалог: черновой поток до первого сообщения; после отправки сервер
@@ -133,13 +122,12 @@ export function AgentsScreen() {
 
   return (
     <div className="screen agents-screen">
-      <h1>Agents</h1>
+      <h1>{t("nav.agents")}</h1>
       {error && <div className="error-banner">{t("common.loadError", { error })}</div>}
       <Tabs
         tabs={[
           { id: "dialog", label: t("agents.tabDialogs") },
           { id: "activity", label: t("agents.tabActivity", { count: tasks.filter((task) => task.status !== "completed").length }) },
-          { id: "artifacts", label: t("agents.tabArtifacts", { count: artifacts.length }) },
         ]}
         active={tab}
         onChange={(id) => setTab(id as AgentsTab)}
@@ -171,15 +159,6 @@ export function AgentsScreen() {
           </TabPanel>
           <TabPanel id="activity" active={tab}>
             <AgentActivityPanel tasks={tasks} activity={activity} />
-          </TabPanel>
-          <TabPanel id="artifacts" active={tab}>
-            <ArtifactsPanel
-              artifacts={artifacts}
-              selectedId={selectedArtifactId}
-              onSelect={setSelectedArtifactId}
-              onReview={handleReview}
-              onEdit={handleArtifactEdit}
-            />
           </TabPanel>
         </>
       )}

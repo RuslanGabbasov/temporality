@@ -299,6 +299,9 @@ export interface DialogMessage {
   correlation_id?: string;
   /** Служебные сообщения: `turn` — прогресс хода, `turn_failed` — сбой. */
   kind?: string;
+  /** Событие журнала и его данные (tool.*, human.*, model.*) — для трассы. */
+  event?: string;
+  data?: Record<string, unknown>;
 }
 
 export interface AgentActivity {

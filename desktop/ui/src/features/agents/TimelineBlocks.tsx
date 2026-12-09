@@ -1,7 +1,9 @@
 /**
- * Блоки единой ленты чата: компактная лента активности (группы строк
- * исполнения), блок вызова инструмента (§4.3) и карточка вопроса HITL
- * (§4.5) — визуализация десктопа над общей моделью ui-core.
+ * Блоки единой ленты чата: трасса выполнения в духе веб-клиента — что
+ * запущено (инструмент + аргументы), что вышло (сводка результата, код
+ * выхода), длительность и раскрываемые сырые данные (§4.3); компактная
+ * лента активности (группы строк) и карточка вопроса HITL (§4.5) —
+ * визуализация десктопа над общей моделью ui-core.
  */
 
 import { useState } from "react";
@@ -20,16 +22,30 @@ import type { BadgeTone } from "../../design";
 import { useLocale } from "../../i18n";
 import { decideRequest, deferRequest } from "../hitl/api";
 
-/** Группа соседних строк активности — свёрнутая история ходов и событий. */
-export function ActivityGroup({ items }: { items: TimelineActivityItem[] }) {
+/** Свёрнутая история строк активности: время и длительность каждого шага. */
+export function ActivityGroup({
+  items,
+  elapsed,
+}: {
+  items: TimelineActivityItem[];
+  /** Секунды с предыдущего шага ленты (длительность шага). */
+  elapsed?: ReadonlyMap<string, number>;
+}) {
   const { t } = useLocale();
-  if (items.length === 1) {
-    const item = items[0]!;
+  const renderLine = (item: TimelineActivityItem) => {
+    const seconds = elapsed?.get(item.id);
     return (
-      <div className="dialog-activity">
-        <span className="dialog-activity-live">› {item.text}</span>
+      <div key={item.id} className="dialog-activity-line">
+        <span className="dialog-activity-prefix">›</span>
+        <span>{item.text}</span>
+        {seconds !== undefined && (
+          <span className="dialog-activity-time">+{formatDuration(seconds * 1000)}</span>
+        )}
       </div>
     );
+  };
+  if (items.length === 1) {
+    return <div className="dialog-activity">{renderLine(items[0]!)}</div>;
   }
   const last = items[items.length - 1]!;
   return (
@@ -38,17 +54,10 @@ export function ActivityGroup({ items }: { items: TimelineActivityItem[] }) {
         <summary>
           <span className="dialog-activity-live">› {last.text}</span>
           <span className="dialog-activity-count">
-            {t("agents.turnsCount", { count: items.length })}
+            {t("agents.traceSteps", { count: items.length })}
           </span>
         </summary>
-        <div className="dialog-activity-feed">
-          {items.map((item) => (
-            <div key={item.id} className="dialog-activity-line">
-              <span className="dialog-activity-prefix">›</span>
-              <span>{item.text}</span>
-            </div>
-          ))}
-        </div>
+        <div className="dialog-activity-feed">{items.map(renderLine)}</div>
       </details>
     </div>
   );
@@ -68,8 +77,21 @@ const TOOL_STATE_KEYS: Record<string, "agents.toolRunning" | "agents.toolDone" |
   blocked: "agents.toolBlocked",
 };
 
-/** Блок вызова инструмента: имя, действие, состояние, результат (§4.3);
- *  запущенный локальный вызов можно остановить прямо из ленты (§5.4). */
+/** Первая содержательная строка вывода — сводка результата в строке трассы. */
+function outputSummary(output: string | undefined): string {
+  if (output === undefined) return "";
+  const line = output
+    .split("\n")
+    .map((part) => part.trim())
+    .find((part) => part.length > 0) ?? "";
+  return line.length > 120 ? `${line.slice(0, 117)}…` : line;
+}
+
+/**
+ * Шаг трассы инструмента (§4.3): что запущено (имя + аргументы), что вышло
+ * (сводка результата, код выхода), длительность; сырые данные — раскрыть.
+ * Запущенный локальный вызов можно остановить прямо из ленты (§5.4).
+ */
 export function ToolCallBlock({ item, onCancel }: {
   item: TimelineToolItem;
   onCancel?: (requestId: string) => void;
@@ -79,14 +101,26 @@ export function ToolCallBlock({ item, onCancel }: {
     item.finishedAt !== undefined
       ? new Date(item.finishedAt).getTime() - new Date(item.at).getTime()
       : undefined;
+  const summary = outputSummary(item.output);
   return (
     <div className={cx("tool-call", `tool-call--${item.state}`)}>
       <div className="tool-call__head">
-        <Badge tone={TOOL_TONES[item.state] ?? "neutral"}>{t(TOOL_STATE_KEYS[item.state] ?? "agents.toolRunning")}</Badge>
+        <span className="tool-call__icon" aria-hidden="true">⚙</span>
         <span className="tool-call__name">{item.tool}</span>
         {item.detail && <span className="tool-call__detail">{item.detail}</span>}
+        <Badge tone={TOOL_TONES[item.state] ?? "neutral"}>{t(TOOL_STATE_KEYS[item.state] ?? "agents.toolRunning")}</Badge>
         {durationMs !== undefined && Number.isFinite(durationMs) && (
           <span className="tool-call__time">{formatDuration(durationMs)}</span>
+        )}
+        {item.exitCode !== undefined && (
+          <span
+            className={cx(
+              "tool-call__exit",
+              item.exitCode === 0 ? "tool-call__exit--ok" : "tool-call__exit--fail",
+            )}
+          >
+            {t("agents.toolExit", { code: item.exitCode })}
+          </span>
         )}
         {item.state === "running" && item.requestId !== undefined && onCancel !== undefined && (
           <Button size="sm" variant="danger" onClick={() => onCancel(item.requestId!)}>
@@ -94,17 +128,31 @@ export function ToolCallBlock({ item, onCancel }: {
           </Button>
         )}
       </div>
+      {(item.error !== undefined || summary !== "") && (
+        <div className="tool-call__result">
+          {item.error !== undefined ? (
+            <span className="tool-call__error">✗ {item.error}</span>
+          ) : (
+            <span className="tool-call__output">→ {summary}</span>
+          )}
+        </div>
+      )}
       {(item.arguments !== undefined || item.output !== undefined || item.error !== undefined) && (
         <details className="tool-call__details">
           <summary>{t("agents.toolDetails")}</summary>
-          {item.error !== undefined && <p className="tool-call__error">{item.error}</p>}
-          {item.output !== undefined && <pre className="artifact-content">{item.output}</pre>}
+          {item.output !== undefined && (
+            <div className="tool-call__raw">
+              <span className="tool-call__detail-label">{t("agents.toolOutput")}</span>
+              <pre className="artifact-content">{item.output}</pre>
+            </div>
+          )}
           {item.arguments !== undefined && (
-            <details>
+            <details className="tool-call__raw">
               <summary>{t("agents.toolArguments")}</summary>
               <pre className="artifact-content">{item.arguments}</pre>
             </details>
           )}
+          {item.error !== undefined && <p className="tool-call__error">{item.error}</p>}
         </details>
       )}
     </div>

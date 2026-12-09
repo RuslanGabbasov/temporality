@@ -19,6 +19,7 @@ import { CalendarScreen } from "../features/calendar";
 import { InboxScreen } from "../features/inbox";
 import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
+import { ArtifactsScreen } from "../features/artifacts";
 import { WaitingForMeScreen } from "../features/hitl";
 
 import { CockpitScreen } from "../features/cockpit";
@@ -128,7 +129,7 @@ export function AppShell() {
         return;
       }
       if (e.metaKey || e.ctrlKey) {
-        const index = ["1", "2", "3", "4", "5"].indexOf(e.key);
+        const index = ["1", "2", "3", "4", "5", "6", "7"].indexOf(e.key);
         if (index >= 0 && index < mainRoutes.length && !e.shiftKey && !e.altKey) {
           e.preventDefault();
           setRoute(mainRoutes[index].id);
@@ -155,6 +156,8 @@ export function AppShell() {
         return <WorkspacesScreen />;
       case "agents":
         return <AgentsScreen />;
+      case "artifacts":
+        return <ArtifactsScreen />;
       case "waiting":
         return <WaitingForMeScreen />;
       case "cockpit":

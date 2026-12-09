@@ -18,10 +18,6 @@
   grid-template-columns: 260px minmax(0, 1fr);
 }
 
-.dialog-workspace--panel {
-  grid-template-columns: 260px minmax(0, 1fr) clamp(220px, 24%, 340px);
-}
-
 .dialog-pane__header {
   display: flex;
   align-items: center;
@@ -71,48 +67,6 @@
   }
 }
 
-/* Контекстная панель (§3.2): только блоки с содержимым текущей работы. */
-.context-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-  max-height: 70vh;
-  overflow-y: auto;
-}
-
-.context-block {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.context-block__title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--color-text-muted);
-}
-
-.context-block__text {
-  margin: 0;
-  font-weight: 500;
-}
-
-.context-block__list {
-  margin: 0;
-  padding-left: var(--space-4);
-  font-size: var(--text-sm);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
 .artifacts-panel {
   grid-template-columns: 260px minmax(0, 1fr);
 }
@@ -139,6 +93,42 @@
   font-weight: 600;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+}
+
+/* Минималистичный фильтр списка потоков: тип и показ старых. */
+.thread-list__filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+.thread-filter {
+  border: 1px solid transparent;
+  background: none;
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  padding: 1px var(--space-2);
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.thread-filter:hover {
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.thread-filter--active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.thread-filter--ghost {
+  margin-left: auto;
+  text-decoration: underline;
 }
 
 .thread-item {
@@ -173,6 +163,17 @@
   align-items: center;
   gap: var(--space-1);
   flex-wrap: wrap;
+}
+
+/* Метка типа строки: диалог или задача — чтобы список не был мешаниной. */
+.thread-item__kind {
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  padding: 0 var(--space-1);
 }
 
 .thread-item__stage {
@@ -451,6 +452,57 @@
 
 .tool-call__error {
   color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+
+/* Строка трассы: иконка шага, сводка результата, код выхода, сырые данные. */
+.tool-call__icon {
+  color: var(--color-text-muted);
+}
+
+.tool-call__result {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.tool-call__output {
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+
+.tool-call__exit {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  white-space: nowrap;
+}
+
+.tool-call__exit--ok {
+  color: var(--color-success);
+  border-color: var(--color-success);
+}
+
+.tool-call__exit--fail {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.tool-call__detail-label {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tool-call__raw summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
 
@@ -833,9 +885,6 @@
 @media (max-width: 1100px) {
   .dialog-workspace {
     grid-template-columns: 220px minmax(0, 1fr);
-  }
-  .dialog-workspace--panel {
-    grid-template-columns: 220px minmax(0, 1fr) clamp(200px, 26%, 280px);
   }
 }
 

@@ -9,6 +9,7 @@ export type RouteId =
   | "workspaces"
   | "agents"
   | "waiting"
+  | "artifacts"
   | "cockpit"
   | "settings";
 
@@ -31,6 +32,9 @@ export const ROUTES: RouteDef[] = [
   // Waiting for Me — основной раздел (§3.1): решения пользователя — часть
   // ежедневного рабочего контекста, а не вторичная поверхность.
   { id: "waiting", titleKey: "nav.waiting", kind: "main", shortcut: "⌘6" },
+  // Артефакты — собственный раздел (§6): изучение и согласование результатов
+  // агентов, а не подраздел Agent Workspace.
+  { id: "artifacts", titleKey: "nav.artifacts", kind: "main", shortcut: "⌘7" },
   { id: "cockpit", titleKey: "nav.cockpit", kind: "secondary" },
   { id: "settings", titleKey: "nav.settings", kind: "secondary" },
 ];

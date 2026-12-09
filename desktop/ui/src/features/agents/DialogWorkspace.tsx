@@ -15,8 +15,6 @@ import { emptyDraft, getDraftStorage, loadDrafts, saveDrafts, type ComposerDraft
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
 import { AGENT_ACTIVE_STATUSES, buildTimeline, groupTimeline } from "@temporality/ui-core";
 import { ActivityGroup, DelegationBlock, QuestionBlock, ToolCallBlock } from "./TimelineBlocks";
-import { buildContextModel } from "./contextModel";
-import { DialogContextPanel } from "./DialogContextPanel";
 import { StatusBadge } from "./StatusBadge";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
@@ -54,6 +52,20 @@ export interface DialogWorkspaceProps {
   onDraftAgent: (id: string, agentId: string) => void;
 }
 
+type ThreadKind = "dialog" | "task";
+
+/** Диалог или задача: задача — поручение с источником/ожидаемым результатом. */
+function threadKindOf(task: AgentTask): ThreadKind {
+  return task.source_task_id !== undefined ||
+    task.workspace_id !== undefined ||
+    (task.expected_result ?? "") !== ""
+    ? "task"
+    : "dialog";
+}
+
+/** Окно «свежих» строк по умолчанию: пара рабочих дней с запасом на выходные. */
+const RECENT_DAYS = 3;
+
 export function DialogWorkspace({
   tasks,
   artifacts,
@@ -71,10 +83,10 @@ export function DialogWorkspace({
   // Черновики композера по потокам (§4.6): несохранённый текст и вложения
   // переживают переключение потоков и перезапуск приложения.
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>(() => loadDrafts(getDraftStorage()));
-  // Контекстная панель (§3.2): сворачивается; на узких окнах стартует свёрнутой.
-  const [panelOpen, setPanelOpen] = useState(
-    () => typeof window === "undefined" || window.innerWidth >= 1200,
-  );
+  // Фильтр списка потоков: тип (все/диалоги/задачи) и показ старых —
+  // минималистично; по умолчанию видны только актуальные строки.
+  const [typeFilter, setTypeFilter] = useState<ThreadKind | "all">("all");
+  const [showOlder, setShowOlder] = useState(false);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionSuppressed, setMentionSuppressed] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
@@ -113,15 +125,36 @@ export function DialogWorkspace({
   // Единая лента общения и исполнения (§4.1 плана UX): переписка, ходы,
   // блоки инструментов и вопросы HITL — в одной хронологии; соседние
   // технические строки сворачиваются в группу активности.
-  const timeline = useMemo(
-    () => buildTimeline(threadMessages ?? [], (key, vars) => t(key as MessageKey, vars), locale),
-    [threadMessages, t, locale],
-  );
+  const timeline = useMemo(() => {
+    const built = buildTimeline(threadMessages ?? [], (key, vars) => t(key as MessageKey, vars), locale);
+    // «Ход N завершён» дублирует информативную строку model.completed
+    // («Ход N · 💭 …») — как в веб-клиенте, завершение ходов молчит
+    // («counts are noise»). Маркеры ходов показываем только когда
+    // model-строк нет (старый сервер без них).
+    const messages = threadMessages ?? [];
+    const hasModelLines = messages.some((message) => message.event === "model.completed");
+    if (!hasModelLines) return built;
+    const turnIds = new Set(
+      messages.filter((message) => message.kind === "turn").map((message) => message.id),
+    );
+    return built.filter((item) => !(item.kind === "activity" && turnIds.has(item.id)));
+  }, [threadMessages, t, locale]);
   const nodes = useMemo(() => groupTimeline(timeline), [timeline]);
-  const contextModel = useMemo(
-    () => buildContextModel(thread, threadMessages ?? [], timeline, artifacts),
-    [thread, threadMessages, timeline, artifacts],
-  );
+  // Длительность шагов трассы: секунды с предыдущего элемента ленты.
+  const elapsedById = useMemo(() => {
+    const map = new Map<string, number>();
+    let prev: number | undefined;
+    for (const item of timeline) {
+      const at = new Date(item.kind === "message" ? item.message.created_at : item.at).getTime();
+      if (!Number.isFinite(at)) continue;
+      if (prev !== undefined) {
+        const delta = (at - prev) / 1000;
+        if (delta >= 0.5) map.set(item.kind === "message" ? item.message.id : item.id, delta);
+      }
+      prev = at;
+    }
+    return map;
+  }, [timeline]);
   const lastMessageId = useMemo(() => {
     for (let i = timeline.length - 1; i >= 0; i -= 1) {
       const item = timeline[i]!;
@@ -396,8 +429,30 @@ export function DialogWorkspace({
       .catch(() => flashNotice(t("agents.stopFailed")));
   };
 
+  // Список потоков: по умолчанию — активные и за последние дни; старые
+  // раскрываются фильтром. Сортировка: активные/свежие сверху.
+  const isThreadActive = (task: AgentTask): boolean =>
+    (streams[task.id] !== undefined && isBusy(streams[task.id]!)) || isServerActive(task);
+  const { visibleThreads, hiddenOlderCount } = useMemo(() => {
+    const cutoff = Date.now() - RECENT_DAYS * 24 * 60 * 60 * 1000;
+    const matching = tasks.filter((task) => typeFilter === "all" || threadKindOf(task) === typeFilter);
+    const recent = matching.filter(
+      (task) => task.id === threadId || isThreadActive(task) || new Date(task.updated_at).getTime() >= cutoff,
+    );
+    const byRecency = (a: AgentTask, b: AgentTask): number => {
+      const byActive = Number(isThreadActive(b)) - Number(isThreadActive(a));
+      if (byActive !== 0) return byActive;
+      return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+    };
+    return {
+      visibleThreads: [...(showOlder ? matching : recent)].sort(byRecency),
+      hiddenOlderCount: matching.length - recent.length,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks, typeFilter, showOlder, threadId, streams]);
+
   return (
-    <div className={cx("dialog-workspace", panelOpen && "dialog-workspace--panel")}>
+    <div className="dialog-workspace">
       <aside className="thread-list">
         <div className="thread-list__header">
           <span>{t("agents.dialogsAndTasks")}</span>
@@ -410,8 +465,36 @@ export function DialogWorkspace({
             </Badge>
           )}
         </div>
+        <div className="thread-list__filter">
+          {(
+            [
+              ["all", "agents.filterAll"],
+              ["dialog", "agents.filterDialogs"],
+              ["task", "agents.filterTasks"],
+            ] as const
+          ).map(([kind, key]) => (
+            <button
+              key={kind}
+              type="button"
+              className={cx("thread-filter", typeFilter === kind && "thread-filter--active")}
+              aria-pressed={typeFilter === kind}
+              onClick={() => setTypeFilter(kind)}
+            >
+              {t(key)}
+            </button>
+          ))}
+          {hiddenOlderCount > 0 && (
+            <button
+              type="button"
+              className="thread-filter thread-filter--ghost"
+              onClick={() => setShowOlder((value) => !value)}
+            >
+              {showOlder ? t("agents.hideOlder") : t("agents.showOlder", { count: hiddenOlderCount })}
+            </button>
+          )}
+        </div>
         {tasks.length === 0 && <EmptyState compact title={t("agents.noTasks")} />}
-        {tasks.map((task) => {
+        {visibleThreads.map((task) => {
           const stream = streams[task.id];
           const active = (stream !== undefined && isBusy(stream)) || isServerActive(task);
           return (
@@ -423,6 +506,9 @@ export function DialogWorkspace({
             >
               <span className="thread-item__title">{task.title}</span>
               <span className="thread-item__meta">
+                <span className="thread-item__kind">
+                  {threadKindOf(task) === "task" ? t("agents.rowTask") : t("agents.rowDialog")}
+                </span>
                 <StatusBadge status={task.status} />
                 {active && <span className="stream-dot" aria-label={t("agents.generating")} />}
               </span>
@@ -440,14 +526,6 @@ export function DialogWorkspace({
           <>
             <header className="dialog-pane__header">
               <h2>{thread.title}</h2>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-pressed={panelOpen}
-                onClick={() => setPanelOpen((open) => !open)}
-              >
-                {t("agents.contextPanel")}
-              </Button>
             </header>
 
             {thread.status === "completed" && (
@@ -478,7 +556,13 @@ export function DialogWorkspace({
               )}
               {nodes.map((node) => {
                 if (node.type === "activity") {
-                  return <ActivityGroup key={`act-${node.items[0]!.id}`} items={node.items} />;
+                  return (
+                    <ActivityGroup
+                      key={`act-${node.items[0]!.id}`}
+                      items={node.items}
+                      elapsed={elapsedById}
+                    />
+                  );
                 }
                 if (node.type === "tool") {
                   return <ToolCallBlock key={node.item.id} item={node.item} onCancel={cancelTool} />;
@@ -543,7 +627,7 @@ export function DialogWorkspace({
                         ))}
                         {linkedTaskIds.map((id) => (
                           <span key={id} className="chip">
-                            задача: {id}
+                            {t("agents.taskLabel", { id })}
                           </span>
                         ))}
                       </div>
@@ -675,14 +759,6 @@ export function DialogWorkspace({
           </>
         )}
       </section>
-      {panelOpen && thread !== undefined && (
-        <DialogContextPanel
-          thread={thread}
-          model={contextModel}
-          agents={agents}
-          onOpenArtifact={onOpenArtifact}
-        />
-      )}
     </div>
   );
 }
