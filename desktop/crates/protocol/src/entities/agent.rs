@@ -87,6 +87,47 @@ pub struct DialogMessage {
     /// `turn_failed` — сбой хода (видимое сообщение в таймлайне).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Тип события журнала (`tool.started`, `human.requested`, …) — приходит
+    /// из desktop_agents.go без потерь.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    /// Сырые данные события (tool/arguments/output/exit_code/question/…).
+    /// Обязательный passthrough: без него serde молча терял контент блоков на
+    /// хопе Rust → фронт (тулы без имени, вопросы без текста).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Сквозная проверка самой дорогой ошибки этого слоя: типизированная
+    // сущность не должна обрезать события журнала при десериализации.
+    #[test]
+    fn dialog_message_keeps_event_and_data_across_serde() {
+        let raw = r#"{"id":"m1","role":"system","content":"","created_at":"2026-12-09T10:00:00Z","done":true,"attachment_ids":[],"linked_task_ids":[],"kind":"tool","event":"tool.started","data":{"tool":"run_command","arguments":"{\"command\":[\"ls\"]}"}}"#;
+        let msg: DialogMessage = serde_json::from_str(raw).expect("deserialize");
+        assert_eq!(msg.event.as_deref(), Some("tool.started"));
+        let data = msg.data.as_ref().expect("data must survive deserialization");
+        assert_eq!(data["tool"], "run_command");
+
+        // …и обратно: фронт получает те же поля.
+        let out = serde_json::to_value(&msg).expect("serialize");
+        assert_eq!(out["event"], "tool.started");
+        assert_eq!(out["data"]["tool"], "run_command");
+    }
+
+    // Вопрос HITL обязан донести текст вопроса (data.question) — без него
+    // карточка в UI показывала только заголовок без содержимого.
+    #[test]
+    fn dialog_message_keeps_hitl_question_payload() {
+        let raw = r#"{"id":"m2","role":"system","content":"","created_at":"2026-12-09T10:01:00Z","done":true,"attachment_ids":[],"linked_task_ids":[],"kind":"hitl","event":"human.requested","data":{"question":"Слить ветку?","context":"PR #2173"}}"#;
+        let msg: DialogMessage = serde_json::from_str(raw).expect("deserialize");
+        let data = msg.data.as_ref().expect("data must survive");
+        assert_eq!(data["question"], "Слить ветку?");
+        assert_eq!(data["context"], "PR #2173");
+    }
 }
 
 /// Сводка активности агента для Agent Activity (§6.3): только значимые события.
