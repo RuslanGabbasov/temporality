@@ -120,24 +120,12 @@ export function DialogWorkspace({
     const timer = setTimeout(() => saveDrafts(getDraftStorage(), drafts), 300);
     return () => clearTimeout(timer);
   }, [drafts]);
-  // Пузыри — переписка; ходы агента живут в тихой ленте активности
-  // (как в веб-версии — прогресс не засоряет таймлайн).
   // Единая лента общения и исполнения (§4.1 плана UX): переписка, ходы,
   // блоки инструментов и вопросы HITL — в одной хронологии; соседние
-  // технические строки сворачиваются в группу активности.
+  // технические строки сворачиваются в группу активности, а «Ход N завершён»
+  // молчит при model-строках (тихая семантика веба — в buildTimeline).
   const timeline = useMemo(() => {
-    const built = buildTimeline(threadMessages ?? [], (key, vars) => t(key as MessageKey, vars), locale);
-    // «Ход N завершён» дублирует информативную строку model.completed
-    // («Ход N · 💭 …») — как в веб-клиенте, завершение ходов молчит
-    // («counts are noise»). Маркеры ходов показываем только когда
-    // model-строк нет (старый сервер без них).
-    const messages = threadMessages ?? [];
-    const hasModelLines = messages.some((message) => message.event === "model.completed");
-    if (!hasModelLines) return built;
-    const turnIds = new Set(
-      messages.filter((message) => message.kind === "turn").map((message) => message.id),
-    );
-    return built.filter((item) => !(item.kind === "activity" && turnIds.has(item.id)));
+    return buildTimeline(threadMessages ?? [], (key, vars) => t(key as MessageKey, vars), locale);
   }, [threadMessages, t, locale]);
   const nodes = useMemo(() => groupTimeline(timeline), [timeline]);
   // Длительность шагов трассы: секунды с предыдущего элемента ленты.

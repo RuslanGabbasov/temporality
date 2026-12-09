@@ -14,6 +14,20 @@ export {
   type ChatStreamLine,
 } from "./chat/streamEvents";
 export {
+  ChatQuestionCard,
+  type ChatQuestionCardProps,
+  type ChatQuestionData,
+} from "./chat/questionCard";
+export {
+  ChatToolRow,
+  type ChatToolRowLabels,
+  type ChatToolRowProps,
+} from "./chat/toolRow";
+export {
+  ChatEventFeed,
+  type ChatEventFeedProps,
+} from "./chat/feed";
+export {
   buildTimeline,
   groupTimeline,
   type QuestionState,

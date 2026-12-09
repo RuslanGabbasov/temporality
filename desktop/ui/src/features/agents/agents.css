@@ -345,7 +345,9 @@
 /* Выбор агента нового диалога — компактный, в ряд с подсказкой. */
 
 
-.dialog-question {
+/* Карточка вопроса HITL — общие классы chat-question* унифицированного
+   рендера (эталон — веб), токены приложения. */
+.chat-question {
   margin: var(--space-2) 0;
   padding: var(--space-3);
   border: 1px solid var(--color-warning);
@@ -353,14 +355,10 @@
   background: var(--color-warning-soft);
 }
 
-.dialog-question__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.dialog-question__label {
-  font-weight: 600;
+.chat-question-resolved {
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+  padding: var(--space-2) var(--space-3);
 }
 
 /* Лента активности чата — как в вебе (Workspace.tsx): тихие моно-строки.
@@ -427,24 +425,18 @@
   margin-top: var(--space-1);
 }
 
-.dialog-question--answered,
-.dialog-question--cancelled,
-.dialog-question--rejected,
-.dialog-question--timed_out {
-  border-color: var(--color-border);
-  background: var(--color-surface-2);
-}
-
-.dialog-question__text {
+.chat-question-body {
   margin-top: var(--space-2);
   font-weight: 500;
 }
 
-.dialog-question__answer {
-  margin-top: var(--space-2);
+.chat-question-context {
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
 
+/* Панель решений HITL (chrome приложения под общей карточкой). */
 .dialog-question__actions {
   display: flex;
   flex-direction: column;

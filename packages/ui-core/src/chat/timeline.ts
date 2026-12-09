@@ -48,6 +48,9 @@ export interface TimelineQuestionItem {
   /** id запроса (operation_id ask_human = id HITL-запроса) — для решений. */
   id: string;
   question: string;
+  /** Контекст/подсказка вопроса (human.requested: context) — карточка
+   *  показывает его под текстом вопроса. */
+  context?: string;
   at: string;
   state: QuestionState;
   answer?: string;
@@ -127,6 +130,9 @@ export function buildTimeline(
   const toolIndex = new Map<string, TimelineToolItem>();
   const questionIndex = new Map<string, TimelineQuestionItem>();
   const delegationIndex = new Map<string, TimelineDelegationItem>();
+  // Есть ли в потоке информативные model-строки — по ним тихнут маркеры
+  // завершения ходов (см. ниже).
+  const hasModelLines = messages.some((message) => message.event === "model.completed");
 
   const upsertDelegation = (message: TimelineMessageLike) => {
     const data = message.data ?? {};
@@ -239,6 +245,7 @@ export function buildTimeline(
         kind: "question",
         id: key,
         question: str(data, "question") || str(data, "reason") || message.content,
+        context: str(data, "context") || undefined,
         at: message.created_at,
         state: "pending",
       };
@@ -269,6 +276,12 @@ export function buildTimeline(
       continue;
     }
     if (message.kind === "turn") {
+      // «Ход N завершён» дублирует информативную строку model.completed
+      // («Ход N · 💭 …») — как в веб-клиенте, завершение ходов молчит
+      // («counts are noise»). Маркер остаётся только когда model-строк нет
+      // (старый сервер) — платформа может использовать его как разделитель
+      // шагов (слот-контур страницы).
+      if (hasModelLines) continue;
       items.push({ kind: "activity", id: message.id, text: message.content, at: message.created_at });
       continue;
     }

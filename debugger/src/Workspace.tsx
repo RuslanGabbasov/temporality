@@ -100,6 +100,9 @@ import ProjectRequired from './ProjectRequired'
 import { useI18n, pluralT } from './i18n'
 import { pseudoToolLabel, formatDuration, friendlyRunFailure } from './eventSummary'
 import { chatFragmentLine, formatStreamEvent, type ChatStreamLine } from '@temporality/ui-core'
+// Карточка вопроса HITL — общий рендер (@temporality/ui-core): текст вопроса,
+// контекст и исход рисует пакет, здесь — web-кожа действий.
+import { ChatQuestionCard as CoreChatQuestionCard } from '@temporality/ui-core'
 export { chatFragmentLine, formatStreamEvent, squashQuestion, toolArgDetail } from '@temporality/ui-core'
 // Лента активности пузыря — общий view-слой (packages/ui-core/src/chat/view.tsx):
 // тот же компонент рисует таймлайн чата в десктопе.
@@ -528,7 +531,9 @@ function hintQueryForFollowUp(messages: ChatMessage[]): string {
  * render options + free-form answer + cancel; resolved questions collapse to
  * a one-line outcome. With a form schema the card renders the shared form
  * instead of the free-text input. Local input state keeps typing from
- * re-rendering the whole conversation. */
+ * re-rendering the whole conversation. Рендер карточки (текст вопроса,
+ * контекст, исход) — общий @temporality/ui-core; здесь — web-кожа действий:
+ * варианты ответа, свободный ввод, отмена и HumanForm для схем. */
 function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile }: {
   question: ChatQuestion
   busy: boolean
@@ -541,90 +546,84 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile }:
 }) {
   const { t } = useI18n()
   const [answer, setAnswer] = useState('')
+  const renderText = (text: string) => (
+    <Markdown content={linkifyWorkspacePaths(text, project)} project={project} onFile={onFile} />
+  )
+  const stateLabel = (state: ChatQuestion['state']) => t(`chat.question.${state}`) ?? state
   if (question.state !== 'pending') {
-    const outcome = t(`chat.question.${question.state}`) ?? question.state
-    return (
-      <div className="chat-question chat-question-resolved">
-        <span style={{ fontSize: '0.72rem', color: 'var(--tm-muted)' }}>
-          {outcome}{question.response ? `: ${question.response.slice(0, 120)}` : ''}
-        </span>
-      </div>
-    )
+    return <CoreChatQuestionCard question={question} title={null} stateLabel={stateLabel} renderText={renderText} />
   }
   return (
-    <div className="chat-question">
-      <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--tm-amber)', marginBottom: '0.25rem' }}>
-        ❓ {t('runs.human_question') ?? 'Agent asks'}
-      </div>
-      <div className="chat-question-body" style={{ fontSize: '0.85rem' }}>
-        <Markdown content={linkifyWorkspacePaths(question.question, project)} project={project} onFile={onFile} />
-      </div>
-      {question.context && (
-        <div className="chat-question-context" style={{ fontSize: '0.78rem', color: 'var(--tm-text-2)', marginTop: '0.25rem' }}>
-          <Markdown content={linkifyWorkspacePaths(question.context, project)} project={project} onFile={onFile} />
-        </div>
-      )}
-      {question.schema && Object.keys(question.schema.properties ?? {}).length > 0 ? (
-        <HumanForm
-          schema={question.schema}
-          disabled={busy || locked}
-          submitLabel={t('runs.send_answer') ?? 'Send'}
-          onValidSubmit={(values) => onAnswer('', true, values)}
-        />
-      ) : (
+    <CoreChatQuestionCard
+      question={question}
+      title={<>❓ {t('runs.human_question') ?? 'Agent asks'}</>}
+      stateLabel={stateLabel}
+      renderText={renderText}
+      actions={
         <>
-          {question.options.length > 0 && (
-            // Options wrap INSIDE their button and never exceed the balloon:
-            // ask_human options are full sentences («Готовлю инструкцию…»),
-            // a nowrap chip stretched past the bubble border (incident
-            // 2026-12-05). Long tokens (URLs, ids) break too — the option is
-            // a choice, its details must stay readable.
-            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.5rem', maxWidth: '100%' }}>
-              {question.options.map((option) => (
-                <button
-                  key={option}
-                  disabled={busy || locked}
-                  onClick={() => onAnswer(option, true)}
-                  style={{ background: 'var(--tm-elevated)', border: '1px solid var(--tm-teal)', borderRadius: '4px', color: 'var(--tm-teal)', cursor: 'pointer', fontSize: '0.75rem', padding: '0.3rem 0.6rem', textAlign: 'left', whiteSpace: 'normal', overflowWrap: 'anywhere', flex: '0 1 auto', minWidth: 0, maxWidth: '100%' }}
-                  title={option}
-                >{option}</button>
-              ))}
-            </div>
-          )}
-          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.5rem' }}>
-            <input
-              value={answer}
+          {question.schema && Object.keys(question.schema.properties ?? {}).length > 0 ? (
+            <HumanForm
+              schema={question.schema}
               disabled={busy || locked}
-              onChange={(e) => setAnswer(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (answer.trim()) onAnswer(answer.trim(), true) }
-              }}
-              placeholder={t('runs.answer_placeholder') ?? 'Free-form answer…'}
-              aria-label={t('runs.answer_label') ?? 'Your answer'}
-              style={{ flex: 1, minWidth: 0, background: 'var(--tm-raised)', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-text)', fontSize: '0.8rem', padding: '0.3rem 0.5rem' }}
+              submitLabel={t('runs.send_answer') ?? 'Send'}
+              onValidSubmit={(values) => onAnswer('', true, values)}
             />
+          ) : (
+            <>
+              {question.options.length > 0 && (
+                // Options wrap INSIDE their button and never exceed the balloon:
+                // ask_human options are full sentences («Готовлю инструкцию…»),
+                // a nowrap chip stretched past the bubble border (incident
+                // 2026-12-05). Long tokens (URLs, ids) break too — the option is
+                // a choice, its details must stay readable.
+                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.5rem', maxWidth: '100%' }}>
+                  {question.options.map((option) => (
+                    <button
+                      key={option}
+                      disabled={busy || locked}
+                      onClick={() => onAnswer(option, true)}
+                      style={{ background: 'var(--tm-elevated)', border: '1px solid var(--tm-teal)', borderRadius: '4px', color: 'var(--tm-teal)', cursor: 'pointer', fontSize: '0.75rem', padding: '0.3rem 0.6rem', textAlign: 'left', whiteSpace: 'normal', overflowWrap: 'anywhere', flex: '0 1 auto', minWidth: 0, maxWidth: '100%' }}
+                      title={option}
+                    >{option}</button>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.5rem' }}>
+                <input
+                  value={answer}
+                  disabled={busy || locked}
+                  onChange={(e) => setAnswer(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (answer.trim()) onAnswer(answer.trim(), true) }
+                  }}
+                  placeholder={t('runs.answer_placeholder') ?? 'Free-form answer…'}
+                  aria-label={t('runs.answer_label') ?? 'Your answer'}
+                  style={{ flex: 1, minWidth: 0, background: 'var(--tm-raised)', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-text)', fontSize: '0.8rem', padding: '0.3rem 0.5rem' }}
+                />
+                <button
+                  disabled={busy || locked || !answer.trim()}
+                  onClick={() => onAnswer(answer.trim(), true)}
+                  style={{ background: 'var(--tm-teal)', border: 'none', borderRadius: '4px', color: '#fff', cursor: 'pointer', fontSize: '0.72rem', padding: '0.3rem 0.6rem' }}
+                >{t('runs.send_answer') ?? 'Send'}</button>
+                {busy && <span className="spinner" />}
+              </div>
+            </>
+          )}
+          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.4rem' }}>
             <button
-              disabled={busy || locked || !answer.trim()}
-              onClick={() => onAnswer(answer.trim(), true)}
-              style={{ background: 'var(--tm-teal)', border: 'none', borderRadius: '4px', color: '#fff', cursor: 'pointer', fontSize: '0.72rem', padding: '0.3rem 0.6rem' }}
-            >{t('runs.send_answer') ?? 'Send'}</button>
-            {busy && <span className="spinner" />}
+              disabled={busy || locked}
+              onClick={() => onAnswer('', false)}
+              style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-muted)', cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}
+            >{t('runs.cancel_question') ?? 'Cancel question'}</button>
           </div>
         </>
-      )}
-      <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.4rem' }}>
-        <button
-          disabled={busy || locked}
-          onClick={() => onAnswer('', false)}
-          style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-muted)', cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}
-        >{t('runs.cancel_question') ?? 'Cancel question'}</button>
-      </div>
-      {question.error && (
+      }
+      error={question.error ? (
         <div style={{ fontSize: '0.72rem', color: 'var(--tm-danger)', marginTop: '0.3rem' }}>
           {t('chat.question.error', { error: question.error }) ?? `Answer failed: ${question.error}`}
         </div>
-      )}
-    </div>
+      ) : undefined}
+    />
   )
 }
 

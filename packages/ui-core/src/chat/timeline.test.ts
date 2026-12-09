@@ -1,11 +1,12 @@
 /**
  * Единая лента общения и исполнения: события журнала собираются в блоки
- * инструментов, вопросы HITL и строки активности; технический шум молчит.
+ * инструментов, вопросы HITL и строки активности; технический шум молчит
+ * (перенесено из desktop/ui/src/shared/timeline.test.ts — модель живёт здесь).
  */
 
 import { describe, expect, it } from "vitest";
 
-import { buildTimeline, groupTimeline, type TimelineMessageLike } from "@temporality/ui-core";
+import { buildTimeline, groupTimeline, type TimelineMessageLike } from "./timeline";
 
 const t = (key: string): string => key;
 
@@ -23,6 +24,7 @@ describe("buildTimeline", () => {
     const items = buildTimeline(
       [
         msg({ id: "u", role: "user", content: "запусти проверку" }),
+        // «Ход 1 завершён» тихнет: есть информативная model-строка (веб).
         msg({ id: "t1", role: "system", kind: "turn", content: "Ход 1 завершён" }),
         msg({
           id: "tool-1",
@@ -59,12 +61,35 @@ describe("buildTimeline", () => {
     );
     expect(items.map((item) => item.kind)).toEqual([
       "message",
-      "activity",
       "tool",
       "activity",
       "question",
       "message",
     ]);
+  });
+
+  it("«Ход N завершён» молчит при model-строках (тихая семантика веба)", () => {
+    const items = buildTimeline(
+      [
+        msg({ id: "t1", role: "system", kind: "turn", content: "Ход 1 завершён" }),
+        msg({ id: "e1", role: "system", kind: "event", event: "model.completed", data: { turn: 1 } }),
+      ],
+      t,
+      "ru",
+    );
+    expect(items.map((item) => item.kind)).toEqual(["activity"]);
+  });
+
+  it("без model-строк маркер хода остаётся — шаг как разделитель (старый сервер)", () => {
+    const items = buildTimeline(
+      [msg({ id: "t1", role: "system", kind: "turn", content: "Ход 1 завершён" })],
+      t,
+      "ru",
+    );
+    expect(items).toHaveLength(1);
+    const marker = items[0]!;
+    if (marker.kind !== "activity") throw new Error("kind");
+    expect(marker.text).toBe("Ход 1 завершён");
   });
 
   it("склеивает события инструмента в один блок с результатом", () => {
@@ -165,6 +190,26 @@ describe("buildTimeline", () => {
     if (question.kind !== "question") throw new Error("kind");
     expect(question.state).toBe("answered");
     expect(question.answer).toBe("да");
+  });
+
+  it("вопрос несёт текст и контекст для карточки («ни какой вопрос был»)", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "q-1",
+          role: "system",
+          kind: "hitl",
+          event: "human.requested",
+          data: { operation_id: "h1", question: "Утвердить деплой?", context: "релиз v2 в пятницу" },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    const question = items[0]!;
+    if (question.kind !== "question") throw new Error("kind");
+    expect(question.question).toBe("Утвердить деплой?");
+    expect(question.context).toBe("релиз v2 в пятницу");
   });
 
   it("локальные вызовы несут request_id для остановки; отмена и отказ видны в блоке", () => {
@@ -303,16 +348,10 @@ describe("groupTimeline", () => {
   it("соседние строки активности сворачиваются в одну группу", () => {
     const items = buildTimeline(
       [
-        msg({ id: "t1", role: "system", kind: "turn", content: "Ход 1 завершён" }),
-        msg({
-          id: "e1",
-          role: "system",
-          kind: "event",
-          event: "model.completed",
-          data: { turn: 2 },
-        }),
+        msg({ id: "e1", role: "system", kind: "event", event: "model.completed", data: { turn: 1 } }),
+        msg({ id: "e2", role: "system", kind: "event", event: "knowledge.proposed", data: { proposition: "факт" } }),
         msg({ id: "a", role: "agent", content: "ответ" }),
-        msg({ id: "t2", role: "system", kind: "turn", content: "Ход 2 завершён" }),
+        msg({ id: "e3", role: "system", kind: "event", event: "model.completed", data: { turn: 2 } }),
       ],
       t,
       "ru",
