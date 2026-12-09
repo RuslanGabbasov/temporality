@@ -59,7 +59,7 @@ export function CalendarScreen() {
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
 
-  // &#1055;&#1086;&#1087;&#1072;&#1087; &#1085;&#1072;&#1089;&#1090;&#1088;&#1086;&#1077;&#1082; &#1074;&#1080;&#1076;&#1072;: &#1079;&#1072;&#1082;&#1088;&#1099;&#1090;&#1080;&#1077; &#1087;&#1086; &#1082;&#1083;&#1080;&#1082;&#1091; &#1074;&#1085;&#1077; &#1080; Escape.
+  // Попап настроек вида: закрытие по клику вне и Escape.
   useEffect(() => {
     if (!settingsOpen) return;
     const onPointerDown = (event: MouseEvent): void => {
@@ -266,7 +266,7 @@ export function CalendarScreen() {
               title={t("calendar.viewSettings")}
               onClick={() => setSettingsOpen((open) => !open)}
             >
-              &#9881;
+              ⚙
             </button>
             {settingsOpen && (
               <div className="cal-settings-popup" role="dialog" aria-label={t("calendar.viewSettings")}>
