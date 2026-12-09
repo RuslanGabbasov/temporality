@@ -10,8 +10,9 @@ import { type RefObject } from "react";
 import { OutlineTree, type OutlineIconProps } from "@temporality/ui-core";
 import { useLocale } from "../i18n";
 
-/** Шеврон-иконка: поворот управляется общим OutlineTree (открыт — вниз). */
-function ChevronIcon({ size = 12, style }: OutlineIconProps) {
+/** Шеврон-иконка (12px, общая для сворачиваемых блоков): поворот задаёт
+ *  владелец — OutlineTree (открыт — вниз), сайдбар-списки (открыт — влево). */
+export function ChevronIcon({ size = 12, style }: OutlineIconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 12 12" style={style} aria-hidden="true">
       <path

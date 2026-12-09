@@ -16,6 +16,7 @@ import {
   REVIEW_TONES,
   RichDiff,
   previewKind,
+  ChevronIcon,
 } from "../../shared";
 import { ArtifactDocument } from "./ArtifactDocument";
 
@@ -129,11 +130,25 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const artifactComments = comments[artifact.id] ?? [];
 
   return (
-    <div className={cx("artifacts-panel", !listOpen && "artifacts-panel--solo")}>
-      {listOpen && (
-        <aside className="artifact-list">
-        <div className="thread-list__header">{t("agents.artifacts")}</div>
-        {artifacts.map((item) => (
+    <div className={cx("artifacts-panel", !listOpen && "artifacts-panel--list-collapsed")}>
+      {/* Список смонтирован всегда: сворачивание — кнопкой-заголовком внутри
+          блока (эталон — шеврон «Содержания», §3.2), свёрнутый список
+          сжимается до шеврона, отдавая ширину документу. */}
+      <aside className={cx("artifact-list", !listOpen && "artifact-list--collapsed")}>
+        <button
+          type="button"
+          className="artifact-list__toggle"
+          aria-pressed={listOpen}
+          title={listOpen ? t("agents.hideArtifactList") : t("agents.showArtifactList")}
+          onClick={() => setListOpen((open) => !open)}
+        >
+          {listOpen && <span className="artifact-list__title">{t("agents.artifacts")}</span>}
+          <ChevronIcon
+            size={12}
+            style={{ transform: listOpen ? "rotate(180deg)" : "none", transition: "transform 120ms" }}
+          />
+        </button>
+        {listOpen && artifacts.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -153,7 +168,6 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
           </button>
         ))}
       </aside>
-      )}
 
       <section className="artifact-viewer">
         <header className="artifact-viewer__header">
@@ -169,19 +183,8 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
               <Badge tone="neutral">{t("agents.createdBy", { name: artifact.created_by ?? "—" })}</Badge>
             </div>
           </div>
-          {/* Одно управление хромом: список артефактов показать/скрыть —
-              с явной подписью действия (§3.2). Содержание документа
-              сворачивается своей шеврон-кнопкой в статье (как в вебе). */}
-          <div className="chip-row">
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-pressed={listOpen}
-              onClick={() => setListOpen((open) => !open)}
-            >
-              {listOpen ? "‹" : "›"} {listOpen ? t("agents.hideArtifactList") : t("agents.showArtifactList")}
-            </Button>
-          </div>
+          {/* Шапка без кнопок управления: список сворачивается в своём
+              блоке, содержание — в статье (§3.2). */}
         </header>
 
         <div className="chip-row">

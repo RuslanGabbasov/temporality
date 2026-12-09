@@ -39,9 +39,10 @@
   gap: var(--space-4);
 }
 
-/* Список артефактов свёрнут — документ занимает всю ширину (§3.2). */
-.artifacts-panel--solo {
-  grid-template-columns: minmax(0, 1fr);
+/* Список свёрнут (остался шеврон-рельс) — колонка сжимается до него,
+   документ забирает ширину (§3.2). */
+.artifacts-panel--list-collapsed {
+  grid-template-columns: auto minmax(0, 1fr);
 }
 
 .artifact-viewer__header {
@@ -73,6 +74,45 @@
   padding: var(--space-2);
   max-height: 70vh;
   overflow-y: auto;
+}
+
+/* Сворачивание списка — кнопкой-заголовком внутри блока (эталон —
+   .artifact-outline-title «Содержания»): подпись + шеврон; свёрнутый
+   список сжимается до шеврона (width: auto от grid-колонки). */
+.artifact-list__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.artifact-list__toggle:hover {
+  color: var(--color-text);
+  background: var(--color-surface-2);
+}
+.artifact-list__title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.artifact-list--collapsed {
+  padding: var(--space-1);
+}
+.artifact-list--collapsed .artifact-list__toggle {
+  justify-content: center;
+  padding: var(--space-1);
 }
 
 .thread-list__header {
