@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -100,6 +101,15 @@ func runOrphanSweepLoop(ctx context.Context, store orphanStore, liveness clientS
 // Best-effort end to end: a sweep error is logged and never blocks kernel
 // startup.
 func sweepOrphanedRuns(ctx context.Context, store orphanStore, liveness clientSweeper, journalURL, token, sourceID string, log *slog.Logger) {
+	// A pass must not be able to kill the loop: one panicking candidate (bad
+	// payload, nil store field) would otherwise silence the ticker forever —
+	// zombie runs would sit «live» in the UI with no sweep log line at all
+	// (the silence after the 2026-12-08 restart is the prime suspect).
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("orphan sweep: panic", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
 	runs, err := store.ListStartedRuns(ctx, orphanRunCap)
 	if err != nil {
 		log.Warn("orphan sweep: list started runs", "error", err)
@@ -297,6 +307,14 @@ func emitSweepEvent(ctx context.Context, journalURL, token, sourceID string, run
 		return
 	}
 	defer response.Body.Close()
+	// A rejected ingest (401 after a token rotation, 5xx) must be loud: a
+	// silently swallowed non-2xx leaves the run a zombie forever and the
+	// sweep looking perfectly healthy — no warn, no event, eternal silence.
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 200))
+		log.Warn("orphan sweep: journal ingest rejected", "run", run.ID, "status", response.StatusCode, "body", strings.TrimSpace(string(body)))
+		return
+	}
 	_, _ = io.Copy(io.Discard, response.Body)
 }
 
