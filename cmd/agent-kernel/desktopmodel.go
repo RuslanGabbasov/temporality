@@ -311,6 +311,7 @@ type desktopArtifact struct {
 	ID             string                   `json:"id"`
 	Kind           string                   `json:"kind"`
 	Title          string                   `json:"title"`
+	Description    string                   `json:"description,omitempty"`
 	MimeType       string                   `json:"mime_type,omitempty"`
 	// Content — тело документа (текст или base64 для бинарных вложений).
 	// Заполняется только в GET по id: списки контент не тащат.

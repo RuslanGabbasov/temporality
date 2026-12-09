@@ -12,10 +12,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/workspace"
@@ -305,6 +305,7 @@ func desktopArtifactFrom(artifact workspace.Artifact, versions []workspace.Artif
 		ID:             artifact.ID,
 		Kind:           kind,
 		Title:          artifact.Title,
+		Description:    artifact.Description,
 		MimeType:       artifact.MimeType,
 		SizeBytes:      &size,
 		CreatedAt:      artifact.CreatedAt,

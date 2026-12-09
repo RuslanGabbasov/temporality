@@ -3,7 +3,7 @@
  * согласование / отклонение / возврат на доработку, связи с задачами и workspace.
  */
 
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Select, Spinner, cx, formatTime } from "../../design";
@@ -77,6 +77,14 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const [editError, setEditError] = useState<string | undefined>();
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(true);
+  // Поиск по списку — как в вебе: черновик ввода + дебаунс 300 мс.
+  const [searchDraft, setSearchDraft] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(searchDraft), 300);
+    return () => clearTimeout(timer);
+  }, [searchDraft]);
 
   const artifact = artifacts.find((a) => a.id === selectedId) ?? artifacts[0];
   const { artifact: loaded, loading: contentLoading } = useFullArtifact(artifact);
@@ -129,6 +137,19 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
 
   const artifactComments = comments[artifact.id] ?? [];
 
+  // Поля поиска — как в вебе (title/id/description); фильтр на клиенте:
+  // список приходит из локального снимка состояния, а не с сервера.
+  const needle = searchQuery.trim().toLowerCase();
+  const visibleArtifacts =
+    needle === ""
+      ? artifacts
+      : artifacts.filter(
+          (item) =>
+            item.title.toLowerCase().includes(needle) ||
+            item.id.toLowerCase().includes(needle) ||
+            (item.description ?? "").toLowerCase().includes(needle),
+        );
+
   return (
     <div className={cx("artifacts-panel", !listOpen && "artifacts-panel--list-collapsed")}>
       {/* Список смонтирован всегда: сворачивание — кнопкой-заголовком внутри
@@ -148,25 +169,58 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
             style={{ transform: listOpen ? "rotate(180deg)" : "none", transition: "transform 120ms" }}
           />
         </button>
-        {listOpen && artifacts.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={cx("thread-item", item.id === artifact.id && "thread-item--active")}
-            onClick={() => {
-              onSelect(item.id);
-              setCompare(false);
-              setLeftVersion("");
-              setRightVersion("");
-            }}
-          >
-            <span className="thread-item__title">{item.title}</span>
-            <span className="thread-item__meta">
-              <Badge tone="neutral">{t(KIND_TITLES[item.kind])}</Badge>
-              <Badge tone={REVIEW_TONES[item.review_state]}>{t(REVIEW_TITLES[item.review_state])}</Badge>
-            </span>
-          </button>
-        ))}
+        {listOpen && (
+          <>
+            {/* Поиск — в шапке списка (как в вебе): ввод, очистка,
+                пустое состояние. */}
+            <div className="artifact-list__search">
+              <input
+                type="text"
+                value={searchDraft}
+                onChange={(e) => setSearchDraft(e.target.value)}
+                placeholder={t("agents.artifactsSearchPlaceholder")}
+                aria-label={t("agents.artifactsSearchPlaceholder")}
+              />
+              {searchDraft !== "" && (
+                <button
+                  type="button"
+                  className="artifact-list__clear"
+                  title={t("agents.artifactsSearchClear")}
+                  aria-label={t("agents.artifactsSearchClear")}
+                  onClick={() => {
+                    setSearchDraft("");
+                    setSearchQuery("");
+                  }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            {visibleArtifacts.length === 0 ? (
+              <p className="artifact-list__empty">{t("agents.artifactsSearchEmpty")}</p>
+            ) : (
+              visibleArtifacts.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={cx("thread-item", item.id === artifact.id && "thread-item--active")}
+                  onClick={() => {
+                    onSelect(item.id);
+                    setCompare(false);
+                    setLeftVersion("");
+                    setRightVersion("");
+                  }}
+                >
+                  <span className="thread-item__title">{item.title}</span>
+                  <span className="thread-item__meta">
+                    <Badge tone="neutral">{t(KIND_TITLES[item.kind])}</Badge>
+                    <Badge tone={REVIEW_TONES[item.review_state]}>{t(REVIEW_TITLES[item.review_state])}</Badge>
+                  </span>
+                </button>
+              ))
+            )}
+          </>
+        )}
       </aside>
 
       <section className="artifact-viewer">

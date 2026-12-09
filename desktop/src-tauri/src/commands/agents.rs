@@ -132,6 +132,7 @@ fn seed() -> AgentStore {
             id: ArtifactId::new("art-1"),
             kind: ArtifactKind::Report,
             title: "Meeting notes summary".to_string(),
+            description: None,
             mime_type: Some("text/markdown".to_string()),
             content: Some(
                 "# Сводка\nПункты действия:\n- подготовить бюджет\n- назначить ревью".to_string(),
@@ -619,6 +620,7 @@ mod tests {
                     id: ArtifactId::new("art-edit"),
                     kind: ArtifactKind::Document,
                     title: "Правимый".to_string(),
+                    description: None,
                     mime_type: Some("text/markdown".to_string()),
                     content: Some("# Старое".to_string()),
                     size_bytes: Some(8),
@@ -687,6 +689,7 @@ pub async fn upload_chat_attachment(
         id: ArtifactId::new(format!("art-local-{}", now.timestamp_millis())),
         kind: ArtifactKind::Document,
         title,
+        description: None,
         mime_type: Some(mime_type),
         content: Some(content),
         size_bytes: Some(bytes.len() as u64),

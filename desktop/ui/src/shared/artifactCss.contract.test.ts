@@ -74,4 +74,20 @@ describe("стили artifact-рендера (контракт)", () => {
     expect(chip).toContain("max-width: 100%");
     expect(chip).toContain("text-overflow: ellipsis");
   });
+
+  it("список артефактов — во всю высоту окна (потолок 70vh только у потоков)", () => {
+    const base = rule(agents, ".artifact-list");
+    expect(base).not.toBe("");
+    expect(base).not.toContain("70vh");
+    expect(base).toContain("overflow-y: auto");
+    expect(rule(agents, ".thread-list")).toContain("max-height: 70vh");
+    // Раздел «Артефакты»: список занимает высоту окна (скролл — из базового
+    // правила выше) и прилипает при прокрутке документа.
+    const full = rule(agents, ".artifacts-screen .artifact-list");
+    expect(full).not.toBe("");
+    expect(full).toContain("height: calc(100dvh");
+    expect(full).toContain("position: sticky");
+    // Свёрнутый рельс высоту окна не тянет.
+    expect(rule(agents, ".artifacts-screen .artifact-list--collapsed")).toContain("height: auto");
+  });
 });

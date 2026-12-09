@@ -68,8 +68,9 @@
   }
 }
 
-.thread-list,
-.artifact-list {
+/* Списки: общий вид блока. Потолок 70vh — только списка потоков;
+   список артефактов в разделе тянется во всю высоту окна (ниже). */
+.thread-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -79,6 +80,79 @@
   padding: var(--space-2);
   max-height: 70vh;
   overflow-y: auto;
+}
+
+.artifact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  overflow-y: auto;
+}
+
+/* Раздел «Артефакты»: список — во всю высоту окна с внутренним скроллом
+   (как в веб-версии); липкий — при прокрутке длинного документа список
+   остаётся на месте. Свёрнутый рельс высоту не тянет. */
+.artifacts-screen .artifact-list {
+  position: sticky;
+  top: var(--space-5);
+  align-self: start;
+  height: calc(100dvh - 2 * var(--space-5));
+}
+.artifacts-screen .artifact-list--collapsed {
+  height: auto;
+}
+
+/* Поиск по списку артефактов (как в вебе): ввод, очистка, пустое состояние. */
+.artifact-list__search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1) var(--space-1);
+}
+.artifact-list__search input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-2);
+  outline: none;
+}
+.artifact-list__search input:focus {
+  border-color: var(--color-accent);
+}
+.artifact-list__clear {
+  flex: none;
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.artifact-list__clear:hover {
+  color: var(--color-text);
+  background: var(--color-surface-2);
+}
+.artifact-list__empty {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
 }
 
 /* Сворачивание списка — кнопкой-заголовком внутри блока (эталон —

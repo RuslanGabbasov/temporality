@@ -345,6 +345,8 @@ export interface Artifact {
   id: ArtifactId;
   kind: ArtifactKind;
   title: string;
+  /** Описание — поле поиска по списку (как в вебе: title/id/description). */
+  description?: string;
   mime_type?: string;
   /** Тело документа (текст или base64 для бинарных вложений); только в GET по id. */
   content?: string;

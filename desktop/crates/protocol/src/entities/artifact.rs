@@ -28,6 +28,9 @@ pub struct Artifact {
     pub id: ArtifactId,
     pub kind: ArtifactKind,
     pub title: String,
+    /// Описание — подпись результата; необязательно, заполняется ядром.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
     /// Тело документа (текст или base64 для бинарных вложений). Приходит

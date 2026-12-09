@@ -61,8 +61,10 @@ export function ArtifactsScreen() {
     return true;
   }, []);
 
+  // artifacts-screen — список артефактов тянется во всю высоту окна (как в
+  // вебе); без него панель остаётся контейнерной (модалки и превью).
   return (
-    <div className="screen agents-screen">
+    <div className="screen agents-screen artifacts-screen">
       <h1>{t("nav.artifacts")}</h1>
       {error && <div className="error-banner">{t("common.loadError", { error })}</div>}
       {loading ? (
