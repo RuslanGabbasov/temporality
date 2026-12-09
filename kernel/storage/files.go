@@ -21,6 +21,10 @@ import (
 const (
 	AreaWorkspace = "workspace"
 	AreaCache     = "cache"
+	// AreaScratch is the run-scoped scratch (<root>/scratch/<project>/<run>/).
+	// It is NOT a file-browser area (no ResolveAreaPath/ListDir) — it exists for
+	// the storage inventory and the retention sweep only.
+	AreaScratch = "scratch"
 )
 
 // ValidArea reports whether the area selector is one of the two known roots.
@@ -29,6 +33,16 @@ func ValidArea(area string) error {
 		return fmt.Errorf("area must be %q or %q", AreaWorkspace, AreaCache)
 	}
 	return nil
+}
+
+// ValidSweepArea reports whether the area is a valid retention-sweep target:
+// the two browsable areas plus the run-scoped scratch (which is not a
+// file-browser area, so ValidArea alone must not accept it).
+func ValidSweepArea(area string) error {
+	if area == AreaScratch {
+		return nil
+	}
+	return ValidArea(area)
 }
 
 // ResolveAreaPath maps a slash-separated relative path inside an area to an

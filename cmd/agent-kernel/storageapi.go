@@ -88,10 +88,21 @@ type storageProjectView struct {
 	WorkspaceBytes int64                `json:"workspace_bytes"`
 	WorkspaceFiles int64                `json:"workspace_files"`
 	CacheBytes     int64                `json:"cache_bytes"`
+	ScratchBytes   int64                `json:"scratch_bytes"`
+	ScratchFiles   int64                `json:"scratch_files"`
+	ScratchRuns    []storageScratchRunView `json:"scratch_runs"`
 	QuotaBytes     int64                `json:"quota_bytes"`
 	QuotaUsed      float64              `json:"quota_used"`
 	TopPaths       []storageTopPathView `json:"top_paths"`
 	LastActivityAt *time.Time           `json:"last_activity_at,omitempty"`
+}
+
+// storageScratchRunView is one run-scoped scratch tree in the overview.
+type storageScratchRunView struct {
+	Run   string     `json:"run"`
+	Bytes int64      `json:"bytes"`
+	Files int64      `json:"files"`
+	ModAt *time.Time `json:"mod_at,omitempty"`
 }
 
 type storageSnapshotView struct {
@@ -108,6 +119,9 @@ func newStorageProjectView(p storage.ProjectUsage, quota int64) storageProjectVi
 		WorkspaceBytes: p.Workspace.Bytes,
 		WorkspaceFiles: p.Workspace.Files,
 		CacheBytes:     p.Cache.Bytes,
+		ScratchBytes:   p.Scratch.Bytes,
+		ScratchFiles:   p.Scratch.Files,
+		ScratchRuns:    []storageScratchRunView{},
 		QuotaBytes:     quota,
 		TopPaths:       []storageTopPathView{},
 	}
@@ -124,6 +138,14 @@ func newStorageProjectView(p storage.ProjectUsage, quota int64) storageProjectVi
 	}
 	for _, path := range p.TopPaths {
 		view.TopPaths = append(view.TopPaths, storageTopPathView(path))
+	}
+	for _, r := range p.ScratchRuns {
+		v := storageScratchRunView{Run: r.Run, Bytes: r.Bytes, Files: r.Files}
+		if !r.ModAt.IsZero() {
+			at := r.ModAt.UTC()
+			v.ModAt = &at
+		}
+		view.ScratchRuns = append(view.ScratchRuns, v)
 	}
 	return view
 }

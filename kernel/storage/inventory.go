@@ -28,11 +28,22 @@ type AreaUsage struct {
 	ModAt time.Time `json:"mod_at"` // latest file mtime seen; zero when empty
 }
 
+// RunScratch is one run-scoped scratch tree (<root>/scratch/<project>/<run>/)
+// — disposable build/test output that outlives its run briefly for inspection.
+type RunScratch struct {
+	Run   string    `json:"run"`
+	Bytes int64     `json:"bytes"`
+	Files int64     `json:"files"`
+	ModAt time.Time `json:"mod_at"`
+}
+
 // ProjectUsage is one project's footprint across both areas.
 type ProjectUsage struct {
 	Project   string
 	Workspace AreaUsage
 	Cache     AreaUsage
+	Scratch   AreaUsage
+	ScratchRuns []RunScratch
 	TopPaths  []TopPath
 }
 
@@ -104,6 +115,7 @@ func Snapshot(ctx context.Context, root string, opts WalkOptions) (*Inventory, e
 		buckets := map[string]int64{}
 		usage.Workspace = walkArea(ctx, filepath.Join(abs, "projects", name), buckets, opts.TopDepth, deadline, &inv.Truncated)
 		usage.Cache = walkArea(ctx, filepath.Join(abs, "cache", name), nil, 0, deadline, &inv.Truncated)
+		usage.Scratch, usage.ScratchRuns = walkScratch(ctx, filepath.Join(abs, "scratch", name), deadline, &inv.Truncated)
 		usage.TopPaths = topPaths(buckets, opts.TopN)
 		inv.Projects = append(inv.Projects, usage)
 	}
@@ -114,7 +126,7 @@ func Snapshot(ctx context.Context, root string, opts WalkOptions) (*Inventory, e
 // a project may have only one of the two areas on disk.
 func areaProjectNames(root string) []string {
 	seen := map[string]bool{}
-	for _, area := range []string{"projects", "cache"} {
+	for _, area := range []string{"projects", "cache", "scratch"} {
 		entries, err := os.ReadDir(filepath.Join(root, area))
 		if err != nil {
 			continue
@@ -182,6 +194,45 @@ func walkArea(ctx context.Context, dir string, buckets map[string]int64, topDept
 		return nil
 	})
 	return usage
+}
+
+// walkScratch aggregates one project's run-scoped scratch trees
+// (<root>/scratch/<project>/<run>/): a total plus a per-run breakdown (newest
+// first by size), so the Storage overview shows which runs eat the disk. A
+// missing dir is a zero usage. The walk honours ctx/deadline like walkArea.
+func walkScratch(ctx context.Context, dir string, deadline time.Time, truncated *bool) (AreaUsage, []RunScratch) {
+	var total AreaUsage
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return total, nil
+	}
+	runs := make([]RunScratch, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			*truncated = true
+			break
+		}
+		usage := walkArea(ctx, filepath.Join(dir, e.Name()), nil, 0, deadline, truncated)
+		if usage.Files == 0 && usage.Bytes == 0 {
+			continue
+		}
+		runs = append(runs, RunScratch{Run: e.Name(), Bytes: usage.Bytes, Files: usage.Files, ModAt: usage.ModAt})
+		total.Bytes += usage.Bytes
+		total.Files += usage.Files
+		if usage.ModAt.After(total.ModAt) {
+			total.ModAt = usage.ModAt
+		}
+	}
+	sort.Slice(runs, func(i, j int) bool {
+		if runs[i].Bytes != runs[j].Bytes {
+			return runs[i].Bytes > runs[j].Bytes
+		}
+		return runs[i].Run < runs[j].Run
+	})
+	return total, runs
 }
 
 // prefixAt returns the first depth slash-separated components, or "" when the

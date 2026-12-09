@@ -1396,11 +1396,23 @@ export interface StorageTopPath {
   bytes: number
 }
 
+/** One run's disposable scratch tree (`<sandbox-root>/scratch/<project>/<run>/`),
+ *  listed by bytes desc. */
+export interface StorageScratchRun {
+  run: string
+  bytes: number
+  files: number
+  mod_at?: string
+}
+
 export interface StorageProjectRow {
   project: string
   workspace_bytes: number
   workspace_files: number
   cache_bytes: number
+  scratch_bytes: number
+  scratch_files: number
+  scratch_runs: StorageScratchRun[]
   quota_bytes: number
   quota_used: number
   top_paths: StorageTopPath[]
@@ -1557,7 +1569,7 @@ export function storageDirSizes(project: string, area: string, path: string): Pr
 
 export interface StorageSweepBody {
   dry_run: boolean
-  areas: ('cache' | 'workspace')[]
+  areas: ('cache' | 'workspace' | 'scratch')[]
   older_than_hours?: number
   paths?: string[]
 }
@@ -1579,6 +1591,7 @@ export interface StoragePolicies {
   enabled: boolean
   cache_ttl_hours: number
   workspace_stale_hours: number
+  scratch_ttl_hours: number
   quota_bytes: number
 }
 

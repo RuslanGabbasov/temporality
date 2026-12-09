@@ -28,12 +28,17 @@ import {
   type StorageSearchResponse,
   type StorageSweepBody,
   type StorageSweepResult,
+  type StorageScratchRun,
   type StoragePolicies,
 } from './kernelApi'
 import { fmtBytes } from './format'
 import { highlightCode, languageForFile } from './syntax'
+import { formatDuration } from '@temporality/ui-core'
 
 type AreaName = 'workspace' | 'cache'
+/** Sweep-only area union: the run-scratch trees are clean-up targets but are
+ *  not browsable in the file tree. */
+type SweepArea = AreaName | 'scratch'
 type TreeSort = 'name' | 'size' | 'date'
 type SweepAge = '7d' | '30d' | 'any'
 
@@ -72,7 +77,7 @@ interface RunFilesState {
 
 interface SweepState {
   step: 'form' | 'plan' | 'done'
-  areas: Record<AreaName, boolean>
+  areas: Record<SweepArea, boolean>
   age: SweepAge
   plan: StorageSweepResult | null
   result: StorageSweepResult | null
@@ -82,7 +87,7 @@ interface SweepState {
 
 interface PoliciesState {
   loading: boolean
-  form: { enabled: boolean; cache_ttl_hours: string; workspace_stale_hours: string; quota_bytes: string } | null
+  form: { enabled: boolean; cache_ttl_hours: string; workspace_stale_hours: string; scratch_ttl_hours: string; quota_bytes: string } | null
   saved: boolean
   busy: boolean
   err: string
@@ -91,7 +96,7 @@ interface PoliciesState {
 function message(error: unknown) { return error instanceof Error ? error.message : 'Request failed' }
 
 function initialSweep(): SweepState {
-  return { step: 'form', areas: { cache: true, workspace: false }, age: '30d', plan: null, result: null, busy: false, err: '' }
+  return { step: 'form', areas: { cache: true, workspace: false, scratch: false }, age: '30d', plan: null, result: null, busy: false, err: '' }
 }
 
 /** Client-side ordering for the lazily loaded tree. Dirs always come first:
@@ -227,8 +232,16 @@ export default function Storage({ project }: { project: string }) {
 
   // ── Area header stats: the workspace total + free disk, shown in the
   // workspace row where the header has room. Read-only numbers from the
-  // hourly snapshot; a failed fetch hides them instead of failing the page. ──
-  const [areaStats, setAreaStats] = useState<{ wsBytes?: number; free?: number } | null>(null)
+  // hourly snapshot; a failed fetch hides them instead of failing the page.
+  // The same snapshot carries the project's run-scratch breakdown. ──
+  const [areaStats, setAreaStats] = useState<{
+    wsBytes?: number
+    free?: number
+    scratch?: { bytes: number; files: number; runs: StorageScratchRun[] }
+  } | null>(null)
+  // Per-run scratch breakdown: collapsed by default — scratch is disposable,
+  // its detail stays subordinate to the persistent areas.
+  const [scratchOpen, setScratchOpen] = useState(false)
 
   // ── Dialogs ──
   const [sweep, setSweep] = useState<SweepState | null>(null)
@@ -342,7 +355,11 @@ export default function Storage({ project }: { project: string }) {
       .then((snap) => {
         if (!alive) return
         const row = snap.projects.find((p) => p.project === pid)
-        setAreaStats({ wsBytes: row?.workspace_bytes, free: snap.disk?.free_bytes })
+        setAreaStats({
+          wsBytes: row?.workspace_bytes,
+          free: snap.disk?.free_bytes,
+          scratch: row ? { bytes: row.scratch_bytes, files: row.scratch_files, runs: row.scratch_runs ?? [] } : undefined,
+        })
       })
       .catch(() => { if (alive) setAreaStats(null) })
     return () => { alive = false }
@@ -655,7 +672,7 @@ export default function Storage({ project }: { project: string }) {
   const runSweep = async (dryRun: boolean) => {
     const st = sweep
     if (!st) return
-    const areasPicked = (['cache', 'workspace'] as AreaName[]).filter((a) => st.areas[a])
+    const areasPicked = (['cache', 'workspace', 'scratch'] as SweepArea[]).filter((a) => st.areas[a])
     if (areasPicked.length === 0) { setSweep({ ...st, err: t('storage.sweep_need_area') }); return }
     const hours = AGE_HOURS[st.age]
     const body: StorageSweepBody = hours === undefined
@@ -689,6 +706,7 @@ export default function Storage({ project }: { project: string }) {
           enabled: p.enabled,
           cache_ttl_hours: String(p.cache_ttl_hours),
           workspace_stale_hours: String(p.workspace_stale_hours),
+          scratch_ttl_hours: String(p.scratch_ttl_hours ?? 72),
           quota_bytes: String(p.quota_bytes),
         },
         saved: false, busy: false, err: '',
@@ -703,12 +721,13 @@ export default function Storage({ project }: { project: string }) {
     if (!st?.form) return
     const cacheTtl = Number(st.form.cache_ttl_hours)
     const stale = Number(st.form.workspace_stale_hours)
+    const scratchTtl = Number(st.form.scratch_ttl_hours)
     const quota = Number(st.form.quota_bytes)
-    if (!Number.isInteger(cacheTtl) || cacheTtl < 0 || !Number.isInteger(stale) || stale < 0 || !Number.isInteger(quota) || quota < 0) {
+    if (!Number.isInteger(cacheTtl) || cacheTtl < 0 || !Number.isInteger(stale) || stale < 0 || !Number.isInteger(scratchTtl) || scratchTtl < 0 || !Number.isInteger(quota) || quota < 0) {
       setPolicies({ ...st, saved: false, err: t('storage.policies_invalid') })
       return
     }
-    const body: StoragePolicies = { enabled: st.form.enabled, cache_ttl_hours: cacheTtl, workspace_stale_hours: stale, quota_bytes: quota }
+    const body: StoragePolicies = { enabled: st.form.enabled, cache_ttl_hours: cacheTtl, workspace_stale_hours: stale, scratch_ttl_hours: scratchTtl, quota_bytes: quota }
     setPolicies({ ...st, busy: true, saved: false, err: '' })
     try {
       await storagePutPolicies(body)
@@ -798,6 +817,53 @@ export default function Storage({ project }: { project: string }) {
       </div>
     )
   }
+
+  // ── Run scratch (from the overview snapshot): the disposable per-run trees
+  // under <sandbox-root>/scratch/<project>/<run>/. Visually subordinate to the
+  // persistent areas — one muted line with totals and a toggleable per-run
+  // breakdown (run id, size, files, relative age). ──
+  const scratch = areaStats?.scratch
+  const scratchSection = scratch && (
+    <div style={{ marginTop: '1rem', opacity: 0.85 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.15rem' }}>
+        <button
+          type="button"
+          onClick={() => setScratchOpen((open) => !open)}
+          title={t('storage.scratch_runs_toggle')}
+          style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', cursor: 'pointer', color: 'var(--tm-text-3)', display: 'flex', alignItems: 'center', gap: '0.2rem' }}
+        >
+          {scratchOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          <span style={{ fontSize: '0.66rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{t('storage.area_scratch')}</span>
+        </button>
+        <span style={{ marginLeft: 'auto', fontSize: '0.64rem', color: 'var(--tm-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {t('storage.scratch_stats', {
+            size: fmtBytes(scratch.bytes),
+            files: scratch.files.toLocaleString(),
+            runs: scratch.runs.length.toLocaleString(),
+          })}
+        </span>
+      </div>
+      {scratchOpen && (scratch.runs.length === 0 ? (
+        <div style={{ fontSize: '0.68rem', color: 'var(--tm-muted)', padding: '0.15rem 0.3rem' }}>{t('storage.scratch_runs_empty')}</div>
+      ) : scratch.runs.map((run) => {
+        const ageMs = Date.parse(run.mod_at ?? '')
+        return (
+          <div
+            key={run.run}
+            title={`${run.run}${run.mod_at ? ` · ${new Date(run.mod_at).toLocaleString()}` : ''}`}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.12rem 0.3rem 0.12rem 1.1rem', fontSize: '0.7rem', color: 'var(--tm-text-3)' }}
+          >
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>{run.run}</span>
+            <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{fmtBytes(run.bytes)}</span>
+            <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{t('storage.scratch_run_files', { n: run.files.toLocaleString() })}</span>
+            <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+              {Number.isFinite(ageMs) ? t('storage.scratch_run_ago', { age: formatDuration(Date.now() - ageMs, t) }) : ''}
+            </span>
+          </div>
+        )
+      }))}
+    </div>
+  )
 
   const searchRow = (hit: StorageSearchHit): ReactNode => {
     const k = key(hit.area, hit.path)
@@ -1025,7 +1091,7 @@ export default function Storage({ project }: { project: string }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
           <div>
             <div style={fieldLabelStyle}>{t('storage.sweep_areas')}</div>
-            <div style={{ display: 'flex', gap: '1.25rem' }}>
+            <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap' }}>
               <Checkbox
                 id="storage-sweep-cache" labelText={t('storage.area_cache')}
                 checked={sweep.areas.cache}
@@ -1035,6 +1101,11 @@ export default function Storage({ project }: { project: string }) {
                 id="storage-sweep-ws" labelText={t('storage.area_workspace')}
                 checked={sweep.areas.workspace}
                 onChange={(_, { checked }) => setSweep({ ...sweep, areas: { ...sweep.areas, workspace: checked }, err: '' })}
+              />
+              <Checkbox
+                id="storage-sweep-scratch" labelText={t('storage.sweep_area_scratch')}
+                checked={sweep.areas.scratch}
+                onChange={(_, { checked }) => setSweep({ ...sweep, areas: { ...sweep.areas, scratch: checked }, err: '' })}
               />
             </div>
           </div>
@@ -1151,6 +1222,14 @@ export default function Storage({ project }: { project: string }) {
               />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
+              {t('storage.policies_scratch_ttl')}
+              <input
+                type="number" min={0} step={1} value={form.scratch_ttl_hours} style={inputStyle}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, scratch_ttl_hours: e.target.value }, saved: false, err: '' })}
+              />
+              <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_scratch_ttl_hint')}</span>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
               {t('storage.policies_quota')}
               <input
                 type="number" min={0} step={1} value={form.quota_bytes} style={inputStyle}
@@ -1246,6 +1325,7 @@ export default function Storage({ project }: { project: string }) {
             <>
               {areaSection('workspace')}
               {areaSection('cache')}
+              {scratchSection}
             </>
           )}
         </div>

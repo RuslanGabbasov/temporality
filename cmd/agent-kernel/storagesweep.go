@@ -79,6 +79,7 @@ type storagePolicy struct {
 	Enabled             bool  `json:"enabled"`
 	CacheTTLHours       int   `json:"cache_ttl_hours"`
 	WorkspaceStaleHours int   `json:"workspace_stale_hours"`
+	ScratchTTLHours     int   `json:"scratch_ttl_hours"`
 	QuotaBytes          int64 `json:"quota_bytes"`
 }
 
@@ -91,8 +92,23 @@ func defaultStoragePolicy() storagePolicy {
 		Enabled:             false,
 		CacheTTLHours:       168,
 		WorkspaceStaleHours: 0,
+		ScratchTTLHours:     defaultScratchTTLHours(),
 		QuotaBytes:          0,
 	}
+}
+
+// defaultScratchTTLHours resolves the run-scratch retention when the policy
+// row leaves it unset: the legacy TEMPORALITY_TEAM_SCRATCH_TTL env (a Go
+// duration) still wins for existing deployments, else the documented 3-day
+// default (docs/sandbox-storage.md — scratch outlives its run briefly for
+// inspection, then goes).
+func defaultScratchTTLHours() int {
+	if raw := strings.TrimSpace(os.Getenv("TEMPORALITY_TEAM_SCRATCH_TTL")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return int(d / time.Hour)
+		}
+	}
+	return 72 // 3 days
 }
 
 // loadStoragePolicy reads the policy row; a missing or empty row is the
@@ -118,12 +134,23 @@ func loadStoragePolicy(ctx context.Context, ws storageSweepStore) (storagePolicy
 }
 
 // policyAgeFor maps an area onto its retention field: the toolchain cache
-// ages by CacheTTLHours, the workspace by WorkspaceStaleHours (0 = выкл).
+// ages by CacheTTLHours, the workspace by WorkspaceStaleHours (0 = выкл), and
+// run-scoped scratch by ScratchTTLHours.
 func policyAgeFor(policy storagePolicy, area string) int {
-	if area == storage.AreaCache {
+	switch area {
+	case storage.AreaCache:
 		return policy.CacheTTLHours
+	case storage.AreaScratch:
+		// 0/unset = use the default (env/3-day), not disabled — run scratch is
+		// always swept (docs/sandbox-storage.md). Resolved here, not at load, so a
+		// stored policy round-trips verbatim.
+		if policy.ScratchTTLHours > 0 {
+			return policy.ScratchTTLHours
+		}
+		return defaultScratchTTLHours()
+	default:
+		return policy.WorkspaceStaleHours
 	}
-	return policy.WorkspaceStaleHours
 }
 
 // storageSweepRequest is the POST .../sweep body. OlderThanHours is a
@@ -526,6 +553,68 @@ func executeStorageSweep(ctx context.Context, project, area string, run *storage
 // /v1/workspace/storage prefix as the inventory and file routes: the
 // per-project manual sweep (operator, audited) and the installation-wide
 // retention policy (GET reader, PUT writer).
+// planScratchTargets lists a project's stale run-scoped scratch trees
+// (<root>/scratch/<project>/<run>/) — whole run dirs whose newest change is
+// older than cutoff. Unlike the persistent areas (per-file age), scratch is
+// disposable per run, so the unit of cleanup is the run tree.
+func planScratchTargets(root, project string, cutoff time.Time, state *sweepWalkState) ([]storageSweepTarget, error) {
+	dir := filepath.Join(root, "scratch", project)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var targets []storageSweepTarget
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if state.exceeded() {
+			break
+		}
+		state.scanned++
+		info, ierr := e.Info()
+		if ierr != nil || info.ModTime().After(cutoff) {
+			continue // fresh run tree stays for post-run inspection
+		}
+		abs := filepath.Join(dir, e.Name())
+		targets = append(targets, storageSweepTarget{Abs: abs, Path: "scratch/" + e.Name(), Bytes: storage.DirSize(abs)})
+	}
+	return targets, nil
+}
+
+// planScratchPathTargets resolves an explicit selection to run scratch trees.
+// Only single run-directory names are accepted — anything that could escape
+// scratch/<project>/ is ignored (mirrors planPathTargets' path safety).
+func planScratchPathTargets(root, project string, paths []string, state *sweepWalkState) ([]storageSweepTarget, error) {
+	dir := filepath.Join(root, "scratch", project)
+	var targets []storageSweepTarget
+	seen := make(map[string]bool, len(paths))
+	for _, raw := range paths {
+		if state.exceeded() {
+			break
+		}
+		name := strings.TrimPrefix(strings.TrimPrefix(filepath.ToSlash(raw), "scratch/"), "/")
+		name = path.Clean(name)
+		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+			continue
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		abs := filepath.Join(dir, name)
+		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			continue
+		}
+		state.scanned++
+		targets = append(targets, storageSweepTarget{Abs: abs, Path: "scratch/" + name, Bytes: storage.DirSize(abs)})
+	}
+	return targets, nil
+}
+
 func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visibleProjects func(*http.Request) (map[string][]string, error), root string, ws storageSweepStore, events sandboxProfileOutbox) {
 	mux.HandleFunc("POST /v1/workspace/storage/projects/{projectID}/sweep", func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
@@ -578,7 +667,7 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 		areas := make([]string, 0, len(req.Areas))
 		seenArea := make(map[string]bool, len(req.Areas))
 		for _, area := range req.Areas {
-			if err := storage.ValidArea(area); err != nil {
+			if err := storage.ValidSweepArea(area); err != nil {
 				writeError(w, 400, err)
 				return
 			}
@@ -621,37 +710,71 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 		}
 		plans := make([]areaPlan, 0, len(areas))
 		for _, area := range areas {
-			base, err := storage.ResolveAreaPath(root, project, area, "")
-			if err != nil {
-				writeError(w, 500, err)
-				return
-			}
 			plan := areaPlan{area: area}
-			if mode == "selective" {
-				plan.targets, err = planPathTargets(root, project, area, base, req.Paths, state)
-				if err != nil {
-					writeError(w, 400, err)
-					return
+			var targets []storageSweepTarget
+			if area == storage.AreaScratch {
+				// Run-scoped scratch is planned per run tree (<root>/scratch/
+				// <project>/<run>/), not per file like the persistent areas.
+				if mode == "selective" {
+					t, perr := planScratchPathTargets(root, project, req.Paths, state)
+					if perr != nil {
+						writeError(w, 400, perr)
+						return
+					}
+					targets = t
+				} else {
+					if req.OlderThanHours != nil {
+						plan.hours = *req.OlderThanHours
+					} else {
+						plan.hours = policyAgeFor(policy, area)
+					}
+					if plan.hours < 1 {
+						slog.Info("storage sweep area skipped: retention disabled in policy", "project", project, "area", area)
+						continue
+					}
+					cutoff := time.Now().Add(-time.Duration(plan.hours) * time.Hour)
+					t, perr := planScratchTargets(root, project, cutoff, state)
+					if perr != nil {
+						writeError(w, 500, perr)
+						return
+					}
+					targets = t
 				}
 			} else {
-				if req.OlderThanHours != nil {
-					plan.hours = *req.OlderThanHours
-				} else {
-					plan.hours = policyAgeFor(policy, area)
-				}
-				if plan.hours < 1 {
-					// 0 = выкл: the policy has no retention for this area,
-					// and "everything older than now" is never implicit.
-					slog.Info("storage sweep area skipped: retention disabled in policy", "project", project, "area", area)
-					continue
-				}
-				cutoff := time.Now().Add(-time.Duration(plan.hours) * time.Hour)
-				plan.targets, err = planAgeTargets(project, area, base, cutoff, storageSweepSkipFor(area), state)
-				if err != nil {
-					writeError(w, 500, err)
+				base, berr := storage.ResolveAreaPath(root, project, area, "")
+				if berr != nil {
+					writeError(w, 500, berr)
 					return
 				}
+				if mode == "selective" {
+					t, perr := planPathTargets(root, project, area, base, req.Paths, state)
+					if perr != nil {
+						writeError(w, 400, perr)
+						return
+					}
+					targets = t
+				} else {
+					if req.OlderThanHours != nil {
+						plan.hours = *req.OlderThanHours
+					} else {
+						plan.hours = policyAgeFor(policy, area)
+					}
+					if plan.hours < 1 {
+						// 0 = выкл: the policy has no retention for this area,
+						// and "everything older than now" is never implicit.
+						slog.Info("storage sweep area skipped: retention disabled in policy", "project", project, "area", area)
+						continue
+					}
+					cutoff := time.Now().Add(-time.Duration(plan.hours) * time.Hour)
+					t, perr := planAgeTargets(project, area, base, cutoff, storageSweepSkipFor(area), state)
+					if perr != nil {
+						writeError(w, 500, perr)
+						return
+					}
+					targets = t
+				}
 			}
+			plan.targets = targets
 			sort.Slice(plan.targets, func(i, j int) bool { return plan.targets[i].Path < plan.targets[j].Path })
 			slog.Info("storage sweep planned", "project", project, "area", area, "mode", mode, "older_than_hours", plan.hours, "targets", len(plan.targets))
 			plans = append(plans, plan)
@@ -755,8 +878,9 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 		// Zero stays legal («0 = выкл»); negatives are nonsense and hours
 		// past the cap would overflow the cutoff arithmetic.
 		if policy.CacheTTLHours < 0 || policy.CacheTTLHours > storagePolicyMaxHours ||
-			policy.WorkspaceStaleHours < 0 || policy.WorkspaceStaleHours > storagePolicyMaxHours {
-			writeError(w, 422, fmt.Errorf("cache_ttl_hours and workspace_stale_hours must be between 0 and %d", storagePolicyMaxHours))
+			policy.WorkspaceStaleHours < 0 || policy.WorkspaceStaleHours > storagePolicyMaxHours ||
+			policy.ScratchTTLHours < 0 || policy.ScratchTTLHours > storagePolicyMaxHours {
+			writeError(w, 422, fmt.Errorf("cache_ttl_hours, workspace_stale_hours and scratch_ttl_hours must be between 0 and %d", storagePolicyMaxHours))
 			return
 		}
 		if policy.QuotaBytes < 0 {
@@ -776,9 +900,10 @@ func registerStorageSweep(mux *http.ServeMux, gate *controlplane.Gate, visiblePr
 			"enabled":               policy.Enabled,
 			"cache_ttl_hours":       policy.CacheTTLHours,
 			"workspace_stale_hours": policy.WorkspaceStaleHours,
+			"scratch_ttl_hours":     policy.ScratchTTLHours,
 			"quota_bytes":           policy.QuotaBytes,
 		})
-		slog.Info("storage policy updated", "actor", requestUserID(r), "enabled", policy.Enabled, "cache_ttl_hours", policy.CacheTTLHours, "workspace_stale_hours", policy.WorkspaceStaleHours, "quota_bytes", policy.QuotaBytes)
+		slog.Info("storage policy updated", "actor", requestUserID(r), "enabled", policy.Enabled, "cache_ttl_hours", policy.CacheTTLHours, "workspace_stale_hours", policy.WorkspaceStaleHours, "scratch_ttl_hours", policy.ScratchTTLHours, "quota_bytes", policy.QuotaBytes)
 		writeJSON(w, 200, policy)
 	})
 }

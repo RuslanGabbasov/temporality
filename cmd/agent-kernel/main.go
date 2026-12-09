@@ -7331,9 +7331,20 @@ func main() {
 			} else if removed > 0 {
 				slog.Info("swept team scratch directories", "removed", removed)
 			}
-			// Run-scoped /scratch (sandbox-storage): same TTL story — a run's
-			// scratch outlives the run for inspection, then goes.
-			if removed, err := activities.SweepRunScratch(time.Now(), ttl); err != nil {
+			// Run-scoped /scratch (sandbox-storage): a run's scratch outlives the
+			// run for inspection, then goes. Retention is the storage.policy
+			// scratch_ttl_hours (UI-configurable; env/default fallback inside
+			// loadStoragePolicy) — reloaded each pass so the setting applies
+			// without a restart.
+			runTTL := ttl
+			if policy, perr := loadStoragePolicy(context.Background(), ws); perr == nil {
+				h := policy.ScratchTTLHours
+				if h <= 0 {
+					h = defaultScratchTTLHours()
+				}
+				runTTL = time.Duration(h) * time.Hour
+			}
+			if removed, err := activities.SweepRunScratch(time.Now(), runTTL); err != nil {
 				slog.Warn("sweep run scratch", "error", err)
 			} else if removed > 0 {
 				slog.Info("swept run scratch directories", "removed", removed)
