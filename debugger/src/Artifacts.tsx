@@ -2043,9 +2043,11 @@ export default function Artifacts({ project }: { project?: string }) {
                     <>
                       {/* The outline (Notion-style section navigation) sits
                           beside the text: the body shrinks by the rail's
-                          width, the rail is sticky and disappears on narrow
-                          viewports (carbon.scss) and for short documents. */}
-                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}>
+                          width. On narrow viewports (< 1280px) the rail
+                          moves under the document (carbon.scss) — it is no
+                          longer hidden there; short documents have no rail
+                          at all. */}
+                      <div className="artifact-body-row" style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}>
                         <div className="artifact-body artifact-review-body" ref={artifactBodyRef} style={{ flex: '1 1 auto', minWidth: 0 }}>
                           <MarkdownWithPresentations content={bodyText} project={project} onFile={onBodyFileLink} />
                         </div>
