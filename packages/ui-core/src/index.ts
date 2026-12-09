@@ -89,6 +89,7 @@ export {
 } from "./document/bodyLinks";
 export {
   MarkdownBody,
+  MarkdownTable,
   type MarkdownBodySlots,
   type MarkdownTextProps,
 } from "./document/markdown";

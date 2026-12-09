@@ -182,6 +182,20 @@
 .presentation-legend-item { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.72rem; color: var(--tm-text-2); }
 .presentation-legend-chip { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
+/* Таблицы markdown в теле документа/чата: широкая таблица листается внутри
+   блока (artifact-table-wrap — обёртка общего MarkdownTable), а не выпирает
+   наружу и не перекрывает соседние колонки (outline, рейлы). */
+.artifact-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+/* Вертикальный ритм таблицы переезжает на обёртку (см. скины клиентов):
+   маркеры самой таблицы внутри скролл-контейнера не должны давать отступ. */
+.artifact-table-wrap > table {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
 .presentation-diagram { margin: 0; }
 .presentation-timeline { list-style: none; margin: 0; padding: 0; }
 .presentation-timeline-item {

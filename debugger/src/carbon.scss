@@ -3410,6 +3410,13 @@ button.header-nav-link {
 .artifact-body pre code { background: transparent; padding: 0; }
 .artifact-body blockquote { border-left: 3px solid var(--tm-border); margin: 0.6em 0; padding: 0.1em 0 0.1em 0.8rem; color: var(--tm-text-2); }
 .artifact-body table { border-collapse: collapse; margin: 0.6em 0; font-size: 0.8rem; }
+/* Таблицы прокручиваются в общей обёртке (artifact-table-wrap — ui-core):
+   вертикальный ритм таблицы переезжает на обёртку, чтобы внутри
+   скролл-контейнера не было двойного отступа. */
+.artifact-body .artifact-table-wrap { margin: 0.6em 0; }
+.artifact-body .artifact-table-wrap > table { margin-top: 0; margin-bottom: 0; }
+.markdown-body .artifact-table-wrap { margin: 0.5em 0; }
+.markdown-body .artifact-table-wrap > table { margin-top: 0; margin-bottom: 0; }
 .artifact-body th, .artifact-body td { border: 1px solid var(--tm-border); padding: 0.3rem 0.55rem; text-align: left; }
 .artifact-body a { color: var(--tm-teal); }
 .artifact-review-body { user-select: text; }

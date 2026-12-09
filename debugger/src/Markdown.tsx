@@ -8,7 +8,7 @@ import { isInternalHref, normalizeBlockquoteTable, parseArtifactRef, splitMermai
 // прежние имена модуля для потребителей и тестов.
 export { normalizeBlockquoteTable, splitMermaidSegments }
 export { linkifyWorkspacePaths } from '@temporality/ui-core'
-import { MarkdownBody, type MarkdownBodySlots, type MarkdownTextProps } from '@temporality/ui-core/document/markdown'
+import { MarkdownBody, MarkdownTable, type MarkdownBodySlots, type MarkdownTextProps } from '@temporality/ui-core/document/markdown'
 import { pathFromFilesUrl } from '@temporality/ui-core'
 import { IN_APP_STORAGE_PATH, resolveImageSource, useResolvedImage } from './imageResolution'
 import { workspaceFileExists, type FileExistence } from './fileExistence'
@@ -145,6 +145,9 @@ const MarkdownSegment = memo(function MarkdownSegment({ content, onFile, project
         return <a href={href} target="_blank" rel="noopener noreferrer" {...rest}>{children}</a>
       },
       img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} project={project} />,
+      // Широкие таблицы листаются внутри общей обёртки (artifact-table-wrap),
+      // а не выпирают из тела (общий MarkdownTable, эталон — веб).
+      table: ({ node: _node, ...props }) => <MarkdownTable {...props} />,
     }}
   >{content}</ReactMarkdown>
 })

@@ -61,6 +61,13 @@ describe('Markdown', () => {
     expect(html).toContain('<strong>passed</strong>')
   })
 
+  it('scrolls wide tables inside the shared wrap instead of spilling out', () => {
+    const html = renderToStaticMarkup(<Markdown content={'| Check | Result |\n| --- | --- |\n| build | passed |'} />)
+    // Общая обёртка (MarkdownTable, ui-core) — таблица внутри, не наруже.
+    expect(html).toContain('class="artifact-table-wrap"')
+    expect(html.indexOf('artifact-table-wrap')).toBeLessThan(html.indexOf('<table>'))
+  })
+
   // The ref-ui-ux-guidelines-web-p1 defect: a blockquote line glued to the
   // table header folded the whole table into one giant quote. The renderer
   // normalizes the missing blank line so the table renders as a table.

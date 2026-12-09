@@ -5,8 +5,22 @@
  * клиента свой (web — react-markdown) и инжектируется слотами Text/Mermaid.
  */
 
-import type { ComponentType, ReactNode, RefObject } from "react";
+import type { ComponentType, HTMLAttributes, ReactNode, RefObject } from "react";
 import { normalizeBlockquoteTable, splitMermaidSegments } from "./segments";
+
+/** Таблица markdown в прокручиваемой обёртке (`artifact-table-wrap`): широкая
+ *  таблица листается внутри блока, а не растягивает вёрстку и не выпирает
+ *  поверх соседних колонок (outline, рейлы). Обёртку подставляют листовые
+ *  рендеры markdown (web/desktop — react-markdown components.table).
+ *  Пропсы — узкая структура (как OutlineIconProps): типы react/csstype у
+ *  пакета и приложений живут в разных копиях, широкий тип ломает слот. */
+export function MarkdownTable({ children, ...props }: { children?: ReactNode; className?: string }): ReactNode {
+  return (
+    <div className="artifact-table-wrap">
+      <table {...(props as HTMLAttributes<HTMLTableElement>)}>{children}</table>
+    </div>
+  );
+}
 
 export interface MarkdownTextProps {
   content: string;

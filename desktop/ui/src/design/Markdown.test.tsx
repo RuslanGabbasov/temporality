@@ -31,6 +31,13 @@ describe("Markdown", () => {
     expect(html).toContain("<td>1</td>");
   });
 
+  it("прокручивает широкие таблицы в общей обёртке, а не выпирает наружу", () => {
+    const html = render("| A | B |\n|---|---|\n| 1 | 2 |");
+    // Таблица — внутри скролл-обёртки (общий MarkdownTable, ui-core).
+    expect(html).toContain('class="artifact-table-wrap"');
+    expect(html.indexOf("artifact-table-wrap")).toBeLessThan(html.indexOf("<table>"));
+  });
+
   it("opens links in a new window and keeps text intact", () => {
     const html = render("См. [документацию](https://example.com/docs).");
     expect(html).toContain('href="https://example.com/docs"');

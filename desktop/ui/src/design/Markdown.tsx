@@ -7,6 +7,7 @@ import {
   isInternalHref,
   parseArtifactRef,
   MarkdownBody,
+  MarkdownTable,
   type MarkdownBodySlots,
   type MarkdownTextProps,
 } from "@temporality/ui-core";
@@ -101,6 +102,9 @@ function MarkdownSegment({ content }: MarkdownTextProps) {
           );
         },
         pre: (props) => <HighlightedPre {...omitNode(props)} />,
+        // Широкие таблицы листаются внутри общей обёртки (artifact-table-wrap),
+        // а не выпирают из тела документа поверх outline (общий MarkdownTable).
+        table: (props) => <MarkdownTable {...omitNode(props)} />,
       }}
     >
       {content}

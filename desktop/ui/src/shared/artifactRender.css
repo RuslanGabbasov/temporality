@@ -164,7 +164,10 @@ a.artifact-mention:hover { border-color: var(--color-accent); }
 /* ── Outline дерева (artifact-outline) ─────────────────────────────────────
  * Семантика — веб-эталон: рельс 200px рядом с документом (липкий),
  * свёрнутый вариант сжимается до МАЛЕНЬКОЙ кнопки-шеврона (width: auto),
- * отдавая ширину тексту. */
+ * отдавая ширину тексту. Рельс непрозрачный: любой выпирающий контент
+ * документа (широкие таблицы/код) не может «утопить» подписи пунктов
+ * (жалоба «пустые блоки без текста» — маркерный текст тонул в пролёте
+ * сквозь прозрачные кнопки). */
 .artifact-outline {
   flex: 0 0 auto;
   width: 200px;
@@ -178,6 +181,7 @@ a.artifact-mention:hover { border-color: var(--color-accent); }
   overflow-y: auto;
   border-left: 1px solid var(--color-border);
   padding: var(--space-1) 0 var(--space-2) var(--space-2);
+  background: var(--color-surface);
 }
 .artifact-outline-title {
   display: flex;
@@ -185,6 +189,8 @@ a.artifact-mention:hover { border-color: var(--color-accent); }
   gap: var(--space-1);
   width: 100%;
   text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
   background: none;
   border: none;
   border-radius: var(--radius-sm);
@@ -202,6 +208,8 @@ a.artifact-mention:hover { border-color: var(--color-accent); }
   display: block;
   width: 100%;
   text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
   background: none;
   border: none;
   border-radius: var(--radius-sm);
