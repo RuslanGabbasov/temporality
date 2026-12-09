@@ -443,15 +443,17 @@ export function DialogWorkspace({
     <div className="dialog-workspace">
       <aside className="thread-list">
         <div className="thread-list__header">
-          <span>{t("agents.dialogsAndTasks")}</span>
-          <Button size="sm" variant="secondary" onClick={onNewDialog}>
-            {t("agents.newDialog")}
-          </Button>
-          {activeCount > 0 && (
-            <Badge tone="accent" dot title={t("agents.parallelOps")}>
-              {t("agents.activeBadge", { count: activeCount })}
-            </Badge>
-          )}
+          <div className="thread-list__title">{t("agents.dialogsAndTasks")}</div>
+          <div className="thread-list__actions">
+            <Button size="sm" variant="secondary" onClick={onNewDialog}>
+              {t("agents.newDialog")}
+            </Button>
+            {activeCount > 0 && (
+              <Badge tone="accent" dot title={t("agents.parallelOps")}>
+                {t("agents.activeBadge", { count: activeCount })}
+              </Badge>
+            )}
+          </div>
         </div>
         <div className="thread-list__filter">
           {(
