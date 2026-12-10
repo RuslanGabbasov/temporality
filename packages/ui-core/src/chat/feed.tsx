@@ -33,9 +33,13 @@ export function ChatEventFeed({ nodes, elapsed, onCancelTool, toolLabels }: Chat
   };
   for (const node of nodes) {
     if (node.type === "activity") {
-      plain.push(...node.items.map((item) => ({ text: item.text, time: stepTime(elapsed, item.id) })));
+      plain.push(
+        ...node.items
+          .map((item) => ({ text: item.text, time: stepTime(elapsed, item.id) }))
+          .filter((line) => line.text.trim() !== ""),
+      );
     } else if (node.type === "delegation") {
-      plain.push(...node.item.lines.map((line) => ({ text: line.text })));
+      plain.push(...node.item.lines.map((line) => ({ text: line.text })).filter((line) => line.text.trim() !== ""));
     } else if (node.type === "tool") {
       flushPlain();
       rows.push(<ChatToolRow key={node.item.id} item={node.item} labels={toolLabels} onCancel={onCancelTool} />);
