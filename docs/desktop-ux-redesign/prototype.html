@@ -1,0 +1,947 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Workspace — прототип композиции</title>
+<style>
+  :root{
+    --page:#e8e8e4;
+    --bg:#fafaf8;
+    --surface:#ffffff;
+    --text:#22242a;
+    --text-soft:#5c6067;
+    --muted:#8b8f96;
+    --line:#e9e8e3;
+    --line-strong:#dcdad3;
+    --accent:#5457d2;
+    --accent-soft:#eeeefc;
+    --green:#2e9e63;
+    --green-soft:#e7f5ec;
+    --amber:#b97d1a;
+    --amber-soft:#faf1dd;
+    --red:#cf4a4a;
+    --red-soft:#fbeaea;
+    --code-bg:#f6f6f3;
+    --read-width:720px;
+    --sans:-apple-system,"SF Pro Text","Segoe UI",Roboto,Inter,system-ui,sans-serif;
+    --mono:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  .ic{width:15px;height:15px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .ic.sm{width:12.5px;height:12.5px}
+  .ic.lg{width:18px;height:18px}
+  body{
+    margin:0;font-family:var(--sans);color:var(--text);background:var(--page);
+    display:flex;flex-direction:column;font-size:14px;line-height:1.5;
+  }
+
+  /* ===== Панель прототипа (не часть продукта) ===== */
+  .proto-bar{
+    display:flex;align-items:center;gap:18px;flex-wrap:wrap;
+    padding:10px 18px;background:#2c2e33;color:#d9dade;font-size:12.5px;
+  }
+  .proto-bar b{color:#fff;font-weight:600}
+  .proto-group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .proto-group .label{color:#9a9da4;margin-right:2px}
+  .proto-btn{
+    border:1px solid #4a4d54;background:#35383e;color:#c9ccd2;border-radius:7px;
+    padding:4px 10px;font-size:12px;cursor:pointer;font-family:inherit;
+  }
+  .proto-btn:hover{background:#41454c}
+  .proto-btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
+
+  .frame{flex:1;overflow:auto;padding:16px;display:flex;justify-content:center}
+  .app{
+    width:min(var(--frame-w,1440px),100%);height:100%;min-height:620px;
+    background:var(--bg);border:1px solid var(--line-strong);border-radius:12px;
+    overflow:hidden;display:grid;grid-template-columns:272px minmax(0,1fr);
+    box-shadow:0 10px 32px rgba(30,30,20,.10);
+  }
+  .app.with-context{grid-template-columns:272px minmax(0,1fr) 322px}
+
+  /* ===== Левая панель диалогов ===== */
+  .sidebar{
+    border-right:1px solid var(--line);background:var(--surface);
+    display:flex;flex-direction:column;min-height:0;
+  }
+  .sidebar-head{padding:14px 14px 10px;display:flex;align-items:center;justify-content:space-between}
+  .sidebar-head h2{margin:0;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--text-soft)}
+  .new-btn{
+    display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line-strong);
+    background:var(--surface);border-radius:8px;padding:5px 10px;font-size:12.5px;
+    cursor:pointer;color:var(--text);font-family:inherit;
+  }
+  .new-btn:hover{background:var(--bg)}
+  .search{margin:0 14px 10px;position:relative}
+  .search input{
+    width:100%;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);
+    padding:6px 10px 6px 28px;font-size:12.5px;color:var(--text);outline:none;font-family:inherit;
+  }
+  .search svg{position:absolute;left:9px;top:7px;opacity:.45}
+  .conv-list{overflow-y:auto;flex:1;min-height:0;padding:0 8px 12px}
+  .conv-item{
+    padding:9px 10px;border-radius:9px;cursor:pointer;position:relative;
+  }
+  .conv-item:hover{background:var(--bg)}
+  .conv-item.active{background:var(--accent-soft)}
+  .conv-item .row1{display:flex;align-items:center;gap:7px}
+  .conv-item .title{font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+  .conv-item .time{font-size:11px;color:var(--muted);flex-shrink:0}
+  .conv-item .snippet{
+    font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .conv-item .task-link{
+    font-size:11px;color:var(--accent);margin-top:3px;display:inline-flex;align-items:center;gap:5px;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+  .dot.running{background:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
+  .dot.waiting{background:var(--amber);box-shadow:0 0 0 3px var(--amber-soft)}
+  .dot.idle{background:transparent}
+
+  /* ===== Центральная область ===== */
+  .main{display:flex;flex-direction:column;min-width:0;min-height:0}
+  .conv-header{
+    display:flex;align-items:center;gap:12px;padding:12px 22px;border-bottom:1px solid var(--line);
+    background:var(--surface);
+  }
+  .conv-title{font-size:14.5px;font-weight:600}
+  .agent-chip{
+    display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-soft);
+    background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:3px 10px;
+  }
+  .agent-chip .avatar{
+    width:16px;height:16px;border-radius:50%;background:var(--accent);color:#fff;
+    font-size:9.5px;display:inline-flex;align-items:center;justify-content:center;font-weight:700;
+  }
+  .status-chip{
+    display:inline-flex;align-items:center;gap:6px;font-size:12px;border-radius:999px;
+    padding:3px 10px;background:var(--bg);border:1px solid var(--line);color:var(--text-soft);
+  }
+  .status-chip.running{background:var(--green-soft);border-color:#cfe9d9;color:#1f7a4b}
+  .status-chip.waiting{background:var(--amber-soft);border-color:#eddcb6;color:#8f6212}
+  .pulse{width:6px;height:6px;border-radius:50%;background:currentColor;animation:pulse 1.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+  .header-spacer{flex:1}
+  .icon-btn{
+    border:1px solid transparent;background:transparent;border-radius:8px;padding:5px 8px;
+    cursor:pointer;color:var(--text-soft);font-size:12.5px;font-family:inherit;display:inline-flex;
+    align-items:center;gap:6px;
+  }
+  .icon-btn:hover{background:var(--bg);border-color:var(--line)}
+
+  /* ===== Лента ===== */
+  .timeline{flex:1;overflow-y:auto;min-height:0;padding:26px 0 12px}
+  .scene{display:none;max-width:calc(var(--read-width) + 220px);margin:0 auto;padding:0 28px}
+  .scene.active{display:block}
+
+  .msg-user{display:flex;flex-direction:column;align-items:flex-end;margin:22px 0}
+  .msg-user .bubble{
+    background:#eef0f3;border-radius:16px 16px 4px 16px;padding:10px 15px;max-width:78%;
+    font-size:14px;line-height:1.55;
+  }
+  .msg-user .meta{font-size:11px;color:var(--muted);margin-top:5px;display:flex;gap:2px;align-items:center}
+  .msg-user .meta button{
+    border:none;background:none;padding:3px;cursor:pointer;color:var(--muted);
+    display:inline-flex;border-radius:6px;
+  }
+  .msg-user .meta button:hover{color:var(--text);background:var(--bg)}
+
+  .msg-agent{margin:26px 0;position:relative}
+  .answer{max-width:var(--read-width);font-size:15px;line-height:1.68}
+  .answer p{margin:0 0 12px}
+  .answer h3{font-size:16px;margin:22px 0 10px;font-weight:650}
+  .answer ul,.answer ol{margin:0 0 12px;padding-left:22px}
+  .answer li{margin:4px 0}
+  .answer blockquote{
+    margin:14px 0;padding:2px 0 2px 14px;border-left:2px solid var(--line-strong);
+    color:var(--text-soft);
+  }
+  .answer code{font-family:var(--mono);font-size:12.8px;background:var(--code-bg);border-radius:5px;padding:1.5px 5px}
+  .answer a{color:var(--accent);text-decoration:none}
+  .answer a:hover{text-decoration:underline}
+  .answer table{border-collapse:collapse;margin:14px 0;font-size:13.5px;width:100%}
+  .answer th,.answer td{border:1px solid var(--line-strong);padding:7px 11px;text-align:left}
+  .answer th{background:var(--bg);font-weight:600}
+
+  .code-block{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:14px 0;background:var(--code-bg)}
+  .code-head{
+    display:flex;align-items:center;justify-content:space-between;padding:6px 12px;
+    border-bottom:1px solid var(--line);font-size:11.5px;color:var(--muted);background:var(--surface);
+  }
+  .code-head button{
+    border:none;background:transparent;color:var(--muted);cursor:pointer;font-family:inherit;
+    display:inline-flex;padding:3px;border-radius:6px;
+  }
+  .code-head button:hover{color:var(--accent);background:var(--bg)}
+  .code-block pre{margin:0;padding:12px 14px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;line-height:1.6}
+  .tok-key{color:#8250df}.tok-str{color:#0a7d40}.tok-com{color:#9a9a92}.tok-num{color:#c24b3c}
+
+  .msg-actions{
+    display:flex;gap:4px;margin-top:8px;opacity:0;transition:opacity .12s;
+  }
+  .msg-agent:hover .msg-actions,.msg-user:hover .msg-actions{opacity:1}
+  .msg-actions button{
+    width:27px;height:27px;border:1px solid transparent;background:transparent;border-radius:7px;
+    padding:0;display:inline-flex;align-items:center;justify-content:center;
+    color:var(--muted);cursor:pointer;
+  }
+  .msg-actions button:hover{border-color:var(--line-strong);color:var(--text);background:var(--surface)}
+  .msg-time{font-size:11px;color:var(--muted);margin-left:6px}
+
+  .artifact-card{
+    border:1px solid var(--line-strong);border-radius:11px;padding:13px 15px;margin:16px 0;
+    max-width:var(--read-width);background:var(--surface);display:flex;gap:12px;align-items:flex-start;
+    cursor:pointer;
+  }
+  .artifact-card:hover{border-color:var(--accent)}
+  .artifact-card .doc-ico{
+    width:34px;height:34px;border-radius:8px;background:var(--accent-soft);color:var(--accent);
+    display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:15px;
+  }
+  .artifact-card .a-title{font-size:13.5px;font-weight:600}
+  .artifact-card .a-sub{font-size:12px;color:var(--muted);margin-top:2px}
+  .artifact-card .a-open{margin-left:auto;font-size:12px;color:var(--accent);align-self:center}
+
+  /* ===== Группа активности ===== */
+  .activity{
+    margin:20px 0;max-width:var(--read-width);border-left:2px solid var(--line-strong);
+    padding:2px 0 2px 18px;
+  }
+  .activity.running{border-left-color:var(--green)}
+  .activity-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .activity-head .t{font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .activity-head .dur{font-size:11.5px;color:var(--muted)}
+  .activity-head .spacer{flex:1}
+  .stop-btn{
+    border:1px solid var(--line-strong);background:var(--surface);color:var(--text-soft);
+    font-size:11.5px;border-radius:7px;padding:3px 9px;cursor:pointer;font-family:inherit;
+    display:inline-flex;align-items:center;gap:5px;
+  }
+  .stop-btn:hover{border-color:var(--red);color:var(--red)}
+  .steps{list-style:none;margin:0;padding:0;font-size:13.5px;color:var(--text-soft)}
+  .steps li{display:flex;align-items:baseline;gap:9px;padding:3.5px 0}
+  .steps .mark{width:16px;text-align:center;flex-shrink:0;font-size:12px}
+  .steps .done .mark{color:var(--green)}
+  .steps .running{color:var(--text)}
+  .steps .running .mark{color:var(--amber)}
+  .steps .pending{color:var(--muted)}
+  .steps .elapsed{margin-left:auto;font-size:11px;color:var(--muted)}
+  .spin{display:inline-block;width:9px;height:9px;border:1.6px solid var(--amber);border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite;transform:translateY(1px)}
+  @keyframes spin{to{transform:translateY(1px) rotate(360deg)}}
+
+  /* ===== Tool-блоки ===== */
+  .tool{
+    border:1px solid var(--line);border-radius:9px;margin:8px 0;background:var(--surface);overflow:hidden;
+  }
+  .tool.failed{border-color:#eecfcf}
+  .tool summary{
+    list-style:none;cursor:pointer;padding:8px 13px;display:flex;align-items:center;gap:10px;
+    font-size:13px;
+  }
+  .tool summary::-webkit-details-marker{display:none}
+  .tool summary:hover{background:var(--bg)}
+  .tool .t-ico{color:var(--muted)}
+  .tool .t-name{font-family:var(--mono);font-size:12px;color:var(--text)}
+  .tool .t-desc{color:var(--text-soft);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tool .t-state{margin-left:auto;font-size:11.5px;display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+  .tool .t-state.ok{color:var(--green)}
+  .tool .t-state.err{color:var(--red)}
+  .tool .t-state.run{color:var(--amber)}
+  .tool .t-dur{font-size:11px;color:var(--muted);width:38px;text-align:right;flex-shrink:0}
+  .tool-body{border-top:1px solid var(--line);padding:11px 13px;font-family:var(--mono);font-size:12px;line-height:1.6;color:var(--text-soft);background:var(--code-bg)}
+  .tool-body .k{color:#8250df}
+  .tool-body .err{color:var(--red)}
+  .tool-toggle{font-size:11px;color:var(--muted)}
+
+  /* ===== HITL-карточка ===== */
+  .hitl{
+    border:1px solid var(--line-strong);border-radius:12px;background:var(--surface);
+    padding:16px 18px;margin:22px 0;max-width:var(--read-width);
+  }
+  .hitl.pending{border-color:#e4d2a8}
+  .hitl .h-head{display:flex;align-items:center;gap:9px;margin-bottom:9px}
+  .hitl .h-kind{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--amber);font-weight:650}
+  .hitl.done .h-kind{color:var(--green)}
+  .hitl .h-q{font-size:14.5px;font-weight:550;margin:0 0 4px}
+  .hitl .h-ctx{font-size:12.5px;color:var(--muted);margin:0 0 12px}
+  .hitl .h-options{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+  .hitl .h-options button{
+    border:1px solid var(--line-strong);background:var(--surface);border-radius:8px;
+    padding:7px 14px;font-size:13px;cursor:pointer;color:var(--text);font-family:inherit;
+  }
+  .hitl .h-options button:hover{border-color:var(--accent);color:var(--accent)}
+  .hitl .h-options button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .hitl .h-options button.primary:hover{color:#fff;opacity:.92}
+  .hitl .h-free{display:flex;gap:8px;margin:8px 0 4px}
+  .hitl .h-free input{
+    flex:1;border:1px solid var(--line-strong);border-radius:8px;padding:7px 11px;
+    font-size:13px;font-family:inherit;outline:none;
+  }
+  .hitl .h-free input:focus{border-color:var(--accent)}
+  .hitl .h-extra{display:flex;gap:14px;margin-top:10px;font-size:12px}
+  .hitl .h-extra button{
+    border:none;background:none;color:var(--muted);cursor:pointer;font-family:inherit;padding:2px 0;
+    display:inline-flex;align-items:center;gap:5px;
+  }
+  .hitl .h-extra button:hover{color:var(--text-soft);text-decoration:underline}
+  .hitl .h-decision{
+    display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-soft);
+    background:var(--green-soft);border-radius:8px;padding:6px 12px;
+  }
+
+  /* ===== Параллельные операции ===== */
+  .operation{
+    border:1px solid var(--line);border-radius:12px;margin:18px 0;background:var(--surface);
+    overflow:hidden;
+  }
+  .operation-head{
+    display:flex;align-items:center;gap:10px;padding:11px 16px;border-bottom:1px solid var(--line);
+    background:var(--bg);
+  }
+  .operation-head .op-name{font-size:13px;font-weight:600}
+  .operation-head .op-tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 9px}
+  .operation-head .spacer{flex:1}
+  .operation-body{padding:12px 18px}
+  .operation .activity{margin:6px 0;border-left-color:var(--green)}
+  .addendum{
+    display:flex;gap:8px;align-items:center;margin:8px 0 0;font-size:12px;color:var(--muted);
+  }
+  .addendum .pill{
+    border:1px solid var(--line-strong);border-radius:999px;padding:3px 11px;color:var(--accent);
+    background:var(--accent-soft);cursor:pointer;font-family:inherit;font-size:11.5px;
+    display:inline-flex;align-items:center;gap:5px;
+  }
+  .addendum .pill:hover{border-color:var(--accent)}
+
+  /* ===== Пустое состояние ===== */
+  .empty-wrap{max-width:640px;margin:9vh auto 0;text-align:center}
+  .empty-wrap .greet{font-size:22px;font-weight:600;margin:0 0 8px}
+  .empty-wrap .sub{color:var(--muted);font-size:14px;margin:0 0 26px}
+  .suggestions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  .suggestions button{
+    border:1px solid var(--line-strong);background:var(--surface);border-radius:11px;
+    padding:10px 16px;font-size:13px;cursor:pointer;color:var(--text-soft);font-family:inherit;
+  }
+  .suggestions button:hover{border-color:var(--accent);color:var(--accent)}
+
+  /* ===== Композер ===== */
+  .composer{padding:12px 28px 18px;background:var(--bg)}
+  .composer-inner{
+    max-width:calc(var(--read-width) + 220px);margin:0 auto;border:1px solid var(--line-strong);
+    border-radius:14px;background:var(--surface);padding:10px 12px 8px;
+  }
+  .attach-row{display:flex;gap:8px;margin:0 2px 8px}
+  .attach-chip{
+    display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);
+    border-radius:8px;padding:4px 9px;font-size:11.5px;color:var(--text-soft);background:var(--bg);
+  }
+  .attach-chip .x{cursor:pointer;opacity:.55}
+  .attach-chip .x:hover{opacity:1}
+  .composer textarea{
+    width:100%;border:none;outline:none;resize:none;font-family:inherit;font-size:14px;
+    line-height:1.55;color:var(--text);min-height:44px;max-height:180px;background:transparent;
+  }
+  .composer textarea::placeholder{color:var(--muted)}
+  .composer-foot{display:flex;align-items:center;gap:8px;padding-top:6px}
+  .composer-foot .hint{font-size:11.5px;color:var(--muted);flex:1}
+  .composer-foot .hint b{color:var(--accent);font-weight:550;cursor:pointer}
+  .send-btn{
+    width:32px;height:32px;border-radius:9px;border:none;background:var(--accent);color:#fff;
+    cursor:pointer;font-size:14px;display:inline-flex;align-items:center;justify-content:center;
+  }
+  .send-btn:hover{opacity:.92}
+  .kbd{font-size:10.5px;color:var(--muted);border:1px solid var(--line-strong);border-radius:4px;padding:1px 5px}
+
+  /* ===== Правая контекстная панель ===== */
+  .context-panel{
+    border-left:1px solid var(--line);background:var(--surface);overflow-y:auto;
+    padding:18px 18px 26px;display:none;min-height:0;
+  }
+  .app.with-context .context-panel{display:block}
+  .ctx-section{margin-bottom:22px}
+  .ctx-section h3{
+    font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);
+    margin:0 0 10px;font-weight:650;
+  }
+  .ctx-row{display:flex;gap:9px;align-items:baseline;padding:5px 0;font-size:12.5px}
+  .ctx-row .k{color:var(--muted);width:92px;flex-shrink:0}
+  .ctx-row .v{color:var(--text)}
+  .plan-item{display:flex;gap:9px;align-items:baseline;padding:5px 0;font-size:12.5px}
+  .plan-item .st{flex-shrink:0;width:15px;text-align:center;font-size:11px}
+  .plan-item.done{color:var(--muted)}
+  .plan-item.done .st{color:var(--green)}
+  .plan-item.running .st{color:var(--amber)}
+  .plan-item.pending{color:var(--muted)}
+  .plan-bar{height:3px;border-radius:2px;background:var(--line);margin:10px 0 4px;overflow:hidden}
+  .plan-bar i{display:block;height:100%;width:55%;background:var(--accent)}
+  .ctx-card{
+    border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin:8px 0;font-size:12.5px;
+    cursor:pointer;
+  }
+  .ctx-card:hover{border-color:var(--line-strong);background:var(--bg)}
+  .ctx-card .t{font-weight:550;display:flex;align-items:center;gap:7px}
+  .ctx-card .s{color:var(--muted);font-size:11.5px;margin-top:2px}
+  .ctx-wait{border-color:#e4d2a8}
+  .ctx-wait .t{color:#8f6212}
+  .ctx-empty{font-size:12px;color:var(--muted);padding:6px 0}
+
+  @media (max-width:1180px){
+    .app.with-context{grid-template-columns:240px minmax(0,1fr)}
+    .app.with-context .context-panel{
+      display:block;position:absolute;right:0;top:0;bottom:0;width:320px;z-index:20;
+      box-shadow:-12px 0 28px rgba(30,30,20,.12);
+    }
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="i-copy"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></g>
+    <g id="i-md"><path d="M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M9 9h6M9 13h6M9 17h3"/></g>
+    <g id="i-task"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></g>
+    <g id="i-trace"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></g>
+    <g id="i-artifact"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></g>
+    <g id="i-file"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></g>
+    <g id="i-edit"><path d="M16.5 4.5l3 3L8 19H5v-3z"/></g>
+    <g id="i-clip"><path d="M19.5 10.5l-8 8a4 4 0 0 1-5.7-5.7l8.5-8.5a2.7 2.7 0 0 1 3.8 3.8l-8.5 8.5a1.4 1.4 0 0 1-2-2l7.8-7.8"/></g>
+    <g id="i-send"><path d="M12 20V5"/><path d="M5.5 11.5L12 5l6.5 6.5"/></g>
+    <g id="i-plus"><path d="M12 5v14M5 12h14"/></g>
+    <g id="i-clock"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.5"/></g>
+    <g id="i-info"><circle cx="12" cy="12" r="8"/><path d="M12 11v5"/><path d="M12 8h.01"/></g>
+    <g id="i-x"><path d="M6 6l12 12M18 6L6 18"/></g>
+    <g id="i-link"><path d="M9 15l6-6"/><path d="M10.5 7.5l1-1a4 4 0 1 1 5.7 5.7l-1 1"/><path d="M13.5 16.5l-1 1a4 4 0 1 1-5.7-5.7l1-1"/></g>
+    <g id="i-terminal"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/></g>
+    <g id="i-stop"><rect x="7" y="7" width="10" height="10" rx="1.5"/></g>
+    <g id="i-arrow"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></g>
+    <g id="i-panel"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></g>
+    <g id="i-more"><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none"/></g>
+  </defs>
+</svg>
+
+<div class="proto-bar">
+  <div><b>Agent Workspace</b> — прототип композиции (Этап 1)</div>
+  <div class="proto-group" id="stateSwitch">
+    <span class="label">Состояния:</span>
+    <button class="proto-btn active" data-scene="empty">Пустой диалог</button>
+    <button class="proto-btn" data-scene="chat">Обычная переписка</button>
+    <button class="proto-btn" data-scene="long">Длинный ответ</button>
+    <button class="proto-btn" data-scene="run">Активное исполнение</button>
+    <button class="proto-btn" data-scene="tool">Вызов инструмента</button>
+    <button class="proto-btn" data-scene="hitl">HITL</button>
+    <button class="proto-btn" data-scene="parallel">Параллельные операции</button>
+    <button class="proto-btn" data-scene="context">Контекстная панель</button>
+  </div>
+  <div class="proto-group" id="widthSwitch">
+    <span class="label">Ширина окна:</span>
+    <button class="proto-btn" data-w="1280">1280</button>
+    <button class="proto-btn active" data-w="1440">1440</button>
+    <button class="proto-btn" data-w="1920">1920</button>
+  </div>
+</div>
+
+<div class="frame">
+  <div class="app" id="app">
+
+    <!-- Левая панель диалогов -->
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <h2>Диалоги</h2>
+        <button class="new-btn"><svg class="ic sm"><use href="#i-plus"/></svg>Новый</button>
+      </div>
+      <div class="search">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.2-3.2"/></svg>
+        <input placeholder="Поиск по диалогам">
+      </div>
+      <div class="conv-list">
+        <div class="conv-item active">
+          <div class="row1">
+            <span class="dot running"></span>
+            <span class="title">Ошибка запуска проекта</span>
+            <span class="time">сейчас</span>
+          </div>
+          <div class="snippet">Исправляю конфигурацию и проверяю запуск…</div>
+        </div>
+        <div class="conv-item">
+          <div class="row1">
+            <span class="dot waiting"></span>
+            <span class="title">Миграция на новую БД</span>
+            <span class="time">12:31</span>
+          </div>
+          <div class="snippet">Какую стратегию переноса выбрать?</div>
+          <span class="task-link"><svg class="ic sm"><use href="#i-link"/></svg>Связано с задачей · 4 из 7</span>
+        </div>
+        <div class="conv-item">
+          <div class="row1">
+            <span class="dot idle"></span>
+            <span class="title">Ревью договора поставки</span>
+            <span class="time">11:02</span>
+          </div>
+          <div class="snippet">Готов черновик замечаний к разделу 4.</div>
+        </div>
+        <div class="conv-item">
+          <div class="row1">
+            <span class="dot idle"></span>
+            <span class="title">Еженедельный отчёт</span>
+            <span class="time">вчера</span>
+          </div>
+          <div class="snippet">Сформировал отчёт и отправил на согласование.</div>
+        </div>
+        <div class="conv-item">
+          <div class="row1">
+            <span class="dot idle"></span>
+            <span class="title">Исследование конкурентов</span>
+            <span class="time">вчера</span>
+          </div>
+          <div class="snippet">Сравнение по 6 параметрам, таблица готова.</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Центральная область -->
+    <main class="main">
+      <div class="conv-header">
+        <span class="conv-title" id="convTitle">Новый диалог</span>
+        <span class="agent-chip"><span class="avatar">A</span>Ассистент</span>
+        <span class="status-chip" id="convStatus">готов</span>
+        <span class="header-spacer"></span>
+        <button class="icon-btn" id="ctxToggle"><svg class="ic"><use href="#i-panel"/></svg>Контекст</button>
+        <button class="icon-btn" title="Меню"><svg class="ic"><use href="#i-more"/></svg></button>
+      </div>
+
+      <div class="timeline" id="timeline">
+
+        <!-- 1. Пустой диалог -->
+        <section class="scene active" data-scene="empty">
+          <div class="empty-wrap">
+            <p class="greet">С чем помочь?</p>
+            <p class="sub">Опишите задачу — агент возьмётся за работу и покажет ход выполнения.</p>
+            <div class="suggestions">
+              <button>Разобрать ошибку запуска проекта</button>
+              <button>Сделать ревью документа</button>
+              <button>Собрать отчёт за неделю</button>
+              <button>Изучить кодовую базу</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Обычная переписка -->
+        <section class="scene" data-scene="chat">
+          <div class="msg-user">
+            <div class="bubble">Разберись, пожалуйста, почему не запускается проект локально.</div>
+            <div class="meta"><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button><button title="Редактировать"><svg class="ic sm"><use href="#i-edit"/></svg></button><span>12:04</span></div>
+          </div>
+
+          <div class="msg-agent">
+            <div class="answer">
+              <p>Посмотрел структуру проекта и конфигурацию запуска. Судя по всему, причина в двух местах: устаревшая команда скрипта и отсутствующая переменная окружения.</p>
+              <p>Предлагаю такой порядок действий:</p>
+              <ul>
+                <li>обновить команду запуска в <code>package.json</code>;</li>
+                <li>добавить <code>API_URL</code> в <code>.env.local</code>;</li>
+                <li>перезапустить dev-сервер и проверить.</li>
+              </ul>
+              <p>Могу исправить сразу — скажите, если согласны. Подробный разбор ниже, если интересно <a href="#">влияние на сборку</a>.</p>
+            </div>
+            <div class="msg-actions">
+              <button title="Копировать"><svg class="ic"><use href="#i-copy"/></svg></button><button title="Скопировать Markdown"><svg class="ic"><use href="#i-md"/></svg></button><button title="Создать задачу"><svg class="ic"><use href="#i-task"/></svg></button><button title="Открыть трассу"><svg class="ic"><use href="#i-trace"/></svg></button>
+            </div>
+            <div class="msg-time" style="margin-left:2px">12:05</div>
+          </div>
+
+          <div class="msg-user">
+            <div class="bubble">Да, исправляй.</div>
+            <div class="meta"><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button><button title="Редактировать"><svg class="ic sm"><use href="#i-edit"/></svg></button><span>12:06</span></div>
+          </div>
+        </section>
+
+        <!-- 3. Длинный ответ -->
+        <section class="scene" data-scene="long">
+          <div class="msg-user">
+            <div class="bubble">Сравни варианты переноса состояния на сервер и предложи архитектуру.</div>
+            <div class="meta"><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button><button title="Редактировать"><svg class="ic sm"><use href="#i-edit"/></svg></button><span>11:20</span></div>
+          </div>
+
+          <div class="msg-agent">
+            <div class="answer">
+              <h3>Краткий вывод</h3>
+              <p>Для текущего масштаба достаточно нормализованного хранилища сообщений с курсорной дозагрузкой. Полный переход на серверный транскрипт не требуется — но протокол стоит подготовить заранее.</p>
+
+              <h3>Варианты</h3>
+              <table>
+                <thead><tr><th>Подход</th><th>Плюсы</th><th>Ограничения</th></tr></thead>
+                <tbody>
+                  <tr><td>Курсорная история</td><td>Просто, догон после офлайна</td><td>Нужен merge при конфликтах</td></tr>
+                  <tr><td>Серверный транскрипт</td><td>Единый источник</td><td>Дорогая миграция</td></tr>
+                  <tr><td>Гибрид</td><td>Плавный переход</td><td>Два формата какое-то время</td></tr>
+                </tbody>
+              </table>
+
+              <blockquote>Важно: долговременный журнал остаётся авторитетным. Потоковая передача — только для оперативного отображения.</blockquote>
+
+              <h3>Контракт дозагрузки</h3>
+              <div class="code-block">
+                <div class="code-head"><span>http</span><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button></div>
+                <pre><span class="tok-com"># догон событий после переподключения</span>
+<span class="tok-key">GET</span> /v1/conversations/<span class="tok-str">{id}</span>/messages?after_sequence=<span class="tok-num">128</span>
+
+<span class="tok-com">// ответ</span>
+{ <span class="tok-key">"messages"</span>: [...], <span class="tok-key">"last_sequence"</span>: <span class="tok-num">143</span> }</pre>
+              </div>
+
+              <p>Дальше предлагаю зафиксировать контракт событий и перейти к прототипу композиции. Если что-то из этого кажется избыточным — уберу на этапе обсуждения.</p>
+            </div>
+            <div class="msg-actions">
+              <button title="Копировать"><svg class="ic"><use href="#i-copy"/></svg></button><button title="Скопировать Markdown"><svg class="ic"><use href="#i-md"/></svg></button><button title="Создать задачу"><svg class="ic"><use href="#i-task"/></svg></button><button title="Открыть трассу"><svg class="ic"><use href="#i-trace"/></svg></button>
+            </div>
+            <div class="msg-time" style="margin-left:2px">11:23</div>
+          </div>
+        </section>
+
+        <!-- 4. Активное исполнение -->
+        <section class="scene" data-scene="run">
+          <div class="msg-user">
+            <div class="bubble">Проверь конфигурацию проекта и исправь ошибку запуска.</div>
+            <div class="meta"><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button><span>12:38</span></div>
+          </div>
+
+          <div class="msg-agent">
+            <div class="answer"><p>Изучаю структуру проекта и ищу причину ошибки.</p></div>
+          </div>
+
+          <div class="activity running">
+            <div class="activity-head">
+              <span class="t">Выполнение</span>
+              <span class="dur">идёт 42 сек</span>
+              <span class="spacer"></span>
+              <button class="stop-btn"><svg class="ic sm"><use href="#i-stop"/></svg>Остановить</button>
+            </div>
+            <ul class="steps">
+              <li class="done"><span class="mark">✓</span><span>Прочитал <code>package.json</code></span><span class="elapsed">0.3с</span></li>
+              <li class="done"><span class="mark">✓</span><span>Проверил конфигурацию</span><span class="elapsed">2.1с</span></li>
+              <li class="done"><span class="mark">✓</span><span>Нашёл причину ошибки</span><span class="elapsed">5.8с</span></li>
+              <li class="running"><span class="mark"><span class="spin"></span></span><span>Исправляю конфигурацию</span><span class="elapsed">18с</span></li>
+              <li class="pending"><span class="mark">○</span><span>Проверка результата</span></li>
+            </ul>
+            <div class="addendum">
+              <span>Новое сообщение не прервёт работу:</span>
+              <button class="pill"><svg class="ic sm"><use href="#i-plus"/></svg>Добавить к текущей задаче</button>
+            </div>
+          </div>
+
+          <div class="msg-agent">
+            <div class="answer"><p style="color:var(--muted);font-size:13.5px">Ответ появится здесь по мере генерации…</p></div>
+          </div>
+        </section>
+
+        <!-- 5. Вызов инструмента -->
+        <section class="scene" data-scene="tool">
+          <div class="msg-user">
+            <div class="bubble">Исправь ошибку запуска и проверь, что сервис поднимается.</div>
+            <div class="meta"><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button><span>12:40</span></div>
+          </div>
+
+          <div class="activity running">
+            <div class="activity-head">
+              <span class="t">Выполнение</span>
+              <span class="dur">идёт 1 мин 12 с</span>
+              <span class="spacer"></span>
+              <button class="stop-btn"><svg class="ic sm"><use href="#i-stop"/></svg>Остановить</button>
+            </div>
+
+            <details class="tool">
+              <summary>
+                <svg class="ic t-ico"><use href="#i-file"/></svg>
+                <span class="t-name">read_file</span>
+                <span class="t-desc">package.json, config/startup.yaml</span>
+                <span class="t-state ok">✓ готово</span>
+                <span class="t-dur">0.3с</span>
+              </summary>
+              <div class="tool-body"><span class="k">path:</span> config/startup.yaml<br><span class="k">result:</span> 21 строка</div>
+            </details>
+
+            <details class="tool" open>
+              <summary>
+                <svg class="ic t-ico"><use href="#i-edit"/></svg>
+                <span class="t-name">edit_file</span>
+                <span class="t-desc">Исправляет команду запуска в package.json</span>
+                <span class="t-state ok">✓ готово</span>
+                <span class="t-dur">1.2с</span>
+              </summary>
+              <div class="tool-body">
+                <span class="k">file:</span> package.json<br>
+                <span class="k">change:</span> "start": "node dist/main.js" → "start": "node dist/server.js"<br>
+                <span class="k">result:</span> 1 изменение применено
+              </div>
+            </details>
+
+            <details class="tool failed">
+              <summary>
+                <svg class="ic t-ico"><use href="#i-terminal"/></svg>
+                <span class="t-name">run_command</span>
+                <span class="t-desc">npm run start — сервис не поднялся</span>
+                <span class="t-state err">✕ ошибка</span>
+                <span class="t-dur">30с</span>
+              </summary>
+              <div class="tool-body">
+                <span class="k">command:</span> npm run start<br>
+                <span class="k">exit_code:</span> <span class="err">1</span><br>
+                <span class="err">Error: API_URL is not defined in .env.local</span>
+              </div>
+            </details>
+
+            <details class="tool">
+              <summary>
+                <svg class="ic t-ico"><use href="#i-edit"/></svg>
+                <span class="t-name">edit_file</span>
+                <span class="t-desc">Добавляет API_URL в .env.local</span>
+                <span class="t-state run"><span class="spin"></span> выполняется</span>
+                <span class="t-dur">12с</span>
+              </summary>
+              <div class="tool-body"><span class="k">file:</span> .env.local<br><span class="k">change:</span> + API_URL=http://localhost:8080</div>
+            </details>
+          </div>
+        </section>
+
+        <!-- 6. HITL -->
+        <section class="scene" data-scene="hitl">
+          <div class="msg-user">
+            <div class="bubble">Подготовь миграцию на новую схему данных и запусти её на staging.</div>
+            <div class="meta"><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button><span>12:28</span></div>
+          </div>
+
+          <div class="activity">
+            <div class="activity-head"><span class="t">Выполнение</span><span class="dur">4 шага · 38 сек</span></div>
+            <ul class="steps">
+              <li class="done"><span class="mark">✓</span><span>Подготовил миграцию</span><span class="elapsed">12с</span></li>
+              <li class="done"><span class="mark">✓</span><span>Проверил обратимость</span><span class="elapsed">26с</span></li>
+            </ul>
+          </div>
+
+          <div class="hitl pending">
+            <div class="h-head"><span class="h-kind">Вопрос агента · нужен ответ</span></div>
+            <p class="h-q">Запустить миграцию на staging? Данные пользователей будут изменены.</p>
+            <p class="h-ctx">Затронуты таблицы: users, sessions. Обратимый откат доступен в течение 24 часов.</p>
+            <div class="h-options">
+              <button class="primary">Запустить</button>
+              <button>Сначала покажи план</button>
+              <button>Отменить миграцию</button>
+            </div>
+            <div class="h-free">
+              <input placeholder="Ответить текстом…">
+            </div>
+            <div class="h-extra">
+              <button><svg class="ic sm"><use href="#i-clock"/></svg>Отложить решение</button>
+              <button><svg class="ic sm"><use href="#i-info"/></svg>Риски и последствия</button>
+              <button><svg class="ic sm"><use href="#i-x"/></svg>Отменить вопрос</button>
+            </div>
+          </div>
+
+          <div class="hitl done">
+            <div class="h-head"><span class="h-kind">Решение принято</span></div>
+            <p class="h-q">Передать ли задачу ревьюеру перед отправкой?</p>
+            <div class="h-decision">✓ Согласовано · вы, 12:31 · «да, отправь Дмитрию»</div>
+          </div>
+        </section>
+
+        <!-- 7. Параллельные операции -->
+        <section class="scene" data-scene="parallel">
+          <div class="msg-user">
+            <div class="bubble">Исправь ошибку запуска и параллельно собери сводку изменений за неделю.</div>
+            <div class="meta"><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button><span>12:40</span></div>
+          </div>
+
+          <div class="operation">
+            <div class="operation-head">
+              <span class="op-name">Операция 1 · Исправление запуска</span>
+              <span class="op-tag">выполняется</span>
+              <span class="spacer"></span>
+              <button class="stop-btn"><svg class="ic sm"><use href="#i-stop"/></svg>Остановить</button>
+            </div>
+            <div class="operation-body">
+              <div class="activity">
+                <ul class="steps">
+                  <li class="done"><span class="mark">✓</span><span>Нашёл причину ошибки</span><span class="elapsed">5.8с</span></li>
+                  <li class="running"><span class="mark"><span class="spin"></span></span><span>Исправляю конфигурацию</span><span class="elapsed">18с</span></li>
+                  <li class="pending"><span class="mark">○</span><span>Проверка результата</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="operation">
+            <div class="operation-head">
+              <span class="op-name">Операция 2 · Сводка изменений</span>
+              <span class="op-tag">выполняется</span>
+              <span class="spacer"></span>
+              <button class="stop-btn"><svg class="ic sm"><use href="#i-stop"/></svg>Остановить</button>
+            </div>
+            <div class="operation-body">
+              <div class="activity">
+                <ul class="steps">
+                  <li class="done"><span class="mark">✓</span><span>Собрал изменения из git</span><span class="elapsed">4.2с</span></li>
+                  <li class="running"><span class="mark"><span class="spin"></span></span><span>Группирую по темам</span><span class="elapsed">9с</span></li>
+                </ul>
+              </div>
+              <div class="msg-agent" style="margin:12px 0 2px">
+                <div class="answer" style="font-size:13.5px"><p>Промежуточный итог: 37 коммитов, основные темы — платежи и онбординг.</p></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="msg-user">
+            <div class="bubble">Кстати, не забудь про документацию.</div>
+            <div class="meta"><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button><span>12:42</span></div>
+            <div class="addendum" style="justify-content:flex-end">
+              <button class="pill"><svg class="ic sm"><use href="#i-plus"/></svg>Добавить к текущей задаче</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. Контекстная панель -->
+        <section class="scene" data-scene="context">
+          <div class="msg-user">
+            <div class="bubble">Подготовь черновик отчёта по миграции за декабрь.</div>
+            <div class="meta"><button title="Копировать"><svg class="ic sm"><use href="#i-copy"/></svg></button><span>10:14</span></div>
+          </div>
+
+          <div class="msg-agent">
+            <div class="answer">
+              <p>Готово. Собрал отчёт по итогам миграции: динамика, инциденты и рекомендации на следующий цикл.</p>
+            </div>
+            <div class="artifact-card">
+              <div class="doc-ico"><svg class="ic lg"><use href="#i-artifact"/></svg></div>
+              <div>
+                <div class="a-title">Отчёт по миграции — декабрь</div>
+                <div class="a-sub">Документ · версия 2 · правится</div>
+              </div>
+              <div class="a-open"><svg class="ic"><use href="#i-arrow"/></svg></div>
+            </div>
+            <div class="msg-actions">
+              <button title="Копировать"><svg class="ic"><use href="#i-copy"/></svg></button><button title="Скопировать Markdown"><svg class="ic"><use href="#i-md"/></svg></button><button title="Открыть артефакт"><svg class="ic"><use href="#i-artifact"/></svg></button>
+            </div>
+          </div>
+
+          <div class="activity">
+            <div class="activity-head"><span class="t">Выполнение</span><span class="dur">6 шагов · 2 мин</span></div>
+            <ul class="steps">
+              <li class="done"><span class="mark">✓</span><span>Собрал данные миграции</span></li>
+              <li class="done"><span class="mark">✓</span><span>Сформировал черновик отчёта</span></li>
+            </ul>
+          </div>
+        </section>
+
+      </div>
+
+      <!-- Композер -->
+      <div class="composer">
+        <div class="composer-inner">
+          <div class="attach-row">
+            <span class="attach-chip"><svg class="ic sm"><use href="#i-file"/></svg>startup.yaml <svg class="ic sm x"><use href="#i-x"/></svg></span>
+            <span class="attach-chip"><svg class="ic sm"><use href="#i-file"/></svg>error.log <svg class="ic sm x"><use href="#i-x"/></svg></span>
+          </div>
+          <textarea placeholder="Сообщение агенту…  @ — упоминание"></textarea>
+          <div class="composer-foot">
+            <button class="icon-btn" title="Прикрепить файлы"><svg class="ic"><use href="#i-clip"/></svg></button>
+            <span class="hint">Enter — отправить, Shift+Enter — новая строка · <b>черновик сохранён</b></span>
+            <span class="kbd">⌘↵</span>
+            <button class="send-btn"><svg class="ic"><use href="#i-send"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Правая контекстная панель -->
+    <aside class="context-panel">
+      <div class="ctx-section">
+        <h3>Работа</h3>
+        <div class="ctx-row"><span class="k">Задача</span><span class="v">Отчёт по миграции — декабрь</span></div>
+        <div class="ctx-row"><span class="k">Статус</span><span class="v">в работе</span></div>
+        <div class="ctx-row"><span class="k">Результат</span><span class="v">Документ с выводами</span></div>
+        <div class="ctx-row"><span class="k">Срок</span><span class="v">сегодня, 18:00</span></div>
+        <div class="ctx-row"><span class="k">Владелец</span><span class="v">вы</span></div>
+      </div>
+
+      <div class="ctx-section">
+        <h3>План</h3>
+        <div class="plan-item done"><span class="st">✓</span><span>Собрать данные миграции</span></div>
+        <div class="plan-item done"><span class="st">✓</span><span>Проанализировать инциденты</span></div>
+        <div class="plan-item running"><span class="st">⟳</span><span>Сформировать выводы</span></div>
+        <div class="plan-item pending"><span class="st">○</span><span>Оформить рекомендации</span></div>
+        <div class="plan-bar"><i></i></div>
+        <div class="ctx-empty">3 из 5 шагов · делегировано 1 агенту</div>
+      </div>
+
+      <div class="ctx-section">
+        <h3>Результаты</h3>
+        <div class="ctx-card">
+          <div class="t"><svg class="ic"><use href="#i-artifact"/></svg>Отчёт по миграции — декабрь</div>
+          <div class="s">Документ · версия 2 · 1 замечание</div>
+        </div>
+        <div class="ctx-card">
+          <div class="t"><svg class="ic"><use href="#i-file"/></svg>incident-log-dec.md</div>
+          <div class="s">Файл · создан агентом</div>
+        </div>
+      </div>
+
+      <div class="ctx-section">
+        <h3>Ожидают решения</h3>
+        <div class="ctx-card ctx-wait">
+          <div class="t"><svg class="ic"><use href="#i-clock"/></svg>Согласование версии 2</div>
+          <div class="s">жду ответа 20 минут</div>
+        </div>
+      </div>
+    </aside>
+
+  </div>
+</div>
+
+<script>
+  var app = document.getElementById('app');
+  var scenes = Array.prototype.slice.call(document.querySelectorAll('.scene'));
+  var titleEl = document.getElementById('convTitle');
+  var statusEl = document.getElementById('convStatus');
+
+  var meta = {
+    empty:    {title:'Новый диалог',              status:'готов',                  cls:''},
+    chat:     {title:'Ошибка запуска проекта',    status:'готов',                  cls:''},
+    long:     {title:'Архитектура состояния',     status:'готов',                  cls:''},
+    run:      {title:'Ошибка запуска проекта',    status:'агент работает',          cls:'running'},
+    tool:     {title:'Ошибка запуска проекта',    status:'агент работает',          cls:'running'},
+    hitl:     {title:'Миграция на новую БД',      status:'ждёт вашего решения',    cls:'waiting'},
+    parallel: {title:'Исправление и сводка',      status:'2 операции выполняются', cls:'running'},
+    context:  {title:'Отчёт по миграции',         status:'готов',                  cls:''}
+  };
+
+  function setScene(name){
+    scenes.forEach(function(s){ s.classList.toggle('active', s.dataset.scene === name); });
+    var m = meta[name] || meta.empty;
+    titleEl.textContent = m.title;
+    statusEl.textContent = m.status;
+    statusEl.className = 'status-chip' + (m.cls ? ' ' + m.cls : '');
+    app.classList.toggle('with-context', name === 'context');
+    document.querySelectorAll('#stateSwitch .proto-btn').forEach(function(b){
+      b.classList.toggle('active', b.dataset.scene === name);
+    });
+    document.getElementById('timeline').scrollTop = 0;
+  }
+
+  document.getElementById('stateSwitch').addEventListener('click', function(e){
+    var b = e.target.closest('.proto-btn'); if (b) setScene(b.dataset.scene);
+  });
+  document.getElementById('widthSwitch').addEventListener('click', function(e){
+    var b = e.target.closest('.proto-btn'); if (!b) return;
+    app.style.setProperty('--frame-w', b.dataset.w + 'px');
+    document.querySelectorAll('#widthSwitch .proto-btn').forEach(function(x){
+      x.classList.toggle('active', x === b);
+    });
+  });
+  document.getElementById('ctxToggle').addEventListener('click', function(){
+    app.classList.toggle('with-context');
+  });
+</script>
+</body>
+</html>
