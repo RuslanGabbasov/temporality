@@ -1,0 +1,933 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Agent Workspace — Desktop UX Redesign — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/desktop-ux-redesing.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/desktop-ux-redesing.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/desktop-ux-redesing.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Agent Workspace — Desktop UX Redesign — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/desktop-ux-redesing.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Agent Workspace — Desktop UX Redesign — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/desktop-ux-redesing.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row active" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Agent Workspace — Desktop UX Redesign</h1>
+
+<h2 id="1-что-нужно-получить"><a class="anchor" href="#1-что-нужно-получить" aria-label="Section link">#</a>1. Что нужно получить</h2><p>Нужно переработать рабочее пространство общения с агентами в Desktop-клиенте Temporality.</p>
+<p>Результат должен ощущаться как полноценный современный продукт для ежедневной работы с AI-агентами, а не как техническая панель управления, в которой сообщения отображаются между таблицами и статусами.</p>
+<p>Главный ориентир — удобство и функциональность существующего чата в Web debugger (<code>debugger/src/Workspace.tsx</code>). Но задача не сводится к переносу Web-интерфейса или копированию его CSS.</p>
+<p>Нужно сохранить функциональность Web, использовать существующие серверные контракты и общую бизнес-логику, но создать качественную Desktop-композицию.</p>
+<p><strong>Ключевой принцип: пользователь общается с агентом, а не управляет внутренними механизмами его исполнения.</strong></p>
+<p>Агент может выполнять длительную работу, вызывать инструменты, делегировать задачи другим агентам, создавать документы и запрашивать решения. Всё это должно быть естественным продолжением диалога.</p>
+<p>Пользователь должен в любой момент понимать:</p>
+<ul>
+<li>о чём сейчас идёт разговор;</li>
+<li>что агент уже сделал;</li>
+<li>чем он занят сейчас;</li>
+<li>чего он ждёт от пользователя;</li>
+<li>какие результаты появились;</li>
+<li>что можно продолжить или запустить независимо.</li>
+</ul>
+<p>При этом интерфейс не должен превращаться в бесконечный технический лог.</p>
+<h2 id="2-сначала-разобраться-в-существующей-реализации"><a class="anchor" href="#2-сначала-разобраться-в-существующей-реализации" aria-label="Section link">#</a>2. Сначала разобраться в существующей реализации</h2><p>До разработки провести предметное сравнение двух реализаций.</p>
+<h3 id="desktop"><a class="anchor" href="#desktop" aria-label="Section link">#</a>Desktop</h3><p>Основные файлы:</p>
+<ul>
+<li><code>desktop/ui/src/features/agents/index.tsx</code></li>
+<li><code>desktop/ui/src/features/agents/DialogWorkspace.tsx</code></li>
+<li><code>desktop/ui/src/features/agents/TimelineBlocks.tsx</code></li>
+<li><code>desktop/ui/src/features/agents/streaming.ts</code></li>
+<li><code>desktop/ui/src/features/agents/agents.css</code></li>
+<li><code>desktop/ui/src/features/agents/api.ts</code></li>
+<li><code>desktop/ui/src/features/agents/AgentActivityPanel.tsx</code></li>
+<li><code>desktop/ui/src/app/AppShell.tsx</code></li>
+</ul>
+<h3 id="web"><a class="anchor" href="#web" aria-label="Section link">#</a>Web</h3><p>Основной источник поведения:</p>
+<ul>
+<li><code>debugger/src/Workspace.tsx</code></li>
+<li><code>debugger/src/AgentRuns.tsx</code></li>
+<li><code>debugger/src/HumanForm.tsx</code></li>
+<li><code>debugger/src/MentionMenu.tsx</code></li>
+<li><code>debugger/src/Markdown.tsx</code></li>
+<li><code>packages/ui-core/src/chat/</code></li>
+<li><code>packages/ui-core/src/document/</code></li>
+</ul>
+<p>Нужно составить таблицу функционального сравнения:</p>
+<table>
+<thead>
+<tr>
+<th>Возможность</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Что необходимо сделать</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Потоковая передача ответа</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Отображение вызовов инструментов</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Делегирование</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>HITL</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Параллельные операции</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Вложения</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Восстановление диалога</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Отмена и продолжение</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Работа с артефактами</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Навигация по диалогам</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody></table>
+<p>Не ограничиваться сравнением компонентов. Проверить реальные пользовательские сценарии и источники данных.</p>
+<h3 id="важные-обнаруженные-проблемы"><a class="anchor" href="#важные-обнаруженные-проблемы" aria-label="Section link">#</a>Важные обнаруженные проблемы</h3><ol>
+<li>Desktop использует периодический опрос <code>loadDialog</code> с интервалом 5 секунд, а затем визуально проигрывает уже полученный ответ через <code>startReveal</code>. Это не настоящий streaming.</li>
+<li><code>.dialog-messages</code> ограничен <code>max-height: 50vh</code>, из-за чего значительная часть рабочего пространства пропадает.</li>
+<li>Композиция диалога ограничена двумя колонками: список потоков и область переписки. Контекстной панели фактически нет.</li>
+<li>Переписка визуально представлена простыми блоками сообщений с повторяющимися бейджами ролей.</li>
+<li>В Web уже существует более богатая модель потоков, сообщений, операций и восстановления.</li>
+<li>В <code>AgentsScreen</code> при отсутствии задач вместо рабочего пространства отображается EmptyState, из-за чего пользователь не может создать первый диалог.</li>
+</ol>
+<p>Эти проблемы нужно устранить, а не маскировать косметическими исправлениями.</p>
+<h2 id="3-целевая-композиция"><a class="anchor" href="#3-целевая-композиция" aria-label="Section link">#</a>3. Целевая композиция</h2><p>Создать полноценное рабочее пространство, которое занимает всю доступную высоту окна приложения.</p>
+<h3 id="31-общая-структура"><a class="anchor" href="#31-общая-структура" aria-label="Section link">#</a>3.1. Общая структура</h3><p>Три функциональные области:</p>
+<ol>
+<li>Список диалогов — слева.</li>
+<li>Рабочая область диалога — по центру.</li>
+<li>Контекст текущей работы — справа, по необходимости.</li>
+</ol>
+<p>Примерная композиция:</p>
+<pre><code class="language-text">┌──────────────┬─────────────────────────────────────┬──────────────────┐
+│              │                                     │                  │
+│  Диалоги     │  Заголовок диалога                  │  Контекст        │
+│              │                                     │                  │
+│  Поиск       │                                     │  Задача          │
+│              │  История общения                    │                  │
+│  + Новый     │                                     │  План            │
+│              │  Сообщения                          │                  │
+│  Диалог 1    │  Ответы                             │  Артефакты       │
+│  Диалог 2    │  Активность                         │                  │
+│  Диалог 3    │  Вызовы инструментов                │  Ожидают решения │
+│              │                                     │                  │
+│              │                                     │                  │
+│              │                                     │                  │
+│              ├─────────────────────────────────────┤                  │
+│              │  Вложения                           │                  │
+│              │  Поле ввода                         │                  │
+│              │  Действия                            │                  │
+└──────────────┴─────────────────────────────────────┴──────────────────┘
+</code></pre>
+<p>Это функциональная схема, а не требование буквально повторить ASCII-разметку.</p>
+<p>Центральная область должна получать максимум пространства. Правая панель сворачивается, а при необходимости может полностью скрываться.</p>
+<p>На узких окнах правая панель должна переходить в выдвижную или всплывающую область. Не допускать сжатия центральной переписки до неудобной ширины.</p>
+<h3 id="32-левая-панель-диалогов"><a class="anchor" href="#32-левая-панель-диалогов" aria-label="Section link">#</a>3.2. Левая панель диалогов</h3><p>Список диалогов должен быть постоянно доступен, но не перетягивать на себя внимание.</p>
+<p>Необходимые возможности:</p>
+<ul>
+<li>создание нового диалога;</li>
+<li>поиск по названию и содержимому;</li>
+<li>сортировка по последней активности;</li>
+<li>отображение агента;</li>
+<li>компактный индикатор выполняющейся работы;</li>
+<li>индикатор ожидающего ответа пользователя;</li>
+<li>контекстное меню;</li>
+<li>удаление или архивирование согласно существующим серверным возможностям;</li>
+<li>восстановление выбранного диалога после перезапуска.</li>
+</ul>
+<p>Не нужно показывать в каждой строке десяток метаданных.</p>
+<p>Основная информация:</p>
+<ul>
+<li>название;</li>
+<li>краткий фрагмент последнего сообщения;</li>
+<li>время последней активности;</li>
+<li>небольшой индикатор состояния.</li>
+</ul>
+<p>Не смешивать в одном списке обычные диалоги и задачи так, чтобы пользователь должен был постоянно выбирать фильтры.</p>
+<p>Если диалог связан с задачей, связь должна быть видна ненавязчиво.</p>
+<p><strong>Создание первого диалога обязательно должно работать при полностью пустом аккаунте.</strong></p>
+<p>Не использовать <code>tasks.length === 0</code> как условие, запрещающее монтирование рабочего пространства.</p>
+<h3 id="33-заголовок-диалога"><a class="anchor" href="#33-заголовок-диалога" aria-label="Section link">#</a>3.3. Заголовок диалога</h3><p>Заголовок должен быть компактным.</p>
+<p>Показывать:</p>
+<ul>
+<li>название диалога;</li>
+<li>имя и аватар агента, если доступны;</li>
+<li>модель — только если это полезно и не перегружает интерфейс;</li>
+<li>состояние текущей операции;</li>
+<li>доступ к контексту диалога.</li>
+</ul>
+<p>Не показывать технические идентификаторы и внутренние статусы вместо понятной пользователю информации.</p>
+<h2 id="4-визуальный-язык-переписки"><a class="anchor" href="#4-визуальный-язык-переписки" aria-label="Section link">#</a>4. Визуальный язык переписки</h2><p>Это центральная часть задания. Необходимо уделить ей особое внимание.</p>
+<p>Сейчас Desktop использует простые одинаково оформленные блоки для всех сообщений. Нужно сделать переписку визуально более естественной, читаемой и выразительной.</p>
+<h3 id="41-сообщения-пользователя"><a class="anchor" href="#41-сообщения-пользователя" aria-label="Section link">#</a>4.1. Сообщения пользователя</h3><p>Сообщения пользователя должны быть компактными и визуально отличаться от ответа агента.</p>
+<p>Предпочтительно:</p>
+<ul>
+<li>выравнивание вправо;</li>
+<li>спокойный фон;</li>
+<li>разумное ограничение ширины;</li>
+<li>отсутствие тяжёлых рамок;</li>
+<li>вложения внутри или под сообщением;</li>
+<li>время и действия доступны ненавязчиво.</li>
+</ul>
+<p>Не превращать каждое сообщение в большую цветную карточку.</p>
+<h3 id="42-ответы-агента"><a class="anchor" href="#42-ответы-агента" aria-label="Section link">#</a>4.2. Ответы агента</h3><p>Ответ агента — основной контент рабочего пространства.</p>
+<p>Не нужно помещать весь ответ в такой же пузырь, как пользовательское сообщение.</p>
+<p>Предпочтительная модель:</p>
+<ul>
+<li>текст ответа расположен на свободной поверхности;</li>
+<li>комфортная ширина чтения;</li>
+<li>полноценный Markdown;</li>
+<li>хорошая типографика;</li>
+<li>понятная иерархия заголовков;</li>
+<li>кодовые блоки с подсветкой и копированием;</li>
+<li>таблицы с корректным поведением;</li>
+<li>ссылки и ссылки на артефакты;</li>
+<li>списки и цитаты;</li>
+<li>изображения и другие вложения.</li>
+</ul>
+<p>Ответ агента должен восприниматься как хорошо оформленный документ внутри диалога, а не как запись в журнале.</p>
+<p>Не выводить постоянный бейдж «Агент» перед каждым ответом. Роль должна считываться из композиции, а дополнительная информация — появляться при необходимости.</p>
+<h3 id="43-действия-над-сообщением"><a class="anchor" href="#43-действия-над-сообщением" aria-label="Section link">#</a>4.3. Действия над сообщением</h3><p>Действия должны появляться при наведении или выборе сообщения.</p>
+<p>Минимально:</p>
+<ul>
+<li>копировать;</li>
+<li>скопировать Markdown;</li>
+<li>создать задачу из ответа;</li>
+<li>открыть связанный артефакт;</li>
+<li>повторить отправку при ошибке;</li>
+<li>перейти к запуску или трассе, если это применимо.</li>
+</ul>
+<p>Не занимать постоянное место в ленте набором кнопок под каждым сообщением.</p>
+<h3 id="44-типографика-и-плотность"><a class="anchor" href="#44-типографика-и-плотность" aria-label="Section link">#</a>4.4. Типографика и плотность</h3><p>Необходимо обеспечить:</p>
+<ul>
+<li>читаемую ширину длинных ответов;</li>
+<li>комфортный размер основного текста;</li>
+<li>достаточно свободного пространства между смысловыми блоками;</li>
+<li>отсутствие чрезмерных рамок и карточек;</li>
+<li>визуальное отличие ответа, сообщения, инструмента и запроса решения;</li>
+<li>корректную работу при длинных документах и коде.</li>
+</ul>
+<p>Избегать чрезмерно мелкого текста, особенно в технических событиях.</p>
+<h2 id="5-лента-исполнения-не-лог-а-история-работы"><a class="anchor" href="#5-лента-исполнения-не-лог-а-история-работы" aria-label="Section link">#</a>5. Лента исполнения — не лог, а история работы</h2><p>Агентский диалог включает не только переписку, но и действия агента.</p>
+<p>Нужно использовать общую модель Timeline из <code>packages/ui-core</code>, но пересмотреть визуальную композицию событий.</p>
+<h3 id="51-группировка-действий"><a class="anchor" href="#51-группировка-действий" aria-label="Section link">#</a>5.1. Группировка действий</h3><p>События одного хода должны объединяться в понятную группу активности.</p>
+<p>Например:</p>
+<pre><code class="language-text">Пользователь:
+  Проверь конфигурацию проекта и исправь ошибку запуска.
+
+Агент:
+  Изучаю структуру проекта.
+
+  Выполнение:
+    ✓ Прочитал package.json
+    ✓ Проверил конфигурацию
+    ✓ Нашёл причину ошибки
+    ⟳ Исправляю конфигурацию
+    ○ Проверка результата
+
+Агент:
+  Причина найдена. Исправил конфигурацию и проверил запуск.
+</code></pre>
+<p>Это пример содержания, а не буквального дизайна.</p>
+<p>Пользователь видит ход работы, но не обязан читать каждый технический event.</p>
+<h3 id="52-инструменты"><a class="anchor" href="#52-инструменты" aria-label="Section link">#</a>5.2. Инструменты</h3><p>Вызовы инструментов отображаются как аккуратные раскрываемые блоки.</p>
+<p>В свернутом состоянии:</p>
+<ul>
+<li>понятное название действия;</li>
+<li>короткое описание;</li>
+<li>состояние;</li>
+<li>продолжительность.</li>
+</ul>
+<p>В раскрытом:</p>
+<ul>
+<li>аргументы;</li>
+<li>результат;</li>
+<li>ошибки;</li>
+<li>диагностические подробности.</li>
+</ul>
+<p>Не показывать огромные JSON-объекты в основной ленте.</p>
+<p>Не скрывать информацию, которая нужна для понимания действий агента.</p>
+<h3 id="53-события"><a class="anchor" href="#53-события" aria-label="Section link">#</a>5.3. События</h3><p>Не показывать heartbeat, служебные события и низкоуровневые обновления как отдельные сообщения.</p>
+<p>Объединять их в группу активности или полностью скрывать, если они не несут пользовательской ценности.</p>
+<p>Важные события — ошибки, запросы разрешений, делегирование, завершение работы — должны быть видны.</p>
+<h3 id="54-текущий-ход"><a class="anchor" href="#54-текущий-ход" aria-label="Section link">#</a>5.4. Текущий ход</h3><p>Активная операция должна иметь ясное визуальное состояние.</p>
+<p>Не нужно постоянно показывать огромный спиннер.</p>
+<p>Достаточно компактного, но заметного индикатора:</p>
+<ul>
+<li>агент работает;</li>
+<li>ожидает инструмент;</li>
+<li>ожидает разрешения;</li>
+<li>ожидает ответа пользователя;</li>
+<li>завершено;</li>
+<li>ошибка.</li>
+</ul>
+<p>Важнее показывать, что именно происходит, чем просто анимировать статус.</p>
+<h2 id="6-настоящий-streaming"><a class="anchor" href="#6-настоящий-streaming" aria-label="Section link">#</a>6. Настоящий streaming</h2><p>Это обязательное архитектурное требование.</p>
+<p>Запрещено выдавать имитацию печати за потоковую передачу.</p>
+<p>Не использовать периодический опрос каждые 5 секунд как основной механизм получения сообщений во время исполнения.</p>
+<p>Не получать весь ответ целиком, а затем проигрывать его по символам через <code>startReveal</code>.</p>
+<p>Необходимо обеспечить:</p>
+<ol>
+<li>Настоящее получение частичных ответов.</li>
+<li>Отображение текста по мере генерации.</li>
+<li>Отдельное получение reasoning, если он предусмотрен контрактом и разрешён к отображению.</li>
+<li>Потоковую передачу событий инструментов.</li>
+<li>Отображение состояния Run.</li>
+<li>Корректную обработку ошибок соединения.</li>
+<li>Восстановление после переподключения.</li>
+<li>Догрузку пропущенных событий из долговременного журнала.</li>
+</ol>
+<p>Использовать тот же серверный механизм streaming, что и Web debugger, либо обоснованно расширить общий транспорт.</p>
+<p>Web-реализация должна служить источником истины по семантике событий.</p>
+<p>При этом долговременная история должна оставаться авторитетной: потоковый транспорт нужен для оперативного отображения, а не вместо персистентного журнала.</p>
+<h3 id="проверка"><a class="anchor" href="#проверка" aria-label="Section link">#</a>Проверка</h3><p>При тестировании ответ должен появляться до завершения генерации на сервере.</p>
+<p>Необходимо отдельно проверить:</p>
+<ul>
+<li>медленную генерацию;</li>
+<li>быстрое завершение;</li>
+<li>большой ответ;</li>
+<li>потерю соединения;</li>
+<li>повторное подключение;</li>
+<li>переключение между диалогами;</li>
+<li>несколько одновременно выполняющихся операций.</li>
+</ul>
+<h2 id="7-взаимодействие-во-время-активной-работы"><a class="anchor" href="#7-взаимодействие-во-время-активной-работы" aria-label="Section link">#</a>7. Взаимодействие во время активной работы</h2><p>Не блокировать композер во время выполнения Run.</p>
+<p>Важное требование: <strong>обычное новое сообщение не должно автоматически превращаться в дополнение к уже выполняющейся задаче.</strong></p>
+<p>Пользователь должен иметь возможность:</p>
+<ul>
+<li>продолжить обычный диалог;</li>
+<li>задать независимый короткий вопрос;</li>
+<li>начать другую работу;</li>
+<li>отправить уточнение к текущей задаче, если он явно этого хочет.</li>
+</ul>
+<p>По умолчанию новое сообщение создаёт независимый ход общения. Если требуется добавить информацию именно в выполняющуюся задачу, это должно быть отдельное осознанное действие.</p>
+<p>Необходимо сохранить ранее выбранную модель взаимодействия:</p>
+<ul>
+<li>тяжёлая работа запускается автоматически по явному поручению;</li>
+<li>обычное общение остаётся быстрым;</li>
+<li>во время активной задачи можно выполнять независимые операции.</li>
+</ul>
+<h3 id="71-несколько-операций"><a class="anchor" href="#71-несколько-операций" aria-label="Section link">#</a>7.1. Несколько операций</h3><p>Поддержать несколько одновременно выполняющихся операций в одном рабочем пространстве.</p>
+<p>Каждая операция должна иметь собственную идентичность и состояние.</p>
+<p>Не смешивать:</p>
+<ul>
+<li>текстовые ответы;</li>
+<li>события инструментов;</li>
+<li>статусы;</li>
+<li>ошибки;</li>
+<li>результаты;</li>
+<li>отмену.</li>
+</ul>
+<p>Визуально пользователь должен понимать, к какой операции относится каждый результат.</p>
+<h3 id="72-контроль-операций"><a class="anchor" href="#72-контроль-операций" aria-label="Section link">#</a>7.2. Контроль операций</h3><p>Предусмотреть:</p>
+<ul>
+<li>остановку конкретной операции;</li>
+<li>просмотр текущего состояния;</li>
+<li>переход к связанному Run;</li>
+<li>продолжение неудачной операции, если поддержано backend;</li>
+<li>восстановление после перезапуска.</li>
+</ul>
+<p>Остановка одного Run не должна останавливать остальные.</p>
+<h2 id="8-композер"><a class="anchor" href="#8-композер" aria-label="Section link">#</a>8. Композер</h2><p>Композер должен быть одним из наиболее качественно проработанных элементов интерфейса.</p>
+<h3 id="81-внешний-вид"><a class="anchor" href="#81-внешний-вид" aria-label="Section link">#</a>8.1. Внешний вид</h3><p>Расположить его внизу центральной области.</p>
+<p>Он должен быть визуально цельным, компактным и не занимать лишнее место.</p>
+<p>В обычном состоянии — одна удобная поверхность ввода, которая растёт по мере набора текста.</p>
+<p>При длинном сообщении поле должно увеличиваться до разумного предела и переходить к внутренней прокрутке.</p>
+<h3 id="82-возможности"><a class="anchor" href="#82-возможности" aria-label="Section link">#</a>8.2. Возможности</h3><p>Сохранить и довести до хорошего уровня:</p>
+<ul>
+<li>текстовый ввод;</li>
+<li>Shift+Enter для новой строки;</li>
+<li>Enter для отправки;</li>
+<li>прикрепление нескольких файлов;</li>
+<li>отображение вложений до отправки;</li>
+<li>удаление вложений;</li>
+<li>упоминания;</li>
+<li>подсказки по упоминаниям;</li>
+<li>сохранение черновика;</li>
+<li>восстановление черновика;</li>
+<li>понятное состояние отправки;</li>
+<li>отмена текущей операции.</li>
+</ul>
+<p>Не терять текст пользователя при ошибке отправки или переключении диалога.</p>
+<h3 id="83-действия"><a class="anchor" href="#83-действия" aria-label="Section link">#</a>8.3. Действия</h3><p>Кнопка отправки должна иметь понятное состояние.</p>
+<p>Во время активного Run она не должна превращаться в кнопку глобальной остановки.</p>
+<p>Остановка конкретной операции — отдельное действие, расположенное в контексте этой операции.</p>
+<p>Не перегружать композер постоянным выбором агента, модели, проекта и десятком других параметров. Эти настройки должны быть доступны в заголовке, меню или контексте диалога.</p>
+<h2 id="9-правая-контекстная-панель"><a class="anchor" href="#9-правая-контекстная-панель" aria-label="Section link">#</a>9. Правая контекстная панель</h2><p>Правая панель не должна быть обязательным набором карточек.</p>
+<p>Она появляется или открывается по необходимости.</p>
+<p>Содержимое зависит от текущего диалога.</p>
+<p>Возможные секции:</p>
+<h3 id="91-работа"><a class="anchor" href="#91-работа" aria-label="Section link">#</a>9.1. Работа</h3><ul>
+<li>связанная задача;</li>
+<li>её статус;</li>
+<li>ожидаемый результат;</li>
+<li>срок;</li>
+<li>владелец.</li>
+</ul>
+<h3 id="92-план"><a class="anchor" href="#92-план" aria-label="Section link">#</a>9.2. План</h3><ul>
+<li>текущий план;</li>
+<li>этапы;</li>
+<li>подзадачи;</li>
+<li>делегированные агенты;</li>
+<li>прогресс.</li>
+</ul>
+<h3 id="93-результаты"><a class="anchor" href="#93-результаты" aria-label="Section link">#</a>9.3. Результаты</h3><ul>
+<li>артефакты;</li>
+<li>созданные файлы;</li>
+<li>версии;</li>
+<li>согласования;</li>
+<li>замечания.</li>
+</ul>
+<h3 id="94-ожидают-решения"><a class="anchor" href="#94-ожидают-решения" aria-label="Section link">#</a>9.4. Ожидают решения</h3><ul>
+<li>вопросы агента;</li>
+<li>запросы разрешений;</li>
+<li>запросы на согласование.</li>
+</ul>
+<p>Не дублировать весь контент, уже доступный в ленте. Панель — это навигация и обзор, а не вторая копия переписки.</p>
+<p>Если данных нет, не показывать пустые секции ради симметрии.</p>
+<h2 id="10-hitl"><a class="anchor" href="#10-hitl" aria-label="Section link">#</a>10. HITL</h2><p>HITL-запросы должны быть естественной частью общения.</p>
+<p>Вопрос агента — это полноценная карточка внутри истории.</p>
+<p>Поддержать:</p>
+<ul>
+<li>обычный текстовый вопрос;</li>
+<li>вопрос с вариантами ответа;</li>
+<li>формы;</li>
+<li>подтверждение действия;</li>
+<li>отклонение;</li>
+<li>отложенное решение;</li>
+<li>запрос разрешения на инструмент;</li>
+<li>согласование артефакта.</li>
+</ul>
+<p>После ответа карточка остаётся в истории и отображает принятое решение.</p>
+<p>Не создавать отдельный технический интерфейс для каждого типа запроса.</p>
+<p>При необходимости карточка может иметь раскрываемые подробности: риск, аргументы, объект действия и последствия.</p>
+<p>Раздел Waiting for Me остаётся общим списком всех ожидающих решений. Переход из него должен открывать соответствующий диалог и прокручивать к нужной карточке.</p>
+<h2 id="11-артефакты"><a class="anchor" href="#11-артефакты" aria-label="Section link">#</a>11. Артефакты</h2><p>Артефакты должны открываться из диалога без потери контекста.</p>
+<p>Предусмотреть:</p>
+<ul>
+<li>компактный preview в ленте;</li>
+<li>открытие полноценного просмотрщика;</li>
+<li>редактирование;</li>
+<li>Outline;</li>
+<li>замечания к выделенным фрагментам;</li>
+<li>версии;</li>
+<li>сравнение изменений;</li>
+<li>согласование;</li>
+<li>возврат к исходному диалогу.</li>
+</ul>
+<p>Не открывать артефакт в неудобной маленькой модалке, если это полноценный рабочий документ.</p>
+<p>Предпочтительно использовать отдельную рабочую поверхность или режим просмотра с возможностью вернуться в диалог на то же место.</p>
+<p>Переиспользовать уже существующие компоненты и логику <code>packages/ui-core</code> и <code>desktop/ui/src/features/agents/ArtifactDocument.tsx</code>.</p>
+<p>Не переписывать уже исправленную реализацию Outline, таблиц и annotations.</p>
+<h2 id="12-локальные-инструменты-пересмотр-концепции"><a class="anchor" href="#12-локальные-инструменты-пересмотр-концепции" aria-label="Section link">#</a>12. Локальные инструменты — пересмотр концепции</h2><p>Необходимо пересмотреть набор <code>local_*</code> tools. Сейчас он избыточен и смешивает разные классы возможностей.</p>
+<p>Не требуется сохранять отдельный инструмент только потому, что для него уже написан исполнитель.</p>
+<h3 id="121-shell-основной-локальный-инструмент"><a class="anchor" href="#121-shell-основной-локальный-инструмент" aria-label="Section link">#</a>12.1. Shell — основной локальный инструмент</h3><p>Оставить единый основной инструмент выполнения команд на локальной машине пользователя.</p>
+<p>Он должен позволять агенту работать с:</p>
+<ul>
+<li>локальными файлами;</li>
+<li>установленными инструментами;</li>
+<li>Git;</li>
+<li>Docker;</li>
+<li>Docker Compose;</li>
+<li>локальными сервисами;</li>
+<li>проектами пользователя.</li>
+</ul>
+<p>При этом локальная политика и ограничения должны оставаться обязательными.</p>
+<p>Не путать унификацию интерфейса с отменой безопасности.</p>
+<p>Необходимо сохранить:</p>
+<ul>
+<li>разрешённые рабочие каталоги;</li>
+<li>ограничения доступа к файловой системе;</li>
+<li>ограничения команд;</li>
+<li>контроль сетевого доступа;</li>
+<li>таймауты;</li>
+<li>ограничения объёма результата;</li>
+<li>отмену процесса;</li>
+<li>аудит;</li>
+<li>Supervision и HITL.</li>
+</ul>
+<p>У Shell должен быть явный рабочий каталог (<code>cwd</code>) в пределах разрешённых корней.</p>
+<p>Вызовы Docker и Docker Compose должны проходить соответствующие проверки политики, даже если выполняются через Shell.</p>
+<h3 id="122-localdocker-и-localcompose"><a class="anchor" href="#122-localdocker-и-localcompose" aria-label="Section link">#</a>12.2. <code>local_docker</code> и <code>local_compose</code></h3><p>Не рекламировать их модели как самостоятельные инструменты, если они не дают принципиально новой возможности.</p>
+<p>Сейчас:</p>
+<ul>
+<li><code>local_docker</code> по сути запускает локальный Docker CLI;</li>
+<li><code>local_compose</code> запускает <code>docker compose</code>;</li>
+<li>те же действия доступны через Shell.</li>
+</ul>
+<p>Необходимо определить, какие уникальные защитные механизмы дают их отдельные исполнители.</p>
+<p>Если единственная дополнительная ценность — allowlist контейнеров или разрешённых каталогов, перенести эти ограничения в общую политику Shell.</p>
+<p>После этого убрать дублирующие инструменты из модель-видимого набора.</p>
+<p>Не удалять защитные проверки ради сокращения количества tools.</p>
+<h3 id="123-localfiles"><a class="anchor" href="#123-localfiles" aria-label="Section link">#</a>12.3. <code>local_files</code></h3><p>Отдельно оценить необходимость.</p>
+<p>Оставлять его только в том случае, если он даёт принципиально отличающуюся и более безопасную модель доступа к файлам, чем Shell.</p>
+<p>Если это просто альтернативный способ вызвать <code>read</code>, <code>write</code>, <code>list</code> или <code>delete</code>, объединить возможности с Shell и существующей файловой политикой.</p>
+<p>Не поддерживать два независимых механизма доступа к одним и тем же файлам без обоснования.</p>
+<h3 id="124-localhttp"><a class="anchor" href="#124-localhttp" aria-label="Section link">#</a>12.4. <code>local_http</code></h3><p>Убрать из основного набора инструментов.</p>
+<p>Это по сути HTTP-клиент, а не браузер.</p>
+<p>Он не даёт агенту доступа к браузерной сессии пользователя, cookies, авторизации или интерфейсу сайта.</p>
+<p>Дополнительно текущий исполнитель имеет ограничения, в том числе отсутствие поддержки HTTPS.</p>
+<p>Для обычных HTTP-запросов достаточно Shell и доступных командных утилит.</p>
+<p>Если потребуется доступ к локальному HTTP-сервису, это можно решать через Shell с соответствующими ограничениями сетевой политики.</p>
+<p>Не создавать отдельный инструмент только для того, чтобы модель могла вызвать curl другим способом.</p>
+<h3 id="125-браузер-пользователя-отдельная-возможность"><a class="anchor" href="#125-браузер-пользователя-отдельная-возможность" aria-label="Section link">#</a>12.5. Браузер пользователя — отдельная возможность</h3><p>Вместо <code>local_http</code> необходимо исследовать и реализовать встроенный браузер в Desktop-клиенте, которым может управлять агент.</p>
+<p>Это принципиально другая задача.</p>
+<p>Пользователь должен иметь возможность открыть сайт непосредственно внутри Temporality, войти в свою учётную запись и затем разрешить агенту работать с этой же браузерной сессией.</p>
+<p>Пример сценария:</p>
+<ol>
+<li>Пользователь открывает встроенный браузер.</li>
+<li>Переходит на корпоративный портал.</li>
+<li>Самостоятельно проходит авторизацию.</li>
+<li>Открывает нужную страницу.</li>
+<li>Разрешает агенту работать с этим сайтом.</li>
+<li>Агент получает доступ к DOM и визуальному состоянию страницы.</li>
+<li>Агент может переходить по страницам, заполнять формы, нажимать кнопки, читать результаты и делать скриншоты.</li>
+<li>Пользователь видит происходящее и в любой момент может вмешаться.</li>
+</ol>
+<p>Это должно работать с реальной браузерной сессией пользователя, а не с отдельным headless-браузером на сервере.</p>
+<h4 id="архитектурные-требования"><a class="anchor" href="#архитектурные-требования" aria-label="Section link">#</a>Архитектурные требования</h4><p>Браузер должен исполняться на локальной машине пользователя.</p>
+<p>Необходимо исследовать варианты реализации:</p>
+<ul>
+<li>встроенный Chromium/CEF;</li>
+<li>управляемый локальный Chromium с CDP;</li>
+<li>использование системного WebView, если он обеспечивает достаточные возможности автоматизации;</li>
+<li>другие кроссплатформенные решения, подходящие для Tauri 2.</li>
+</ul>
+<p>Выбрать решение с учётом macOS, Windows и Linux.</p>
+<p>Не выбирать технологию только потому, что она быстрее подключается к текущему серверному browser tool.</p>
+<p>Важнее обеспечить полноценную работу с пользовательской авторизованной сессией.</p>
+<h4 id="модель-взаимодействия"><a class="anchor" href="#модель-взаимодействия" aria-label="Section link">#</a>Модель взаимодействия</h4><p>Агент должен уметь:</p>
+<ul>
+<li>открыть URL;</li>
+<li>увидеть текущую страницу;</li>
+<li>получить структуру DOM;</li>
+<li>найти элементы;</li>
+<li>нажать на элемент;</li>
+<li>заполнить поле;</li>
+<li>выбрать значение;</li>
+<li>прокрутить страницу;</li>
+<li>дождаться изменения;</li>
+<li>получить текст;</li>
+<li>сделать скриншот;</li>
+<li>перейти на следующую страницу;</li>
+<li>работать с несколькими вкладками.</li>
+</ul>
+<p>Предпочитать семантическое управление DOM, а не исключительно координатные клики.</p>
+<p>Скриншоты и DOM должны быть доступны агенту как разные представления одной страницы.</p>
+<p>Пользователь должен видеть, какую вкладку и какой сайт сейчас контролирует агент.</p>
+<h4 id="безопасность-браузера"><a class="anchor" href="#безопасность-браузера" aria-label="Section link">#</a>Безопасность браузера</h4><p>Это отдельная зона безопасности.</p>
+<p>Обязательные требования:</p>
+<ul>
+<li>cookies и browser storage остаются на локальной машине;</li>
+<li>сырые cookies, токены и пароли не передаются агенту;</li>
+<li>авторизация выполняется пользователем;</li>
+<li>доступ агента к доменам выдаётся явно;</li>
+<li>разрешения можно отзывать;</li>
+<li>опасные действия могут требовать подтверждения;</li>
+<li>пользователь может остановить управление браузером;</li>
+<li>действия агента журналируются;</li>
+<li>пользователь может видеть историю действий.</li>
+</ul>
+<p>Важно: содержимое авторизованных страниц может быть передано удалённой модели для анализа. Это необходимо явно учитывать в модели согласия и политике передачи данных. Не обещать локальную обработку, если фактически содержимое уходит на сервер.</p>
+<p>Пользователь должен иметь возможность ограничить доступ агента конкретными доменами или сессиями.</p>
+<h4 id="отношение-к-существующему-browser-tool"><a class="anchor" href="#отношение-к-существующему-browser-tool" aria-label="Section link">#</a>Отношение к существующему browser tool</h4><p>Текущий headless browser на Lightpanda остаётся отдельным механизмом для публичных сайтов и автоматизированного исследования без пользовательских credentials.</p>
+<p>Не смешивать:</p>
+<ul>
+<li>изолированный серверный браузер;</li>
+<li>локальный браузер с авторизованной сессией пользователя.</li>
+</ul>
+<p>В перспективе модель может выбирать нужный режим в зависимости от задачи, но права доступа и поведение должны быть однозначными.</p>
+<h3 id="126-результат-пересмотра-local-tools"><a class="anchor" href="#126-результат-пересмотра-local-tools" aria-label="Section link">#</a>12.6. Результат пересмотра local tools</h3><p>В результате должно остаться небольшое число действительно разных возможностей:</p>
+<ol>
+<li>Локальное выполнение команд и работа со средой — Shell.</li>
+<li>Работа с пользовательским браузером — отдельный Browser capability.</li>
+<li>Серверный изолированный браузер — существующий инструмент для публичного web research.</li>
+</ol>
+<p><code>local_docker</code>, <code>local_compose</code>, <code>local_http</code> и <code>local_files</code> не должны оставаться отдельными модель-видимыми tools без доказанной уникальной ценности.</p>
+<p>Перед удалением проверить все существующие контракты, исполнители и тесты. Не ломать уже работающие сценарии.</p>
+<h2 id="13-производительность-и-поведение"><a class="anchor" href="#13-производительность-и-поведение" aria-label="Section link">#</a>13. Производительность и поведение</h2><p>Интерфейс должен оставаться отзывчивым при:</p>
+<ul>
+<li>длинных диалогах;</li>
+<li>тысячах сообщений;</li>
+<li>большом количестве событий;</li>
+<li>нескольких активных операциях;</li>
+<li>большом количестве вложений;</li>
+<li>потоковой генерации;</li>
+<li>открытии тяжёлых артефактов.</li>
+</ul>
+<p>Не перерисовывать всю историю при каждом новом токене.</p>
+<p>Использовать мемоизацию, виртуализацию при необходимости и локальное обновление только изменившихся элементов.</p>
+<p>Переход между диалогами не должен сбрасывать их состояние.</p>
+<p>Позиция прокрутки должна восстанавливаться.</p>
+<p>Автопрокрутка работает только пока пользователь находится внизу. Если он читает историю выше, новые события не должны постоянно возвращать его вниз.</p>
+<p>Показывать ненавязчивую кнопку перехода к новым сообщениям.</p>
+<h2 id="14-визуальный-стиль-и-качество"><a class="anchor" href="#14-визуальный-стиль-и-качество" aria-label="Section link">#</a>14. Визуальный стиль и качество</h2><p>Не использовать технический dashboard как визуальный образец для чата.</p>
+<p>Нужно создать спокойный, современный, качественный интерфейс с акцентом на текст, содержание и работу с результатами.</p>
+<p>Ориентиры по качеству:</p>
+<ul>
+<li>Claude Desktop;</li>
+<li>Linear;</li>
+<li>современные редакторы документов;</li>
+<li>качественные мессенджеры.</li>
+</ul>
+<p>Не копировать их интерфейсы буквально.</p>
+<p>Требования:</p>
+<ul>
+<li>аккуратная типографика;</li>
+<li>понятная иерархия;</li>
+<li>умеренное использование цвета;</li>
+<li>минимум визуального шума;</li>
+<li>плавные, но не навязчивые анимации;</li>
+<li>предсказуемые состояния элементов;</li>
+<li>отсутствие случайных рамок и карточек;</li>
+<li>удобная работа с клавиатуры;</li>
+<li>хорошая адаптация под разные размеры окна.</li>
+</ul>
+<p>Не делать интерфейс «красивым» за счёт декоративных градиентов, больших заголовков, множества бейджей и пустого пространства.</p>
+<p>Красота здесь — это хорошая композиция, читаемость и ясность происходящего.</p>
+<h2 id="15-план-реализации"><a class="anchor" href="#15-план-реализации" aria-label="Section link">#</a>15. План реализации</h2><h3 id="этап-1-исследование-и-прототип-композиции"><a class="anchor" href="#этап-1-исследование-и-прототип-композиции" aria-label="Section link">#</a>Этап 1. Исследование и прототип композиции</h3><p>До массовой разработки:</p>
+<ol>
+<li>Сравнить Web и Desktop.</li>
+<li>Зафиксировать функциональные различия.</li>
+<li>Проверить транспорт streaming.</li>
+<li>Проверить текущие контракты диалогов и операций.</li>
+<li>Подготовить визуальный прототип новой композиции.</li>
+<li>Подготовить несколько состояний одного экрана.</li>
+</ol>
+<p>Обязательные прототипы:</p>
+<ul>
+<li>пустой диалог;</li>
+<li>обычная переписка;</li>
+<li>длинный ответ агента;</li>
+<li>активное исполнение;</li>
+<li>вызов инструмента;</li>
+<li>HITL;</li>
+<li>несколько параллельных операций;</li>
+<li>открытая контекстная панель.</li>
+</ul>
+<p>Сначала согласовать композицию и визуальную модель, потом переносить в React.</p>
+<h3 id="этап-2-каркас-agent-workspace"><a class="anchor" href="#этап-2-каркас-agent-workspace" aria-label="Section link">#</a>Этап 2. Каркас Agent Workspace</h3><p>Реализовать:</p>
+<ul>
+<li>полноэкранную композицию;</li>
+<li>левую панель диалогов;</li>
+<li>центральную область;</li>
+<li>сворачиваемую контекстную панель;</li>
+<li>заголовок диалога;</li>
+<li>пустое состояние;</li>
+<li>создание первого диалога;</li>
+<li>адаптацию под разные размеры окна.</li>
+</ul>
+<h3 id="этап-3-чат-и-streaming"><a class="anchor" href="#этап-3-чат-и-streaming" aria-label="Section link">#</a>Этап 3. Чат и streaming</h3><p>Реализовать:</p>
+<ul>
+<li>настоящую потоковую передачу;</li>
+<li>сообщения пользователя и агента;</li>
+<li>полноценный Markdown;</li>
+<li>вложения;</li>
+<li>композер;</li>
+<li>действия над сообщениями;</li>
+<li>восстановление диалога;</li>
+<li>обработку ошибок;</li>
+<li>отмену;</li>
+<li>несколько независимых операций.</li>
+</ul>
+<h3 id="этап-4-timeline-и-hitl"><a class="anchor" href="#этап-4-timeline-и-hitl" aria-label="Section link">#</a>Этап 4. Timeline и HITL</h3><p>Реализовать:</p>
+<ul>
+<li>группировку событий;</li>
+<li>вызовы инструментов;</li>
+<li>результаты;</li>
+<li>делегирование;</li>
+<li>планы;</li>
+<li>вопросы;</li>
+<li>формы;</li>
+<li>запросы разрешений;</li>
+<li>историю решений.</li>
+</ul>
+<h3 id="этап-5-контекст-и-артефакты"><a class="anchor" href="#этап-5-контекст-и-артефакты" aria-label="Section link">#</a>Этап 5. Контекст и артефакты</h3><p>Подключить:</p>
+<ul>
+<li>задачу;</li>
+<li>план;</li>
+<li>результаты;</li>
+<li>артефакты;</li>
+<li>замечания;</li>
+<li>согласования;</li>
+<li>переходы между контекстом и диалогом.</li>
+</ul>
+<h3 id="этап-6-local-runtime-и-browser"><a class="anchor" href="#этап-6-local-runtime-и-browser" aria-label="Section link">#</a>Этап 6. Local Runtime и Browser</h3><p>Провести ревизию <code>local_*</code> и сократить модель-видимый набор.</p>
+<p>Обеспечить корректную работу Shell.</p>
+<p>Подготовить отдельный технический прототип локального браузера с пользовательской сессией.</p>
+<p>Не начинать полноценную реализацию браузера до выбора архитектуры и проверки на целевых платформах.</p>
+<h3 id="этап-7-полировка-и-приёмка"><a class="anchor" href="#этап-7-полировка-и-приёмка" aria-label="Section link">#</a>Этап 7. Полировка и приёмка</h3><p>Проверить интерфейс на реальных данных, сделать скриншоты и устранить визуальные дефекты.</p>
+<h2 id="16-требования-к-процессу-разработки"><a class="anchor" href="#16-требования-к-процессу-разработки" aria-label="Section link">#</a>16. Требования к процессу разработки</h2><p>Не поручать нескольким агентам одновременно «улучшить чат» без общего владельца композиции.</p>
+<p>Один ответственный агент должен владеть:</p>
+<ul>
+<li>общей композицией;</li>
+<li>пользовательской моделью;</li>
+<li>навигацией;</li>
+<li>интеграцией;</li>
+<li>визуальной приёмкой.</li>
+</ul>
+<p>Другие агенты могут параллельно реализовывать:</p>
+<ul>
+<li>streaming;</li>
+<li>отдельные блоки Timeline;</li>
+<li>Markdown;</li>
+<li>браузерный технический прототип;</li>
+<li>тесты.</li>
+</ul>
+<p>Но контракты и точки интеграции должны быть согласованы заранее.</p>
+<p>Не создавать несколько альтернативных компонентов чата, которые потом придётся объединять.</p>
+<p>Не делать очередную серию мелких CSS-исправлений без изменения основной композиции.</p>
+<h2 id="17-обязательная-визуальная-приёмка"><a class="anchor" href="#17-обязательная-визуальная-приёмка" aria-label="Section link">#</a>17. Обязательная визуальная приёмка</h2><p>Функциональные тесты недостаточны.</p>
+<p>Нужно запустить Desktop-клиент и подготовить скриншоты реального интерфейса.</p>
+<p>Для каждого сценария сделать:</p>
+<ul>
+<li>Desktop;</li>
+<li>Web при сопоставимом размере окна;</li>
+<li>сравнение;</li>
+<li>список отличий;</li>
+<li>исправления.</li>
+</ul>
+<p>Обязательные сценарии:</p>
+<ol>
+<li>Новый пустой диалог.</li>
+<li>Обычный разговор.</li>
+<li>Большой ответ с Markdown и кодом.</li>
+<li>Настоящий streaming.</li>
+<li>Агент выполняет длительную задачу.</li>
+<li>Агент вызывает инструмент.</li>
+<li>Инструмент завершился ошибкой.</li>
+<li>Агент делегировал работу.</li>
+<li>Агент задаёт вопрос пользователю.</li>
+<li>Пользователь принимает или отклоняет запрос.</li>
+<li>Две независимые операции выполняются одновременно.</li>
+<li>Пользователь переключается между диалогами.</li>
+<li>Открывается артефакт.</li>
+<li>Пользователь оставляет замечание к документу.</li>
+<li>Пользователь продолжает работу после перезапуска.</li>
+</ol>
+<p>Проверять минимум при ширине окна:</p>
+<ul>
+<li>1280 px;</li>
+<li>1440 px;</li>
+<li>1920 px.</li>
+</ul>
+<p>Не принимать интерфейс только по скриншоту пустого состояния.</p>
+<h2 id="18-критерии-приёмки"><a class="anchor" href="#18-критерии-приёмки" aria-label="Section link">#</a>18. Критерии приёмки</h2><p>Работа считается выполненной, если:</p>
+<h3 id="интерфейс"><a class="anchor" href="#интерфейс" aria-label="Section link">#</a>Интерфейс</h3><ul>
+<li>Чат занимает всю доступную высоту окна.</li>
+<li>Список диалогов удобен и не мешает переписке.</li>
+<li>Контекстная панель сворачивается.</li>
+<li>Ответы агента хорошо читаются.</li>
+<li>Сообщения пользователя и агента визуально различаются.</li>
+<li>Markdown отображается корректно.</li>
+<li>Композер удобен и не блокируется во время работы.</li>
+<li>Создание первого диалога работает без существующих задач.</li>
+<li>Переключение диалогов не сбрасывает состояние.</li>
+</ul>
+<h3 id="streaming"><a class="anchor" href="#streaming" aria-label="Section link">#</a>Streaming</h3><ul>
+<li>Ответ отображается по мере генерации.</li>
+<li>Нет имитации печати после получения полного ответа.</li>
+<li>Переподключение не теряет историю.</li>
+<li>Параллельные операции не смешивают события.</li>
+</ul>
+<h3 id="исполнение"><a class="anchor" href="#исполнение" aria-label="Section link">#</a>Исполнение</h3><ul>
+<li>Инструменты и их результаты отображаются в контексте работы.</li>
+<li>Технический шум сгруппирован.</li>
+<li>HITL встроен в историю.</li>
+<li>Пользователь может остановить конкретную операцию.</li>
+<li>Обычное сообщение не становится автоматически дополнением к текущей задаче.</li>
+</ul>
+<h3 id="local-runtime"><a class="anchor" href="#local-runtime" aria-label="Section link">#</a>Local Runtime</h3><ul>
+<li>Shell работает как основной локальный инструмент.</li>
+<li>Docker и Compose доступны через него с сохранением локальной политики.</li>
+<li>Дублирующие tools не предлагаются модели без обоснования.</li>
+<li>HTTP не выдаётся за браузер пользователя.</li>
+<li>Защитные ограничения не ослаблены при консолидации.</li>
+</ul>
+<h3 id="browser"><a class="anchor" href="#browser" aria-label="Section link">#</a>Browser</h3><ul>
+<li>Подготовлен проверенный технический прототип локального браузера.</li>
+<li>Пользователь может войти на сайт.</li>
+<li>Агент может работать с той же авторизованной сессией после явного разрешения.</li>
+<li>Cookies и credentials не попадают в prompt или журнал.</li>
+<li>Пользователь видит действия агента и может вмешаться.</li>
+<li>Есть явное управление разрешениями.</li>
+</ul>
+<h3 id="качество"><a class="anchor" href="#качество" aria-label="Section link">#</a>Качество</h3><ul>
+<li>Нет визуальных регрессий на длинных диалогах.</li>
+<li>Нет фиктивных состояний и demo-данных.</li>
+<li>Нет дублирования общей логики Web и Desktop.</li>
+<li>Есть скриншоты всех ключевых сценариев.</li>
+<li>Есть отчёт о функциональном паритете с Web.</li>
+</ul>
+<h2 id="19-чего-делать-не-нужно"><a class="anchor" href="#19-чего-делать-не-нужно" aria-label="Section link">#</a>19. Чего делать не нужно</h2><ul>
+<li>Не переписывать всё приложение.</li>
+<li>Не копировать Web debugger буквально.</li>
+<li>Не переносить в чат технические dashboard-панели.</li>
+<li>Не делать отдельную страницу для каждого инструмента.</li>
+<li>Не показывать все события журнала подряд.</li>
+<li>Не использовать fake streaming.</li>
+<li>Не блокировать диалог на время Run.</li>
+<li>Не объединять независимые операции в одну.</li>
+<li>Не создавать дополнительные tools ради формального разделения команд.</li>
+<li>Не считать HTTP-клиент заменой браузера.</li>
+<li>Не передавать пользовательские credentials агенту.</li>
+<li>Не считать тесты CSS-классов доказательством хорошего UX.</li>
+</ul>
+<h2 id="20-итоговый-результат"><a class="anchor" href="#20-итоговый-результат" aria-label="Section link">#</a>20. Итоговый результат</h2><p>В Desktop должен появиться единый Agent Workspace, в котором пользователь может вести обычный разговор, поручать агенту серьёзную работу, наблюдать за её выполнением, подключать локальные ресурсы, принимать решения и работать с результатами.</p>
+<p>Это должно быть основное место ежедневной работы с агентами.</p>
+<p>Пользователь должен чувствовать, что перед ним умный рабочий собеседник с возможностью выполнять действия, а не техническая система, которую приходится вручную обслуживать.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="desktop-ux-improvement.html"><small>← Назад</small><strong>Desktop UX Improvement</strong></a>
+    <a class="pager-next" href="dev-stack-runs.html"><small>Далее →</small><strong>Dev-стек: живучесть ранов при пересборках</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
