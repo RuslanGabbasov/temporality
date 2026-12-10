@@ -11,16 +11,34 @@ import type {
   AgentTask,
   Artifact,
   ArtifactReviewCommand,
+  UpdateArtifactCommand,
 } from "../../api/types";
-import { Spinner, Tabs, TabPanel, EmptyState } from "../../design";
+import { Spinner, Tabs, TabPanel } from "../../design";
 import { useLocale } from "../../i18n";
 import { AgentActivityPanel } from "./AgentActivityPanel";
-import { ArtifactPreview } from "./ArtifactPreview";
+import { ArtifactWorkspace } from "./ArtifactWorkspace";
 import { DialogWorkspace } from "./DialogWorkspace";
-import { applyReview, loadActivity, loadAgentTasks, loadAgents, loadArtifacts, reviewArtifact } from "./api";
+import {
+  applyReview,
+  loadActivity,
+  loadAgentTasks,
+  loadAgents,
+  loadArtifact,
+  loadArtifacts,
+  reviewArtifact,
+  updateArtifact,
+} from "./api";
+import { onDialogJump, type DialogJump } from "./navigation";
 import "./agents.css";
 
 type AgentsTab = "dialog" | "activity";
+
+/** Выбранный диалог переживает перезапуск клиента (§3.2). */
+const SELECTED_DIALOG_KEY = "temporality.desktop.agents.selected-dialog";
+
+function loadSelectedDialog(): string | undefined {
+  return globalThis.localStorage?.getItem(SELECTED_DIALOG_KEY) ?? undefined;
+}
 
 export function AgentsScreen() {
   const { t } = useLocale();
@@ -30,8 +48,11 @@ export function AgentsScreen() {
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [drafts, setDrafts] = useState<AgentTask[]>([]);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>();
-  const [previewArtifactId, setPreviewArtifactId] = useState<string | undefined>();
+  const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>(() => loadSelectedDialog());
+  // Артефакт открыт на рабочей поверхности (§11) и переход к карточке
+  // вопроса из внешнего раздела (§10).
+  const [workspaceArtifactId, setWorkspaceArtifactId] = useState<string | undefined>();
+  const [jump, setJump] = useState<DialogJump | undefined>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
 
@@ -72,9 +93,37 @@ export function AgentsScreen() {
     [],
   );
 
-  const openArtifact = useCallback((id: string) => {
-    setPreviewArtifactId(id);
+  const selectDialog = useCallback((id: string) => {
+    setSelectedTaskId(id);
+    globalThis.localStorage?.setItem(SELECTED_DIALOG_KEY, id);
   }, []);
+
+  const openArtifact = useCallback((id: string) => {
+    setWorkspaceArtifactId(id);
+  }, []);
+
+  // Артефакт мог не попасть в список (ссылка в ответе агента) — догружаем
+  // объект для просмотрщика.
+  useEffect(() => {
+    const id = workspaceArtifactId;
+    if (id === undefined || artifacts.some((item) => item.id === id)) return;
+    let cancelled = false;
+    void loadArtifact(id).then((full) => {
+      if (!cancelled && full !== null) {
+        setArtifacts((prev) => (prev.some((item) => item.id === id) ? prev : [full, ...prev]));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceArtifactId, artifacts]);
+
+  // Переход из Waiting for Me (§10): открываем диалог и прокручиваем к
+  // нужной карточке вопроса.
+  useEffect(() => onDialogJump((next) => {
+    selectDialog(next.taskId);
+    setJump(next);
+  }), [selectDialog]);
 
   // Новый диалог: черновой поток до первого сообщения; после отправки сервер
   // создаёт разговор с тем же ключом, поток остаётся на месте без скачков.
@@ -94,6 +143,7 @@ export function AgentsScreen() {
       ...prev,
     ]);
     setSelectedTaskId(id);
+    globalThis.localStorage?.setItem(SELECTED_DIALOG_KEY, id);
   }, [agents, t]);
 
   const handleDraftAgent = useCallback((id: string, agentId: string) => {
@@ -105,69 +155,73 @@ export function AgentsScreen() {
     return [...drafts, ...tasks.filter((task) => !draftIds.has(task.id))];
   }, [drafts, tasks]);
 
-  // Артефакт для предпросмотра: из списка; если чип ссылается на ещё не
-  // попавший в список артефакт — минимальная заглушка, контент придёт по id.
-  const previewArtifact =
-    previewArtifactId === undefined
-      ? null
-      : (artifacts.find((item) => item.id === previewArtifactId) ?? {
-          id: previewArtifactId,
-          kind: "document" as const,
-          title: previewArtifactId,
-          created_at: new Date().toISOString(),
-          current_version: "",
-          versions: [],
-          review_state: "pending" as const,
-        });
+  // Правка артефакта на рабочей поверхности: черновик на месте, approved →
+  // новая редакция (как в разделе «Артефакты»).
+  const handleEdit = useCallback(async (cmd: UpdateArtifactCommand): Promise<boolean> => {
+    const updated = await updateArtifact(cmd);
+    if (updated === null) return false;
+    setArtifacts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    return true;
+  }, []);
+
+  const workspaceArtifact =
+    workspaceArtifactId === undefined
+      ? undefined
+      : artifacts.find((item) => item.id === workspaceArtifactId);
 
   return (
     <div className="screen agents-screen">
-      <h1>{t("nav.agents")}</h1>
+      <div className="agents-screen__bar">
+        <h1>{t("nav.agents")}</h1>
+        <Tabs
+          className="agents-screen__tabs"
+          tabs={[
+            { id: "dialog", label: t("agents.tabDialogs") },
+            {
+              id: "activity",
+              label: t("agents.tabActivity", {
+                count: tasks.filter((task) => task.status !== "completed").length,
+              }),
+            },
+          ]}
+          active={tab}
+          onChange={(id) => setTab(id as AgentsTab)}
+          ariaLabel={t("agents.tabsAria")}
+        />
+      </div>
       {error && <div className="error-banner">{t("common.loadError", { error })}</div>}
-      <Tabs
-        tabs={[
-          { id: "dialog", label: t("agents.tabDialogs") },
-          { id: "activity", label: t("agents.tabActivity", { count: tasks.filter((task) => task.status !== "completed").length }) },
-        ]}
-        active={tab}
-        onChange={(id) => setTab(id as AgentsTab)}
-        ariaLabel={t("agents.tabsAria")}
-      />
       {loading ? (
         <Spinner label={t("agents.loading")} />
       ) : (
         <>
-          <TabPanel id="dialog" active={tab}>
-            {tasks.length === 0 ? (
-              <EmptyState
-                title={t("agents.noDialogs")}
-                description={t("agents.noDialogsDesc")}
-              />
-            ) : (
-              <DialogWorkspace
-                tasks={allTasks}
-                artifacts={artifacts}
-                agents={agents}
-                draftIds={drafts.map((draft) => draft.id)}
-                selectedTaskId={selectedTaskId}
-                onSelectTask={setSelectedTaskId}
-                onOpenArtifact={openArtifact}
-                onNewDialog={handleNewDialog}
-                onDraftAgent={handleDraftAgent}
-              />
-            )}
+          <TabPanel className="agents-screen__panel" id="dialog" active={tab}>
+            <DialogWorkspace
+              tasks={allTasks}
+              artifacts={artifacts}
+              agents={agents}
+              draftIds={drafts.map((draft) => draft.id)}
+              selectedTaskId={selectedTaskId}
+              onSelectTask={selectDialog}
+              onOpenArtifact={openArtifact}
+              onNewDialog={handleNewDialog}
+              onDraftAgent={handleDraftAgent}
+              scrollToQuestionId={jump?.questionId}
+            />
           </TabPanel>
-          <TabPanel id="activity" active={tab}>
+          <TabPanel className="agents-screen__panel" id="activity" active={tab}>
             <AgentActivityPanel tasks={tasks} activity={activity} />
           </TabPanel>
         </>
       )}
-      <ArtifactPreview
-        artifact={previewArtifact}
-        onClose={() => setPreviewArtifactId(undefined)}
-        onReview={handleReview}
-        onOpenArtifact={openArtifact}
-      />
+      {workspaceArtifact !== undefined && (
+        <ArtifactWorkspace
+          artifacts={artifacts}
+          artifactId={workspaceArtifact.id}
+          onReview={handleReview}
+          onEdit={handleEdit}
+          onBack={() => setWorkspaceArtifactId(undefined)}
+        />
+      )}
     </div>
   );
 }

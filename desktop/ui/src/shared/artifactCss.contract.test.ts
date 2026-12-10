@@ -79,12 +79,17 @@ describe("стили artifact-рендера (контракт)", () => {
     expect(chip).toContain("text-overflow: ellipsis");
   });
 
-  it("список артефактов — во всю высоту окна (потолок 70vh только у потоков)", () => {
+  it("списки тянутся на высоту колонки и прокручиваются внутри себя", () => {
     const base = rule(agents, ".artifact-list");
     expect(base).not.toBe("");
     expect(base).not.toContain("70vh");
     expect(base).toContain("overflow-y: auto");
-    expect(rule(agents, ".thread-list")).toContain("max-height: 70vh");
+    // Список диалогов — без потолка высоты: рабочая область получает всё
+    // окно (раньше переписка теряла высоту из-за лимитов 70vh/50vh).
+    const threads = rule(agents, ".thread-list");
+    expect(threads).not.toContain("70vh");
+    expect(threads).toContain("min-height: 0");
+    expect(threads).toContain("overflow-y: auto");
     // Раздел «Артефакты»: список занимает высоту окна (скролл — из базового
     // правила выше) и прилипает при прокрутке документа.
     const full = rule(agents, ".artifacts-screen .artifact-list");
@@ -93,5 +98,13 @@ describe("стили artifact-рендера (контракт)", () => {
     expect(full).toContain("position: sticky");
     // Свёрнутый рельс высоту окна не тянет.
     expect(rule(agents, ".artifacts-screen .artifact-list--collapsed")).toContain("height: auto");
+  });
+
+  it("лента переписки занимает высоту между заголовком и композером", () => {
+    const chat = rule(agents, ".dialog-messages");
+    expect(chat).not.toBe("");
+    expect(chat).not.toContain("50vh");
+    expect(chat).toContain("flex: 1");
+    expect(chat).toContain("overflow-y: auto");
   });
 });

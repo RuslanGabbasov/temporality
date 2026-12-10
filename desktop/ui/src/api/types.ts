@@ -605,6 +605,11 @@ export interface HITLRequest {
   risk: RiskLevel;
   tool_request_id?: ToolRequestId;
   policy_decision_id?: string;
+  /** Привязка к диалогу (desktop-протокол): ран/задача, operation_id. */
+  run_id?: string;
+  operation_id?: string;
+  task_id?: string;
+  artifact_id?: string;
   created_at: string;
   deadline?: string;
   critical: boolean;
@@ -616,6 +621,10 @@ export interface HITLDecision {
   decided_by: string;
   decided_at: string;
   comment?: string;
+  /** Ответ на вопрос агенту (вариант/текст) — попадает в Response workflow. */
+  response?: string;
+  /** Значения формы (ask_human: schema) для workflow. */
+  values?: Record<string, unknown>;
   granted_mandate_id?: MandateId;
   requested_changes?: string;
 }
@@ -785,6 +794,20 @@ export interface EventBatch {
   gap: boolean;
 }
 
+/** Живая дельта текста модели (эфемерный поток desktop-протокола, §6):
+ *  текст хода приходит накопленно и заменяет показанное; durable-журнал
+ *  диалога остаётся источником истины. */
+export interface TokenStreamChunk {
+  run_id: string;
+  task_id: string;
+  turn: number;
+  kind: "snapshot" | "delta" | "done";
+  text: string;
+  reasoning: string;
+  tool: string;
+  args: string;
+}
+
 export interface ProtocolError {
   code: string;
   message: string;
@@ -802,6 +825,7 @@ export type ServerMessage =
   | { type: "hello_ack"; payload: HelloAck }
   | { type: "subscribed"; payload: Subscription }
   | { type: "events"; payload: EventBatch }
+  | { type: "token_stream"; payload: TokenStreamChunk }
   | { type: "execution_stream"; payload: ExecutionStreamChunk }
   | { type: "pong" }
   | { type: "error"; payload: ProtocolError };

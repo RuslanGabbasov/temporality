@@ -1,15 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  appendDelta,
+  applyToken,
   cancelStream,
   completeStream,
   failStream,
-  idleStream,
   isBusy,
-  isComplete,
-  revealStep,
-  startReveal,
   waitingStream,
 } from "./streaming";
 
@@ -20,32 +16,32 @@ describe("streaming", () => {
     expect(isBusy(state)).toBe(true);
   });
 
-  it("reveals full reply progressively (visual streaming)", () => {
-    let state = startReveal("hello world");
-    expect(state.shown).toBe("");
-    state = revealStep(state, 5);
-    expect(state.shown).toBe("hello");
-    state = revealStep(state, 100);
-    expect(state.shown).toBe("hello world");
-    expect(isComplete(state)).toBe(true);
-    expect(completeStream(state).phase).toBe("done");
-  });
-
-  it("does not overshoot the full text", () => {
-    let state = startReveal("ab");
-    state = revealStep(state, 10);
-    expect(state.shown).toBe("ab");
-    const same = revealStep(state, 10);
-    expect(same).toBe(state);
-  });
-
-  it("appends deltas for incremental server streams", () => {
+  it("applies token deltas with replace semantics", () => {
     let state = waitingStream();
-    state = appendDelta(state, "part1 ");
-    state = appendDelta(state, "part2");
-    expect(state.shown).toBe("part1 part2");
+    state = applyToken(state, { turn: 1, kind: "snapshot", text: "part1 " });
     expect(state.phase).toBe("streaming");
-    expect(isComplete(state)).toBe(false);
+    expect(state.shown).toBe("part1 ");
+    state = applyToken(state, { turn: 1, kind: "delta", text: "part1 part2" });
+    expect(state.shown).toBe("part1 part2");
+  });
+
+  it("a newer turn starts a new text segment", () => {
+    let state = applyToken(waitingStream(), { turn: 1, kind: "delta", text: "первый ход" });
+    state = applyToken(state, { turn: 2, kind: "snapshot", text: "втор" });
+    expect(state.shown).toBe("втор");
+    expect(state.turn).toBe(2);
+  });
+
+  it("ignores stale chunks of an older turn", () => {
+    const state = applyToken(waitingStream(), { turn: 2, kind: "delta", text: "новый" });
+    expect(applyToken(state, { turn: 1, kind: "delta", text: "старый" })).toBe(state);
+  });
+
+  it("done chunk closes the stream keeping the final text", () => {
+    const state = applyToken(waitingStream(), { turn: 1, kind: "done", text: "готово" });
+    expect(state.phase).toBe("done");
+    expect(state.shown).toBe("готово");
+    expect(isBusy(state)).toBe(false);
   });
 
   it("captures failures", () => {
@@ -55,16 +51,19 @@ describe("streaming", () => {
     expect(isBusy(state)).toBe(false);
   });
 
+  it("terminal states ignore later deltas", () => {
+    const done = completeStream(applyToken(waitingStream(), { turn: 1, kind: "delta", text: "текст" }));
+    expect(done.phase).toBe("done");
+    expect(applyToken(done, { turn: 1, kind: "delta", text: "ещё" })).toBe(done);
+  });
+
   it("user cancel closes the stream to a terminal state", () => {
-    const state = cancelStream(revealStep(startReveal("hello world"), 5));
+    const streamed = applyToken(waitingStream(), { turn: 1, kind: "delta", text: "hello" });
+    const state = cancelStream(streamed);
     expect(state.phase).toBe("done");
     expect(state.shown).toBe("hello");
     expect(isBusy(state)).toBe(false);
     // Ожидание тоже закрывается — индикатор не висит после остановки.
     expect(cancelStream(waitingStream()).phase).toBe("done");
-  });
-
-  it("idle stream is not busy", () => {
-    expect(isBusy(idleStream())).toBe(false);
   });
 });

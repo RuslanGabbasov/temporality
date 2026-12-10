@@ -4,7 +4,7 @@
  * в AgentTask, диалог — только представление.
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Agent, AgentTask, Artifact, DialogMessage } from "../../api/types";
 import { Badge, Button, EmptyState, Markdown, Select, cx, formatTime } from "../../design";
@@ -15,23 +15,74 @@ import { emptyDraft, getDraftStorage, loadDrafts, saveDrafts, type ComposerDraft
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
 import { AGENT_ACTIVE_STATUSES, buildTimeline, groupTimeline, type TimelineNode } from "@temporality/ui-core";
 import { EventFeed, QuestionBlock } from "./TimelineBlocks";
+import { DialogContextPanel, type PendingQuestionRef } from "./DialogContextPanel";
+import { buildPlanView } from "./planView";
 import { StatusBadge } from "./StatusBadge";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import {
+  applyToken,
   cancelStream,
   completeStream,
   failStream,
   isBusy,
-  isComplete,
-  revealStep,
-  startReveal,
   waitingStream,
   type StreamState,
 } from "./streaming";
+import { CopyIcon, TaskIcon } from "./icons";
+import { deriveTurnPhase, type TurnPhase } from "./turnState";
 
 /** Примеры запросов для пустого диалога — подставляются в поле ввода. */
 const EXAMPLE_KEYS: MessageKey[] = ["agents.example1", "agents.example2", "agents.example3"];
+
+/** Компактная подпись текущего хода (§5.4) по его фазе. */
+const TURN_LABEL: Record<TurnPhase, MessageKey> = {
+  idle: "agents.typing",
+  working: "agents.turnWorking",
+  waiting_tool: "agents.turnWaitingTool",
+  waiting_user: "agents.turnWaitingUser",
+  error: "agents.typing",
+};
+
+/**
+ * Типы событий, обновляющие диалог (зеркало desktopDialogEventTypes сервера):
+ * по ним догружается durable-история — события, а не опрос, — основной
+ * механизм обновления ленты (§6).
+ */
+const DIALOG_EVENT_TYPES = new Set([
+  "run.user_note",
+  "agent.message",
+  "agent.summary",
+  "turn.started",
+  "turn.completed",
+  "turn.failed",
+  "model.completed",
+  "tool.started",
+  "tool.completed",
+  "tool.failed",
+  "tool.blocked",
+  "tool.requested",
+  "tool.cancelled",
+  "tool.denied",
+  "human.requested",
+  "human.answered",
+  "human.cancelled",
+  "human.timed_out",
+  "human.rejected",
+  "human.reasked",
+  "agent.asked",
+  "agent.answer.received",
+  "agent.message.received",
+  "agent.replied",
+  "agent.followup_started",
+  "agent.ask_expired",
+  "agent.ask_undeliverable",
+  "run.started",
+  "run.completed",
+  "run.failed",
+  "artifact.authored",
+  "artifact.updated",
+]);
 
 /** Активна ли операция по серверному статусу (§9/§9.3 плана UX). */
 function isServerActive(task: AgentTask): boolean {
@@ -50,6 +101,8 @@ export interface DialogWorkspaceProps {
   onOpenArtifact: (id: string) => void;
   onNewDialog: () => void;
   onDraftAgent: (id: string, agentId: string) => void;
+  /** id карточки вопроса, к которой прокрутить (переход из Waiting for Me). */
+  scrollToQuestionId?: string;
 }
 
 type ThreadKind = "dialog" | "task";
@@ -76,6 +129,7 @@ export function DialogWorkspace({
   onOpenArtifact,
   onNewDialog,
   onDraftAgent,
+  scrollToQuestionId,
 }: DialogWorkspaceProps) {
   const { t, locale } = useLocale();
   const [messages, setMessages] = useState<Record<string, DialogMessage[]>>({});
@@ -87,6 +141,10 @@ export function DialogWorkspace({
   // минималистично; по умолчанию видны только актуальные строки.
   const [typeFilter, setTypeFilter] = useState<ThreadKind | "all">("all");
   const [showOlder, setShowOlder] = useState(false);
+  // Поиск по списку диалогов и контекстная панель (§3.2/§9): панель
+  // сворачивается, её открытое состояние — часть композиции рабочего места.
+  const [query, setQuery] = useState("");
+  const [contextOpen, setContextOpen] = useState(false);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionSuppressed, setMentionSuppressed] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
@@ -95,8 +153,13 @@ export function DialogWorkspace({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const stickToBottom = useRef(true);
 
-  const threadId = selectedTaskId ?? tasks[0]?.id;
+  const threadId =
+    selectedTaskId !== undefined && tasks.some((task) => task.id === selectedTaskId)
+      ? selectedTaskId
+      : tasks[0]?.id;
   const thread = tasks.find((t) => t.id === threadId);
+  const agentName =
+    thread !== undefined ? agents.find((agent) => agent.id === thread.agent_id)?.name : undefined;
   const threadMessages = threadId ? messages[threadId] : undefined;
   const isDraft = threadId !== undefined && draftIds.includes(threadId);
   // Текущий черновик композера — из карты черновиков активного потока.
@@ -128,6 +191,18 @@ export function DialogWorkspace({
     return buildTimeline(threadMessages ?? [], (key, vars) => t(key as MessageKey, vars), locale);
   }, [threadMessages, t, locale]);
   const nodes = useMemo(() => groupTimeline(timeline), [timeline]);
+  // План и ожидающие решения (§9.2/§9.4) — контекстная панель, без дубля
+  // переписки: источник — события той же ленты.
+  const plan = useMemo(() => buildPlanView(threadMessages ?? []), [threadMessages]);
+  const pendingQuestions = useMemo<PendingQuestionRef[]>(
+    () =>
+      timeline.flatMap((item) =>
+        item.kind === "question" && item.state === "pending"
+          ? [{ id: item.id, text: item.question }]
+          : [],
+      ),
+    [timeline],
+  );
   // Длительность шагов трассы: секунды с предыдущего элемента ленты.
   const elapsedById = useMemo(() => {
     const map = new Map<string, number>();
@@ -143,14 +218,6 @@ export function DialogWorkspace({
     }
     return map;
   }, [timeline]);
-  const lastMessageId = useMemo(() => {
-    for (let i = timeline.length - 1; i >= 0; i -= 1) {
-      const item = timeline[i]!;
-      if (item.kind === "message") return item.message.id;
-    }
-    return undefined;
-  }, [timeline]);
-
   // Упоминания «@»: автосаггест по задачам и артефактам (аналог MentionMenu веба).
   const mentionOptions = useMemo<MentionOption[]>(
     () => [
@@ -201,64 +268,108 @@ export function DialogWorkspace({
     };
   }, [threadId, messages]);
 
-  // Ответы ассистента приходят асинхронно (ход в conversation-движке):
-  // пока поток открыт, подтягиваем новые сообщения и дописываем их в ленту.
+  // Живой поток токенов и durable-догрузка (§6): дельты текста идут по
+  // token_stream, события журнала догружают историю с debounce. Механизм
+  // работает для всех потоков, а не только выбранного (§7.1); опрос — только
+  // редкая страховка целостности выбранного потока.
+  const messagesCache = useRef<Record<string, DialogMessage[]>>({});
+  messagesCache.current = messages;
+  const tasksCache = useRef<AgentTask[]>(tasks);
+  tasksCache.current = tasks;
+  const runToTask = useRef(new Map<string, string>());
+  const refreshTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  // Догрузка истории диалога: журнал авторитетен, свежие сообщения
+  // дописываются в ленту; новый ответ агента закрывает живой поток —
+  // durable-сообщение заменяет собой временный блок генерации.
+  const refreshThread = useCallback((id: string): void => {
+    void loadDialog(id)
+      .then((dialog) => {
+        const current = messagesCache.current[id] ?? [];
+        const known = new Set(current.map((message) => message.id));
+        const fresh = dialog.filter((message) => !known.has(message.id));
+        if (fresh.length > 0) {
+          setMessages((prev) => ({ ...prev, [id]: [...(prev[id] ?? []), ...fresh] }));
+        }
+        const arrivedAgent = fresh.some((message) => message.role === "agent");
+        if (arrivedAgent) {
+          setStreams((prev) => {
+            const state = prev[id];
+            if (state === undefined || !isBusy(state)) return prev;
+            return { ...prev, [id]: completeStream(state) };
+          });
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const scheduleRefresh = useCallback(
+    (id: string): void => {
+      if (refreshTimers.current.has(id)) return;
+      refreshTimers.current.set(
+        id,
+        setTimeout(() => {
+          refreshTimers.current.delete(id);
+          refreshThread(id);
+        }, 400),
+      );
+    },
+    [refreshThread],
+  );
+
+  useEffect(() => {
+    // Поток/событие → поток-задача: события несут context.run/context.task,
+    // для conversation-ходов ключ потока токенов выводится из пары run/task.
+    const resolveThread = (taskId: string, runId: string): string | undefined => {
+      const candidates = [taskId, runToTask.current.get(runId) ?? "", runId];
+      for (const candidate of candidates) {
+        if (candidate !== "" && tasksCache.current.some((task) => task.id === candidate)) {
+          return candidate;
+        }
+      }
+      return undefined;
+    };
+    return getDesktopClient().subscribe((msg) => {
+      if (msg.type === "token_stream") {
+        const chunk = msg.payload;
+        const id = resolveThread(chunk.task_id, chunk.run_id);
+        if (id === undefined) return;
+        setStreams((prev) => {
+          const current = prev[id];
+          const base = current !== undefined && isBusy(current) ? current : waitingStream();
+          return { ...prev, [id]: applyToken(base, chunk) };
+        });
+        return;
+      }
+      if (msg.type !== "events") return;
+      const dirty = new Set<string>();
+      for (const env of msg.payload.events) {
+        const runId = env.context?.run ?? "";
+        const taskId = env.context?.task ?? "";
+        if (runId !== "" && taskId !== "") runToTask.current.set(runId, taskId);
+        const id = resolveThread(taskId, runId);
+        if (id !== undefined && DIALOG_EVENT_TYPES.has(env.event_type)) dirty.add(id);
+      }
+      for (const id of dirty) {
+        if (id === threadId || messagesCache.current[id] !== undefined) scheduleRefresh(id);
+      }
+    });
+  }, [threadId, scheduleRefresh]);
+
+  // Страховочный догон выбранного потока: события — основной механизм
+  // доставки, полинг — редкая проверка целостности (§6).
   useEffect(() => {
     if (!threadId) return;
-    const timer = setInterval(() => {
-      void loadDialog(threadId)
-        .then((dialog) => {
-          const arrived: string[] = [];
-          setMessages((prev) => {
-            const current = prev[threadId] ?? [];
-            const known = new Set(current.map((message) => message.id));
-            const fresh = dialog.filter((message) => !known.has(message.id));
-            if (fresh.length === 0) return prev;
-            const reply = fresh.filter((message) => message.role === "agent").pop();
-            if (reply !== undefined) arrived.push(reply.content);
-            return { ...prev, [threadId]: [...current, ...fresh] };
-          });
-          // Ответ агента закрывает ожидание: поток проявляет его текст
-          // (визуальный стриминг), а не висит индикатором вечно.
-          const arrivedReply = arrived[arrived.length - 1];
-          if (arrivedReply !== undefined) {
-            setStreams((prev) => {
-              const state = prev[threadId];
-              if (state === undefined || !isBusy(state)) return prev;
-              return { ...prev, [threadId]: startReveal(arrivedReply) };
-            });
-          }
-        })
-        .catch(() => undefined);
-    }, 5000);
+    const timer = setInterval(() => refreshThread(threadId), 20000);
     return () => clearInterval(timer);
-  }, [threadId]);
+  }, [threadId, refreshThread]);
 
-  // Тик визуального стриминга: параллельные потоки развиваются независимо;
-  // без активных потоков таймер не работает (§18.2).
-  const streamingActive = Object.values(streams).some((state) => state.phase === "streaming");
   useEffect(() => {
-    if (!streamingActive) return;
-    const timer = setInterval(() => {
-      setStreams((prev) => {
-        let changed = false;
-        const next: Record<string, StreamState> = {};
-        for (const [key, state] of Object.entries(prev)) {
-          if (state.phase === "streaming" && !isComplete(state)) {
-            next[key] = revealStep(state, 3);
-            changed = true;
-          } else if (state.phase === "streaming" && isComplete(state)) {
-            next[key] = completeStream(state);
-            changed = true;
-          } else {
-            next[key] = state;
-          }
-        }
-        return changed ? next : prev;
-      });
-    }, 60);
-    return () => clearInterval(timer);
-  }, [streamingActive]);
+    const timers = refreshTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+    };
+  }, []);
 
   // Авто-скролл «прилипает» к низу: прокручиваем при новых репликах, пока
   // пользователь сам не отмотал вверх — тогда позиция сохраняется.
@@ -277,6 +388,21 @@ export function DialogWorkspace({
       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [threadMessages, streams]);
+
+  // Прокрутка к карточке вопроса (§10): переход из Waiting for Me или панели
+  // контекста срабатывает один раз на запрос, когда карточка уже отрисована.
+  const jumpToQuestion = useCallback((questionId: string): void => {
+    document
+      .getElementById(`question-${questionId}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, []);
+  const consumedJump = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (scrollToQuestionId === undefined || consumedJump.current === scrollToQuestionId) return;
+    if (document.getElementById(`question-${scrollToQuestionId}`) === null) return;
+    consumedJump.current = scrollToQuestionId;
+    jumpToQuestion(scrollToQuestionId);
+  }, [scrollToQuestionId, threadMessages, jumpToQuestion]);
 
   // Активные операции (§9): клиентский стрим ИЛИ известный «в полёте» статус
   // сервера. Неизвестные состояния активностью не считаются (§9.3).
@@ -391,6 +517,15 @@ export function DialogWorkspace({
       attachment_ids: attachments,
     });
     if (!reply) {
+      // Текст пользователя не теряем (§8.2): сообщение возвращается в черновик.
+      setMessages((prev) => ({
+        ...prev,
+        [threadId]: (prev[threadId] ?? []).filter((message) => message.id !== userMessage.id),
+      }));
+      setDrafts((prev) => ({
+        ...prev,
+        [threadId]: { ...(prev[threadId] ?? emptyDraft()), text, attachments },
+      }));
       setStreams((prev) => ({ ...prev, [threadId]: failStream(t("agents.noReply")) }));
       return;
     }
@@ -406,7 +541,9 @@ export function DialogWorkspace({
       return;
     }
     setMessages((prev) => ({ ...prev, [threadId]: [...(prev[threadId] ?? []), reply] }));
-    setStreams((prev) => ({ ...prev, [threadId]: startReveal(reply.content) }));
+    // Синхронный ответ уже durable: поток сразу закрывается, текст
+    // показывается из сообщения — без имитации печати (§6).
+    setStreams((prev) => ({ ...prev, [threadId]: completeStream(waitingStream()) }));
   }
 
   /** Остановка локальной операции из ленты (§5.4): отмена запроса на сервере и
@@ -423,7 +560,14 @@ export function DialogWorkspace({
     (streams[task.id] !== undefined && isBusy(streams[task.id]!)) || isServerActive(task);
   const { visibleThreads, hiddenOlderCount } = useMemo(() => {
     const cutoff = Date.now() - RECENT_DAYS * 24 * 60 * 60 * 1000;
-    const matching = tasks.filter((task) => typeFilter === "all" || threadKindOf(task) === typeFilter);
+    const needle = query.trim().toLowerCase();
+    const matching = tasks.filter((task) => {
+      if (typeFilter !== "all" && threadKindOf(task) !== typeFilter) return false;
+      if (needle === "") return true;
+      return [task.title, task.stage, task.expected_result].some((field) =>
+        (field ?? "").toLowerCase().includes(needle),
+      );
+    });
     const recent = matching.filter(
       (task) => task.id === threadId || isThreadActive(task) || new Date(task.updated_at).getTime() >= cutoff,
     );
@@ -437,10 +581,15 @@ export function DialogWorkspace({
       hiddenOlderCount: matching.length - recent.length,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tasks, typeFilter, showOlder, threadId, streams]);
+  }, [tasks, typeFilter, showOlder, query, threadId, streams]);
 
   return (
-    <div className="dialog-workspace">
+    <div
+      className={cx(
+        "dialog-workspace",
+        contextOpen && thread !== undefined && "dialog-workspace--with-context",
+      )}
+    >
       <aside className="thread-list">
         <div className="thread-list__header">
           <div className="thread-list__title">{t("agents.dialogsAndTasks")}</div>
@@ -454,6 +603,14 @@ export function DialogWorkspace({
               </Badge>
             )}
           </div>
+        </div>
+        <div className="thread-list__search">
+          <input
+            type="search"
+            value={query}
+            placeholder={t("agents.searchPlaceholder")}
+            onChange={(event) => setQuery(event.target.value)}
+          />
         </div>
         <div className="thread-list__filter">
           {(
@@ -483,7 +640,9 @@ export function DialogWorkspace({
             </button>
           )}
         </div>
-        {tasks.length === 0 && <EmptyState compact title={t("agents.noTasks")} />}
+        {visibleThreads.length === 0 && (
+          <EmptyState compact title={query.trim() === "" ? t("agents.noTasks") : t("agents.searchEmpty")} />
+        )}
         {visibleThreads.map((task) => {
           const stream = streams[task.id];
           const active = (stream !== undefined && isBusy(stream)) || isServerActive(task);
@@ -511,11 +670,32 @@ export function DialogWorkspace({
       <section className="dialog-pane">
         {loadError && <div className="error-banner">{t("agents.dialogLoadError", { error: loadError })}</div>}
         {!thread || !threadId ? (
-          <EmptyState title={t("agents.selectDialog")} description={t("agents.selectDialogDesc")} />
+          <EmptyState
+            className="dialog-pane__empty"
+            title={t("agents.workspaceEmpty")}
+            description={t("agents.workspaceEmptyDesc")}
+            action={
+              <Button variant="primary" onClick={onNewDialog}>
+                {t("agents.createFirstDialog")}
+              </Button>
+            }
+          />
         ) : (
           <>
             <header className="dialog-pane__header">
               <h2>{thread.title}</h2>
+              <div className="dialog-pane__meta">
+                {agentName !== undefined && <span className="dialog-pane__agent">{agentName}</span>}
+                <StatusBadge status={thread.status} />
+                <Button
+                  size="sm"
+                  variant={contextOpen ? "secondary" : "ghost"}
+                  aria-expanded={contextOpen}
+                  onClick={() => setContextOpen((open) => !open)}
+                >
+                  {t("agents.contextPanel")}
+                </Button>
+              </div>
             </header>
 
             {thread.status === "completed" && (
@@ -569,14 +749,14 @@ export function DialogWorkspace({
                   }
                   flushFeed();
                   if (node.type === "question") {
-                    blocks.push(<QuestionBlock key={node.item.id} item={node.item} />);
+                    blocks.push(
+                      <div key={node.item.id} id={`question-${node.item.id}`}>
+                        <QuestionBlock item={node.item} />
+                      </div>,
+                    );
                     continue;
                   }
                   const message = node.item.message as DialogMessage;
-                  const stream = streams[threadId];
-                  const streaming = Boolean(
-                    stream && isBusy(stream) && message.id === lastMessageId && message.role === "agent",
-                  );
                   const attachmentIds = message.attachment_ids ?? [];
                   const linkedTaskIds = message.linked_task_ids ?? [];
                   blocks.push(
@@ -585,31 +765,35 @@ export function DialogWorkspace({
                       className={cx("message", message.role === "user" && "message--user")}
                     >
                       <div className="message__meta">
-                        <Badge tone={message.role === "user" ? "accent" : "neutral"}>
-                          {message.role === "user" ? t("agents.you") : message.role === "agent" ? t("agents.agentRole") : message.role}
-                        </Badge>
                         <span className="message__time">{formatTime(new Date(message.created_at))}</span>
-                        {streaming && <span className="stream-cursor">{t("agents.typing")}</span>}
                       </div>
                       <div className="message__content">
                         {message.role === "user" ? (
                           <span className="message__plain">{message.content}</span>
                         ) : (
-                          <Markdown
-                            content={streaming ? stream!.shown : message.content}
-                            onArtifactRef={onOpenArtifact}
-                          />
+                          <Markdown content={message.content} onArtifactRef={onOpenArtifact} />
                         )}
-                        {streaming && <span className="cursor" />}
                       </div>
-                      {message.role === "agent" && !streaming && message.content.trim().length > 0 && (
+                      {message.content.trim().length > 0 && (
                         <div className="message__actions">
-                          <Button size="sm" variant="ghost" onClick={() => void copyMessage(message.content)}>
-                            {t("common.copy")}
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => void createTaskFromAnswer(message.content)}>
-                            {t("agents.createTaskFromAnswer")}
-                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<CopyIcon />}
+                            title={t("common.copy")}
+                            aria-label={t("common.copy")}
+                            onClick={() => void copyMessage(message.content)}
+                          />
+                          {message.role === "agent" && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon={<TaskIcon />}
+                              onClick={() => void createTaskFromAnswer(message.content)}
+                            >
+                              {t("agents.createTaskFromAnswer")}
+                            </Button>
+                          )}
                         </div>
                       )}
                       {(attachmentIds.length > 0 || linkedTaskIds.length > 0) && (
@@ -635,6 +819,24 @@ export function DialogWorkspace({
                   );
                 }
                 flushFeed();
+                // Живой блок генерации (§5.4/§6): текст появляется по мере
+                // прихода дельт, пока durable-сообщение не заменило его.
+                if (currentStream !== undefined && isBusy(currentStream)) {
+                  const phase = deriveTurnPhase(nodes, currentStream);
+                  blocks.push(
+                    <div key="stream-live" className="message message--agent message--live">
+                      <div className="message__typing">
+                        <span className="cursor" /> {t(TURN_LABEL[phase])}
+                      </div>
+                      {currentStream.shown !== "" && (
+                        <div className="message__content">
+                          <Markdown content={currentStream.shown} onArtifactRef={onOpenArtifact} />
+                          <span className="cursor" />
+                        </div>
+                      )}
+                    </div>,
+                  );
+                }
                 return blocks;
               })()}
               <div ref={bottomRef} />
@@ -661,11 +863,12 @@ export function DialogWorkspace({
                 <input
                   ref={fileInputRef}
                   type="file"
+                  multiple
                   className="composer__file-input"
                   onChange={(event) => {
-                    const file = event.target.files?.[0];
+                    const files = Array.from(event.target.files ?? []);
                     event.target.value = "";
-                    if (file !== undefined) void uploadFile(file);
+                    for (const file of files) void uploadFile(file);
                   }}
                 />
               </div>
@@ -734,6 +937,9 @@ export function DialogWorkspace({
               </div>
               <div className="composer__actions">
                 {notice !== null && <span className="composer__notice">{notice}</span>}
+                {currentStream?.phase === "error" && (
+                  <span className="composer__error">{currentStream.error}</span>
+                )}
                 {isDraft && (
                   <Select
                     className="composer__agent"
@@ -761,6 +967,17 @@ export function DialogWorkspace({
           </>
         )}
       </section>
+      {contextOpen && thread !== undefined && threadId !== undefined && (
+        <DialogContextPanel
+          task={thread}
+          artifacts={artifacts}
+          plan={plan}
+          pendingQuestions={pendingQuestions}
+          onOpenArtifact={onOpenArtifact}
+          onJumpToQuestion={jumpToQuestion}
+          onClose={() => setContextOpen(false)}
+        />
+      )}
     </div>
   );
 }

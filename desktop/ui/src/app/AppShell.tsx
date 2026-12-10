@@ -19,6 +19,7 @@ import { CalendarScreen } from "../features/calendar";
 import { InboxScreen } from "../features/inbox";
 import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
+import { onDialogJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
 import { WaitingForMeScreen } from "../features/hitl";
 
@@ -143,6 +144,10 @@ export function AppShell() {
   const onTaskCreated = useCallback(() => {
     setDataVersion((v) => v + 1);
   }, []);
+
+  // Переход из Waiting for Me к карточке вопроса в диалоге (§10):
+  // оболочка открывает раздел, экран агентов выбирает диалог и прокручивает.
+  useEffect(() => onDialogJump(() => setRoute("agents")), []);
 
   const screen = () => {
     switch (route) {

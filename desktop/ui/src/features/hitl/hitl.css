@@ -64,3 +64,8 @@
   flex-direction: column;
   gap: var(--space-1);
 }
+
+/* Переход из Waiting for Me к карточке вопроса в диалоге (§10). */
+.hitl-open-dialog {
+  margin-top: var(--space-2);
+}

@@ -20,6 +20,7 @@ import {
   type DeferOption,
 } from "./logic";
 import { getLocaleTag, useLocale } from "../../i18n";
+import { requestDialogJump } from "../agents/navigation";
 import type { MessageKey } from "../../i18n";
 
 const RISK_TONES: Record<RiskLevel, "neutral" | "info" | "warning" | "danger"> = {
@@ -171,6 +172,22 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
       </dl>
 
       {item.policy_decision && <PolicySummary decision={item.policy_decision} />}
+
+      {(request.run_id || request.task_id) && (
+        <div className="hitl-open-dialog">
+          <Button
+            variant="ghost"
+            onClick={() =>
+              requestDialogJump({
+                taskId: request.run_id || request.task_id || "",
+                questionId: request.id,
+              })
+            }
+          >
+            {t("hitl.openDialog")}
+          </Button>
+        </div>
+      )}
 
       {decidable && (
         <div className="hitl-decisions">

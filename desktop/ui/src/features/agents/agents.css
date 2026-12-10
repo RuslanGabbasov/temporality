@@ -1,9 +1,33 @@
 /* Agent Workspace (§6): диалоги, активность, артефакты. Только токены design/. */
 
+/* Экран занимает всю доступную высоту окна: бар раздела + рабочая область (§3.1). */
 .agents-screen {
   display: flex;
   flex-direction: column;
+  gap: var(--space-3);
+  height: 100%;
+  min-height: 0;
+}
+
+.agents-screen__bar {
+  display: flex;
+  align-items: center;
   gap: var(--space-4);
+}
+
+.agents-screen__bar h1 {
+  margin: 0;
+}
+
+.agents-screen__panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.agents-screen__panel > * {
+  flex: 1;
+  min-height: 0;
 }
 
 .dialog-workspace,
@@ -13,9 +37,18 @@
   align-items: start;
 }
 
-/* Диалог: список потоков + чат; контекстная панель — по необходимости (§3.2). */
+/* Диалог: список потоков + чат + контекстная панель (§3.1). Строки grid
+   тянутся на всю высоту — прокрутка живёт внутри колонок. */
 .dialog-workspace {
   grid-template-columns: 260px minmax(0, 1fr);
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+  position: relative;
+}
+
+.dialog-workspace--with-context {
+  grid-template-columns: 260px minmax(0, 1fr) 300px;
 }
 
 /* Артефакты: список + просмотрщик; порядок важен — правило свёрнутого
@@ -68,8 +101,8 @@
   }
 }
 
-/* Списки: общий вид блока. Потолок 70vh — только списка потоков;
-   список артефактов в разделе тянется во всю высоту окна (ниже). */
+/* Списки: общий вид блока. Список потоков тянется на высоту колонки и
+   прокручивается внутри себя; список артефактов — как в вебе (ниже). */
 .thread-list {
   display: flex;
   flex-direction: column;
@@ -78,7 +111,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   padding: var(--space-2);
-  max-height: 70vh;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -330,6 +363,20 @@
   min-width: 0;
 }
 
+.dialog-pane {
+  min-height: 0;
+}
+
+/* Пустое состояние рабочего места — по центру свободной области. */
+.dialog-pane__empty {
+  margin: auto;
+}
+
+.dialog-pane__agent {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
 .dialog-pane__header h2,
 .artifact-viewer__header h2 {
   margin: 0 0 var(--space-1);
@@ -344,19 +391,23 @@
   flex-wrap: wrap;
 }
 
+/* Лента переписки — на всю высоту между заголовком и композером;
+   прокрутка только внутри (§1/§4.4). */
 .dialog-messages {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   padding: var(--space-4);
-  min-height: 260px;
-  max-height: 50vh;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
+/* Сообщения пользователя (§4.1): компактный пузырь справа, спокойный фон,
+   без тяжёлых рамок. */
 .message {
   display: flex;
   flex-direction: column;
@@ -367,30 +418,50 @@
 .message--user {
   align-self: flex-end;
   align-items: flex-end;
+  max-width: 75%;
 }
 
+.message--agent {
+  max-width: none;
+}
+
+/* Время и действия — ненавязчиво (§4.3): появляются при наведении. */
 .message__meta {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.message:hover .message__meta,
+.message:focus-within .message__meta {
+  opacity: 1;
 }
 
 .message__content {
   white-space: pre-wrap;
-  background: var(--color-surface-2);
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  padding: var(--space-2) var(--space-3);
   overflow-wrap: anywhere;
   overflow-x: hidden;
 }
 
 .message--user .message__content {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: #fff;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 14px 14px 4px 14px;
+  padding: var(--space-2) var(--space-3);
+}
+
+/* Ответ агента (§4.2) — свободная поверхность, а не пузырь: хорошо
+   оформленный документ внутри диалога. */
+.message--agent .message__content {
+  background: transparent;
+  border: none;
+  padding: 0;
+  max-width: 72ch;
+  line-height: 1.65;
 }
 
 .message__links {
@@ -893,8 +964,21 @@
 }
 
 @media (max-width: 1100px) {
-  .dialog-workspace {
+  .dialog-workspace,
+  .dialog-workspace--with-context {
     grid-template-columns: 220px minmax(0, 1fr);
+  }
+
+  /* На узких окнах контекст — выдвижная панель поверх переписки (§3.1). */
+  .dialog-context {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 300px;
+    z-index: 5;
+    border-radius: 0;
+    box-shadow: -12px 0 28px rgba(0, 0, 0, 0.12);
   }
 }
 
@@ -907,16 +991,34 @@
   max-width: 72ch;
 }
 
-/* Действия над ответом агента (копировать, в задачу). */
+/* Действия над сообщением: только при наведении/фокусе — не занимают
+   постоянное место в ленте (§4.3). */
 .message__actions {
   display: flex;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-  opacity: 0.75;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  opacity: 0;
+  transition: opacity 0.12s ease;
 }
 
-.message__actions:hover {
+.message:hover .message__actions,
+.message__actions:focus-within {
   opacity: 1;
+}
+
+/* Живой блок генерации (§5.4/§6): компактный индикатор и текст по мере
+   прихода дельт — без спиннеров и имитации печати. */
+.message__typing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.composer__error {
+  color: var(--color-danger);
+  font-size: var(--text-sm);
 }
 
 .composer__notice {
@@ -1009,4 +1111,378 @@
 .composer__picker-empty {
   color: var(--color-text-muted);
   padding: var(--space-3);
+}
+
+/* Поиск по списку диалогов (§3.2): название, этап, ожидаемый результат. */
+.thread-list__search {
+  padding: 0 2px var(--space-1);
+}
+
+.thread-list__search input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-2);
+}
+
+/* Контекстная панель диалога (§9): обзор работы и результатов, без
+   дублирования переписки; пустые секции не рендерятся. */
+.dialog-context {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+
+.dialog-context__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.dialog-context__title {
+  font-weight: 600;
+}
+
+.context-section h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.context-row {
+  display: flex;
+  gap: var(--space-2);
+  padding: 2px 0;
+  font-size: var(--text-sm);
+}
+
+.context-row__key {
+  flex-shrink: 0;
+  min-width: 88px;
+  color: var(--color-text-muted);
+}
+
+.context-row__value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.context-artifact {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-1);
+  cursor: pointer;
+}
+
+.context-artifact:hover {
+  border-color: var(--color-accent);
+}
+
+/* Блок инструмента (§5.2): в строке — действие, состояние и длительность;
+   аргументы, результат и ошибки — в раскрытии. */
+.chat-tool-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.chat-tool-state--done {
+  color: var(--color-success);
+}
+
+.chat-tool-state--failed {
+  color: var(--color-danger);
+}
+
+.chat-tool-state--blocked {
+  color: var(--color-warning);
+}
+
+.chat-tool-spin {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--color-accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: chat-spin 1s linear infinite;
+}
+
+@keyframes chat-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.chat-tool-section {
+  margin-top: var(--space-1);
+}
+
+.chat-tool-section__title {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+/* Карточка HITL (§10): единая форма для вопросов, вариантов, форм и
+   согласований; решение остаётся в истории. */
+.question-details {
+  margin-top: var(--space-2);
+}
+
+.question-details summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.question-options {
+  margin-bottom: var(--space-1);
+}
+
+.question-free {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.question-free input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.question-comment {
+  min-height: 48px;
+}
+
+.question-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.question-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-sm);
+}
+
+.question-form__field input,
+.question-form__field select {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.question-form__required {
+  color: var(--color-danger);
+}
+
+.chat-question-resolved {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.question-resolved__text {
+  font-size: var(--text-sm);
+}
+
+.question-resolved__text p {
+  margin: 0;
+}
+
+.question-resolved__decision {
+  font-size: var(--text-sm);
+  color: var(--color-success);
+}
+
+/* План в контекстной панели (§9.2): шаги, делегированные агенты, прогресс. */
+.context-plan__goal {
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-1);
+}
+
+.plan-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  padding: 2px 0;
+}
+
+.plan-item__mark {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+}
+
+.plan-item__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-item__agent {
+  color: var(--color-text-muted);
+}
+
+.plan-item--done,
+.plan-item--skipped {
+  color: var(--color-text-muted);
+}
+
+.plan-item--done .plan-item__mark {
+  color: var(--color-success);
+}
+
+.plan-item--running .plan-item__mark {
+  color: var(--color-accent);
+}
+
+.plan-item--failed .plan-item__mark {
+  color: var(--color-danger);
+}
+
+.plan-item--rework .plan-item__mark {
+  color: var(--color-warning);
+}
+
+.plan-bar {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-surface-2);
+  margin: var(--space-2) 0 var(--space-1);
+  overflow: hidden;
+}
+
+.plan-bar i {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+}
+
+.context-empty {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.context-artifact__state {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* Ожидают решения (§9.4): переход к карточке вопроса или к артефакту. */
+.context-card {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-1);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.context-card:hover {
+  background: var(--color-surface-2);
+}
+
+.context-card .t {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-card .s {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.ctx-wait {
+  border-color: var(--color-warning);
+}
+
+.ctx-wait .t {
+  color: var(--color-warning);
+}
+
+/* Рабочая поверхность артефакта (§11): полноэкранный просмотрщик поверх
+   диалога; диалог остаётся смонтированным — возврат без потери места. */
+.artifact-workspace {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) var(--space-5);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.artifact-workspace__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.artifact-workspace .artifacts-panel {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.artifact-workspace .artifact-list {
+  max-height: none;
+}
+
+.artifact-workspace .artifact-viewer {
+  min-height: 0;
+  overflow-y: auto;
 }

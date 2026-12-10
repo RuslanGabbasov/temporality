@@ -1,71 +1,63 @@
 /**
- * Визуальный стриминг ответа агента (§6.2): поэтапное проявление текста и
- * индикатор генерации. Чистые функции — покрыты vitest.
- *
- * Диалог не является хранилищем состояния долгой работы (§6.2) — стриминг здесь
- * только представление; состояние задач живёт в AgentTask.
+ * Живая потоковая передача ответа агента (§6): дельты текста приходят из
+ * транспорта (token_stream desktop-протокола) и заменяют текст текущего хода.
+ * Это только представление — долговременная история диалога авторитетна,
+ * поток существует для оперативного отображения до догрузки журнала.
  */
 
-export type StreamPhase = "idle" | "waiting" | "streaming" | "done" | "error";
+export type StreamPhase = "waiting" | "streaming" | "done" | "error";
 
 export interface StreamState {
   phase: StreamPhase;
-  /** Отображённая часть текста. */
+  /** Ход генерации: смена хода начинает новый текстовый сегмент. */
+  turn: number;
+  /** Накопленный текст текущего хода. */
   shown: string;
-  /** Полный текст, когда он известен (визуальный стриминг). */
-  full?: string;
   error?: string;
 }
 
-export function idleStream(): StreamState {
-  return { phase: "idle", shown: "" };
+/** Дельта живого потока (эфемерная, не durable). */
+export interface TokenChunk {
+  turn: number;
+  kind: "snapshot" | "delta" | "done";
+  text: string;
 }
 
-/** Отправка начата: показываем индикатор ожидания ответа. */
+/** Отправка начата: компактный индикатор ожидания первого текста. */
 export function waitingStream(): StreamState {
-  return { phase: "waiting", shown: "" };
+  return { phase: "waiting", turn: 0, shown: "" };
 }
 
 /**
- * Полный ответ получен: включаем визуальный стриминг — текст проявляется
- * поэтапно через {@link revealStep}.
+ * Дельта потока: текст хода приходит накопленно и заменяет показанное —
+ * потеря эфемерных дельт не портит отображение, а более новый ход
+ * начинает новый сегмент.
  */
-export function startReveal(text: string): StreamState {
-  return { phase: "streaming", shown: "", full: text };
+export function applyToken(state: StreamState, chunk: TokenChunk): StreamState {
+  if (state.phase === "error" || state.phase === "done") return state;
+  if (chunk.turn < state.turn) return state;
+  return {
+    phase: chunk.kind === "done" ? "done" : "streaming",
+    turn: chunk.turn,
+    shown: chunk.text,
+  };
 }
 
-/** Дельта потоковой генерации (текст сервера ещё не завершён). */
-export function appendDelta(state: StreamState, delta: string): StreamState {
-  return { ...state, phase: "streaming", shown: state.shown + delta };
-}
-
-/** Шаг визуального проявления текста (на тик таймера). */
-export function revealStep(state: StreamState, step: number): StreamState {
-  if (!state.full) return state;
-  const next = Math.min(state.shown.length + Math.max(step, 1), state.full.length);
-  if (next === state.shown.length) return state;
-  return { ...state, shown: state.full.slice(0, next) };
-}
-
-export function isComplete(state: StreamState): boolean {
-  return state.full !== undefined && state.shown.length >= state.full.length;
-}
-
-/** Завершить поток: показать текст целиком. */
+/** Поток закрыт: текст остаётся до замены durable-сообщением. */
 export function completeStream(state: StreamState): StreamState {
-  return { ...state, phase: "done", shown: state.full ?? state.shown };
+  return { ...state, phase: "done" };
 }
 
 export function failStream(message: string): StreamState {
-  return { phase: "error", shown: "", error: message };
+  return { phase: "error", turn: 0, shown: "", error: message };
 }
 
-/** Остановка генерации пользователем: поток закрывается в конечное состояние. */
+/** Остановка пользователем: поток закрывается, показанное сохраняется. */
 export function cancelStream(state: StreamState): StreamState {
   return { ...state, phase: "done" };
 }
 
-/** Активна ли генерация (показывается индикатор). */
+/** Идёт генерация (показывается живой блок и индикатор). */
 export function isBusy(state: StreamState): boolean {
   return state.phase === "waiting" || state.phase === "streaming";
 }
