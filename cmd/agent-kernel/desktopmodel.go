@@ -371,12 +371,14 @@ type desktopHitlRequestCtx struct {
 }
 
 type desktopHitlDecision struct {
-	RequestID string    `json:"request_id"`
-	Decision  string    `json:"decision"`
-	DecidedBy string    `json:"decided_by"`
-	DecidedAt time.Time `json:"decided_at"`
-	Comment   string    `json:"comment,omitempty"`
-	Reason    string    `json:"reason,omitempty"`
+	RequestID string         `json:"request_id"`
+	Decision  string         `json:"decision"`
+	DecidedBy string         `json:"decided_by"`
+	DecidedAt time.Time      `json:"decided_at"`
+	Comment   string         `json:"comment,omitempty"`
+	Reason    string         `json:"reason,omitempty"`
+	Response  string         `json:"response,omitempty"`
+	Values    map[string]any `json:"values,omitempty"`
 }
 
 // desktopMandate — мандат автономии (§9 Budget of Autonomy): область
@@ -545,6 +547,22 @@ type desktopProtocolError struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	Retryable bool   `json:"retryable"`
+}
+
+// desktopTokenStream — живой поток текста модели (сообщение token_stream).
+// text/reasoning/tool/args — НАКОПЛЕННЫЙ текст текущего хода (семантика
+// TokenBus: смена хода сбрасывает сегмент), UI заменяет текст при получении;
+// kind — тип события шины (snapshot | delta | done). Поток эфемерный:
+// дельты могут теряться, durable-журнал и ответ хода — источник истины.
+type desktopTokenStream struct {
+	RunID     string `json:"run_id"`
+	TaskID    string `json:"task_id"`
+	Turn      int    `json:"turn"`
+	Kind      string `json:"kind"`
+	Text      string `json:"text"`
+	Reasoning string `json:"reasoning"`
+	Tool      string `json:"tool"`
+	Args      string `json:"args"`
 }
 
 type desktopExecutionStreamChunk struct {

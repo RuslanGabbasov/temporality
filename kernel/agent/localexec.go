@@ -15,7 +15,8 @@ import (
 
 // LocalToolCall — вызов локального инструмента из хода агента.
 type LocalToolCall struct {
-	// ToolName — имя инструмента в тире (local_shell, local_docker, ...).
+	// ToolName — имя инструмента в тире (local_shell; legacy-имена
+	// local_docker/local_compose/local_http/local_files — для старых вызовов).
 	ToolName  string
 	Arguments map[string]any
 	// OwnerID — владелец локального узла: актор диалога или стартер рана.
@@ -36,6 +37,8 @@ type LocalExecutor interface {
 
 // localExecToolIDs — агентское имя → канонический tool_id контрактов
 // исполнителей desktop/crates/localruntime (параллельный протокол не создаётся).
+// Модель-видимый набор (§12) — только local_shell, но маппинг сохраняет
+// legacy-имена: старые вызовы и раны резолвятся в канонические исполнители.
 var localExecToolIDs = map[string]string{
 	"local_shell":   "shell",
 	"local_docker":  "docker",
@@ -53,82 +56,38 @@ func IsLocalExecTool(name string) bool {
 	return ok
 }
 
-// localExecToolDefs — схемы аргументов повторяют контракты исполнителей
+// localExecToolDefs — модель-видимый набор локальных инструментов (§12):
+// единственный инструмент — local_shell, через команды доступны файлы, git,
+// docker, compose, локальные сервисы и проекты пользователя. Отдельные
+// local_docker/local_compose/local_http/local_files модели не предлагаются:
+// их возможности входят в shell, а защитные проверки (allowlist контейнеров и
+// compose-проектов, разрешённые каталоги) живут в политике shell на узле.
+// Схема аргументов повторяет контракт исполнителя shell
 // desktop/crates/localruntime/src/executor.
 var localExecToolDefs = []llm.ToolDef{
 	{
 		Name: "local_shell",
 		Description: "Run a shell command on the USER'S LOCAL MACHINE through the local execution node " +
-			"(not the server sandbox). Use for work that must touch the user's own environment: local files, " +
-			"installed tools, dev servers. The result returns to this conversation; dangerous commands may " +
-			"require the user's approval first.",
+			"(not the server sandbox). This is the single tool for local work: local files, installed tools, " +
+			"git, docker, docker compose, local services and the user's projects — all via commands. " +
+			"Set `cwd` to the project directory you work in; it must be inside the allowed roots. " +
+			"The result returns to this conversation; important or dangerous commands may require the " +
+			"user's approval first.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": map[string]any{"type": "string", "description": "Shell command line to execute"},
-				"stdin":   map[string]any{"type": "string", "description": "Optional text fed to the command's stdin"},
+				"cwd": map[string]any{
+					"type":        "string",
+					"description": "Working directory for the command; must be inside the allowed roots. Omit to use the node's default directory",
+				},
+				"stdin": map[string]any{"type": "string", "description": "Optional text fed to the command's stdin"},
 				"env": map[string]any{
 					"type":        "object",
 					"description": "Optional environment variables for the command",
 				},
 			},
 			"required": []string{"command"},
-		},
-	},
-	{
-		Name: "local_docker",
-		Description: "Run a docker command on the user's local machine (containers, images). " +
-			"Returns the command output to this conversation.",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"container": map[string]any{"type": "string", "description": "Container name or id, when the action targets one"},
-				"command":   map[string]any{"type": "string", "description": "Docker command to execute"},
-			},
-			"required": []string{"command"},
-		},
-	},
-	{
-		Name: "local_compose",
-		Description: "Run a docker compose action on the user's local machine (up, down, ps, logs...). " +
-			"Returns the command output to this conversation.",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"action":  map[string]any{"type": "string", "description": "Compose action: up, down, ps, logs, restart..."},
-				"service": map[string]any{"type": "string", "description": "Optional service name the action applies to"},
-				"command": map[string]any{"type": "string", "description": "Optional extra command line for the action"},
-			},
-			"required": []string{"action"},
-		},
-	},
-	{
-		Name: "local_http",
-		Description: "Make an HTTP request from the user's local machine (local services, intranet). " +
-			"Returns status and body to this conversation.",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"method":  map[string]any{"type": "string", "description": "HTTP method: GET, POST, PUT, PATCH, DELETE"},
-				"url":     map[string]any{"type": "string", "description": "Request URL"},
-				"headers": map[string]any{"type": "object", "description": "Optional request headers"},
-				"body":    map[string]any{"type": "string", "description": "Optional request body"},
-			},
-			"required": []string{"url"},
-		},
-	},
-	{
-		Name: "local_files",
-		Description: "Read, write, append, list or delete files on the user's local machine. " +
-			"Returns the file content or listing to this conversation.",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"action":  map[string]any{"type": "string", "description": "One of: read, write, append, list, delete"},
-				"path":    map[string]any{"type": "string", "description": "Absolute path in the user's file system"},
-				"content": map[string]any{"type": "string", "description": "Content for write/append actions"},
-			},
-			"required": []string{"action", "path"},
 		},
 	},
 }

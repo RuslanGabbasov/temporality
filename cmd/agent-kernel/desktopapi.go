@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
+	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/workspace"
 )
@@ -116,6 +117,11 @@ type desktopAPI struct {
 	// cost — журнал стоимости для Team OS cost/summary (§12); optional:
 	// nil → сводка отвечает complete:false с пояснением.
 	cost desktopCostSource
+
+	// tokens — шина живого текста модели (TokenBus): WS-сессии событий
+	// ретранслируют дельты ранов, на которые встали по событиям журнала
+	// (optional: nil → token_stream не шлётся).
+	tokens *kernelagent.TokenBus
 }
 
 type desktopRoutesDeps struct {
@@ -131,6 +137,7 @@ type desktopRoutesDeps struct {
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
 	cancelRun  func(ctx context.Context, runID, project string) error
 	cost       desktopCostSource
+	tokens     *kernelagent.TokenBus
 	log        *slog.Logger
 }
 
@@ -141,10 +148,11 @@ func registerDesktopRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws deskt
 	cancelRun func(ctx context.Context, runID, project string) error,
 	turns *webTurnDispatcher,
 	costAPI desktopCostSource,
+	tokens *kernelagent.TokenBus,
 	log *slog.Logger) {
 	registerDesktopRoutesWith(desktopRoutesDeps{
 		mux: mux, gate: gate, store: ws, events: events, wake: wake, journalURL: journalURL,
-		console: console, approvalHook: approvalHook, cancelRun: cancelRun, turns: turns, cost: costAPI, log: log,
+		console: console, approvalHook: approvalHook, cancelRun: cancelRun, turns: turns, cost: costAPI, tokens: tokens, log: log,
 	})
 }
 
@@ -159,6 +167,7 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 		approvalHook: deps.approvalHook,
 		cancelRun:    deps.cancelRun,
 		cost:         deps.cost,
+		tokens:       deps.tokens,
 		log:          deps.log,
 	}
 	if conv, ok := deps.store.(conversationStore); ok {

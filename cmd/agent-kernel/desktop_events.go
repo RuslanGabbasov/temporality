@@ -25,6 +25,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/temporality-project/temporality/controlplane"
+	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/workspace"
 )
@@ -51,7 +52,15 @@ var (
 	desktopEventKeepalive = 30 * time.Second
 	// desktopEventHistoryCap — глубина дедуп-памяти сессии по event_id.
 	desktopEventHistoryCap = 8192
+	// desktopTokenRelayBuffer — глубина очереди ретрансляции токенов в
+	// основной цикл сессии: переполнение теряет дельты (поток эфемерный),
+	// но не блокирует шину TokenBus.
+	desktopTokenRelayBuffer = 256
 )
+
+// desktopTokenIdle — таймаут простоя подписки на живой поток: ран без
+// событий дольше этого срока отписывается (как прочие ресурсы сессии).
+var desktopTokenIdle = 30 * time.Minute
 
 // desktopJournalReader — чтение журнала observation_events SQL-напрямую
 // (*workspace.Store реализует его в workspace/desktopevents.go; тесты
@@ -96,6 +105,8 @@ func (d *desktopAPI) registerDesktopEventRoutes(mux *http.ServeMux, gate *contro
 			allProjects:    allProjects,
 			seen:           newDesktopSeenSet(desktopEventHistoryCap),
 			taskVis:        map[string]desktopVisEntry{},
+			tokenSubs:      map[string]*desktopTokenSub{},
+			tokenIn:        make(chan desktopTokenRelay, desktopTokenRelayBuffer),
 		}
 		// Корректное завершение по cancel клиента: reader-горутина видит
 		// разрыв соединения, закрывает канал сообщений и сессия выходит.
@@ -166,6 +177,12 @@ type desktopEventSession struct {
 	pending []desktopPendingEvent
 	taskVis map[string]desktopVisEntry
 
+	// tokenSubs — живые подписки на потоки токенов ранов (одна на run),
+	// tokenIn — их ретрансляция в основной цикл (запись в сокет — только
+	// оттуда, как и для остальных сообщений сессии).
+	tokenSubs map[string]*desktopTokenSub
+	tokenIn   chan desktopTokenRelay
+
 	// writeMu сериализует все записи в сокет (основной цикл + ответы
 	// readLoop на JSON-мусор): у Conn допустим только один писатель.
 	writeMu   sync.Mutex
@@ -175,6 +192,7 @@ type desktopEventSession struct {
 func (s *desktopEventSession) run() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	defer s.closeTokenSubs()
 
 	msgs := make(chan desktopClientMessage, 16)
 	go s.readLoop(ctx, msgs)
@@ -203,10 +221,13 @@ func (s *desktopEventSession) run() {
 			}
 		case env := <-bus:
 			s.acceptBus(ctx, env)
+		case relay := <-s.tokenIn:
+			s.handleTokenRelay(ctx, relay)
 		case <-polls:
 			s.drainJournal(ctx)
 		case <-flush.C:
 			s.flushPending(ctx)
+			s.sweepTokenSubs()
 		case <-keepalive.C:
 			if s.idleFor() >= desktopEventKeepalive {
 				// Протокольный ping держит соединение живым за NAT/прокси.
@@ -428,6 +449,7 @@ func (s *desktopEventSession) drainJournal(ctx context.Context) {
 			// помечаем event_id, чтобы bus-дубликат не прошёл второй раз.
 			s.seen.mark(env.EventID)
 			if s.visible(ctx, env) {
+				s.trackTokenStream(ctx, env)
 				s.pending = append(s.pending, desktopPendingEvent{
 					env:     env,
 					cursor:  observation.EncodeCursor(row),
@@ -461,6 +483,7 @@ func (s *desktopEventSession) acceptBus(ctx context.Context, env desktopEventEnv
 	if !s.visible(ctx, env) {
 		return
 	}
+	s.trackTokenStream(ctx, env)
 	s.pending = append(s.pending, desktopPendingEvent{
 		env:    env,
 		cursor: desktopEnvelopeCursor(env),
@@ -589,18 +612,249 @@ func (s *desktopEventSession) sendError(ctx context.Context, code, message strin
 }
 
 // ---------------------------------------------------------------------------
+// Живой поток токенов (token_stream)
+// ---------------------------------------------------------------------------
+
+// Терминальные события, закрывающие подписку на живой поток: run.* — для всех
+// ранов; turn.* — только для conversation-ходов (их поток = один ход; у
+// многотurn-ранов смена хода продолжает тот же поток TokenBus).
+var desktopTokenRunTerminal = map[string]bool{
+	"run.completed": true, "run.failed": true, "run.cancelled": true,
+}
+
+var desktopTokenTurnTerminal = map[string]bool{
+	turnCompleted: true, turnFailed: true,
+}
+
+// desktopTokenMaxText — потолок накопления живого текста (как maxLiveText в
+// шине): журнал хранит полный ответ, живой поток — только текущий ход.
+const desktopTokenMaxText = 256 << 10
+
+// desktopTokenSub — одна подписка сессии на поток токенов рана. stop закрывает
+// подписку силами сессии (терминал события, таймаут, конец сессии) — в отличие
+// от done шины, такой разрыв не ретранслируется клиенту.
+type desktopTokenSub struct {
+	runID  string
+	taskID string
+	ch     <-chan kernelagent.TokenEvent
+	cancel func()
+	stop   chan struct{}
+	last   time.Time
+}
+
+// desktopTokenRelay — накопленное сообщение token_stream из горутины подписки
+// в основной цикл сессии; done — терминатор потока (подписку пора снять).
+type desktopTokenRelay struct {
+	stream desktopTokenStream
+	done   bool
+}
+
+// desktopTokenAccum накапливает дельты по семантике tokenRun: смена хода
+// сбрасывает сегмент, текст/рассуждения/аргументы инструментов растут
+// присылаемыми фрагментами. Каждое сообщение token_stream несёт накопленный
+// текст хода («UI заменяет текст при получении»), поэтому потеря дельт
+// безвредна — следующая дельта восстанавливает картину целиком.
+type desktopTokenAccum struct {
+	turn      int
+	text      string
+	reasoning string
+	tool      string
+	args      string
+}
+
+// apply сводит событие шины к сообщению token_stream с накопленным текстом.
+func (a *desktopTokenAccum) apply(event kernelagent.TokenEvent) desktopTokenStream {
+	if event.Type == "done" {
+		// Терминатор шины приходит без текста — сохраняем накопленное, чтобы
+		// последнее сообщение потока осталось содержательным.
+		return a.stream("done")
+	}
+	if event.Turn != a.turn {
+		a.turn = event.Turn
+		a.text, a.reasoning, a.tool, a.args = "", "", "", ""
+	}
+	a.text = desktopTokenAppend(a.text, event.Text)
+	a.reasoning = desktopTokenAppend(a.reasoning, event.Reasoning)
+	if event.Tool != "" {
+		a.tool = event.Tool
+	}
+	a.args = desktopTokenAppend(a.args, event.Args)
+	return a.stream(event.Type)
+}
+
+func (a *desktopTokenAccum) stream(kind string) desktopTokenStream {
+	return desktopTokenStream{
+		Turn: a.turn, Kind: kind,
+		Text: a.text, Reasoning: a.reasoning, Tool: a.tool, Args: a.args,
+	}
+}
+
+func desktopTokenAppend(base, delta string) string {
+	if delta == "" || len(base) >= desktopTokenMaxText {
+		return base
+	}
+	return base + delta
+}
+
+// desktopConversationStreamKey выводит ключ TokenBus хода conversation-движка
+// из события жизненного цикла хода (turn.*): conversation-ходы публикуют токены
+// под conversationTokenStreamKey(conversationID, messageID).
+func desktopConversationStreamKey(env desktopEventEnvelope) (string, bool) {
+	if env.EventType != turnStarted && env.EventType != turnCompleted && env.EventType != turnFailed {
+		return "", false
+	}
+	conversationID, _ := env.Data["conversation_id"].(string)
+	messageID, _ := env.Data["message_id"].(string)
+	if conversationID == "" || messageID == "" {
+		return "", false
+	}
+	return conversationTokenStreamKey(conversationID, messageID), true
+}
+
+// trackTokenStream ведёт подписки на живой поток токенов. Точка подписки —
+// КАЖДОЕ проходящее фильтр сессии событие с context.run (для conversation-
+// ходов ключ выводится из turn.* через conversationTokenStreamKey); терминаль
+// события и done шины снимают подписку. События вне фильтра сессии шину не
+// подряжают — чужие раны не ретранслируются. Вызывается только из основного
+// цикла сессии (drainJournal/acceptBus).
+func (s *desktopEventSession) trackTokenStream(ctx context.Context, env desktopEventEnvelope) {
+	if s.d.tokens == nil {
+		return
+	}
+	runID := strings.TrimSpace(env.Context.Run)
+	derived, conversationTurn := desktopConversationStreamKey(env)
+	if runID == "" {
+		runID = derived
+	}
+	if runID == "" {
+		return
+	}
+	terminal := desktopTokenRunTerminal[env.EventType] ||
+		(desktopTokenTurnTerminal[env.EventType] && (conversationTurn || strings.HasPrefix(runID, "conversation:")))
+	if terminal {
+		s.unsubscribeToken(runID)
+		return
+	}
+	s.subscribeToken(ctx, runID, env.Context.Task)
+}
+
+// subscribeToken встаёт на поток токенов рана (идемпотентно: одна подписка на
+// run). Снапшот шины уходит сразу (догоняет уже отстримленный текст), дельты —
+// ретрансляцией из горутины подписки.
+func (s *desktopEventSession) subscribeToken(ctx context.Context, runID, taskID string) {
+	if _, ok := s.tokenSubs[runID]; ok {
+		return
+	}
+	ch, snapshot, cancel := s.d.tokens.Subscribe(runID)
+	if ch == nil {
+		// Ран уже закрыт шиной: поздняя подписка получает done немедленно.
+		s.sendTokenStream(ctx, desktopTokenStream{RunID: runID, TaskID: taskID, Kind: "done"})
+		return
+	}
+	sub := &desktopTokenSub{runID: runID, taskID: taskID, ch: ch, cancel: cancel, stop: make(chan struct{}), last: time.Now()}
+	s.tokenSubs[runID] = sub
+	acc := &desktopTokenAccum{}
+	stream := acc.apply(snapshot)
+	stream.RunID, stream.TaskID = runID, taskID
+	if stream.Text != "" || stream.Reasoning != "" || stream.Tool != "" || stream.Args != "" || stream.Turn > 0 {
+		s.sendTokenStream(ctx, stream)
+	}
+	go s.relayTokens(ctx, sub, acc)
+}
+
+// relayTokens — горутина подписки: пересылает события шины в основной цикл
+// сессии. Медленный потребитель не блокирует шину: её broadcast неблокирующий,
+// а переполнение tokenIn теряет дельты (поток эфемерный, снапшот и журнал
+// восполняют).
+func (s *desktopEventSession) relayTokens(ctx context.Context, sub *desktopTokenSub, acc *desktopTokenAccum) {
+	for event := range sub.ch {
+		stream := acc.apply(event)
+		stream.RunID, stream.TaskID = sub.runID, sub.taskID
+		relay := desktopTokenRelay{stream: stream, done: event.Type == "done"}
+		select {
+		case s.tokenIn <- relay:
+		case <-ctx.Done():
+			return
+		}
+		if relay.done {
+			return
+		}
+	}
+	// Канал закрыт шиной без доставленного done (буфер подписчика был полон в
+	// Close): терминатор достраиваем сами, иначе сессия держит мёртвую подписку.
+	// Разрыв по решению сессии (stop) — тихий: клиент уже знает о терминале из
+	// события журнала.
+	select {
+	case <-sub.stop:
+		return
+	default:
+	}
+	stream := acc.apply(kernelagent.TokenEvent{Type: "done"})
+	stream.RunID, stream.TaskID = sub.runID, sub.taskID
+	select {
+	case s.tokenIn <- desktopTokenRelay{stream: stream, done: true}:
+	case <-ctx.Done():
+	}
+}
+
+// handleTokenRelay отправляет накопленное сообщение потока; done снимает
+// подписку (шина закрыла поток рана).
+func (s *desktopEventSession) handleTokenRelay(ctx context.Context, relay desktopTokenRelay) {
+	if sub, ok := s.tokenSubs[relay.stream.RunID]; ok {
+		sub.last = time.Now()
+	}
+	s.sendTokenStream(ctx, relay.stream)
+	if relay.done {
+		s.unsubscribeToken(relay.stream.RunID)
+	}
+}
+
+func (s *desktopEventSession) sendTokenStream(ctx context.Context, stream desktopTokenStream) {
+	s.send(ctx, desktopServerMessage{Type: "token_stream", Payload: stream})
+}
+
+// unsubscribeToken снимает подписку на поток токенов рана (идемпотентно).
+func (s *desktopEventSession) unsubscribeToken(runID string) {
+	sub, ok := s.tokenSubs[runID]
+	if !ok {
+		return
+	}
+	delete(s.tokenSubs, runID)
+	close(sub.stop)
+	sub.cancel()
+}
+
+// sweepTokenSubs отписывает «заснувшие» потоки — таймаут простоя сессии.
+func (s *desktopEventSession) sweepTokenSubs() {
+	for runID, sub := range s.tokenSubs {
+		if time.Since(sub.last) > desktopTokenIdle {
+			s.unsubscribeToken(runID)
+		}
+	}
+}
+
+// closeTokenSubs снимает все подписки при закрытии сессии.
+func (s *desktopEventSession) closeTokenSubs() {
+	for runID := range s.tokenSubs {
+		s.unsubscribeToken(runID)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Темы → фильтры типов событий
 // ---------------------------------------------------------------------------
 
 // desktopTopicTypes — наборы подписки (protocol::events Subscription):
 // personal: task.*; calendar: calendar.*; workspaces: project.*, saga.*,
-// supervisor.*; agents: agent.*, run.*, tool.*, model.*; hitl: human.*,
+// supervisor.*; agents: agent.*, run.*, tool.*, model.*, turn.*; hitl: human.*,
 // approval.*, hitl.*; execution: execution.* + tool.started/completed/failed.
+// turn.* в «agents»: жизненный цикл ходов диалога несёт context.run ключа
+// живого потока токенов (token_stream) и нужен UI для старта/конца стрима.
 var desktopTopicTypes = map[string][]string{
 	"personal":   {"task."},
 	"calendar":   {"calendar."},
 	"workspaces": {"project.", "saga.", "supervisor."},
-	"agents":     {"agent.", "run.", "tool.", "model."},
+	"agents":     {"agent.", "run.", "tool.", "model.", "turn."},
 	"hitl":       {"human.", "approval.", "hitl."},
 	"execution":  {"execution.", "tool.started", "tool.completed", "tool.failed"},
 }

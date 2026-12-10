@@ -517,7 +517,7 @@ mod tests {
     use protocol::api::ApiError;
     use protocol::{
         AckRequest, ClientMessage, EventBatch, EventContext, EventEnvelope, EventSource, HelloAck,
-        ProtocolError, ServerMessage, PROTOCOL_VERSION,
+        ProtocolError, ServerMessage, TokenStream, PROTOCOL_VERSION,
     };
     use serde_json::json;
 
@@ -715,6 +715,78 @@ mod tests {
         assert_eq!(manager.state_sync().snapshot().tasks.len(), 1);
         manager.disconnect().await;
         assert_eq!(manager.status(), ConnectionStatus::Disconnected);
+    }
+
+    /// Эфемерный поток токенов ретранслируется в UI без ack/курсоров.
+    #[tokio::test]
+    async fn manager_relays_token_stream_without_ack() {
+        let factory = Arc::new(InMemoryTransportFactory::with_pairs(1));
+        let diagnostics = Arc::new(DiagnosticsCollector::new());
+        let router = Arc::new(EventRouter::new());
+        let sync = Arc::new(StateSync::new(Arc::clone(&diagnostics)));
+        let manager = Arc::new(ConnectionManager::new(
+            Arc::clone(&factory) as Arc<dyn TransportFactory>,
+            router,
+            sync,
+            Arc::clone(&diagnostics),
+        ));
+
+        let mut peer = factory.peers.lock().unwrap().pop_front().unwrap();
+        let server = tokio::spawn(async move {
+            match peer.next_client_message().await {
+                Some(ClientMessage::Hello(_)) => {}
+                other => panic!("expected hello, got {other:?}"),
+            }
+            peer.reply(ServerMessage::HelloAck(HelloAck {
+                protocol_version: PROTOCOL_VERSION.into(),
+                session_id: "s1".into(),
+                resume_supported: true,
+            }))
+            .await;
+
+            match peer.next_client_message().await {
+                Some(ClientMessage::Subscribe(_)) => {}
+                other => panic!("expected subscribe, got {other:?}"),
+            }
+
+            peer.reply(ServerMessage::TokenStream(TokenStream {
+                run_id: "run-1".into(),
+                task_id: "task-1".into(),
+                turn: 1,
+                kind: "delta".into(),
+                text: "Привет".into(),
+                reasoning: String::new(),
+                tool: String::new(),
+                args: String::new(),
+            }))
+            .await;
+
+            // У потока нет курсоров — ack он не порождает.
+            let ack = tokio::time::timeout(Duration::from_millis(150), peer.next_client_message()).await;
+            assert!(ack.is_err(), "token_stream не должен подтверждаться ack: {ack:?}");
+        });
+
+        let mut events = manager.subscribe();
+        manager
+            .connect(ConnectionConfig::new("http://127.0.0.1:8787", "client-1"))
+            .await
+            .unwrap();
+
+        let received = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let CoreEvent::Message(ServerMessage::TokenStream(stream)) = events.recv().await.unwrap() {
+                    break stream;
+                }
+            }
+        })
+        .await;
+        let stream = received.expect("ожидался token_stream");
+        assert_eq!(stream.run_id, "run-1");
+        assert_eq!(stream.task_id, "task-1");
+        assert_eq!(stream.kind, "delta");
+        assert_eq!(stream.text, "Привет");
+        server.await.unwrap();
+        manager.disconnect().await;
     }
 
     #[tokio::test]

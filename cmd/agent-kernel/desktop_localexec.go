@@ -22,7 +22,10 @@ import (
 
 // localExecToolVersion — версия контракта аргументов (каноническая часть
 // payload_hash; схемы соответствуют исполнителям desktop/crates/localruntime).
-const localExecToolVersion = "1.0"
+// 1.1 — аргумент `cwd` (явный рабочий каталог shell) и его канонизация в
+// working_directory запроса; старые запросы с версией 1.0 валидируются
+// своей версией и продолжают работать.
+const localExecToolVersion = "1.1"
 
 // localExecToolTimeout — бюджет одного локального вызова в ходе диалога:
 // это операция, а не lookup (2 с); её предел — таймаут хода (webTurnTimeout).
@@ -127,11 +130,23 @@ func (x *desktopLocalExec) runLocal(
 	if toolID == "" {
 		return "", fmt.Errorf("unknown local tool")
 	}
+	// `cwd` из аргументов — явный рабочий каталог вызова (§12.1): он остаётся
+	// в аргументах (контракт инструмента) и попадает в каноническое
+	// working_directory запроса — проверка против разрешённых корней живёт
+	// в политике узла (deny-by-default), здесь каталог только фиксируется.
+	var workingDirectory *string
+	if raw, ok := args["cwd"]; ok && raw != nil {
+		cwd, ok := raw.(string)
+		if !ok || cwd == "" {
+			return "", fmt.Errorf("cwd must be a non-empty string")
+		}
+		workingDirectory = &cwd
+	}
 	node, err := x.pickNode(ctx, ownerID)
 	if err != nil {
 		return "", err
 	}
-	hash, err := desktopExecComputeHash(toolID, localExecToolVersion, args, nil)
+	hash, err := desktopExecComputeHash(toolID, localExecToolVersion, args, workingDirectory)
 	if err != nil {
 		return "", fmt.Errorf("arguments are not canonicalizable: %w", err)
 	}
@@ -141,6 +156,10 @@ func (x *desktopLocalExec) runLocal(
 		requestID = "req-" + desktopExecSafeID(operationID)
 	}
 	timeout := int64(600)
+	workingDir := ""
+	if workingDirectory != nil {
+		workingDir = *workingDirectory
+	}
 	payload := desktopToolRequestPayload{
 		desktopToolRequest: desktopToolRequest{
 			RequestID:          requestID,
@@ -149,6 +168,7 @@ func (x *desktopLocalExec) runLocal(
 			ToolID:             toolID,
 			ToolVersion:        localExecToolVersion,
 			Arguments:          args,
+			WorkingDir:         workingDir,
 			RequestedResources: []string{},
 			ExpectedEffects:    []string{},
 			TimeoutSeconds:     &timeout,

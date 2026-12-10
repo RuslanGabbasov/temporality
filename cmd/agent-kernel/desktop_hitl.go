@@ -217,7 +217,7 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 	// оставил закрытый запрос без возобновления рана (409 → повтор позже).
 	if !localExecApproval && d.approvalHook != nil && (decision.Decision == "approve" || decision.Decision == "reject") {
 		approved := decision.Decision == "approve"
-		if err := d.approvalHook(req.Context(), row.RunID, row.ID, approved, nil, desktopHitlDecisionReason(decision), userID); err != nil {
+		if err := d.approvalHook(req.Context(), row.RunID, row.ID, approved, decision.Values, desktopHitlDecisionReason(decision), userID); err != nil {
 			writeError(w, http.StatusConflict, err)
 			return
 		}
@@ -450,6 +450,11 @@ func desktopStringOrNil(value string) any {
 }
 
 func desktopHitlDecisionReason(decision desktopHitlDecision) string {
+	// Ответ на вопрос (вариант/текст) — основной смысл решения; reason/comment
+	// — пояснение. Через хук это становится Response агенту (§10).
+	if strings.TrimSpace(decision.Response) != "" {
+		return decision.Response
+	}
 	if strings.TrimSpace(decision.Reason) != "" {
 		return decision.Reason
 	}

@@ -136,6 +136,9 @@ pub enum ServerMessage {
     Subscribed(Subscription),
     /// Пакет событий; обрабатывается идемпотентно по `event_id`.
     Events(EventBatch),
+    /// Живой поток текста модели (эфемерный: без курсора и ack, дельты
+    /// могут теряться — durable-журнал и ответ хода остаются истиной).
+    TokenStream(TokenStream),
     /// Потоковый вывод локального исполнения (отдельный канал, см. execution).
     ExecutionStream(ExecutionStreamChunk),
     Pong,
@@ -207,4 +210,108 @@ pub struct ExecutionStreamChunk {
     pub chunk: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
+}
+
+/// Живой поток текста модели (сообщение `token_stream`): события шины
+/// токенов рана, накопленные по ходу. Смена хода сбрасывает сегмент —
+/// получатель заменяет текст при получении каждого сообщения.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenStream {
+    /// Ключ подписки шины токенов: `run_id` события или ключ
+    /// conversation-хода (`conversationTokenStreamKey`).
+    pub run_id: String,
+    /// Задача события, по которому встало подписка (может быть пустой).
+    #[serde(default)]
+    pub task_id: String,
+    /// Номер хода текущего сегмента.
+    #[serde(default)]
+    pub turn: u64,
+    /// `snapshot` | `delta` | `done`.
+    #[serde(default)]
+    pub kind: String,
+    /// Накопленный текст хода (не фрагмент): сообщение самодостаточно,
+    /// потеря дельт безвредна.
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub reasoning: String,
+    /// Имя инструмента текущего вызова (накопленные аргументы — `args`).
+    #[serde(default)]
+    pub tool: String,
+    #[serde(default)]
+    pub args: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn token_stream_deserializes_by_type_tag() {
+        let message: ServerMessage = serde_json::from_value(json!({
+            "type": "token_stream",
+            "payload": {
+                "run_id": "conversation:conv-1:dm-1",
+                "task_id": "",
+                "turn": 1,
+                "kind": "delta",
+                "text": "Привет",
+                "reasoning": "тихо",
+                "tool": "",
+                "args": ""
+            }
+        }))
+        .unwrap();
+        match message {
+            ServerMessage::TokenStream(stream) => {
+                assert_eq!(stream.run_id, "conversation:conv-1:dm-1");
+                assert_eq!(stream.task_id, "");
+                assert_eq!(stream.turn, 1);
+                assert_eq!(stream.kind, "delta");
+                assert_eq!(stream.text, "Привет");
+                assert_eq!(stream.reasoning, "тихо");
+            }
+            other => panic!("ожидался token_stream, получено: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn token_stream_ignores_unknown_fields_and_missing_payload_fields() {
+        let message: ServerMessage = serde_json::from_value(json!({
+            "type": "token_stream",
+            "payload": {"run_id": "run-1", "kind": "snapshot", "future_field": true},
+            "future_top_level": 42
+        }))
+        .unwrap();
+        match message {
+            ServerMessage::TokenStream(stream) => {
+                assert_eq!(stream.run_id, "run-1");
+                assert_eq!(stream.kind, "snapshot");
+                assert_eq!(stream.turn, 0);
+                assert_eq!(stream.text, "");
+            }
+            other => panic!("ожидался token_stream, получено: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn token_stream_serializes_with_type_tag() {
+        let message = ServerMessage::TokenStream(TokenStream {
+            run_id: "run-1".into(),
+            task_id: "task-1".into(),
+            turn: 2,
+            kind: "done".into(),
+            text: "Итог".into(),
+            reasoning: String::new(),
+            tool: String::new(),
+            args: String::new(),
+        });
+        let value = serde_json::to_value(&message).unwrap();
+        assert_eq!(value["type"], "token_stream");
+        assert_eq!(value["payload"]["run_id"], "run-1");
+        assert_eq!(value["payload"]["task_id"], "task-1");
+        assert_eq!(value["payload"]["kind"], "done");
+    }
 }

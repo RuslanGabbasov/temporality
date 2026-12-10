@@ -59,6 +59,9 @@ var desktopDialogEventTypes = []string{
 	// События исполнения (§4.2–§4.3 плана UX): блоки инструментов, вопросы
 	// HITL и лента активности — UI форматирует их общей семантикой ui-core.
 	"model.completed", "tool.started", "tool.completed", "tool.failed", "tool.blocked",
+	// План работы (§5 плана UX): вехи и сбои задач плана видны в ленте.
+	"plan.started", "plan.completed", "plan.aborted", "plan.stopped",
+	"plan.task.failed", "plan.task.rejected", "plan.task.skipped",
 	// Локальное исполнение (§5.4): вызов, остановка и отказ видны в ленте.
 	"tool.requested", "tool.cancelled", "tool.denied",
 	"human.requested", "human.answered", "human.cancelled", "human.timed_out", "human.rejected", "human.reasked",

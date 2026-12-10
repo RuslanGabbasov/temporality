@@ -553,9 +553,28 @@ impl LocalRuntimeService {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
+                // Явный рабочий каталог аргумента `cwd` приоритетен
+                // (§12.1); проверка разрешённых корней повторяется и здесь —
+                // в глубину защиты (deny-by-default).
+                let cwd = args
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+                    .or(wd);
+                if let Some(dir) = &cwd {
+                    if let Err(decision) = self.policy.check_dir(dir) {
+                        let detail = decision
+                            .reasons
+                            .iter()
+                            .map(|r| format!("{}: {}", r.code, r.detail))
+                            .collect::<Vec<_>>()
+                            .join("; ");
+                        return Err(format!("shell: рабочий каталог отклонён: {detail}"));
+                    }
+                }
                 monitor.record_process(&format!("/bin/sh -c {command}"));
                 let mut cmd = ShellCommand::sh(&command);
-                cmd.cwd = wd;
+                cmd.cwd = cwd;
                 cmd.stdin_data = args.get("stdin").and_then(Value::as_str).map(str::to_string);
                 if let Some(env) = args.get("env").and_then(Value::as_object) {
                     for (key, value) in env {
@@ -883,7 +902,7 @@ mod tests {
             max_timeout_seconds: 30,
             max_output_bytes: 64 * 1024,
             shell_allow_arbitrary: false,
-            shell_command_allowlist: vec!["echo".into(), "cat".into(), "sleep".into()],
+            shell_command_allowlist: vec!["echo".into(), "cat".into(), "sleep".into(), "pwd".into()],
         }
     }
 
@@ -999,6 +1018,35 @@ mod tests {
         assert!(status_kinds.contains(&"observation".to_string()));
         assert!(status_kinds.contains(&"result".to_string()));
         assert!(status_kinds.contains(&"journal".to_string()));
+    }
+
+    #[tokio::test]
+    async fn runs_shell_in_requested_cwd() {
+        let root = temp_root();
+        let service = LocalRuntimeService::new(test_policy(&root));
+        // Явный рабочий каталог аргумента `cwd` (§12.1) — команда исполняется
+        // в нём, а не в каталоге узла.
+        let request = make_request(
+            &root,
+            "shell",
+            json!({"command": "pwd", "cwd": root.display().to_string()}),
+        );
+        let (result, _) = run_capture(&service, request, None).await;
+        let result = result.unwrap();
+        assert_eq!(result.status, ToolRequestStatus::Completed);
+        let expected = format!("{}\n", root.display());
+        assert_eq!(result.output.as_deref(), Some(expected.as_str()));
+    }
+
+    #[tokio::test]
+    async fn denies_shell_cwd_outside_allowed_dirs() {
+        let root = temp_root();
+        let service = LocalRuntimeService::new(test_policy(&root));
+        let request = make_request(&root, "shell", json!({"command": "echo hi", "cwd": "/etc"}));
+        let (result, _) = run_capture(&service, request, None).await;
+        let result = result.unwrap();
+        assert_eq!(result.status, ToolRequestStatus::Denied);
+        assert!(result.output.unwrap().contains("working_dir_not_allowed"));
     }
 
     #[tokio::test]

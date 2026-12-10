@@ -166,7 +166,7 @@ impl LocalPolicy {
 
         let mut human_reasons = Vec::new();
         let decision = match request.tool_id.as_str() {
-            "shell" => self.check_shell(&request.arguments),
+            "shell" => self.check_shell(request, &request.arguments),
             "docker" => self.check_docker(&request.arguments),
             "docker_compose" => self.check_compose(request, &request.arguments),
             "http" => self.check_http(&request.arguments),
@@ -196,7 +196,7 @@ impl LocalPolicy {
         PolicyDecision::allow(require_human, reasons)
     }
 
-    fn check_dir(&self, dir: &Path) -> Result<(), PolicyDecision> {
+    pub(crate) fn check_dir(&self, dir: &Path) -> Result<(), PolicyDecision> {
         let normalized = normalize(dir).map_err(|e| {
             PolicyDecision::deny("invalid_arguments", format!("некорректный рабочий каталог: {e}"))
         })?;
@@ -214,10 +214,17 @@ impl LocalPolicy {
         }
     }
 
-    fn check_shell(&self, args: &Value) -> PolicyDecision {
+    fn check_shell(&self, request: &ToolRequest, args: &Value) -> PolicyDecision {
         let Some(command) = args.get("command").and_then(Value::as_str) else {
             return PolicyDecision::deny("invalid_arguments", "shell: отсутствует `command`");
         };
+        // `cwd` аргумента — явный рабочий каталог вызова (§12.1): те же
+        // проверки разрешённых корней, что и у working_directory запроса.
+        if let Some(cwd) = args.get("cwd").and_then(Value::as_str) {
+            if let Err(decision) = self.check_dir(Path::new(cwd)) {
+                return decision;
+            }
+        }
         let first = command
             .split_whitespace()
             .next()
@@ -227,6 +234,18 @@ impl LocalPolicy {
             .unwrap_or_default();
         if first.is_empty() {
             return PolicyDecision::deny("invalid_arguments", "shell: пустая команда");
+        }
+        // Docker/Compose через shell проходят проверки соответствующих
+        // исполнителей (§12.3) — до веток shell-политики, включая
+        // неограниченный shell: allowlist контейнеров/проектов не отключается.
+        let dir = args
+            .get("cwd")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .or_else(|| request.working_directory.as_ref().map(PathBuf::from))
+            .or_else(|| std::env::current_dir().ok());
+        if let Err(decision) = self.check_shell_invocations(command, dir.as_deref(), 0) {
+            return decision;
         }
         if self.shell_allow_arbitrary {
             return PolicyDecision::allow(
@@ -249,6 +268,186 @@ impl LocalPolicy {
                 format!("команда `{first}` не входит в allowlist shell"),
             )
         }
+    }
+
+    /// Проверка вызовов в командной строке shell: docker/compose проходят
+    /// проверки соответствующих исполнителей (§12.3). Сегменты разделяются
+    /// операторами shell; подстановки `$(...)`/backticks проверяются рекурсивно.
+    fn check_shell_invocations(
+        &self,
+        command: &str,
+        dir: Option<&Path>,
+        depth: u8,
+    ) -> Result<(), PolicyDecision> {
+        if depth > 3 {
+            // Отказ вместо пропуска: глубокая вложенность маскирует вызовы
+            // от грубого разбора командной строки.
+            return Err(PolicyDecision::deny(
+                "command_not_allowed",
+                "shell: слишком глубокая вложенность подстановок в команде",
+            ));
+        }
+        let (segments, substitutions) = scan_shell(command);
+        for words in &segments {
+            self.check_command_words(words, dir, depth)?;
+        }
+        for text in &substitutions {
+            self.check_shell_invocations(text, dir, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    /// Первая значимая команда сегмента: обёртки (sudo, env, sh -c, ...)
+    /// не снимают проверки — команда за ними проверяется так же.
+    fn check_command_words(
+        &self,
+        words: &[String],
+        dir: Option<&Path>,
+        depth: u8,
+    ) -> Result<(), PolicyDecision> {
+        let Some((name, rest)) = words.split_first() else {
+            return Ok(());
+        };
+        match shell_name(name).as_str() {
+            "docker" => self.check_docker_cli(rest, dir, depth),
+            "docker-compose" => self.check_compose_cli(rest, dir),
+            "env" => self.check_command_words(strip_env_args(rest), dir, depth),
+            "sudo" | "doas" => {
+                self.check_command_words(strip_flags(rest, SUDO_VALUE_FLAGS), dir, depth)
+            }
+            "nohup" | "time" | "exec" | "command" | "builtin" => {
+                self.check_command_words(rest, dir, depth)
+            }
+            "eval" => self.check_shell_invocations(&rest.join(" "), dir, depth + 1),
+            "sh" | "bash" | "zsh" | "dash" | "ksh" => match flag_value(rest, &["-c"]) {
+                Some(script) => self.check_shell_invocations(script, dir, depth + 1),
+                None => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// Проверки docker-исполнителя (§12.3) для вызовов через shell: allowlist
+    /// контейнеров, ограниченный exec. Неизвестные подкоманды запрещены:
+    /// `docker run`/`rm`/`kill` создают и уничтожают контейнеры в обход
+    /// allowlist (deny-by-default, §10.7).
+    fn check_docker_cli(
+        &self,
+        words: &[String],
+        dir: Option<&Path>,
+        depth: u8,
+    ) -> Result<(), PolicyDecision> {
+        if words.first().map(String::as_str) == Some("compose") {
+            return self.check_compose_cli(&words[1..], dir);
+        }
+        let leading = strip_flags(words, &[]);
+        let Some((action, rest)) = leading.split_first() else {
+            return Ok(()); // `docker` без подкоманды — вывод справки
+        };
+        if DOCKER_READONLY.contains(&action.as_str()) {
+            return Ok(());
+        }
+        if !DOCKER_CONTAINER_ACTIONS.contains(&action.as_str()) {
+            return Err(PolicyDecision::deny(
+                "command_not_allowed",
+                format!("docker: подкоманда `{action}` не разрешена локальной политикой"),
+            ));
+        }
+        let positional = strip_flags(rest, docker_value_flags(action));
+        let Some((container, inner)) = positional.split_first() else {
+            return Err(PolicyDecision::deny(
+                "invalid_arguments",
+                format!("docker {action}: не указано имя контейнера"),
+            ));
+        };
+        if !self
+            .allowed_docker_containers
+            .iter()
+            .any(|c| c == container)
+        {
+            return Err(PolicyDecision::deny(
+                "container_not_allowed",
+                format!("контейнер `{container}` не входит в allowlist"),
+            ));
+        }
+        if action == "exec" {
+            let command = inner.join(" ");
+            if command.trim().is_empty() {
+                return Err(PolicyDecision::deny(
+                    "invalid_arguments",
+                    "docker exec: отсутствует `command`",
+                ));
+            }
+            let inner_name = shell_name(inner.first().map(String::as_str).unwrap_or_default());
+            if !self.shell_allow_arbitrary
+                && !self.shell_command_allowlist.iter().any(|a| *a == inner_name)
+            {
+                return Err(PolicyDecision::deny(
+                    "command_not_allowed",
+                    format!("docker exec: команда `{inner_name}` не входит в allowlist"),
+                ));
+            }
+            // Команда exec исполняется внутри контейнера — вложенные вызовы
+            // docker проверяются так же, как прямые.
+            self.check_command_words(inner, dir, depth)?;
+        }
+        Ok(())
+    }
+
+    /// Проверки compose-исполнителя (§12.3) для `docker compose`/`docker-compose`
+    /// через shell: каталог проекта из разрешённых корней, проект из allowlist,
+    /// compose-файл — внутри каталога проекта.
+    fn check_compose_cli(&self, words: &[String], dir: Option<&Path>) -> Result<(), PolicyDecision> {
+        let project_dir = flag_value(words, &["--project-directory"])
+            .map(PathBuf::from)
+            .or_else(|| dir.map(PathBuf::from));
+        let Some(project_dir) = project_dir else {
+            return Err(PolicyDecision::deny(
+                "invalid_arguments",
+                "compose: не указан каталог проекта",
+            ));
+        };
+        if let Err(decision) = self.check_dir(&project_dir) {
+            return Err(decision);
+        }
+        if !self.allowed_compose_projects.is_empty() {
+            let name = project_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if !self.allowed_compose_projects.iter().any(|p| p == &name) {
+                return Err(PolicyDecision::deny(
+                    "project_not_allowed",
+                    format!("проект `{name}` не входит в allowlist"),
+                ));
+            }
+        }
+        for (i, word) in words.iter().enumerate() {
+            if matches!(word.as_str(), "-f" | "--file") {
+                if let Some(file) = words.get(i + 1) {
+                    if !path_within(file, &project_dir) {
+                        return Err(PolicyDecision::deny(
+                            "invalid_arguments",
+                            format!("compose: файл `{file}` вне каталога проекта"),
+                        ));
+                    }
+                }
+            }
+        }
+        let positional = strip_flags(words, COMPOSE_VALUE_FLAGS);
+        let Some((action, _)) = positional.split_first() else {
+            return Err(PolicyDecision::deny(
+                "invalid_arguments",
+                "compose: не указано действие",
+            ));
+        };
+        if !COMPOSE_ACTIONS.contains(&action.as_str()) {
+            return Err(PolicyDecision::deny(
+                "invalid_arguments",
+                format!("compose: неизвестное действие `{action}`"),
+            ));
+        }
+        Ok(())
     }
 
     fn check_docker(&self, args: &Value) -> PolicyDecision {
@@ -404,6 +603,234 @@ impl LocalPolicy {
         }
         PolicyDecision::allow(false, Vec::new())
     }
+}
+
+/// Read-only подкоманды docker без адресации контейнера (снимок состояния).
+const DOCKER_READONLY: &[&str] = &["ps", "images", "version", "info", "help"];
+
+/// Подкоманды docker, чей первый позиционный аргумент — контейнер:
+/// проверяются по allowlist контейнеров (§12.3).
+const DOCKER_CONTAINER_ACTIONS: &[&str] = &[
+    "attach", "diff", "exec", "export", "inspect", "kill", "logs", "pause", "port",
+    "rename", "restart", "rm", "start", "stats", "stop", "top", "unpause", "update",
+    "wait",
+];
+
+/// Действия docker compose — как у compose-исполнителя.
+const COMPOSE_ACTIONS: &[&str] = &["config", "up", "down", "restart", "logs", "ps"];
+
+/// Флаги compose, принимающие значение.
+const COMPOSE_VALUE_FLAGS: &[&str] = &[
+    "-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory",
+];
+
+/// Флаги sudo/doas, принимающие значение.
+const SUDO_VALUE_FLAGS: &[&str] = &[
+    "-u", "-g", "-p", "-h", "-C", "-T", "-U", "-r", "-t", "-D", "--user", "--group",
+    "--prompt", "--host", "--close-from", "--command-chdir", "--role", "--type",
+    "--other-user", "--cwd",
+];
+
+/// Флаги docker-подкоманд, принимающие значение (для поиска имени контейнера).
+fn docker_value_flags(action: &str) -> &'static [&'static str] {
+    match action {
+        "logs" => &["--tail", "-n", "--since", "--until"],
+        "inspect" => &["--format", "-f", "--type"],
+        "start" => &["--checkpoint-dir"],
+        "stop" | "restart" => &["-t", "--time"],
+        "exec" => &[
+            "-u", "--user", "-e", "--env", "-w", "--workdir", "--detach-keys",
+        ],
+        "kill" => &["-s", "--signal"],
+        "stats" => &["--format"],
+        "update" => &[
+            "-m", "--memory", "--memory-swap", "-c", "--cpu-shares", "--cpus",
+            "--cpuset-cpus", "--cpuset-mems", "--kernel-memory", "--restart",
+            "--blkio-weight",
+        ],
+        _ => &[],
+    }
+}
+
+/// Имя команды для сопоставления: без каталога и экранирования обратным слэшем.
+fn shell_name(word: &str) -> String {
+    word.replace('\\', "")
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Позиционные слова после пропуска ведущих флагов (и их значений).
+fn strip_flags<'a>(words: &'a [String], value_flags: &[&str]) -> &'a [String] {
+    let mut i = 0;
+    while i < words.len() && words[i].starts_with('-') {
+        i += 1 + usize::from(value_flags.contains(&words[i].as_str()));
+    }
+    &words[i.min(words.len())..]
+}
+
+/// Аргументы после префикса `env`: пропускаются флаги и присвоения NAME=VALUE.
+fn strip_env_args(words: &[String]) -> &[String] {
+    let value_flags = ["-u", "-C", "--unset", "--chdir", "--split-string"];
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i].as_str();
+        if word.starts_with('-') {
+            i += 1 + usize::from(value_flags.contains(&word));
+        } else if word.contains('=') {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    &words[i.min(words.len())..]
+}
+
+/// Значение флага из списка (`-f value`).
+fn flag_value<'a>(words: &'a [String], flags: &[&str]) -> Option<&'a str> {
+    words
+        .iter()
+        .position(|w| flags.contains(&w.as_str()))
+        .and_then(|i| words.get(i + 1))
+        .map(String::as_str)
+}
+
+/// Файл относится к каталогу проекта: абсолютный — под каталогом,
+/// относительный — без выхода за него через `..`.
+fn path_within(file: &str, dir: &Path) -> bool {
+    let path = Path::new(file);
+    if path.is_absolute() {
+        return normalize(path)
+            .map(|n| n.starts_with(dir))
+            .unwrap_or(false);
+    }
+    !path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
+/// Содержимое сбалансированных скобок: от скобки `(` на позиции `open` до
+/// парной `)` — текст (без внешних скобок) и позицию за закрывающей.
+fn take_balanced(chars: &[char], open: usize) -> (String, usize) {
+    let mut depth = 1usize;
+    let mut text = String::new();
+    let mut quote: Option<char> = None;
+    let mut i = open + 1;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+                text.push(c);
+            }
+            None => match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    text.push(c);
+                }
+                '(' => {
+                    depth += 1;
+                    text.push(c);
+                }
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return (text, i + 1);
+                    }
+                    text.push(c);
+                }
+                _ => text.push(c),
+            },
+        }
+        i += 1;
+    }
+    (text, chars.len())
+}
+
+/// Разбор командной строки shell: сегменты (разделители `;`, `|`, `&`,
+/// перевод строки) из слов с учётом кавычек и исполняемые подстановки
+/// `$(...)`/backticks — их содержимое проверяется как отдельная команда.
+fn scan_shell(command: &str) -> (Vec<Vec<String>>, Vec<String>) {
+    let chars: Vec<char> = command.chars().collect();
+    let mut segments: Vec<Vec<String>> = vec![Vec::new()];
+    let mut substitutions: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut quote: Option<char> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some('\'') => {
+                if c == '\'' {
+                    quote = None;
+                } else {
+                    word.push(c);
+                }
+                i += 1;
+                continue;
+            }
+            Some('"') => {
+                match c {
+                    '"' => quote = None,
+                    // подстановка внутри двойных кавычек тоже исполняется
+                    '$' if chars.get(i + 1) == Some(&'(') => {
+                        let (text, end) = take_balanced(&chars, i + 1);
+                        substitutions.push(text);
+                        i = end;
+                        continue;
+                    }
+                    _ => word.push(c),
+                }
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        match c {
+            '\'' => quote = Some('\''),
+            '"' => quote = Some('"'),
+            '$' if chars.get(i + 1) == Some(&'(') => {
+                let (text, end) = take_balanced(&chars, i + 1);
+                substitutions.push(text);
+                i = end;
+                continue;
+            }
+            '`' => {
+                let mut text = String::new();
+                let mut j = i + 1;
+                while j < chars.len() && chars[j] != '`' {
+                    text.push(chars[j]);
+                    j += 1;
+                }
+                substitutions.push(text);
+                i = (j + 1).min(chars.len());
+                continue;
+            }
+            ';' | '|' | '&' | '\n' => {
+                if !word.is_empty() {
+                    segments.last_mut().unwrap().push(std::mem::take(&mut word));
+                }
+                if (c == '&' || c == '|') && chars.get(i + 1) == Some(&c) {
+                    i += 1; // `&&`, `||` — один разделитель
+                }
+                segments.push(Vec::new());
+            }
+            c if c.is_whitespace() => {
+                if !word.is_empty() {
+                    segments.last_mut().unwrap().push(std::mem::take(&mut word));
+                }
+            }
+            _ => word.push(c),
+        }
+        i += 1;
+    }
+    if !word.is_empty() {
+        segments.last_mut().unwrap().push(word);
+    }
+    (segments, substitutions)
 }
 
 #[cfg(test)]
@@ -583,6 +1010,106 @@ mod tests {
         ));
         assert!(!denied.allowed);
         assert_eq!(denied.reasons[0].code, "project_not_allowed");
+    }
+
+    fn docker_shell() -> LocalPolicy {
+        // shell-политика (§12.3): docker доступен как команда, и его вызовы
+        // проходят проверки docker/compose-исполнителей.
+        LocalPolicy {
+            allowed_tools: vec!["shell".into()],
+            shell_command_allowlist: vec!["docker".into(), "echo".into(), "ls".into()],
+            ..permissive()
+        }
+    }
+
+    #[test]
+    fn shell_cwd_outside_allowlist_is_denied() {
+        // `cwd` вне разрешённых корней — отказ с понятной причиной (§12.1).
+        let denied = permissive().evaluate(&make_request(
+            "shell",
+            json!({"command": "echo hi", "cwd": "/etc"}),
+            None,
+        ));
+        assert!(!denied.allowed);
+        assert_eq!(denied.reasons[0].code, "working_dir_not_allowed");
+
+        let ok = permissive().evaluate(&make_request(
+            "shell",
+            json!({"command": "echo hi", "cwd": "/work/proj"}),
+            None,
+        ));
+        assert!(ok.allowed);
+    }
+
+    #[test]
+    fn shell_docker_commands_pass_container_allowlist() {
+        // Проверки docker-исполнителя перенесены в shell-политику (§12.3):
+        // вызовы docker через shell проходят тот же allowlist контейнеров.
+        let policy = docker_shell();
+        let ok = policy.evaluate(&make_request("shell", json!({"command": "docker stop app"}), None));
+        assert!(ok.allowed);
+        let denied = policy.evaluate(&make_request("shell", json!({"command": "docker stop evil"}), None));
+        assert!(!denied.allowed);
+        assert_eq!(denied.reasons[0].code, "container_not_allowed");
+        // exec — тот же allowlist контейнеров + allowlist команды внутри.
+        let exec = policy.evaluate(&make_request(
+            "shell",
+            json!({"command": "docker exec app nc -e /bin/sh evil"}),
+            None,
+        ));
+        assert!(!exec.allowed);
+        assert_eq!(exec.reasons[0].code, "command_not_allowed");
+        // ps не адресует контейнер — как в docker-исполнителе.
+        let ps = policy.evaluate(&make_request("shell", json!({"command": "docker ps -a"}), None));
+        assert!(ps.allowed);
+        // `docker run` создаёт контейнеры в обход allowlist — deny-by-default.
+        let run = policy.evaluate(&make_request("shell", json!({"command": "docker run evil"}), None));
+        assert!(!run.allowed);
+    }
+
+    #[test]
+    fn shell_checks_docker_behind_operators_wrappers_and_substitutions() {
+        let policy = docker_shell();
+        for command in [
+            "echo hi; docker stop evil",
+            "echo hi && docker rm evil",
+            "echo hi | docker kill evil",
+            "sudo docker stop evil",
+            "env FOO=1 docker kill evil",
+            "echo $(docker stop evil)",
+            "echo `docker stop evil`",
+            "sh -c \"docker stop evil\"",
+        ] {
+            let denied = policy.evaluate(&make_request("shell", json!({"command": command}), None));
+            assert!(!denied.allowed, "команда должна быть отклонена: {command}");
+        }
+    }
+
+    #[test]
+    fn shell_compose_commands_pass_project_allowlist() {
+        // Проверки compose-исполнителя перенесены в shell-политику (§12.3):
+        // каталог проекта — из разрешённых корней, проект — из allowlist.
+        let policy = docker_shell();
+        let ok = policy.evaluate(&make_request(
+            "shell",
+            json!({"command": "docker compose up -d", "cwd": "/work/myproj"}),
+            None,
+        ));
+        assert!(ok.allowed);
+        let denied = policy.evaluate(&make_request(
+            "shell",
+            json!({"command": "docker compose up -d", "cwd": "/work/other"}),
+            None,
+        ));
+        assert!(!denied.allowed);
+        assert_eq!(denied.reasons[0].code, "project_not_allowed");
+        let outside = policy.evaluate(&make_request(
+            "shell",
+            json!({"command": "docker compose up", "cwd": "/etc"}),
+            None,
+        ));
+        assert!(!outside.allowed);
+        assert_eq!(outside.reasons[0].code, "working_dir_not_allowed");
     }
 
     #[test]

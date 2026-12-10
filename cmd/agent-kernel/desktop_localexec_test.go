@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -203,18 +204,36 @@ func TestLocalExecPicksTheFreshestNode(t *testing.T) {
 
 func TestLocalExecToolsMapToRuntimeContracts(t *testing.T) {
 	tools := buildLocalExecTools(localExecFixture(), "alice", "proj-1")
-	require.Len(t, tools, 5)
-	names := map[string]string{}
-	for _, tool := range tools {
-		names[tool.def.Name] = tool.def.Parameters["required"].([]string)[0]
-	}
-	// Агентские имена и канонические tool_id — существующие контракты
+	// §12.2: модель-видимый набор — только local_shell (docker/compose/http/
+	// files доступны через shell-команды).
+	require.Len(t, tools, 1)
+	require.Equal(t, "local_shell", tools[0].def.Name)
+	require.Equal(t, "command", tools[0].def.Parameters["required"].([]string)[0])
+	props := tools[0].def.Parameters["properties"].(map[string]any)
+	require.Contains(t, props, "cwd")
+	// Агентское имя и канонический tool_id — существующий контракт
 	// Local Runtime (параллельный протокол не создаётся, §5.2).
-	require.Equal(t, map[string]string{
-		"local_shell":   "command",
-		"local_docker":  "command",
-		"local_compose": "action",
-		"local_http":    "url",
-		"local_files":   "action",
-	}, names)
+	require.Equal(t, "shell", agent.LocalExecToolID(tools[0].def.Name))
+}
+
+func TestLocalExecToolRequestCarriesCwd(t *testing.T) {
+	store := localExecFixture()
+	x := newDesktopLocalExec(store)
+	x.poll = 5 * time.Millisecond
+
+	args := map[string]any{"command": "git status", "cwd": "/work/proj"}
+	_, err := x.runLocal(context.Background(), "alice", "proj-1", "shell", args, "op-2")
+	require.NoError(t, err)
+	// `cwd` не отбрасывается: он же каноническое working_directory запроса —
+	// payload_hash покрывает оба поля (§12.1).
+	require.Equal(t, "/work/proj", store.request.WorkingDirectory)
+	wd := "/work/proj"
+	expected, err := desktopExecComputeHash("shell", localExecToolVersion, args, &wd)
+	require.NoError(t, err)
+	require.Equal(t, expected, store.request.PayloadHash)
+
+	// Некорректный cwd — понятный отказ без создания запроса.
+	_, err = x.runLocal(context.Background(), "alice", "proj-1", "shell", map[string]any{"command": "ls", "cwd": 42}, "")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "cwd")
 }
