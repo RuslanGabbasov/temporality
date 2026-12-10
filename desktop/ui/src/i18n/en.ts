@@ -156,6 +156,8 @@ export const en = {
   "agents.versions": "Versions",
   "agents.versionsIdentical": "Versions are identical",
   "agents.workCompleted": "Work is finished — the dialog can continue.",
+  "agents.workFailed": "Task failed — the dialog can continue.",
+  "agents.workStopped": "Work stopped — the dialog can continue.",
   "agents.workspaceEmpty": "Start a new dialog",
   "agents.workspaceEmptyDesc": "Describe the task — the agent will get to work and show its progress.",
   "agents.workspaceLabel": "workspace: {id}",

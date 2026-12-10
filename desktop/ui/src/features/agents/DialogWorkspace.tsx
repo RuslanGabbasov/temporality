@@ -29,7 +29,7 @@ import {
   waitingStream,
   type StreamState,
 } from "./streaming";
-import { CopyIcon, TaskIcon } from "./icons";
+import { CopyIcon, PaperclipIcon, SendIcon, TaskIcon } from "./icons";
 import { deriveTurnPhase, type TurnPhase } from "./turnState";
 
 /** Примеры запросов для пустого диалога — подставляются в поле ввода. */
@@ -421,6 +421,15 @@ export function DialogWorkspace({
   const currentStream = threadId !== undefined ? streams[threadId] : undefined;
   const currentBusy = currentStream !== undefined && isBusy(currentStream);
   const currentActive = currentBusy || (thread !== undefined && isServerActive(thread));
+  // Технические значения причины блокировки показываем по-человечески (§3.3):
+  // «cancelled»/«failed» — это статусы, а не причины для пользователя.
+  const blockedReason = thread?.blocked_reason ?? "";
+  const blockerText =
+    blockedReason === "cancelled"
+      ? t("agents.workStopped")
+      : thread?.status === "failed" || blockedReason === "failed"
+        ? t("agents.workFailed")
+        : blockedReason;
   const [notice, setNotice] = useState<string | null>(null);
 
   // Короткая обратная связь над полем ввода («Скопировано», «Задача создана»).
@@ -701,9 +710,7 @@ export function DialogWorkspace({
             {thread.status === "completed" && (
               <div className="info-banner">{t("agents.workCompleted")}</div>
             )}
-            {thread.blocked_reason && (
-              <div className="info-banner info-banner--danger">{thread.blocked_reason}</div>
-            )}
+            {blockerText !== "" && <div className="info-banner info-banner--danger">{blockerText}</div>}
 
             <div className="dialog-messages" ref={messagesRef}>
               {(threadMessages ?? []).length === 0 && (
@@ -759,6 +766,15 @@ export function DialogWorkspace({
                   const message = node.item.message as DialogMessage;
                   const attachmentIds = message.attachment_ids ?? [];
                   const linkedTaskIds = message.linked_task_ids ?? [];
+                  // Пустые служебные сообщения — технический шум (§5.3):
+                  // без текста и ссылок они только растягивают ленту.
+                  if (
+                    message.content.trim() === "" &&
+                    attachmentIds.length === 0 &&
+                    linkedTaskIds.length === 0
+                  ) {
+                    continue;
+                  }
                   blocks.push(
                     <div
                       key={message.id}
@@ -857,9 +873,14 @@ export function DialogWorkspace({
                     ✕ {attachmentTitle(id)}
                   </button>
                 ))}
-                <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
-                  {t("agents.sendFile")}
-                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<PaperclipIcon />}
+                  title={t("agents.sendFile")}
+                  aria-label={t("agents.sendFile")}
+                  onClick={() => fileInputRef.current?.click()}
+                />
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -959,9 +980,14 @@ export function DialogWorkspace({
                     {t("agents.stopGeneration")}
                   </Button>
                 )}
-                <Button variant="primary" onClick={() => void send()} disabled={!draft.trim()}>
-                  {t("agents.send")}
-                </Button>
+                <Button
+                  variant="primary"
+                  icon={<SendIcon />}
+                  title={t("agents.send")}
+                  aria-label={t("agents.send")}
+                  onClick={() => void send()}
+                  disabled={!draft.trim()}
+                />
               </div>
             </footer>
           </>

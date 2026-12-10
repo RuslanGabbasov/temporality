@@ -156,6 +156,8 @@ export const ru = {
   "agents.versions": "Версии",
   "agents.versionsIdentical": "Версии идентичны",
   "agents.workCompleted": "Работа завершена — диалог можно продолжить.",
+  "agents.workFailed": "Задача завершилась ошибкой — диалог можно продолжить.",
+  "agents.workStopped": "Работа остановлена — диалог можно продолжить.",
   "agents.workspaceEmpty": "Начните новый диалог",
   "agents.workspaceEmptyDesc": "Опишите задачу — агент возьмётся за работу и покажет ход выполнения.",
   "agents.workspaceLabel": "workspace: {id}",

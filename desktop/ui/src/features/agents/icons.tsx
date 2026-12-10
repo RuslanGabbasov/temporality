@@ -37,3 +37,40 @@ export function TaskIcon() {
     </svg>
   );
 }
+
+export function PaperclipIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M19.5 10.5l-8 8a4 4 0 0 1-5.7-5.7l8.5-8.5a2.7 2.7 0 0 1 3.8 3.8l-8.5 8.5a1.4 1.4 0 0 1-2-2l7.8-7.8" />
+    </svg>
+  );
+}
+
+export function SendIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 20V5" />
+      <path d="M5.5 11.5L12 5l6.5 6.5" />
+    </svg>
+  );
+}
