@@ -159,6 +159,26 @@ export function formatStreamEvent(
       return t("chat.stream.artifact_rejected", { name: String(d.title ?? d.artifact_id ?? "") });
     case "skill.proposed":
       return t("chat.stream.skill_proposed", { name: String(d.skill_name ?? d.skill_id ?? "") });
+    // ── план работы (§5.3): вехи жизненного цикла видны, пошаговый шум
+    //    задач (started/completed/…) молчит. ──
+    case "plan.started":
+      return prefix + t("chat.stream.plan_started");
+    case "plan.completed":
+      return prefix + t("chat.stream.plan_completed");
+    case "plan.aborted":
+      return prefix + t("chat.stream.plan_aborted");
+    case "plan.stopped":
+      return prefix + t("chat.stream.plan_stopped");
+    case "plan.task.failed":
+      return prefix + t("chat.stream.plan_task_failed", { task: String(d.task_id ?? "") });
+    case "plan.task.rejected":
+      return prefix + t("chat.stream.plan_task_rejected", { task: String(d.task_id ?? "") });
+    case "plan.task.skipped":
+      return prefix +
+        t("chat.stream.plan_task_skipped", {
+          task: String(d.task_id ?? ""),
+          reason: String(d.reason ?? ""),
+        });
     // A blocked tool is a failed attempt the observer must see: the ⚙ line
     // above announced the call, the block explains why nothing happened.
     case "tool.blocked": {

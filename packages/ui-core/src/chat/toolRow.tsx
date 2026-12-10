@@ -1,8 +1,8 @@
 /**
- * Строка вызова инструмента в ленте чата — унифицированный рендер (эталон —
- * ToolCallLine десктопа, по информативности — веб): имя инструмента,
- * краткое действие из аргументов (toolArgDetail), длительность и код выхода,
- * ошибка/блокировка; сырые аргументы и результат — в тихом раскрытии.
+ * Блок вызова инструмента в ленте чата — унифицированный рендер (эталон —
+ * ToolCallLine десктопа, по информативности — веб), композиция по §5.2:
+ * свёрнутый вид — действие, состояние и длительность; раскрытый — аргументы,
+ * результат, ошибки и диагностика. Сырые JSON-объекты ленту не загромождают.
  * Запущенный локальный вызов можно остановить (onCancel — chrome платформы).
  */
 
@@ -11,8 +11,12 @@ import { formatDuration } from "../format";
 import type { TimelineToolItem } from "./timeline";
 
 export interface ChatToolRowLabels {
-  /** Заголовок раскрытия сырых аргументов (web/desktop: «Аргументы»). */
+  /** Заголовок раздела аргументов («Аргументы»). */
   argumentsLabel?: string;
+  /** Заголовок раздела результата («Результат»). */
+  resultLabel?: string;
+  /** Заголовок раздела ошибок («Ошибка»). */
+  errorLabel?: string;
   /** Подпись состояния blocked («Заблокировано»). */
   blockedLabel?: string;
   /** Остановка локального вызова («Стоп»). */
@@ -26,28 +30,38 @@ export interface ChatToolRowProps {
   onCancel?: (requestId: string) => void;
 }
 
+const STATE_MARK: Record<TimelineToolItem["state"], string> = {
+  running: "",
+  done: "✓",
+  failed: "✕",
+  blocked: "⊘",
+};
+
 export function ChatToolRow({ item, labels, onCancel }: ChatToolRowProps): ReactNode {
   const [open, setOpen] = useState(false);
   const durationMs =
     item.finishedAt !== undefined
       ? new Date(item.finishedAt).getTime() - new Date(item.at).getTime()
       : undefined;
-  const expandable = item.output !== undefined || item.arguments !== undefined || item.error !== undefined;
+  const failedExit = item.exitCode !== undefined && item.exitCode !== 0;
+  const expandable =
+    item.output !== undefined ||
+    item.arguments !== undefined ||
+    item.error !== undefined ||
+    failedExit;
   return (
     <div className={`chat-stream-line chat-tool-line chat-tool-line--${item.state}`}>
       <span className="chat-stream-prefix">›</span>
       <span className="chat-tool-line__text">
         ⚙ {item.tool}
         {item.detail !== undefined ? `: ${item.detail}` : ""}
-        {durationMs !== undefined && Number.isFinite(durationMs) ? ` · ${formatDuration(durationMs)}` : ""}
-        {item.exitCode !== undefined && item.exitCode !== 0 ? ` · exit ${item.exitCode}` : ""}
       </span>
-      {item.state === "failed" && item.error !== undefined && (
-        <span className="chat-tool-line__error">✗ {item.error}</span>
-      )}
-      {item.state === "blocked" && (
-        <span className="chat-tool-line__error">{labels?.blockedLabel ?? "blocked"}</span>
-      )}
+      <span className={`chat-tool-state chat-tool-state--${item.state}`}>
+        {item.state === "running" && <span className="chat-tool-spin" aria-hidden="true" />}
+        {STATE_MARK[item.state]}
+        {item.state === "blocked" ? ` ${labels?.blockedLabel ?? "blocked"}` : ""}
+        {durationMs !== undefined && Number.isFinite(durationMs) ? ` · ${formatDuration(durationMs)}` : ""}
+      </span>
       {item.state === "running" && item.requestId !== undefined && onCancel !== undefined && (
         <button type="button" className="chat-tool-stop" onClick={() => onCancel(item.requestId!)}>
           {labels?.stopLabel ?? "Stop"}
@@ -65,15 +79,24 @@ export function ChatToolRow({ item, labels, onCancel }: ChatToolRowProps): React
       )}
       {open && (
         <div className="chat-tool-details">
-          {item.output !== undefined && <pre className="artifact-content">{item.output}</pre>}
-          {item.error !== undefined && item.state !== "failed" && (
-            <p className="danger-text">{item.error}</p>
-          )}
           {item.arguments !== undefined && (
-            <details>
-              <summary>{labels?.argumentsLabel ?? "Arguments"}</summary>
+            <div className="chat-tool-section">
+              <div className="chat-tool-section__title">{labels?.argumentsLabel ?? "Arguments"}</div>
               <pre className="artifact-content">{item.arguments}</pre>
-            </details>
+            </div>
+          )}
+          {item.output !== undefined && (
+            <div className="chat-tool-section">
+              <div className="chat-tool-section__title">{labels?.resultLabel ?? "Result"}</div>
+              <pre className="artifact-content">{item.output}</pre>
+            </div>
+          )}
+          {(item.error !== undefined || failedExit) && (
+            <div className="chat-tool-section">
+              <div className="chat-tool-section__title">{labels?.errorLabel ?? "Error"}</div>
+              {item.error !== undefined && <p className="danger-text">{item.error}</p>}
+              {failedExit && <p className="danger-text">exit {item.exitCode}</p>}
+            </div>
           )}
         </div>
       )}

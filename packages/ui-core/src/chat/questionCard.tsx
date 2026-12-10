@@ -32,6 +32,9 @@ export interface ChatQuestionCardProps {
   actions?: ReactNode;
   /** Ошибка ответа — chrome платформы (web: строка под карточкой). */
   error?: ReactNode;
+  /** Полный рендер решённого вопроса (§10: карточка остаётся в истории с
+   *  принятым решением). Без него — компактная строка исхода (веб). */
+  renderResolved?: (question: ChatQuestionData) => ReactNode;
 }
 
 export function ChatQuestionCard({
@@ -42,8 +45,10 @@ export function ChatQuestionCard({
   hint,
   actions,
   error,
+  renderResolved,
 }: ChatQuestionCardProps): ReactNode {
   if (question.state !== "pending") {
+    if (renderResolved !== undefined) return renderResolved(question);
     const outcome = stateLabel(question.state);
     return (
       <div className="chat-question chat-question-resolved">

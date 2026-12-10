@@ -75,6 +75,25 @@ describe("ChatQuestionCard", () => {
     expect(resolved?.textContent).toContain("да, деплой в пятницу");
     expect(container.querySelector(".chat-question-body")).toBeNull();
   });
+
+  it("renderResolved оставляет решённый вопрос в истории с принятым решением", () => {
+    mount(
+      <ChatQuestionCard
+        question={{ question: "Утвердить деплой v2?", state: "answered", response: "да" }}
+        title={null}
+        stateLabel={(state) => state}
+        renderResolved={(q) => (
+          <div className="chat-question chat-question-resolved">
+            <div>{q.question}</div>
+            <div data-decision="true">Решение: {q.response}</div>
+          </div>
+        )}
+      />,
+    );
+    const card = container.querySelector(".chat-question-resolved");
+    expect(card?.textContent).toContain("Утвердить деплой v2?");
+    expect(container.querySelector("[data-decision='true']")?.textContent).toBe("Решение: да");
+  });
 });
 
 describe("ChatToolRow", () => {
@@ -91,14 +110,15 @@ describe("ChatToolRow", () => {
     exitCode: 0,
   };
 
-  it("несёт имя, аргументы и длительность; результат — в раскрытии", () => {
+  it("несёт имя, действие и длительность; аргументы и результат — в раскрытии", () => {
     mount(<ChatToolRow item={item} labels={{ argumentsLabel: "Аргументы" }} />);
     const row = container.querySelector(".chat-tool-line");
     expect(row?.classList.contains("chat-tool-line--done")).toBe(true);
     const text = row?.querySelector(".chat-tool-line__text")?.textContent ?? "";
     expect(text).toContain("run_command");
     expect(text).toContain("ls -la");
-    expect(text).toContain("2s"); // длительность (formatDuration)
+    // Состояние и длительность — компактная строка состояния (§5.2).
+    expect(row?.querySelector(".chat-tool-state")?.textContent).toContain("2s");
     // Сырой вывод и аргументы — под раскрытием, а не в строке.
     expect(text).not.toContain("file.txt");
     expect(row?.querySelector(".chat-tool-details")).toBeNull();
@@ -118,16 +138,23 @@ describe("ChatToolRow", () => {
     expect(details?.textContent).toContain('{"command":["ls","-la"]}');
   });
 
-  it("показывает ошибку и ненулевой exit", () => {
+  it("состояние ошибки видно сразу; ошибка и exit — в раскрытии", () => {
     mount(
       <ChatToolRow
         item={{ ...item, state: "failed", error: "permission denied", exitCode: 13 }}
-        labels={{ stopLabel: "Стоп" }}
+        labels={{ stopLabel: "Стоп", errorLabel: "Ошибка" }}
       />,
     );
     expect(container.querySelector(".chat-tool-line--failed")).toBeTruthy();
-    expect(container.querySelector(".chat-tool-line__error")?.textContent).toContain("permission denied");
-    expect(container.querySelector(".chat-tool-line__text")?.textContent).toContain("exit 13");
+    expect(container.querySelector(".chat-tool-state--failed")?.textContent).toContain("✕");
+    const toggle = container.querySelector(".chat-tool-toggle") as HTMLButtonElement;
+    act(() => {
+      toggle.click();
+    });
+    const details = container.querySelector(".chat-tool-details");
+    expect(details?.textContent).toContain("Ошибка");
+    expect(details?.textContent).toContain("permission denied");
+    expect(details?.textContent).toContain("exit 13");
   });
 
   it("запущенный локальный вызов можно остановить", () => {

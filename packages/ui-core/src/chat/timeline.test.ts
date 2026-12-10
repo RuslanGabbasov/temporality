@@ -212,6 +212,42 @@ describe("buildTimeline", () => {
     expect(question.context).toBe("релиз v2 в пятницу");
   });
 
+  it("вопрос несёт варианты ответа и форму для карточки (§10)", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "q-1",
+          role: "system",
+          kind: "hitl",
+          event: "human.requested",
+          data: {
+            operation_id: "h1",
+            question: "Какую стратегию выбрать?",
+            options: ["Поэтапно", "Сразу"],
+            schema: { type: "object", properties: { комментарий: { type: "string" } } },
+          },
+        }),
+        msg({
+          id: "q-2",
+          role: "system",
+          kind: "hitl",
+          event: "human.requested",
+          data: { operation_id: "h2", question: "Без вариантов" },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    const withOptions = items[0]!;
+    if (withOptions.kind !== "question") throw new Error("kind");
+    expect(withOptions.options).toEqual(["Поэтапно", "Сразу"]);
+    expect(withOptions.schema).toMatchObject({ type: "object" });
+    const plain = items[1]!;
+    if (plain.kind !== "question") throw new Error("kind");
+    expect(plain.options).toBeUndefined();
+    expect(plain.schema).toBeUndefined();
+  });
+
   it("локальные вызовы несут request_id для остановки; отмена и отказ видны в блоке", () => {
     const items = buildTimeline(
       [

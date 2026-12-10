@@ -55,6 +55,10 @@ export interface TimelineQuestionItem {
   state: QuestionState;
   answer?: string;
   policy?: string;
+  /** Варианты ответа (ask_human: options) — кнопки быстрого ответа (§10). */
+  options?: string[];
+  /** Форма (ask_human: schema, подмножество JSON Schema) — поля ввода (§10). */
+  schema?: Record<string, unknown>;
 }
 
 export interface TimelineDelegationItem {
@@ -260,6 +264,15 @@ export function buildTimeline(
     if (answer) item.answer = answer;
     const policy = str(data, "policy");
     if (policy) item.policy = policy;
+    const options = data["options"];
+    if (Array.isArray(options)) {
+      const list = options.filter((value): value is string => typeof value === "string");
+      if (list.length > 0) item.options = list;
+    }
+    const schema = data["schema"];
+    if (schema !== null && typeof schema === "object" && !Array.isArray(schema)) {
+      item.schema = schema as Record<string, unknown>;
+    }
   };
 
   for (const message of messages) {
