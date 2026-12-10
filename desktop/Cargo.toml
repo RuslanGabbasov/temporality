@@ -6,6 +6,7 @@ members = [
     "crates/supervision",
     "crates/localruntime",
     "crates/ext-runtime",
+    "crates/browser-proto",
     "src-tauri",
 ]
 

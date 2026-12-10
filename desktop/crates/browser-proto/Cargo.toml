@@ -1,0 +1,18 @@
+[package]
+name = "browser-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Технический прототип локального браузера пользователя (§12.5): управляемый Chromium с CDP"
+
+[[bin]]
+name = "browser-proto"
+path = "src/main.rs"
+
+[dependencies]
+base64 = { workspace = true }
+futures-util = "0.3"
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = "0.26"
