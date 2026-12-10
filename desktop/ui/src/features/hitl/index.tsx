@@ -80,7 +80,7 @@ export function WaitingForMeScreen() {
 
   return (
     <div className="screen waiting-screen">
-      <h1>Waiting for Me</h1>
+      <h1>{t("nav.waiting")}</h1>
       <p className="muted">
         {t("hitl.subtitle")}
       </p>

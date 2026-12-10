@@ -371,7 +371,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
     <div className="screen myday">
       <header className="screen-header">
         <div>
-          <h1>My Day</h1>
+          <h1>{t("nav.myday")}</h1>
           <div className="screen-subtitle">
             {formatDayLabel(today, now)} — {tPlural("myday.obligationsCount", obligations.length)}
             {todayLoadMinutes(groups) > 0 && <> · {t("myday.est", { time: formatMinutes(todayLoadMinutes(groups)) })}</>}

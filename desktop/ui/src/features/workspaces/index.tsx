@@ -269,7 +269,7 @@ export function WorkspacesScreen() {
   return (
     <div className="screen workspaces-screen">
       <div className="workspace-header">
-        <h1>Workspaces</h1>
+        <h1>{t("nav.workspaces")}</h1>
         <button type="button" className="chip" onClick={handleCreateWorkspace}>
           {t("workspaces.newWorkspace")}
         </button>

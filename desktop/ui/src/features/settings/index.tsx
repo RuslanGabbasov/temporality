@@ -196,7 +196,7 @@ export function SettingsScreen() {
     <div className="screen settings">
       <header className="screen-header">
         <div>
-          <h1>Settings</h1>
+          <h1>{t("nav.settings")}</h1>
           <div className="screen-subtitle">
             {state.loading
               ? t("settings.loading")

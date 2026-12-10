@@ -135,7 +135,7 @@ export function InboxScreen() {
     <div className="screen inbox">
       <header className="screen-header">
         <div>
-          <h1>Inbox</h1>
+          <h1>{t("nav.inbox")}</h1>
           <div className="screen-subtitle">
             {t("inbox.toTriage", { count: state.items.filter((i) => i.state === "new" || i.state === "triaging").length })}
             {status !== null && <span className="inbox-status"> — {status}</span>}
