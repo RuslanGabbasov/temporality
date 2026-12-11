@@ -38,6 +38,25 @@ export function TaskIcon() {
   );
 }
 
+/** Иконка типа строки: диалог (пузырь реплики). */
+export function DialogIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M20 4H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3v4l5-4h8a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z" />
+    </svg>
+  );
+}
+
 export function PaperclipIcon() {
   return (
     <svg

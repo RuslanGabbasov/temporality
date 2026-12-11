@@ -297,6 +297,12 @@
   text-decoration: underline;
 }
 
+/* «Показать старые» — в конце списка потоков, а не в шапке фильтров. */
+.thread-list__more {
+  align-self: center;
+  margin: var(--space-2) 0 var(--space-1);
+}
+
 .thread-item {
   display: flex;
   flex-direction: column;
@@ -331,15 +337,11 @@
   flex-wrap: wrap;
 }
 
-/* Метка типа строки: диалог или задача — чтобы список не был мешаниной. */
+/* Иконка типа строки: диалог или задача — чтобы список не был мешаниной. */
 .thread-item__kind {
-  font-size: var(--text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
   color: var(--color-text-muted);
-  border: 1px solid var(--color-border);
-  border-radius: 9px;
-  padding: 0 var(--space-1);
 }
 
 .thread-item__stage {

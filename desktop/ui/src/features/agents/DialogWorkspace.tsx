@@ -30,7 +30,7 @@ import {
   waitingStream,
   type StreamState,
 } from "./streaming";
-import { CopyIcon, PaperclipIcon, SendIcon, TaskIcon, TrashIcon } from "./icons";
+import { CopyIcon, DialogIcon, PaperclipIcon, SendIcon, TaskIcon, TrashIcon } from "./icons";
 import { deriveTurnPhase, type TurnPhase } from "./turnState";
 
 /** Примеры запросов для пустого диалога — подставляются в поле ввода. */
@@ -662,15 +662,6 @@ export function DialogWorkspace({
               {t(key)}
             </button>
           ))}
-          {hiddenOlderCount > 0 && (
-            <button
-              type="button"
-              className="thread-filter thread-filter--ghost"
-              onClick={() => setShowOlder((value) => !value)}
-            >
-              {showOlder ? t("agents.hideOlder") : t("agents.showOlder", { count: hiddenOlderCount })}
-            </button>
-          )}
         </div>
         {visibleThreads.length === 0 && (
           <EmptyState compact title={query.trim() === "" ? t("agents.noTasks") : t("agents.searchEmpty")} />
@@ -687,8 +678,12 @@ export function DialogWorkspace({
               >
                 <span className="thread-item__title">{task.title}</span>
                 <span className="thread-item__meta">
-                  <span className="thread-item__kind">
-                    {threadKindOf(task) === "task" ? t("agents.rowTask") : t("agents.rowDialog")}
+                  <span
+                    className="thread-item__kind"
+                    title={threadKindOf(task) === "task" ? t("agents.rowTask") : t("agents.rowDialog")}
+                    aria-label={threadKindOf(task) === "task" ? t("agents.rowTask") : t("agents.rowDialog")}
+                  >
+                    {threadKindOf(task) === "task" ? <TaskIcon /> : <DialogIcon />}
                   </span>
                   <StatusBadge status={task.status} />
                   {active && <span className="stream-dot" aria-label={t("agents.generating")} />}
@@ -707,6 +702,16 @@ export function DialogWorkspace({
             </div>
           );
         })}
+        {/* Старые потоки — в конце списка (как в вебе), а не в шапке фильтров. */}
+        {hiddenOlderCount > 0 && (
+          <button
+            type="button"
+            className="thread-filter thread-filter--ghost thread-list__more"
+            onClick={() => setShowOlder((value) => !value)}
+          >
+            {showOlder ? t("agents.hideOlder") : t("agents.showOlder", { count: hiddenOlderCount })}
+          </button>
+        )}
       </aside>
 
       <section className="dialog-pane">
