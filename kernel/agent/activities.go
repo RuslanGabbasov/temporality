@@ -1642,6 +1642,7 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 			TaskID:      request.TaskID,
 			AgentID:     request.AgentID,
 			OperationID: request.OperationID,
+			RunID:       request.RunID,
 		})
 		if err != nil {
 			return ToolResult{Content: "error: " + err.Error()}, nil

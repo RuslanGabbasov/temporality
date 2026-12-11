@@ -26,6 +26,9 @@ type LocalToolCall struct {
 	TaskID      string
 	AgentID     string
 	OperationID string
+	// RunID — ран-владелец вызова: события инструмента привязываются к
+	// трейсу рана (иначе вызовы local_* невидимы в трейсах).
+	RunID string
 }
 
 // LocalExecutor — мост к локальному исполнению пользователя. Результат —

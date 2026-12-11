@@ -71,6 +71,9 @@ type DesktopToolRequest struct {
 	RequestedCapabilities []string
 	Project               string
 	OperationID           string
+	// RunID — ран-владелец вызова: события инструмента привязываются к
+	// трейсу рана в журнале наблюдений (context.run).
+	RunID                 string
 	PayloadHash           string
 	TimeoutSeconds        *int64
 	ExpiresAt             *time.Time
@@ -101,7 +104,7 @@ const desktopNodeColumns = `id, owner_id, os, client_version, available_tools, s
 const desktopToolRequestColumns = `request_id, user_id, node_id, task_id, saga_id, agent_id,
 	supervisor_context_id, tool_id, tool_version, arguments, working_directory, requested_resources,
 	expected_effects, expected_result_schema, risk_context, requested_capabilities,
-	project, operation_id, payload_hash, timeout_seconds, expires_at,
+	project, operation_id, run_id, payload_hash, timeout_seconds, expires_at,
 	created_at, authorized_at, started_at, finished_at, session_id, status,
 	result_status, exit_code, output, output_truncated, result_data, redactions, provenance`
 
@@ -243,10 +246,10 @@ func (s *Store) InsertToolRequest(ctx context.Context, req DesktopToolRequest) (
 		`INSERT INTO desktop_tool_request (request_id, user_id, node_id, task_id, saga_id, agent_id,
 			supervisor_context_id, tool_id, tool_version, arguments, working_directory,
 			requested_resources, expected_effects, expected_result_schema, risk_context,
-			requested_capabilities, project, operation_id, payload_hash, timeout_seconds, expires_at,
+			requested_capabilities, project, operation_id, run_id, payload_hash, timeout_seconds, expires_at,
 			created_at, authorized_at, session_id, status)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-			$19, $20, $21, $22, $23, $24, $25)
+			$19, $20, $21, $22, $23, $24, $25, $26)
 		 ON CONFLICT (request_id) DO NOTHING`,
 		req.RequestID, req.UserID, req.NodeID, req.TaskID, req.SagaID, req.AgentID,
 		req.SupervisorContextID, req.ToolID, req.ToolVersion,
@@ -254,7 +257,7 @@ func (s *Store) InsertToolRequest(ctx context.Context, req DesktopToolRequest) (
 		jsonbBytes(resources), jsonbBytes(effects),
 		desktopRawJSONB(req.ExpectedResultSchema), desktopRawJSONB(req.RiskContext),
 		jsonbBytes(req.RequestedCapabilities),
-		req.Project, req.OperationID, req.PayloadHash, req.TimeoutSeconds, req.ExpiresAt,
+		req.Project, req.OperationID, req.RunID, req.PayloadHash, req.TimeoutSeconds, req.ExpiresAt,
 		req.CreatedAt, req.AuthorizedAt, req.SessionID, req.Status)
 	if err != nil {
 		return false, err
@@ -344,7 +347,7 @@ func scanDesktopToolRequest(row pgx.Row) (DesktopToolRequest, error) {
 	err := row.Scan(&req.RequestID, &req.UserID, &req.NodeID, &req.TaskID, &req.SagaID, &req.AgentID,
 		&req.SupervisorContextID, &req.ToolID, &req.ToolVersion, &arguments, &req.WorkingDirectory,
 		&resources, &effects, &resultSchema, &riskContext, &capabilities,
-		&req.Project, &req.OperationID, &req.PayloadHash, &req.TimeoutSeconds,
+		&req.Project, &req.OperationID, &req.RunID, &req.PayloadHash, &req.TimeoutSeconds,
 		&req.ExpiresAt, &req.CreatedAt, &req.AuthorizedAt, &req.StartedAt, &req.FinishedAt,
 		&req.SessionID, &req.Status,
 		&resultStatus, &resultExit, &resultOutput, &resultTruncated,

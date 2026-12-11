@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/controlplane"
@@ -17,6 +18,28 @@ import (
 type fakeChatStore struct {
 	mu    sync.Mutex
 	chats map[string]workspace.Chat
+}
+
+// fakeChatConvStore — фейк с поверхностью разговоров: проекция диалогов
+// движка в листинг чатов (см. conversationChatLister).
+type fakeChatConvStore struct {
+	*fakeChatStore
+	convs    []workspace.Conversation
+	messages map[string][]workspace.ConversationMessage
+}
+
+func (f *fakeChatConvStore) ListConversationsByOwner(_ context.Context, ownerID string, _ int) ([]workspace.Conversation, error) {
+	out := make([]workspace.Conversation, 0, len(f.convs))
+	for _, conv := range f.convs {
+		if conv.OwnerID == ownerID {
+			out = append(out, conv)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeChatConvStore) ListConversationMessages(_ context.Context, conversationID string, _ int64, _ int) ([]workspace.ConversationMessage, error) {
+	return f.messages[conversationID], nil
 }
 
 func newFakeChatStore() *fakeChatStore {
@@ -81,7 +104,7 @@ func (f *fakeChatStore) DeleteChat(_ context.Context, id string) error {
 	return nil
 }
 
-func newChatServer(t *testing.T, store *fakeChatStore) *httptest.Server {
+func newChatServer(t *testing.T, store chatsStore) *httptest.Server {
 	t.Helper()
 	gate, err := controlplane.NewGate("writertoken:writer:writer:*;othertoken:otheruser:writer:*")
 	require.NoError(t, err)
@@ -130,6 +153,75 @@ func TestChatPersistenceRoundTrip(t *testing.T) {
 	remaining, err := store.ListChats(context.Background(), "omni", 10, workspace.ChatScope{All: true})
 	require.NoError(t, err)
 	require.Empty(t, remaining)
+}
+
+// Диалоги conversation-движка проецируются в листинг чатов: чаты
+// десктоп-клиента видны в веб-чате; запушенный вебом транскрипт важнее проекции.
+func TestChatListingProjectsConversations(t *testing.T) {
+	store := &fakeChatConvStore{
+		fakeChatStore: newFakeChatStore(),
+		convs: []workspace.Conversation{
+			{ID: "dm-1", OwnerID: "writer", Title: "Диалог из десктопа", UpdatedAt: time.Now().UTC()},
+			{ID: "dm-2", OwnerID: "writer", Title: "Чужой проект", Metadata: json.RawMessage(`{"project_id":"other"}`), UpdatedAt: time.Now().UTC()},
+		},
+		messages: map[string][]workspace.ConversationMessage{
+			"dm-1": {
+				{ID: "m1", SenderType: "human", Content: json.RawMessage(`{"text":"привет"}`), CreatedAt: time.Now().UTC()},
+				{ID: "m2", SenderType: "system", Content: json.RawMessage(`{"text":"служебное"}`), CreatedAt: time.Now().UTC()},
+				{ID: "m3", SenderType: "agent", Content: json.RawMessage(`{"text":"ответ"}`), CreatedAt: time.Now().UTC()},
+			},
+			"dm-2": {
+				{ID: "m4", SenderType: "human", Content: json.RawMessage(`{"text":"там"}`), CreatedAt: time.Now().UTC()},
+			},
+		},
+	}
+	server := newChatServer(t, store)
+	defer server.Close()
+
+	list := func(project string) []workspace.Chat {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, server.URL+"/v1/workspace/chats?project="+project, nil)
+		req.Header.Set("Authorization", "Bearer writertoken")
+		resp, err := server.Client().Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, 200, resp.StatusCode)
+		var payload struct {
+			Chats []workspace.Chat `json:"chats"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&payload))
+		return payload.Chats
+	}
+
+	// Диалог без проекта виден из любого проекта; с проектом — только из своего.
+	chats := list("omni")
+	require.Len(t, chats, 1)
+	require.Equal(t, "dm-1", chats[0].ID)
+	require.Equal(t, "Диалог из десктопа", chats[0].Title)
+	var transcript []map[string]any
+	require.NoError(t, json.Unmarshal(chats[0].Transcript, &transcript))
+	// Служебные сообщения движка не показываются; role/content — как в
+	// транскрипте веба (конверт {"text"} распакован).
+	require.Len(t, transcript, 2)
+	require.Equal(t, "user", transcript[0]["role"])
+	require.Equal(t, "привет", transcript[0]["content"])
+	require.Equal(t, "assistant", transcript[1]["role"])
+	require.Equal(t, "ответ", transcript[1]["content"])
+	require.Len(t, list("other"), 2)
+
+	// Запушенный вебом транскрипт с тем же id важнее проекции — без дублей.
+	body := `{"project_id":"omni","title":"Запушено вебом","transcript":[{"role":"user","content":"hi"}]}`
+	req, _ := http.NewRequest(http.MethodPut, server.URL+"/v1/workspace/chats/dm-1", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer writertoken")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, 200, resp.StatusCode)
+
+	chats = list("omni")
+	require.Len(t, chats, 1, "проекция не должна дублировать запушенный транскрипт")
+	require.Equal(t, "Запушено вебом", chats[0].Title)
 }
 
 func TestChatUpsertValidation(t *testing.T) {

@@ -50,7 +50,7 @@ var _ agent.LocalExecutor = desktopLocalExecutor{}
 
 func (a desktopLocalExecutor) RunLocalTool(ctx context.Context, call agent.LocalToolCall) (string, error) {
 	return a.x.runLocal(ctx, call.OwnerID, call.Project,
-		agent.LocalExecToolID(call.ToolName), call.Arguments, call.OperationID)
+		agent.LocalExecToolID(call.ToolName), call.Arguments, call.OperationID, call.RunID)
 }
 
 // buildLocalExecTools — инструменты локального исполнения для тира хода.
@@ -73,7 +73,7 @@ func buildLocalExecTools(runtime desktopRuntimeStore, ownerID, projectID string)
 			def:     def,
 			timeout: localExecToolTimeout,
 			run: func(ctx context.Context, args map[string]any) (string, error) {
-				return x.runLocal(ctx, ownerID, projectID, agent.LocalExecToolID(def.Name), args, "")
+				return x.runLocal(ctx, ownerID, projectID, agent.LocalExecToolID(def.Name), args, "", "")
 			},
 		})
 	}
@@ -126,6 +126,7 @@ func (x *desktopLocalExec) runLocal(
 	ownerID, projectID, toolID string,
 	args map[string]any,
 	operationID string,
+	runID string,
 ) (string, error) {
 	if toolID == "" {
 		return "", fmt.Errorf("unknown local tool")
@@ -177,6 +178,7 @@ func (x *desktopLocalExec) runLocal(
 		},
 		OperationID: operationID,
 		Project:     projectID,
+		RunID:       runID,
 	}
 	rec := &desktopExecRequestRec{
 		userID:    node.Owner,

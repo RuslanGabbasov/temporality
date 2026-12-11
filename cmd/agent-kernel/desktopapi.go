@@ -206,6 +206,12 @@ func (d *desktopAPI) user(req *http.Request) (string, bool) {
 // emitDesktopEvent публикует событие в журнал через durable outbox.
 // Происхождение: source.id = "desktop", тип из семейств protocol::events.
 func (d *desktopAPI) emitDesktopEvent(ctx context.Context, userID, eventType, entityID string, data map[string]any) {
+	d.emitDesktopEventIn(ctx, userID, eventType, entityID, "", "", data)
+}
+
+// emitDesktopEventIn — событие с контекстом рана/проекта: привязка к трейсу
+// рана в журнале наблюдений (без run событие не попадает в трейс).
+func (d *desktopAPI) emitDesktopEventIn(ctx context.Context, userID, eventType, entityID, runID, project string, data map[string]any) {
 	if d.events == nil {
 		return
 	}
@@ -218,7 +224,7 @@ func (d *desktopAPI) emitDesktopEvent(ctx context.Context, userID, eventType, en
 		EventID:    "desktop/" + eventType + "/" + entityID + "/" + time.Now().UTC().Format("20060102T150405.000000000"),
 		OccurredAt: time.Now().UTC(),
 		Source:     observation.Source{ID: "desktop", Integration: "temporality-desktop", Version: "1"},
-		Context:    observation.Context{Task: entityID, Actor: observation.Actor{ID: userID, Type: "user"}},
+		Context:    observation.Context{Task: entityID, Run: runID, Project: project, Actor: observation.Actor{ID: userID, Type: "user"}},
 		Type:       eventType,
 		Data:       data,
 	}

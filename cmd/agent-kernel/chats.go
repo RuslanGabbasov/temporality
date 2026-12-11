@@ -25,6 +25,101 @@ type chatsStore interface {
 	DeleteChat(ctx context.Context, id string) error
 }
 
+// conversationChatLister — поверхность разговоров conversation-движка.
+// Листинг чатов дополняется диалогами движка (та же механика, что у
+// desktop-моста appendConversationThreads): иначе список показывал только
+// транскрипты, запушенные самим вебом, и чаты десктоп-клиента были в нём
+// невидимы (жалоба «чаты не синхронятся»).
+type conversationChatLister interface {
+	ListConversationsByOwner(ctx context.Context, ownerID string, limit int) ([]workspace.Conversation, error)
+	ListConversationMessages(ctx context.Context, conversationID string, after int64, limit int) ([]workspace.ConversationMessage, error)
+}
+
+// conversationProjectID — проект разговора (metadata.project_id).
+func conversationProjectID(conv workspace.Conversation) string {
+	var meta map[string]any
+	if len(conv.Metadata) > 0 {
+		_ = json.Unmarshal(conv.Metadata, &meta)
+	}
+	project, _ := meta["project_id"].(string)
+	return project
+}
+
+// conversationTranscript — сообщения разговора в форме транскрипта веб-чата
+// (shape owned by the UI): service-сообщения движка не показываются.
+func conversationTranscript(messages []workspace.ConversationMessage) []map[string]any {
+	out := make([]map[string]any, 0, len(messages))
+	for _, message := range messages {
+		if message.SenderType == "system" {
+			continue
+		}
+		role := "assistant"
+		if message.SenderType == "human" {
+			role = "user"
+		}
+		out = append(out, map[string]any{
+			"id":          message.ID,
+			"role":        role,
+			"content":     desktopConversationText(message.Content),
+			"at":          message.CreatedAt,
+			"addenda":     []any{},
+			"attachments": conversationTranscriptAttachments(message.Attachments),
+		})
+	}
+	return out
+}
+
+// conversationTranscriptAttachments — id вложений в форме UploadedFile веба.
+func conversationTranscriptAttachments(raw json.RawMessage) []map[string]any {
+	var ids []string
+	_ = json.Unmarshal(raw, &ids)
+	out := make([]map[string]any, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, map[string]any{"name": id, "path": id, "size": 0})
+	}
+	return out
+}
+
+// conversationChats — проекция диалогов движка в строки листинга чатов.
+// Запушенный транскрипт (строка chats с тем же id) важнее проекции;
+// разговоры без проекта (диалоги десктопа) видны из любого проекта, с
+// проектом — только из своего.
+func conversationChats(ctx context.Context, lister conversationChatLister, ownerID, project string, limit int, seen map[string]bool) []workspace.Chat {
+	convs, err := lister.ListConversationsByOwner(ctx, ownerID, limit)
+	if err != nil {
+		return nil
+	}
+	out := make([]workspace.Chat, 0, len(convs))
+	for _, conv := range convs {
+		if seen[conv.ID] {
+			continue
+		}
+		convProject := conversationProjectID(conv)
+		if convProject != "" && convProject != project {
+			continue
+		}
+		messages, err := lister.ListConversationMessages(ctx, conv.ID, 0, 200)
+		if err != nil {
+			continue
+		}
+		transcript := conversationTranscript(messages)
+		if len(transcript) == 0 {
+			continue
+		}
+		raw, _ := json.Marshal(transcript)
+		out = append(out, workspace.Chat{
+			ID:          conv.ID,
+			ProjectID:   convProject,
+			AgentID:     conv.AgentID,
+			OwnerUserID: conv.OwnerID,
+			Title:       conv.Title,
+			Transcript:  raw,
+			UpdatedAt:   conv.UpdatedAt,
+		})
+	}
+	return out
+}
+
 func RegisterChatRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws chatsStore) {
 	mux.HandleFunc("GET /v1/workspace/chats", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleWriter) {
@@ -61,6 +156,15 @@ func RegisterChatRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws chatsSto
 		}
 		if chats == nil {
 			chats = []workspace.Chat{}
+		}
+		// Диалоги conversation-движка дополняют листинг (см.
+		// conversationChatLister): чаты десктоп-клиента видны в вебе.
+		if lister, ok := ws.(conversationChatLister); ok && !scope.All {
+			seen := make(map[string]bool, len(chats))
+			for _, chat := range chats {
+				seen[chat.ID] = true
+			}
+			chats = append(chats, conversationChats(r.Context(), lister, requestUserID(r), project, limit, seen)...)
 		}
 		writeJSON(w, 200, map[string]any{"chats": chats})
 	})

@@ -91,6 +91,8 @@ type desktopToolRequestPayload struct {
 	RequestedCapabilities []string        `json:"requested_capabilities,omitempty"`
 	OperationID           string          `json:"operation_id,omitempty"`
 	Project               string          `json:"project,omitempty"`
+	// RunID — ран-владелец вызова (для привязки событий к трейсу рана).
+	RunID string `json:"run_id,omitempty"`
 }
 
 // desktopToolRequestView — вид запроса в очереди узла: payload плюс
@@ -197,6 +199,7 @@ func desktopExecReqRow(rec *desktopExecRequestRec) (workspace.DesktopToolRequest
 		RequestedCapabilities: p.RequestedCapabilities,
 		Project:               p.Project,
 		OperationID:           p.OperationID,
+		RunID:                 p.RunID,
 		PayloadHash:           p.PayloadHash,
 		TimeoutSeconds:        p.TimeoutSeconds,
 		ExpiresAt:             p.Expiration,
@@ -240,6 +243,7 @@ func desktopExecReqRec(row workspace.DesktopToolRequest) (*desktopExecRequestRec
 			RequestedCapabilities: row.RequestedCapabilities,
 			OperationID:           row.OperationID,
 			Project:               row.Project,
+			RunID:                 row.RunID,
 		},
 		status:     row.Status,
 		sessionID:  row.SessionID,
@@ -858,7 +862,9 @@ func (d *desktopAPI) emitToolEvent(ctx context.Context, userID string, payload d
 	for key, value := range extra {
 		data[key] = value
 	}
-	d.emitDesktopEvent(ctx, userID, eventType, payload.RequestID, data)
+	// Контекст рана/проекта — события инструмента попадают в трейс рана
+	// (список ранов/трейсы в веб-дебаггере группируют по context.run).
+	d.emitDesktopEventIn(ctx, userID, eventType, payload.RequestID, payload.RunID, payload.Project, data)
 }
 
 // finalizeToolRequest переводит запрос в терминальный статус и рассылает

@@ -90,10 +90,13 @@ func TestLocalExecToolRequestRoundTrip(t *testing.T) {
 	x := newDesktopLocalExec(store)
 	x.poll = 5 * time.Millisecond
 
-	out, err := x.runLocal(context.Background(), "alice", "proj-1", "shell", map[string]any{"command": "echo hello"}, "op-1")
+	out, err := x.runLocal(context.Background(), "alice", "proj-1", "shell", map[string]any{"command": "echo hello"}, "op-1", "run-1")
 	require.NoError(t, err)
 	require.Equal(t, "exit_code=0\nhello", out)
 	require.True(t, store.inserted)
+	// Ран-владелец доезжает до запроса: события инструмента привязываются к
+	// трейсу рана (context.run).
+	require.Equal(t, "run-1", store.request.RunID)
 	// Каноника: запрос несёт тот же payload_hash, что вычисляет сервер (§5.3).
 	expected, err := desktopExecComputeHash("shell", localExecToolVersion, map[string]any{"command": "echo hello"}, nil)
 	require.NoError(t, err)
@@ -117,7 +120,7 @@ func TestLocalExecCancellationStopsTheRequest(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 		cancel()
 	}()
-	_, err := x.runLocal(ctx, "alice", "", "shell", map[string]any{"command": "sleep 30"}, "")
+	_, err := x.runLocal(ctx, "alice", "", "shell", map[string]any{"command": "sleep 30"}, "", "")
 	require.Error(t, err)
 	require.Contains(t, store.updated, desktopExecStatusCancelled)
 }
@@ -129,14 +132,14 @@ func TestLocalExecDeniedResultIsAnError(t *testing.T) {
 	x := newDesktopLocalExec(store)
 	x.poll = 5 * time.Millisecond
 
-	_, err := x.runLocal(context.Background(), "alice", "", "shell", map[string]any{"command": "rm -rf /"}, "")
+	_, err := x.runLocal(context.Background(), "alice", "", "shell", map[string]any{"command": "rm -rf /"}, "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "denied")
 }
 
 func TestLocalExecRequiresANode(t *testing.T) {
 	x := newDesktopLocalExec(&fakeLocalExecStore{})
-	_, err := x.runLocal(context.Background(), "alice", "", "shell", map[string]any{"command": "ls"}, "")
+	_, err := x.runLocal(context.Background(), "alice", "", "shell", map[string]any{"command": "ls"}, "", "")
 	require.Error(t, err)
 
 	// Без узла инструменты не предлагаются модели вовсе.
@@ -222,7 +225,7 @@ func TestLocalExecToolRequestCarriesCwd(t *testing.T) {
 	x.poll = 5 * time.Millisecond
 
 	args := map[string]any{"command": "git status", "cwd": "/work/proj"}
-	_, err := x.runLocal(context.Background(), "alice", "proj-1", "shell", args, "op-2")
+	_, err := x.runLocal(context.Background(), "alice", "proj-1", "shell", args, "op-2", "")
 	require.NoError(t, err)
 	// `cwd` не отбрасывается: он же каноническое working_directory запроса —
 	// payload_hash покрывает оба поля (§12.1).
@@ -233,7 +236,7 @@ func TestLocalExecToolRequestCarriesCwd(t *testing.T) {
 	require.Equal(t, expected, store.request.PayloadHash)
 
 	// Некорректный cwd — понятный отказ без создания запроса.
-	_, err = x.runLocal(context.Background(), "alice", "proj-1", "shell", map[string]any{"command": "ls", "cwd": 42}, "")
+	_, err = x.runLocal(context.Background(), "alice", "proj-1", "shell", map[string]any{"command": "ls", "cwd": 42}, "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "cwd")
 }
