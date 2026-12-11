@@ -574,6 +574,7 @@ export const ru = {
   "connection.connected": "Подключено",
   "connection.connecting": "Подключение…",
   "connection.offline": "Нет соединения",
+  "connection.reconnecting": "Переподключение…",
   "connection.syncPending": "Ожидает синхронизации ({count})",
   "date.hoursMinutesShort": "{h} ч {m} мин",
   "date.hoursShort": "{h} ч",

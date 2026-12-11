@@ -29,7 +29,11 @@ describe("deriveConnectionView", () => {
   });
 
   it("maps transitional and unknown states", () => {
-    expect(deriveConnectionView({ ...status, connection_state: "reconnecting" }, false).phase).toBe("connecting");
+    const reconnecting = deriveConnectionView({ ...status, connection_state: "reconnecting" }, false);
+    expect(reconnecting.phase).toBe("connecting");
+    expect(reconnecting.label).not.toBe(
+      deriveConnectionView({ ...status, connection_state: "connecting" }, false).label,
+    );
     expect(deriveConnectionView({ ...status, connection_state: "revoked" }, false).phase).toBe("offline");
   });
 

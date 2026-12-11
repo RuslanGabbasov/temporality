@@ -147,7 +147,8 @@ pub fn configure(
     let token_is_present = token.is_some();
     let client = ServerApiClient::new(base_url)
         .map_err(|error| error.to_string())?
-        .with_token(token);
+        .with_token(token)
+        .with_on_success(success_hook(app));
     let client = std::sync::Arc::new(client);
     *app.core.server_api.write().map_err(|error| error.to_string())? = Some(std::sync::Arc::clone(&client));
     if let Ok(mut auth) = app.core.auth_state.write() {
@@ -206,11 +207,14 @@ pub async fn resolve_base_url(app: &tauri::AppHandle, state: &AppState) -> Strin
 }
 
 /// Сервер недоступен / отверг учётные данные: offline-индикатор UI (§16.3).
+/// Одиночный сбой — ещё не офлайн: состояние переводится в «reconnecting»,
+/// а подтверждение («offline» или возврат в «connected») приходит от проверки
+/// живости и от последующих успешных запросов — индикатор не «залипает».
 pub fn mark_unavailable(app: &AppState, error: &ServerApiError) {
     let state = if error.is_unauthenticated() {
         "unauthenticated"
     } else {
-        "offline"
+        "reconnecting"
     };
     app.core.diagnostics.set_connection_state(state);
     if error.is_unauthenticated() {
@@ -218,6 +222,48 @@ pub fn mark_unavailable(app: &AppState, error: &ServerApiError) {
             *auth = "unauthenticated".to_string();
         }
     }
+}
+
+/// Хук успешного запроса: соединение подтверждено — индикатор в «connected».
+fn success_hook(app: &AppState) -> std::sync::Arc<dyn Fn() + Send + Sync> {
+    let diagnostics = std::sync::Arc::clone(&app.core.diagnostics);
+    std::sync::Arc::new(move || {
+        diagnostics.set_connection_state("connected");
+    })
+}
+
+static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Фоновая проверка живости сервера (§16.3): подтверждает соединение или
+/// честно переводит индикатор в «offline». Один запуск за раз; вызывается
+/// из опроса состояния, пока индикатор не «connected».
+pub fn probe_health(state: &AppState) {
+    use std::sync::atomic::Ordering;
+    if PROBING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Some(api) = state
+        .core
+        .server_api
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone())
+    else {
+        PROBING.store(false, Ordering::SeqCst);
+        return;
+    };
+    let diagnostics = std::sync::Arc::clone(&state.core.diagnostics);
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = api.ping().await {
+            diagnostics.set_connection_state(if error.is_unauthenticated() {
+                "unauthenticated"
+            } else {
+                "offline"
+            });
+        }
+        // Успех уже вернул «connected» через хук клиента.
+        PROBING.store(false, Ordering::SeqCst);
+    });
 }
 
 /// Тело команды для offline-очереди и API.

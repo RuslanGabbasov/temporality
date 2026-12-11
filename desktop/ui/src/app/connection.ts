@@ -3,7 +3,7 @@
  * счётчики offline-очереди и кэша для Settings и Sidebar.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { DiagnosticsSnapshot } from "../api/types";
 import { t } from "../i18n";
@@ -62,7 +62,7 @@ export function deriveConnectionView(
     }
   } else if (state === "connecting" || state === "reconnecting" || state === "starting") {
     phase = "connecting";
-    label = t("connection.connecting");
+    label = state === "reconnecting" ? t("connection.reconnecting") : t("connection.connecting");
     tone = "neutral";
   } else {
     phase = "offline";
@@ -89,10 +89,16 @@ export interface UseConnectionStatusResult {
   refresh: () => Promise<void>;
 }
 
+/** Пока состояние не подтверждено «connected» — перепроверяем часто (§16.3). */
+const RETRY_MS = 3_000;
+
 /** Опрос состояния подключения + обновление при событиях протокола. */
 export function useConnectionStatus(pollMs = 15_000): UseConnectionStatusResult {
   const [status, setStatus] = useState<ConnectionStatus | null>(null);
   const [unreachable, setUnreachable] = useState(false);
+  const degraded = unreachable || (status !== null && status.connection_state !== "connected");
+  const degradedRef = useRef(degraded);
+  degradedRef.current = degraded;
 
   const refresh = useCallback(async () => {
     try {
@@ -106,12 +112,18 @@ export function useConnectionStatus(pollMs = 15_000): UseConnectionStatusResult 
 
   useEffect(() => {
     void refresh();
-    const timer = globalThis.setInterval(() => void refresh(), pollMs);
+    let timer: number | undefined;
+    const schedule = (): void => {
+      timer = globalThis.setTimeout(() => {
+        void refresh().finally(schedule);
+      }, degradedRef.current ? RETRY_MS : pollMs);
+    };
+    schedule();
     const unsubscribe = getDesktopClient().subscribe((msg) => {
       if (msg.type === "error" || msg.type === "pong" || msg.type === "hello_ack") void refresh();
     });
     return () => {
-      globalThis.clearInterval(timer);
+      if (timer !== undefined) globalThis.clearTimeout(timer);
       unsubscribe();
     };
   }, [pollMs, refresh]);

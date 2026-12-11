@@ -574,6 +574,7 @@ export const en = {
   "connection.connected": "Connected",
   "connection.connecting": "Connecting…",
   "connection.offline": "Offline",
+  "connection.reconnecting": "Reconnecting…",
   "connection.syncPending": "Sync pending ({count})",
   "date.hoursMinutesShort": "{h}h {m}m",
   "date.hoursShort": "{h}h",

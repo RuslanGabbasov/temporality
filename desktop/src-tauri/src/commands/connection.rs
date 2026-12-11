@@ -27,7 +27,9 @@ pub struct Payload {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_connection_status(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
+pub fn get_connection_status(
+    state: State<'_, AppState>,
+) -> Result<DiagnosticsSnapshot, String> {
     let mut snapshot = state.core.diagnostics.snapshot();
     snapshot.queued_mutations = state.core.state_sync.queued_mutations();
     snapshot.auth_state = state
@@ -36,6 +38,12 @@ pub fn get_connection_status(state: State<'_, AppState>) -> Result<DiagnosticsSn
         .read()
         .map(|auth| auth.clone())
         .unwrap_or_else(|_| "unconfigured".to_string());
+    // Индикатор не должен «залипать» (§16.3): пока состояние не подтверждено
+    // «connected», запускаем фоновую проверку живости — успех вернёт
+    // зелёный, разрыв честно подтвердится «offline».
+    if snapshot.connection_state != "connected" && snapshot.connection_state != "unauthenticated" {
+        server::probe_health(&state);
+    }
     Ok(snapshot)
 }
 

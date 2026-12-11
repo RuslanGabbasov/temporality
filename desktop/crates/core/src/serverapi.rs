@@ -131,6 +131,9 @@ pub struct ServerApiClient {
     base_url: String,
     client_id: String,
     retry: RetryPolicy,
+    /// Хук успешного запроса (любой 2xx): возвращает индикатор соединения в
+    /// «connected» — одиночный сбой не «залипает» красным (§16.3).
+    on_success: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl ServerApiClient {
@@ -140,6 +143,7 @@ impl ServerApiClient {
             base_url: base_url.trim_end_matches('/').to_string(),
             client_id: "temporality-desktop".to_string(),
             retry: RetryPolicy::default(),
+            on_success: None,
         })
     }
 
@@ -161,6 +165,14 @@ impl ServerApiClient {
         Self { retry, ..self }
     }
 
+    /// Хук, вызываемый после каждого успешного запроса (§16.3).
+    pub fn with_on_success(self, on_success: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            on_success: Some(on_success),
+            ..self
+        }
+    }
+
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
@@ -176,6 +188,9 @@ impl ServerApiClient {
                 other => ServerApiError::Protocol(other.to_string()),
             })?;
         if (200..300).contains(&status) {
+            if let Some(hook) = &self.on_success {
+                hook();
+            }
             return Ok(value);
         }
         Err(status_error(status, &value))
@@ -1693,6 +1708,28 @@ mod tests {
         let request = requests.lock().unwrap()[0].clone();
         assert!(request.starts_with("POST /v1/desktop/tasks HTTP/1.1"), "{request}");
         assert!(request.contains("\"text\":\"Из сервера\""), "{request}");
+    }
+
+    #[tokio::test]
+    async fn success_hook_fires_only_on_ok_responses() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        let (port, _requests) = fake_server(vec![
+            response("200 OK", r#"{"server_time":"2026-01-01T00:00:00Z"}"#),
+            response("500 Internal Server Error", "{}"),
+        ])
+        .await;
+        let fired = Arc::new(AtomicU32::new(0));
+        let counter = Arc::clone(&fired);
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}"))
+            .unwrap()
+            .with_on_success(Arc::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }));
+        assert!(api.call("GET", "/v1/desktop/ping", None).await.is_ok());
+        assert_eq!(fired.load(Ordering::SeqCst), 1);
+        assert!(api.call("GET", "/v1/desktop/ping", None).await.is_err());
+        assert_eq!(fired.load(Ordering::SeqCst), 1, "сбой не должен возвращать соединение");
     }
 
     #[tokio::test]
