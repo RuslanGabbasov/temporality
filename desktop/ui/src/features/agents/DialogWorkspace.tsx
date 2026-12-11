@@ -10,14 +10,15 @@ import type { Agent, AgentTask, Artifact, DialogMessage } from "../../api/types"
 import { Badge, Button, EmptyState, Markdown, Select, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
 import { bytesToBase64 } from "../../api/base64";
-import { cancelOperation, loadDialog, sendMessage } from "./api";
+import { cancelOperation, deleteDialog, loadDialog, sendMessage } from "./api";
 import { emptyDraft, getDraftStorage, loadDrafts, saveDrafts, type ComposerDraft } from "./drafts";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
 import { AGENT_ACTIVE_STATUSES, buildTimeline, groupTimeline, type TimelineNode } from "@temporality/ui-core";
-import { EventFeed, QuestionBlock } from "./TimelineBlocks";
+import { countWorkRuns, EventFeed, QuestionBlock } from "./TimelineBlocks";
 import { DialogContextPanel, type PendingQuestionRef } from "./DialogContextPanel";
 import { buildPlanView } from "./planView";
 import { StatusBadge } from "./StatusBadge";
+import { ConfirmDialog } from "../../shared";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import {
@@ -29,7 +30,7 @@ import {
   waitingStream,
   type StreamState,
 } from "./streaming";
-import { CopyIcon, PaperclipIcon, SendIcon, TaskIcon } from "./icons";
+import { CopyIcon, PaperclipIcon, SendIcon, TaskIcon, TrashIcon } from "./icons";
 import { deriveTurnPhase, type TurnPhase } from "./turnState";
 
 /** Примеры запросов для пустого диалога — подставляются в поле ввода. */
@@ -101,6 +102,8 @@ export interface DialogWorkspaceProps {
   onOpenArtifact: (id: string) => void;
   onNewDialog: () => void;
   onDraftAgent: (id: string, agentId: string) => void;
+  /** Диалог удалён/заархивирован — убрать его из состояния экрана. */
+  onDialogDeleted: (id: string) => void;
   /** id карточки вопроса, к которой прокрутить (переход из Waiting for Me). */
   scrollToQuestionId?: string;
 }
@@ -129,6 +132,7 @@ export function DialogWorkspace({
   onOpenArtifact,
   onNewDialog,
   onDraftAgent,
+  onDialogDeleted,
   scrollToQuestionId,
 }: DialogWorkspaceProps) {
   const { t, locale } = useLocale();
@@ -145,6 +149,7 @@ export function DialogWorkspace({
   // сворачивается, её открытое состояние — часть композиции рабочего места.
   const [query, setQuery] = useState("");
   const [contextOpen, setContextOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AgentTask | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionSuppressed, setMentionSuppressed] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
@@ -563,6 +568,24 @@ export function DialogWorkspace({
       .catch(() => flashNotice(t("agents.stopFailed")));
   };
 
+  // Удаление диалога (§3.2): черновой поток убирается локально, серверный —
+  // командой; сервер решает, удалить разговор или заархивировать историю.
+  const confirmDeleteDialog = (): void => {
+    const target = deleteTarget;
+    if (target === null) return;
+    if (draftIds.includes(target.id)) {
+      onDialogDeleted(target.id);
+      return;
+    }
+    void deleteDialog(target.id).then((ok) => {
+      if (ok) {
+        onDialogDeleted(target.id);
+      } else {
+        flashNotice(t("agents.deleteFailed"));
+      }
+    });
+  };
+
   // Список потоков: по умолчанию — активные и за последние дни; старые
   // раскрываются фильтром. Сортировка: активные/свежие сверху.
   const isThreadActive = (task: AgentTask): boolean =>
@@ -656,22 +679,32 @@ export function DialogWorkspace({
           const stream = streams[task.id];
           const active = (stream !== undefined && isBusy(stream)) || isServerActive(task);
           return (
-            <button
-              key={task.id}
-              type="button"
-              className={cx("thread-item", task.id === threadId && "thread-item--active")}
-              onClick={() => onSelectTask(task.id)}
-            >
-              <span className="thread-item__title">{task.title}</span>
-              <span className="thread-item__meta">
-                <span className="thread-item__kind">
-                  {threadKindOf(task) === "task" ? t("agents.rowTask") : t("agents.rowDialog")}
+            <div key={task.id} className="thread-item-wrap">
+              <button
+                type="button"
+                className={cx("thread-item", task.id === threadId && "thread-item--active")}
+                onClick={() => onSelectTask(task.id)}
+              >
+                <span className="thread-item__title">{task.title}</span>
+                <span className="thread-item__meta">
+                  <span className="thread-item__kind">
+                    {threadKindOf(task) === "task" ? t("agents.rowTask") : t("agents.rowDialog")}
+                  </span>
+                  <StatusBadge status={task.status} />
+                  {active && <span className="stream-dot" aria-label={t("agents.generating")} />}
                 </span>
-                <StatusBadge status={task.status} />
-                {active && <span className="stream-dot" aria-label={t("agents.generating")} />}
-              </span>
-              {task.stage && <span className="thread-item__stage">{task.stage}</span>}
-            </button>
+                {task.stage && <span className="thread-item__stage">{task.stage}</span>}
+              </button>
+              <button
+                type="button"
+                className="thread-item__delete"
+                title={t("agents.deleteDialog")}
+                aria-label={t("agents.deleteDialog")}
+                onClick={() => setDeleteTarget(task)}
+              >
+                <TrashIcon />
+              </button>
+            </div>
           );
         })}
       </aside>
@@ -737,16 +770,25 @@ export function DialogWorkspace({
                 // вопросы HITL — интерактивные карточки.
                 const blocks: ReactNode[] = [];
                 let feed: TimelineNode[] = [];
+                // Последняя группа работы развёрнута (текущая/свежая), остальные
+                // свёрнуты в сводку — лента читается как история, а не лог (§5.1).
+                const totalFeeds = countWorkRuns(nodes);
+                let feedIndex = 0;
                 const flushFeed = (): void => {
                   if (feed.length === 0) return;
+                  const hasRunning = feed.some(
+                    (node) => node.type === "tool" && node.item.state === "running",
+                  );
                   blocks.push(
                     <EventFeed
                       key={`feed-${blocks.length}`}
                       nodes={feed}
                       elapsed={elapsedById}
                       onCancelTool={cancelTool}
+                      defaultOpen={hasRunning || feedIndex === totalFeeds - 1}
                     />,
                   );
+                  feedIndex += 1;
                   feed = [];
                 };
                 for (const node of nodes) {
@@ -1004,6 +1046,13 @@ export function DialogWorkspace({
           onClose={() => setContextOpen(false)}
         />
       )}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={t("agents.deleteDialog")}
+        description={t("agents.deleteDialogConfirm")}
+        onConfirm={confirmDeleteDialog}
+        onClose={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

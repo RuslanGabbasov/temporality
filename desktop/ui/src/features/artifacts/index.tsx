@@ -10,7 +10,7 @@ import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../
 import { Spinner, EmptyState } from "../../design";
 import { useLocale } from "../../i18n";
 import { ArtifactsPanel } from "../agents/ArtifactsPanel";
-import { applyReview, loadArtifacts, reviewArtifact, updateArtifact } from "../agents/api";
+import { applyReview, deleteArtifact, loadArtifacts, reviewArtifact, updateArtifact } from "../agents/api";
 import "../agents/agents.css";
 
 export function ArtifactsScreen() {
@@ -61,6 +61,16 @@ export function ArtifactsScreen() {
     return true;
   }, []);
 
+  // Удаление артефакта (§11): убираем из списка и выбора.
+  const handleDelete = useCallback(async (id: string): Promise<boolean> => {
+    const ok = await deleteArtifact(id);
+    if (ok) {
+      setArtifacts((prev) => prev.filter((item) => item.id !== id));
+      setSelectedId((prev) => (prev === id ? undefined : prev));
+    }
+    return ok;
+  }, []);
+
   // artifacts-screen — список артефактов тянется во всю высоту окна (как в
   // вебе); без него панель остаётся контейнерной (модалки и превью).
   return (
@@ -78,6 +88,7 @@ export function ArtifactsScreen() {
           onSelect={setSelectedId}
           onReview={handleReview}
           onEdit={handleEdit}
+          onDelete={handleDelete}
         />
       )}
     </div>

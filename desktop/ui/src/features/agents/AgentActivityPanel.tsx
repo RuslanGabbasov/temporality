@@ -1,21 +1,16 @@
 /**
- * Agent Activity (§6.3): активные агенты, над чем работают, этап, ожидаемый
- * результат, блокировки, запросы помощи, бюджет, прогресс и последние значимые
- * события. Технический шум фильтруется (по умолчанию скрыт).
+ * Доска «Что происходит» (§6.3): компактный обзор работы агентов — требуют
+ * внимания, сейчас работают, недавние. Строка ведёт в диалог: подробности
+ * живут в ленте работы, а не в дублирующих карточках с пустыми полями (§19).
  */
 
-import { useState } from "react";
+import { useMemo, type ReactNode } from "react";
 
 import type { AgentActivity, AgentTask } from "../../api/types";
-import { Badge, Card, EmptyState, Toggle, cx, formatPercent, formatTime } from "../../design";
-import {
-  collectAttention,
-  filterSignificant,
-  latestSignificant,
-} from "./activityFilter";
-import { StatusBadge } from "./StatusBadge";
-import { useLocale } from "../../i18n";
-import type { MessageKey } from "../../i18n";
+import { Badge, EmptyState, cx } from "../../design";
+import { collectAttention } from "./activityFilter";
+import { requestDialogJump } from "./navigation";
+import { useLocale, type MessageKey } from "../../i18n";
 
 const ATTENTION_TITLES: Record<"blocked" | "help_requested" | "failed", MessageKey> = {
   blocked: "agents.attentionKind.blocked",
@@ -23,17 +18,13 @@ const ATTENTION_TITLES: Record<"blocked" | "help_requested" | "failed", MessageK
   failed: "agents.attentionKind.failed",
 };
 
-function BudgetChips({ budget }: { budget: Record<string, unknown> | undefined }) {
-  if (!budget || Object.keys(budget).length === 0) return <span>—</span>;
-  return (
-    <span className="chip-row">
-      {Object.entries(budget).map(([key, value]) => (
-        <span key={key} className="chip">
-          {key}: {String(value)}
-        </span>
-      ))}
-    </span>
-  );
+interface ActivityRow {
+  key: string;
+  taskId?: string;
+  kind: "blocked" | "help_requested" | "failed" | "working" | "other";
+  title: string;
+  detail: string;
+  at: string;
 }
 
 export interface AgentActivityPanelProps {
@@ -42,105 +33,109 @@ export interface AgentActivityPanelProps {
 }
 
 export function AgentActivityPanel({ tasks, activity }: AgentActivityPanelProps) {
-  const { t } = useLocale();
-  const [showTechnical, setShowTechnical] = useState(false);
-  const attention = collectAttention(tasks, activity);
-  const events = showTechnical
-    ? [...activity].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).slice(0, 20)
-    : latestSignificant(activity, 20);
-  const active = tasks.filter((t) => t.status !== "completed");
+  const { t, locale } = useLocale();
+
+  // Технические значения причин блокировки показываем по-человечески (§3.3).
+  const humanReason = (reason: string | undefined): string => {
+    if (reason === undefined || reason === "") return "";
+    if (reason === "cancelled") return t("agents.reasonCancelled");
+    if (reason === "failed") return t("agents.reasonFailed");
+    return reason;
+  };
+
+  const rows = useMemo(() => {
+    const attentionRows: ActivityRow[] = collectAttention(tasks, activity).map((item, index) => {
+      const task = tasks.find((candidate) => candidate.id === item.agent_task_id);
+      return {
+        key: `attention-${index}`,
+        taskId: item.agent_task_id,
+        kind: item.kind,
+        title: task?.title ?? item.summary,
+        detail: item.kind === "blocked" ? humanReason(task?.blocked_reason) : "",
+        at: item.occurred_at,
+      };
+    });
+    const workingRows: ActivityRow[] = tasks
+      .filter((task) => task.status === "running" || task.status === "waiting")
+      .map((task) => ({
+        key: `working-${task.id}`,
+        taskId: task.id,
+        kind: "working",
+        title: task.title,
+        detail: task.stage ?? "",
+        at: task.updated_at,
+      }));
+    const recentRows: ActivityRow[] = tasks
+      .filter((task) => task.status !== "running" && task.status !== "waiting" && task.status !== "blocked" && task.status !== "failed")
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, 5)
+      .map((task) => ({
+        key: `recent-${task.id}`,
+        taskId: task.id,
+        kind: "other",
+        title: task.title,
+        detail: "",
+        at: task.updated_at,
+      }));
+    return { attentionRows, workingRows, recentRows };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks, activity, locale]);
+
+  const openDialog = (row: ActivityRow): void => {
+    if (row.taskId === undefined) return;
+    requestDialogJump({ taskId: row.taskId });
+  };
+
+  const renderRow = (row: ActivityRow): ReactNode => (
+    <button
+      key={row.key}
+      type="button"
+      className={cx("activity-row", row.taskId === undefined && "activity-row--static")}
+      disabled={row.taskId === undefined}
+      onClick={() => openDialog(row)}
+    >
+      {row.kind === "working" && <span className="stream-dot" aria-label={t("agents.generating")} />}
+      {row.kind !== "working" && row.kind !== "other" && (
+        <Badge tone={row.kind === "failed" ? "danger" : "warning"}>
+          {t(ATTENTION_TITLES[row.kind])}
+        </Badge>
+      )}
+      <span className="activity-row__title">{row.title}</span>
+      {row.detail !== "" && <span className="activity-row__detail">{row.detail}</span>}
+      <span className="activity-row__time">
+        {new Date(row.at).toLocaleString(locale, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })}
+      </span>
+    </button>
+  );
 
   return (
-    <div className="activity-panel">
-      {attention.length > 0 && (
-        <Card title={t("agents.attentionTitle")} subtitle={t("agents.attentionSubtitle")}>
-          {attention.map((item, index) => (
-            <div key={`${item.kind}-${index}`} className="attention-row">
-              <Badge tone={item.kind === "failed" ? "danger" : "warning"}>
-                {t(ATTENTION_TITLES[item.kind])}
-              </Badge>
-              <span>{item.summary}</span>
-              <span className="muted">{formatTime(new Date(item.occurred_at))}</span>
-            </div>
-          ))}
-        </Card>
+    <div className="activity-board">
+      {rows.attentionRows.length > 0 && (
+        <section className="activity-section">
+          <h3>{t("agents.attentionTitle")}</h3>
+          {rows.attentionRows.map(renderRow)}
+        </section>
       )}
 
-      <Card
-        title={t("agents.activeAgents")}
-        subtitle={t("agents.activeAgentsSub")}
-        actions={
-          <Badge tone="accent" dot>
-            {t("agents.activeBadge", { count: active.length })}
-          </Badge>
-        }
-      >
-        {tasks.length === 0 && <EmptyState compact title={t("agents.noTasks")} description={t("agents.noTasksDesc")} />}
-        {tasks.map((task) => (
-          <div key={task.id} className={cx("agent-task-card", task.status === "blocked" && "agent-task-card--blocked")}>
-            <div className="agent-task-card__head">
-              <strong>{task.title}</strong>
-              <StatusBadge status={task.status} />
-            </div>
-            <dl className="kv">
-              <dt>{t("agents.fieldAgent")}</dt>
-              <dd>{task.agent_id}</dd>
-              <dt>{t("agents.fieldStage")}</dt>
-              <dd>{task.stage ?? "—"}</dd>
-              <dt>{t("agents.fieldExpected")}</dt>
-              <dd>{task.expected_result ?? "—"}</dd>
-              <dt>{t("agents.fieldProgress")}</dt>
-              <dd>
-                <progress value={task.progress ?? 0} max={1} />
-                <span>{formatPercent(task.progress ?? 0)}</span>
-              </dd>
-              <dt>{t("agents.fieldBudget")}</dt>
-              <dd>
-                <BudgetChips budget={task.budget_used} />
-              </dd>
-              {task.blocked_reason && (
-                <>
-                  <dt>{t("agents.fieldBlocked")}</dt>
-                  <dd className="danger-text">{task.blocked_reason}</dd>
-                </>
-              )}
-            </dl>
-          </div>
-        ))}
-      </Card>
+      <section className="activity-section">
+        <h3>
+          {t("agents.activeAgents")} ({rows.workingRows.length})
+        </h3>
+        {rows.workingRows.length === 0 ? (
+          <p className="muted activity-section__empty">{t("agents.nothingRunning")}</p>
+        ) : (
+          rows.workingRows.map(renderRow)
+        )}
+      </section>
 
-      <Card
-        title={t("agents.recentEvents")}
-        actions={
-          <Toggle
-            checked={showTechnical}
-            onChange={setShowTechnical}
-            label={t("agents.technicalToggle")}
-            hint={t("agents.technicalHint")}
-          />
-        }
-      >
-        {events.length === 0 && (
-          <EmptyState compact title={t("agents.noEvents")} description={t("agents.noEventsDesc")} />
-        )}
-        <ul className="event-list">
-          {events.map((event, index) => (
-            <li key={`${event.occurred_at}-${index}`}>
-              <span className="event-list__time">{formatTime(new Date(event.occurred_at))}</span>
-              <Badge tone={event.kind === "help_requested" || event.kind === "blocked" ? "warning" : "neutral"}>
-                {event.kind}
-              </Badge>
-              <span>{event.summary}</span>
-              {event.agent_task_id && <span className="muted">({event.agent_task_id})</span>}
-            </li>
-          ))}
-        </ul>
-        {!showTechnical && activity.length > filterSignificant(activity).length && (
-          <p className="muted">
-            {t("agents.hiddenTechnical", { count: activity.length - filterSignificant(activity).length })}
-          </p>
-        )}
-      </Card>
+      {rows.recentRows.length > 0 && (
+        <section className="activity-section">
+          <h3>{t("agents.recentlyUpdated")}</h3>
+          {rows.recentRows.map(renderRow)}
+        </section>
+      )}
+
+      {tasks.length === 0 && <EmptyState compact title={t("agents.noTasks")} description={t("agents.noTasksDesc")} />}
     </div>
   );
 }

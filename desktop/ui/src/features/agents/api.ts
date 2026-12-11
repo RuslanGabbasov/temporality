@@ -95,7 +95,7 @@ export async function sendMessage(cmd: SendMessageCommand): Promise<DialogMessag
 }
 
 /**
- * Остановка текущей генерации или операции потока (§4.6/§9.2 плана UX):
+ /** Остановка текущей генерации или операции потока (§4.6/§9.2 плана UX):
  * ход conversation-движка или ран. «finished» — в полёте ничего нет (сервер
  * честно ответил), «failed» — состояние неизвестно (связь/команда).
  */
@@ -112,6 +112,37 @@ export async function cancelOperation(agentTaskId: string, messageId: string): P
     return cancelled ? "stopped" : "finished";
   } catch {
     return "failed";
+  }
+}
+
+/** Удаление артефакта со всеми версиями (§11). Сервер — источник истины. */
+export async function deleteArtifact(artifactId: string): Promise<boolean> {
+  try {
+    await getDesktopClient().invoke("delete_artifact", {
+      artifactId,
+      artifact_id: artifactId,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Удаление диалога из списка (§3.2): conversation удаляется, история
+ * ранов архивируется сервером. Возвращает false при ошибке.
+ */
+export async function deleteDialog(agentTaskId: string): Promise<boolean> {
+  try {
+    await getDesktopClient().invoke("delete_dialog", {
+      agentTaskId,
+      agent_task_id: agentTaskId,
+      threadId: agentTaskId,
+      thread_id: agentTaskId,
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

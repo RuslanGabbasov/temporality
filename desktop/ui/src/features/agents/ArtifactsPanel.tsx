@@ -17,7 +17,9 @@ import {
   RichDiff,
   previewKind,
   ChevronIcon,
+  ConfirmDialog,
 } from "../../shared";
+import { TrashIcon } from "./icons";
 import { ArtifactDocument } from "./ArtifactDocument";
 
 // Тяжёлый бандл редактора (MDXEditor) грузится только при начале правки.
@@ -60,9 +62,11 @@ export interface ArtifactsPanelProps {
   ) => void;
   /** Правка тела: true — сохранено (approved открывает новую редакцию). */
   onEdit: (cmd: UpdateArtifactCommand) => Promise<boolean>;
+  /** Удаление артефакта со всеми версиями (§11): true — удалён. */
+  onDelete?: (id: string) => Promise<boolean>;
 }
 
-export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEdit }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEdit, onDelete }: ArtifactsPanelProps) {
   const { t } = useLocale();
   const [leftVersion, setLeftVersion] = useState<string>("");
   const [rightVersion, setRightVersion] = useState<string>("");
@@ -76,6 +80,7 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   const [cancelArmed, setCancelArmed] = useState(false);
   const [editError, setEditError] = useState<string | undefined>();
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [listOpen, setListOpen] = useState(true);
   // Поиск по списку — как в вебе: черновик ввода + дебаунс 300 мс.
   const [searchDraft, setSearchDraft] = useState("");
@@ -296,6 +301,16 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
               >
                 {compare ? t("agents.hideCompare") : t("agents.compareVersions")}
               </Button>
+              {onDelete !== undefined && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<TrashIcon />}
+                  title={t("agents.deleteArtifact")}
+                  aria-label={t("agents.deleteArtifact")}
+                  onClick={() => setDeleteOpen(true)}
+                />
+              )}
             </div>
           }
         >
@@ -461,6 +476,18 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
           </Button>
         </Card>
       </section>
+      <ConfirmDialog
+        open={deleteOpen}
+        title={t("agents.deleteArtifact")}
+        description={t("agents.deleteArtifactConfirm")}
+        onConfirm={() => {
+          if (onDelete === undefined || view === null) return;
+          void onDelete(view.id).then((ok) => {
+            if (!ok) setSaveNotice(t("agents.deleteFailed"));
+          });
+        }}
+        onClose={() => setDeleteOpen(false)}
+      />
     </div>
   );
 }

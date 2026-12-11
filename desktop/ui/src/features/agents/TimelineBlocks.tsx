@@ -12,40 +12,85 @@ import type { TimelineNode, TimelineQuestionItem } from "@temporality/ui-core";
 import { ChatEventFeed, ChatQuestionCard } from "@temporality/ui-core";
 
 import type { HITLDecision, HITLDecisionKind } from "../../api/types";
-import { Button, Markdown, Select } from "../../design";
+import { Button, cx, Markdown, Select } from "../../design";
 import { useLocale, type MessageKey } from "../../i18n";
 import { decideRequest, deferRequest } from "../hitl/api";
 
 /**
- * Лента событий между сообщениями: тихие строки активности и содержательные
- * строки инструментов — общий ChatEventFeed (семантика — веб), подписи и
- * остановка локальных вызовов — приложение.
+ * Лента событий между сообщениями — «группа работы» (§5.1): ход действий
+ * сворачивается в одну сводку (состояние, число шагов), подробности — по
+ * раскрытию. Текущая/последняя работа развёрнута, остальные — свёрнуты.
  */
 export function EventFeed({
   nodes,
   elapsed,
   onCancelTool,
+  defaultOpen,
 }: {
   nodes: TimelineNode[];
   /** Секунды с предыдущего шага ленты (длительность шага). */
   elapsed?: ReadonlyMap<string, number>;
   onCancelTool?: (requestId: string) => void;
+  /** Развёрнута ли группа по умолчанию (последняя/текущая работа). */
+  defaultOpen?: boolean;
 }) {
   const { t } = useLocale();
-  return (
-    <ChatEventFeed
-      nodes={nodes}
-      elapsed={elapsed}
-      onCancelTool={onCancelTool}
-      toolLabels={{
-        argumentsLabel: t("agents.toolArguments"),
-        resultLabel: t("agents.toolResult"),
-        errorLabel: t("agents.toolError"),
-        blockedLabel: t("agents.toolBlockedShort"),
-        stopLabel: t("agents.stopGeneration"),
-      }}
-    />
+  const [open, setOpen] = useState(defaultOpen ?? false);
+  const tools = nodes.flatMap((node) => (node.type === "tool" ? [node.item] : []));
+  const running = tools.some((tool) => tool.state === "running");
+  const failedCount = tools.filter(
+    (tool) => tool.state === "failed" || tool.state === "blocked",
+  ).length;
+  const steps = nodes.reduce(
+    (count, node) => count + (node.type === "activity" ? node.items.length : 1),
+    0,
   );
+  return (
+    <div className="work-group">
+      <button
+        type="button"
+        className="work-group__head"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className={cx("work-group__mark", failedCount > 0 && "work-group__mark--failed")}>
+          {running ? <span className="chat-tool-spin" aria-hidden="true" /> : failedCount > 0 ? "✕" : "✓"}
+        </span>
+        <span className="work-group__title">{t("agents.workRun")}</span>
+        <span className="work-group__steps">({steps})</span>
+        {failedCount > 0 && <span className="work-group__failed">{failedCount}</span>}
+        <span className="work-group__chevron" aria-hidden="true">
+          {open ? "▾" : "▸"}
+        </span>
+      </button>
+      {open && (
+        <ChatEventFeed
+          nodes={nodes}
+          elapsed={elapsed}
+          onCancelTool={onCancelTool}
+          toolLabels={{
+            argumentsLabel: t("agents.toolArguments"),
+            resultLabel: t("agents.toolResult"),
+            errorLabel: t("agents.toolError"),
+            blockedLabel: t("agents.toolBlockedShort"),
+            stopLabel: t("agents.stopGeneration"),
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Сколько ленточных групп активности в узлах (ряды activity/tool/delegation). */
+export function countWorkRuns(nodes: readonly TimelineNode[]): number {
+  let runs = 0;
+  let inRun = false;
+  for (const node of nodes) {
+    const inFeed = node.type === "activity" || node.type === "tool" || node.type === "delegation";
+    if (inFeed && !inRun) runs += 1;
+    inRun = inFeed;
+  }
+  return runs;
 }
 
 /** Поле формы вопроса (ask_human: schema — подмножество JSON Schema, §10). */

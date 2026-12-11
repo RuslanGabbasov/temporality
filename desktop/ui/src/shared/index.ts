@@ -20,6 +20,8 @@ export { TaskRow } from "./TaskRow";
 export type { TaskRowProps } from "./TaskRow";
 export { AgentTaskRow } from "./AgentTaskRow";
 export type { AgentTaskRowProps } from "./AgentTaskRow";
+export { ConfirmDialog } from "./ConfirmDialog";
+export type { ConfirmDialogProps } from "./ConfirmDialog";
 export { ArtifactBody, previewKind } from "./ArtifactBody";
 export type { PreviewKind } from "./ArtifactBody";
 export { DocumentOutline, ChevronIcon } from "./DocumentOutline";

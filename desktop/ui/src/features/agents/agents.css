@@ -1283,6 +1283,174 @@
   color: var(--color-text-muted);
 }
 
+/* Группа работы (§5.1): лента — сводка со сворачиванием, а не стена строк;
+   подробности — по раскрытию, текущая работа развёрнута. */
+.work-group {
+  margin: var(--space-2) 0;
+  border-left: 2px solid var(--color-border);
+  padding-left: var(--space-2);
+}
+
+.work-group__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  border: none;
+  background: none;
+  padding: 3px 0;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.work-group__head:hover {
+  color: var(--color-text);
+}
+
+.work-group__mark {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+  color: var(--color-success);
+}
+
+.work-group__mark--failed {
+  color: var(--color-danger);
+}
+
+.work-group__title {
+  font-weight: 550;
+}
+
+.work-group__steps {
+  color: var(--color-text-muted);
+}
+
+.work-group__failed {
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}
+
+.work-group__chevron {
+  margin-left: auto;
+  font-size: var(--text-xs);
+}
+
+.work-group .event-feed {
+  padding-left: var(--space-1);
+}
+
+/* Строка диалога: удаление — иконка по наведению (§3.2), без постоянного
+   места в строке. */
+.thread-item-wrap {
+  position: relative;
+}
+
+.thread-item-wrap .thread-item {
+  padding-right: 30px;
+}
+
+.thread-item__delete {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+  cursor: pointer;
+  opacity: 0;
+  display: inline-flex;
+}
+
+.thread-item-wrap:hover .thread-item__delete,
+.thread-item__delete:focus-visible {
+  opacity: 1;
+}
+
+.thread-item__delete:hover {
+  color: var(--color-danger);
+  background: var(--color-surface-2);
+}
+
+.confirm-dialog__text {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+/* Доска «Что происходит» (§6.3): компактные строки вместо карточек с пустыми
+   полями; строка ведёт в диалог. */
+.activity-board {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 760px;
+}
+
+.activity-section h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.activity-section__empty {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.activity-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.activity-row:hover {
+  background: var(--color-surface-2);
+}
+
+.activity-row--static {
+  cursor: default;
+}
+
+.activity-row__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-row__detail {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.activity-row__time {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
 /* Карточка HITL (§10): единая форма для вопросов, вариантов, форм и
    согласований; решение остаётся в истории. */
 .question-details {

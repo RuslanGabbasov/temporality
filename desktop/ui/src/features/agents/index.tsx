@@ -20,6 +20,7 @@ import { ArtifactWorkspace } from "./ArtifactWorkspace";
 import { DialogWorkspace } from "./DialogWorkspace";
 import {
   applyReview,
+  deleteArtifact,
   loadActivity,
   loadAgentTasks,
   loadAgents,
@@ -118,9 +119,10 @@ export function AgentsScreen() {
     };
   }, [workspaceArtifactId, artifacts]);
 
-  // Переход из Waiting for Me (§10): открываем диалог и прокручиваем к
-  // нужной карточке вопроса.
+  // Переход из Waiting for Me и доски активности (§10): открываем раздел,
+  // вкладку диалога и прокручиваем к нужной карточке.
   useEffect(() => onDialogJump((next) => {
+    setTab("dialog");
     selectDialog(next.taskId);
     setJump(next);
   }), [selectDialog]);
@@ -148,6 +150,23 @@ export function AgentsScreen() {
 
   const handleDraftAgent = useCallback((id: string, agentId: string) => {
     setDrafts((prev) => prev.map((draft) => (draft.id === id ? { ...draft, agent_id: agentId } : draft)));
+  }, []);
+
+  // Диалог удалён/заархивирован (§3.2): убираем из состояния и выбора.
+  const handleDialogDeleted = useCallback((id: string) => {
+    setDrafts((prev) => prev.filter((draft) => draft.id !== id));
+    setTasks((prev) => prev.filter((task) => task.id !== id));
+    setSelectedTaskId((prev) => (prev === id ? undefined : prev));
+  }, []);
+
+  // Удаление артефакта (§11): закрываем просмотрщик и убираем из списка.
+  const handleDeleteArtifact = useCallback(async (id: string): Promise<boolean> => {
+    const ok = await deleteArtifact(id);
+    if (ok) {
+      setArtifacts((prev) => prev.filter((item) => item.id !== id));
+      setWorkspaceArtifactId((prev) => (prev === id ? undefined : prev));
+    }
+    return ok;
   }, []);
 
   const allTasks = useMemo(() => {
@@ -205,6 +224,7 @@ export function AgentsScreen() {
               onOpenArtifact={openArtifact}
               onNewDialog={handleNewDialog}
               onDraftAgent={handleDraftAgent}
+              onDialogDeleted={handleDialogDeleted}
               scrollToQuestionId={jump?.questionId}
             />
           </TabPanel>
@@ -219,6 +239,7 @@ export function AgentsScreen() {
           artifactId={workspaceArtifact.id}
           onReview={handleReview}
           onEdit={handleEdit}
+          onDelete={handleDeleteArtifact}
           onBack={() => setWorkspaceArtifactId(undefined)}
         />
       )}

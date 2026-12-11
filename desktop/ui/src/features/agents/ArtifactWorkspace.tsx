@@ -17,6 +17,7 @@ export interface ArtifactWorkspaceProps {
   artifactId: string;
   onReview: (artifact: Artifact, action: ArtifactReviewCommand["action"], comment: string) => void;
   onEdit: (cmd: UpdateArtifactCommand) => Promise<boolean>;
+  onDelete: (id: string) => Promise<boolean>;
   onBack: () => void;
 }
 
@@ -25,6 +26,7 @@ export function ArtifactWorkspace({
   artifactId,
   onReview,
   onEdit,
+  onDelete,
   onBack,
 }: ArtifactWorkspaceProps) {
   const { t } = useLocale();
@@ -43,6 +45,7 @@ export function ArtifactWorkspace({
         onSelect={setSelectedId}
         onReview={onReview}
         onEdit={onEdit}
+        onDelete={onDelete}
       />
     </div>
   );
