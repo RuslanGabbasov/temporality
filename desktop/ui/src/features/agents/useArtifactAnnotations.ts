@@ -57,8 +57,9 @@ export function useArtifactAnnotations(opts: {
   const { menu, draft, setDraft, close } = useFragmentNoteMenu({
     enabled: enabled && artifactId !== undefined && version !== undefined,
     rootRef: bodyRef,
-    // Свёртывание выделения при вводе в попап создания — не отмена.
-    insideSelectors: ".doc-note-menu, .doc-note-editor",
+    // Селекторы «своих» попапов (.artifact-selection-menu/.artifact-annotation-editor)
+    // — дефолт ui-core, разметка попапа та же: свёртывание выделения при вводе
+    // в попап создания — не отмена.
   });
 
   // Замечания версии; ошибка честно показывается, а не маскируется пустым

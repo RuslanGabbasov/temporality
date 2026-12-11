@@ -115,6 +115,57 @@ describe("ArtifactDocument", () => {
     expect(popover?.textContent).toContain("уточнить");
   });
 
+  it("создание по выделению: черновик переживает свёртывание выделения при фокусе в поле", async () => {
+    await mount();
+
+    // Абзац без замечаний — стабильные текстовые узлы после репейнтов меток.
+    const para = [...container.querySelectorAll("p")].find((el) => el.textContent === "Текст раздела.");
+    expect(para).toBeTruthy();
+    const textNode = para!.firstChild as Text;
+    expect(textNode?.nodeType).toBe(3);
+
+    // Выделение слова в теле + selectionchange, как при протаскивании мышью.
+    await act(async () => {
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 5);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    expect(container.querySelector(".artifact-selection-menu")).toBeTruthy();
+
+    // Вердикт «примечание» — черновик с полем комментария.
+    const pick = container.querySelector("button.artifact-ann-pick-comment") as HTMLButtonElement;
+    expect(pick).toBeTruthy();
+    await act(async () => {
+      pick.click();
+    });
+    const editor = container.querySelector(".artifact-annotation-editor");
+    expect(editor).toBeTruthy();
+    const field = editor!.querySelector("textarea") as HTMLTextAreaElement;
+    expect(field).toBeTruthy();
+
+    // Автофокус поля сворачивает выделение документа и стреляет
+    // selectionchange — попап обязан это пережить (регрессия: гас).
+    await act(async () => {
+      window.getSelection()!.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    expect(container.querySelector(".artifact-annotation-editor")).toBeTruthy();
+
+    // Настоящее свёртывание с фокусом вне попапа — отмена, как клик по документу.
+    await act(async () => {
+      field.blur();
+      document.dispatchEvent(new Event("selectionchange"));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    expect(container.querySelector(".artifact-annotation-editor")).toBeNull();
+  });
+
   it("снимает выбор по клику вне метки и попапа", async () => {
     await mount();
     const mark = container.querySelector("mark.artifact-ann") as HTMLElement;
