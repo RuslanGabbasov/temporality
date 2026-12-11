@@ -331,6 +331,29 @@ func TestDesktopToolRequestFailedResult(t *testing.T) {
 	require.Contains(t, resp, "invalid_status")
 }
 
+func TestDesktopToolRequestDeniedResult(t *testing.T) {
+	server, _, _, sink := newDesktopExecTestServer(t)
+	defer server.Close()
+	desktopExecRegisterNode(t, server, "node-1")
+
+	body := desktopExecTestReq{RequestID: "req-1", NodeID: "node-1", ArgsJSON: `{"command":"df -h"}`}.body(t)
+	status, resp := desktopExecPost(t, server, "internaltoken", "/v1/desktop/tool-requests", body)
+	require.Equal(t, 201, status, resp)
+
+	// Отказ политики узла приходит как denied с причиной (§5.2 шаг 8):
+	// статус и причина сохраняются — агент видит «denied by policy or the
+	// user», а не безмолвный failed без вывода.
+	status, resp = desktopExecPost(t, server, "operatortoken", "/v1/desktop/tool-requests/req-1/result",
+		`{"request_id":"req-1","status":"denied","output":"command_not_allowed: команда df не входит в allowlist shell"}`)
+	require.Equal(t, 200, status, resp)
+	require.Contains(t, sink.types(), "tool.failed")
+
+	status, resp = desktopExecGet(t, server, "operatortoken", "/v1/desktop/tool-requests?node_id=node-1")
+	require.Equal(t, 200, status, resp)
+	require.Contains(t, resp, `"denied"`)
+	require.Contains(t, resp, "command_not_allowed")
+}
+
 func TestDesktopToolRequestValidation(t *testing.T) {
 	server, _, _, _ := newDesktopExecTestServer(t)
 	defer server.Close()

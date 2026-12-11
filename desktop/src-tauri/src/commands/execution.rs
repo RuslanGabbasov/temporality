@@ -196,14 +196,25 @@ fn submit_result(
             provenance: None,
             finished_at: Utc::now(),
         });
-        // Сервер принимает только терминальные статусы результата: completed | failed.
+        // Статус результата сохраняется как есть: denied/cancelled несут
+        // агенту причину («denied by policy», §5.2 шаг 8). Старый сервер
+        // принимает только completed | failed — на его отказ деградируем
+        // в failed (причина остаётся в выводе).
         result.request_id = ToolRequestId::new(request_id.clone());
-        result.status = match result.status {
-            ToolRequestStatus::Completed => ToolRequestStatus::Completed,
-            _ => ToolRequestStatus::Failed,
-        };
-        let cmd = SubmitToolResultCommand { result };
-        match api.submit_tool_result(&cmd).await {
+        let mut cmd = SubmitToolResultCommand { result };
+        let mut outcome = api.submit_tool_result(&cmd).await;
+        if let Err(error) = &outcome {
+            if !error.is_offline()
+                && !matches!(
+                    cmd.result.status,
+                    ToolRequestStatus::Completed | ToolRequestStatus::Failed
+                )
+            {
+                cmd.result.status = ToolRequestStatus::Failed;
+                outcome = api.submit_tool_result(&cmd).await;
+            }
+        }
+        match outcome {
             Ok(()) => {}
             Err(error) if error.is_offline() => {
                 let _ = state_sync.enqueue_mutation(QueuedMutation::new(

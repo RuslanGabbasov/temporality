@@ -810,6 +810,19 @@ impl LocalRuntimeService {
             .inspector
             .inspect_text(&detail, &self.node.id, session_id, &request.tool_id);
         let result = build_tool_result(&request_id, status, None, &inspected, Utc::now());
+        {
+            // Результат фиксируется в записи сессии — как в основном пути run():
+            // без этого наблюдатель шлёт серверу пустой fallback и причина
+            // отказа («команда не в allowlist») не доходит до агента — запрос
+            // выглядит безмолвным failed.
+            let mut state = self.state.lock().unwrap();
+            if let Some(idx) = state.index_of(request_id.as_str()) {
+                let rec = &mut state.sessions[idx];
+                rec.result = Some(result.clone());
+                rec.handoff = HandoffState::Delivered;
+                rec.note(format!("результат передан агенту, статус: {status:?}"));
+            }
+        }
         self.emit(tx, &request_id, session_id, "status", json!({
             "kind": "result",
             "result": result,
@@ -1087,6 +1100,11 @@ mod tests {
 
         let record = service.record(request.request_id.as_str()).unwrap();
         assert_eq!(record.session.status, ToolRequestStatus::Denied);
+        // Результат фиксируется в записи: причина отказа доходит до агента
+        // (раньше наблюдатель слал пустой fallback — «безмолвный failed»).
+        let stored = record.result.expect("denial result recorded");
+        assert_eq!(stored.status, ToolRequestStatus::Denied);
+        assert!(stored.output.unwrap().contains("command_not_allowed"));
     }
 
     #[tokio::test]

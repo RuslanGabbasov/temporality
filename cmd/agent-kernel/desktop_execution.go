@@ -1169,9 +1169,13 @@ func (d *desktopAPI) handleToolRequestResult(gate *controlplane.Gate) http.Handl
 		if !decodeDesktopBody(w, req, &result) {
 			return
 		}
-		if result.Status != desktopExecStatusCompleted && result.Status != desktopExecStatusFailed {
+		// Терминальные статусы результата: completed | failed | denied |
+		// cancelled. Отказ политики/пользователя приходит как denied — его
+		// причина должна дойти до агента («denied by policy», §5.2 шаг 8),
+		// а не деградировать до безмолвного failed.
+		if !desktopExecIsTerminal(result.Status) {
 			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
-				Code: "invalid_status", Message: "result status must be completed or failed",
+				Code: "invalid_status", Message: "result status must be terminal",
 			})
 			return
 		}

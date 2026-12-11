@@ -139,6 +139,17 @@ impl LocalPolicy {
                 "env".into(),
                 "ps".into(),
                 "sleep".into(),
+                // Read-only информация о системе/дисках (запросы «сколько
+                // свободного места» и т.п.). `diskutil` сознательно вне
+                // списка: его управляющие подкоманды разрушительны.
+                "df".into(),
+                "du".into(),
+                "stat".into(),
+                "mount".into(),
+                "sw_vers".into(),
+                "hostname".into(),
+                "id".into(),
+                "uptime".into(),
             ],
         }
     }
@@ -918,6 +929,28 @@ mod tests {
     fn denies_shell_command_outside_allowlist() {
         let decision =
             permissive().evaluate(&make_request("shell", json!({"command": "rm -rf /"}), Some("/work")));
+        assert!(!decision.allowed);
+        assert_eq!(decision.reasons[0].code, "command_not_allowed");
+    }
+
+    #[test]
+    fn desktop_default_allows_read_only_disk_info() {
+        let policy = LocalPolicy::desktop_default();
+        for command in ["df -h", "du -sh .", "stat -f /", "mount"] {
+            let decision = policy.evaluate(&make_request("shell", json!({"command": command}), None));
+            assert!(decision.allowed, "{command}: {:?}", decision.reasons);
+            assert!(!decision.require_human, "{command}");
+        }
+    }
+
+    #[test]
+    fn desktop_default_denies_disk_management() {
+        let policy = LocalPolicy::desktop_default();
+        let decision = policy.evaluate(&make_request(
+            "shell",
+            json!({"command": "diskutil eraseDisk APFS disk0"}),
+            None,
+        ));
         assert!(!decision.allowed);
         assert_eq!(decision.reasons[0].code, "command_not_allowed");
     }
