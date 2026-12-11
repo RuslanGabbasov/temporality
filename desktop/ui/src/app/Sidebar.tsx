@@ -66,7 +66,7 @@ export function Sidebar({
       <div className="sidebar-footer">
         {onOpenQuickPanel !== undefined && (
           <Button block size="sm" variant="secondary" onClick={onOpenQuickPanel}>
-            Quick Panel
+            {t("quick.panelName")}
             <kbd className="nav-kbd">⌘K</kbd>
           </Button>
         )}

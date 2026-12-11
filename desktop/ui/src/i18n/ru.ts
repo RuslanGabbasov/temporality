@@ -1002,6 +1002,7 @@ export const ru = {
   "priority.normal": "обычный",
   "priority.urgent": "срочный",
   "quick.activeAgents": "Активные агенты",
+  "quick.panelName": "Быстрая панель",
   "quick.chipDeadline": "Распознан срок",
   "quick.chipEstimate": "Оценка времени",
   "quick.chipPriority": "Приоритет",

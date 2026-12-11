@@ -224,7 +224,7 @@ export function QuickPanel({
         className="quick-panel"
         role="dialog"
         aria-modal="true"
-        aria-label="Quick Panel"
+        aria-label={t("quick.panelName")}
         onKeyDown={onKeyDown}
       >
         <div className="quick-panel-input">

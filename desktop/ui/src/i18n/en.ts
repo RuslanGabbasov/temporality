@@ -1002,6 +1002,7 @@ export const en = {
   "priority.normal": "normal",
   "priority.urgent": "urgent",
   "quick.activeAgents": "Active agents",
+  "quick.panelName": "Quick panel",
   "quick.chipDeadline": "Recognised deadline",
   "quick.chipEstimate": "Time estimate",
   "quick.chipPriority": "Priority",
