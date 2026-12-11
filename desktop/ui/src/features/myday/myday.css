@@ -262,3 +262,146 @@
 .task-edit-modal__spacer {
   flex: 1;
 }
+
+/* Карточка задачи (§3.2): hero-заголовок, описание, плитки полей с
+   продуманным вводом — перенос веб-формы. */
+.task-edit__title {
+  width: 100%;
+  border: none;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  font: inherit;
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--color-text);
+  background: transparent;
+  padding: 0;
+}
+
+.task-edit__description {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  resize: vertical;
+  min-height: 64px;
+}
+
+.task-edit__tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-2);
+  align-items: start;
+  margin-top: var(--space-2);
+}
+
+.field-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: relative;
+}
+
+.field-tile__label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.field-tile__control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.field-tile__control input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.field-tile__control input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.field-tile__hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  min-height: 1em;
+}
+
+.field-tile__hint--error {
+  color: var(--color-danger);
+}
+
+.field-tile__clear {
+  position: absolute;
+  right: 4px;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: var(--text-xs);
+  padding: 2px 4px;
+}
+
+.field-tile__menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  margin: 2px 0 0;
+  padding: 2px;
+  list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.field-tile__menu button {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: var(--text-sm);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.field-tile__menu button:hover {
+  background: var(--color-surface-2);
+}
+
+.task-edit__workflow {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-top: var(--space-2);
+}
+
+.task-edit__more summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  margin: var(--space-3) 0;
+}
+
+.task-edit__more[open] summary {
+  margin-bottom: var(--space-3);
+}
