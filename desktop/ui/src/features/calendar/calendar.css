@@ -1000,9 +1000,68 @@
 .cal-agenda {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  overflow-y: auto;
+  gap: var(--space-1);
+  overflow: hidden;
   height: 100%;
+}
+
+/* Внутренний скролл повестки: кнопки «Раньше/Позже» остаются видимыми. */
+.cal-agenda-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.cal-agenda-more {
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  padding: 2px 0;
+  flex-shrink: 0;
+}
+
+.cal-agenda-more:hover {
+  color: var(--color-text);
+}
+
+/* Пройденные обязательства — приглушены (§4.3). */
+.cal-agenda-day--past .cal-agenda-day-title {
+  color: var(--color-text-muted);
+}
+
+.cal-agenda-item--past {
+  opacity: 0.55;
+}
+
+/* Момент «сейчас»: тонкая линия с меткой времени. */
+.cal-agenda-now {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+}
+
+.cal-agenda-now::before,
+.cal-agenda-now::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--color-accent);
+  opacity: 0.5;
+}
+
+.cal-agenda-now-label {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
 }
 
 .cal-agenda-day {
