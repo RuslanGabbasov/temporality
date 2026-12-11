@@ -37,6 +37,12 @@ const STATE_MARK: Record<TimelineToolItem["state"], string> = {
   blocked: "⊘",
 };
 
+/** Имя инструмента для ленты: mcp__server__tool → «server: tool» (§5.2). */
+export function displayToolName(tool: string): string {
+  const match = /^mcp__(.+)__(.+)$/.exec(tool);
+  return match !== null ? `${match[1]}: ${match[2]}` : tool;
+}
+
 export function ChatToolRow({ item, labels, onCancel }: ChatToolRowProps): ReactNode {
   const [open, setOpen] = useState(false);
   const durationMs =
@@ -53,7 +59,7 @@ export function ChatToolRow({ item, labels, onCancel }: ChatToolRowProps): React
     <div className={`chat-stream-line chat-tool-line chat-tool-line--${item.state}`}>
       <span className="chat-stream-prefix">›</span>
       <span className="chat-tool-line__text">
-        ⚙ {item.tool}
+        ⚙ {displayToolName(item.tool)}
         {item.detail !== undefined ? `: ${item.detail}` : ""}
       </span>
       <span className={`chat-tool-state chat-tool-state--${item.state}`}>

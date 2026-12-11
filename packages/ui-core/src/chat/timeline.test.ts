@@ -152,6 +152,34 @@ describe("buildTimeline", () => {
     expect(block.error).toBe("approval_timeout");
   });
 
+  it("нулевые аргументы не превращаются в описание действия", () => {
+    const items = buildTimeline(
+      [
+        msg({
+          id: "t-1",
+          role: "system",
+          kind: "tool",
+          event: "tool.started",
+          data: { operation_id: "op1", tool: "run_command", arguments: "null" },
+        }),
+        msg({
+          id: "t-2",
+          role: "system",
+          kind: "tool",
+          event: "tool.started",
+          data: { operation_id: "op2", tool: "run_command", args: "{}" },
+        }),
+      ],
+      t,
+      "ru",
+    );
+    for (const item of items) {
+      if (item.kind !== "tool") throw new Error("kind");
+      expect(item.detail).toBeUndefined();
+      expect(item.arguments).toBeUndefined();
+    }
+  });
+
   it("неизвестные технические события не попадают в ленту", () => {
     const items = buildTimeline(
       [

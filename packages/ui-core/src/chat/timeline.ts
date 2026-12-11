@@ -193,8 +193,11 @@ export function buildTimeline(
     switch (message.event) {
       case "tool.started": {
         const rawArgs = str(data, "arguments") || str(data, "args");
-        item.arguments = rawArgs || undefined;
-        item.detail = rawArgs ? toolArgDetail(rawArgs) || undefined : item.detail;
+        // Пустые/нулевые аргументы — не описание действия («run_command: null»).
+        const trimmed = rawArgs.trim();
+        const meaningful = trimmed !== "" && trimmed !== "null" && trimmed !== "{}" ? rawArgs : "";
+        item.arguments = meaningful || undefined;
+        item.detail = meaningful ? toolArgDetail(meaningful) || undefined : item.detail;
         break;
       }
       case "tool.completed": {
