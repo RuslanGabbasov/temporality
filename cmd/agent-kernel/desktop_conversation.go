@@ -29,6 +29,13 @@ type desktopThreadResolver interface {
 	FindConversationTaskByRunID(ctx context.Context, runID string) (workspace.ConversationTask, error)
 }
 
+// desktopConversationDeleter — удаление разговора потока диалога (§3.2
+// редизайна UX); *workspace.Store его предоставляет, дочерние строки
+// (сообщения, ходы, привязки) уходят каскадом.
+type desktopConversationDeleter interface {
+	DeleteConversation(ctx context.Context, id string) error
+}
+
 // desktopConversationOwnedBy — разговор либо без владельца (системный),
 // либо принадлежит пользователю; чужие разговоры не используются.
 func desktopConversationOwnedBy(conversation workspace.Conversation, userID string) bool {

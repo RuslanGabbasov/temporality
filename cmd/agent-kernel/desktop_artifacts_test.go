@@ -310,3 +310,66 @@ func TestDesktopArtifactReviewValidationAndAccess(t *testing.T) {
 	status, _ = desktopPost(t, server, "readertoken", "/v1/desktop/artifacts/art-1/review", `{"action":"approve"}`)
 	require.Equal(t, 403, status)
 }
+
+// ---- DELETE /v1/desktop/artifacts/{id} (§3.2 редизайна UX) ----
+
+func TestDesktopArtifactDelete(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedArtifacts(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	status, body := desktopDelete(t, server, "alicetoken", "/v1/desktop/artifacts/art-1")
+	require.Equal(t, 200, status, body)
+	require.JSONEq(t, `{"deleted":true}`, body)
+
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/artifacts/art-1")
+	require.Equal(t, 404, status, body, "удалённый артефакт не читается")
+	require.Empty(t, store.versions["art-1"], "версии уходят каскадом")
+	require.Len(t, store.auditsBy(workspace.AuditArtifactDeleted), 1)
+	_, ok := server.outbox.find("artifact.deleted")
+	require.True(t, ok, "клиенты получают событие artifact.deleted")
+}
+
+func TestDesktopArtifactDeleteRepeatAndUnknown(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedArtifacts(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	status, _ := desktopDelete(t, server, "alicetoken", "/v1/desktop/artifacts/art-1")
+	require.Equal(t, 200, status)
+
+	// Повтор и неизвестный id — 404, как у DELETE /v1/workspace/artifacts.
+	status, body := desktopDelete(t, server, "alicetoken", "/v1/desktop/artifacts/art-1")
+	require.Equal(t, 404, status, body)
+	status, body = desktopDelete(t, server, "alicetoken", "/v1/desktop/artifacts/nope")
+	require.Equal(t, 404, status, body)
+}
+
+func TestDesktopArtifactDeleteSkillReferenceConflict(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedArtifacts(t, store)
+	store.artifactRefs["art-2"] = []string{"skill-1"}
+	server := newDesktopTestServer(t, store, "")
+
+	// Артефакт из манифеста скилла несущий: удаление блокируется (409).
+	status, body := desktopDelete(t, server, "alicetoken", "/v1/desktop/artifacts/art-2")
+	require.Equal(t, 409, status, body)
+	require.Contains(t, body, "skill-1")
+	require.NotNil(t, store.artifacts["art-2"], "артефакт цел")
+}
+
+func TestDesktopArtifactDeleteAccess(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedArtifacts(t, store)
+	server := newDesktopTestServer(t, store, "")
+
+	// Читатель — только чтение.
+	status, body := desktopDelete(t, server, "readertoken", "/v1/desktop/artifacts/art-1")
+	require.Equal(t, 403, status, body)
+	require.NotNil(t, store.artifacts["art-1"], "без права записи артефакт цел")
+
+	// Роль desktop-поверхности — writer: писатель удаляет.
+	status, body = desktopDelete(t, server, "bobtoken", "/v1/desktop/artifacts/art-1")
+	require.Equal(t, 200, status, body)
+	require.Nil(t, store.artifacts["art-1"])
+}

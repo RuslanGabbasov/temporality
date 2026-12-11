@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +39,14 @@ const desktopDialogMaxRun = 10
 type desktopRunTaskStore interface {
 	GetTask(ctx context.Context, id string) (workspace.Task, error)
 	CreateTask(ctx context.Context, t *workspace.Task) error
+}
+
+// desktopDialogHider — архивирование потоков диалогов (§3.2 редизайна UX):
+// скрытые потоки не показываются в collectAgentTasks. Раны и делегирования
+// неизменяемы, поэтому «удаление» истории — это скрытие из списка.
+type desktopDialogHider interface {
+	HideDesktopDialog(ctx context.Context, userID, threadID string) error
+	ListHiddenDesktopDialogs(ctx context.Context, userID string) ([]string, error)
 }
 
 // desktopAgentDirectory — опциональный каталог агентов (workspace.Agent) для
@@ -200,6 +209,22 @@ func (d *desktopAPI) registerDesktopAgentRoutes(mux *http.ServeMux, gate *contro
 		_ = json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<16)).Decode(&cmd)
 		d.serveCancelAgentTask(w, req, userID, req.PathValue("id"), cmd.MessageID)
 	})
+
+	// Удаление потока диалога (§3.2 редизайна UX): id — идентификатор потока
+	// из списка агентских задач (AgentTask.id). Разговор удаляется целиком
+	// (каскад по conversation_*); ран/делегирование — неизменяемая история,
+	// поток архивируется и исчезает из списка (collectAgentTasks).
+	mux.HandleFunc("DELETE /v1/desktop/agent-dialogs/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		d.serveDeleteAgentDialog(w, req, userID, req.PathValue("id"))
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -220,6 +245,9 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 		return nil, err
 	}
 	byRun, byWorkspaceTask := desktopDelegationIndex(workTasks)
+	// Скрытые пользователем потоки (архивирование §3.2) не показываются, но
+	// остаются в seen — связанные разговоры не должны всплыть отдельно.
+	hidden := d.hiddenDialogSet(ctx, userID)
 
 	seen := map[string]bool{}
 	out := []desktopAgentTask{}
@@ -229,6 +257,9 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 			id = run.ID
 		}
 		seen[id] = true
+		if hidden[id] {
+			continue
+		}
 		delegation := desktopRunDelegation(run, byRun, byWorkspaceTask)
 		status := desktopAgentRunStatus(run.Status)
 		item := desktopAgentTask{
@@ -276,6 +307,9 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 			continue
 		}
 		seen[id] = true
+		if hidden[id] {
+			continue
+		}
 		out = append(out, desktopAgentTask{
 			ID:             id,
 			AgentID:        delegation.AgentID,
@@ -293,7 +327,7 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 
 	// Разговоры без рана (прямые чаты веба и новые диалоги десктопа) —
 	// диалоговые потоки: содержимое читается из разговора целиком.
-	d.appendConversationThreads(ctx, userID, &out, seen)
+	d.appendConversationThreads(ctx, userID, &out, seen, hidden)
 
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	return out, nil
@@ -301,7 +335,7 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 
 // appendConversationThreads дописывает в список разговоры пользователя,
 // не представленные ранами/делегациями (см. collectAgentTasks).
-func (d *desktopAPI) appendConversationThreads(ctx context.Context, userID string, out *[]desktopAgentTask, seen map[string]bool) {
+func (d *desktopAPI) appendConversationThreads(ctx context.Context, userID string, out *[]desktopAgentTask, seen map[string]bool, hidden map[string]bool) {
 	if d.conv == nil {
 		return
 	}
@@ -327,6 +361,9 @@ func (d *desktopAPI) appendConversationThreads(ctx context.Context, userID strin
 			continue // разговор показан через свой ран/делегацию
 		}
 		seen[threadID] = true
+		if hidden[threadID] {
+			continue // поток скрыт пользователем (архивирование §3.2)
+		}
 		title := conversation.Title
 		if title == "" {
 			title = "Диалог"
@@ -930,6 +967,115 @@ func (d *desktopAPI) serveCancelAgentTask(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"cancelled": false})
+}
+
+// serveDeleteAgentDialog — удаление потока диалога (§3.2 редизайна UX):
+// id — идентификатор потока списка агентских задач (AgentTask.id). Разговор
+// пользователя удаляется физически (deleted); ран/делегирование —
+// неизменяемая история, поток архивируется скрытием (archived). Повтор
+// идемпотентен: скрытие — upsert (200), удалённый разговор — 404 как у
+// соседних DELETE-роутов. Чужой или неизвестный поток — 404.
+func (d *desktopAPI) serveDeleteAgentDialog(w http.ResponseWriter, req *http.Request, userID, threadID string) {
+	ctx := req.Context()
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" {
+		writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+		return
+	}
+	deleted := false
+	conversation, hasConversation := d.desktopThreadConversation(ctx, userID, threadID)
+	if hasConversation && conversation.OwnerID == userID {
+		deleter, ok := d.conv.(desktopConversationDeleter)
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("conversation deletion is not supported by the store"))
+			return
+		}
+		if err := deleter.DeleteConversation(ctx, conversation.ID); err != nil && !errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		deleted = true
+	}
+	// Ран/делегирование (и разговор, который удалить нельзя) — архивирование:
+	// поток скрывается из списка, история остаётся.
+	archived := false
+	if (!deleted && hasConversation) || d.desktopDialogThreadKnown(ctx, userID, threadID) {
+		hider, ok := d.store.(desktopDialogHider)
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("dialog archiving is not supported by the store"))
+			return
+		}
+		if err := hider.HideDesktopDialog(ctx, userID, threadID); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		archived = true
+	}
+	if !deleted && !archived {
+		// Идемпотентность: поток уже скрыт ранее и больше не резолвится.
+		archived = slices.Contains(d.hiddenDialogList(ctx, userID), threadID)
+	}
+	if !deleted && !archived {
+		writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+		return
+	}
+	entityKind, entityID := "run", threadID
+	if deleted {
+		entityKind, entityID = "conversation", conversation.ID
+	}
+	_ = d.store.RecordAccessAudit(ctx, userID, "agent_task.deleted", entityKind, entityID, map[string]any{
+		"task_id": threadID, "deleted": deleted, "archived": archived,
+	})
+	d.emitDesktopEvent(ctx, userID, "agent.dialog_deleted", threadID, map[string]any{
+		"agent_task_id": threadID, "deleted": deleted, "archived": archived,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "archived": archived})
+}
+
+// desktopDialogThreadKnown — поток числится в списке как ран или
+// делегирование агенту (та же выборка, что в collectAgentTasks).
+func (d *desktopAPI) desktopDialogThreadKnown(ctx context.Context, userID, threadID string) bool {
+	if _, ok := d.desktopFindRun(ctx, userID, "", threadID); ok {
+		return true
+	}
+	workTasks, err := d.store.ListWorkTasks(ctx, workspace.WorkTaskFilter{UserID: userID, Limit: desktopRunLimit})
+	if err != nil {
+		return false
+	}
+	for _, task := range workTasks {
+		delegation := task.Delegation
+		if delegation == nil || delegation.Kind != "agent" {
+			continue
+		}
+		if task.ID == threadID || delegation.WorkspaceTaskID == threadID || delegation.RunID == threadID {
+			return true
+		}
+	}
+	return false
+}
+
+// hiddenDialogSet — скрытые пользователем потоки (множество id).
+func (d *desktopAPI) hiddenDialogSet(ctx context.Context, userID string) map[string]bool {
+	out := map[string]bool{}
+	for _, id := range d.hiddenDialogList(ctx, userID) {
+		out[id] = true
+	}
+	return out
+}
+
+// hiddenDialogList — скрытые потоки пользователя; без поддержки
+// хранилищем — пусто (скрытие недоступно, потоки остаются видимыми).
+func (d *desktopAPI) hiddenDialogList(ctx context.Context, userID string) []string {
+	lister, ok := d.store.(desktopDialogHider)
+	if !ok {
+		return nil
+	}
+	ids, err := lister.ListHiddenDesktopDialogs(ctx, userID)
+	if err != nil {
+		d.log.Warn("desktop: hidden dialogs fetch failed", "err", err)
+		return nil
+	}
+	return ids
 }
 
 // desktopFindRun ищет ран по идентификатору задачи агента среди ранов

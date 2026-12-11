@@ -42,12 +42,19 @@ type desktopTestStore struct {
 	agents    map[string]workspace.Agent
 	taskEvents []workspace.WorkTaskEvent
 	audits    []storedAudit
+
+	// artifactRefs — ссылки манифестов скиллов (guard удаления артефакта).
+	artifactRefs map[string][]string
+	// hidden — скрытые потоки диалогов по пользователям (архивирование).
+	hidden map[string]map[string]bool
 }
 
 var _ desktopStore = (*desktopTestStore)(nil)
 var _ desktopRunTaskStore = (*desktopTestStore)(nil)
 var _ desktopAgentDirectory = (*desktopTestStore)(nil)
 var _ desktopArtifactReviewStore = (*desktopTestStore)(nil)
+var _ desktopArtifactDeleter = (*desktopTestStore)(nil)
+var _ desktopDialogHider = (*desktopTestStore)(nil)
 
 func newDesktopTestStore() *desktopTestStore {
 	return &desktopTestStore{
@@ -63,6 +70,8 @@ func newDesktopTestStore() *desktopTestStore {
 		workTasks: map[string]*workspace.WorkTask{},
 		execTasks: map[string]*workspace.Task{},
 		agents:    map[string]workspace.Agent{},
+		artifactRefs: map[string][]string{},
+		hidden:       map[string]map[string]bool{},
 	}
 }
 
@@ -388,6 +397,46 @@ func (s *desktopTestStore) ListArtifactVersions(_ context.Context, id string) ([
 	defer s.mu.Unlock()
 	out := append([]workspace.ArtifactVersion{}, s.versions[id]...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Version > out[j].Version })
+	return out, nil
+}
+
+func (s *desktopTestStore) DeleteArtifact(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.artifacts[id]; !ok {
+		return workspace.ErrNotFound
+	}
+	delete(s.artifacts, id)
+	delete(s.versions, id)
+	return nil
+}
+
+func (s *desktopTestStore) ArtifactReferencedBy(_ context.Context, artifactID string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string{}, s.artifactRefs[artifactID]...), nil
+}
+
+// ---- скрытые потоки диалогов ----
+
+func (s *desktopTestStore) HideDesktopDialog(_ context.Context, userID, threadID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hidden[userID] == nil {
+		s.hidden[userID] = map[string]bool{}
+	}
+	s.hidden[userID][threadID] = true
+	return nil
+}
+
+func (s *desktopTestStore) ListHiddenDesktopDialogs(_ context.Context, userID string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []string{}
+	for threadID := range s.hidden[userID] {
+		out = append(out, threadID)
+	}
+	sort.Strings(out)
 	return out, nil
 }
 
@@ -813,6 +862,10 @@ func desktopPost(t *testing.T, server *desktopTestServer, token, path, body stri
 
 func desktopPatch(t *testing.T, server *desktopTestServer, token, path, body string) (int, string) {
 	return desktopTestRequest(t, server, http.MethodPatch, token, path, body)
+}
+
+func desktopDelete(t *testing.T, server *desktopTestServer, token, path string) (int, string) {
+	return desktopTestRequest(t, server, http.MethodDelete, token, path, "")
 }
 
 // desktopEventStub собирает событие журнала для фейк-журнала.

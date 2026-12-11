@@ -247,6 +247,22 @@ func (d *desktopAPI) registerDesktopArtifactRoutes(mux *http.ServeMux, gate *con
 		}
 		d.serveArtifactReview(w, req, userID, cmd)
 	})
+
+	// Удаление артефакта (§3.2 редизайна UX): зеркало
+	// DELETE /v1/workspace/artifacts в desktop-поверхности. Роль writer — как
+	// у создания/правки артефактов; орг-видимость и защита ссылок манифестов
+	// скиллов — как у соседних роутов и веб-пути.
+	mux.HandleFunc("DELETE /v1/desktop/artifacts/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		d.serveDeleteArtifact(w, req, userID, req.PathValue("id"))
+	})
 }
 
 // collectArtifacts — артефакты, видимые пользователю (орг-цепочка юнитов).
@@ -376,6 +392,52 @@ func desktopArtifactReviewState(status string) string {
 	default:
 		return "pending"
 	}
+}
+
+// serveDeleteArtifact — DELETE /v1/desktop/artifacts/{id} (§3.2 редизайна
+// UX): зеркало веб-пути с орг-видимостью desktop-поверхности. Ссылка из
+// манифеста скилла блокирует удаление (409) — артефакт несущий для следа
+// документов скилла (docs/artifact-lifecycle.md §8).
+func (d *desktopAPI) serveDeleteArtifact(w http.ResponseWriter, req *http.Request, userID, artifactID string) {
+	ctx := req.Context()
+	artifact, err := d.store.GetArtifactRange(ctx, artifactID, 0, 0)
+	if err != nil {
+		if errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !workspace.OrgVisible(artifact.OrgUnitID, desktopArtifactUnits(ctx)) {
+		writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+		return
+	}
+	deleter, ok := d.store.(desktopArtifactDeleter)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, errors.New("artifact deletion is not supported by the store"))
+		return
+	}
+	refs, err := deleter.ArtifactReferencedBy(ctx, artifactID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(refs) > 0 {
+		writeError(w, http.StatusConflict, fmt.Errorf("artifact is referenced by skills %s; remove the manifest references first", strings.Join(refs, ", ")))
+		return
+	}
+	if err := deleter.DeleteArtifact(ctx, artifactID); err != nil {
+		if errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	_ = d.store.RecordAccessAudit(ctx, userID, workspace.AuditArtifactDeleted, "artifact", artifactID, nil)
+	d.emitDesktopEvent(ctx, userID, "artifact.deleted", artifactID, map[string]any{"artifact_id": artifactID, "actor": userID})
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 func (d *desktopAPI) serveArtifactReview(w http.ResponseWriter, req *http.Request, userID string, cmd desktopArtifactReviewCommand) {
@@ -556,6 +618,13 @@ func desktopArtifactActionState(action string) string {
 // предоставляет. Без него команда отвечает честной ошибкой.
 type desktopArtifactCreateStore interface {
 	CreateArtifact(context.Context, *workspace.Artifact) error
+}
+
+// desktopArtifactDeleter — удаление артефактов с защитой ссылок манифестов
+// скиллов (workspace.Store: DeleteArtifact + ArtifactReferencedBy).
+type desktopArtifactDeleter interface {
+	DeleteArtifact(ctx context.Context, id string) error
+	ArtifactReferencedBy(ctx context.Context, artifactID string) ([]string, error)
 }
 
 // desktopArtifactEditor — правка артефактов (жизненный цикл редакций

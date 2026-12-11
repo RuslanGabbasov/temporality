@@ -283,6 +283,23 @@ func (s *Store) ListConversationsByOwner(ctx context.Context, ownerID string, li
 	return out, rows.Err()
 }
 
+// DeleteConversation removes one conversation (the desktop dialog's delete
+// action). Messages, turns, transports, participants and task links cascade
+// from the conversation row; conversation_outbox carries no FK, so its rows
+// are swept explicitly — the same orphan sweep DeleteArtifact does for
+// version bodies.
+func (s *Store) DeleteConversation(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM conversation WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	_, _ = s.pool.Exec(ctx, `DELETE FROM conversation_outbox WHERE conversation_id=$1`, id)
+	return nil
+}
+
 // BindConversationSource associates a stable transport chat/room with a
 // conversation. A transport identity cannot silently be rebound to another
 // conversation; callers must explicitly migrate the mapping if needed.

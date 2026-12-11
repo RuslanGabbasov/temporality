@@ -35,6 +35,7 @@ type desktopTestConv struct {
 
 var _ conversationStore = (*desktopTestConv)(nil)
 var _ desktopThreadResolver = (*desktopTestConv)(nil)
+var _ desktopConversationDeleter = (*desktopTestConv)(nil)
 
 func newDesktopTestConv() *desktopTestConv {
 	return &desktopTestConv{
@@ -277,6 +278,30 @@ func (c *desktopTestConv) ListConversationsByOwner(_ context.Context, ownerID st
 	return out, nil
 }
 
+// DeleteConversation — удаление разговора с каскадом дочерних строк
+// (сообщения, ходы, привязки — как ON DELETE CASCADE в схеме).
+func (c *desktopTestConv) DeleteConversation(_ context.Context, id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.conversations[id]; !ok {
+		return workspace.ErrNotFound
+	}
+	delete(c.conversations, id)
+	delete(c.messages, id)
+	delete(c.links, id)
+	for key, bound := range c.sources {
+		if bound == id {
+			delete(c.sources, key)
+		}
+	}
+	for turnID, turn := range c.turns {
+		if turn.ConversationID == id {
+			delete(c.turns, turnID)
+		}
+	}
+	return nil
+}
+
 // ---- helpers ----
 
 func desktopTestConvMessage(id, conversationID, senderType, text string, at time.Time) workspace.ConversationMessage {
@@ -457,4 +482,193 @@ func TestDesktopMessagesStartThreadConversation(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &payload))
 	require.Len(t, payload.Messages, 1)
 	require.Equal(t, "новый диалог", payload.Messages[0].Content)
+}
+
+// ---- удаление потоков диалогов (§3.2 редизайна UX) ----
+
+// desktopAgentTaskIDs — id потоков списка агентских задач.
+func desktopAgentTaskIDs(t *testing.T, server *desktopTestServer, token string) []string {
+	t.Helper()
+	status, body := desktopGet(t, server, token, "/v1/desktop/agent-tasks")
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		AgentTasks []desktopAgentTask `json:"agent_tasks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	out := make([]string, 0, len(payload.AgentTasks))
+	for _, task := range payload.AgentTasks {
+		out = append(out, task.ID)
+	}
+	return out
+}
+
+func TestDesktopDialogDeleteRemovesConversationThread(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	conv.addConversation(workspace.Conversation{ID: "conv-web", OwnerID: "alice", Title: "Прямой чат", CreatedAt: base, UpdatedAt: base})
+	conv.addMessage(desktopTestConvMessage("cm-1", "conv-web", "human", "привет", base))
+	server := newDesktopConvTestServer(t, store, conv, "")
+	require.Contains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "conv-web")
+
+	status, body := desktopDelete(t, server, "alicetoken", "/v1/desktop/agent-dialogs/conv-web")
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		Deleted  bool `json:"deleted"`
+		Archived bool `json:"archived"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.True(t, payload.Deleted, "разговор удалён физически")
+	require.False(t, payload.Archived)
+
+	_, err := conv.GetConversation(context.Background(), "conv-web")
+	require.ErrorIs(t, err, workspace.ErrNotFound, "разговор удалён")
+	require.NotContains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "conv-web")
+
+	// Повтор идемпотентен: удалённого разговора больше нет → 404 как у
+	// соседних DELETE-роутов; список остаётся без потока.
+	status, body = desktopDelete(t, server, "alicetoken", "/v1/desktop/agent-dialogs/conv-web")
+	require.Equal(t, 404, status, body)
+	require.NotContains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "conv-web")
+
+	require.Len(t, store.auditsBy("agent_task.deleted"), 1)
+	_, ok := server.outbox.find("agent.dialog_deleted")
+	require.True(t, ok, "клиенты получают событие agent.dialog_deleted")
+}
+
+func TestDesktopDialogDeleteRemovesDesktopThread(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	server := newDesktopConvTestServer(t, store, conv, "")
+
+	// Новый диалог десктопа: разговор привязан к ключу потока task:dialog-9.
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/messages",
+		`{"agent_id":"agent-1","agent_task_id":"dialog-9","text":"новый диалог"}`)
+	require.Equal(t, 201, status, body)
+	require.Contains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "dialog-9")
+
+	status, body = desktopDelete(t, server, "alicetoken", "/v1/desktop/agent-dialogs/dialog-9")
+	require.Equal(t, 200, status, body)
+	require.JSONEq(t, `{"deleted":true,"archived":false}`, body)
+	require.NotContains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "dialog-9")
+}
+
+func TestDesktopDialogDeleteHidesRunThread(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	server := newDesktopConvTestServer(t, store, conv, "")
+	require.Contains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "run-1")
+
+	status, body := desktopDelete(t, server, "alicetoken", "/v1/desktop/agent-dialogs/run-1")
+	require.Equal(t, 200, status, body)
+	require.JSONEq(t, `{"deleted":false,"archived":true}`, body, "ран — история, поток архивируется")
+
+	ids := desktopAgentTaskIDs(t, server, "alicetoken")
+	require.NotContains(t, ids, "run-1")
+	require.Contains(t, ids, "run-2", "другие потоки на месте")
+
+	// Повтор идемпотентен: скрытие — upsert.
+	status, body = desktopDelete(t, server, "alicetoken", "/v1/desktop/agent-dialogs/run-1")
+	require.Equal(t, 200, status, body)
+	require.JSONEq(t, `{"deleted":false,"archived":true}`, body)
+	require.NotContains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "run-1")
+
+	require.Len(t, store.auditsBy("agent_task.deleted"), 2)
+	_, ok := server.outbox.find("agent.dialog_deleted")
+	require.True(t, ok)
+}
+
+func TestDesktopDialogDeleteRunConversationArchivesToo(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	conv.addConversation(workspace.Conversation{ID: "conv-web", OwnerID: "alice", Title: "Ран из веба", CreatedAt: base, UpdatedAt: base})
+	conv.addLink("conv-web", "run-1", "")
+	server := newDesktopConvTestServer(t, store, conv, "")
+
+	// Поток рана с разговором: разговор удаляется, поток скрывается из списка.
+	status, body := desktopDelete(t, server, "alicetoken", "/v1/desktop/agent-dialogs/run-1")
+	require.Equal(t, 200, status, body)
+	require.JSONEq(t, `{"deleted":true,"archived":true}`, body)
+	_, err := conv.GetConversation(context.Background(), "conv-web")
+	require.ErrorIs(t, err, workspace.ErrNotFound)
+
+	ids := desktopAgentTaskIDs(t, server, "alicetoken")
+	require.NotContains(t, ids, "run-1")
+	require.NotContains(t, ids, "conv-web")
+}
+
+func TestDesktopDialogDeleteHidesDelegationThread(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store) // делегирование task-1 → поток wtask-9
+	conv := newDesktopTestConv()
+	server := newDesktopConvTestServer(t, store, conv, "")
+	require.Contains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "wtask-9")
+
+	status, body := desktopDelete(t, server, "alicetoken", "/v1/desktop/agent-dialogs/wtask-9")
+	require.Equal(t, 200, status, body)
+	require.JSONEq(t, `{"deleted":false,"archived":true}`, body)
+	require.NotContains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "wtask-9")
+}
+
+func TestDesktopDialogDeleteArchivesUnownedConversation(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	conv.addConversation(workspace.Conversation{ID: "conv-sys", OwnerID: "", Title: "Системный чат", CreatedAt: base, UpdatedAt: base})
+	server := newDesktopConvTestServer(t, store, conv, "")
+
+	// Не свой разговор не удаляется — поток пользователя архивируется.
+	status, body := desktopDelete(t, server, "alicetoken", "/v1/desktop/agent-dialogs/conv-sys")
+	require.Equal(t, 200, status, body)
+	require.JSONEq(t, `{"deleted":false,"archived":true}`, body)
+
+	_, err := conv.GetConversation(context.Background(), "conv-sys")
+	require.NoError(t, err, "системный разговор цел")
+	require.NotContains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "conv-sys")
+}
+
+func TestDesktopDialogDeleteForeignThreadNotFound(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	conv.addConversation(workspace.Conversation{ID: "conv-alice", OwnerID: "alice", Title: "Чат Алисы", CreatedAt: base, UpdatedAt: base})
+	server := newDesktopConvTestServer(t, store, conv, "")
+
+	// Чужой поток не удаляется, не архивируется и не трогает чужой список.
+	status, body := desktopDelete(t, server, "bobtoken", "/v1/desktop/agent-dialogs/conv-alice")
+	require.Equal(t, 404, status, body)
+
+	_, err := conv.GetConversation(context.Background(), "conv-alice")
+	require.NoError(t, err, "чужой разговор цел")
+	require.Empty(t, store.hidden["bob"], "ничего не скрыто")
+	require.Contains(t, desktopAgentTaskIDs(t, server, "alicetoken"), "conv-alice", "список владельца не изменился")
+}
+
+func TestDesktopAgentTasksSkipHiddenThreads(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	conv.addConversation(workspace.Conversation{ID: "conv-web", OwnerID: "alice", Title: "Прямой чат", CreatedAt: base, UpdatedAt: base})
+	server := newDesktopConvTestServer(t, store, conv, "")
+
+	// Скрытые потоки всех трёх источников (ран, делегирование, разговор)
+	// не показываются в списке.
+	require.NoError(t, store.HideDesktopDialog(context.Background(), "alice", "run-1"))
+	require.NoError(t, store.HideDesktopDialog(context.Background(), "alice", "wtask-9"))
+	require.NoError(t, store.HideDesktopDialog(context.Background(), "alice", "conv-web"))
+
+	ids := desktopAgentTaskIDs(t, server, "alicetoken")
+	require.NotContains(t, ids, "run-1")
+	require.NotContains(t, ids, "wtask-9")
+	require.NotContains(t, ids, "conv-web")
+	require.Contains(t, ids, "run-2", "нескрытые потоки остаются")
+	require.Contains(t, ids, "run-3")
 }
