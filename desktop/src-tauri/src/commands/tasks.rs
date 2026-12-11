@@ -148,6 +148,53 @@ pub async fn update_task(state: State<'_, AppState>, cmd: UpdateTaskCommand) -> 
     update_task_via(&state, cmd).await
 }
 
+/// Удаление задачи (§3.2): server-first; при недоступном сервере —
+/// offline-очередь и локальное удаление из сессии. Повтор идемпотентен:
+/// уже удалённая задача — успешный исход.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_task(state: State<'_, AppState>, task_id: String) -> Result<(), String> {
+    delete_task_via(&state, task_id).await
+}
+
+pub async fn delete_task_via(app: &AppState, task_id: String) -> Result<(), String> {
+    if let Some(api) = server::api(app) {
+        match api.delete_task(&task_id).await {
+            Ok(())
+            | Err(desktop_core::serverapi::ServerApiError::NotFound(_)) => {
+                // Сервер подтвердил удаление (или задачи уже нет) — цель достигнута.
+            }
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(
+                        app,
+                        "tasks.delete",
+                        "task",
+                        task_id.as_str(),
+                        server::payload(&serde_json::json!({ "task_id": task_id })),
+                    );
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+        // Локальное состояние сессии следует за сервером.
+        lock_tasks().retain(|record| record.task.id != TaskId(task_id.clone()));
+        return Ok(());
+    }
+    delete_task_local(task_id)
+}
+
+fn delete_task_local(task_id: String) -> Result<(), String> {
+    let target = TaskId(task_id);
+    let mut tasks = lock_tasks();
+    let before = tasks.len();
+    tasks.retain(|record| record.task.id != target);
+    if tasks.len() == before {
+        return Err(format!("задача не найдена: {}", target.0));
+    }
+    Ok(())
+}
+
 pub async fn update_task_via(app: &AppState, cmd: UpdateTaskCommand) -> Result<Task, String> {
     if let Some(api) = server::api(app) {
         match api.update_task(&cmd).await {

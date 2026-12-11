@@ -96,6 +96,9 @@ pub mod event_types {
     pub const AGENT_BLOCKED: &str = "agent.blocked";
     pub const AGENT_COMPLETED: &str = "agent.completed";
     pub const AGENT_MESSAGE: &str = "agent.message";
+    /// Поток диалога удалён или архивирован (§3.2 редизайна UX):
+    /// `agent_task_id` + флаги `deleted`/`archived`; поток исчезает из списков.
+    pub const AGENT_DIALOG_DELETED: &str = "agent.dialog_deleted";
     pub const TOOL_REQUESTED: &str = "tool.requested";
     pub const TOOL_AUTHORIZED: &str = "tool.authorized";
     pub const TOOL_DENIED: &str = "tool.denied";

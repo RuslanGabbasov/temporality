@@ -507,6 +507,14 @@ impl ServerApiClient {
         .await
     }
 
+    /// `DELETE /v1/desktop/agent-dialogs/{id}` — удаление потока диалога (§3.2
+    /// редизайна UX): разговор удаляется физически, ран/делегирование
+    /// архивируется из списка.
+    pub async fn delete_dialog(&self, thread_id: &str) -> Result<protocol::api::DeleteDialogResult, ServerApiError> {
+        self.entity("DELETE", &format!("/v1/desktop/agent-dialogs/{thread_id}"), None, &[])
+            .await
+    }
+
     // -- Артефакты -----------------------------------------------------------
 
     /// `GET /v1/desktop/artifacts`.
@@ -569,6 +577,13 @@ impl ServerApiClient {
         let body = to_value(cmd)?;
         let path = format!("/v1/desktop/artifacts/{}", cmd.artifact_id.as_str());
         self.entity_fallback("PATCH", &path, Some(&body), &["artifact"], "artifacts.update")
+            .await
+    }
+
+    /// `DELETE /v1/desktop/artifacts/{id}` — удаление артефакта (§3.2
+    /// редизайна UX). Ссылки манифестов скиллов блокируют удаление (409).
+    pub async fn delete_artifact(&self, artifact_id: &str) -> Result<(), ServerApiError> {
+        self.fire("DELETE", &format!("/v1/desktop/artifacts/{artifact_id}"), None)
             .await
     }
 
@@ -1415,6 +1430,24 @@ fn route_mutation(operation: &str, payload: &Value) -> Option<(String, String)> 
             "PATCH".into(),
             format!("/v1/desktop/artifacts/{}", id("artifact_id")?),
         )),
+        "artifacts.delete" | "delete_artifact" => Some((
+            "DELETE".into(),
+            format!(
+                "/v1/desktop/artifacts/{}",
+                id("artifact_id").or_else(|| id("artifactId")).or_else(|| id("id"))?
+            ),
+        )),
+        "dialogs.delete" | "delete_dialog" => Some((
+            "DELETE".into(),
+            format!(
+                "/v1/desktop/agent-dialogs/{}",
+                id("agent_task_id")
+                    .or_else(|| id("agentTaskId"))
+                    .or_else(|| id("thread_id"))
+                    .or_else(|| id("threadId"))
+                    .or_else(|| id("id"))?
+            ),
+        )),
         "goals.create" | "create_goal" => Some(("POST".into(), "/v1/desktop/goals".into())),
         "tasks.recurrence" | "set_task_recurrence" => Some((
             "PUT".into(),
@@ -1814,7 +1847,51 @@ mod tests {
             route_mutation("results.submit", &payload),
             Some(("POST".into(), "/v1/desktop/tool-requests/r1/result".into()))
         );
+        assert_eq!(
+            route_mutation("artifacts.delete", &payload),
+            Some(("DELETE".into(), "/v1/desktop/artifacts/a1".into()))
+        );
+        assert_eq!(
+            route_mutation("delete_dialog", &json!({"agent_task_id": "t1"})),
+            Some(("DELETE".into(), "/v1/desktop/agent-dialogs/t1".into()))
+        );
+        // snake/camel/id-варианты ключа аргумента — как шлёт UI.
+        assert_eq!(
+            route_mutation("dialogs.delete", &json!({"agentTaskId": "t2"})),
+            Some(("DELETE".into(), "/v1/desktop/agent-dialogs/t2".into()))
+        );
+        assert_eq!(
+            route_mutation("delete_artifact", &json!({"id": "a2"})),
+            Some(("DELETE".into(), "/v1/desktop/artifacts/a2".into()))
+        );
         assert_eq!(route_mutation("unknown.op", &payload), None);
+    }
+
+    #[tokio::test]
+    async fn delete_artifact_and_dialog_hit_desktop_routes() {
+        let (port, requests) = fake_server(vec![
+            response("200 OK", r#"{"deleted":true}"#),
+            response("200 OK", r#"{"deleted":false,"archived":true}"#),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        api.delete_artifact("art-1").await.unwrap();
+        let deletion = api.delete_dialog("run-1").await.unwrap();
+        assert!(!deletion.deleted);
+        assert!(deletion.archived);
+
+        let requests = requests.lock().unwrap();
+        assert!(
+            requests[0].starts_with("DELETE /v1/desktop/artifacts/art-1 "),
+            "{:?}",
+            requests[0]
+        );
+        assert!(
+            requests[1].starts_with("DELETE /v1/desktop/agent-dialogs/run-1 "),
+            "{:?}",
+            requests[1]
+        );
     }
 
     #[test]

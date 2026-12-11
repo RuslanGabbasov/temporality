@@ -7,6 +7,7 @@ import { getDesktopClient } from "../api/client";
 import { applyTheme, loadStoredTheme, matchHotkey } from "../design";
 
 import { Sidebar } from "./Sidebar";
+import { getLocale } from "../i18n";
 import type { RouteId } from "./routes";
 import { ROUTES } from "./routes";
 import { QuickPanel } from "./QuickPanel";
@@ -64,6 +65,10 @@ export function AppShell() {
 
   useEffect(() => {
     applyTheme(loadStoredTheme());
+    // Локаль нативной оболочки (меню трея) следует за языком интерфейса.
+    void getDesktopClient()
+      .invoke("set_ui_locale", { locale: getLocale() })
+      .catch(() => undefined);
   }, []);
 
   // Действия контекстного меню трея (§19.6): переходы в разделы и быстрый ввод

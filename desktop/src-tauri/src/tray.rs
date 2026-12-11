@@ -39,6 +39,131 @@ struct StatusItems {
 static STATUS: RwLock<Option<StatusItems>> = RwLock::new(None);
 static TRAY: RwLock<Option<TrayIcon<Wry>>> = RwLock::new(None);
 
+/// Локаль оболочки (tray): "ru" | "en"; устанавливается из настроек при
+/// старте и из UI командой set_ui_locale.
+static LOCALE: RwLock<String> = RwLock::new(String::new());
+
+/// Строки tray: та же схема ru/en, что в UI-словарях.
+fn tr(locale: &str, key: &str) -> &'static str {
+    let ru = locale == "ru";
+    match key {
+        "status_agents" => {
+            if ru {
+                "Активные агенты"
+            } else {
+                "Active agents"
+            }
+        }
+        "status_decisions" => {
+            if ru {
+                "Ожидают решения"
+            } else {
+                "Awaiting decisions"
+            }
+        }
+        "status_critical" => {
+            if ru {
+                "Критические уведомления"
+            } else {
+                "Critical notifications"
+            }
+        }
+        "status_operations" => {
+            if ru {
+                "Активные локальные операции"
+            } else {
+                "Active local operations"
+            }
+        }
+        "quick_task" => {
+            if ru {
+                "Быстрый ввод задачи…"
+            } else {
+                "Quick task…"
+            }
+        }
+        "nav_supervisor" => {
+            if ru {
+                "Мой день"
+            } else {
+                "My Day"
+            }
+        }
+        "nav_waiting" => {
+            if ru {
+                "Ждут меня"
+            } else {
+                "Waiting for Me"
+            }
+        }
+        "open_main" => {
+            if ru {
+                "Открыть Temporality"
+            } else {
+                "Open Temporality"
+            }
+        }
+        "refresh" => {
+            if ru {
+                "Обновить"
+            } else {
+                "Refresh"
+            }
+        }
+        "quit" => {
+            if ru {
+                "Выход"
+            } else {
+                "Quit"
+            }
+        }
+        _ => "",
+    }
+}
+
+fn locale() -> String {
+    LOCALE
+        .read()
+        .map(|value| value.clone())
+        .unwrap_or_else(|_| "en".to_string())
+}
+
+/// Подсказка иконки трея со счётчиком ожидающих решений.
+fn tooltip(locale: &str, pending: u32) -> String {
+    if locale == "ru" {
+        format!("Temporality — ожидают решения: {pending}")
+    } else {
+        format!("Temporality — awaiting decisions: {pending}")
+    }
+}
+
+/// Локаль из сохранённых настроек приложения (system → по LANG/LC_ALL).
+fn settings_locale(app: &AppHandle) -> &'static str {
+    let saved = crate::commands::settings::settings_path(app)
+        .ok()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<crate::settings::AppSettings>(&bytes).ok());
+    saved
+        .as_ref()
+        .map(|settings| settings.resolve_ui_language())
+        .unwrap_or_else(|| crate::settings::AppSettings::default().resolve_ui_language())
+}
+
+/// Применение локали оболочки: пересобирает меню tray с новыми подписями.
+pub fn apply_locale(app: &AppHandle, locale: &str) {
+    if let Ok(mut current) = LOCALE.write() {
+        *current = locale.to_string();
+    }
+    if let Ok(menu) = build_menu(app) {
+        if let Ok(guard) = TRAY.read() {
+            if let Some(tray) = guard.as_ref() {
+                let _ = tray.set_menu(Some(menu));
+            }
+        }
+    }
+    apply_summary();
+}
+
 /// Обновление сводки состояния (вызывается другими контурами).
 pub fn set_summary(summary: ShellSummary) {
     if let Ok(mut current) = SUMMARY.write() {
@@ -64,59 +189,64 @@ pub fn refresh(app: &AppHandle) {
 
 fn apply_summary() {
     let summary = summary();
+    let locale = locale();
     if let Ok(guard) = STATUS.read() {
         if let Some(items) = guard.as_ref() {
             let _ = items
                 .agents
-                .set_text(format!("Активные агенты: {}", summary.active_agents));
-            let _ = items
-                .decisions
-                .set_text(format!("Ожидают решения: {}", summary.pending_decisions));
-            let _ = items
-                .critical
-                .set_text(format!("Критические уведомления: {}", summary.critical_notifications));
-            let _ = items
-                .operations
-                .set_text(format!("Активные локальные операции: {}", summary.active_operations));
+                .set_text(format!("{}: {}", tr(&locale, "status_agents"), summary.active_agents));
+            let _ = items.decisions.set_text(format!(
+                "{}: {}",
+                tr(&locale, "status_decisions"),
+                summary.pending_decisions
+            ));
+            let _ = items.critical.set_text(format!(
+                "{}: {}",
+                tr(&locale, "status_critical"),
+                summary.critical_notifications
+            ));
+            let _ = items.operations.set_text(format!(
+                "{}: {}",
+                tr(&locale, "status_operations"),
+                summary.active_operations
+            ));
         }
     }
     if let Ok(guard) = TRAY.read() {
         if let Some(tray) = guard.as_ref() {
-            let _ = tray.set_tooltip(Some(format!(
-                "Temporality — ожидают решения: {}",
-                summary.pending_decisions
-            )));
+            let _ = tray.set_tooltip(Some(tooltip(&locale, summary.pending_decisions)));
         }
     }
 }
 
-/// Инициализация tray: иконка, Quick Panel меню и обработчики действий.
-pub fn init(app: &App) -> tauri::Result<()> {
+/// Меню Quick Panel текущей локали; обновляет STATUS для живых счётчиков.
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let locale = locale();
     let agents = MenuItem::with_id(
         app,
         "status-agents",
-        "Активные агенты: 0",
+        format!("{}: 0", tr(&locale, "status_agents")),
         false,
         None::<&str>,
     )?;
     let decisions = MenuItem::with_id(
         app,
         "status-decisions",
-        "Ожидают решения: 0",
+        format!("{}: 0", tr(&locale, "status_decisions")),
         false,
         None::<&str>,
     )?;
     let critical = MenuItem::with_id(
         app,
         "status-critical",
-        "Критические уведомления: 0",
+        format!("{}: 0", tr(&locale, "status_critical")),
         false,
         None::<&str>,
     )?;
     let operations = MenuItem::with_id(
         app,
         "status-operations",
-        "Активные локальные операции: 0",
+        format!("{}: 0", tr(&locale, "status_operations")),
         false,
         None::<&str>,
     )?;
@@ -124,22 +254,16 @@ pub fn init(app: &App) -> tauri::Result<()> {
     let quick_task = MenuItem::with_id(
         app,
         "quick-task",
-        "Быстрый ввод задачи…",
+        tr(&locale, "quick_task"),
         true,
         None::<&str>,
     )?;
-    let supervisor = MenuItem::with_id(app, "nav-supervisor", "Supervisor", true, None::<&str>)?;
-    let waiting = MenuItem::with_id(
-        app,
-        "nav-waiting",
-        "Waiting for Me",
-        true,
-        None::<&str>,
-    )?;
+    let supervisor = MenuItem::with_id(app, "nav-supervisor", tr(&locale, "nav_supervisor"), true, None::<&str>)?;
+    let waiting = MenuItem::with_id(app, "nav-waiting", tr(&locale, "nav_waiting"), true, None::<&str>)?;
     let separator_2 = PredefinedMenuItem::separator(app)?;
-    let open = MenuItem::with_id(app, "open-main", "Открыть Temporality", true, None::<&str>)?;
-    let refresh_item = MenuItem::with_id(app, "refresh", "Обновить", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open-main", tr(&locale, "open_main"), true, None::<&str>)?;
+    let refresh_item = MenuItem::with_id(app, "refresh", tr(&locale, "refresh"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", tr(&locale, "quit"), true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
@@ -167,6 +291,15 @@ pub fn init(app: &App) -> tauri::Result<()> {
             operations,
         });
     }
+    Ok(menu)
+}
+
+/// Инициализация tray: иконка, Quick Panel меню и обработчики действий.
+pub fn init(app: &App) -> tauri::Result<()> {
+    if let Ok(mut current) = LOCALE.write() {
+        *current = settings_locale(app.handle()).to_string();
+    }
+    let menu = build_menu(app.handle())?;
 
     let mut builder = TrayIconBuilder::with_id("temporality-tray")
         .tooltip("Temporality")
@@ -236,5 +369,26 @@ mod tests {
         assert_eq!(current.active_operations, 4);
         set_summary(ShellSummary::default());
         assert_eq!(summary(), ShellSummary::default());
+    }
+
+    #[test]
+    fn tray_strings_localized_in_both_locales() {
+        for key in [
+            "status_agents",
+            "status_decisions",
+            "status_critical",
+            "status_operations",
+            "quick_task",
+            "nav_supervisor",
+            "nav_waiting",
+            "open_main",
+            "refresh",
+            "quit",
+        ] {
+            assert!(!tr("ru", key).is_empty(), "missing ru: {key}");
+            assert!(!tr("en", key).is_empty(), "missing en: {key}");
+        }
+        assert!(tooltip("ru", 2).contains('2'));
+        assert!(tooltip("en", 2).contains('2'));
     }
 }

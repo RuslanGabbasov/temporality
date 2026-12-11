@@ -72,6 +72,10 @@ export function SettingsScreen() {
         const language = settings.language ?? getStoredLanguage();
         storeLanguage(language);
         setLocale(resolveLocale(language));
+        // Меню трея живёт в нативном слое — синхронизируем его язык тоже.
+        void client
+          .invoke("set_ui_locale", { locale: resolveLocale(language) })
+          .catch(() => undefined);
         if (settings.last_login) {
           setLoginName(settings.last_login);
         }
@@ -352,6 +356,9 @@ export function SettingsScreen() {
               dispatch({ type: "set_language", value: language });
               storeLanguage(language);
               setLocale(resolveLocale(language));
+              void getDesktopClient()
+                .invoke("set_ui_locale", { locale: resolveLocale(language) })
+                .catch(() => undefined);
             }}
             hint={t("settings.languageHint")}
           />

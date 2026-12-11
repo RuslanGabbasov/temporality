@@ -262,6 +262,17 @@ pub struct ApiError {
     pub conflict: bool,
 }
 
+/// Результат удаления потока диалога (§3.2 редизайна UX): разговор удалён
+/// физически (`deleted`), поток архивирован из списка (`archived`) — раны и
+/// делегирования неизменяемы и только скрываются.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteDialogResult {
+    #[serde(default)]
+    pub deleted: bool,
+    #[serde(default)]
+    pub archived: bool,
+}
+
 /// Результат операции offline-очереди при восстановлении: конфликт требует решения.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncConflict {

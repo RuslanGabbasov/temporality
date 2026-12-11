@@ -17,6 +17,18 @@ pub fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Локаль оболочки (меню трея): применяется сразу при смене языка в UI.
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_ui_locale(app: AppHandle, locale: String) -> Result<(), String> {
+    let resolved = match locale.as_str() {
+        "ru" => "ru",
+        "en" => "en",
+        _ => return Err(format!("unsupported locale: {locale}")),
+    };
+    crate::tray::apply_locale(&app, resolved);
+    Ok(())
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn get_settings(app: AppHandle, state: State<'_, AppState>) -> Result<AppSettings, String> {
     if !state.settings_loaded.swap(true, Ordering::SeqCst) {

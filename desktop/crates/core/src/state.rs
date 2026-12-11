@@ -259,6 +259,15 @@ impl StateReducer {
             event_types::AGENT_STARTED => self.apply_agent_event(event, AgentStatus::Running),
             event_types::AGENT_BLOCKED => self.apply_agent_event(event, AgentStatus::Blocked),
             event_types::AGENT_COMPLETED => self.apply_agent_event(event, AgentStatus::Completed),
+            event_types::AGENT_DIALOG_DELETED => {
+                // Поток удалён/архивирован (§3.2 редизайна UX): исчезает из
+                // списка задач агентов у всех клиентов пользователя.
+                if let Ok(data) = serde_json::from_value::<AgentEventData>(event.data.clone()) {
+                    if let Some(id) = data.agent_task_id {
+                        self.snapshot.agent_tasks.retain(|task| task.id != id);
+                    }
+                }
+            }
             event_types::HUMAN_APPROVAL_REQUESTED => {
                 if let Ok(data) = serde_json::from_value::<HitlEventData>(event.data.clone()) {
                     upsert_by_id(&mut self.snapshot.hitl_requests, data.hitl, |r| &r.request.id);
@@ -609,6 +618,43 @@ mod tests {
         assert_eq!(completed.status, AgentStatus::Completed);
         assert_eq!(completed.progress, Some(1.0));
         assert!(completed.completed_at.is_some());
+    }
+
+    #[test]
+    fn reducer_removes_deleted_dialog_thread() {
+        let mut reducer = StateReducer::new();
+        let task = AgentTask {
+            id: "at1".into(),
+            agent_id: "a1".into(),
+            saga_id: None,
+            source_task_id: None,
+            workspace_id: None,
+            title: "Analyze".into(),
+            status: AgentStatus::Idle,
+            stage: None,
+            expected_result: None,
+            blocked_reason: None,
+            progress: None,
+            budget_used: None,
+            artifact_ids: Vec::new(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            completed_at: None,
+        };
+        reducer.snapshot.agent_tasks.push(task);
+
+        reducer.apply(&envelope(
+            event_types::AGENT_DIALOG_DELETED,
+            json!({"agent_task_id": "at1", "deleted": true, "archived": false}),
+        ));
+        assert!(reducer.snapshot().agent_tasks.is_empty());
+
+        // Повтор события идемпотентен, чужие потоки не трогаются.
+        reducer.apply(&envelope(
+            event_types::AGENT_DIALOG_DELETED,
+            json!({"agent_task_id": "at1", "deleted": false, "archived": true}),
+        ));
+        assert!(reducer.snapshot().agent_tasks.is_empty());
     }
 
     #[test]
