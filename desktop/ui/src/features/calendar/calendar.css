@@ -882,6 +882,12 @@
   overflow: hidden;
 }
 
+/* Колонка-приёмник при перетаскивании (лоток задач и перенос блока). */
+.cal-week-col--drop {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
 .cal-week-bar {
   position: absolute;
   box-sizing: border-box;
@@ -898,6 +904,11 @@
 .cal-week-bar--block {
   background: var(--color-accent-soft);
   border-style: dashed;
+  cursor: grab;
+}
+
+.cal-week-bar--dragging {
+  opacity: 0.45;
 }
 
 .cal-week-bar small {

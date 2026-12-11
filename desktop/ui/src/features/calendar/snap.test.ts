@@ -4,6 +4,7 @@ import {
   DEFAULT_BLOCK_MINUTES,
   MAX_BLOCK_MINUTES,
   MIN_BLOCK_MINUTES,
+  blockDropPlacement,
   clampDuration,
   deltaToMinutes,
   endFromDuration,
@@ -67,5 +68,20 @@ describe("snap: длительности", () => {
     const start = new Date(2026, 0, 5, 9, 30);
     const end = endFromDuration(start, 45);
     expect(minutesOfDay(end)).toBe(10 * 60 + 15);
+  });
+});
+
+describe("snap: размещение по дропу в колонке недели", () => {
+  it("привязывает начало к сетке 15 и держит длительность", () => {
+    expect(blockDropPlacement(10 * 60 + 7, 30)).toEqual({ startMin: 10 * 60, endMin: 10 * 60 + 30 });
+    expect(blockDropPlacement(10 * 60 + 8, 45)).toEqual({ startMin: 10 * 60 + 15, endMin: 10 * 60 + 60 });
+  });
+
+  it("не выпускает блок за сутки и не даёт короче минимума", () => {
+    // Дроп у нижней кромки: 23:50 → snap 23:45 (это же — предельный старт), конец — полночь.
+    expect(blockDropPlacement(23 * 60 + 50, 60)).toEqual({ startMin: 23 * 60 + 45, endMin: 24 * 60 });
+    expect(blockDropPlacement(24 * 60, 30)).toEqual({ startMin: 24 * 60 - MIN_BLOCK_MINUTES, endMin: 24 * 60 });
+    // Отрицательная точка дропа — верх суток, длительность поднимается до минимума.
+    expect(blockDropPlacement(-20, 5)).toEqual({ startMin: 0, endMin: MIN_BLOCK_MINUTES });
   });
 });

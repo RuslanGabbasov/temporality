@@ -2,7 +2,7 @@
  * Week View (§4.3): планирование рабочей недели и оценка загрузки по дням.
  */
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import type { CalendarConflict, CalendarEvent, TimeBlock } from "../../api/types";
 
@@ -11,7 +11,7 @@ import type { CreateBlockInput } from "./model";
 import { workingMinutes } from "./model";
 import { fitWindow, isWorkday, type DayWindow } from "./weekWindow";
 import { TASK_DRAG_MIME, type TaskDragPayload } from "./TaskTray";
-import { MIN_BLOCK_MINUTES, snapMinutes } from "./snap";
+import { blockDropPlacement } from "./snap";
 import {
   dateAtMinutes,
   formatDayTitle,
@@ -37,10 +37,23 @@ export interface WeekViewProps {
   occurrences: TimeBlock[];
   conflictsForDay: (day: Date) => CalendarConflict[];
   onCreateBlock: (input: CreateBlockInput) => void;
+  /** Перенос запланированного блока на другой день/время (сдвигает серию). */
+  onMoveOccurrence: (occurrence: TimeBlock, start: Date, end: Date) => void;
   onOpenDay: (day: Date) => void;
   /** Рабочая неделя: показывать только Пн–Пт (настройка календаря). */
   workWeek?: boolean;
 }
+
+/** Мим переноса уже запланированного блока между колонками недели. */
+export const BLOCK_DRAG_MIME = "application/x-temporality-block";
+
+interface BlockDragPayload {
+  id: string;
+  /** Захват внутри бара (минуты от его начала) — блок встаёт под курсор. */
+  grabOffsetMin: number;
+}
+
+export type { BlockDragPayload };
 
 interface DayColumn {
   day: Date;
@@ -53,10 +66,14 @@ export function WeekView({
   occurrences,
   conflictsForDay,
   onCreateBlock,
+  onMoveOccurrence,
   onOpenDay,
   workWeek = true,
 }: WeekViewProps) {
   const { t } = useLocale();
+  // Подсветка колонки-приёмника и перетаскиваемого бара.
+  const [dropDayIso, setDropDayIso] = useState<string | null>(null);
+  const [dragBlockId, setDragBlockId] = useState<string | null>(null);
   const { from } = useMemo(() => weekRange(anchor), [anchor]);
   const days = useMemo(() => {
     const week = Array.from({ length: 7 }, (_, index) => addDaysIndex(from, index));
@@ -169,17 +186,52 @@ export function WeekView({
         </div>
         {columns.map(({ day, spans }) => {
           const placed = layoutItems(spans);
+          const dayIso = day.toISOString();
           return (
             <div
-              key={day.toISOString()}
-              className="cal-week-col"
+              key={dayIso}
+              className={`cal-week-col${dropDayIso === dayIso ? " cal-week-col--drop" : ""}`}
               style={{ height: (dayWindow.endMinutes - dayWindow.startMinutes) * PX_PER_MIN }}
               onDragOver={(event) => {
                 event.preventDefault();
-                event.dataTransfer.dropEffect = "copy";
+                const movingBlock = event.dataTransfer.types.includes(BLOCK_DRAG_MIME);
+                event.dataTransfer.dropEffect = movingBlock ? "move" : "copy";
+                setDropDayIso(dayIso);
+              }}
+              onDragLeave={(event) => {
+                // leave всплывает и от детей (баров) — чистим только при
+                // уходе за пределы колонки.
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setDropDayIso((current) => (current === dayIso ? null : current));
+                }
               }}
               onDrop={(event) => {
                 event.preventDefault();
+                setDropDayIso(null);
+                const rect = event.currentTarget.getBoundingClientRect();
+
+                // Перенос существующего блока: тот же день/время, где бросили.
+                const blockRaw = event.dataTransfer.getData(BLOCK_DRAG_MIME);
+                if (blockRaw) {
+                  let payload: BlockDragPayload;
+                  try {
+                    payload = JSON.parse(blockRaw) as BlockDragPayload;
+                  } catch {
+                    return;
+                  }
+                  const occurrence = occurrences.find((block) => block.id === payload.id);
+                  if (!occurrence) return;
+                  const durationMinutes = Math.round(
+                    (new Date(occurrence.end).getTime() - new Date(occurrence.start).getTime()) / 60_000,
+                  );
+                  const rawStart =
+                    dayWindow.startMinutes + (event.clientY - rect.top) / PX_PER_MIN - payload.grabOffsetMin;
+                  const { startMin, endMin } = blockDropPlacement(rawStart, durationMinutes);
+                  onMoveOccurrence(occurrence, dateAtMinutes(day, startMin), dateAtMinutes(day, endMin));
+                  return;
+                }
+
+                // Новая задача из лотка: создание блока под точку дропа.
                 const raw = event.dataTransfer.getData(TASK_DRAG_MIME);
                 if (!raw) return;
                 let payload: TaskDragPayload;
@@ -188,16 +240,12 @@ export function WeekView({
                 } catch {
                   return;
                 }
-                const rect = event.currentTarget.getBoundingClientRect();
                 const rawStart = dayWindow.startMinutes + (event.clientY - rect.top) / PX_PER_MIN;
-                const startMin = Math.max(
-                  0,
-                  Math.min(24 * 60 - MIN_BLOCK_MINUTES, snapMinutes(rawStart, 15)),
-                );
+                const { startMin, endMin } = blockDropPlacement(rawStart, payload.durationMinutes);
                 onCreateBlock({
                   title: payload.title,
                   start: dateAtMinutes(day, startMin),
-                  end: dateAtMinutes(day, Math.min(24 * 60, startMin + Math.max(MIN_BLOCK_MINUTES, payload.durationMinutes))),
+                  end: dateAtMinutes(day, endMin),
                   taskId: payload.taskId,
                 });
               }}
@@ -205,7 +253,11 @@ export function WeekView({
               {placed.map(({ item: span, column, columns: total }) => (
                 <div
                   key={span.id}
-                  className={span.isBlock ? "cal-week-bar cal-week-bar--block" : "cal-week-bar"}
+                  className={
+                    span.isBlock
+                      ? `cal-week-bar cal-week-bar--block${dragBlockId === span.id ? " cal-week-bar--dragging" : ""}`
+                      : "cal-week-bar"
+                  }
                   style={{
                     top: (minutesOfDay(span.start) - dayWindow.startMinutes) * PX_PER_MIN,
                     height: Math.max(10, ((span.end.getTime() - span.start.getTime()) / 60_000) * PX_PER_MIN),
@@ -215,6 +267,24 @@ export function WeekView({
                   }}
                   title={`${span.title} (${formatTimeRange(span.start, span.end)})`}
                   onDoubleClick={() => onOpenDay(day)}
+                  draggable={span.isBlock}
+                  onDragStart={(event) => {
+                    if (!span.isBlock) return;
+                    const occurrence = occurrences.find((block) => block.id === span.id);
+                    const durationMinutes = occurrence
+                      ? Math.round((new Date(occurrence.end).getTime() - new Date(occurrence.start).getTime()) / 60_000)
+                      : Math.round((span.end.getTime() - span.start.getTime()) / 60_000);
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const grabOffsetMin = Math.max(0, Math.min(durationMinutes, (event.clientY - rect.top) / PX_PER_MIN));
+                    const payload: BlockDragPayload = { id: span.id, grabOffsetMin: Math.round(grabOffsetMin) };
+                    event.dataTransfer.setData(BLOCK_DRAG_MIME, JSON.stringify(payload));
+                    event.dataTransfer.effectAllowed = "move";
+                    setDragBlockId(span.id);
+                  }}
+                  onDragEnd={() => {
+                    setDragBlockId(null);
+                    setDropDayIso(null);
+                  }}
                 >
                   {span.focus && <span title={t("calendar.sugg.focusTime")}>★ </span>}
                   {span.title}
@@ -227,8 +297,8 @@ export function WeekView({
       </div>
 
       <p className="cal-hint">
-        Загрузка — обязательства дня относительно рабочего времени {formatDuration(budget)}.
-        Двойной клик по дню открывает Day View.
+        Загрузка — обязательства дня относительно рабочего времени {formatDuration(budget)}. Перетаскивайте
+        запланированные блоки между днями; двойной клик по дню открывает Day View.
       </p>
     </section>
   );

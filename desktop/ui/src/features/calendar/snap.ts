@@ -58,3 +58,18 @@ export function deltaToMinutes(deltaPx: number, pxPerHour: number, step: SnapSte
 export function endFromDuration(start: Date, minutes: number): Date {
   return dateAtMinutes(start, minutesOfDay(start) + clampDuration(minutes));
 }
+
+/**
+ * Размещение блока по точке дропа: начало привязывается к сетке и не выходит
+ * за сутки, конец — начало + длительность, не дальше полуночи. Общая математика
+ * для дропов в WeekView (лоток задач и перенос существующего блока).
+ */
+export function blockDropPlacement(
+  rawStartMin: number,
+  durationMinutes: number,
+  step: SnapStep = 15,
+): { startMin: number; endMin: number } {
+  const startMin = Math.max(0, Math.min(24 * 60 - MIN_BLOCK_MINUTES, snapMinutes(rawStartMin, step)));
+  const endMin = Math.min(24 * 60, startMin + Math.max(MIN_BLOCK_MINUTES, durationMinutes));
+  return { startMin, endMin };
+}
