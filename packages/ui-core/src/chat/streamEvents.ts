@@ -13,6 +13,9 @@ export interface ChatStreamLine {
   fragment?: boolean;
   /** Тайминг шага трассы («+2s») — правый край строки; заполняет десктоп. */
   time?: string;
+  /** Локальное исполнение на машине пользователя (§5.2) — опасная операция,
+   *  строка выделяется цветом опасности. */
+  local?: boolean;
 }
 
 /** Compact human label for pseudo-tools: team/plan read as words, not ids. */
@@ -21,6 +24,24 @@ export function pseudoToolLabel(tool: unknown, t: TranslateFn): string {
   if (name === "team") return t("runs.event.team");
   if (name === "plan") return t("runs.event.plan");
   return name;
+}
+
+/** Локальное исполнение на узле пользователя (§5.2 плана UX): эти вызовы идут
+ *  мимо серверных сандбоксов и трогают реальную машину — они выделяются и в
+ *  ленте чата, и в трейсе, а десктоп ещё и уведомляет о них (§13).
+ *  Имена — из журнала ядра (tool.started: tool), без префикса local_.
+ *  Это же множество безопасно для неизвестных имён: не совпало — не локальное. */
+export const LOCAL_EXECUTION_TOOLS: ReadonlySet<string> = new Set([
+  "local_shell",
+  "local_docker",
+  "local_compose",
+  "local_http",
+  "local_files",
+]);
+
+/** Вызов инструмента — локальное исполнение на машине пользователя (§5.2). */
+export function isLocalExecutionTool(tool: unknown): boolean {
+  return typeof tool === "string" && LOCAL_EXECUTION_TOOLS.has(tool);
 }
 
 /**

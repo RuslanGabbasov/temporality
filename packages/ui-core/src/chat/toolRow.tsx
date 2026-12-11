@@ -9,6 +9,7 @@
 import { useState, type ReactNode } from "react";
 import { formatDuration } from "../format";
 import type { TimelineToolItem } from "./timeline";
+import { isLocalExecutionTool } from "./streamEvents";
 
 export interface ChatToolRowLabels {
   /** Заголовок раздела аргументов («Аргументы»). */
@@ -21,6 +22,8 @@ export interface ChatToolRowLabels {
   blockedLabel?: string;
   /** Остановка локального вызова («Стоп»). */
   stopLabel?: string;
+  /** Пояснение знака локального исполнения («локальная операция», §5.2). */
+  localLabel?: string;
 }
 
 export interface ChatToolRowProps {
@@ -50,15 +53,27 @@ export function ChatToolRow({ item, labels, onCancel }: ChatToolRowProps): React
       ? new Date(item.finishedAt).getTime() - new Date(item.at).getTime()
       : undefined;
   const failedExit = item.exitCode !== undefined && item.exitCode !== 0;
+  // Локальное исполнение (§5.2) идёт на машине пользователя — опасная
+  // операция: строка выделяется цветом опасности и знаком ⚠.
+  const local = isLocalExecutionTool(item.tool);
   const expandable =
     item.output !== undefined ||
     item.arguments !== undefined ||
     item.error !== undefined ||
     failedExit;
   return (
-    <div className={`chat-stream-line chat-tool-line chat-tool-line--${item.state}`}>
+    <div className={`chat-stream-line chat-tool-line chat-tool-line--${item.state}${local ? " chat-tool-line--local" : ""}`}>
       <span className="chat-stream-prefix">›</span>
       <span className="chat-tool-line__text">
+        {local && (
+          <span
+            className="chat-tool-local-mark"
+            title={labels?.localLabel ?? "local execution"}
+            aria-label={labels?.localLabel ?? "local execution"}
+          >
+            ⚠
+          </span>
+        )}
         ⚙ {displayToolName(item.tool)}
         {item.detail !== undefined ? `: ${item.detail}` : ""}
       </span>

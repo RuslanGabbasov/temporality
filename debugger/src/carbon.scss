@@ -1635,6 +1635,15 @@ button.header-nav-link {
   line-height: 1.6;
 }
 
+/* Локальное исполнение (§5.2 плана UX) — опасная операция на машине
+ * пользователя: строка читается красной кромкой и знаком ⚠. */
+.chat-stream-line--local {
+  color: var(--tm-text);
+  border-left: 2px solid #f7768e;
+  padding-left: 0.5rem;
+  border-radius: 2px;
+}
+
 .chat-stream-prefix {
   color: var(--tm-teal);
   margin-right: 0.4rem;

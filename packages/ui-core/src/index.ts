@@ -8,6 +8,8 @@ export { compactTokens, formatDuration, pluralT, type TranslateFn } from "./form
 export {
   chatFragmentLine,
   formatStreamEvent,
+  isLocalExecutionTool,
+  LOCAL_EXECUTION_TOOLS,
   pseudoToolLabel,
   squashQuestion,
   toolArgDetail,

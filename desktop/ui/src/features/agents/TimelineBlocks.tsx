@@ -74,6 +74,7 @@ export function EventFeed({
             errorLabel: t("agents.toolError"),
             blockedLabel: t("agents.toolBlockedShort"),
             stopLabel: t("agents.stopGeneration"),
+            localLabel: t("agents.toolLocal"),
           }}
         />
       )}

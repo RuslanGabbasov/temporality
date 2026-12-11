@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import TraceLayers, { TraceEventRow } from './TraceLayers'
+import { timelineRow } from './eventPresentation'
 import { I18nProvider } from './i18n'
 import { ru } from './locales/ru'
 import type { ObservationEvent } from './observationApi'
@@ -50,6 +51,23 @@ const renderLayers = (events: ObservationEvent[], props: Record<string, unknown>
 }
 
 describe('TraceLayers (three layers, §4)', () => {
+  it('локальное исполнение (§5.2) читается красной кромкой и ⚠ — опасная операция', () => {
+    const local = timelineRow(ev('tool.started', { tool: 'local_shell', arguments: JSON.stringify({ command: ['cargo', 'test'] }) }), 'ru', t)
+    expect(local.color).toBe('#f7768e')
+    expect(local.icon).toBe('⚠')
+    const localCompleted = timelineRow(ev('tool.completed', { tool: 'local_files', arguments: '{}', exit_code: 0 }), 'ru', t)
+    expect(localCompleted.color).toBe('#f7768e')
+    expect(localCompleted.icon).toBe('⚠')
+    expect(localCompleted.status).toBe('ok')
+    // Обычные тулы — нейтральный янтарь категории tools.
+    const remote = timelineRow(ev('tool.started', { tool: 'run_command', arguments: JSON.stringify({ command: ['ls'] }) }), 'ru', t)
+    expect(remote.color).not.toBe('#f7768e')
+    expect(remote.icon).not.toBe('⚠')
+    // Строка в трейсе реально несёт красную кромку.
+    const html = renderLayers([ev('tool.started', { tool: 'local_shell', arguments: '{}' }, 1)])
+    expect(html).toContain('border-left:3px solid #f7768e')
+  })
+
   it('renders the timeline row: human title, fact, duration, status — no type names (§4.1)', () => {
     const html = renderLayers([
       ev('tool.completed', { tool: 'run_command', arguments: JSON.stringify({ command: ['go', 'test'] }), exit_code: 0, latency_ms: 9200 }, 1),

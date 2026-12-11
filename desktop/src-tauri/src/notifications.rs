@@ -240,6 +240,64 @@ pub fn make_notification(
     }
 }
 
+/// Локальное исполнение на машине пользователя (§5.2 плана UX): tool_id
+/// протокола — любой из них агент решается запустить только осознанно,
+/// поэтому вызов виден в центре уведомлений и нативно (класс Attention).
+pub fn is_local_execution_tool(tool_id: &str) -> bool {
+    matches!(tool_id, "shell" | "docker" | "docker_compose" | "http" | "browser" | "files")
+}
+
+/// Короткое человеческое описание вызова из аргументов тула: что именно
+/// собирается делать агент (команда/путь/URL). Одна строка, до 80 символов —
+/// тело уведомления, не журнал.
+fn local_tool_detail(args: &serde_json::Value) -> String {
+    let value = ["command", "path", "file_path", "url", "query", "pattern"]
+        .iter()
+        .find_map(|key| args.get(*key))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let raw = match value {
+        serde_json::Value::String(text) => text,
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|item| item.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    };
+    let line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut line = line.chars().take(80).collect::<String>();
+    if raw.chars().count() > 80 {
+        line.push('…');
+    }
+    line
+}
+
+/// Уведомление о вызове агентом локального тула (§13): класс Attention —
+/// нативно по умолчанию (min_native_class), агрегация по агенту в group_key,
+/// источник runtime (глушится per-origin настройками).
+pub fn local_tool_event(request: &protocol::ToolRequest) -> Notification {
+    let detail = local_tool_detail(&request.arguments);
+    let body = if detail.is_empty() {
+        request.tool_id.clone()
+    } else {
+        format!("{}: {detail}", request.tool_id)
+    };
+    make_notification(
+        NotificationClass::Attention,
+        NotificationPriority::Normal,
+        "Локальная операция",
+        Some(&body),
+        request
+            .task_id
+            .as_ref()
+            .map(|task| format!("task://{}", task.as_str()).to_string())
+            .as_deref(),
+        Some(&format!("local-exec:{}", request.agent_id.as_str())),
+        Some("runtime"),
+    )
+}
+
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
 /// Инициализация системы уведомлений: сохранение хэндла приложения для
@@ -412,5 +470,73 @@ mod tests {
         assert!(store.mark_read(id.as_str()));
         assert!(!store.mark_read("missing"));
         assert_eq!(store.unread_count(), 1);
+    }
+
+    fn request(tool_id: &str, arguments: serde_json::Value) -> protocol::ToolRequest {
+        let hash = protocol::ToolRequest::compute_payload_hash(tool_id, "1.0", &arguments, None);
+        protocol::ToolRequest {
+            request_id: protocol::ids::ToolRequestId::new("req-1"),
+            task_id: None,
+            saga_id: None,
+            agent_id: protocol::ids::AgentId::new("agent-1"),
+            supervisor_context_id: None,
+            node_id: protocol::ids::ExecutionNodeId::new("node-1"),
+            tool_id: tool_id.into(),
+            tool_version: "1.0".into(),
+            arguments,
+            working_directory: None,
+            requested_resources: vec![],
+            expected_effects: vec![],
+            expected_result_schema: None,
+            risk_context: None,
+            requested_capabilities: vec![],
+            timeout_seconds: None,
+            expiration: None,
+            payload_hash: hash,
+            created_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn local_tools_are_recognized_by_protocol_tool_id() {
+        for tool in ["shell", "docker", "docker_compose", "http", "browser", "files"] {
+            assert!(is_local_execution_tool(tool), "{tool} — локальное исполнение");
+        }
+        assert!(!is_local_execution_tool("run_command"));
+        assert!(!is_local_execution_tool(""));
+    }
+
+    #[test]
+    fn local_tool_event_carries_command_and_aggregates_by_agent() {
+        let event = local_tool_event(&request(
+            "shell",
+            serde_json::json!({ "command": ["cargo", "test", "./..."] }),
+        ));
+        assert_eq!(event.class, NotificationClass::Attention);
+        assert_eq!(event.title, "Локальная операция");
+        assert_eq!(event.body.as_deref(), Some("shell: cargo test ./..."));
+        assert_eq!(event.origin.as_deref(), Some("runtime"));
+        assert_eq!(event.group_key.as_deref(), Some("local-exec:agent-1"));
+        // Нативно по умолчанию: Attention >= min_native_class.
+        let mut store = NotificationStore::new();
+        assert!(store.native_allowed(&event));
+        // Повторный вызов агрегируется в одно уведомление группы.
+        assert!(matches!(store.push(event, Utc::now()), PushOutcome::Added(_)));
+        let outcome = store.push(local_tool_event(&request("shell", serde_json::json!({ "command": "ls" }))), Utc::now());
+        assert!(matches!(outcome, PushOutcome::Aggregated { total: 2, .. }));
+    }
+
+    #[test]
+    fn local_tool_detail_reads_path_and_caps_length() {
+        assert_eq!(
+            local_tool_detail(&serde_json::json!({ "path": "/workspace/report.md" })),
+            "/workspace/report.md"
+        );
+        let long = "x".repeat(120);
+        let detail = local_tool_detail(&serde_json::json!({ "command": long }));
+        assert_eq!(detail.chars().count(), 81); // 80 + многоточие
+        assert!(detail.ends_with('…'));
+        // Нет известных ключей — пустое описание, тело станет просто именем тула.
+        assert_eq!(local_tool_detail(&serde_json::json!({ "other": 1 })), "");
     }
 }

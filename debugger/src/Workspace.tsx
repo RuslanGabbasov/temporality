@@ -99,7 +99,7 @@ import AppModal from './Modal'
 import ProjectRequired from './ProjectRequired'
 import { useI18n, pluralT } from './i18n'
 import { pseudoToolLabel, formatDuration, friendlyRunFailure } from './eventSummary'
-import { chatFragmentLine, formatStreamEvent, type ChatStreamLine } from '@temporality/ui-core'
+import { chatFragmentLine, formatStreamEvent, isLocalExecutionTool, type ChatStreamLine } from '@temporality/ui-core'
 // Карточка вопроса HITL — общий рендер (@temporality/ui-core): текст вопроса,
 // контекст и исход рисует пакет, здесь — web-кожа действий.
 import { ChatQuestionCard as CoreChatQuestionCard } from '@temporality/ui-core'
@@ -1827,15 +1827,19 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     es.addEventListener('tool.started', (e) => {
       try {
         const outer = JSON.parse(e.data)
-        const line = formatStreamEvent('tool.started', { ...outer, data: { ...(outer.data ?? outer), elapsed_s: elapsedFor(outer) } }, t, locale)
-        if (line) pushLine(line)
+        const d = outer.data ?? outer
+        const line = formatStreamEvent('tool.started', { ...outer, data: { ...d, elapsed_s: elapsedFor(outer) } }, t, locale)
+        // Локальное исполнение (§5.2) — опасная операция: строка выделяется
+        // цветом опасности, а не тонет в ленте событий.
+        if (line) pushLine(isLocalExecutionTool(d.tool) ? { text: line, local: true } : line)
       } catch { /* ignore */ }
     })
     es.addEventListener('tool.failed', (e) => {
       try {
         const outer = JSON.parse(e.data)
-        const line = formatStreamEvent('tool.failed', { ...outer, data: { ...(outer.data ?? outer), elapsed_s: elapsedFor(outer) } }, t, locale)
-        if (line) pushLine(line)
+        const d = outer.data ?? outer
+        const line = formatStreamEvent('tool.failed', { ...outer, data: { ...d, elapsed_s: elapsedFor(outer) } }, t, locale)
+        if (line) pushLine(isLocalExecutionTool(d.tool) ? { text: line, local: true } : line)
       } catch { /* ignore */ }
     })
     es.addEventListener('turn.completed', (e) => {

@@ -145,8 +145,23 @@ pub fn spawn_auto_executor(app: AppHandle) {
                 match view.status.as_str() {
                     "authorized" => {
                         // Повторный запуск после approve несёт решение человека.
-                        let approved = attempted.contains(&request_id);
-                        attempted.insert(request_id.clone());
+                        let fresh = attempted.insert(request_id.clone());
+                        let approved = !fresh;
+                        if fresh {
+                            // Первый sighting в authorized — автоисполнение начнётся
+                            // прямо сейчас: опасная операция на машине пользователя
+                            // попадает в центр уведомлений и нативно (§13; DND,
+                            // per-origin и дедупликация решает dispatch).
+                            if crate::notifications::is_local_execution_tool(view.request.tool_id.as_str()) {
+                                if let Ok(mut store) = state.notifications.write() {
+                                    crate::notifications::dispatch(
+                                        &mut store,
+                                        crate::notifications::local_tool_event(&view.request),
+                                        Utc::now(),
+                                    );
+                                }
+                            }
+                        }
                         let human = approved.then(|| HumanDecision::approve("desktop-user"));
                         let runtime = Arc::clone(&state.runtime);
                         let (tx, rx) = tokio::sync::mpsc::channel::<ExecutionStreamChunk>(512);

@@ -2,7 +2,12 @@ import type { Locale } from './locales'
 import { eventInfo, type EventMeta } from './eventCatalog'
 import { explainKernelError, unwrapJsonString } from './eventSummary'
 import { runOrigin } from './runOrigin'
+import { isLocalExecutionTool } from '@temporality/ui-core'
 import type { ObservationEvent } from './observationApi'
+
+/** Цвет строки локального исполнения (§5.2): опасная операция на машине
+ *  пользователя выделяется тем же красным, что и ошибки трейса. */
+const LOCAL_TOOL_COLOR = '#f7768e'
 
 /**
  * Declarative presentation catalog for run-trace events (T2, the three-layer
@@ -378,7 +383,14 @@ const OVERRIDES: Record<string, (d: Record<string, unknown>, ctx: OverrideContex
     category: 'model',
   }),
   // ── §5.3 tools ──
-  'tool.started': (d, { t }) => ({ title: toolTitle(d, t), fact: toolFact(d) }),
+  // Локальное исполнение на машине пользователя (§5.2 плана UX) — опасная
+  // операция: строка трейса читается цветом опасности и знаком ⚠, а не
+  // нейтральным янтарём тула.
+  'tool.started': (d, { t }) => ({
+    title: toolTitle(d, t),
+    fact: toolFact(d),
+    ...(isLocalExecutionTool(d.tool) ? { color: LOCAL_TOOL_COLOR, icon: '⚠' } : {}),
+  }),
   'tool.completed': (d, { t }) => {
     const failed = d.exit_code !== undefined && d.exit_code !== 0
     const parts = [
@@ -386,7 +398,12 @@ const OVERRIDES: Record<string, (d: Record<string, unknown>, ctx: OverrideContex
       d.exit_code !== undefined ? `exit ${squash(d.exit_code)}` : '',
       typeof d.output === 'string' ? squash(unwrapJsonString(d.output)).slice(0, 60) : '',
     ].filter(Boolean).join(' · ')
-    return { title: toolTitle(d, t), fact: parts, status: failed ? 'error' : 'ok' }
+    return {
+      title: toolTitle(d, t),
+      fact: parts,
+      status: failed ? 'error' : 'ok',
+      ...(isLocalExecutionTool(d.tool) ? { color: LOCAL_TOOL_COLOR, icon: '⚠' } : {}),
+    }
   },
   'tool.failed': (d, { t }) => {
     // An uncertain-effect step is not a red error: the effect is unknown

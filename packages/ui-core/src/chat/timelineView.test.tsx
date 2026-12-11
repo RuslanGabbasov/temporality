@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ChatQuestionCard } from "./questionCard";
 import { ChatToolRow } from "./toolRow";
+import { ChatStreamLines } from "./view";
 import type { TimelineToolItem } from "./timeline";
 
 // React 19 требует явной отметки тестового окружения для act(...).
@@ -167,5 +168,44 @@ describe("ChatToolRow", () => {
     );
     expect(container.querySelector(".chat-tool-stop")?.textContent).toBe("Стоп");
     expect(container.querySelector(".chat-tool-line--running")).toBeTruthy();
+  });
+
+  it("локальное исполнение (§5.2) выделено знаком ⚠ и классом опасности", () => {
+    mount(
+      <ChatToolRow
+        item={{ ...item, tool: "local_shell", detail: "cargo test ./..." }}
+        labels={{ localLabel: "локальная операция" }}
+      />,
+    );
+    const row = container.querySelector(".chat-tool-line");
+    expect(row?.classList.contains("chat-tool-line--local")).toBe(true);
+    const mark = container.querySelector(".chat-tool-local-mark");
+    expect(mark?.textContent).toBe("⚠");
+    expect(mark?.getAttribute("title")).toBe("локальная операция");
+    // Текст строки по-прежнему несёт имя и действие.
+    expect(row?.querySelector(".chat-tool-line__text")?.textContent).toContain("local_shell");
+  });
+
+  it("обычный тул без выделения опасности", () => {
+    mount(<ChatToolRow item={item} />);
+    expect(container.querySelector(".chat-tool-line")?.classList.contains("chat-tool-line--local")).toBe(false);
+    expect(container.querySelector(".chat-tool-local-mark")).toBeNull();
+  });
+});
+
+describe("ChatStreamLines", () => {
+  it("строка локального исполнения несёт класс опасности (§5.2)", () => {
+    mount(
+      <ChatStreamLines
+        lines={[
+          { text: "Ход 1 · 💭 2.1с" },
+          { text: "⚙ local_shell: ls -la", local: true },
+        ]}
+      />,
+    );
+    const lines = [...container.querySelectorAll(".chat-stream-line")];
+    expect(lines).toHaveLength(2);
+    expect(lines[0].classList.contains("chat-stream-line--local")).toBe(false);
+    expect(lines[1].classList.contains("chat-stream-line--local")).toBe(true);
   });
 });

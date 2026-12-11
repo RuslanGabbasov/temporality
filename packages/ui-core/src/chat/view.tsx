@@ -28,7 +28,16 @@ export function ChatStreamLines({ lines }: { lines: ChatStreamLine[] }) {
   return (
     <div ref={ref} className="chat-activity-scroll">
       {lines.map((line, li) => (
-        <div key={li} className={line.fragment ? "chat-stream-line chat-stream-fragment" : "chat-stream-line"}>
+        <div
+          key={li}
+          className={
+            line.fragment
+              ? "chat-stream-line chat-stream-fragment"
+              : line.local
+                ? "chat-stream-line chat-stream-line--local"
+                : "chat-stream-line"
+          }
+        >
           <span className="chat-stream-prefix">›</span>
           {line.text}
           {line.time !== undefined && <span className="chat-stream-time">{line.time}</span>}

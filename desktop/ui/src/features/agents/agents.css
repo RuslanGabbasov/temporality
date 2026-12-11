@@ -609,6 +609,22 @@
   color: var(--color-text);
 }
 
+/* Локальное исполнение на машине пользователя (§5.2) — опасная операция:
+   строка выделяется красной кромкой и знаком ⚠, а не тонет в моноширинном
+   сером потоке событий. */
+.chat-stream-line--local,
+.chat-tool-line--local {
+  border-left: 2px solid var(--color-danger);
+  padding-left: var(--space-2);
+  border-radius: 2px;
+  color: var(--color-text);
+}
+
+.chat-tool-local-mark {
+  color: var(--color-danger);
+  margin-right: 2px;
+}
+
 .chat-tool-line {
   display: flex;
   flex-wrap: wrap;

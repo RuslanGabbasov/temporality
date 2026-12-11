@@ -461,6 +461,7 @@ export const en = {
   "agents.savedShort": "Saved",
   "agents.taskFromAnswerCreated": "Task created",
   "agents.toolBlockedShort": "blocked",
+  "agents.toolLocal": "local execution on your machine",
   "agents.toolArguments": "Arguments",
   "agents.toolError": "Error",
   "agents.toolResult": "Result",

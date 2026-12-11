@@ -461,6 +461,7 @@ export const ru = {
   "agents.savedShort": "Сохранено",
   "agents.taskFromAnswerCreated": "Задача создана",
   "agents.toolBlockedShort": "заблокирован",
+  "agents.toolLocal": "локальная операция на вашей машине",
   "agents.toolArguments": "Аргументы",
   "agents.toolError": "Ошибка",
   "agents.toolResult": "Результат",
