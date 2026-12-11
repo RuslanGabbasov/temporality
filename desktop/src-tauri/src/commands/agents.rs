@@ -536,7 +536,7 @@ mod tests {
     use super::*;
 
     fn app_state() -> AppState {
-        AppState::new()
+        AppState::for_tests()
     }
 
     /// Блокирующий запуск async-команды в тестах без tokio-рантайма.

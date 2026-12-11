@@ -207,6 +207,7 @@ export const ru = {
   "calendar.conflictTitle": "Конфликт",
   "calendar.dayTasks": "Личные задачи дня",
   "calendar.dayTimeline": "Временная шкала дня",
+  "calendar.deleteBlock": "Удалить блок с календаря",
   "calendar.draftTag": "черновик",
   "calendar.dueAt": "срок {date}",
   "calendar.dueAtTime": "срок {time}",

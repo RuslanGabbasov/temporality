@@ -142,7 +142,7 @@ mod tests {
     use super::*;
 
     fn app_state() -> AppState {
-        AppState::new()
+        AppState::for_tests()
     }
 
     #[tokio::test]

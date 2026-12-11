@@ -67,6 +67,11 @@ export interface DayViewProps {
   onCreateBlock: (input: CreateBlockInput) => void;
   /** Перемещение/изменение размера вхождения; контейнер сдвигает серию целиком. */
   onMoveOccurrence: (occurrence: TimeBlock, start: Date, end: Date) => void;
+  /** Удаление запланированного блока (серия целиком). */
+  onDeleteOccurrence?: (occurrence: TimeBlock) => void;
+  /** Выделенный блок (id вхождения) и его снятие/установка. */
+  selectedId?: string | null;
+  onSelect?: (id: string | null) => void;
 }
 
 interface DisplaySpan extends LayoutSpan {
@@ -111,6 +116,9 @@ export function DayView({
   isUnsynced,
   onCreateBlock,
   onMoveOccurrence,
+  onDeleteOccurrence,
+  selectedId,
+  onSelect,
 }: DayViewProps) {
   const { t } = useLocale();
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -553,6 +561,7 @@ export function DayView({
             }
             const { block } = span.item;
             const unsynced = isUnsynced(baseBlockId(block.id));
+            const selected = selectedId === span.item.id;
             return (
               <div
                 key={span.item.id}
@@ -564,12 +573,18 @@ export function DayView({
                   unsynced ? "cal-chip--unsynced" : "",
                   conflictTitle ? "cal-chip--conflict" : "",
                   active ? "cal-chip--dragging" : "",
+                  selected ? "cal-chip--selected" : "",
                 ]
                   .filter(Boolean)
                   .join(" ")}
                 style={style}
                 title={`${block.title} (${formatTimeRange(new Date(block.start), new Date(block.end))})`}
                 onDoubleClick={(clickEvent) => clickEvent.stopPropagation()}
+                onClick={(clickEvent) => {
+                  // Клик после перетаскивания без смещения — выделение.
+                  clickEvent.stopPropagation();
+                  onSelect?.(selected ? null : span.item.id);
+                }}
                 onPointerDown={(event) => beginDrag(event, span, "move")}
                 onPointerMove={handleDragMove}
                 onPointerUp={endDrag}
@@ -588,6 +603,22 @@ export function DayView({
                 )}
                 {showMeta && block.task_id && <span className="cal-chip-meta">{t("calendar.taskTag")}</span>}
                 {conflictTitle && <span className="cal-chip-conflict" title={conflictTitle} />}
+                {selected && (
+                  <button
+                    type="button"
+                    className="cal-block-delete"
+                    aria-label={t("calendar.deleteBlock")}
+                    title={t("calendar.deleteBlock")}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onDeleteOccurrence?.(block);
+                      onSelect?.(null);
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
                 <div
                   className="cal-resize"
                   role="separator"

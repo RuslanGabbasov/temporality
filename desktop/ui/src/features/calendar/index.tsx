@@ -57,6 +57,8 @@ export function CalendarScreen() {
   const [note, setNote] = useState<{ id: string; note: string } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
+  /** Выделенный блок календаря (id вхождения): Delete удаляет, Escape снимает. */
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
 
   // Попап настроек вида: закрытие по клику вне и Escape.
@@ -175,6 +177,40 @@ export function CalendarScreen() {
     },
     [data],
   );
+
+  /** Удаление вхождения серии удаляет базовый блок (серия целиком). */
+  const deleteOccurrence = useCallback(
+    (occurrence: TimeBlock) => {
+      const base = data.blocks.find((block) => block.id === baseBlockId(occurrence.id));
+      if (!base) return;
+      void data.deleteBlock(base);
+    },
+    [data],
+  );
+
+  const selectBlock = useCallback((id: string | null) => setSelectedBlockId(id), []);
+
+  // Выделенный блок: Delete/Backspace удаляет, Escape снимает выделение
+  // (§18.4; guard на поля ввода — в общем обработчике выше не нужен: свой).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+      if (event.key === "Escape") {
+        setSelectedBlockId(null);
+        return;
+      }
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      if (!selectedBlockId) return;
+      const occurrence = occurrences.find((block) => block.id === selectedBlockId);
+      if (occurrence) deleteOccurrence(occurrence);
+      setSelectedBlockId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedBlockId, occurrences, deleteOccurrence]);
 
   const planTask = useCallback(
     (task: Task, durationMinutes: number) => {
@@ -323,6 +359,9 @@ export function CalendarScreen() {
               isUnsynced={data.isUnsynced}
               onCreateBlock={createBlock}
               onMoveOccurrence={moveOccurrence}
+              onDeleteOccurrence={deleteOccurrence}
+              selectedId={selectedBlockId}
+              onSelect={selectBlock}
             />
           )}
           {view === "week" && (
@@ -333,6 +372,9 @@ export function CalendarScreen() {
               conflictsForDay={data.conflictsForDay}
               onCreateBlock={createBlock}
               onMoveOccurrence={moveOccurrence}
+              onDeleteOccurrence={deleteOccurrence}
+              selectedId={selectedBlockId}
+              onSelect={selectBlock}
               workWeek={workWeek}
               onOpenDay={(day) => {
                 setAnchor(day);
@@ -348,6 +390,9 @@ export function CalendarScreen() {
               conflictsForDay={data.conflictsForDay}
               onCreateBlock={createBlock}
               onMoveOccurrence={moveOccurrence}
+              onDeleteOccurrence={deleteOccurrence}
+              selectedId={selectedBlockId}
+              onSelect={selectBlock}
               workWeek={workWeek}
               onOpenDay={(day) => {
                 setAnchor(day);
@@ -364,6 +409,9 @@ export function CalendarScreen() {
               conflictsForDay={data.conflictsForDay}
               onCreateBlock={createBlock}
               onMoveOccurrence={moveOccurrence}
+              onDeleteOccurrence={deleteOccurrence}
+              selectedId={selectedBlockId}
+              onSelect={selectBlock}
               onOpenDay={(day) => {
                 setAnchor(day);
                 setView("day");

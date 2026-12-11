@@ -32,9 +32,11 @@ export interface CalendarSessionState {
   unsyncedIds: string[];
   /** Предложения Supervisor, уже рассмотренные пользователем. */
   appliedSuggestionIds: string[];
+  /** Блоки (базовые id), удалённые в сессии до подтверждения Core. */
+  deletedIds: string[];
 }
 
-let state: CalendarSessionState = { blocks: [], unsyncedIds: [], appliedSuggestionIds: [] };
+let state: CalendarSessionState = { blocks: [], unsyncedIds: [], appliedSuggestionIds: [], deletedIds: [] };
 const listeners = new Set<() => void>();
 
 function setState(patch: Partial<CalendarSessionState>): void {
@@ -53,7 +55,7 @@ export function subscribeCalendarSession(listener: () => void): () => void {
 
 /** Только для тестов и отладки: очистка сессии. */
 export function resetCalendarSession(): void {
-  setState({ blocks: [], unsyncedIds: [], appliedSuggestionIds: [] });
+  setState({ blocks: [], unsyncedIds: [], appliedSuggestionIds: [], deletedIds: [] });
 }
 
 export function markSuggestionApplied(id: string): void {
@@ -91,15 +93,26 @@ export interface BlockMutationResult {
   synced: boolean;
 }
 
+/** Ключ содержания блока: близнецы офлайн-реплея совпадают по нему. */
+function blockKey(block: TimeBlock): string {
+  return `${block.title}|${block.start}|${block.end}`;
+}
+
 /**
  * Слияние блоков сервера и сессии UI по id. Сессионная запись приоритетнее:
  * она отражает свежие оптимистичные изменения (создание, перенос), а снимок
- * сервера догоняет их через WS/перезагрузку.
+ * сервера догоняют их через WS/перезагрузку. Локальная копия с содержанием,
+ * которое уже есть на сервере под другим id (реплей offline-очереди),
+ * пропускается — иначе после восстановления связи блок задваивается.
  */
 export function mergeBlocks(serverBlocks: TimeBlock[], sessionBlocks: TimeBlock[]): TimeBlock[] {
   const merged = new Map<string, TimeBlock>();
+  const serverKeys = new Set(serverBlocks.map(blockKey));
   for (const block of serverBlocks) merged.set(block.id, block);
-  for (const block of sessionBlocks) merged.set(block.id, block);
+  for (const block of sessionBlocks) {
+    if (serverKeys.has(blockKey(block))) continue;
+    merged.set(block.id, block);
+  }
   return [...merged.values()];
 }
 
@@ -177,6 +190,35 @@ export async function moveTimeBlock(
 /** Id базового блока: вхождения серии имеют id «base~n». */
 export function baseBlockId(id: string): string {
   return id.split("~")[0] ?? id;
+}
+
+/**
+ * Удаление блока (серия целиком — по базовому id). Оптимистично убирается из
+ * сессии и помечается в `deletedIds` — чтобы скрыть и серверную копию до
+ * подтверждения Core; при сбое команды удаление откатывается.
+ */
+export async function deleteTimeBlock(block: TimeBlock): Promise<boolean> {
+  const baseId = baseBlockId(block.id);
+  const removed = state.blocks.find((item) => item.id === baseId) ?? null;
+  setState({
+    blocks: state.blocks.filter((item) => item.id !== baseId),
+    unsyncedIds: state.unsyncedIds.filter((id) => id !== baseId),
+    deletedIds: state.deletedIds.includes(baseId) ? state.deletedIds : [...state.deletedIds, baseId],
+  });
+  try {
+    await getDesktopClient().invoke<void>("delete_time_block", {
+      block_id: baseId,
+      blockId: baseId,
+    });
+    return true;
+  } catch {
+    // Сбой Core: возвращаем блок и снимаем пометку удаления.
+    setState({
+      blocks: removed && !state.blocks.some((item) => item.id === baseId) ? [...state.blocks, removed] : state.blocks,
+      deletedIds: state.deletedIds.filter((id) => id !== baseId),
+    });
+    return false;
+  }
 }
 
 // --- Загрузка данных --------------------------------------------------------

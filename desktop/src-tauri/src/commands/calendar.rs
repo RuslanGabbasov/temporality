@@ -5,9 +5,15 @@
 //! при недоступном сервере блоки живут в локальном хранилище сессии, изменения
 //! уходят в offline-очередь (§16.3). События календаря читаются из снимка сервера.
 
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+/// Счётчик локальных (сессионных) блоков — источник уникальных id `tb-N`.
+static LOCAL_BLOCK_SEQ: AtomicUsize = AtomicUsize::new(0);
+
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use desktop_core::serverapi::ServerApiError;
 use protocol::api::CreateTimeBlockCommand;
 use protocol::entities::calendar::{CalendarConflict, PlanningSuggestion};
 use protocol::ids::TimeBlockId;
@@ -92,14 +98,33 @@ pub async fn list_planning_suggestions(
 }
 
 /// Временные блоки дня: снимок сервера и блоки, созданные в этой сессии.
-/// `day` — день `YYYY-MM-DD`: возвращаются блоки, пересекающие его.
+/// `day` — день `YYYY-MM-DD`: возвращаются блоки, пересекающие его. Локальная
+/// копия, у которой на сервере уже есть близнец с тем же содержанием (реплей
+/// offline-очереди присвоил новый id), скрывается — иначе после восстановления
+/// связи блок задваивается.
 #[tauri::command(rename_all = "snake_case")]
 pub fn list_time_blocks(
     state: State<'_, AppState>,
     day: Option<String>,
 ) -> Result<Vec<TimeBlock>, String> {
-    let mut blocks = state.core.state_sync.snapshot().time_blocks;
-    blocks.extend(lock_blocks().iter().cloned());
+    list_time_blocks_via(&state, day)
+}
+
+pub fn list_time_blocks_via(app: &AppState, day: Option<String>) -> Result<Vec<TimeBlock>, String> {
+    let snapshot = app.core.state_sync.snapshot();
+    let mut blocks = snapshot.time_blocks.clone();
+    let server_content: HashSet<(String, String, String)> = snapshot
+        .time_blocks
+        .iter()
+        .map(|block| (block.title.clone(), block.start.to_rfc3339(), block.end.to_rfc3339()))
+        .collect();
+    for block in lock_blocks().iter() {
+        let content = (block.title.clone(), block.start.to_rfc3339(), block.end.to_rfc3339());
+        if server_content.contains(&content) {
+            continue;
+        }
+        blocks.push(block.clone());
+    }
     let Some(day) = day else {
         return Ok(blocks);
     };
@@ -152,7 +177,18 @@ pub async fn create_time_block_via(app: &AppState, cmd: CreateTimeBlockCommand) 
             Err(error) if error.is_recoverable() => {
                 server::mark_unavailable(app, &error);
                 if error.is_offline() {
-                    server::enqueue(app, "timeblocks.create", "time_block", "", server::payload(&cmd));
+                    // Сначала локальная копия: её id связывает offline-очередь
+                    // с последующим удалением (отмена отложенного создания).
+                    let payload = server::payload(&cmd);
+                    let block = create_time_block_local(cmd).await?;
+                    server::enqueue(
+                        app,
+                        "timeblocks.create",
+                        "time_block",
+                        block.id.as_str().to_string(),
+                        payload,
+                    );
+                    return Ok(block);
                 }
             }
             Err(error) => return Err(error.to_string()),
@@ -166,8 +202,11 @@ async fn create_time_block_local(cmd: CreateTimeBlockCommand) -> Result<TimeBloc
         return Err("временной блок: конец должен быть позже начала".into());
     }
     let mut blocks = lock_blocks();
+    // Сквозной счётчик процесса: id по длине списка при параллельных
+    // созданиях давал коллизию (два блока с одним id).
+    let seq = LOCAL_BLOCK_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     let block = TimeBlock {
-        id: TimeBlockId::new(format!("tb-{}", blocks.len() + 1)),
+        id: TimeBlockId::new(format!("tb-{seq}")),
         title: cmd.title,
         start: cmd.start,
         end: cmd.end,
@@ -228,6 +267,54 @@ async fn move_time_block_local(block_id: String, start: String, end: String) -> 
     Ok(block.clone())
 }
 
+/// Удаление блока (серия целиком — id базового блока). Локальная сессионная
+/// копия убирается сразу, её отложенные офлайн-мутации отменяются — иначе
+/// реплей offline-очереди «воскресит» удалённый блок.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_time_block(state: State<'_, AppState>, block_id: String) -> Result<(), String> {
+    delete_time_block_via(&state, block_id).await
+}
+
+pub async fn delete_time_block_via(app: &AppState, block_id: String) -> Result<(), String> {
+    let local = {
+        let mut blocks = lock_blocks();
+        blocks
+            .iter()
+            .position(|block| block.id.as_str() == block_id)
+            .map(|index| blocks.remove(index))
+    };
+    app.core
+        .state_sync
+        .cancel_mutations("time_block", &block_id);
+
+    if let Some(api) = server::api(app) {
+        match api.delete_time_block(&block_id).await {
+            Ok(()) => return Ok(()),
+            // На сервере блока и не было (локальное офлайн-создание).
+            Err(ServerApiError::NotFound(_)) => return Ok(()),
+            Err(error) if error.is_recoverable() => {
+                server::mark_unavailable(app, &error);
+                if error.is_offline() {
+                    server::enqueue(
+                        app,
+                        "timeblocks.delete",
+                        "time_block",
+                        block_id.clone(),
+                        json!({ "block_id": block_id }),
+                    );
+                    return Ok(());
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    if local.is_some() {
+        Ok(())
+    } else {
+        Err(format!("временной блок не найден: {block_id}"))
+    }
+}
+
 fn parse_instant(value: &str) -> Result<DateTime<Utc>, String> {
     DateTime::parse_from_rfc3339(value)
         .map(|instant| instant.with_timezone(&Utc))
@@ -240,7 +327,7 @@ mod tests {
     use protocol::entities::task::RecurrenceRule;
 
     fn app_state() -> AppState {
-        AppState::new()
+        AppState::for_tests()
     }
 
     fn suggestion(id: &str) -> PlanningSuggestion {
@@ -327,6 +414,88 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(moved.start.to_rfc3339(), "2026-12-07T12:00:00+00:00");
+    }
+
+    fn block(id: &str, title: &str) -> TimeBlock {
+        TimeBlock {
+            id: TimeBlockId::new(id.to_string()),
+            title: title.into(),
+            start: DateTime::parse_from_rfc3339("2026-12-07T10:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            end: DateTime::parse_from_rfc3339("2026-12-07T11:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            task_id: None,
+            calendar_id: None,
+            recurrence: None,
+            focus: false,
+        }
+    }
+
+    #[test]
+    fn list_time_blocks_hides_session_twin_of_server_block() {
+        let state = app_state();
+        state
+            .core
+            .state_sync
+            .replace_snapshot(protocol::UserStateSnapshot {
+                time_blocks: vec![block("tb-dedup-srv", "Дедуп-сервер")],
+                ..Default::default()
+            });
+        // Локальная копия с другим id, но тем же содержанием (реплей очереди).
+        lock_blocks().push(block("tb-dedup-twin", "Дедуп-сервер"));
+        // Другой блок — не близнец, остаётся.
+        let mut kept = block("tb-dedup-kept", "Дедуп-локальный");
+        kept.start = DateTime::parse_from_rfc3339("2026-12-07T14:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        kept.end = DateTime::parse_from_rfc3339("2026-12-07T15:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        lock_blocks().push(kept);
+
+        let listed = list_time_blocks_via(&state, None).unwrap();
+        let ids: Vec<&str> = listed.iter().map(|b| b.id.as_str()).collect();
+        // Глобальный TIME_BLOCKS делится с параллельными тестами — проверяем
+        // состав по уникальным id, а не точное равенство списка.
+        assert!(ids.contains(&"tb-dedup-srv"), "серверный блок на месте: {ids:?}");
+        assert!(ids.contains(&"tb-dedup-kept"), "неблизнец локальной копии остаётся: {ids:?}");
+        assert!(!ids.contains(&"tb-dedup-twin"), "близнец скрыт: {ids:?}");
+    }
+
+    #[tokio::test]
+    async fn delete_time_block_removes_local_copy_and_cancels_pending_create() {
+        let state = app_state();
+        // AppState в тестах подхватывает реальный файл персистенции —
+        // проверяем очередь относительно стартового значения.
+        let before = state.core.state_sync.queued_mutations();
+        let block = create_time_block_via(&state, block_cmd("Офлайн-блок")).await.unwrap();
+        state
+            .core
+            .state_sync
+            .enqueue_mutation(desktop_core::state::QueuedMutation::new(
+                "time_block",
+                block.id.as_str().to_string(),
+                "timeblocks.create",
+                serde_json::Value::Null,
+            ));
+        assert_eq!(state.core.state_sync.queued_mutations(), before + 1);
+
+        delete_time_block_via(&state, block.id.as_str().to_string())
+            .await
+            .unwrap();
+
+        assert!(!lock_blocks().iter().any(|b| b.id.as_str() == block.id.as_str()));
+        // Отложенное создание отменено — реплей не «воскресит» блок.
+        assert_eq!(state.core.state_sync.queued_mutations(), before);
+    }
+
+    #[tokio::test]
+    async fn delete_time_block_reports_unknown_block() {
+        assert!(delete_time_block_via(&app_state(), "tb-missing".into())
+            .await
+            .is_err());
     }
 
     #[test]

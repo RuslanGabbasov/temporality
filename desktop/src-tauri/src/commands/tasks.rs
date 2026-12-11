@@ -549,7 +549,7 @@ mod tests {
     use protocol::ids::{AgentId, PersonId, WorkspaceId};
 
     fn app_state() -> AppState {
-        AppState::new()
+        AppState::for_tests()
     }
 
     fn cmd(text: &str) -> CreateTaskCommand {

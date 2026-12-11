@@ -39,6 +39,11 @@ export interface WeekViewProps {
   onCreateBlock: (input: CreateBlockInput) => void;
   /** Перенос запланированного блока на другой день/время (сдвигает серию). */
   onMoveOccurrence: (occurrence: TimeBlock, start: Date, end: Date) => void;
+  /** Удаление запланированного блока (серия целиком). */
+  onDeleteOccurrence?: (occurrence: TimeBlock) => void;
+  /** Выделенный блок (id вхождения) и его снятие/установка. */
+  selectedId?: string | null;
+  onSelect?: (id: string | null) => void;
   onOpenDay: (day: Date) => void;
   /** Рабочая неделя: показывать только Пн–Пт (настройка календаря). */
   workWeek?: boolean;
@@ -81,6 +86,9 @@ export function WeekView({
   conflictsForDay,
   onCreateBlock,
   onMoveOccurrence,
+  onDeleteOccurrence,
+  selectedId,
+  onSelect,
   onOpenDay,
   workWeek = true,
 }: WeekViewProps) {
@@ -207,6 +215,7 @@ export function WeekView({
               key={dayIso}
               className={`cal-week-col${dropDayIso === dayIso ? " cal-week-col--drop" : ""}`}
               style={{ height: (dayWindow.endMinutes - dayWindow.startMinutes) * PX_PER_MIN }}
+              onClick={() => onSelect?.(null)}
               onDragOver={(event) => {
                 event.preventDefault();
                 const movingBlock = event.dataTransfer.types.includes(BLOCK_DRAG_MIME);
@@ -296,7 +305,7 @@ export function WeekView({
                   key={span.id}
                   className={
                     span.isBlock
-                      ? `cal-week-bar cal-week-bar--block${dragInfo?.id === span.id ? " cal-week-bar--dragging" : ""}`
+                      ? `cal-week-bar cal-week-bar--block${dragInfo?.id === span.id ? " cal-week-bar--dragging" : ""}${selectedId === span.id ? " cal-week-bar--selected" : ""}`
                       : "cal-week-bar"
                   }
                   style={{
@@ -308,6 +317,12 @@ export function WeekView({
                   }}
                   title={`${span.title} (${formatTimeRange(span.start, span.end)})`}
                   onDoubleClick={() => onOpenDay(day)}
+                  onClick={(event) => {
+                    if (!span.isBlock) return;
+                    // Не считать кликом по колонке (снимает выделение).
+                    event.stopPropagation();
+                    onSelect?.(selectedId === span.id ? null : span.id);
+                  }}
                   draggable={span.isBlock}
                   onDragStart={(event) => {
                     if (!span.isBlock) return;
@@ -331,6 +346,22 @@ export function WeekView({
                   {span.focus && <span title={t("calendar.sugg.focusTime")}>★ </span>}
                   {span.title}
                   <small>{formatTime(span.start)}</small>
+                  {span.isBlock && selectedId === span.id && (
+                    <button
+                      type="button"
+                      className="cal-block-delete"
+                      aria-label={t("calendar.deleteBlock")}
+                      title={t("calendar.deleteBlock")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        const occurrence = occurrences.find((block) => block.id === span.id);
+                        if (occurrence) onDeleteOccurrence?.(occurrence);
+                        onSelect?.(null);
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

@@ -9,6 +9,7 @@ import {
   baseBlockId,
   blockInputForTask,
   createTimeBlock,
+  deleteTimeBlock,
   getCalendarSession,
   loadCalendarData,
   makeLocalBlock,
@@ -24,6 +25,9 @@ import {
 class FakeCalendarClient implements DesktopClient {
   blocks = new Map<string, TimeBlock>();
   moved: Array<{ id: string; start: string; end: string }> = [];
+  deleted: string[] = [];
+  /** Когда true — команды удаления падают (сбой Core). */
+  failDelete = false;
 
   async invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
     switch (cmd) {
@@ -53,6 +57,13 @@ class FakeCalendarClient implements DesktopClient {
         this.blocks.set(id, moved);
         this.moved.push({ id, start: moved.start, end: moved.end });
         return moved as T;
+      }
+      case "delete_time_block": {
+        const id = String(args.block_id ?? args.blockId);
+        if (this.failDelete) throw new Error("delete failed");
+        this.blocks.delete(id);
+        this.deleted.push(id);
+        return undefined as T;
       }
       case "list_calendar_events":
       case "list_calendar_conflicts":
@@ -233,6 +244,58 @@ describe("store: временные блоки", () => {
       day,
     );
     expect(snapshot.serverBlocks.map((block) => block.id)).toEqual(["tb-srv"]);
+  });
+
+  it("deleteTimeBlock убирает блок из сессии и подтверждается Core", async () => {
+    const client = new FakeCalendarClient();
+    setDesktopClient(client);
+    const created = await createTimeBlock({
+      title: "Обзор",
+      start: new Date(2026, 0, 5, 10, 0),
+      end: new Date(2026, 0, 5, 11, 0),
+    });
+    const ok = await deleteTimeBlock(created.block);
+    expect(ok).toBe(true);
+    expect(client.deleted).toEqual(["tb-1"]);
+    expect(getCalendarSession().blocks).toHaveLength(0);
+    expect(getCalendarSession().deletedIds).toEqual(["tb-1"]);
+  });
+
+  it("deleteTimeBlock при сбое Core откатывает удаление", async () => {
+    const client = new FakeCalendarClient();
+    client.failDelete = true;
+    setDesktopClient(client);
+    const created = await createTimeBlock({
+      title: "Обзор",
+      start: new Date(2026, 0, 5, 10, 0),
+      end: new Date(2026, 0, 5, 11, 0),
+    });
+    const ok = await deleteTimeBlock(created.block);
+    expect(ok).toBe(false);
+    expect(client.deleted).toEqual([]);
+    // Блок вернулся, пометка удаления снята.
+    expect(getCalendarSession().blocks.map((block) => block.id)).toEqual(["tb-1"]);
+    expect(getCalendarSession().deletedIds).toEqual([]);
+  });
+
+  it("mergeBlocks скрывает локального близнеца серверного блока", () => {
+    const content = {
+      title: "Офлайн-блок",
+      start: new Date(2026, 0, 5, 10, 0).toISOString(),
+      end: new Date(2026, 0, 5, 11, 0).toISOString(),
+    };
+    const serverBlock: TimeBlock = { id: "tb-srv", ...content, focus: false };
+    const twin: TimeBlock = { id: "tb-local-1", ...content, focus: false };
+    const other: TimeBlock = {
+      id: "tb-local-2",
+      title: "Другой блок",
+      start: new Date(2026, 0, 5, 16, 0).toISOString(),
+      end: new Date(2026, 0, 5, 17, 0).toISOString(),
+      focus: false,
+    };
+
+    const merged = mergeBlocks([serverBlock], [twin, other]);
+    expect(merged.map((block) => block.id)).toEqual(["tb-srv", "tb-local-2"]);
   });
 
   it("mergeBlocks: сессия приоритетнее сервера по id, сервер добавляет недостающие", () => {

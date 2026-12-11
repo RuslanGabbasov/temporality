@@ -207,6 +207,7 @@ export const en = {
   "calendar.conflictTitle": "Conflict",
   "calendar.dayTasks": "Personal tasks for the day",
   "calendar.dayTimeline": "Day timeline",
+  "calendar.deleteBlock": "Delete block from calendar",
   "calendar.draftTag": "draft",
   "calendar.dueAt": "due {date}",
   "calendar.dueAtTime": "due {time}",

@@ -52,6 +52,23 @@ pub struct AppState {
 
 impl AppState {
     pub fn new() -> Self {
+        Self::with_persistence(Arc::new(SyncPersistence::default()))
+    }
+
+    /// Изолированный экземпляр для тестов: offline-очередь живёт во временном
+    /// файле, а не в состоянии пользователя (`~/.config/temporality-desktop`).
+    pub fn for_tests() -> Self {
+        Self::with_persistence(Arc::new(SyncPersistence::new(
+            std::env::temp_dir().join(format!(
+                "temporality-desktop-test-{}.json",
+                protocol::ids::new_id::<protocol::ids::EventId>()
+            )),
+        )))
+    }
+
+    /// Offline-очередь и курсор событий прошлого запуска восстанавливаются
+    /// с диска; соединение помечается как требующее reconcile (§16.3, §18.3).
+    pub fn with_persistence(persistence: Arc<SyncPersistence>) -> Self {
         let diagnostics = Arc::new(DiagnosticsCollector::new());
         let state_sync = Arc::new(StateSync::new(Arc::clone(&diagnostics)));
         let connection = Arc::new(ConnectionManager::new(
@@ -61,11 +78,7 @@ impl AppState {
             Arc::clone(&diagnostics),
         ));
         let vault = CredentialVault::new(Arc::new(FileSecretStore::new(credentials_path())));
-        // Offline-очередь и курсор событий прошлого запуска восстанавливаются с диска;
-        // соединение помечается как требующее reconcile (§16.3, §18.3).
-        if let Some(persisted) =
-            state_sync.attach_persistence(Arc::new(SyncPersistence::default()))
-        {
+        if let Some(persisted) = state_sync.attach_persistence(persistence) {
             if let Some(cursor) = persisted.event_cursor {
                 connection.router().set_cursor(cursor);
             }

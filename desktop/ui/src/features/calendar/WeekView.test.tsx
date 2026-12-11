@@ -60,12 +60,23 @@ function fire(element: Element, type: string, transfer: unknown, clientY = 0): v
 let root: Root;
 let container: HTMLElement;
 
-async function renderWeek(occurrences: TimeBlock[], options?: { onMove?: ReturnType<typeof vi.fn>; onCreate?: ReturnType<typeof vi.fn> }) {
+async function renderWeek(
+  occurrences: TimeBlock[],
+  options?: {
+    onMove?: ReturnType<typeof vi.fn>;
+    onCreate?: ReturnType<typeof vi.fn>;
+    onDelete?: ReturnType<typeof vi.fn>;
+    onSelect?: ReturnType<typeof vi.fn>;
+    selectedId?: string | null;
+  },
+) {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
   const onMove = options?.onMove ?? vi.fn();
   const onCreate = options?.onCreate ?? vi.fn();
+  const onDelete = options?.onDelete ?? vi.fn();
+  const onSelect = options?.onSelect ?? vi.fn();
   await act(async () => {
     root.render(
       <WeekView
@@ -75,11 +86,14 @@ async function renderWeek(occurrences: TimeBlock[], options?: { onMove?: ReturnT
         conflictsForDay={() => []}
         onCreateBlock={onCreate}
         onMoveOccurrence={onMove}
+        onDeleteOccurrence={onDelete}
+        selectedId={options?.selectedId}
+        onSelect={onSelect}
         onOpenDay={vi.fn()}
       />,
     );
   });
-  return { onMove, onCreate };
+  return { onMove, onCreate, onDelete, onSelect };
 }
 
 afterEach(() => {
@@ -141,6 +155,44 @@ describe("WeekView: перенос запланированного блока",
     act(() => fire(monday, "drop", fakeDataTransfer()));
     expect(onMove).not.toHaveBeenCalled();
     expect(onCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("WeekView: выделение и удаление блока", () => {
+  it("клик по бару выделяет блок, клик по колонке снимает", async () => {
+    const { onSelect } = await renderWeek([makeBlock()]);
+
+    const bar = container.querySelector<HTMLElement>(".cal-week-bar--block")!;
+    act(() => bar.dispatchEvent(new Event("click", { bubbles: true })));
+    expect(onSelect).toHaveBeenCalledWith("blk-1");
+    // Клик всплывает в колонку — выделение не снимается (stopPropagation).
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("выделенный бар показывает кнопку удаления; клик удаляет вхождение", async () => {
+    const { onDelete, onSelect } = await renderWeek([makeBlock()], {
+      selectedId: "blk-1",
+      onDelete: vi.fn(),
+    });
+
+    const bar = container.querySelector<HTMLElement>(".cal-week-bar--block")!;
+    expect(bar.classList.contains("cal-week-bar--selected")).toBe(true);
+
+    const remove = bar.querySelector<HTMLButtonElement>(".cal-block-delete")!;
+    expect(remove).not.toBeNull();
+    act(() => remove.dispatchEvent(new Event("click", { bubbles: true })));
+
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect((onDelete.mock.calls[0] as unknown as [TimeBlock])[0].id).toBe("blk-1");
+    expect(onSelect).toHaveBeenCalledWith(null);
+  });
+
+  it("клик по пустому месту колонки снимает выделение", async () => {
+    const { onSelect } = await renderWeek([makeBlock()], { selectedId: "blk-1" });
+
+    const monday = columnOfDay(MONDAY);
+    act(() => monday.dispatchEvent(new Event("click", { bubbles: true })));
+    expect(onSelect).toHaveBeenCalledWith(null);
   });
 });
 

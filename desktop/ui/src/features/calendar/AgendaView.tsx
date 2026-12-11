@@ -42,6 +42,11 @@ export interface AgendaViewProps {
   onCreateBlock: (input: CreateBlockInput) => void;
   /** Перенос запланированного блока на другой день (время суток сохраняется). */
   onMoveOccurrence: (occurrence: TimeBlock, start: Date, end: Date) => void;
+  /** Удаление запланированного блока (серия целиком). */
+  onDeleteOccurrence?: (occurrence: TimeBlock) => void;
+  /** Выделенный блок (id вхождения) и его снятие/установка. */
+  selectedId?: string | null;
+  onSelect?: (id: string | null) => void;
   onOpenDay: (day: Date) => void;
 }
 
@@ -59,6 +64,9 @@ export function AgendaView({
   conflictsForDay,
   onCreateBlock,
   onMoveOccurrence,
+  onDeleteOccurrence,
+  selectedId,
+  onSelect,
   onOpenDay,
 }: AgendaViewProps) {
   const { t } = useLocale();
@@ -260,10 +268,15 @@ export function AgendaView({
                               `cal-agenda-item--${item.kind}`,
                               past ? "cal-agenda-item--past" : "",
                               item.kind === "block" && dragBlockId === item.id ? "cal-agenda-item--dragging" : "",
+                              item.kind === "block" && selectedId === item.id ? "cal-agenda-item--selected" : "",
                             ]
                               .filter(Boolean)
                               .join(" ")}
                             draggable={item.kind === "block" && !item.recurring}
+                            onClick={() => {
+                              if (item.kind !== "block") return;
+                              onSelect?.(selectedId === item.id ? null : item.id);
+                            }}
                             onDragStart={(event) => {
                               if (item.kind !== "block") return;
                               // В повестке нет часовой шкалы: время суток
@@ -303,6 +316,21 @@ export function AgendaView({
                               <span className="cal-agenda-meta">{t("calendar.forTask")}</span>
                             )}
                             {conflicted.has(item.id) && <span className="cal-chip-conflict" title={t("calendar.conflictTitle")} />}
+                            {item.kind === "block" && selectedId === item.id && (
+                              <button
+                                type="button"
+                                className="cal-block-delete cal-block-delete--inline"
+                                aria-label={t("calendar.deleteBlock")}
+                                title={t("calendar.deleteBlock")}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  onDeleteOccurrence?.(item.block);
+                                  onSelect?.(null);
+                                }}
+                              >
+                                ×
+                              </button>
+                            )}
                           </div>
                         </li>
                       );

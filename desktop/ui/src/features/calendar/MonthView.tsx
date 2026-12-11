@@ -36,6 +36,11 @@ export interface MonthViewProps {
   onCreateBlock: (input: CreateBlockInput) => void;
   /** Перенос запланированного блока на другой день (время суток сохраняется). */
   onMoveOccurrence: (occurrence: TimeBlock, start: Date, end: Date) => void;
+  /** Удаление запланированного блока (серия целиком). */
+  onDeleteOccurrence?: (occurrence: TimeBlock) => void;
+  /** Выделенный блок (id вхождения) и его снятие/установка. */
+  selectedId?: string | null;
+  onSelect?: (id: string | null) => void;
   onOpenDay: (day: Date) => void;
   /** Рабочая неделя (Пн–Пт): настройка действует и на месяц — лишних
    *  колонок с субботами/воскресеньями в сетке нет. */
@@ -53,6 +58,9 @@ export function MonthView({
   conflictsForDay,
   onCreateBlock,
   onMoveOccurrence,
+  onDeleteOccurrence,
+  selectedId,
+  onSelect,
   onOpenDay,
   workWeek,
 }: MonthViewProps) {
@@ -196,12 +204,19 @@ export function MonthView({
                   key={item.id}
                   className={
                     item.isBlock
-                      ? `cal-month-chip cal-month-chip--block${dragBlockId === item.id ? " cal-month-chip--dragging" : ""}`
+                      ? `cal-month-chip cal-month-chip--block${dragBlockId === item.id ? " cal-month-chip--dragging" : ""}${selectedId === item.id ? " cal-month-chip--selected" : ""}`
                       : "cal-month-chip"
                   }
                   style={{ borderLeftColor: item.color }}
                   title={item.title}
                   draggable={item.isBlock}
+                  onClick={(event) => {
+                    // Клик по чипу не должен открывать день (ячейка — button);
+                    // вложенная button внутри button невалидна — селект/удаление span'ами.
+                    if (!item.isBlock) return;
+                    event.stopPropagation();
+                    onSelect?.(selectedId === item.id ? null : item.id);
+                  }}
                   onDragStart={(event) => {
                     if (!item.isBlock) return;
                     // В месяце нет часовой шкалы: время суток берётся из
@@ -217,6 +232,30 @@ export function MonthView({
                   }}
                 >
                   {item.title}
+                  {item.isBlock && selectedId === item.id && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      className="cal-block-delete"
+                      aria-label={t("calendar.deleteBlock")}
+                      title={t("calendar.deleteBlock")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        const occurrence = occurrences.find((block) => block.id === item.id);
+                        if (occurrence) onDeleteOccurrence?.(occurrence);
+                        onSelect?.(null);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " " && event.key !== "Delete") return;
+                        event.stopPropagation();
+                        const occurrence = occurrences.find((block) => block.id === item.id);
+                        if (occurrence) onDeleteOccurrence?.(occurrence);
+                        onSelect?.(null);
+                      }}
+                    >
+                      ×
+                    </span>
+                  )}
                 </span>
               ))}
               {items.length > MAX_CHIPS && (

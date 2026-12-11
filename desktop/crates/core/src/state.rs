@@ -120,6 +120,15 @@ impl OfflineQueue {
             .collect();
     }
 
+    /// Снимает с очереди изменения сущности: удаление блока отменяет его
+    /// отложенное офлайн-создание — иначе реплей «воскресит» удалённое.
+    pub fn cancel_entity(&mut self, entity_type: &str, entity_id: &str) -> usize {
+        let before = self.pending.len();
+        self.pending
+            .retain(|mutation| !(mutation.entity_type == entity_type && mutation.entity_id == entity_id));
+        before - self.pending.len()
+    }
+
     /// Прогоняет очередь: изменения с совпадающей базовой версией применяются,
     /// конфликтующие возвращаются в [`ReconcileOutcome::conflicts`] для решения пользователя.
     /// Уже применённые мутации не повторяются (идемпотентность).
@@ -550,6 +559,19 @@ impl StateSync {
 
     pub fn queued_mutations(&self) -> u32 {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner).len() as u32
+    }
+
+    /// Отменяет поставленные в очередь изменения сущности
+    /// (см. [`OfflineQueue::cancel_entity`]).
+    pub fn cancel_mutations(&self, entity_type: &str, entity_id: &str) -> usize {
+        let cancelled = {
+            let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+            queue.cancel_entity(entity_type, entity_id)
+        };
+        if cancelled > 0 {
+            self.persist();
+        }
+        cancelled
     }
 
     fn record_queue_depth(&self) {
@@ -989,6 +1011,31 @@ mod tests {
         assert_eq!(outcome.conflicts.len(), 1);
         assert_eq!(outcome.conflicts[0].base_version, Some(3));
         assert_eq!(outcome.conflicts[0].server_version, Some(5));
+        let _ = std::fs::remove_file(store.path());
+    }
+
+    #[test]
+    fn cancel_mutations_drops_pending_entity_and_survives_restart() {
+        let store = temp_store();
+        let sync = state_sync();
+        sync.attach_persistence(std::sync::Arc::clone(&store));
+
+        let mut block_create = mutation("m1", None);
+        block_create.entity_type = "time_block".into();
+        block_create.entity_id = "tb-1".into();
+        block_create.operation = "timeblocks.create".into();
+        sync.enqueue_mutation(block_create);
+        // Другая сущность — отменить её нельзя.
+        sync.enqueue_mutation(mutation("m2", None));
+
+        assert_eq!(sync.cancel_mutations("time_block", "tb-1"), 1);
+        assert_eq!(sync.cancel_mutations("time_block", "tb-1"), 0);
+        assert_eq!(sync.queued_mutations(), 1);
+
+        // Отмена переживает перезапуск: очередь сохраняется после снятия.
+        let restarted = state_sync();
+        restarted.attach_persistence(std::sync::Arc::clone(&store));
+        assert_eq!(restarted.queued_mutations(), 1);
         let _ = std::fs::remove_file(store.path());
     }
 }

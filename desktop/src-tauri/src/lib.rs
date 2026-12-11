@@ -72,6 +72,7 @@ pub fn run() {
             commands::calendar::list_time_blocks,
             commands::calendar::create_time_block,
             commands::calendar::move_time_block,
+            commands::calendar::delete_time_block,
             commands::calendar::resolve_planning_suggestion,
             // agents (S4)
             commands::agents::list_agent_tasks,

@@ -19,7 +19,9 @@ import { expandBlock } from "./recurrence";
 import {
   type BlockMutationResult,
   type CalendarSnapshot,
+  baseBlockId,
   createTimeBlock,
+  deleteTimeBlock,
   getCalendarSession,
   loadCalendarData,
   mergeBlocks,
@@ -49,6 +51,8 @@ export interface CalendarData {
   refresh: () => void;
   createBlock: (input: CreateBlockInput) => Promise<BlockMutationResult>;
   moveBlock: (block: TimeBlock, start: Date, end: Date) => Promise<BlockMutationResult>;
+  /** Удаление блока (серия целиком); `false` — Core не подтвердил, откат. */
+  deleteBlock: (block: TimeBlock) => Promise<boolean>;
   isUnsynced: (id: string) => boolean;
 }
 
@@ -95,10 +99,14 @@ export function useCalendarData(view: CalendarViewId, anchor: Date): CalendarDat
   const unsynced = useMemo(() => new Set(session.unsyncedIds), [session.unsyncedIds]);
 
   // Серверные блоки + сессионная обёртка: блоки сервера переживают перезапуск,
-  // сессия поверх — оптимистичные изменения до подтверждения снимка.
+  // сессия поверх — оптимистичные изменения до подтверждения снимка. Удалённые
+  // в сессии блоки скрываются и из серверного снимка — до подтверждения Core.
   const allBlocks = useMemo(
-    () => mergeBlocks(snapshot.serverBlocks, session.blocks),
-    [snapshot.serverBlocks, session.blocks],
+    () =>
+      mergeBlocks(snapshot.serverBlocks, session.blocks).filter(
+        (block) => !session.deletedIds.includes(baseBlockId(block.id)),
+      ),
+    [snapshot.serverBlocks, session.blocks, session.deletedIds],
   );
 
   const scheduledTaskIds = useMemo(() => {
@@ -201,6 +209,7 @@ export function useCalendarData(view: CalendarViewId, anchor: Date): CalendarDat
     (block: TimeBlock, start: Date, end: Date) => moveTimeBlock(block, start, end),
     [],
   );
+  const deleteBlock = useCallback((block: TimeBlock) => deleteTimeBlock(block), []);
   const isUnsynced = useCallback((id: string) => unsynced.has(id), [unsynced]);
 
   return {
@@ -217,6 +226,7 @@ export function useCalendarData(view: CalendarViewId, anchor: Date): CalendarDat
     refresh,
     createBlock,
     moveBlock,
+    deleteBlock,
     isUnsynced,
   };
 }

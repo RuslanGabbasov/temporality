@@ -262,7 +262,7 @@ mod tests {
     use super::*;
 
     fn app_state() -> AppState {
-        AppState::new()
+        AppState::for_tests()
     }
 
     fn decision(request_id: &str, kind: HITLDecisionKind) -> HITLDecisionCommand {
