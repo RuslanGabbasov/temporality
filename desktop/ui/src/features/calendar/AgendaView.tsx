@@ -10,12 +10,17 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CalendarConflict, CalendarEvent, TimeBlock } from "../../api/types";
 
 import { conflictIdSet } from "./conflicts";
-import type { TimedItem } from "./model";
+import type { CreateBlockInput, TimedItem } from "./model";
+import { BLOCK_DRAG_MIME, type BlockDragPayload } from "./WeekView";
+import { TASK_DRAG_MIME, type TaskDragPayload } from "./TaskTray";
+import { MIN_BLOCK_MINUTES } from "./snap";
 import {
   addDays,
+  dateAtMinutes,
   formatDayTitle,
   formatTimeRange,
   isSameDay,
+  minutesOfDay,
   startOfDay,
 } from "./time";
 import { sourceColor } from "./sources";
@@ -33,6 +38,10 @@ export interface AgendaViewProps {
   occurrences: TimeBlock[];
   conflicts: CalendarConflict[];
   conflictsForDay: (day: Date) => CalendarConflict[];
+  /** Новая задача из лотка: дроп на день планирует блок в 9:00 этого дня. */
+  onCreateBlock: (input: CreateBlockInput) => void;
+  /** Перенос запланированного блока на другой день (время суток сохраняется). */
+  onMoveOccurrence: (occurrence: TimeBlock, start: Date, end: Date) => void;
   onOpenDay: (day: Date) => void;
 }
 
@@ -48,9 +57,14 @@ export function AgendaView({
   occurrences,
   conflicts,
   conflictsForDay,
+  onCreateBlock,
+  onMoveOccurrence,
   onOpenDay,
 }: AgendaViewProps) {
   const { t } = useLocale();
+  // Подсветка дня-приёмника и перетаскиваемого пункта.
+  const [dropDayIso, setDropDayIso] = useState<string | null>(null);
+  const [dragBlockId, setDragBlockId] = useState<string | null>(null);
   const conflicted = useMemo(() => conflictIdSet(conflicts), [conflicts]);
   const now = useRef(new Date()).current;
   const nowMs = now.getTime();
@@ -157,8 +171,69 @@ export function AgendaView({
         ) : (
           days.map(({ day, items, conflicts: conflictCount }) => {
             const dayPast = addDays(day, 1).getTime() <= nowMs;
+            const dayIso = day.toISOString();
             return (
-              <div key={day.toISOString()} className={dayPast ? "cal-agenda-day cal-agenda-day--past" : "cal-agenda-day"}>
+              <div
+                key={dayIso}
+                className={[
+                  "cal-agenda-day",
+                  dayPast ? "cal-agenda-day--past" : "",
+                  dropDayIso === dayIso ? "cal-agenda-day--drop" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  const movingBlock = event.dataTransfer.types.includes(BLOCK_DRAG_MIME);
+                  event.dataTransfer.dropEffect = movingBlock ? "move" : "copy";
+                  setDropDayIso(dayIso);
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setDropDayIso((current) => (current === dayIso ? null : current));
+                  }
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDropDayIso(null);
+
+                  // Перенос существующего блока: день меняется, время суток
+                  // и длительность сохраняются (в повестке нет часовой шкалы).
+                  const blockRaw = event.dataTransfer.getData(BLOCK_DRAG_MIME);
+                  if (blockRaw) {
+                    let payload: BlockDragPayload;
+                    try {
+                      payload = JSON.parse(blockRaw) as BlockDragPayload;
+                    } catch {
+                      return;
+                    }
+                    const occurrence = occurrences.find((block) => block.id === payload.id);
+                    if (!occurrence) return;
+                    const startMin = minutesOfDay(new Date(occurrence.start));
+                    const durationMinutes = Math.round(
+                      (new Date(occurrence.end).getTime() - new Date(occurrence.start).getTime()) / 60_000,
+                    );
+                    onMoveOccurrence(occurrence, dateAtMinutes(day, startMin), dateAtMinutes(day, startMin + durationMinutes));
+                    return;
+                  }
+
+                  // Новая задача из лотка: блок в 9:00 этого дня.
+                  const raw = event.dataTransfer.getData(TASK_DRAG_MIME);
+                  if (!raw) return;
+                  let payload: TaskDragPayload;
+                  try {
+                    payload = JSON.parse(raw) as TaskDragPayload;
+                  } catch {
+                    return;
+                  }
+                  onCreateBlock({
+                    title: payload.title,
+                    start: dateAtMinutes(day, 9 * 60),
+                    end: dateAtMinutes(day, 9 * 60 + Math.max(MIN_BLOCK_MINUTES, payload.durationMinutes)),
+                    taskId: payload.taskId,
+                  });
+                }}
+              >
                 <button type="button" className="cal-agenda-day-title" onClick={() => onOpenDay(day)}>
                   {formatDayTitle(day)}
                   {isSameDay(day, now) && <span className="cal-badge">{t("calendar.agenda.today")}</span>}
@@ -180,11 +255,28 @@ export function AgendaView({
                             </div>
                           )}
                           <div
-                            className={
-                              past
-                                ? `cal-agenda-item cal-agenda-item--${item.kind} cal-agenda-item--past`
-                                : `cal-agenda-item cal-agenda-item--${item.kind}`
-                            }
+                            className={[
+                              "cal-agenda-item",
+                              `cal-agenda-item--${item.kind}`,
+                              past ? "cal-agenda-item--past" : "",
+                              item.kind === "block" && dragBlockId === item.id ? "cal-agenda-item--dragging" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
+                            draggable={item.kind === "block" && !item.recurring}
+                            onDragStart={(event) => {
+                              if (item.kind !== "block") return;
+                              // В повестке нет часовой шкалы: время суток
+                              // берётся из вхождения при дропе, захват не нужен.
+                              const payload: BlockDragPayload = { id: item.id, grabOffsetMin: 0 };
+                              event.dataTransfer.setData(BLOCK_DRAG_MIME, JSON.stringify(payload));
+                              event.dataTransfer.effectAllowed = "move";
+                              setDragBlockId(item.id);
+                            }}
+                            onDragEnd={() => {
+                              setDragBlockId(null);
+                              setDropDayIso(null);
+                            }}
                           >
                             <span className="cal-agenda-time">{formatTimeRange(item.start, item.end)}</span>
                             <span

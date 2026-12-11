@@ -302,7 +302,7 @@ export const ru = {
   "calendar.trayAria": "Задачи для планирования",
   "calendar.trayFilterAll": "все",
   "calendar.trayFilterDay": "дня",
- "calendar.trayHint": "Перетащите задачу на шкалу — блок свяжется с задачей, но не станет новой задачей.",
+ "calendar.trayHint": "Перетащите задачу на календарь: в Неделе — на точное время, в Месяце и Повестке — на день. Блок свяжется с задачей, но не станет новой задачей.",
   "calendar.trayTitle": "Задачи",
   "calendar.view.agenda": "Повестка",
   "calendar.view.day": "День",

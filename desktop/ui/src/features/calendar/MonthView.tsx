@@ -2,13 +2,14 @@
  * Month View (§4.3): обзор месяца, загрузка дней и переход к Day View.
  */
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import type { CalendarConflict, CalendarEvent, TimeBlock } from "../../api/types";
 import { cx } from "../../design";
 
 import { workingMinutes, type CreateBlockInput } from "./model";
 import { isWorkday } from "./weekWindow";
+import { BLOCK_DRAG_MIME, type BlockDragPayload } from "./WeekView";
 import { TASK_DRAG_MIME, type TaskDragPayload } from "./TaskTray";
 import { MIN_BLOCK_MINUTES } from "./snap";
 import {
@@ -18,6 +19,7 @@ import {
   formatDuration,
   formatShortDate,
   isSameDay,
+  minutesOfDay,
   monthGridDays,
   monthRange,
   startOfDay,
@@ -32,6 +34,8 @@ export interface MonthViewProps {
   occurrences: TimeBlock[];
   conflictsForDay: (day: Date) => CalendarConflict[];
   onCreateBlock: (input: CreateBlockInput) => void;
+  /** Перенос запланированного блока на другой день (время суток сохраняется). */
+  onMoveOccurrence: (occurrence: TimeBlock, start: Date, end: Date) => void;
   onOpenDay: (day: Date) => void;
   /** Рабочая неделя (Пн–Пт): настройка действует и на месяц — лишних
    *  колонок с субботами/воскресеньями в сетке нет. */
@@ -48,10 +52,14 @@ export function MonthView({
   occurrences,
   conflictsForDay,
   onCreateBlock,
+  onMoveOccurrence,
   onOpenDay,
   workWeek,
 }: MonthViewProps) {
   const { t } = useLocale();
+  // Подсветка ячейки-приёмника и перетаскиваемого чипа.
+  const [dropDayKey, setDropDayKey] = useState<string | null>(null);
+  const [dragBlockId, setDragBlockId] = useState<string | null>(null);
   const days = useMemo(() => {
     const all = monthGridDays(anchor);
     return workWeek ? all.filter(isWorkday) : all;
@@ -61,14 +69,14 @@ export function MonthView({
   const month = useMemo(() => monthRange(anchor), [anchor]);
 
   const itemsByDay = useMemo(() => {
-    const map = new Map<string, { id: string; title: string; start: Date; end: Date; color: string }[]>();
+    const map = new Map<string, { id: string; title: string; start: Date; end: Date; color: string; isBlock: boolean }[]>();
     for (const day of days) map.set(dayKey(day), []);
-    const push = (id: string, title: string, start: Date, end: Date, color: string): void => {
+    const push = (id: string, title: string, start: Date, end: Date, color: string, isBlock: boolean): void => {
       for (const day of days) {
         const dayMs = startOfDay(day).getTime();
         const nextMs = addDays(day, 1).getTime();
         if (start.getTime() < nextMs && end.getTime() > dayMs) {
-          map.get(dayKey(day))?.push({ id, title, start, end, color });
+          map.get(dayKey(day))?.push({ id, title, start, end, color, isBlock });
         }
       }
     };
@@ -79,6 +87,7 @@ export function MonthView({
         new Date(event.start),
         new Date(event.end),
         sourceColor(event.calendar_id),
+        false,
       );
     }
     for (const block of occurrences) {
@@ -88,6 +97,7 @@ export function MonthView({
         new Date(block.start),
         new Date(block.end),
         block.focus ? "var(--color-accent)" : "var(--color-info)",
+        true,
       );
     }
     return map;
@@ -117,16 +127,47 @@ export function MonthView({
                 "cal-month-cell",
                 inMonth ? "" : "cal-month-cell--outside",
                 isSameDay(day, new Date()) ? "cal-month-cell--today" : "",
+                dropDayKey === key ? "cal-month-cell--drop" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
               onClick={() => onOpenDay(day)}
               onDragOver={(event) => {
                 event.preventDefault();
-                event.dataTransfer.dropEffect = "copy";
+                const movingBlock = event.dataTransfer.types.includes(BLOCK_DRAG_MIME);
+                event.dataTransfer.dropEffect = movingBlock ? "move" : "copy";
+                setDropDayKey(key);
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setDropDayKey((current) => (current === key ? null : current));
+                }
               }}
               onDrop={(event) => {
                 event.preventDefault();
+                setDropDayKey(null);
+
+                // Перенос существующего блока: день меняется, время суток
+                // и длительность сохраняются (в месяце нет часовой шкалы).
+                const blockRaw = event.dataTransfer.getData(BLOCK_DRAG_MIME);
+                if (blockRaw) {
+                  let payload: BlockDragPayload;
+                  try {
+                    payload = JSON.parse(blockRaw) as BlockDragPayload;
+                  } catch {
+                    return;
+                  }
+                  const occurrence = occurrences.find((block) => block.id === payload.id);
+                  if (!occurrence) return;
+                  const startMin = minutesOfDay(new Date(occurrence.start));
+                  const durationMinutes = Math.round(
+                    (new Date(occurrence.end).getTime() - new Date(occurrence.start).getTime()) / 60_000,
+                  );
+                  onMoveOccurrence(occurrence, dateAtMinutes(day, startMin), dateAtMinutes(day, startMin + durationMinutes));
+                  return;
+                }
+
+                // Новая задача из лотка: блок на этот день (9:00 по умолчанию).
                 const raw = event.dataTransfer.getData(TASK_DRAG_MIME);
                 if (!raw) return;
                 let payload: TaskDragPayload;
@@ -151,7 +192,30 @@ export function MonthView({
                 {formatDuration(busy)}
               </span>
               {items.slice(0, MAX_CHIPS).map((item) => (
-                <span key={item.id} className="cal-month-chip" style={{ borderLeftColor: item.color }}>
+                <span
+                  key={item.id}
+                  className={
+                    item.isBlock
+                      ? `cal-month-chip cal-month-chip--block${dragBlockId === item.id ? " cal-month-chip--dragging" : ""}`
+                      : "cal-month-chip"
+                  }
+                  style={{ borderLeftColor: item.color }}
+                  title={item.title}
+                  draggable={item.isBlock}
+                  onDragStart={(event) => {
+                    if (!item.isBlock) return;
+                    // В месяце нет часовой шкалы: время суток берётся из
+                    // вхождения при дропе, захват не нужен.
+                    const payload: BlockDragPayload = { id: item.id, grabOffsetMin: 0 };
+                    event.dataTransfer.setData(BLOCK_DRAG_MIME, JSON.stringify(payload));
+                    event.dataTransfer.effectAllowed = "move";
+                    setDragBlockId(item.id);
+                  }}
+                  onDragEnd={() => {
+                    setDragBlockId(null);
+                    setDropDayKey(null);
+                  }}
+                >
                   {item.title}
                 </span>
               ))}

@@ -1037,6 +1037,21 @@
   flex-shrink: 0;
 }
 
+/* Чип запланированного блока: точка захвата переноса между днями. */
+.cal-month-chip--block {
+  cursor: grab;
+}
+
+.cal-month-chip--dragging {
+  opacity: 0.45;
+}
+
+/* Ячейка-приёмник при перетаскивании (лоток задач и перенос блока). */
+.cal-month-cell--drop {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
 .cal-agenda-more:hover {
   color: var(--color-text);
 }
@@ -1117,6 +1132,17 @@
 .cal-agenda-item--block {
   border: 1px dashed var(--color-accent);
   background: transparent;
+  cursor: grab;
+}
+
+.cal-agenda-item--dragging {
+  opacity: 0.45;
+}
+
+/* День-приёмник при перетаскивании (лоток задач и перенос блока). */
+.cal-agenda-day--drop {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
 }
 
 .cal-agenda-time {

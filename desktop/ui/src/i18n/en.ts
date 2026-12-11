@@ -302,7 +302,7 @@ export const en = {
   "calendar.trayAria": "Tasks for planning",
   "calendar.trayFilterAll": "all",
   "calendar.trayFilterDay": "day",
- "calendar.trayHint": "Drag a task to the timeline — the block links to the task but does not become a new task.",
+ "calendar.trayHint": "Drag a task onto the calendar: to an exact time in Week, to a day in Month or Agenda. The block links to the task but does not become a new task.",
   "calendar.trayTitle": "Tasks",
   "calendar.view.agenda": "Agenda",
   "calendar.view.day": "Day",

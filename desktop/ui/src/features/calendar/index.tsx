@@ -347,6 +347,7 @@ export function CalendarScreen() {
               occurrences={occurrences}
               conflictsForDay={data.conflictsForDay}
               onCreateBlock={createBlock}
+              onMoveOccurrence={moveOccurrence}
               workWeek={workWeek}
               onOpenDay={(day) => {
                 setAnchor(day);
@@ -361,6 +362,8 @@ export function CalendarScreen() {
               occurrences={occurrences}
               conflicts={data.conflicts}
               conflictsForDay={data.conflictsForDay}
+              onCreateBlock={createBlock}
+              onMoveOccurrence={moveOccurrence}
               onOpenDay={(day) => {
                 setAnchor(day);
                 setView("day");
