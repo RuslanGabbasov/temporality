@@ -257,3 +257,8 @@
   color: #fff;
   font-size: var(--text-xs);
 }
+
+/* Удаление задачи — слева в футере модалки (§3.2). */
+.task-edit-modal__spacer {
+  flex: 1;
+}

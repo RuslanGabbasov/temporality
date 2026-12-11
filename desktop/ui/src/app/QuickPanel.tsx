@@ -4,7 +4,7 @@
  * переходы по разделам. Открывается по Cmd/Ctrl+K (command palette).
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import type { Goal, Project, Task } from "../api/types";
@@ -57,6 +57,8 @@ export function QuickPanel({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const lastCreate = useRef<{ title: string; at: number } | null>(null);
   const { locale, t } = useLocale();
 
   const parsed = useMemo(() => parseQuickTask(query), [query]);
@@ -75,7 +77,20 @@ export function QuickPanel({
 
   const createTask = async () => {
     const title = parsed.title.trim();
-    if (title.length === 0) return;
+    if (title.length === 0 || busy) return;
+    // Повторный Enter с тем же текстом — не плодим дубликаты (§3.2): без
+    // связи каждый повтор уходил в offline-очередь отдельной задачей.
+    const now = Date.now();
+    if (
+      lastCreate.current !== null &&
+      lastCreate.current.title === title &&
+      now - lastCreate.current.at < 10_000
+    ) {
+      setStatus(t("quick.duplicate"));
+      return;
+    }
+    lastCreate.current = { title, at: now };
+    setBusy(true);
     const cmd = buildCreateTaskCmd(parsed, project?.id);
     try {
       const task = await getDesktopClient().invoke<Task>("create_task", { cmd });
@@ -89,6 +104,8 @@ export function QuickPanel({
       setStatus(t("quick.created", { title: task.title }));
     } catch (err) {
       setStatus(err instanceof Error ? err.message : t("quick.createFailed"));
+    } finally {
+      setBusy(false);
     }
   };
 

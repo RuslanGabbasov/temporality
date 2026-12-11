@@ -37,6 +37,7 @@ export function QuickAdd({
   const [value, setValue] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const lastSubmit = useRef<{ title: string; at: number } | null>(null);
   const statusTimer = useRef<number | undefined>(undefined);
 
   const parsed = useMemo(() => parseQuickTask(value), [value]);
@@ -53,6 +54,17 @@ export function QuickAdd({
   const submit = async () => {
     const title = parsed.title.trim();
     if (title.length === 0 || busy) return;
+    // Повторный Enter с тем же текстом — не плодим дубликаты при потере связи.
+    const now = Date.now();
+    if (
+      lastSubmit.current !== null &&
+      lastSubmit.current.title === title &&
+      now - lastSubmit.current.at < 10_000
+    ) {
+      flash(t("quick.duplicate"));
+      return;
+    }
+    lastSubmit.current = { title, at: now };
 
     const id = tempId();
     const at = new Date().toISOString();

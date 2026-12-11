@@ -225,6 +225,20 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
     [client, editing, t],
   );
 
+  // Удаление задачи (§3.2): список обновляется сразу, сервер — источник
+  // истины; при сбое задача возвращается в список.
+  const deleteTask = useCallback(
+    (taskId: string) => {
+      const removed = dayState.tasks.find((task) => task.id === taskId);
+      dayDispatch({ type: "remove", taskId });
+      void client.invoke("delete_task", { task_id: taskId, taskId }).catch(() => {
+        if (removed !== undefined) dayDispatch({ type: "update", task: removed });
+        setActionStatus(t("myday.deleteFailed"));
+      });
+    },
+    [client, dayState.tasks, t],
+  );
+
   // Отмена делегирования: задача возвращается владельцу, статус — в планы.
   const undelegateTask = useCallback(
     (taskId: string) => {
@@ -663,6 +677,7 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
         users={users}
         onClose={() => setEditing(null)}
         onSave={saveTask}
+        onDelete={deleteTask}
         onDelegate={(taskId, agentId, instructions) => {
           const target = dayState.tasks.find((task) => task.id === taskId);
           if (target !== undefined) delegateTask(target, agentId, instructions);

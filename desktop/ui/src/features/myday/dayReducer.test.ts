@@ -94,4 +94,13 @@ describe("dayReducer", () => {
     expect(state.tasks[0].title).toBe("Новое имя");
     expect(state.tasks[0].priority).toBe("high");
   });
+
+  it("removes deleted tasks from the list", () => {
+    let state = dayReducer(initialDayState, {
+      type: "load",
+      tasks: [task({ id: "t1" }), task({ id: "t2" })],
+    });
+    state = dayReducer(state, { type: "remove", taskId: "t1" });
+    expect(state.tasks.map((t) => t.id)).toEqual(["t2"]);
+  });
 });

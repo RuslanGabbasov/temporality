@@ -15,6 +15,7 @@ import type {
   UpdateTaskCommand,
 } from "../../api/types";
 import { Badge, Button, Input, Modal, Select } from "../../design";
+import { ConfirmDialog } from "../../shared";
 import { useLocale } from "../../i18n";
 
 const STATUS_OPTIONS: Task["status"][] = [
@@ -80,6 +81,8 @@ export interface TaskEditModalProps {
    * серию, правило устанавливает/обновляет.
    */
   onSave: (cmd: UpdateTaskCommand | null, recurrence: RecurrenceRule | null | undefined) => void;
+  /** Удаление задачи (§3.2): вызывается после подтверждения. */
+  onDelete?: (taskId: string) => void;
   /** Делегирование агенту с ожидаемым результатом (§3.2). */
   onDelegate: (taskId: string, agentId: string, instructions: string) => void;
   /** Отмена делегирования: задача возвращается владельцу. */
@@ -92,10 +95,12 @@ export function TaskEditModal({
   users,
   onClose,
   onSave,
+  onDelete,
   onDelegate,
   onUndelegate,
 }: TaskEditModalProps) {
   const { t } = useLocale();
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState<Task["priority"]>("normal");
   const [status, setStatus] = useState<Task["status"]>("inbox");
@@ -156,12 +161,19 @@ export function TaskEditModal({
   };
 
   return (
+    <>
     <Modal
       open
       title={t("myday.editTask")}
       onClose={onClose}
       footer={
         <>
+          {onDelete !== undefined && (
+            <Button variant="danger" onClick={() => setDeleteOpen(true)}>
+              {t("myday.deleteTask")}
+            </Button>
+          )}
+          <span className="task-edit-modal__spacer" />
           <Button variant="secondary" onClick={onClose}>
             {t("common.cancel")}
           </Button>
@@ -305,5 +317,16 @@ export function TaskEditModal({
         </div>
       </div>
     </Modal>
+      <ConfirmDialog
+        open={deleteOpen}
+        title={t("myday.deleteTask")}
+        description={t("myday.deleteTaskConfirm")}
+        onConfirm={() => {
+          onDelete?.(task.id);
+          onClose();
+        }}
+        onClose={() => setDeleteOpen(false)}
+      />
+    </>
   );
 }
