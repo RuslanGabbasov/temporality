@@ -122,6 +122,17 @@ func matrixContinuationRunID(taskID, messageID string) string {
 	return taskID + "-run-" + stableConversationKey(messageID)
 }
 
+// runResolver exposes the lazy run materializer to the §11.3 task-detail
+// readers (get_task_details, GET …/tasks/{taskID}): the stored row alone
+// stays "started" forever, so a read must merge the live state. Nil-safe:
+// returns nil before the launcher is mounted.
+func (l *conversationTaskLauncher) runResolver() func(context.Context, string, string) (workspace.Run, error) {
+	if l == nil {
+		return nil
+	}
+	return l.resolveRun
+}
+
 // StartBackgroundTask runs the launch sequence of §6.2: validate the
 // initiating message → resolve the project → check policy and quota →
 // reserve Task + Run + ConversationTask ('starting') → ExecuteWorkflow with a

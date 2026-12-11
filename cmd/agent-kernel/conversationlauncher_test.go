@@ -236,7 +236,7 @@ func TestAssistantTaskControlToolsContract(t *testing.T) {
 	origin := workspace.ConversationMessage{ID: "msg-1", ConversationID: "conv-1", SenderType: "human", SenderID: "alice"}
 
 	// get_task_details: one task, its run and result — an explicit reference.
-	read := buildAssistantGetTaskDetailsTool(store, conversation)
+	read := buildAssistantGetTaskDetailsTool(store, conversation, nil)
 	require.Equal(t, "get_task_details", read.def.Name)
 	require.Equal(t, []string{"task_id"}, read.def.Parameters["required"])
 	result, err := read.run(context.Background(), map[string]any{"task_id": "task-a"})

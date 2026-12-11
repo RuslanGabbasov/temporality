@@ -67,13 +67,13 @@ var assistantToolLimits = directToolLimits{phase: assistantToolBudget, timeout: 
 // Personal tools ride without a project (scope = conversation owner); the
 // knowledge/workspace/task tools follow the bound project, and knowledge
 // without a project sweeps the owner's visible projects.
-func buildConversationAssistantTools(activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, projectID string, origin workspace.ConversationMessage, launcher backgroundTaskStarter) []directTool {
+func buildConversationAssistantTools(activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, projectID string, origin workspace.ConversationMessage, launcher backgroundTaskStarter, resolveRun func(context.Context, string, string) (workspace.Run, error)) []directTool {
 	if store == nil || conversation.OwnerID == "" {
 		return nil
 	}
 	tools := append(buildConversationMyDayTools(store, conversation),
 		buildAssistantStartBackgroundTaskTool(launcher, conversation, origin),
-		buildAssistantGetTaskDetailsTool(store, conversation),
+		buildAssistantGetTaskDetailsTool(store, conversation, resolveRun),
 		buildAssistantAmendBackgroundTaskTool(launcher, conversation, origin),
 		buildAssistantCancelBackgroundTaskTool(store, launcher, conversation),
 		buildAssistantCreateTaskTool(store, conversation),
@@ -210,7 +210,10 @@ func buildAssistantStartBackgroundTaskTool(starter backgroundTaskStarter, conver
 // conversation by explicit Task Reference (docs/conversational-runtime-
 // refactoring.md §7.2/§7.3, §9.2): the server resolves the reference inside
 // the conversation — there is no «the current task» default and no guessing.
-func buildAssistantGetTaskDetailsTool(store conversationTaskStore, conversation workspace.Conversation) directTool {
+// The run rides the same live-state merge the §11.3 API row uses: the stored
+// row alone stays "started" forever, and a finished run heals its link on the
+// read (buildConversationTaskDetail).
+func buildAssistantGetTaskDetailsTool(store conversationTaskStore, conversation workspace.Conversation, resolveRun func(context.Context, string, string) (workspace.Run, error)) directTool {
 	return directTool{
 		def: llm.ToolDef{
 			Name:        "get_task_details",
@@ -230,23 +233,11 @@ func buildAssistantGetTaskDetailsTool(store conversationTaskStore, conversation 
 			if err != nil {
 				return "", err
 			}
-			detail := conversationTaskDetail{
-				TaskID: task.ID, RunID: link.RunID, ProjectID: task.ProjectID,
-				OriginMessage: link.OriginMessageID, Title: task.Title,
-				Status: link.Status, CreatedAt: link.CreatedAt.Format(time.RFC3339),
-			}
-			if link.CompletedAt != nil {
-				detail.CompletedAt = link.CompletedAt.Format(time.RFC3339)
-			}
-			if run, runErr := store.GetRun(ctx, link.RunID); runErr == nil {
-				detail.RunStatus = run.Status
-				detail.Answer = run.Answer
-			}
-			encoded, _ := json.Marshal(detail)
+			encoded, _ := json.Marshal(buildConversationTaskDetail(ctx, store, nil, conversation, link, task, resolveRun))
 			return string(encoded), nil
 		},
 	}
-}
+	}
 
 // buildAssistantAmendBackgroundTaskTool passes a change to an already running
 // task (§7.4): a follow-up run on the SAME task through the launcher's

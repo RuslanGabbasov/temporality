@@ -1242,7 +1242,8 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 				break
 			}
 		}
-		turnTools = buildConversationAssistantTools(activities, store, conversation, projectID, origin, conversationLaunchRegistry.Load())
+		launcher := conversationLaunchRegistry.Load()
+		turnTools = buildConversationAssistantTools(activities, store, conversation, projectID, origin, launcher, launcher.runResolver())
 		// Локальные инструменты (§5 плана UX) — только когда у владельца
 		// есть узел исполнения: агенту незачем звать недоступное.
 		if store != nil {

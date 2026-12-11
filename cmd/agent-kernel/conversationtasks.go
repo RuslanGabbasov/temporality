@@ -12,8 +12,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/workspace"
@@ -70,13 +72,117 @@ func resolveConversationTask(ctx context.Context, store conversationTaskStore, c
 	return link, task, nil
 }
 
+// conversationDetailResolveBudget caps the live-state enrichment of one
+// task-detail read: the reader stays available even when Temporal drags — an
+// expired budget degrades to the stored row instead of failing the read.
+const conversationDetailResolveBudget = 6 * time.Second
+
+// conversationTaskStatusForRun maps a run's terminal status onto the
+// conversation link's terminal status (everything else counts as completed).
+func conversationTaskStatusForRun(runStatus string) string {
+	switch runStatus {
+	case "failed":
+		return "failed"
+	case "cancelled":
+		return "cancelled"
+	}
+	return "completed"
+}
+
+// buildConversationTaskDetail assembles the §11.3 row of one task: identity
+// from the link and the task, then the run merged with its live state. The
+// stored row alone stays "started" forever for conversation runs — exactly
+// why the details used to report a finished task with no answer and no way
+// to ask about it (инцидент 2026-12-11, bgtask-92755…).
+//
+// When the enriched run is terminal while the link is not, the read heals the
+// link: it lands the missing task_result delivery (idempotent — the same
+// recordConversationRunResult the outbox uses) and reports the settled
+// status; a non-terminal link over a MISSING run settles failed, the same
+// verdict the outbox delivery makes for a launch that died before its row.
+// resolveRun may be nil (narrow fakes, launcher not mounted yet) — the raw
+// stored row is used then, like before.
+func buildConversationTaskDetail(ctx context.Context, store conversationTaskStore, log *slog.Logger, conversation workspace.Conversation, link workspace.ConversationTask, task workspace.Task, resolveRun func(context.Context, string, string) (workspace.Run, error)) conversationTaskDetail {
+	detail := conversationTaskDetail{
+		TaskID: task.ID, RunID: link.RunID, ProjectID: task.ProjectID,
+		OriginMessage: link.OriginMessageID, Title: task.Title,
+		Status: link.Status, CreatedAt: link.CreatedAt.Format(time.RFC3339),
+	}
+	if link.CompletedAt != nil {
+		detail.CompletedAt = link.CompletedAt.Format(time.RFC3339)
+	}
+	resultStore, canHeal := any(store).(conversationRunResultStore)
+	if link.RunID == "" {
+		return detail
+	}
+	run, haveRun, runErr := readConversationTaskRun(ctx, store, resolveRun, link)
+	if haveRun {
+		detail.RunStatus, detail.Answer = run.Status, run.Answer
+		if canHeal && !liveRunStatus(run.Status) && !workspace.CanContinueMatrixTask(link.Status) {
+			// The delivery promise may be missing entirely (runs launched
+			// before the launcher enqueued run_answer events) or lost — the
+			// read completes the delivery instead of reporting a finished
+			// task as forever-active.
+			recordConversationRunResult(ctx, resultStore, log, runAnswerPayload{
+				RunID: link.RunID, Project: link.ProjectID, Channel: workspaceConversationChannel,
+				Address: conversation.ID, ConversationID: conversation.ID,
+			}, run)
+			detail.Status = conversationTaskStatusForRun(run.Status)
+		}
+		return detail
+	}
+	// No run row at all: either the launch died between the reservation and
+	// the run write, or the store itself failed — only the former settles.
+	if canHeal && errors.Is(runErr, workspace.ErrNotFound) && !workspace.CanContinueMatrixTask(link.Status) {
+		if err := resultStore.LinkConversationTask(ctx, conversation.ID, link.OriginMessageID, link.TaskID, link.RunID, link.ProjectID, "failed"); err != nil {
+			if log != nil {
+				log.Warn("conversation task detail settle", "run", link.RunID, "error", err)
+			}
+		} else {
+			detail.Status = "failed"
+		}
+		return detail
+	}
+	if runErr != nil && !errors.Is(runErr, workspace.ErrNotFound) && log != nil {
+		log.Warn("conversation task detail resolve", "run", link.RunID, "error", runErr)
+	}
+	return detail
+}
+
+// readConversationTaskRun merges the stored run row with its live state via
+// resolveRun when one is available. Transient resolver trouble degrades to
+// whatever the resolver returned alongside the error (resolveRunState hands
+// back the stored row) or to the raw row — the read never fails because the
+// enrichment could not happen.
+func readConversationTaskRun(ctx context.Context, store conversationTaskStore, resolveRun func(context.Context, string, string) (workspace.Run, error), link workspace.ConversationTask) (workspace.Run, bool, error) {
+	if resolveRun != nil {
+		resolveCtx, cancel := context.WithTimeout(ctx, conversationDetailResolveBudget)
+		run, err := resolveRun(resolveCtx, link.ProjectID, link.RunID)
+		cancel()
+		switch {
+		case err == nil:
+			return run, true, nil
+		case errors.Is(err, workspace.ErrNotFound):
+			return workspace.Run{}, false, err
+		case run.ID != "":
+			return run, true, err
+		}
+	}
+	stored, err := store.GetRun(ctx, link.RunID)
+	if err != nil {
+		return workspace.Run{}, false, err
+	}
+	return stored, true, nil
+}
+
 // RegisterConversationTaskRoutes exposes task control inside a conversation
 // (§11.3/§11.4): GET the task detail, POST an amendment (a follow-up run on
 // the SAME task), POST a cancellation (the task's active runs through the
 // existing run service). Owner-or-admin only, like the rest of the surface.
 // The launcher comes from the registry at REQUEST time — main registers the
-// routes before the launcher is constructed.
-func RegisterConversationTaskRoutes(mux *http.ServeMux, gate *controlplane.Gate, store conversationTaskStore) {
+// routes before the launcher is constructed, and the detail read needs the
+// launcher's run resolver to report the live state, not a stale row.
+func RegisterConversationTaskRoutes(mux *http.ServeMux, gate *controlplane.Gate, store conversationTaskStore, log *slog.Logger) {
 	canAccess := func(w http.ResponseWriter, r *http.Request, conversationID string) (workspace.Conversation, bool) {
 		if !gate.Allow(w, r, controlplane.RoleWriter) {
 			return workspace.Conversation{}, false
@@ -111,19 +217,11 @@ func RegisterConversationTaskRoutes(mux *http.ServeMux, gate *controlplane.Gate,
 			writeSandboxLikeError(w, err)
 			return
 		}
-		detail := conversationTaskDetail{
-			TaskID: task.ID, RunID: link.RunID, ProjectID: task.ProjectID,
-			OriginMessage: link.OriginMessageID, Title: task.Title,
-			Status: link.Status, CreatedAt: link.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		var resolveRun func(context.Context, string, string) (workspace.Run, error)
+		if launcher := conversationLaunchRegistry.Load(); launcher != nil {
+			resolveRun = launcher.resolveRun
 		}
-		if link.CompletedAt != nil {
-			detail.CompletedAt = link.CompletedAt.Format("2006-01-02T15:04:05Z07:00")
-		}
-		if run, rerr := store.GetRun(r.Context(), link.RunID); rerr == nil {
-			detail.RunStatus = run.Status
-			detail.Answer = run.Answer
-		}
-		writeJSON(w, 200, detail)
+		writeJSON(w, 200, buildConversationTaskDetail(r.Context(), store, log, conversation, link, task, resolveRun))
 	})
 
 	// Amendment (§7.4): a change to an already executing task is a follow-up

@@ -333,6 +333,23 @@ func (s *memoryConversationStore) ListConversationInteractions(context.Context, 
 	return nil, nil
 }
 
+func (s *memoryConversationStore) FindConversationTaskByRunID(_ context.Context, runID string) (workspace.ConversationTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, links := range s.tasks {
+		for _, link := range links {
+			if link.RunID == runID {
+				return link, nil
+			}
+		}
+	}
+	return workspace.ConversationTask{}, workspace.ErrNotFound
+}
+
+func (s *memoryConversationStore) AttachConversationLead(context.Context, string, string, string) error {
+	return nil
+}
+
 func newConversationServer(t *testing.T, store *memoryConversationStore, runner conversationTurnRunner) *httptest.Server {
 	t.Helper()
 	gate, err := controlplane.NewGate("writer:alice:writer:*;other:bob:writer:*")

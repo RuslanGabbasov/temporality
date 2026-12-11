@@ -3419,8 +3419,9 @@ func main() {
 	RegisterChatRoutes(mux, gate, ws)
 	// Conversation task management (docs/conversational-runtime-refactoring.md
 	// §11.3/§11.4): task detail, amendment and cancellation inside one
-	// conversation — Task References over multi-task talks.
-	RegisterConversationTaskRoutes(mux, gate, ws)
+	// conversation — Task References over multi-task talks. The detail read
+	// picks up the launcher's run resolver from the registry at request time.
+	RegisterConversationTaskRoutes(mux, gate, ws, log)
 	// Router shadow dashboard (docs/conversational-runtime.md §23): the
 	// admin-readable agreement surface of the intake→runtime migration.
 	RegisterRouterShadowRoutes(mux, gate, ws)

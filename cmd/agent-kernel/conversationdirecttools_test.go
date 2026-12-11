@@ -236,7 +236,7 @@ func TestAssistantLimitsFinishLookupThenWrite(t *testing.T) {
 }
 
 func TestAssistantToolPromptLineCompletesInTurn(t *testing.T) {
-	tools := buildConversationAssistantTools(nil, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "", workspace.ConversationMessage{}, nil)
+	tools := buildConversationAssistantTools(nil, &workspace.Store{}, workspace.Conversation{ID: "c1", OwnerID: "u1"}, "", workspace.ConversationMessage{}, nil, nil)
 	line := assistantToolPromptLine(tools)
 	require.Contains(t, line, "create_task")
 	require.Contains(t, line, "IN THIS TURN", "the line must counter the halfway stop: «бронь — следующим ходом»")

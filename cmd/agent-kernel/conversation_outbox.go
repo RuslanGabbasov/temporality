@@ -90,6 +90,19 @@ type noticeConversationStore interface {
 	LinkConversationTask(context.Context, string, string, string, string, string, string) error
 }
 
+// conversationRunResultStore is the narrow surface that lands a finished run
+// inside its conversation (recordConversationRunResult): settle the task link
+// and append the idempotent task_result message. The production
+// *workspace.Store satisfies it wholesale — and so do the §11.3 task-detail
+// readers, which use the same surface to self-heal a link stuck non-terminal
+// over a finished run.
+type conversationRunResultStore interface {
+	AttachConversationLead(context.Context, string, string, string) error
+	FindConversationTaskByRunID(context.Context, string) (workspace.ConversationTask, error)
+	LinkConversationTask(context.Context, string, string, string, string, string, string) error
+	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
+}
+
 // outboxStore is the delivery loop's persistence surface.
 type outboxStore interface {
 	ClaimDueConversationOutboxEvents(ctx context.Context, limit int, lease time.Duration) ([]workspace.ConversationOutboxEvent, error)
@@ -698,7 +711,7 @@ func (l *channelInboundLoop) recordConversationRunResult(ctx context.Context, pa
 	recordConversationRunResult(ctx, store, l.log, payload, run)
 }
 
-func recordConversationRunResult(ctx context.Context, store conversationTurnStore, log *slog.Logger, payload runAnswerPayload, run workspace.Run) {
+func recordConversationRunResult(ctx context.Context, store conversationRunResultStore, log *slog.Logger, payload runAnswerPayload, run workspace.Run) {
 	conversation := workspace.Conversation{}
 	if resolver, canResolve := any(store).(conversationIngressStore); canResolve {
 		if resolved, err := resolver.ResolveConversationSource(ctx, "", payload.Channel, payload.Address); err == nil {
@@ -721,13 +734,7 @@ func recordConversationRunResult(ctx context.Context, store conversationTurnStor
 	}
 	task, err := store.FindConversationTaskByRunID(ctx, payload.RunID)
 	if err == nil {
-		status := "completed"
-		switch run.Status {
-		case "failed":
-			status = "failed"
-		case "cancelled":
-			status = "cancelled"
-		}
+		status := conversationTaskStatusForRun(run.Status)
 		if task.Status != status {
 			if err := store.LinkConversationTask(ctx, conversation.ID, task.OriginMessageID, task.TaskID, task.RunID, task.ProjectID, status); err != nil {
 				log.Warn("conversation task settle", "conversation", conversation.ID, "run", payload.RunID, "error", err)
