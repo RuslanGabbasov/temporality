@@ -5,9 +5,10 @@
  * Временной блок — выделение времени под существующее обязательство, а не задача
  * (§4.4): `task_id` опционален, задача при создании блока не создаётся.
  *
- * Блоки, созданные в UI, живут в сессии (команда list_time_blocks в протоколе
- * отсутствует). Синхронизация с Core — `create_time_block` / `move_time_block`;
- * при сбое команды блок остаётся локальным черновиком (`unsyncedIds`).
+ * Блоки переживают перезапуск: снимок сервера приходит через `list_time_blocks`
+ * (без дня — все), поверх него живёт сессия UI с оптимистичными черновиками.
+ * Синхронизация с Core — `create_time_block` / `move_time_block`; при сбое
+ * команды блок остаётся локальным черновиком (`unsyncedIds`).
  */
 
 import { getDesktopClient } from "../../api/client";
@@ -88,6 +89,18 @@ export interface BlockMutationResult {
   block: TimeBlock;
   /** `false` — команда Core не прошла, блок остался локальным черновиком. */
   synced: boolean;
+}
+
+/**
+ * Слияние блоков сервера и сессии UI по id. Сессионная запись приоритетнее:
+ * она отражает свежие оптимистичные изменения (создание, перенос), а снимок
+ * сервера догоняет их через WS/перезагрузку.
+ */
+export function mergeBlocks(serverBlocks: TimeBlock[], sessionBlocks: TimeBlock[]): TimeBlock[] {
+  const merged = new Map<string, TimeBlock>();
+  for (const block of serverBlocks) merged.set(block.id, block);
+  for (const block of sessionBlocks) merged.set(block.id, block);
+  return [...merged.values()];
 }
 
 /**
@@ -173,16 +186,18 @@ export interface CalendarSnapshot {
   tasks: Task[];
   apiConflicts: CalendarConflict[];
   apiSuggestions: PlanningSuggestion[];
+  /** Блоки из Core (снимок сервера + Rust-сессия) — переживают перезапуск. */
+  serverBlocks: TimeBlock[];
 }
 
 function dayIso(day: Date): string {
   return toIso(day);
 }
 
-/** Данные видимого диапазона: события, задачи, конфликты и предложения на день. */
+/** Данные видимого диапазона: события, задачи, конфликты, предложения и блоки. */
 export async function loadCalendarData(range: { from: Date; to: Date }, day: Date): Promise<CalendarSnapshot> {
   const client = getDesktopClient();
-  const [events, tasks, apiConflicts, apiSuggestions] = await Promise.all([
+  const [events, tasks, apiConflicts, apiSuggestions, serverBlocks] = await Promise.all([
     client.invoke<CalendarEvent[]>("list_calendar_events", {
       from: toIso(range.from),
       to: toIso(range.to),
@@ -190,8 +205,9 @@ export async function loadCalendarData(range: { from: Date; to: Date }, day: Dat
     client.invoke<Task[]>("list_tasks"),
     client.invoke<CalendarConflict[]>("list_calendar_conflicts", { day: dayIso(day) }),
     client.invoke<PlanningSuggestion[]>("list_planning_suggestions", { day: dayIso(day) }),
+    client.invoke<TimeBlock[]>("list_time_blocks"),
   ]);
-  return { events, tasks, apiConflicts, apiSuggestions };
+  return { events, tasks, apiConflicts, apiSuggestions, serverBlocks };
 }
 
 /** Вспомогательное: создание блока под задачу (drag&drop задачи на шкалу). */

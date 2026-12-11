@@ -18,9 +18,11 @@ import type { CreateBlockInput, CalendarViewId } from "./model";
 import { expandBlock } from "./recurrence";
 import {
   type BlockMutationResult,
+  type CalendarSnapshot,
   createTimeBlock,
   getCalendarSession,
   loadCalendarData,
+  mergeBlocks,
   moveTimeBlock,
   subscribeCalendarSession,
 } from "./store";
@@ -40,6 +42,8 @@ export interface CalendarData {
   suggestions: PlanningSuggestion[];
   /** Конфликты произвольного дня диапазона (для Week/Month/Agenda). */
   conflictsForDay(day: Date): CalendarConflict[];
+  /** Задачи, уже запланированные блоками (скрываются из лотка). */
+  scheduledTaskIds: ReadonlySet<string>;
   loading: boolean;
   error: string | null;
   refresh: () => void;
@@ -50,12 +54,13 @@ export interface CalendarData {
 
 export function useCalendarData(view: CalendarViewId, anchor: Date): CalendarData {
   const range = useMemo(() => viewRange(view, anchor), [view, anchor]);
-  const [snapshot, setSnapshot] = useState<{
-    events: CalendarEvent[];
-    tasks: Task[];
-    apiConflicts: CalendarConflict[];
-    apiSuggestions: PlanningSuggestion[];
-  }>({ events: [], tasks: [], apiConflicts: [], apiSuggestions: [] });
+  const [snapshot, setSnapshot] = useState<CalendarSnapshot>({
+    events: [],
+    tasks: [],
+    apiConflicts: [],
+    apiSuggestions: [],
+    serverBlocks: [],
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -89,15 +94,30 @@ export function useCalendarData(view: CalendarViewId, anchor: Date): CalendarDat
   const session = useSyncExternalStore(subscribeCalendarSession, getCalendarSession);
   const unsynced = useMemo(() => new Set(session.unsyncedIds), [session.unsyncedIds]);
 
+  // Серверные блоки + сессионная обёртка: блоки сервера переживают перезапуск,
+  // сессия поверх — оптимистичные изменения до подтверждения снимка.
+  const allBlocks = useMemo(
+    () => mergeBlocks(snapshot.serverBlocks, session.blocks),
+    [snapshot.serverBlocks, session.blocks],
+  );
+
+  const scheduledTaskIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const block of allBlocks) {
+      if (block.task_id) ids.add(block.task_id);
+    }
+    return ids;
+  }, [allBlocks]);
+
   const blocks = useMemo(() => {
     const fromMs = range.from.getTime();
     const toMs = range.to.getTime();
-    return session.blocks.filter((block) => {
+    return allBlocks.filter((block) => {
       const start = new Date(block.start).getTime();
       const end = new Date(block.end).getTime();
       return start < toMs && end > fromMs;
     });
-  }, [session.blocks, rangeKey]);
+  }, [allBlocks, rangeKey]);
 
   const occurrences = useMemo(
     () => blocks.flatMap((block) => expandBlock(block, range.from, range.to)),
@@ -191,6 +211,7 @@ export function useCalendarData(view: CalendarViewId, anchor: Date): CalendarDat
     conflicts,
     suggestions,
     conflictsForDay,
+    scheduledTaskIds,
     loading,
     error,
     refresh,

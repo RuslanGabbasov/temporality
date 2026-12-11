@@ -13,6 +13,7 @@ import {
   loadCalendarData,
   makeLocalBlock,
   markSuggestionApplied,
+  mergeBlocks,
   moveTimeBlock,
   recurrenceFor,
   resetCalendarSession,
@@ -57,6 +58,8 @@ class FakeCalendarClient implements DesktopClient {
       case "list_calendar_conflicts":
       case "list_planning_suggestions":
         return [] as T;
+      case "list_time_blocks":
+        return [...this.blocks.values()] as T;
       case "list_tasks":
         return [] as T;
       default:
@@ -212,5 +215,52 @@ describe("store: временные блоки", () => {
     expect(snapshot.tasks.length).toBeGreaterThan(0);
     expect(Array.isArray(snapshot.apiConflicts)).toBe(true);
     expect(Array.isArray(snapshot.apiSuggestions)).toBe(true);
+  });
+
+  it("loadCalendarData возвращает серверные блоки через list_time_blocks", async () => {
+    const client = new FakeCalendarClient();
+    client.blocks.set("tb-srv", {
+      id: "tb-srv",
+      title: "Серверный блок",
+      start: new Date(2026, 0, 5, 9, 0).toISOString(),
+      end: new Date(2026, 0, 5, 10, 0).toISOString(),
+      focus: false,
+    });
+    setDesktopClient(client);
+
+    const snapshot = await loadCalendarData(
+      { from: new Date(2000, 0, 1), to: new Date(2100, 0, 1) },
+      day,
+    );
+    expect(snapshot.serverBlocks.map((block) => block.id)).toEqual(["tb-srv"]);
+  });
+
+  it("mergeBlocks: сессия приоритетнее сервера по id, сервер добавляет недостающие", () => {
+    const serverBlock: TimeBlock = {
+      id: "tb-1",
+      title: "Старая позиция",
+      start: new Date(2026, 0, 5, 10, 0).toISOString(),
+      end: new Date(2026, 0, 5, 11, 0).toISOString(),
+      focus: false,
+    };
+    const sessionBlock: TimeBlock = {
+      id: "tb-1",
+      title: "Перенесён",
+      start: new Date(2026, 0, 5, 14, 0).toISOString(),
+      end: new Date(2026, 0, 5, 15, 0).toISOString(),
+      focus: false,
+    };
+    const draft: TimeBlock = {
+      id: "tb-local-1",
+      title: "Черновик",
+      start: new Date(2026, 0, 5, 16, 0).toISOString(),
+      end: new Date(2026, 0, 5, 17, 0).toISOString(),
+      focus: false,
+    };
+
+    const merged = mergeBlocks([serverBlock], [sessionBlock, draft]);
+    expect(merged.map((block) => block.id)).toEqual(["tb-1", "tb-local-1"]);
+    expect(merged[0]!.start).toBe(sessionBlock.start);
+    expect(merged[0]!.title).toBe("Перенесён");
   });
 });

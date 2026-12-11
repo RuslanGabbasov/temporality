@@ -888,6 +888,19 @@
   border-color: var(--color-accent);
 }
 
+/* Призрак посадки: куда встанет блок при дропе (Week и Day). */
+.cal-drop-ghost {
+  position: absolute;
+  left: 2%;
+  width: 96%;
+  box-sizing: border-box;
+  border-radius: 3px;
+  border: 1px dashed var(--color-accent);
+  background: var(--color-accent-soft);
+  opacity: 0.75;
+  pointer-events: none;
+}
+
 .cal-week-bar {
   position: absolute;
   box-sizing: border-box;

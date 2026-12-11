@@ -10,8 +10,8 @@ import { layoutItems, columnLeft, columnWidth, type LayoutSpan } from "./layout"
 import type { CreateBlockInput } from "./model";
 import { workingMinutes } from "./model";
 import { fitWindow, isWorkday, type DayWindow } from "./weekWindow";
-import { TASK_DRAG_MIME, type TaskDragPayload } from "./TaskTray";
-import { blockDropPlacement } from "./snap";
+import { TASK_DRAG_MIME, draggingTaskDuration, type TaskDragPayload } from "./TaskTray";
+import { DEFAULT_BLOCK_MINUTES, blockDropPlacement } from "./snap";
 import {
   dateAtMinutes,
   formatDayTitle,
@@ -55,6 +55,20 @@ interface BlockDragPayload {
 
 export type { BlockDragPayload };
 
+/** Данные перетаскиваемого бара: dataTransfer в dragover нечитаем, держим в состоянии. */
+interface BlockDragInfo {
+  id: string;
+  grabOffsetMin: number;
+  durationMinutes: number;
+}
+
+/** Призрак посадки: куда встанет блок при дропе в колонку (минуты от полуночи). */
+interface DropGhost {
+  dayIso: string;
+  startMin: number;
+  endMin: number;
+}
+
 interface DayColumn {
   day: Date;
   spans: (LayoutSpan & { id: string; title: string; color: string; isBlock: boolean; focus: boolean })[];
@@ -71,9 +85,10 @@ export function WeekView({
   workWeek = true,
 }: WeekViewProps) {
   const { t } = useLocale();
-  // Подсветка колонки-приёмника и перетаскиваемого бара.
+  // Подсветка колонки-приёмника, призрак посадки и перетаскиваемый бар.
   const [dropDayIso, setDropDayIso] = useState<string | null>(null);
-  const [dragBlockId, setDragBlockId] = useState<string | null>(null);
+  const [dragInfo, setDragInfo] = useState<BlockDragInfo | null>(null);
+  const [ghost, setGhost] = useState<DropGhost | null>(null);
   const { from } = useMemo(() => weekRange(anchor), [anchor]);
   const days = useMemo(() => {
     const week = Array.from({ length: 7 }, (_, index) => addDaysIndex(from, index));
@@ -197,17 +212,33 @@ export function WeekView({
                 const movingBlock = event.dataTransfer.types.includes(BLOCK_DRAG_MIME);
                 event.dataTransfer.dropEffect = movingBlock ? "move" : "copy";
                 setDropDayIso(dayIso);
+
+                // Призрак посадки: читать dataTransfer в dragover нельзя, поэтому
+                // длительность и захват берём из состояния (блок) или лотка (задача).
+                const rect = event.currentTarget.getBoundingClientRect();
+                const rawStart = dayWindow.startMinutes + (event.clientY - rect.top) / PX_PER_MIN;
+                let placement: { startMin: number; endMin: number } | null = null;
+                if (movingBlock && dragInfo) {
+                  placement = blockDropPlacement(rawStart - dragInfo.grabOffsetMin, dragInfo.durationMinutes);
+                } else if (event.dataTransfer.types.includes(TASK_DRAG_MIME)) {
+                  placement = blockDropPlacement(rawStart, draggingTaskDuration() ?? DEFAULT_BLOCK_MINUTES);
+                } else if (ghost?.dayIso === dayIso) {
+                  setGhost(null);
+                }
+                if (placement) setGhost({ dayIso, startMin: placement.startMin, endMin: placement.endMin });
               }}
               onDragLeave={(event) => {
                 // leave всплывает и от детей (баров) — чистим только при
                 // уходе за пределы колонки.
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
                   setDropDayIso((current) => (current === dayIso ? null : current));
+                  setGhost((current) => (current?.dayIso === dayIso ? null : current));
                 }
               }}
               onDrop={(event) => {
                 event.preventDefault();
                 setDropDayIso(null);
+                setGhost(null);
                 const rect = event.currentTarget.getBoundingClientRect();
 
                 // Перенос существующего блока: тот же день/время, где бросили.
@@ -250,12 +281,22 @@ export function WeekView({
                 });
               }}
             >
+              {ghost && ghost.dayIso === dayIso && (
+                <div
+                  className="cal-drop-ghost"
+                  style={{
+                    top: (ghost.startMin - dayWindow.startMinutes) * PX_PER_MIN,
+                    height: Math.max(10, (ghost.endMin - ghost.startMin) * PX_PER_MIN),
+                  }}
+                  aria-hidden="true"
+                />
+              )}
               {placed.map(({ item: span, column, columns: total }) => (
                 <div
                   key={span.id}
                   className={
                     span.isBlock
-                      ? `cal-week-bar cal-week-bar--block${dragBlockId === span.id ? " cal-week-bar--dragging" : ""}`
+                      ? `cal-week-bar cal-week-bar--block${dragInfo?.id === span.id ? " cal-week-bar--dragging" : ""}`
                       : "cal-week-bar"
                   }
                   style={{
@@ -279,11 +320,12 @@ export function WeekView({
                     const payload: BlockDragPayload = { id: span.id, grabOffsetMin: Math.round(grabOffsetMin) };
                     event.dataTransfer.setData(BLOCK_DRAG_MIME, JSON.stringify(payload));
                     event.dataTransfer.effectAllowed = "move";
-                    setDragBlockId(span.id);
+                    setDragInfo({ id: span.id, grabOffsetMin: payload.grabOffsetMin, durationMinutes });
                   }}
                   onDragEnd={() => {
-                    setDragBlockId(null);
+                    setDragInfo(null);
                     setDropDayIso(null);
+                    setGhost(null);
                   }}
                 >
                   {span.focus && <span title={t("calendar.sugg.focusTime")}>★ </span>}

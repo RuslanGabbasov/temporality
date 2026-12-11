@@ -26,10 +26,12 @@ import { computeAttendeeBusy, computeFreeGaps, dayAttendees } from "./freebusy";
 import { layoutItems, columnLeft, columnWidth, type LayoutSpan } from "./layout";
 import type { CreateBlockInput, TimedItem } from "./model";
 import { baseBlockId, recurrenceFor } from "./store";
-import { TASK_DRAG_MIME, type TaskDragPayload } from "./TaskTray";
+import { TASK_DRAG_MIME, draggingTaskDuration, type TaskDragPayload } from "./TaskTray";
 import {
+  DEFAULT_BLOCK_MINUTES,
   MIN_BLOCK_MINUTES,
   type SnapStep,
+  blockDropPlacement,
   deltaToMinutes,
   snapMinutes,
   snapDuration,
@@ -117,6 +119,8 @@ export function DayView({
   const [drag, setDrag] = useState<DragState | null>(null);
   const [cursorMin, setCursorMin] = useState(() => Math.round(minutesOfDay(new Date()) / 30) * 30);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // Призрак посадки задачи из лотка (минуты от полуночи).
+  const [dropGhost, setDropGhost] = useState<{ startMin: number; endMin: number } | null>(null);
   // Вторичные данные (занятость участников) — по требованию.
   const [showDetails, setShowDetails] = useState(false);
 
@@ -322,6 +326,7 @@ export function DayView({
 
   const handleDrop = (event: DragEvent<HTMLDivElement>): void => {
     event.preventDefault();
+    setDropGhost(null);
     const raw = event.dataTransfer.getData(TASK_DRAG_MIME);
     if (!raw) return;
     let payload: TaskDragPayload;
@@ -330,12 +335,12 @@ export function DayView({
     } catch {
       return;
     }
-    const startMin = snapMinutes(minuteFromEvent(event.clientY), snap);
-    const endMin = startMin + Math.max(MIN_BLOCK_MINUTES, payload.durationMinutes);
+    // Та же математика, что и у призрака в onDragOver — куда призрак, туда и блок.
+    const { startMin, endMin } = blockDropPlacement(minuteFromEvent(event.clientY), payload.durationMinutes, snap);
     onCreateBlock({
       title: payload.title,
       start: dateAtMinutes(day, startMin),
-      end: dateAtMinutes(day, Math.min(24 * 60, endMin)),
+      end: dateAtMinutes(day, endMin),
       taskId: payload.taskId,
     });
   };
@@ -434,6 +439,22 @@ export function DayView({
           onDragOver={(event) => {
             event.preventDefault();
             event.dataTransfer.dropEffect = "copy";
+            // Призрак виден только для задач лотка: перенос блоков в Day View
+            // идёт мышью (pointer events), мимо HTML5 dragover.
+            if (!event.dataTransfer.types.includes(TASK_DRAG_MIME)) {
+              setDropGhost((current) => (current === null ? current : null));
+              return;
+            }
+            const { startMin, endMin } = blockDropPlacement(
+              minuteFromEvent(event.clientY),
+              draggingTaskDuration() ?? DEFAULT_BLOCK_MINUTES,
+              snap,
+            );
+            setDropGhost({ startMin, endMin });
+          }}
+          onDragLeave={(event) => {
+            // leave всплывает от детей сетки — чистим только при уходе за её пределы.
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropGhost(null);
           }}
           onDrop={handleDrop}
         >
@@ -469,6 +490,17 @@ export function DayView({
             style={{ top: cursorMin * PX_PER_MIN, height: 30 * PX_PER_MIN }}
             aria-hidden="true"
           />
+
+          {dropGhost && (
+            <div
+              className="cal-drop-ghost"
+              style={{
+                top: dropGhost.startMin * PX_PER_MIN,
+                height: Math.max(14, (dropGhost.endMin - dropGhost.startMin) * PX_PER_MIN),
+              }}
+              aria-hidden="true"
+            />
+          )}
 
           {placed.map(({ item: span, column, columns }) => {
             const active = drag?.id === span.item.id ? drag : null;

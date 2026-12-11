@@ -9,6 +9,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TimeBlock } from "../../api/types";
+import type { CreateBlockInput } from "./model";
+import { TASK_DRAG_MIME, setDraggingTaskDuration } from "./TaskTray";
 import { WeekView, BLOCK_DRAG_MIME, type BlockDragPayload } from "./WeekView";
 import { fitWindow } from "./weekWindow";
 
@@ -139,5 +141,62 @@ describe("WeekView: перенос запланированного блока",
     act(() => fire(monday, "drop", fakeDataTransfer()));
     expect(onMove).not.toHaveBeenCalled();
     expect(onCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("WeekView: призрак посадки", () => {
+  it("dragover с блоком показывает призрак на месте посадки; dragleave и drop прячут", async () => {
+    const { onMove } = await renderWeek([makeBlock()]);
+
+    const bar = container.querySelector<HTMLElement>(".cal-week-bar--block")!;
+    const transfer = fakeDataTransfer();
+    act(() => fire(bar, "dragstart", transfer));
+
+    const wednesday = columnOfDay(WEDNESDAY);
+    act(() => fire(wednesday, "dragover", transfer));
+    const ghost = container.querySelector<HTMLElement>(".cal-drop-ghost");
+    expect(ghost).not.toBeNull();
+    // Дроп у верха колонки: призрак в начале окна дня, высота 30 минут
+    // (30 мин × 40px/ч ÷ 60 = 20px).
+    expect(ghost!.style.top).toBe("0px");
+    expect(ghost!.style.height).toBe("20px");
+
+    act(() => fire(wednesday, "dragleave", transfer));
+    expect(container.querySelector(".cal-drop-ghost")).toBeNull();
+
+    act(() => fire(wednesday, "dragover", transfer));
+    act(() => fire(wednesday, "drop", transfer));
+    expect(onMove).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".cal-drop-ghost")).toBeNull();
+  });
+
+  it("перенос задачи из лотка: призрак учитывает длительность задачи", async () => {
+    const { onCreate } = await renderWeek([]);
+    setDraggingTaskDuration(45);
+
+    const monday = columnOfDay(MONDAY);
+    const transfer = fakeDataTransfer();
+    transfer.setData(TASK_DRAG_MIME, JSON.stringify({ taskId: "t1", title: "Задача", durationMinutes: 45 }));
+    act(() => fire(monday, "dragover", transfer));
+    const ghost = container.querySelector<HTMLElement>(".cal-drop-ghost");
+    expect(ghost).not.toBeNull();
+    // 45 мин × 40px/ч ÷ 60 = 30px.
+    expect(ghost!.style.height).toBe("30px");
+
+    act(() => fire(monday, "drop", transfer));
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    const [input] = onCreate.mock.calls[0] as unknown as [CreateBlockInput];
+    const windowStart = fitWindow(undefined, undefined).startMinutes;
+    expect(input.start).toEqual(new Date(2026, 11, 7, Math.floor(windowStart / 60), windowStart % 60));
+    expect(input.end.getTime() - input.start.getTime()).toBe(45 * 60_000);
+  });
+
+  it("dragover постороннего содержимого призрака не создаёт", async () => {
+    await renderWeek([]);
+    const monday = columnOfDay(MONDAY);
+    act(() => fire(monday, "dragover", fakeDataTransfer()));
+    expect(container.querySelector(".cal-drop-ghost")).toBeNull();
+    // Подсветка колонки при этом остаётся.
+    expect(monday.classList.contains("cal-week-col--drop")).toBe(true);
   });
 });

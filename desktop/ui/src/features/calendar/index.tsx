@@ -380,6 +380,7 @@ export function CalendarScreen() {
             durationMinutes={trayDuration}
             onDurationChange={setTrayDuration}
             onPlanTask={planTask}
+            scheduledTaskIds={data.scheduledTaskIds}
             focusTaskId={focusTaskId}
           />
           <SuggestionPanel

@@ -19,6 +19,21 @@ export interface TaskDragPayload {
   durationMinutes: number;
 }
 
+/**
+ * Длительность задачи, которую тащат из лотка прямо сейчас. `dataTransfer`
+ * в dragover недоступен (protected mode) — призрак посадки в Week/Day берёт
+ * длительность отсюда.
+ */
+let draggingTaskDurationMin: number | null = null;
+
+export function setDraggingTaskDuration(minutes: number | null): void {
+  draggingTaskDurationMin = minutes;
+}
+
+export function draggingTaskDuration(): number | null {
+  return draggingTaskDurationMin;
+}
+
 interface TaskTrayProps {
   tasks: Task[];
   /** День, для которого работает фильтр «дня». */
@@ -29,6 +44,8 @@ interface TaskTrayProps {
   onDurationChange: (minutes: number) => void;
   /** Клавиатурная альтернатива drag&drop: запланировать задачу без мыши. */
   onPlanTask: (task: Task, durationMinutes: number) => void;
+  /** Задачи, уже запланированные блоками календаря (скрываются из лотка). */
+  scheduledTaskIds?: ReadonlySet<string>;
   /** Подсветить и показать задачу (переход из карточки Supervisor). */
   focusTaskId?: string | null;
 }
@@ -37,7 +54,7 @@ const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
 
 type TrayFilter = "day" | "all";
 
-export function TaskTray({ tasks, day, conflicts, durationMinutes, onDurationChange, onPlanTask, focusTaskId }: TaskTrayProps) {
+export function TaskTray({ tasks, day, conflicts, durationMinutes, onDurationChange, onPlanTask, scheduledTaskIds, focusTaskId }: TaskTrayProps) {
   const { t } = useLocale();
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [filter, setFilter] = useState<TrayFilter>("day");
@@ -72,7 +89,12 @@ export function TaskTray({ tasks, day, conflicts, durationMinutes, onDurationCha
     return () => window.clearTimeout(timer);
   }, [focusTaskId]);
 
-  const openTasks = tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
+  const openTasks = tasks.filter(
+    (task) =>
+      task.status !== "completed" &&
+      task.status !== "cancelled" &&
+      !scheduledTaskIds?.has(task.id),
+  );
   const dayTasks = openTasks.filter(
     (task) =>
       (task.due_at && isSameDay(new Date(task.due_at), day)) ||
@@ -174,9 +196,13 @@ export function TaskTray({ tasks, day, conflicts, durationMinutes, onDurationCha
                 };
                 event.dataTransfer.setData(TASK_DRAG_MIME, JSON.stringify(payload));
                 event.dataTransfer.effectAllowed = "copy";
+                setDraggingTaskDuration(payload.durationMinutes);
                 setDraggingId(task.id);
               }}
-              onDragEnd={() => setDraggingId(null)}
+              onDragEnd={() => {
+                setDraggingTaskDuration(null);
+                setDraggingId(null);
+              }}
             >
               <span className="cal-tray-title">{task.title}</span>
               <span className="cal-tray-meta">
