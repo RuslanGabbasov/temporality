@@ -13,7 +13,8 @@ use protocol::api::SyncConflict;
 use protocol::events::event_types;
 use protocol::{
     AgentId, AgentStatus, AgentTaskId, CalendarEvent, EventEnvelope, ExecutionSession,
-    HITLRequestState, HITLRequestWithContext, Mandate, Task, UserStateSnapshot,
+    HITLRequestState, HITLRequestWithContext, Mandate, Task, TimeBlock, TimeBlockId,
+    UserStateSnapshot,
 };
 
 /// Элемент offline-очереди безопасных пользовательских изменений.
@@ -180,6 +181,18 @@ struct CalendarEventData {
     deleted: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct TimeBlockEventData {
+    time_block: TimeBlock,
+}
+
+/// В событии удаления тела блока нет — только идентификатор.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct TimeBlockDeletedEventData {
+    #[serde(default)]
+    time_block_id: Option<TimeBlockId>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 struct AgentEventData {
     #[serde(default)]
@@ -253,6 +266,20 @@ impl StateReducer {
                         self.snapshot.calendar_events.retain(|e| e.id != data.event.id);
                     } else {
                         upsert_by_id(&mut self.snapshot.calendar_events, data.event, |e| &e.id);
+                    }
+                }
+            }
+            event_types::TIME_BLOCK_CREATED | event_types::TIME_BLOCK_UPDATED => {
+                // Блоки, созданные другими клиентами/кернелом, попадают в
+                // снимок сразу, а не после перезапуска (replace_snapshot).
+                if let Ok(data) = serde_json::from_value::<TimeBlockEventData>(event.data.clone()) {
+                    upsert_by_id(&mut self.snapshot.time_blocks, data.time_block, |b| &b.id);
+                }
+            }
+            event_types::TIME_BLOCK_DELETED => {
+                if let Ok(data) = serde_json::from_value::<TimeBlockDeletedEventData>(event.data.clone()) {
+                    if let Some(id) = data.time_block_id {
+                        self.snapshot.time_blocks.retain(|block| block.id != id);
                     }
                 }
             }
@@ -664,6 +691,60 @@ mod tests {
         reducer.apply(&event);
         reducer.apply(&event);
         assert_eq!(reducer.snapshot().tasks.len(), 1);
+    }
+
+    fn time_block_json(id: &str, title: &str) -> serde_json::Value {
+        json!({
+            "id": id,
+            "title": title,
+            "start": "2026-01-02T10:00:00Z",
+            "end": "2026-01-02T11:00:00Z",
+        })
+    }
+
+    #[test]
+    fn reducer_applies_time_block_events() {
+        let mut reducer = StateReducer::new();
+
+        // Блок, созданный другим клиентом: create затем update по тому же id.
+        reducer.apply(&envelope(
+            event_types::TIME_BLOCK_CREATED,
+            json!({"time_block": time_block_json("tb1", "Фокус")}),
+        ));
+        reducer.apply(&envelope(
+            event_types::TIME_BLOCK_UPDATED,
+            json!({"time_block": time_block_json("tb1", "Фокус после переноса")}),
+        ));
+        assert_eq!(reducer.snapshot().time_blocks.len(), 1);
+        assert_eq!(reducer.snapshot().time_blocks[0].title, "Фокус после переноса");
+
+        // Блок под задачу (task_id доходит до снимка — лоток скрывает задачу).
+        reducer.apply(&envelope(
+            event_types::TIME_BLOCK_CREATED,
+            json!({
+                "time_block": {
+                    "id": "tb2",
+                    "title": "Разбор PR",
+                    "start": "2026-01-02T12:00:00Z",
+                    "end": "2026-01-02T13:00:00Z",
+                    "task_id": "t1",
+                }
+            }),
+        ));
+        assert_eq!(reducer.snapshot().time_blocks.len(), 2);
+        assert_eq!(reducer.snapshot().time_blocks[1].task_id.as_ref().map(|id| id.as_str()), Some("t1"));
+
+        // Удаление — по одному идентификатору, без тела блока.
+        reducer.apply(&envelope(
+            event_types::TIME_BLOCK_DELETED,
+            json!({"time_block_id": "tb1"}),
+        ));
+        assert_eq!(reducer.snapshot().time_blocks.len(), 1);
+        assert_eq!(reducer.snapshot().time_blocks[0].id.as_str(), "tb2");
+
+        // Событие без payload-полей ничего не ломает.
+        reducer.apply(&envelope(event_types::TIME_BLOCK_DELETED, json!({})));
+        assert_eq!(reducer.snapshot().time_blocks.len(), 1);
     }
 
     #[test]

@@ -92,6 +92,11 @@ pub mod event_types {
     pub const TASK_CREATED: &str = "task.created";
     pub const TASK_UPDATED: &str = "task.updated";
     pub const CALENDAR_EVENT_CHANGED: &str = "calendar.event_changed";
+    /// Временные блоки календаря (time blocking, §4.4): `data` несёт тело `time_block`.
+    pub const TIME_BLOCK_CREATED: &str = "calendar.time_block_created";
+    pub const TIME_BLOCK_UPDATED: &str = "calendar.time_block_updated";
+    /// В `data` — только `time_block_id`, тела блока нет.
+    pub const TIME_BLOCK_DELETED: &str = "calendar.time_block_deleted";
     pub const AGENT_STARTED: &str = "agent.started";
     pub const AGENT_BLOCKED: &str = "agent.blocked";
     pub const AGENT_COMPLETED: &str = "agent.completed";
