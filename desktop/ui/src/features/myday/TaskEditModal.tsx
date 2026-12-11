@@ -5,7 +5,7 @@
  * (мгновенный PATCH) и свёрнутый блок «Дополнительно».
  */
 
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import type {
   Agent,
@@ -18,6 +18,11 @@ import { Badge, Button, Modal, Select } from "../../design";
 import { ConfirmDialog } from "../../shared";
 import { useLocale, type MessageKey } from "../../i18n";
 import { DateField, EstimateInput } from "./inputs";
+
+/** Тяжёлый бандл markdown-редактора — только при открытии карточки. */
+const DescriptionEditor = lazy(() =>
+  import("./DescriptionEditor").then((module) => ({ default: module.DescriptionEditor })),
+);
 
 const PRIORITY_OPTIONS: Array<Task["priority"]> = ["low", "normal", "high", "critical"];
 const STATUS_OPTIONS: Array<Task["status"]> = [
@@ -85,6 +90,7 @@ export function TaskEditModal({
 }: TaskEditModalProps) {
   const { t } = useLocale();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<Task["priority"]>("normal");
@@ -170,6 +176,7 @@ export function TaskEditModal({
     <>
     <Modal
       open
+      size="lg"
       title={t("myday.editTask")}
       onClose={onClose}
       footer={
@@ -180,8 +187,22 @@ export function TaskEditModal({
             </Button>
           )}
           <span className="task-edit-modal__spacer" />
-          <Button variant="secondary" onClick={onClose}>
-            {t("common.cancel")}
+          {workflow.map((action) => (
+            <Button
+              key={action.key}
+              variant="secondary"
+              onClick={() => quickStatus(action.status)}
+            >
+              {t(action.key)}
+            </Button>
+          ))}
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setMoreOpen(true);
+            }}
+          >
+            {t("myday.delegate")}
           </Button>
           <Button variant="primary" onClick={submit} disabled={title.trim() === ""}>
             {t("common.save")}
@@ -190,84 +211,92 @@ export function TaskEditModal({
       }
     >
       <div className="task-edit">
-        <textarea
-          ref={titleRef}
-          className="task-edit__title"
-          rows={1}
-          value={title}
-          placeholder={t("myday.titlePh")}
-          onChange={(event) => {
-            setTitle(event.target.value);
-            autoGrow(event.target);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              submit();
-            }
-          }}
-        />
-        <textarea
-          className="task-edit__description"
-          rows={3}
-          value={description}
-          placeholder={t("myday.descriptionPh")}
-          onChange={(event) => setDescription(event.target.value)}
-        />
-
-        <div className="task-edit__tiles">
-          <DateField label={t("myday.fieldDue")} value={dueAt} onCommit={setDueAt} />
-          <EstimateInput value={estimateMinutes} onCommit={setEstimateMinutes} />
-          <Select
-            label={t("common.priority")}
-            value={priority}
-            options={PRIORITY_OPTIONS.map((value) => ({ value, label: t(`priority.${value}`) }))}
-            onValueChange={(value) => setPriority(value as Task["priority"])}
+        <div className="task-edit__hero">
+          <textarea
+            ref={titleRef}
+            className="task-edit__title"
+            rows={1}
+            value={title}
+            placeholder={t("myday.titlePh")}
+            onChange={(event) => {
+              setTitle(event.target.value);
+              autoGrow(event.target);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                submit();
+              }
+            }}
           />
-          <Select
-            label={t("agents.statusLabel")}
-            value={status}
-            options={STATUS_OPTIONS.map((value) => ({ value, label: t(`taskStatus.${value}`) }))}
-            onValueChange={(value) => setStatus(value as Task["status"])}
-          />
+          <Suspense fallback={null}>
+            <DescriptionEditor
+              key={task.id}
+              markdown={description}
+              onChange={setDescription}
+              placeholder={t("myday.descriptionPh")}
+            />
+          </Suspense>
         </div>
 
-        {workflow.length > 0 && (
-          <div className="task-edit__workflow">
-            {workflow.map((action) => (
-              <Button
-                key={action.key}
-                variant={action.primary === true ? "primary" : "secondary"}
-                onClick={() => quickStatus(action.status)}
-              >
-                {t(action.key)}
-              </Button>
-            ))}
+        <div className="task-edit__tiles">
+          <div className="task-edit__tile">
+            <span className="task-edit__tile-title">{t("myday.tileDeadline")}</span>
+            <DateField label={t("myday.fieldDue")} value={dueAt} onCommit={setDueAt} />
+            <div className="task-edit__inline">
+              <EstimateInput value={estimateMinutes} onCommit={setEstimateMinutes} />
+              <Select
+                label={t("common.priority")}
+                value={priority}
+                options={PRIORITY_OPTIONS.map((value) => ({ value, label: t(`priority.${value}`) }))}
+                onValueChange={(value) => setPriority(value as Task["priority"])}
+              />
+            </div>
           </div>
-        )}
+          <div className="task-edit__tile">
+            <span className="task-edit__tile-title">{t("myday.tileStatus")}</span>
+            <Select
+              label={t("agents.statusLabel")}
+              value={status}
+              options={STATUS_OPTIONS.map((value) => ({ value, label: t(`taskStatus.${value}`) }))}
+              onValueChange={(value) => setStatus(value as Task["status"])}
+            />
+            <div className="task-edit__inline">
+              <Select
+                label={t("myday.recurrence")}
+                value={frequency}
+                options={[
+                  { value: "", label: t("myday.recurrenceNone") },
+                  ...Object.entries(FREQUENCY_KEYS).map(([value, key]) => ({ value, label: t(key) })),
+                ]}
+                onValueChange={setFrequency}
+              />
+              {frequency !== "" && (
+                <Select
+                  label={t("myday.recurrenceInterval")}
+                  value={interval}
+                  options={["1", "2", "3", "4"].map((value) => ({ value, label: value }))}
+                  onValueChange={setInterval}
+                />
+              )}
+            </div>
+          </div>
+        </div>
 
-        <details className="task-edit__more">
-          <summary>{t("myday.moreDetails")}</summary>
+        <details
+          className="task-edit__more"
+          open={moreOpen}
+          onToggle={(event) => setMoreOpen(event.currentTarget.open)}
+        >
+          <summary>
+            {t("myday.moreDetails")} <span className="muted">{t("myday.moreHint")}</span>
+          </summary>
 
           <div className="task-edit__tiles">
-            <DateField label={t("myday.fieldScheduled")} value={scheduledAt} onCommit={setScheduledAt} />
-            <Select
-              label={t("myday.recurrence")}
-              value={frequency}
-              options={[
-                { value: "", label: t("myday.recurrenceNone") },
-                ...Object.entries(FREQUENCY_KEYS).map(([value, key]) => ({ value, label: t(key) })),
-              ]}
-              onValueChange={setFrequency}
-            />
-            {frequency !== "" && (
-              <Select
-                label={t("myday.recurrenceInterval")}
-                value={interval}
-                options={["1", "2", "3", "4"].map((value) => ({ value, label: value }))}
-                onValueChange={setInterval}
-              />
-            )}
+            <div className="task-edit__tile">
+              <span className="task-edit__tile-title">{t("myday.fieldScheduled")}</span>
+              <DateField label={t("myday.fieldScheduled")} value={scheduledAt} onCommit={setScheduledAt} />
+            </div>
           </div>
 
           <div className="task-edit__section">
