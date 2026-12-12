@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Filter, Task as TaskIcon } from '@carbon/icons-react'
-import { whoami, workProjects, workTasks, type WorkProject, type WorkTask } from '../kernelApi'
+import { projectPickerLabel, whoami, workProjects, workTasks, type WorkProject, type WorkTask } from '../kernelApi'
 import { workspaceApi } from '../workspaceApi'
 import { useT } from '../i18n'
 import { useDebouncedValue } from '../useDebouncedValue'
@@ -219,7 +219,7 @@ export default function TaskList({ refreshSignal = 0, expandTaskID = '' }: { ref
                   style={tinyInputStyle}
                 >
                   <option value="">{t('workday.filter_project_all')}</option>
-                  {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  {projects.map((p) => <option key={p.id} value={p.id}>{projectPickerLabel(p)}</option>)}
                 </select>
               </MenuField>
               <MenuField label={t('workday.filter_participant')}>

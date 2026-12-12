@@ -5,7 +5,7 @@ import {
 } from '@carbon/icons-react'
 import {
   addWorkTaskDependency, createWorkTask, deleteWorkTask,
-  removeWorkTaskDependency, updateWorkTask, whoami,
+  projectPickerLabel, removeWorkTaskDependency, updateWorkTask, whoami,
   workTask, workTaskEvents, WORK_TASK_PRIORITIES,
   type DeadlineType, type WorkTask, type WorkTaskDependency, type WorkTaskEvent,
   type WorkTaskInput, type WorkTaskParticipant, type WorkTaskPatch, type WorkTaskPriority, type WorkTaskStatus,
@@ -735,7 +735,7 @@ export default function TaskForm({
               aria-label={t('workday.field_project')}
             >
               <option value="">{t('workday.filter_project_all')}</option>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {projects.map((p) => <option key={p.id} value={p.id}>{projectPickerLabel(p)}</option>)}
             </select>
             <SagaField value={draft.saga_id} project={draft.project_id} onChange={(saga_id) => set('saga_id', saga_id)} style={{ width: '100%' }} testId="detail-saga" />
             <div style={{ ...mutedStyle, fontSize: '0.72rem' }}>{t('workday.form_context_hint')}</div>

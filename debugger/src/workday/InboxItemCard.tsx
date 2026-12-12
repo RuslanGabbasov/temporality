@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { Add, Checkmark, ChevronDown, Close, Renew, Warning } from '@carbon/icons-react'
 import {
-  acceptWorkInbox, clarifyWorkInbox, deferWorkInbox, mergeWorkInbox, rejectWorkInbox, retryWorkInbox, workProjects,
+  acceptWorkInbox, clarifyWorkInbox, deferWorkInbox, mergeWorkInbox, projectPickerLabel, rejectWorkInbox, retryWorkInbox, workProjects,
   WORK_TASK_PRIORITIES, type AcceptParticipant, type InboxItem, type InboxProposal, type ProposalField, type WorkProject,
   type WorkTask, type WorkTaskPatch,
 } from '../kernelApi'
@@ -298,7 +298,7 @@ export default function InboxItemCard({ item, highlight, hideText, onChanged, on
                               onChange={(e) => { set('project_id', e.target.value); close() }}
                               style={tinyInputStyle}
                             >
-                              {(projects ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                              {(projects ?? []).map((p) => <option key={p.id} value={p.id}>{projectPickerLabel(p)}</option>)}
                             </select>
                           </MenuField>
                         </>

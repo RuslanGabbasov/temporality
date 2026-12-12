@@ -1032,6 +1032,11 @@ func main() {
 		if !gate.Allow(w, r, controlplane.RoleReader, input.Project) {
 			return
 		}
+		// P1 (docs/entity-model.md §9): a workspace row is not a run target.
+		if err := ensureRunProject(r.Context(), ws, input.Project); err != nil {
+			writeError(w, 422, err)
+			return
+		}
 		resolvedAgentID, resolvedAgent, aErr := resolveRunAgent(r.Context(), ws, input.Project, input.AgentID)
 		if aErr != nil {
 			if errors.Is(aErr, workspace.ErrNotFound) {
@@ -1138,6 +1143,12 @@ func main() {
 			return
 		}
 		if !gate.Allow(w, r, controlplane.RoleWriter, req.Project) {
+			return
+		}
+		// P1 (docs/entity-model.md §9): a workspace row is not a run target,
+		// even when the team slots resolve against it.
+		if err := ensureRunProject(r.Context(), ws, req.Project); err != nil {
+			writeError(w, 422, err)
 			return
 		}
 		team, err := ws.GetTeam(r.Context(), r.PathValue("teamID"))
@@ -2582,6 +2593,27 @@ func main() {
 		}
 		writeJSON(w, 201, project)
 	})
+	// P1 name-check (docs/entity-model.md §9): lets clients warn before a
+	// create reuses an existing name across kinds. Literal route — the Go 1.22
+	// mux prefers it over the {projectID} wildcard registered below.
+	mux.HandleFunc("GET /v1/workspace/projects/name-check", func(w http.ResponseWriter, r *http.Request) {
+		if !gate.Allow(w, r, controlplane.RoleReader) {
+			return
+		}
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		if name == "" {
+			writeError(w, 422, errors.New("name query parameter is required"))
+			return
+		}
+		var conflict any
+		if p, err := ws.FindProjectByName(r.Context(), name); err == nil {
+			conflict = map[string]string{"id": p.ID, "kind": p.Kind, "name": p.Name}
+		} else if !errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, 500, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"name": name, "conflict": conflict})
+	})
 	mux.HandleFunc("GET /v1/workspace/projects/{projectID}", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleReader) {
 			return
@@ -3735,6 +3767,12 @@ func main() {
 		// operation-level authorization (docs/org-structure.md §22) decides
 		// below whether this caller may actually start runs with these resources.
 		if !gate.Allow(w, r, controlplane.RoleReader, task.ProjectID) {
+			return
+		}
+		// P1 (docs/entity-model.md §9): a task created against a workspace id
+		// (or a workspace row reclassified later) must not start runs.
+		if err := ensureRunProject(r.Context(), ws, task.ProjectID); err != nil {
+			writeError(w, 422, err)
 			return
 		}
 		var req workspace.StartRunRequest
@@ -9300,6 +9338,32 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func writeError(w http.ResponseWriter, status int, err error) {
 	writeJSON(w, status, map[string]string{"error": err.Error()})
+}
+
+// ensureRunProject blocks run starts aimed at a workspace_project row that is
+// not a classic project (docs/entity-model.md §2, §9 P1): Team OS workspaces
+// aggregate people across projects, they are not run targets. A missing row is
+// allowed — journal-only project ids are legitimate targets until a row exists
+// (and DeleteProject husks stay deletable). An empty Kind (in-memory fakes,
+// journal merges) reads as a classic project.
+func ensureRunProject(ctx context.Context, projects projectKindReader, id string) error {
+	p, err := projects.GetProject(ctx, id)
+	if err != nil {
+		if errors.Is(err, workspace.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if p.Kind != "" && p.Kind != workspace.ProjectKindProject {
+		return fmt.Errorf("%s is a Team OS workspace, not a run target — start runs against a project (docs/entity-model.md §2)", id)
+	}
+	return nil
+}
+
+// projectKindReader is the slice of the store ensureRunProject needs; the
+// narrow interface keeps the check unit-testable without a database.
+type projectKindReader interface {
+	GetProject(ctx context.Context, id string) (workspace.Project, error)
 }
 
 // loadProjectTrajectories streams the events of every run in a project and

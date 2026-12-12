@@ -290,6 +290,9 @@ type WorkProject struct {
 	Archived        bool             `json:"archived"`
 	CreatedAt       time.Time        `json:"created_at"`
 	UpdatedAt       time.Time        `json:"updated_at"`
+	// Kind marks this row as a Team OS workspace (docs/entity-model.md §2):
+	// work OS rows are always workspaces, stamped at INSERT time.
+	Kind            string           `json:"kind"`
 }
 
 // WorkInboxItem is one incoming object awaiting a human decision (§3.3). The
@@ -961,13 +964,14 @@ func (s *Store) CreateWorkProject(ctx context.Context, p *WorkProject) error {
 	if p.RelatedProjects == nil {
 		p.RelatedProjects = []string{}
 	}
+	p.Kind = ProjectKindWorkspace
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO workspace_project (id, name, description, owner_id, status, tags, context_refs,
-			related_projects, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			related_projects, kind, created_at, updated_at)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		p.ID, p.Name, p.Description, p.OwnerID, p.Status,
 		textArray(p.Tags), jsonbBytes(p.ContextRefs), jsonbBytes(p.RelatedProjects),
-		p.CreatedAt, p.UpdatedAt)
+		p.Kind, p.CreatedAt, p.UpdatedAt)
 	return err
 }
 
@@ -992,13 +996,13 @@ func (s *Store) UpdateWorkProject(ctx context.Context, p *WorkProject) error {
 }
 
 const workProjectColumns = `id, name, description, owner_id, status, tags, context_refs,
-	related_projects, archived, created_at, updated_at`
+	related_projects, kind, archived, created_at, updated_at`
 
 func scanWorkProject(row pgx.Row) (*WorkProject, error) {
 	var p WorkProject
 	var contextRefs, related []byte
 	err := row.Scan(&p.ID, &p.Name, &p.Description, &p.OwnerID, &p.Status,
-		&p.Tags, &contextRefs, &related, &p.Archived, &p.CreatedAt, &p.UpdatedAt)
+		&p.Tags, &contextRefs, &related, &p.Kind, &p.Archived, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1031,18 +1035,11 @@ func (s *Store) ListWorkProjects(ctx context.Context) ([]WorkProject, error) {
 	defer rows.Close()
 	result := []WorkProject{}
 	for rows.Next() {
-		var p WorkProject
-		var contextRefs, related []byte
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.OwnerID, &p.Status,
-			&p.Tags, &contextRefs, &related, &p.Archived, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		p, err := scanWorkProject(rows)
+		if err != nil {
 			return nil, err
 		}
-		if p.Tags == nil {
-			p.Tags = []string{}
-		}
-		p.ContextRefs = jsonbRefs(contextRefs)
-		p.RelatedProjects = jsonbStrings(related)
-		result = append(result, p)
+		result = append(result, *p)
 	}
 	return result, rows.Err()
 }

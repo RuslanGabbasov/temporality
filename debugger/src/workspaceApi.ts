@@ -166,6 +166,9 @@ export interface Project {
   default_agent_id?: string
   default_model?: string
   archived?: boolean
+  /** 'project' | 'workspace' — Team OS workspaces share the table
+   * (docs/entity-model.md §2); a workspace is never a run target. */
+  kind?: string
   org_units?: string[] // org areas the project spans; empty = org-neutral
   created_at: string
   updated_at: string

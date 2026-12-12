@@ -420,7 +420,14 @@ func (d *desktopAPI) registerTeamOSWorkspaceRoutes(mux *http.ServeMux, gate *con
 		d.emitDesktopEvent(req.Context(), userID, "workspaces.changed", project.ID, map[string]any{
 			"entity": "workspace", "workspace_id": project.ID, "action": "created",
 		})
-		writeJSON(w, http.StatusCreated, map[string]any{"workspace_id": project.ID, "name": project.Name})
+		// P1 (docs/entity-model.md §9): warn when the workspace name collides
+		// with an existing classic project (the «two Omni» stand incident).
+		warnings := projectNameConflictWarnings(req.Context(), d.store, cmd.Name)
+		resp := map[string]any{"workspace_id": project.ID, "name": project.Name}
+		if len(warnings) > 0 {
+			resp["warnings"] = warnings
+		}
+		writeJSON(w, http.StatusCreated, resp)
 	})
 
 	// Изменение метаданных / архивирование: владелец (§4.3).

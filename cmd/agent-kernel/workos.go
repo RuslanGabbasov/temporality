@@ -108,6 +108,29 @@ type workOSRoutes struct {
 
 // registerWorkOSRoutes mounts the Personal Work OS API next to the personal
 // brief routes: same gate, same self-scope.
+// projectNameFinder is the optional store capability behind the create-time
+// name warnings (docs/entity-model.md §9 P1). A narrow optional interface
+// keeps in-memory fakes working without implementing the lookup.
+type projectNameFinder interface {
+	FindProjectByName(ctx context.Context, name string) (workspace.Project, error)
+}
+
+// projectNameConflictWarnings warns when a workspace is about to reuse the
+// name of an existing classic project — the same-name collision behind the
+// «two Omni» stand incident of 2026-12-08. Always returns a non-nil slice.
+func projectNameConflictWarnings(ctx context.Context, store any, name string) []string {
+	warnings := []string{}
+	finder, ok := store.(projectNameFinder)
+	if !ok {
+		return warnings
+	}
+	existing, err := finder.FindProjectByName(ctx, name)
+	if err != nil || existing.Kind != workspace.ProjectKindProject {
+		return warnings
+	}
+	return append(warnings, fmt.Sprintf("a project named %q already exists (%s) — this workspace will appear next to it in Team OS lists", existing.Name, existing.ID))
+}
+
 func registerWorkOSRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws workOSStore,
 	modelClient func(context.Context) (*llm.Client, error), sagas workOSSagaLister, log *slog.Logger) {
 	registerWorkOSRoutesWith(workOSRoutesDeps{
@@ -851,7 +874,10 @@ func registerWorkOSRoutesWith(deps workOSRoutesDeps) {
 		r.recordEvent(req.Context(), userID, project.ID, "project.created", map[string]any{"name": project.Name})
 		names := r.userNames(req.Context())
 		project.OwnerName = names[project.OwnerID]
-		writeJSON(w, 201, map[string]any{"project": project})
+		// P1 (docs/entity-model.md §9): the created row is a workspace-kind
+		// row; a name shared with a classic project is the collision to surface.
+		warnings := projectNameConflictWarnings(req.Context(), r.store, name)
+		writeJSON(w, 201, map[string]any{"project": project, "warnings": warnings})
 	})
 
 	mux.HandleFunc("GET /v1/dashboard/projects/{id}", func(w http.ResponseWriter, req *http.Request) {

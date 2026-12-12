@@ -180,9 +180,10 @@ func (s *Store) CreateProject(ctx context.Context, p *Project) error {
 	now := time.Now().UTC()
 	p.CreatedAt = now
 	p.UpdatedAt = now
+	p.Kind = ProjectKindProject
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO workspace_project (id, name, description, default_agent_id, default_model, intake_enabled, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		p.ID, p.Name, p.Description, nullString(p.DefaultAgentID), p.DefaultModel, p.IntakeEnabled, p.CreatedAt, p.UpdatedAt)
+		`INSERT INTO workspace_project (id, name, description, default_agent_id, default_model, intake_enabled, kind, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		p.ID, p.Name, p.Description, nullString(p.DefaultAgentID), p.DefaultModel, p.IntakeEnabled, p.Kind, p.CreatedAt, p.UpdatedAt)
 	return err
 }
 
@@ -190,8 +191,8 @@ func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	var p Project
 	var agentID *string
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, name, description, default_agent_id, default_model, archived, intake_enabled, created_at, updated_at FROM workspace_project WHERE id = $1`, id).
-		Scan(&p.ID, &p.Name, &p.Description, &agentID, &p.DefaultModel, &p.Archived, &p.IntakeEnabled, &p.CreatedAt, &p.UpdatedAt)
+		`SELECT id, name, description, default_agent_id, default_model, kind, archived, intake_enabled, created_at, updated_at FROM workspace_project WHERE id = $1`, id).
+		Scan(&p.ID, &p.Name, &p.Description, &agentID, &p.DefaultModel, &p.Kind, &p.Archived, &p.IntakeEnabled, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -205,8 +206,39 @@ func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	return p, nil
 }
 
+// FindProjectByName returns the non-archived project matching name
+// case-insensitively (docs/entity-model.md §9 P1 name-check). When both kinds
+// share a name the classic project wins: a run target colliding with a
+// workspace is the dangerous direction. ErrNotFound when nothing matches.
+func (s *Store) FindProjectByName(ctx context.Context, name string) (Project, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, name, kind FROM workspace_project
+		 WHERE archived = false AND lower(name) = lower($1)
+		 ORDER BY kind ASC, id ASC`, name)
+	if err != nil {
+		return Project{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p Project
+		if err := rows.Scan(&p.ID, &p.Name, &p.Kind); err != nil {
+			return Project{}, err
+		}
+		return p, nil
+	}
+	if err := rows.Err(); err != nil {
+		return Project{}, err
+	}
+	return Project{}, ErrNotFound
+}
+
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, description, default_agent_id, default_model, archived, intake_enabled, created_at, updated_at FROM workspace_project ORDER BY created_at DESC`)
+	// kind = 'project' hides Team OS workspaces (the same table, see 0048/0060):
+	// a workspace is an aggregation surface for people, not a run target, and
+	// listing it here made a same-named workspace read as a duplicate project
+	// (the «two Omni» stand incident of 2026-12-08). The work OS list
+	// (ListWorkProjects) keeps reading every row.
+	rows, err := s.pool.Query(ctx, `SELECT id, name, description, default_agent_id, default_model, kind, archived, intake_enabled, created_at, updated_at FROM workspace_project WHERE kind = $1 ORDER BY created_at DESC`, ProjectKindProject)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +247,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var agentID *string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &agentID, &p.DefaultModel, &p.Archived, &p.IntakeEnabled, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &agentID, &p.DefaultModel, &p.Kind, &p.Archived, &p.IntakeEnabled, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
 		p.DefaultAgentID = derefPtr(agentID)
@@ -1366,7 +1398,7 @@ func (s *Store) ListAllProjects(ctx context.Context) ([]Project, error) {
 	}
 	for _, pid := range journalOnly {
 		if _, exists := byID[pid]; !exists && !archived[pid] {
-			byID[pid] = Project{ID: pid, Name: pid}
+			byID[pid] = Project{ID: pid, Name: pid, Kind: ProjectKindProject}
 		}
 	}
 	result := make([]Project, 0, len(byID))

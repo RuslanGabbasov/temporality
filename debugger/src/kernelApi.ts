@@ -395,6 +395,9 @@ export interface WorkProject {
   context_refs: WorkTaskRef[]
   related_projects: string[]
   archived: boolean
+  /** Always 'workspace' for rows created through the work OS
+   * (docs/entity-model.md §2). */
+  kind?: string
   created_at: string
   updated_at: string
 }
@@ -775,7 +778,20 @@ export function workProjects(): Promise<{ projects: WorkProject[] }> {
   return request('/v1/dashboard/projects')
 }
 
-export function createWorkProject(input: { name: string; description?: string; owner_id?: string; tags?: string[] }): Promise<{ project: WorkProject }> {
+/** Label for project pickers: Team OS workspaces ride the same list as
+ * classic projects (docs/entity-model.md §2) — mark them so a same-named
+ * workspace never reads as a duplicate project (the «two Omni» incident). */
+export function projectPickerLabel(p: { name: string; kind?: string }): string {
+  return p.kind === 'workspace' ? `${p.name} · workspace` : p.name
+}
+
+/** P1 name-check (docs/entity-model.md §9): resolve a name against both kinds
+ * before creating a project or workspace that would collide. */
+export function checkProjectName(name: string): Promise<{ name: string; conflict: null | { id: string; kind: string; name: string } }> {
+  return request(`/v1/workspace/projects/name-check?name=${encodeURIComponent(name)}`)
+}
+
+export function createWorkProject(input: { name: string; description?: string; owner_id?: string; tags?: string[] }): Promise<{ project: WorkProject; warnings?: string[] }> {
   return request('/v1/dashboard/projects', { method: 'POST', body: JSON.stringify(input) })
 }
 

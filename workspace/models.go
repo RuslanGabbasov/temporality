@@ -8,6 +8,15 @@ import (
 	"time"
 )
 
+// Project kinds (docs/entity-model.md §2): workspace_project rows are either
+// classic run-target projects or Team OS workspaces — same table, two roles.
+// A workspace aggregates people collaborating across projects and is never a
+// run target (the «two Omni» stand incident of 2026-12-08).
+const (
+	ProjectKindProject   = "project"
+	ProjectKindWorkspace = "workspace"
+)
+
 // Project groups tasks and runs. Agents are top-level and reusable across projects.
 type Project struct {
 	ID             string `json:"id"`
@@ -27,6 +36,10 @@ type Project struct {
 	OrgUnitIDs []string  `json:"org_units,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// Kind separates classic projects from Team OS workspaces sharing the
+	// workspace_project table (docs/entity-model.md §2). Stamped by the store
+	// at INSERT time, never client-writable.
+	Kind string `json:"kind"`
 }
 
 // ProjectMember is one explicit membership row (docs/org-structure.md §16):
