@@ -139,11 +139,21 @@ fn task_delegation_tool_request_policy_inspection_result() {
     assert!(!decision.require_human);
 
     let mut forbidden = request.clone();
-    forbidden.arguments = json!({ "command": "curl https://example.com" });
+    forbidden.arguments = json!({ "command": "rm -rf /" });
     forbidden.payload_hash = ToolRequest::compute_payload_hash("shell", "1.0", &forbidden.arguments, None);
     let denied = policy.evaluate(&forbidden);
+    // Разрушительное — терминальный отказ безусловно (§17.2).
     assert!(!denied.allowed);
-    assert_eq!(denied.reasons[0].code, "command_not_allowed");
+    assert_eq!(denied.reasons[0].code, "destructive_command");
+
+    // Команда вне allowlist — не отказ, а согласование человеком (§10.5 п.4).
+    let mut proposed = request.clone();
+    proposed.arguments = json!({ "command": "curl https://example.com" });
+    proposed.payload_hash = ToolRequest::compute_payload_hash("shell", "1.0", &proposed.arguments, None);
+    let proposed_decision = policy.evaluate(&proposed);
+    assert!(proposed_decision.allowed, "{:?}", proposed_decision.reasons);
+    assert!(proposed_decision.require_human);
+    assert_eq!(proposed_decision.reasons[0].code, "command_needs_approval");
 
     let mut approval_required = request.clone();
     approval_required.requested_capabilities = vec!["human_approval".into()];

@@ -1087,7 +1087,7 @@ mod tests {
         let (result, capture) = run_capture(&service, request.clone(), None).await;
         let result = result.unwrap();
         assert_eq!(result.status, ToolRequestStatus::Denied);
-        assert!(result.output.unwrap().contains("command_not_allowed"));
+        assert!(result.output.unwrap().contains("destructive_command"));
 
         let policy_chunks: Vec<Value> = capture
             .chunks
@@ -1104,7 +1104,33 @@ mod tests {
         // (раньше наблюдатель слал пустой fallback — «безмолвный failed»).
         let stored = record.result.expect("denial result recorded");
         assert_eq!(stored.status, ToolRequestStatus::Denied);
-        assert!(stored.output.unwrap().contains("command_not_allowed"));
+        assert!(stored.output.unwrap().contains("destructive_command"));
+    }
+
+    #[tokio::test]
+    async fn allowlist_miss_awaits_human_instead_of_denial() {
+        // Команда вне allowlist — не терминальный отказ, а согласование:
+        // запрос уходит в awaiting_human и исполняется после approve.
+        let root = temp_root();
+        let service = LocalRuntimeService::new(test_policy(&root));
+        let request = make_request(&root, "shell", json!({"command": "printf hi"}));
+
+        let (result, capture) = run_capture(&service, request.clone(), None).await;
+        let result = result.unwrap();
+        assert_eq!(result.status, ToolRequestStatus::AwaitingHuman);
+        assert!(capture.chunks.iter().all(|c| c.stream != "stdout"));
+        assert_eq!(
+            service.record(request.request_id.as_str()).unwrap().session.status,
+            ToolRequestStatus::AwaitingHuman
+        );
+
+        let (result, _) = run_capture(
+            &service,
+            request,
+            Some(HumanDecision::approve("user")),
+        )
+        .await;
+        assert_eq!(result.unwrap().status, ToolRequestStatus::Completed);
     }
 
     #[tokio::test]

@@ -73,17 +73,18 @@ pub async fn execute_tool_request(
     let session = runtime
         .begin_execution(request.clone(), human, tx)
         .map_err(|e| e.to_string())?;
-    watch_execution(&app, &state, request.request_id.as_str().to_string(), rx);
+    watch_execution(&app, &state, request.clone(), rx);
     Ok(session)
 }
 
 /// Наблюдение за исполнением: поток в UI, терминальный результат — на сервер;
 /// запрос, требующий решения человека (§5.2 шаг 5), уходит в awaiting_human —
-/// сервер поднимает карточку разрешения в диалоге.
+/// сервер поднимает карточку разрешения в диалоге, а центр уведомлений и
+/// нативное уведомление доносят до пользователя, что решение ожидается.
 fn watch_execution(
     app: &AppHandle,
     state: &State<'_, AppState>,
-    request_id: String,
+    request: ToolRequest,
     mut rx: tokio::sync::mpsc::Receiver<ExecutionStreamChunk>,
 ) {
     let runtime = Arc::clone(&state.runtime);
@@ -95,11 +96,23 @@ fn watch_execution(
             let message = ServerMessage::ExecutionStream(chunk);
             let _ = app.emit(SERVER_MESSAGE_EVENT, serde_json::json!({ "message": message }));
         }
+        let request_id = request.request_id.as_str().to_string();
         let finished = runtime
             .sessions()
             .into_iter()
             .find(|session| session.request_id.as_str() == request_id);
         if matches!(finished.as_ref().map(|s| s.status), Some(ToolRequestStatus::AwaitingHuman)) {
+            // Опасная операция остановлена до решения пользователя: класс
+            // Attention — нативно по умолчанию (§13; DND, per-origin и
+            // дедупликация решает dispatch).
+            let state = app.state::<AppState>();
+            if let Ok(mut store) = state.notifications.write() {
+                crate::notifications::dispatch(
+                    &mut store,
+                    crate::notifications::awaiting_human_event(&request),
+                    Utc::now(),
+                );
+            }
             if let Some(api) = api {
                 let body = serde_json::json!({ "stream": "status", "chunk": "awaiting_human" });
                 if let Err(error) = api.stream_tool_request(&request_id, &body).await {
@@ -166,7 +179,7 @@ pub fn spawn_auto_executor(app: AppHandle) {
                         let runtime = Arc::clone(&state.runtime);
                         let (tx, rx) = tokio::sync::mpsc::channel::<ExecutionStreamChunk>(512);
                         if runtime.begin_execution(view.request.clone(), human, tx).is_ok() {
-                            watch_execution(&app, &state, request_id, rx);
+                            watch_execution(&app, &state, view.request.clone(), rx);
                         }
                     }
                     "awaiting_human" | "running" | "pending" => {}

@@ -298,6 +298,32 @@ pub fn local_tool_event(request: &protocol::ToolRequest) -> Notification {
     )
 }
 
+/// Операция остановлена до решения пользователя (§5.2 шаг 5): команда вне
+/// allowlist уходит в awaiting_human, карточка разрешения поднимается в чате —
+/// уведомление класса Attention доносит это в центр и нативно. Без group_key:
+/// каждая ожидающая операция видна отдельно (агрегация скрыла бы команду).
+pub fn awaiting_human_event(request: &protocol::ToolRequest) -> Notification {
+    let detail = local_tool_detail(&request.arguments);
+    let body = if detail.is_empty() {
+        format!("{} — ожидает вашего решения", request.tool_id)
+    } else {
+        format!("{}: {detail} — ожидает вашего решения", request.tool_id)
+    };
+    make_notification(
+        NotificationClass::Attention,
+        NotificationPriority::Normal,
+        "Требуется решение: локальная операция",
+        Some(&body),
+        request
+            .task_id
+            .as_ref()
+            .map(|task| format!("task://{}", task.as_str()).to_string())
+            .as_deref(),
+        None,
+        Some("runtime"),
+    )
+}
+
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
 /// Инициализация системы уведомлений: сохранение хэндла приложения для
@@ -538,5 +564,31 @@ mod tests {
         assert!(detail.ends_with('…'));
         // Нет известных ключей — пустое описание, тело станет просто именем тула.
         assert_eq!(local_tool_detail(&serde_json::json!({ "other": 1 })), "");
+    }
+
+    #[test]
+    fn awaiting_human_event_names_command_and_stays_separate() {
+        let event = awaiting_human_event(&request(
+            "shell",
+            serde_json::json!({ "command": "npm run dev" }),
+        ));
+        assert_eq!(event.class, NotificationClass::Attention);
+        assert_eq!(event.title, "Требуется решение: локальная операция");
+        assert_eq!(
+            event.body.as_deref(),
+            Some("shell: npm run dev — ожидает вашего решения")
+        );
+        assert_eq!(event.origin.as_deref(), Some("runtime"));
+        // Нативно по умолчанию: Attention >= min_native_class.
+        let mut store = NotificationStore::new();
+        assert!(store.native_allowed(&event));
+        // Без group_key: разные операции одного агента не агрегируются —
+        // каждую нужно решить отдельно.
+        assert!(matches!(store.push(event, Utc::now()), PushOutcome::Added(_)));
+        let outcome = store.push(
+            awaiting_human_event(&request("shell", serde_json::json!({ "command": "export PATH=..." }))),
+            Utc::now(),
+        );
+        assert!(matches!(outcome, PushOutcome::Added(_)));
     }
 }
