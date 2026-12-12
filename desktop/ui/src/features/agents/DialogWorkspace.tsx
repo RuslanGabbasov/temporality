@@ -882,11 +882,36 @@ export function DialogWorkspace({
                               📎 {attachmentTitle(id)}
                             </button>
                           ))}
-                          {linkedTaskIds.map((id) => (
-                            <span key={id} className="chip">
-                              {t("agents.taskLabel", { id })}
-                            </span>
-                          ))}
+                          {linkedTaskIds.map((id) => {
+                            const run = tasks.find((candidate) => candidate.id === id);
+                            if (run === undefined) {
+                              return (
+                                <span key={id} className="chip">
+                                  {t("agents.taskLabel", { id })}
+                                </span>
+                              );
+                            }
+                            // Карточка запуска (§5): ссылка на ран с компактным
+                            // прогрессом — клик открывает его диалог.
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                className="run-chip"
+                                title={t("agents.openRun")}
+                                onClick={() => onSelectTask(run.id)}
+                              >
+                                <span className={cx("run-chip__dot", `run-chip__dot--${run.status}`)} />
+                                <span className="run-chip__title">{run.title}</span>
+                                {run.turns !== undefined && run.turns > 0 && (
+                                  <span className="run-chip__meta">
+                                    {t("agents.runTurns", { count: run.turns })}
+                                  </span>
+                                )}
+                                <span className="run-chip__arrow" aria-hidden="true">→</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>,

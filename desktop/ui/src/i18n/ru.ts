@@ -83,6 +83,8 @@ export const ru = {
   "agents.noEvents": "Событий пока нет",
   "agents.noEventsDesc": "Значимые события появятся по мере работы агентов.",
   "agents.noReply": "Ответ не получен",
+  "agents.openRun": "Открыть запуск",
+  "agents.runTurns": "ходов: {count}",
   "agents.noTasks": "Нет задач агентов",
   "agents.noTasksDesc": "Запустите задачу из диалога.",
   "agents.nothingRunning": "Сейчас ничего не выполняется",

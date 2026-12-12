@@ -82,6 +82,16 @@ func (c *desktopTestConv) addLink(conversationID, runID, taskID string) {
 	})
 }
 
+// addOriginLink — связь «сообщение → запуск» для карточек ранов в ленте.
+func (c *desktopTestConv) addOriginLink(conversationID, originMessageID, runID, taskID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.links[conversationID] = append(c.links[conversationID], workspace.ConversationTask{
+		ID: "ctask-" + strconv.Itoa(len(c.links[conversationID])+1), ConversationID: conversationID,
+		OriginMessageID: originMessageID, RunID: runID, TaskID: taskID, Status: "active",
+	})
+}
+
 // ---- conversationStore ----
 
 func (c *desktopTestConv) CreateConversation(_ context.Context, conversation *workspace.Conversation) error {
@@ -501,6 +511,31 @@ func TestDesktopMessagesStartThreadConversation(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &payload))
 	require.Len(t, payload.Messages, 1)
 	require.Equal(t, "новый диалог", payload.Messages[0].Content)
+}
+
+// ---- карточки запусков в ленте (§5): связь «сообщение → ран» ----
+
+func TestDesktopDialogMessagesCarryLinkedRuns(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	base := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	conv.addConversation(workspace.Conversation{ID: "conv-l", OwnerID: "alice", Title: "Запуск", CreatedAt: base, UpdatedAt: base})
+	conv.addMessage(desktopTestConvMessage("cm-1", "conv-l", "human", "исследуй модуль", base))
+	conv.addMessage(desktopTestConvMessage("cm-2", "conv-l", "agent", "запускаю работу", base.Add(time.Minute)))
+	conv.addOriginLink("conv-l", "cm-1", "run-7", "")
+	server := newDesktopConvTestServer(t, store, conv, "")
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agents/conv-l/dialog")
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		Messages []desktopDialogMessage `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Len(t, payload.Messages, 2)
+	require.Equal(t, []string{"run-7"}, payload.Messages[0].LinkedTaskIDs,
+		"сообщение, породившее работу, несёт ссылку на ран — UI показывает карточку запуска")
+	require.Empty(t, payload.Messages[1].LinkedTaskIDs)
 }
 
 // ---- удаление потоков диалогов (§3.2 редизайна UX) ----

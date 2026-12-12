@@ -269,6 +269,7 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 			AgentID:      run.AgentID,
 			Title:        d.desktopRunTitle(ctx, run, delegation),
 			Status:       status,
+			Turns:        run.Turns,
 			ArtifactIDs:  []string{},
 			CreatedAt:    run.CreatedAt,
 			UpdatedAt:    run.UpdatedAt,

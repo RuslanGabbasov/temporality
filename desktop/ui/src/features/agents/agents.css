@@ -1275,6 +1275,62 @@
   border-color: var(--color-accent);
 }
 
+/* Карточка запуска в ленте (§5): компактная ссылка на запущенный ран с
+   прогрессом — клик открывает его диалог. */
+.run-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  padding: 3px 10px;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.run-chip:hover {
+  border-color: var(--color-accent);
+}
+
+.run-chip__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.run-chip__dot--running,
+.run-chip__dot--waiting {
+  background: var(--color-success);
+}
+
+.run-chip__dot--failed,
+.run-chip__dot--blocked {
+  background: var(--color-danger);
+}
+
+.run-chip__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 34ch;
+}
+
+.run-chip__meta {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.run-chip__arrow {
+  color: var(--color-text-muted);
+}
+
 /* Блок инструмента (§5.2): в строке — действие, состояние и длительность;
    аргументы, результат и ошибки — в раскрытии. */
 /* Строка инструмента (§5.2): длинное действие усекается, состояние и тогл

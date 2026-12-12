@@ -31,6 +31,7 @@ import {
   updateArtifact,
 } from "./api";
 import { onDialogJump, type DialogJump } from "./navigation";
+import { useReloadOnEvents } from "../../app/useAsync";
 import "./agents.css";
 
 type AgentsTab = "dialog" | "activity" | "runs";
@@ -57,6 +58,7 @@ export function AgentsScreen() {
   const [jump, setJump] = useState<DialogJump | undefined>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
+  const [tasksVersion, setTasksVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -79,6 +81,27 @@ export function AgentsScreen() {
       cancelled = true;
     };
   }, []);
+
+  // Задачи/раны живут в событиях: карточки запуска в ленте диалога должны
+  // показывать свежий статус и прогресс без перезахода на экран (§5).
+  useReloadOnEvents(
+    useCallback(() => setTasksVersion((version) => version + 1), []),
+    (type) => type.startsWith("run.") || type.startsWith("task."),
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadAgentTasks()
+      .then((loaded) => {
+        if (cancelled) return;
+        setTasks(loaded);
+        setSelectedTaskId((prev) => prev ?? loaded[0]?.id);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [tasksVersion]);
 
   const handleReview = useCallback(
     (artifact: Artifact, action: ArtifactReviewCommand["action"], comment: string) => {

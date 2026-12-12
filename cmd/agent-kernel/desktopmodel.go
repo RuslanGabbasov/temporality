@@ -269,6 +269,9 @@ type desktopAgentTask struct {
 	ExpectedResult string     `json:"expected_result,omitempty"`
 	BlockedReason  string     `json:"blocked_reason,omitempty"`
 	Progress       *float32   `json:"progress,omitempty"`
+	// Turns — число завершённых ходов рана: компактный сигнал прогресса
+	// карточки запуска в диалоге (§5).
+	Turns          int        `json:"turns,omitempty"`
 	ArtifactIDs    []string   `json:"artifact_ids"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`

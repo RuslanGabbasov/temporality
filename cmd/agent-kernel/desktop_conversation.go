@@ -124,13 +124,53 @@ func (d *desktopAPI) desktopConversationDialog(ctx context.Context, userID, thre
 	if err != nil {
 		return nil, false
 	}
+	links := d.desktopConversationLinks(ctx, conversation.ID)
 	out := make([]desktopDialogMessage, 0, len(history))
 	for _, message := range history {
 		if message.SenderType != "system" {
-			out = append(out, desktopDialogFromConversation(message))
+			item := desktopDialogFromConversation(message)
+			item.LinkedTaskIDs = links[message.ID]
+			if item.LinkedTaskIDs == nil {
+				item.LinkedTaskIDs = []string{}
+			}
+			out = append(out, item)
 		}
 	}
 	return out, true
+}
+
+// desktopConversationTaskLister — связи «сообщение → запущенная работа» (§5).
+type desktopConversationTaskLister interface {
+	ListConversationTasks(ctx context.Context, conversationID string) ([]workspace.ConversationTask, error)
+}
+
+// desktopConversationLinks собирает связи «сообщение → работа» по
+// происхождению: id сообщения → id запущенных ранов/задач. UI показывает по
+// ним компактные карточки запуска с прогрессом прямо в ленте диалога.
+func (d *desktopAPI) desktopConversationLinks(ctx context.Context, conversationID string) map[string][]string {
+	lister, ok := d.conv.(desktopConversationTaskLister)
+	if !ok {
+		return nil
+	}
+	links, err := lister.ListConversationTasks(ctx, conversationID)
+	if err != nil {
+		return nil
+	}
+	out := map[string][]string{}
+	for _, link := range links {
+		if link.OriginMessageID == "" {
+			continue
+		}
+		id := link.RunID
+		if id == "" {
+			id = link.TaskID
+		}
+		if id == "" {
+			continue
+		}
+		out[link.OriginMessageID] = append(out[link.OriginMessageID], id)
+	}
+	return out
 }
 
 // desktopPostConversationMessage ставит сообщение в разговор и очередь хода.

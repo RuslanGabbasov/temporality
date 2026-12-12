@@ -283,6 +283,8 @@ export interface AgentTask {
   expected_result?: string;
   blocked_reason?: string;
   progress?: number;
+  /** Завершённые ходы рана — компактный сигнал прогресса карточки запуска. */
+  turns?: number;
   budget_used?: Record<string, unknown>;
   artifact_ids: ArtifactId[];
   created_at: string;

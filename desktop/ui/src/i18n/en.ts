@@ -83,6 +83,8 @@ export const en = {
   "agents.noEvents": "No events yet",
   "agents.noEventsDesc": "Significant events will appear as agents work.",
   "agents.noReply": "No reply received",
+  "agents.openRun": "Open run",
+  "agents.runTurns": "turns: {count}",
   "agents.noTasks": "No agent tasks",
   "agents.noTasksDesc": "Start a task from a dialog.",
   "agents.nothingRunning": "Nothing is running right now",
