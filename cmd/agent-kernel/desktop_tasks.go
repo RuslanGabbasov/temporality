@@ -702,6 +702,12 @@ func (d *desktopAPI) collectProjects(ctx context.Context, userID string) ([]desk
 		if p.Archived {
 			continue
 		}
+		// Свитчер проектов показывает рантаргеты — только классические строки
+		// (docs/entity-model.md §2.2, §7); workspace-строки читаются как «второй
+		// проект» (инцидент «двух Omni»). Семантика как у веб-ListProjects.
+		if p.Kind == workspace.ProjectKindWorkspace {
+			continue
+		}
 		members := d.projectMembers(ctx, p, tasks)
 		ids := make([]string, 0, len(members))
 		for _, m := range members {
@@ -734,6 +740,12 @@ func (d *desktopAPI) collectWorkspaces(ctx context.Context, userID string) ([]de
 	for i := range projects {
 		p := &projects[i]
 		if p.Archived {
+			continue
+		}
+		// Team OS-поверхность («где работают люди», docs/entity-model.md §2.3):
+		// показываем только явные workspace-строки — иначе снова «два Omni».
+		// Пустой kind читается как классический проект (как в ensureRunProject).
+		if p.Kind != workspace.ProjectKindWorkspace {
 			continue
 		}
 		ws := desktopWorkspace{

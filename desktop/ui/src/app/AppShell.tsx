@@ -124,7 +124,10 @@ export function AppShell() {
 
   const projectsState = useAsync(
     () => getDesktopClient().invoke<Project[]>("list_projects").catch(() => [] as Project[]),
-    [],
+    // Список живёт в снимке Core и появляется после первого подключения;
+    // без перечитывания при смене фазы переключатель навсегда пуст —
+    // invoke при монтировании выигрывает гонку у bootstrap-снапшота (§16.3).
+    [connection.view.phase],
   );
   const projects = useMemo(() => projectsState.data ?? [], [projectsState.data]);
 

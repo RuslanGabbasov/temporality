@@ -580,8 +580,15 @@ func TestDesktopSnapshotTasks(t *testing.T) {
 
 	require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{
 		ID: "proj-1", Name: "Запуск", Description: "Контекст запуска", OwnerID: "reader",
+		Kind: workspace.ProjectKindWorkspace,
 	}))
 	now := time.Now().UTC()
+	// Классический проект (рантаргет): в снапшоте попадает в Projects, но не
+	// в Workspaces — поверхности разведены по kind (docs/entity-model.md §2.6).
+	store.projects["proj-classic"] = &workspace.WorkProject{
+		ID: "proj-classic", Name: "Классический", Kind: workspace.ProjectKindProject,
+		OwnerID: "reader", CreatedAt: now, UpdatedAt: now,
+	}
 	deadline, scheduled, completed := now.Add(72*time.Hour), now.Add(24*time.Hour), now.Add(-time.Hour)
 	seeds := []workspace.WorkTask{
 		{ID: "task-a", Title: "Готовая", Status: workspace.WorkStatusReady, Priority: "medium",
@@ -634,10 +641,9 @@ func TestDesktopSnapshotTasks(t *testing.T) {
 	require.Equal(t, "wtask-1", tasks["task-e"].DelegatedAgentTaskID)
 
 	require.Len(t, snapshot.Projects, 1)
-	require.Equal(t, "proj-1", snapshot.Projects[0].ID)
-	require.Equal(t, "Запуск", snapshot.Projects[0].Name)
+	require.Equal(t, "proj-classic", snapshot.Projects[0].ID)
+	require.Equal(t, "Классический", snapshot.Projects[0].Name)
 	require.Contains(t, snapshot.Projects[0].Members, "reader")
-	require.Contains(t, snapshot.Projects[0].Members, "writer")
 
 	require.Len(t, snapshot.Workspaces, 1)
 	ws := snapshot.Workspaces[0]
@@ -669,117 +675,156 @@ func TestDesktopSnapshotWithoutSagas(t *testing.T) {
 	status, body := workGet(t, server, "readertoken", "/v1/desktop/state")
 	require.Equal(t, 200, status, body)
 	var snapshot desktopStateSnapshot
-		require.NoError(t, json.Unmarshal([]byte(body), &snapshot))
-		require.Empty(t, snapshot.Goals)
-		require.Empty(t, snapshot.Tasks)
+	require.NoError(t, json.Unmarshal([]byte(body), &snapshot))
+	require.Empty(t, snapshot.Goals)
+	require.Empty(t, snapshot.Tasks)
+}
+
+// Развесовка сущностей по kind (docs/entity-model.md §2, §8.2): классические
+// проекты — только в Projects (рантаргеты), workspace-строки — только в
+// Workspaces, пустой kind читается как классический проект (как в
+// ensureRunProject), архив в обеих поверхностях отсутствует.
+func TestDesktopSnapshotSeparatesProjectKinds(t *testing.T) {
+	store := newFakeDesktopStore()
+	server := newDesktopServer(t, store, &fakeDesktopEvents{}, nil)
+	defer server.Close()
+
+	now := time.Now().UTC()
+	seed := func(id, name, kind string, archived bool) {
+		store.projects[id] = &workspace.WorkProject{
+			ID: id, Name: name, Kind: kind, Archived: archived,
+			OwnerID: "reader", CreatedAt: now, UpdatedAt: now,
+		}
 	}
+	seed("proj-run", "Рантаргет", workspace.ProjectKindProject, false)
+	seed("proj-legacy", "Легаси", "", false)
+	seed("proj-team", "Комната", workspace.ProjectKindWorkspace, false)
+	seed("proj-gone", "Архив", workspace.ProjectKindWorkspace, true)
 
-	// ---- делегирование человеку и отмена делегирования ----
+	status, body := workGet(t, server, "readertoken", "/v1/desktop/state")
+	require.Equal(t, 200, status, body)
+	var snapshot desktopStateSnapshot
+	require.NoError(t, json.Unmarshal([]byte(body), &snapshot))
 
-	func TestDesktopTaskAssignee(t *testing.T) {
-		store := newFakeDesktopStore()
-		events := &fakeDesktopEvents{}
-		server := newDesktopServer(t, store, events, nil)
-		defer server.Close()
-		store.users = append(store.users, workspace.User{ID: "alice", Name: "Алиса", Email: "alice@example.com", Active: true})
-		store.users = append(store.users, workspace.User{ID: "bob", Active: false})
-
-		// Каталог людей: только активные, пустое имя → id.
-		status, body := workGet(t, server, "readertoken", "/v1/desktop/users")
-		require.Equal(t, 200, status, body)
-		var users struct {
-			Users []desktopUser `json:"users"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(body), &users))
-		require.Len(t, users.Users, 1)
-		require.Equal(t, "alice", users.Users[0].ID)
-		require.Equal(t, "Алиса", users.Users[0].DisplayName)
-		require.Equal(t, "alice@example.com", users.Users[0].Email)
-		require.Equal(t, "unknown", users.Users[0].Availability)
-
-		_, body = workPost(t, server, "readertoken", "/v1/desktop/tasks", `{"title":"Сводка"}`)
-		var created struct {
-			Task desktopTask `json:"task"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(body), &created))
-
-		// Передача человеку — владелец задачи меняется.
-		status, body = workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+created.Task.ID, `{"assignee":"alice"}`)
-		require.Equal(t, 200, status, body)
-		var updated struct {
-			Task desktopTask `json:"task"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(body), &updated))
-		require.Equal(t, "alice", updated.Task.Assignee)
+	projectIDs := map[string]bool{}
+	for _, p := range snapshot.Projects {
+		projectIDs[p.ID] = true
 	}
+	require.Equal(t, map[string]bool{"proj-run": true, "proj-legacy": true}, projectIDs)
 
-	func TestDesktopTaskUndelegate(t *testing.T) {
-		store := newFakeDesktopStore()
-		events := &fakeDesktopEvents{}
-		server := newDesktopServer(t, store, events, nil)
-		defer server.Close()
-		require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{ID: "proj-1", Name: "Запуск", OwnerID: "reader"}))
-		_, body := workPost(t, server, "readertoken", "/v1/desktop/tasks", `{"title":"Сводка","project_id":"proj-1"}`)
-		var created struct {
-			Task desktopTask `json:"task"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(body), &created))
-		id := created.Task.ID
-		status, body := workPost(t, server, "readertoken", "/v1/desktop/tasks/"+id+"/delegate", `{"agent_id":"agent-1"}`)
-		require.Equal(t, 200, status, body)
-
-		// Отмена: агент отвязан, статус — в планы.
-		status, body = workDelete(t, server, "readertoken", "/v1/desktop/tasks/"+id+"/delegation")
-		require.Equal(t, 200, status, body)
-		var updated struct {
-			Task desktopTask `json:"task"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(body), &updated))
-		require.Empty(t, updated.Task.DelegatedAgentID)
-		require.Equal(t, "planned", updated.Task.Status)
-		require.Contains(t, events.types(), "task.updated")
-
-		// Повторная отмена — 422.
-		status, _ = workDelete(t, server, "readertoken", "/v1/desktop/tasks/"+id+"/delegation")
-		require.Equal(t, 422, status)
+	workspaceIDs := map[string]bool{}
+	for _, ws := range snapshot.Workspaces {
+		workspaceIDs[ws.ID] = true
 	}
+	require.Equal(t, map[string]bool{"proj-team": true}, workspaceIDs)
+}
 
-	// ---- goals (Goal ↔ Saga) ----
+// ---- делегирование человеку и отмена делегирования ----
 
-	func TestDesktopGoalCreate(t *testing.T) {
-		store := newFakeDesktopStore()
-		events := &fakeDesktopEvents{}
-		server := newDesktopServer(t, store, events, nil)
-		defer server.Close()
-		require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{ID: "proj-1", Name: "Запуск", OwnerID: "writer"}))
+func TestDesktopTaskAssignee(t *testing.T) {
+	store := newFakeDesktopStore()
+	events := &fakeDesktopEvents{}
+	server := newDesktopServer(t, store, events, nil)
+	defer server.Close()
+	store.users = append(store.users, workspace.User{ID: "alice", Name: "Алиса", Email: "alice@example.com", Active: true})
+	store.users = append(store.users, workspace.User{ID: "bob", Active: false})
 
-		// Мутации workspace-объектов — владелец (§15), поэтому owner proj-1 —
-		// writer: читающий токен не пройдёт и gate (роль reader).
-		status, body := workPost(t, server, "writertoken", "/v1/desktop/goals",
-			`{"title":"Успеть к запуску","description":"все зелёное","workspace_id":"proj-1"}`)
-		require.Equal(t, 201, status, body)
-		var payload struct {
-			Goal desktopGoal `json:"goal"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(body), &payload))
-		require.Equal(t, "Успеть к запуску", payload.Goal.Title)
-		require.Equal(t, "все зелёное", payload.Goal.Description)
-		require.Equal(t, "proj-1", payload.Goal.WorkspaceID)
-		require.Equal(t, "active", payload.Goal.Status)
-		require.NotEmpty(t, payload.Goal.ID)
-
-		// Цель — событие saga.registered в журнале (event-sourced, как в вебе).
-		ev, ok := events.last("saga.registered")
-		require.True(t, ok)
-		require.Equal(t, payload.Goal.ID, ev.Data["saga_id"])
-		require.Equal(t, "human-ui", ev.Data["origin"])
-		require.Equal(t, "proj-1", ev.Context.Project)
-
-		// Валидация: без названия, без проекта, неизвестный проект.
-		status, _ = workPost(t, server, "writertoken", "/v1/desktop/goals", `{"title":"  ","workspace_id":"proj-1"}`)
-		require.Equal(t, 422, status)
-		status, _ = workPost(t, server, "writertoken", "/v1/desktop/goals", `{"title":"X"}`)
-		require.Equal(t, 422, status)
-		status, _ = workPost(t, server, "writertoken", "/v1/desktop/goals", `{"title":"X","workspace_id":"nope"}`)
-		require.Equal(t, 404, status)
+	// Каталог людей: только активные, пустое имя → id.
+	status, body := workGet(t, server, "readertoken", "/v1/desktop/users")
+	require.Equal(t, 200, status, body)
+	var users struct {
+		Users []desktopUser `json:"users"`
 	}
+	require.NoError(t, json.Unmarshal([]byte(body), &users))
+	require.Len(t, users.Users, 1)
+	require.Equal(t, "alice", users.Users[0].ID)
+	require.Equal(t, "Алиса", users.Users[0].DisplayName)
+	require.Equal(t, "alice@example.com", users.Users[0].Email)
+	require.Equal(t, "unknown", users.Users[0].Availability)
+
+	_, body = workPost(t, server, "readertoken", "/v1/desktop/tasks", `{"title":"Сводка"}`)
+	var created struct {
+		Task desktopTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+
+	// Передача человеку — владелец задачи меняется.
+	status, body = workPatch(t, server, "readertoken", "/v1/desktop/tasks/"+created.Task.ID, `{"assignee":"alice"}`)
+	require.Equal(t, 200, status, body)
+	var updated struct {
+		Task desktopTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &updated))
+	require.Equal(t, "alice", updated.Task.Assignee)
+}
+
+func TestDesktopTaskUndelegate(t *testing.T) {
+	store := newFakeDesktopStore()
+	events := &fakeDesktopEvents{}
+	server := newDesktopServer(t, store, events, nil)
+	defer server.Close()
+	require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{ID: "proj-1", Name: "Запуск", OwnerID: "reader"}))
+	_, body := workPost(t, server, "readertoken", "/v1/desktop/tasks", `{"title":"Сводка","project_id":"proj-1"}`)
+	var created struct {
+		Task desktopTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	id := created.Task.ID
+	status, body := workPost(t, server, "readertoken", "/v1/desktop/tasks/"+id+"/delegate", `{"agent_id":"agent-1"}`)
+	require.Equal(t, 200, status, body)
+
+	// Отмена: агент отвязан, статус — в планы.
+	status, body = workDelete(t, server, "readertoken", "/v1/desktop/tasks/"+id+"/delegation")
+	require.Equal(t, 200, status, body)
+	var updated struct {
+		Task desktopTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &updated))
+	require.Empty(t, updated.Task.DelegatedAgentID)
+	require.Equal(t, "planned", updated.Task.Status)
+	require.Contains(t, events.types(), "task.updated")
+
+	// Повторная отмена — 422.
+	status, _ = workDelete(t, server, "readertoken", "/v1/desktop/tasks/"+id+"/delegation")
+	require.Equal(t, 422, status)
+}
+
+// ---- goals (Goal ↔ Saga) ----
+
+func TestDesktopGoalCreate(t *testing.T) {
+	store := newFakeDesktopStore()
+	events := &fakeDesktopEvents{}
+	server := newDesktopServer(t, store, events, nil)
+	defer server.Close()
+	require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{ID: "proj-1", Name: "Запуск", OwnerID: "writer"}))
+
+	// Мутации workspace-объектов — владелец (§15), поэтому owner proj-1 —
+	// writer: читающий токен не пройдёт и gate (роль reader).
+	status, body := workPost(t, server, "writertoken", "/v1/desktop/goals",
+		`{"title":"Успеть к запуску","description":"все зелёное","workspace_id":"proj-1"}`)
+	require.Equal(t, 201, status, body)
+	var payload struct {
+		Goal desktopGoal `json:"goal"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.Equal(t, "Успеть к запуску", payload.Goal.Title)
+	require.Equal(t, "все зелёное", payload.Goal.Description)
+	require.Equal(t, "proj-1", payload.Goal.WorkspaceID)
+	require.Equal(t, "active", payload.Goal.Status)
+	require.NotEmpty(t, payload.Goal.ID)
+
+	// Цель — событие saga.registered в журнале (event-sourced, как в вебе).
+	ev, ok := events.last("saga.registered")
+	require.True(t, ok)
+	require.Equal(t, payload.Goal.ID, ev.Data["saga_id"])
+	require.Equal(t, "human-ui", ev.Data["origin"])
+	require.Equal(t, "proj-1", ev.Context.Project)
+
+	// Валидация: без названия, без проекта, неизвестный проект.
+	status, _ = workPost(t, server, "writertoken", "/v1/desktop/goals", `{"title":"  ","workspace_id":"proj-1"}`)
+	require.Equal(t, 422, status)
+	status, _ = workPost(t, server, "writertoken", "/v1/desktop/goals", `{"title":"X"}`)
+	require.Equal(t, 422, status)
+	status, _ = workPost(t, server, "writertoken", "/v1/desktop/goals", `{"title":"X","workspace_id":"nope"}`)
+	require.Equal(t, 404, status)
+}
