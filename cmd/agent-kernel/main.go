@@ -8770,6 +8770,7 @@ func main() {
 				return
 			case <-ticker.C:
 				convLauncher.RedriveStarting(ctx)
+				convLauncher.RedeliverStalledResults(ctx)
 			}
 		}
 	}()

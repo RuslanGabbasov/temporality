@@ -487,6 +487,35 @@ func (s *Store) ReserveConversationTask(ctx context.Context, conversation Conver
 	return tx.Commit(ctx)
 }
 
+// ListActiveConversationTasks is the stalled-delivery set (§13.3): links
+// stuck 'active' long enough that the normal outbox delivery should have
+// landed already — a lost or never-written run_answer row over a finished
+// run never heals without a scan (долечивание RedeliverStalledResults).
+func (s *Store) ListActiveConversationTasks(ctx context.Context, olderThan time.Duration, limit int) ([]ConversationTask, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	cutoff := time.Now().UTC().Add(-olderThan)
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, conversation_id, COALESCE(origin_message_id,''), task_id, run_id, project_id,
+		 status, created_at, completed_at FROM conversation_task
+		 WHERE status='active' AND created_at < $2 ORDER BY created_at LIMIT $1`, limit, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ConversationTask
+	for rows.Next() {
+		var item ConversationTask
+		if err := rows.Scan(&item.ID, &item.ConversationID, &item.OriginMessageID, &item.TaskID,
+			&item.RunID, &item.ProjectID, &item.Status, &item.CreatedAt, &item.CompletedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 // ListStartingConversationTasks is the launch recovery set (docs/
 // conversational-runtime-refactoring.md §6.4): durable reservations whose
 // Temporal start was lost between the write and ExecuteWorkflow. The grace

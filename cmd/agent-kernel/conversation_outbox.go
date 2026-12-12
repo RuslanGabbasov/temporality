@@ -92,11 +92,13 @@ type noticeConversationStore interface {
 
 // conversationRunResultStore is the narrow surface that lands a finished run
 // inside its conversation (recordConversationRunResult): settle the task link
-// and append the idempotent task_result message. The production
-// *workspace.Store satisfies it wholesale — and so do the §11.3 task-detail
-// readers, which use the same surface to self-heal a link stuck non-terminal
-// over a finished run.
+// and append the idempotent task_result message. GetConversation достаёт
+// полную строку разговора — владелец и метаданные потока десктопа нужны
+// оповещению открытого диалога. The production *workspace.Store satisfies it
+// wholesale — and so do the §11.3 task-detail readers, which use the same
+// surface to self-heal a link stuck non-terminal over a finished run.
 type conversationRunResultStore interface {
+	GetConversation(context.Context, string) (workspace.Conversation, error)
 	AttachConversationLead(context.Context, string, string, string) error
 	FindConversationTaskByRunID(context.Context, string) (workspace.ConversationTask, error)
 	LinkConversationTask(context.Context, string, string, string, string, string, string) error
@@ -724,6 +726,12 @@ func recordConversationRunResult(ctx context.Context, store conversationRunResul
 	if conversation.ID == "" {
 		return
 	}
+	// Полная строка разговора: резолвер привязки иногда даёт только ID
+	// (workspace-канал адресует разговор напрямую), а оповещению десктопа
+	// нужны владелец и метаданные потока.
+	if row, err := store.GetConversation(ctx, conversation.ID); err == nil {
+		conversation = row
+	}
 	// The lead binding is fill-only: the first agent that served this chat
 	// keeps the voice (a later routed run from a different project must not
 	// silently re-target the conversation).
@@ -771,6 +779,14 @@ func recordConversationRunResult(ctx context.Context, store conversationRunResul
 		Status:          "completed",
 	}); err != nil && !errors.Is(err, workspace.ErrConflict) {
 		log.Warn("conversation result message", "conversation", conversation.ID, "run", payload.RunID, "error", err)
+	}
+	// Живое оповещение десктопа (§6 UI: события — основной механизм обновления,
+	// поллинг диалога — лишь страховка): доставка итога в web-разговор публикует
+	// bus-событие, и открытый диалог перечитывает историю сразу. Все пути
+	// долечивания (outbox, amend, чтение §11.3) проходят через эту точку —
+	// оповещение не зависит от того, какая из них сработала.
+	if payload.Channel == workspaceConversationChannel {
+		desktopNotifyConversationResult(conversation, task.TaskID, payload, run)
 	}
 }
 

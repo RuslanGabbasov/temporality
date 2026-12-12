@@ -693,3 +693,66 @@ func (l *conversationTaskLauncher) failStrandedLaunch(ctx context.Context, link 
 	l.log.Warn("conversation launch reservation failed", "task", link.TaskID, "run", link.RunID, "reason", reason)
 	emitConversationRuntimeEvent(ctx, l.events, taskFailed, link.ConversationID, "", link.TaskID, link.RunID, map[string]any{"reason": reason})
 }
+
+// stalledResultGrace держит нормальную доставку outbox (она прилетает за
+// секунды после завершения рана) вне конкуренции со свипом долечивания.
+const stalledResultGrace = 10 * time.Minute
+
+// stalledResultStore — поверхность долечивания зависших доставок (§13.3):
+// список активных привязок задач, терминальная посадка линка и поверхность
+// recordConversationRunResult (линк, итоговое сообщение, разговор).
+type stalledResultStore interface {
+	conversationRunResultStore
+	ListActiveConversationTasks(context.Context, time.Duration, int) ([]workspace.ConversationTask, error)
+	FinishMatrixConversationTask(context.Context, string, string, string, string) error
+}
+
+// RedeliverStalledResults — проактивная половина доставки итога (§13.3,
+// дополнение к outbox): привязка задачи может остаться 'active' над
+// завершённым раном, если строка run_answer потеряна (запуск до launcher,
+// сбой между записью рана и постановкой обещания). Чтение §11.3 и amend
+// долечивают по факту обращения, свип долечивает сам: он идёт в общем
+// тикере с RedriveStarting (раз в 5 минут) — завершённые раны получают итог
+// в разговор, зависшие линки закрываются и снова допускают продолжения.
+func (l *conversationTaskLauncher) RedeliverStalledResults(ctx context.Context) {
+	if l == nil || l.ws == nil {
+		return
+	}
+	redeliverStalledResults(ctx, l.ws, l.resolveRun, l.log)
+}
+
+// redeliverStalledResults — пакетная форма свипа под узкий фейк в тестах:
+// любые неопределённости линк не трогают (живой ран, временный сбой
+// резолвера), терминальные — долечиваются тем же recordConversationRunResult,
+// что и обычная доставка.
+func redeliverStalledResults(ctx context.Context, store stalledResultStore, resolveRun func(context.Context, string, string) (workspace.Run, error), log *slog.Logger) {
+	if resolveRun == nil {
+		return
+	}
+	links, err := store.ListActiveConversationTasks(ctx, stalledResultGrace, 10)
+	if err != nil {
+		log.Warn("conversation stalled results list", "error", err)
+		return
+	}
+	for _, link := range links {
+		if link.RunID == "" || link.ProjectID == "" {
+			continue
+		}
+		run, err := resolveRun(ctx, link.ProjectID, link.RunID)
+		if errors.Is(err, workspace.ErrNotFound) {
+			// Запуск умер до записи рана: честный терминальный статус вместо
+			// вечного 'active' — та же оценка, что у outbox-доставки.
+			if err := store.FinishMatrixConversationTask(ctx, link.ConversationID, link.TaskID, link.RunID, "failed"); err != nil {
+				log.Warn("conversation stalled result settle", "task", link.TaskID, "run", link.RunID, "error", err)
+			}
+			continue
+		}
+		if err != nil || liveRunStatus(run.Status) {
+			continue
+		}
+		recordConversationRunResult(ctx, store, log, runAnswerPayload{
+			RunID: link.RunID, Project: link.ProjectID, Channel: workspaceConversationChannel,
+			Address: link.ConversationID, ConversationID: link.ConversationID,
+		}, run)
+	}
+}

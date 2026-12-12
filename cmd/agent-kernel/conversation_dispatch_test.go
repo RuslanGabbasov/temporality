@@ -501,6 +501,26 @@ func (s *fakeConversationInboundStore) ListConversationTasks(_ context.Context, 
 	return s.tasks[conversationID], nil
 }
 
+func (s *fakeConversationInboundStore) ListActiveConversationTasks(_ context.Context, olderThan time.Duration, limit int) ([]workspace.ConversationTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cutoff := time.Now().UTC().Add(-olderThan)
+	var out []workspace.ConversationTask
+	for _, list := range s.tasks {
+		for _, task := range list {
+			// CreatedAt в фейке нулевой — «старее» любого отсечки, как ссылки
+			// из прошлых запусков в живом хранилище.
+			if task.Status == "active" && task.CreatedAt.Before(cutoff) {
+				if limit > 0 && len(out) >= limit {
+					return out, nil
+				}
+				out = append(out, task)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *fakeConversationInboundStore) AttachConversationLead(context.Context, string, string, string) error {
 	return nil
 }
@@ -1212,6 +1232,153 @@ func TestOutboxLoopWorkspaceRunAnswerWaitsPastTwoHours(t *testing.T) {
 	require.Empty(t, store.completed)
 	require.Empty(t, store.failures, "a conversation task's result waits for its run, however long")
 	require.Equal(t, 1, store.retryCount("ev-long"), "the event requeues for the next poll")
+}
+
+// TestOutboxWorkspaceResultNotifiesDesktop: доставка итога в web-разговор
+// публикует bus-событие Desktop (agent.completed, kind conversation.task_result)
+// с id потока диалога и само-скоупом по владельцу — открытый диалог
+// перечитывает историю сразу, не дожидаясь страховочного поллинга. Context.Task
+// пуст: workspace_task фоновых задач пишется без владельца, и taskVisible
+// отфильтровал бы событие у всех.
+func TestOutboxWorkspaceResultNotifiesDesktop(t *testing.T) {
+	ctx := context.Background()
+	store := &workspaceResultStore{
+		fakeOutboxStore:              &fakeOutboxStore{retries: map[string]time.Duration{}},
+		fakeConversationInboundStore: newFakeConversationInboundStore(),
+	}
+	meta, err := json.Marshal(map[string]string{"desktop_thread": "task:dlg-1"})
+	require.NoError(t, err)
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: "conv-1", OwnerID: "alice", Metadata: meta}))
+	require.NoError(t, store.LinkConversationTask(ctx, "conv-1", "origin-1", "task-1", "run-1", "omni", "active"))
+	payload, err := json.Marshal(runAnswerPayload{
+		RunID: "run-1", Project: "omni", Channel: workspaceConversationChannel,
+		Address: "conv-1", ConversationID: "conv-1",
+	})
+	require.NoError(t, err)
+	loop := &conversationOutboxLoop{
+		store: store,
+		resolveRun: func(_ context.Context, _, runID string) (workspace.Run, error) {
+			return workspace.Run{ID: runID, TaskID: "task-1", ProjectID: "omni", Status: "completed", Answer: "Итог работы", AgentID: "agent-1"}, nil
+		},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	bus, unsubscribe := desktopWorkosBus.subscribe()
+	defer unsubscribe()
+	loop.deliver(ctx, workspace.ConversationOutboxEvent{ID: "ev-ws", EventType: workspace.OutboxRunAnswer, Payload: payload, CreatedAt: time.Now()})
+	select {
+	case env := <-bus:
+		require.Equal(t, "workos/conversation-task-result/run-1", env.EventID)
+		require.Equal(t, desktopEventAgentCompleted, env.EventType)
+		require.Equal(t, "", env.Context.Task, "task scope would kill the event for ownerless background tasks")
+		require.Equal(t, "agent-1", env.Context.Actor)
+		require.Equal(t, "conversation.task_result", env.Data["kind"])
+		require.Equal(t, "dlg-1", env.Data["thread_id"])
+		require.Equal(t, "conv-1", env.Data["conversation_id"])
+		require.Equal(t, "run-1", env.Data["run_id"])
+		require.Equal(t, "task-1", env.Data["task_id"])
+		require.Equal(t, "alice", env.Data["user_id"])
+		require.Equal(t, "completed", env.Data["status"])
+	default:
+		t.Fatal("expected a desktop notify event for the workspace delivery")
+	}
+}
+
+// TestOutboxWebConversationWithoutThreadSkipsDesktopNotify: разговор не из
+// десктопа (без desktop_thread в метаданных) итог доставляет, но bus-событие
+// не публикует — его диалоги этого события не ждут.
+func TestOutboxWebConversationWithoutThreadSkipsDesktopNotify(t *testing.T) {
+	ctx := context.Background()
+	store := &workspaceResultStore{
+		fakeOutboxStore:              &fakeOutboxStore{retries: map[string]time.Duration{}},
+		fakeConversationInboundStore: newFakeConversationInboundStore(),
+	}
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: "conv-web", OwnerID: "bob"}))
+	require.NoError(t, store.LinkConversationTask(ctx, "conv-web", "origin-1", "task-1", "run-1", "omni", "active"))
+	payload, err := json.Marshal(runAnswerPayload{
+		RunID: "run-1", Project: "omni", Channel: workspaceConversationChannel,
+		Address: "conv-web", ConversationID: "conv-web",
+	})
+	require.NoError(t, err)
+	loop := &conversationOutboxLoop{
+		store: store,
+		resolveRun: func(_ context.Context, _, runID string) (workspace.Run, error) {
+			return workspace.Run{ID: runID, TaskID: "task-1", ProjectID: "omni", Status: "completed", Answer: "Итог", AgentID: "agent-1"}, nil
+		},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	bus, unsubscribe := desktopWorkosBus.subscribe()
+	defer unsubscribe()
+	loop.deliver(ctx, workspace.ConversationOutboxEvent{ID: "ev-ws", EventType: workspace.OutboxRunAnswer, Payload: payload, CreatedAt: time.Now()})
+	require.Equal(t, []string{"ev-ws"}, store.completed, "the web delivery itself still lands")
+	select {
+	case env := <-bus:
+		t.Fatalf("unexpected desktop event %s for a non-desktop conversation", env.EventID)
+	default:
+	}
+}
+
+// TestRedeliverStalledResultsHealsFinishedRun: свип долечивает 'active'-линк
+// над завершённым раном — итог lands, линк терминален, десктоп получает
+// событие; живой ран и сбой резолвера линк не трогают.
+func TestRedeliverStalledResultsHealsFinishedRun(t *testing.T) {
+	ctx := context.Background()
+	store := &workspaceResultStore{
+		fakeOutboxStore:              &fakeOutboxStore{retries: map[string]time.Duration{}},
+		fakeConversationInboundStore: newFakeConversationInboundStore(),
+	}
+	meta, err := json.Marshal(map[string]string{"desktop_thread": "task:dlg-1"})
+	require.NoError(t, err)
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: "conv-1", OwnerID: "alice", Metadata: meta}))
+	require.NoError(t, store.LinkConversationTask(ctx, "conv-1", "origin-1", "task-1", "run-1", "omni", "active"))
+	require.NoError(t, store.LinkConversationTask(ctx, "conv-1", "origin-2", "task-2", "run-2", "omni", "active"))
+	resolveRun := func(_ context.Context, _, runID string) (workspace.Run, error) {
+		if runID == "run-2" {
+			return workspace.Run{ID: runID, Status: "running"}, nil // живой ран — вне свипа
+		}
+		return workspace.Run{ID: runID, TaskID: "task-1", ProjectID: "omni", Status: "completed", Answer: "Итог", AgentID: "agent-1"}, nil
+	}
+	bus, unsubscribe := desktopWorkosBus.subscribe()
+	defer unsubscribe()
+	redeliverStalledResults(ctx, store, resolveRun, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	links, err := store.ListConversationTasks(ctx, "conv-1")
+	require.NoError(t, err)
+	byTask := map[string]string{}
+	for _, link := range links {
+		byTask[link.TaskID] = link.Status
+	}
+	require.Equal(t, "completed", byTask["task-1"], "a finished run must not leave its link active")
+	require.Equal(t, "active", byTask["task-2"], "a live run stays untouched")
+	messages, err := store.ListConversationMessages(ctx, "conv-1", 0, 10)
+	require.NoError(t, err)
+	require.Len(t, messages, 1, "only the finished run lands its result")
+	select {
+	case env := <-bus:
+		require.Equal(t, "workos/conversation-task-result/run-1", env.EventID)
+	default:
+		t.Fatal("expected a desktop notify event for the healed delivery")
+	}
+}
+
+// TestRedeliverStalledResultsSettlesMissingRunFailed: запуск умер до записи
+// рана — свип закрывает линк честным 'failed' вместо вечного 'active'.
+func TestRedeliverStalledResultsSettlesMissingRunFailed(t *testing.T) {
+	ctx := context.Background()
+	store := &workspaceResultStore{
+		fakeOutboxStore:              &fakeOutboxStore{retries: map[string]time.Duration{}},
+		fakeConversationInboundStore: newFakeConversationInboundStore(),
+	}
+	require.NoError(t, store.CreateConversation(ctx, &workspace.Conversation{ID: "conv-1", OwnerID: "alice"}))
+	require.NoError(t, store.LinkConversationTask(ctx, "conv-1", "origin-1", "task-1", "run-1", "omni", "active"))
+	redeliverStalledResults(ctx, store, func(context.Context, string, string) (workspace.Run, error) {
+		return workspace.Run{}, workspace.ErrNotFound
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	links, err := store.ListConversationTasks(ctx, "conv-1")
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	require.Equal(t, "failed", links[0].Status)
+	messages, err := store.ListConversationMessages(ctx, "conv-1", 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, messages, "no result message without a run")
 }
 
 // newOutboxTransportLoop builds the transport half of a channel loop for

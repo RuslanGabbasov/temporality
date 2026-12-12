@@ -48,12 +48,15 @@ const TURN_LABEL: Record<TurnPhase, MessageKey> = {
 /**
  * Типы событий, обновляющие диалог (зеркало desktopDialogEventTypes сервера):
  * по ним догружается durable-история — события, а не опрос, — основной
- * механизм обновления ленты (§6).
+ * механизм обновления ленты (§6). agent.completed приходит и как
+ * conversation.task_result (итог фоновой задачи доставлен в разговор):
+ * сервер кладёт в data.thread_id id потока диалога.
  */
 const DIALOG_EVENT_TYPES = new Set([
   "run.user_note",
   "agent.message",
   "agent.summary",
+  "agent.completed",
   "turn.started",
   "turn.completed",
   "turn.failed",
@@ -325,8 +328,11 @@ export function DialogWorkspace({
   useEffect(() => {
     // Поток/событие → поток-задача: события несут context.run/context.task,
     // для conversation-ходов ключ потока токенов выводится из пары run/task.
-    const resolveThread = (taskId: string, runId: string): string | undefined => {
-      const candidates = [taskId, runToTask.current.get(runId) ?? "", runId];
+    // Итог фоновой задачи (conversation.task_result, тип agent.completed) несёт
+    // поток в data.thread_id/task_id/run_id — journal-контекста у него нет.
+    const dataString = (value: unknown): string => (typeof value === "string" ? value : "");
+    const resolveThread = (taskId: string, runId: string, dialogThread = ""): string | undefined => {
+      const candidates = [dialogThread, taskId, runToTask.current.get(runId) ?? "", runId];
       for (const candidate of candidates) {
         if (candidate !== "" && tasksCache.current.some((task) => task.id === candidate)) {
           return candidate;
@@ -349,10 +355,11 @@ export function DialogWorkspace({
       if (msg.type !== "events") return;
       const dirty = new Set<string>();
       for (const env of msg.payload.events) {
-        const runId = env.context?.run ?? "";
-        const taskId = env.context?.task ?? "";
+        const runId = env.context?.run ?? dataString(env.data?.run_id);
+        const taskId = env.context?.task ?? dataString(env.data?.task_id);
+        const dialogThread = dataString(env.data?.thread_id);
         if (runId !== "" && taskId !== "") runToTask.current.set(runId, taskId);
-        const id = resolveThread(taskId, runId);
+        const id = resolveThread(taskId, runId, dialogThread);
         if (id !== undefined && DIALOG_EVENT_TYPES.has(env.event_type)) dirty.add(id);
       }
       for (const id of dirty) {

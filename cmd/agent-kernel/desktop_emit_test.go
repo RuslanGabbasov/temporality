@@ -21,6 +21,23 @@ import (
 // Маппинг конверта журнала
 // ---------------------------------------------------------------------------
 
+func TestDesktopThreadFromMetadata(t *testing.T) {
+	meta := func(value map[string]string) json.RawMessage {
+		raw, err := json.Marshal(value)
+		require.NoError(t, err)
+		return raw
+	}
+	// Ключ привязки «task:<id>»/«agent:<id>» — UI знает поток без префикса.
+	require.Equal(t, "dlg-1", desktopThreadFromMetadata(meta(map[string]string{"desktop_thread": "task:dlg-1"})))
+	require.Equal(t, "agent-9", desktopThreadFromMetadata(meta(map[string]string{"desktop_thread": "agent:agent-9"})))
+	// «adhoc» и разговоры не из десктопа id потока не дают.
+	require.Equal(t, "", desktopThreadFromMetadata(meta(map[string]string{"desktop_thread": "adhoc"})))
+	require.Equal(t, "", desktopThreadFromMetadata(meta(map[string]string{})))
+	require.Equal(t, "", desktopThreadFromMetadata(meta(map[string]string{"other": "x"})))
+	require.Equal(t, "", desktopThreadFromMetadata(json.RawMessage("not json")))
+	require.Equal(t, "", desktopThreadFromMetadata(nil))
+}
+
 func TestDesktopEnvelopeFromEvent(t *testing.T) {
 	occurredAt := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	receivedAt := occurredAt.Add(2 * time.Second)

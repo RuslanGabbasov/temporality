@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -165,6 +166,64 @@ func workosEventEnvelope(e workspace.WorkTaskEvent) desktopEventEnvelope {
 	}
 	eventID := "workos/" + e.TaskID + "/" + strconv.FormatInt(e.ID, 10)
 	return workosDesktopEvent(eventID, workosDesktopEventType(e.Kind), e.TaskID, e.Actor, e.CreatedAt, payload)
+}
+
+// ---------------------------------------------------------------------------
+// Оповещение десктопа о доставленном итоге задачи в разговоре
+// ---------------------------------------------------------------------------
+
+// desktopThreadFromMetadata достаёт id потока десктоп-диалога из метаданных
+// разговора: desktopConversationFor привязывает разговор ключом «task:<id>» /
+// «agent:<id>» / «adhoc» (desktopThreadKeys), а UI знает поток без префикса.
+// «adhoc» и разговоры не из десктопа id потока не дают.
+func desktopThreadFromMetadata(metadata json.RawMessage) string {
+	var meta struct {
+		DesktopThread string `json:"desktop_thread"`
+	}
+	if err := json.Unmarshal(metadata, &meta); err != nil {
+		return ""
+	}
+	for _, prefix := range []string{"task:", "agent:"} {
+		if strings.HasPrefix(meta.DesktopThread, prefix) {
+			return strings.TrimPrefix(meta.DesktopThread, prefix)
+		}
+	}
+	return ""
+}
+
+// desktopNotifyConversationResult публикует в bus WS-канала событий Desktop
+// синтетическое событие о доставленном итоге фоновой задачи в web-разговоре
+// (тип agent.completed, data.kind conversation.task_result): открытый диалог
+// и панель фоновых ранов перечитываются сразу, не дожидаясь страховочного
+// поллинга. Получатель один — владелец разговора (само-скоуп по data.user_id
+// в visible, §15.3). Context.Task остаётся пустым: workspace_task фоновых
+// задач пишется без владельца, и проверка видимости задачи отфильтровала бы
+// событие у всех. Идемпотентность — стабильный event_id по id рана: повторная
+// доставка или долечивание не доставляют событие дважды (дедуп сессии).
+func desktopNotifyConversationResult(conversation workspace.Conversation, taskID string, payload runAnswerPayload, run workspace.Run) {
+	thread := desktopThreadFromMetadata(conversation.Metadata)
+	if conversation.OwnerID == "" || thread == "" {
+		return // разговор не из десктопа — его диалоги этого события не ждут
+	}
+	data := map[string]any{
+		"kind":            "conversation.task_result",
+		"conversation_id": conversation.ID,
+		"thread_id":       thread,
+		"run_id":          payload.RunID,
+		"status":          conversationTaskStatusForRun(run.Status),
+		"user_id":         conversation.OwnerID,
+	}
+	if taskID != "" {
+		data["task_id"] = taskID
+	}
+	enqueueWorkosEvent(workosDesktopEvent(
+		"workos/conversation-task-result/"+payload.RunID,
+		desktopEventAgentCompleted,
+		"", // Context.Task пуст — workspace_task фоновых задач без владельца (см. выше)
+		run.AgentID,
+		time.Now(),
+		data,
+	))
 }
 
 // ---------------------------------------------------------------------------
