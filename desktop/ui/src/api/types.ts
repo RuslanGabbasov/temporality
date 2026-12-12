@@ -335,7 +335,19 @@ export type AgentRunStatus = "running" | "completed" | "failed" | "cancelled";
 export interface AgentRunTraceEntry {
   occurred_at: string;
   event: string;
+  /** Заголовок строки: имя тулза, вопрос, заметка. */
   text?: string;
+  /** Разворачиваемое тело: output тулза / текст модели (см. markdown). */
+  detail?: string;
+  /** Длительность слитой tool-операции (started → completed). */
+  duration_ms?: number;
+  turn?: number;
+  tokens?: number;
+  exit_code?: number;
+  /** Тело — markdown (текст модели, итог), рендерить Markdown'ом. */
+  markdown?: boolean;
+  /** Операция ещё выполняется (tool.started без терминала). */
+  running?: boolean;
 }
 
 /** Карточка фонового рана: статус, итог (agent.summary) и компактный трейс. */

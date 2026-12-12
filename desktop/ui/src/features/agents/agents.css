@@ -1892,3 +1892,112 @@
   white-space: nowrap;
   color: var(--color-text-muted);
 }
+
+/* ── Структурный трейс карточки рана (как в веб-отладчике): строки-заголовки
+   с бейджами (ход, токены, длительность, exit) и разворачиваемыми телами;
+   итог рана рендерится markdown'ом — тем же стеком, что и чат. ── */
+
+/* Итог теперь div.markdown вместо pre: снять моноширинную коробку. */
+.runs-card__answer {
+  white-space: normal;
+  border: none;
+  padding: 0;
+  background: none;
+  max-height: none;
+  overflow: visible;
+}
+
+/* Строка — вертикальная: заголовок-кнопка, под ним развёрнутое тело. */
+.runs-trace__row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  border-radius: var(--radius-sm);
+}
+
+.runs-trace__row--expandable:hover {
+  background: var(--color-surface-2);
+}
+
+.runs-trace__row--error .runs-trace__event {
+  color: var(--color-danger, #d64545);
+}
+
+.runs-trace__row--muted .runs-trace__event {
+  color: var(--color-text-muted);
+}
+
+.runs-trace__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.runs-trace__head:disabled {
+  cursor: default;
+}
+
+.runs-trace__head:focus-visible {
+  outline: 1px solid var(--color-border-focus, var(--color-border));
+  outline-offset: -1px;
+}
+
+/* Не-тулзовые заголовки («Ответ модели», «Итог») — не моноширинные. */
+.runs-trace__row:not(.runs-trace__row--tool) .runs-trace__event {
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.runs-trace__badge {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+/* Первый бейдж уходит к правому краю строки, остальные прижимаются к нему. */
+.runs-trace__badge + .runs-trace__badge {
+  margin-left: 0;
+}
+
+.runs-trace__badge--error {
+  color: var(--color-danger, #d64545);
+}
+
+.runs-trace__badge--live {
+  color: var(--color-accent, var(--color-text));
+}
+
+.runs-trace__chevron {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.runs-trace__body {
+  margin: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) calc(var(--space-2) + 14px);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+
+/* Сырое тело (output/error тулза) — моноширинный блок без markdown. */
+.runs-trace__body--raw {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+}

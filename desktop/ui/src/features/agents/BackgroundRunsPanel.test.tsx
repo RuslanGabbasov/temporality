@@ -50,11 +50,13 @@ const DETAIL = {
   status: "completed",
   started_at: "2026-12-11T13:20:00Z",
   completed_at: "2026-12-11T13:24:00Z",
-  answer: "Тесты написаны, всё зелёное",
+  answer: "## Итог\n\nТесты **зелёные**",
   trace: [
-    { occurred_at: "2026-12-11T13:20:00Z", event: "run.started", text: "" },
-    { occurred_at: "2026-12-11T13:21:00Z", event: "tool.failed", text: "run_command" },
-    { occurred_at: "2026-12-11T13:24:01Z", event: "agent.summary", text: "" },
+    { occurred_at: "2026-12-11T13:20:00Z", event: "run.started", text: "Минимальные тесты к PR 2519" },
+    { occurred_at: "2026-12-11T13:21:00Z", event: "tool.completed", text: "run_command", detail: "3 tests passed", duration_ms: 4200, exit_code: 0 },
+    { occurred_at: "2026-12-11T13:22:00Z", event: "tool.running", text: "apply_patch", running: true },
+    { occurred_at: "2026-12-11T13:23:00Z", event: "model.completed", turn: 1, tokens: 321, detail: "## Прогресс\n\nВсё по плану", markdown: true },
+    { occurred_at: "2026-12-11T13:24:01Z", event: "agent.summary", detail: "# Готово", markdown: true },
   ],
 };
 
@@ -99,16 +101,53 @@ describe("BackgroundRunsPanel", () => {
     expect(rows[1].querySelector(".stream-dot")).not.toBeNull();
   });
 
-  it("opens the run detail with the answer and the trace", async () => {
+  it("opens the run detail with the markdown answer and the trace", async () => {
     await renderPanel();
     await clickRow(0);
     expect(loadAgentRunDetail).toHaveBeenCalledWith("bgtask-1-run");
     expect(container.querySelector(".runs-card__title")?.textContent).toContain("Минимальные тесты к PR 2519");
-    expect(container.querySelector(".runs-card__answer")?.textContent).toContain("Тесты написаны, всё зелёное");
+    // Итог — markdown (заголовки и жирный), а не плоский pre.
+    expect(container.querySelector(".runs-card__answer h2")?.textContent).toContain("Итог");
+    expect(container.querySelector(".runs-card__answer strong")?.textContent).toContain("зелёные");
     const trace = container.querySelectorAll(".runs-trace__row");
-    expect(trace).toHaveLength(3);
-    expect(trace[0].textContent).toContain("run.started");
-    expect(trace[2].textContent).toContain("agent.summary");
+    expect(trace).toHaveLength(5);
+    expect(trace[0].textContent).toContain("Запуск");
+    expect(trace[0].className).toContain("runs-trace__row--muted");
+    expect(trace[1].textContent).toContain("⚙ run_command");
+    expect(trace[1].textContent).toContain("4 s");
+    expect(trace[2].textContent).toContain("выполняется…");
+    expect(trace[3].textContent).toContain("Ответ модели");
+    expect(trace[3].textContent).toContain("Ход 1");
+    expect(trace[3].textContent).toContain("321 токенов");
+    expect(trace[4].textContent).toContain("Итог");
+  });
+
+  it("expands a markdown trace body and resets on reopen", async () => {
+    await renderPanel();
+    await clickRow(0);
+    // Тела свёрнуты: модельный текст не виден до клика по строке.
+    expect(container.querySelector(".runs-trace__body")).toBeNull();
+    const head = container.querySelectorAll<HTMLButtonElement>(".runs-trace__head")[3];
+    await act(async () => {
+      head.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    const body = container.querySelector(".runs-trace__body");
+    expect(body?.textContent).toContain("Прогресс");
+    expect(body?.querySelector("h2")?.textContent).toContain("Прогресс");
+    // Сырое тело тулза — pre, не markdown.
+    const toolHead = container.querySelectorAll<HTMLButtonElement>(".runs-trace__head")[1];
+    await act(async () => {
+      toolHead.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector(".runs-trace__body--raw")?.textContent).toContain("3 tests passed");
+    // Возврат к списку и повторное открытие: разворот сброшен.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(".runs-board__back")?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    await clickRow(0);
+    expect(container.querySelector(".runs-trace__body")).toBeNull();
   });
 
   it("returns from the detail back to the list", async () => {

@@ -169,14 +169,32 @@ pub struct AgentRun {
     pub error: Option<String>,
 }
 
-/// Компактное событие трейса в карточке фонового рана.
+/// Событие трейса в карточке фонового рана: заголовок строки (text) и
+/// разворачиваемое тело (detail — output тулза или markdown текст модели).
+/// Tool-операции слиты ядром в одну запись по operation_id с длительностью.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentRunTraceEntry {
     pub occurred_at: DateTime<Utc>,
-    /// Тип события журнала (`run.started`, `tool.failed`, `agent.summary`, …).
+    /// Тип события (`run.started`, `tool.completed`, `model.completed`, …).
     pub event: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i64>,
+    /// Тело (detail) — markdown, рендерить рендерером ответов, а не pre.
+    #[serde(default)]
+    pub markdown: bool,
+    /// Операция ещё выполняется (tool.started без терминального события).
+    #[serde(default)]
+    pub running: bool,
 }
 
 /// Карточка фонового рана: статус, итог (agent.summary) и компактный трейс.

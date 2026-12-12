@@ -154,6 +154,98 @@ func TestDesktopAgentRunDetailForeignRun(t *testing.T) {
 	require.Equal(t, 404, status, body)
 }
 
+// TestDesktopAgentRunDetailTraceMerge — слияние трейса карточки: пара
+// started+terminal по operation_id даёт одну строку с длительностью и телом,
+// незакрытая операция остаётся живой, дельты хода куммулятивны (последняя
+// побеждает), reasoning предшествует ответу модели, итог — markdown.
+func TestDesktopAgentRunDetailTraceMerge(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	asc := []observation.Event{
+		desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, map[string]any{"title": "Слияние операций"}),
+		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(time.Minute), map[string]any{"tool": "run_command", "operation_id": "op-1"}),
+		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(2*time.Minute), map[string]any{"tool": "run_command", "operation_id": "op-1", "output": "tests ok", "exit_code": float64(0)}),
+		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(3*time.Minute), map[string]any{"tool": "apply_patch", "operation_id": "op-2"}),
+		desktopRunEvent("model.text_delta", "run-x", "alice", "rd", "task-x", base.Add(4*time.Minute), map[string]any{"turn": float64(1), "text": "Часть «"}),
+		desktopRunEvent("model.text_delta", "run-x", "alice", "rd", "task-x", base.Add(5*time.Minute), map[string]any{"turn": float64(1), "text": "Часть «целиком»"}),
+		desktopRunEvent("model.reasoning", "run-x", "alice", "rd", "task-x", base.Add(6*time.Minute), map[string]any{"turn": float64(1), "text": "Думаю над планом"}),
+		desktopRunEvent("model.completed", "run-x", "alice", "rd", "task-x", base.Add(7*time.Minute), map[string]any{"turn": float64(1), "total_tokens": float64(321)}),
+		desktopRunEvent("agent.summary", "run-x", "agent-1", "rd", "task-x", base.Add(8*time.Minute), map[string]any{"answer": "# Готово\n\nВсё зелёное"}),
+		desktopRunEvent("hint.progress", "run-x", "alice", "rd", "task-x", base.Add(9*time.Minute), map[string]any{"text": "прогресс"}),
+	}
+	// Журнал отдаёт страницу в desc-порядке — как в проде.
+	desc := make([]observation.Event, len(asc))
+	for i, ev := range asc {
+		desc[len(asc)-1-i] = ev
+	}
+
+	entries := desktopRunTrace(desc, asc[0])
+
+	var texts []string
+	for _, entry := range entries {
+		texts = append(texts, entry.Event)
+	}
+	// run.started добавлен явно; turn.* нет; tool.started op-1 слит с completed.
+	require.Equal(t, []string{
+		"run.started",
+		"tool.completed",
+		"tool.running",
+		"model.reasoning",
+		"model.completed",
+		"agent.summary",
+		"hint.progress",
+	}, texts)
+
+	merged := entries[1]
+	require.Equal(t, "run_command", merged.Text)
+	require.Equal(t, time.Minute.Milliseconds(), merged.DurationMs)
+	require.Equal(t, "tests ok", merged.Detail)
+	require.False(t, merged.Running)
+
+	// Незакрытая операция остаётся живой строкой без длительности.
+	live := entries[2]
+	require.True(t, live.Running)
+	require.Equal(t, "apply_patch", live.Text)
+	require.Zero(t, live.DurationMs)
+
+	// Reasoning предшествует ответу модели, обе записи — markdown хода 1.
+	require.Equal(t, "Думаю над планом", entries[3].Detail)
+	require.True(t, entries[3].Markdown)
+	require.Equal(t, 1, entries[3].Turn)
+	answer := entries[4]
+	require.Equal(t, "Часть «целиком»", answer.Detail, "последняя дельта хода побеждает")
+	require.True(t, answer.Markdown)
+	require.Equal(t, 1, answer.Turn)
+	require.Equal(t, 321, answer.Tokens)
+
+	// Итог — markdown, заголовок от тулза у fallback-строки.
+	require.True(t, entries[5].Markdown)
+	require.Equal(t, "# Готово\n\nВсё зелёное", entries[5].Detail)
+	require.Equal(t, "прогресс", entries[6].Text)
+}
+
+// TestDesktopRunTraceTailCap — трейс обрезается до хвоста (новые сверху
+// списка, старые выпадают).
+func TestDesktopRunTraceTailCap(t *testing.T) {
+	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{started}
+	for i := 0; i < desktopAgentRunTraceLimit+30; i++ {
+		asc = append(asc, desktopRunEvent("hint.progress", "run-x", "alice", "rd", "task-x",
+			base.Add(time.Duration(i+1)*time.Second), map[string]any{"text": strconv.Itoa(i)}))
+	}
+	desc := make([]observation.Event, len(asc))
+	for i, ev := range asc {
+		desc[len(asc)-1-i] = ev
+	}
+
+	entries := desktopRunTrace(desc, started)
+	require.Len(t, entries, desktopAgentRunTraceLimit)
+	// run.started добавлен явно и выживает, самая старая hint-строка выпала:
+	// новая (последняя по времени) — последняя в трейсе.
+	require.Equal(t, "run.started", entries[0].Event)
+	require.Equal(t, strconv.Itoa(len(asc)-2), entries[len(entries)-1].Text)
+}
+
 func TestDesktopRunTitleOfFallsBackToTaskAndRun(t *testing.T) {
 	base := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
 	ev := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)

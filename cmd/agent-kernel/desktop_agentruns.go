@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/observation"
@@ -32,8 +33,12 @@ const (
 	desktopAgentRunsRunningLimit = 200
 	// Терминальные события (одна desc-страница на все три типа): статусы строк.
 	desktopAgentRunsTerminalLimit = 400
-	// Хвост трейса в карточке рана.
+	// Хвост трейса в карточке рана (после слияния tool-пар).
 	desktopAgentRunTraceLimit = 120
+	// Потолок разворачиваемого тела записи трейса: output run_command
+	// обрезается до хвоста (ошибки в конце информативнее), тексты модели ядро
+	// само держит в пределах 4096 (workflow.go, emit model.text_delta).
+	desktopAgentRunTraceDetailLimit = 4000
 )
 
 // desktopUserResolver — резолв bearer-токена и логина в пользователя БД
@@ -57,11 +62,23 @@ type desktopAgentRun struct {
 	Error       string `json:"error,omitempty"`
 }
 
-// desktopAgentRunTraceEntry — компактное событие трейса карточки рана.
+// desktopAgentRunTraceEntry — событие трейса карточки рана: заголовок строки
+// (Text) и разворачиваемое тело (Detail). Как в веб-трейсе (TraceLayers):
+// тексты модели — markdown (кумулятивный text_delta хода, тот же источник,
+// что responsesByTurn), tool-операции слиты в одну запись по operation_id
+// (started + completed/failed) с длительностью; незакрытая операция остаётся
+// записью tool.running до следующего обновления карточки.
 type desktopAgentRunTraceEntry struct {
 	OccurredAt string `json:"occurred_at"`
 	Event      string `json:"event"`
 	Text       string `json:"text,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+	DurationMs int64  `json:"duration_ms,omitempty"`
+	Turn       int    `json:"turn,omitempty"`
+	Tokens     int    `json:"tokens,omitempty"`
+	ExitCode   int    `json:"exit_code,omitempty"`
+	Markdown   bool   `json:"markdown,omitempty"`
+	Running    bool   `json:"running,omitempty"`
 }
 
 // desktopAgentRunDetail — карточка рана: итог работы + компактный трейс.
@@ -311,24 +328,175 @@ func (d *desktopAPI) collectAgentRunDetail(ctx context.Context, owners []string,
 			}
 		}
 	}
-	// Хвост трейса, старые сверху: desc-страницу разворачиваем и обрезаем до
-	// последних desktopAgentRunTraceLimit событий.
-	entries := make([]desktopAgentRunTraceEntry, 0, len(events))
-	for _, ev := range events {
-		entries = append(entries, desktopAgentRunTraceEntry{
-			OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
-			Event:      ev.Type,
-			Text:       desktopRunTraceText(ev),
-		})
-	}
-	for i, k := 0, len(entries)-1; i < k; i, k = i+1, k-1 {
-		entries[i], entries[k] = entries[k], entries[i]
-	}
-	if len(entries) > desktopAgentRunTraceLimit {
-		entries = entries[len(entries)-desktopAgentRunTraceLimit:]
-	}
-	detail.Trace = entries
+	// Хвост трейса, старые сверху: журнал отвечает desc, разворачиваем и
+	// сливаем сырые события в записи карточки (tool-парные операции — в одну
+	// строку с длительностью, тексты модели — кумулятивный дельта хода).
+	detail.Trace = desktopRunTrace(events, startedEvent)
 	return detail, true
+}
+
+// desktopRunTrace — записи карточки из desc-страницы журнала. run.started
+// добавляется явно (на длинных ранах он выпадает из хвостового окна и уже
+// дегражден отдельным запросом в collectAgentRunDetail), turn.started/
+// turn.completed и события без человеческого текста в карточку не попадают —
+// они шум, ход читается по модельным записям и времени.
+func desktopRunTrace(events []observation.Event, startedEvent observation.Event) []desktopAgentRunTraceEntry {
+	asc := make([]observation.Event, len(events))
+	for i, ev := range events {
+		asc[len(events)-1-i] = ev
+	}
+	entries := []desktopAgentRunTraceEntry{{
+		OccurredAt: startedEvent.OccurredAt.Format(time.RFC3339Nano),
+		Event:      startedEvent.Type,
+		Text:       desktopEventText(startedEvent, "title"),
+	}}
+	type openOp struct {
+		tool      string
+		startedAt time.Time
+		liveAt    int // индекс записи tool.running, помечается к удалению при закрытии
+	}
+	ops := map[string]openOp{}
+	turnText := map[int]string{}
+	turnReasoning := map[int]string{}
+	for _, ev := range asc {
+		switch ev.Type {
+		case "run.started", "turn.started", "turn.completed":
+			continue
+		case "model.text_delta", "model.reasoning":
+			// Дельты куммулятивны (последняя = финальный текст хода), в журнал
+			// идут на каждый чанк — храню только последнюю, рендер на
+			// model.completed.
+			turn := desktopEventInt(ev, "turn")
+			text := desktopEventText(ev, "text")
+			if turn <= 0 || text == "" {
+				continue
+			}
+			if ev.Type == "model.reasoning" {
+				turnReasoning[turn] = text
+			} else {
+				turnText[turn] = text
+			}
+		case "model.completed":
+			turn := desktopEventInt(ev, "turn")
+			at := ev.OccurredAt.Format(time.RFC3339Nano)
+			if reasoning := turnReasoning[turn]; reasoning != "" {
+				entries = append(entries, desktopAgentRunTraceEntry{
+					OccurredAt: at, Event: "model.reasoning", Turn: turn,
+					Detail: desktopTraceClip(reasoning), Markdown: true,
+				})
+				delete(turnReasoning, turn)
+			}
+			text := turnText[turn]
+			delete(turnText, turn)
+			entries = append(entries, desktopAgentRunTraceEntry{
+				OccurredAt: at, Event: "model.completed", Turn: turn,
+				Tokens:   desktopEventInt(ev, "total_tokens"),
+				Detail:   desktopTraceClip(text),
+				Markdown: text != "",
+			})
+		case "tool.started":
+			opID := desktopEventOpID(ev)
+			entries = append(entries, desktopAgentRunTraceEntry{
+				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
+				Event:      "tool.running",
+				Text:       desktopEventText(ev, "tool"),
+				Running:    true,
+			})
+			ops[opID] = openOp{tool: desktopEventText(ev, "tool"), startedAt: ev.OccurredAt, liveAt: len(entries) - 1}
+		case "tool.completed", "tool.failed", "tool.blocked", "operation.reconciled":
+			opID := desktopEventOpID(ev)
+			op, open := ops[opID]
+			delete(ops, opID)
+			entry := desktopAgentRunTraceEntry{
+				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
+				Event:      ev.Type,
+				Text:       firstNonEmptyText(desktopEventText(ev, "tool"), op.tool),
+			}
+			if open {
+				entry.DurationMs = ev.OccurredAt.Sub(op.startedAt).Milliseconds()
+				// Живая запись старта перезаписывается завершённой строкой.
+				entries[op.liveAt] = desktopAgentRunTraceEntry{}
+			}
+			switch ev.Type {
+			case "tool.completed":
+				entry.Detail = desktopTraceClip(desktopEventText(ev, "output"))
+				entry.ExitCode = desktopEventInt(ev, "exit_code")
+			case "tool.failed":
+				entry.Detail = desktopTraceClip(desktopEventText(ev, "error"))
+			}
+			entries = append(entries, entry)
+		case "agent.summary":
+			entries = append(entries, desktopAgentRunTraceEntry{
+				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
+				Event:      ev.Type,
+				Detail:     desktopTraceClip(desktopEventText(ev, "answer")),
+				Markdown:   true,
+			})
+		default:
+			// Остальное (approval.*, hint.*, saga.*, делегации) — общий вид с
+			// человеческим текстом; события без текста карточку не шумят.
+			text := desktopRunTraceText(ev)
+			if text == "" {
+				continue
+			}
+			entries = append(entries, desktopAgentRunTraceEntry{
+				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
+				Event:      ev.Type,
+				Text:       text,
+			})
+		}
+	}
+	// Убрать перезаписанные живые записи и обрезать до хвоста; run.started
+	// закреплён первым — на длинных ранах ради него окно тела уже на единицу.
+	merged := entries[:0]
+	for _, entry := range entries {
+		if entry.Event != "" {
+			merged = append(merged, entry)
+		}
+	}
+	if len(merged) > desktopAgentRunTraceLimit {
+		tail := merged[len(merged)-(desktopAgentRunTraceLimit-1):]
+		merged = append([]desktopAgentRunTraceEntry{merged[0]}, tail...)
+	}
+	return merged
+}
+
+// desktopEventOpID — ключ связки started+terminal; без operation_id каждая
+// запись сама себе ключ (fallback event_id, как operationKey веб-трейса).
+func desktopEventOpID(ev observation.Event) string {
+	if id := desktopEventText(ev, "operation_id"); id != "" {
+		return id
+	}
+	return ev.EventID
+}
+
+// desktopEventInt — целочисленное поле data (журнал сериализует числа float64).
+func desktopEventInt(ev observation.Event, key string) int {
+	if value, ok := ev.Data[key].(float64); ok {
+		return int(value)
+	}
+	return 0
+}
+
+// firstNonEmptyText — первый непустой из двух кандидатов заголовка строки.
+func firstNonEmptyText(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// desktopTraceClip — потолок разворачиваемого тела: у output берётся хвост
+// (ошибки в конце информативнее), граница выравнивается по руне.
+func desktopTraceClip(text string) string {
+	if len(text) <= desktopAgentRunTraceDetailLimit {
+		return text
+	}
+	clipped := text[len(text)-desktopAgentRunTraceDetailLimit:]
+	for len(clipped) > 0 && !utf8.ValidString(clipped) {
+		clipped = clipped[1:]
+	}
+	return "…" + clipped
 }
 
 // desktopRunTaskID — связанная задача: контекст рана, затем данные события.
