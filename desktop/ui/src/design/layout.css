@@ -23,6 +23,94 @@
   margin-bottom: var(--space-4);
 }
 
+/* Переключатель текущего проекта (§5.5): всегда на виду под брендом —
+   проект меняется в течение дня и задаёт контекст задач и запусков работ. */
+.project-switcher {
+  position: relative;
+  margin: calc(-1 * var(--space-2)) var(--space-3) var(--space-3);
+}
+
+.project-switcher__button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-2);
+  cursor: pointer;
+}
+
+.project-switcher__button:hover {
+  background: var(--color-surface-2);
+}
+
+.project-switcher__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  flex-shrink: 0;
+}
+
+.project-switcher__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.project-switcher__chevron {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.project-switcher__menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin: 4px 0 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.project-switcher__option {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.project-switcher__option:hover {
+  background: var(--color-surface-2);
+}
+
+.project-switcher__option--active {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
 .sidebar-group {
   display: flex;
   flex-direction: column;

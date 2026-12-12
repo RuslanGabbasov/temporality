@@ -13,6 +13,11 @@ export interface StreamState {
   turn: number;
   /** Накопленный текст текущего хода. */
   shown: string;
+  /** Живые размышления хода — «облачко» прогресса до первого текста. */
+  reasoning?: string;
+  /** Текущий вызов инструмента и поток его аргументов (live). */
+  tool?: string;
+  args?: string;
   error?: string;
 }
 
@@ -21,6 +26,9 @@ export interface TokenChunk {
   turn: number;
   kind: "snapshot" | "delta" | "done";
   text: string;
+  reasoning?: string;
+  tool?: string;
+  args?: string;
 }
 
 /** Отправка начата: компактный индикатор ожидания первого текста. */
@@ -40,6 +48,9 @@ export function applyToken(state: StreamState, chunk: TokenChunk): StreamState {
     phase: chunk.kind === "done" ? "done" : "streaming",
     turn: chunk.turn,
     shown: chunk.text,
+    reasoning: chunk.reasoning,
+    tool: chunk.tool,
+    args: chunk.args,
   };
 }
 

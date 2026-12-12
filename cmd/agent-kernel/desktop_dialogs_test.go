@@ -100,6 +100,25 @@ func (c *desktopTestConv) CreateConversation(_ context.Context, conversation *wo
 	return nil
 }
 
+func (c *desktopTestConv) SetConversationProject(_ context.Context, conversationID, projectID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conversation, ok := c.conversations[conversationID]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	meta := map[string]string{}
+	_ = json.Unmarshal(conversation.Metadata, &meta)
+	if projectID == "" {
+		delete(meta, "project_id")
+	} else {
+		meta["project_id"] = projectID
+	}
+	raw, _ := json.Marshal(meta)
+	conversation.Metadata = raw
+	return nil
+}
+
 func (c *desktopTestConv) BindConversationSource(_ context.Context, _, source, sourceConversationID, conversationID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -485,6 +504,35 @@ func TestDesktopMessagesStartThreadConversation(t *testing.T) {
 }
 
 // ---- удаление потоков диалогов (§3.2 редизайна UX) ----
+
+func TestDesktopMessagesBindAndSwitchConversationProject(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedAgents(t, store)
+	conv := newDesktopTestConv()
+	server := newDesktopConvTestServer(t, store, conv, "")
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/messages",
+		`{"agent_id":"agent-1","agent_task_id":"dialog-p","text":"новый диалог","project_id":"omni"}`)
+	require.Equal(t, 201, status, body)
+
+	id, bound := conv.sources["desktop|task:dialog-p"]
+	require.True(t, bound, "разговор привязан к ключу потока")
+	conversation, err := conv.GetConversation(context.Background(), id)
+	require.NoError(t, err)
+	meta := map[string]string{}
+	require.NoError(t, json.Unmarshal(conversation.Metadata, &meta))
+	require.Equal(t, "omni", meta["project_id"], "проект пользователя — контекст разговора для запуска работ (§5.5)")
+
+	// Явная смена текущего проекта перепривязывает разговор.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/messages",
+		`{"agent_id":"agent-1","agent_task_id":"dialog-p","text":"продолжаем","project_id":"rd"}`)
+	require.Equal(t, 201, status, body)
+	conversation, err = conv.GetConversation(context.Background(), id)
+	require.NoError(t, err)
+	meta = map[string]string{}
+	require.NoError(t, json.Unmarshal(conversation.Metadata, &meta))
+	require.Equal(t, "rd", meta["project_id"], "переключение проекта в течение дня перепривязывает разговор")
+}
 
 // desktopAgentTaskIDs — id потоков списка агентских задач.
 func desktopAgentTaskIDs(t *testing.T, server *desktopTestServer, token string) []string {

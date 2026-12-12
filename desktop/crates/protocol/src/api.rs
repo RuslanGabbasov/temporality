@@ -148,6 +148,10 @@ pub struct SendMessageCommand {
     pub text: String,
     #[serde(default)]
     pub attachment_ids: Vec<ArtifactId>,
+    /// Текущий проект пользователя: привязывается к разговору как контекст
+    /// для запуска фоновых работ агентом (§5.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 /// Решение по артефакту (§6.4).

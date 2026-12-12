@@ -97,6 +97,8 @@ export interface Project {
   id: ProjectId;
   name: string;
   description?: string;
+  /** Архивный проект — скрыт из переключателя текущего проекта. */
+  archived?: boolean;
   outcome?: string;
   task_ids: TaskId[];
   members: PersonId[];
@@ -935,6 +937,8 @@ export interface SendMessageCommand {
   agent_task_id?: AgentTaskId;
   text: string;
   attachment_ids: ArtifactId[];
+  /** Текущий проект пользователя: контекст разговора для запуска работ (§5.5). */
+  project_id?: string;
 }
 
 export interface ArtifactReviewCommand {
@@ -1027,6 +1031,8 @@ export interface AppSettings {
   launch_at_login: boolean;
   /** Язык интерфейса: system — по navigator.language. */
   language?: "system" | "ru" | "en";
+  /** Текущий проект пользователя: контекст новых задач и запусков работ (§5.5). */
+  active_project_id?: string;
 }
 
 /** Ответ `GET /v1/desktop/ping`: версия протокола и серверное время. */

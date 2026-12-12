@@ -9,6 +9,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import type { Goal, Project, Task } from "../api/types";
 import { getDesktopClient } from "../api/client";
+import { useActiveProject } from "./activeProject";
 import type { BadgeTone } from "../design";
 import { Badge, Button, Input, Tooltip, cx, moveSelection } from "../design";
 import { formatDue, formatMinutes } from "../design/format";
@@ -60,6 +61,7 @@ export function QuickPanel({
   const [busy, setBusy] = useState(false);
   const lastCreate = useRef<{ title: string; at: number } | null>(null);
   const { locale, t } = useLocale();
+  const { projectId: activeProjectId } = useActiveProject();
 
   const parsed = useMemo(() => parseQuickTask(query), [query]);
   const projectTag = parsed.projectTag;
@@ -91,7 +93,7 @@ export function QuickPanel({
     }
     lastCreate.current = { title, at: now };
     setBusy(true);
-    const cmd = buildCreateTaskCmd(parsed, project?.id);
+    const cmd = buildCreateTaskCmd(parsed, project?.id ?? activeProjectId);
     try {
       const task = await getDesktopClient().invoke<Task>("create_task", { cmd });
       if (parsed.priority !== undefined && parsed.priority !== "normal") {

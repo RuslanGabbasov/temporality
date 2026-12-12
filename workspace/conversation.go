@@ -1022,6 +1022,38 @@ func (s *Store) AttachConversationLead(ctx context.Context, conversationID, agen
 	return nil
 }
 
+// SetConversationProject перепривязывает проект разговора (metadata
+// project_id). В отличие от AttachConversationLead это явное действие
+// пользователя (смена текущего проекта в клиенте) — оно перезаписывает
+// привязку; пустой project_id снимает её.
+func (s *Store) SetConversationProject(ctx context.Context, conversationID, projectID string) error {
+	if conversationID == "" {
+		return errors.New("conversation id is required")
+	}
+	if projectID == "" {
+		tag, err := s.pool.Exec(ctx,
+			`UPDATE conversation SET metadata = metadata - 'project_id', updated_at = now() WHERE id=$1`,
+			conversationID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE conversation SET metadata = jsonb_set(metadata, '{project_id}', to_jsonb($2::text), true), updated_at = now() WHERE id=$1`,
+		conversationID, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // SetConversationMessageStatus advances the durable processing lifecycle.
 // Terminal states stamp processed_at; callers should persist the outbound
 // response as a separate message before marking the inbound event completed.

@@ -88,6 +88,14 @@ func (d *desktopAPI) desktopConversationFor(
 		return workspace.Conversation{}, false
 	}
 	if conversation, ok := d.desktopThreadConversation(ctx, userID, desktopCommandThreadID(cmd)); ok {
+		// Текущий проект пользователя — явный контекст (§5.5): перепривязка
+		// по сообщению, а не молчаливая догадка.
+		if projectID := strings.TrimSpace(cmd.ProjectID); projectID != "" {
+			if binder, ok := d.conv.(desktopProjectBinder); ok {
+				_ = binder.SetConversationProject(ctx, conversation.ID, projectID)
+				conversation.Metadata = desktopProjectMetadata(conversation.Metadata, projectID)
+			}
+		}
 		return conversation, true
 	}
 	threadKey := desktopThreadKey(cmd)
@@ -96,7 +104,7 @@ func (d *desktopAPI) desktopConversationFor(
 		OwnerID:  userID,
 		AgentID:  strings.TrimSpace(cmd.AgentID),
 		Title:    workTruncate(title, 120),
-		Metadata: desktopThreadMetadata(threadKey),
+		Metadata: desktopProjectMetadata(desktopThreadMetadata(threadKey), strings.TrimSpace(cmd.ProjectID)),
 	}
 	if err := d.conv.CreateConversation(ctx, conversation); err != nil {
 		return workspace.Conversation{}, false
@@ -218,6 +226,26 @@ func desktopCommandThreadID(cmd desktopSendMessageCommand) string {
 
 func desktopThreadMetadata(threadKey string) json.RawMessage {
 	raw, _ := json.Marshal(map[string]string{"desktop_thread": threadKey})
+	return raw
+}
+
+// desktopProjectBinder — перепривязка проекта разговора явным действием
+// пользователя (смена текущего проекта в клиенте, §5.5).
+type desktopProjectBinder interface {
+	SetConversationProject(ctx context.Context, conversationID, projectID string) error
+}
+
+// desktopProjectMetadata добавляет привязку проекта к метаданным разговора —
+// это контекст для агента: из него Lead берёт проект для запуска работ
+// («проект, привязанный к разговору» в директивах хода).
+func desktopProjectMetadata(base json.RawMessage, projectID string) json.RawMessage {
+	meta := map[string]string{}
+	_ = json.Unmarshal(base, &meta)
+	if projectID == "" {
+		return base
+	}
+	meta["project_id"] = projectID
+	raw, _ := json.Marshal(meta)
 	return raw
 }
 

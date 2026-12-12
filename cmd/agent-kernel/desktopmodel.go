@@ -628,6 +628,9 @@ type desktopSendMessageCommand struct {
 	AgentTaskID   string   `json:"agent_task_id,omitempty"`
 	Text          string   `json:"text"`
 	AttachmentIDs []string `json:"attachment_ids"`
+	// ProjectID — текущий проект пользователя (§5.5): привязывается к
+	// conversation как контекст для запуска фоновых работ агентом.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 type desktopArtifactReviewCommand struct {

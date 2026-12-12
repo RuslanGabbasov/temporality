@@ -8,6 +8,7 @@ import { useMemo, useRef, useState } from "react";
 
 import type { Project, Task } from "../../api/types";
 import { getDesktopClient } from "../../api/client";
+import { useActiveProject } from "../../app/activeProject";
 import { Input } from "../../design";
 import { buildCreateTaskCmd, parseQuickTask } from "./quickInput";
 import { ParsedChips } from "./ParsedChips";
@@ -34,6 +35,7 @@ export function QuickAdd({
   autoFocus,
 }: QuickAddProps) {
   const { t } = useLocale();
+  const { projectId: activeProjectId } = useActiveProject();
   const [value, setValue] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,7 +87,7 @@ export function QuickAdd({
     setBusy(true);
 
     try {
-      const cmd = buildCreateTaskCmd(parsed, project?.id);
+      const cmd = buildCreateTaskCmd(parsed, project?.id ?? activeProjectId);
       const task = await getDesktopClient().invoke<Task>("create_task", { cmd });
       onCreateSuccess(id, task);
       flash(t("quick.created", { title: task.title }));

@@ -8,6 +8,7 @@ import { applyTheme, loadStoredTheme, matchHotkey } from "../design";
 
 import { Sidebar } from "./Sidebar";
 import { getLocale } from "../i18n";
+import { loadActiveProject } from "./activeProject";
 import type { RouteId } from "./routes";
 import { ROUTES } from "./routes";
 import { QuickPanel } from "./QuickPanel";
@@ -69,6 +70,8 @@ export function AppShell() {
     void getDesktopClient()
       .invoke("set_ui_locale", { locale: getLocale() })
       .catch(() => undefined);
+    // Текущий проект пользователя (§5.5) — контекст задач и запусков работ.
+    void loadActiveProject();
   }, []);
 
   // Действия контекстного меню трея (§19.6): переходы в разделы и быстрый ввод
@@ -182,6 +185,7 @@ export function AppShell() {
       <Sidebar
         active={route}
         onNavigate={setRoute}
+        projects={projects}
         pendingDecisions={counts.pendingDecisions}
         activeAgents={counts.activeAgents}
         newInboxItems={counts.newInboxItems}

@@ -44,6 +44,26 @@ describe("streaming", () => {
     expect(isBusy(state)).toBe(false);
   });
 
+  it("несёт живые размышления и текущий инструмент до первого текста", () => {
+    let state = applyToken(waitingStream(), {
+      turn: 1,
+      kind: "delta",
+      text: "",
+      reasoning: "сначала проверю конфиг",
+      tool: "run_command",
+      args: "ls -la",
+    });
+    expect(state.reasoning).toBe("сначала проверю конфиг");
+    expect(state.tool).toBe("run_command");
+    expect(state.args).toBe("ls -la");
+    state = applyToken(state, { turn: 1, kind: "delta", text: "Нашёл причину" });
+    expect(state.shown).toBe("Нашёл причину");
+    // Смена хода сбрасывает и размышления, и инструмент.
+    state = applyToken(state, { turn: 2, kind: "snapshot", text: "второй ход" });
+    expect(state.reasoning).toBeUndefined();
+    expect(state.tool).toBeUndefined();
+  });
+
   it("captures failures", () => {
     const state = failStream("transport unavailable");
     expect(state.phase).toBe("error");

@@ -15,6 +15,10 @@ pub struct AppSettings {
     /// Язык интерфейса: `system` | `ru` | `en` (та же шкала, что в UI).
     #[serde(default = "default_language")]
     pub language: String,
+    /// Текущий проект пользователя: контекст для новых задач и запусков
+    /// работ агентом (§5.5). Пусто — проект не выбран.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_project_id: Option<String>,
     /// Адрес Temporality Server (agent-kernel); bearer-токен хранится в Secure Storage.
     #[serde(default = "default_server_url")]
     pub server_url: String,
@@ -35,6 +39,7 @@ impl Default for AppSettings {
         Self {
             theme: "system".to_string(),
             language: default_language(),
+            active_project_id: None,
             server_url: default_server_url(),
             server_profile_id: None,
             last_login: None,

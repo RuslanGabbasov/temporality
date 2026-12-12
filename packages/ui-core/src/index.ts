@@ -22,6 +22,7 @@ export {
 } from "./chat/questionCard";
 export {
   ChatToolRow,
+  displayToolName,
   type ChatToolRowLabels,
   type ChatToolRowProps,
 } from "./chat/toolRow";

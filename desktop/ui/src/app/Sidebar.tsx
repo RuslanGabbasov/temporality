@@ -1,14 +1,18 @@
 /** Боковая навигация: основные разделы и дополнительные поверхности (§19). */
 
+import type { Project } from "../api/types";
 import type { ConnectionView } from "./connection";
 import type { RouteId } from "./routes";
 import { ROUTES } from "./routes";
 import { Badge, Button, Tooltip, cx } from "../design";
 import { tPlural, useLocale } from "../i18n";
+import { ProjectSwitcher } from "./ProjectSwitcher";
 
 export interface SidebarProps {
   active: RouteId;
   onNavigate: (id: RouteId) => void;
+  /** Проекты для переключателя текущего проекта (§5.5). */
+  projects?: Project[];
   /** Счётчик ожидающих решений (§13.3). */
   pendingDecisions?: number;
   activeAgents?: number;
@@ -22,6 +26,7 @@ export interface SidebarProps {
 export function Sidebar({
   active,
   onNavigate,
+  projects = [],
   pendingDecisions = 0,
   activeAgents,
   newInboxItems = 0,
@@ -59,6 +64,7 @@ export function Sidebar({
   return (
     <nav className="sidebar">
       <div className="sidebar-brand">Temporality</div>
+      <ProjectSwitcher projects={projects} />
       <div className="sidebar-group">{main.map((r) => renderItem(r.id, t(r.titleKey), r.shortcut))}</div>
       <div className="sidebar-separator" />
       <div className="sidebar-group">{secondary.map((r) => renderItem(r.id, t(r.titleKey)))}</div>

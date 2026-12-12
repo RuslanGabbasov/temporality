@@ -13,10 +13,11 @@ import { bytesToBase64 } from "../../api/base64";
 import { cancelOperation, deleteDialog, loadDialog, sendMessage } from "./api";
 import { emptyDraft, getDraftStorage, loadDrafts, saveDrafts, type ComposerDraft } from "./drafts";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
-import { AGENT_ACTIVE_STATUSES, buildTimeline, groupTimeline, type TimelineNode } from "@temporality/ui-core";
+import { AGENT_ACTIVE_STATUSES, buildTimeline, displayToolName, groupTimeline, type TimelineNode } from "@temporality/ui-core";
 import { countWorkRuns, EventFeed, QuestionBlock } from "./TimelineBlocks";
 import { DialogContextPanel, type PendingQuestionRef } from "./DialogContextPanel";
 import { buildPlanView } from "./planView";
+import { useActiveProject } from "../../app/activeProject";
 import { StatusBadge } from "./StatusBadge";
 import { ConfirmDialog } from "../../shared";
 import { useLocale } from "../../i18n";
@@ -139,6 +140,7 @@ export function DialogWorkspace({
   scrollToQuestionId,
 }: DialogWorkspaceProps) {
   const { t, locale } = useLocale();
+  const { projectId: activeProjectId } = useActiveProject();
   const [messages, setMessages] = useState<Record<string, DialogMessage[]>>({});
   const [streams, setStreams] = useState<Record<string, StreamState>>({});
   // Черновики композера по потокам (§4.6): несохранённый текст и вложения
@@ -467,6 +469,7 @@ export function DialogWorkspace({
           text: firstLine.slice(0, 120),
           title: firstLine.slice(0, 120),
           description: content,
+          project_id: activeProjectId,
         },
       });
       flashNotice(t("agents.taskFromAnswerCreated"));
@@ -536,6 +539,7 @@ export function DialogWorkspace({
       agent_task_id: threadId,
       text,
       attachment_ids: attachments,
+      project_id: activeProjectId,
     });
     if (!reply) {
       // Текст пользователя не теряем (§8.2): сообщение возвращается в черновик.
@@ -893,11 +897,26 @@ export function DialogWorkspace({
                 // прихода дельт, пока durable-сообщение не заменило его.
                 if (currentStream !== undefined && isBusy(currentStream)) {
                   const phase = deriveTurnPhase(nodes, currentStream);
+                  const liveReasoning = currentStream.reasoning ?? "";
+                  const liveTool = currentStream.tool ?? "";
+                  const liveArgs = currentStream.args ?? "";
                   blocks.push(
                     <div key="stream-live" className="message message--agent message--live">
                       <div className="message__typing">
                         <span className="cursor" /> {t(TURN_LABEL[phase])}
                       </div>
+                      {liveReasoning !== "" && currentStream.shown === "" && (
+                        <div className="stream-thinking">
+                          <span className="stream-thinking__label">💭 {t("agents.thinking")}</span>
+                          <p>{liveReasoning}</p>
+                        </div>
+                      )}
+                      {liveTool !== "" && (
+                        <div className="stream-tool">
+                          ⚙ {displayToolName(liveTool)}
+                          {liveArgs !== "" ? `: …${liveArgs.slice(-100)}` : ""}
+                        </div>
+                      )}
                       {currentStream.shown !== "" && (
                         <div className="message__content">
                           <Markdown content={currentStream.shown} onArtifactRef={onOpenArtifact} />
