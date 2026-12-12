@@ -5,9 +5,10 @@ import { runOrigin } from './runOrigin'
 import { isLocalExecutionTool } from '@temporality/ui-core'
 import type { ObservationEvent } from './observationApi'
 
-/** Цвет строки локального исполнения (§5.2): опасная операция на машине
- *  пользователя выделяется тем же красным, что и ошибки трейса. */
-const LOCAL_TOOL_COLOR = '#f7768e'
+/** Цвет строки локального исполнения (§5.2): оранжевый опасности — читается
+ *  как «осторожно, машина пользователя», но не как ошибка (красный строк
+ *  оставлен исходу вызова: статус-точка зелёная/красная). */
+const LOCAL_TOOL_COLOR = '#ff9e64'
 
 /**
  * Declarative presentation catalog for run-trace events (T2, the three-layer

@@ -51,21 +51,28 @@ const renderLayers = (events: ObservationEvent[], props: Record<string, unknown>
 }
 
 describe('TraceLayers (three layers, §4)', () => {
-  it('локальное исполнение (§5.2) читается красной кромкой и ⚠ — опасная операция', () => {
+  it('локальное исполнение (§5.2) читается оранжевой кромкой опасности и ⚠ — не как ошибка', () => {
     const local = timelineRow(ev('tool.started', { tool: 'local_shell', arguments: JSON.stringify({ command: ['cargo', 'test'] }) }), 'ru', t)
-    expect(local.color).toBe('#f7768e')
+    expect(local.color).toBe('#ff9e64')
     expect(local.icon).toBe('⚠')
     const localCompleted = timelineRow(ev('tool.completed', { tool: 'local_files', arguments: '{}', exit_code: 0 }), 'ru', t)
-    expect(localCompleted.color).toBe('#f7768e')
+    // Успешный локальный вызов — не ошибка: кромка опасности оранжевая,
+    // исход показывает зелёная статус-точка (красный — только отказам).
+    expect(localCompleted.color).toBe('#ff9e64')
+    expect(localCompleted.color).not.toBe('#f7768e')
     expect(localCompleted.icon).toBe('⚠')
     expect(localCompleted.status).toBe('ok')
+    // Отказ локального вызова остаётся ошибкой: статус error, факт с exit.
+    const localFailed = timelineRow(ev('tool.completed', { tool: 'local_shell', arguments: '{}', exit_code: 2 }), 'ru', t)
+    expect(localFailed.status).toBe('error')
+    expect(localFailed.fact).toContain('exit 2')
     // Обычные тулы — нейтральный янтарь категории tools.
     const remote = timelineRow(ev('tool.started', { tool: 'run_command', arguments: JSON.stringify({ command: ['ls'] }) }), 'ru', t)
-    expect(remote.color).not.toBe('#f7768e')
+    expect(remote.color).not.toBe('#ff9e64')
     expect(remote.icon).not.toBe('⚠')
-    // Строка в трейсе реально несёт красную кромку.
+    // Строка в трейсе реально несёт оранжевую кромку.
     const html = renderLayers([ev('tool.started', { tool: 'local_shell', arguments: '{}' }, 1)])
-    expect(html).toContain('border-left:3px solid #f7768e')
+    expect(html).toContain('border-left:3px solid #ff9e64')
   })
 
   it('renders the timeline row: human title, fact, duration, status — no type names (§4.1)', () => {
