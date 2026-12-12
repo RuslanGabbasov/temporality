@@ -598,6 +598,7 @@ mod tests {
             agent_task_id: Some(AgentTaskId::new("at-test-send")),
             text: "проверка".to_string(),
             attachment_ids: vec![],
+            project_id: None,
         };
         let reply = block_on(send_message_via(&app_state(), cmd)).unwrap();
         assert_eq!(reply.role, "agent");
