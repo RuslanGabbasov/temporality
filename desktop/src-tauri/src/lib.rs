@@ -83,6 +83,8 @@ pub fn run() {
             commands::agents::add_artifact_annotation,
             commands::agents::delete_artifact_annotation,
             commands::agents::list_agent_activity,
+            commands::agents::list_agent_runs,
+            commands::agents::get_agent_run,
             commands::agents::review_artifact,
             commands::agents::get_artifact,
             commands::agents::update_artifact,

@@ -445,6 +445,19 @@ impl ServerApiClient {
             .await
     }
 
+    /// `GET /v1/desktop/agent-runs` — фоновые раны пользователя из журнала
+    /// наблюдений (в том числе conversation-запуски, невидимые в agent-tasks).
+    pub async fn list_agent_runs(&self) -> Result<Vec<protocol::AgentRun>, ServerApiError> {
+        self.list_retry("/v1/desktop/agent-runs", &["agent_runs"]).await
+    }
+
+    /// `GET /v1/desktop/agent-runs/{run_id}` — карточка рана: статус, итог
+    /// (agent.summary) и компактный трейс. Ответ приходит без обёртки.
+    pub async fn agent_run_detail(&self, run_id: &str) -> Result<protocol::AgentRunDetail, ServerApiError> {
+        self.entity("GET", &format!("/v1/desktop/agent-runs/{run_id}"), None, &[])
+            .await
+    }
+
     /// `POST /v1/desktop/messages` → сообщение диалога.
     pub async fn send_message(
         &self,

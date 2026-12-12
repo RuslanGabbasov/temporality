@@ -8,6 +8,8 @@ import { getDesktopClient, isMockMode } from "../../api/client";
 import type {
   Agent,
   AgentActivity,
+  AgentRun,
+  AgentRunDetail,
   AgentTask,
   Artifact,
   ArtifactAnnotation,
@@ -37,6 +39,20 @@ export async function loadDialog(agentTaskId: string): Promise<DialogMessage[]> 
 
 export async function loadActivity(): Promise<AgentActivity[]> {
   return (await getDesktopClient().invoke<AgentActivity[]>("list_agent_activity")) ?? [];
+}
+
+/** Фоновые раны пользователя из журнала наблюдений (в т.ч. conversation-запуски). */
+export async function loadAgentRuns(): Promise<AgentRun[]> {
+  return (await getDesktopClient().invoke<AgentRun[]>("list_agent_runs")) ?? [];
+}
+
+/** Карточка фонового рана: статус, итог и компактный трейс. */
+export async function loadAgentRunDetail(runId: string): Promise<AgentRunDetail | null> {
+  try {
+    return (await getDesktopClient().invoke<AgentRunDetail>("get_agent_run", { runId, run_id: runId })) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Каталог агентов: выбор собеседника нового диалога. */

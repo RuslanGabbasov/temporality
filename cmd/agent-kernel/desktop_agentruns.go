@@ -1,0 +1,375 @@
+package main
+
+// Фоновые раны пользователя из журнала наблюдений (§6.3, веб-аналог —
+// debugger/src/AgentRuns.tsx). Список agent-tasks строится на workspace_run
+// (ListRunsByActor) и не видит conversation-запуски, когда токен десктопа —
+// статический: principal.Subject («ruslan») не совпадает с actor ранов
+// (id пользователя БД из exec_context/journal), и всё фоновое невидимо из
+// клиента. Здесь список читается из журнала: run.started по актору + всё ещё
+// живые раны (state=running, без терминального близнеца где бы то ни было) +
+// терминальные события для статусов. Актор запроса резолвится в пользователя
+// БД тем же способом, что и в точках запуска (GetUserByToken), поэтому ран,
+// запущенный из Matrix/DM тем же человеком, виден.
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+const (
+	// Свежее окно списка: как RUNS_LIMIT веб-отладчика.
+	desktopAgentRunsLimit = 100
+	// Всё ещё бегущие раны любого возраста (state=running): зависший вчерашний
+	// ран не должен выпадать из списка — именно их и ищут, «что там происходит».
+	desktopAgentRunsRunningLimit = 200
+	// Терминальные события (одна desc-страница на все три типа): статусы строк.
+	desktopAgentRunsTerminalLimit = 400
+	// Хвост трейса в карточке рана.
+	desktopAgentRunTraceLimit = 120
+)
+
+// desktopUserResolver — резолв bearer-токена и логина в пользователя БД
+// (workspace.Store удовлетворяет; тестовые фейки — нет, там работает subject).
+type desktopUserResolver interface {
+	GetUserByToken(ctx context.Context, token string) (workspace.User, error)
+	GetUserByLogin(ctx context.Context, login string) (workspace.User, error)
+}
+
+// desktopAgentRun — строка списка фоновых ранов.
+type desktopAgentRun struct {
+	RunID       string `json:"run_id"`
+	TaskID      string `json:"task_id,omitempty"`
+	Project     string `json:"project,omitempty"`
+	AgentID     string `json:"agent_id,omitempty"`
+	Title       string `json:"title"`
+	Status      string `json:"status"` // running | completed | failed | cancelled
+	Actor       string `json:"actor,omitempty"`
+	StartedAt   string `json:"started_at,omitempty"`
+	CompletedAt string `json:"completed_at,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// desktopAgentRunTraceEntry — компактное событие трейса карточки рана.
+type desktopAgentRunTraceEntry struct {
+	OccurredAt string `json:"occurred_at"`
+	Event      string `json:"event"`
+	Text       string `json:"text,omitempty"`
+}
+
+// desktopAgentRunDetail — карточка рана: итог работы + компактный трейс.
+// Ответ агента берётся из agent.summary (data.answer) — тот же текст, что
+// доставляется в диалог; workspace_run.answer и get_task_details здесь не
+// участвуют, чтобы карточка работала и для ранов без conversation-линка.
+type desktopAgentRunDetail struct {
+	RunID       string                      `json:"run_id"`
+	TaskID      string                      `json:"task_id,omitempty"`
+	Project     string                      `json:"project,omitempty"`
+	AgentID     string                      `json:"agent_id,omitempty"`
+	Title       string                      `json:"title"`
+	Status      string                      `json:"status"`
+	StartedAt   string                      `json:"started_at,omitempty"`
+	CompletedAt string                      `json:"completed_at,omitempty"`
+	Answer      string                      `json:"answer,omitempty"`
+	Error       string                      `json:"error,omitempty"`
+	Trace       []desktopAgentRunTraceEntry `json:"trace"`
+}
+
+func (d *desktopAPI) registerDesktopAgentRunRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
+	mux.HandleFunc("GET /v1/desktop/agent-runs", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		owners := d.desktopRunActors(req)
+		if len(owners) == 0 {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		runs := d.collectAgentRuns(req.Context(), owners)
+		writeJSON(w, http.StatusOK, map[string]any{"agent_runs": runs})
+	})
+
+	mux.HandleFunc("GET /v1/desktop/agent-runs/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		owners := d.desktopRunActors(req)
+		if len(owners) == 0 {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		detail, ok := d.collectAgentRunDetail(req.Context(), owners, req.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, detail)
+	})
+}
+
+// desktopRunActors — кандидаты владельца ранов для токена запроса: principal
+// (UserID пользовательского токена или subject статического), затем
+// пользователь БД по bearer-токену и по логину. Дедуп сохраняет порядок
+// приоритета.
+func (d *desktopAPI) desktopRunActors(req *http.Request) []string {
+	owners := []string{}
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		owners = append(owners, id)
+	}
+	principalID := requestUserID(req)
+	add(principalID)
+	if resolver, ok := d.store.(desktopUserResolver); ok {
+		if token, _ := controlplane.BearerToken(req); token != "" {
+			if user, err := resolver.GetUserByToken(req.Context(), token); err == nil {
+				add(user.ID)
+			}
+		}
+		if principalID != "" {
+			if user, err := resolver.GetUserByLogin(req.Context(), principalID); err == nil {
+				add(user.ID)
+			}
+		}
+	}
+	return owners
+}
+
+// desktopJournalParam — query одного журнального запроса.
+func desktopJournalParam(params map[string]string) url.Values {
+	values := url.Values{}
+	for key, value := range params {
+		values.Set(key, value)
+	}
+	return values
+}
+
+// desktopRunStatuses — статусы и моменты завершения по run_id: одна
+// desc-страница терминальных событий (первая встреча в desc — последняя по
+// времени, повторные завершения продолжений не перетирают её).
+func (d *desktopAPI) desktopRunStatuses(ctx context.Context) (map[string]string, map[string]time.Time) {
+	statuses := map[string]string{}
+	completedAt := map[string]time.Time{}
+	events := d.desktopJournalEvents(ctx, desktopJournalParam(map[string]string{
+		"types": "run.completed,run.failed,run.cancelled",
+		"order": "desc",
+		"limit": strconv.Itoa(desktopAgentRunsTerminalLimit),
+	}))
+	for _, ev := range events {
+		if ev.Context.Run == "" || statuses[ev.Context.Run] != "" {
+			continue
+		}
+		switch ev.Type {
+		case "run.completed":
+			statuses[ev.Context.Run] = "completed"
+		case "run.failed":
+			statuses[ev.Context.Run] = "failed"
+		case "run.cancelled":
+			statuses[ev.Context.Run] = "cancelled"
+		default:
+			continue
+		}
+		completedAt[ev.Context.Run] = ev.OccurredAt
+	}
+	return statuses, completedAt
+}
+
+// desktopRunStarted — run.started кандидата-владельца: свежее окно плюс всё
+// ещё бегущие раны любого возраста (state=running матчится журналом по всему
+// корпусу). Дедуп по run_id, новая страница перезаписывает старую.
+func (d *desktopAPI) desktopRunStarted(ctx context.Context, actor string) map[string]observation.Event {
+	started := map[string]observation.Event{}
+	for _, params := range []map[string]string{
+		{"type": "run.started", "actor": actor, "order": "desc", "limit": strconv.Itoa(desktopAgentRunsLimit)},
+		{"type": "run.started", "actor": actor, "state": "running", "order": "desc", "limit": strconv.Itoa(desktopAgentRunsRunningLimit)},
+	} {
+		for _, ev := range d.desktopJournalEvents(ctx, desktopJournalParam(params)) {
+			if ev.Context.Run != "" {
+				started[ev.Context.Run] = ev
+			}
+		}
+	}
+	return started
+}
+
+// collectAgentRuns — список фоновых ранов владельца, новые вперёд.
+func (d *desktopAPI) collectAgentRuns(ctx context.Context, owners []string) []desktopAgentRun {
+	statuses, completedAt := d.desktopRunStatuses(ctx)
+	started := map[string]observation.Event{}
+	for _, actor := range owners {
+		for run, ev := range d.desktopRunStarted(ctx, actor) {
+			started[run] = ev
+		}
+	}
+	runs := []desktopAgentRun{}
+	for runID, ev := range started {
+		status := statuses[runID]
+		if status == "" {
+			status = "running"
+		}
+		runs = append(runs, desktopAgentRun{
+			RunID:       runID,
+			TaskID:      desktopRunTaskID(ev),
+			Project:     ev.Context.Project,
+			AgentID:     desktopEventText(ev, "agent_id"),
+			Title:       desktopRunTitleOf(ev),
+			Status:      status,
+			Actor:       ev.Context.Actor.ID,
+			StartedAt:   ev.OccurredAt.Format(time.RFC3339Nano),
+			CompletedAt: desktopRFC3339(completedAt[runID]),
+			Error:       "",
+		})
+	}
+	sort.SliceStable(runs, func(i, k int) bool {
+		return runs[i].StartedAt > runs[k].StartedAt
+	})
+	return runs
+}
+
+// collectAgentRunDetail — карточка рана: запуск (владелец обязателен — чужой
+// ран отвечает 404, не раскрывая существование), терминальное событие,
+// ответ агента из agent.summary и компактный хвост трейса.
+func (d *desktopAPI) collectAgentRunDetail(ctx context.Context, owners []string, runID string) (desktopAgentRunDetail, bool) {
+	detail := desktopAgentRunDetail{RunID: runID, Trace: []desktopAgentRunTraceEntry{}}
+	if runID == "" {
+		return detail, false
+	}
+	events := d.desktopJournalEvents(ctx, desktopJournalParam(map[string]string{
+		"run": runID, "order": "desc", "limit": strconv.Itoa(desktopAgentRunTraceLimit * 2),
+	}))
+	// run.started мог выйти из хвостового окна длинного рана — дегражаем
+	// отдельным запросом: он несёт владельца, заголовок и момент старта.
+	var startedEvent observation.Event
+	haveStarted := false
+	for _, ev := range events {
+		if ev.Type == "run.started" {
+			startedEvent, haveStarted = ev, true
+			break
+		}
+	}
+	if !haveStarted {
+		for _, ev := range d.desktopJournalEvents(ctx, desktopJournalParam(map[string]string{
+			"run": runID, "type": "run.started", "limit": "1",
+		})) {
+			startedEvent, haveStarted = ev, true
+			break
+		}
+	}
+	if !haveStarted {
+		return detail, false
+	}
+	ownerKnown := false
+	for _, owner := range owners {
+		if startedEvent.Context.Actor.ID == owner {
+			ownerKnown = true
+			break
+		}
+	}
+	if !ownerKnown {
+		return detail, false
+	}
+
+	detail.TaskID = desktopRunTaskID(startedEvent)
+	detail.Project = startedEvent.Context.Project
+	detail.AgentID = desktopEventText(startedEvent, "agent_id")
+	detail.Title = desktopRunTitleOf(startedEvent)
+	detail.StartedAt = startedEvent.OccurredAt.Format(time.RFC3339Nano)
+	detail.Status = "running"
+	// desc-страница: первая встреча терминального типа и agent.summary —
+	// последние по времени.
+	for _, ev := range events {
+		switch ev.Type {
+		case "run.completed":
+			if detail.Status == "running" {
+				detail.Status = "completed"
+				detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
+			}
+		case "run.failed":
+			if detail.Status == "running" {
+				detail.Status = "failed"
+				detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
+				detail.Error = desktopEventText(ev, "error_type", "error")
+			}
+		case "run.cancelled":
+			if detail.Status == "running" {
+				detail.Status = "cancelled"
+				detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
+			}
+		case "agent.summary":
+			if detail.Answer == "" {
+				detail.Answer = desktopEventText(ev, "answer")
+			}
+		}
+	}
+	// Хвост трейса, старые сверху: desc-страницу разворачиваем и обрезаем до
+	// последних desktopAgentRunTraceLimit событий.
+	entries := make([]desktopAgentRunTraceEntry, 0, len(events))
+	for _, ev := range events {
+		entries = append(entries, desktopAgentRunTraceEntry{
+			OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
+			Event:      ev.Type,
+			Text:       desktopRunTraceText(ev),
+		})
+	}
+	for i, k := 0, len(entries)-1; i < k; i, k = i+1, k-1 {
+		entries[i], entries[k] = entries[k], entries[i]
+	}
+	if len(entries) > desktopAgentRunTraceLimit {
+		entries = entries[len(entries)-desktopAgentRunTraceLimit:]
+	}
+	detail.Trace = entries
+	return detail, true
+}
+
+// desktopRunTaskID — связанная задача: контекст рана, затем данные события.
+func desktopRunTaskID(ev observation.Event) string {
+	if task := ev.Context.Task; task != "" {
+		return task
+	}
+	return desktopEventText(ev, "task_id")
+}
+
+// desktopRunTitleOf — лестница заголовка: title события → задача → ран.
+func desktopRunTitleOf(ev observation.Event) string {
+	if title := desktopEventText(ev, "title"); title != "" {
+		return title
+	}
+	if task := desktopRunTaskID(ev); task != "" {
+		return task
+	}
+	return ev.Context.Run
+}
+
+// desktopRunTraceText — человеческий текст события трейса: инструмент, ошибка,
+// вопрос, заметка. Полные данные остаются в журнале; карточка — обзор.
+func desktopRunTraceText(ev observation.Event) string {
+	switch {
+	case desktopEventText(ev, "tool") != "":
+		return desktopEventText(ev, "tool")
+	case desktopEventText(ev, "error") != "":
+		return desktopEventText(ev, "error")
+	case desktopEventText(ev, "question") != "":
+		return desktopEventText(ev, "question")
+	case desktopEventText(ev, "text") != "":
+		return desktopEventText(ev, "text")
+	default:
+		return ""
+	}
+}
+
+func desktopRFC3339(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	return at.Format(time.RFC3339Nano)
+}

@@ -17,6 +17,7 @@ import { Spinner, Tabs, TabPanel } from "../../design";
 import { useLocale } from "../../i18n";
 import { AgentActivityPanel } from "./AgentActivityPanel";
 import { ArtifactWorkspace } from "./ArtifactWorkspace";
+import { BackgroundRunsPanel } from "./BackgroundRunsPanel";
 import { DialogWorkspace } from "./DialogWorkspace";
 import {
   applyReview,
@@ -32,7 +33,7 @@ import {
 import { onDialogJump, type DialogJump } from "./navigation";
 import "./agents.css";
 
-type AgentsTab = "dialog" | "activity";
+type AgentsTab = "dialog" | "activity" | "runs";
 
 /** Выбранный диалог переживает перезапуск клиента (§3.2). */
 const SELECTED_DIALOG_KEY = "temporality.desktop.agents.selected-dialog";
@@ -202,6 +203,10 @@ export function AgentsScreen() {
                 count: tasks.filter((task) => task.status !== "completed").length,
               }),
             },
+            {
+              id: "runs",
+              label: t("agents.tabRuns"),
+            },
           ]}
           active={tab}
           onChange={(id) => setTab(id as AgentsTab)}
@@ -230,6 +235,9 @@ export function AgentsScreen() {
           </TabPanel>
           <TabPanel className="agents-screen__panel" id="activity" active={tab}>
             <AgentActivityPanel tasks={tasks} activity={activity} />
+          </TabPanel>
+          <TabPanel className="agents-screen__panel" id="runs" active={tab}>
+            <BackgroundRunsPanel />
           </TabPanel>
         </>
       )}

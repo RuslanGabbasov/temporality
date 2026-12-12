@@ -225,6 +225,8 @@ func (d *desktopAPI) registerDesktopAgentRoutes(mux *http.ServeMux, gate *contro
 		}
 		d.serveDeleteAgentDialog(w, req, userID, req.PathValue("id"))
 	})
+
+	d.registerDesktopAgentRunRoutes(mux, gate)
 }
 
 // ---------------------------------------------------------------------------

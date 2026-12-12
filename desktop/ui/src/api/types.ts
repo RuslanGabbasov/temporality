@@ -313,6 +313,35 @@ export interface AgentActivity {
   detail?: string;
 }
 
+/** Фоновый ран пользователя из журнала наблюдений (в т.ч. conversation-запуски). */
+export interface AgentRun {
+  run_id: string;
+  task_id?: string;
+  project?: string;
+  agent_id?: string;
+  title: string;
+  status: AgentRunStatus;
+  actor?: string;
+  started_at?: string;
+  completed_at?: string;
+  error?: string;
+}
+
+export type AgentRunStatus = "running" | "completed" | "failed" | "cancelled";
+
+/** Компактное событие трейса в карточке фонового рана. */
+export interface AgentRunTraceEntry {
+  occurred_at: string;
+  event: string;
+  text?: string;
+}
+
+/** Карточка фонового рана: статус, итог (agent.summary) и компактный трейс. */
+export interface AgentRunDetail extends Omit<AgentRun, "actor"> {
+  answer?: string;
+  trace: AgentRunTraceEntry[];
+}
+
 // --- Artifacts --------------------------------------------------------------
 
 export type ArtifactKind =

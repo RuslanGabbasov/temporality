@@ -16,7 +16,7 @@ use chrono::Duration;
 use serde_json::json;
 
 use protocol::api::{ArtifactReviewCommand, SendMessageCommand, UpdateArtifactCommand};
-use protocol::entities::agent::{AgentActivity, DialogMessage};
+use protocol::entities::agent::{AgentActivity, AgentRun, AgentRunDetail, DialogMessage};
 #[cfg(test)]
 use protocol::entities::agent::AgentStatus;
 use protocol::entities::artifact::{ArtifactAnnotation, ArtifactKind, ArtifactReviewState, ArtifactVersion};
@@ -239,6 +239,45 @@ pub async fn list_agent_activity_via(app: &AppState) -> Result<Vec<AgentActivity
     }
     let store = store().lock().map_err(|e| e.to_string())?;
     Ok(store.activity.clone())
+}
+
+/// Фоновые раны пользователя: `GET /v1/desktop/agent-runs`. Локального
+/// fallback нет — без сервера честная ошибка: журнал живёт на сервере.
+#[tauri::command]
+pub async fn list_agent_runs(state: State<'_, AppState>) -> Result<Vec<AgentRun>, String> {
+    list_agent_runs_via(&state).await
+}
+
+pub async fn list_agent_runs_via(app: &AppState) -> Result<Vec<AgentRun>, String> {
+    let api = server::api(app).ok_or_else(|| "сервер не подключён — фоновые раны недоступны".to_string())?;
+    match api.list_agent_runs().await {
+        Ok(runs) => Ok(runs),
+        Err(error) => {
+            if error.is_recoverable() {
+                server::mark_unavailable(app, &error);
+            }
+            Err(error.to_string())
+        }
+    }
+}
+
+/// Карточка фонового рана: `GET /v1/desktop/agent-runs/{id}`.
+#[tauri::command]
+pub async fn get_agent_run(state: State<'_, AppState>, run_id: String) -> Result<AgentRunDetail, String> {
+    get_agent_run_via(&state, &run_id).await
+}
+
+pub async fn get_agent_run_via(app: &AppState, run_id: &str) -> Result<AgentRunDetail, String> {
+    let api = server::api(app).ok_or_else(|| "сервер не подключён — карточка рана недоступна".to_string())?;
+    match api.agent_run_detail(run_id).await {
+        Ok(detail) => Ok(detail),
+        Err(error) => {
+            if error.is_recoverable() {
+                server::mark_unavailable(app, &error);
+            }
+            Err(error.to_string())
+        }
+    }
 }
 
 #[tauri::command]
