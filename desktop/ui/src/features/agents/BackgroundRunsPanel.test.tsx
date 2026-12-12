@@ -53,8 +53,9 @@ const DETAIL = {
   answer: "## Итог\n\nТесты **зелёные**",
   trace: [
     { occurred_at: "2026-12-11T13:20:00Z", event: "run.started", text: "Минимальные тесты к PR 2519" },
-    { occurred_at: "2026-12-11T13:21:00Z", event: "tool.completed", text: "run_command", detail: "3 tests passed", duration_ms: 4200, exit_code: 0 },
-    { occurred_at: "2026-12-11T13:22:00Z", event: "tool.running", text: "apply_patch", running: true },
+    { occurred_at: "2026-12-11T13:21:00Z", event: "tool.completed", turn: 1, text: "run_command", detail: "3 tests passed", duration_ms: 4200, exit_code: 0 },
+    { occurred_at: "2026-12-11T13:22:00Z", event: "tool.running", turn: 1, text: "apply_patch", running: true },
+    { occurred_at: "2026-12-11T13:22:30Z", event: "hint.offered", text: "Подсказка: прогонять тесты фильтром" },
     { occurred_at: "2026-12-11T13:23:00Z", event: "model.completed", turn: 1, tokens: 321, detail: "## Прогресс\n\nВсё по плану", markdown: true },
     { occurred_at: "2026-12-11T13:24:01Z", event: "agent.summary", detail: "# Готово", markdown: true },
   ],
@@ -109,6 +110,8 @@ describe("BackgroundRunsPanel", () => {
     // Итог — markdown (заголовки и жирный), а не плоский pre.
     expect(container.querySelector(".runs-card__answer h2")?.textContent).toContain("Итог");
     expect(container.querySelector(".runs-card__answer strong")?.textContent).toContain("зелёные");
+    // Трасса свёрнута в группы как в вебе: строки без хода снаружи, ход —
+    // под шапкой «Ход N», поток знаний — сводкой (свёрнутой по умолчанию).
     const trace = container.querySelectorAll(".runs-trace__row");
     expect(trace).toHaveLength(5);
     expect(trace[0].textContent).toContain("Запуск");
@@ -117,9 +120,20 @@ describe("BackgroundRunsPanel", () => {
     expect(trace[1].textContent).toContain("4 s");
     expect(trace[2].textContent).toContain("выполняется…");
     expect(trace[3].textContent).toContain("Ответ модели");
-    expect(trace[3].textContent).toContain("Ход 1");
     expect(trace[3].textContent).toContain("321 токенов");
     expect(trace[4].textContent).toContain("Итог");
+    // Шапка хода несёт номер и суммарные токены.
+    const turnHead = container.querySelector(".runs-trace__group-head");
+    expect(turnHead?.textContent).toContain("Ход 1");
+    expect(turnHead?.textContent).toContain("321 токенов");
+    // Сводка знаний свёрнута: подсказка видна после раскрытия.
+    const knowledgeHead = container.querySelectorAll(".runs-trace__group-head")[1];
+    expect(knowledgeHead.textContent).toContain("Знания и подсказки");
+    expect(knowledgeHead.textContent).toContain("подсказок: 1");
+    await act(async () => {
+      knowledgeHead.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelectorAll(".runs-trace__row")[5].textContent).toContain("Подсказка");
   });
 
   it("expands a markdown trace body and resets on reopen", async () => {

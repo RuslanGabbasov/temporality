@@ -103,8 +103,12 @@ interface LocaleContextValue {
   t: (key: MessageKey, vars?: MessageVars) => string;
 }
 
+// Fallback без провайдера: локаль читается живой (как t) — иначе тесты и
+// обособленные компоненты навсегда видят локаль, застывшую при загрузке.
 const fallbackValue: LocaleContextValue = {
-  locale: current,
+  get locale() {
+    return current;
+  },
   setLocale,
   t,
 };

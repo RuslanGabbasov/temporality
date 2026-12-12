@@ -358,38 +358,52 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 	ops := map[string]openOp{}
 	turnText := map[int]string{}
 	turnReasoning := map[int]string{}
+	// Текущий ход: маркеры turn.* не попадают в строки, но помечают каждую
+	// запись номером хода — карточка группирует трейс по «Ход N», как веб.
+	turn := 0
 	for _, ev := range asc {
 		switch ev.Type {
-		case "run.started", "turn.started", "turn.completed":
+		case "run.started":
+			continue
+		case "turn.started":
+			turn++
+			continue
+		case "turn.completed":
 			continue
 		case "model.text_delta", "model.reasoning":
 			// Дельты куммулятивны (последняя = финальный текст хода), в журнал
 			// идут на каждый чанк — храню только последнюю, рендер на
 			// model.completed.
-			turn := desktopEventInt(ev, "turn")
+			evTurn := desktopEventInt(ev, "turn")
+			if evTurn == 0 {
+				evTurn = turn
+			}
 			text := desktopEventText(ev, "text")
-			if turn <= 0 || text == "" {
+			if evTurn <= 0 || text == "" {
 				continue
 			}
 			if ev.Type == "model.reasoning" {
-				turnReasoning[turn] = text
+				turnReasoning[evTurn] = text
 			} else {
-				turnText[turn] = text
+				turnText[evTurn] = text
 			}
 		case "model.completed":
-			turn := desktopEventInt(ev, "turn")
+			evTurn := desktopEventInt(ev, "turn")
+			if evTurn == 0 {
+				evTurn = turn
+			}
 			at := ev.OccurredAt.Format(time.RFC3339Nano)
-			if reasoning := turnReasoning[turn]; reasoning != "" {
+			if reasoning := turnReasoning[evTurn]; reasoning != "" {
 				entries = append(entries, desktopAgentRunTraceEntry{
-					OccurredAt: at, Event: "model.reasoning", Turn: turn,
+					OccurredAt: at, Event: "model.reasoning", Turn: evTurn,
 					Detail: desktopTraceClip(reasoning), Markdown: true,
 				})
-				delete(turnReasoning, turn)
+				delete(turnReasoning, evTurn)
 			}
-			text := turnText[turn]
-			delete(turnText, turn)
+			text := turnText[evTurn]
+			delete(turnText, evTurn)
 			entries = append(entries, desktopAgentRunTraceEntry{
-				OccurredAt: at, Event: "model.completed", Turn: turn,
+				OccurredAt: at, Event: "model.completed", Turn: evTurn,
 				Tokens:   desktopEventInt(ev, "total_tokens"),
 				Detail:   desktopTraceClip(text),
 				Markdown: text != "",
@@ -400,6 +414,7 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
 				Event:      "tool.running",
 				Text:       desktopEventText(ev, "tool"),
+				Turn:       turn,
 				Running:    true,
 			})
 			ops[opID] = openOp{tool: desktopEventText(ev, "tool"), startedAt: ev.OccurredAt, liveAt: len(entries) - 1}
@@ -411,6 +426,7 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
 				Event:      ev.Type,
 				Text:       firstNonEmptyText(desktopEventText(ev, "tool"), op.tool),
+				Turn:       turn,
 			}
 			if open {
 				entry.DurationMs = ev.OccurredAt.Sub(op.startedAt).Milliseconds()
@@ -443,6 +459,7 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
 				Event:      ev.Type,
 				Text:       text,
+				Turn:       turn,
 			})
 		}
 	}

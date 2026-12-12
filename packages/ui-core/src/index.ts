@@ -129,6 +129,15 @@ export {
   type AnnotationPopoverAnchor,
 } from "./document/notes";
 export {
+  EVENT_CATALOG,
+  EVENT_GROUPS,
+  eventInfo,
+  localizedEventGroups,
+  type CatalogLocale,
+  type EventGroupMeta,
+  type EventMeta,
+} from "./trace/catalog";
+export {
   normalizeErDiagram,
   readableOnFill,
   repairFlowchartIds,
