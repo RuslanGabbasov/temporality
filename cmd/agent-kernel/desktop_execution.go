@@ -135,10 +135,20 @@ type desktopToolProvenance struct {
 }
 
 // desktopToolStreamInput — тело POST /v1/desktop/tool-requests/{id}/stream:
-// живой вывод узла (stdout|stderr|status|progress).
+// живой вывод узла (stdout|stderr|status|progress). risk — оценка супервайзера
+// узла при переходе в awaiting_human: попадает в карточку HITL (контекст).
 type desktopToolStreamInput struct {
-	Stream string `json:"stream"`
-	Chunk  string `json:"chunk"`
+	Stream string                 `json:"stream"`
+	Chunk  string                 `json:"chunk"`
+	Risk   *desktopExecRiskReport `json:"risk,omitempty"`
+}
+
+// desktopExecRiskReport — оценка риска операции от локального узла (§7.4):
+// уровень R0–R4, сработавшие факторы и основания классификации.
+type desktopExecRiskReport struct {
+	Level   string   `json:"level,omitempty"`
+	Flags   []string `json:"flags,omitempty"`
+	Reasons []string `json:"reasons,omitempty"`
 }
 
 // desktopExecRequestRec — серверное состояние одного tool request: запрос
@@ -387,8 +397,9 @@ type desktopExecSub struct {
 // requestHumanApproval — запрос разрешения пользователя в контексте диалога
 // (§5.2 шаг 5 плана UX): карточка HITL в ленте диалога; её решение
 // переворачивает Tool Request (closeLocalExecApproval). Корреляция —
-// row.RunID несёт id запроса исполнения.
-func (d *desktopAPI) requestHumanApproval(ctx context.Context, rec *desktopExecRequestRec) {
+// row.RunID несёт id запроса исполнения. risk — оценка супервайзера узла,
+// если была прислана со статусом awaiting_human.
+func (d *desktopAPI) requestHumanApproval(ctx context.Context, rec *desktopExecRequestRec, risk *desktopExecRiskReport) {
 	requestID := rec.payload.RequestID
 	hreqID := "hreq-" + requestID
 	creator, ok := d.store.(interface {
@@ -399,13 +410,17 @@ func (d *desktopAPI) requestHumanApproval(ctx context.Context, rec *desktopExecR
 		return
 	}
 	question := "Разрешить локальный инструмент «" + rec.payload.ToolID + "» на вашей машине?"
+	context := desktopExecArgsSummary(rec.payload.Arguments)
+	if summary := desktopRiskSummary(risk); summary != "" {
+		context = strings.TrimSpace(context + "\n" + summary)
+	}
 	row := &workspace.HumanRequest{
 		ID:        hreqID,
 		RunID:     requestID,
 		ProjectID: rec.payload.Project,
 		AgentID:   rec.payload.AgentID,
 		Question:  question,
-		Context:   desktopExecArgsSummary(rec.payload.Arguments),
+		Context:   context,
 		Options:   []string{"approve", "reject"},
 		Status:    workspace.HumanStatusPending,
 	}
@@ -432,6 +447,45 @@ func desktopExecArgsSummary(args map[string]any) string {
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "; ")
+}
+
+// desktopRiskSummary — строка оценки риска для карточки HITL: уровень,
+// сработавшие факторы и основания классификации. Капы — карточка не
+// должна превращаться в простыню (стиль desktopExecArgsSummary).
+func desktopRiskSummary(risk *desktopExecRiskReport) string {
+	if risk == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Supervisor: оценка риска: ")
+	b.WriteString(strings.TrimSpace(risk.Level))
+	flags := make([]string, 0, len(risk.Flags))
+	for _, flag := range risk.Flags {
+		if flag = strings.TrimSpace(flag); flag != "" {
+			flags = append(flags, flag)
+		}
+	}
+	if len(flags) > 0 {
+		b.WriteString("; факторы: ")
+		b.WriteString(strings.Join(flags, ", "))
+	}
+	shown := 0
+	for _, reason := range risk.Reasons {
+		if shown >= 6 {
+			break
+		}
+		text := strings.TrimSpace(reason)
+		if text == "" {
+			continue
+		}
+		if runes := []rune(text); len(runes) > 140 {
+			text = string(runes[:140]) + "…"
+		}
+		b.WriteString("; ")
+		b.WriteString(text)
+		shown++
+	}
+	return b.String()
 }
 
 // closeLocalExecApproval — решение пользователя по запросу локального
@@ -1354,12 +1408,13 @@ func (d *desktopAPI) handleToolRequestStream(gate *controlplane.Gate) http.Handl
 			if word == desktopExecStatusAwaiting && rec.status == desktopExecStatusAuthorized {
 				// Политика узла требует решения человека (§5.2 шаг 5): запрос
 				// разрешения уходит в контекст диалога (карточка HITL в ленте).
+				// risk — оценка супервайзера узла, видна в карточке.
 				updated, err := d.desktopRuntime().UpdateToolRequestStatus(req.Context(), id,
 					desktopExecStatusAwaiting, nil, nil)
 				if err == nil && updated {
 					rec.status = desktopExecStatusAwaiting
 					d.nodes.cacheRec(rec)
-					d.requestHumanApproval(req.Context(), rec)
+					d.requestHumanApproval(req.Context(), rec, in.Risk)
 				}
 				statusEvent = "status"
 			} else if word == desktopExecStatusRunning && (rec.status == desktopExecStatusAuthorized || rec.status == desktopExecStatusAwaiting) {

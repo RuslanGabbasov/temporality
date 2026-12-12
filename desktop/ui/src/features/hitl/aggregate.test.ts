@@ -117,6 +117,42 @@ describe("buildWaitingItems", () => {
     expect(items).toEqual([]);
   });
 
+  it("shows unread attention notices and carries their action route (§13)", () => {
+    const items = buildWaitingItems(
+      {
+        hitl: [],
+        artifacts: [],
+        tasks: [],
+        notifications: [
+          notification({
+            id: "notif-a",
+            class: "attention",
+            priority: "normal",
+            title: "Требуется решение: локальная операция",
+            action_route: "task://task-9#hreq-req-1",
+          }),
+        ],
+      },
+      NOW,
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe("notice");
+    expect(items[0].critical).toBe(false);
+    expect(items[0].action_route).toBe("task://task-9#hreq-req-1");
+    expect(countNeedsAction(items)).toBe(1);
+    // Прочитанные attention-уведомления пропадают из списка.
+    const read = buildWaitingItems(
+      {
+        hitl: [],
+        artifacts: [],
+        tasks: [],
+        notifications: [notification({ class: "attention", priority: "normal", read: true })],
+      },
+      NOW,
+    );
+    expect(read).toEqual([]);
+  });
+
   it("keeps deferred hitl items but excludes them from the counter", () => {
     const items = buildWaitingItems(
       {

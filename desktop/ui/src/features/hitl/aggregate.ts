@@ -41,6 +41,8 @@ export interface WaitingItem {
   hitl_state?: HITLRequestState;
   /** Навигация к источнику. */
   link?: { request_id?: string; artifact_id?: string; task_id?: string; notification_id?: string };
+  /** Маршрут уведомления (§13); для kind === "notice" с навигабельной целью. */
+  action_route?: string;
 }
 
 export interface WaitingInput {
@@ -137,7 +139,10 @@ function fromTask(task: Task, now: Date): WaitingItem | null {
 
 function fromNotification(notification: Notification): WaitingItem | null {
   const critical = notification.class === "critical" || notification.priority === "urgent";
-  if (!critical || notification.read) return null;
+  // Attention (§13) — например «требуется решение: локальная операция» —
+  // тоже ждёт пользователя и должно быть видно в Waiting for Me.
+  const attention = notification.class === "attention";
+  if ((!critical && !attention) || notification.read) return null;
   return {
     id: `notice:${notification.id}`,
     kind: "notice",
@@ -147,6 +152,7 @@ function fromNotification(notification: Notification): WaitingItem | null {
     critical: notification.class === "critical",
     resolved: false,
     link: { notification_id: notification.id },
+    action_route: notification.action_route,
   };
 }
 

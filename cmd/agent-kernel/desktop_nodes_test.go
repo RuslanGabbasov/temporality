@@ -164,13 +164,15 @@ func (r *desktopExecFakeRuntime) UpdateToolRequestStatus(_ context.Context, requ
 
 // desktopExecFakeStore satisfies the desktop gateway storage surface without a
 // database: RecordAccessAudit is exercised by the execution nodes flow, the
-// Local Runtime state lives in the shared desktopExecFakeRuntime.
+// Local Runtime state lives in the shared desktopExecFakeRuntime. Human
+// requests (карточки HITL локального исполнения) захватываются для ассертов.
 type desktopExecFakeStore struct {
 	desktopStore
 	runtime *desktopExecFakeRuntime
 
 	mu     sync.Mutex
 	audits []desktopExecAudit
+	human  []*workspace.HumanRequest
 }
 
 type desktopExecAudit struct {
@@ -189,6 +191,13 @@ func (f *desktopExecFakeStore) RecordAccessAudit(_ context.Context, actor, actio
 	f.audits = append(f.audits, desktopExecAudit{
 		Actor: actor, Action: action, EntityKind: entityKind, EntityID: entityID,
 	})
+	return nil
+}
+
+func (f *desktopExecFakeStore) CreateHumanRequest(_ context.Context, r *workspace.HumanRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.human = append(f.human, r)
 	return nil
 }
 

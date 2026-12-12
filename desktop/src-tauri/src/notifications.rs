@@ -302,13 +302,21 @@ pub fn local_tool_event(request: &protocol::ToolRequest) -> Notification {
 /// allowlist уходит в awaiting_human, карточка разрешения поднимается в чате —
 /// уведомление класса Attention доносит это в центр и нативно. Без group_key:
 /// каждая ожидающая операция видна отдельно (агрегация скрыла бы команду).
-pub fn awaiting_human_event(request: &protocol::ToolRequest) -> Notification {
+/// Оценка риска супервайзера видна в теле — опасность видна до открытия чата.
+pub fn awaiting_human_event(
+    request: &protocol::ToolRequest,
+    assessment: &supervision::risk::RiskAssessment,
+) -> Notification {
     let detail = local_tool_detail(&request.arguments);
-    let body = if detail.is_empty() {
-        format!("{} — ожидает вашего решения", request.tool_id)
+    let base = if detail.is_empty() {
+        request.tool_id.clone()
     } else {
-        format!("{}: {detail} — ожидает вашего решения", request.tool_id)
+        format!("{}: {detail}", request.tool_id)
     };
+    let body = format!(
+        "{base} — ожидает вашего решения · риск {}",
+        assessment.level.as_str()
+    );
     make_notification(
         NotificationClass::Attention,
         NotificationPriority::Normal,
@@ -317,7 +325,11 @@ pub fn awaiting_human_event(request: &protocol::ToolRequest) -> Notification {
         request
             .task_id
             .as_ref()
-            .map(|task| format!("task://{}", task.as_str()).to_string())
+            .map(|task| {
+                // Фрагмент — id карточки HITL (hreq-{request_id}): переход из
+                // уведомления скроллит к карточке решения в ленте диалога.
+                format!("task://{}#hreq-{}", task.as_str(), request.request_id.as_str())
+            })
             .as_deref(),
         None,
         Some("runtime"),
@@ -568,15 +580,20 @@ mod tests {
 
     #[test]
     fn awaiting_human_event_names_command_and_stays_separate() {
-        let event = awaiting_human_event(&request(
-            "shell",
-            serde_json::json!({ "command": "npm run dev" }),
-        ));
+        let req = request("shell", serde_json::json!({ "command": "npm run dev" }));
+        let assessment = supervision::risk::classify(&req);
+        let event = awaiting_human_event(&req, &assessment);
         assert_eq!(event.class, NotificationClass::Attention);
         assert_eq!(event.title, "Требуется решение: локальная операция");
         assert_eq!(
             event.body.as_deref(),
-            Some("shell: npm run dev — ожидает вашего решения")
+            Some(
+                format!(
+                    "shell: npm run dev — ожидает вашего решения · риск {}",
+                    assessment.level.as_str()
+                )
+                .as_str()
+            )
         );
         assert_eq!(event.origin.as_deref(), Some("runtime"));
         // Нативно по умолчанию: Attention >= min_native_class.
@@ -585,10 +602,21 @@ mod tests {
         // Без group_key: разные операции одного агента не агрегируются —
         // каждую нужно решить отдельно.
         assert!(matches!(store.push(event, Utc::now()), PushOutcome::Added(_)));
+        let other = request("shell", serde_json::json!({ "command": "export PATH=..." }));
         let outcome = store.push(
-            awaiting_human_event(&request("shell", serde_json::json!({ "command": "export PATH=..." }))),
+            awaiting_human_event(&other, &supervision::risk::classify(&other)),
             Utc::now(),
         );
         assert!(matches!(outcome, PushOutcome::Added(_)));
+    }
+
+    #[test]
+    fn awaiting_human_event_route_points_at_the_question_card() {
+        // Переход из уведомления должен попадать в карточку решения (§13):
+        // фрагмент — id карточки hreq-{request_id} в ленте диалога.
+        let mut req = request("shell", serde_json::json!({ "command": "npm run dev" }));
+        req.task_id = Some(protocol::ids::TaskId::new("task-9"));
+        let event = awaiting_human_event(&req, &supervision::risk::classify(&req));
+        assert_eq!(event.action_route.as_deref(), Some("task://task-9#hreq-req-1"));
     }
 }

@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -177,6 +178,70 @@ func TestLocalExecApprovalFlipsTheRequest(t *testing.T) {
 
 	// Неизвестный RunID — обычный HITL, не локальное исполнение.
 	require.False(t, d.closeLocalExecApproval(context.Background(), workspace.HumanRequest{RunID: "nope"}, "approve"))
+}
+
+func TestDesktopToolRequestAwaitingCarriesSupervisorRisk(t *testing.T) {
+	// awaiting_human от узла поднимает карточку HITL (§5.2 шаг 5); оценка
+	// риска супервайзера из тела стрима доезжает до контекста карточки.
+	server, _, store, sink := newDesktopExecTestServer(t)
+	desktopExecRegisterNode(t, server, "node-1")
+
+	body := desktopExecTestReq{RequestID: "req-1", NodeID: "node-1", ArgsJSON: `{"command":"npm run dev"}`}.body(t)
+	status, resp := desktopExecPost(t, server, "internaltoken", "/v1/desktop/tool-requests", body)
+	require.Equal(t, 201, status, resp)
+
+	status, resp = desktopExecPost(t, server, "operatortoken", "/v1/desktop/tool-requests/req-1/stream",
+		`{"stream":"status","chunk":"awaiting_human","risk":{"level":"R2","flags":["side_effects","production"],"reasons":["tool: tool 'shell' performs exec operation","policy: команда вне allowlist"]}}`)
+	require.Equal(t, 200, status, resp)
+	require.Contains(t, resp, `"status":"awaiting_human"`)
+
+	store.mu.Lock()
+	rows := append([]*workspace.HumanRequest(nil), store.human...)
+	store.mu.Unlock()
+	require.Len(t, rows, 1)
+	require.Equal(t, "hreq-req-1", rows[0].ID)
+	require.Equal(t, "command=npm run dev\nSupervisor: оценка риска: R2; факторы: side_effects, production; "+
+		"tool: tool 'shell' performs exec operation; policy: команда вне allowlist", rows[0].Context)
+	require.Contains(t, sink.types(), "human.requested")
+
+	// Старый клиент без risk — контекст карточки не меняется.
+	body = desktopExecTestReq{RequestID: "req-2", NodeID: "node-1", ArgsJSON: `{"command":"ls"}`}.body(t)
+	status, resp = desktopExecPost(t, server, "internaltoken", "/v1/desktop/tool-requests", body)
+	require.Equal(t, 201, status, resp)
+	status, resp = desktopExecPost(t, server, "operatortoken", "/v1/desktop/tool-requests/req-2/stream",
+		`{"stream":"status","chunk":"awaiting_human"}`)
+	require.Equal(t, 200, status, resp)
+
+	store.mu.Lock()
+	rows = append([]*workspace.HumanRequest(nil), store.human...)
+	store.mu.Unlock()
+	require.Len(t, rows, 2)
+	require.Equal(t, "command=ls", rows[1].Context)
+}
+
+func TestDesktopRiskSummaryClipsAndCaps(t *testing.T) {
+	require.Equal(t, "", desktopRiskSummary(nil))
+
+	long := strings.Repeat("д", 200)
+	summary := desktopRiskSummary(&desktopExecRiskReport{
+		Level:   " R3 ",
+		Flags:   []string{"side_effects", " "},
+		Reasons: []string{"", long, "tail"},
+	})
+	require.Contains(t, summary, "Supervisor: оценка риска: R3")
+	require.Contains(t, summary, "факторы: side_effects")
+	require.NotContains(t, summary, "факторы: side_effects, ")
+	require.True(t, strings.Contains(summary, strings.Repeat("д", 140)+"…"))
+	require.False(t, strings.Contains(summary, strings.Repeat("д", 141)))
+	require.Contains(t, summary, "tail")
+
+	// Основания капятся шестью — седьмое не попадает в сводку.
+	summary = desktopRiskSummary(&desktopExecRiskReport{
+		Level:   "R1",
+		Reasons: []string{"r1", "r2", "r3", "r4", "r5", "r6", "r7"},
+	})
+	require.Contains(t, summary, "r6")
+	require.NotContains(t, summary, "r7")
 }
 
 func TestLocalExecRequestIDsAreURLSafe(t *testing.T) {

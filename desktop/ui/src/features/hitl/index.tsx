@@ -8,6 +8,7 @@ import { useState } from "react";
 
 import type { HITLDecisionKind } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Spinner, Toggle, cx, formatDue } from "../../design";
+import { openNotificationTarget, parseNotificationTarget } from "../../app/notificationTarget";
 import { groupWaiting, countNeedsAction, type WaitingItem } from "./aggregate";
 import { HitlRequestCard } from "./HitlRequestCard";
 import type { DecisionDraft } from "./logic";
@@ -54,10 +55,20 @@ function QuickActions({
     );
   }
   if (item.kind === "notice") {
+    // Навигабельное уведомление (§13): переход к контексту в диалоге;
+    // решение (если оно нужно) принимается в чате, тут — только переход.
+    const target = item.action_route ? parseNotificationTarget(item.action_route) : null;
     return (
-      <Button size="sm" variant="ghost" onClick={() => onDecide("approve", {})}>
-        {t("hitl.markRead")}
-      </Button>
+      <span className="chip-row">
+        {target && (
+          <Button size="sm" variant="secondary" onClick={() => openNotificationTarget(item.action_route!)}>
+            {t("hitl.openDialog")}
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={() => onDecide("approve", {})}>
+          {t("hitl.markRead")}
+        </Button>
+      </span>
     );
   }
   return null;

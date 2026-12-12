@@ -23,6 +23,25 @@ use crate::state::AppState;
 
 pub const SERVER_MESSAGE_EVENT: &str = "desktop://server-message";
 
+/// Обрезка длинных строк для карточки/уведомления (стиль local_tool_detail).
+fn clip_text(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    format!("{}…", text.chars().take(max).collect::<String>())
+}
+
+/// Основания классификации риска для карточки HITL: «kind: detail» с капами —
+/// контекст карточки не должен превращаться в простыню.
+fn risk_reasons(assessment: &supervision::risk::RiskAssessment) -> Vec<String> {
+    assessment
+        .reasons
+        .iter()
+        .take(6)
+        .map(|reason| clip_text(&format!("{}: {}", reason.kind, reason.detail), 140))
+        .collect()
+}
+
 #[tauri::command]
 pub async fn list_execution_nodes(state: State<'_, AppState>) -> Result<Vec<ExecutionNode>, String> {
     let local = state.runtime.node();
@@ -104,17 +123,27 @@ fn watch_execution(
         if matches!(finished.as_ref().map(|s| s.status), Some(ToolRequestStatus::AwaitingHuman)) {
             // Опасная операция остановлена до решения пользователя: класс
             // Attention — нативно по умолчанию (§13; DND, per-origin и
-            // дедупликация решает dispatch).
+            // дедупликация решает dispatch). Оценка риска супервайзера едет
+            // вместе с запросом — в уведомление и в карточку HITL (§5.2 шаг 5).
+            let assessment = supervision::risk::classify(&request);
             let state = app.state::<AppState>();
             if let Ok(mut store) = state.notifications.write() {
                 crate::notifications::dispatch(
                     &mut store,
-                    crate::notifications::awaiting_human_event(&request),
+                    crate::notifications::awaiting_human_event(&request, &assessment),
                     Utc::now(),
                 );
             }
             if let Some(api) = api {
-                let body = serde_json::json!({ "stream": "status", "chunk": "awaiting_human" });
+                let body = serde_json::json!({
+                    "stream": "status",
+                    "chunk": "awaiting_human",
+                    "risk": {
+                        "level": assessment.level.as_str(),
+                        "flags": assessment.flags,
+                        "reasons": risk_reasons(&assessment),
+                    },
+                });
                 if let Err(error) = api.stream_tool_request(&request_id, &body).await {
                     tracing::warn!("awaiting_human status report failed: {error}");
                 }
