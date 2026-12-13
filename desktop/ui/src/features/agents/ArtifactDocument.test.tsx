@@ -179,4 +179,32 @@ describe("ArtifactDocument", () => {
     expect(container.querySelector(".artifact-note-popover")).toBeNull();
     expect(container.querySelector("mark.artifact-ann.artifact-ann-active")).toBeNull();
   });
+
+  it("меню выделения работает на данных старого сервера: versions пустой, номер версии — из current_version (регрессия: меню молча не открывалось)", async () => {
+    // Ровно то, что отдавал задеплоенный kernel: content есть, версий нет.
+    const stale = { ...makeArtifact(), versions: [], current_version: "v1" };
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<ArtifactDocument artifact={stale} content={DOC} version={1} />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    });
+
+    const para = [...container.querySelectorAll("p")].find((el) => el.textContent === "Текст раздела.");
+    const textNode = para!.firstChild as Text;
+    await act(async () => {
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 5);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    expect(container.querySelector(".artifact-selection-menu")).toBeTruthy();
+  });
 });

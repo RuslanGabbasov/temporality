@@ -297,3 +297,20 @@ export function versionContent(artifact: Artifact, versionId: string): string {
   if (versionId === artifact.current_version && artifact.content !== undefined) return artifact.content;
   return version?.summary ?? "";
 }
+
+/**
+ * Номер показанной версии для замечаний: из строк версий, а если их нет
+ * (старый сервер, артефакты без строк) — из current_version ("v3" → 3).
+ * Замечания привязаны к номеру версии; пустой список строк версий не должен
+ * молча отключать меню выделения — иначе у рецензента «не работает» весь
+ * флоу при живом документе.
+ */
+export function displayedVersion(artifact: Artifact, versionId: string): number | undefined {
+  const version = (artifact.versions ?? []).find((v) => v.id === versionId);
+  if (version !== undefined) return version.version;
+  if (versionId === artifact.current_version) {
+    const parsed = /^v(\d+)$/.exec(versionId);
+    if (parsed !== null) return Number(parsed[1]);
+  }
+  return undefined;
+}

@@ -8,7 +8,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { Artifact, ArtifactReviewCommand, UpdateArtifactCommand } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Select, Spinner, cx, formatTime } from "../../design";
 import { diffLines, diffStats, type DiffRow } from "./artifactDiff";
-import { downloadArtifact, versionContent } from "./api";
+import { downloadArtifact, displayedVersion, versionContent } from "./api";
 import { useFullArtifact } from "./ArtifactPreview";
 import {
   KIND_TITLES,
@@ -108,7 +108,9 @@ export function ArtifactsPanel({ artifacts, selectedId, onSelect, onReview, onEd
   }, [view, compare, left, right]);
   const stats = diffStats(rows);
   const bodyText = view ? versionContent(view, right) : "";
-  const bodyVersion = versions.find((v) => v.id === right)?.version;
+  // Замечания привязаны к номеру версии; фолбэк на current_version не даёт
+  // пустому списку строк версий (старый сервер) молча отключить меню выделения.
+  const bodyVersion = view ? displayedVersion(view, right) : undefined;
   const viewKind = view ? previewKind(view.mime_type, view.title).kind : "text";
   const editable = viewKind === "markdown" || viewKind === "text";
   // Правка не должна теряться молча (§6.5): грязный черновик требует

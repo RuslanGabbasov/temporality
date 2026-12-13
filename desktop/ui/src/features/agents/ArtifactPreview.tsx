@@ -10,7 +10,7 @@ import type { Artifact, ArtifactReviewCommand } from "../../api/types";
 import { Badge, Button, EmptyState, Input, Modal, Spinner, formatTime } from "../../design";
 import { KIND_TITLES, REVIEW_TITLES, REVIEW_TONES } from "../../shared";
 import { ArtifactDocument } from "./ArtifactDocument";
-import { downloadArtifact, loadArtifact } from "./api";
+import { displayedVersion, downloadArtifact, loadArtifact } from "./api";
 import { useLocale } from "../../i18n";
 
 /**
@@ -90,7 +90,9 @@ export function ArtifactPreview({ artifact, onClose, onReview, onOpenArtifact }:
   }, [copied]);
 
   const content = full?.content;
-  const version = full ? (full.versions ?? []).find((v) => v.id === full.current_version)?.version : undefined;
+  // Фолбэк на current_version: пустой список строк версий (старый сервер) не
+  // должен молча отключать меню замечаний по выделению.
+  const version = full ? displayedVersion(full, full.current_version) : undefined;
 
   const download = async () => {
     if (full === null || content === undefined) return;

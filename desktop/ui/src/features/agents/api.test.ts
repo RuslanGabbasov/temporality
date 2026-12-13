@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Artifact } from "../../api/types";
-import { artifactFileName, versionContent } from "./api";
+import { artifactFileName, displayedVersion, versionContent } from "./api";
 
 function artifact(overrides: Partial<Artifact> = {}): Artifact {
   return {
@@ -47,6 +47,24 @@ describe("versionContent", () => {
   it("falls back to the summary when no body is available", () => {
     expect(versionContent(artifact(), "v1")).toBe("сводка первой");
     expect(versionContent(artifact({ versions: [] }), "v3")).toBe("");
+  });
+});
+
+describe("displayedVersion", () => {
+  it("берёт номер из строки версии", () => {
+    expect(displayedVersion(artifact(), "v2")).toBe(2);
+    expect(displayedVersion(artifact(), "v1")).toBe(1);
+  });
+
+  it("фолбэк на current_version: пустой список строк версий не отключает замечания (регрессия: старый сервер отдавал versions: [] — меню выделения молча не открывалось)", () => {
+    expect(displayedVersion(artifact({ versions: [] }), "v2")).toBe(2);
+    expect(displayedVersion(artifact({ versions: [], current_version: "v11" }), "v11")).toBe(11);
+  });
+
+  it("не выдумывает номер для несовпадающего id или не-v-формата", () => {
+    expect(displayedVersion(artifact({ versions: [] }), "v9")).toBeUndefined();
+    expect(displayedVersion(artifact(), "nope")).toBeUndefined();
+    expect(displayedVersion(artifact({ current_version: "sha:abc" }), "sha:abc")).toBeUndefined();
   });
 });
 
