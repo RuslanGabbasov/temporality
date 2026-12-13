@@ -27,6 +27,17 @@ vi.mock("./api", () => ({
     if (versionId === artifact.current_version && artifact.content !== undefined) return artifact.content;
     return "";
   },
+  // Номер показанной версии — как в api.ts: из строки версий, иначе из
+  // current_version ("v3" → 3); пустой список версий не отключает замечания.
+  displayedVersion: (artifact: Artifact, versionId: string): number | undefined => {
+    const version = (artifact.versions ?? []).find((v) => v.id === versionId);
+    if (version !== undefined) return version.version;
+    if (versionId === artifact.current_version) {
+      const parsed = /^v(\d+)$/.exec(versionId);
+      return parsed === null ? undefined : Number(parsed[1]);
+    }
+    return undefined;
+  },
 }));
 
 import { ArtifactsPanel } from "./ArtifactsPanel";
