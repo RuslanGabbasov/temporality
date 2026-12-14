@@ -865,6 +865,16 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 		activationCount = input.Resume.ActivationCount
 		dynamicTokensUsed = input.Resume.DynamicActivationTokensUsed
 	}
+	// Replay safety: the dynamic-activation retrieval budget grew from 30s/45s
+	// to 60s/90s. A cold knowledge projection re-projects for ~9 s inside the
+	// hints activity (and minutes on a long history), so 30 s left no headroom —
+	// hint.delivery died with «Поиск превысил таймаут» at exactly the 30 s
+	// ceiling on the stand. Old histories replay the 30s/45s budget. Distinct
+	// change id: the priming path uses its own "hints-timeout-budget" gate.
+	hintsActivationStartToClose, hintsActivationScheduleToClose := 30*time.Second, 45*time.Second
+	if workflow.GetVersion(ctx, "hints-activation-timeout", workflow.DefaultVersion, 1) == 1 {
+		hintsActivationStartToClose, hintsActivationScheduleToClose = 60*time.Second, 90*time.Second
+	}
 	activateRuntimeCandidates := func(candidates []runtimeActivation, turn int) error {
 		if input.SkipKnowledge || input.Project == "" || len(candidates) == 0 {
 			return nil
@@ -905,7 +915,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					query = strings.TrimSpace(input.Prompt)
 				}
 			}
-			hintsCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 45 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1}})
+			hintsCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: hintsActivationStartToClose, ScheduleToCloseTimeout: hintsActivationScheduleToClose, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1}})
 			request := HintRequest{Project: input.Project, RunID: input.RunID, TaskID: input.TaskID, ActorID: input.ActorID, Query: query, Skills: input.Skills, TeamRoot: input.TeamRootRunID, Trigger: candidate.Trigger, ActivationID: activationID, Tool: candidate.Tool, MCPServer: candidate.MCPServer, ToolResult: candidate.ToolResult, ErrorClass: candidate.ErrorClass, IssuedKnowledgeIDs: sortedTrueKeys(issuedKnowledge), ActivationSourceID: candidate.SourceID}
 			startedAt := workflow.Now(ctx)
 			var hints []Hint
