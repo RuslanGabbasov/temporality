@@ -39,7 +39,9 @@ func (s *embeddingCapableMemory) UpsertKnowledgeEmbeddings(_ context.Context, _ 
 
 func TestKnowledgeEmbeddingMapDelta(t *testing.T) {
 	store := &embeddingCapableMemory{Store: memory.New(), vectors: map[string][]float32{}}
-	handler := New(store, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	// NewServer (not the wrapped New): the test needs the raw *Server to age
+	// the cache entry's dirty window below.
+	handler := NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	if res, body := doJSON(t, handler, "POST", "/v1/observations/events", map[string]any{"events": []observation.Event{
 		proposedEvent("lighthouse", "evt-1", "K1", "gatekeeper v3 via oauth device flow"),
 		proposedEvent("lighthouse", "evt-2", "K2", "migrations run through make migrate"),
@@ -97,7 +99,11 @@ func TestKnowledgeEmbeddingMapDelta(t *testing.T) {
 	}
 
 	// Touch K2 (a confirmation bumps updated_at): the delta at the old
-	// watermark must return exactly K2.
+	// watermark must return exactly K2. The confirmation arrives through
+	// machine ingest, so it marks the cache entry dirty instead of dropping it
+	// — age the debounce window so the next read recomputes with the
+	// confirmation folded in (human-driven paths keep read-your-writes; the
+	// machine stream tolerates up to knowledgeInvalidateDebounce of delay).
 	confirmedAt := time.Now().UTC().Add(time.Minute)
 	if res, body = doJSON(t, handler, "POST", "/v1/observations/events", map[string]any{"events": []observation.Event{{
 		Schema: observation.Schema, EventID: "evt-3", OccurredAt: confirmedAt,
@@ -107,6 +113,11 @@ func TestKnowledgeEmbeddingMapDelta(t *testing.T) {
 	}}}); res.StatusCode != http.StatusOK {
 		t.Fatalf("confirm ingest status = %d, body = %v", res.StatusCode, body)
 	}
+	handler.knowledgeMu.Lock()
+	cacheEntry := handler.knowledgeCache["lighthouse"]
+	cacheEntry.dirtySince = time.Now().Add(-knowledgeInvalidateDebounce - time.Second)
+	handler.knowledgeCache["lighthouse"] = cacheEntry
+	handler.knowledgeMu.Unlock()
 	res, body = doJSON(t, handler, "GET", "/v1/observations/knowledge/embeddings/map?project=lighthouse&model=test-model&since="+maxUpdated, nil)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("delta status = %d", res.StatusCode)

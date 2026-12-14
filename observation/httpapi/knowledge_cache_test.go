@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -41,11 +42,20 @@ func sentinelPresent(s *Server, project string) bool {
 }
 
 // sentinelDirty reports whether the project's sentinel entry is marked dirty
-// by a debounced invalidation (invalidateKnowledge) — as opposed to dropped by
-// an immediate one (invalidateKnowledgeNow).
+// by a debounced invalidation (invalidateKnowledge) — as opposed to dropped
+// entirely (invalidateKnowledgeNow) or left clean by an overlay ride.
 func sentinelDirty(s *Server, project string) bool {
 	entry, ok := s.sentinelState(project)
 	return ok && entry.dirty
+}
+
+// sentinelPending counts the overlay telemetry buffered on the sentinel entry.
+func sentinelPending(s *Server, project string) int {
+	entry, ok := s.sentinelState(project)
+	if !ok {
+		return -1
+	}
+	return len(entry.pending)
 }
 
 func (s *Server) sentinelState(project string) (knowledgeCacheEntry, bool) {
@@ -64,15 +74,24 @@ func cacheSize(s *Server) int {
 	return len(s.knowledgeCache)
 }
 
+// cachedEntry returns the project's cache entry as-is — for tests that run
+// against the real projection instead of a planted sentinel.
+func (s *Server) cachedEntry(project string) (knowledgeCacheEntry, bool) {
+	s.knowledgeMu.Lock()
+	defer s.knowledgeMu.Unlock()
+	entry, ok := s.knowledgeCache[project]
+	return entry, ok
+}
+
 // The projection consumes only knowledge lifecycle events and the four hint
-// telemetry types (observation/knowledge.go applyHint/applyTransition) — every
-// other ingest batch must leave the cache clean, or an active run (dozens of
-// tool/run batches per turn) keeps it permanently cold. knowledge.extraction.*
-// markers are explicitly skipped by the projection and must not invalidate.
-// Within the relevant types, state changes drop the entry at once (read-your-
-// writes), and only hint.offered/used/ignored are debounced: they mark it
-// dirty and the read path recomputes once the window elapses (see
-// TestIngestDebouncesKnowledgeInvalidation).
+// telemetry types (observation/knowledge.go ApplyHintCounters/applyTransition)
+// — every other ingest batch must leave the cache clean, or an active run
+// (dozens of tool/run batches per turn) keeps it permanently cold.
+// knowledge.extraction.* markers are explicitly skipped by the projection and
+// must not invalidate. Within the relevant types, machine-written state
+// changes mark the entry dirty (one debounced recompute per window) and the
+// hint telemetry trio rides the overlay into the warm entry (see
+// TestIngestOverlaysHintTelemetry).
 func TestIngestInvalidatesKnowledgeCacheOnlyOnRelevantTypes(t *testing.T) {
 	s, _ := newCacheTestServer(t)
 	if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{
@@ -121,10 +140,12 @@ func TestIngestInvalidatesKnowledgeCacheOnlyOnRelevantTypes(t *testing.T) {
 		}
 	}
 
-	// Lifecycle state changes are read-your-writes: a client that just
-	// recorded a transition (kernel outbox, batch tool, test) must see it on the
-	// very next read — the entry is dropped, not debounced.
-	immediate := []struct {
+	// Machine-written state changes are debounced: a run's steady stream of
+	// transitions marks the entry dirty instead of dropping it, so the batch
+	// costs one recompute per window rather than one per event. Human-driven
+	// mutations (challenge, promote, invalidate…) still drop the entry at once
+	// via invalidateKnowledgeNow — those keep read-your-writes.
+	debounced := []struct {
 		eventType string
 		data      map[string]any
 	}{
@@ -137,17 +158,17 @@ func TestIngestInvalidatesKnowledgeCacheOnlyOnRelevantTypes(t *testing.T) {
 		// harmful×2 → challenged.
 		{"hint.outcome", map[string]any{"hint_id": "h1", "knowledge_id": "K1", "outcome": "helpful"}},
 	}
-	for _, tc := range immediate {
+	for _, tc := range debounced {
 		plantSentinel(s, "lighthouse")
 		ingest(tc.eventType, tc.data)
-		if sentinelPresent(s, "lighthouse") {
-			t.Fatalf("%s must drop the project's knowledge cache at once: it changes projection state", tc.eventType)
+		if !sentinelPresent(s, "lighthouse") || !sentinelDirty(s, "lighthouse") {
+			t.Fatalf("%s must mark the project's knowledge cache dirty: the projection consumes it", tc.eventType)
 		}
 	}
 
-	// The hint telemetry stream only moves counters: it marks the entry dirty
-	// instead of dropping it.
-	debounced := []struct {
+	// The hint telemetry trio only moves counters: it lands in the entry's
+	// pending overlay buffer — no dirty mark, no drop.
+	overlay := []struct {
 		eventType string
 		data      map[string]any
 	}{
@@ -155,11 +176,14 @@ func TestIngestInvalidatesKnowledgeCacheOnlyOnRelevantTypes(t *testing.T) {
 		{"hint.used", map[string]any{"hint_id": "h1"}},
 		{"hint.ignored", map[string]any{"hint_id": "h1"}},
 	}
-	for _, tc := range debounced {
+	for _, tc := range overlay {
 		plantSentinel(s, "lighthouse")
 		ingest(tc.eventType, tc.data)
-		if !sentinelDirty(s, "lighthouse") {
-			t.Fatalf("%s must mark the project's knowledge cache dirty: the projection consumes it", tc.eventType)
+		if !sentinelPresent(s, "lighthouse") || sentinelDirty(s, "lighthouse") {
+			t.Fatalf("%s must ride the overlay: the entry stays warm and clean", tc.eventType)
+		}
+		if got := sentinelPending(s, "lighthouse"); got != 1 {
+			t.Fatalf("%s must append one pending overlay event, got %d", tc.eventType, got)
 		}
 	}
 
@@ -191,12 +215,16 @@ func TestIngestInvalidatesKnowledgeCacheOnlyOnRelevantTypes(t *testing.T) {
 	}
 }
 
-// Hint telemetry invalidation is debounced: hint.offered/used/ignored mark the
-// entry dirty but the read path keeps serving it for knowledgeInvalidateDebounce
-// so that a run's steady stream of hint events costs ONE recompute per window
-// instead of one per event (the stand: ~1 300 hint ingests/day, each an 8.8 s
-// full replay — the cache never lived to be warm). Past the window the next
-// read recomputes. State changes and human-driven handlers bypass the debounce.
+// Machine-written state changes (knowledge.* transitions and hint.outcome
+// arriving through ingest) are debounced: they mark the entry dirty but the
+// read path keeps serving it for knowledgeInvalidateDebounce, so a run's
+// steady stream of transitions costs ONE recompute per window instead of one
+// per event (the stand: every turn's extraction emits transitions and hint
+// outcomes, each drop an 8.8 s full replay — the cache never lived to be
+// warm). Past the window the next read recomputes. The hint telemetry trio
+// never takes this path at all — it rides the overlay (see
+// TestIngestOverlayFoldsHintTelemetryWithoutRecompute) — and human-driven
+// handlers bypass the debounce via invalidateKnowledgeNow.
 func TestIngestDebouncesKnowledgeInvalidation(t *testing.T) {
 	s, _ := newCacheTestServer(t)
 	if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{
@@ -212,6 +240,14 @@ func TestIngestDebouncesKnowledgeInvalidation(t *testing.T) {
 		}
 		return body
 	}
+	confirmed := func(eventID string) observation.Event {
+		return observation.Event{
+			Schema: observation.Schema, EventID: eventID, OccurredAt: time.Now().UTC(),
+			Source:  observation.Source{ID: "kernel-test", Integration: "agent-kernel", Version: "1"},
+			Context: observation.Context{Project: "lighthouse", Run: "run-1"},
+			Type:    "knowledge.confirmed", Data: map[string]any{"knowledge_id": "K1", "reason": "verified"},
+		}
+	}
 	hintUsed := func(eventID string) observation.Event {
 		return observation.Event{
 			Schema: observation.Schema, EventID: eventID, OccurredAt: time.Now().UTC(),
@@ -220,17 +256,17 @@ func TestIngestDebouncesKnowledgeInvalidation(t *testing.T) {
 			Type:    "hint.used", Data: map[string]any{"hint_id": "h1"},
 		}
 	}
-	ingest := func(event observation.Event) {
-		t.Helper()
-		if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": []observation.Event{event}}); res.StatusCode != http.StatusOK {
-			t.Fatalf("ingest %s status = %d, body = %v", event.EventID, res.StatusCode, body)
+		ingest := func(event observation.Event) {
+			t.Helper()
+			if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": []observation.Event{event}}); res.StatusCode != http.StatusOK {
+				t.Fatalf("ingest %s status = %d, body = %v", event.EventID, res.StatusCode, body)
+			}
 		}
-	}
 
-	plantSentinel(s, "lighthouse")
-	ingest(hintUsed("evt-used-1"))
+		plantSentinel(s, "lighthouse")
+		ingest(confirmed("evt-confirm-1"))
 	if !sentinelDirty(s, "lighthouse") {
-		t.Fatal("a hint telemetry ingest must mark the cache entry dirty")
+		t.Fatal("a state-change ingest must mark the cache entry dirty")
 	}
 
 	// Inside the debounce window the stale (sentinel) projection is served and
@@ -240,34 +276,27 @@ func TestIngestDebouncesKnowledgeInvalidation(t *testing.T) {
 		t.Fatal("a read inside the debounce window must serve the stale entry, not drop it")
 	}
 
-	// A second telemetry event must NOT restart the window: dirtySince is set
+	// A second state change must NOT restart the window: dirtySince is set
 	// on the first mark only, otherwise a steady stream never reaches the
 	// recompute.
 	first := s.sentinelDirtySince("lighthouse")
-	ingest(hintUsed("evt-used-2"))
+	ingest(confirmed("evt-confirm-2"))
 	if got := s.sentinelDirtySince("lighthouse"); !got.Equal(first) {
 		t.Fatalf("a second mark moved dirtySince: %v -> %v", first, got)
 	}
 
-	// A state change landing on a dirty entry drops it right away: read-your-
-	// writes is not held hostage by an open telemetry window.
-	plantSentinel(s, "lighthouse")
-	ingest(hintUsed("evt-used-3"))
-	confirmed := observation.Event{
-		Schema: observation.Schema, EventID: "evt-confirm-1", OccurredAt: time.Now().UTC(),
-		Source:  observation.Source{ID: "kernel-test", Integration: "agent-kernel", Version: "1"},
-		Context: observation.Context{Project: "lighthouse", Run: "run-1"},
-		Type:    "knowledge.confirmed", Data: map[string]any{"knowledge_id": "K1", "reason": "verified"},
+	// Hint telemetry rides the overlay, not the dirty mark: it must not move
+	// dirtySince either, and it lands in the pending buffer.
+	ingest(hintUsed("evt-used-1"))
+	if got := s.sentinelDirtySince("lighthouse"); !got.Equal(first) {
+		t.Fatalf("an overlay event moved dirtySince: %v -> %v", first, got)
 	}
-	ingest(confirmed)
-	if sentinelPresent(s, "lighthouse") {
-		t.Fatal("a state change must drop the entry even while a telemetry debounce is open")
+	if got := sentinelPending(s, "lighthouse"); got != 1 {
+		t.Fatalf("hint telemetry must land in the overlay buffer, got %d pending", got)
 	}
 
 	// Age a mark past the window: the next read recomputes and the sentinel
-	// is gone, replaced by the real projection with the hint events folded in.
-	plantSentinel(s, "lighthouse")
-	ingest(hintUsed("evt-used-4"))
+	// is gone, replaced by the real projection with the confirmations folded in.
 	s.knowledgeMu.Lock()
 	entry := s.knowledgeCache["lighthouse"]
 	entry.dirtySince = time.Now().Add(-knowledgeInvalidateDebounce - time.Second)
@@ -279,15 +308,14 @@ func TestIngestDebouncesKnowledgeInvalidation(t *testing.T) {
 	}
 	raw, _ := json.Marshal(body["knowledge"])
 	var items []struct {
-		ID         string `json:"id"`
-		State      string `json:"state"`
-		HintUses   int    `json:"hint_uses"`
-		ReuseCount int    `json:"reuse_count"`
+		ID       string `json:"id"`
+		State    string `json:"state"`
+		HintUses int    `json:"hint_uses"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
 		t.Fatalf("decode knowledge: %v", err)
 	}
-	// hint_id h1 was never offered, so the hint.used events target nothing and
+	// hint_id h1 was never offered, so the hint.used event targets nothing and
 	// only the confirmation is visible; what matters here is that the
 	// recompute ran and replaced the sentinel.
 	if len(items) != 1 || items[0].ID != "K1" || items[0].State != "confirmed" || items[0].HintUses != 0 {
@@ -297,12 +325,245 @@ func TestIngestDebouncesKnowledgeInvalidation(t *testing.T) {
 		t.Fatal("a fresh recompute must clear the dirty mark")
 	}
 
-	// The immediate path still drops the entry: a human action must be visible
-	// on the very next read, debounce or not.
+	// The human path still drops the entry: a person must see their write on
+	// the very next read, debounce or not.
 	plantSentinel(s, "lighthouse")
 	s.invalidateKnowledgeNow("lighthouse")
 	if sentinelPresent(s, "lighthouse") {
 		t.Fatal("invalidateKnowledgeNow must drop the entry immediately")
+	}
+}
+
+// The overlay: hint telemetry ingested against a warm cache never invalidates
+// it. The next read folds the buffered events into a copy of the items —
+// counters move and the listing re-sorts — while the entry itself stays put
+// (no recompute: computed unchanged; no drop: the entry survives). A used
+// event without knowledge_id resolves through the batch's own offer.
+func TestIngestOverlayFoldsHintTelemetryWithoutRecompute(t *testing.T) {
+	s, _ := newCacheTestServer(t)
+	base := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	events := []observation.Event{
+		proposedAtEvent("lighthouse", "evt-old", "K-old", "older rule", base, nil),
+		proposedAtEvent("lighthouse", "evt-new", "K-new", "newer rule", base.Add(time.Hour), nil),
+	}
+	if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": events}); res.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status = %d, body = %v", res.StatusCode, body)
+	}
+	decode := func(body map[string]any) []struct {
+		ID         string `json:"id"`
+		HintOffers int    `json:"hint_offers"`
+		HintUses   int    `json:"hint_uses"`
+		ReuseCount int    `json:"reuse_count"`
+	} {
+		t.Helper()
+		raw, _ := json.Marshal(body["knowledge"])
+		var items []struct {
+			ID         string `json:"id"`
+			HintOffers int    `json:"hint_offers"`
+			HintUses   int    `json:"hint_uses"`
+			ReuseCount int    `json:"reuse_count"`
+		}
+		if err := json.Unmarshal(raw, &items); err != nil {
+			t.Fatalf("decode knowledge: %v", err)
+		}
+		return items
+	}
+	list := func() map[string]any {
+		t.Helper()
+		res, body := doJSON(t, s, "GET", "/v1/observations/knowledge?project=lighthouse", nil)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("list status = %d", res.StatusCode)
+		}
+		return body
+	}
+
+	// Warm the cache and pin the pre-overlay order: newer first.
+	if items := decode(list()); len(items) != 2 || items[0].ID != "K-new" || items[0].HintOffers != 0 {
+		t.Fatalf("warm list = %+v, want [K-new K-old] with no offers", items)
+	}
+	before, ok := s.cachedEntry("lighthouse")
+	if !ok {
+		t.Fatal("warm cache entry missing")
+	}
+	offer := func(eventID, hintID, knowledgeID string, at time.Time) observation.Event {
+		return observation.Event{
+			Schema: observation.Schema, EventID: eventID, OccurredAt: at,
+			Source:  observation.Source{ID: "kernel-test", Integration: "agent-kernel", Version: "1"},
+			Context: observation.Context{Project: "lighthouse", Run: "run-1"},
+			Type:    "hint.offered", Data: map[string]any{"hint_id": hintID, "knowledge_id": knowledgeID},
+		}
+	}
+	batch := []observation.Event{
+		// K-old is offered twice and then USED (the used event carries no
+		// knowledge_id — it must resolve through the batch's own offer of the
+		// same hint), making it the newest item despite the older proposal.
+		offer("evt-offer-1", "h1", "K-old", base.Add(2*time.Hour)),
+		offer("evt-offer-2", "h2", "K-new", base.Add(2*time.Hour).Add(time.Minute)),
+		offer("evt-offer-3", "h3", "K-old", base.Add(2*time.Hour).Add(2*time.Minute)),
+		func() observation.Event {
+			e := offer("evt-use-1", "h1", "K-old", base.Add(2*time.Hour).Add(3*time.Minute))
+			e.Type = "hint.used"
+			delete(e.Data, "knowledge_id")
+			return e
+		}(),
+	}
+	if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": batch}); res.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status = %d, body = %v", res.StatusCode, body)
+	}
+	// The ingest must not touch the entry beyond the overlay buffer.
+	after, ok := s.cachedEntry("lighthouse")
+	if !ok || !after.computed.Equal(before.computed) || after.dirty || len(after.pending) != 4 {
+		t.Fatalf("ingest must only buffer overlay events: dirty = %v, pending = %d, ok = %v", after.dirty, len(after.pending), ok)
+	}
+	// The read folds: counters applied, order re-sorted (K-old now newest),
+	// and no replay happened (computed unchanged).
+	items := decode(list())
+	if len(items) != 2 || items[0].ID != "K-old" || items[1].ID != "K-new" {
+		t.Fatalf("folded order = %+v, want K-old first (its use is the newest update)", items)
+	}
+	if items[0].HintOffers != 2 || items[0].HintUses != 1 || items[0].ReuseCount != 1 || items[1].HintOffers != 1 {
+		t.Fatalf("folded counters = %+v, want K-old offered×2 used×1, K-new offered×1", items)
+	}
+	entry, ok := s.cachedEntry("lighthouse")
+	if !ok || !entry.computed.Equal(before.computed) {
+		t.Fatalf("fold must not recompute: computed %v -> %v", before.computed, entry.computed)
+	}
+	if len(entry.pending) != 0 {
+		t.Fatalf("fold must drain the overlay buffer, %d events left", len(entry.pending))
+	}
+	// The cached slice must never be mutated in place: the serve captured
+	// before the fold still shows the pre-fold counters and order.
+	if before.items[0].ID != "K-new" || before.items[0].HintOffers != 0 {
+		t.Fatalf("the fold must copy, not mutate the shared slice: pre-fold entry = %+v", before.items)
+	}
+	// (The concurrent invariant is enforced by the -race tripwire:
+	// TestKnowledgeCacheSortedOnceConcurrentReadSafe interleaves folds with
+	// concurrent readers.)
+}
+
+// Overlay events that resolve to nothing (unknown knowledge_id, a used event
+// whose hint was never offered) are skipped by the fold — they would apply
+// nothing in a full replay either — without disturbing the entry.
+func TestIngestOverlaySkipsUnresolvableTelemetry(t *testing.T) {
+	s, _ := newCacheTestServer(t)
+	if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{
+		"events": []observation.Event{proposedEvent("lighthouse", "evt-k1", "K1", "the only rule")},
+	}); res.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status = %d, body = %v", res.StatusCode, body)
+	}
+	if res, body := doJSON(t, s, "GET", "/v1/observations/knowledge?project=lighthouse", nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("warm list status = %d, body = %v", res.StatusCode, body)
+	}
+	batch := []observation.Event{
+		func() observation.Event {
+			e := proposedEvent("lighthouse", "evt-orphan-offer", "K-missing", "irrelevant")
+			e.Type = "hint.offered"
+			e.Data = map[string]any{"hint_id": "hx", "knowledge_id": "K-missing"}
+			return e
+		}(),
+		{
+			Schema: observation.Schema, EventID: "evt-orphan-used", OccurredAt: time.Now().UTC(),
+			Source:  observation.Source{ID: "kernel-test", Integration: "agent-kernel", Version: "1"},
+			Context: observation.Context{Project: "lighthouse", Run: "run-1"},
+			Type:    "hint.used", Data: map[string]any{"hint_id": "h-never-offered"},
+		},
+	}
+	if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": batch}); res.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status = %d, body = %v", res.StatusCode, body)
+	}
+	if res, body := doJSON(t, s, "GET", "/v1/observations/knowledge?project=lighthouse", nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("post-fold list status = %d, body = %v", res.StatusCode, body)
+	}
+	entry, ok := s.cachedEntry("lighthouse")
+	if !ok {
+		t.Fatal("a fold with no applicable events must keep the entry")
+	}
+	if len(entry.pending) != 0 {
+		t.Fatalf("the fold must consume pending even when nothing applies, %d left", len(entry.pending))
+	}
+	if len(entry.items) != 1 || entry.items[0].ID != "K1" || entry.items[0].HintOffers != 0 || entry.items[0].HintUses != 0 {
+		t.Fatalf("unresolvable telemetry must not move counters: %+v", entry.items)
+	}
+}
+
+// Past knowledgeOverlayCap the overlay falls back to the debounced-dirty path:
+// the buffer is dropped and the entry marked dirty, so one recompute replays
+// the whole backlog — a telemetry flood must not pin unbounded memory.
+func TestIngestOverlayOverflowFallsBackToDebounce(t *testing.T) {
+	s, _ := newCacheTestServer(t)
+	if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{
+		"events": []observation.Event{proposedEvent("lighthouse", "evt-k1", "K1", "the only rule")},
+	}); res.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status = %d, body = %v", res.StatusCode, body)
+	}
+	if res, body := doJSON(t, s, "GET", "/v1/observations/knowledge?project=lighthouse", nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("warm list status = %d, body = %v", res.StatusCode, body)
+	}
+	// Swap in a sentinel so the flood rides a known entry (the real projection
+	// was computed by the warm read; K1 stays in the store for the final
+	// replay check).
+	plantSentinel(s, "lighthouse")
+	offer := func(i int) observation.Event {
+		return observation.Event{
+			Schema: observation.Schema, EventID: fmt.Sprintf("evt-flood-%06d", i), OccurredAt: time.Now().UTC(),
+			Source:  observation.Source{ID: "kernel-test", Integration: "agent-kernel", Version: "1"},
+			Context: observation.Context{Project: "lighthouse", Run: "run-1"},
+			Type:    "hint.offered", Data: map[string]any{"hint_id": fmt.Sprintf("hf-%d", i), "knowledge_id": "K1"},
+		}
+	}
+	// doJSON's ingest accepts at most 100 events per request — chunk the flood.
+	ingestChunked := func(events []observation.Event) {
+		t.Helper()
+		for start := 0; start < len(events); start += 100 {
+			end := start + 100
+			if end > len(events) {
+				end = len(events)
+			}
+			if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": events[start:end]}); res.StatusCode != http.StatusOK {
+				t.Fatalf("flood ingest status = %d, body = %v", res.StatusCode, body)
+			}
+		}
+	}
+	// Fill the buffer to exactly the cap (100 events per request)...
+	first := make([]observation.Event, knowledgeOverlayCap)
+	for i := range first {
+		first[i] = offer(i)
+	}
+	ingestChunked(first)
+	if got := sentinelPending(s, "lighthouse"); got != knowledgeOverlayCap {
+		t.Fatalf("pending = %d, want %d", got, knowledgeOverlayCap)
+	}
+	// ...then overflow with one more: the buffer is dropped, the entry goes
+	// dirty.
+	ingestChunked([]observation.Event{offer(knowledgeOverlayCap)})
+	if !sentinelDirty(s, "lighthouse") {
+		t.Fatal("an overlay overflow must mark the entry dirty")
+	}
+	if got := sentinelPending(s, "lighthouse"); got != 0 {
+		t.Fatalf("an overlay overflow must drop the buffer, %d events left", got)
+	}
+	// The next read past the debounce window replays everything: the real
+	// projection carries the full offer count.
+	s.knowledgeMu.Lock()
+	entry := s.knowledgeCache["lighthouse"]
+	entry.dirtySince = time.Now().Add(-knowledgeInvalidateDebounce - time.Second)
+	s.knowledgeCache["lighthouse"] = entry
+	s.knowledgeMu.Unlock()
+	res, body := doJSON(t, s, "GET", "/v1/observations/knowledge?project=lighthouse", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("post-overflow list status = %d", res.StatusCode)
+	}
+	raw, _ := json.Marshal(body["knowledge"])
+	var items []struct {
+		ID         string `json:"id"`
+		HintOffers int    `json:"hint_offers"`
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		t.Fatalf("decode knowledge: %v", err)
+	}
+	total := knowledgeOverlayCap + 1
+	if len(items) != 1 || items[0].ID != "K1" || items[0].HintOffers != total {
+		t.Fatalf("replayed projection = %+v, want K1 with %d offers", items, total)
 	}
 }
 
@@ -387,8 +648,9 @@ func TestKnowledgeCacheSortedOnceConcurrentReadSafe(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		// A live run's batches: irrelevant telemetry leaves the cache alone,
-		// knowledge transitions drop it, hint telemetry marks it dirty — all
-		// while readers run.
+		// knowledge transitions mark it dirty, hint telemetry folds into the
+		// warm entry — all while readers run. The fold path is the dangerous
+		// one for the shared-slice invariant, so it runs every iteration.
 		for i := 0; i < 20; i++ {
 			noise := observation.Event{
 				Schema: observation.Schema, EventID: time.Now().Format("evt-noise-150405.000000000"), OccurredAt: time.Now().UTC(),
@@ -404,6 +666,13 @@ func TestKnowledgeCacheSortedOnceConcurrentReadSafe(t *testing.T) {
 				Type:    "knowledge.used", Data: map[string]any{"knowledge_id": "K-a"},
 			}
 			doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": []observation.Event{used}})
+			offer := observation.Event{
+				Schema: observation.Schema, EventID: fmt.Sprintf("evt-offer-%d-%06d", time.Now().UnixNano(), i), OccurredAt: time.Now().UTC(),
+				Source:  observation.Source{ID: "kernel-test", Integration: "agent-kernel", Version: "1"},
+				Context: observation.Context{Project: "lighthouse", Run: "run-1"},
+				Type:    "hint.offered", Data: map[string]any{"hint_id": fmt.Sprintf("hr-%d-%d", time.Now().UnixNano(), i), "knowledge_id": "K-a"},
+			}
+			doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": []observation.Event{offer}})
 		}
 	}()
 	wg.Wait()

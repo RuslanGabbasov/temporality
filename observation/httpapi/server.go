@@ -287,19 +287,21 @@ func (s *Server) appendObservations(w http.ResponseWriter, r *http.Request) {
 	}
 	result := observationIngestResult{Results: make([]observationEventResult, 0, len(input.Events))}
 	partialFailure := false
-	knowledgeProjects := map[string]bool{}
-	// hintTelemetryProjects collects the debounced events' projects; the two
-	// maps partition the projection-relevant ingest by invalidation mode
-	// (see debouncedKnowledgeInvalidation).
-	hintTelemetryProjects := map[string]bool{}
+	// The two buckets partition the projection-relevant ingest by cache
+	// strategy: machine-written state changes mark the entry dirty (one
+	// debounced recompute per window), the hint telemetry trio is collected per
+	// project to be folded into the warm entry without any recompute (see
+	// overlayHintTelemetry).
+	stateChangeProjects := map[string]bool{}
+	hintOverlayProjects := map[string][]observation.Event{}
 	for _, event := range input.Events {
 		event.ReceivedAt = s.now().UTC()
 		inserted, err := s.store.AppendObservation(r.Context(), event)
 		if inserted && err == nil && event.Context.Project != "" && affectsKnowledgeProjection(event.Type) {
-			if debouncedKnowledgeInvalidation(event.Type) {
-				hintTelemetryProjects[event.Context.Project] = true
+			if hintOverlayEvent(event.Type) {
+				hintOverlayProjects[event.Context.Project] = append(hintOverlayProjects[event.Context.Project], event)
 			} else {
-				knowledgeProjects[event.Context.Project] = true
+				stateChangeProjects[event.Context.Project] = true
 			}
 		}
 		entry := observationEventResult{SourceID: event.Source.ID, EventID: event.EventID}
@@ -328,14 +330,18 @@ func (s *Server) appendObservations(w http.ResponseWriter, r *http.Request) {
 	// Only batches carrying projection-relevant events touch the project's
 	// cache (affectsKnowledgeProjection): during an active run most batches
 	// are tool/run telemetry the projection never reads, and a per-batch drop
-	// kept the cache permanently cold. Within the relevant ones, state changes
-	// (knowledge.*, hint.outcome) are read-your-writes and drop the entry at
-	// once; only the hint telemetry stream is debounced.
-	for project := range knowledgeProjects {
-		s.invalidateKnowledgeNow(project)
-	}
-	for project := range hintTelemetryProjects {
+	// kept the cache permanently cold. Within the relevant ones, machine
+	// state changes (knowledge.*, hint.outcome) mark the entry dirty — a
+	// steady run stream costs one recompute per debounce window — and the
+	// hint telemetry trio rides the overlay into the warm entry without a
+	// recompute at all. Human-driven mutations (challenge, promote,
+	// invalidate…) bypass both paths via invalidateKnowledgeNow in their own
+	// handlers.
+	for project := range stateChangeProjects {
 		s.invalidateKnowledge(project)
+	}
+	for project, events := range hintOverlayProjects {
+		s.overlayHintTelemetry(project, events)
 	}
 	// Shared-scope events (proposals born shared, promotions) change what
 	// every project sees — a per-project debounce would leave stale neighbors,
@@ -757,37 +763,59 @@ const knowledgeComputeTimeout = 5 * time.Minute
 // warm. The projection is rebuilt from the knowledgeProjectionTypes allow-list
 // scan — cheap — so the TTL is only a backstop for changes that arrive
 // outside the invalidating paths. Every projection-relevant write goes through
-// one of them (ingested hint telemetry marks the entry dirty for at most
-// knowledgeInvalidateDebounce; everything else drops it via
-// invalidateKnowledgeNow), so live data is never much staler than the write
-// that changed it; the TTL exists so a journal restart or a missed
-// invalidation cannot pin a wrong projection forever.
+// one of them (machine-written state changes mark the entry dirty for at most
+// knowledgeInvalidateDebounce, hint telemetry folds into the warm entry via
+// the overlay, human handlers drop it via invalidateKnowledgeNow), so live
+// data is never much staler than the write that changed it; the TTL exists so
+// a journal restart or a missed invalidation cannot pin a wrong projection
+// forever.
 const knowledgeCacheTTL = 2 * time.Minute
 
 type knowledgeCacheEntry struct {
 	items    []observation.Knowledge
 	chain    []string
 	computed time.Time
-	// dirty marks a projection that debounced hint telemetry has touched
-	// since the last compute. Instead of dropping the entry on every such event
-	// (on the production stand: ~1 300 hint.offered/used/ignored ingests/day on
-	// one project — every turn of every run — each one costing an 8.8 s full
-	// replay, so the cache never lived to be warm), the entry is kept and
-	// served stale for up to knowledgeInvalidateDebounce; the first read past
-	// that window pays one recompute for the whole batch of events.
+	// dirty marks a projection whose machine-written state changes (every
+	// knowledge.* transition and hint.outcome arriving through ingest) have
+	// touched it since the last compute. Instead of dropping the entry on each
+	// such event (the original contract kept the cache permanently cold during
+	// active runs: every turn of every run transitions knowledge, each drop
+	// costing a 9 s full replay), the entry is kept and served stale for up to
+	// knowledgeInvalidateDebounce; the first read past that window pays one
+	// recompute for the whole batch of events. Human-driven mutations
+	// (challenge, promote, invalidate…) still drop the entry at once via
+	// invalidateKnowledgeNow.
 	dirty      bool
 	dirtySince time.Time
+	// pending holds hint telemetry (hint.offered/used/ignored) ingested since
+	// the last compute. These events only move counters and the listing's
+	// updated_at key, never lifecycle state, so the read path folds them into
+	// a copy of items without a replay (foldHintTelemetry) — the cache stays
+	// warm and the counters stay live during active runs. Capped at
+	// knowledgeOverlayCap: past it the buffer is dropped and the entry marked
+	// dirty, so one recompute picks up the whole backlog.
+	pending []observation.Event
 }
 
 // knowledgeInvalidateDebounce bounds how long a dirty projection is served
 // stale before a read recomputes it. Visibility delay of at most this window
-// for hint telemetry (hint.offered/used/ignored arriving through ingest —
-// counters and the listing's updated_at key, no lifecycle state) — well
-// inside the 2-minute TTL the cache already tolerates, and far shorter than
-// the queueing a cold cache caused. State changes (knowledge.*, hint.outcome)
-// and human actions (challenge, promote, invalidate…) bypass the debounce
-// entirely via invalidateKnowledgeNow.
+// for machine-written state changes (knowledge.* transitions and hint.outcome
+// arriving through ingest — a steady stream during active runs) — well inside
+// the 2-minute TTL the cache already tolerates, and far shorter than the
+// queueing a cold cache caused. Hint telemetry (the offered/used/ignored
+// trio) never takes this path at all: it is folded into the warm entry
+// without any recompute (see knowledgeCacheEntry.pending). Human actions
+// (challenge, promote, invalidate…) bypass the debounce entirely via
+// invalidateKnowledgeNow.
 const knowledgeInvalidateDebounce = 30 * time.Second
+
+// knowledgeOverlayCap bounds one entry's pending telemetry buffer. A run
+// emits a handful of hint events per turn, so the cap is never hit in
+// practice; it exists so a telemetry flood (a misbehaving emitter, a replay
+// backfill) cannot pin unbounded memory per project. Past the cap the pending
+// buffer is dropped and the entry marked dirty — one recompute replays the
+// whole backlog from the store, exactly as before the overlay existed.
+const knowledgeOverlayCap = 2000
 
 // cachedKnowledge returns the project's visible, alias-normalized knowledge —
 // the projection the listing (and every filter/pagination on top of it)
@@ -813,57 +841,88 @@ func (s *Server) cachedKnowledge(ctx context.Context, project string, asOf, know
 	// mutex: re-check the cache before paying for the scan again.
 	s.knowledgeMu.Lock()
 	entry, ok := s.knowledgeCache[project]
-	s.knowledgeMu.Unlock()
-	if ok && time.Since(entry.computed) < knowledgeCacheTTL {
-		// A dirty entry inside the debounce window is served as-is: the
-		// events that marked it will be folded in by one recompute once the
-		// window closes, instead of one recompute each.
-		if !entry.dirty || time.Since(entry.dirtySince) < knowledgeInvalidateDebounce {
-			return entry.items, entry.chain, nil
-		}
+	// Recompute when the entry is missing, when its TTL ran out, or when a
+	// dirty mark's debounce window has elapsed (one recompute per window for
+	// the whole batch of machine state changes). Hint telemetry never triggers
+	// a recompute: its pending buffer is folded into the entry below.
+	recompute := !ok ||
+		time.Since(entry.computed) >= knowledgeCacheTTL ||
+		(entry.dirty && time.Since(entry.dirtySince) >= knowledgeInvalidateDebounce)
+	var pending []observation.Event
+	if ok && !recompute && len(entry.pending) > 0 {
+		// Take the pending telemetry in the same critical section that clears
+		// it: exactly one reader folds a given batch — a concurrent reader
+		// serves the entry as-is until the fold is stored back.
+		pending = entry.pending
+		entry.pending = nil
+		s.knowledgeCache[project] = entry
 	}
-	computeStarted := time.Now()
-	// The recompute survives its requester: the scan rode the request context,
-	// so a client that disconnected (proxy timeout, page reload) aborted it
-	// mid-flight, the cache never filled, and every new request re-paid the
-	// full minutes-long history scan — a cold projection stayed cold forever.
-	// WithoutCancel keeps request-scoped values but drops the disconnect.
-	computeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), knowledgeComputeTimeout)
-	defer cancel()
-	items, chain, err := s.computeKnowledge(computeCtx, project, nil, nil)
-	if err != nil {
-		// A failed recompute serves the stale projection instead of failing:
-		// the listing and the advisory hints stay usable while a long history
-		// keeps failing to re-project. State changes delete the entry
-		// (invalidateKnowledgeNow) and hint telemetry only marks it dirty, so
-		// this is never data from before the last state change — stale here
-		// means «TTL elapsed or debounce passed, recompute failed».
-		if ok {
-			if s.log != nil {
-				s.log.Warn("knowledge projection recompute failed; serving stale", "project", project,
-					"age", time.Since(entry.computed).Round(time.Second), "error", err)
+	s.knowledgeMu.Unlock()
+	if recompute {
+		computeStarted := time.Now()
+		// The recompute survives its requester: the scan rode the request context,
+		// so a client that disconnected (proxy timeout, page reload) aborted it
+		// mid-flight, the cache never filled, and every new request re-paid the
+		// full minutes-long history scan — a cold projection stayed cold forever.
+		// WithoutCancel keeps request-scoped values but drops the disconnect.
+		computeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), knowledgeComputeTimeout)
+		defer cancel()
+		items, chain, err := s.computeKnowledge(computeCtx, project, nil, nil)
+		if err != nil {
+			// A failed recompute serves the stale projection instead of failing:
+			// the listing and the advisory hints stay usable while a long history
+			// keeps failing to re-project. State changes only mark the entry
+			// dirty and human actions drop it (invalidateKnowledgeNow), so this
+			// is never data from before the last state change — stale here means
+			// «TTL elapsed or debounce passed, recompute failed».
+			if ok {
+				if s.log != nil {
+					s.log.Warn("knowledge projection recompute failed; serving stale", "project", project,
+						"age", time.Since(entry.computed).Round(time.Second), "error", err)
+				}
+				return entry.items, entry.chain, nil
 			}
-			return entry.items, entry.chain, nil
+			return nil, nil, err
 		}
-		return nil, nil, err
+		// The recompute duration is the number one remote-diagnosis datum for
+		// «карта/знания не грузятся»: on installations with a long event history
+		// the projection scan runs for minutes without an index, and every cache
+		// miss (journal restart, TTL) repeats it.
+		if s.log != nil {
+			s.log.Info("knowledge projection computed", "project", project,
+				"items", len(items), "duration", time.Since(computeStarted).Round(time.Millisecond))
+		}
+		s.knowledgeMu.Lock()
+		// Cap the cache: an installation with hundreds of projects must not grow
+		// it unbounded; a full map drop on overflow is fine (next reads recompute).
+		if len(s.knowledgeCache) >= 64 && !ok {
+			s.knowledgeCache = map[string]knowledgeCacheEntry{}
+		}
+		// The replay covers everything ingested up to the scan, so any pending
+		// telemetry is dropped here; an event that slipped in past the scan is
+		// picked up by the next fold or, at the latest, by the TTL backstop.
+		s.knowledgeCache[project] = knowledgeCacheEntry{items: items, chain: chain, computed: time.Now()}
+		s.knowledgeMu.Unlock()
+		return items, chain, nil
 	}
-	// The recompute duration is the number one remote-diagnosis datum for
-	// «карта/знания не грузятся»: on installations with a long event history
-	// the projection scan runs for minutes without an index, and every cache
-	// miss (journal restart, TTL) repeats it.
-	if s.log != nil {
-		s.log.Info("knowledge projection computed", "project", project,
-			"items", len(items), "duration", time.Since(computeStarted).Round(time.Millisecond))
+	if len(pending) == 0 {
+		return entry.items, entry.chain, nil
 	}
+	// Fold the telemetry into a copy of the items: the cached slice is shared
+	// between requests and must never be mutated in place.
+	items := foldHintTelemetry(entry.items, pending)
 	s.knowledgeMu.Lock()
-	// Cap the cache: an installation with hundreds of projects must not grow
-	// it unbounded; a full map drop on overflow is fine (next reads recompute).
-	if len(s.knowledgeCache) >= 64 && !ok {
-		s.knowledgeCache = map[string]knowledgeCacheEntry{}
+	if cur, curOK := s.knowledgeCache[project]; curOK && cur.computed.Equal(entry.computed) {
+		// Same epoch (no recompute landed while we folded): swap the folded
+		// items in and keep everything the entry accumulated mid-fold — state
+		// changes' dirty mark and telemetry that arrived after our take (it
+		// rides the next fold).
+		s.knowledgeCache[project] = knowledgeCacheEntry{items: items, chain: cur.chain, computed: cur.computed, dirty: cur.dirty, dirtySince: cur.dirtySince, pending: cur.pending}
 	}
-	s.knowledgeCache[project] = knowledgeCacheEntry{items: items, chain: chain, computed: time.Now()}
+	// else: the entry was replaced or dropped meanwhile — leave it alone; this
+	// request still serves the correctly folded projection.
 	s.knowledgeMu.Unlock()
-	return items, chain, nil
+	return items, entry.chain, nil
 }
 
 // knowledgeProjectLock returns the recompute lock of one project, creating it
@@ -904,8 +963,8 @@ var knowledgeProjectionTypes = []string{
 
 // affectsKnowledgeProjection reports whether an ingested event type can
 // change the ProjectKnowledge output (observation/knowledge.go), and therefore
-// whether the ingest batch must invalidate the projection cache (immediately,
-// or debounced — see debouncedKnowledgeInvalidation). The projection
+// whether the ingest batch must touch the projection cache (folded into the
+// warm entry, or debounced — see hintOverlayEvent). The projection
 // consumes exactly knowledgeProjectionTypes:
 //   - hint.offered / hint.used / hint.ignored / hint.outcome (applyHint:
 //     HintOffers/ReuseCount/LastUsedAt and UpdatedAt — the listing order key);
@@ -925,17 +984,17 @@ func affectsKnowledgeProjection(eventType string) bool {
 	return strings.HasPrefix(eventType, "knowledge.") && !strings.HasPrefix(eventType, "knowledge.extraction.")
 }
 
-// debouncedKnowledgeInvalidation reports whether an ingested projection-
-// relevant event may invalidate the knowledge cache lazily (invalidateKnowledge)
-// instead of at once (invalidateKnowledgeNow). Only the hint telemetry stream
-// qualifies: it is emitted on every turn of an active run and only moves
-// counters (HintOffers/HintUses/HintIgnores, ReuseCount, LastUsedAt) and the
-// listing's updated_at key. Everything that changes lifecycle state — every
-// knowledge.* transition, and hint.outcome (helpful → confirmed, harmful →
-// challenged) — stays read-your-writes: a client that just recorded a
-// transition must see it on the next read, be it a test, a batch tool or the
-// kernel replaying its own outbox into the journal.
-func debouncedKnowledgeInvalidation(eventType string) bool {
+// hintOverlayEvent reports whether an ingested projection-relevant event is
+// pure hint telemetry (the offered/used/ignored trio): it only moves counters
+// (HintOffers/HintUses/HintIgnores, ReuseCount, LastUsedAt) and the listing's
+// updated_at key, never lifecycle state, so instead of invalidating anything
+// it is appended to the warm entry's pending buffer (overlayHintTelemetry) and
+// folded in by the next read. Everything else — every knowledge.* transition
+// and hint.outcome (helpful → confirmed, harmful → challenged) — is a state
+// change: it marks the entry dirty for a debounced recompute (machine writes
+// tolerate at most knowledgeInvalidateDebounce of delay), while human-driven
+// handlers keep read-your-writes via invalidateKnowledgeNow.
+func hintOverlayEvent(eventType string) bool {
 	switch eventType {
 	case "hint.offered", "hint.used", "hint.ignored":
 		return true
@@ -943,13 +1002,95 @@ func debouncedKnowledgeInvalidation(eventType string) bool {
 	return false
 }
 
+// overlayHintTelemetry appends ingested hint telemetry (the trio from
+// hintOverlayEvent) to the project's cached projection instead of invalidating
+// it: the read path folds the counters in without paying a replay, so an
+// active run's telemetry stream never costs a recompute. Events for a cold
+// cache are ignored — the next compute replays the whole stream from the
+// store anyway. Past knowledgeOverlayCap the buffer is dropped and the entry
+// marked dirty: one recompute picks up the backlog.
+func (s *Server) overlayHintTelemetry(project string, events []observation.Event) {
+	s.knowledgeMu.Lock()
+	defer s.knowledgeMu.Unlock()
+	entry, ok := s.knowledgeCache[project]
+	if !ok {
+		return
+	}
+	if len(entry.pending)+len(events) > knowledgeOverlayCap {
+		if !entry.dirty {
+			entry.dirty = true
+			entry.dirtySince = time.Now()
+		}
+		entry.pending = nil
+		s.knowledgeCache[project] = entry
+		return
+	}
+	entry.pending = append(entry.pending, events...)
+	s.knowledgeCache[project] = entry
+}
+
+// foldHintTelemetry applies pending hint telemetry (the trio that arrived
+// through ingest since the entry was computed) to a COPY of the cached
+// projection — the cached slice is shared between requests and must never be
+// mutated in place. Counters and the updated_at key only: overlay events never
+// carry lifecycle state (hint.outcome and every knowledge.* transition go the
+// debounced-dirty route instead). used/ignored events without data.knowledge_id
+// resolve against the batch's own offers (the kernel emits knowledge_id
+// explicitly; the hint_id fallback covers legacy emitters); anything still
+// unresolved is skipped — it applies nothing in a full replay either (the
+// lenient projection drops it), so dropping it from pending cannot drift the
+// counters.
+func foldHintTelemetry(items []observation.Knowledge, pending []observation.Event) []observation.Knowledge {
+	folded := make([]observation.Knowledge, len(items))
+	copy(folded, items)
+	byID := make(map[string]*observation.Knowledge, len(folded))
+	for i := range folded {
+		byID[folded[i].ID] = &folded[i]
+	}
+	// Same pre-pass as the full replay (observation/knowledge.go): every offer
+	// registers its hint_id → knowledge_id, even one whose knowledge is not in
+	// this cache entry.
+	hintKnowledge := make(map[string]string)
+	for _, event := range pending {
+		if event.Type != "hint.offered" {
+			continue
+		}
+		hintID := observation.StringValue(event.Data, "hint_id")
+		knowledgeID := observation.StringValue(event.Data, "knowledge_id")
+		if hintID != "" && knowledgeID != "" {
+			hintKnowledge[hintID] = knowledgeID
+		}
+	}
+	touched := false
+	for _, event := range pending {
+		id := observation.StringValue(event.Data, "knowledge_id")
+		if id == "" {
+			id = hintKnowledge[observation.StringValue(event.Data, "hint_id")]
+		}
+		item := byID[id]
+		if item == nil {
+			continue
+		}
+		observation.ApplyHintCounters(item, event)
+		touched = true
+	}
+	if !touched {
+		return items
+	}
+	// The counters rewrite updated_at — the listing order key — so the folded
+	// entry re-sorts exactly like a recomputed one.
+	observation.SortKnowledge(folded)
+	return folded
+}
+
 // invalidateKnowledge marks the project's projection dirty. Called from the
-// ingest handler for debounced hint telemetry (debouncedKnowledgeInvalidation):
-// during an active run that is a steady stream (every turn's hint.offered/
-// used/ignored, see knowledgeCacheEntry), and an immediate drop kept the cache
-// permanently cold. The read path serves the stale entry for up to
-// knowledgeInvalidateDebounce and then recomputes once. State changes and
-// human-initiated mutations use invalidateKnowledgeNow instead — a person who
+// ingest handler for machine-written state changes (knowledge.* transitions
+// and hint.outcome): during an active run that is a steady stream (every
+// turn's extraction emits them, see knowledgeCacheEntry), and an immediate
+// drop kept the cache permanently cold. The read path serves the stale entry
+// for up to knowledgeInvalidateDebounce and then recomputes once. Hint
+// telemetry (the trio) never reaches this — it rides the overlay — and
+// human-initiated mutations use invalidateKnowledgeNow instead: a person who
 // just challenged an item expects to see it now.
 func (s *Server) invalidateKnowledge(project string) {
 	s.knowledgeMu.Lock()
@@ -964,10 +1105,12 @@ func (s *Server) invalidateKnowledge(project string) {
 }
 
 // invalidateKnowledgeNow drops the project's cached projection immediately:
-// the next read recomputes it. For every knowledge-mutating path a reader may
-// expect to see at once — ingested state changes (knowledge.*, hint.outcome)
-// and the handlers a human drives (invalidate, challenge, bulk, relation
-// dismiss) — so the write is visible without waiting out the debounce.
+// the next read recomputes it. Reserved for the knowledge-mutating paths a
+// human drives — invalidate, challenge, bulk, relation dismiss — so the write
+// is visible without waiting out the debounce. Machine-written state changes
+// (knowledge.*, hint.outcome through ingest) take the debounced-dirty route
+// instead, and hint telemetry the overlay: only a person expects read-your-
+// writes.
 func (s *Server) invalidateKnowledgeNow(project string) {
 	s.knowledgeMu.Lock()
 	delete(s.knowledgeCache, project)

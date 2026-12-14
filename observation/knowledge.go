@@ -126,50 +126,11 @@ func projectKnowledge(events []Event, observe func(msg string), lenient bool) ([
 			}
 		}
 	}
+	// applyHint delegates to the shared ApplyHintCounters: the journal's
+	// incremental overlay (observation/httpapi knowledge cache) folds the same
+	// events outside a replay, so the counter logic must live in one place.
 	applyHint := func(item *Knowledge, event Event) {
-		item.UpdatedAt = event.OccurredAt
-		switch event.Type {
-		case "hint.offered":
-			item.HintOffers++
-		case "hint.used":
-			item.HintUses++
-			item.ReuseCount++
-			usedAt := event.OccurredAt
-			item.LastUsedAt = &usedAt
-		case "hint.ignored":
-			item.HintIgnores++
-		case "hint.outcome":
-			switch stringValue(event.Data, "outcome") {
-			case "helpful":
-				item.HelpfulOutcomes++
-				if item.State == "proposed" {
-					// A run judged this hint helpful in practice — the strongest
-					// confirmation short of a re-derivation.
-					item.State = "confirmed"
-				}
-			case "harmful":
-				item.HarmfulOutcomes++
-				switch {
-				case item.HarmfulOutcomes >= 3 && item.HelpfulOutcomes == 0:
-					// Three independent refutations and zero support: the run
-					// feedback loop kills the item. Re-proposing the fact later
-					// creates a fresh node — no tombstones (docs/knowledge-
-					// evolution.md).
-					item.State = "invalidated"
-				case item.HarmfulOutcomes >= 2 && item.State != "invalidated" && item.State != "superseded" && item.State != "corrected":
-					// Two independent refutations: under review — the hint block
-					// keeps offering it with the recorded reason as caution until a
-					// later verdict or a human settles it.
-					item.State = "challenged"
-				}
-				// A single harmful verdict changes nothing: one LLM judgment over
-				// one run's 2 KB window is not a verdict, and the B4 ranking
-				// (usefulTier) already demotes harmful-dominant items. The old
-				// one-verdict challenge was the second-largest source of false
-				// «оспорено» on a live installation.
-			}
-		}
-		appendKnowledgeTransition(item, event)
+		ApplyHintCounters(item, event)
 	}
 	// applyTransition applies a non-proposal knowledge.* event to an existing
 	// item. Deferred events already sorted before the proposal in stream
@@ -393,13 +354,79 @@ func projectKnowledge(events []Event, observe func(msg string), lenient bool) ([
 		result = append(result, *item)
 	}
 	markAtRisk(result)
-	sort.Slice(result, func(i, j int) bool {
-		if !result[i].UpdatedAt.Equal(result[j].UpdatedAt) {
-			return result[i].UpdatedAt.After(result[j].UpdatedAt)
-		}
-		return result[i].ID < result[j].ID
-	})
+	SortKnowledge(result)
 	return result, nil
+}
+
+// ApplyHintCounters applies one hint telemetry event (hint.offered / hint.used
+// / hint.ignored / hint.outcome) to a projected item: the counters, the
+// listing's updated_at key (which is also the listing order key) and the
+// history entry. Shared by the full replay (projectKnowledge) and the
+// journal's incremental overlay (observation/httpapi knowledge cache), so the
+// two read paths cannot drift.
+func ApplyHintCounters(item *Knowledge, event Event) {
+	item.UpdatedAt = event.OccurredAt
+	switch event.Type {
+	case "hint.offered":
+		item.HintOffers++
+	case "hint.used":
+		item.HintUses++
+		item.ReuseCount++
+		usedAt := event.OccurredAt
+		item.LastUsedAt = &usedAt
+	case "hint.ignored":
+		item.HintIgnores++
+	case "hint.outcome":
+		switch stringValue(event.Data, "outcome") {
+		case "helpful":
+			item.HelpfulOutcomes++
+			if item.State == "proposed" {
+				// A run judged this hint helpful in practice — the strongest
+				// confirmation short of a re-derivation.
+				item.State = "confirmed"
+			}
+		case "harmful":
+			item.HarmfulOutcomes++
+			switch {
+			case item.HarmfulOutcomes >= 3 && item.HelpfulOutcomes == 0:
+				// Three independent refutations and zero support: the run
+				// feedback loop kills the item. Re-proposing the fact later
+				// creates a fresh node — no tombstones (docs/knowledge-
+				// evolution.md).
+				item.State = "invalidated"
+			case item.HarmfulOutcomes >= 2 && item.State != "invalidated" && item.State != "superseded" && item.State != "corrected":
+				// Two independent refutations: under review — the hint block
+				// keeps offering it with the recorded reason as caution until a
+				// later verdict or a human settles it.
+				item.State = "challenged"
+			}
+			// A single harmful verdict changes nothing: one LLM judgment over
+			// one run's 2 KB window is not a verdict, and the B4 ranking
+			// (usefulTier) already demotes harmful-dominant items. The old
+			// one-verdict challenge was the second-largest source of false
+			// «оспорено» on a live installation.
+		}
+	}
+	appendKnowledgeTransition(item, event)
+}
+
+// SortKnowledge orders items in the deterministic listing order: updated_at
+// DESC, id ASC. The full replay and the incremental overlay share it, so a
+// folded cache entry is indistinguishable from a recomputed one.
+func SortKnowledge(items []Knowledge) {
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].UpdatedAt.Equal(items[j].UpdatedAt) {
+			return items[i].UpdatedAt.After(items[j].UpdatedAt)
+		}
+		return items[i].ID < items[j].ID
+	})
+}
+
+// StringValue reads a trimmed string field off an event's data map — the
+// exported form of the projection's field reader, so the journal's incremental
+// overlay resolves ids with exactly the semantics of the full replay.
+func StringValue(data map[string]any, key string) string {
+	return stringValue(data, key)
 }
 
 func appendUniqueRelation(existing []KnowledgeRelation, relation KnowledgeRelation) []KnowledgeRelation {
