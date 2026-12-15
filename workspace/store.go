@@ -1391,12 +1391,23 @@ func (s *Store) ListAllProjects(ctx context.Context) ([]Project, error) {
 	}
 	// Journal-only projects (events exist, no workspace_project row yet) ride
 	// in as bare ids — see Store.journalProjects for why this is cached rather
-	// than re-scanned per call.
+	// than re-scanned per call. TeamOS workspaces never resurrect this way:
+	// work-OS audit events carry the workspace id in the journal's project
+	// field, and this synthesis used to re-import such ids as bare-id
+	// «projects» into every picker — bypassing the kind='project' separation
+	// (docs/entity-model.md §2, the «two Omni» incident).
 	journalOnly, err := s.journalProjectIDs(ctx)
 	if err != nil {
 		return wp, nil
 	}
+	workspaces, err := s.workspaceProjectIDs(ctx)
+	if err != nil {
+		return wp, nil
+	}
 	for _, pid := range journalOnly {
+		if workspaces[pid] {
+			continue
+		}
 		if _, exists := byID[pid]; !exists && !archived[pid] {
 			byID[pid] = Project{ID: pid, Name: pid, Kind: ProjectKindProject}
 		}
@@ -1407,6 +1418,26 @@ func (s *Store) ListAllProjects(ctx context.Context) ([]Project, error) {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result, nil
+}
+
+// workspaceProjectIDs — id TeamOS workspaces (kind='workspace', та же таблица
+// workspace_project). Журнальные признаки не должны воскрешать их как
+// проекты: разделение сущностей (entity-model §2) держится и на этом пути.
+func (s *Store) workspaceProjectIDs(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM workspace_project WHERE kind = $1`, ProjectKindWorkspace)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make(map[string]bool, 16)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			continue
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
 }
 
 // journalProjectIDs returns the distinct project ids seen in the event journal,
