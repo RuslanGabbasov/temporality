@@ -506,25 +506,31 @@ function lastUserText(messages: ChatMessage[]): string {
   return ''
 }
 
-// The hint query for a follow-up run: the new phrase («Продолжай» on an old
-// conversation) carries no retrieval signal — the retrieval-relevant text is
-// the AGENT'S LAST REPORT (where the work actually stands: what finished,
-// what remains). The report tail carries the freshest state, so only the
-// last ~1500 chars ride along; the new phrase is appended for the case the
-// report is missing (a first follow-up on a hand-edited transcript).
-function hintQueryForFollowUp(messages: ChatMessage[]): string {
-  const phrase = lastUserText(messages)
-  let reportTail = ''
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]
-    if (message.role === 'assistant' && message.content.trim()) {
-      const content = message.content.trim()
-      reportTail = content.length > 1500 ? content.slice(-1500) : content
-      break
+// The hint query for a follow-up run: the retrieval text is the TASK LAYER
+// of the dialogue, not the report layer. Anchor — the first user message
+// (the task statement, stable for the whole conversation); the new phrase
+// rides along as the addition. The agent's last report deliberately does
+// NOT: it is stylistically sibling to the knowledge records (file/user/
+// project, numbers, paths) and matched them task-agnostically — the
+// «подсказки почти не коррелируют с задачей» failure. Glue phrases
+// («да продолжай», «выбираем вариант А») lose retrieval power to the anchor
+// instead of replacing it.
+function firstUserText(messages: ChatMessage[]): string {
+  for (const message of messages) {
+    if (message.role === 'user' && message.content.trim()) {
+      const text = message.content.trim()
+      return text.length > 1500 ? text.slice(0, 1500) : text
     }
   }
-  if (!reportTail) return phrase
-  return phrase ? `${reportTail}\n\nНовое сообщение пользователя: ${phrase}` : reportTail
+  return ''
+}
+
+function hintQueryForFollowUp(messages: ChatMessage[]): string {
+  const anchor = firstUserText(messages)
+  const phrase = lastUserText(messages).trim()
+  if (!anchor) return phrase
+  if (!phrase || phrase === anchor) return anchor
+  return `${anchor}\n\nНовое сообщение пользователя: ${phrase}`
 }
 
 /** Interactive HITL card (docs/interactive-HITL.md §5): pending questions

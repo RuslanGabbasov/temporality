@@ -108,7 +108,7 @@ const (
 // so fuzzy wording cannot flood the budget.
 const (
 	hintSemanticTier     = 4
-	hintSemanticMinScore = 0.35
+	hintSemanticMinScore = 0.5
 	hintSemanticMaxAdmit = 3
 )
 
@@ -610,7 +610,11 @@ func boundedHistory(values []KnowledgeTransition, limit int) []KnowledgeTransiti
 }
 
 func contentTokens(value string) map[string]bool {
-	const stopwords = "a an and are as at be by for from in into is it of on or the to with this that was were как для или это что при по из на с и к от"
+	// Служебный слой языка и обобщённая tech-лексика: как match-токены они
+	// несут только случайные совпадения («их», «уже», «file», «project» —
+	// по ним знание матчится мимо задачи). Числа тоже не токены: пары
+	// вроде 16+58 совпадали по номерам/счётчикам из разных предметных областей.
+	const stopwords = "a an and are as at be by for from in into is it of on or the to with this that was were its their our your my his her they them we you not no yes just also very now then here there when where what which who whom how why can could may might must should will would do does did have has had been being am file files user users new local project projects task tasks run runs already после перед через без при как для или это что при по из на с и к от их уже ещё еще наш ваш мой твой этот эта эти того этому них ним ней когда где тоже только очень тогда сейчас"
 	ignored := make(map[string]bool)
 	for _, word := range strings.Fields(stopwords) {
 		ignored[word] = true
@@ -619,7 +623,14 @@ func contentTokens(value string) map[string]bool {
 	var builder strings.Builder
 	flush := func() {
 		word := builder.String()
-		if len([]rune(word)) > 1 && !ignored[word] {
+		digits := word != ""
+		for _, r := range word {
+			if !unicode.IsDigit(r) {
+				digits = false
+				break
+			}
+		}
+		if len([]rune(word)) > 1 && !digits && !ignored[word] {
 			result[word] = true
 		}
 		builder.Reset()
@@ -640,9 +651,10 @@ func contentTokens(value string) map[string]bool {
 // «файл», an org name, a path fragment) matches everything and was the
 // mechanism behind the «одинаковые подсказки на любой запрос» noise — two
 // glue words satisfied the term gate for half the knowledge base. IDF-style:
-// common = present in ≥5 items AND ≥5% of the corpus — the absolute floor
+// common = present in ≥5 items AND ≥1% of the corpus — the absolute floor
 // keeps tiny corpora (and their tests) behaving as before, where frequency
-// carries no information.
+// carries no information; the share floor works at scale (5% of a 20k-item
+// corpus was unreachable, so the filter never fired there).
 func discriminativeTokens(text string, corpus []Knowledge) map[string]bool {
 	tokens := contentTokens(text)
 	if len(tokens) == 0 || len(corpus) == 0 {
@@ -659,7 +671,7 @@ func discriminativeTokens(text string, corpus []Knowledge) map[string]bool {
 	}
 	result := make(map[string]bool, len(tokens))
 	for token := range tokens {
-		common := frequency[token] >= 5 && frequency[token]*20 >= len(corpus)
+		common := frequency[token] >= 5 && frequency[token]*100 >= len(corpus)
 		if !common {
 			result[token] = true
 		}
