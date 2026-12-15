@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
@@ -56,6 +57,19 @@ func (l *channelInboundLoop) routeMatrixMessages(ctx context.Context, messages [
 		if message.Encrypted || owner == "" || disabled {
 			l.handleIntake(ctx, message, settings, senders)
 			continue
+		}
+		if message.SourceThreadID != "" {
+			// Тредовый ответ на вопрос фонового рана: ask доставлен в комнату
+			// напрямую (вне conversations), его тред нигде не зарегистрирован, и
+			// без этого шага реплика получала отказ «тред не зарегистрирован».
+			handled, err := l.routeChannelDirectMatrixThreadReply(ctx, settings, message, owner, asks, users, answered)
+			if err != nil {
+				l.log.Warn("route channel-direct matrix thread reply", "message", message.ID, "error", err)
+				return false
+			}
+			if handled {
+				continue
+			}
 		}
 		if message.ReplyTo != "" && message.ReplyTo != message.SourceThreadID {
 			if message.SourceThreadID == "" && l.routeLegacyMatrixReply(ctx, settings, message, owner, asks, users, answered) {
@@ -143,6 +157,74 @@ func (l *channelInboundLoop) routeLegacyMatrixReply(ctx context.Context, setting
 		}
 	}
 	return matched
+}
+
+// routeChannelDirectMatrixThreadReply доставляет тредовый ответ на ask,
+// отправленный в комнату напрямую через драйвер (вопросы фоновых ранов,
+// NotifyChannel без Matrix-разговора). Такой ask живёт без строки разговора:
+// его тред нигде не зарегистрирован, поэтому разговорный приём отвечал
+// отказом «тред не зарегистрирован», а ask повисал. Точное попадание реплики
+// в вопрос или корень его треда резолвит ask тем же конвейером, что обычный
+// Reply; зарегистрированные разговоры не трогаем.
+func (l *channelInboundLoop) routeChannelDirectMatrixThreadReply(ctx context.Context, settings map[string]string, message agent.InboundMessage, owner string, asks []agent.PendingAsk, users []agent.UserChats, answered map[string]bool) (bool, error) {
+	if message.SourceThreadID == "" {
+		return false, nil
+	}
+	store, ok := l.store.(interface {
+		GetConversation(context.Context, string) (workspace.Conversation, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	origin := matrixConversationOrigin{RoomID: message.ChatID, BotID: l.selfID, RootEventID: message.SourceThreadID}
+	if _, err := store.GetConversation(ctx, origin.conversationID()); err == nil {
+		// Тред зарегистрированного разговора обслуживается разговорным приёмом.
+		return false, nil
+	} else if !errors.Is(err, workspace.ErrNotFound) {
+		return false, err
+	}
+	// Аски Matrix-разговоров отфильтрованы в openAsks, здесь остаются только
+	// channel-direct вопросы; совпадать должна точная ссылка на вопрос или его
+	// тред — произвольный тред комнаты перехватывать нельзя.
+	var candidates []agent.PendingAsk
+	for _, ask := range asks {
+		if answered[ask.RequestID] || ask.UserID != owner {
+			continue
+		}
+		if ask.SourceMessageRef == message.ReplyTo || ask.ThreadRef == message.ReplyTo ||
+			ask.SourceMessageRef == message.SourceThreadID || ask.ThreadRef == message.SourceThreadID {
+			candidates = append(candidates, ask)
+		}
+	}
+	if len(candidates) == 0 {
+		return false, nil
+	}
+	// Несколько вопросов одного рана живут в одном треде: реплика без точного
+	// адреса вопроса продолжает последний открытый обмен.
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].CreatedAt.After(candidates[j].CreatedAt) })
+	// Предфильтрованные аски совпадают по ссылкам точно, поэтому
+	// MatchChannelReplies отвечает на точном совпадении до правила
+	// «chat+latest» и переиспользует правила давности, cancel и пина thread_ref.
+	handled := false
+	for _, reply := range agent.MatchChannelReplies([]agent.InboundMessage{message}, candidates, users, l.selfID) {
+		handled = true
+		if ws, ok := l.store.(*workspace.Store); ok && reply.Ask.ProjectID != IntakeProjectID {
+			// Точная ссылка подтверждает адрес вопроса, право на проект проверяем заново.
+			allowed, err := matrixProjectAuthorized(ctx, ws, owner, reply.Ask.ProjectID)
+			if err != nil {
+				l.log.Warn("authorize channel-direct Matrix thread reply", "error", err)
+				continue
+			}
+			if !allowed {
+				l.sendRoomNotice(ctx, settings, message.ChatID, matrixProjectAccessDenied)
+				continue
+			}
+		}
+		if l.routeReply(ctx, settings, reply) {
+			answered[reply.Ask.RequestID] = true
+		}
+	}
+	return handled, nil
 }
 
 func matrixThreadSource(botID, roomID string) string {
