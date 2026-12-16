@@ -161,6 +161,20 @@ func (x *desktopLocalExec) runLocal(
 	if workingDirectory != nil {
 		workingDir = *workingDirectory
 	}
+	// Unified Execution Dispatcher (§8.2): операция авторизуется мандатом до
+	// создания запроса — обходных путей мимо контура нет (§20.10). Отказ
+	// возвращается текстом: модель видит причину (§19.4).
+	auth, err := authorizeExecutionOperation(ctx, executionMandateStoreOf(x.runtime), UnifiedExecutionOperation{
+		UserID:    node.Owner,
+		RunID:     runID,
+		AgentID:   "conversation",
+		TargetID:  workstationTargetID(node.ID),
+		Operation: executionOperationForTool(toolID, args),
+		Path:      workingDir,
+	})
+	if err != nil {
+		return "", err
+	}
 	payload := desktopToolRequestPayload{
 		desktopToolRequest: desktopToolRequest{
 			RequestID:          requestID,
@@ -179,6 +193,7 @@ func (x *desktopLocalExec) runLocal(
 		OperationID: operationID,
 		Project:     projectID,
 		RunID:       runID,
+		MandateID:   auth.MandateID,
 	}
 	rec := &desktopExecRequestRec{
 		userID:    node.Owner,

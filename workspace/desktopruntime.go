@@ -74,6 +74,10 @@ type DesktopToolRequest struct {
 	// RunID — ран-владелец вызова: события инструмента привязываются к
 	// трейсу рана в журнале наблюдений (context.run).
 	RunID                 string
+	// MandateID — мандат, которым авторизована операция (Unified Execution
+	// Dispatcher §8): проверка полномочий до выполнения, связь с Run и
+	// отзывом (§12.3). Пустой — легаси-запрос без мандата.
+	MandateID             string
 	PayloadHash           string
 	TimeoutSeconds        *int64
 	ExpiresAt             *time.Time
@@ -104,7 +108,7 @@ const desktopNodeColumns = `id, owner_id, os, client_version, available_tools, s
 const desktopToolRequestColumns = `request_id, user_id, node_id, task_id, saga_id, agent_id,
 	supervisor_context_id, tool_id, tool_version, arguments, working_directory, requested_resources,
 	expected_effects, expected_result_schema, risk_context, requested_capabilities,
-	project, operation_id, run_id, payload_hash, timeout_seconds, expires_at,
+	project, operation_id, run_id, mandate_id, payload_hash, timeout_seconds, expires_at,
 	created_at, authorized_at, started_at, finished_at, session_id, status,
 	result_status, exit_code, output, output_truncated, result_data, redactions, provenance`
 
@@ -246,10 +250,10 @@ func (s *Store) InsertToolRequest(ctx context.Context, req DesktopToolRequest) (
 		`INSERT INTO desktop_tool_request (request_id, user_id, node_id, task_id, saga_id, agent_id,
 			supervisor_context_id, tool_id, tool_version, arguments, working_directory,
 			requested_resources, expected_effects, expected_result_schema, risk_context,
-			requested_capabilities, project, operation_id, run_id, payload_hash, timeout_seconds, expires_at,
+			requested_capabilities, project, operation_id, run_id, mandate_id, payload_hash, timeout_seconds, expires_at,
 			created_at, authorized_at, session_id, status)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-			$19, $20, $21, $22, $23, $24, $25, $26)
+			$19, $20, $21, $22, $23, $24, $25, $26, $27)
 		 ON CONFLICT (request_id) DO NOTHING`,
 		req.RequestID, req.UserID, req.NodeID, req.TaskID, req.SagaID, req.AgentID,
 		req.SupervisorContextID, req.ToolID, req.ToolVersion,
@@ -257,7 +261,7 @@ func (s *Store) InsertToolRequest(ctx context.Context, req DesktopToolRequest) (
 		jsonbBytes(resources), jsonbBytes(effects),
 		desktopRawJSONB(req.ExpectedResultSchema), desktopRawJSONB(req.RiskContext),
 		jsonbBytes(req.RequestedCapabilities),
-		req.Project, req.OperationID, req.RunID, req.PayloadHash, req.TimeoutSeconds, req.ExpiresAt,
+		req.Project, req.OperationID, req.RunID, req.MandateID, req.PayloadHash, req.TimeoutSeconds, req.ExpiresAt,
 		req.CreatedAt, req.AuthorizedAt, req.SessionID, req.Status)
 	if err != nil {
 		return false, err
@@ -347,7 +351,7 @@ func scanDesktopToolRequest(row pgx.Row) (DesktopToolRequest, error) {
 	err := row.Scan(&req.RequestID, &req.UserID, &req.NodeID, &req.TaskID, &req.SagaID, &req.AgentID,
 		&req.SupervisorContextID, &req.ToolID, &req.ToolVersion, &arguments, &req.WorkingDirectory,
 		&resources, &effects, &resultSchema, &riskContext, &capabilities,
-		&req.Project, &req.OperationID, &req.RunID, &req.PayloadHash, &req.TimeoutSeconds,
+		&req.Project, &req.OperationID, &req.RunID, &req.MandateID, &req.PayloadHash, &req.TimeoutSeconds,
 		&req.ExpiresAt, &req.CreatedAt, &req.AuthorizedAt, &req.StartedAt, &req.FinishedAt,
 		&req.SessionID, &req.Status,
 		&resultStatus, &resultExit, &resultOutput, &resultTruncated,
@@ -405,4 +409,21 @@ func (f DesktopToolRequestFilter) where() (string, []any) {
 		return "", args
 	}
 	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
+// CancelToolRequestsByMandate отменяет открытые запросы мандата (§6.4 п.6:
+// отзыв Mandate прекращает новые операции и завершает связанные Session).
+// Возвращает число отменённых запросов; повтор ничего не меняет.
+func (s *Store) CancelToolRequestsByMandate(ctx context.Context, mandateID string, at time.Time) (int, error) {
+	if mandateID == "" {
+		return 0, errors.New("mandate id is required")
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE desktop_tool_request SET status='cancelled', finished_at=$2
+		 WHERE mandate_id=$1 AND status NOT IN (`+desktopTerminalStatusesSQL+`)`,
+		mandateID, at)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
 }

@@ -93,6 +93,9 @@ type desktopToolRequestPayload struct {
 	Project               string          `json:"project,omitempty"`
 	// RunID — ран-владелец вызова (для привязки событий к трейсу рана).
 	RunID string `json:"run_id,omitempty"`
+	// MandateID — мандат, авторизовавший операцию (Unified Execution
+	// Dispatcher §8): проверка полномочий до создания запроса.
+	MandateID string `json:"mandate_id,omitempty"`
 }
 
 // desktopToolRequestView — вид запроса в очереди узла: payload плюс
@@ -210,6 +213,7 @@ func desktopExecReqRow(rec *desktopExecRequestRec) (workspace.DesktopToolRequest
 		Project:               p.Project,
 		OperationID:           p.OperationID,
 		RunID:                 p.RunID,
+		MandateID:             p.MandateID,
 		PayloadHash:           p.PayloadHash,
 		TimeoutSeconds:        p.TimeoutSeconds,
 		ExpiresAt:             p.Expiration,
@@ -254,6 +258,7 @@ func desktopExecReqRec(row workspace.DesktopToolRequest) (*desktopExecRequestRec
 			OperationID:           row.OperationID,
 			Project:               row.Project,
 			RunID:                 row.RunID,
+			MandateID:             row.MandateID,
 		},
 		status:     row.Status,
 		sessionID:  row.SessionID,
@@ -1103,6 +1108,29 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 		}
 		if payload.ExpectedEffects == nil {
 			payload.ExpectedEffects = []string{}
+		}
+		// Unified Execution Dispatcher (§8.2): операция авторизуется мандатом
+		// ДО создания запроса — обходных путей нет (§20.10).
+		auth, authErr := authorizeExecutionOperation(req.Context(), executionMandateStoreOf(d.store), UnifiedExecutionOperation{
+			UserID:    node.Owner,
+			RunID:     payload.RunID,
+			AgentID:   payload.AgentID,
+			TargetID:  workstationTargetID(payload.NodeID),
+			Operation: executionOperationForTool(payload.ToolID, payload.Arguments),
+			Path:      payload.WorkingDir,
+		})
+		if authErr != nil {
+			writeError(w, http.StatusForbidden, &desktopAPIError{
+				Code: "mandate_denied", Message: authErr.Error(),
+			})
+			return
+		}
+		payload.MandateID = auth.MandateID
+		if auth.Implicit {
+			if err := d.store.RecordAccessAudit(req.Context(), actorID, "mandate.implicit_issued", "mandate",
+				auth.MandateID, map[string]any{"run_id": payload.RunID, "operation": executionOperationForTool(payload.ToolID, payload.Arguments)}); err != nil {
+				d.log.Warn("desktop: implicit mandate audit failed", "mandate", auth.MandateID, "err", err)
+			}
 		}
 		rec := &desktopExecRequestRec{
 			userID:    node.Owner,

@@ -195,11 +195,16 @@ func (s *Store) ListMandates(ctx context.Context, userID string, activeOnly bool
 // false — событие mandate.changed эмитится только на реальном переходе.
 func (s *Store) RevokeMandate(ctx context.Context, id string, at time.Time) (bool, error) {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE desktop_mandate SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL`, id, at)
+		`UPDATE desktop_mandate SET revoked_at = $2, status = 'revoked' WHERE id = $1 AND revoked_at IS NULL`, id, at)
 	if err != nil {
 		return false, err
 	}
 	if tag.RowsAffected() > 0 {
+		// Отзыв прекращает и связанные операции (§6.4 п.6): открытые
+		// tool-запросы мандата завершаются вместе с ним.
+		if _, err := s.CancelToolRequestsByMandate(ctx, id, at); err != nil {
+			return true, err
+		}
 		return true, nil
 	}
 	var exists bool
@@ -480,7 +485,17 @@ func (s *Store) TransitionMandate(ctx context.Context, id, to string, at time.Ti
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() > 0, nil
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	if to == MandateStatusExpired {
+		// Истечение закрывает доступ: завершаем открытые операции мандата
+		// (§6.4 п.5–6: истечение срока закрывает доступ, отзыв — операции).
+		if _, err := s.CancelToolRequestsByMandate(ctx, id, at); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
 }
 
 // MandateCheck — контекст проверяемой операции (§8.2).
