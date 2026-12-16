@@ -1,0 +1,94 @@
+/* Alerts (docs/execution-control-plane.md §12): карточки, бейджи достоверности
+   §12.4, раскрываемые подтверждающие события и меню реакций §12.6.
+   Только токены design/. */
+
+.ecp-alerts-screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.ecp-alert {
+  border-left: 3px solid var(--color-border);
+}
+
+.ecp-alert.ecp-row--critical {
+  border-left-color: var(--color-danger);
+}
+
+.ecp-alert__title {
+  font-weight: var(--weight-semibold);
+  cursor: default;
+}
+
+.ecp-alert__title:hover:not(:disabled) {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* §12.4: оценка — не подтверждённое нарушение; честная пометка отдельной строкой. */
+.ecp-alert__unconfirmed {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.ecp-alert__detail {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.ecp-alert__field {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.ecp-alert__correlation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.ecp-alert__reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--color-border);
+}
+
+/* Деструктивные реакции (§12.6/§16.3) визуально отделены. */
+.ecp-chip--danger {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.ecp-evidence {
+  font-size: var(--text-sm);
+}
+
+.ecp-evidence summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+}
+
+.ecp-evidence__list {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-3);
+  color: var(--color-text-muted);
+}
+
+.ecp-evidence__list code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* Блок «Алерты рана» в Live View: компактные карточки. */
+.ecp-alerts-compact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

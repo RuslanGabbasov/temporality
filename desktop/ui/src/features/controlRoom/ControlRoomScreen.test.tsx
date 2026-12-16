@@ -138,4 +138,12 @@ describe("ControlRoomScreen (§8)", () => {
     expect(html).toContain("Normal");
     expect(html).toContain("No observation");
   });
+
+  it("вкладки «Исполнения | Алерты | Подписки» без новой навигации (§12–§13)", () => {
+    setLocale("ru");
+    const html = renderToString(createElement(ControlRoomScreen));
+    for (const tab of ["Исполнения", "Алерты", "Подписки"]) {
+      expect(html).toContain(tab);
+    }
+  });
 });

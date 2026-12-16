@@ -1,11 +1,14 @@
 /**
- * Шлюз Execution Control Plane (docs/execution-control-plane.md §6–§11) к
+ * Шлюз Execution Control Plane (docs/execution-control-plane.md §5–§13) к
  * Rust Core: Control Room (§8), Runtime Control (§7), вмешательства (§6),
- * события исполнения (§4), операции (§5.3) и консоль операции (§5.5).
+ * события исполнения (§4), операции (§5.3), аналитика (§5.2), Alerts (§12),
+ * Watch (§13) и консоль операции (§5.5).
  *
  * Команды идут в agent-kernel (`/v1/desktop/control-room`, `/v1/desktop/runs/*`,
  * `/v1/desktop/interventions`, `/v1/desktop/execution-events`,
- * `/v1/agent/console/*`); см. desktop/src-tauri/src/commands/ecp.rs.
+ * `/v1/desktop/alerts*`, `/v1/desktop/watches*`,
+ * `/v1/desktop/execution/analytics/runs/{id}/*`, `/v1/agent/console/*`);
+ * см. desktop/src-tauri/src/commands/ecp.rs.
  *
  * Управляющие действия без `confirm` могут вернуть `confirmation` —
  * 409 `confirmation_required` (§16.3): действие НЕ выполнено, UI показывает
@@ -15,12 +18,19 @@
 import { getDesktopClient } from "./client";
 import type {
   EcpActionResult,
+  EcpAlert,
+  EcpAlertReaction,
   EcpConsoleTail,
   EcpControlRoom,
+  EcpDeviationReport,
   EcpEventsPage,
+  EcpIntentMap,
   EcpIntervention,
   EcpInterventionDraft,
   EcpOperationReport,
+  EcpWatch,
+  EcpWatchDeletion,
+  EcpWatchDraft,
 } from "./ecpTypes";
 
 /** Идентификаторы шлюзуются в обеих формах — как принято в ui/api. */
@@ -197,6 +207,113 @@ export async function fetchExecutionEvents(query: EcpEventsQuery = {}): Promise<
 /** `GET /v1/desktop/execution/analytics/runs/{id}/operations` (§5.3). */
 export async function fetchRunOperations(runId: string): Promise<EcpOperationReport> {
   return getDesktopClient().invoke<EcpOperationReport>("ecp_run_operations", withId("run_id", runId));
+}
+
+// --- Аналитика (§5.2) ------------------------------------------------------
+
+/** `GET /v1/desktop/execution/analytics/runs/{id}/intent-map` (§5.2). */
+export async function fetchRunIntentMap(runId: string): Promise<EcpIntentMap> {
+  return getDesktopClient().invoke<EcpIntentMap>("ecp_run_intent_map", withId("run_id", runId));
+}
+
+/** `GET /v1/desktop/execution/analytics/runs/{id}/deviations` (§5.2/§12.4). */
+export async function fetchRunDeviations(runId: string): Promise<EcpDeviationReport> {
+  return getDesktopClient().invoke<EcpDeviationReport>("ecp_run_deviations", withId("run_id", runId));
+}
+
+// --- Alerts (§12) ----------------------------------------------------------
+
+/** Фильтр списка алертов (§15.3). */
+export interface EcpAlertFilter {
+  status?: string;
+  severity?: string;
+  run_id?: string;
+  target_id?: string;
+  mandate_id?: string;
+  limit?: number;
+}
+
+/** `GET /v1/desktop/alerts?...` — карточки алертов с фильтрами (§15.3). */
+export async function listAlerts(filter: EcpAlertFilter = {}): Promise<EcpAlert[]> {
+  const rows = await getDesktopClient().invoke<EcpAlert[] | null>("ecp_list_alerts", { ...filter });
+  return rows ?? [];
+}
+
+/** `GET /v1/desktop/alerts/{id}` — карточка с обоснованием (§12.4). */
+export async function getAlert(alertId: string): Promise<EcpAlert> {
+  return getDesktopClient().invoke<EcpAlert>("ecp_get_alert", withId("alert_id", alertId));
+}
+
+/** `POST /v1/desktop/alerts/{id}/acknowledge` (§12.6); повтор идемпотентен. */
+export async function acknowledgeAlert(alertId: string, reason?: string): Promise<EcpAlert> {
+  return getDesktopClient().invoke<EcpAlert>("ecp_acknowledge_alert", {
+    ...withId("alert_id", alertId),
+    reason,
+  });
+}
+
+/** `POST /v1/desktop/alerts/{id}/resolve` (§12.6). */
+export async function resolveAlert(alertId: string, reason?: string): Promise<EcpAlert> {
+  return getDesktopClient().invoke<EcpAlert>("ecp_resolve_alert", {
+    ...withId("alert_id", alertId),
+    reason,
+  });
+}
+
+/**
+ * `POST /v1/desktop/alerts/{id}/react` — реакция на алерт (§12.6).
+ * Деструктивные реакции (`block_operation`, `suspend_mandate`,
+ * `require_confirmation`) без `confirm` возвращают `confirmation` (§16.3) —
+ * реакция НЕ применена; статус применения несётся в `application`/`result`.
+ */
+export async function reactAlert(
+  alertId: string,
+  reaction: EcpAlertReaction,
+  options: EcpActionOptions = {},
+): Promise<EcpActionResult> {
+  const result = await getDesktopClient().invoke<EcpActionResult>("ecp_react_alert", {
+    ...withId("alert_id", alertId),
+    action: reaction,
+    reason: options.reason,
+    confirm: options.confirm,
+  });
+  // Статус применения реакции (§22.2) — в `application`, чтобы общий контур
+  // действий показал итог; сырой результат остаётся в `result`.
+  if (result.result != null && result.application == null) {
+    result.application = {
+      status: result.result.status,
+      applied: result.result.applied,
+      details: result.result.details,
+      errors: result.result.errors,
+    };
+  }
+  return result;
+}
+
+// --- Watch (§13) ------------------------------------------------------------
+
+/** `GET /v1/desktop/watches` — подписки пользователя (self-scope §13.1). */
+export async function listWatches(): Promise<EcpWatch[]> {
+  const rows = await getDesktopClient().invoke<EcpWatch[] | null>("ecp_list_watches");
+  return rows ?? [];
+}
+
+/** `POST /v1/desktop/watches` — создание подписки (§13.2). */
+export async function createWatch(draft: EcpWatchDraft): Promise<EcpWatch> {
+  return getDesktopClient().invoke<EcpWatch>("ecp_create_watch", { draft });
+}
+
+/** `PATCH /v1/desktop/watches/{id}` — частичное обновление (§13.2). */
+export async function updateWatch(watchId: string, draft: EcpWatchDraft): Promise<EcpWatch> {
+  return getDesktopClient().invoke<EcpWatch>("ecp_update_watch", {
+    ...withId("watch_id", watchId),
+    draft,
+  });
+}
+
+/** `DELETE /v1/desktop/watches/{id}` (§13.2). */
+export async function deleteWatch(watchId: string): Promise<EcpWatchDeletion> {
+  return getDesktopClient().invoke<EcpWatchDeletion>("ecp_delete_watch", withId("watch_id", watchId));
 }
 
 // --- Terminal Output (§5.5) -------------------------------------------------

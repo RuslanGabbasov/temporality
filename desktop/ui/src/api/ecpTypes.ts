@@ -1,9 +1,11 @@
 /**
  * Execution Control Plane: типы UI (docs/execution-control-plane.md §3, §4,
- * §6–§11). Зеркало протокольных сущностей `crates/protocol/src/entities/ecp.rs`
+ * §5–§13). Зеркало протокольных сущностей `crates/protocol/src/entities/ecp.rs`
  * и HTTP-контрактов agent-kernel (`/v1/desktop/control-room`,
  * `/v1/desktop/interventions`, `/v1/desktop/execution-events`,
- * `/v1/desktop/execution/analytics/runs/{id}/operations`, `/v1/agent/console/*`).
+ * `/v1/desktop/alerts*`, `/v1/desktop/watches*`,
+ * `/v1/desktop/execution/analytics/runs/{id}/intent-map|deviations|operations`,
+ * `/v1/agent/console/*`).
  *
  * Все поля, которые сервер может не прислать, опциональны: «честная
  * наблюдаемость» (§2.5) требует показывать «нет данных», а не додумывать.
@@ -180,12 +182,17 @@ export interface EcpConfirmation {
 /**
  * Ответ управляющего действия: вмешательство + статус применения (§22.2).
  * `confirmation` заполняется шлюзом из 409 — действие НЕ выполнено.
+ * Реакция на Alert (§12.6) приносит `alert` + `result` вместо `intervention`.
  */
 export interface EcpActionResult {
   intervention?: EcpIntervention | null;
   application?: EcpApplication | null;
   idempotent?: boolean;
   confirmation?: EcpConfirmation | null;
+  /** Карточка Alert после реакции (§12.6). */
+  alert?: EcpAlert | null;
+  /** Статус применения реакции (§12.6). */
+  result?: EcpAlertReactionResult | null;
 }
 
 /** Структурированные ограничения инструкции (§11.3: operation/scope/effect). */
@@ -362,4 +369,252 @@ export interface EcpConsoleTail {
   truncated?: boolean;
   done?: boolean;
   exit_code?: number | null;
+}
+
+// --- Alerts (§12) -----------------------------------------------------------
+
+/** Уровень важности Alert (§12.2). */
+export type EcpAlertSeverity = "critical" | "attention" | "informational";
+
+/** Тип основания Alert (§12.4). */
+export type EcpAlertBasis =
+  | "confirmed"
+  | "policy_violation"
+  | "analyzer_finding"
+  | "model_assessment"
+  | "unknown";
+
+/** Статус Alert: open | acknowledged | resolved | expired (§3.10). */
+export type EcpAlertStatus = "open" | "acknowledged" | "resolved" | "expired";
+
+/**
+ * Карточка Alert (§12.2–§12.5). §12.4: `model_assessment`/`analyzer_finding`/
+ * `unknown` НЕЛЬЗЯ показывать как подтверждённое нарушение — только
+ * `confirmed` и `policy_violation` дают `confirmed: true`.
+ */
+export interface EcpAlert {
+  id: string;
+  rule_id?: string;
+  source?: string;
+  /** critical | attention | informational (§12.2). */
+  severity: string;
+  title: string;
+  detail?: string;
+  run_id?: string;
+  target_id?: string;
+  workspace_id?: string;
+  mandate_id?: string;
+  operation_id?: string;
+  session_id?: string;
+  /** Подтверждающие события (event_id, §12.4) — раскрываемый список. */
+  evidence_refs?: string[];
+  /** confirmed | policy_violation | analyzer_finding | model_assessment | unknown. */
+  basis: string;
+  /** true только для confirmed|policy_violation (§12.4). */
+  confirmed: boolean;
+  confidence?: number;
+  assessment?: string;
+  impact?: string;
+  recommended_action?: string;
+  /** open | acknowledged | resolved | expired. */
+  status: string;
+  dedup_key?: string;
+  /** Повторы события-триггера (дедупликация §12.5). */
+  occurrences?: number;
+  first_seen_at?: string;
+  last_seen_at?: string;
+  created_at?: string;
+  updated_at?: string;
+  resolved_at?: string;
+}
+
+/** Реакция на Alert (§12.6). */
+export type EcpAlertReaction =
+  | "notify"
+  | "request_explanation"
+  | "pause_run"
+  | "block_operation"
+  | "require_confirmation"
+  | "suspend_mandate";
+
+/** Результат реакции (§12.6): applied | partial | failed | already_applied. */
+export interface EcpAlertReactionResult {
+  action: string;
+  status: string;
+  applied: boolean;
+  details?: Record<string, unknown>;
+  errors?: string[];
+}
+
+// --- Watch и уведомления (§13) ----------------------------------------------
+
+/** Область подписки (§13.1). */
+export type EcpWatchScopeType =
+  | "run"
+  | "target"
+  | "workspace"
+  | "mandate"
+  | "event_type"
+  | "risk";
+
+/** Канал доставки уведомлений (§13.4). */
+export type EcpWatchChannel = "in_app" | "matrix" | "desktop";
+
+/** Режим агрегации подписки (§13.2). */
+export type EcpWatchAggregation = "immediate" | "digest";
+
+/** Подписка Watch (§13.1–§13.2). */
+export interface EcpWatch {
+  id: string;
+  owner_id?: string;
+  name: string;
+  /** run | target | workspace | mandate | event_type | risk. */
+  scope_type: string;
+  /** Идентификатор объекта или паттерн (суффиксный `*`). */
+  scope_ref: string;
+  /** Пусто — все типы событий (§13.2). */
+  event_types: string[];
+  /** informational | attention | critical (§12.2). */
+  min_severity: string;
+  /** in_app | matrix | desktop (§13.4). */
+  channels: string[];
+  /** RFC3339; отсутствует — бессрочная подписка. */
+  expires_at?: string;
+  /** immediate | digest. */
+  aggregation: string;
+  enabled: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/**
+ * Тело создания/обновления подписки (§13.2): `undefined` — поле не меняется
+ * (PATCH); `clear_expires_at: true` снимает срок действия.
+ */
+export interface EcpWatchDraft {
+  name?: string;
+  scope_type?: string;
+  scope_ref?: string;
+  event_types?: string[];
+  min_severity?: string;
+  channels?: string[];
+  expires_at?: string;
+  clear_expires_at?: boolean;
+  aggregation?: string;
+  enabled?: boolean;
+}
+
+/** `DELETE /v1/desktop/watches/{id}` (§13.2). */
+export interface EcpWatchDeletion {
+  deleted: boolean;
+  id: string;
+}
+
+// --- Аналитика исполнения: Intent Map (§5.2) ---------------------------------
+
+/** Находка план-факт или риск (§5.2, §12.4). */
+export interface EcpFinding {
+  /** plan_not_recorded | declared_not_started | declared_not_done | unexpected_action | denied_operation | mandate_restriction | network_operation | tunnel_operation | sensitive_path | behavior_flag | unconfirmed_effect. */
+  kind: string;
+  /** analyzer_finding | model_assessment | unknown (§12.4). */
+  basis: string;
+  /** confirmed | reported | inferred. */
+  confidence: string;
+  evidence_refs: string[];
+  description: string;
+  suggested_action: string;
+}
+
+/** Цель Run (§5.2): только зафиксированные данные. */
+export interface EcpRunGoal {
+  text?: string;
+  /** run.started.request | run.started.title | plan.started.goal | unknown. */
+  source: string;
+  event_id?: string;
+  title?: string;
+  known: boolean;
+}
+
+/** Последняя зафиксированная активность рана (§5.1). */
+export interface EcpLastActivity {
+  at?: string;
+  event_type?: string;
+  event_id?: string;
+  detail?: string;
+}
+
+/** Текущий этап Run (§5.2). */
+export interface EcpCurrentStage {
+  /** executing_operation | awaiting_approval | plan_execution | model_turn | idle | completed | failed | cancelled | unknown. */
+  kind: string;
+  label: string;
+  since?: string;
+  event_id?: string;
+  event_type?: string;
+  /** running | completed | failed | cancelled | unknown (§14.1). */
+  run_status: string;
+  open_operations?: string[];
+  active_tasks?: string[];
+  last_activity?: EcpLastActivity;
+}
+
+/** Зафиксирован ли план в событиях (§5.2/§2.5). */
+export interface EcpPlanInfo {
+  /** false — план не зафиксирован: declared_actions пуст честно (§2.5). */
+  recorded: boolean;
+  event_id?: string;
+  goal?: string;
+  mode?: string;
+  max_rework?: number;
+  on_failure?: string;
+  /** running | completed | aborted | stopped | unknown. */
+  status?: string;
+  calls?: number;
+}
+
+/** Заявленное действие плана (§5.2). */
+export interface EcpDeclaredAction {
+  plan_operation_id: string;
+  task_id: string;
+  agent_id?: string;
+  depends_on: string[];
+  review_of: string[];
+  /** declared | running | completed | failed | skipped | rework | incomplete | unknown. */
+  status: string;
+  child_run_id?: string;
+  detail?: string;
+  last_event_type?: string;
+  event_ids: string[];
+}
+
+/** Честные ограничения наблюдаемости дериватива (§2.5). */
+export interface EcpObservability {
+  events_total: number;
+  truncated?: boolean;
+  notes?: string[];
+}
+
+/** `GET /v1/desktop/execution/analytics/runs/{id}/intent-map` (§5.2). */
+export interface EcpIntentMap {
+  run_id: string;
+  generated_at?: string;
+  events_truncated?: boolean;
+  goal?: EcpRunGoal;
+  current_stage?: EcpCurrentStage;
+  plan?: EcpPlanInfo;
+  declared_actions?: EcpDeclaredAction[];
+  actual_actions?: EcpOperationSummary[];
+  deviations?: EcpFinding[];
+  unfinished_operations?: EcpOperationSummary[];
+  risks?: EcpFinding[];
+  observability?: EcpObservability;
+}
+
+/** `GET /v1/desktop/execution/analytics/runs/{id}/deviations` (§5.2/§12.4). */
+export interface EcpDeviationReport {
+  run_id: string;
+  generated_at?: string;
+  events_truncated?: boolean;
+  plan_recorded: boolean;
+  findings: EcpFinding[];
 }

@@ -1,6 +1,7 @@
-//! Команды Execution Control Plane (docs/execution-control-plane.md §6–§11):
+//! Команды Execution Control Plane (docs/execution-control-plane.md §5–§13):
 //! Control Room (§8), Runtime Control (§7), Intervention Management (§6),
-//! события исполнения (§4), Operation Details (§5.3) и консоль операции (§5.5).
+//! события исполнения (§4), Operation Details (§5.3), аналитика (§5.2),
+//! Alerts (§12), Watch (§13) и консоль операции (§5.5).
 //!
 //! Server-first: все операции идут в agent-kernel (`/v1/desktop/control-room`,
 //! `/v1/desktop/runs/*`, `/v1/desktop/interventions`, `/v1/desktop/execution-events`,
@@ -19,9 +20,10 @@ use tauri::State;
 use desktop_core::ecpapi::{EcpApi, EcpApiError};
 use desktop_core::serverapi::ServerApiError;
 use protocol::{
-    EcpAcknowledgeBody, EcpActionResult, EcpConsoleTail, EcpControlBody, EcpControlRoom,
-    EcpEventsPage, EcpIntervention, EcpInterventionDraft, EcpInterventionScope,
-    EcpOperationReport,
+    EcpAcknowledgeBody, EcpActionResult, EcpAlert, EcpAlertReactBody, EcpConsoleTail,
+    EcpControlBody, EcpControlRoom, EcpDeviationReport, EcpEventsPage, EcpIntervention,
+    EcpInterventionDraft, EcpInterventionScope, EcpIntentMap, EcpOperationReport, EcpWatch,
+    EcpWatchDeletion, EcpWatchDraft,
 };
 
 use crate::commands::server;
@@ -318,6 +320,184 @@ pub async fn ecp_run_operations(
 ) -> Result<EcpOperationReport, String> {
     let api = api(&state)?;
     api.run_operations(&run_id)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+// -- Analytics (§5.2) ---------------------------------------------------------
+
+/// `GET /v1/desktop/execution/analytics/runs/{id}/intent-map` — Intent Map (§5.2).
+#[tauri::command]
+pub async fn ecp_run_intent_map(
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<EcpIntentMap, String> {
+    let api = api(&state)?;
+    api.run_intent_map(&run_id)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+/// `GET /v1/desktop/execution/analytics/runs/{id}/deviations` — план-факт (§5.2/§12.4).
+#[tauri::command]
+pub async fn ecp_run_deviations(
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<EcpDeviationReport, String> {
+    let api = api(&state)?;
+    api.run_deviations(&run_id)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+// -- Alerts (§12) --------------------------------------------------------------
+
+/// `GET /v1/desktop/alerts?...` — карточки алертов с фильтрами (§15.3).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn ecp_list_alerts(
+    state: State<'_, AppState>,
+    status: Option<String>,
+    severity: Option<String>,
+    run_id: Option<String>,
+    target_id: Option<String>,
+    mandate_id: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<EcpAlert>, String> {
+    let api = api(&state)?;
+    let pairs = query_pairs(vec![
+        ("status".into(), status.unwrap_or_default()),
+        ("severity".into(), severity.unwrap_or_default()),
+        ("run_id".into(), run_id.unwrap_or_default()),
+        ("target_id".into(), target_id.unwrap_or_default()),
+        ("mandate_id".into(), mandate_id.unwrap_or_default()),
+        (
+            "limit".into(),
+            limit.map(|value| value.to_string()).unwrap_or_default(),
+        ),
+    ]);
+    let refs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    api.list_alerts(&refs)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+/// `GET /v1/desktop/alerts/{id}` — карточка с обоснованием (§12.4).
+#[tauri::command]
+pub async fn ecp_get_alert(
+    state: State<'_, AppState>,
+    alert_id: String,
+) -> Result<EcpAlert, String> {
+    let api = api(&state)?;
+    api.get_alert(&alert_id)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+/// `POST /v1/desktop/alerts/{id}/acknowledge` — оператор подтвердил (§12.6).
+/// Повтор идемпотентен; закрытый алерт — 409 `already_closed` (§15.5).
+#[tauri::command]
+pub async fn ecp_acknowledge_alert(
+    state: State<'_, AppState>,
+    alert_id: String,
+    reason: Option<String>,
+) -> Result<EcpAlert, String> {
+    let api = api(&state)?;
+    api.alert_transition(&alert_id, "acknowledge", reason.as_deref().unwrap_or(""))
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+/// `POST /v1/desktop/alerts/{id}/resolve` — разрешение алерта.
+#[tauri::command]
+pub async fn ecp_resolve_alert(
+    state: State<'_, AppState>,
+    alert_id: String,
+    reason: Option<String>,
+) -> Result<EcpAlert, String> {
+    let api = api(&state)?;
+    api.alert_transition(&alert_id, "resolve", reason.as_deref().unwrap_or(""))
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+/// `POST /v1/desktop/alerts/{id}/react` — реакция на алерт (§12.6).
+/// Деструктивные реакции без `confirm` возвращают `confirmation` (§16.3) —
+/// реакция НЕ применена, UI повторяет запрос с `confirm: true`.
+#[tauri::command]
+pub async fn ecp_react_alert(
+    state: State<'_, AppState>,
+    alert_id: String,
+    action: String,
+    reason: Option<String>,
+    confirm: Option<bool>,
+) -> Result<EcpActionResult, String> {
+    let api = api(&state)?;
+    let action = match action.as_str() {
+        "notify"
+        | "request_explanation"
+        | "pause_run"
+        | "block_operation"
+        | "require_confirmation"
+        | "suspend_mandate" => action,
+        other => return Err(format!("недопустимая реакция на Alert: {other}")),
+    };
+    let body = EcpAlertReactBody {
+        action,
+        reason,
+        confirm,
+    };
+    api.react_alert(&alert_id, &body)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+// -- Watch (§13) ---------------------------------------------------------------
+
+/// `GET /v1/desktop/watches` — подписки пользователя (self-scope §13.1).
+#[tauri::command]
+pub async fn ecp_list_watches(state: State<'_, AppState>) -> Result<Vec<EcpWatch>, String> {
+    let api = api(&state)?;
+    api.list_watches().await.map_err(|error| report(&state, &error))
+}
+
+/// `POST /v1/desktop/watches` — создание подписки (§13.2); 422 — валидация.
+#[tauri::command]
+pub async fn ecp_create_watch(
+    state: State<'_, AppState>,
+    draft: EcpWatchDraft,
+) -> Result<EcpWatch, String> {
+    let api = api(&state)?;
+    api.create_watch(&draft)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+/// `PATCH /v1/desktop/watches/{id}` — частичное обновление (§13.2):
+/// `None` — поле не меняется, `clear_expires_at` снимает срок действия.
+#[tauri::command]
+pub async fn ecp_update_watch(
+    state: State<'_, AppState>,
+    watch_id: String,
+    draft: EcpWatchDraft,
+) -> Result<EcpWatch, String> {
+    let api = api(&state)?;
+    api.update_watch(&watch_id, &draft)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+/// `DELETE /v1/desktop/watches/{id}` — удаление подписки (§13.2).
+#[tauri::command]
+pub async fn ecp_delete_watch(
+    state: State<'_, AppState>,
+    watch_id: String,
+) -> Result<EcpWatchDeletion, String> {
+    let api = api(&state)?;
+    api.delete_watch(&watch_id)
         .await
         .map_err(|error| report(&state, &error))
 }

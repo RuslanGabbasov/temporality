@@ -1,6 +1,7 @@
-//! Execution Control Plane (docs/execution-control-plane.md §3, §6–§11):
-//! сущности Control Room (§8), Live Execution View (§10), вмешательств (§6.4)
-//! и Execution Event Stream (§4.2).
+//! Execution Control Plane (docs/execution-control-plane.md §3, §5–§13):
+//! сущности Control Room (§8), Live Execution View (§10), вмешательств (§6.4),
+//! Alerts (§12), Watch (§13), аналитики исполнения (§5.2) и Execution Event
+//! Stream (§4.2).
 //!
 //! Контракты зеркалят HTTP-поверхность agent-kernel:
 //! `GET /v1/desktop/control-room`, `POST /v1/desktop/runs/{id}/pause|resume|stop`,
@@ -267,6 +268,7 @@ pub struct EcpConfirmation {
 
 /// Ответ управляющего действия: вмешательство + статус применения (§22.2).
 /// `confirmation` заполняется клиентом из 409 — сервер его не отдаёт.
+/// Реакция на Alert (§12.6) приносит `alert` + `result` вместо `intervention`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct EcpActionResult {
     #[serde(default)]
@@ -277,6 +279,12 @@ pub struct EcpActionResult {
     pub idempotent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation: Option<EcpConfirmation>,
+    /// Карточка Alert после реакции (§12.6, `POST /v1/desktop/alerts/{id}/react`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<EcpAlert>,
+    /// Статус применения реакции (§12.6): applied | partial | failed | already_applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<EcpAlertReactionResult>,
 }
 
 /// Тело управляющего действия (`{reason?, confirm?}`, §16.3). Для
@@ -332,6 +340,375 @@ pub struct EcpAcknowledgeBody {
     pub plan_changes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied: Option<bool>,
+}
+
+// ---------------------------------------------------------------------------
+// Alerts (§12)
+// ---------------------------------------------------------------------------
+
+/// Карточка Alert (§12.2–§12.5): уровень важности, достоверность (`basis`,
+/// §12.4), корреляция (Run/Target/Mandate/Operation) и дедупликация
+/// (`occurrences` — повторы того же `dedup_key`).
+///
+/// §12.4: `model_assessment`/`analyzer_finding`/`unknown` НЕ показываются как
+/// подтверждённое нарушение — только `confirmed` и `policy_violation` дают
+/// `confirmed: true`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpAlert {
+    pub id: String,
+    #[serde(default)]
+    pub rule_id: String,
+    #[serde(default)]
+    pub source: String,
+    /// critical | attention | informational (§12.2).
+    #[serde(default)]
+    pub severity: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub run_id: String,
+    #[serde(default)]
+    pub target_id: String,
+    #[serde(default)]
+    pub workspace_id: String,
+    #[serde(default)]
+    pub mandate_id: String,
+    #[serde(default)]
+    pub operation_id: String,
+    #[serde(default)]
+    pub session_id: String,
+    /// Подтверждающие события (event_id, §12.4).
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
+    /// confirmed | policy_violation | analyzer_finding | model_assessment | unknown (§12.4).
+    #[serde(default)]
+    pub basis: String,
+    #[serde(default)]
+    pub confirmed: bool,
+    #[serde(default)]
+    pub confidence: f64,
+    #[serde(default)]
+    pub assessment: String,
+    #[serde(default)]
+    pub impact: String,
+    #[serde(default)]
+    pub recommended_action: String,
+    /// open | acknowledged | resolved | expired.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub dedup_key: String,
+    /// Повторы события-триггера (дедупликация §12.5).
+    #[serde(default)]
+    pub occurrences: u32,
+    #[serde(default)]
+    pub first_seen_at: String,
+    #[serde(default)]
+    pub last_seen_at: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    /// Пусто — алерт не разрешён (resolved_at omitempty).
+    #[serde(default)]
+    pub resolved_at: String,
+}
+
+/// Тело реакции на Alert (`POST /v1/desktop/alerts/{id}/react`, §12.6).
+/// Деструктивные реакции (`block_operation`, `suspend_mandate`,
+/// `require_confirmation`) без `confirm` отвечают 409 (§16.3).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpAlertReactBody {
+    /// notify | request_explanation | pause_run | block_operation |
+    /// require_confirmation | suspend_mandate (§12.6).
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+}
+
+/// Результат реакции на Alert (§12.6): статус применения отдельно от факта
+/// запроса (§22.2).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpAlertReactionResult {
+    #[serde(default)]
+    pub action: String,
+    /// applied | partial | failed | already_applied.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub applied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+    #[serde(default)]
+    pub errors: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Watch и уведомления (§13)
+// ---------------------------------------------------------------------------
+
+/// Подписка Watch (§13.1–§13.2): область действия, типы событий (пусто —
+/// все), минимальная важность, каналы доставки (§13.4) и режим агрегации.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpWatch {
+    pub id: String,
+    #[serde(default)]
+    pub owner_id: String,
+    #[serde(default)]
+    pub name: String,
+    /// run | target | workspace | mandate | event_type | risk (§13.1).
+    #[serde(default)]
+    pub scope_type: String,
+    /// Идентификатор объекта или паттерн (суффиксный `*`).
+    #[serde(default)]
+    pub scope_ref: String,
+    #[serde(default)]
+    pub event_types: Vec<String>,
+    /// informational | attention | critical (§12.2).
+    #[serde(default)]
+    pub min_severity: String,
+    /// in_app | matrix | desktop (§13.4).
+    #[serde(default)]
+    pub channels: Vec<String>,
+    /// RFC3339; пусто — бессрочная подписка.
+    #[serde(default)]
+    pub expires_at: String,
+    /// immediate | digest (§13.2 «режим агрегации»).
+    #[serde(default)]
+    pub aggregation: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// Тело создания/обновления подписки (§13.2). `None` — поле не меняется
+/// (PATCH); `clear_expires_at` снимает срок действия.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpWatchDraft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_ref: Option<String>,
+    /// Заменяются целиком; пустой список — без сужения (все типы событий).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_types: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_severity: Option<String>,
+    /// Заменяются целиком; пустой список сервер отвергает (§13.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_expires_at: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// `DELETE /v1/desktop/watches/{id}` (§13.2).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpWatchDeletion {
+    #[serde(default)]
+    pub deleted: bool,
+    #[serde(default)]
+    pub id: String,
+}
+
+// ---------------------------------------------------------------------------
+// Аналитика исполнения: Intent Map (§5.2)
+// ---------------------------------------------------------------------------
+
+/// Находка план-факт или риск (§5.2, §12.4): основание, достоверность,
+/// подтверждающие события, описание и рекомендуемое действие.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpFinding {
+    /// plan_not_recorded | declared_not_started | declared_not_done |
+    /// unexpected_action | denied_operation | mandate_restriction |
+    /// network_operation | tunnel_operation | sensitive_path | behavior_flag |
+    /// unconfirmed_effect.
+    #[serde(default)]
+    pub kind: String,
+    /// analyzer_finding | model_assessment | unknown (§12.4).
+    #[serde(default)]
+    pub basis: String,
+    /// confirmed | reported | inferred.
+    #[serde(default)]
+    pub confidence: String,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub suggested_action: String,
+}
+
+/// Цель Run (§5.2): только зафиксированные данные (known=false — неизвестна).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpRunGoal {
+    #[serde(default)]
+    pub text: String,
+    /// run.started.request | run.started.title | plan.started.goal | unknown.
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub event_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub known: bool,
+}
+
+/// Последняя зафиксированная активность рана (§5.1).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpLastActivity {
+    #[serde(default)]
+    pub at: String,
+    #[serde(default)]
+    pub event_type: String,
+    #[serde(default)]
+    pub event_id: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// Текущий этап Run (§5.2): выводится по последней активности.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpCurrentStage {
+    /// executing_operation | awaiting_approval | plan_execution | model_turn |
+    /// idle | completed | failed | cancelled | unknown.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub since: String,
+    #[serde(default)]
+    pub event_id: String,
+    #[serde(default)]
+    pub event_type: String,
+    /// running | completed | failed | cancelled | unknown (§14.1).
+    #[serde(default)]
+    pub run_status: String,
+    #[serde(default)]
+    pub open_operations: Vec<String>,
+    #[serde(default)]
+    pub active_tasks: Vec<String>,
+    #[serde(default)]
+    pub last_activity: EcpLastActivity,
+}
+
+/// Зафиксирован ли структурированный план в событиях (§5.2/§2.5).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpPlanInfo {
+    /// false — план не зафиксирован: declared_actions пуст честно (§2.5).
+    #[serde(default)]
+    pub recorded: bool,
+    #[serde(default)]
+    pub event_id: String,
+    #[serde(default)]
+    pub goal: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub max_rework: i64,
+    #[serde(default)]
+    pub on_failure: String,
+    /// running | completed | aborted | stopped | unknown.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub calls: i64,
+}
+
+/// Заявленное действие плана (§5.2) со связями и статусом.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpDeclaredAction {
+    #[serde(default)]
+    pub plan_operation_id: String,
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub agent_id: String,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub review_of: Vec<String>,
+    /// declared | running | completed | failed | skipped | rework | incomplete |
+    /// unknown.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub child_run_id: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub last_event_type: String,
+    #[serde(default)]
+    pub event_ids: Vec<String>,
+}
+
+/// Честные ограничения наблюдаемости дериватива (§2.5).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpObservability {
+    #[serde(default)]
+    pub events_total: i64,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
+/// `GET /v1/desktop/execution/analytics/runs/{id}/intent-map` (§5.2).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpIntentMap {
+    pub run_id: String,
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub events_truncated: bool,
+    #[serde(default)]
+    pub goal: EcpRunGoal,
+    #[serde(default)]
+    pub current_stage: EcpCurrentStage,
+    #[serde(default)]
+    pub plan: EcpPlanInfo,
+    #[serde(default)]
+    pub declared_actions: Vec<EcpDeclaredAction>,
+    #[serde(default)]
+    pub actual_actions: Vec<EcpOperationSummary>,
+    #[serde(default)]
+    pub deviations: Vec<EcpFinding>,
+    #[serde(default)]
+    pub unfinished_operations: Vec<EcpOperationSummary>,
+    #[serde(default)]
+    pub risks: Vec<EcpFinding>,
+    #[serde(default)]
+    pub observability: EcpObservability,
+}
+
+/// `GET /v1/desktop/execution/analytics/runs/{id}/deviations` (§5.2/§12.4).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpDeviationReport {
+    pub run_id: String,
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub events_truncated: bool,
+    #[serde(default)]
+    pub plan_recorded: bool,
+    #[serde(default)]
+    pub findings: Vec<EcpFinding>,
 }
 
 // ---------------------------------------------------------------------------
@@ -634,5 +1011,81 @@ mod tests {
         };
         let value = serde_json::to_value(&result).unwrap();
         assert_eq!(value["confirmation"]["affected"]["sessions"], 2);
+    }
+
+    #[test]
+    fn alert_card_parses_basis_and_dedup() {
+        let value = json!({
+            "id": "alert-1",
+            "rule_id": "rule-net-1",
+            "source": "analyzer",
+            "severity": "attention",
+            "title": "Новое сетевое направление",
+            "run_id": "run-1",
+            "target_id": "ws-n1",
+            "evidence_refs": ["ev-1", "ev-2"],
+            "basis": "model_assessment",
+            "confirmed": false,
+            "confidence": 0.6,
+            "status": "open",
+            "dedup_key": "run-1:net",
+            "occurrences": 3,
+            "first_seen_at": "2026-12-16T10:00:00Z",
+            "last_seen_at": "2026-12-16T10:05:00Z",
+            "created_at": "2026-12-16T10:00:00Z",
+            "updated_at": "2026-12-16T10:05:00Z"
+        });
+        let card: EcpAlert = serde_json::from_value(value).unwrap();
+        assert_eq!(card.basis, "model_assessment");
+        // §12.4: model_assessment не подтверждённое нарушение.
+        assert!(!card.confirmed);
+        assert_eq!(card.occurrences, 3);
+        assert_eq!(card.evidence_refs.len(), 2);
+        assert_eq!(card.resolved_at, "");
+    }
+
+    #[test]
+    fn intent_map_parses_plan_and_deviations() {
+        let value = json!({
+            "run_id": "run-1",
+            "generated_at": "2026-12-16T10:10:00Z",
+            "goal": {"text": "Выкатить релиз", "source": "run.started.request", "known": true},
+            "current_stage": {
+                "kind": "executing_operation",
+                "label": "Выполняется операция",
+                "run_status": "running",
+                "open_operations": ["op-9"],
+                "last_activity": {"at": "2026-12-16T10:09:00Z", "event_type": "operation.started"}
+            },
+            "plan": {"recorded": false},
+            "declared_actions": [],
+            "actual_actions": [{"kind": "operation", "operation_id": "op-9", "status": "running", "timeline": [], "event_ids": ["ev-3"]}],
+            "deviations": [{"kind": "plan_not_recorded", "basis": "unknown", "confidence": "inferred", "evidence_refs": [], "description": "план не зафиксирован"}],
+            "unfinished_operations": [],
+            "risks": [],
+            "observability": {"events_total": 4}
+        });
+        let map: EcpIntentMap = serde_json::from_value(value).unwrap();
+        assert!(map.goal.known);
+        assert!(!map.plan.recorded);
+        assert_eq!(map.current_stage.open_operations, ["op-9"]);
+        assert_eq!(map.deviations[0].kind, "plan_not_recorded");
+        assert_eq!(map.actual_actions[0].operation_id, "op-9");
+        assert_eq!(map.observability.events_total, 4);
+    }
+
+    #[test]
+    fn watch_draft_skips_unset_fields() {
+        let draft = EcpWatchDraft {
+            name: Some("Staging".into()),
+            clear_expires_at: Some(true),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&draft).unwrap();
+        assert_eq!(value["name"], "Staging");
+        assert_eq!(value["clear_expires_at"], true);
+        // nil — поле не меняется (PATCH §13.2): отсутствует вовсе.
+        assert!(value.get("event_types").is_none());
+        assert!(value.get("enabled").is_none());
     }
 }

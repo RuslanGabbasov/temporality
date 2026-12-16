@@ -38,6 +38,7 @@ const APPLICATION_KEYS: Record<string, MessageKey> = {
   applied: "ecp.application.applied",
   partial: "ecp.application.partial",
   failed: "ecp.application.failed",
+  already_applied: "ecp.application.alreadyApplied",
 };
 
 export interface EcpActionController {

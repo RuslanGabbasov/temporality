@@ -953,6 +953,30 @@ export class MockDesktopClient implements DesktopClient {
           summary: { total: 0, by_status: {}, unfinished: 0, denied: 0 },
           operations: [],
         } as T;
+      case "ecp_run_intent_map":
+        // §2.5: план не зафиксирован — пустые списки без имитации.
+        return {
+          run_id: String(args.run_id ?? ""),
+          goal: { source: "unknown", known: false },
+          current_stage: { kind: "unknown", label: "", run_status: "unknown" },
+          plan: { recorded: false },
+          declared_actions: [],
+          actual_actions: [],
+          deviations: [],
+          unfinished_operations: [],
+          risks: [],
+          observability: { events_total: 0 },
+        } as T;
+      case "ecp_run_deviations":
+        return {
+          run_id: String(args.run_id ?? ""),
+          plan_recorded: false,
+          findings: [],
+        } as T;
+      case "ecp_list_alerts":
+        return [] as T;
+      case "ecp_list_watches":
+        return [] as T;
       case "ecp_console_tail":
         return null as T;
       default:

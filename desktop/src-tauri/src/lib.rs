@@ -110,7 +110,8 @@ pub fn run() {
             commands::targets::delete_execution_workspace,
             commands::targets::list_execution_mandates,
             commands::targets::revoke_execution_mandate,
-            // execution control plane (§6–§11): Control Room, управление, вмешательства
+            // execution control plane (§5–§13): Control Room, управление, вмешательства,
+            // аналитика, Alerts и Watch
             commands::ecp::ecp_control_room,
             commands::ecp::ecp_run_action,
             commands::ecp::ecp_stop_operation,
@@ -123,6 +124,17 @@ pub fn run() {
             commands::ecp::ecp_cancel_intervention,
             commands::ecp::ecp_execution_events,
             commands::ecp::ecp_run_operations,
+            commands::ecp::ecp_run_intent_map,
+            commands::ecp::ecp_run_deviations,
+            commands::ecp::ecp_list_alerts,
+            commands::ecp::ecp_get_alert,
+            commands::ecp::ecp_acknowledge_alert,
+            commands::ecp::ecp_resolve_alert,
+            commands::ecp::ecp_react_alert,
+            commands::ecp::ecp_list_watches,
+            commands::ecp::ecp_create_watch,
+            commands::ecp::ecp_update_watch,
+            commands::ecp::ecp_delete_watch,
             commands::ecp::ecp_console_tail,
             // notifications (S6)
             commands::notifications::list_notifications,

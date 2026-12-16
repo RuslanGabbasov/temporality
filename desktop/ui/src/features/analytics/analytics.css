@@ -1,0 +1,58 @@
+/* Аналитика исполнения: Intent Map (docs/execution-control-plane.md §5.2).
+   Только токены design/. */
+
+.ecp-analytics-view,
+.ecp-analytics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.ecp-analytics__subhead {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-muted);
+}
+
+/* §2.5: честная плашка «план не зафиксирован» вместо имитации данных. */
+.ecp-analytics__notice {
+  padding: var(--space-2);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.ecp-analytics__notice p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+}
+
+.ecp-analytics__generated {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+.ecp-findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ecp-finding,
+.ecp-declared {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.ecp-finding__text {
+  margin: 0;
+  font-size: var(--text-sm);
+}

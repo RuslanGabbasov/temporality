@@ -19,12 +19,14 @@ import {
 } from "../../api/ecpApi";
 import type { ExecutionTarget } from "../../api/types";
 import { useAsync, useReloadOnEvents } from "../../app/useAsync";
-import { Badge, Button, EmptyState, Select, Spinner } from "../../design";
+import { Badge, Button, EmptyState, Select, Spinner, Tabs } from "../../design";
 import { useLocale, type MessageKey } from "../../i18n";
 import { requestDialogJump } from "../agents/navigation";
 import { requestTargetMonitor } from "../execution/navigation";
 import { listTargets } from "../execution/targetsApi";
 import { LiveExecutionView } from "../liveView";
+import { AlertsScreen } from "../alerts/AlertsScreen";
+import { WatchesScreen } from "../watches/WatchesScreen";
 
 import { RefreshIcon } from "./icons";
 import {
@@ -57,6 +59,12 @@ function isControlRoomEvent(type: string): boolean {
   return /^(run|operation|target|session|mandate|intervention|alert)\./.test(type);
 }
 
+/**
+ * Вкладки раздела (§12–§13): «Исполнения | Алерты | Подписки» — без
+ * перегружания навигации, по образцу внутренних вкладок экрана.
+ */
+export type ControlRoomTab = "runs" | "alerts" | "watches";
+
 export { RunRow, ControlRoomGroupHeader } from "./RunRow";
 export * from "./model";
 export { useEcpAction } from "./useEcpAction";
@@ -64,6 +72,7 @@ export { useEcpAction } from "./useEcpAction";
 export function ControlRoomScreen() {
   const { t } = useLocale();
   const [groupBy, setGroupBy] = useState<ControlRoomGroupBy>("run");
+  const [tab, setTab] = useState<ControlRoomTab>("runs");
   const [openRun, setOpenRun] = useState<{ runId: string; focusInstruction: boolean } | null>(() => {
     const request = consumePendingLiveView();
     return request === null
@@ -170,8 +179,9 @@ export function ControlRoomScreen() {
       <header className="screen-header">
         <div>
           <h1>{t("nav.controlRoom")}</h1>
-          <div className="screen-subtitle">{t("ecp.subtitle")}</div>
+          {tab === "runs" && <div className="screen-subtitle">{t("ecp.subtitle")}</div>}
         </div>
+        {tab === "runs" && (
         <div className="ecp-toolbar">
           <span className="ecp-counts">
             <Badge tone="success">
@@ -202,6 +212,7 @@ export function ControlRoomScreen() {
             onClick={reload}
           />
         </div>
+        )}
       </header>
 
       {action.status !== null && <p className="ecp-status">{action.status}</p>}
@@ -210,7 +221,22 @@ export function ControlRoomScreen() {
         <div className="ecp-status ecp-status--error">{t("ecp.loadError", { error: dataState.error })}</div>
       )}
 
-      {dataState.loading && dataState.data === undefined ? (
+      {/* Вкладки §12–§13: исполнения, алерты и подписки — без новой навигации. */}
+      <Tabs
+        tabs={[
+          { id: "runs", label: t("ecp.tab.runs") },
+          { id: "alerts", label: t("ecp.tab.alerts") },
+          { id: "watches", label: t("ecp.tab.watches") },
+        ]}
+        active={tab}
+        onChange={(id) => setTab(id as ControlRoomTab)}
+        ariaLabel={t("ecp.tabs.label")}
+      />
+
+      {tab === "alerts" && <AlertsScreen />}
+      {tab === "watches" && <WatchesScreen />}
+
+      {tab === "runs" && (dataState.loading && dataState.data === undefined ? (
         <Spinner label={t("ecp.loading")} />
       ) : runs.length === 0 ? (
         <EmptyState title={t("ecp.empty")} description={t("ecp.emptyDesc")} />
@@ -256,7 +282,7 @@ export function ControlRoomScreen() {
             </section>
           ))}
         </div>
-      )}
+      ))}
       {action.dialog}
     </div>
   );

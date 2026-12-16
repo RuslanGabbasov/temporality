@@ -1,13 +1,16 @@
 //! Execution Control Plane: клиент HTTP-поверхности ECP (§15.3 ТЗ).
 //!
 //! Маршруты agent-kernel (см. cmd/agent-kernel/execution_control.go,
-//! executionevents.go, execution_analytics.go, consoleapi.go):
+//! executionevents.go, execution_analytics.go, execution_alerts.go,
+//! consoleapi.go):
 //! `GET /v1/desktop/control-room`, `POST /v1/desktop/runs/{id}/pause|resume|stop`,
 //! `POST /v1/desktop/operations/{id}/stop`, `POST /v1/desktop/targets/{id}/emergency-stop`,
 //! `POST /v1/desktop/interventions`, `GET /v1/desktop/interventions[/{id}]`,
 //! `POST /v1/desktop/interventions/{id}/acknowledge|cancel`,
 //! `GET /v1/desktop/execution-events`,
-//! `GET /v1/desktop/execution/analytics/runs/{id}/operations`,
+//! `GET /v1/desktop/alerts[/{id}]`, `POST /v1/desktop/alerts/{id}/acknowledge|resolve|react`,
+//! `GET|POST /v1/desktop/watches`, `PATCH|DELETE /v1/desktop/watches/{id}`,
+//! `GET /v1/desktop/execution/analytics/runs/{id}/intent-map|deviations|operations`,
 //! `GET /v1/agent/console/{operationID}`.
 //!
 //! Отличие от [`crate::serverapi`]: ответ с ошибкой сохраняется целиком.
@@ -24,8 +27,10 @@ use serde_json::Value;
 use crate::connection::ConnectionError;
 use crate::http::HttpClient;
 use protocol::{
-    EcpActionResult, EcpAffected, EcpConfirmation, EcpConsoleTail, EcpControlBody, EcpControlRoom,
-    EcpEventsPage, EcpIntervention, EcpInterventionDraft, EcpOperationReport, EcpAcknowledgeBody,
+    EcpAcknowledgeBody, EcpActionResult, EcpAffected, EcpAffectedOperation, EcpAlert,
+    EcpAlertReactBody, EcpConfirmation, EcpConsoleTail, EcpControlBody, EcpControlRoom,
+    EcpDeviationReport, EcpEventsPage, EcpIntervention, EcpInterventionDraft, EcpIntentMap,
+    EcpOperationReport, EcpWatch, EcpWatchDeletion, EcpWatchDraft,
 };
 
 /// Ошибка ECP API с сохранённым телом ответа.
@@ -48,9 +53,12 @@ impl EcpApiError {
     }
 
     /// Анонс затрагиваемых объектов из 409 (§9.5): Target, Run, сессии, операции.
+    /// Реакции на Alert (§12.6) несут анонс во вкладке `alert` — привязки
+    /// берутся и из неё, чтобы подтверждение показывало адресатов действия.
     pub fn confirmation(&self) -> EcpConfirmation {
         let raw = self.body.get("affected").cloned().unwrap_or(Value::Null);
         let mut affected: EcpAffected = serde_json::from_value(raw.clone()).unwrap_or_default();
+        let alert_raw = self.body.get("alert").cloned().unwrap_or(Value::Null);
         // Частичный/неожиданный формат не теряем: идентификаторы берём из сырого тела.
         for (field, slot) in [
             ("run_id", &mut affected.run_id),
@@ -60,9 +68,20 @@ impl EcpApiError {
             if slot.is_empty() {
                 *slot = raw
                     .get(field)
+                    .or_else(|| alert_raw.get(field))
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
+            }
+        }
+        // Операция алерта попадает в анонс операций (§16.5 — без аргументов и вывода).
+        if let Some(operation_id) = alert_raw.get("operation_id").and_then(Value::as_str) {
+            if !operation_id.is_empty() && affected.operations.is_empty() {
+                affected.operations.push(EcpAffectedOperation {
+                    operation_id: operation_id.to_string(),
+                    run_id: affected.run_id.clone(),
+                    ..Default::default()
+                });
             }
         }
         EcpConfirmation {
@@ -397,6 +416,153 @@ impl EcpApi {
         decode(value, &["operations_report"])
     }
 
+    // -- Analytics (§5.2) ------------------------------------------------------
+
+    /// `GET /v1/desktop/execution/analytics/runs/{id}/intent-map` (§5.2).
+    pub async fn run_intent_map(&self, run_id: &str) -> Result<EcpIntentMap, EcpApiError> {
+        let value = self
+            .call(
+                "GET",
+                &format!("/v1/desktop/execution/analytics/runs/{run_id}/intent-map"),
+                None,
+            )
+            .await?;
+        decode(value, &["intent_map"])
+    }
+
+    /// `GET /v1/desktop/execution/analytics/runs/{id}/deviations` (§5.2/§12.4).
+    pub async fn run_deviations(&self, run_id: &str) -> Result<EcpDeviationReport, EcpApiError> {
+        let value = self
+            .call(
+                "GET",
+                &format!("/v1/desktop/execution/analytics/runs/{run_id}/deviations"),
+                None,
+            )
+            .await?;
+        decode(value, &["deviations_report"])
+    }
+
+    // -- Alerts (§12) ---------------------------------------------------------
+
+    /// `GET /v1/desktop/alerts?...` — карточки алертов с фильтрами (§15.3).
+    pub async fn list_alerts(&self, query: &[(&str, &str)]) -> Result<Vec<EcpAlert>, EcpApiError> {
+        let value = self
+            .call("GET", &with_query("/v1/desktop/alerts", query), None)
+            .await?;
+        match value.get("alerts") {
+            Some(inner) if inner.is_array() => decode(value, &["alerts"]),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// `GET /v1/desktop/alerts/{id}` — карточка с обоснованием (§12.4).
+    pub async fn get_alert(&self, alert_id: &str) -> Result<EcpAlert, EcpApiError> {
+        let value = self
+            .call("GET", &format!("/v1/desktop/alerts/{alert_id}"), None)
+            .await?;
+        decode(value, &["alert"])
+    }
+
+    /// `POST /v1/desktop/alerts/{id}/acknowledge|resolve` — переход статуса.
+    /// Повтор идемпотентен (§15.5); закрытый алерт — 409 `already_closed`.
+    pub async fn alert_transition(
+        &self,
+        alert_id: &str,
+        action: &str,
+        reason: &str,
+    ) -> Result<EcpAlert, EcpApiError> {
+        let payload = serde_json::json!({ "reason": reason });
+        let value = self
+            .call(
+                "POST",
+                &format!("/v1/desktop/alerts/{alert_id}/{action}"),
+                Some(&payload),
+            )
+            .await?;
+        decode(value, &["alert"])
+    }
+
+    /// `POST /v1/desktop/alerts/{id}/react` — реакция на алерт (§12.6).
+    /// Деструктивные реакции без `confirm` возвращают 409
+    /// `confirmation_required` КАК ДАННЫЕ (§16.3) — реакция НЕ применена.
+    pub async fn react_alert(
+        &self,
+        alert_id: &str,
+        body: &EcpAlertReactBody,
+    ) -> Result<EcpActionResult, EcpApiError> {
+        let payload = serde_json::to_value(body).unwrap_or(Value::Null);
+        match self
+            .call(
+                "POST",
+                &format!("/v1/desktop/alerts/{alert_id}/react"),
+                Some(&payload),
+            )
+            .await
+        {
+            Ok(value) => decode(value, &[]),
+            Err(error) if error.is_confirmation_required() => Ok(EcpActionResult {
+                confirmation: Some(error.confirmation()),
+                alert: serde_json::from_value(
+                    error.body.get("alert").cloned().unwrap_or(Value::Null),
+                )
+                .ok(),
+                ..Default::default()
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
+    // -- Watch (§13) -----------------------------------------------------------
+
+    /// `GET /v1/desktop/watches` — подписки пользователя (self-scope §13.1).
+    pub async fn list_watches(&self) -> Result<Vec<EcpWatch>, EcpApiError> {
+        let value = self.call("GET", "/v1/desktop/watches", None).await?;
+        match value.get("watches") {
+            Some(inner) if inner.is_array() => decode(value, &["watches"]),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// `POST /v1/desktop/watches` — создание подписки (§13.2). Сервер принимает
+    /// и обёртку `{"watch": {...}}`, и плоское тело; 422 — validation_failed.
+    pub async fn create_watch(&self, draft: &EcpWatchDraft) -> Result<EcpWatch, EcpApiError> {
+        let payload = serde_json::json!({
+            "watch": serde_json::to_value(draft).unwrap_or(Value::Null)
+        });
+        let value = self
+            .call("POST", "/v1/desktop/watches", Some(&payload))
+            .await?;
+        decode(value, &["watch"])
+    }
+
+    /// `PATCH /v1/desktop/watches/{id}` — частичное обновление (§13.2):
+    /// `None` — поле не меняется, `clear_expires_at` снимает срок действия.
+    pub async fn update_watch(
+        &self,
+        watch_id: &str,
+        draft: &EcpWatchDraft,
+    ) -> Result<EcpWatch, EcpApiError> {
+        let payload = serde_json::json!({
+            "watch": serde_json::to_value(draft).unwrap_or(Value::Null)
+        });
+        let value = self
+            .call(
+                "PATCH",
+                &format!("/v1/desktop/watches/{watch_id}"),
+                Some(&payload),
+            )
+            .await?;
+        decode(value, &["watch"])
+    }
+
+    /// `DELETE /v1/desktop/watches/{id}` — удаление подписки (§13.2).
+    pub async fn delete_watch(&self, watch_id: &str) -> Result<EcpWatchDeletion, EcpApiError> {
+        let value = self
+            .call("DELETE", &format!("/v1/desktop/watches/{watch_id}"), None)
+            .await?;
+        decode(value, &[])
+    }
+
     // -- Terminal Output (§5.5) --------------------------------------------
 
     /// `GET /v1/agent/console/{operationID}?project=` — снапшот вывода операции.
@@ -470,6 +636,37 @@ mod tests {
         assert_eq!(confirmation.affected.sessions, 2);
         assert_eq!(confirmation.affected.operations.len(), 1);
         assert_eq!(confirmation.affected.operations[0].tool_id, "shell.exec");
+    }
+
+    #[test]
+    fn alert_confirmation_uses_alert_bindings() {
+        // 409 реакций на Alert (§12.6) несёт анонс во вкладке `alert` — без `affected`.
+        let error = EcpApiError {
+            status: 409,
+            code: "confirmation_required".into(),
+            message: "confirmation required: reaction pause_run stops running work".into(),
+            body: serde_json::json!({
+                "error": "confirmation required: reaction pause_run stops running work",
+                "code": "confirmation_required",
+                "action": "pause_run",
+                "alert": {
+                    "id": "alert-1",
+                    "run_id": "run-1",
+                    "target_id": "ws-n1",
+                    "operation_id": "op-9",
+                    "severity": "critical",
+                    "title": "Опасная операция",
+                    "basis": "confirmed"
+                }
+            }),
+            offline: false,
+        };
+        assert!(error.is_confirmation_required());
+        let confirmation = error.confirmation();
+        assert_eq!(confirmation.affected.run_id, "run-1");
+        assert_eq!(confirmation.affected.target_id, "ws-n1");
+        assert_eq!(confirmation.affected.operations.len(), 1);
+        assert_eq!(confirmation.affected.operations[0].operation_id, "op-9");
     }
 
     #[test]

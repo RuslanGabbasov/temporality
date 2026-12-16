@@ -37,7 +37,7 @@ import {
 import type { AgentRunDetail, DesktopMandate } from "../../api/types";
 import { getDesktopClient } from "../../api/client";
 import { useAsync, useReloadOnEvents } from "../../app/useAsync";
-import { Badge, Button, Modal, Select, Spinner } from "../../design";
+import { Badge, Button, Modal, Select, Spinner, Tabs } from "../../design";
 import { useLocale, type MessageKey } from "../../i18n";
 import { requestDialogJump } from "../agents/navigation";
 import {
@@ -60,6 +60,8 @@ import { useEcpAction } from "../controlRoom/useEcpAction";
 import { requestTargetMonitor } from "../execution/navigation";
 import { listMandates } from "../execution/targetsApi";
 import { limitsSummary } from "../execution/targetsModel";
+import { RunAlertsPanel } from "../alerts/RunAlertsPanel";
+import { RunAnalyticsView } from "../analytics/RunAnalyticsView";
 
 import { InterventionPanel } from "./InterventionPanel";
 import { TerminalOutput } from "./TerminalOutput";
@@ -131,11 +133,15 @@ export interface LiveExecutionViewProps {
   onBack?: () => void;
 }
 
+/** Вкладки Live View: обзор §10–§11 и аналитика §5.2 (Intent Map). */
+export type LiveViewTab = "overview" | "analytics";
+
 export function LiveExecutionView({ runId, focusInstruction = false, onBack }: LiveExecutionViewProps) {
   const { t, locale } = useLocale();
   const action = useEcpAction();
   const [version, setVersion] = useState(0);
   const [family, setFamily] = useState<EcpEventFamily | "all">("all");
+  const [view, setView] = useState<LiveViewTab>("overview");
   const [selectedOperation, setSelectedOperation] = useState<string | null>(null);
   const [lastApplication, setLastApplication] = useState<EcpActionResult["application"] | null>(null);
   const [restrictTarget, setRestrictTarget] = useState<DesktopMandate | null>(null);
@@ -396,6 +402,17 @@ export function LiveExecutionView({ runId, focusInstruction = false, onBack }: L
         </div>
       </header>
 
+      {/* Вкладки §5.2: обзор (§10–§11) и аналитика (Intent Map). */}
+      <Tabs
+        tabs={[
+          { id: "overview", label: t("ecp.live.tab.overview") },
+          { id: "analytics", label: t("ecp.live.tab.analytics") },
+        ]}
+        active={view}
+        onChange={(id) => setView(id as LiveViewTab)}
+        ariaLabel={t("ecp.live.tabs")}
+      />
+
       {action.status !== null && <p className="ecp-status">{action.status}</p>}
       {action.error !== null && <p className="ecp-status ecp-status--error">{action.error}</p>}
       {dataState.error !== undefined && (
@@ -403,6 +420,10 @@ export function LiveExecutionView({ runId, focusInstruction = false, onBack }: L
       )}
       {dataState.loading && data === undefined && <Spinner label={t("ecp.loading")} />}
 
+      {view === "analytics" ? (
+        <RunAnalyticsView runId={runId} />
+      ) : (
+        <>
       <dl className="ecp-live__meta">
         <Field label={t("ecp.field.run")}>
           <code>{runId}</code>
@@ -675,6 +696,9 @@ export function LiveExecutionView({ runId, focusInstruction = false, onBack }: L
         )}
       </section>
 
+      {/* Alerts Run (§12): алерты рана рядом с Intervention Panel. */}
+      <RunAlertsPanel runId={runId} targetName={targetId !== "" ? targetId : undefined} />
+
       {/* I. Intervention Panel (§11) */}
       <InterventionPanel
         runId={runId}
@@ -723,6 +747,9 @@ export function LiveExecutionView({ runId, focusInstruction = false, onBack }: L
         />
         {restrictError !== null && <p className="ecp-status ecp-status--error">{restrictError}</p>}
       </Modal>
+
+        </>
+      )}
 
       {action.dialog}
     </div>

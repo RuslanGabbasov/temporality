@@ -107,4 +107,18 @@ describe("LiveExecutionView (§10)", () => {
     expect(html).toContain("События не зафиксированы");
     expect(html).toContain("Связанные мандаты не найдены");
   });
+
+  it("вкладки §5.2 и блок «Алерты рана» §12 рядом с Intervention Panel", () => {
+    setLocale("ru");
+    const html = renderToString(createElement(LiveExecutionView, { runId: "run-42" }));
+    // Вкладки: обзор (§10–§11) и аналитика (Intent Map §5.2).
+    expect(html).toContain("Обзор");
+    expect(html).toContain("Аналитика");
+    // §12: алерты рана — фильтр run_id, рядом с панелью вмешательств.
+    expect(html).toContain("Алерты рана");
+    const alertsAt = html.indexOf("Алерты рана");
+    const panelAt = html.indexOf("Сообщение будет доставлено только в Run");
+    expect(alertsAt).toBeGreaterThan(-1);
+    expect(panelAt).toBeGreaterThan(alertsAt);
+  });
 });
