@@ -11,6 +11,7 @@ export type RouteId =
   | "waiting"
   | "artifacts"
   | "cockpit"
+  | "execution"
   | "settings";
 
 export interface RouteDef {
@@ -36,5 +37,7 @@ export const ROUTES: RouteDef[] = [
   // агентов, а не подраздел Agent Workspace.
   { id: "artifacts", titleKey: "nav.artifacts", kind: "main", shortcut: "⌘7" },
   { id: "cockpit", titleKey: "nav.cockpit", kind: "secondary" },
+  // Среды исполнения (§13.2): реестр сред и управление доступностью (§3.5).
+  { id: "execution", titleKey: "nav.executionEnvs", kind: "secondary" },
   { id: "settings", titleKey: "nav.settings", kind: "secondary" },
 ];

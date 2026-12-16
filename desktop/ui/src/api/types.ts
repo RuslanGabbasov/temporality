@@ -563,6 +563,114 @@ export interface Mandate {
   revoked: boolean;
 }
 
+// --- Unified Execution Environment (§2–3, §13) ------------------------------
+
+/** Типы Execution Target (§2.1). */
+export type ExecutionTargetType = "native" | "workstation" | "server" | "vm" | "container";
+
+/** Уровни доверия среды (§2.1): влияют на политику согласования операций. */
+export type TargetTrustLevel = "trusted" | "standard" | "untrusted";
+
+/** Производное состояние доступности среды (§3.3) — не состояние авторизации. */
+export type TargetConnectionState = "online" | "offline" | "unavailable" | "disabled" | "revoked";
+
+/** Виды рабочих областей среды (§2.2). */
+export type ExecutionWorkspaceKind = "repository" | "directory" | "project" | "native";
+
+/** Строка реестра сред исполнения (`GET /v1/desktop/execution-targets`). */
+export interface ExecutionTarget {
+  id: string;
+  owner_id: string;
+  name: string;
+  type: ExecutionTargetType;
+  adapter: string;
+  trust_level: TargetTrustLevel;
+  org_unit_id?: string;
+  enabled: boolean;
+  capabilities: string[];
+  node_id?: string;
+  registered_at: string;
+  updated_at: string;
+  revoked_at?: string;
+  connection_state: TargetConnectionState;
+  workspaces_count: number;
+}
+
+/** Рабочая область внутри среды (§2.2). Путь не расширяет доступ за Mandate. */
+export interface ExecutionWorkspace {
+  id: string;
+  target_id: string;
+  owner_id: string;
+  name: string;
+  kind: ExecutionWorkspaceKind;
+  root_path: string;
+  project_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Карточка среды (§3.4): рабочие области, активные сессии, последняя активность. */
+export interface ExecutionTargetDetail {
+  target: ExecutionTarget;
+  workspaces: ExecutionWorkspace[];
+  active_sessions: number;
+  last_seen_at?: string;
+}
+
+/** Команда регистрации среды (§3.1). Секреты не передаются (§3.4). */
+export interface CreateExecutionTargetCommand {
+  name: string;
+  type: ExecutionTargetType;
+  adapter?: string;
+  trust_level?: TargetTrustLevel;
+  org_unit_id?: string;
+  node_id?: string;
+  capabilities?: string[];
+  /** Параметры подключения адаптера (ssh: host, port, user, credential_ref, host_key_fingerprint). */
+  settings?: Record<string, unknown>;
+}
+
+/** Изменение среды (§3.5): availability paused|enabled — тот же флаг, что enabled. */
+export interface UpdateExecutionTargetCommand {
+  target_id: string;
+  name?: string;
+  trust_level?: TargetTrustLevel;
+  enabled?: boolean;
+  availability?: "paused" | "enabled";
+}
+
+/** Команда регистрации рабочей области (§2.2). */
+export interface CreateExecutionWorkspaceCommand {
+  target_id: string;
+  name: string;
+  kind: ExecutionWorkspaceKind;
+  root_path?: string;
+  project_id?: string;
+}
+
+/** Область действия мандата в проекции desktop API (§2.3). */
+export interface MandateScopeRef {
+  kind: string;
+  agent_id?: AgentId;
+  task_id?: TaskId;
+  saga_id?: string;
+  workspace_id?: WorkspaceId;
+  node_id?: ExecutionNodeId;
+}
+
+/** Действительный мандат пользователя (`GET /v1/desktop/mandates`, §6). */
+export interface DesktopMandate {
+  id: MandateId;
+  scope: MandateScopeRef;
+  scope_kind?: string;
+  scope_id?: string;
+  limits: Record<string, unknown>;
+  issued_by: string;
+  parent_id?: MandateId;
+  expires_at?: string;
+  revoked: boolean;
+}
+
 export type RiskLevel = "R0" | "R1" | "R2" | "R3" | "R4";
 
 export type SupervisionStage =

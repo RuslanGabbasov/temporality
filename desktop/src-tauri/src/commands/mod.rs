@@ -13,5 +13,6 @@ pub mod inbox;
 pub mod notifications;
 pub mod server;
 pub mod settings;
+pub mod targets;
 pub mod tasks;
 pub mod teamos;

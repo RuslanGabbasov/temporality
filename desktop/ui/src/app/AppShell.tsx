@@ -26,6 +26,7 @@ import { ArtifactsScreen } from "../features/artifacts";
 import { WaitingForMeScreen } from "../features/hitl";
 
 import { CockpitScreen } from "../features/cockpit";
+import { ExecutionEnvsScreen } from "../features/execution";
 import { SettingsScreen } from "../features/settings";
 
 interface ShellCounts {
@@ -178,6 +179,8 @@ export function AppShell() {
         return <WaitingForMeScreen />;
       case "cockpit":
         return <CockpitScreen />;
+      case "execution":
+        return <ExecutionEnvsScreen />;
       case "settings":
         return <SettingsScreen />;
     }

@@ -1,0 +1,199 @@
+/**
+ * Smoke-тесты экрана «Среды исполнения» (§13.2): карточка среды (§3.4),
+ * рабочие области и активные мандаты (§13.4), управление доступностью (§3.5),
+ * форма регистрации без секретов (§3.4). Рендер в строки — по образцу
+ * features/hitl/HitlRequestCard.test.tsx.
+ */
+
+import { beforeEach, describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+
+import type { DesktopMandate, ExecutionTarget, ExecutionTargetDetail } from "../../api/types";
+import { setLocale } from "../../i18n";
+import { ExecutionEnvsScreen } from "./index";
+import { TargetCard } from "./TargetCard";
+import { TargetCreateFields } from "./TargetCreateForm";
+import { TargetDetailView } from "./TargetDetailView";
+import { emptySshDraft, type TargetCreateDraft } from "./targetsModel";
+
+function target(overrides: Partial<ExecutionTarget> = {}): ExecutionTarget {
+  return {
+    id: "ws-n1",
+    owner_id: "u1",
+    name: "MacBook Pro",
+    type: "workstation",
+    adapter: "connector",
+    trust_level: "standard",
+    enabled: true,
+    capabilities: ["shell.exec", "fs.read"],
+    node_id: "node-1",
+    registered_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-02T09:00:00Z",
+    connection_state: "online",
+    workspaces_count: 1,
+    ...overrides,
+  };
+}
+
+function detail(overrides: Partial<ExecutionTargetDetail> = {}): ExecutionTargetDetail {
+  return {
+    target: target(),
+    workspaces: [
+      {
+        id: "exws-1",
+        target_id: "ws-n1",
+        owner_id: "u1",
+        name: "Temporality",
+        kind: "repository",
+        root_path: "/home/user/Projects/temporality",
+        created_at: "2026-12-01T10:05:00Z",
+        updated_at: "2026-12-01T10:05:00Z",
+      },
+    ],
+    active_sessions: 2,
+    last_seen_at: "2026-12-16T08:30:00Z",
+    ...overrides,
+  };
+}
+
+const mandates: DesktopMandate[] = [
+  {
+    id: "mand-1",
+    scope: { kind: "node", node_id: "node-1" },
+    limits: { allowed_tools: ["shell.exec"] },
+    issued_by: "u1",
+    expires_at: "2026-12-17T00:00:00Z",
+    revoked: false,
+  },
+  {
+    id: "mand-2",
+    scope: { kind: "task", task_id: "task-9" },
+    limits: {},
+    issued_by: "u1",
+    revoked: false,
+  },
+];
+
+function detailView(d: ExecutionTargetDetail = detail(), list: DesktopMandate[] = mandates): string {
+  return renderToString(
+    createElement(TargetDetailView, {
+      detail: d,
+      mandates: list,
+      onBack: () => {},
+      onRename: () => {},
+      onToggleAvailability: () => {},
+      onRevokeTarget: () => {},
+      onAddWorkspace: () => {},
+      onDeleteWorkspace: () => {},
+      onRevokeMandate: () => {},
+    }),
+  );
+}
+
+beforeEach(() => {
+  setLocale("ru");
+});
+
+describe("TargetCard", () => {
+  it("показывает имя, тип, доверие, состояние и действия", () => {
+    const html = renderToString(
+      createElement(TargetCard, {
+        target: target(),
+        onOpen: () => {},
+        onToggleAvailability: () => {},
+        onRevoke: () => {},
+      }),
+    );
+    expect(html).toContain("MacBook Pro");
+    expect(html).toContain("Рабочая станция");
+    expect(html).toContain("Доступна");
+    expect(html).toContain("Приостановить");
+    expect(html).toContain("Отозвать");
+    expect(html).toContain("Открыть");
+  });
+
+  it("отозванная среда не даёт действий паузы и отзыва", () => {
+    const html = renderToString(
+      createElement(TargetCard, {
+        target: target({ revoked_at: "2026-12-10T10:00:00Z", connection_state: "revoked" }),
+        onOpen: () => {},
+        onToggleAvailability: () => {},
+        onRevoke: () => {},
+      }),
+    );
+    expect(html).toContain("Отозвана");
+    expect(html).not.toContain("Приостановить");
+    expect(html).toContain("Открыть");
+  });
+});
+
+describe("TargetDetailView (§3.4)", () => {
+  it("карточка среды: имя, подключение, сессии, возможности, рабочие области", () => {
+    const html = detailView();
+    expect(html).toContain("MacBook Pro");
+    expect(html).toContain("connector");
+    expect(html).toContain("node-1");
+    expect(html).toContain("shell.exec");
+    expect(html).toContain("Temporality");
+    expect(html).toContain("/home/user/Projects/temporality");
+    expect(html).toContain("Репозиторий");
+    expect(html).toContain("Активные сессии");
+  });
+
+  it("активные мандаты (§13.4): таблица, связь с средой, отзыв одним действием", () => {
+    const html = detailView();
+    expect(html).toContain("Активные мандаты");
+    expect(html).toContain("эта среда");
+    expect(html).toContain("mand-1");
+    expect(html).toContain("Истекает");
+    expect(html).toContain("Отозвать");
+  });
+
+  it("отозванная среда показывает уведомление и скрывает действия (§3.5)", () => {
+    const html = detailView(
+      detail({ target: target({ revoked_at: "2026-12-10T10:00:00Z", connection_state: "revoked" }) }),
+      [],
+    );
+    expect(html).toContain("Регистрация отозвана");
+    expect(html).toContain("Активных мандатов нет");
+    expect(html).not.toContain("Приостановить");
+  });
+});
+
+describe("TargetCreateFields (§3.1, §3.4)", () => {
+  const draft: TargetCreateDraft = {
+    name: "build-01",
+    type: "server",
+    adapter: "ssh",
+    trust: "standard",
+    ssh: emptySshDraft,
+  };
+
+  it("ssh-адаптер показывает параметры подключения без секретов", () => {
+    const html = renderToString(
+      createElement(TargetCreateFields, { draft, onChange: () => {} }),
+    );
+    expect(html).toContain("Параметры подключения SSH");
+    expect(html).toContain("Отпечаток ключа хоста");
+    expect(html).toContain("Секреты не вводятся и не отображаются");
+    expect(html).not.toContain('type="password"');
+  });
+
+  it("не-ssh адаптер скрывает ssh-параметры", () => {
+    const html = renderToString(
+      createElement(TargetCreateFields, { draft: { ...draft, adapter: "connector" }, onChange: () => {} }),
+    );
+    expect(html).not.toContain("Параметры подключения SSH");
+    expect(html).toContain("build-01");
+  });
+});
+
+describe("ExecutionEnvsScreen", () => {
+  it("первый рендер: заголовок раздела и загрузка реестра", () => {
+    const html = renderToString(createElement(ExecutionEnvsScreen));
+    expect(html).toContain("Среды исполнения");
+    expect(html).toContain("Загрузка реестра");
+    expect(html).toContain("Добавить среду");
+  });
+});

@@ -38,6 +38,7 @@ import {
   shouldNotify,
 } from "./settingsReducer";
 import { LocalEnvironment } from "./LocalEnvironment";
+import { MyWorkstation } from "./MyWorkstation";
 import "./settings.css";
 
 const DEFAULT_SERVER_URL = "http://localhost:8090";
@@ -426,6 +427,10 @@ export function SettingsScreen() {
             label={t("settings.launchAtLogin")}
             hint={t("settings.launchHint")}
           />
+        </Card>
+
+        <Card title={t("settings.workstationCard")} subtitle={t("settings.workstationCardSub")}>
+          <MyWorkstation />
         </Card>
 
         <Card title={t("settings.localEnvironment")} subtitle={t("settings.localEnvironmentSub")}>

@@ -1,0 +1,186 @@
+/* «Среды исполнения» (§13.2): реестр, карточка среды, мандаты. Только токены design/. */
+
+.execenv-screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 960px;
+}
+
+.execenv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-3);
+}
+
+.execenv-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.execenv-card-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-accent);
+}
+
+.execenv-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.execenv-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.execenv-actions--bar {
+  margin-top: var(--space-3);
+}
+
+.execenv-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+
+.execenv-meta-item,
+.execenv-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.execenv-meta-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.execenv-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.execenv-rename {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.execenv-rename > :first-child {
+  flex: 1;
+}
+
+.execenv-section h3 {
+  font-size: var(--text-lg);
+  margin: var(--space-3) 0 var(--space-2);
+}
+
+.execenv-muted {
+  color: var(--color-text-muted);
+}
+
+.execenv-notice {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-danger-border, var(--color-border));
+  border-radius: var(--radius-md);
+  color: var(--color-danger, inherit);
+  margin-bottom: var(--space-3);
+}
+
+.execenv-status {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  margin-bottom: var(--space-3);
+}
+
+.execenv-error {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-danger-border, var(--color-border));
+  border-radius: var(--radius-md);
+  color: var(--color-danger, inherit);
+}
+
+.execenv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.execenv-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.execenv-list-icon {
+  display: inline-flex;
+  color: var(--color-text-muted);
+}
+
+.execenv-list-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.execenv-ws-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-2);
+  align-items: end;
+  margin-top: var(--space-3);
+}
+
+.execenv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.execenv-table th,
+.execenv-table td {
+  text-align: left;
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
+}
+
+.execenv-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.execenv-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+
+.execenv-fieldset legend {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}

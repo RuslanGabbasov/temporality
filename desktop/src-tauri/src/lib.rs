@@ -99,6 +99,16 @@ pub fn run() {
             commands::execution::list_execution_sessions,
             commands::execution::execute_tool_request,
             commands::execution::cancel_tool_request,
+            // среды исполнения (§3, §13): реестр, доступность, мандаты
+            commands::targets::list_execution_targets,
+            commands::targets::get_execution_target,
+            commands::targets::create_execution_target,
+            commands::targets::update_execution_target,
+            commands::targets::revoke_execution_target,
+            commands::targets::create_execution_workspace,
+            commands::targets::delete_execution_workspace,
+            commands::targets::list_execution_mandates,
+            commands::targets::revoke_execution_mandate,
             // notifications (S6)
             commands::notifications::list_notifications,
             commands::notifications::get_notification_settings,

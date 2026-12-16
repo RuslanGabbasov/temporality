@@ -123,6 +123,140 @@ pub struct ServerAuthStatus {
 }
 
 // ---------------------------------------------------------------------------
+// Unified Execution Environment (§2–3 ТЗ): реестр сред и мандаты
+// ---------------------------------------------------------------------------
+
+/// Строка реестра сред исполнения (`GET /v1/desktop/execution-targets`, §3.1).
+/// Секреты и чувствительные параметры подключения сервер не отдаёт (§3.4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecutionTargetRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    /// native | workstation | server | vm | container (§2.1).
+    #[serde(rename = "type")]
+    pub target_type: String,
+    pub adapter: String,
+    pub trust_level: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org_unit_id: Option<String>,
+    pub enabled: bool,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub registered_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<DateTime<Utc>>,
+    /// Производное состояние доступности (§3.3): online | unavailable |
+    /// disabled | revoked. Состояние доступности не является авторизацией.
+    pub connection_state: String,
+    pub workspaces_count: u32,
+}
+
+/// Рабочая область среды исполнения (§2.2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecutionWorkspaceRow {
+    pub id: String,
+    pub target_id: String,
+    pub owner_id: String,
+    pub name: String,
+    /// repository | directory | project | native.
+    pub kind: String,
+    #[serde(default)]
+    pub root_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Карточка среды (§3.4): рабочие области, активные сессии, последняя активность.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecutionTargetDetail {
+    pub target: ExecutionTargetRow,
+    #[serde(default)]
+    pub workspaces: Vec<ExecutionWorkspaceRow>,
+    #[serde(default)]
+    pub active_sessions: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+/// Действительный мандат пользователя (`GET /v1/desktop/mandates`, §6).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DesktopMandateRow {
+    pub id: String,
+    /// Область действия формы протокола ({kind, agent_id?, task_id?, ...}).
+    #[serde(default)]
+    pub scope: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_id: Option<String>,
+    #[serde(default)]
+    pub limits: Value,
+    pub issued_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+/// Команда регистрации среды (`POST /v1/desktop/execution-targets`, §3.1).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateExecutionTargetCommand {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub target_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org_unit_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<String>>,
+    /// Параметры подключения адаптера (ssh: host, port, user, credential_ref,
+    /// host_key_fingerprint). Секреты не передаются и не хранятся (§3.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Value>,
+}
+
+/// Команда изменения среды (`PATCH /v1/desktop/execution-targets/{id}`, §3.5):
+/// availability `paused`/`enabled` — тот же флаг, что и enabled.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateExecutionTargetCommand {
+    pub target_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<String>,
+}
+
+/// Команда регистрации рабочей области (`POST .../workspaces`, §2.2).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateExecutionWorkspaceCommand {
+    pub target_id: String,
+    pub name: String,
+    /// repository | directory | project | native.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
 // Клиент
 // ---------------------------------------------------------------------------
 
@@ -1307,6 +1441,99 @@ impl ServerApiClient {
         .await
     }
 
+    // -- Среды исполнения (§3): реестр, рабочие области, мандаты --------------
+
+    /// `GET /v1/desktop/execution-targets` — реестр сред пользователя (§3.1).
+    pub async fn list_execution_targets(&self) -> Result<Vec<ExecutionTargetRow>, ServerApiError> {
+        self.list_retry("/v1/desktop/execution-targets", &["targets"]).await
+    }
+
+    /// `GET /v1/desktop/execution-targets/{id}` — карточка среды (§3.4).
+    pub async fn get_execution_target(&self, target_id: &str) -> Result<ExecutionTargetDetail, ServerApiError> {
+        self.entity_retry(&format!("/v1/desktop/execution-targets/{target_id}"), &[])
+            .await
+    }
+
+    /// `POST /v1/desktop/execution-targets` — регистрация среды (§3.1).
+    pub async fn create_execution_target(
+        &self,
+        cmd: &CreateExecutionTargetCommand,
+    ) -> Result<ExecutionTargetRow, ServerApiError> {
+        let body = to_value(cmd)?;
+        self.entity("POST", "/v1/desktop/execution-targets", Some(&body), &["target"])
+            .await
+    }
+
+    /// `PATCH /v1/desktop/execution-targets/{id}` — имя, доверие, доступность (§3.5).
+    pub async fn update_execution_target(
+        &self,
+        cmd: &UpdateExecutionTargetCommand,
+    ) -> Result<ExecutionTargetRow, ServerApiError> {
+        let body = to_value(cmd)?;
+        self.entity(
+            "PATCH",
+            &format!("/v1/desktop/execution-targets/{}", cmd.target_id),
+            Some(&body),
+            &["target"],
+        )
+        .await
+    }
+
+    /// `DELETE /v1/desktop/execution-targets/{id}` — отзыв регистрации (§3.5).
+    /// Идемпотентно: повторный отзыв возвращает ту же строку реестра.
+    pub async fn revoke_execution_target(&self, target_id: &str) -> Result<ExecutionTargetRow, ServerApiError> {
+        self.entity(
+            "DELETE",
+            &format!("/v1/desktop/execution-targets/{target_id}"),
+            None,
+            &["target"],
+        )
+        .await
+    }
+
+    /// `POST /v1/desktop/execution-targets/{id}/workspaces` — рабочая область (§2.2).
+    pub async fn create_execution_workspace(
+        &self,
+        cmd: &CreateExecutionWorkspaceCommand,
+    ) -> Result<ExecutionWorkspaceRow, ServerApiError> {
+        let body = to_value(cmd)?;
+        self.entity(
+            "POST",
+            &format!("/v1/desktop/execution-targets/{}/workspaces", cmd.target_id),
+            Some(&body),
+            &["workspace"],
+        )
+        .await
+    }
+
+    /// `DELETE /v1/desktop/execution-workspaces/{id}` — удаление рабочей области.
+    pub async fn delete_execution_workspace(&self, workspace_id: &str) -> Result<ExecutionWorkspaceRow, ServerApiError> {
+        self.entity(
+            "DELETE",
+            &format!("/v1/desktop/execution-workspaces/{workspace_id}"),
+            None,
+            &["workspace"],
+        )
+        .await
+    }
+
+    /// `GET /v1/desktop/mandates` — действительные мандаты пользователя (§6).
+    pub async fn list_execution_mandates(&self) -> Result<Vec<DesktopMandateRow>, ServerApiError> {
+        self.list_retry("/v1/desktop/mandates", &["mandates"]).await
+    }
+
+    /// `POST /v1/desktop/mandates/{id}/revoke` — отзыв мандата одним действием (§13.4).
+    pub async fn revoke_execution_mandate(&self, mandate_id: &str) -> Result<DesktopMandateRow, ServerApiError> {
+        let body = serde_json::json!({});
+        self.entity(
+            "POST",
+            &format!("/v1/desktop/mandates/{mandate_id}/revoke"),
+            Some(&body),
+            &["mandate"],
+        )
+        .await
+    }
+
     // -- WS: потоковый вывод исполнения ----------------------------------------
 
     /// WS `GET /v1/desktop/execution`: рукопожатие `hello` → `hello_ack`, затем
@@ -1497,6 +1724,41 @@ fn route_mutation(operation: &str, payload: &Value) -> Option<(String, String)> 
         "tool_requests.cancel" => Some((
             "POST".into(),
             format!("/v1/desktop/tool-requests/{}/cancel", id("request_id")?),
+        )),
+        "targets.update" | "update_execution_target" => Some((
+            "PATCH".into(),
+            format!(
+                "/v1/desktop/execution-targets/{}",
+                id("target_id").or_else(|| id("targetId")).or_else(|| id("id"))?
+            ),
+        )),
+        "targets.revoke" | "revoke_execution_target" => Some((
+            "DELETE".into(),
+            format!(
+                "/v1/desktop/execution-targets/{}",
+                id("target_id").or_else(|| id("targetId")).or_else(|| id("id"))?
+            ),
+        )),
+        "targets.workspaces.create" | "create_execution_workspace" => Some((
+            "POST".into(),
+            format!(
+                "/v1/desktop/execution-targets/{}/workspaces",
+                id("target_id").or_else(|| id("targetId"))?
+            ),
+        )),
+        "targets.workspaces.delete" | "delete_execution_workspace" => Some((
+            "DELETE".into(),
+            format!(
+                "/v1/desktop/execution-workspaces/{}",
+                id("workspace_id").or_else(|| id("workspaceId")).or_else(|| id("id"))?
+            ),
+        )),
+        "mandates.revoke" | "revoke_execution_mandate" => Some((
+            "POST".into(),
+            format!(
+                "/v1/desktop/mandates/{}/revoke",
+                id("mandate_id").or_else(|| id("mandateId"))?
+            ),
         )),
         _ => None,
     }
@@ -1913,6 +2175,27 @@ mod tests {
         assert_eq!(
             route_mutation("delete_artifact", &json!({"id": "a2"})),
             Some(("DELETE".into(), "/v1/desktop/artifacts/a2".into()))
+        );
+        // Среды исполнения (§3): доступность, отзыв, рабочие области, мандаты.
+        assert_eq!(
+            route_mutation("targets.update", &json!({"target_id": "t1", "availability": "paused"})),
+            Some(("PATCH".into(), "/v1/desktop/execution-targets/t1".into()))
+        );
+        assert_eq!(
+            route_mutation("targets.revoke", &json!({"targetId": "t1"})),
+            Some(("DELETE".into(), "/v1/desktop/execution-targets/t1".into()))
+        );
+        assert_eq!(
+            route_mutation("targets.workspaces.create", &json!({"target_id": "t1", "name": "repo"})),
+            Some(("POST".into(), "/v1/desktop/execution-targets/t1/workspaces".into()))
+        );
+        assert_eq!(
+            route_mutation("targets.workspaces.delete", &json!({"workspace_id": "w1"})),
+            Some(("DELETE".into(), "/v1/desktop/execution-workspaces/w1".into()))
+        );
+        assert_eq!(
+            route_mutation("mandates.revoke", &json!({"mandate_id": "m1"})),
+            Some(("POST".into(), "/v1/desktop/mandates/m1/revoke".into()))
         );
         assert_eq!(route_mutation("unknown.op", &payload), None);
     }

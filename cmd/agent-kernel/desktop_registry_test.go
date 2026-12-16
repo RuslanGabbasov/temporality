@@ -512,6 +512,33 @@ func TestDesktopExecutionTargetForeignOwnerHidden(t *testing.T) {
 	require.Equal(t, "Сервер", desktopRegistryDecodeCard(t, body).Target.Name)
 }
 
+func TestDesktopWorkspaceSettingsWithoutSecrets(t *testing.T) {
+	store := newDesktopTestStore()
+	server := newDesktopRegistryTestServer(t, store)
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets",
+		`{"name":"Ферма","type":"server"}`)
+	require.Equal(t, 201, status, body)
+	target := desktopRegistryDecodeTarget(t, body)
+
+	// Настройки SSH живут в рабочей области (§4.3): host/user/credential_ref/
+	// пиннинг — без секретов; значения — только в Credential Broker (§9).
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/workspaces",
+		`{"name":"Стенд","kind":"directory","root_path":"/srv/app","settings":{"host":"srv.local","port":22,"user":"deploy","credential_ref":"ssh-prod","host_key_fingerprint":"SHA256:abc"}}`)
+	require.Equal(t, 201, status, body)
+	work := desktopRegistryDecodeWorkspace(t, body)
+	stored, err := store.GetExecutionWorkspace(context.Background(), work.ID)
+	require.NoError(t, err)
+	require.Equal(t, "srv.local", stored.Settings["host"])
+	require.Equal(t, "ssh-prod", stored.Settings["credential_ref"])
+
+	// Секрет в настройках отклоняется: значение не должно храниться открыто.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/workspaces",
+		`{"name":"Плохой","kind":"directory","settings":{"password":"hunter2"}}`)
+	require.Equal(t, 422, status, body)
+	require.Contains(t, body, "secret_in_settings")
+}
+
 func TestDesktopExecutionTargetWorkspaces(t *testing.T) {
 	store := newDesktopTestStore()
 	server := newDesktopRegistryTestServer(t, store)

@@ -60,3 +60,18 @@
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
+
+/* Мой компьютер (§13.1): тумблер доступности и состояние Connector. */
+.settings-workstation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-workstation-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+}

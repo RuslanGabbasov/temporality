@@ -19,7 +19,7 @@ const RU_TITLES: Record<string, string> = {
   waiting: "Ждут меня",
   artifacts: "Артефакты",
   cockpit: "Дашборд",
-  execution: "Исполнение",
+  execution: "Среды исполнения",
   settings: "Настройки",
 };
 
@@ -32,7 +32,7 @@ const EN_TITLES: Record<string, string> = {
   waiting: "Waiting for Me",
   artifacts: "Artifacts",
   cockpit: "Dashboard",
-  execution: "Execution",
+  execution: "Execution Envs",
   settings: "Settings",
 };
 
