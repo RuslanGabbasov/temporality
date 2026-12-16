@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -266,6 +267,18 @@ func workstationExecutionTarget(node desktopExecutionNode) workspace.ExecutionTa
 	}
 }
 
+// emitTargetEvent — событие жизненного цикла среды (§4.4) в поток ECP:
+// registered/online/offline/degraded/disabled/revoked фиксируются по факту
+// изменения реестра (§2.5 — наблюдение не выдумывает переходы).
+func (d *desktopAPI) emitTargetEvent(ctx context.Context, eventType string, target workspace.ExecutionTarget, payload map[string]any) {
+	emitExecutionEvent(ctx, d.events, execstream.TargetEvent(eventType, time.Now().UTC(), execstream.TargetContext{
+		TargetID: target.ID,
+		Adapter:  target.Adapter,
+		Actor:    execstream.Actor{Type: "user", ID: target.OwnerID},
+		User:     target.OwnerID,
+	}, payload))
+}
+
 // syncWorkstationTarget перерегистрирует workstation-цель при (пере)регистрации
 // узла: имя/возможности обновляются, отзыв снимается, среда включается —
 // семантика повторной регистрации узла (desktopExecNodeRow). Отсутствие
@@ -278,6 +291,14 @@ func (d *desktopAPI) syncWorkstationTarget(ctx context.Context, node desktopExec
 	target := workstationExecutionTarget(node)
 	if err := store.UpsertExecutionTarget(ctx, &target); err != nil {
 		d.log.Warn("desktop: workstation target sync failed", "node", node.ID, "err", err)
+		return
+	}
+	// Регистрация машины = среда зарегистрирована и онлайн (§4.4).
+	d.emitTargetEvent(ctx, execstream.TypeTargetRegistered, target, map[string]any{"node_id": node.ID})
+	d.emitTargetEvent(ctx, execstream.TypeTargetOnline, target, map[string]any{"node_id": node.ID})
+	if status := strings.TrimSpace(node.SecurityStatus); status != "" && status != "ok" {
+		d.emitTargetEvent(ctx, execstream.TypeTargetDegraded, target,
+			map[string]any{"node_id": node.ID, "security_status": status})
 	}
 }
 
@@ -288,10 +309,26 @@ func (d *desktopAPI) revokeWorkstationTarget(ctx context.Context, nodeID string)
 	if !ok {
 		return
 	}
-	if err := store.RevokeExecutionTarget(ctx, workstationTargetID(nodeID)); err != nil &&
+	targetID := workstationTargetID(nodeID)
+	target, err := store.GetExecutionTarget(ctx, targetID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return
+	}
+	if err != nil {
+		d.log.Warn("desktop: workstation target revoke failed", "node", nodeID, "err", err)
+		return
+	}
+	if target.Revoked() {
+		return // повторный отзыв идемпотентен — событий без перехода нет
+	}
+	if err := store.RevokeExecutionTarget(ctx, targetID); err != nil &&
 		!errors.Is(err, workspace.ErrNotFound) {
 		d.log.Warn("desktop: workstation target revoke failed", "node", nodeID, "err", err)
+		return
 	}
+	// Отзыв узла: машина отключена и регистрация отозвана (§4.4).
+	d.emitTargetEvent(ctx, execstream.TypeTargetOffline, target, map[string]any{"reason": "node_revoked"})
+	d.emitTargetEvent(ctx, execstream.TypeTargetRevoked, target, map[string]any{"reason": "node_revoked"})
 }
 
 // ---------------------------------------------------------------------------
@@ -430,6 +467,8 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			map[string]any{"name": target.Name, "type": target.Type, "trust_level": target.TrustLevel}); err != nil {
 			d.log.Warn("desktop: target audit failed", "target", target.ID, "err", err)
 		}
+		d.emitTargetEvent(req.Context(), execstream.TypeTargetRegistered, target,
+			map[string]any{"name": target.Name, "type": target.Type, "trust_level": target.TrustLevel})
 		view, _, err := d.desktopTargetView(req.Context(), store, target)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
@@ -582,6 +621,15 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			map[string]any{"name": update.Name, "enabled": update.Enabled, "trust_level": update.TrustLevel}); err != nil {
 			d.log.Warn("desktop: target audit failed", "target", target.ID, "err", err)
 		}
+		// Переход доступности — событие потока (§4.4): приостановка → disabled,
+		// включение → online; правка имени/доверия переходом не является.
+		if update.Enabled != target.Enabled {
+			if update.Enabled {
+				d.emitTargetEvent(req.Context(), execstream.TypeTargetOnline, target, map[string]any{"reason": "enabled"})
+			} else {
+				d.emitTargetEvent(req.Context(), execstream.TypeTargetDisabled, target, map[string]any{"reason": "paused"})
+			}
+		}
 		updated, err := store.GetExecutionTarget(req.Context(), target.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
@@ -629,6 +677,7 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 				"execution_target", target.ID, nil); err != nil {
 				d.log.Warn("desktop: target audit failed", "target", target.ID, "err", err)
 			}
+			d.emitTargetEvent(req.Context(), execstream.TypeTargetRevoked, target, map[string]any{"reason": "revoked_by_user"})
 		}
 		revoked, err := store.GetExecutionTarget(req.Context(), target.ID)
 		if err != nil {

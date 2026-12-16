@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -161,6 +162,26 @@ func (x *desktopLocalExec) runLocal(
 	if workingDirectory != nil {
 		workingDir = *workingDirectory
 	}
+	// Единая история операции (§4.5): запрос → авторизация → …; operation_id
+	// совпадает с мостом tool request (operation_id ?: request_id), чтобы
+	// события запуска/результата склеивались с этой цепочкой (§4.6).
+	opID := requestID
+	if operationID != "" {
+		opID = operationID
+	}
+	opCtx := execstream.OperationContext{
+		OperationID: opID,
+		Name:        executionOperationForTool(toolID, args),
+		RunID:       runID,
+		TargetID:    workstationTargetID(node.ID),
+		Actor:       execstream.Actor{Type: "agent", ID: "conversation"},
+		User:        node.Owner,
+	}
+	opDetail := map[string]any{"node_id": node.ID, "tool_id": toolID}
+	if projectID != "" {
+		opDetail["project"] = projectID
+	}
+	emitExecutionEvent(ctx, nil, execstream.OperationRequested(now, opCtx, opDetail))
 	// Unified Execution Dispatcher (§8.2): операция авторизуется мандатом до
 	// создания запроса — обходных путей мимо контура нет (§20.10). Отказ
 	// возвращается текстом: модель видит причину (§19.4).
@@ -173,8 +194,16 @@ func (x *desktopLocalExec) runLocal(
 		Path:      workingDir,
 	})
 	if err != nil {
+		emitExecutionEvent(ctx, nil, execstream.OperationDenied(now, opCtx, err.Error(), opDetail))
 		return "", err
 	}
+	opCtx.MandateID = auth.MandateID
+	opDetail["mandate_id"] = auth.MandateID
+	opDetail["outcome"] = auth.Verdict.Outcome
+	if auth.Implicit {
+		opDetail["implicit"] = true
+	}
+	emitExecutionEvent(ctx, nil, execstream.OperationAuthorized(now, opCtx, opDetail))
 	payload := desktopToolRequestPayload{
 		desktopToolRequest: desktopToolRequest{
 			RequestID:          requestID,
@@ -208,6 +237,7 @@ func (x *desktopLocalExec) runLocal(
 	}
 	inserted, err := x.runtime.InsertToolRequest(ctx, row)
 	if err != nil {
+		emitExecutionEvent(ctx, nil, execstream.OperationFailed(now, opCtx, "tool request insert failed", opDetail))
 		return "", err
 	}
 	if !inserted {
@@ -216,12 +246,14 @@ func (x *desktopLocalExec) runLocal(
 		// невозможно — payload_hash привязан к точному запросу).
 		_ = row
 	}
-	return x.await(ctx, payload.RequestID, now.Add(time.Duration(timeout)*time.Second))
+	return x.await(ctx, opCtx, payload.RequestID, now.Add(time.Duration(timeout)*time.Second))
 }
 
 // await — опрос терминального статуса; отмена контекста останавливает и
-// запрос на узле (§5.3 «корректная отмена»).
-func (x *desktopLocalExec) await(ctx context.Context, requestID string, deadline time.Time) (string, error) {
+// запрос на узле (§5.3 «корректная отмена»). Терминальные события результата
+// эмитит мост tool request (handleToolRequestResult/finalizeToolRequest) —
+// здесь фиксируются только синтетические завершения самого моста.
+func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.OperationContext, requestID string, deadline time.Time) (string, error) {
 	ticker := time.NewTicker(x.poll)
 	defer ticker.Stop()
 	for {
@@ -236,12 +268,16 @@ func (x *desktopLocalExec) await(ctx context.Context, requestID string, deadline
 			finished := time.Now().UTC()
 			_, _ = x.runtime.UpdateToolRequestStatus(context.Background(), requestID,
 				desktopExecStatusCancelled, &finished, nil)
+			emitExecutionEvent(context.Background(), nil, execstream.OperationCancelled(finished, opCtx,
+				"cancelled", map[string]any{"request_id": requestID}))
 			return "", fmt.Errorf("local tool cancelled: %w", ctx.Err())
 		case <-ticker.C:
 			if time.Now().After(deadline) {
 				finished := time.Now().UTC()
 				_, _ = x.runtime.UpdateToolRequestStatus(context.Background(), requestID,
 					desktopExecStatusFailed, &finished, nil)
+				emitExecutionEvent(context.Background(), nil, execstream.OperationTimeout(finished, opCtx,
+					"timeout", map[string]any{"request_id": requestID}))
 				return "", fmt.Errorf("local tool timed out on the execution node")
 			}
 		}

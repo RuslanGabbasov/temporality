@@ -37,6 +37,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -954,6 +955,10 @@ func (d *desktopAPI) finalizeToolRequest(ctx context.Context, rec *desktopExecRe
 	}, rec.userID)
 	userID, payload, sessionID := rec.userID, rec.payload, rec.sessionID
 
+	// Терминальное событие операции (§4.5): denied — решение, не результат.
+	reason, _ := extra["reason"].(string)
+	emitExecutionEvent(ctx, d.events, execTerminalOperationEvent(status, now,
+		execToolOperationContext(payload, userID, sessionID), reason, extra))
 	switch status {
 	case desktopExecStatusCompleted:
 		d.emitToolEvent(ctx, userID, payload, sessionID, status, "execution.completed", extra)
@@ -1109,6 +1114,13 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 		if payload.ExpectedEffects == nil {
 			payload.ExpectedEffects = []string{}
 		}
+		// Единая история операции (§4.5): запрос → решение → запуск → результат.
+		// Дата запроса стабильна между повторными доставками — повтор того же
+		// запроса не создаёт дубликатов событий (§4.7).
+		opCtx := execToolOperationContext(payload, node.Owner, "")
+		opAt := payload.CreatedAt
+		opDetail := map[string]any{"node_id": payload.NodeID, "tool_id": payload.ToolID}
+		emitExecutionEvent(req.Context(), d.events, execstream.OperationRequested(opAt, opCtx, opDetail))
 		// Unified Execution Dispatcher (§8.2): операция авторизуется мандатом
 		// ДО создания запроса — обходных путей нет (§20.10).
 		auth, authErr := authorizeExecutionOperation(req.Context(), executionMandateStoreOf(d.store), UnifiedExecutionOperation{
@@ -1120,12 +1132,14 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 			Path:      payload.WorkingDir,
 		})
 		if authErr != nil {
+			emitExecutionEvent(req.Context(), d.events, execstream.OperationDenied(opAt, opCtx, authErr.Error(), opDetail))
 			writeError(w, http.StatusForbidden, &desktopAPIError{
 				Code: "mandate_denied", Message: authErr.Error(),
 			})
 			return
 		}
 		payload.MandateID = auth.MandateID
+		opCtx.MandateID = auth.MandateID
 		if auth.Implicit {
 			if err := d.store.RecordAccessAudit(req.Context(), actorID, "mandate.implicit_issued", "mandate",
 				auth.MandateID, map[string]any{"run_id": payload.RunID, "operation": executionOperationForTool(payload.ToolID, payload.Arguments)}); err != nil {
@@ -1183,6 +1197,15 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 		view := rec.view()
 		userID, sessionID := rec.userID, rec.sessionID
 
+		// Авторизация фиксируется только на свежей вставке: идемпотентная
+		// повторная доставка возвращается раньше и событий не создаёт.
+		opCtx.SessionID = sessionID
+		opDetail["mandate_id"] = payload.MandateID
+		opDetail["outcome"] = auth.Verdict.Outcome
+		if auth.Implicit {
+			opDetail["implicit"] = true
+		}
+		emitExecutionEvent(req.Context(), d.events, execstream.OperationAuthorized(now, opCtx, opDetail))
 		d.emitToolEvent(req.Context(), userID, payload, sessionID, desktopExecStatusAuthorized, "tool.requested", nil)
 		d.emitToolEvent(req.Context(), userID, payload, sessionID, desktopExecStatusAuthorized, "tool.authorized", nil)
 		if err := d.store.RecordAccessAudit(req.Context(), actorID, "tool_request.created", "tool_request",
@@ -1338,6 +1361,8 @@ func (d *desktopAPI) handleToolRequestResult(gate *controlplane.Gate) http.Handl
 			d.emitToolEvent(req.Context(), userID, payload, sessionID, result.Status, "execution.failed", extra)
 			d.emitToolEvent(req.Context(), userID, payload, sessionID, result.Status, "tool.failed", extra)
 		}
+		emitExecutionEvent(req.Context(), d.events, execTerminalOperationEvent(result.Status,
+			time.Now().UTC(), execToolOperationContext(payload, userID, sessionID), "result", extra))
 		if err := d.store.RecordAccessAudit(req.Context(), actorID, "tool_request.result", "tool_request",
 			id, map[string]any{"status": result.Status}); err != nil {
 			d.log.Warn("desktop: tool result audit failed", "request", id, "err", err)
@@ -1375,6 +1400,8 @@ func (d *desktopAPI) handleToolRequestCancel(gate *controlplane.Gate) http.Handl
 			return
 		}
 
+		emitExecutionEvent(req.Context(), d.events, execstream.OperationCancelRequested(time.Now().UTC(),
+			execToolOperationContext(rec.payload, rec.userID, rec.sessionID), "cancelled_by_operator", nil))
 		d.finalizeToolRequest(req.Context(), rec, desktopExecStatusCancelled, map[string]any{"reason": "cancelled_by_operator"})
 		if err := d.store.RecordAccessAudit(req.Context(), actorID, "tool_request.cancelled", "tool_request", id, nil); err != nil {
 			d.log.Warn("desktop: tool cancel audit failed", "request", id, "err", err)
@@ -1484,6 +1511,9 @@ func (d *desktopAPI) handleToolRequestStream(gate *controlplane.Gate) http.Handl
 		case "started":
 			d.emitToolEvent(req.Context(), userID, payload, sessionID, status, "tool.started", nil)
 			d.emitToolEvent(req.Context(), userID, payload, sessionID, status, "execution.started", nil)
+			// Фактический запуск операции (§4.5 п.4): один раз на переход в running.
+			emitExecutionEvent(req.Context(), d.events, execstream.OperationStarted(time.Now().UTC(),
+				execToolOperationContext(payload, userID, sessionID), nil))
 		case "status":
 			d.emitToolEvent(req.Context(), userID, payload, sessionID, status, "execution.status",
 				map[string]any{"status": in.Chunk})

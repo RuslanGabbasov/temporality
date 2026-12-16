@@ -847,7 +847,9 @@ func (s *desktopEventSession) closeTokenSubs() {
 // desktopTopicTypes — наборы подписки (protocol::events Subscription):
 // personal: task.*; calendar: calendar.*; workspaces: project.*, saga.*,
 // supervisor.*; agents: agent.*, run.*, tool.*, model.*, turn.*; hitl: human.*,
-// approval.*, hitl.*; execution: execution.* + tool.started/completed/failed.
+// approval.*, hitl.*; execution: execution.*, tool.started/completed/failed и
+// семейства Execution Event Stream (§4.4): operation.*, target.*, session.*,
+// mandate.*.
 // turn.* в «agents»: жизненный цикл ходов диалога несёт context.run ключа
 // живого потока токенов (token_stream) и нужен UI для старта/конца стрима.
 var desktopTopicTypes = map[string][]string{
@@ -856,7 +858,8 @@ var desktopTopicTypes = map[string][]string{
 	"workspaces": {"project.", "saga.", "supervisor."},
 	"agents":     {"agent.", "run.", "tool.", "model.", "turn."},
 	"hitl":       {"human.", "approval.", "hitl."},
-	"execution":  {"execution.", "tool.started", "tool.completed", "tool.failed"},
+	"execution": {"execution.", "tool.started", "tool.completed", "tool.failed",
+		"operation.", "target.", "session.", "mandate."},
 }
 
 // desktopTopicFilters собирает фильтры типов по темам. nil — без фильтра

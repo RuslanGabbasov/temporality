@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -29,6 +30,20 @@ type executionAuthorizer struct {
 }
 
 func (e executionAuthorizer) AuthorizeExecution(ctx context.Context, op agent.ExecutionOp) (string, error) {
+	// Единая история операции (§4.5): запрос → решение → (факт запуска и
+	// результат фиксируются исполнителем). Операции без явного operation_id
+	// получают производный идентификатор (конструкция детерминирована).
+	at := time.Now().UTC()
+	opCtx := execstream.OperationContext{
+		Name:        op.Operation,
+		RunID:       op.RunID,
+		TargetID:    op.TargetID,
+		WorkspaceID: op.WorkspaceID,
+		Actor:       execstream.Actor{Type: "agent", ID: op.AgentID},
+		User:        op.Actor,
+	}
+	detail := map[string]any{"path": op.Path}
+	emitExecutionEvent(ctx, nil, execstream.OperationRequested(at, opCtx, detail))
 	auth, err := authorizeExecutionOperation(ctx, e.store, UnifiedExecutionOperation{
 		UserID:      op.Actor,
 		RunID:       op.RunID,
@@ -39,8 +54,16 @@ func (e executionAuthorizer) AuthorizeExecution(ctx context.Context, op agent.Ex
 		Path:        op.Path,
 	})
 	if err != nil {
+		emitExecutionEvent(ctx, nil, execstream.OperationDenied(at, opCtx, err.Error(), detail))
 		return "", err
 	}
+	opCtx.MandateID = auth.MandateID
+	detail["mandate_id"] = auth.MandateID
+	detail["outcome"] = auth.Verdict.Outcome
+	if auth.Implicit {
+		detail["implicit"] = true
+	}
+	emitExecutionEvent(ctx, nil, execstream.OperationAuthorized(at, opCtx, detail))
 	return auth.MandateID, nil
 }
 
@@ -51,6 +74,13 @@ type executionMandateStore interface {
 	CreateMandate(ctx context.Context, m *workspace.Mandate) error
 	GetMandate(ctx context.Context, id string) (workspace.Mandate, error)
 	ListMandates(ctx context.Context, userID string, activeOnly bool) ([]workspace.Mandate, error)
+}
+
+// executionRunController — поверхность контроля Run (ECP §7.1–7.4,
+// workspace/intervention.go): значение != "" — новые операции запрещены.
+// Тип-ассерция: фейки без этой поверхности продолжают работать как раньше.
+type executionRunController interface {
+	InterventionRunControlState(ctx context.Context, runID string) (string, error)
 }
 
 // UnifiedExecutionOperation — контекст операции для проверки полномочий (§8.2).
@@ -110,9 +140,11 @@ func implicitMandateID(runID string) string {
 }
 
 // authorizeExecutionOperation — авторизация операции через единый контур (§8.2):
-//  1. явный мандат Run (наиболее специфичный: с привязкой к Target) — используется;
-//  2. если явных мандатов Run нет — выдаётся implicit-зонтик над тиром инструментов;
-//  3. CheckMandate проверяет действительность, привязки, операцию и пути.
+//  1. контроль Run (ECP §7.1–7.4): приостановленный/остановленный Run не получает
+//     новых операций — проверяется ДО создания запроса, без LLM (§2.2);
+//  2. явный мандат Run (наиболее специфичный: с привязкой к Target) — используется;
+//  3. если явных мандатов Run нет — выдаётся implicit-зонтик над тиром инструментов;
+//  4. CheckMandate проверяет действительность, привязки, операцию и пути.
 //
 // Fail-closed: при наличии явных мандатов Run, не покрывающих Target/Workspace,
 // операция отклоняется (implicit не подменяет пользовательские ограничения).
@@ -122,6 +154,18 @@ func authorizeExecutionOperation(
 	store executionMandateStore,
 	op UnifiedExecutionOperation,
 ) (ExecutionAuthorization, error) {
+	if controller, ok := store.(executionRunController); ok && op.RunID != "" {
+		state, ctrlErr := controller.InterventionRunControlState(ctx, op.RunID)
+		if ctrlErr != nil {
+			// Fail-closed (§17.5): состояние контроля неизвестно — не запускаем.
+			return ExecutionAuthorization{Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny, Reason: "run control state unavailable"}},
+				fmt.Errorf("run control check failed: %w", ctrlErr)
+		}
+		if state != "" {
+			return ExecutionAuthorization{Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny, Reason: "run is " + state + " by an execution intervention"}},
+				fmt.Errorf("access denied: run %s is %s by an execution intervention", op.RunID, state)
+		}
+	}
 	if store == nil {
 		return ExecutionAuthorization{
 			Verdict: workspace.MandateVerdict{Outcome: workspace.MandateAllow, Reason: "no mandate store (legacy)"},
@@ -250,5 +294,5 @@ func ensureImplicitMandate(
 // execution_remote.go. Вызывается путями отзыва мандата (HTTP-отзыв и HITL
 // revoke_permission); для мандатов без сессий вызов пуст.
 func notifyExecutionMandateRevoked(ctx context.Context, mandateID string) {
-	executionSessionRegistry.closeByMandate(ctx, mandateID)
+	executionSessionRegistry.closeByMandate(ctx, mandateID, "mandate_revoked")
 }

@@ -93,6 +93,30 @@ func MandateTransitionAllowed(from, to string) bool {
 // Revoked — мандат отозван явно.
 func (m Mandate) Revoked() bool { return m.RevokedAt != nil }
 
+// MandateLifecycleHook — опциональный наблюдатель жизненного цикла мандатов
+// (docs/execution-control-plane.md §4.4): вызывается после ФАКТИЧЕСКОГО
+// изменения (create/transition/revoke/narrow) с актуальной строкой мандата,
+// исходным и целевым статусом. from "" — создание или переход без знания
+// предыдущего статуса; to "restricted" — сужение лимитов. Наблюдение не
+// управляет: отсутствие или сбой наблюдателя не влияет на операцию мандата
+// (§2.3 «разделение наблюдения и управления»).
+var MandateLifecycleHook func(ctx context.Context, m Mandate, from, to string, at time.Time)
+
+// notifyMandateLifecycle доставляет событие перехода наблюдателю: строка
+// мандата дочитывается для корреляции, ошибки чтения и паника хука гасятся.
+func notifyMandateLifecycle(ctx context.Context, s *Store, id, from, to string, at time.Time) {
+	hook := MandateLifecycleHook
+	if hook == nil {
+		return
+	}
+	m, err := s.GetMandate(ctx, id)
+	if err != nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	hook(ctx, m, from, to, at)
+}
+
 // ActiveAt — мандат действителен: не отозван и не истёк
 // (protocol::Mandate::is_active).
 func (m Mandate) ActiveAt(now time.Time) bool {
@@ -144,7 +168,7 @@ func (s *Store) CreateMandate(ctx context.Context, m *Mandate) error {
 	if m.ExpiresAt != nil {
 		expiresAt = *m.ExpiresAt
 	}
-	_, err = s.pool.Exec(ctx,
+	tag, err := s.pool.Exec(ctx,
 		`INSERT INTO desktop_mandate
 		   (id, user_id, scope_kind, scope_id, limits, issued_by, parent_id, subject,
 		    run_id, target_id, workspace_id, status, expires_at, created_at)
@@ -152,6 +176,11 @@ func (s *Store) CreateMandate(ctx context.Context, m *Mandate) error {
 		 ON CONFLICT (id) DO NOTHING`,
 		m.ID, m.UserID, m.ScopeKind, m.ScopeID, limits, m.IssuedBy, m.ParentID, m.Subject,
 		m.RunID, m.TargetID, m.WorkspaceID, m.Status, expiresAt)
+	if err == nil && tag.RowsAffected() > 0 {
+		// Создание — событие жизненного цикла (§4.4): повтор не создаёт второй
+		// записи и не порождает второго события.
+		notifyMandateLifecycle(ctx, s, m.ID, "", m.Status, time.Now().UTC())
+	}
 	return err
 }
 
@@ -203,8 +232,10 @@ func (s *Store) RevokeMandate(ctx context.Context, id string, at time.Time) (boo
 		// Отзыв прекращает и связанные операции (§6.4 п.6): открытые
 		// tool-запросы мандата завершаются вместе с ним.
 		if _, err := s.CancelToolRequestsByMandate(ctx, id, at); err != nil {
+			notifyMandateLifecycle(ctx, s, id, "", MandateStatusRevoked, at)
 			return true, err
 		}
+		notifyMandateLifecycle(ctx, s, id, "", MandateStatusRevoked, at)
 		return true, nil
 	}
 	var exists bool
@@ -234,6 +265,8 @@ func (s *Store) NarrowMandate(ctx context.Context, id string, limits map[string]
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	// Сужение лимитов — ограничение мандата (§7.6): событие mandate.restricted.
+	notifyMandateLifecycle(ctx, s, id, "", "restricted", time.Now().UTC())
 	return nil
 }
 
@@ -492,9 +525,11 @@ func (s *Store) TransitionMandate(ctx context.Context, id, to string, at time.Ti
 		// Истечение закрывает доступ: завершаем открытые операции мандата
 		// (§6.4 п.5–6: истечение срока закрывает доступ, отзыв — операции).
 		if _, err := s.CancelToolRequestsByMandate(ctx, id, at); err != nil {
+			notifyMandateLifecycle(ctx, s, id, current.Status, to, at)
 			return true, err
 		}
 	}
+	notifyMandateLifecycle(ctx, s, id, current.Status, to, at)
 	return true, nil
 }
 

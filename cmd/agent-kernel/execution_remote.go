@@ -39,6 +39,7 @@ import (
 
 	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/kernel/agent/execadapter"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -101,6 +102,8 @@ type executionSession struct {
 	Adapter     execadapter.Adapter
 	OpenedAt    time.Time
 	LastActive  time.Time
+	// LastHeartbeat — троттлинг событий session.heartbeat (§4.4).
+	LastHeartbeat time.Time
 
 	// tunnelsMu — отдельный замок поверх замка менеджера: список туннелей
 	// меняет и закрывает только Session (§11.2).
@@ -154,7 +157,7 @@ func (m *executionSessionManager) open(key executionSessionKey, workspaceID stri
 		return current, current
 	}
 	sess = &executionSession{
-		ID:          "ses-" + desktopExecSafeID(key.targetID+"-"+key.mandateID),
+		ID:          executionSessionID(key),
 		TargetID:    key.targetID,
 		WorkspaceID: workspaceID,
 		MandateID:   key.mandateID,
@@ -164,6 +167,12 @@ func (m *executionSessionManager) open(key executionSessionKey, workspaceID stri
 	}
 	m.sessions[key] = sess
 	return sess, nil
+}
+
+// executionSessionID — стабильный id сессии по ключу (target, mandate):
+// повторное открытие той же пары даёт тот же id (корреляция событий, §4.6).
+func executionSessionID(key executionSessionKey) string {
+	return "ses-" + desktopExecSafeID(key.targetID+"-"+key.mandateID)
 }
 
 func (m *executionSessionManager) get(key executionSessionKey) *executionSession {
@@ -209,8 +218,15 @@ func (m *executionSessionManager) attachTunnel(key executionSessionKey, tunnel *
 }
 
 // closeByMandate закрывает все сессии мандата (§6.4 п.6: отзыв прекращает и
-// связанные операции). Возвращает число закрытых сессий.
-func (m *executionSessionManager) closeByMandate(ctx context.Context, mandateID string) int {
+// связанные операции). reason — причина разрыва для события session.* (§4.4);
+// явное закрытие пользователем даёт session.closed, принудительный разрыв по
+// мандату — session.disconnected. Без причины — очистка (session.closed).
+// Возвращает число закрытых сессий.
+func (m *executionSessionManager) closeByMandate(ctx context.Context, mandateID string, reason ...string) int {
+	closeReason := "closed"
+	if len(reason) > 0 && reason[0] != "" {
+		closeReason = reason[0]
+	}
 	m.mu.Lock()
 	var keys []executionSessionKey
 	for key := range m.sessions {
@@ -221,17 +237,66 @@ func (m *executionSessionManager) closeByMandate(ctx context.Context, mandateID 
 	m.mu.Unlock()
 	closed := 0
 	for _, key := range keys {
-		if m.closeKey(ctx, key) != nil {
+		if sess := m.closeKey(ctx, key); sess != nil {
+			emitExecutionSessionClosed(ctx, sess, closeReason)
 			closed++
 		}
 	}
 	return closed
 }
 
+// executionSessionHeartbeatEvery — троттлинг session.heartbeat (§4.4): сессия
+// живёт долго, а её активность видна по operation.*; heartbeat — редкий маркер
+// «сессия жива после простоя», а не спам на каждую операцию.
+const executionSessionHeartbeatEvery = 10 * time.Minute
+
+// heartbeatDue — пора ли публиковать heartbeat сессии: не чаще чем раз в
+// executionSessionHeartbeatEvery (учёт под замком менеджера).
+func (m *executionSessionManager) heartbeatDue(key executionSessionKey, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess, ok := m.sessions[key]
+	if !ok {
+		return false
+	}
+	if !sess.LastHeartbeat.IsZero() && now.Sub(sess.LastHeartbeat) < executionSessionHeartbeatEvery {
+		return false
+	}
+	sess.LastHeartbeat = now
+	return true
+}
+
 func (m *executionSessionManager) count() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.sessions)
+}
+
+// executionSessionRef — корреляция сессии для событий потока (§4.2).
+func executionSessionRef(sess *executionSession) execstream.SessionContext {
+	return execstream.SessionContext{
+		SessionID:   sess.ID,
+		TargetID:    sess.TargetID,
+		WorkspaceID: sess.WorkspaceID,
+		MandateID:   sess.MandateID,
+		Adapter:     execstream.AdapterSSH,
+		Actor:       execstream.Actor{Type: "system", ID: "session_manager"},
+	}
+}
+
+// emitExecutionSessionClosed фиксирует разрыв сессии (§4.4): явное закрытие —
+// session.closed, принудительный разрыв (мандат отозван/истёк/приостановлен) —
+// session.disconnected.
+func emitExecutionSessionClosed(ctx context.Context, sess *executionSession, reason string) {
+	if sess == nil {
+		return
+	}
+	eventType := execstream.TypeSessionClosed
+	if strings.HasPrefix(reason, "mandate_") {
+		eventType = execstream.TypeSessionDisconnected
+	}
+	emitExecutionEvent(ctx, nil, execstream.SessionEvent(eventType, time.Now().UTC(),
+		executionSessionRef(sess), map[string]any{"reason": reason}))
 }
 
 // ---------------------------------------------------------------------------
@@ -1095,11 +1160,12 @@ func (x *executionRemote) sessionClose(ctx context.Context, call agent.RemoteToo
 	closed := 0
 	if form.TargetID != "" {
 		key := executionSessionKey{targetID: form.TargetID, mandateID: form.TargetHandle}
-		if x.sessions.closeKey(ctx, key) != nil {
+		if sess := x.sessions.closeKey(ctx, key); sess != nil {
+			emitExecutionSessionClosed(ctx, sess, "closed_by_user")
 			closed++
 		}
 	} else {
-		closed = x.sessions.closeByMandate(ctx, form.TargetHandle)
+		closed = x.sessions.closeByMandate(ctx, form.TargetHandle, "closed_by_user")
 	}
 	x.audit(ctx, call.UserID, "execution.session.closed", "mandate", form.TargetHandle, map[string]any{"closed": closed})
 	return fmt.Sprintf("closed: %d", closed), nil
@@ -1209,7 +1275,7 @@ func (x *executionRemote) closeSessionsIfMandateInactive(ctx context.Context, ha
 			}
 		}
 	}
-	if closed := x.sessions.closeByMandate(ctx, handle); closed > 0 {
+	if closed := x.sessions.closeByMandate(ctx, handle, "mandate_inactive"); closed > 0 {
 		x.audit(ctx, mandate.UserID, "execution.session.closed", "mandate", handle, map[string]any{"reason": "mandate_inactive", "closed": closed})
 	}
 }
@@ -1239,18 +1305,57 @@ func (x *executionRemote) runOperation(ctx context.Context, call agent.RemoteToo
 	if err != nil {
 		return "", err
 	}
+	// История операции (§4.5): запрос → авторизация → запуск → результат.
+	// workstation-операции журналирует мост локального исполнения (runLocal),
+	// поэтому здесь фиксируются запрос/авторизация SSH-пути, а отказ — всегда:
+	// ниже по потоку его никто не увидит.
+	opCtx := x.executionOperationContext(call, form, target, op)
+	if isSSHTarget(target) {
+		emitExecutionEvent(ctx, nil, execstream.OperationRequested(x.now(), opCtx, nil))
+	}
 	mandateID, err := x.authorizeTargetOperation(ctx, call, form, target, op)
 	if err != nil {
+		emitExecutionEvent(ctx, nil, execstream.OperationDenied(x.now(), opCtx, err.Error(), nil))
 		return "", err
+	}
+	opCtx.MandateID = mandateID
+	if isSSHTarget(target) {
+		emitExecutionEvent(ctx, nil, execstream.OperationAuthorized(x.now(), opCtx,
+			map[string]any{"mandate_id": mandateID}))
 	}
 	switch {
 	case isSSHTarget(target):
-		return x.runOnSSH(ctx, call, form, target, mandateID)
+		return x.runOnSSH(ctx, call, form, target, mandateID, opCtx)
 	case isWorkstationTarget(target):
 		return x.runOnWorkstation(ctx, call, form, target, mandateID)
 	default:
 		return "", fmt.Errorf("adapter %q is not supported by this kernel (Windows Adapter is out of scope)", target.Adapter)
 	}
+}
+
+// executionOperationContext — контекст операции для событий потока (§3.6):
+// operation_id берётся из вызова или выводится детерминированно ОДИН раз на
+// операцию — все события одной операции несут один id (корреляция, §4.6).
+func (x *executionRemote) executionOperationContext(
+	call agent.RemoteToolCall,
+	form agent.ExecutionCall,
+	target workspace.ExecutionTarget,
+	op string,
+) execstream.OperationContext {
+	opCtx := execstream.OperationContext{
+		OperationID: call.OperationID,
+		Name:        op,
+		RunID:       call.RunID,
+		TargetID:    target.ID,
+		WorkspaceID: form.WorkspaceID,
+		Adapter:     target.Adapter,
+		Actor:       execstream.Actor{Type: "agent", ID: call.AgentID},
+		User:        call.UserID,
+	}
+	if opCtx.OperationID == "" {
+		opCtx.OperationID = execstream.DeriveOperationID(opCtx, x.now())
+	}
+	return opCtx
 }
 
 // executionOperationPath — рабочий путь операции для ограничений путей (§6.2).
@@ -1356,52 +1461,75 @@ func (x *executionRemote) runOnSSH(
 	form agent.ExecutionCall,
 	target workspace.ExecutionTarget,
 	mandateID string,
+	opCtx execstream.OperationContext,
 ) (string, error) {
+	denied := func(reason string) {
+		emitExecutionEvent(ctx, nil, execstream.OperationDenied(x.now(), opCtx, reason, nil))
+	}
+	failed := func(reason string) {
+		emitExecutionEvent(ctx, nil, execstream.OperationFailed(x.now(), opCtx, reason, nil))
+	}
 	if form.WorkspaceID == "" {
+		denied("workspace_id is required for ssh targets")
 		return "", errors.New("workspace_id is required for ssh targets")
 	}
 	ws, err := x.store.GetExecutionWorkspace(ctx, form.WorkspaceID)
 	if err != nil {
 		if errors.Is(err, workspace.ErrNotFound) {
+			denied("unknown execution workspace")
 			return "", fmt.Errorf("unknown execution workspace %q", form.WorkspaceID)
 		}
+		failed("workspace lookup failed")
 		return "", err
 	}
 	if ws.TargetID != target.ID {
+		denied("execution workspace belongs to another target")
 		return "", errors.New("execution workspace belongs to another target")
 	}
 	if ws.OwnerID != "" && ws.OwnerID != call.UserID {
+		denied("execution workspace belongs to another user")
 		return "", errors.New("execution workspace belongs to another user")
 	}
 	mandate, err := x.store.GetMandate(ctx, mandateID)
 	if err != nil {
+		denied("mandate is not available")
 		return "", fmt.Errorf("mandate %q is not available", mandateID)
 	}
 	if _, err := sshTargetSettingsFrom(ws); err != nil {
+		failed("bad workspace settings")
 		return "", err
 	}
 	policy := executionPolicyView(mandate, ws)
 	op, _ := agent.ExecutionToolOperation(call.ToolName)
 	// Адаптерная политика перепроверяется до любой операции (§4.5, §8.2).
 	if err := execadapter.CheckOperation(policy, op, executionOperationPath(call.ToolName, form)); err != nil {
+		denied(err.Error())
 		return "", err
 	}
 	sess, err := x.openSSHSession(ctx, call, target, ws.ID, mandateID)
 	if err != nil {
+		failed("session open failed")
 		return "", err
 	}
+	opCtx.SessionID = sess.ID
 	x.sessions.touch(executionSessionKey{targetID: target.ID, mandateID: mandateID}, x.now())
 	if call.ToolName == agent.ExecutionToolPortsForward {
+		emitExecutionEvent(ctx, nil, execstream.OperationStarted(x.now(), opCtx, nil))
 		out, err := x.openPortTunnel(ctx, call, form, sess, mandateID, policy)
 		if err != nil {
+			failed(err.Error())
 			return "", err
 		}
+		emitExecutionEvent(ctx, nil, execstream.OperationCompleted(x.now(), opCtx, nil))
 		return out + executionHandleLine(mandateID), nil
 	}
+	emitExecutionEvent(ctx, nil, execstream.OperationStarted(x.now(), opCtx, nil))
 	out, err := x.runSSHOperation(ctx, sess, call, form, policy)
 	if err != nil {
+		failed(err.Error())
 		return "", err
 	}
+	emitExecutionEvent(ctx, nil, execstream.OperationCompleted(x.now(), opCtx, nil))
 	return out + executionHandleLine(mandateID), nil
 }
 
@@ -1617,18 +1745,39 @@ func (x *executionRemote) openSSHSession(
 	if sess := x.sessions.get(key); sess != nil {
 		if err := x.sessionMandateAlive(ctx, mandateID); err != nil {
 			x.sessions.closeKey(ctx, key)
+			emitExecutionSessionClosed(ctx, sess, "mandate_inactive")
 			x.audit(ctx, call.UserID, "execution.session.closed", "session", sess.ID, map[string]any{"reason": "mandate_inactive"})
 			return nil, err
 		}
 		x.sessions.touch(key, x.now())
+		// Переиспользование сессии — повод для heartbeat: троттлированный
+		// маркер «сессия жива», а не спам на каждую операцию (§4.4).
+		if now := x.now(); x.sessions.heartbeatDue(key, now) {
+			emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionHeartbeat, now,
+				executionSessionRef(sess), nil))
+		}
 		return sess, nil
 	}
+	sessCtx := execstream.SessionContext{
+		SessionID:   executionSessionID(key),
+		TargetID:    target.ID,
+		WorkspaceID: workspaceID,
+		MandateID:   mandateID,
+		Adapter:     execstream.AdapterSSH,
+		Actor:       execstream.Actor{Type: "system", ID: "session_manager"},
+		User:        call.UserID,
+	}
+	emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionCreated, x.now(), sessCtx, nil))
 	ws, err := x.store.GetExecutionWorkspace(ctx, workspaceID)
 	if err != nil {
+		emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionFailed, x.now(), sessCtx,
+			map[string]any{"reason": "unknown_workspace"}))
 		return nil, fmt.Errorf("unknown execution workspace %q", workspaceID)
 	}
 	settings, err := sshTargetSettingsFrom(ws)
 	if err != nil {
+		emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionFailed, x.now(), sessCtx,
+			map[string]any{"reason": "bad_settings"}))
 		return nil, err
 	}
 	adapter := x.newAdapter(x.sshConfig(ws, settings))
@@ -1636,6 +1785,8 @@ func (x *executionRemote) openSSHSession(
 		// Ошибка подключения не должна нести секреты (§9.1): адаптер их уже
 		// обнуляет, здесь — только транспортная причина.
 		_ = adapter.Disconnect(ctx)
+		emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionFailed, x.now(), sessCtx,
+			map[string]any{"reason": "connect_failed", "error": err.Error()}))
 		return nil, fmt.Errorf("execution session open failed: %w", err)
 	}
 	sess, existing := x.sessions.open(key, ws.ID, adapter, x.now())
@@ -1643,6 +1794,8 @@ func (x *executionRemote) openSSHSession(
 		_ = adapter.Disconnect(ctx)
 		return existing, nil
 	}
+	emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionConnected, x.now(),
+		executionSessionRef(sess), nil))
 	return sess, nil
 }
 
