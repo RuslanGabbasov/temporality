@@ -179,25 +179,71 @@ export function activityFeedBucket(event: ActivityEvent): ActivityFeedFilter {
 }
 
 /**
- * Краткая строка события для ленты: приоритет — человекочитаемые поля
- * (activity.label, заголовки шагов плана, tool, question), затем имя типа.
- * Raw CoT не показывается (§9.5) — технические детали остаются за раскрытием
- * «сырых данных».
+ * Категория события (§5.1 «категоризация активности»): явная категория
+ * аннотации, затем привязка типа события к словарю §3.3 и префиксный
+ * фолбэк — открытый словарь §3.2 не теряет события без категории.
+ * Зеркало серверной категоризации (observation/activity/semantic.go).
  */
-export function activityEventSummary(event: ActivityEvent): string {
-  const data = event.data ?? {};
-  if (event.activity?.label) return event.activity.label;
-  const title =
-    (typeof data.title === "string" && data.title) || (typeof data.label === "string" && data.label) || "";
-  if (title !== "") return title;
-  const tool = typeof data.tool === "string" ? data.tool : "";
-  if (tool !== "") {
-    const operation = event.targets?.[0]?.operation ?? "";
-    return operation && operation !== "execute" ? `${tool} · ${operation}` : tool;
+const CATEGORY_BY_TYPE: Record<string, string> = {
+  "run.started": "execution",
+  "run.updated": "execution",
+  "run.paused": "waiting",
+  "run.resumed": "execution",
+  "run.completed": "completed",
+  "run.failed": "recovery",
+  "run.cancelled": "completed",
+  "plan.created": "planning",
+  "plan.updated": "planning",
+  "plan.step.started": "execution",
+  "plan.step.completed": "validation",
+  "plan.step.failed": "validation",
+  "plan.step.skipped": "planning",
+  "node.created": "planning",
+  "node.completed": "completed",
+  "node.failed": "recovery",
+  "tool.started": "execution",
+  "tool.completed": "execution",
+  "tool.failed": "execution",
+  "hypothesis.created": "research",
+  "finding.created": "analysis",
+  "artifact.validated": "validation",
+  "health.changed": "validation",
+  "health.anomaly_detected": "recovery",
+  "health.recovered": "validation",
+  "human.input_required": "waiting",
+  "human.approval_required": "waiting",
+  "human.intervention": "communication",
+  "budget.exceeded": "recovery",
+};
+
+const CATEGORY_BY_PREFIX: Record<string, string> = {
+  "plan.": "planning",
+  "node.": "planning",
+  "edge.": "planning",
+  "tool.": "execution",
+  "process.": "execution",
+  "resource.": "execution",
+  "artifact.": "execution",
+  "run.": "execution",
+  "network.": "communication",
+  "human.": "waiting",
+  "approval.": "waiting",
+  "hitl.": "waiting",
+  "model.": "analysis",
+  "hypothesis.": "research",
+  "finding.": "analysis",
+  "health.": "validation",
+  "budget.": "planning",
+};
+
+export function activityCategoryOf(event: ActivityEvent): string {
+  if (event.activity?.category) return event.activity.category;
+  const direct = CATEGORY_BY_TYPE[event.type];
+  if (direct) return direct;
+  for (const [prefix, category] of Object.entries(CATEGORY_BY_PREFIX)) {
+    if (event.type.startsWith(prefix)) return category;
   }
-  const question = typeof data.question === "string" ? data.question : "";
-  if (question !== "") return question;
-  return event.type;
+  return "";
 }
 
 /** Шаг Semantic Stepper (§9.4). */

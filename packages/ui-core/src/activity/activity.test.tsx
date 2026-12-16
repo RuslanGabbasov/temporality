@@ -11,13 +11,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ACTIVITY_FEED_FILTERS,
   activityCategoryLabel,
-  activityEventSummary,
   activityFeedBucket,
   activityStatusLabel,
   semanticSteps,
   type ActivityEvent,
   type ActivitySnapshot,
 } from "./model";
+import { describeActivityEvent } from "./semantic";
 import { ActivityView, type ActivityViewLabels } from "./view";
 
 // React 19 требует явной отметки тестового окружения для act(...).
@@ -87,20 +87,32 @@ describe("модель Activity UI", () => {
     expect(activityFeedBucket(event("vendor.thing.happened", {}, 6))).toBe("activity");
   });
 
-  it("сводка события — человекочитаемая, без raw CoT", () => {
+  it("описание события — человекочитаемое, без raw CoT (§5.1)", () => {
     expect(
-      activityEventSummary({
-        ...event("activity.started", {}, 1),
-        activity: { id: "a1", category: "research", label: "Изучаю авторизацию", status: "running" },
-      }),
+      describeActivityEvent(
+        {
+          ...event("activity.started", {}, 1),
+          activity: { id: "a1", category: "research", label: "Изучаю авторизацию", status: "running" },
+        },
+        "ru",
+      ),
     ).toBe("Изучаю авторизацию");
+    // Шаблон операции над целью («Читаю файл конфигурации») — Механизм A.
     expect(
-      activityEventSummary({
-        ...event("tool.completed", { tool: "local_shell" }, 2),
-        targets: [{ type: "file", id: "src/a.ts", operation: "read" }],
-      }),
-    ).toBe("local_shell · read");
-    expect(activityEventSummary(event("model.completed", { text: "рассуждение…" }, 3))).toBe("model.completed");
+      describeActivityEvent(
+        {
+          ...event("tool.completed", { tool: "local_shell" }, 2),
+          targets: [{ type: "file", id: "src/a.ts", operation: "read" }],
+        },
+        "ru",
+      ),
+    ).toBe("Читаю src/a.ts");
+    // Текст рассуждений модели не попадает в описание (§18.2).
+    expect(describeActivityEvent(event("model.completed", { text: "рассуждение…" }, 3), "ru")).toBe(
+      "Получен ответ модели",
+    );
+    // Неизвестный тип открытого словаря показывается как есть.
+    expect(describeActivityEvent(event("vendor.thing.happened", {}, 4), "ru")).toBe("vendor.thing.happened");
   });
 
   it("шаги строятся только из реального плана", () => {
@@ -201,7 +213,7 @@ describe("ActivityView", () => {
     // Лента: фильтры и события на месте.
     expect(container.querySelectorAll(".activity-feed__filter")).toHaveLength(7);
     expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(4);
-    expect(container.querySelector(".activity-feed__summary")!.textContent).toBe("Сверка гипотезы");
+    expect(container.querySelector(".activity-feed__summary")!.textContent).toBe("Этап: Сверка гипотезы");
   });
 
   it("без плана процент не показывается (§4.3)", async () => {
@@ -214,9 +226,11 @@ describe("ActivityView", () => {
       progress: { completed_steps: 0, total_steps: 0, percentage: null },
     };
     await act(async () => {
-      root!.render(<Harness snapshot={snapshot} events={[event("tool.started", { tool: "local_shell" }, 1)]} />);
+      root!.render(<Harness snapshot={snapshot} events={[]} />);
     });
     expect(container.querySelector(".activity-progress__percent")).toBeNull();
-    expect(container.querySelector(".activity-current__body--idle")).toBeTruthy();
+    // Нейтральный статус без данных (§18.2): без событий саммари не
+    // выдумывает активность.
+    expect(container.querySelector(".activity-current__body--idle")!.textContent).toBe("Нет данных об активности");
   });
 });

@@ -11,15 +11,16 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   ACTIVITY_FEED_FILTERS,
   activityCategoryLabel,
-  activityEventSummary,
   activityFeedBucket,
   activityStatusLabel,
   type ActivityEvent,
   type ActivityFeedFilter,
+  type ActivityInfo,
   type ActivitySnapshot,
   type SemanticStep,
   semanticSteps,
 } from "./model";
+import { describeActivityEvent, useActivitySummary } from "./semantic";
 
 /** Подписи платформы (§3.3: локализация фиксированных состояний — общая,
  *  служебные подписи приходят из i18n клиента). */
@@ -49,6 +50,9 @@ export interface ActivityViewProps {
   executor?: string;
   /** Длительность запуска — платформа форматирует по своим правилам. */
   duration?: string;
+  /** Текущая активность саммаризера (§5.1 Механизм C): показывается, когда
+   *  снапшот не несёт явной активности — без выдуманного прогресса. */
+  summary?: ActivityInfo;
   labels: ActivityViewLabels;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
@@ -69,6 +73,7 @@ export function ActivityView({
   title,
   executor,
   duration,
+  summary,
   labels,
   collapsed = false,
   onToggleCollapse,
@@ -79,6 +84,10 @@ export function ActivityView({
 }: ActivityViewProps) {
   const [filter, setFilter] = useState<ActivityFeedFilter>("all");
   const steps = useMemo(() => semanticSteps(events), [events]);
+  // Текущая активность без явной аннотации снапшота — саммари §5
+  // (Механизм C) с политикой §5.3: обновляется при существенном изменении
+  // деятельности, а не на каждом событии.
+  const autoSummary = useActivitySummary(events, locale);
   const visible = useMemo(
     () => (filter === "all" ? events : events.filter((event) => activityFeedBucket(event) === filter)),
     [events, filter],
@@ -123,7 +132,7 @@ export function ActivityView({
       </header>
       {!collapsed && (
         <>
-          <CurrentActivity snapshot={snapshot} locale={locale} labels={labels} />
+          <CurrentActivity snapshot={snapshot} summary={summary ?? autoSummary} locale={locale} labels={labels} />
           <ProgressIndicator snapshot={snapshot} labels={labels} />
           <SemanticStepper steps={steps} locale={locale} labels={labels} />
           <ActivityFeed
@@ -140,22 +149,29 @@ export function ActivityView({
   );
 }
 
-/** Текущая активность (§9.3): описание, категория, объект внимания, статус. */
+/** Текущая активность (§9.3): описание, категория, объект внимания, статус.
+ *  Без явной активности снапшота показывается саммари §5 (Механизм C) —
+ *  нейтрально и без выдуманного прогресса (§18.2). */
 export function CurrentActivity({
   snapshot,
+  summary,
   locale,
   labels,
 }: {
   snapshot: ActivitySnapshot;
+  summary?: ActivityInfo;
   locale: string;
   labels: ActivityViewLabels;
 }) {
-  const activity = snapshot.current_activity;
+  const activity = snapshot.current_activity ?? summary;
   const target = snapshot.active_targets[0];
+  // Нейтральное состояние (§18.2): без данных показывается статус, а не
+  // выдуманная активность.
+  const idle = activity === undefined || activity.status === "unknown";
   return (
     <div className="activity-current">
       <div className="activity-current__label">{labels.current}</div>
-      {activity ? (
+      {!idle && activity ? (
         <div className="activity-current__body">
           <span className="activity-current__category">
             {activityCategoryLabel(activity.category, locale)}
@@ -170,7 +186,7 @@ export function CurrentActivity({
         </div>
       ) : (
         <div className="activity-current__body activity-current__body--idle">
-          {activityStatusLabel(snapshot.status, locale)}
+          {activity?.label ?? activityStatusLabel(snapshot.status, locale)}
         </div>
       )}
       {target && (
@@ -305,7 +321,7 @@ export function ActivityFeed({
                 }
               >
                 <span className="activity-feed__time">{formatEventTime(event.timestamp, locale)}</span>
-                <span className="activity-feed__summary">{activityEventSummary(event)}</span>
+                <span className="activity-feed__summary">{describeActivityEvent(event, locale)}</span>
                 <span className="activity-feed__type">{event.type}</span>
               </button>
               {expanded && (

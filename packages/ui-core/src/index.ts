@@ -140,7 +140,7 @@ export {
 export {
   ACTIVITY_FEED_FILTERS,
   activityCategoryLabel,
-  activityEventSummary,
+  activityCategoryOf,
   activityFeedBucket,
   activityStatusLabel,
   semanticSteps,
@@ -154,6 +154,17 @@ export {
   type ActivityVisibility,
   type SemanticStep,
 } from "./activity/model";
+export {
+  SUMMARY_MIN_INTERVAL_MS,
+  SUMMARY_MIN_NEW_EVENTS,
+  UI_UPDATE_MIN_INTERVAL_MS,
+  describeActivityEvent,
+  isCriticalActivityEvent,
+  shouldRefreshSummary,
+  shouldUpdateUI,
+  summarizeActivity,
+  type ActivitySummary,
+} from "./activity/semantic";
 export {
   ActivityFeed,
   ActivityView,

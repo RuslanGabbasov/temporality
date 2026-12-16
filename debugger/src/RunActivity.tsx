@@ -10,6 +10,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityView,
+  UI_UPDATE_MIN_INTERVAL_MS,
+  isCriticalActivityEvent,
   type ActivityEvent,
   type ActivitySnapshot,
   type ActivityViewLabels,
@@ -21,8 +23,6 @@ import { useI18n } from './i18n'
 
 /** Потолок ленты: длинные раны не должны тащить в браузер весь журнал. */
 const EVENTS_CAP = 2000
-/** Пауза между обновлениями по кадрам стрима (кадры идут пачками). */
-const LIVE_REFRESH_MS = 1500
 /** Резервный поллинг живого рана — страховка от пропущенных кадров. */
 const LIVE_POLL_MS = 30_000
 
@@ -95,11 +95,13 @@ export default function RunActivity({
     void reload()
   }, [reload])
 
-  // Живой хвост: кадры журнального стрима будят обновление (с троттлингом —
-  // события приходят пачками), «done» обновляет сразу. journalStream сам
-  // переподключается с backoff — после восстановления связи кадры снова
-  // доходят и панель догоняет журнал (§18.3 «восстановление после потери
-  // соединения»).
+  // Живой хвост: события журнала идут без искусственного throttling
+  // (§5.3 «Event Stream»), кадры стрима будят обновление панели с
+  // политикой §5.3 «UI Updates»: обычный текст — не чаще интервала, события
+  // критической важности (ошибки, человек, терминал) — немедленно.
+  // journalStream сам переподключается с backoff — после восстановления связи
+  // кадры снова доходят и панель догоняет журнал (§18.3 «восстановление после
+  // потери соединения»).
   useEffect(() => {
     if (!live) return
     const controller = new AbortController()
@@ -114,8 +116,12 @@ export default function RunActivity({
     subscribeRunJournal(
       runId,
       (frame) => {
-        if (frame.event === 'done') schedule(0)
-        else schedule(LIVE_REFRESH_MS)
+        let type = frame.event
+        try {
+          type = (JSON.parse(frame.data) as { type?: string }).type ?? frame.event
+        } catch { /* сырой кадр — обновляем как обычный */ }
+        const critical = frame.event === 'done' || isCriticalActivityEvent({ type })
+        schedule(critical ? 0 : UI_UPDATE_MIN_INTERVAL_MS)
       },
       controller.signal,
       { tail: true },
