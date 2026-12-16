@@ -161,8 +161,9 @@ type SSHAdapter struct {
 }
 
 var (
-	_ Adapter       = (*SSHAdapter)(nil)
-	_ PortForwarder = (*SSHAdapter)(nil)
+	_ Adapter        = (*SSHAdapter)(nil)
+	_ PortForwarder  = (*SSHAdapter)(nil)
+	_ StreamExecutor = (*SSHAdapter)(nil)
 )
 
 // NewSSHAdapter создаёт SSH-адаптер. Подключение выполняется явным Connect.
@@ -312,6 +313,19 @@ func (a *SSHAdapter) ListWorkspaces(ctx context.Context) ([]WorkspaceInfo, error
 // shell-quoting, Env — через session.Setenv. Отмена ctx завершает сессию.
 // Ненулевой код выхода не является ошибкой — см. ExecResult.ExitCode.
 func (a *SSHAdapter) Exec(ctx context.Context, policy PolicyView, req ExecRequest) (ExecResult, error) {
+	return a.exec(ctx, policy, req, nil)
+}
+
+// StreamExec — Exec с потоковым выводом (§8.4): чанки уходят в sink по мере
+// появления (stdout и stderr в порядке прибытия), итоговый ExecResult разводит
+// потоки как обычно. Лимит MaxOutputBytes действует на накопленный результат —
+// sink получает живой поток целиком. Таймаут и отмена ctx завершают сессию
+// немедленно (§4.3).
+func (a *SSHAdapter) StreamExec(ctx context.Context, policy PolicyView, req ExecRequest, sink func(chunk string)) (ExecResult, error) {
+	return a.exec(ctx, policy, req, sink)
+}
+
+func (a *SSHAdapter) exec(ctx context.Context, policy PolicyView, req ExecRequest, sink func(chunk string)) (ExecResult, error) {
 	// Политика проверяется до любого обращения к соединению (§4.5).
 	if err := CheckOperation(policy, OperationExec, req.Cwd); err != nil {
 		return ExecResult{}, err
@@ -327,7 +341,11 @@ func (a *SSHAdapter) Exec(ctx context.Context, policy PolicyView, req ExecReques
 
 	limit := a.cfg.maxOutputBytes()
 	stdout, stderr := &cappedBuffer{limit: limit}, &cappedBuffer{limit: limit}
-	session.Stdout, session.Stderr = stdout, stderr
+	if sink != nil {
+		session.Stdout, session.Stderr = &streamTee{buf: stdout, sink: sink}, &streamTee{buf: stderr, sink: sink}
+	} else {
+		session.Stdout, session.Stderr = stdout, stderr
+	}
 
 	for key, value := range req.Env {
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
@@ -711,6 +729,20 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *cappedBuffer) String() string { return b.buf.String() }
+
+// streamTee — потоковый вывод (§8.4): каждый чанк уходит в sink в порядке
+// прибытия и параллельно копится в cappedBuffer с лимитом MaxOutputBytes.
+type streamTee struct {
+	buf  *cappedBuffer
+	sink func(chunk string)
+}
+
+func (t *streamTee) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		t.sink(string(p))
+	}
+	return t.buf.Write(p)
+}
 
 // sftpWriteAtomic — запись через временный файл в каталоге назначения и
 // rename: «атомарная по возможности» (§10.2). PosixRename переименует и

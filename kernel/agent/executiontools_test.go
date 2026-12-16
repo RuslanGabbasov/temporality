@@ -20,7 +20,7 @@ func TestExecutionToolDefsCoverUnifiedSurface(t *testing.T) {
 		ExecutionToolWorkspacesList, ExecutionToolWorkspacesInspect,
 		ExecutionToolMandateRequest, ExecutionToolSessionsOpen, ExecutionToolSessionsClose,
 		ExecutionToolExec, ExecutionToolFilesRead, ExecutionToolFilesWrite, ExecutionToolFilesList,
-		ExecutionToolProcessesTerm, ExecutionToolArtifactsTransfer,
+		ExecutionToolProcessesTerm, ExecutionToolArtifactsTransfer, ExecutionToolPortsForward,
 	}
 	defs := ExecutionToolDefs()
 	seen := map[string]bool{}
@@ -55,6 +55,7 @@ func TestExecutionToolOperationForUnifiedTools(t *testing.T) {
 		ExecutionToolFilesList:         ExecutionOpFilesList,
 		ExecutionToolProcessesTerm:     ExecutionOpProcessTerminate,
 		ExecutionToolArtifactsTransfer: ExecutionOpArtifactTransfer,
+		ExecutionToolPortsForward:      ExecutionOpPortsForward,
 	}
 	for name, want := range cases {
 		op, ok := ExecutionToolOperation(name)
@@ -68,7 +69,7 @@ func TestExecutionToolOperationForUnifiedTools(t *testing.T) {
 		require.False(t, ok, name)
 	}
 	require.ElementsMatch(t,
-		[]string{"shell.exec", "files.read", "files.write", "files.list", "process.terminate", "artifact.transfer"},
+		[]string{"shell.exec", "files.read", "files.write", "files.list", "process.terminate", "artifact.transfer", "ports.forward"},
 		ExecutionToolOperationNames())
 }
 
@@ -130,6 +131,42 @@ func TestParseExecutionToolCallForm(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "status", form.Action)
+
+	// §11.2: туннель — явный запрос с назначением; локальный порт опционален.
+	form, err = ParseExecutionToolCall(ExecutionToolPortsForward, map[string]any{
+		"target_handle": "mandate-req-1",
+		"target_id":     "srv-1",
+		"workspace_id":  "ws-1",
+		"remote_host":   "db.internal",
+		"remote_port":   float64(5432),
+		"local_port":    float64(15432),
+		"purpose":       "доступ к тестовой БД",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "db.internal", form.RemoteHost)
+	require.Equal(t, 5432, form.RemotePort)
+	require.Equal(t, 15432, form.LocalPort)
+	require.Equal(t, "доступ к тестовой БД", form.Purpose)
+
+	// local_port опционален: 0 — свободный порт выбирает шлюз.
+	form, err = ParseExecutionToolCall(ExecutionToolPortsForward, map[string]any{
+		"target_id": "srv-1", "remote_host": "db.internal", "remote_port": float64(5432), "purpose": "db",
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, form.LocalPort)
+
+	// network_access — явная возможность (§11.1): запрашивается вместе с мандатом.
+	form, err = ParseExecutionToolCall(ExecutionToolMandateRequest, map[string]any{
+		"target_id":      "srv-1",
+		"operations":     []any{"ports.forward"},
+		"network_access": "restricted",
+		"justification": map[string]any{
+			"goal": "туннель к тестовой БД", "why_not_builtin": "сервис в целевой сети",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "restricted", form.NetworkAccess)
+	require.Equal(t, []string{"ports.forward"}, form.Operations)
 }
 
 func TestParseExecutionToolCallRejectsBadForms(t *testing.T) {
@@ -152,7 +189,14 @@ func TestParseExecutionToolCallRejectsBadForms(t *testing.T) {
 		{ExecutionToolWorkspacesInspect, map[string]any{}},
 		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1"}},
 		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1", "operations": []any{"shell.exec"}, "justification": map[string]any{"goal": "x"}}},
-		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1", "operations": []any{"ports.forward"}, "justification": map[string]any{"goal": "x", "why_not_builtin": "y"}}},
+		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1", "operations": []any{"net.forward"}, "justification": map[string]any{"goal": "x", "why_not_builtin": "y"}}},
+		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1", "operations": []any{"ports.forward"}, "network_access": "open", "justification": map[string]any{"goal": "x", "why_not_builtin": "y"}}},
+		{ExecutionToolPortsForward, map[string]any{}},
+		{ExecutionToolPortsForward, map[string]any{"target_id": "srv-1", "remote_port": float64(5432), "purpose": "db"}},
+		{ExecutionToolPortsForward, map[string]any{"target_id": "srv-1", "remote_host": "db.internal", "purpose": "db"}},
+		{ExecutionToolPortsForward, map[string]any{"target_id": "srv-1", "remote_host": "db.internal", "remote_port": float64(0), "purpose": "db"}},
+		{ExecutionToolPortsForward, map[string]any{"target_id": "srv-1", "remote_host": "db.internal", "remote_port": float64(5432), "local_port": "soon", "purpose": "db"}},
+		{ExecutionToolPortsForward, map[string]any{"target_id": "srv-1", "remote_host": "db.internal", "remote_port": float64(5432)}},
 		{ExecutionToolMandateRequest, map[string]any{"action": "explode", "target_handle": "m"}},
 		{ExecutionToolMandateRequest, map[string]any{"action": "status"}},
 	}

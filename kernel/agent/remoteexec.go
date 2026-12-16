@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // RemoteToolCall — вызов единого инструмента исполнения (§5.2) из хода агента.
@@ -30,6 +31,9 @@ type RemoteToolCall struct {
 	WorkspaceID string
 	// OperationID — корреляция операции (события/идемпотентность).
 	OperationID string
+	// Project — пространство живого вывода (реестр консоли §8.4): чанки
+	// долгих операций адресуются парой (project, operation_id).
+	Project string
 }
 
 // RemoteExecutor — мост к внешним Execution Target. Результат — текст ответа
@@ -62,4 +66,20 @@ func RunExecutionTool(ctx context.Context, exec RemoteExecutor, call RemoteToolC
 		call.WorkspaceID = form.WorkspaceID
 	}
 	return exec.RunRemoteTool(ctx, call)
+}
+
+// IsExecutionDenial — окончательный отказ контура полномочий (§8.2): повтор
+// без нового мандата не поможет, поэтому такой исход завершает ход
+// NonRetryable, а не текстом для модели. Прочие ошибки (форма аргументов,
+// транспорт, конфигурация) возвращаются текстом — модель адаптируется.
+// Классификация по формулировке отказа: контур полномочий живёт в gateway и
+// возвращает текстовые ошибки (единый контур §8.2).
+func IsExecutionDenial(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "denied by mandate") ||
+		strings.Contains(msg, "policy denied") ||
+		strings.Contains(msg, "target_handle belongs to")
 }

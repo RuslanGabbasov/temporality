@@ -643,6 +643,14 @@ func main() {
 	// Unified Execution Environment (§8): операции встроенной среды проходят
 	// единый контур полномочий — мандат проверяется до исполнения (§20.10).
 	activities.Authorizer = executionAuthorizer{store: ws}
+	// execution.* в ранах (§5): маршрутизация по Execution Target, сессии и
+	// мандаты; живой вывод долгих операций — в консоль рана (§8.4).
+	activities.RemoteExec = newExecutionRemote(executionRemoteDeps{
+		store: ws,
+		local: desktopLocalExecutor{x: newDesktopLocalExec(ws)},
+		creds: &workspaceCredentialSource{store: ws, masterKey: executionSecretMasterKey(ws)},
+	})
+	executionAgentConsole = activities.Console
 
 	// Admin-editable channel settings (channel_transport row) overlay the
 	// KERNEL_CHANNEL__* env vars: delivery reads the database per send, so

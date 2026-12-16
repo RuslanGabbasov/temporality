@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -126,6 +127,51 @@ func TestSSHAdapterExecTimeoutAndCancel(t *testing.T) {
 	_, err = adapter.Exec(ctx, execPolicy(), ExecRequest{Command: "sleep 30"})
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestSSHAdapterStreamExecEndToEnd(t *testing.T) {
+	server := startTestSSHServer(t)
+	adapter := connectTestSSH(t, server, nil)
+
+	// Чанки идут в sink по мере появления (§8.4), итоговый результат
+	// разводит потоки как у пакетного Exec.
+	var mu sync.Mutex
+	var chunks []string
+	result, err := adapter.StreamExec(context.Background(), execPolicy(),
+		ExecRequest{Command: "for i in 1 2 3; do printf x; sleep 0.05; done"},
+		func(chunk string) {
+			mu.Lock()
+			chunks = append(chunks, chunk)
+			mu.Unlock()
+		})
+	require.NoError(t, err)
+	require.Equal(t, "xxx", result.Stdout)
+	require.Equal(t, 0, result.ExitCode)
+	mu.Lock()
+	joined := strings.Join(chunks, "")
+	count := len(chunks)
+	mu.Unlock()
+	require.Equal(t, "xxx", joined, "sink получил весь вывод без потерь")
+	require.Greater(t, count, 1, "вывод пришёл чанками, а не одним буфером")
+
+	// Отмена внешнего контекста прерывает exec немедленно (§8.4).
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		cancel()
+	}()
+	start := time.Now()
+	_, err = adapter.StreamExec(ctx, execPolicy(),
+		ExecRequest{Command: "sleep 30"}, func(chunk string) {})
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Less(t, time.Since(start), 10*time.Second)
+
+	// Политика перепроверяется до стрима, как у Exec (§4.5).
+	_, err = adapter.StreamExec(context.Background(),
+		PolicyView{AllowedOperations: []string{OperationFilesRead}},
+		ExecRequest{Command: "true"}, func(chunk string) {})
+	require.ErrorIs(t, err, ErrDenied)
 }
 
 func TestSSHAdapterExecEnvRejectedIsNotError(t *testing.T) {

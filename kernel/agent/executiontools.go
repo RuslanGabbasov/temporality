@@ -36,6 +36,7 @@ const (
 	ExecutionToolFilesList         = "execution.files.list"
 	ExecutionToolProcessesTerm     = "execution.processes.terminate"
 	ExecutionToolArtifactsTransfer = "execution.artifacts.transfer"
+	ExecutionToolPortsForward      = "execution.ports.forward"
 )
 
 // Имена единых операций (§5.2/§6.2; совпадают со словарём адаптеров,
@@ -47,6 +48,7 @@ const (
 	ExecutionOpFilesList        = "files.list"
 	ExecutionOpProcessTerminate = "process.terminate"
 	ExecutionOpArtifactTransfer = "artifact.transfer"
+	ExecutionOpPortsForward     = "ports.forward"
 )
 
 // executionToolOperations — канонические операции исполнения (§6.2
@@ -55,6 +57,7 @@ const (
 var executionToolOperations = []string{
 	ExecutionOpExec, ExecutionOpFilesRead, ExecutionOpFilesWrite,
 	ExecutionOpFilesList, ExecutionOpProcessTerminate, ExecutionOpArtifactTransfer,
+	ExecutionOpPortsForward,
 }
 
 // ExecutionToolOperation — имя единой операции для инструмента поверхности.
@@ -74,6 +77,8 @@ func ExecutionToolOperation(name string) (string, bool) {
 		return ExecutionOpProcessTerminate, true
 	case ExecutionToolArtifactsTransfer:
 		return ExecutionOpArtifactTransfer, true
+	case ExecutionToolPortsForward:
+		return ExecutionOpPortsForward, true
 	default:
 		return "", false
 	}
@@ -157,9 +162,10 @@ var executionToolDefs = []llm.ToolDef{
 				"target_handle":      map[string]any{"type": "string", "description": "For action=status: the requested mandate id"},
 				"target_id":          map[string]any{"type": "string", "description": "Target to request access to"},
 				"workspace_id":       map[string]any{"type": "string", "description": "Optional workspace to limit the mandate to"},
-				"operations":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Needed operations: shell.exec, files.read, files.write, files.list, process.terminate, artifact.transfer"},
+				"operations":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Needed operations: shell.exec, files.read, files.write, files.list, process.terminate, artifact.transfer, ports.forward"},
 				"allowed_paths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Path prefixes the mandate is limited to"},
 				"denied_paths":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Path prefixes that stay forbidden"},
+				"network_access":     map[string]any{"type": "string", "description": "Network is a separate capability (§11.1): none (default) | restricted | full. Without it port forwarding (ports.forward) is denied"},
 				"expires_in_seconds": map[string]any{"type": "integer", "description": "Requested lifetime; the user may shorten it"},
 				"justification":      map[string]any{"type": "object", "description": "Structured justification: goal, why_not_builtin, planned_actions[], resources[], alternatives[]"},
 				"restrictions":       map[string]any{"type": "string", "description": "Extra constraints to record with the request"},
@@ -289,6 +295,28 @@ var executionToolDefs = []llm.ToolDef{
 			"required": []string{"path"},
 		},
 	},
+	{
+		Name: ExecutionToolPortsForward,
+		Description: "Open an allowed port-forwarding tunnel to a service inside the target environment (§11.2): a local " +
+			"listener on this kernel host proxies connections to remote_host:remote_port through the target's adapter. " +
+			"Network is a separate capability (§11.1): the mandate must carry the ports.forward operation AND " +
+			"network_access=restricted|full, otherwise the tunnel is denied. The tunnel is bound to the session: " +
+			"execution.sessions.close or mandate revocation closes the listener and every connection. State the purpose " +
+			"(dev server, test DB, staging app) — it is recorded with the tunnel.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"target_handle": map[string]any{"type": "string", "description": "Mandate id (target_handle) for external targets"},
+				"target_id":     map[string]any{"type": "string", "description": "External target id (port forwarding targets external environments)"},
+				"workspace_id":  map[string]any{"type": "string", "description": "Workspace id on the target"},
+				"remote_host":   map[string]any{"type": "string", "description": "Host of the service as seen from the target environment"},
+				"remote_port":   map[string]any{"type": "integer", "description": "Remote service port (1-65535)"},
+				"local_port":    map[string]any{"type": "integer", "description": "Local port on the kernel host to listen on; omitted or 0 picks a free port (returned in the answer)"},
+				"purpose":       map[string]any{"type": "string", "description": "Why the tunnel is needed (§11.2): e.g. 'dev server', 'test database', 'staging app'"},
+			},
+			"required": []string{"target_id", "remote_host", "remote_port", "purpose"},
+		},
+	},
 }
 
 var executionToolDefsIndex = func() map[string]llm.ToolDef {
@@ -326,10 +354,17 @@ type ExecutionCall struct {
 	Content string
 	// PID — execution.processes.terminate.
 	PID int
+	// RemoteHost/RemotePort/LocalPort/Purpose — execution.ports.forward (§11.2):
+	// туннель к сервису внутри целевой среды; LocalPort 0 — свободный порт.
+	RemoteHost string
+	RemotePort int
+	LocalPort  int
+	Purpose    string
 	// Запрос полномочий (§7): операции, ограничения, обоснование.
 	Operations    []string
 	AllowedPaths  []string
 	DeniedPaths   []string
+	NetworkAccess string
 	ExpiresIn     time.Duration
 	Justification map[string]any
 	Restrictions  string
@@ -413,8 +448,42 @@ func ParseExecutionToolCall(name string, args map[string]any) (ExecutionCall, er
 			return form, err
 		}
 		form.Content = content
+	case ExecutionToolPortsForward:
+		if err := parsePortsForwardArgs(args, &form); err != nil {
+			return form, err
+		}
 	}
 	return form, nil
+}
+
+// parsePortsForwardArgs — форма execution.ports.forward (§11.2): явное
+// назначение (purpose), удалённый адрес и опциональный локальный порт.
+// Аргументов связи (SSH host/порта) здесь нет и не будет (§9.1, §20.5).
+func parsePortsForwardArgs(args map[string]any, form *ExecutionCall) error {
+	form.RemoteHost = executionArgString(args, "remote_host")
+	if form.RemoteHost == "" {
+		return errors.New("remote_host is required")
+	}
+	if strings.ContainsAny(form.RemoteHost, "/ \t") || strings.ContainsRune(form.RemoteHost, 0) {
+		return errors.New("remote_host is not a valid host name")
+	}
+	port, ok := executionArgInt(args, "remote_port")
+	if !ok || port <= 0 || port > 65535 {
+		return errors.New("remote_port must be an integer between 1 and 65535")
+	}
+	form.RemotePort = port
+	if raw, ok := args["local_port"]; ok && raw != nil {
+		local, ok := executionArgInt(args, "local_port")
+		if !ok || local < 0 || local > 65535 {
+			return errors.New("local_port must be an integer between 0 and 65535")
+		}
+		form.LocalPort = local
+	}
+	form.Purpose = executionArgString(args, "purpose")
+	if form.Purpose == "" {
+		return errors.New("purpose is required: port forwarding must state its purpose (section 11.2)")
+	}
+	return nil
 }
 
 func parseMandateRequestArgs(args map[string]any, form *ExecutionCall) error {
@@ -450,6 +519,16 @@ func parseMandateRequestArgs(args map[string]any, form *ExecutionCall) error {
 	form.Operations = ops
 	form.AllowedPaths = executionArgStringList(args, "allowed_paths")
 	form.DeniedPaths = executionArgStringList(args, "denied_paths")
+	// Сетевой доступ — отдельная возможность (§11.1): только явные значения,
+	// без него порт-форвардинг остаётся запрещённым (§11.3).
+	switch network := executionArgString(args, "network_access"); network {
+	case "", "none":
+		form.NetworkAccess = ""
+	case "restricted", "full":
+		form.NetworkAccess = network
+	default:
+		return errors.New("network_access must be 'none', 'restricted' or 'full'")
+	}
 	expires, err := executionArgSeconds(args, "expires_in_seconds")
 	if err != nil {
 		return err

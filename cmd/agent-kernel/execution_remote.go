@@ -28,8 +28,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +91,8 @@ type executionSessionKey struct {
 
 // executionSession — открытый канал адаптера (§2.4). Session не расширяет
 // полномочия мандата: каждая операция внутри перепроверяется заново.
+// LastActive — heartbeat сессии (§8.4): обновляется каждой операцией и
+// каждым чанком живого вывода.
 type executionSession struct {
 	ID          string
 	TargetID    string
@@ -96,6 +101,31 @@ type executionSession struct {
 	Adapter     execadapter.Adapter
 	OpenedAt    time.Time
 	LastActive  time.Time
+
+	// tunnelsMu — отдельный замок поверх замка менеджера: список туннелей
+	// меняет и закрывает только Session (§11.2).
+	tunnelsMu sync.Mutex
+	tunnels   []*executionTunnel
+}
+
+// addTunnel — туннель живёт в рамках сессии (§11.2).
+func (s *executionSession) addTunnel(tunnel *executionTunnel) {
+	s.tunnelsMu.Lock()
+	defer s.tunnelsMu.Unlock()
+	s.tunnels = append(s.tunnels, tunnel)
+}
+
+// closeTunnels закрывает туннели сессии: слушатели и все net.Conn (§11.2) —
+// вызывается при execution.sessions.close и отзыве мандата (§6.4 п.6).
+func (s *executionSession) closeTunnels() int {
+	s.tunnelsMu.Lock()
+	tunnels := s.tunnels
+	s.tunnels = nil
+	s.tunnelsMu.Unlock()
+	for _, tunnel := range tunnels {
+		tunnel.close()
+	}
+	return len(tunnels)
 }
 
 // executionSessionManager — реестр сессий адаптеров. Один экземпляр живёт на
@@ -150,7 +180,8 @@ func (m *executionSessionManager) touch(key executionSessionKey, now time.Time) 
 	}
 }
 
-// closeKey закрывает одну сессию (Disconnect) и убирает её из реестра.
+// closeKey закрывает одну сессию (Disconnect + туннели §11.2) и убирает её из
+// реестра.
 func (m *executionSessionManager) closeKey(ctx context.Context, key executionSessionKey) *executionSession {
 	m.mu.Lock()
 	sess := m.sessions[key]
@@ -159,8 +190,22 @@ func (m *executionSessionManager) closeKey(ctx context.Context, key executionSes
 	if sess == nil {
 		return nil
 	}
+	sess.closeTunnels()
 	_ = sess.Adapter.Disconnect(ctx)
 	return sess
+}
+
+// attachTunnel привязывает туннель к живой сессии (§11.2): сессия уже закрыта
+// — туннель закрывается вызывающим, ответ — честный отказ.
+func (m *executionSessionManager) attachTunnel(key executionSessionKey, tunnel *executionTunnel) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess, ok := m.sessions[key]
+	if !ok {
+		return errors.New("execution session closed before the tunnel opened")
+	}
+	sess.addTunnel(tunnel)
+	return nil
 }
 
 // closeByMandate закрывает все сессии мандата (§6.4 п.6: отзыв прекращает и
@@ -187,6 +232,115 @@ func (m *executionSessionManager) count() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.sessions)
+}
+
+// ---------------------------------------------------------------------------
+// Туннели port forwarding (§5.2, §11.2)
+// ---------------------------------------------------------------------------
+
+// executionTunnel — локальный слушатель туннеля (§11.2): принимает
+// соединения на 127.0.0.1 и проксирует каждое к RemoteHost:RemotePort через
+// PortForwarder адаптера (одно соединение direct-tcpip на каждое локальное).
+// Туннель привязан к сессии: execution.sessions.close и отзыв мандата
+// закрывают слушатель и все net.Conn (§6.4 п.6); срок жизни — срок мандата.
+// Локальная привязка — зона шлюза: адаптер (§4.5) открывает только
+// соединение к удалённой стороне.
+type executionTunnel struct {
+	ID         string
+	SessionKey executionSessionKey
+	LocalAddr  string
+	RemoteHost string
+	RemotePort int
+	Purpose    string
+	OpenedAt   time.Time
+
+	mu       sync.Mutex
+	listener net.Listener
+	conns    map[net.Conn]struct{}
+	closed   bool
+	cancel   context.CancelFunc
+	log      *slog.Logger
+}
+
+// serve — приём локальных соединений до закрытия слушателя.
+func (t *executionTunnel) serve(ctx context.Context, dial func(context.Context) (net.Conn, error)) {
+	for {
+		conn, err := t.listener.Accept()
+		if err != nil {
+			return // слушатель закрыт — туннель завершён
+		}
+		go t.handleConn(ctx, conn, dial)
+	}
+}
+
+// handleConn — одно локальное соединение: dial туннеля к удалённому сервису
+// и двунаправленное копирование. Ошибка dialа закрывает только это
+// соединение; сам туннель продолжает жить (§8.4: потеря связи не означает
+// завершённой операции).
+func (t *executionTunnel) handleConn(ctx context.Context, local net.Conn, dial func(context.Context) (net.Conn, error)) {
+	remote, err := dial(ctx)
+	if err != nil {
+		t.log.Warn("execution: port forward dial failed", "tunnel", t.ID,
+			"remote", net.JoinHostPort(t.RemoteHost, strconv.Itoa(t.RemotePort)), "error", err)
+		local.Close()
+		return
+	}
+	if !t.track(local) || !t.track(remote) {
+		local.Close()
+		remote.Close()
+		return
+	}
+	proxy := func(dst, src net.Conn) {
+		_, _ = io.Copy(dst, src)
+		t.untrack(dst)
+		dst.Close()
+	}
+	go proxy(remote, local)
+	proxy(local, remote)
+}
+
+// track регистрирует net.Conn туннеля; false — туннель уже закрыт.
+func (t *executionTunnel) track(conn net.Conn) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return false
+	}
+	t.conns[conn] = struct{}{}
+	return true
+}
+
+func (t *executionTunnel) untrack(conn net.Conn) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.conns, conn)
+}
+
+// close — идемпотентное закрытие туннеля: слушатель и все net.Conn (§11.2).
+func (t *executionTunnel) close() {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return
+	}
+	t.closed = true
+	listener := t.listener
+	conns := make([]net.Conn, 0, len(t.conns))
+	for conn := range t.conns {
+		conns = append(conns, conn)
+	}
+	t.conns = nil
+	cancel := t.cancel
+	t.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if listener != nil {
+		listener.Close()
+	}
+	for _, conn := range conns {
+		conn.Close()
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -392,6 +546,22 @@ func zeroSecretBytes(b []byte) {
 // Шлюз RemoteExecutor
 // ---------------------------------------------------------------------------
 
+// executionConsoleTap — поверхность in-memory реестра консоли (agent.Console)
+// для живого вывода долгих операций (§8.4): чанки стрима пишутся в тот же
+// процессный реестр, что и вывод run_command, и читаются существующим
+// GET /v1/agent/console/{operation_id}/stream (consoleapi.go). Ключ — пара
+// (project, operation_id) вызова; без operation_id live-стрим невозможен и
+// чанки копятся только в ответе инструмента. nil → вывод без подмешивания
+// (по ТЗ — «при наличии agent.Console»).
+type executionConsoleTap interface {
+	Write(project, operationID, stream string, chunk []byte)
+	Done(project, operationID string, exitCode int)
+}
+
+// executionAgentConsole — процессный реестр консоли: production подключает
+// activities.Console (main), тесты — agent.NewConsole().
+var executionAgentConsole executionConsoleTap
+
 // executionRemote — gateway-реализация agent.RemoteExecutor: маршрутизация
 // по типу среды, единый контур полномочий и Session Manager.
 type executionRemote struct {
@@ -403,9 +573,11 @@ type executionRemote struct {
 	// newAdapter — фабрика адаптеров (в тестах — моки поверх execadapter.Adapter).
 	newAdapter func(execadapter.SSHConfig) execadapter.Adapter
 	sessions   *executionSessionManager
-	projectID  string
-	now        func() time.Time
-	log        *slog.Logger
+	// console — живой вывод долгих операций (§8.4); nil — без стриминга.
+	console   executionConsoleTap
+	projectID string
+	now       func() time.Time
+	log       *slog.Logger
 }
 
 // executionRemoteDeps — зависимости шлюза (production собирает
@@ -416,6 +588,7 @@ type executionRemoteDeps struct {
 	creds      execadapter.CredentialSource
 	newAdapter func(execadapter.SSHConfig) execadapter.Adapter
 	sessions   *executionSessionManager
+	console    executionConsoleTap
 	projectID  string
 	log        *slog.Logger
 }
@@ -433,12 +606,17 @@ func newExecutionRemote(deps executionRemoteDeps) *executionRemote {
 	if log == nil {
 		log = slog.Default()
 	}
+	console := deps.console
+	if console == nil {
+		console = executionAgentConsole
+	}
 	return &executionRemote{
 		store:      deps.store,
 		local:      deps.local,
 		creds:      deps.creds,
 		newAdapter: newAdapter,
 		sessions:   sessions,
+		console:    console,
 		projectID:  deps.projectID,
 		now:        func() time.Time { return time.Now().UTC() },
 		log:        log,
@@ -698,6 +876,11 @@ func (x *executionRemote) mandateRequest(ctx context.Context, call agent.RemoteT
 		expires := now.Add(form.ExpiresIn)
 		mandate.ExpiresAt = &expires
 	}
+	if form.NetworkAccess != "" {
+		// Сетевой доступ — отдельная возможность (§11.1, §11.3): хранится в
+		// ограничениях мандата и без явного запроса остаётся none.
+		mandate.Limits["network_access"] = form.NetworkAccess
+	}
 	if err := x.store.CreateMandate(ctx, &mandate); err != nil {
 		return "", fmt.Errorf("mandate request cannot be stored: %w", err)
 	}
@@ -731,6 +914,9 @@ func (x *executionRemote) mandateRequest(ctx context.Context, call agent.RemoteT
 		fmt.Fprintf(&b, "workspace: %s\n", form.WorkspaceID)
 	}
 	fmt.Fprintf(&b, "operations: %s\n", strings.Join(form.Operations, ", "))
+	if form.NetworkAccess != "" {
+		fmt.Fprintf(&b, "network_access: %s\n", form.NetworkAccess)
+	}
 	if len(form.AllowedPaths) > 0 {
 		fmt.Fprintf(&b, "allowed_paths: %s\n", strings.Join(form.AllowedPaths, ", "))
 	}
@@ -852,6 +1038,9 @@ func executionMandateCard(target workspace.ExecutionTarget, form agent.Execution
 		fmt.Fprintf(&b, "Workspace: %s\n", form.WorkspaceID)
 	}
 	fmt.Fprintf(&b, "Операции: %s\n", strings.Join(form.Operations, ", "))
+	if form.NetworkAccess != "" {
+		fmt.Fprintf(&b, "Сетевой доступ: %s\n", form.NetworkAccess)
+	}
 	fmt.Fprintf(&b, "Планируемые действия: %s\n", just("planned_actions"))
 	fmt.Fprintf(&b, "Ресурсы: %s\n", just("resources"))
 	fmt.Fprintf(&b, "Альтернативы: %s\n", just("alternatives"))
@@ -1149,6 +1338,10 @@ func workstationToolCall(name string, form agent.ExecutionCall) (string, map[str
 		// §20.14: ограничение адаптера честно названо, а не прикрыто
 		// фиктивной универсальностью.
 		return "", nil, errors.New("process.terminate is not supported by the workstation adapter (desktop-connector)")
+	case agent.ExecutionToolPortsForward:
+		// §20.14: порт-форвардинг требует адаптера с forward_port — у моста
+		// канонического Tool Request его нет.
+		return "", nil, errors.New("port forwarding is not supported by the workstation adapter (desktop-connector)")
 	default:
 		return "", nil, fmt.Errorf("tool %s is not supported by the workstation adapter", name)
 	}
@@ -1198,7 +1391,14 @@ func (x *executionRemote) runOnSSH(
 		return "", err
 	}
 	x.sessions.touch(executionSessionKey{targetID: target.ID, mandateID: mandateID}, x.now())
-	out, err := x.runSSHOperation(ctx, sess.Adapter, call.ToolName, form, policy)
+	if call.ToolName == agent.ExecutionToolPortsForward {
+		out, err := x.openPortTunnel(ctx, call, form, sess, mandateID, policy)
+		if err != nil {
+			return "", err
+		}
+		return out + executionHandleLine(mandateID), nil
+	}
+	out, err := x.runSSHOperation(ctx, sess, call, form, policy)
 	if err != nil {
 		return "", err
 	}
@@ -1207,12 +1407,13 @@ func (x *executionRemote) runOnSSH(
 
 func (x *executionRemote) runSSHOperation(
 	ctx context.Context,
-	adapter execadapter.Adapter,
-	name string,
+	sess *executionSession,
+	call agent.RemoteToolCall,
 	form agent.ExecutionCall,
 	policy execadapter.PolicyView,
 ) (string, error) {
-	switch name {
+	adapter := sess.Adapter
+	switch call.ToolName {
 	case agent.ExecutionToolExec:
 		timeout := form.Timeout
 		if timeout <= 0 {
@@ -1221,12 +1422,24 @@ func (x *executionRemote) runSSHOperation(
 		if timeout > 600*time.Second {
 			timeout = 600 * time.Second
 		}
-		res, err := adapter.Exec(ctx, policy, execadapter.ExecRequest{
+		req := execadapter.ExecRequest{
 			Command: form.Command, Cwd: form.Cwd, Timeout: timeout,
-		})
+		}
+		// §8.4 долгие операции: адаптер со StreamExecutor отдаёт вывод чанками
+		// — живой поток идёт в реестр консоли и обновляет heartbeat сессии
+		// (last_activity_at). Итоговый ответ тот же, что у пакетного Exec
+		// (раздельные stdout/stderr, лимит MaxOutputBytes в адаптере).
+		var res execadapter.ExecResult
+		var err error
+		if streamExec, ok := adapter.(execadapter.StreamExecutor); ok {
+			res, err = streamExec.StreamExec(ctx, policy, req, x.execStreamSink(sess, call))
+		} else {
+			res, err = adapter.Exec(ctx, policy, req)
+		}
 		if err != nil {
 			return "", err
 		}
+		x.consoleDone(call, res.ExitCode)
 		return executionExecResultText(res), nil
 	case agent.ExecutionToolFilesRead:
 		data, err := adapter.ReadFile(ctx, policy, form.Path)
@@ -1268,8 +1481,104 @@ func (x *executionRemote) runSSHOperation(
 		}
 		return fmt.Sprintf("transferred %d bytes to %s", len(form.Content), form.Path), nil
 	default:
-		return "", fmt.Errorf("tool %s is not supported by the ssh adapter", name)
+		return "", fmt.Errorf("tool %s is not supported by the ssh adapter", call.ToolName)
 	}
+}
+
+// execStreamSink — приём чанков живого вывода (§8.4): чанк уходит в in-memory
+// реестр консоли (та же консоль, что у run_command; ключ — project +
+// operation_id, читается существующим стримом console://operation_id), а
+// время последнего чанка — heartbeat сессии (last_activity_at). Без
+// operation_id live-стрим невозможен: чанки копятся в ответе инструмента.
+func (x *executionRemote) execStreamSink(sess *executionSession, call agent.RemoteToolCall) func(chunk string) {
+	key := executionSessionKey{targetID: sess.TargetID, mandateID: sess.MandateID}
+	console := x.console
+	project, operationID := call.Project, call.OperationID
+	return func(chunk string) {
+		x.sessions.touch(key, x.now())
+		if console != nil && operationID != "" {
+			console.Write(project, operationID, "stdout", []byte(chunk))
+		}
+	}
+}
+
+// consoleDone — завершение операции в реестре консоли (код выхода).
+func (x *executionRemote) consoleDone(call agent.RemoteToolCall, exitCode int) {
+	if x.console != nil && call.OperationID != "" {
+		x.console.Done(call.Project, call.OperationID, exitCode)
+	}
+}
+
+// openPortTunnel — execution.ports.forward (§5.2, §11.2): туннель к сервису
+// внутри целевой среды. Сетевой доступ — отдельная возможность мандата
+// (§11.1): при NetworkAccess=none политики туннель не открывается
+// (fail-closed и здесь, и в PortForwarder адаптера, §11.3). Жизнь туннеля
+// привязана к сессии: execution.sessions.close и отзыв мандата закрывают
+// слушатель и все net.Conn (§6.4 п.6) — срок туннеля не длиннее мандата.
+// Локальная привязка — зона шлюза: адаптер (§4.5) открывает только
+// соединение к удалённой стороне; занятый локальный порт — честный отказ.
+func (x *executionRemote) openPortTunnel(
+	ctx context.Context,
+	call agent.RemoteToolCall,
+	form agent.ExecutionCall,
+	sess *executionSession,
+	mandateID string,
+	policy execadapter.PolicyView,
+) (string, error) {
+	forwarder, ok := sess.Adapter.(execadapter.PortForwarder)
+	if !ok {
+		// §20.14: ограничение адаптера честно названо, а не прикрыто
+		// фиктивной универсальностью.
+		return "", errors.New("port forwarding is not supported by this target's adapter (forward_port capability, §4.6)")
+	}
+	switch policy.NetworkAccess {
+	case execadapter.NetworkAccessRestricted, execadapter.NetworkAccessFull:
+	default:
+		return "", fmt.Errorf(
+			"port forwarding denied: the mandate grants no network access (network_access=%q, §11.3); request network_access=restricted or full with execution.mandate.request",
+			policy.NetworkAccess)
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(form.LocalPort)))
+	if err != nil {
+		return "", fmt.Errorf("cannot listen on localhost:%d: %w (choose another local_port)", form.LocalPort, err)
+	}
+	localPort := listener.Addr().(*net.TCPAddr).Port
+	tunnelCtx, cancel := context.WithCancel(context.Background())
+	tunnel := &executionTunnel{
+		ID:         "tun-" + desktopExecSafeID(fmt.Sprintf("%s-%d", sess.ID, x.now().UnixNano())),
+		SessionKey: executionSessionKey{targetID: sess.TargetID, mandateID: sess.MandateID},
+		LocalAddr:  net.JoinHostPort("localhost", strconv.Itoa(localPort)),
+		RemoteHost: form.RemoteHost,
+		RemotePort: form.RemotePort,
+		Purpose:    form.Purpose,
+		OpenedAt:   x.now(),
+		listener:   listener,
+		conns:      map[net.Conn]struct{}{},
+		cancel:     cancel,
+		log:        x.log,
+	}
+	forwardReq := execadapter.ForwardRequest{
+		LocalPort: localPort, RemoteHost: form.RemoteHost,
+		RemotePort: form.RemotePort, Purpose: form.Purpose,
+	}
+	go tunnel.serve(tunnelCtx, func(dialCtx context.Context) (net.Conn, error) {
+		return forwarder.ForwardPort(dialCtx, policy, forwardReq)
+	})
+	if err := x.sessions.attachTunnel(tunnel.SessionKey, tunnel); err != nil {
+		tunnel.close()
+		return "", err
+	}
+	x.audit(ctx, call.UserID, "execution.port.forwarded", "mandate", mandateID, map[string]any{
+		"target_id": sess.TargetID, "remote_host": form.RemoteHost,
+		"remote_port": form.RemotePort, "local_port": localPort, "purpose": form.Purpose,
+	})
+	var b strings.Builder
+	fmt.Fprintf(&b, "tunnel opened: %s → %s:%d\n", tunnel.LocalAddr, form.RemoteHost, form.RemotePort)
+	fmt.Fprintf(&b, "purpose: %s\n", form.Purpose)
+	fmt.Fprintf(&b, "tunnel_id: %s\n", tunnel.ID)
+	fmt.Fprintf(&b, "session: %s\n", sess.ID)
+	b.WriteString("lifetime: the tunnel closes with execution.sessions.close or when the mandate is revoked or expires (§11.2)")
+	return b.String(), nil
 }
 
 // executionExecResultText — результат исполнения в ответ инструмента (та же
@@ -1457,6 +1766,7 @@ func buildExecutionToolsFor(x agent.RemoteExecutor, ownerID, runID, projectID st
 					UserID:    ownerID,
 					RunID:     runID,
 					AgentID:   "conversation",
+					Project:   projectID,
 				})
 			},
 		})

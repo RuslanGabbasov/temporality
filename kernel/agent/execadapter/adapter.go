@@ -150,6 +150,16 @@ type PortForwarder interface {
 	ForwardPort(ctx context.Context, policy PolicyView, req ForwardRequest) (net.Conn, error)
 }
 
+// StreamExecutor — опциональная возможность потокового вывода долгих операций
+// (§8.4): чанки вывода уходят в sink по мере появления, отмена — через ctx
+// (завершение сессии адаптера). Sink вызывается конкурентно из потоков stdout
+// и stderr и обязан быть потокобезопасным; потоки в sink не разводятся
+// (порядок прибытия), разделение stdout/stderr остаётся в итоговом
+// ExecResult. Адаптеры без этого интерфейса продолжают работать через Exec.
+type StreamExecutor interface {
+	StreamExec(ctx context.Context, policy PolicyView, req ExecRequest, sink func(chunk string)) (ExecResult, error)
+}
+
 // PolicyError — типизированный отказ по политике (fail-closed).
 type PolicyError struct {
 	Operation string

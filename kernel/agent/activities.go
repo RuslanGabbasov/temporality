@@ -122,6 +122,11 @@ type Activities struct {
 	// песочнице. nil → инструменты не предлагаются модели (optional; injected
 	// by main — как и остальные поверхности Activities).
 	LocalExec LocalExecutor
+	// RemoteExec — мост к внешним Execution Target (Unified Execution §5.2):
+	// инструменты execution.* проходят через единый контур диспетчеризации и
+	// полномочий gateway (remoteexec.go). nil → инструменты не предлагаются
+	// модели (optional; injected by main — как и остальные поверхности).
+	RemoteExec RemoteExecutor
 	// Authorizer — единый контур полномочий (Unified Execution §8): операции
 	// исполнения среды авторизуются мандатом ДО запуска (§20.10).
 	Authorizer ExecutionAuthorizer
@@ -360,6 +365,12 @@ func (a *Activities) sandboxToolDefs() []llm.ToolDef {
 	// зависят от песочницы — исполняются на узле пользователя.
 	if a.LocalExec != nil {
 		defs = append(defs, localExecToolDefs...)
+	}
+	// Единая поверхность исполнения (§5.2): внешние Execution Target через
+	// RemoteExecutor — тот же контур мандатов и диспетчеризации, что и у
+	// моста локального исполнения.
+	if a.RemoteExec != nil {
+		defs = append(defs, executionToolDefs...)
 	}
 	return defs
 }
@@ -1929,6 +1940,33 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 	case "trace_read":
 		return a.handleTraceRead(ctx, request)
 	default:
+		if IsExecutionTool(request.Name) {
+			// Единая поверхность исполнения (Unified Execution §5.2): тир рана
+			// получает execution.* при наличии моста RemoteExecutor — маршрутизация
+			// по типу среды, Mandate-контур и Session Manager живут в gateway. Как и
+			// local_*, ошибка приходит текстом: ход не умирает, модель адаптируется;
+			// отказ контура полномочий — окончательный исход (NonRetryable: повтор
+			// без нового мандата не поможет, §8.2).
+			if a.RemoteExec == nil {
+				return ToolResult{Content: "error: execution tools are not configured for this kernel"}, nil
+			}
+			out, err := RunExecutionTool(ctx, a.RemoteExec, RemoteToolCall{
+				ToolName:    request.Name,
+				Arguments:   request.Arguments,
+				UserID:      request.ActorID,
+				RunID:       request.RunID,
+				AgentID:     request.AgentID,
+				Project:     request.Project,
+				OperationID: request.OperationID,
+			})
+			if err != nil {
+				if IsExecutionDenial(err) {
+					return ToolResult{}, temporal.NewNonRetryableApplicationError(err.Error(), "MandateDenied", nil)
+				}
+				return ToolResult{Content: "error: " + err.Error()}, nil
+			}
+			return ToolResult{Content: out}, nil
+		}
 		if a.MCP != nil && a.MCP.HasTool(request.Name) {
 			if faultAfterEffect(request.RunID, request.Name, request.OperationID) {
 				// The effect must really commit before the "crash": the drill

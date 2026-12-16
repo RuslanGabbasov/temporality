@@ -8,8 +8,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -231,6 +234,9 @@ type fakeSSHAdapter struct {
 	listItems    []execadapter.FileInfo
 	terminated   []int
 	transferred  int
+	// Мок PortForwarder (§11.2): запросы и фабрика соединений туннеля.
+	forwards       []execadapter.ForwardRequest
+	newForwardConn func(execadapter.ForwardRequest) (net.Conn, error)
 }
 
 func (a *fakeSSHAdapter) Connect(_ context.Context) error {
@@ -339,6 +345,32 @@ func (a *fakeSSHAdapter) TransferArtifact(_ context.Context, policy execadapter.
 	a.transferred++
 	a.written = append([]byte(nil), data...)
 	return nil
+}
+
+// ForwardPort — мок PortForwarder (§11.2): как настоящий адаптер,
+// перепроверяет операцию и сетевую политику до соединения (fail-closed).
+func (a *fakeSSHAdapter) ForwardPort(_ context.Context, policy execadapter.PolicyView, req execadapter.ForwardRequest) (net.Conn, error) {
+	if err := execadapter.CheckOperation(policy, execadapter.OperationPortsForward, ""); err != nil {
+		return nil, err
+	}
+	if policy.NetworkAccess != execadapter.NetworkAccessRestricted && policy.NetworkAccess != execadapter.NetworkAccessFull {
+		return nil, &execadapter.PolicyError{Operation: execadapter.OperationPortsForward, Reason: "network access is denied"}
+	}
+	a.mu.Lock()
+	a.forwards = append(a.forwards, req)
+	factory := a.newForwardConn
+	a.mu.Unlock()
+	if factory == nil {
+		return nil, errors.New("fake adapter: no forward conn factory")
+	}
+	return factory(req)
+}
+
+// forwardCalls — число вызовов ForwardPort мока.
+func (a *fakeSSHAdapter) forwardCalls() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.forwards)
 }
 
 // ---------------------------------------------------------------------------
@@ -922,4 +954,347 @@ func (a *fakeSSHAdapter) execs() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return len(a.execRequests)
+}
+
+// ---------------------------------------------------------------------------
+// Туннели port forwarding (§5.2, §11.2)
+// ---------------------------------------------------------------------------
+
+// portsForwardMandate — мандат с операцией ports.forward; network — значение
+// network_access мандата ("" — возможность не запрашивалась, §11.1).
+func portsForwardMandate(store *fakeExecutionRemoteStore, network string) workspace.Mandate {
+	mandate := workspace.Mandate{
+		ID: execTestMandate, UserID: execTestUser, RunID: execTestRun,
+		Subject: "agent-1", TargetID: execTestTarget, WorkspaceID: execTestWS,
+		IssuedBy: execTestUser, Status: workspace.MandateStatusActive,
+		Limits: map[string]any{
+			"allowed_operations": []any{"ports.forward"},
+		},
+	}
+	if network != "" {
+		mandate.Limits["network_access"] = network
+	}
+	store.mandates[mandate.ID] = mandate
+	return mandate
+}
+
+// echoForwardConn — фабрика соединений мока PortForwarder: net.Pipe,
+// удалённая сторона которого отражает байты (echo-сервис целевой среды).
+type echoForwardConn struct{}
+
+func (e *echoForwardConn) factory(execadapter.ForwardRequest) (net.Conn, error) {
+	local, remote := net.Pipe()
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := remote.Read(buf)
+			if n > 0 {
+				if _, werr := remote.Write(buf[:n]); werr != nil {
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return local, nil
+}
+
+// tunnelLocalPort — локальный порт из ответа execution.ports.forward.
+func tunnelLocalPort(t *testing.T, out string) string {
+	t.Helper()
+	rest, ok := strings.CutPrefix(out, "tunnel opened: localhost:")
+	require.True(t, ok, "нет строки туннеля: %s", out)
+	port, _, ok := strings.Cut(rest, " ")
+	require.True(t, ok, out)
+	_, err := strconv.Atoi(port)
+	require.NoError(t, err)
+	return port
+}
+
+func TestExecutionRemotePortForwardOpensTunnel(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	portsForwardMandate(store, "restricted")
+	echo := &echoForwardConn{}
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		adapter := &fakeSSHAdapter{cfg: cfg, newForwardConn: echo.factory}
+		created = append(created, adapter)
+		return adapter
+	}, nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	out, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolPortsForward, map[string]any{
+		"remote_host": "db.internal", "remote_port": float64(5432),
+		"purpose": "доступ к тестовой БД",
+	}))
+	require.NoError(t, err)
+	require.Contains(t, out, "tunnel opened: localhost:")
+	require.Contains(t, out, "→ db.internal:5432")
+	require.Contains(t, out, "purpose: доступ к тестовой БД")
+	require.Contains(t, out, "[target_handle: "+execTestMandate+"]")
+	port := tunnelLocalPort(t, out)
+
+	// Трафик идёт через мок PortForwarder: локальное соединение проксируется
+	// к «удалённому сервису» (echo).
+	conn, err := net.Dial("tcp", "127.0.0.1:"+port)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.Write([]byte("ping"))
+	require.NoError(t, err)
+	buf := make([]byte, 4)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err = io.ReadFull(conn, buf)
+	require.NoError(t, err)
+	require.Equal(t, "ping", string(buf))
+
+	require.Equal(t, 1, created[0].forwardCalls())
+	forward := created[0].forwards[0]
+	require.Equal(t, "db.internal", forward.RemoteHost)
+	require.Equal(t, 5432, forward.RemotePort)
+	require.Equal(t, "доступ к тестовой БД", forward.Purpose)
+	require.Contains(t, store.audits, execTestUser+":execution.port.forwarded:mandate:"+execTestMandate)
+
+	// sessions.close закрывает туннель: слушатель и net.Conn (§11.2).
+	closed, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolSessionsClose, nil))
+	require.NoError(t, err)
+	require.Contains(t, closed, "closed: 1")
+	_, err = net.Dial("tcp", "127.0.0.1:"+port)
+	require.Error(t, err, "слушатель туннеля закрыт")
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err = conn.Read(buf)
+	require.Error(t, err, "net.Conn туннеля закрыт")
+}
+
+func TestExecutionRemotePortForwardDeniedWithoutNetwork(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	// Сетевой доступ — отдельная возможность (§11.1): явный none и его
+	// отсутствие — одно и то же (§11.3, fail-closed).
+	for _, network := range []string{"none", ""} {
+		portsForwardMandate(store, network)
+		var created []*fakeSSHAdapter
+		x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+		_, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolPortsForward, map[string]any{
+			"remote_host": "db.internal", "remote_port": float64(5432), "purpose": "db",
+		}))
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "network access")
+		require.Contains(t, err.Error(), "network_access")
+		require.Len(t, created, 1)
+		require.Zerof(t, created[0].forwardCalls(), "адаптер не должен открывать туннель (network_access=%q)", network)
+		executionSessionRegistry.closeKey(context.Background(), executionSessionKey{targetID: execTestTarget, mandateID: execTestMandate})
+	}
+}
+
+func TestExecutionRemotePortForwardDeniedOutsideMandate(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	sshMandateFixture(store) // shell.exec + files.read: ports.forward вне мандата
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	_, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolPortsForward, map[string]any{
+		"remote_host": "db.internal", "remote_port": float64(5432), "purpose": "db",
+	}))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not allowed by the mandate")
+	require.Empty(t, created, "отказ до адаптера (§8.2)")
+}
+
+func TestExecutionRemotePortForwardClosesOnMandateRevocation(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	portsForwardMandate(store, "restricted")
+	echo := &echoForwardConn{}
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		adapter := &fakeSSHAdapter{cfg: cfg, newForwardConn: echo.factory}
+		created = append(created, adapter)
+		return adapter
+	}, nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	out, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolPortsForward, map[string]any{
+		"remote_host": "db.internal", "remote_port": float64(5432), "purpose": "db",
+	}))
+	require.NoError(t, err)
+	port := tunnelLocalPort(t, out)
+	conn, err := net.Dial("tcp", "127.0.0.1:"+port)
+	require.NoError(t, err)
+	defer conn.Close()
+	buf := make([]byte, 4)
+	_, err = conn.Write([]byte("ping"))
+	require.NoError(t, err)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err = io.ReadFull(conn, buf)
+	require.NoError(t, err)
+
+	// Отзыв мандата закрывает туннель и сессию (§6.4 п.6).
+	now := time.Now().UTC()
+	revoked := store.mandates[execTestMandate]
+	revoked.RevokedAt = &now
+	revoked.Status = workspace.MandateStatusRevoked
+	store.mandates[execTestMandate] = revoked
+	notifyExecutionMandateRevoked(context.Background(), execTestMandate)
+
+	require.Equal(t, 1, created[0].disconnects, "отзыв закрыл сессию и её туннели")
+	_, err = net.Dial("tcp", "127.0.0.1:"+port)
+	require.Error(t, err, "слушатель туннеля закрыт отзывом")
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err = conn.Read(buf)
+	require.Error(t, err, "net.Conn туннеля закрыт отзывом")
+}
+
+// ---------------------------------------------------------------------------
+// Долгие операции: потоковый вывод и heartbeat (§8.4)
+// ---------------------------------------------------------------------------
+
+// fakeStreamSSHAdapter — мок адаптера со StreamExecutor (§8.4): чанки уходят
+// в sink по мере появления; beforeChunk — хук перед чанком (часы heartbeat),
+// block=true держит exec до отмены ctx.
+type fakeStreamSSHAdapter struct {
+	fakeSSHAdapter
+	chunks      []string
+	delay       time.Duration
+	beforeChunk func(index int)
+	block       bool
+
+	mu          sync.Mutex
+	streamCalls int
+}
+
+var _ execadapter.StreamExecutor = (*fakeStreamSSHAdapter)(nil)
+
+func (a *fakeStreamSSHAdapter) StreamExec(ctx context.Context, policy execadapter.PolicyView, req execadapter.ExecRequest, sink func(string)) (execadapter.ExecResult, error) {
+	if err := execadapter.CheckOperation(policy, execadapter.OperationExec, req.Cwd); err != nil {
+		return execadapter.ExecResult{}, err
+	}
+	a.mu.Lock()
+	a.streamCalls++
+	a.mu.Unlock()
+	var out strings.Builder
+	for i, chunk := range a.chunks {
+		if a.beforeChunk != nil {
+			a.beforeChunk(i)
+		}
+		if a.delay > 0 {
+			select {
+			case <-ctx.Done():
+				return execadapter.ExecResult{ExitCode: -1}, fmt.Errorf("execadapter: ssh exec: %w", ctx.Err())
+			case <-time.After(a.delay):
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return execadapter.ExecResult{ExitCode: -1}, fmt.Errorf("execadapter: ssh exec: %w", err)
+		}
+		sink(chunk)
+		out.WriteString(chunk)
+	}
+	if a.block {
+		<-ctx.Done()
+		return execadapter.ExecResult{ExitCode: -1}, fmt.Errorf("execadapter: ssh exec: %w", ctx.Err())
+	}
+	return execadapter.ExecResult{Stdout: out.String(), ExitCode: 0}, nil
+}
+
+func (a *fakeStreamSSHAdapter) streamExecs() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.streamCalls
+}
+
+func TestExecutionRemoteExecStreamsChunksAndHeartbeat(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	sshMandateFixture(store)
+	base := time.Now().UTC()
+	offset := time.Duration(0)
+	var stream *fakeStreamSSHAdapter
+	x := newTestExecutionRemote(store, nil, func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		stream = &fakeStreamSSHAdapter{
+			fakeSSHAdapter: fakeSSHAdapter{cfg: cfg},
+			chunks:         []string{"one ", "two\n"},
+			// Часы heartbeat: перед чанком время идёт вперёд, чтобы проверить,
+			// что touch берёт время чанка, а не открытия сессии.
+			beforeChunk: func(i int) { offset = time.Duration(i+1) * time.Second },
+		}
+		return stream
+	}, nil)
+	x.now = func() time.Time { return base.Add(offset) }
+	console := agent.NewConsole()
+	x.console = console
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	call := sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "make test", "cwd": "/srv/app",
+	})
+	call.OperationID = "op-stream-1"
+	call.Project = "proj-1"
+	out, err := x.RunRemoteTool(context.Background(), call)
+	require.NoError(t, err)
+	require.Contains(t, out, "one two")
+	require.Contains(t, out, "exit_code=0")
+
+	// Стрим использован, пакетный Exec — нет.
+	require.Equal(t, 1, stream.streamExecs())
+	require.Zero(t, stream.execs())
+
+	// Чанки дошли до реестра консоли (та же консоль, что у run_command).
+	state, ok := console.Snapshot("proj-1", "op-stream-1")
+	require.True(t, ok)
+	require.Contains(t, state.StdoutTail, "one two")
+	require.True(t, state.Done, "операция закрыта в консоли")
+
+	// Heartbeat: время последнего чанка — активность сессии (§8.4).
+	sess := executionSessionRegistry.get(executionSessionKey{targetID: execTestTarget, mandateID: execTestMandate})
+	require.NotNil(t, sess)
+	require.Equal(t, base.Add(2*time.Second), sess.LastActive)
+	require.True(t, sess.LastActive.After(base), "активность обновлялась чанками")
+}
+
+func TestExecutionRemoteExecStreamCancelInterrupts(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	sshMandateFixture(store)
+	stream := &fakeStreamSSHAdapter{chunks: []string{"partial\n"}, block: true}
+	x := newTestExecutionRemote(store, nil, func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		adapter := stream
+		adapter.cfg = cfg
+		return adapter
+	}, nil)
+	console := agent.NewConsole()
+	x.console = console
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	call := sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "tail -f /var/log/app.log", "cwd": "/srv/app",
+	})
+	call.OperationID = "op-cancel-1"
+	call.Project = "proj-1"
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := x.RunRemoteTool(ctx, call)
+		errCh <- err
+	}()
+
+	// Первый чанк дошёл до консоли — отменяем долгую операцию (§8.4).
+	require.Eventually(t, func() bool {
+		state, ok := console.Snapshot("proj-1", "op-cancel-1")
+		return ok && strings.Contains(state.StdoutTail, "partial")
+	}, 5*time.Second, 5*time.Millisecond)
+	cancel()
+	select {
+	case err := <-errCh:
+		require.Error(t, err)
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("отмена операции не прервала exec")
+	}
+	state, _ := console.Snapshot("proj-1", "op-cancel-1")
+	require.False(t, state.Done, "отменённая операция не завершается штатно")
 }
