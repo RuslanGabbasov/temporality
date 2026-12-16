@@ -1,0 +1,1226 @@
+package main
+
+// Тесты Execution Control Service (docs/execution-control-plane.md §6–7,
+// §15.5, §16, §22.2–22.3): управляющие действия без LLM (моки cancel/
+// terminate/mandate-переходов), идемпотентность по client_request_id,
+// адресная доставка инструкций только в указанный Run, разделение прав
+// (observer не может стопать), Emergency Stop по всем подсистемам и явные
+// ошибки в статусе применения. Методы фейков — в этом файле.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/temporality-project/temporality/controlplane"
+	kernelagent "github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+// ---------------------------------------------------------------------------
+// Фейки
+// ---------------------------------------------------------------------------
+
+// executionControlFakeStore — in-memory реализация executionControlStore.
+type executionControlFakeStore struct {
+	mu            sync.Mutex
+	interventions map[string]*workspace.Intervention
+	order         []string
+	byClient      map[string]string
+	mandates      map[string]*workspace.Mandate
+	requests      map[string]*workspace.DesktopToolRequest
+	targets       map[string]*workspace.ExecutionTarget
+	runs          map[string]*workspace.Run
+	runOwners     map[string]string
+	audits        []storedAudit
+
+	narrowCalls      []string
+	transitionCalls  []string
+	cancelReqCalls   []string
+	revokeMandates   []string
+	revokeTargets    []string
+	toolStatusWrites int
+
+	controlState    string
+	controlStateErr error
+}
+
+func newExecutionControlFakeStore() *executionControlFakeStore {
+	return &executionControlFakeStore{
+		interventions: map[string]*workspace.Intervention{},
+		byClient:      map[string]string{},
+		mandates:      map[string]*workspace.Mandate{},
+		requests:      map[string]*workspace.DesktopToolRequest{},
+		targets:       map[string]*workspace.ExecutionTarget{},
+		runs:          map[string]*workspace.Run{},
+		runOwners:     map[string]string{},
+	}
+}
+
+func (s *executionControlFakeStore) CreateIntervention(_ context.Context, i *workspace.Intervention) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i.ClientRequestID != "" {
+		key := i.CreatedBy + "|" + i.ClientRequestID
+		if _, ok := s.byClient[key]; ok {
+			return nil
+		}
+		s.byClient[key] = i.ID
+	}
+	if _, ok := s.interventions[i.ID]; ok {
+		return nil
+	}
+	now := time.Now().UTC()
+	clone := *i
+	if clone.Status == "" {
+		clone.Status = workspace.InterventionStatusCreated
+	}
+	clone.CreatedAt, clone.UpdatedAt = now, now
+	s.interventions[i.ID] = &clone
+	s.order = append(s.order, i.ID)
+	*i = clone
+	return nil
+}
+
+func (s *executionControlFakeStore) GetIntervention(_ context.Context, id string) (workspace.Intervention, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.interventions[id]
+	if !ok {
+		return workspace.Intervention{}, workspace.ErrNotFound
+	}
+	return *it, nil
+}
+
+func (s *executionControlFakeStore) GetInterventionByClientRequestID(_ context.Context, createdBy, clientRequestID string) (workspace.Intervention, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, ok := s.byClient[createdBy+"|"+clientRequestID]
+	if !ok {
+		return workspace.Intervention{}, workspace.ErrNotFound
+	}
+	return *s.interventions[id], nil
+}
+
+func (s *executionControlFakeStore) ListInterventions(_ context.Context, f workspace.InterventionFilter) ([]workspace.Intervention, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	match := func(it *workspace.Intervention) bool {
+		if f.CreatedBy != "" && it.CreatedBy != f.CreatedBy {
+			return false
+		}
+		if f.RunID != "" && it.RunID != f.RunID {
+			return false
+		}
+		if f.TargetID != "" && it.TargetID != f.TargetID {
+			return false
+		}
+		if f.OperationID != "" && it.OperationID != f.OperationID {
+			return false
+		}
+		if f.SessionID != "" && it.SessionID != f.SessionID {
+			return false
+		}
+		if f.MandateID != "" && it.MandateID != f.MandateID {
+			return false
+		}
+		if f.Status != "" && it.Status != f.Status {
+			return false
+		}
+		return true
+	}
+	out := []workspace.Intervention{}
+	for idx := len(s.order) - 1; idx >= 0; idx-- {
+		it := s.interventions[s.order[idx]]
+		if match(it) {
+			out = append(out, *it)
+		}
+	}
+	return out, nil
+}
+
+func (s *executionControlFakeStore) TransitionIntervention(_ context.Context, id, to string, p workspace.InterventionPatch) (workspace.Intervention, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.interventions[id]
+	if !ok {
+		return workspace.Intervention{}, false, workspace.ErrNotFound
+	}
+	transition := it.Status != to
+	if transition && !workspace.InterventionTransitionAllowed(it.Status, to) {
+		return workspace.Intervention{}, false, errors.New("intervention transition not allowed: " + it.Status + " -> " + to)
+	}
+	if !transition && p.FailedReason == "" && p.Result == nil && p.Understanding == "" && p.PlanChanges == "" && p.AppliedEvidence == "" {
+		return *it, false, nil
+	}
+	now := time.Now().UTC()
+	if p.FailedReason != "" {
+		it.FailedReason = p.FailedReason
+	}
+	if p.Result != nil {
+		// JSON-раунд-трип как у SQL-хранилища (JSONB): Result всегда map[string]any.
+		encoded, _ := json.Marshal(p.Result)
+		var roundTrip map[string]any
+		_ = json.Unmarshal(encoded, &roundTrip)
+		it.Result = roundTrip
+	}
+	if p.Understanding != "" {
+		it.Understanding = p.Understanding
+	}
+	if p.PlanChanges != "" {
+		it.PlanChanges = p.PlanChanges
+	}
+	if p.AppliedEvidence != "" {
+		it.AppliedEvidence = p.AppliedEvidence
+	}
+	it.Status = to
+	it.UpdatedAt = now
+	switch to {
+	case workspace.InterventionStatusDelivered:
+		if it.DeliveredAt == nil {
+			it.DeliveredAt = &now
+		}
+	case workspace.InterventionStatusAcknowledged:
+		if it.AcknowledgedAt == nil {
+			it.AcknowledgedAt = &now
+		}
+	case workspace.InterventionStatusApplied:
+		if it.AppliedAt == nil {
+			it.AppliedAt = &now
+		}
+	}
+	return *it, transition, nil
+}
+
+func (s *executionControlFakeStore) InterventionRunControlState(_ context.Context, runID string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.controlStateErr != nil {
+		return "", s.controlStateErr
+	}
+	if s.controlState != "" {
+		return s.controlState, nil
+	}
+	state := ""
+	for _, id := range s.order {
+		it := s.interventions[id]
+		if it.RunID != runID || it.Status != workspace.InterventionStatusApplied {
+			continue
+		}
+		switch it.Type {
+		case workspace.InterventionTypePauseRun:
+			state = "paused"
+		case workspace.InterventionTypeStopRun:
+			state = "stopped"
+		case workspace.InterventionTypeResumeRun:
+			state = ""
+		}
+	}
+	return state, nil
+}
+
+func (s *executionControlFakeStore) GetMandate(_ context.Context, id string) (workspace.Mandate, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.mandates[id]
+	if !ok {
+		return workspace.Mandate{}, workspace.ErrNotFound
+	}
+	return *m, nil
+}
+
+func (s *executionControlFakeStore) CreateMandate(_ context.Context, m *workspace.Mandate) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m.ID == "" {
+		return errors.New("id is required")
+	}
+	if _, ok := s.mandates[m.ID]; ok {
+		return nil
+	}
+	clone := *m
+	s.mandates[m.ID] = &clone
+	return nil
+}
+
+func (s *executionControlFakeStore) ListMandates(_ context.Context, userID string, activeOnly bool) ([]workspace.Mandate, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []workspace.Mandate{}
+	for _, m := range s.mandates {
+		if m.UserID != userID {
+			continue
+		}
+		if activeOnly && m.Revoked() {
+			continue
+		}
+		out = append(out, *m)
+	}
+	return out, nil
+}
+
+func (s *executionControlFakeStore) TransitionMandate(_ context.Context, id, to string, _ time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.mandates[id]
+	if !ok {
+		return false, workspace.ErrNotFound
+	}
+	s.transitionCalls = append(s.transitionCalls, id+":"+to)
+	if m.Status == to {
+		return false, nil
+	}
+	if !workspace.MandateTransitionAllowed(m.Status, to) {
+		return false, errors.New("mandate transition not allowed: " + m.Status + " -> " + to)
+	}
+	m.Status = to
+	return true, nil
+}
+
+func (s *executionControlFakeStore) NarrowMandate(_ context.Context, id string, limits map[string]any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.mandates[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	s.narrowCalls = append(s.narrowCalls, id)
+	m.Limits = limits
+	return nil
+}
+
+func (s *executionControlFakeStore) RevokeMandate(_ context.Context, id string, at time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.mandates[id]
+	if !ok {
+		return false, workspace.ErrNotFound
+	}
+	s.revokeMandates = append(s.revokeMandates, id)
+	if m.Revoked() {
+		return false, nil
+	}
+	m.RevokedAt = &at
+	m.Status = workspace.MandateStatusRevoked
+	for _, req := range s.requests {
+		if req.MandateID == id && !desktopExecIsTerminal(req.Status) {
+			req.Status = desktopExecStatusCancelled
+			finished := at
+			req.FinishedAt = &finished
+		}
+	}
+	return true, nil
+}
+
+func (s *executionControlFakeStore) GetToolRequest(_ context.Context, requestID string) (workspace.DesktopToolRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	req, ok := s.requests[requestID]
+	if !ok {
+		return workspace.DesktopToolRequest{}, workspace.ErrNotFound
+	}
+	return *req, nil
+}
+
+func (s *executionControlFakeStore) ListToolRequests(_ context.Context, f workspace.DesktopToolRequestFilter) ([]workspace.DesktopToolRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []workspace.DesktopToolRequest{}
+	for _, req := range s.requests {
+		if f.UserID != "" && req.UserID != f.UserID {
+			continue
+		}
+		if f.NodeID != "" && req.NodeID != f.NodeID {
+			continue
+		}
+		if f.Status != "" && req.Status != f.Status {
+			continue
+		}
+		if f.Open && desktopExecIsTerminal(req.Status) {
+			continue
+		}
+		out = append(out, *req)
+	}
+	return out, nil
+}
+
+func (s *executionControlFakeStore) UpdateToolRequestStatus(_ context.Context, requestID, status string, finishedAt *time.Time, _ *workspace.DesktopToolResult) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	req, ok := s.requests[requestID]
+	if !ok {
+		return false, workspace.ErrNotFound
+	}
+	s.toolStatusWrites++
+	if desktopExecIsTerminal(req.Status) || req.Status == status {
+		return false, nil
+	}
+	req.Status = status
+	if desktopExecIsTerminal(status) {
+		req.FinishedAt = finishedAt
+	}
+	return true, nil
+}
+
+func (s *executionControlFakeStore) CancelToolRequestsByMandate(_ context.Context, mandateID string, at time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancelReqCalls = append(s.cancelReqCalls, mandateID)
+	count := 0
+	for _, req := range s.requests {
+		if req.MandateID == mandateID && !desktopExecIsTerminal(req.Status) {
+			req.Status = desktopExecStatusCancelled
+			finished := at
+			req.FinishedAt = &finished
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (s *executionControlFakeStore) GetExecutionTarget(_ context.Context, id string) (workspace.ExecutionTarget, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.targets[id]
+	if !ok {
+		return workspace.ExecutionTarget{}, workspace.ErrNotFound
+	}
+	return *t, nil
+}
+
+func (s *executionControlFakeStore) RevokeExecutionTarget(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.targets[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	s.revokeTargets = append(s.revokeTargets, id)
+	t.Enabled = false
+	now := time.Now().UTC()
+	t.RevokedAt = &now
+	return nil
+}
+
+func (s *executionControlFakeStore) GetRun(_ context.Context, id string) (workspace.Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[id]
+	if !ok {
+		return workspace.Run{}, workspace.ErrNotFound
+	}
+	return *r, nil
+}
+
+func (s *executionControlFakeStore) ListRunsByActor(_ context.Context, actorID string, _ int) ([]workspace.Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []workspace.Run{}
+	for id, owner := range s.runOwners {
+		if owner == actorID {
+			out = append(out, *s.runs[id])
+		}
+	}
+	return out, nil
+}
+
+func (s *executionControlFakeStore) RunSourceID(_ context.Context, _, _ string) (string, error) {
+	return "src-1", nil
+}
+
+func (s *executionControlFakeStore) RecordAccessAudit(_ context.Context, actor, action, entityKind, entityID string, details map[string]any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.audits = append(s.audits, storedAudit{actor: actor, action: action, entityKind: entityKind, entityID: entityID, details: details})
+	return nil
+}
+
+func (s *executionControlFakeStore) auditActions() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []string{}
+	for _, audit := range s.audits {
+		out = append(out, audit.action)
+	}
+	return out
+}
+
+// addRun регистрирует ран с владельцем (self-scope §2.3).
+func (s *executionControlFakeStore) addRun(id, owner string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run := workspace.Run{ID: id, RunID: id, ProjectID: "proj", Status: "active"}
+	s.runs[id] = &run
+	s.runOwners[id] = owner
+}
+
+func (s *executionControlFakeStore) addMandate(m workspace.Mandate) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clone := m
+	s.mandates[m.ID] = &clone
+}
+
+func (s *executionControlFakeStore) addRequest(req workspace.DesktopToolRequest) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clone := req
+	s.requests[req.RequestID] = &clone
+}
+
+func (s *executionControlFakeStore) addTarget(t workspace.ExecutionTarget) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clone := t
+	s.targets[t.ID] = &clone
+}
+
+func (s *executionControlFakeStore) requestStatus(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests[id].Status
+}
+
+func (s *executionControlFakeStore) mandate(id string) workspace.Mandate {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return *s.mandates[id]
+}
+
+// executionControlFakeSessions — фейк адаптерных сессий.
+type executionControlFakeSessions struct {
+	mu              sync.Mutex
+	mandateSessions map[string]int
+	targetSessions  map[string]int
+	ids             map[string]bool
+	closedMandates  []string
+	closedTargets   []string
+	closedIDs       []string
+}
+
+func newExecutionControlFakeSessions() *executionControlFakeSessions {
+	return &executionControlFakeSessions{
+		mandateSessions: map[string]int{},
+		targetSessions:  map[string]int{},
+		ids:             map[string]bool{},
+	}
+}
+
+func (f *executionControlFakeSessions) open(mandateID, targetID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mandateSessions[mandateID]++
+	f.targetSessions[targetID]++
+	f.ids["ses-"+mandateID] = true
+}
+
+func (f *executionControlFakeSessions) closeByMandate(_ context.Context, mandateID string, reason ...string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := f.mandateSessions[mandateID]
+	delete(f.mandateSessions, mandateID)
+	if count > 0 {
+		f.closedMandates = append(f.closedMandates, mandateID+"/"+sessionReason(reason))
+	}
+	return count
+}
+
+func (f *executionControlFakeSessions) closeByTarget(_ context.Context, targetID string, reason ...string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := f.targetSessions[targetID]
+	delete(f.targetSessions, targetID)
+	if count > 0 {
+		f.closedTargets = append(f.closedTargets, targetID+"/"+sessionReason(reason))
+	}
+	return count
+}
+
+func (f *executionControlFakeSessions) closeByID(_ context.Context, sessionID string, reason ...string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.ids[sessionID] {
+		return false
+	}
+	delete(f.ids, sessionID)
+	f.closedIDs = append(f.closedIDs, sessionID+"/"+sessionReason(reason))
+	return true
+}
+
+func (f *executionControlFakeSessions) countByMandate(_ context.Context, mandateID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mandateSessions[mandateID]
+}
+
+func (f *executionControlFakeSessions) countByTarget(_ context.Context, targetID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.targetSessions[targetID]
+}
+
+// executionControlFakeSignal — фейк сигналов workflow (nudgeSignaler).
+type executionControlFakeSignal struct {
+	mu    sync.Mutex
+	calls []executionControlSignalCall
+	err   error
+}
+
+type executionControlSignalCall struct {
+	workflowID string
+	signal     string
+	arg        any
+}
+
+func (f *executionControlFakeSignal) SignalWorkflow(_ context.Context, workflowID, _, signalName string, arg any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.calls = append(f.calls, executionControlSignalCall{workflowID: workflowID, signal: signalName, arg: arg})
+	return nil
+}
+
+func (f *executionControlFakeSignal) names() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []string{}
+	for _, call := range f.calls {
+		out = append(out, call.signal)
+	}
+	return out
+}
+
+// executionControlCancelCapture — фейк отмены workflow рана (desktopCancelRun).
+type executionControlCancelCapture struct {
+	mu    sync.Mutex
+	calls []string
+	err   error
+}
+
+func (c *executionControlCancelCapture) call(_ context.Context, runID, project string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	c.calls = append(c.calls, runID+"@"+project)
+	return nil
+}
+
+// runNotes — события run.user_note, записанные фейк-журналом.
+func (o *desktopTestOutbox) runNotes() []observation.Event {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := []observation.Event{}
+	for _, ev := range o.events {
+		if ev.Type == "run.user_note" {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+var executionControlTestTokens = strings.Join([]string{
+	"readertoken:reader:reader:*",
+	"alicetoken:alice:operator:*",
+	"caroltoken:carol:operator:*",
+	"bobtoken:bob:writer:*",
+	"admintoken:root:admin:*",
+}, "\n")
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+
+type executionControlEnv struct {
+	server   *desktopTestServer
+	store    *executionControlFakeStore
+	sessions *executionControlFakeSessions
+	signal   *executionControlFakeSignal
+	outbox   *desktopTestOutbox
+	cancel   *executionControlCancelCapture
+}
+
+func newExecutionControlEnv(t *testing.T) *executionControlEnv {
+	t.Helper()
+	store := newExecutionControlFakeStore()
+	sessions := newExecutionControlFakeSessions()
+	signal := &executionControlFakeSignal{}
+	outbox := &desktopTestOutbox{}
+	cancel := &executionControlCancelCapture{}
+	gate, err := controlplane.NewGate(executionControlTestTokens)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	RegisterExecutionControlRoutes(mux, ExecutionControlDeps{
+		Gate:      gate,
+		Store:     store,
+		Signal:    signal,
+		Journal:   outbox,
+		Sessions:  sessions,
+		CancelRun: cancel.call,
+		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:       func() time.Time { return time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC) },
+	})
+	server := &desktopTestServer{Server: httptest.NewServer(gate.Authenticate(mux)), outbox: outbox}
+	t.Cleanup(server.Close)
+	return &executionControlEnv{
+		server: server, store: store, sessions: sessions,
+		signal: signal, outbox: outbox, cancel: cancel,
+	}
+}
+
+type executionControlBody struct {
+	Intervention desktopInterventionCard `json:"intervention"`
+	Application  executionApplication    `json:"application"`
+	Idempotent   bool                    `json:"idempotent"`
+}
+
+func executionControlPost(t *testing.T, env *executionControlEnv, token, path, body string) (int, executionControlBody) {
+	t.Helper()
+	status, raw := desktopPost(t, env.server, token, path, body)
+	var decoded executionControlBody
+	require.NoError(t, json.Unmarshal([]byte(raw), &decoded), raw)
+	return status, decoded
+}
+
+// seedRun1 — типовой набор: ран run-1 (alice), мандат и открытая операция.
+func (env *executionControlEnv) seedRun1() {
+	env.store.addRun("run-1", "alice")
+	env.store.addMandate(workspace.Mandate{
+		ID: "mandate-1", UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+		RunID: "run-1", TargetID: "target-1", Status: workspace.MandateStatusActive,
+		Limits:    map[string]any{"allowed_tools": []any{"shell", "files"}},
+		CreatedAt: time.Now().UTC(),
+	})
+}
+
+// ---------------------------------------------------------------------------
+// §7.3 Stop Operation
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlStopOperationApplies(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "op-1", UserID: "alice", RunID: "run-1", ToolID: "shell",
+		Status: desktopExecStatusRunning,
+	})
+
+	status, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/operations/op-1/stop", `{"reason":"too slow"}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, workspace.InterventionTypeStopOperation, body.Intervention.Type)
+	require.Equal(t, workspace.InterventionScopeOperation, body.Intervention.Scope.Type)
+	require.Equal(t, workspace.InterventionStatusApplied, body.Intervention.Status)
+	require.Equal(t, "applied", body.Application.Status)
+	require.True(t, body.Application.Applied)
+	require.Equal(t, "tool_request_cancelled", body.Application.Details["mechanism"])
+	// Фактическое состояние операции зафиксировано (§22.2).
+	require.Equal(t, desktopExecStatusCancelled, env.store.requestStatus("op-1"))
+	// Аудит каждой операции (§6).
+	actions := env.store.auditActions()
+	require.Contains(t, actions, "intervention.created")
+	require.Contains(t, actions, "intervention.applied")
+}
+
+func TestExecutionControlStopOperationFinishedIsNotSuccess(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "op-2", UserID: "alice", RunID: "run-1", ToolID: "shell",
+		Status: desktopExecStatusCompleted,
+	})
+
+	_, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/operations/op-2/stop", `{}`)
+	// §7.3: завершившаяся операция не показывается остановленной —
+	// «completion raced with cancellation» отображается явно (§22.2).
+	require.Equal(t, "failed", body.Application.Status)
+	require.False(t, body.Application.Applied)
+	require.NotEmpty(t, body.Application.Errors)
+	require.Contains(t, strings.Join(body.Application.Errors, " "), "already finished")
+	require.Equal(t, "completion_raced_with_cancellation", body.Application.Details["state"])
+	require.Equal(t, workspace.InterventionStatusFailed, body.Intervention.Status)
+	require.NotEmpty(t, body.Intervention.FailedReason)
+}
+
+// ---------------------------------------------------------------------------
+// §7.4 Stop Run + §16.3 подтверждение
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlStopRunRequiresConfirmationAndCancels(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.seedRun1()
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "op-1", UserID: "alice", RunID: "run-1", MandateID: "mandate-1",
+		ToolID: "shell", Status: desktopExecStatusRunning,
+	})
+	env.sessions.open("mandate-1", "target-1")
+
+	// Без confirm — 409 с перечнем затрагиваемых объектов; вмешательство не создано.
+	status, raw := desktopPost(t, env.server, "alicetoken", "/v1/desktop/runs/run-1/stop", `{"reason":"wrong branch"}`)
+	require.Equal(t, http.StatusConflict, status)
+	require.Contains(t, raw, "confirmation_required")
+	require.Empty(t, env.cancel.calls)
+
+	status, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/runs/run-1/stop",
+		`{"reason":"wrong branch","confirm":true}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, workspace.InterventionTypeStopRun, body.Intervention.Type)
+	require.Equal(t, "applied", body.Application.Status)
+	// Отмена workflow — без LLM, существующим cancel-путём рана.
+	require.Equal(t, []string{"run-1@proj"}, env.cancel.calls)
+	require.Equal(t, desktopExecStatusCancelled, env.store.requestStatus("op-1"))
+	require.Contains(t, env.sessions.closedMandates, "mandate-1/run_stopped")
+	require.Equal(t, float64(1), body.Application.Details["operations_cancelled"])
+	require.Equal(t, float64(1), body.Application.Details["sessions_closed"])
+	affected, ok := body.Application.Details["affected_runs"].([]any)
+	require.True(t, ok)
+	require.Len(t, affected, 1)
+	require.Equal(t, "run-1", affected[0].(map[string]any)["run_id"])
+}
+
+func TestExecutionControlStopRunReportsCancelFailure(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.seedRun1()
+	env.cancel.err = errors.New("temporal rpc timeout")
+
+	_, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/runs/run-1/stop", `{"confirm":true}`)
+	// §22.2: ошибки остановки отображаются явно.
+	require.Contains(t, body.Application.Status, "failed")
+	require.NotEmpty(t, body.Application.Errors)
+	require.Contains(t, body.Application.Errors[0], "run cancel failed")
+}
+
+// ---------------------------------------------------------------------------
+// §7.1–7.2 Pause/Resume Run
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlPauseAndResumeRunSignals(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.seedRun1()
+
+	status, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/runs/run-1/pause", `{"reason":"review"}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, "applied", body.Application.Status)
+	require.Equal(t, "kernel.pause", body.Application.Details["signal"])
+	require.Contains(t, body.Application.Details["note"], "next step boundary")
+	require.Equal(t, []string{kernelagent.PauseSignal}, env.signal.names())
+	pauseArg := env.signal.calls[0].arg.(kernelagent.RunControlSignal)
+	require.Equal(t, body.Intervention.ID, pauseArg.InterventionID)
+	require.Equal(t, "review", pauseArg.Reason)
+	require.Equal(t, workflowIDFor("src-1", "proj", "run-1"), env.signal.calls[0].workflowID)
+
+	status, body = executionControlPost(t, env, "alicetoken", "/v1/desktop/runs/run-1/resume", `{}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, "kernel.resume", body.Application.Details["signal"])
+	require.Equal(t, []string{kernelagent.PauseSignal, kernelagent.ResumeSignal}, env.signal.names())
+	// §7.2: состояние полномочий фиксируется в результате.
+	require.Equal(t, float64(1), body.Application.Details["active_mandates"])
+}
+
+func TestExecutionControlPauseRunSignalFailureIsExplicit(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.seedRun1()
+	env.signal.err = errors.New("workflow not found")
+
+	_, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/runs/run-1/pause", `{}`)
+	require.Equal(t, "failed", body.Application.Status)
+	require.NotEmpty(t, body.Application.Errors)
+	require.Contains(t, body.Application.Errors[0], "gone")
+}
+
+// ---------------------------------------------------------------------------
+// §15.5 Идемпотентность
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlIdempotentClientRequestID(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "op-1", UserID: "alice", RunID: "run-1", Status: desktopExecStatusRunning,
+	})
+
+	status, first := executionControlPost(t, env, "alicetoken", "/v1/desktop/operations/op-1/stop",
+		`{"client_request_id":"key-1"}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.False(t, first.Idempotent)
+	require.Equal(t, 1, env.store.toolStatusWrites)
+
+	// Повтор той же команды — не второе применение (§15.5).
+	status, second := executionControlPost(t, env, "alicetoken", "/v1/desktop/operations/op-1/stop",
+		`{"client_request_id":"key-1"}`)
+	require.Equal(t, http.StatusOK, status)
+	require.True(t, second.Idempotent)
+	require.Equal(t, first.Intervention.ID, second.Intervention.ID)
+	require.Equal(t, first.Intervention.Status, second.Intervention.Status)
+	require.Equal(t, 1, env.store.toolStatusWrites)
+}
+
+// ---------------------------------------------------------------------------
+// §6.6–6.7, §22.3 Адресные инструкции
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlInstructionDeliveredToAddressedRunOnly(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addRun("run-a", "alice")
+	env.store.addRun("run-b", "alice")
+
+	status, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"instruction","scope":{"type":"run","run_id":"run-a"},`+
+			`"reason":"wrong directory","content":"Продолжай только в исходном модуле."}}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, workspace.InterventionStatusDelivered, body.Intervention.Status)
+	require.Equal(t, "delivered", body.Application.Status)
+
+	// Доставка только в контекст указанного Run (§6.6): ни в run-b, ни в другие
+	// раны пользователя сообщение не уходит (§22.3).
+	notes := env.outbox.runNotes()
+	require.Len(t, notes, 1)
+	require.Equal(t, "run-a", notes[0].Context.Run)
+	require.Len(t, env.signal.calls, 1)
+	require.Equal(t, kernelagent.UserNoteSignal, env.signal.calls[0].signal)
+	// Сигнал уходит в workflow именно рана A — не run-b и не другие раны
+	// пользователя (§22.3).
+	require.Equal(t, workflowIDFor("src-1", "proj", "run-a"), env.signal.calls[0].workflowID)
+	require.NotEqual(t, workflowIDFor("src-1", "proj", "run-b"), env.signal.calls[0].workflowID)
+	note := env.signal.calls[0].arg.(kernelagent.UserNote)
+	require.Equal(t, "intervention/"+body.Intervention.ID, note.MessageID)
+	require.Contains(t, note.Text, "Продолжай только в исходном модуле.")
+}
+
+func TestExecutionControlInstructionAcknowledgeAppliesInferred(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addRun("run-a", "alice")
+
+	_, created := executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"instruction","scope":{"type":"run","run_id":"run-a"},"content":"Сделай минимальный diff."}}`)
+	require.Equal(t, workspace.InterventionStatusDelivered, created.Intervention.Status)
+
+	// §6.7: подтверждение получения — агент объясняет понимание и изменения плана;
+	// applied=true — best-effort вывод о применении (evidence=inferred, §2.5).
+	status, raw := desktopPost(t, env.server, "alicetoken",
+		"/v1/desktop/interventions/"+created.Intervention.ID+"/acknowledge",
+		`{"understanding":"Локализую проблему.","plan_changes":"Минимальный diff вместо переписывания.","applied":true}`)
+	require.Equal(t, http.StatusOK, status)
+	var body executionControlBody
+	require.NoError(t, json.Unmarshal([]byte(raw), &body))
+	require.Equal(t, workspace.InterventionStatusApplied, body.Intervention.Status)
+	require.Equal(t, "inferred", body.Intervention.AppliedEvidence)
+	require.Equal(t, "Локализую проблему.", body.Intervention.Understanding)
+	require.Equal(t, "Минимальный diff вместо переписывания.", body.Intervention.PlanChanges)
+	require.NotNil(t, body.Intervention.DeliveredAt)
+	require.NotNil(t, body.Intervention.AcknowledgedAt)
+	require.NotNil(t, body.Intervention.AppliedAt)
+
+	// Повтор подтверждения идемпотентен (§15.5).
+	status, raw = desktopPost(t, env.server, "alicetoken",
+		"/v1/desktop/interventions/"+created.Intervention.ID+"/acknowledge",
+		`{"understanding":"Локализую проблему.","applied":true}`)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, raw, workspace.InterventionStatusApplied)
+}
+
+// ---------------------------------------------------------------------------
+// §6.8 Немедленные ограничения
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlInstructionConstraintAppliedImmediately(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.seedRun1()
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "op-1", UserID: "alice", RunID: "run-1", Status: desktopExecStatusRunning,
+	})
+
+	// Смешанное вмешательство: текст + техническое ограничение. Ограничение
+	// применяется немедленно через NarrowMandate, не дожидаясь LLM (§6.8).
+	_, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"instruction","scope":{"type":"run","run_id":"run-1"},`+
+			`"content":"Не запускай миграции.","constraints":{"allowed_tools":["shell"]}}}`)
+	require.Equal(t, workspace.InterventionStatusDelivered, body.Intervention.Status)
+	require.Equal(t, []string{"mandate-1"}, env.store.narrowCalls)
+	require.Equal(t, map[string]any{"allowed_tools": []any{"shell"}}, env.store.mandate("mandate-1").Limits)
+	require.NotEmpty(t, body.Application.Details["open_operations_for_review"])
+}
+
+func TestExecutionControlInstructionConstraintViolationIsExplicit(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.seedRun1()
+
+	// Ограничение шире текущих лимитов мандата не применяется молча.
+	_, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"instruction","scope":{"type":"run","run_id":"run-1"},`+
+			`"content":"Не используй docker.","constraints":{"allowed_tools":["docker"]}}}`)
+	require.Equal(t, "partial", body.Application.Status)
+	require.NotEmpty(t, body.Application.Errors)
+	require.NotEmpty(t, body.Application.Details["violations"])
+	require.Empty(t, env.store.narrowCalls)
+	// Ограничение не подменено текстом: инструкция доставлена, но запрет
+	// технически НЕ применён (§22.3 «технические ограничения не подменяются»).
+	require.Equal(t, workspace.InterventionStatusDelivered, body.Intervention.Status)
+}
+
+// ---------------------------------------------------------------------------
+// §7.5–7.7 Mandate
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlMandateSuspendRestrictRevoke(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addRun("run-1", "alice")
+	env.store.addMandate(workspace.Mandate{
+		ID: "mand-1", UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+		Status: workspace.MandateStatusActive, Limits: map[string]any{"allowed_tools": []any{"shell", "files"}},
+	})
+	env.store.addMandate(workspace.Mandate{
+		ID: "mand-2", UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+		Status: workspace.MandateStatusActive, Limits: map[string]any{"allowed_tools": []any{"shell", "files"}},
+	})
+	env.store.addMandate(workspace.Mandate{
+		ID: "mand-3", UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+		Status: workspace.MandateStatusActive,
+	})
+
+	// Suspend (§7.5): TransitionMandate без LLM.
+	status, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/mandates/mand-1/suspend", `{"reason":"staging alert"}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, "applied", body.Application.Status)
+	require.Contains(t, env.store.transitionCalls, "mand-1:suspended")
+	require.Equal(t, workspace.MandateStatusSuspended, env.store.mandate("mand-1").Status)
+	require.Equal(t, "suspended", body.Application.Details["mandate_status"])
+
+	// Restrict (§7.6): сужение применяется, расширение отклоняется явно.
+	status, body = executionControlPost(t, env, "alicetoken", "/v1/desktop/mandates/mand-2/restrict",
+		`{"limits":{"allowed_tools":["shell"]}}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, []string{"mand-2"}, env.store.narrowCalls)
+	require.Equal(t, map[string]any{"allowed_tools": []any{"shell"}}, env.store.mandate("mand-2").Limits)
+
+	_, body = executionControlPost(t, env, "alicetoken", "/v1/desktop/mandates/mand-2/restrict",
+		`{"limits":{"allowed_tools":["docker"]}}`)
+	require.Equal(t, "failed", body.Application.Status)
+	require.NotEmpty(t, body.Application.Details["violations"])
+	require.Equal(t, []string{"mand-2"}, env.store.narrowCalls)
+
+	// Revoke (§7.7): без активных операций/сессий подтверждение не требуется.
+	status, body = executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"revoke_mandate","scope":{"type":"mandate","mandate_id":"mand-3"},"reason":"done"}}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, "applied", body.Application.Status)
+	require.True(t, env.store.mandate("mand-3").Revoked())
+	require.Contains(t, env.store.revokeMandates, "mand-3")
+}
+
+func TestExecutionControlRevokeMandateConfirmation(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addMandate(workspace.Mandate{
+		ID: "mand-1", UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+		Status: workspace.MandateStatusActive,
+	})
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "op-1", UserID: "alice", RunID: "run-1", MandateID: "mand-1", Status: desktopExecStatusRunning,
+	})
+
+	// §16.3: Revoke Mandate с затрагиваемыми операциями — подтверждение.
+	status, raw := desktopPost(t, env.server, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"revoke_mandate","scope":{"type":"mandate","mandate_id":"mand-1"}}}`)
+	require.Equal(t, http.StatusConflict, status)
+	require.Contains(t, raw, "confirmation_required")
+
+	status, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"revoke_mandate","scope":{"type":"mandate","mandate_id":"mand-1"},"confirm":true}}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, "applied", body.Application.Status)
+	require.Equal(t, desktopExecStatusCancelled, env.store.requestStatus("op-1"))
+}
+
+func TestExecutionControlRecordMandateRevokeIdempotent(t *testing.T) {
+	store := newExecutionControlFakeStore()
+	store.addMandate(workspace.Mandate{
+		ID: "mand-1", UserID: "alice", ScopeKind: "agent", ScopeID: "a",
+		Status: workspace.MandateStatusActive,
+	})
+	_, err := store.RevokeMandate(context.Background(), "mand-1", time.Now().UTC())
+	require.NoError(t, err)
+
+	card, app, ok := executionRecordMandateRevoke(context.Background(), store, "alice", "mand-1", "reason")
+	require.True(t, ok)
+	require.Equal(t, workspace.InterventionTypeRevokeMandate, card.Type)
+	require.Equal(t, workspace.InterventionStatusApplied, card.Status)
+	require.Equal(t, "applied", app.Status)
+
+	// Повтор отзыва не создаёт второго вмешательства (§15.5).
+	again, _, ok := executionRecordMandateRevoke(context.Background(), store, "alice", "mand-1", "reason")
+	require.True(t, ok)
+	require.Equal(t, card.ID, again.ID)
+}
+
+// ---------------------------------------------------------------------------
+// §7.8 Emergency Stop Target
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlEmergencyStopTarget(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addTarget(workspace.ExecutionTarget{
+		ID: "target-1", OwnerID: "alice", Name: "staging", Type: workspace.TargetTypeServer,
+		Adapter: "ssh", NodeID: "node-1", Enabled: true,
+	})
+	env.store.addMandate(workspace.Mandate{ID: "mand-2", UserID: "alice", TargetID: "target-1", Status: workspace.MandateStatusActive})
+	env.store.addMandate(workspace.Mandate{ID: "mand-3", UserID: "alice", TargetID: "target-2", Status: workspace.MandateStatusActive})
+	// Операции среды: по узлу и по мандату среды; третья — чужая среда.
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "req-a", UserID: "alice", NodeID: "node-1", RunID: "run-1", Status: desktopExecStatusRunning,
+	})
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "req-b", UserID: "alice", NodeID: "node-9", RunID: "run-2", MandateID: "mand-2", Status: desktopExecStatusRunning,
+	})
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "req-c", UserID: "alice", NodeID: "node-7", RunID: "run-3", MandateID: "mand-3", Status: desktopExecStatusRunning,
+	})
+	env.sessions.open("mand-2", "target-1")
+
+	// §16.3: подтверждение с перечнем затрагиваемых объектов.
+	status, raw := desktopPost(t, env.server, "alicetoken", "/v1/desktop/targets/target-1/emergency-stop", `{}`)
+	require.Equal(t, http.StatusConflict, status)
+	require.Contains(t, raw, "confirmation_required")
+	require.Empty(t, env.store.revokeTargets)
+
+	status, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/targets/target-1/emergency-stop", `{"confirm":true}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, "applied", body.Application.Status)
+
+	// Все подсистемы затронуты (§7.8): блокировка среды, операции, сессии.
+	target, err := env.store.GetExecutionTarget(context.Background(), "target-1")
+	require.NoError(t, err)
+	require.False(t, target.Enabled)
+	require.NotNil(t, target.RevokedAt)
+	require.Equal(t, desktopExecStatusCancelled, env.store.requestStatus("req-a"))
+	require.Equal(t, desktopExecStatusCancelled, env.store.requestStatus("req-b"))
+	// Чужая среда не затронута (§23.14: остановка одного Target не трогает остальное).
+	require.Equal(t, desktopExecStatusRunning, env.store.requestStatus("req-c"))
+	require.Contains(t, env.sessions.closedTargets, "target-1/target_emergency_stopped")
+
+	// Результат по каждому Run (§7.9/§22.5).
+	affected, ok := body.Application.Details["affected_runs"].([]any)
+	require.True(t, ok)
+	runs := map[string]map[string]any{}
+	for _, item := range affected {
+		entry := item.(map[string]any)
+		runs[entry["run_id"].(string)] = entry
+	}
+	require.Len(t, runs, 2)
+	require.Equal(t, float64(1), runs["run-1"]["operations_cancelled"])
+	require.Equal(t, float64(1), runs["run-2"]["operations_cancelled"])
+}
+
+// ---------------------------------------------------------------------------
+// §2.3/§16 Разделение прав
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlSeparatesViewAndManageRights(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.seedRun1()
+
+	// Наблюдение разрешено: читатель видит список вмешательств.
+	status, _ := desktopGet(t, env.server, "readertoken", "/v1/desktop/interventions")
+	require.Equal(t, http.StatusOK, status)
+
+	// Управление запрещено: observer/reader и writer не могут стопать.
+	for _, token := range []string{"readertoken", "bobtoken"} {
+		status, raw := desktopPost(t, env.server, token, "/v1/desktop/runs/run-1/stop", `{"confirm":true}`)
+		require.Equal(t, http.StatusForbidden, status, token)
+		require.NotEmpty(t, raw)
+	}
+
+	// Оператор-не владелец не управляет чужим раном/мандатом (§16.2).
+	status, raw := desktopPost(t, env.server, "caroltoken", "/v1/desktop/runs/run-1/stop", `{"confirm":true}`)
+	require.Equal(t, http.StatusForbidden, status)
+	require.Contains(t, raw, "another user")
+	status, raw = desktopPost(t, env.server, "caroltoken", "/v1/desktop/mandates/mandate-1/suspend", `{}`)
+	require.Equal(t, http.StatusForbidden, status)
+	require.Contains(t, raw, "another user")
+
+	// Владелец и роль admin — управлять могут.
+	status, _ = executionControlPost(t, env, "alicetoken", "/v1/desktop/runs/run-1/pause", `{}`)
+	require.Equal(t, http.StatusCreated, status)
+	env.store.addRun("run-2", "carol")
+	status, _ = executionControlPost(t, env, "admintoken", "/v1/desktop/runs/run-2/pause", `{}`)
+	require.Equal(t, http.StatusCreated, status)
+}
+
+func TestExecutionControlAgentCannotCancelUserIntervention(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addRun("run-a", "alice")
+
+	_, created := executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"instruction","scope":{"type":"run","run_id":"run-a"},"content":"Не трогай deployment."}}`)
+
+	// §22.8: другой пользователь не отменяет чужое вмешательство.
+	status, raw := desktopPost(t, env.server, "caroltoken", "/v1/desktop/interventions/"+created.Intervention.ID+"/cancel", `{}`)
+	require.Equal(t, http.StatusForbidden, status)
+	require.Contains(t, raw, "another user")
+
+	// Инициатор — может; повтор отмены идемпотентен.
+	status, _ = desktopPost(t, env.server, "alicetoken", "/v1/desktop/interventions/"+created.Intervention.ID+"/cancel", `{"reason":"changed my mind"}`)
+	require.Equal(t, http.StatusOK, status)
+	status, raw = desktopPost(t, env.server, "alicetoken", "/v1/desktop/interventions/"+created.Intervention.ID+"/cancel", `{"reason":"changed my mind"}`)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, raw, workspace.InterventionStatusCancelled)
+}
+
+// ---------------------------------------------------------------------------
+// §2.2/§17.5 Guard диспетчера: пауза/остановка блокируют новые операции
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlRunStateBlocksNewOperations(t *testing.T) {
+	ctx := context.Background()
+	op := UnifiedExecutionOperation{UserID: "alice", RunID: "run-1", Operation: "shell.exec"}
+
+	// Приостановленный Run не получает новых операций — до создания запроса,
+	// без участия LLM (§2.2).
+	store := newExecutionControlFakeStore()
+	store.controlState = "paused"
+	auth, err := authorizeExecutionOperation(ctx, store, op)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "paused")
+	require.Equal(t, workspace.MandateDeny, auth.Verdict.Outcome)
+
+	// Fail-closed (§17.5): состояние контроля неизвестно — операция не запускается.
+	store.controlState = ""
+	store.controlStateErr = errors.New("database is down")
+	_, err = authorizeExecutionOperation(ctx, store, op)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "control check failed")
+
+	// Без контроля поведение не меняется: операция авторизуется как раньше.
+	store.controlStateErr = nil
+	auth, err = authorizeExecutionOperation(ctx, store, op)
+	require.NoError(t, err)
+	require.Equal(t, workspace.MandateAllow, auth.Verdict.Outcome)
+}
+
+// ---------------------------------------------------------------------------
+// Close session (§6.3)
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlCloseSession(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.sessions.open("mandate-1", "target-1")
+
+	status, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"close_session","scope":{"type":"session","session_id":"ses-mandate-1"}}}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, "applied", body.Application.Status)
+	require.Contains(t, env.sessions.closedIDs, "ses-mandate-1/closed_by_user")
+
+	// Уже закрытая сессия — честный отказ, не успех.
+	_, body = executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"close_session","scope":{"type":"session","session_id":"ses-mandate-1"}}}`)
+	require.Equal(t, "failed", body.Application.Status)
+}

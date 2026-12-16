@@ -224,7 +224,15 @@ func (d *desktopAPI) registerDesktopMandateRoutes(mux *http.ServeMux, gate *cont
 		if transitioned {
 			d.emitMandateChanged(req.Context(), userID, "revoke", updated)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"mandate": desktopMandateFrom(updated)})
+		payload := map[string]any{"mandate": desktopMandateFrom(updated)}
+		// Intervention-учёт ECP (§7.7): отзыв фиксируется как revoke_mandate
+		// Intervention. Optional (тип-ассерция): без подключённого Execution
+		// Control Service маршрут работает как раньше.
+		if card, app, recorded := executionRecordMandateRevoke(req.Context(), store, userID, mandate.ID, "mandate revoked via the desktop API"); recorded {
+			payload["intervention"] = card
+			payload["application"] = app
+		}
+		writeJSON(w, http.StatusOK, payload)
 	})
 }
 

@@ -44,6 +44,11 @@ const (
 	ApprovalSignal            = "kernel.approval"
 	NudgeSignal               = "kernel.nudge"
 	UserNoteSignal            = "kernel.user_note"
+	// Pause/resume (docs/execution-control-plane.md §7.1–7.2): управляющие
+	// сигналы Control Plane. Применяются на границе шага — текущая операция
+	// завершается, следующий ход не строится до resume; никакого участия LLM.
+	PauseSignal  = "kernel.pause"
+	ResumeSignal = "kernel.resume"
 	// Agent collaboration signals (docs/temporality-agent-collaboration-spec.md):
 	// request delivery to the target run and the answer back to the asker.
 	AgentMessageSignal = "kernel.agent_message"
@@ -641,6 +646,16 @@ type UserNote struct {
 	MessageID string `json:"message_id,omitempty"`
 	Text      string `json:"text"`
 	ActorID   string `json:"actor_id,omitempty"`
+}
+
+// RunControlSignal is the payload of kernel.pause / kernel.resume
+// (docs/execution-control-plane.md §7.1–7.2): the intervention that sent the
+// command. A redelivered signal carrying the same InterventionID never counts
+// twice — pause/resume depth stays deterministic on replay.
+type RunControlSignal struct {
+	Reason         string `json:"reason,omitempty"`
+	ActorID        string `json:"actor_id,omitempty"`
+	InterventionID string `json:"intervention_id,omitempty"`
 }
 
 // Agent-to-agent collaboration (docs/temporality-agent-collaboration-spec.md):
@@ -2032,6 +2047,14 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 	}
 	for turn := firstTurn; turn <= input.MaxTurns; turn++ {
 		result.Turns = turn
+		// Pause/resume (docs/execution-control-plane.md §7.1–7.2): at a step
+		// boundary a pause stops the run before the next turn is built; the wait
+		// shifts out of the wall-clock budget like a human-approval wait.
+		pausedFor, pauseErr := state.awaitRunResume(ctx, activityCtx, turn)
+		if pauseErr != nil {
+			return result, pauseErr
+		}
+		runStartedAt = runStartedAt.Add(pausedFor)
 		// History hygiene (docs/context-compaction.md §5): every call_model
 		// input is workflow history forever, and the history service TERMINATES
 		// executions that cross limit.historySize.error mid-work. At a clean
@@ -5616,6 +5639,96 @@ func (s *eventState) pendingUserNotes(ctx workflow.Context) []UserNote {
 	}
 }
 
+// pendingRunControlSignals drains kernel.pause / kernel.resume signals
+// without touching the conversation. A signal whose intervention id was
+// already counted is skipped — redelivery never double-counts (§15.5).
+func (s *eventState) pendingRunControlSignals(ctx workflow.Context, name string) []RunControlSignal {
+	channel := workflow.GetSignalChannel(ctx, name)
+	var out []RunControlSignal
+	for {
+		var sig RunControlSignal
+		if !channel.ReceiveAsync(&sig) {
+			return out
+		}
+		if !s.markControlSignal(sig) {
+			continue
+		}
+		out = append(out, sig)
+	}
+}
+
+// markControlSignal records a pause/resume delivery by intervention id;
+// false — this intervention was already counted.
+func (s *eventState) markControlSignal(sig RunControlSignal) bool {
+	if sig.InterventionID == "" {
+		return true
+	}
+	if _, seen := s.controlSignalIDs[sig.InterventionID]; seen {
+		return false
+	}
+	if s.controlSignalIDs == nil {
+		s.controlSignalIDs = make(map[string]struct{})
+	}
+	s.controlSignalIDs[sig.InterventionID] = struct{}{}
+	return true
+}
+
+// awaitRunResume is the pause gate (docs/execution-control-plane.md §7.1–7.2):
+// at a step boundary a kernel.pause stops the run BEFORE the next turn is
+// built — the current operation finishes, no new work starts and no LLM call
+// is involved. Pauses nest: a pause sent while paused needs its own resume.
+// The returned duration is time spent paused — it shifts out of the run's
+// wall-clock budget (the same accounting as a human-approval wait). Workflow
+// cancellation (stop run) interrupts the wait and ends the run.
+func (s *eventState) awaitRunResume(ctx, activityCtx workflow.Context, turn int) (time.Duration, error) {
+	pauses := s.pendingRunControlSignals(ctx, PauseSignal)
+	depth := len(pauses)
+	if depth == 0 {
+		return 0, nil
+	}
+	last := pauses[len(pauses)-1]
+	if err := emit(activityCtx, s, "run.paused", map[string]any{
+		"turn": turn, "reason": last.Reason, "actor_id": last.ActorID, "intervention_id": last.InterventionID,
+	}); err != nil {
+		return 0, err
+	}
+	pausedAt := workflow.Now(ctx)
+	pauseCh := workflow.GetSignalChannel(ctx, PauseSignal)
+	resumeCh := workflow.GetSignalChannel(ctx, ResumeSignal)
+	var resumed RunControlSignal
+	for depth > 0 {
+		selector := workflow.NewSelector(ctx)
+		selector.AddReceive(pauseCh, func(c workflow.ReceiveChannel, _ bool) {
+			var sig RunControlSignal
+			if c.ReceiveAsync(&sig) && s.markControlSignal(sig) {
+				depth++
+			}
+		})
+		selector.AddReceive(resumeCh, func(c workflow.ReceiveChannel, _ bool) {
+			var sig RunControlSignal
+			if c.ReceiveAsync(&sig) && s.markControlSignal(sig) {
+				depth--
+				resumed = sig
+			}
+		})
+		selector.AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {})
+		selector.Select(ctx)
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+	}
+	// Лишние resume (клиентские повторы с новыми ключами) не копятся в канале.
+	s.pendingRunControlSignals(ctx, ResumeSignal)
+	paused := workflow.Now(ctx).Sub(pausedAt)
+	if err := emit(activityCtx, s, "run.resumed", map[string]any{
+		"turn": turn, "paused_seconds": int(paused.Seconds()),
+		"actor_id": resumed.ActorID, "intervention_id": resumed.InterventionID,
+	}); err != nil {
+		return 0, err
+	}
+	return paused, nil
+}
+
 // collabState carries the agent-collaboration bookkeeping a run needs to
 // answer asks and to avoid framing a redelivered signal twice. Everything is
 // rebuilt deterministically during replay.
@@ -6194,14 +6307,17 @@ func SetRecordEventLocal(f func(context.Context, observation.Event) error) {
 }
 
 type eventState struct {
-	userNoteIDs     map[string]struct{}
-	run             RunInput
-	frame           string
-	parentFrame     string
-	sequence        int
-	eventScope      string
-	previousEventID string
-	recordLocal     workflow.Version
+	userNoteIDs map[string]struct{}
+	// controlSignalIDs dedupes kernel.pause / kernel.resume deliveries by
+	// intervention id (the same contract as userNoteIDs for user notes).
+	controlSignalIDs map[string]struct{}
+	run              RunInput
+	frame            string
+	parentFrame      string
+	sequence         int
+	eventScope       string
+	previousEventID  string
+	recordLocal      workflow.Version
 	// budgets is the run-pinned harness snapshot: workflow decisions that
 	// flip commands (compaction trigger, payload guard) must replay
 	// identically even when installation settings change mid-run.
