@@ -122,6 +122,9 @@ type Activities struct {
 	// песочнице. nil → инструменты не предлагаются модели (optional; injected
 	// by main — как и остальные поверхности Activities).
 	LocalExec LocalExecutor
+	// Authorizer — единый контур полномочий (Unified Execution §8): операции
+	// исполнения среды авторизуются мандатом ДО запуска (§20.10).
+	Authorizer ExecutionAuthorizer
 	// Secrets resolves agent-granted secret names into values at the execution
 	// boundary; nil disables secret injection (tests, env-only setups).
 	Secrets *SecretBroker
@@ -1618,6 +1621,23 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 		// neither advertised nor executable, regardless of the allowlist.
 		return ToolResult{}, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("tool %q is disabled for this agent", request.Name), "ToolNotAllowed", nil)
+	}
+	// Unified Execution Dispatcher (§8.2): операции, затрагивающие Execution
+	// Target, авторизуются мандатом до исполнения (§20.10 — без обходных
+	// путей). local_* авторизуются мостом gateway (канонический Tool Request),
+	// здесь — sandbox-операции встроенной среды.
+	if operation, ok := executionToolOperation(request.Name); ok && a.Authorizer != nil {
+		path, _ := request.Arguments["path"].(string)
+		if _, err := a.Authorizer.AuthorizeExecution(ctx, ExecutionOp{
+			Actor:     request.ActorID,
+			RunID:     request.RunID,
+			AgentID:   request.AgentID,
+			Operation: operation,
+			Path:      path,
+		}); err != nil {
+			// Отказ — окончательный исход: повтор не поможет без нового мандата.
+			return ToolResult{}, temporal.NewNonRetryableApplicationError(err.Error(), "MandateDenied", nil)
+		}
 	}
 	switch request.Name {
 	case "echo":

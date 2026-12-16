@@ -640,6 +640,10 @@ func main() {
 	// this process.
 	activities.Console = agent.NewConsole()
 
+	// Unified Execution Environment (§8): операции встроенной среды проходят
+	// единый контур полномочий — мандат проверяется до исполнения (§20.10).
+	activities.Authorizer = executionAuthorizer{store: ws}
+
 	// Admin-editable channel settings (channel_transport row) overlay the
 	// KERNEL_CHANNEL__* env vars: delivery reads the database per send, so
 	// saving the settings screen takes effect without a restart.

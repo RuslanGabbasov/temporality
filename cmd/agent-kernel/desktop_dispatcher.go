@@ -17,8 +17,32 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/workspace"
 )
+
+// executionAuthorizer — контур полномочий ядра поверх Mandate Service (§14.4):
+// операции встроенной среды (sandbox-инструменты) авторизуются мандатом Run
+// тем же контуром, что и локальные Tool Request (§20.10).
+type executionAuthorizer struct {
+	store executionMandateStore
+}
+
+func (e executionAuthorizer) AuthorizeExecution(ctx context.Context, op agent.ExecutionOp) (string, error) {
+	auth, err := authorizeExecutionOperation(ctx, e.store, UnifiedExecutionOperation{
+		UserID:      op.Actor,
+		RunID:       op.RunID,
+		AgentID:     op.AgentID,
+		TargetID:    op.TargetID,
+		WorkspaceID: op.WorkspaceID,
+		Operation:   op.Operation,
+		Path:        op.Path,
+	})
+	if err != nil {
+		return "", err
+	}
+	return auth.MandateID, nil
+}
 
 // executionMandateStore — поверхность мандатов для диспетчера. Тип-ассерция
 // над store/runtime: тестовый фейк без мандатов работает в legacy-режиме
