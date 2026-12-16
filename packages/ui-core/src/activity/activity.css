@@ -692,3 +692,109 @@
   font-size: 0.7rem;
   padding: 0.1rem 0.5rem;
 }
+
+/* §13 Supervisor: рекомендации по вмешательству */
+.activity-supervisor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.activity-supervisor__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+}
+.activity-supervisor__title {
+  font-size: 0.72rem;
+  color: var(--tm-text-3);
+}
+.activity-supervisor__manage {
+  margin-left: auto;
+  background: none;
+  border: 1px solid var(--tm-border);
+  border-radius: 4px;
+  color: var(--tm-text-2);
+  cursor: pointer;
+  font-size: 0.7rem;
+  padding: 0.1rem 0.5rem;
+}
+.activity-supervisor__empty {
+  font-size: 0.78rem;
+  color: var(--tm-text-3);
+}
+.activity-supervisor__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.activity-supervisor__finding {
+  border: 1px solid var(--tm-border);
+  border-left: 3px solid var(--tm-neutral);
+  border-radius: 6px;
+  background: var(--tm-surface);
+  padding: 0.35rem 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.activity-supervisor__finding--warning {
+  border-left-color: var(--tm-warning);
+}
+.activity-supervisor__finding--critical {
+  border-left-color: var(--tm-danger);
+}
+.activity-supervisor__row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+}
+.activity-supervisor__kind {
+  font-weight: 600;
+  font-size: 0.72rem;
+}
+.activity-supervisor__finding--warning .activity-supervisor__kind {
+  color: var(--tm-warning);
+}
+.activity-supervisor__finding--critical .activity-supervisor__kind {
+  color: var(--tm-danger);
+}
+.activity-supervisor__detail,
+.activity-supervisor__label {
+  color: var(--tm-text-2);
+  overflow-wrap: anywhere;
+}
+.activity-supervisor__time {
+  margin-left: auto;
+  font-family: monospace;
+  font-size: 0.68rem;
+  color: var(--tm-text-3);
+}
+.activity-supervisor__reason {
+  font-size: 0.72rem;
+  color: var(--tm-text-2);
+}
+.activity-supervisor__event {
+  font-family: monospace;
+  font-size: 0.65rem;
+  color: var(--tm-text-3);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.activity-supervisor__action {
+  margin-left: auto;
+  background: none;
+  border: 1px solid var(--tm-warning);
+  border-radius: 4px;
+  color: var(--tm-warning);
+  cursor: pointer;
+  font-size: 0.7rem;
+  padding: 0.1rem 0.55rem;
+}

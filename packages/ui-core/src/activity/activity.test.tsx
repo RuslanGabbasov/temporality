@@ -19,6 +19,7 @@ import {
   type ExecutionGraphData,
   type ExecutionHealth,
   type FocusMapData,
+  type SupervisorReport,
 } from "./model";
 import { describeActivityEvent } from "./semantic";
 import { ActivityView, type ActivityViewLabels } from "./view";
@@ -91,6 +92,28 @@ const LABELS: ActivityViewLabels = {
       artifact: "Артефакт",
       validation: "Проверка",
     },
+  },
+  supervisor: {
+    title: "Рекомендации Supervisor",
+    empty: "Отклонений не обнаружено",
+    manage: "Управление",
+    kinds: {
+      cycle: "Цикл вызовов",
+      plan_deviation: "Отклонение от плана",
+      budget_risk: "Риск бюджета",
+      no_progress: "Нет прогресса",
+      repeated_tool_calls: "Повторяющиеся вызовы",
+    },
+    actions: {
+      pause_run: "Приостановить",
+      stop_run: "Остановить",
+      stop_operation: "Остановить операцию",
+      clarification: "Уточнить",
+      request_explanation: "Потребовать проверку",
+      restrict_mandate: "Ограничить полномочия",
+    },
+    reason: "Причина",
+    openEvent: "Перейти к событию",
   },
 };
 
@@ -196,7 +219,25 @@ describe("модель Activity UI", () => {
 let root: Root | undefined;
 let container: HTMLElement | undefined;
 
-function Harness({ snapshot, events, focus, health, graph }: { snapshot: ActivitySnapshot; events: ActivityEvent[]; focus?: FocusMapData; health?: ExecutionHealth; graph?: ExecutionGraphData }) {
+function Harness({
+  snapshot,
+  events,
+  focus,
+  health,
+  graph,
+  supervisor,
+  onAction,
+  onManage,
+}: {
+  snapshot: ActivitySnapshot;
+  events: ActivityEvent[];
+  focus?: FocusMapData;
+  health?: ExecutionHealth;
+  graph?: ExecutionGraphData;
+  supervisor?: SupervisorReport;
+  onAction?: (action: string) => void;
+  onManage?: () => void;
+}) {
   return (
     <ActivityView
       snapshot={snapshot}
@@ -208,6 +249,9 @@ function Harness({ snapshot, events, focus, health, graph }: { snapshot: Activit
       focus={focus}
       health={health}
       graph={graph}
+      supervisor={supervisor}
+      onAction={onAction}
+      onManage={onManage}
       labels={LABELS}
       onToggleCollapse={() => {}}
       onOpenFull={() => {}}
@@ -382,6 +426,60 @@ describe("ActivityView", () => {
       heads[2]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(container.querySelector(".activity-graph__details")!.textContent).toContain("Зависимости: e1");
+  });
+
+  it("рендерит рекомендации Supervisor: доказательства и действия (§13, §17)", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const supervisor: SupervisorReport = {
+      run_id: "run-1",
+      findings: [
+        {
+          kind: "cycle",
+          severity: "warning",
+          detail: "run_command|npm test",
+          evidence: ["evt-1", "evt-2"],
+          at: new Date(1700000000000).toISOString(),
+          recommendation: "stop_operation",
+          reason: "повторяющийся цикл одинаковых вызовов",
+        },
+      ],
+    };
+    const actions: string[] = [];
+    let managed = 0;
+    await act(async () => {
+      root!.render(
+        <Harness
+          snapshot={SNAPSHOT}
+          events={[]}
+          supervisor={supervisor}
+          onAction={(action) => actions.push(action)}
+          onManage={() => (managed += 1)}
+        />,
+      );
+    });
+
+    // Наблюдение с доказательствами (§8.4) и рекомендацией (§13.1).
+    const finding = container.querySelector(".activity-supervisor__finding")!;
+    expect(finding.className).toContain("activity-supervisor__finding--warning");
+    expect(finding.textContent).toContain("Цикл вызовов");
+    expect(finding.textContent).toContain("повторяющийся цикл");
+    expect(container.querySelectorAll(".activity-supervisor__event")).toHaveLength(2);
+    // Управляющее действие уходит платформе (§13.1: действие исполняет ECP).
+    await act(async () => {
+      (container!.querySelector(".activity-supervisor__action") as HTMLElement).dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    expect(actions).toEqual(["stop_operation"]);
+    // «Перейти к управлению run» (§18.5).
+    await act(async () => {
+      (container!.querySelector(".activity-supervisor__manage") as HTMLElement).dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    expect(managed).toBe(1);
   });
 
   it("без плана процент не показывается (§4.3)", async () => {

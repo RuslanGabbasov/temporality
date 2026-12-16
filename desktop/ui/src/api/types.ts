@@ -430,13 +430,15 @@ export interface AgentActivitySnapshot {
 }
 
 /** Activity UI карточки рана: снапшот §4.3, события протокола и агрегаты
- * Focus Map (§7) / Execution Health (§8) / Execution Graph (§6). */
+ * Focus Map (§7) / Execution Health (§8) / Execution Graph (§6) /
+ * Supervisor (§17). */
 export interface AgentRunActivity {
   snapshot: AgentActivitySnapshot;
   events: AgentActivityEvent[];
   focus: AgentFocusMap;
   health: AgentExecutionHealth;
   graph: AgentExecutionGraph;
+  supervisor: AgentSupervisorReport;
 }
 
 /** Узел графа исполнения (§6.1); статусы §6.2, типы расширяемы. */
@@ -470,6 +472,24 @@ export interface AgentExecutionGraph {
   run_id: string;
   nodes: AgentGraphNode[];
   edges: AgentGraphEdge[];
+}
+
+/** Наблюдение Supervisor с доказательствами (§8.4) и рекомендацией (§13.1). */
+export interface AgentSupervisorFinding {
+  kind: string;
+  severity: string;
+  label?: string;
+  detail?: string;
+  evidence: string[];
+  at: string;
+  recommendation?: string;
+  reason?: string;
+}
+
+/** Разбор поведения запуска (§17 «Анализ поведения»). */
+export interface AgentSupervisorReport {
+  run_id: string;
+  findings: AgentSupervisorFinding[];
 }
 
 /** Обращение к ресурсу (§7.2): переход к событию — по event_id. */

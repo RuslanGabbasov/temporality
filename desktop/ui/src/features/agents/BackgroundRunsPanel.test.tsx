@@ -141,6 +141,20 @@ const ACTIVITY = {
     ],
     edges: [],
   },
+  supervisor: {
+    run_id: "bgtask-1-run",
+    findings: [
+      {
+        kind: "plan_deviation",
+        severity: "warning",
+        detail: "провал этапов плана",
+        evidence: ["evt-1"],
+        at: "2026-12-11T13:21:30Z",
+        recommendation: "request_explanation",
+        reason: "этапы плана завершились ошибкой",
+      },
+    ],
+  },
 };
 
 let root: Root;
@@ -263,6 +277,9 @@ describe("BackgroundRunsPanel", () => {
     expect(container.querySelector(".activity-health__status")?.textContent).toBe("Деградация");
     // Граф исполнения (§6): дерево этапов на месте.
     expect(container.querySelectorAll(".activity-graph__node")).toHaveLength(2);
+    // Supervisor (§17): наблюдение с доказательством и рекомендацией.
+    expect(container.querySelector(".activity-supervisor__kind")?.textContent).toBe("Отклонение от плана");
+    expect(container.querySelector(".activity-supervisor__event")?.textContent).toBe("evt-1");
     // Сворачиваемая панель (§11.2): тело прячется, повторный клик возвращает.
     const toggle = container.querySelector<HTMLButtonElement>(".activity-view__toggle");
     expect(toggle).not.toBeNull();

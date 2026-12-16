@@ -197,6 +197,7 @@ func NewServer(store observation.Store, log *slog.Logger, gate *controlplane.Gat
 	mux.HandleFunc("GET /v1/observations/runs/focus", s.runFocus)
 	mux.HandleFunc("GET /v1/observations/runs/health", s.runHealth)
 	mux.HandleFunc("GET /v1/observations/runs/graph", s.runGraph)
+	mux.HandleFunc("GET /v1/observations/runs/supervisor", s.runSupervisor)
 	mux.HandleFunc("POST /v1/observations/knowledge/invalidate", s.invalidateObservationKnowledge)
 	mux.HandleFunc("POST /v1/observations/knowledge/challenge", s.challengeObservationKnowledge)
 	mux.HandleFunc("POST /v1/observations/knowledge/bulk", s.bulkObservationKnowledge)
@@ -1723,6 +1724,16 @@ func (s *Server) runGraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, activity.BuildExecutionGraph(activity.NormalizeAll(events)))
+}
+
+// runSupervisor — разбор поведения запуска Supervisor (docs/agent-observability.md
+// §17 «Этап 6»): циклы, отклонение от плана, прогноз бюджета, рекомендации.
+func (s *Server) runSupervisor(w http.ResponseWriter, r *http.Request) {
+	events, ok := s.runActivityEventsFor(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, activity.AnalyzeSupervisor(activity.NormalizeAll(events), time.Now()))
 }
 
 // runActivityEventsFor — события запуска для агрегатов Activity UI с

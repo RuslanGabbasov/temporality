@@ -270,6 +270,28 @@ export function BackgroundRunsPanel() {
           validation: t("agents.activity.graphTypeValidation"),
         },
       },
+      supervisor: {
+        title: t("agents.activity.supervisorTitle"),
+        empty: t("agents.activity.supervisorEmpty"),
+        manage: t("agents.activity.supervisorManage"),
+        kinds: {
+          cycle: t("agents.activity.supervisorKindCycle"),
+          plan_deviation: t("agents.activity.supervisorKindPlanDeviation"),
+          budget_risk: t("agents.activity.supervisorKindBudgetRisk"),
+          no_progress: t("agents.activity.supervisorKindNoProgress"),
+          repeated_tool_calls: t("agents.activity.supervisorKindRepeated"),
+        },
+        actions: {
+          pause_run: t("agents.activity.supervisorActionPause"),
+          stop_run: t("agents.activity.supervisorActionStop"),
+          stop_operation: t("agents.activity.supervisorActionStopOperation"),
+          clarification: t("agents.activity.supervisorActionClarify"),
+          request_explanation: t("agents.activity.supervisorActionVerify"),
+          restrict_mandate: t("agents.activity.supervisorActionRestrict"),
+        },
+        reason: t("agents.activity.supervisorReason"),
+        openEvent: t("agents.activity.supervisorOpenEvent"),
+      },
     }),
     [t],
   );
@@ -326,6 +348,7 @@ export function BackgroundRunsPanel() {
               focus={activity.focus}
               health={activity.health}
               graph={activity.graph}
+              supervisor={activity.supervisor}
             />
           </div>
         )}

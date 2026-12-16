@@ -18,6 +18,7 @@ import {
   type ExecutionGraphData,
   type ExecutionHealth,
   type FocusMapData,
+  type SupervisorReport,
 } from '@temporality/ui-core'
 import '@temporality/ui-core/activity/activity.css'
 import { observationApi } from './observationApi'
@@ -38,9 +39,11 @@ export interface RunActivityProps {
   executor?: string
   duration?: string
   /** «Открыть полное наблюдение» — в web это вкладка трассировки. */
-  onOpenFull?: () => void
-  onStop?: () => void
-  canViewRaw?: boolean
+  onOpenFull?: () => void;
+  /** «Перейти к управлению run» (§18.5) — к элементам управления раном. */
+  onManage?: () => void;
+  onStop?: () => void;
+  canViewRaw?: boolean;
 }
 
 export default function RunActivity({
@@ -51,6 +54,7 @@ export default function RunActivity({
   executor,
   duration,
   onOpenFull,
+  onManage,
   onStop,
   canViewRaw = true,
 }: RunActivityProps) {
@@ -60,6 +64,7 @@ export default function RunActivity({
   const [focus, setFocus] = useState<FocusMapData | null>(null)
   const [health, setHealth] = useState<ExecutionHealth | null>(null)
   const [graph, setGraph] = useState<ExecutionGraphData | null>(null)
+  const [supervisor, setSupervisor] = useState<SupervisorReport | null>(null)
   const [error, setError] = useState('')
   const [collapsed, setCollapsed] = useState(false)
   // Снимок с прошлого runId не должен мелькать в новой карточке.
@@ -69,6 +74,7 @@ export default function RunActivity({
     setFocus(null)
     setHealth(null)
     setGraph(null)
+    setSupervisor(null)
     setError('')
   }, [project, runId])
 
@@ -80,12 +86,13 @@ export default function RunActivity({
       // Снапшот и события параллельно: снапшот — агрегат журнала (§4.1),
       // события — лента; каждая сторона падает независимо (§18.1) — сбой
       // одного агрегата не рушит остальные.
-      const [nextSnapshot, firstPage, focusData, healthData, graphData] = await Promise.all([
+      const [nextSnapshot, firstPage, focusData, healthData, graphData, supervisorData] = await Promise.all([
         observationApi.runActivity(project, runId),
         observationApi.runActivityEvents(project, runId, { limit: 500 }),
         observationApi.runActivityFocus(project, runId).catch(() => null),
         observationApi.runActivityHealth(project, runId).catch(() => null),
         observationApi.runActivityGraph(project, runId).catch(() => null),
+        observationApi.runActivitySupervisor(project, runId).catch(() => null),
       ])
       const collected = [...firstPage.events]
       let cursor = firstPage.next_cursor
@@ -99,6 +106,7 @@ export default function RunActivity({
       setFocus(focusData)
       setHealth(healthData)
       setGraph(graphData)
+      setSupervisor(supervisorData)
       setError('')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
@@ -217,6 +225,28 @@ export default function RunActivity({
           validation: t('runs.activity.graph_type_validation'),
         },
       },
+      supervisor: {
+        title: t('runs.activity.supervisor_title'),
+        empty: t('runs.activity.supervisor_empty'),
+        manage: t('runs.activity.supervisor_manage'),
+        kinds: {
+          cycle: t('runs.activity.supervisor_kind_cycle'),
+          plan_deviation: t('runs.activity.supervisor_kind_plan_deviation'),
+          budget_risk: t('runs.activity.supervisor_kind_budget_risk'),
+          no_progress: t('runs.activity.supervisor_kind_no_progress'),
+          repeated_tool_calls: t('runs.activity.supervisor_kind_repeated'),
+        },
+        actions: {
+          pause_run: t('runs.activity.supervisor_action_pause'),
+          stop_run: t('runs.activity.supervisor_action_stop'),
+          stop_operation: t('runs.activity.supervisor_action_stop_operation'),
+          clarification: t('runs.activity.supervisor_action_clarify'),
+          request_explanation: t('runs.activity.supervisor_action_verify'),
+          restrict_mandate: t('runs.activity.supervisor_action_restrict'),
+        },
+        reason: t('runs.activity.supervisor_reason'),
+        openEvent: t('runs.activity.supervisor_open_event'),
+      },
     }),
     [t],
   );
@@ -253,7 +283,15 @@ export default function RunActivity({
         focus={focus ?? undefined}
         health={health ?? undefined}
         graph={graph ?? undefined}
+        supervisor={supervisor ?? undefined}
         onOpenEvent={onOpenFull}
+        onManage={onManage}
+        onAction={(action) => {
+          // §13.1: действие исполняет Execution Control Plane — здесь только
+          // разрешённые платформой обработчики. Полный контур Intervention
+          // (пауза/мандаты) подключается к той же панели этим слотом.
+          if (action === 'stop_run') onStop?.()
+        }}
       />
     </>
   )

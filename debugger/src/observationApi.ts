@@ -1,5 +1,5 @@
 import { apiUrl, authHeaders } from './api'
-import type { ActivityEvent, ActivitySnapshot, ExecutionGraphData, ExecutionHealth, FocusMapData } from '@temporality/ui-core'
+import type { ActivityEvent, ActivitySnapshot, ExecutionGraphData, ExecutionHealth, FocusMapData, SupervisorReport } from '@temporality/ui-core'
 
 export interface ObservationActor { id: string; type?: string }
 export interface ObservationEvidence { ref: string; type?: string }
@@ -271,6 +271,9 @@ export const observationApi = {
   // Execution Graph (§6) — дерево этапов и зависимости.
   runActivityGraph: (project: string, run: string) =>
     request<ExecutionGraphData>('/v1/observations/runs/graph', undefined, { project, run }),
+  // Supervisor (§17): наблюдения и рекомендации по вмешательству.
+  runActivitySupervisor: (project: string, run: string) =>
+    request<SupervisorReport>('/v1/observations/runs/supervisor', undefined, { project, run }),
 }
 
 /** All events of one run, oldest-first, following journal cursors to the end.

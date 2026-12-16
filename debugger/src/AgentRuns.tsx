@@ -2313,6 +2313,17 @@ export default function AgentRuns({ project }: { project: string }) {
                   executor={selectedAgentLabel}
                   duration={overviewStartedAt ? formatDuration(Math.max(0, nowTick - Date.parse(overviewStartedAt)), t) : undefined}
                   onOpenFull={() => setView('trace')}
+                  onManage={() => {
+                    // «Перейти к управлению run» (§18.5): строка списка несёт
+                    // управляющие кнопки (остановка/перезапуск) с проверкой прав.
+                    const container = runsListRef.current
+                    const target = container?.querySelector(`[data-run-id="${CSS.escape(selected)}"]`)
+                    if (target) {
+                      target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                      target.classList.add('run-flash')
+                      window.setTimeout(() => target.classList.remove('run-flash'), 2400)
+                    }
+                  }}
                   onStop={writer && selectedRow && selectedRow.status === 'running' ? () => void stopRun(selectedRow) : undefined}
                 />
                 {/* Empty-state onboarding: the overview tab opens by default,

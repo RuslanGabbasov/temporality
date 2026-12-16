@@ -161,11 +161,12 @@ func (d *desktopAPI) registerDesktopAgentRunRoutes(mux *http.ServeMux, gate *con
 // /v1/observations/runs/activity веб-журнала (§11.2 «Desktop не должен быть
 // урезанной копией Web»).
 type desktopAgentRunActivity struct {
-	Snapshot activity.Snapshot        `json:"snapshot"`
-	Events   []activity.Event         `json:"events"`
-	Focus    activity.FocusMap        `json:"focus"`
-	Health   activity.ExecutionHealth `json:"health"`
-	Graph    activity.ExecutionGraph  `json:"graph"`
+	Snapshot   activity.Snapshot         `json:"snapshot"`
+	Events     []activity.Event          `json:"events"`
+	Focus      activity.FocusMap         `json:"focus"`
+	Health     activity.ExecutionHealth  `json:"health"`
+	Graph      activity.ExecutionGraph   `json:"graph"`
+	Supervisor activity.SupervisorReport `json:"supervisor"`
 }
 
 // collectAgentRunActivity — события рана в порядке журнала (сквозной
@@ -229,6 +230,7 @@ func (d *desktopAPI) collectAgentRunActivity(ctx context.Context, owners []strin
 	result.Focus = activity.BuildFocusMap(normalized)
 	result.Health = activity.ComputeHealth(normalized, time.Now())
 	result.Graph = activity.BuildExecutionGraph(normalized)
+	result.Supervisor = activity.AnalyzeSupervisor(normalized, time.Now())
 	return result, true
 }
 

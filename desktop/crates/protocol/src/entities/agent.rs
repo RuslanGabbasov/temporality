@@ -327,6 +327,7 @@ pub struct AgentRunActivity {
     pub focus: AgentFocusMap,
     pub health: AgentExecutionHealth,
     pub graph: AgentExecutionGraph,
+    pub supervisor: AgentSupervisorReport,
 }
 
 /// Узел графа исполнения (§6.1): этап, подзадача, агент, артефакт, проверка.
@@ -375,6 +376,31 @@ pub struct AgentExecutionGraph {
     pub run_id: String,
     pub nodes: Vec<AgentGraphNode>,
     pub edges: Vec<AgentGraphEdge>,
+}
+
+/// Наблюдение Supervisor с доказательствами (§8.4) и рекомендацией
+/// по вмешательству (§13.1); действия исполняет Execution Control Plane.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentSupervisorFinding {
+    pub kind: String,
+    pub severity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub evidence: Vec<String>,
+    pub at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommendation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Разбор поведения запуска (§17 «Анализ поведения»).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentSupervisorReport {
+    pub run_id: String,
+    pub findings: Vec<AgentSupervisorFinding>,
 }
 
 /// Обращение к ресурсу (§7.2): переход к событию — по event_id.

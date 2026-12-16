@@ -172,6 +172,26 @@ export interface ExecutionGraphData {
   edges: GraphEdge[];
 }
 
+/** Наблюдение Supervisor с доказательствами (§8.4) и рекомендацией
+ *  по вмешательству (§13.1); действия исполняет Execution Control Plane. */
+export interface SupervisorFinding {
+  kind: string;
+  severity: string;
+  label?: string;
+  detail?: string;
+  evidence: string[];
+  at: string;
+  /** Код управляющего действия (pause_run/stop_run/…, §13.1). */
+  recommendation?: string;
+  reason?: string;
+}
+
+/** Разбор поведения запуска (§17 «Анализ поведения»). */
+export interface SupervisorReport {
+  run_id: string;
+  findings: SupervisorFinding[];
+}
+
 /** Локализация фиксированных категорий и состояний (§3.3, §9). */
 const CATEGORY_LABELS: Record<string, { ru: string; en: string }> = {
   planning: { ru: "Планирование", en: "Planning" },

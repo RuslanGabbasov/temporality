@@ -163,6 +163,8 @@ export {
   type HealthIssue,
   type HealthMetrics,
   type SemanticStep,
+  type SupervisorFinding,
+  type SupervisorReport,
 } from "./activity/model";
 export {
   SUMMARY_MIN_INTERVAL_MS,
@@ -185,6 +187,10 @@ export {
   type ExecutionHealthLabels,
   type FocusMapLabels,
 } from "./activity/panels";
+export {
+  SupervisorPanel,
+  type SupervisorLabels,
+} from "./activity/supervisor";
 export {
   ActivityFeed,
   ActivityView,

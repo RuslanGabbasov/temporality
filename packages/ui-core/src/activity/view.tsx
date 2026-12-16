@@ -20,6 +20,8 @@ import {
   type ExecutionGraphData,
   type ExecutionHealth,
   type FocusMapData,
+  type SupervisorFinding,
+  type SupervisorReport,
   type SemanticStep,
   semanticSteps,
 } from "./model";
@@ -30,6 +32,7 @@ import {
   type FocusMapLabels,
 } from "./panels";
 import { ExecutionGraphPanel, type ExecutionGraphLabels } from "./graph";
+import { SupervisorPanel, type SupervisorLabels } from "./supervisor";
 import { describeActivityEvent, useActivitySummary } from "./semantic";
 
 /** Подписи платформы (§3.3: локализация фиксированных состояний — общая,
@@ -54,6 +57,8 @@ export interface ActivityViewLabels {
   health: ExecutionHealthLabels;
   /** Зона Execution Graph (§6). */
   graph: ExecutionGraphLabels;
+  /** Зона рекомендаций Supervisor (§13, §17). */
+  supervisor: SupervisorLabels;
 }
 
 export interface ActivityViewProps {
@@ -74,8 +79,15 @@ export interface ActivityViewProps {
   health?: ExecutionHealth;
   /** Execution Graph (§6) — дерево этапов и зависимости. */
   graph?: ExecutionGraphData;
+  /** Supervisor (§17): наблюдения и рекомендации по вмешательству. */
+  supervisor?: SupervisorReport;
   /** Переход к связанному событию (§7.2). */
   onOpenEvent?: (eventID: string) => void;
+  /** «Перейти к управлению run» (§18.5) — к панели управления платформы. */
+  onManage?: () => void;
+  /** Управляющее действие (§13.1): платформа передаёт обработчик только
+   *  при наличии полномочий — действие исполняет Execution Control Plane. */
+  onAction?: (action: string, finding: SupervisorFinding) => void;
   labels: ActivityViewLabels;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
@@ -100,7 +112,10 @@ export function ActivityView({
   focus,
   health,
   graph,
+  supervisor,
   onOpenEvent,
+  onManage,
+  onAction,
   labels,
   collapsed = false,
   onToggleCollapse,
@@ -163,6 +178,16 @@ export function ActivityView({
           <ProgressIndicator snapshot={snapshot} labels={labels} />
           <SemanticStepper steps={steps} locale={locale} labels={labels} />
           {graph && <ExecutionGraphPanel graph={graph} locale={locale} labels={labels.graph} onOpenEvent={onOpenEvent} />}
+          {supervisor && (
+            <SupervisorPanel
+              report={supervisor}
+              locale={locale}
+              labels={labels.supervisor}
+              onOpenEvent={onOpenEvent}
+              onManage={onManage}
+              onAction={onAction}
+            />
+          )}
           {focus && <FocusMapPanel map={focus} locale={locale} labels={labels.focus} onOpenEvent={onOpenEvent} />}
           {health && <ExecutionHealthPanel health={health} locale={locale} labels={labels.health} onOpenEvent={onOpenEvent} />}
           <ActivityFeed

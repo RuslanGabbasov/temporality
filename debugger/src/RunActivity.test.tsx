@@ -14,6 +14,7 @@ const EVENTS_URL = '/api/v1/observations/runs/activity/events?project=proj-1&run
 const FOCUS_URL = '/api/v1/observations/runs/focus?project=proj-1&run=run-1'
 const HEALTH_URL = '/api/v1/observations/runs/health?project=proj-1&run=run-1'
 const GRAPH_URL = '/api/v1/observations/runs/graph?project=proj-1&run=run-1'
+const SUPERVISOR_URL = '/api/v1/observations/runs/supervisor?project=proj-1&run=run-1'
 const STREAM_URL = '/kernel-api/v1/workspace/runs/run-1/stream'
 
 let root: Root
@@ -104,6 +105,21 @@ const GRAPH = {
   edges: [],
 };
 
+const SUPERVISOR = {
+  run_id: 'run-1',
+  findings: [
+    {
+      kind: 'plan_deviation',
+      severity: 'warning',
+      detail: 'провал этапов плана',
+      evidence: ['evt-1'],
+      at: new Date(1700000000000).toISOString(),
+      recommendation: 'request_explanation',
+      reason: 'этапы плана завершились ошибкой',
+    },
+  ],
+};
+
 function json(data: unknown): Response {
   return new Response(JSON.stringify(data), { status: 200 })
 }
@@ -143,6 +159,7 @@ beforeEach(() => {
     if (url.startsWith(FOCUS_URL)) return json(FOCUS)
     if (url.startsWith(HEALTH_URL)) return json(HEALTH)
     if (url.startsWith(GRAPH_URL)) return json(GRAPH)
+    if (url.startsWith(SUPERVISOR_URL)) return json(SUPERVISOR)
     if (url.startsWith(STREAM_URL)) return sseResponse([])
     throw new Error(`unexpected fetch: ${url}`)
   }))
@@ -193,6 +210,10 @@ describe('RunActivity', () => {
     // Execution Graph (§6) — дерево этапов.
     expect(container.querySelectorAll('.activity-graph__node')).toHaveLength(2)
     expect(container.querySelector('.activity-graph__title')!.textContent).toContain('Узлы: 2')
+    // Supervisor (§17): рекомендация с доказательством и кнопка действия.
+    expect(container.querySelector('.activity-supervisor__kind')!.textContent).toBe('Отклонение от плана')
+    expect(container.querySelector('.activity-supervisor__event')!.textContent).toBe('evt-1')
+    expect(container.querySelector('.activity-supervisor__action')!.textContent).toBe('Потребовать проверку')
   })
 
   it('кадр «done» журнального стрима будит рефетч (переподключение — journalStream)', async () => {
@@ -206,6 +227,7 @@ describe('RunActivity', () => {
       if (url.startsWith(FOCUS_URL)) return json(FOCUS)
       if (url.startsWith(HEALTH_URL)) return json(HEALTH)
       if (url.startsWith(GRAPH_URL)) return json(GRAPH)
+      if (url.startsWith(SUPERVISOR_URL)) return json(SUPERVISOR)
       if (url.startsWith(STREAM_URL)) {
         return sseResponse(['event: model.completed\ndata: {"type":"model.completed","event_id":"evt-9","occurred_at":"2023-11-14T22:14:00Z"}\n\n', 'event: done\ndata: {}\n\n'])
       }
