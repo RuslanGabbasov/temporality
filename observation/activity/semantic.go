@@ -1,0 +1,145 @@
+package activity
+
+import "strings"
+
+// Семантическая обработка (docs/agent-observability.md §5.1 «Категоризация
+// активности»): единая привязка типов событий к категориям §3.3 и
+// унификация категорий, заявленных источниками (аннотации модели могут
+// писать что угодно — словарь расширяем, но синонимы сводятся к канону).
+
+// categoryAliases — синонимы категорий из аннотаций источников к каноническим
+// категориям §3.3. Неизвестная категория проходит как есть (расширяемая).
+var categoryAliases = map[string]string{
+	"plan":      CategoryPlanning,
+	"planner":   CategoryPlanning,
+	"code":      CategoryExecution,
+	"coding":    CategoryExecution,
+	"implement": CategoryExecution,
+	"test":      CategoryValidation,
+	"testing":   CategoryValidation,
+	"debug":     CategoryValidation,
+	"debugging": CategoryValidation,
+	"search":    CategoryResearch,
+	"explore":   CategoryResearch,
+	"think":     CategoryAnalysis,
+	"reasoning": CategoryAnalysis,
+	"chat":      CategoryCommunication,
+	"idle":      CategoryWaiting,
+	"wait":      CategoryWaiting,
+	"fix":       CategoryRecovery,
+	"done":      CategoryCompleted,
+}
+
+// UnifyCategory приводит категорию аннотации к канону (§18.2 «Категории
+// активности унифицированы»): синоним → канон, неизвестная категория —
+// как есть, пустая — остаётся пустой.
+func UnifyCategory(category string) string {
+	if canonical, ok := categoryAliases[category]; ok {
+		return canonical
+	}
+	return category
+}
+
+// categoryByType — категория события по его типу (§3.2 → §3.3): события
+// без явной аннотации получают категорию из фактической семантики.
+var categoryByType = map[string]string{
+	RunStarted:            CategoryExecution,
+	RunUpdated:            CategoryExecution,
+	RunPaused:             CategoryWaiting,
+	RunResumed:            CategoryExecution,
+	RunCompleted:          CategoryCompleted,
+	RunFailed:             CategoryRecovery,
+	RunCancelled:          CategoryCompleted,
+	ActivityStarted:       CategoryPlanning,
+	ActivityUpdated:       CategoryPlanning,
+	ActivityCompleted:     CategoryCompleted,
+	ActivityFailed:        CategoryRecovery,
+	ActivityAbandoned:     CategoryCompleted,
+	PlanCreated:           CategoryPlanning,
+	PlanUpdated:           CategoryPlanning,
+	PlanStepStarted:       CategoryExecution,
+	PlanStepCompleted:     CategoryValidation,
+	PlanStepFailed:        CategoryValidation,
+	PlanStepSkipped:       CategoryPlanning,
+	NodeCreated:           CategoryPlanning,
+	NodeUpdated:           CategoryPlanning,
+	NodeCompleted:         CategoryCompleted,
+	NodeFailed:            CategoryRecovery,
+	NodeCancelled:         CategoryCompleted,
+	EdgeCreated:           CategoryPlanning,
+	EdgeRemoved:           CategoryPlanning,
+	HypothesisCreated:     CategoryResearch,
+	HypothesisConfirmed:   CategoryAnalysis,
+	HypothesisRejected:    CategoryAnalysis,
+	HypothesisRevised:     CategoryAnalysis,
+	FindingCreated:        CategoryAnalysis,
+	FindingUpdated:        CategoryAnalysis,
+	ArtifactCreated:       CategoryExecution,
+	ArtifactUpdated:       CategoryExecution,
+	ArtifactDeleted:       CategoryExecution,
+	ArtifactValidated:     CategoryValidation,
+	ToolStarted:           CategoryExecution,
+	ToolCompleted:         CategoryExecution,
+	ToolFailed:            CategoryExecution,
+	ProcessStarted:        CategoryExecution,
+	ProcessCompleted:      CategoryExecution,
+	ProcessFailed:         CategoryExecution,
+	ResourceAccessed:      CategoryExecution,
+	ResourceModified:      CategoryExecution,
+	NetworkRequested:      CategoryCommunication,
+	NetworkBlocked:        CategoryRecovery,
+	HealthChanged:         CategoryValidation,
+	HealthAnomalyDetected: CategoryRecovery,
+	HealthRecovered:       CategoryValidation,
+	HumanInputRequired:    CategoryWaiting,
+	HumanInputReceived:    CategoryWaiting,
+	HumanApprovalRequired: CategoryWaiting,
+	HumanApproved:         CategoryWaiting,
+	HumanRejected:         CategoryWaiting,
+	HumanIntervention:     CategoryCommunication,
+	BudgetUpdated:         CategoryPlanning,
+	BudgetWarning:         CategoryPlanning,
+	BudgetExceeded:        CategoryRecovery,
+}
+
+// CategoryOf — категория события по типу (§5.1): детерминированная привязка
+// для событий без аннотации; пустая строка — тип вне словаря (категория
+// остаётся за аннотацией, §3.2 словарь открытый).
+func CategoryOf(eventType string) string {
+	return categoryByType[eventType]
+}
+
+// categoryByPrefix — фолбэк категоризации для расширяемых типов: префикс
+// словаря §3.2 → категория.
+func categoryByPrefix(eventType string) string {
+	switch {
+	case strings.HasPrefix(eventType, "plan."), strings.HasPrefix(eventType, "node."), strings.HasPrefix(eventType, "edge."):
+		return CategoryPlanning
+	case strings.HasPrefix(eventType, "tool."), strings.HasPrefix(eventType, "process."), strings.HasPrefix(eventType, "resource."):
+		return CategoryExecution
+	case strings.HasPrefix(eventType, "network."):
+		return CategoryCommunication
+	case strings.HasPrefix(eventType, "human."), strings.HasPrefix(eventType, "approval."), strings.HasPrefix(eventType, "hitl."):
+		return CategoryWaiting
+	case strings.HasPrefix(eventType, "model."), strings.HasPrefix(eventType, "hypothesis."), strings.HasPrefix(eventType, "finding."):
+		return CategoryAnalysis
+	case strings.HasPrefix(eventType, "health."):
+		return CategoryValidation
+	case strings.HasPrefix(eventType, "artifact."):
+		return CategoryExecution
+	case strings.HasPrefix(eventType, "budget."):
+		return CategoryPlanning
+	case strings.HasPrefix(eventType, "run."):
+		return CategoryExecution
+	}
+	return ""
+}
+
+// SemanticCategory — категория события: словарь типов, затем префиксный
+// фолбэк (открытый словарь §3.2 не теряет события без категории).
+func SemanticCategory(eventType string) string {
+	if category := CategoryOf(eventType); category != "" {
+		return category
+	}
+	return categoryByPrefix(eventType)
+}

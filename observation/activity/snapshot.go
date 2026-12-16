@@ -46,18 +46,18 @@ type Health struct {
 // Snapshot — агрегированное состояние запуска (§4.3): восстанавливается из
 // журнала событий, никакого состояния вне журнала не хранится.
 type Snapshot struct {
-	RunID               string    `json:"run_id"`
-	Version             int       `json:"version"`
-	Status              string    `json:"status"`
+	RunID               string     `json:"run_id"`
+	Version             int        `json:"version"`
+	Status              string     `json:"status"`
 	StartedAt           *time.Time `json:"started_at,omitempty"`
 	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
-	CurrentActivity     *Activity `json:"current_activity,omitempty"`
-	Progress            Progress  `json:"progress"`
-	Health              Health    `json:"health"`
-	ActiveAgents        []string  `json:"active_agents"`
-	ActiveTargets       []Target  `json:"active_targets"`
-	Artifacts           []string  `json:"artifacts"`
-	PendingHumanActions []string  `json:"pending_human_actions"`
+	CurrentActivity     *Activity  `json:"current_activity,omitempty"`
+	Progress            Progress   `json:"progress"`
+	Health              Health     `json:"health"`
+	ActiveAgents        []string   `json:"active_agents"`
+	ActiveTargets       []Target   `json:"active_targets"`
+	Artifacts           []string   `json:"artifacts"`
+	PendingHumanActions []string   `json:"pending_human_actions"`
 }
 
 // Fold сворачивает упорядоченные события в Activity Snapshot (§4.2 шаг 7,
@@ -65,23 +65,26 @@ type Snapshot struct {
 // идемпотентна.
 func Fold(events []Event) Snapshot {
 	snapshot := Snapshot{
-		Status:        RunStatusUnknown,
-		Health:        Health{Status: HealthHealthy},
-		ActiveAgents:  []string{},
-		ActiveTargets: []Target{},
-		Artifacts:     []string{},
+		Status:              RunStatusUnknown,
+		Health:              Health{Status: HealthHealthy},
+		ActiveAgents:        []string{},
+		ActiveTargets:       []Target{},
+		Artifacts:           []string{},
 		PendingHumanActions: []string{},
 	}
 	if len(events) == 0 {
 		return snapshot
 	}
-	openTools := map[string]string{}    // operation_id → agent
+	openTools := map[string]string{}   // operation_id → agent
 	targetState := map[string]Target{} // type:id → последнее состояние
 	steps := map[string]string{}       // step id → статус
 	pending := map[string]bool{}       // открытые запросы человеку
 	artifacts := map[string]bool{}     // известные артефакты
 	openActivity := (*Activity)(nil)
 	openActivityAgent := ""
+	openActivityAt := time.Time{}
+	failureAt := time.Time{}
+	failureID := ""
 	health := snapshot.Health
 
 	for _, event := range events {
@@ -117,6 +120,7 @@ func Fold(events []Event) Snapshot {
 				}
 				openActivity = &activity
 				openActivityAgent = event.AgentID
+				openActivityAt = at
 			}
 		case ActivityCompleted, ActivityFailed, ActivityAbandoned:
 			if event.Activity != nil && openActivity != nil && event.Activity.ID == openActivity.ID {
@@ -161,6 +165,33 @@ func Fold(events []Event) Snapshot {
 
 		for _, target := range event.Targets {
 			targetState[target.Type+":"+target.ID] = target
+		}
+		// Факты отказов (§5.2): последний по времени факт перечёркивает
+		// более ранние заявления об успехе.
+		switch event.Type {
+		case ToolFailed, ProcessFailed, PlanStepFailed, NodeFailed, RunFailed, ActivityFailed:
+			failureAt = at
+			failureID = event.EventID
+		}
+	}
+
+	// §5.2 «Приоритет источников»: заявление об успехе, опровергнутое более
+	// поздним фактом отказа, показывается как ошибка («модель сообщает
+	// „Тесты пройдены“, runtime сообщает exit code 1 → показываем ошибку»);
+	// подтверждение — сам факт (evidence, §5.1).
+	if openActivity != nil && openActivity.Status == StatusCompleted && failureAt.After(openActivityAt) {
+		openActivity.Status = StatusFailed
+		if failureID != "" {
+			known := false
+			for _, id := range openActivity.Evidence {
+				if id == failureID {
+					known = true
+					break
+				}
+			}
+			if !known {
+				openActivity.Evidence = append(openActivity.Evidence, failureID)
+			}
 		}
 	}
 

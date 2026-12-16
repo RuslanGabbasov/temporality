@@ -102,7 +102,7 @@ func Normalize(ev observation.Event, sequence int) Event {
 	}); err == nil {
 		event.Metadata = meta
 	}
-	event.Activity = activityFromData(ev.Data)
+	event.Activity = activityFromData(typeName, ev.Data)
 	event.Targets = targetsFromData(typeName, ev.Data)
 	return event
 }
@@ -133,10 +133,31 @@ func agentIDOf(ev observation.Event) string {
 	return ""
 }
 
+// activitySource — источник описания (§5.2 «Приоритет источников»): явное
+// поле аннотации главнее вывода по типу события; заявления модели помечаются
+// как model и проигрывают фактам runtime при конфликте.
+func activitySource(eventType, declared string) string {
+	if declared != "" {
+		return declared
+	}
+	switch {
+	case strings.HasPrefix(eventType, "model."):
+		return SourceModel
+	case strings.HasPrefix(eventType, "run."), strings.HasPrefix(eventType, "turn."),
+		strings.HasPrefix(eventType, "agent."), strings.HasPrefix(eventType, "activity."):
+		return SourceHarness
+	case strings.HasPrefix(eventType, "health."):
+		return SourceValidator
+	default:
+		return SourceRuntime
+	}
+}
+
 // activityFromData извлекает семантическую структуру activity (§3.3):
 // события, несущие её явно (слой семантической аннотации), получают
-// типизированное поле; остальные остаются без activity.
-func activityFromData(data map[string]any) *Activity {
+// типизированное поле; остальные остаются без activity. Категория
+// унифицируется (§5.1), источник назначается по §5.2.
+func activityFromData(eventType string, data map[string]any) *Activity {
 	raw, ok := data["activity"]
 	if !ok {
 		return nil
@@ -148,6 +169,11 @@ func activityFromData(data map[string]any) *Activity {
 	var activity Activity
 	if err := json.Unmarshal(encoded, &activity); err != nil {
 		return nil
+	}
+	activity.Source = activitySource(eventType, activity.Source)
+	activity.Category = UnifyCategory(activity.Category)
+	if activity.Category == "" {
+		activity.Category = SemanticCategory(eventType)
 	}
 	return &activity
 }

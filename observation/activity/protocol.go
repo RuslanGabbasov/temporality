@@ -60,6 +60,40 @@ type Activity struct {
 	Description string  `json:"description,omitempty"`
 	Status      string  `json:"status"`
 	Confidence  float64 `json:"confidence,omitempty"`
+	// Source — ранг источника описания (§5.2 «Приоритет источников»):
+	// факты runtime важнее заявлений модели и summarizer'а.
+	Source string `json:"source,omitempty"`
+	// Evidence — события, подтверждающие описание (§5.1 «ссылка на
+	// подтверждающие события»).
+	Evidence []string `json:"evidence,omitempty"`
+}
+
+// Источники описаний (§5.2): порядок перечисления — убывание приоритета
+// (фактические события важнее семантических аннотаций).
+const (
+	SourceRuntime    = "runtime"
+	SourceHarness    = "harness"
+	SourceValidator  = "validator"
+	SourceModel      = "model"
+	SourceSummarizer = "summarizer"
+)
+
+// SourceRank — приоритет источника описания (§5.2): меньше — ближе к фактам.
+// Неизвестный источник читается как заявление модели (самый низкий приоритет
+// у проверяемых заявлений).
+func SourceRank(source string) int {
+	switch source {
+	case SourceRuntime:
+		return 1
+	case SourceHarness:
+		return 2
+	case SourceValidator:
+		return 3
+	case SourceModel, SourceSummarizer:
+		return 4
+	default:
+		return 4
+	}
 }
 
 // Категории активности (§3.3). Расширяемы: неизвестная категория валидна.
