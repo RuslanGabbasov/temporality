@@ -26,7 +26,10 @@ import { ArtifactsScreen } from "../features/artifacts";
 import { WaitingForMeScreen } from "../features/hitl";
 
 import { CockpitScreen } from "../features/cockpit";
+import { ControlRoomScreen } from "../features/controlRoom";
+import { onLiveView } from "../features/controlRoom/navigation";
 import { ExecutionEnvsScreen } from "../features/execution";
+import { onTargetMonitor } from "../features/execution/navigation";
 import { SettingsScreen } from "../features/settings";
 
 interface ShellCounts {
@@ -142,7 +145,7 @@ export function AppShell() {
         return;
       }
       if (e.metaKey || e.ctrlKey) {
-        const index = ["1", "2", "3", "4", "5", "6", "7"].indexOf(e.key);
+        const index = ["1", "2", "3", "4", "5", "6", "7", "8"].indexOf(e.key);
         if (index >= 0 && index < mainRoutes.length && !e.shiftKey && !e.altKey) {
           e.preventDefault();
           setRoute(mainRoutes[index].id);
@@ -161,6 +164,11 @@ export function AppShell() {
   // оболочка открывает раздел, экран агентов выбирает диалог и прокручивает.
   useEffect(() => onDialogJump(() => setRoute("agents")), []);
 
+  // Навигация ECP (§8–§10): Live View живёт в Control Room, Target Monitor —
+  // в «Средах исполнения»; оболочка переключает раздел по запросу экранов.
+  useEffect(() => onLiveView(() => setRoute("controlRoom")), []);
+  useEffect(() => onTargetMonitor(() => setRoute("execution")), []);
+
   const screen = () => {
     switch (route) {
       case "myday":
@@ -175,6 +183,8 @@ export function AppShell() {
         return <AgentsScreen />;
       case "artifacts":
         return <ArtifactsScreen />;
+      case "controlRoom":
+        return <ControlRoomScreen />;
       case "waiting":
         return <WaitingForMeScreen />;
       case "cockpit":

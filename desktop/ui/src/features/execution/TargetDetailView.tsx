@@ -1,13 +1,16 @@
 /**
- * Карточка среды (§3.4): имя, тип, подключение, состояние, возможности,
- * рабочие области (§2.2) и активные мандаты (§13.4). Управление доступностью —
- * §3.5: приостановить/включить, отозвать (с подтверждением), удалить область.
- * Секреты и чувствительные параметры подключения не отображаются.
+ * Target Monitor (docs/execution-control-plane.md §9): сводка среды (§3.4),
+ * активные Run (§9.3), активность среды (§9.4: операции, изменения, процессы,
+ * сеть, ошибки — с привязкой к Run, когда она достоверна), активные мандаты
+ * (§13.4) и экстренное управление (§9.5: Pause all, Emergency Stop).
+ * Управление доступностью — §3.5. Секреты и чувствительные параметры
+ * подключения не отображаются; без данных — честное «нет данных» (§2.5).
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
+import type { EcpExecutionEvent, EcpRunRow } from "../../api/ecpTypes";
 import type {
   DesktopMandate,
   ExecutionTargetDetail,
@@ -20,6 +23,9 @@ import type { MessageKey } from "../../i18n";
 import { ConfirmDialog } from "../../shared/ConfirmDialog";
 import { BanIcon, FolderIcon, KeyIcon, PauseIcon, PlayIcon, PlusIcon } from "./icons";
 import { targetIcon } from "./TargetCard";
+import { RunRow } from "../controlRoom/RunRow";
+import { EmergencyIcon } from "../controlRoom/icons";
+import { eventSummary } from "../liveView/model";
 import {
   connectionLabelKey,
   connectionTone,
@@ -48,6 +54,12 @@ export interface TargetDetailViewProps {
   detail: ExecutionTargetDetail;
   mandates: DesktopMandate[];
   status?: string | null;
+  /** Активные Run среды (§9.3): control-room по correlation.target_id. */
+  runs?: EcpRunRow[];
+  /** Активность среды (§9.4): события target_id с привязкой к Run. */
+  events?: EcpExecutionEvent[];
+  /** Якорь раздела карточки («mandates» — к активным мандатам, §8.5). */
+  scrollToSection?: "mandates" | "runs" | "activity" | null;
   onBack: () => void;
   onRename: (name: string) => void;
   onToggleAvailability: (enable: boolean) => void;
@@ -55,6 +67,13 @@ export interface TargetDetailViewProps {
   onAddWorkspace: (draft: WorkspaceDraft) => void;
   onDeleteWorkspace: (workspace: ExecutionWorkspace) => void;
   onRevokeMandate: (mandate: DesktopMandate) => void;
+  /** Быстрое вмешательство Run (§9.3 «доступные вмешательства»). */
+  onRunAction?: (run: EcpRunRow, kind: "pause" | "resume" | "stop") => void;
+  onOpenLiveView?: (runId: string) => void;
+  /** «Приостановить все исполнения» (§9.5). */
+  onPauseAll?: () => void;
+  /** Emergency Stop (§9.5) — с подтверждением. */
+  onEmergencyStop?: () => void;
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -70,6 +89,9 @@ export function TargetDetailView({
   detail,
   mandates,
   status,
+  runs = [],
+  events = [],
+  scrollToSection = null,
   onBack,
   onRename,
   onToggleAvailability,
@@ -77,8 +99,12 @@ export function TargetDetailView({
   onAddWorkspace,
   onDeleteWorkspace,
   onRevokeMandate,
+  onRunAction,
+  onOpenLiveView,
+  onPauseAll,
+  onEmergencyStop,
 }: TargetDetailViewProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const target = detail.target;
   const revoked = isRevoked(target);
   const [nameDraft, setNameDraft] = useState(target.name);
@@ -89,6 +115,17 @@ export function TargetDetailView({
   });
   const [pendingRevoke, setPendingRevoke] = useState(false);
   const [pendingWorkspace, setPendingWorkspace] = useState<ExecutionWorkspace | null>(null);
+  const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
+
+  // Якорь раздела (§8.5 «Open active Mandates») — прокрутка к блоку карточки.
+  useEffect(() => {
+    if (scrollToSection !== null) {
+      sectionRefs.current[scrollToSection]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [scrollToSection]);
+
+  const activeRuns = runs.filter((run) => run.status === "running" || run.control_state === "paused");
+  const openOperations = runs.filter((run) => run.current_operation != null).length;
 
   const related = mandates
     .filter((mandate) => mandateRelatedToTarget(mandate, target, detail.workspaces))
@@ -188,6 +225,68 @@ export function TargetDetailView({
         )}
       </Card>
 
+      {/* Активные Run на среде (§9.3) */}
+      <div ref={(node) => { sectionRefs.current.runs = node; }}>
+        <Card title={t("ecp.target.runs")} subtitle={t("ecp.target.runsSub", { count: activeRuns.length })}>
+          {activeRuns.length === 0 ? (
+            <p className="execenv-muted">{t("ecp.target.runsEmpty")}</p>
+          ) : (
+            <div className="execenv-runlist">
+              {activeRuns.map((run) => (
+                <RunRow
+                  key={run.run_id}
+                  run={run}
+                  targetName={target.name}
+                  actions={{
+                    onOpenLive: (row) => onOpenLiveView?.(row.run_id),
+                    onPause: (row) => onRunAction?.(row, "pause"),
+                    onResume: (row) => onRunAction?.(row, "resume"),
+                    onStop: (row) => onRunAction?.(row, "stop"),
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* Активность среды (§9.4) */}
+      <div ref={(node) => { sectionRefs.current.activity = node; }}>
+        <Card title={t("ecp.target.activity")} subtitle={t("ecp.target.activitySub")}>
+          {events.length === 0 ? (
+            <p className="execenv-muted">{t("ecp.live.noSectionData")}</p>
+          ) : (
+            <ol className="execenv-activity">
+              {events.map((event) => (
+                <li key={event.event_id}>
+                  <span className="execenv-muted">
+                    {event.timestamp !== ""
+                      ? new Date(event.timestamp).toLocaleString(locale, {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          day: "numeric",
+                          month: "short",
+                        })
+                      : "—"}
+                  </span>
+                  <code>{event.event_type}</code>
+                  <span>{eventSummary(event)}</span>
+                  {event.correlation.run_id !== undefined && event.correlation.run_id !== "" && (
+                    <button
+                      type="button"
+                      className="execenv-link"
+                      onClick={() => onOpenLiveView?.(event.correlation.run_id as string)}
+                    >
+                      {t("ecp.target.eventRun", { id: event.correlation.run_id })}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+        </Card>
+      </div>
+
       <Card title={t("execenv.workspaces")} subtitle={t("execenv.workspacesCountLabel", { count: detail.workspaces.length })}>
         {detail.workspaces.length === 0 ? (
           <p className="execenv-muted">{t("execenv.workspacesEmpty")}</p>
@@ -254,7 +353,8 @@ export function TargetDetailView({
         )}
       </Card>
 
-      <Card title={t("execenv.mandates")} subtitle={t("execenv.mandatesSub")}>
+      <div ref={(node) => { sectionRefs.current.mandates = node; }}>
+        <Card title={t("execenv.mandates")} subtitle={t("execenv.mandatesSub")}>
         {mandates.length === 0 ? (
           <p className="execenv-muted">{t("execenv.mandatesEmpty")}</p>
         ) : (
@@ -300,7 +400,42 @@ export function TargetDetailView({
             <p className="execenv-muted">{t("execenv.mandateLinkNote")}</p>
           </>
         )}
-      </Card>
+        </Card>
+      </div>
+
+      {/* Экстренное управление (§9.5): число затрагиваемых Run/сессий/операций.
+          У отозванной среды управление скрыто (§3.5) — действий быть не может. */}
+      {!revoked && (
+        <Card title={t("ecp.target.emergency")} subtitle={t("ecp.target.emergencySub")}>
+          <p className="execenv-muted">
+            {t("ecp.target.emergencyPreview", {
+              runs: activeRuns.length,
+              sessions: detail.active_sessions,
+              operations: openOperations,
+            })}
+          </p>
+          <div className="execenv-actions execenv-actions--bar">
+            <Button
+              size="sm"
+              icon={<PauseIcon />}
+              disabled={activeRuns.length === 0 || onPauseAll === undefined}
+              onClick={() => onPauseAll?.()}
+            >
+              {t("ecp.target.pauseAll")}
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              icon={<EmergencyIcon />}
+              disabled={onEmergencyStop === undefined}
+              onClick={() => onEmergencyStop?.()}
+            >
+              {t("ecp.action.emergencyStop")}
+            </Button>
+          </div>
+          <p className="execenv-muted">{t("ecp.confirm.limitsNote")}</p>
+        </Card>
+      )}
 
       <ConfirmDialog
         open={pendingRevoke}

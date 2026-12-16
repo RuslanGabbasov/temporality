@@ -10,6 +10,7 @@ export type RouteId =
   | "agents"
   | "waiting"
   | "artifacts"
+  | "controlRoom"
   | "cockpit"
   | "execution"
   | "settings";
@@ -36,6 +37,9 @@ export const ROUTES: RouteDef[] = [
   // Артефакты — собственный раздел (§6): изучение и согласование результатов
   // агентов, а не подраздел Agent Workspace.
   { id: "artifacts", titleKey: "nav.artifacts", kind: "main", shortcut: "⌘7" },
+  // Control Room (§8 Execution Control Plane): оперативный обзор исполнений
+  // и вмешательство (Live View — внутри раздела, §10).
+  { id: "controlRoom", titleKey: "nav.controlRoom", kind: "main", shortcut: "⌘8" },
   { id: "cockpit", titleKey: "nav.cockpit", kind: "secondary" },
   // Среды исполнения (§13.2): реестр сред и управление доступностью (§3.5).
   { id: "execution", titleKey: "nav.executionEnvs", kind: "secondary" },

@@ -935,6 +935,26 @@ export class MockDesktopClient implements DesktopClient {
       case "list_calendar_conflicts":
       case "list_agent_activity":
         return [] as T;
+      // Execution Control Plane (§8–§11): без сервера — честные пустые данные
+      // («нет данных»), управляющие действия без ядра не исполняются.
+      case "ecp_control_room":
+        return {
+          runs: [],
+          attention_counts: { normal: 0, attention: 0, critical: 0, unknown: 0 },
+          generated_at: now(),
+        } as T;
+      case "ecp_list_interventions":
+        return [] as T;
+      case "ecp_execution_events":
+        return { events: [], next_cursor: "" } as T;
+      case "ecp_run_operations":
+        return {
+          run_id: String(args.run_id ?? ""),
+          summary: { total: 0, by_status: {}, unfinished: 0, denied: 0 },
+          operations: [],
+        } as T;
+      case "ecp_console_tail":
+        return null as T;
       default:
         throw new Error(`MockDesktopClient: command not implemented: ${cmd}`);
     }

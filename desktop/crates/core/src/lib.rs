@@ -9,11 +9,13 @@
 //! - [`state`] — State Synchronization: снимки, дельты, offline-очередь, конфликты;
 //! - [`persistence`] — сохранение offline-очереди и курсора событий на диск;
 //! - [`diagnostics`] — диагностика соединения и синхронизации;
+//! - [`ecpapi`] — Execution Control Plane: Control Room, вмешательства, события исполнения;
 //! - [`tls`] — TLS-конфигурация клиента (native-tls: системные корни, dev-расширения).
 
 pub mod auth;
 pub mod connection;
 pub mod diagnostics;
+pub mod ecpapi;
 pub mod events;
 pub mod http;
 pub mod persistence;

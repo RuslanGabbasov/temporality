@@ -6,6 +6,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import type { EcpExecutionEvent, EcpRunRow } from "../../api/ecpTypes";
+import {
+  emergencyStopTarget,
+  fetchControlRoom,
+  fetchExecutionEvents,
+  runControlAction,
+} from "../../api/ecpApi";
 import type {
   CreateExecutionTargetCommand,
   DesktopMandate,
@@ -15,7 +22,10 @@ import type {
 } from "../../api/types";
 import { Button, EmptyState, Spinner } from "../../design";
 import { useLocale } from "../../i18n";
+import { useEcpAction } from "../controlRoom/useEcpAction";
+import { requestLiveView } from "../controlRoom/navigation";
 import { PlusIcon } from "./icons";
+import { consumePendingTargetMonitor, onTargetMonitor, type TargetMonitorRequest } from "./navigation";
 import { TargetCard } from "./TargetCard";
 import { TargetCreateForm } from "./TargetCreateForm";
 import { TargetDetailView, type WorkspaceDraft } from "./TargetDetailView";
@@ -42,12 +52,30 @@ export function ExecutionEnvsScreen() {
   const [loading, setLoading] = useState(true);
   const [targets, setTargets] = useState<ExecutionTarget[]>([]);
   const [listError, setListError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [initialRequest] = useState(() => consumePendingTargetMonitor());
+  const [selectedId, setSelectedId] = useState<string | null>(initialRequest?.targetId ?? null);
+  const [scrollSection, setScrollSection] = useState<TargetMonitorRequest["section"] | null>(
+    initialRequest?.section ?? null,
+  );
   const [detail, setDetail] = useState<ExecutionTargetDetail | null>(null);
   const [mandates, setMandates] = useState<DesktopMandate[]>([]);
+  const [runs, setRuns] = useState<EcpRunRow[]>([]);
+  const [events, setEvents] = useState<EcpExecutionEvent[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [execVersion, setExecVersion] = useState(0);
+  const ecpAction = useEcpAction();
+
+  // Переходы в Target Monitor (§9) из Control Room и Live View.
+  useEffect(
+    () =>
+      onTargetMonitor((request) => {
+        setSelectedId(request.targetId);
+        setScrollSection(request.section ?? null);
+      }),
+    [],
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -73,6 +101,16 @@ export function ExecutionEnvsScreen() {
     }
   }, []);
 
+  // Данные Target Monitor (§9.3–9.4): active Run среды и события по target_id.
+  const loadExecution = useCallback(async (targetId: string) => {
+    const [room, page] = await Promise.all([
+      fetchControlRoom().catch(() => null),
+      fetchExecutionEvents({ target_id: targetId, limit: 100 }).catch(() => null),
+    ]);
+    setRuns((room?.runs ?? []).filter((run) => run.correlation?.target_id === targetId));
+    setEvents(page?.events ?? []);
+  }, []);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -80,11 +118,21 @@ export function ExecutionEnvsScreen() {
   useEffect(() => {
     if (selectedId !== null) {
       void loadDetail(selectedId);
+      void loadExecution(selectedId);
     } else {
       setDetail(null);
       setMandates([]);
+      setRuns([]);
+      setEvents([]);
     }
-  }, [selectedId, loadDetail]);
+  }, [selectedId, execVersion, loadDetail, loadExecution]);
+
+  // Живые обновления Target Monitor: опрос 15 с (§9).
+  useEffect(() => {
+    if (selectedId === null) return;
+    const timer = globalThis.setInterval(() => setExecVersion((value) => value + 1), 15_000);
+    return () => globalThis.clearInterval(timer);
+  }, [selectedId]);
 
   const action = async (run: () => Promise<unknown>, ok: string, after?: () => void | Promise<void>) => {
     try {
@@ -143,6 +191,74 @@ export function ExecutionEnvsScreen() {
       }
     });
 
+  // Управление Run из Target Monitor (§9.3): те же контуры, что в Control Room.
+  const onRunAction = useCallback(
+    (run: EcpRunRow, kind: "pause" | "resume" | "stop") => {
+      const titles: Record<"pause" | "resume" | "stop", string> = {
+        pause: t("ecp.action.pause"),
+        resume: t("ecp.action.resume"),
+        stop: t("ecp.confirm.stopTitle"),
+      };
+      ecpAction.run({
+        title: titles[kind],
+        description: kind === "stop" ? t("ecp.confirm.stopDesc", { run: run.title || run.run_id }) : undefined,
+        limitsNote: kind === "stop" ? t("ecp.confirm.limitsNote") : undefined,
+        confirmLabel: t("ecp.action.stop"),
+        execute: (confirm) => runControlAction(run.run_id, kind, { confirm }),
+        onDone: () => setExecVersion((value) => value + 1),
+      });
+    },
+    [ecpAction, t],
+  );
+
+  // «Приостановить все исполнения» (§9.5): результат показывается по каждому Run (§22.5).
+  const onPauseAll = useCallback(() => {
+    const active = runs.filter((run) => run.status === "running" && run.control_state !== "paused");
+    ecpAction.run({
+      title: t("ecp.target.pauseAll"),
+      description: t("ecp.target.pauseAllDesc", { count: active.length }),
+      execute: async () => {
+        const details: Record<string, unknown> = {};
+        const errors: string[] = [];
+        let applied = 0;
+        for (const run of active) {
+          try {
+            const result = await runControlAction(run.run_id, "pause", { confirm: true });
+            const ok = result.application?.applied === true;
+            if (ok) applied += 1;
+            details[run.run_id] = result.application?.status ?? "unknown";
+            if (!ok) errors.push(`${run.run_id}: ${result.application?.status ?? "failed"}`);
+          } catch (failure) {
+            errors.push(`${run.run_id}: ${errorMessage(failure)}`);
+          }
+        }
+        return {
+          application: {
+            status: errors.length === 0 ? "applied" : applied > 0 ? "partial" : "failed",
+            applied: applied > 0,
+            details,
+            errors,
+          },
+        };
+      },
+      onDone: () => setExecVersion((value) => value + 1),
+    });
+  }, [ecpAction, runs, t]);
+
+  // Emergency Stop (§9.5/§7.8): без confirm — только анонс (§16.3), затем повтор.
+  const onEmergencyStop = useCallback(() => {
+    if (selectedId === null) return;
+    const targetName = detail?.target.name ?? selectedId;
+    ecpAction.run({
+      title: t("ecp.confirm.emergencyTitle"),
+      description: t("ecp.confirm.emergencyDesc", { target: targetName }),
+      limitsNote: t("ecp.confirm.limitsNote"),
+      confirmLabel: t("ecp.action.emergencyStop"),
+      execute: (confirm) => emergencyStopTarget(selectedId, { confirm }),
+      onDone: () => setExecVersion((value) => value + 1),
+    });
+  }, [detail?.target.name, ecpAction, selectedId, t]);
+
   return (
     <div className="screen execenv-screen">
       <header className="screen-header">
@@ -157,6 +273,8 @@ export function ExecutionEnvsScreen() {
 
       {listError !== null && <div className="execenv-error">{t("execenv.loadError", { error: listError })}</div>}
       {status !== null && selectedId === null && <p className="execenv-status">{status}</p>}
+      {ecpAction.status !== null && <p className="ecp-status">{ecpAction.status}</p>}
+      {ecpAction.error !== null && <p className="ecp-status ecp-status--error">{ecpAction.error}</p>}
 
       {loading ? (
         <Spinner label={t("execenv.loading")} />
@@ -165,8 +283,16 @@ export function ExecutionEnvsScreen() {
           detail={detail}
           mandates={mandates}
           status={status}
+          runs={runs}
+          events={events}
+          scrollToSection={scrollSection}
+          onRunAction={onRunAction}
+          onOpenLiveView={(runId) => requestLiveView({ runId, targetId: detail.target.id })}
+          onPauseAll={onPauseAll}
+          onEmergencyStop={onEmergencyStop}
           onBack={() => {
             setSelectedId(null);
+            setScrollSection(null);
             setStatus(null);
           }}
           onRename={(name) =>
@@ -215,6 +341,7 @@ export function ExecutionEnvsScreen() {
           setCreateError(null);
         }}
       />
+      {ecpAction.dialog}
     </div>
   );
 }

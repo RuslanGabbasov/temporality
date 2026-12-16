@@ -7,6 +7,7 @@ pub mod agents;
 pub mod calendar;
 pub mod cockpit;
 pub mod connection;
+pub mod ecp;
 pub mod execution;
 pub mod hitl;
 pub mod inbox;

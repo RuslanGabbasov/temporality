@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod artifact;
+pub mod ecp;
 pub mod calendar;
 pub mod inbox;
 pub mod notification;
@@ -13,6 +14,7 @@ pub mod workspace;
 
 pub use agent::*;
 pub use artifact::*;
+pub use ecp::*;
 pub use calendar::*;
 pub use inbox::*;
 pub use notification::*;
