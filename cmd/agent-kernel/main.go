@@ -8756,7 +8756,15 @@ func main() {
 		Store:   ws,
 		Journal: events,
 		Signal:  temporalClient,
-		Log:     log,
+		// Доставка Watch-уведомлений каналами (§13.4): Matrix/прочие — через
+		// channel-registry, in_app/desktop — событиями alert.* в журнале.
+		Notify: (&execAlertChannelNotifier{
+			store:    ws,
+			settings: activities.ChannelSettings,
+			client:   activities.HTTP,
+			log:      log,
+		}).Notify,
+		Log: log,
 	})
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every
