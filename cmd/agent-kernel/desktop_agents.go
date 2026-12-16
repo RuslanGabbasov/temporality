@@ -1155,16 +1155,16 @@ func (d *desktopAPI) desktopEmitRunNote(ctx context.Context, userID, runID, text
 	}
 }
 
-// desktopJournalEvents читает события журнала наблюдений
-// (GET /v1/observations/events). Без настроенного журнала — пустой список.
-func (d *desktopAPI) desktopJournalEvents(ctx context.Context, query url.Values) []observation.Event {
+// desktopJournalEventsPage — страница событий журнала и её next_cursor
+// (курсорная пагинация как у /v1/observations/events).
+func (d *desktopAPI) desktopJournalEventsPage(ctx context.Context, query url.Values) ([]observation.Event, string) {
 	if d.journalURL == "" {
-		return nil
+		return nil, ""
 	}
 	endpoint := strings.TrimRight(d.journalURL, "/") + "/v1/observations/events?" + query.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	if token := os.Getenv("TEMPORALITY_API_TOKEN"); token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
@@ -1172,19 +1172,27 @@ func (d *desktopAPI) desktopJournalEvents(ctx context.Context, query url.Values)
 	response, err := desktopJournalClient.Do(request)
 	if err != nil {
 		d.log.Warn("desktop: journal fetch failed", "err", err)
-		return nil
+		return nil, ""
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		d.log.Warn("desktop: journal fetch rejected", "status", response.StatusCode)
-		return nil
+		return nil, ""
 	}
 	var page struct {
-		Events []observation.Event `json:"events"`
+		Events     []observation.Event `json:"events"`
+		NextCursor string              `json:"next_cursor"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&page); err != nil {
 		d.log.Warn("desktop: journal decode failed", "err", err)
-		return nil
+		return nil, ""
 	}
-	return page.Events
+	return page.Events, page.NextCursor
+}
+
+// desktopJournalEvents читает события журнала наблюдений
+// (GET /v1/observations/events). Без настроенного журнала — пустой список.
+func (d *desktopAPI) desktopJournalEvents(ctx context.Context, query url.Values) []observation.Event {
+	events, _ := d.desktopJournalEventsPage(ctx, query)
+	return events
 }

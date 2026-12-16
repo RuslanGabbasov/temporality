@@ -358,6 +358,83 @@ export interface AgentRunDetail extends Omit<AgentRun, "actor"> {
   trace: AgentRunTraceEntry[];
 }
 
+// --- Unified Activity Protocol (docs/agent-observability.md §3–§4) ---------
+// Зеркало observation/activity и crates/protocol: контракт Activity UI.
+
+export type ActivityVisibility = "user" | "internal" | "debug";
+
+/** Семантическое описание деятельности (§3.3): категории расширяемы. */
+export interface AgentActivityInfo {
+  id: string;
+  category: string;
+  label: string;
+  description?: string;
+  status: string;
+  confidence?: number;
+}
+
+/** Целевой объект события (§3.4): типы и операции расширяемы. */
+export interface AgentActivityTarget {
+  type: string;
+  id: string;
+  operation?: string;
+  status?: string;
+}
+
+/** Событие Unified Activity Protocol (§3.1): словарь типов открытый. */
+export interface AgentActivityEvent {
+  event_id: string;
+  run_id: string;
+  sequence: number;
+  parent_event_id?: string;
+  timestamp: string;
+  type: string;
+  source: string;
+  agent_id?: string;
+  task_id?: string;
+  data?: Record<string, unknown>;
+  visibility: ActivityVisibility;
+  metadata?: Record<string, unknown>;
+  activity?: AgentActivityInfo;
+  targets?: AgentActivityTarget[];
+}
+
+/** Выполнение плана (§4.3): процент существует только при известных этапах. */
+export interface AgentActivityProgress {
+  completed_steps: number;
+  total_steps: number;
+  percentage: number | null;
+}
+
+/** Здоровье исполнения (§4.3, §8). */
+export interface AgentActivityHealth {
+  status: string;
+  issues: number;
+  warnings: number;
+}
+
+/** Activity Snapshot (§4.3): агрегат журнала, состояние вне журнала нет. */
+export interface AgentActivitySnapshot {
+  run_id: string;
+  version: number;
+  status: string;
+  started_at?: string;
+  updated_at?: string;
+  current_activity?: AgentActivityInfo;
+  progress: AgentActivityProgress;
+  health: AgentActivityHealth;
+  active_agents: string[];
+  active_targets: AgentActivityTarget[];
+  artifacts: string[];
+  pending_human_actions: string[];
+}
+
+/** Activity UI карточки рана: снапшот §4.3 и события протокола. */
+export interface AgentRunActivity {
+  snapshot: AgentActivitySnapshot;
+  events: AgentActivityEvent[];
+}
+
 // --- Artifacts --------------------------------------------------------------
 
 export type ArtifactKind =

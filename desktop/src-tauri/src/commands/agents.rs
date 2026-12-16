@@ -16,7 +16,7 @@ use chrono::Duration;
 use serde_json::json;
 
 use protocol::api::{ArtifactReviewCommand, SendMessageCommand, UpdateArtifactCommand};
-use protocol::entities::agent::{AgentActivity, AgentRun, AgentRunDetail, DialogMessage};
+use protocol::entities::agent::{AgentActivity, AgentRun, AgentRunActivity, AgentRunDetail, DialogMessage};
 #[cfg(test)]
 use protocol::entities::agent::AgentStatus;
 use protocol::entities::artifact::{ArtifactAnnotation, ArtifactKind, ArtifactReviewState, ArtifactVersion};
@@ -271,6 +271,26 @@ pub async fn get_agent_run_via(app: &AppState, run_id: &str) -> Result<AgentRunD
     let api = server::api(app).ok_or_else(|| "сервер не подключён — карточка рана недоступна".to_string())?;
     match api.agent_run_detail(run_id).await {
         Ok(detail) => Ok(detail),
+        Err(error) => {
+            if error.is_recoverable() {
+                server::mark_unavailable(app, &error);
+            }
+            Err(error.to_string())
+        }
+    }
+}
+
+/// Activity UI карточки фонового рана: `GET /v1/desktop/agent-runs/{id}/activity`
+/// (docs/agent-observability.md §4.3): снапшот и события Unified Activity Protocol.
+#[tauri::command]
+pub async fn get_agent_run_activity(state: State<'_, AppState>, run_id: String) -> Result<AgentRunActivity, String> {
+    get_agent_run_activity_via(&state, &run_id).await
+}
+
+pub async fn get_agent_run_activity_via(app: &AppState, run_id: &str) -> Result<AgentRunActivity, String> {
+    let api = server::api(app).ok_or_else(|| "сервер не подключён — активность рана недоступна".to_string())?;
+    match api.agent_run_activity(run_id).await {
+        Ok(activity) => Ok(activity),
         Err(error) => {
             if error.is_recoverable() {
                 server::mark_unavailable(app, &error);

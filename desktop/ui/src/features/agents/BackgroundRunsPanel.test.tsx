@@ -13,10 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const loadAgentRuns = vi.fn()
 const loadAgentRunDetail = vi.fn()
+const loadAgentRunActivity = vi.fn()
 
 vi.mock("./api", () => ({
   loadAgentRuns: (...args: unknown[]) => loadAgentRuns(...args),
   loadAgentRunDetail: (...args: unknown[]) => loadAgentRunDetail(...args),
+  loadAgentRunActivity: (...args: unknown[]) => loadAgentRunActivity(...args),
 }));
 
 import { BackgroundRunsPanel } from "./BackgroundRunsPanel";
@@ -61,6 +63,45 @@ const DETAIL = {
   ],
 };
 
+// Activity UI (docs/agent-observability.md §4.3, §9): снапшот и события
+// Unified Activity Protocol того же рана.
+const ACTIVITY = {
+  snapshot: {
+    run_id: "bgtask-1-run",
+    version: 2,
+    status: "running",
+    current_activity: { id: "act-1", category: "analysis", label: "Проверяю тесты", status: "running" },
+    progress: { completed_steps: 1, total_steps: 3, percentage: 33.3 },
+    health: { status: "healthy", issues: 0, warnings: 0 },
+    active_agents: ["agent-1"],
+    active_targets: [],
+    artifacts: [],
+    pending_human_actions: [],
+  },
+  events: [
+    {
+      event_id: "evt-1",
+      run_id: "bgtask-1-run",
+      sequence: 1,
+      timestamp: "2026-12-11T13:21:00Z",
+      type: "plan.step.started",
+      source: "harness",
+      visibility: "user",
+      data: { step_id: "s1", title: "Прогнать тесты" },
+    },
+    {
+      event_id: "evt-2",
+      run_id: "bgtask-1-run",
+      sequence: 2,
+      timestamp: "2026-12-11T13:21:30Z",
+      type: "tool.started",
+      source: "harness",
+      visibility: "user",
+      data: { tool: "run_command" },
+    },
+  ],
+};
+
 let root: Root;
 let container: HTMLElement;
 
@@ -85,6 +126,7 @@ beforeEach(() => {
   setLocale("ru");
   loadAgentRuns.mockResolvedValue(RUNS);
   loadAgentRunDetail.mockResolvedValue(DETAIL);
+  loadAgentRunActivity.mockResolvedValue(ACTIVITY);
 });
 
 afterEach(() => {
@@ -162,6 +204,30 @@ describe("BackgroundRunsPanel", () => {
     });
     await clickRow(0);
     expect(container.querySelector(".runs-trace__body")).toBeNull();
+  });
+
+  it("renders the Activity UI panel and collapses it (§9, §11.2)", async () => {
+    await renderPanel();
+    await clickRow(0);
+    expect(loadAgentRunActivity).toHaveBeenCalledWith("bgtask-1-run");
+    // Зоны §9: шапка, текущая активность, прогресс, шаги и лента с фильтрами.
+    expect(container.querySelector(".activity-view__title")?.textContent).toContain("Минимальные тесты к PR 2519");
+    expect(container.querySelector(".activity-current__text")?.textContent).toBe("Проверяю тесты");
+    expect(container.querySelector(".activity-progress__percent")?.textContent).toBe("33%");
+    expect(container.querySelector(".activity-step")?.textContent).toContain("Прогнать тесты");
+    expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(2);
+    expect(container.querySelectorAll(".activity-feed__filter")).toHaveLength(7);
+    // Сворачиваемая панель (§11.2): тело прячется, повторный клик возвращает.
+    const toggle = container.querySelector<HTMLButtonElement>(".activity-view__toggle");
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector(".activity-current")).toBeNull();
+    await act(async () => {
+      toggle!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector(".activity-current")).not.toBeNull();
   });
 
   it("returns from the detail back to the list", async () => {

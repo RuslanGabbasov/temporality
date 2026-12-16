@@ -592,6 +592,14 @@ impl ServerApiClient {
             .await
     }
 
+    /// `GET /v1/desktop/agent-runs/{run_id}/activity` — Activity UI карточки
+    /// рана (docs/agent-observability.md §4.3, §12): снапшот и события
+    /// Unified Activity Protocol из журнала.
+    pub async fn agent_run_activity(&self, run_id: &str) -> Result<protocol::AgentRunActivity, ServerApiError> {
+        self.entity("GET", &format!("/v1/desktop/agent-runs/{run_id}/activity"), None, &[])
+            .await
+    }
+
     /// `POST /v1/desktop/messages` → сообщение диалога.
     pub async fn send_message(
         &self,

@@ -85,6 +85,7 @@ pub fn run() {
             commands::agents::list_agent_activity,
             commands::agents::list_agent_runs,
             commands::agents::get_agent_run,
+            commands::agents::get_agent_run_activity,
             commands::agents::review_artifact,
             commands::agents::get_artifact,
             commands::agents::update_artifact,

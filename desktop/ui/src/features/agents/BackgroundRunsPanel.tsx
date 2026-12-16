@@ -5,14 +5,15 @@
  * (agent.summary) и компактный трейс, у живого рана карточка тоже обновляется.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { AgentRun, AgentRunDetail, AgentRunStatus, AgentRunTraceEntry } from "../../api/types";
+import type { AgentRun, AgentRunActivity, AgentRunDetail, AgentRunStatus, AgentRunTraceEntry } from "../../api/types";
 import { Badge, EmptyState, Markdown, Spinner } from "../../design";
 import { useReloadOnEvents } from "../../app/useAsync";
 import { useLocale, type MessageKey } from "../../i18n";
-import { eventInfo } from "@temporality/ui-core";
-import { loadAgentRunDetail, loadAgentRuns } from "./api";
+import { ActivityView, eventInfo, type ActivityViewLabels } from "@temporality/ui-core";
+import "@temporality/ui-core/activity/activity.css";
+import { loadAgentRunActivity, loadAgentRunDetail, loadAgentRuns } from "./api";
 
 const STATUS_TITLES: Record<AgentRunStatus, MessageKey> = {
   running: "agentStatus.running",
@@ -129,6 +130,10 @@ export function BackgroundRunsPanel() {
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<AgentRunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  // Activity UI (docs/agent-observability.md §9): снапшот и события протокола
+  // того же рана; панель сворачивается — §11.2 «разворачиваемая панель».
+  const [activity, setActivity] = useState<AgentRunActivity | null>(null);
+  const [activityCollapsed, setActivityCollapsed] = useState(false);
   // Развернутые тела записей трейса и свёрнутые группы — локальное состояние
   // карточки, сбрасывается при открытии другого рана.
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
@@ -162,10 +167,12 @@ export function BackgroundRunsPanel() {
     setExpanded(new Set());
     setCollapsedTurns(new Set());
     setKnowledgeOpen(false);
-    const loaded = await loadAgentRunDetail(runId);
+    setActivityCollapsed(false);
+    const [loaded, runActivity] = await Promise.all([loadAgentRunDetail(runId), loadAgentRunActivity(runId)]);
     // Клик по другой строке успел обогнать ответ: показываем только актуальный.
     if (selectedRunRef.current === runId) {
       setDetail(loaded);
+      setActivity(runActivity);
       setDetailLoading(false);
     }
   }, []);
@@ -173,6 +180,7 @@ export function BackgroundRunsPanel() {
   const closeDetail = useCallback(() => {
     selectedRunRef.current = undefined;
     setDetail(null);
+    setActivity(null);
   }, []);
 
   useEffect(() => {
@@ -192,6 +200,32 @@ export function BackgroundRunsPanel() {
   useReloadOnEvents(() => {
     if (selectedRunRef.current !== undefined) void openRun(selectedRunRef.current);
   }, (eventType) => eventType === "agent.completed");
+
+  // Подписи Activity UI из i18n приложения (§9: служебные подписи — из i18n
+  // клиента, локализация состояний — общий словарь ui-core).
+  const activityLabels: ActivityViewLabels = useMemo(
+    () => ({
+      current: t("agents.activity.current"),
+      progress: (completed, total) => t("agents.activity.progress", { completed, total }),
+      steps: t("agents.activity.steps"),
+      feed: t("agents.activity.feed"),
+      filters: {
+        all: t("agents.activity.filterAll"),
+        activity: t("agents.activity.filterActivity"),
+        tools: t("agents.activity.filterTools"),
+        results: t("agents.activity.filterResults"),
+        errors: t("agents.activity.filterErrors"),
+        delegation: t("agents.activity.filterDelegation"),
+        human: t("agents.activity.filterHuman"),
+      },
+      raw: t("agents.activity.raw"),
+      targets: t("agents.activity.targets"),
+      agents: t("agents.activity.agents"),
+      openFull: t("agents.activity.openFull"),
+      stop: t("agents.activity.stop"),
+    }),
+    [t],
+  );
 
   if (loading) return <Spinner label={t("agents.loading")} />;
 
@@ -225,6 +259,26 @@ export function BackgroundRunsPanel() {
           {detail.project && <span className="runs-card__chip">{detail.project}</span>}
           {detail.agent_id && <span className="runs-card__chip">{detail.agent_id}</span>}
         </div>
+        {/* Activity UI (docs/agent-observability.md §9, §11.2): единая
+            панель наблюдаемости рана поверх Unified Activity Protocol —
+            Current Activity, прогресс, Semantic Stepper и лента; обновляется
+            вместе с карточкой (та же страховочная периодичность). */}
+        {activity !== null && (
+          <div className="runs-card__activity">
+            <ActivityView
+              snapshot={activity.snapshot}
+              events={activity.events}
+              locale={locale}
+              title={detail.title}
+              executor={detail.agent_id}
+              duration={formatDuration(detail.started_at, detail.completed_at ?? new Date().toISOString())}
+              labels={activityLabels}
+              collapsed={activityCollapsed}
+              onToggleCollapse={() => setActivityCollapsed((value) => !value)}
+              canViewRaw
+            />
+          </div>
+        )}
         {detail.answer !== undefined && detail.answer !== "" && (
           <section className="runs-card__section">
             <h4>{t("agents.runs.answer")}</h4>

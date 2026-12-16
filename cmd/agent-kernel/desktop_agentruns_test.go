@@ -257,3 +257,49 @@ func TestDesktopRunTitleOfFallsBackToTaskAndRun(t *testing.T) {
 	ev.Data = map[string]any{"title": "Именованный ран"}
 	require.Equal(t, "Именованный ран", desktopRunTitleOf(ev))
 }
+
+// TestDesktopAgentRunActivity — Activity UI карточки рана (§4.3, §12):
+// события Unified Activity Protocol в порядке журнала со сквозным sequence,
+// снапшот свёрнут из тех же событий, чужой ран — 404.
+func TestDesktopAgentRunActivity(t *testing.T) {
+	base := time.Date(2026, 12, 11, 16, 22, 0, 0, time.UTC)
+	journal := desktopAgentRunsJournal(base)
+	store := newDesktopTestStore()
+	server := newDesktopTestServer(t, store, journal.server(t).URL)
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/bgtask-1-run/activity")
+	require.Equal(t, 200, status, body)
+
+	var payload desktopAgentRunActivity
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+
+	require.Equal(t, "bgtask-1-run", payload.Snapshot.RunID)
+	require.Equal(t, "completed", payload.Snapshot.Status)
+	require.NotEmpty(t, payload.Events)
+	require.Equal(t, "run.started", payload.Events[0].Type)
+	for i, event := range payload.Events {
+		require.Equal(t, i+1, event.Sequence, "сквозной sequence без пропусков")
+		require.Equal(t, "bgtask-1-run", event.RunID)
+	}
+	// Снапшот §4.3 восстановлен из журнала: запуск и завершение видны,
+	// а без плана процент не выдумывается.
+	require.NotNil(t, payload.Snapshot.StartedAt)
+	require.NotNil(t, payload.Snapshot.UpdatedAt)
+	require.Nil(t, payload.Snapshot.Progress.Percentage, "процент только при известном плане §4.3")
+	require.Empty(t, payload.Snapshot.PendingHumanActions)
+
+	// Чужой и неизвестный раны — 404 без раскрытия содержимого.
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/bgtask-foreign-run/activity")
+	require.Equal(t, 404, status, body)
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/bgtask-missing-run/activity")
+	require.Equal(t, 404, status, body)
+}
+
+// TestDesktopAgentRunActivityWithoutJournal — без настроенного журнала ран
+// неизвестен: 404, а не пустая карточка с выдуманным состоянием.
+func TestDesktopAgentRunActivityWithoutJournal(t *testing.T) {
+	store := newDesktopTestStore()
+	server := newDesktopTestServer(t, store, "")
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/bgtask-1-run/activity")
+	require.Equal(t, 404, status, body)
+}

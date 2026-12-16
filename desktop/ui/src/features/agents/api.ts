@@ -9,6 +9,7 @@ import type {
   Agent,
   AgentActivity,
   AgentRun,
+  AgentRunActivity,
   AgentRunDetail,
   AgentTask,
   Artifact,
@@ -50,6 +51,16 @@ export async function loadAgentRuns(): Promise<AgentRun[]> {
 export async function loadAgentRunDetail(runId: string): Promise<AgentRunDetail | null> {
   try {
     return (await getDesktopClient().invoke<AgentRunDetail>("get_agent_run", { runId, run_id: runId })) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Activity UI карточки рана (docs/agent-observability.md §4.3): снапшот и
+ * события Unified Activity Protocol из журнала наблюдений. */
+export async function loadAgentRunActivity(runId: string): Promise<AgentRunActivity | null> {
+  try {
+    return (await getDesktopClient().invoke<AgentRunActivity>("get_agent_run_activity", { runId, run_id: runId })) ?? null;
   } catch {
     return null;
   }

@@ -22,6 +22,7 @@ import (
 
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/observation/activity"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -35,6 +36,11 @@ const (
 	desktopAgentRunsTerminalLimit = 400
 	// Хвост трейса в карточке рана (после слияния tool-пар).
 	desktopAgentRunTraceLimit = 120
+	// Пагинация событий для Activity UI: страница журнала за один проход.
+	desktopAgentRunActivityPageSize = 500
+	// Потолок событий рана в ответе Activity UI: свёртка видит весь журнал,
+	// но запрос обязан быть ограничен.
+	desktopAgentRunActivityLimit = 5000
 	// Потолок разворачиваемого тела записи трейса: output run_command
 	// обрезается до хвоста (ошибки в конце информативнее), тексты модели ядро
 	// само держит в пределах 4096 (workflow.go, emit model.text_delta).
@@ -129,6 +135,94 @@ func (d *desktopAPI) registerDesktopAgentRunRoutes(mux *http.ServeMux, gate *con
 		}
 		writeJSON(w, http.StatusOK, detail)
 	})
+
+	mux.HandleFunc("GET /v1/desktop/agent-runs/{id}/activity", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		owners := d.desktopRunActors(req)
+		if len(owners) == 0 {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		payload, ok := d.collectAgentRunActivity(req.Context(), owners, req.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, payload)
+	})
+}
+
+// desktopAgentRunActivity — ответ Activity UI (docs/agent-observability.md
+// §4.3, §12): снапшот и события Unified Activity Protocol одного рана.
+// Нормализация и свёртка — общий пакет observation/activity: тот же
+// контракт, что у /v1/observations/runs/activity веб-журнала (§11.2
+// «Desktop не должен быть урезанной копией Web»).
+type desktopAgentRunActivity struct {
+	Snapshot activity.Snapshot `json:"snapshot"`
+	Events   []activity.Event  `json:"events"`
+}
+
+// collectAgentRunActivity — события рана в порядке журнала (сквозной
+// sequence назначает нормализатор) и их свёртка в снапшот. Владелец
+// обязателен, как в collectAgentRunDetail: чужой ран отвечает 404.
+func (d *desktopAPI) collectAgentRunActivity(ctx context.Context, owners []string, runID string) (desktopAgentRunActivity, bool) {
+	result := desktopAgentRunActivity{Events: []activity.Event{}}
+	if runID == "" {
+		return result, false
+	}
+	events := []observation.Event{}
+	cursor := ""
+	for len(events) < desktopAgentRunActivityLimit {
+		query := desktopJournalParam(map[string]string{
+			"run": runID, "order": "asc", "limit": strconv.Itoa(desktopAgentRunActivityPageSize),
+		})
+		if cursor != "" {
+			query.Set("cursor", cursor)
+		}
+		page, next := d.desktopJournalEventsPage(ctx, query)
+		events = append(events, page...)
+		if next == "" || len(page) == 0 {
+			break
+		}
+		cursor = next
+	}
+	// run.started несёт владельца и заголовок; из выборки он мог выпасть
+	// только на пустом журнале — деградируем отдельным запросом (как в
+	// collectAgentRunDetail).
+	startedEvent, haveStarted := observation.Event{}, false
+	for _, ev := range events {
+		if ev.Type == "run.started" {
+			startedEvent, haveStarted = ev, true
+			break
+		}
+	}
+	if !haveStarted {
+		for _, ev := range d.desktopJournalEvents(ctx, desktopJournalParam(map[string]string{
+			"run": runID, "type": "run.started", "limit": "1",
+		})) {
+			startedEvent, haveStarted = ev, true
+			break
+		}
+	}
+	if !haveStarted {
+		return result, false
+	}
+	ownerKnown := false
+	for _, owner := range owners {
+		if startedEvent.Context.Actor.ID == owner {
+			ownerKnown = true
+			break
+		}
+	}
+	if !ownerKnown {
+		return result, false
+	}
+	normalized := activity.NormalizeAll(events)
+	result.Events = normalized
+	result.Snapshot = activity.Fold(normalized)
+	return result, true
 }
 
 // desktopRunActors — кандидаты владельца ранов для токена запроса: principal

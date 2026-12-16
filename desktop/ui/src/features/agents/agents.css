@@ -2099,3 +2099,24 @@
   font-size: var(--text-xs);
   white-space: pre-wrap;
 }
+
+/* ── Activity UI (docs/agent-observability.md §9) ─────────────────────────
+   Канонические activity-* классы @temporality/ui-core/activity/activity.css
+   читают --tm-*; токенный мост на семантические токены приложения (зеркало
+   shared/artifactRender.css — позднее связывание CSS-переменных, темы
+   приходят бесплатно). */
+:root {
+  --tm-bg: var(--color-bg);
+  --tm-elevated: var(--color-surface-2);
+  --tm-surface: var(--color-surface);
+  --tm-border: var(--color-border);
+  --tm-text: var(--color-text);
+  --tm-text-2: var(--color-text-muted);
+  --tm-text-3: var(--color-text-muted);
+}
+
+/* Панель в карточке рана: ритм отступов секций карточки. */
+.runs-card__activity {
+  margin: var(--space-3, 12px) 0;
+  min-width: 0;
+}

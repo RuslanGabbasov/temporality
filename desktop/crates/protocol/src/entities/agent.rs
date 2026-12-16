@@ -221,3 +221,106 @@ pub struct AgentRunDetail {
     #[serde(default)]
     pub trace: Vec<AgentRunTraceEntry>,
 }
+
+// ── Unified Activity Event Protocol (docs/agent-observability.md §3–§4) ──
+// Зеркало observation/activity: контракт Activity UI — тот же JSON у
+// /v1/desktop/agent-runs/{id}/activity и /v1/observations/runs/activity.
+
+/// Семантическое описание деятельности (§3.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentActivityInfo {
+    pub id: String,
+    pub category: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+}
+
+/// Целевой объект события (§3.4): типы и операции расширяемы.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentActivityTarget {
+    #[serde(rename = "type")]
+    pub target_type: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+/// Событие Unified Activity Protocol (§3.1). Словарь типов открытый:
+/// неизвестные типы проходят как есть (data — passthrough сырого события).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentActivityEvent {
+    pub event_id: String,
+    pub run_id: String,
+    pub sequence: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_event_id: Option<String>,
+    pub timestamp: DateTime<Utc>,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    /// `user` | `internal` | `debug` (§3.1).
+    pub visibility: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<AgentActivityInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<Vec<AgentActivityTarget>>,
+}
+
+/// Выполнение плана (§4.3): процент существует только при известных этапах.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentActivityProgress {
+    pub completed_steps: i64,
+    pub total_steps: i64,
+    pub percentage: Option<f64>,
+}
+
+/// Здоровье исполнения (§4.3, §8).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentActivityHealth {
+    pub status: String,
+    pub issues: i64,
+    pub warnings: i64,
+}
+
+/// Activity Snapshot (§4.3): агрегат журнала, состояние вне журнала не
+/// хранится — восстанавливается свёрткой событий запуска.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentActivitySnapshot {
+    pub run_id: String,
+    pub version: i64,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_activity: Option<AgentActivityInfo>,
+    pub progress: AgentActivityProgress,
+    pub health: AgentActivityHealth,
+    pub active_agents: Vec<String>,
+    pub active_targets: Vec<AgentActivityTarget>,
+    pub artifacts: Vec<String>,
+    pub pending_human_actions: Vec<String>,
+}
+
+/// Activity UI карточки рана (GET /v1/desktop/agent-runs/{id}/activity):
+/// снапшот §4.3 и события протокола в порядке журнала.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentRunActivity {
+    pub snapshot: AgentActivitySnapshot,
+    pub events: Vec<AgentActivityEvent>,
+}
