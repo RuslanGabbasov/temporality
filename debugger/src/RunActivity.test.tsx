@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import RunActivity from './RunActivity'
+import { I18nProvider } from './i18n'
+
+// Панель Activity UI карточки рана (docs/agent-observability.md §9, §12):
+// снапшот и события из /v1/observations/runs/activity*, подписи из i18n и
+// обновление по журнал-стриму (кадр «done» будит рефетч сразу).
+
+const SNAPSHOT_URL = '/api/v1/observations/runs/activity?project=proj-1&run=run-1'
+const EVENTS_URL = '/api/v1/observations/runs/activity/events?project=proj-1&run=run-1&limit=500'
+const STREAM_URL = '/kernel-api/v1/workspace/runs/run-1/stream'
+
+let root: Root
+let container: HTMLElement
+let snapshotFetches: number
+
+const SNAPSHOT = {
+  run_id: 'run-1',
+  version: 3,
+  status: 'running',
+  current_activity: {
+    id: 'act-1',
+    category: 'analysis',
+    label: 'Проверяю варианты исправления',
+    status: 'running',
+  },
+  progress: { completed_steps: 1, total_steps: 3, percentage: 33.3 },
+  health: { status: 'healthy', issues: 0, warnings: 0 },
+  active_agents: ['agent-001'],
+  active_targets: [{ type: 'file', id: 'src/auth.ts', operation: 'read', status: 'running' }],
+  artifacts: [],
+  pending_human_actions: [],
+}
+
+const EVENTS = [
+  {
+    event_id: 'evt-1',
+    run_id: 'run-1',
+    sequence: 1,
+    timestamp: new Date(1700000000000).toISOString(),
+    type: 'plan.step.started',
+    source: 'harness',
+    visibility: 'user',
+    data: { step_id: 's1', title: 'Сверка гипотезы' },
+  },
+  {
+    event_id: 'evt-2',
+    run_id: 'run-1',
+    sequence: 2,
+    timestamp: new Date(1700000001000).toISOString(),
+    type: 'tool.started',
+    source: 'harness',
+    visibility: 'user',
+    data: { tool: 'local_shell' },
+  },
+]
+
+function json(data: unknown): Response {
+  return new Response(JSON.stringify(data), { status: 200 })
+}
+
+/** SSE-ответ, отдающий блоки по одному и завершающийся. */
+function sseResponse(blocks: string[]): Response {
+  const encoder = new TextEncoder()
+  let sent = 0
+  return {
+    ok: true,
+    status: 200,
+    body: {
+      getReader: () => ({
+        read: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          if (sent < blocks.length) return { done: false, value: encoder.encode(blocks[sent++]) }
+          return { done: true, value: undefined }
+        },
+      }),
+    },
+  } as unknown as Response
+}
+
+beforeEach(() => {
+  snapshotFetches = 0
+  localStorage.setItem('temporality_locale', 'ru')
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.startsWith(SNAPSHOT_URL)) {
+      snapshotFetches += 1
+      return json(SNAPSHOT)
+    }
+    if (url.startsWith(EVENTS_URL)) return json({ schema: 'temporality/activity/v1', events: EVENTS })
+    if (url.startsWith(STREAM_URL)) return sseResponse([])
+    throw new Error(`unexpected fetch: ${url}`)
+  }))
+})
+
+afterEach(async () => {
+  await act(async () => {
+    root.unmount()
+  })
+  container.remove()
+  vi.unstubAllGlobals()
+})
+
+async function renderPanel(live = false) {
+  await act(async () => {
+    root.render(
+      <I18nProvider>
+        <RunActivity
+          project="proj-1"
+          runId="run-1"
+          live={live}
+          title="Перезапуск demo-сервера"
+          executor="agent-001"
+          duration="2 min 3 s"
+          onOpenFull={() => {}}
+        />
+      </I18nProvider>,
+    )
+  })
+}
+
+describe('RunActivity', () => {
+  it('рендерит Activity UI из снапшота и событий журнала с подписями i18n', async () => {
+    await renderPanel()
+    expect(container.querySelector('.activity-view__title')!.textContent).toBe('Перезапуск demo-сервера')
+    expect(container.querySelector('.activity-view__status')!.textContent).toBe('Выполняется')
+    expect(container.querySelector('.activity-current__text')!.textContent).toBe('Проверяю варианты исправления')
+    expect(container.querySelector('.activity-progress__percent')!.textContent).toBe('33%')
+    // Шаги и лента: шаг плана виден, фильтры — из словаря §9.5.
+    expect(container.querySelectorAll('.activity-step')).toHaveLength(1)
+    expect(container.querySelectorAll('.activity-feed__event')).toHaveLength(2)
+    const filters = [...container.querySelectorAll('.activity-feed__filter')].map((el) => el.textContent)
+    expect(filters).toEqual(['Все', 'Активность', 'Инструменты', 'Результаты', 'Ошибки', 'Делегирование', 'Человек'])
+  })
+
+  it('кадр «done» журнального стрима будит рефетч (переподключение — journalStream)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith(SNAPSHOT_URL)) {
+        snapshotFetches += 1
+        return json(SNAPSHOT)
+      }
+      if (url.startsWith(EVENTS_URL)) return json({ schema: 'temporality/activity/v1', events: EVENTS })
+      if (url.startsWith(STREAM_URL)) {
+        return sseResponse(['event: model.completed\ndata: {"type":"model.completed","event_id":"evt-9","occurred_at":"2023-11-14T22:14:00Z"}\n\n', 'event: done\ndata: {}\n\n'])
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    }))
+    await renderPanel(true)
+    expect(snapshotFetches).toBe(1)
+    await vi.waitFor(() => expect(snapshotFetches).toBe(2), { timeout: 3000 })
+  })
+})

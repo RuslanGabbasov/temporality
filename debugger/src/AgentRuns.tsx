@@ -5,6 +5,7 @@ import { workspaceApi, type Agent } from './workspaceApi'
 import DelegationTree from './DelegationTree'
 import PlanGraph from './PlanGraph'
 import RunDisputes from './RunDisputes'
+import RunActivity from './RunActivity'
 import Markdown from './Markdown'
 import AppModal from './Modal'
 import { RunReviewDialog } from './RunReviewDialog'
@@ -1630,6 +1631,10 @@ export default function AgentRuns({ project }: { project: string }) {
   const rootEvent = timeline.find((event) => event.type === 'run.started')
   const rawTitle = rootEvent?.data?.title
   const runTitle = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : ''
+  // Строка исполнителя/останова для Activity UI (§9.2): агент выбранного
+  // рана и его строка списка — у карточки есть доступ и к тем, и к другому.
+  const selectedRow = rows.find((row) => row.id === selected)
+  const selectedAgentLabel = (selectedRow?.agentId && agents.find((a) => a.id === selectedRow.agentId)?.name) || selectedRow?.agentId || undefined
   // Team runs surface their rollup in the header (docs/agent-teams.md §9):
   // tokens/cost/rework come from team.completed; a team without it either
   // failed (team.failed names the broken step) or is still running.
@@ -2296,6 +2301,20 @@ export default function AgentRuns({ project }: { project: string }) {
                 })()}
 
                 {view === 'overview' && (<>
+                {/* Unified Activity UI (docs/agent-observability.md §9):
+                    наблюдаемость запуска поверх Unified Activity Events —
+                    Current Activity, прогресс, Semantic Stepper и лента;
+                    обновляется по журнал-стриму выбранного рана. */}
+                <RunActivity
+                  project={selectedProject}
+                  runId={selected}
+                  live={selectedLive}
+                  title={runTitle || selected}
+                  executor={selectedAgentLabel}
+                  duration={overviewStartedAt ? formatDuration(Math.max(0, nowTick - Date.parse(overviewStartedAt)), t) : undefined}
+                  onOpenFull={() => setView('trace')}
+                  onStop={writer && selectedRow && selectedRow.status === 'running' ? () => void stopRun(selectedRow) : undefined}
+                />
                 {/* Empty-state onboarding: the overview tab opens by default,
                     and until the run answers it would be blank. Show the current
                     phase, progress counters and where to watch the run live. */}

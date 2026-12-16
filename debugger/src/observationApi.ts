@@ -1,4 +1,5 @@
 import { apiUrl, authHeaders } from './api'
+import type { ActivityEvent, ActivitySnapshot } from '@temporality/ui-core'
 
 export interface ObservationActor { id: string; type?: string }
 export interface ObservationEvidence { ref: string; type?: string }
@@ -253,6 +254,15 @@ export const observationApi = {
   neighbors: (knowledgeID: string, minScore = 0.5) =>
     request<{ neighbors: Array<{ id: string; score: number }>; model: string; id: string }>(
       '/v1/observations/knowledge/embeddings/neighbors', undefined, { id: knowledgeID, min_score: minScore }),
+  // Unified Activity Events (docs/agent-observability.md §12): снапшот §4.3
+  // и страницы событий сквозным sequence (after_sequence — позиция клиента,
+  // cursor — курсор журнала).
+  runActivity: (project: string, run: string) =>
+    request<ActivitySnapshot>('/v1/observations/runs/activity', undefined, { project, run }),
+  runActivityEvents: (project: string, run: string, opts?: { limit?: number; cursor?: string; afterSequence?: number }) =>
+    request<{ schema: string; events: ActivityEvent[]; next_cursor?: string }>(
+      '/v1/observations/runs/activity/events', undefined,
+      { project, run, limit: opts?.limit, cursor: opts?.cursor, after_sequence: opts?.afterSequence }),
 }
 
 /** All events of one run, oldest-first, following journal cursors to the end.

@@ -207,7 +207,19 @@ export interface SemanticStep {
   status: string;
   startedAt?: string;
   finishedAt?: string;
+  /** Длительность шага по таймингу событий («12s», «2m 05s»). */
+  duration?: string;
   result?: string;
+}
+
+/** Длительность шага из тайминга событий плана; без тайминга — нет подписи. */
+function stepDuration(startedAt?: string, finishedAt?: string): string | undefined {
+  if (!startedAt || !finishedAt) return undefined;
+  const ms = Date.parse(finishedAt) - Date.parse(startedAt);
+  if (!Number.isFinite(ms) || ms < 0) return undefined;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
 /**
@@ -243,6 +255,7 @@ export function semanticSteps(events: ActivityEvent[]): SemanticStep[] {
       case "plan.step.completed":
         step.status = "completed";
         step.finishedAt = event.timestamp;
+        step.duration = stepDuration(step.startedAt, step.finishedAt) ?? step.duration;
         step.result =
           (typeof data.result === "string" && data.result) ||
           (typeof data.summary === "string" && data.summary) ||
@@ -251,6 +264,7 @@ export function semanticSteps(events: ActivityEvent[]): SemanticStep[] {
       case "plan.step.failed":
         step.status = "failed";
         step.finishedAt = event.timestamp;
+        step.duration = stepDuration(step.startedAt, step.finishedAt) ?? step.duration;
         step.result =
           (typeof data.error === "string" && data.error) ||
           (typeof data.reason === "string" && data.reason) ||
@@ -259,6 +273,7 @@ export function semanticSteps(events: ActivityEvent[]): SemanticStep[] {
       case "plan.step.skipped":
         step.status = "skipped";
         step.finishedAt = event.timestamp;
+        step.duration = stepDuration(step.startedAt, step.finishedAt) ?? step.duration;
         break;
     }
   }

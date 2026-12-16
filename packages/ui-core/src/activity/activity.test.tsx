@@ -116,6 +116,8 @@ describe("модель Activity UI", () => {
       ["s2", "running"],
     ]);
     expect(steps[0]!.result).toBe("гипотеза подтверждена");
+    // Тайминг шага — из тайминга событий плана.
+    expect(steps[0]!.duration).toBe("1s");
     // Вне плана шаги не выдумываются (§9.4).
     expect(steps).toHaveLength(2);
   });

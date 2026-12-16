@@ -1,0 +1,187 @@
+/**
+ * Activity UI карточки рана (docs/agent-observability.md §9, §12): панель
+ * наблюдаемости поверх Unified Activity Events — снапшот §4.3 и события
+ * журнала через `/api/v1/observations/runs/activity*`. Общий компонент
+ * ActivityView из @temporality/ui-core; здесь — платформенная обвязка web:
+ * загрузка, подписка на журнал-стрим (переподключение — забота
+ * journalStream) и подписи из i18n.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ActivityView,
+  type ActivityEvent,
+  type ActivitySnapshot,
+  type ActivityViewLabels,
+} from '@temporality/ui-core'
+import '@temporality/ui-core/activity/activity.css'
+import { observationApi } from './observationApi'
+import { subscribeRunJournal } from './journalStream'
+import { useI18n } from './i18n'
+
+/** Потолок ленты: длинные раны не должны тащить в браузер весь журнал. */
+const EVENTS_CAP = 2000
+/** Пауза между обновлениями по кадрам стрима (кадры идут пачками). */
+const LIVE_REFRESH_MS = 1500
+/** Резервный поллинг живого рана — страховка от пропущенных кадров. */
+const LIVE_POLL_MS = 30_000
+
+export interface RunActivityProps {
+  project: string
+  runId: string
+  /** Ран в полёте: включает подписку на журнал-стрим. */
+  live: boolean
+  title: string
+  executor?: string
+  duration?: string
+  /** «Открыть полное наблюдение» — в web это вкладка трассировки. */
+  onOpenFull?: () => void
+  onStop?: () => void
+  canViewRaw?: boolean
+}
+
+export default function RunActivity({
+  project,
+  runId,
+  live,
+  title,
+  executor,
+  duration,
+  onOpenFull,
+  onStop,
+  canViewRaw = true,
+}: RunActivityProps) {
+  const { t, locale } = useI18n()
+  const [snapshot, setSnapshot] = useState<ActivitySnapshot | null>(null)
+  const [events, setEvents] = useState<ActivityEvent[]>([])
+  const [error, setError] = useState('')
+  const [collapsed, setCollapsed] = useState(false)
+  // Снимок с прошлого runId не должен мелькать в новой карточке.
+  useEffect(() => {
+    setSnapshot(null)
+    setEvents([])
+    setError('')
+  }, [project, runId])
+
+  const inFlight = useRef(false)
+  const reload = useCallback(async () => {
+    if (inFlight.current) return
+    inFlight.current = true
+    try {
+      // Снапшот и события параллельно: снапшот — агрегат журнала (§4.1),
+      // события — лента; каждая сторона падает независимо (§18.1).
+      const [nextSnapshot, firstPage] = await Promise.all([
+        observationApi.runActivity(project, runId),
+        observationApi.runActivityEvents(project, runId, { limit: 500 }),
+      ])
+      const collected = [...firstPage.events]
+      let cursor = firstPage.next_cursor
+      while (cursor && collected.length < EVENTS_CAP) {
+        const page = await observationApi.runActivityEvents(project, runId, { limit: 500, cursor })
+        collected.push(...page.events)
+        cursor = page.next_cursor
+      }
+      setSnapshot(nextSnapshot)
+      setEvents(collected)
+      setError('')
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      inFlight.current = false
+    }
+  }, [project, runId])
+
+  useEffect(() => {
+    void reload()
+  }, [reload])
+
+  // Живой хвост: кадры журнального стрима будят обновление (с троттлингом —
+  // события приходят пачками), «done» обновляет сразу. journalStream сам
+  // переподключается с backoff — после восстановления связи кадры снова
+  // доходят и панель догоняет журнал (§18.3 «восстановление после потери
+  // соединения»).
+  useEffect(() => {
+    if (!live) return
+    const controller = new AbortController()
+    let timer: number | undefined
+    const schedule = (delay: number) => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = undefined
+        void reload()
+      }, delay)
+    }
+    subscribeRunJournal(
+      runId,
+      (frame) => {
+        if (frame.event === 'done') schedule(0)
+        else schedule(LIVE_REFRESH_MS)
+      },
+      controller.signal,
+      { tail: true },
+    )
+    const poll = window.setInterval(() => void reload(), LIVE_POLL_MS)
+    return () => {
+      controller.abort()
+      if (timer !== undefined) window.clearTimeout(timer)
+      window.clearInterval(poll)
+    }
+  }, [runId, live, reload])
+
+  const labels: ActivityViewLabels = useMemo(
+    () => ({
+      current: t('runs.activity.current'),
+      progress: (completed, total) => t('runs.activity.progress', { completed: String(completed), total: String(total) }),
+      steps: t('runs.activity.steps'),
+      feed: t('runs.activity.feed'),
+      filters: {
+        all: t('runs.activity.filter_all'),
+        activity: t('runs.activity.filter_activity'),
+        tools: t('runs.activity.filter_tools'),
+        results: t('runs.activity.filter_results'),
+        errors: t('runs.activity.filter_errors'),
+        delegation: t('runs.activity.filter_delegation'),
+        human: t('runs.activity.filter_human'),
+      },
+      raw: t('runs.activity.raw'),
+      targets: t('runs.activity.targets'),
+      agents: t('runs.activity.agents'),
+      openFull: t('runs.activity.open_full'),
+      stop: t('runs.activity.stop'),
+    }),
+    [t],
+  )
+
+  if (!snapshot) {
+    return (
+      <section className="activity-view activity-view--pending">
+        {error ? (
+          <div className="activity-view__error">{t('runs.activity.load_failed')}: {error}</div>
+        ) : (
+          <div className="activity-view__error">{t('runs.activity.loading')}</div>
+        )}
+      </section>
+    )
+  }
+  return (
+    <>
+      {/* Ошибка догрузки не рушит панель: показываем последний снимок и
+          подсказку (§18.1 «ошибки источников не блокируют остальное»). */}
+      {error && <div className="activity-view__error">{t('runs.activity.load_failed')}: {error}</div>}
+      <ActivityView
+        snapshot={snapshot}
+        events={events}
+        locale={locale}
+        title={title}
+        executor={executor}
+        duration={duration}
+        labels={labels}
+        collapsed={collapsed}
+        onToggleCollapse={() => setCollapsed((value) => !value)}
+        onOpenFull={onOpenFull}
+        onStop={onStop}
+        canViewRaw={canViewRaw}
+      />
+    </>
+  )
+}
