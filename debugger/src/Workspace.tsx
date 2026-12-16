@@ -2643,6 +2643,17 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         // server ID. Both SSE and parent_message_id use that returned ID.
         const directMessageID = result.message.id
         const directSequence = result.message.sequence
+        if (result.absorbed) {
+          // Реплика докинута в контекст летящего хода (как run.user_note):
+          // ответ придёт в его баллон, отдельная заглушка и наблюдение
+          // этому сообщению не нужны.
+          setConversations((prev) => prev.map((c) => c.id !== updatedConv.id ? c : ({
+            ...c, messages: c.messages.filter((m) => m.id !== directAssistantID),
+          })))
+          clearSendErrors(conv.id)
+          directAssistantID = null
+          return
+        }
         if (result.response?.id) {
           // Duplicate-recovery fast path: durable-ответ уже был — рендерим сразу.
           const responseBody = result.response.content

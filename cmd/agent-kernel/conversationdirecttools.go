@@ -273,6 +273,11 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 	messages := request.Messages
 	usedTools := false
 	round, consecutiveFailures := 0, 0
+	// Реплики, отправленные во время хода (run.user_note-контракт), встречают
+	// модель на границах шагов: messages остаётся append-only (префикс
+	// промпт-кэша стабилен), дополнение попадает в ближайший ещё не
+	// собранный раунд.
+	absorb := conversationAbsorbFrom(ctx)
 	// The launch family rides the FINAL round even when the budget is spent:
 	// an assignment must stay launchable to the very end (§4.2) — the calls
 	// are idempotent per origin (§6.3/§7.4), so a repeat converges.
@@ -284,6 +289,11 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 	}
 	finalLaunchSpent := false
 	for {
+		if absorb != nil {
+			if notes := absorb(); len(notes) > 0 {
+				messages = append(messages, notes...)
+			}
+		}
 		req := request
 		req.Messages = messages
 		last := round >= limits.rounds || !time.Now().Before(deadline)

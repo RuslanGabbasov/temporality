@@ -95,6 +95,64 @@ func TestConversationTurnsRunConcurrently(t *testing.T) {
 	}
 }
 
+// Политика dispatch (жалоба «второе сообщение во время раздумий порождает
+// новый контекст»): реплика, отправленная пока ход в полёте, докидывается в
+// контекст этого хода на границе шага (как run.user_note) — собственный ход
+// ей не нужен. Сам runTurn при этом остаётся независимым (критерий Phase 1
+// выше — про отсутствие разговорной блокировки — не меняется).
+func TestConversationTurnDispatchAbsorbsMidFlightMessages(t *testing.T) {
+	store := newMemoryConversationStore()
+	conv := seedTurnConversation(t, store, "conv-absorb", "q-1")
+	m1, err := store.GetConversationMessage(context.Background(), "conv-absorb", "q-1")
+	require.NoError(t, err)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	notesSeen := make(chan []string, 1)
+	dispatcher := &webTurnDispatcher{store: store, log: slog.Default(), turn: func(ctx context.Context, _ workspace.Conversation, _ []workspace.ConversationMessage, _ string) (string, error) {
+		close(started)
+		<-release
+		// Граница шага: ход забирает докинутые реплики в свой контекст.
+		absorb := conversationAbsorbFrom(ctx)
+		var texts []string
+		for _, note := range absorb() {
+			texts = append(texts, note.Content)
+		}
+		notesSeen <- texts
+		return "ответ по обеим репликам", nil
+	}}
+
+	require.False(t, dispatcher.dispatch(conv, m1), "первая реплика уходит в ход")
+	<-started
+	// Вторая реплика во время «раздумий»: поглощается, своего хода не порождает.
+	_, _, err = store.AppendConversationMessage(context.Background(), &workspace.ConversationMessage{
+		ID: "q-2", ConversationID: conv.ID, SenderType: "human", Source: "workspace_chat",
+		Status: "queued", Content: json.RawMessage(`{"text":"и ещё ссылка"}`),
+	})
+	require.NoError(t, err)
+	m2, err := store.GetConversationMessage(context.Background(), "conv-absorb", "q-2")
+	require.NoError(t, err)
+	require.True(t, dispatcher.dispatch(conv, m2), "реплика во время хода поглощается")
+
+	close(release)
+	select {
+	case notes := <-notesSeen:
+		require.Len(t, notes, 1)
+		require.Contains(t, notes[0], "и ещё ссылка")
+	case <-time.After(5 * time.Second):
+		t.Fatal("ход не дождался докидки")
+	}
+	// Ответ ложится под первую реплику; поглощённая закрыта как исполненная.
+	require.Eventually(t, func() bool {
+		a, err1 := store.GetConversationMessage(context.Background(), "conv-absorb", "q-1")
+		b, err2 := store.GetConversationMessage(context.Background(), "conv-absorb", "q-2")
+		return err1 == nil && err2 == nil && a.Status == "completed" && b.Status == "completed"
+	}, 5*time.Second, 10*time.Millisecond, "обе реплики закрыты одним ответом")
+	response, found := findWebTurnResponse(context.Background(), store, "conv-absorb", "q-1")
+	require.True(t, found, "ответ закреплён за исходной репликой")
+	require.Equal(t, "q-1", response.ParentMessageID)
+}
+
 // Phase 6 load check (§16.4 «Параллельность»): fan out N=6 turns of ONE
 // conversation — every turn must be in flight before any of them completes,
 // and all six answers must land under their own messages without loss or a
