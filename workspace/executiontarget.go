@@ -18,11 +18,11 @@ import (
 // Типы Execution Target (§2.1). Тип определяет особенности среды, но не
 // интерфейс взаимодействия агента.
 const (
-	TargetTypeNative     = "native"
+	TargetTypeNative      = "native"
 	TargetTypeWorkstation = "workstation"
-	TargetTypeServer     = "server"
-	TargetTypeVM         = "vm"
-	TargetTypeContainer  = "container"
+	TargetTypeServer      = "server"
+	TargetTypeVM          = "vm"
+	TargetTypeContainer   = "container"
 )
 
 // Уровни доверия среды (§2.1): влияют на политику согласования операций.
@@ -152,6 +152,54 @@ func (s *Store) CreateExecutionTarget(ctx context.Context, t *ExecutionTarget) e
 		    registered_at, updated_at, revoked_at)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL)
 		 ON CONFLICT (id) DO NOTHING`,
+		t.ID, t.OwnerID, t.Name, t.Type, t.Adapter, t.TrustLevel, t.OrgUnitID, t.Enabled,
+		capabilities, t.NodeID, t.RegisteredAt, t.UpdatedAt)
+	return err
+}
+
+// UpsertExecutionTarget регистрирует или перерегистрирует среду (§3.2):
+// имя/адаптер/возможности обновляются, отзыв снимается, среда включается —
+// семантика повторной регистрации desktop-узла. Уровень доверия и орг-единица
+// перерегистрацией не меняются (их правит владелец через UpdateExecutionTarget).
+func (s *Store) UpsertExecutionTarget(ctx context.Context, t *ExecutionTarget) error {
+	if t.ID == "" || t.OwnerID == "" || t.Name == "" || t.Type == "" {
+		return errors.New("id, owner_id, name and type are required")
+	}
+	switch t.Type {
+	case TargetTypeNative, TargetTypeWorkstation, TargetTypeServer, TargetTypeVM, TargetTypeContainer:
+	default:
+		return fmt.Errorf("unknown execution target type: %s", t.Type)
+	}
+	if t.Adapter == "" {
+		t.Adapter = "native"
+	}
+	if t.TrustLevel == "" {
+		t.TrustLevel = TrustLevelStandard
+	}
+	if t.Capabilities == nil {
+		t.Capabilities = []string{}
+	}
+	capabilities, err := json.Marshal(t.Capabilities)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	t.RegisteredAt, t.UpdatedAt = now, now
+	t.RevokedAt = nil
+	_, err = s.pool.Exec(ctx,
+		`INSERT INTO execution_target
+		   (id, owner_id, name, type, adapter, trust_level, org_unit_id, enabled, capabilities, node_id,
+		    registered_at, updated_at, revoked_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL)
+		 ON CONFLICT (id) DO UPDATE SET
+		   name = EXCLUDED.name,
+		   adapter = EXCLUDED.adapter,
+		   enabled = EXCLUDED.enabled,
+		   capabilities = EXCLUDED.capabilities,
+		   node_id = EXCLUDED.node_id,
+		   registered_at = EXCLUDED.registered_at,
+		   updated_at = EXCLUDED.updated_at,
+		   revoked_at = NULL`,
 		t.ID, t.OwnerID, t.Name, t.Type, t.Adapter, t.TrustLevel, t.OrgUnitID, t.Enabled,
 		capabilities, t.NodeID, t.RegisteredAt, t.UpdatedAt)
 	return err

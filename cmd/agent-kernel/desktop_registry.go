@@ -1,0 +1,781 @@
+package main
+
+// Execution Target Registry API (docs/unified-execution-enviroment.md §3, §14.1):
+// реестр сред исполнения пользователя поверх workspace-таблиц execution_target/
+// execution_workspace (workspace/executiontarget.go). Реестр хранит сведения о
+// доступных целях, но сам по себе не выдаёт прав на операции: полномочия выдаёт
+// только Mandate (§1.1, §3.2 «автоматически не выдаются никакие полномочия»).
+//
+// Поверхность desktop-шлюза:
+//
+//	GET    /v1/desktop/execution-targets            — список сред (авто-сид native)
+//	POST   /v1/desktop/execution-targets            — регистрация среды
+//	GET    /v1/desktop/execution-targets/{id}       — карточка (§3.4)
+//	PATCH  /v1/desktop/execution-targets/{id}       — имя/доверие/доступность (§3.5)
+//	DELETE /v1/desktop/execution-targets/{id}       — отзыв регистрации (§3.5)
+//	GET    /v1/desktop/execution-targets/{id}/workspaces — рабочие области (§2.2)
+//	POST   /v1/desktop/execution-targets/{id}/workspaces
+//	DELETE /v1/desktop/execution-workspaces/{id}
+//
+// Интеграция Этапа 3 (§3.2): регистрация desktop-узла (desktop_nodes.go)
+// перерегистрирует workstation-цель "ws-<nodeID>", отзыв узла отзывает её.
+// Секреты и чувствительные параметры подключения в выдачу не попадают (§3.4).
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+// Состояния доступности цели (connection_state, §3.3): производные от строки
+// реестра и liveness привязанного узла.
+const (
+	desktopTargetStateOnline      = "online"
+	desktopTargetStateUnavailable = "unavailable"
+	desktopTargetStateDisabled    = "disabled"
+	desktopTargetStateRevoked     = "revoked"
+)
+
+// Адаптер workstation-цели, обслуживаемой Desktop Connector (§4.2).
+const desktopTargetConnectorAdapter = "desktop-connector"
+
+// desktopTargetStore — опциональная поверхность Execution Target Registry
+// (*workspace.Store); desktopStore её не несёт, подключение — type assertion
+// (паттерн desktopMandateStore).
+type desktopTargetStore interface {
+	CreateExecutionTarget(ctx context.Context, t *workspace.ExecutionTarget) error
+	UpsertExecutionTarget(ctx context.Context, t *workspace.ExecutionTarget) error
+	GetExecutionTarget(ctx context.Context, id string) (workspace.ExecutionTarget, error)
+	ListExecutionTargets(ctx context.Context, ownerID string) ([]workspace.ExecutionTarget, error)
+	UpdateExecutionTarget(ctx context.Context, t workspace.ExecutionTarget) error
+	RevokeExecutionTarget(ctx context.Context, id string) error
+
+	CreateExecutionWorkspace(ctx context.Context, w *workspace.ExecutionWorkspace) error
+	GetExecutionWorkspace(ctx context.Context, id string) (workspace.ExecutionWorkspace, error)
+	ListExecutionWorkspaces(ctx context.Context, targetID string) ([]workspace.ExecutionWorkspace, error)
+	DeleteExecutionWorkspace(ctx context.Context, id string) error
+}
+
+var _ desktopTargetStore = (*workspace.Store)(nil)
+
+func (d *desktopAPI) targetStore() (desktopTargetStore, bool) {
+	store, ok := d.store.(desktopTargetStore)
+	return store, ok
+}
+
+// ---------------------------------------------------------------------------
+// Модель ↔ JSON (без секретов: settings/access рабочих областей не отдаются)
+// ---------------------------------------------------------------------------
+
+// desktopExecutionTarget — строка реестра сред для ответов API.
+type desktopExecutionTarget struct {
+	ID              string     `json:"id"`
+	OwnerID         string     `json:"owner_id"`
+	Name            string     `json:"name"`
+	Type            string     `json:"type"`
+	Adapter         string     `json:"adapter"`
+	TrustLevel      string     `json:"trust_level"`
+	OrgUnitID       string     `json:"org_unit_id,omitempty"`
+	Enabled         bool       `json:"enabled"`
+	Capabilities    []string   `json:"capabilities"`
+	NodeID          string     `json:"node_id,omitempty"`
+	RegisteredAt    time.Time  `json:"registered_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
+	ConnectionState string     `json:"connection_state"`
+	WorkspacesCount int        `json:"workspaces_count"`
+}
+
+// desktopExecutionWorkspace — рабочая область среды для ответов API (§2.2).
+type desktopExecutionWorkspace struct {
+	ID        string    `json:"id"`
+	TargetID  string    `json:"target_id"`
+	OwnerID   string    `json:"owner_id"`
+	Name      string    `json:"name"`
+	Kind      string    `json:"kind"`
+	RootPath  string    `json:"root_path"`
+	ProjectID string    `json:"project_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func desktopExecutionWorkspaceFrom(w workspace.ExecutionWorkspace) desktopExecutionWorkspace {
+	return desktopExecutionWorkspace{
+		ID: w.ID, TargetID: w.TargetID, OwnerID: w.OwnerID, Name: w.Name,
+		Kind: w.Kind, RootPath: w.RootPath, ProjectID: w.ProjectID,
+		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+	}
+}
+
+func desktopExecutionWorkspacesFrom(items []workspace.ExecutionWorkspace) []desktopExecutionWorkspace {
+	out := make([]desktopExecutionWorkspace, 0, len(items))
+	for _, item := range items {
+		out = append(out, desktopExecutionWorkspaceFrom(item))
+	}
+	return out
+}
+
+// desktopTargetConnectionState — производное состояние среды (§3.3):
+// отзыв и отключение — факты строки реестра; доступность workstation
+// выводится из привязанного узла (отозванный или протухший heartbeat →
+// unavailable). Состояние доступности не является состоянием авторизации.
+func desktopTargetConnectionState(t workspace.ExecutionTarget, node *workspace.DesktopExecutionNode, now time.Time) string {
+	if t.RevokedAt != nil {
+		return desktopTargetStateRevoked
+	}
+	if !t.Enabled {
+		return desktopTargetStateDisabled
+	}
+	if t.Type == workspace.TargetTypeWorkstation {
+		if node == nil || node.RevokedAt != nil || node.LastSeenAt == nil ||
+			now.Sub(*node.LastSeenAt) > desktopNodeStaleAfter {
+			return desktopTargetStateUnavailable
+		}
+	}
+	return desktopTargetStateOnline
+}
+
+func desktopTargetFrom(t workspace.ExecutionTarget, node *workspace.DesktopExecutionNode, now time.Time, workspacesCount int) desktopExecutionTarget {
+	capabilities := t.Capabilities
+	if capabilities == nil {
+		capabilities = []string{}
+	}
+	return desktopExecutionTarget{
+		ID:              t.ID,
+		OwnerID:         t.OwnerID,
+		Name:            t.Name,
+		Type:            t.Type,
+		Adapter:         t.Adapter,
+		TrustLevel:      t.TrustLevel,
+		OrgUnitID:       t.OrgUnitID,
+		Enabled:         t.Enabled,
+		Capabilities:    capabilities,
+		NodeID:          t.NodeID,
+		RegisteredAt:    t.RegisteredAt,
+		UpdatedAt:       t.UpdatedAt,
+		RevokedAt:       t.RevokedAt,
+		ConnectionState: desktopTargetConnectionState(t, node, now),
+		WorkspacesCount: workspacesCount,
+	}
+}
+
+// desktopTargetNode — узел, привязанный к цели (nil — привязки нет или узел
+// не найден; доступность цели от этого не зависит, кроме workstation).
+func (d *desktopAPI) desktopTargetNode(ctx context.Context, t workspace.ExecutionTarget) *workspace.DesktopExecutionNode {
+	if t.NodeID == "" {
+		return nil
+	}
+	node, err := d.desktopRuntime().GetExecutionNode(ctx, t.NodeID)
+	if err != nil {
+		return nil
+	}
+	return &node
+}
+
+// desktopTargetView — строка реестра с рабочими областями: общий контекст
+// списка и карточки (§3.4).
+func (d *desktopAPI) desktopTargetView(ctx context.Context, store desktopTargetStore,
+	t workspace.ExecutionTarget) (desktopExecutionTarget, []desktopExecutionWorkspace, error) {
+	workspaces, err := store.ListExecutionWorkspaces(ctx, t.ID)
+	if err != nil {
+		return desktopExecutionTarget{}, nil, err
+	}
+	node := d.desktopTargetNode(ctx, t)
+	return desktopTargetFrom(t, node, time.Now().UTC(), len(workspaces)),
+		desktopExecutionWorkspacesFrom(workspaces), nil
+}
+
+// ---------------------------------------------------------------------------
+// Авто-сид реестра (Этап 3)
+// ---------------------------------------------------------------------------
+
+// EnsureDefaultExecutionTargets лениво сидирует реестр пользователя: пока у
+// него нет ни одной среды, создаётся встроенная (native) с базовой рабочей
+// областью. Идемпотентно: детерминированные идентификаторы + Create с
+// ON CONFLICT DO NOTHING — повторный вызов ничего не меняет.
+func EnsureDefaultExecutionTargets(ctx context.Context, store desktopTargetStore, ownerID string) error {
+	existing, err := store.ListExecutionTargets(ctx, ownerID)
+	if err != nil {
+		return err
+	}
+	if len(existing) > 0 {
+		return nil
+	}
+	target := workspace.ExecutionTarget{
+		ID:         "native-" + ownerID,
+		OwnerID:    ownerID,
+		Name:       "Встроенная среда",
+		Type:       workspace.TargetTypeNative,
+		Adapter:    "native",
+		TrustLevel: workspace.TrustLevelStandard,
+		Enabled:    true,
+	}
+	if err := store.CreateExecutionTarget(ctx, &target); err != nil {
+		return err
+	}
+	return store.CreateExecutionWorkspace(ctx, &workspace.ExecutionWorkspace{
+		ID:       "native-ws-" + ownerID,
+		TargetID: target.ID,
+		OwnerID:  ownerID,
+		Name:     "Встроенная область",
+		Kind:     workspace.WorkspaceKindNative,
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Интеграция с реестром узлов (Этап 3, §3.2)
+// ---------------------------------------------------------------------------
+
+// workstationTargetID — цель реестра, соответствующая desktop-узлу.
+func workstationTargetID(nodeID string) string { return "ws-" + nodeID }
+
+// workstationTargetName — имя машины в реестре: идентификатор узла (hostname
+// клиента) и ОС (§3.4 «имя машины, тип ОС»).
+func workstationTargetName(node desktopExecutionNode) string {
+	os := strings.TrimSpace(node.OS)
+	if os == "" {
+		return node.ID
+	}
+	return node.ID + "/" + os
+}
+
+// workstationExecutionTarget — workstation-цель desktop-узла (§3.2): машина
+// пользователя попадает в реестр при регистрации узла, но полномочия при этом
+// не выдаются — «Разрешить использование моего компьютера» включается правкой
+// enabled цели, а операции разрешает только Mandate.
+func workstationExecutionTarget(node desktopExecutionNode) workspace.ExecutionTarget {
+	tools := node.AvailableTools
+	if tools == nil {
+		tools = []string{}
+	}
+	return workspace.ExecutionTarget{
+		ID:           workstationTargetID(node.ID),
+		OwnerID:      node.Owner,
+		Name:         workstationTargetName(node),
+		Type:         workspace.TargetTypeWorkstation,
+		Adapter:      desktopTargetConnectorAdapter,
+		TrustLevel:   workspace.TrustLevelStandard,
+		Enabled:      true,
+		Capabilities: tools,
+		NodeID:       node.ID,
+	}
+}
+
+// syncWorkstationTarget перерегистрирует workstation-цель при (пере)регистрации
+// узла: имя/возможности обновляются, отзыв снимается, среда включается —
+// семантика повторной регистрации узла (desktopExecNodeRow). Отсутствие
+// поверхности реестра не мешает регистрации узла.
+func (d *desktopAPI) syncWorkstationTarget(ctx context.Context, node desktopExecutionNode) {
+	store, ok := d.targetStore()
+	if !ok {
+		return
+	}
+	target := workstationExecutionTarget(node)
+	if err := store.UpsertExecutionTarget(ctx, &target); err != nil {
+		d.log.Warn("desktop: workstation target sync failed", "node", node.ID, "err", err)
+	}
+}
+
+// revokeWorkstationTarget отзывает цель, связанную с узлом (§3.5). Отсутствие
+// цели (узел зарегистрирован до появления реестра) — норма.
+func (d *desktopAPI) revokeWorkstationTarget(ctx context.Context, nodeID string) {
+	store, ok := d.targetStore()
+	if !ok {
+		return
+	}
+	if err := store.RevokeExecutionTarget(ctx, workstationTargetID(nodeID)); err != nil &&
+		!errors.Is(err, workspace.ErrNotFound) {
+		d.log.Warn("desktop: workstation target revoke failed", "node", nodeID, "err", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// HTTP-поверхность реестра
+// ---------------------------------------------------------------------------
+
+// ownedExecutionTarget читает среду и проверяет self-scope: чужая или
+// неизвестная среда закрыта 404 (как у узлов).
+func (d *desktopAPI) ownedExecutionTarget(w http.ResponseWriter, req *http.Request,
+	store desktopTargetStore, id, userID string) (workspace.ExecutionTarget, bool) {
+	target, err := store.GetExecutionTarget(req.Context(), id)
+	if errors.Is(err, workspace.ErrNotFound) {
+		writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown execution target"})
+		return workspace.ExecutionTarget{}, false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return workspace.ExecutionTarget{}, false
+	}
+	if target.OwnerID != userID {
+		writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown execution target"})
+		return workspace.ExecutionTarget{}, false
+	}
+	return target, true
+}
+
+func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
+	// GET /v1/desktop/execution-targets — реестр сред пользователя (§3.1).
+	// Пустой реестр лениво сидируется встроенной средой (Этап 3).
+	mux.HandleFunc("GET /v1/desktop/execution-targets", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		if err := EnsureDefaultExecutionTargets(req.Context(), store, userID); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		targets, err := store.ListExecutionTargets(req.Context(), userID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		rows := make([]desktopExecutionTarget, 0, len(targets))
+		for _, target := range targets {
+			view, _, err := d.desktopTargetView(req.Context(), store, target)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			rows = append(rows, view)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"targets": rows})
+	})
+
+	// POST /v1/desktop/execution-targets — регистрация среды (§3.1).
+	mux.HandleFunc("POST /v1/desktop/execution-targets", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		var body struct {
+			Name         string   `json:"name"`
+			Type         string   `json:"type"`
+			Adapter      string   `json:"adapter"`
+			TrustLevel   string   `json:"trust_level"`
+			OrgUnitID    string   `json:"org_unit_id"`
+			NodeID       string   `json:"node_id"`
+			Capabilities []string `json:"capabilities"`
+		}
+		if !decodeDesktopBody(w, req, &body) {
+			return
+		}
+		name := strings.TrimSpace(body.Name)
+		if name == "" {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: "invalid_name", Message: "name is required",
+			})
+			return
+		}
+		targetType := strings.TrimSpace(body.Type)
+		switch targetType {
+		case workspace.TargetTypeNative, workspace.TargetTypeWorkstation,
+			workspace.TargetTypeServer, workspace.TargetTypeVM, workspace.TargetTypeContainer:
+		default:
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: "invalid_type", Message: "unknown execution target type: " + targetType,
+			})
+			return
+		}
+		trust := strings.TrimSpace(body.TrustLevel)
+		switch trust {
+		case "", workspace.TrustLevelTrusted, workspace.TrustLevelStandard, workspace.TrustLevelUntrusted:
+		default:
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: "invalid_trust_level", Message: "unknown trust level: " + trust,
+			})
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		target := workspace.ExecutionTarget{
+			ID:           desktopExecID("target-"),
+			OwnerID:      userID,
+			Name:         name,
+			Type:         targetType,
+			Adapter:      strings.TrimSpace(body.Adapter),
+			TrustLevel:   trust,
+			OrgUnitID:    strings.TrimSpace(body.OrgUnitID),
+			Enabled:      true,
+			Capabilities: body.Capabilities,
+			NodeID:       strings.TrimSpace(body.NodeID),
+		}
+		if err := store.CreateExecutionTarget(req.Context(), &target); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_target.created",
+			"execution_target", target.ID,
+			map[string]any{"name": target.Name, "type": target.Type, "trust_level": target.TrustLevel}); err != nil {
+			d.log.Warn("desktop: target audit failed", "target", target.ID, "err", err)
+		}
+		view, _, err := d.desktopTargetView(req.Context(), store, target)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"target": view})
+	})
+
+	// GET /v1/desktop/execution-targets/{id} — карточка среды (§3.4):
+	// рабочие области, активные сессии узла и время последней активности.
+	// Секреты и чувствительные параметры подключения не отображаются.
+	mux.HandleFunc("GET /v1/desktop/execution-targets/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		target, ok := d.ownedExecutionTarget(w, req, store, req.PathValue("id"), userID)
+		if !ok {
+			return
+		}
+		view, workspaces, err := d.desktopTargetView(req.Context(), store, target)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		response := map[string]any{
+			"target":          view,
+			"workspaces":      workspaces,
+			"active_sessions": 0,
+		}
+		if target.NodeID != "" {
+			open, err := d.desktopRuntime().ListToolRequests(req.Context(),
+				workspace.DesktopToolRequestFilter{NodeID: target.NodeID, Open: true})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			response["active_sessions"] = len(open)
+			if node, err := d.desktopRuntime().GetExecutionNode(req.Context(), target.NodeID); err == nil {
+				response["last_seen_at"] = node.LastSeenAt
+			}
+		}
+		writeJSON(w, http.StatusOK, response)
+	})
+
+	// PATCH /v1/desktop/execution-targets/{id} — имя, уровень доверия и
+	// доступность (§3.5 «временно приостановить»): availability "paused"/
+	// "enabled" — тот же флаг, что и enabled.
+	mux.HandleFunc("PATCH /v1/desktop/execution-targets/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		target, ok := d.ownedExecutionTarget(w, req, store, req.PathValue("id"), userID)
+		if !ok {
+			return
+		}
+		if target.Revoked() {
+			writeError(w, http.StatusConflict, &desktopAPIError{
+				Code: "target_revoked", Message: "registration is revoked",
+			})
+			return
+		}
+		var body struct {
+			Name         *string `json:"name"`
+			TrustLevel   *string `json:"trust_level"`
+			Enabled      *bool   `json:"enabled"`
+			Availability *string `json:"availability"`
+		}
+		if !decodeDesktopBody(w, req, &body) {
+			return
+		}
+		update := workspace.ExecutionTarget{ID: target.ID, Enabled: target.Enabled}
+		if body.Name != nil {
+			name := strings.TrimSpace(*body.Name)
+			if name == "" {
+				writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+					Code: "invalid_name", Message: "name must not be empty",
+				})
+				return
+			}
+			update.Name = name
+		}
+		if body.TrustLevel != nil {
+			trust := strings.TrimSpace(*body.TrustLevel)
+			switch trust {
+			case workspace.TrustLevelTrusted, workspace.TrustLevelStandard, workspace.TrustLevelUntrusted:
+			default:
+				writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+					Code: "invalid_trust_level", Message: "unknown trust level: " + trust,
+				})
+				return
+			}
+			update.TrustLevel = trust
+		}
+		availability := ""
+		if body.Availability != nil {
+			availability = strings.TrimSpace(*body.Availability)
+			switch availability {
+			case "paused", "enabled":
+			default:
+				writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+					Code:    "invalid_availability",
+					Message: `availability must be "paused" or "enabled"`,
+				})
+				return
+			}
+		}
+		if body.Enabled != nil {
+			update.Enabled = *body.Enabled
+		}
+		if availability != "" {
+			paused := availability == "paused"
+			if body.Enabled != nil && update.Enabled == paused {
+				writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+					Code: "conflicting_availability", Message: "enabled and availability disagree",
+				})
+				return
+			}
+			update.Enabled = !paused
+		}
+		if err := store.UpdateExecutionTarget(req.Context(), update); err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown execution target"})
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_target.updated",
+			"execution_target", target.ID,
+			map[string]any{"name": update.Name, "enabled": update.Enabled, "trust_level": update.TrustLevel}); err != nil {
+			d.log.Warn("desktop: target audit failed", "target", target.ID, "err", err)
+		}
+		updated, err := store.GetExecutionTarget(req.Context(), target.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		view, _, err := d.desktopTargetView(req.Context(), store, updated)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"target": view})
+	})
+
+	// DELETE /v1/desktop/execution-targets/{id} — отзыв регистрации (§3.5):
+	// новые сессии невозможны, незавершённые запросы workstation-узла
+	// отменяются (§17.2). Повторный отзыв идемпотентен.
+	mux.HandleFunc("DELETE /v1/desktop/execution-targets/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		target, ok := d.ownedExecutionTarget(w, req, store, req.PathValue("id"), userID)
+		if !ok {
+			return
+		}
+		if !target.Revoked() {
+			if err := store.RevokeExecutionTarget(req.Context(), target.ID); err != nil &&
+				!errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			if target.Type == workspace.TargetTypeWorkstation && target.NodeID != "" {
+				d.cancelNodeToolRequests(req.Context(), target.NodeID)
+			}
+			if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_target.revoked",
+				"execution_target", target.ID, nil); err != nil {
+				d.log.Warn("desktop: target audit failed", "target", target.ID, "err", err)
+			}
+		}
+		revoked, err := store.GetExecutionTarget(req.Context(), target.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		view, _, err := d.desktopTargetView(req.Context(), store, revoked)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"target": view})
+	})
+
+	// GET /v1/desktop/execution-targets/{id}/workspaces — рабочие области
+	// среды (§2.2): путь к области не расширяет доступ за пределы Mandate.
+	mux.HandleFunc("GET /v1/desktop/execution-targets/{id}/workspaces", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		target, ok := d.ownedExecutionTarget(w, req, store, req.PathValue("id"), userID)
+		if !ok {
+			return
+		}
+		workspaces, err := store.ListExecutionWorkspaces(req.Context(), target.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"workspaces": desktopExecutionWorkspacesFrom(workspaces)})
+	})
+
+	// POST /v1/desktop/execution-targets/{id}/workspaces — регистрация
+	// рабочей области внутри среды.
+	mux.HandleFunc("POST /v1/desktop/execution-targets/{id}/workspaces", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		target, ok := d.ownedExecutionTarget(w, req, store, req.PathValue("id"), userID)
+		if !ok {
+			return
+		}
+		var body struct {
+			Name      string `json:"name"`
+			Kind      string `json:"kind"`
+			RootPath  string `json:"root_path"`
+			ProjectID string `json:"project_id"`
+		}
+		if !decodeDesktopBody(w, req, &body) {
+			return
+		}
+		name := strings.TrimSpace(body.Name)
+		if name == "" {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: "invalid_name", Message: "name is required",
+			})
+			return
+		}
+		kind := strings.TrimSpace(body.Kind)
+		switch kind {
+		case workspace.WorkspaceKindRepository, workspace.WorkspaceKindDirectory,
+			workspace.WorkspaceKindProject, workspace.WorkspaceKindNative:
+		default:
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: "invalid_kind", Message: "unknown execution workspace kind: " + kind,
+			})
+			return
+		}
+		work := workspace.ExecutionWorkspace{
+			ID:        desktopExecID("exws-"),
+			TargetID:  target.ID,
+			OwnerID:   userID,
+			Name:      name,
+			Kind:      kind,
+			RootPath:  strings.TrimSpace(body.RootPath),
+			ProjectID: strings.TrimSpace(body.ProjectID),
+		}
+		if err := store.CreateExecutionWorkspace(req.Context(), &work); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_workspace.created",
+			"execution_workspace", work.ID,
+			map[string]any{"target_id": work.TargetID, "name": work.Name, "kind": work.Kind}); err != nil {
+			d.log.Warn("desktop: workspace audit failed", "workspace", work.ID, "err", err)
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"workspace": desktopExecutionWorkspaceFrom(work)})
+	})
+
+	// DELETE /v1/desktop/execution-workspaces/{id} — удаление рабочей области.
+	// Мандаты с её ссылкой остаются: их проверка по несуществующей области
+	// даёт отказ (§8.2).
+	mux.HandleFunc("DELETE /v1/desktop/execution-workspaces/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		work, err := store.GetExecutionWorkspace(req.Context(), req.PathValue("id"))
+		if errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown execution workspace"})
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if work.OwnerID != userID {
+			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown execution workspace"})
+			return
+		}
+		if err := store.DeleteExecutionWorkspace(req.Context(), work.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_workspace.deleted",
+			"execution_workspace", work.ID, map[string]any{"target_id": work.TargetID}); err != nil {
+			d.log.Warn("desktop: workspace audit failed", "workspace", work.ID, "err", err)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"workspace": desktopExecutionWorkspaceFrom(work)})
+	})
+}

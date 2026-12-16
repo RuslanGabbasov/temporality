@@ -409,6 +409,10 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+		// Регистрация машины отражается в Registry сред (Этап 3, §3.2):
+		// workstation-цель перерегистрируется с той же семантикой снятия
+		// отзыва, что и узел; полномочия при этом не выдаются.
+		d.syncWorkstationTarget(req.Context(), node)
 		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_node.registered",
 			"execution_node", node.ID, map[string]any{"client_version": node.ClientVersion, "os": node.OS}); err != nil {
 			d.log.Warn("desktop: node audit failed", "node", node.ID, "err", err)
@@ -473,6 +477,8 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 		// Отзыв немедленно останавливает локальное исполнение (§17.2):
 		// незавершённые запросы узла отменяются, их сессии закрываются.
 		d.cancelNodeToolRequests(req.Context(), nodeID)
+		// Отзыв узла отзывает и связанную среду реестра (§3.5).
+		d.revokeWorkstationTarget(req.Context(), nodeID)
 		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_node.revoked",
 			"execution_node", node.ID, nil); err != nil {
 			d.log.Warn("desktop: node audit failed", "node", node.ID, "err", err)

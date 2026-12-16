@@ -125,20 +125,20 @@ type desktopAPI struct {
 }
 
 type desktopRoutesDeps struct {
-	mux        *http.ServeMux
-	gate       *controlplane.Gate
-	store      desktopStore
-	events     desktopEventSink
-	wake       desktopWake
-	journalURL string
-	sagas      workOSSagaLister
-	console    desktopExecConsoleTap
-	turns      *webTurnDispatcher
+	mux          *http.ServeMux
+	gate         *controlplane.Gate
+	store        desktopStore
+	events       desktopEventSink
+	wake         desktopWake
+	journalURL   string
+	sagas        workOSSagaLister
+	console      desktopExecConsoleTap
+	turns        *webTurnDispatcher
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
-	cancelRun  func(ctx context.Context, runID, project string) error
-	cost       desktopCostSource
-	tokens     *kernelagent.TokenBus
-	log        *slog.Logger
+	cancelRun    func(ctx context.Context, runID, project string) error
+	cost         desktopCostSource
+	tokens       *kernelagent.TokenBus
+	log          *slog.Logger
 }
 
 // registerDesktopRoutes монтирует Desktop-протокол рядом с workOS-роутером.
@@ -186,6 +186,7 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 	d.registerDesktopArtifactRoutes(deps.mux, deps.gate)
 	d.registerDesktopHitlRoutes(deps.mux, deps.gate)
 	d.registerDesktopNodeRoutes(deps.mux, deps.gate)
+	d.registerDesktopRegistryRoutes(deps.mux, deps.gate)
 	d.registerDesktopMandateRoutes(deps.mux, deps.gate)
 	d.registerDesktopNotifyRoutes(deps.mux, deps.gate)
 	d.registerDesktopRecurrenceRoutes(deps.mux, deps.gate)
