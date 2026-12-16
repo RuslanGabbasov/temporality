@@ -1,0 +1,1253 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Unified Execution Environment — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/unified-execution-enviroment.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/unified-execution-enviroment.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/unified-execution-enviroment.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Unified Execution Environment — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/unified-execution-enviroment.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Unified Execution Environment — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/unified-execution-enviroment.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row active" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Unified Execution Environment</h1>
+
+<h2 id="единая-модель-сред-исполнения-workstation-registry-и-task-bound-mandates"><a class="anchor" href="#единая-модель-сред-исполнения-workstation-registry-и-task-bound-mandates" aria-label="Section link">#</a>Единая модель сред исполнения, Workstation Registry и Task-bound Mandates</h2><p><strong>Продукт:</strong> Temporality<br><strong>Тип документа:</strong> Техническое задание<br><strong>Статус:</strong> Проектное решение</p>
+<hr>
+<h2 id="1-цель-и-концепция"><a class="anchor" href="#1-цель-и-концепция" aria-label="Section link">#</a>1. Цель и концепция</h2><p>Реализовать в Temporality единый механизм управления средами исполнения, позволяющий агентам работать:</p>
+<ul>
+<li>во встроенной рабочей среде Temporality;</li>
+<li>на компьютере разработчика;</li>
+<li>на выделенных рабочих станциях;</li>
+<li>на удалённых серверах и виртуальных машинах;</li>
+<li>в других средах, подключаемых через адаптеры.</li>
+</ul>
+<p>Агент не должен оперировать понятиями <code>local</code> и <code>remote</code>, знать способ подключения к машине, получать SSH-ключи, пароли или другие секреты.</p>
+<p>Для агента существует единая абстракция — <strong>Execution Target</strong> (цель исполнения). Она предоставляет доступные операции и контекст работы в рамках выданных полномочий.</p>
+<p>Пользователь управляет тем, какие среды доступны, кому они принадлежат, для каких задач могут использоваться и какие полномочия агент получает в каждой конкретной задаче.</p>
+<h3 id="11-основной-принцип"><a class="anchor" href="#11-основной-принцип" aria-label="Section link">#</a>1.1. Основной принцип</h3><p>Необходимо разделить четыре независимых понятия:</p>
+<ol>
+<li><strong>Execution Target</strong> — среда, в которой агент может выполнять действия.</li>
+<li><strong>Workspace</strong> — конкретная рабочая область внутри среды: проект, репозиторий, каталог или иное пространство работы.</li>
+<li><strong>Mandate</strong> — делегированные агенту полномочия на использование среды и выполнение конкретных операций.</li>
+<li><strong>Session</strong> — активный канал связи с целью исполнения.</li>
+</ol>
+<p>Регистрация машины не означает предоставление доступа. Наличие соединения не означает наличие полномочий. Выданный мандат не означает, что соединение должно быть постоянно открыто.</p>
+<h3 id="12-ожидаемый-результат"><a class="anchor" href="#12-ожидаемый-результат" aria-label="Section link">#</a>1.2. Ожидаемый результат</h3><p>Пользователь может поручить агенту задачу, для выполнения которой потребуется доступ к его рабочей машине или серверу. Агент объясняет необходимость доступа, запрашивает мандат через Conversation, пользователь подтверждает его, после чего агент получает ограниченный канал работы.</p>
+<p>При этом:</p>
+<ul>
+<li>код и рабочие файлы остаются на исходной машине;</li>
+<li>секреты не передаются в контекст модели;</li>
+<li>полномочия ограничиваются конкретной задачей;</li>
+<li>действия агента фиксируются в общей истории выполнения;</li>
+<li>пользователь может приостановить или отозвать полномочия;</li>
+<li>архитектура допускает разные способы подключения без изменения интерфейса агента.</li>
+</ul>
+<hr>
+<h2 id="2-термины-и-объектная-модель"><a class="anchor" href="#2-термины-и-объектная-модель" aria-label="Section link">#</a>2. Термины и объектная модель</h2><h3 id="21-execution-target"><a class="anchor" href="#21-execution-target" aria-label="Section link">#</a>2.1. Execution Target</h3><p>Execution Target — идентифицируемая среда исполнения с набором возможностей, политиками доступа и адаптером подключения.</p>
+<p>Виды Execution Target:</p>
+<table>
+<thead>
+<tr>
+<th>Тип</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Native</td>
+<td>Встроенная среда исполнения Temporality</td>
+</tr>
+<tr>
+<td>Workstation</td>
+<td>Рабочий компьютер пользователя</td>
+</tr>
+<tr>
+<td>Server</td>
+<td>Выделенный сервер</td>
+</tr>
+<tr>
+<td>VM</td>
+<td>Виртуальная машина</td>
+</tr>
+<tr>
+<td>Container</td>
+<td>Контейнерная среда</td>
+</tr>
+<tr>
+<td>Future</td>
+<td>Другие типы сред, подключаемые адаптерами</td>
+</tr>
+</tbody></table>
+<p>Тип определяет особенности среды, но не должен определять интерфейс взаимодействия агента.</p>
+<p>Execution Target содержит:</p>
+<ul>
+<li>стабильный идентификатор;</li>
+<li>отображаемое имя;</li>
+<li>тип;</li>
+<li>владельца;</li>
+<li>организацию и область доступности;</li>
+<li>адаптер подключения;</li>
+<li>состояние доступности;</li>
+<li>набор возможностей;</li>
+<li>уровень доверия;</li>
+<li>политики доступа;</li>
+<li>ссылки на конфигурацию и хранилище секретов;</li>
+<li>информацию о доступных Workspace.</li>
+</ul>
+<h3 id="22-workspace"><a class="anchor" href="#22-workspace" aria-label="Section link">#</a>2.2. Workspace</h3><p>Workspace — рабочая область внутри Execution Target.</p>
+<p>Примеры:</p>
+<ul>
+<li>репозиторий Directum RX на компьютере разработчика;</li>
+<li>рабочая копия Temporality на Linux-сервере;</li>
+<li>каталог проекта на виртуальной машине;</li>
+<li>встроенный каталог текущего Run.</li>
+</ul>
+<p>Workspace содержит:</p>
+<ul>
+<li>идентификатор;</li>
+<li>Execution Target;</li>
+<li>имя;</li>
+<li>тип (repository, directory, project, native);</li>
+<li>корневой путь;</li>
+<li>сведения о проекте и репозитории, если доступны;</li>
+<li>доступные операции;</li>
+<li>настройки рабочей среды;</li>
+<li>ограничения доступа.</li>
+</ul>
+<p>У одного Execution Target может быть несколько Workspace.</p>
+<p>Путь к Workspace не должен автоматически означать разрешение на доступ ко всей файловой системе машины.</p>
+<h3 id="23-mandate"><a class="anchor" href="#23-mandate" aria-label="Section link">#</a>2.3. Mandate</h3><p>Mandate — ограниченное делегирование полномочий агенту на выполнение действий в конкретной среде и рабочей области.</p>
+<p>Mandate обязательно привязан к:</p>
+<ul>
+<li>Run;</li>
+<li>инициировавшему задачу пользователю;</li>
+<li>Execution Target;</li>
+<li>Workspace или явно заданной области ресурсов;</li>
+<li>субъекту исполнения (агенту или группе агентов);</li>
+<li>набору разрешённых операций;</li>
+<li>ограничениям;</li>
+<li>сроку действия;</li>
+<li>правилам эскалации;</li>
+<li>политике передачи полномочий.</li>
+</ul>
+<p>Мандат не является постоянной настройкой агента. Предыдущие решения пользователя могут использоваться как настройки по умолчанию для следующего запроса, но не должны автоматически предоставлять полномочия новой задаче.</p>
+<h3 id="24-session"><a class="anchor" href="#24-session" aria-label="Section link">#</a>2.4. Session</h3><p>Session — установленный канал взаимодействия с Execution Target.</p>
+<p>Session содержит:</p>
+<ul>
+<li>идентификатор;</li>
+<li>Execution Target;</li>
+<li>Workspace;</li>
+<li>Mandate;</li>
+<li>адаптер;</li>
+<li>время создания;</li>
+<li>время последней активности;</li>
+<li>состояние;</li>
+<li>сведения о соединении;</li>
+<li>ограничения времени жизни.</li>
+</ul>
+<p>Session не должна расширять полномочия Mandate.</p>
+<h3 id="25-связи-объектов"><a class="anchor" href="#25-связи-объектов" aria-label="Section link">#</a>2.5. Связи объектов</h3><pre><code class="language-text">User
+ ├── owns ─────────────── Execution Targets
+ └── initiates ────────── Run
+                            │
+                            ├── requests ── Mandate
+                            │                  │
+                            │                  ├── Execution Target
+                            │                  ├── Workspace
+                            │                  └── Permissions
+                            │
+                            └── uses ─────── Session
+                                               │
+                                               ├── Adapter
+                                               └── Execution Target
+</code></pre>
+<p>Один Run может использовать несколько Execution Target и несколько Workspace. Для каждого внешнего Target требуется отдельное полномочие.</p>
+<hr>
+<h2 id="3-workstation-registry"><a class="anchor" href="#3-workstation-registry" aria-label="Section link">#</a>3. Workstation Registry</h2><h3 id="31-назначение"><a class="anchor" href="#31-назначение" aria-label="Section link">#</a>3.1. Назначение</h3><p>Workstation Registry — реестр зарегистрированных сред исполнения.</p>
+<p>Он предоставляет агентам и пользователям сведения о доступных целях исполнения, но сам по себе не предоставляет права на выполнение операций.</p>
+<p>Реестр должен поддерживать:</p>
+<ul>
+<li>регистрацию;</li>
+<li>редактирование;</li>
+<li>удаление;</li>
+<li>включение и отключение;</li>
+<li>проверку доступности;</li>
+<li>обнаружение возможностей;</li>
+<li>назначение владельцев;</li>
+<li>настройку области доступности;</li>
+<li>управление адаптерами;</li>
+<li>привязку Workspace;</li>
+<li>настройку политик доступа.</li>
+</ul>
+<h3 id="32-регистрация-пользовательской-машины"><a class="anchor" href="#32-регистрация-пользовательской-машины" aria-label="Section link">#</a>3.2. Регистрация пользовательской машины</h3><p>В настройках пользователя должна быть возможность включить доступность его рабочего компьютера для выполнения задач.</p>
+<p>Настройка:</p>
+<p><strong>«Разрешить использование моего компьютера для выполнения моих задач в Temporality»</strong></p>
+<p>При включении:</p>
+<ul>
+<li>создаётся запись Workstation в Registry;</li>
+<li>устанавливается или активируется Desktop Connector;</li>
+<li>машина становится доступной для Run, инициированных этим пользователем;</li>
+<li>автоматически не выдаются никакие полномочия;</li>
+<li>для каждого нового Mandate требуется подтверждение пользователя.</li>
+</ul>
+<p>Поведение по умолчанию:</p>
+<ul>
+<li>доступ только для задач владельца;</li>
+<li>подтверждение каждого нового мандата обязательно;</li>
+<li>работа в фоне не включается автоматически;</li>
+<li>доступность машины можно отключить в любой момент.</li>
+</ul>
+<p>В дальнейшем допускается отдельный режим предоставления рабочих станций команде или организации с явно заданными владельцами и согласующими.</p>
+<h3 id="33-состояния-workstation"><a class="anchor" href="#33-состояния-workstation" aria-label="Section link">#</a>3.3. Состояния Workstation</h3><table>
+<thead>
+<tr>
+<th>Состояние</th>
+<th>Значение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Registered</td>
+<td>Зарегистрирована</td>
+</tr>
+<tr>
+<td>Online</td>
+<td>Доступна</td>
+</tr>
+<tr>
+<td>Offline</td>
+<td>Недоступна</td>
+</tr>
+<tr>
+<td>Connecting</td>
+<td>Устанавливается соединение</td>
+</tr>
+<tr>
+<td>Degraded</td>
+<td>Соединение работает с ограничениями</td>
+</tr>
+<tr>
+<td>Disabled</td>
+<td>Отключена пользователем или политикой</td>
+</tr>
+<tr>
+<td>Revoked</td>
+<td>Регистрация отозвана</td>
+</tr>
+</tbody></table>
+<p>Состояние доступности не является состоянием авторизации.</p>
+<h3 id="34-карточка-workstation"><a class="anchor" href="#34-карточка-workstation" aria-label="Section link">#</a>3.4. Карточка Workstation</h3><p>В интерфейсе должны отображаться:</p>
+<ul>
+<li>имя машины;</li>
+<li>владелец;</li>
+<li>тип ОС;</li>
+<li>способ подключения;</li>
+<li>состояние;</li>
+<li>время последней активности;</li>
+<li>доступные Workspace;</li>
+<li>поддерживаемые возможности;</li>
+<li>текущие активные Session;</li>
+<li>политика использования;</li>
+<li>история подключений.</li>
+</ul>
+<p>Секреты и чувствительные параметры подключения не отображаются.</p>
+<h3 id="35-управление-доступностью"><a class="anchor" href="#35-управление-доступностью" aria-label="Section link">#</a>3.5. Управление доступностью</h3><p>Пользователь должен иметь возможность:</p>
+<ul>
+<li>отключить машину от Registry;</li>
+<li>временно приостановить её использование;</li>
+<li>отозвать регистрацию;</li>
+<li>завершить активные Session;</li>
+<li>просмотреть активные Mandate;</li>
+<li>отозвать конкретный Mandate.</li>
+</ul>
+<p>Отключение Workstation должно предотвращать создание новых Session. Поведение уже активных Session определяется политикой: по умолчанию отключение и отзыв регистрации должны приводить к их завершению.</p>
+<hr>
+<h2 id="4-архитектура-адаптеров-подключения"><a class="anchor" href="#4-архитектура-адаптеров-подключения" aria-label="Section link">#</a>4. Архитектура адаптеров подключения</h2><h3 id="41-общий-принцип"><a class="anchor" href="#41-общий-принцип" aria-label="Section link">#</a>4.1. Общий принцип</h3><p>Способ подключения является внутренней реализацией Execution Target.</p>
+<p>Агент не должен знать, подключается ли он через SSH, WinRM, Desktop Connector или другой механизм.</p>
+<p>Каждый адаптер реализует общий контракт взаимодействия с Execution Target.</p>
+<h3 id="42-desktop-connector"><a class="anchor" href="#42-desktop-connector" aria-label="Section link">#</a>4.2. Desktop Connector</h3><p>Предназначен для подключения к компьютеру пользователя.</p>
+<p>Требования:</p>
+<ul>
+<li>работает на Windows и macOS;</li>
+<li>взаимодействует с Temporality через исходящее защищённое соединение;</li>
+<li>не требует открытия входящих портов на компьютере пользователя;</li>
+<li>не требует публикации машины в интернете;</li>
+<li>поддерживает выполнение команд;</li>
+<li>поддерживает чтение и запись файлов в разрешённых Workspace;</li>
+<li>поддерживает получение информации о среде;</li>
+<li>поддерживает ограниченное управление процессами;</li>
+<li>поддерживает передачу результатов и артефактов;</li>
+<li>поддерживает создание и завершение Session;</li>
+<li>поддерживает отзыв доступа во время выполнения.</li>
+</ul>
+<p>Connector должен быть отдельным компонентом с ограниченным IPC-интерфейсом к Desktop-приложению Temporality.</p>
+<p>Нельзя считать Tauri UI доверенной привилегированной средой. Операции, требующие доступа к локальным ресурсам, должны выполняться отдельным runtime-компонентом с собственными ограничениями.</p>
+<p>Connector не должен предоставлять агенту произвольный доступ ко всей машине по умолчанию.</p>
+<h3 id="43-ssh-adapter"><a class="anchor" href="#43-ssh-adapter" aria-label="Section link">#</a>4.3. SSH Adapter</h3><p>Предназначен для подключения к Linux/Unix-серверам.</p>
+<p>Требования:</p>
+<ul>
+<li>поддержка SSH;</li>
+<li>хранение ключей и паролей вне контекста агента;</li>
+<li>возможность использовать системное хранилище секретов или защищённое хранилище Temporality;</li>
+<li>проверка host key;</li>
+<li>поддержка командного исполнения;</li>
+<li>поддержка PTY при наличии соответствующего мандата;</li>
+<li>передача файлов в рамках разрешённого Workspace;</li>
+<li>поддержка port forwarding только при наличии отдельного разрешения;</li>
+<li>корректное завершение соединения при отзыве Mandate.</li>
+</ul>
+<p>Важно: скрытие SSH-ключа от модели само по себе не ограничивает полномочия. Если используется обычный SSH shell, агент фактически получает права удалённой учётной записи.</p>
+<p>Для ограниченного доступа должны применяться:</p>
+<ul>
+<li>отдельные непривилегированные учётные записи;</li>
+<li>ограниченные SSH-ключи и forced commands, где применимо;</li>
+<li>серверные ограничения;</li>
+<li>либо brokered operations вместо произвольного shell.</li>
+</ul>
+<h3 id="44-windows-adapter"><a class="anchor" href="#44-windows-adapter" aria-label="Section link">#</a>4.4. Windows Adapter</h3><p>Предусмотреть возможность подключения к Windows-средам.</p>
+<p>Варианты реализации:</p>
+<ul>
+<li>Desktop Connector;</li>
+<li>WinRM;</li>
+<li>специализированный Windows Agent Connector;</li>
+<li>другие механизмы при наличии адаптера.</li>
+</ul>
+<p>Необходимо учитывать, что Windows PowerShell и Linux shell имеют разные семантики команд и управления процессами.</p>
+<p>Единый контракт не должен создавать иллюзию идентичности оболочек.</p>
+<h3 id="45-adapter-contract"><a class="anchor" href="#45-adapter-contract" aria-label="Section link">#</a>4.5. Adapter Contract</h3><p>Каждый адаптер должен реализовывать общий интерфейс:</p>
+<ul>
+<li><code>connect</code></li>
+<li><code>disconnect</code></li>
+<li><code>health_check</code></li>
+<li><code>get_capabilities</code></li>
+<li><code>inspect_environment</code></li>
+<li><code>list_workspaces</code></li>
+<li><code>exec</code></li>
+<li><code>read_file</code></li>
+<li><code>write_file</code></li>
+<li><code>list_files</code></li>
+<li><code>terminate_process</code></li>
+<li><code>transfer_artifact</code></li>
+<li><code>forward_port</code> (опционально)</li>
+</ul>
+<p>Каждая операция должна принимать контекст Mandate и проверять его до выполнения.</p>
+<p>Адаптер не должен самостоятельно расширять полномочия, менять область доступа или выдавать новые разрешения.</p>
+<h3 id="46-capability-negotiation"><a class="anchor" href="#46-capability-negotiation" aria-label="Section link">#</a>4.6. Capability Negotiation</h3><p>Не все среды поддерживают одинаковый набор возможностей.</p>
+<p>При регистрации и подключении адаптер сообщает возможности Execution Target.</p>
+<p>Примеры:</p>
+<ul>
+<li>shell execution;</li>
+<li>PowerShell execution;</li>
+<li>PTY;</li>
+<li>file read/write;</li>
+<li>process management;</li>
+<li>Git operations;</li>
+<li>Docker;</li>
+<li>Docker Compose;</li>
+<li>port forwarding;</li>
+<li>artifact transfer.</li>
+</ul>
+<p>Агент должен получать актуальный список доступных возможностей и не предполагать наличие неподдерживаемых операций.</p>
+<hr>
+<h2 id="5-единый-интерфейс-инструментов-агента"><a class="anchor" href="#5-единый-интерфейс-инструментов-агента" aria-label="Section link">#</a>5. Единый интерфейс инструментов агента</h2><h3 id="51-цель"><a class="anchor" href="#51-цель" aria-label="Section link">#</a>5.1. Цель</h3><p>Убрать разницу между <code>local.*</code> и <code>remote.*</code>.</p>
+<p>Агент работает с единым набором инструментов и идентификаторами Execution Target.</p>
+<p>Встроенный Workspace текущего Run является целью исполнения по умолчанию. Внешние цели используются явно через выданный handle.</p>
+<h3 id="52-основные-инструменты"><a class="anchor" href="#52-основные-инструменты" aria-label="Section link">#</a>5.2. Основные инструменты</h3><p>Предлагаемый набор:</p>
+<table>
+<thead>
+<tr>
+<th>Инструмент</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>execution.targets.list</code></td>
+<td>Получить доступные Execution Target</td>
+</tr>
+<tr>
+<td><code>execution.targets.inspect</code></td>
+<td>Получить информацию о Target</td>
+</tr>
+<tr>
+<td><code>execution.targets.capabilities</code></td>
+<td>Получить возможности Target</td>
+</tr>
+<tr>
+<td><code>execution.workspaces.list</code></td>
+<td>Получить доступные Workspace</td>
+</tr>
+<tr>
+<td><code>execution.workspaces.inspect</code></td>
+<td>Получить информацию о Workspace</td>
+</tr>
+<tr>
+<td><code>execution.mandate.request</code></td>
+<td>Запросить полномочия</td>
+</tr>
+<tr>
+<td><code>execution.sessions.open</code></td>
+<td>Открыть Session в рамках Mandate</td>
+</tr>
+<tr>
+<td><code>execution.sessions.close</code></td>
+<td>Завершить Session</td>
+</tr>
+<tr>
+<td><code>execution.exec</code></td>
+<td>Выполнить команду</td>
+</tr>
+<tr>
+<td><code>execution.files.read</code></td>
+<td>Прочитать файл</td>
+</tr>
+<tr>
+<td><code>execution.files.write</code></td>
+<td>Записать файл</td>
+</tr>
+<tr>
+<td><code>execution.files.list</code></td>
+<td>Получить список файлов</td>
+</tr>
+<tr>
+<td><code>execution.processes.terminate</code></td>
+<td>Завершить процесс</td>
+</tr>
+<tr>
+<td><code>execution.artifacts.transfer</code></td>
+<td>Передать артефакт</td>
+</tr>
+<tr>
+<td><code>execution.ports.forward</code></td>
+<td>Создать разрешённый port forwarding</td>
+</tr>
+</tbody></table>
+<h3 id="53-привязка-к-target"><a class="anchor" href="#53-привязка-к-target" aria-label="Section link">#</a>5.3. Привязка к Target</h3><p>Вызовы инструментов должны явно указывать Target и Workspace, если они не являются встроенными целями текущего Run.</p>
+<p>Пример:</p>
+<pre><code class="language-json">{
+  &quot;target_handle&quot;: &quot;target_123&quot;,
+  &quot;workspace_handle&quot;: &quot;workspace_456&quot;,
+  &quot;command&quot;: &quot;dotnet test&quot;,
+  &quot;timeout_seconds&quot;: 600
+}
+</code></pre>
+<p>Агент не должен указывать SSH host, пароль, ключ или транспорт подключения.</p>
+<h3 id="54-target-handle"><a class="anchor" href="#54-target-handle" aria-label="Section link">#</a>5.4. Target Handle</h3><p>После успешной авторизации агент получает <code>target_handle</code>.</p>
+<p>Handle:</p>
+<ul>
+<li>привязан к конкретному Run;</li>
+<li>привязан к Mandate;</li>
+<li>ограничен определённым Target и Workspace;</li>
+<li>не является постоянным токеном доступа;</li>
+<li>не может быть использован в другом Run;</li>
+<li>перестаёт действовать при отзыве или истечении Mandate.</li>
+</ul>
+<p>Если Run использует несколько Target, каждый получает собственный handle.</p>
+<p>Запрещено использовать скрытую глобальную переменную «текущая машина»: выбор Target должен быть явным, чтобы исключить выполнение команды не в той среде.</p>
+<h3 id="55-совместимость-с-существующими-инструментами"><a class="anchor" href="#55-совместимость-с-существующими-инструментами" aria-label="Section link">#</a>5.5. Совместимость с существующими инструментами</h3><p>Необходимо провести аудит текущих инструментов Temporality и интегрировать их в Unified Execution Interface.</p>
+<p>Нельзя допускать обхода Dispatcher через альтернативные инструменты, которые фактически предоставляют те же возможности, но не проходят проверку Mandate.</p>
+<p>Для существующего <code>localruntime</code> необходимо определить роль в новой архитектуре и обеспечить его использование через единый механизм диспетчеризации.</p>
+<p>Не требуется создавать искусственные аналоги каждого инструмента для каждого типа среды. Общий контракт должен покрывать операции, а адаптеры — реализовывать поддерживаемые возможности.</p>
+<hr>
+<h2 id="6-task-bound-mandate"><a class="anchor" href="#6-task-bound-mandate" aria-label="Section link">#</a>6. Task-bound Mandate</h2><h3 id="61-назначение"><a class="anchor" href="#61-назначение" aria-label="Section link">#</a>6.1. Назначение</h3><p>Mandate обеспечивает делегирование агенту ограниченных полномочий для выполнения конкретной задачи.</p>
+<p>Полномочия выдаются не агенту вообще, а конкретному Run и определённой цели исполнения.</p>
+<h3 id="62-состав-mandate"><a class="anchor" href="#62-состав-mandate" aria-label="Section link">#</a>6.2. Состав Mandate</h3><pre><code class="language-json">{
+  &quot;id&quot;: &quot;mandate_123&quot;,
+  &quot;run_id&quot;: &quot;run_456&quot;,
+  &quot;requested_by&quot;: &quot;user_789&quot;,
+  &quot;target_id&quot;: &quot;target_123&quot;,
+  &quot;workspace_id&quot;: &quot;workspace_456&quot;,
+  &quot;subject&quot;: &quot;agent_or_run&quot;,
+  &quot;operations&quot;: [
+    &quot;shell.exec&quot;,
+    &quot;files.read&quot;,
+    &quot;files.write&quot;
+  ],
+  &quot;constraints&quot;: {
+    &quot;allowed_paths&quot;: [&quot;/projects/demo&quot;],
+    &quot;denied_paths&quot;: [&quot;/projects/demo/.env&quot;],
+    &quot;network_access&quot;: &quot;restricted&quot;,
+    &quot;max_runtime_seconds&quot;: 3600
+  },
+  &quot;expires_at&quot;: &quot;2026-12-16T18:00:00Z&quot;,
+  &quot;allow_delegation&quot;: false,
+  &quot;status&quot;: &quot;authorized&quot;
+}
+</code></pre>
+<p>Это логическая модель. Конкретные поля и формат хранения должны быть согласованы с существующими моделями Temporality.</p>
+<h3 id="63-жизненный-цикл"><a class="anchor" href="#63-жизненный-цикл" aria-label="Section link">#</a>6.3. Жизненный цикл</h3><p>Состояния:</p>
+<ul>
+<li>Requested;</li>
+<li>Reviewing;</li>
+<li>Authorized;</li>
+<li>Active;</li>
+<li>Suspended;</li>
+<li>Revoked;</li>
+<li>Expired;</li>
+<li>Completed;</li>
+<li>Denied.</li>
+</ul>
+<p>Переходы должны быть детерминированными и журналироваться.</p>
+<h3 id="64-принципы-полномочий"><a class="anchor" href="#64-принципы-полномочий" aria-label="Section link">#</a>6.4. Принципы полномочий</h3><ol>
+<li>Агент не может выполнять операции за пределами Mandate.</li>
+<li>Нельзя расширять Mandate без новой авторизации.</li>
+<li>Нельзя передавать полномочия другому агенту без явного разрешения.</li>
+<li>Нельзя автоматически переносить Mandate между Run.</li>
+<li>Истечение срока действия закрывает доступ.</li>
+<li>Отзыв Mandate должен прекращать возможность новых операций и завершать связанные Session.</li>
+<li>Любое изменение полномочий должно фиксироваться в Evidence Timeline.</li>
+</ol>
+<h3 id="65-повторное-использование-настроек"><a class="anchor" href="#65-повторное-использование-настроек" aria-label="Section link">#</a>6.5. Повторное использование настроек</h3><p>Пользователь может сохранять предпочтения:</p>
+<ul>
+<li>какой Target обычно использовать;</li>
+<li>какой Workspace выбрать;</li>
+<li>какие операции обычно разрешать;</li>
+<li>какой срок действия предпочитать;</li>
+<li>какие ограничения применять.</li>
+</ul>
+<p>Эти настройки используются для предварительного заполнения следующего запроса.</p>
+<p>Они не являются действующим Mandate и не должны незаметно превращаться в постоянное разрешение.</p>
+<hr>
+<h2 id="7-запрос-и-согласование-полномочий-через-conversation"><a class="anchor" href="#7-запрос-и-согласование-полномочий-через-conversation" aria-label="Section link">#</a>7. Запрос и согласование полномочий через Conversation</h2><h3 id="71-общий-сценарий"><a class="anchor" href="#71-общий-сценарий" aria-label="Section link">#</a>7.1. Общий сценарий</h3><p>Conversation становится интерфейсом запроса и согласования полномочий.</p>
+<p>Агент, обнаружив необходимость доступа к внешней среде, создаёт запрос Mandate.</p>
+<p>Пользователь получает карточку в Conversation, объясняющую:</p>
+<ul>
+<li>зачем нужен доступ;</li>
+<li>к какой машине;</li>
+<li>к какому Workspace;</li>
+<li>какие операции необходимы;</li>
+<li>какие ограничения будут применяться;</li>
+<li>как долго будет действовать доступ;</li>
+<li>какие риски связаны с предоставлением полномочий.</li>
+</ul>
+<p>Пользователь может подтвердить, изменить или отклонить запрос.</p>
+<h3 id="72-карточка-запроса"><a class="anchor" href="#72-карточка-запроса" aria-label="Section link">#</a>7.2. Карточка запроса</h3><p>Карточка должна содержать:</p>
+<p><strong>Цель:</strong> выполнить тесты проекта на рабочем компьютере.</p>
+<p><strong>Среда:</strong> рабочая станция пользователя.</p>
+<p><strong>Workspace:</strong> <code>Directum RX / feature-branch</code>.</p>
+<p><strong>Операции:</strong></p>
+<ul>
+<li>чтение файлов проекта;</li>
+<li>изменение файлов проекта;</li>
+<li>запуск команд;</li>
+<li>просмотр результатов выполнения.</li>
+</ul>
+<p><strong>Ограничения:</strong></p>
+<ul>
+<li>доступ только к указанному Workspace;</li>
+<li>доступ к секретам вне разрешённого перечня запрещён;</li>
+<li>сетевые операции ограничены политикой среды;</li>
+<li>передача полномочий другим агентам запрещена.</li>
+</ul>
+<p><strong>Срок:</strong> до завершения задачи или установленного времени.</p>
+<p>Действия пользователя:</p>
+<ul>
+<li>Разрешить;</li>
+<li>Изменить ограничения;</li>
+<li>Отклонить.</li>
+</ul>
+<h3 id="73-обоснование-запроса"><a class="anchor" href="#73-обоснование-запроса" aria-label="Section link">#</a>7.3. Обоснование запроса</h3><p>Агент должен предоставить структурированное обоснование, а не просто запросить доступ.</p>
+<p>Обоснование должно содержать:</p>
+<ul>
+<li>цель операции;</li>
+<li>почему нельзя выполнить её во встроенной среде;</li>
+<li>какие действия планируются;</li>
+<li>какие ресурсы будут затронуты;</li>
+<li>какие альтернативы рассматривались.</li>
+</ul>
+<h3 id="74-supervisor-и-policy-engine"><a class="anchor" href="#74-supervisor-и-policy-engine" aria-label="Section link">#</a>7.4. Supervisor и Policy Engine</h3><p>Перед показом запроса пользователю система может выполнить предварительную оценку:</p>
+<ol>
+<li>Проверка соответствия корпоративной политике.</li>
+<li>Проверка того, что Target доступен этому пользователю.</li>
+<li>Проверка допустимости запрошенных операций.</li>
+<li>Анализ обоснования запроса.</li>
+<li>Выявление избыточных полномочий.</li>
+<li>Подготовка более ограничительного варианта Mandate.</li>
+</ol>
+<p>Supervisor может рекомендовать сократить полномочия или запросить дополнительное обоснование.</p>
+<p>Supervisor не может самостоятельно выдать полномочия, расширить политику или заменить обязательное человеческое подтверждение.</p>
+<h3 id="75-согласование-и-независимость-от-conversation"><a class="anchor" href="#75-согласование-и-независимость-от-conversation" aria-label="Section link">#</a>7.5. Согласование и независимость от Conversation</h3><p>Mandate является самостоятельным объектом, а Conversation — интерфейсом взаимодействия с ним.</p>
+<p>Закрытие Conversation не должно автоматически прекращать Run или Mandate.</p>
+<p>Пользователь должен иметь возможность управлять активными Mandate из отдельного интерфейса управления средами исполнения.</p>
+<hr>
+<h2 id="8-исполнение-операций-и-контроль-действий"><a class="anchor" href="#8-исполнение-операций-и-контроль-действий" aria-label="Section link">#</a>8. Исполнение операций и контроль действий</h2><h3 id="81-unified-dispatcher"><a class="anchor" href="#81-unified-dispatcher" aria-label="Section link">#</a>8.1. Unified Dispatcher</h3><p>Все операции агента, затрагивающие Execution Target, должны проходить через единый Dispatcher.</p>
+<p>Dispatcher отвечает за:</p>
+<ul>
+<li>идентификацию Run;</li>
+<li>определение Target и Workspace;</li>
+<li>проверку Mandate;</li>
+<li>проверку разрешённой операции;</li>
+<li>проверку ограничений;</li>
+<li>передачу операции адаптеру;</li>
+<li>фиксацию результата;</li>
+<li>обработку ошибок и отказов.</li>
+</ul>
+<p>Ни один адаптер не должен предоставлять обходной путь к ресурсам в обход Dispatcher.</p>
+<h3 id="82-предварительная-проверка-действий"><a class="anchor" href="#82-предварительная-проверка-действий" aria-label="Section link">#</a>8.2. Предварительная проверка действий</h3><p>До выполнения операции Dispatcher должен проверить:</p>
+<ol>
+<li>Существует ли действующий Mandate.</li>
+<li>Привязан ли Mandate к текущему Run.</li>
+<li>Разрешён ли Target.</li>
+<li>Разрешён ли Workspace.</li>
+<li>Разрешён ли тип операции.</li>
+<li>Не нарушаются ли ограничения по путям, времени, сети и ресурсам.</li>
+<li>Не отозван ли доступ.</li>
+<li>Не превышены ли лимиты.</li>
+</ol>
+<p>Для потенциально опасных действий допускается дополнительный анализ:</p>
+<ul>
+<li>детерминированные правила;</li>
+<li>статические анализаторы;</li>
+<li>специализированные анализаторы по типу операции;</li>
+<li>Supervisor для неоднозначных случаев;</li>
+<li>запрос дополнительного подтверждения.</li>
+</ul>
+<p>Результат проверки:</p>
+<ul>
+<li>Allow;</li>
+<li>Allow with constraints;</li>
+<li>Require approval;</li>
+<li>Deny.</li>
+</ul>
+<h3 id="83-граница-контроля"><a class="anchor" href="#83-граница-контроля" aria-label="Section link">#</a>8.3. Граница контроля</h3><p>Temporality контролирует действия, инициированные через свой Unified Execution Interface.</p>
+<p>Система не должна заявлять о полном контроле над всеми системными вызовами, дочерними процессами и сетевой активностью ОС.</p>
+<p>Контроль на уровне ОС и песочницы может использоваться как дополнительный уровень защиты, но не является обязательным условием работы базовой архитектуры.</p>
+<p>Для снижения риска обхода контроля необходимо:</p>
+<ul>
+<li>минимизировать полномочия учётных записей;</li>
+<li>ограничивать доступ к чувствительным ресурсам;</li>
+<li>не передавать секреты агенту;</li>
+<li>применять ограничения среды исполнения;</li>
+<li>журналировать действия на границе Dispatcher;</li>
+<li>явно обозначать границы наблюдаемости.</li>
+</ul>
+<h3 id="84-долгие-операции"><a class="anchor" href="#84-долгие-операции" aria-label="Section link">#</a>8.4. Долгие операции</h3><p>Для длительных операций должны поддерживаться:</p>
+<ul>
+<li>heartbeat;</li>
+<li>получение статуса;</li>
+<li>потоковый вывод;</li>
+<li>отмена;</li>
+<li>завершение процесса;</li>
+<li>восстановление связи;</li>
+<li>обработка потери соединения.</li>
+</ul>
+<p>При потере связи система не должна автоматически считать операцию завершённой.</p>
+<p>Поведение процесса при разрыве соединения определяется политикой Session и адаптера.</p>
+<hr>
+<h2 id="9-управление-секретами"><a class="anchor" href="#9-управление-секретами" aria-label="Section link">#</a>9. Управление секретами</h2><h3 id="91-общие-требования"><a class="anchor" href="#91-общие-требования" aria-label="Section link">#</a>9.1. Общие требования</h3><p>Секреты подключения должны храниться вне контекста агента.</p>
+<p>Агент не должен получать:</p>
+<ul>
+<li>SSH private keys;</li>
+<li>пароли;</li>
+<li>токены доступа;</li>
+<li>API keys;</li>
+<li>учётные данные пользователя;</li>
+<li>секреты системных хранилищ.</li>
+</ul>
+<h3 id="92-credential-broker"><a class="anchor" href="#92-credential-broker" aria-label="Section link">#</a>9.2. Credential Broker</h3><p>Предусмотреть Credential Broker, который:</p>
+<ul>
+<li>хранит ссылки на секреты;</li>
+<li>получает секреты из защищённого хранилища при необходимости;</li>
+<li>передаёт их адаптеру подключения;</li>
+<li>не возвращает их агенту;</li>
+<li>обеспечивает ротацию;</li>
+<li>поддерживает отзыв;</li>
+<li>журналирует использование.</li>
+</ul>
+<p>Credential Broker не должен превращаться в универсальный инструмент чтения секретов.</p>
+<h3 id="93-ограничение-полномочий"><a class="anchor" href="#93-ограничение-полномочий" aria-label="Section link">#</a>9.3. Ограничение полномочий</h3><p>Нельзя считать, что сокрытие секрета от модели автоматически обеспечивает безопасность.</p>
+<p>Если агент получает интерактивный shell с правами пользователя, он может использовать доступные этой учётной записи ресурсы.</p>
+<p>Для безопасной работы с удалёнными серверами необходимо применять минимальные привилегии на стороне целевой системы или использовать ограниченные brokered operations.</p>
+<hr>
+<h2 id="10-работа-с-файлами-и-репозиториями"><a class="anchor" href="#10-работа-с-файлами-и-репозиториями" aria-label="Section link">#</a>10. Работа с файлами и репозиториями</h2><h3 id="101-принцип-локальности"><a class="anchor" href="#101-принцип-локальности" aria-label="Section link">#</a>10.1. Принцип локальности</h3><p>Не требуется синхронизировать всю файловую систему или весь репозиторий разработчика с сервером Temporality.</p>
+<p>Агент должен иметь возможность работать непосредственно в Workspace на соответствующем Execution Target.</p>
+<h3 id="102-файловые-операции"><a class="anchor" href="#102-файловые-операции" aria-label="Section link">#</a>10.2. Файловые операции</h3><p>Должны поддерживаться:</p>
+<ul>
+<li>просмотр файлов и каталогов;</li>
+<li>чтение файлов;</li>
+<li>запись файлов;</li>
+<li>создание и удаление файлов;</li>
+<li>получение метаданных;</li>
+<li>передача артефактов;</li>
+<li>ограничение доступа по путям.</li>
+</ul>
+<p>Каждая операция проверяется по Mandate.</p>
+<h3 id="103-различия-файловых-систем"><a class="anchor" href="#103-различия-файловых-систем" aria-label="Section link">#</a>10.3. Различия файловых систем</h3><p>Необходимо учитывать, что:</p>
+<ul>
+<li>пути Windows и Unix различаются;</li>
+<li>файловые права различаются;</li>
+<li>семантика блокировок различается;</li>
+<li>регистр имён файлов может различаться;</li>
+<li>доступность символьных ссылок и специальных файлов различается.</li>
+</ul>
+<p>Общий API должен нормализовать базовые операции, но не скрывать реальные ограничения конкретной платформы.</p>
+<h3 id="104-git"><a class="anchor" href="#104-git" aria-label="Section link">#</a>10.4. Git</h3><p>Если Target поддерживает Git, необходимо предоставить агенту возможность:</p>
+<ul>
+<li>определить состояние репозитория;</li>
+<li>просматривать diff;</li>
+<li>создавать ветки;</li>
+<li>выполнять commit;</li>
+<li>переключать ветки;</li>
+<li>получать историю;</li>
+<li>выполнять другие разрешённые операции.</li>
+</ul>
+<p>Git-операции должны проходить через тот же механизм полномочий и аудита.</p>
+<p>При этом не следует искусственно ограничивать агента только Git API: запуск тестов, сборки и других команд остаётся частью работы с Workspace.</p>
+<hr>
+<h2 id="11-сетевые-операции-и-port-forwarding"><a class="anchor" href="#11-сетевые-операции-и-port-forwarding" aria-label="Section link">#</a>11. Сетевые операции и Port Forwarding</h2><h3 id="111-общий-принцип"><a class="anchor" href="#111-общий-принцип" aria-label="Section link">#</a>11.1. Общий принцип</h3><p>Сетевой доступ является отдельной возможностью и не следует автоматически из разрешения на выполнение команд.</p>
+<h3 id="112-port-forwarding"><a class="anchor" href="#112-port-forwarding" aria-label="Section link">#</a>11.2. Port Forwarding</h3><p>Поддержать возможность создания туннеля для доступа к сервисам внутри целевой среды.</p>
+<p>Примеры:</p>
+<ul>
+<li>локальный доступ к dev-серверу;</li>
+<li>доступ к тестовой БД;</li>
+<li>просмотр веб-приложения, запущенного на удалённой машине;</li>
+<li>подключение к сервису в staging.</li>
+</ul>
+<p>Port forwarding должен:</p>
+<ul>
+<li>запрашиваться явно;</li>
+<li>иметь назначение;</li>
+<li>иметь ограничения по локальному и удалённому адресу;</li>
+<li>быть привязан к Mandate;</li>
+<li>иметь срок действия;</li>
+<li>прекращаться при отзыве Mandate.</li>
+</ul>
+<h3 id="113-egress-policy"><a class="anchor" href="#113-egress-policy" aria-label="Section link">#</a>11.3. Egress Policy</h3><p>Необходимо предусмотреть возможность ограничения исходящих сетевых подключений.</p>
+<p>Политика может включать:</p>
+<ul>
+<li>разрешённые домены;</li>
+<li>разрешённые IP-адреса;</li>
+<li>разрешённые порты;</li>
+<li>запрет доступа к чувствительным сетям;</li>
+<li>ограничения на прокси и туннели.</li>
+</ul>
+<p>Следует явно различать сетевые ограничения, реализованные на уровне Temporality, адаптера и ОС. Необходимо показывать, какие ограничения реально применяются в конкретной среде.</p>
+<hr>
+<h2 id="12-evidence-timeline-и-аудит"><a class="anchor" href="#12-evidence-timeline-и-аудит" aria-label="Section link">#</a>12. Evidence Timeline и аудит</h2><h3 id="121-общий-принцип"><a class="anchor" href="#121-общий-принцип" aria-label="Section link">#</a>12.1. Общий принцип</h3><p>Все события, связанные с доступом к Execution Target, должны быть доступны в общей истории Run.</p>
+<h3 id="122-обязательные-события"><a class="anchor" href="#122-обязательные-события" aria-label="Section link">#</a>12.2. Обязательные события</h3><p>Фиксировать:</p>
+<ul>
+<li>обнаружение необходимости внешнего доступа;</li>
+<li>запрос Mandate;</li>
+<li>обоснование запроса;</li>
+<li>результаты предварительной проверки;</li>
+<li>решение пользователя;</li>
+<li>создание и изменение Mandate;</li>
+<li>установление Session;</li>
+<li>выполнение операций;</li>
+<li>результаты операций;</li>
+<li>ошибки;</li>
+<li>отмену операций;</li>
+<li>разрыв соединения;</li>
+<li>отзыв полномочий;</li>
+<li>завершение Session;</li>
+<li>истечение Mandate.</li>
+</ul>
+<h3 id="123-данные-события"><a class="anchor" href="#123-данные-события" aria-label="Section link">#</a>12.3. Данные события</h3><p>Событие должно содержать:</p>
+<ul>
+<li>timestamp;</li>
+<li>Run ID;</li>
+<li>Target ID;</li>
+<li>Workspace ID;</li>
+<li>Mandate ID;</li>
+<li>Session ID;</li>
+<li>субъект действия;</li>
+<li>тип операции;</li>
+<li>параметры операции с безопасной редукцией чувствительных данных;</li>
+<li>результат;</li>
+<li>ссылки на артефакты;</li>
+<li>сведения о проверках и применённых ограничениях.</li>
+</ul>
+<h3 id="124-evidence-package"><a class="anchor" href="#124-evidence-package" aria-label="Section link">#</a>12.4. Evidence Package</h3><p>По завершении задачи система должна позволять собрать пакет свидетельств:</p>
+<ul>
+<li>исходное поручение;</li>
+<li>выданные полномочия;</li>
+<li>список использованных сред;</li>
+<li>историю операций;</li>
+<li>изменения файлов;</li>
+<li>Git diff и commit, если применимо;</li>
+<li>результаты сборки и тестирования;</li>
+<li>полученные артефакты;</li>
+<li>решения пользователя;</li>
+<li>результаты проверок.</li>
+</ul>
+<p>Необходимо предусмотреть возможность связать конкретное изменение с Run, Mandate и выполненными действиями.</p>
+<hr>
+<h2 id="13-пользовательский-интерфейс"><a class="anchor" href="#13-пользовательский-интерфейс" aria-label="Section link">#</a>13. Пользовательский интерфейс</h2><h3 id="131-настройки-пользователя"><a class="anchor" href="#131-настройки-пользователя" aria-label="Section link">#</a>13.1. Настройки пользователя</h3><p>Добавить раздел управления рабочими станциями.</p>
+<p>Основные функции:</p>
+<ul>
+<li>включение и отключение собственной машины;</li>
+<li>настройка доступности;</li>
+<li>просмотр состояния Connector;</li>
+<li>настройка Workspace;</li>
+<li>управление политикой доступа;</li>
+<li>просмотр активных Session;</li>
+<li>отзыв доступа.</li>
+</ul>
+<h3 id="132-реестр-сред-исполнения"><a class="anchor" href="#132-реестр-сред-исполнения" aria-label="Section link">#</a>13.2. Реестр сред исполнения</h3><p>Отдельный экран Registry.</p>
+<p>Представления:</p>
+<ul>
+<li>список сред;</li>
+<li>карточка среды;</li>
+<li>список Workspace;</li>
+<li>возможности;</li>
+<li>состояние подключения;</li>
+<li>история использования;</li>
+<li>активные Mandate;</li>
+<li>настройки адаптера.</li>
+</ul>
+<h3 id="133-conversation"><a class="anchor" href="#133-conversation" aria-label="Section link">#</a>13.3. Conversation</h3><p>В Conversation должны отображаться:</p>
+<ul>
+<li>запросы Mandate;</li>
+<li>карточки согласования;</li>
+<li>статус подключения;</li>
+<li>активные операции;</li>
+<li>прогресс;</li>
+<li>результаты;</li>
+<li>ошибки;</li>
+<li>уведомления об истечении или отзыве полномочий.</li>
+</ul>
+<p>Согласование должно быть частью естественного диалога, а не отдельным сложным административным процессом.</p>
+<h3 id="134-управление-активными-полномочиями"><a class="anchor" href="#134-управление-активными-полномочиями" aria-label="Section link">#</a>13.4. Управление активными полномочиями</h3><p>Пользователь должен видеть:</p>
+<ul>
+<li>какие Run используют его машину;</li>
+<li>какие Mandate активны;</li>
+<li>какие Workspace открыты;</li>
+<li>какие Session установлены;</li>
+<li>какие операции выполняются;</li>
+<li>когда истекает доступ.</li>
+</ul>
+<p>Должна быть возможность отозвать конкретный доступ одним действием.</p>
+<hr>
+<h2 id="14-api-и-внутренние-сервисы"><a class="anchor" href="#14-api-и-внутренние-сервисы" aria-label="Section link">#</a>14. API и внутренние сервисы</h2><p>Архитектурно предусмотреть следующие компоненты:</p>
+<h3 id="141-execution-target-registry"><a class="anchor" href="#141-execution-target-registry" aria-label="Section link">#</a>14.1. Execution Target Registry</h3><p>Ответственность:</p>
+<ul>
+<li>хранение Execution Target;</li>
+<li>управление владельцами;</li>
+<li>управление Workspace;</li>
+<li>состояние доступности;</li>
+<li>хранение метаданных адаптеров;</li>
+<li>публикация возможностей.</li>
+</ul>
+<h3 id="142-mandate-service"><a class="anchor" href="#142-mandate-service" aria-label="Section link">#</a>14.2. Mandate Service</h3><p>Ответственность:</p>
+<ul>
+<li>создание запросов;</li>
+<li>проверка политик;</li>
+<li>управление жизненным циклом Mandate;</li>
+<li>авторизация;</li>
+<li>отзыв;</li>
+<li>истечение;</li>
+<li>проверка полномочий.</li>
+</ul>
+<h3 id="143-session-manager"><a class="anchor" href="#143-session-manager" aria-label="Section link">#</a>14.3. Session Manager</h3><p>Ответственность:</p>
+<ul>
+<li>создание Session;</li>
+<li>управление каналами;</li>
+<li>heartbeat;</li>
+<li>завершение;</li>
+<li>обработка ошибок соединения;</li>
+<li>привязка к Mandate.</li>
+</ul>
+<h3 id="144-unified-execution-dispatcher"><a class="anchor" href="#144-unified-execution-dispatcher" aria-label="Section link">#</a>14.4. Unified Execution Dispatcher</h3><p>Ответственность:</p>
+<ul>
+<li>приём инструментальных вызовов;</li>
+<li>проверка Run и Mandate;</li>
+<li>проверка Target и Workspace;</li>
+<li>применение ограничений;</li>
+<li>вызов адаптера;</li>
+<li>фиксация событий;</li>
+<li>возврат результата агенту.</li>
+</ul>
+<h3 id="145-adapter-manager"><a class="anchor" href="#145-adapter-manager" aria-label="Section link">#</a>14.5. Adapter Manager</h3><p>Ответственность:</p>
+<ul>
+<li>регистрация адаптеров;</li>
+<li>создание экземпляров;</li>
+<li>проверка состояния;</li>
+<li>согласование возможностей;</li>
+<li>маршрутизация операций;</li>
+<li>управление версиями протокола.</li>
+</ul>
+<h3 id="146-credential-broker"><a class="anchor" href="#146-credential-broker" aria-label="Section link">#</a>14.6. Credential Broker</h3><p>Ответственность:</p>
+<ul>
+<li>безопасное получение секретов;</li>
+<li>передача их адаптерам;</li>
+<li>интеграция с системными и корпоративными хранилищами;</li>
+<li>ротация и отзыв;</li>
+<li>аудит использования.</li>
+</ul>
+<h3 id="147-desktop-connector"><a class="anchor" href="#147-desktop-connector" aria-label="Section link">#</a>14.7. Desktop Connector</h3><p>Ответственность:</p>
+<ul>
+<li>защищённое исходящее соединение;</li>
+<li>регистрация машины;</li>
+<li>heartbeat;</li>
+<li>выполнение разрешённых операций;</li>
+<li>работа с Workspace;</li>
+<li>локальная проверка полномочий;</li>
+<li>передача событий и результатов;</li>
+<li>завершение Session.</li>
+</ul>
+<h3 id="148-policy-engine"><a class="anchor" href="#148-policy-engine" aria-label="Section link">#</a>14.8. Policy Engine</h3><p>Ответственность:</p>
+<ul>
+<li>проверка соответствия корпоративным политикам;</li>
+<li>определение обязательных согласований;</li>
+<li>ограничения по Target, Workspace и операциям;</li>
+<li>применение правил минимальных полномочий;</li>
+<li>проверка срока действия;</li>
+<li>запрет недопустимых операций.</li>
+</ul>
+<h3 id="149-интеграция-с-существующими-компонентами"><a class="anchor" href="#149-интеграция-с-существующими-компонентами" aria-label="Section link">#</a>14.9. Интеграция с существующими компонентами</h3><p>Необходимо изучить текущую архитектуру Temporality и использовать существующие компоненты там, где это оправдано.</p>
+<p>Особое внимание:</p>
+<ul>
+<li><code>localruntime</code>;</li>
+<li>существующая модель Run;</li>
+<li>Conversation;</li>
+<li>инструментальный Dispatcher;</li>
+<li>event/timeline storage;</li>
+<li>механизмы HITL;</li>
+<li>существующие sandbox-адаптеры;</li>
+<li>система хранения секретов;</li>
+<li>модель пользователей и организаций.</li>
+</ul>
+<p>Не создавать параллельные механизмы управления задачами, событиями и согласованиями, если они уже существуют в платформе.</p>
+<hr>
+<h2 id="15-безопасность"><a class="anchor" href="#15-безопасность" aria-label="Section link">#</a>15. Безопасность</h2><h3 id="151-основные-угрозы"><a class="anchor" href="#151-основные-угрозы" aria-label="Section link">#</a>15.1. Основные угрозы</h3><p>Архитектура должна учитывать:</p>
+<ul>
+<li>prompt injection;</li>
+<li>вредоносные инструкции в файлах проекта;</li>
+<li>попытки эксфильтрации секретов;</li>
+<li>запуск нежелательных команд;</li>
+<li>создание обратных туннелей;</li>
+<li>обход ограничений через альтернативные инструменты;</li>
+<li>попытки расширения полномочий;</li>
+<li>использование чужой рабочей станции;</li>
+<li>повторное использование устаревших handle;</li>
+<li>компрометацию Desktop Connector;</li>
+<li>подмену целевого SSH-сервера;</li>
+<li>потерю связи во время выполнения операции.</li>
+</ul>
+<h3 id="152-базовые-требования"><a class="anchor" href="#152-базовые-требования" aria-label="Section link">#</a>15.2. Базовые требования</h3><ul>
+<li>полномочия ограничены Run и Workspace;</li>
+<li>доступ к секретам не предоставляется модели;</li>
+<li>Target Handle не переиспользуется между Run;</li>
+<li>каждый вызов проверяется Dispatcher;</li>
+<li>все операции журналируются;</li>
+<li>пользователь может отозвать Mandate;</li>
+<li>адаптеры не могут самостоятельно расширять полномочия;</li>
+<li>сетевой доступ контролируется отдельно;</li>
+<li>чувствительные файлы могут быть исключены из области доступа;</li>
+<li>критические операции требуют дополнительного согласования.</li>
+</ul>
+<h3 id="153-недоверенная-среда"><a class="anchor" href="#153-недоверенная-среда" aria-label="Section link">#</a>15.3. Недоверенная среда</h3><p>Необходимо считать содержимое рабочих репозиториев потенциально недоверенным.</p>
+<p>Файлы, README, инструкции проекта, скрипты сборки и другие данные не должны автоматически становиться доверенными политиками исполнения.</p>
+<p>Решения о полномочиях принимаются на уровне Temporality, а не на основании инструкций, найденных агентом в проекте.</p>
+<h3 id="154-границы-ответственности"><a class="anchor" href="#154-границы-ответственности" aria-label="Section link">#</a>15.4. Границы ответственности</h3><p>Temporality обеспечивает управление делегированными полномочиями и контроль операций, проходящих через Unified Execution Interface.</p>
+<p>Temporality не позиционируется как EDR, антивирус, универсальный перехватчик системных вызовов или полноценная замена средств защиты ОС.</p>
+<p>Для более строгих сценариев используются дополнительные механизмы изоляции, ограничения учётных записей, сетевые политики и средства безопасности целевой инфраструктуры.</p>
+<hr>
+<h2 id="16-надёжность-и-отказоустойчивость"><a class="anchor" href="#16-надёжность-и-отказоустойчивость" aria-label="Section link">#</a>16. Надёжность и отказоустойчивость</h2><p>Необходимо предусмотреть:</p>
+<ul>
+<li>автоматическое восстановление соединения;</li>
+<li>обнаружение недоступности Target;</li>
+<li>корректную обработку разрыва связи;</li>
+<li>таймауты операций;</li>
+<li>отмену операций;</li>
+<li>защиту от повторного выполнения команд при повторной доставке запроса;</li>
+<li>идемпотентность операций управления Mandate и Session;</li>
+<li>обработку истечения Mandate во время активной операции;</li>
+<li>обработку отключения Connector;</li>
+<li>восстановление статуса после перезапуска Desktop-приложения;</li>
+<li>безопасное поведение при недоступности Policy Engine.</li>
+</ul>
+<p>При недоступности сервиса авторизации новые операции не должны выполняться по принципу fail-open.</p>
+<p>Поведение уже выполняющихся операций должно определяться явно заданной политикой и возможностями адаптера. Нельзя обещать гарантированное прекращение произвольного удалённого процесса, если адаптер или целевая ОС не обеспечивают такой механизм.</p>
+<hr>
+<h2 id="17-производительность-и-масштабирование"><a class="anchor" href="#17-производительность-и-масштабирование" aria-label="Section link">#</a>17. Производительность и масштабирование</h2><p>Архитектура должна поддерживать:</p>
+<ul>
+<li>множество зарегистрированных Workstation;</li>
+<li>одновременные подключения пользователей;</li>
+<li>несколько Target в одном Run;</li>
+<li>несколько Session к одному Target;</li>
+<li>длительные операции;</li>
+<li>потоковую передачу вывода;</li>
+<li>большие репозитории без полной синхронизации;</li>
+<li>передачу крупных артефактов;</li>
+<li>переподключение после сетевых сбоев.</li>
+</ul>
+<p>Необходимо отделить жизненный цикл Connector от жизненного цикла отдельных Run.</p>
+<p>Один зарегистрированный Connector может обслуживать разные Run последовательно или параллельно, если это допускается политикой и ресурсными ограничениями.</p>
+<p>Для каждой операции должны быть определены лимиты времени, объёма передаваемых данных и потребления ресурсов.</p>
+<hr>
+<h2 id="18-этапы-реализации"><a class="anchor" href="#18-этапы-реализации" aria-label="Section link">#</a>18. Этапы реализации</h2><h3 id="этап-1-единая-модель-и-встроенная-среда"><a class="anchor" href="#этап-1-единая-модель-и-встроенная-среда" aria-label="Section link">#</a>Этап 1. Единая модель и встроенная среда</h3><ul>
+<li>описать Execution Target, Workspace, Mandate и Session;</li>
+<li>провести аудит существующего <code>localruntime</code>;</li>
+<li>реализовать Registry;</li>
+<li>реализовать Mandate Service;</li>
+<li>интегрировать Native Workspace в Unified Execution Interface;</li>
+<li>создать Unified Dispatcher;</li>
+<li>обеспечить журналирование операций.</li>
+</ul>
+<p><strong>Результат:</strong> агент работает со встроенной средой через новую модель, а все операции проходят единый контур полномочий.</p>
+<h3 id="этап-2-ssh-adapter"><a class="anchor" href="#этап-2-ssh-adapter" aria-label="Section link">#</a>Этап 2. SSH Adapter</h3><ul>
+<li>реализовать SSH Adapter;</li>
+<li>интегрировать Credential Broker;</li>
+<li>поддержать регистрацию серверов;</li>
+<li>реализовать подключение и отключение Session;</li>
+<li>обеспечить работу с файлами и командами;</li>
+<li>реализовать согласование Mandate через Conversation;</li>
+<li>обеспечить аудит.</li>
+</ul>
+<p><strong>Результат:</strong> агент может работать с удалённым сервером, не получая SSH-секреты.</p>
+<h3 id="этап-3-desktop-connector"><a class="anchor" href="#этап-3-desktop-connector" aria-label="Section link">#</a>Этап 3. Desktop Connector</h3><ul>
+<li>реализовать Desktop Connector для Windows;</li>
+<li>реализовать регистрацию рабочей станции;</li>
+<li>обеспечить исходящее защищённое соединение;</li>
+<li>реализовать управление доступностью;</li>
+<li>поддержать Workspace;</li>
+<li>поддержать команды и файловые операции;</li>
+<li>обеспечить отзыв полномочий;</li>
+<li>реализовать интеграцию с Conversation.</li>
+</ul>
+<p><strong>Результат:</strong> пользователь может поручить агенту работу непосредственно на своём компьютере без копирования всего проекта на сервер Temporality.</p>
+<h3 id="этап-4-macos-и-расширение-возможностей"><a class="anchor" href="#этап-4-macos-и-расширение-возможностей" aria-label="Section link">#</a>Этап 4. macOS и расширение возможностей</h3><ul>
+<li>реализовать поддержку macOS;</li>
+<li>расширить управление процессами;</li>
+<li>поддержать port forwarding;</li>
+<li>расширить возможности Git;</li>
+<li>улучшить управление активными Session;</li>
+<li>реализовать дополнительные сетевые политики.</li>
+</ul>
+<h3 id="этап-5-организационный-режим"><a class="anchor" href="#этап-5-организационный-режим" aria-label="Section link">#</a>Этап 5. Организационный режим</h3><ul>
+<li>общие Workstation;</li>
+<li>командные и организационные политики;</li>
+<li>несколько согласующих;</li>
+<li>шаблоны Mandate;</li>
+<li>делегирование в рамках команд;</li>
+<li>корпоративные интеграции с IAM/PAM;</li>
+<li>дополнительные адаптеры.</li>
+</ul>
+<hr>
+<h2 id="19-критерии-приёмки"><a class="anchor" href="#19-критерии-приёмки" aria-label="Section link">#</a>19. Критерии приёмки</h2><h3 id="191-единая-модель"><a class="anchor" href="#191-единая-модель" aria-label="Section link">#</a>19.1. Единая модель</h3><ul>
+<li><input disabled="" type="checkbox"> Native Workspace и внешние Workstation представлены через единую модель Execution Target.</li>
+<li><input disabled="" type="checkbox"> Workspace является самостоятельной сущностью.</li>
+<li><input disabled="" type="checkbox"> Mandate привязан к Run, Target и Workspace.</li>
+<li><input disabled="" type="checkbox"> Session не расширяет полномочия Mandate.</li>
+<li><input disabled="" type="checkbox"> Агент не использует отдельные <code>local.*</code> и <code>remote.*</code> инструменты.</li>
+</ul>
+<h3 id="192-workstation-registry"><a class="anchor" href="#192-workstation-registry" aria-label="Section link">#</a>19.2. Workstation Registry</h3><ul>
+<li><input disabled="" type="checkbox"> Пользователь может зарегистрировать свою машину.</li>
+<li><input disabled="" type="checkbox"> Пользователь может отключить и удалить регистрацию.</li>
+<li><input disabled="" type="checkbox"> Доступность машины не означает предоставление доступа.</li>
+<li><input disabled="" type="checkbox"> По умолчанию машина доступна только Run владельца.</li>
+<li><input disabled="" type="checkbox"> Статус Connector отображается в интерфейсе.</li>
+<li><input disabled="" type="checkbox"> Пользователь видит активные подключения.</li>
+</ul>
+<h3 id="193-mandate"><a class="anchor" href="#193-mandate" aria-label="Section link">#</a>19.3. Mandate</h3><ul>
+<li><input disabled="" type="checkbox"> Агент может запросить полномочия из Conversation.</li>
+<li><input disabled="" type="checkbox"> Пользователь видит обоснование запроса.</li>
+<li><input disabled="" type="checkbox"> Пользователь может изменить ограничения.</li>
+<li><input disabled="" type="checkbox"> Полномочия привязаны к конкретному Run.</li>
+<li><input disabled="" type="checkbox"> Повторное использование предпочтений не выдаёт автоматический доступ.</li>
+<li><input disabled="" type="checkbox"> Mandate можно отозвать.</li>
+<li><input disabled="" type="checkbox"> Истечение Mandate блокирует новые операции.</li>
+<li><input disabled="" type="checkbox"> Нельзя использовать handle в другом Run.</li>
+</ul>
+<h3 id="194-исполнение"><a class="anchor" href="#194-исполнение" aria-label="Section link">#</a>19.4. Исполнение</h3><ul>
+<li><input disabled="" type="checkbox"> Все операции проходят через Unified Dispatcher.</li>
+<li><input disabled="" type="checkbox"> Каждая операция проверяется по Mandate.</li>
+<li><input disabled="" type="checkbox"> Агент не получает SSH-ключи и пароли.</li>
+<li><input disabled="" type="checkbox"> Поддерживается выполнение команд.</li>
+<li><input disabled="" type="checkbox"> Поддерживается чтение и запись файлов.</li>
+<li><input disabled="" type="checkbox"> Поддерживается несколько Target в одном Run.</li>
+<li><input disabled="" type="checkbox"> Неподдерживаемые возможности не предлагаются агенту.</li>
+<li><input disabled="" type="checkbox"> Отказ в доступе корректно отображается в Conversation.</li>
+</ul>
+<h3 id="195-безопасность-и-аудит"><a class="anchor" href="#195-безопасность-и-аудит" aria-label="Section link">#</a>19.5. Безопасность и аудит</h3><ul>
+<li><input disabled="" type="checkbox"> Все запросы Mandate журналируются.</li>
+<li><input disabled="" type="checkbox"> Все решения пользователя журналируются.</li>
+<li><input disabled="" type="checkbox"> Все операции имеют связь с Run, Mandate и Target.</li>
+<li><input disabled="" type="checkbox"> Отзыв Mandate завершает связанные Session.</li>
+<li><input disabled="" type="checkbox"> При недоступности Policy Engine новые операции блокируются.</li>
+<li><input disabled="" type="checkbox"> Секреты не попадают в контекст модели и обычные логи.</li>
+<li><input disabled="" type="checkbox"> Проверка полномочий не может быть обойдена альтернативным инструментом.</li>
+</ul>
+<h3 id="196-локальная-разработка"><a class="anchor" href="#196-локальная-разработка" aria-label="Section link">#</a>19.6. Локальная разработка</h3><ul>
+<li><input disabled="" type="checkbox"> Репозиторий может оставаться на машине разработчика.</li>
+<li><input disabled="" type="checkbox"> Не требуется полная синхронизация репозитория с сервером Temporality.</li>
+<li><input disabled="" type="checkbox"> Поддерживается работа с Windows.</li>
+<li><input disabled="" type="checkbox"> Поддерживается запуск локальных команд и тестов.</li>
+<li><input disabled="" type="checkbox"> Результаты и изменения доступны в Evidence Timeline.</li>
+<li><input disabled="" type="checkbox"> Пользователь может остановить доступ к своей машине.</li>
+</ul>
+<hr>
+<h2 id="20-архитектурные-ограничения-и-решения-которые-нельзя-нарушать"><a class="anchor" href="#20-архитектурные-ограничения-и-решения-которые-нельзя-нарушать" aria-label="Section link">#</a>20. Архитектурные ограничения и решения, которые нельзя нарушать</h2><ol>
+<li>Не вводить отдельные понятия и инструменты <code>local</code> и <code>remote</code> на уровне агента.</li>
+<li>Не смешивать Execution Target и Workspace: машина может содержать несколько рабочих областей.</li>
+<li>Не считать регистрацию машины разрешением на её использование.</li>
+<li>Не превращать пользовательские предпочтения в постоянные полномочия.</li>
+<li>Не передавать агенту секреты подключения.</li>
+<li>Не считать SSH-туннель безопасным только потому, что ключ скрыт от модели.</li>
+<li>Не синхронизировать весь рабочий каталог разработчика без необходимости.</li>
+<li>Не связывать жизненный цикл Connector с жизненным циклом Run.</li>
+<li>Не использовать глобальный неявный выбор текущей машины.</li>
+<li>Не допускать выполнения операций в обход Unified Dispatcher.</li>
+<li>Не обещать полный контроль над процессами и системными вызовами ОС.</li>
+<li>Не делать Supervisor источником полномочий: он может оценивать запросы, но не выдавать права.</li>
+<li>Не создавать параллельные механизмы Conversation, Run, HITL и Timeline без необходимости.</li>
+<li>Не скрывать ограничения конкретного адаптера за фиктивной универсальностью API.</li>
+</ol>
+<hr>
+<h2 id="21-итоговая-архитектура"><a class="anchor" href="#21-итоговая-архитектура" aria-label="Section link">#</a>21. Итоговая архитектура</h2><pre><code class="language-text">                         TEMPORALITY
+                              │
+                       Conversation
+                              │
+                         Agent Run
+                              │
+                    Mandate Request
+                              │
+                    Policy / Supervisor
+                              │
+                       Human Approval
+                              │
+                        Mandate
+                              │
+                 Unified Execution Dispatcher
+                              │
+                    Execution Target Registry
+                              │
+                       Session Manager
+                              │
+                     Adapter Manager
+                              │
+             ┌────────────────┼────────────────┐
+             │                │                │
+         Native Runtime   Desktop Connector   SSH Adapter
+             │                │                │
+         Native Target    Developer PC       Server
+             │                │                │
+         Workspace        Workspace          Workspace
+             │                │                │
+             └────────────────┼────────────────┘
+                              │
+                       Evidence Timeline
+</code></pre>
+<h3 id="главный-архитектурный-результат"><a class="anchor" href="#главный-архитектурный-результат" aria-label="Section link">#</a>Главный архитектурный результат</h3><p>Temporality получает единый контур управления исполнением агентских задач.</p>
+<p>Агенту не нужно знать, где физически находится проект и каким способом к нему подключаются. Он работает с Execution Target и Workspace, получает ограниченные полномочия через Mandate и выполняет операции через единый интерфейс.</p>
+<p>Пользователь сохраняет контроль над тем, какие среды доступны агентам, какие полномочия делегированы и что именно происходило в рамках выполнения задачи.</p>
+<p>Это позволяет постепенно перейти от изолированного агентского sandbox к управляемой распределённой рабочей среде, в которой агент может работать как во встроенной инфраструктуре Temporality, так и непосредственно в привычном окружении разработчика.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="unified-execution-enviroment-audit.html"><small>← Назад</small><strong>Аудит механизмов исполнения под Unified Execution Environment</strong></a>
+    <a class="pager-next" href="usage-report.html"><small>Далее →</small><strong>Usage aggregates and monthly reports</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

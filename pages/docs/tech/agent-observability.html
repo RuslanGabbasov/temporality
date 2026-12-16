@@ -1,0 +1,1407 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Техническое задание: Agent Observability & Activity — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/agent-observability.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/agent-observability.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/agent-observability.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Техническое задание: Agent Observability & Activity — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/agent-observability.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Техническое задание: Agent Observability & Activity — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/agent-observability.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row active" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Техническое задание: Agent Observability & Activity</h1>
+
+<p><strong>Проект:</strong> Temporality<br><strong>Статус:</strong> Предлагаемая спецификация<br><strong>Приоритет:</strong> High<br><strong>Тип задачи:</strong> Cross-platform feature / Architecture<br><strong>Основная цель:</strong> Создать единую подсистему наблюдаемости за работой AI-агентов и универсальный пользовательский компонент Activity для Web и Desktop.</p>
+<hr>
+<h1 id="1-цель-и-концепция"><a class="anchor" href="#1-цель-и-концепция" aria-label="Section link">#</a>1. Цель и концепция</h1><p>В текущей реализации Temporality отображение размышлений модели в Web-клиенте недостаточно информативно, а в Desktop-клиенте полноценного механизма практически нет.</p>
+<p>Стандартный streaming текста не решает задачу наблюдаемости. Агент может выполнять сложную работу в течение нескольких минут или часов: исследовать код, искать информацию, анализировать документы, запускать тесты, делегировать задачи другим агентам, ждать внешние события.</p>
+<p>В течение этого времени пользователь должен понимать:</p>
+<ol>
+<li>Чем сейчас занят агент?</li>
+<li>Какую часть работы он уже выполнил?</li>
+<li>Что обнаружено и какие результаты получены?</li>
+<li>Есть ли проблемы, тупиковые ветки или отклонения от плана?</li>
+<li>Требуется ли вмешательство человека?</li>
+<li>Насколько подтверждены полученные результаты?</li>
+<li>Какие ресурсы и инструменты сейчас использует агент?</li>
+</ol>
+<p><strong>Основной принцип: визуализировать не внутренние рассуждения LLM, а наблюдаемую деятельность агента.</strong></p>
+<p>Внутренний Chain-of-Thought не является источником достоверной информации о выполнении. Вместо него отображаются семантические описания активности, фактические события инструментов, результаты проверок, артефакты и состояние исполнения.</p>
+<p>Система должна работать независимо от конкретной модели, провайдера, типа агента и клиентской платформы.</p>
+<h2 id="11-терминология"><a class="anchor" href="#11-терминология" aria-label="Section link">#</a>1.1. Терминология</h2><ul>
+<li><strong>Agent Observability</strong> — серверная подсистема наблюдаемости.</li>
+<li><strong>Activity Event</strong> — отдельное событие деятельности агента.</li>
+<li><strong>Activity Snapshot</strong> — агрегированное состояние выполнения на определённый момент времени.</li>
+<li><strong>Activity Feed</strong> — хронологическая последовательность событий.</li>
+<li><strong>Semantic Activity</strong> — человекочитаемое описание текущей деятельности.</li>
+<li><strong>Execution Graph</strong> — граф этапов, подзадач и зависимостей.</li>
+<li><strong>Focus Map</strong> — представление ресурсов и объектов, с которыми работает агент.</li>
+<li><strong>Execution Health</strong> — состояние здоровья исполнения.</li>
+<li><strong>Activity UI</strong> — кроссплатформенный пользовательский компонент.</li>
+</ul>
+<h1 id="2-архитектура"><a class="anchor" href="#2-архитектура" aria-label="Section link">#</a>2. Архитектура</h1><p>Подсистема состоит из пяти логических частей:</p>
+<ol>
+<li>Event Sources — источники событий.</li>
+<li>Event Protocol — единый протокол событий.</li>
+<li>Observability Engine — обработка, нормализация и агрегация.</li>
+<li>Semantic Processing — классификация и формирование пользовательских описаний.</li>
+<li>Activity UI — отображение и взаимодействие.</li>
+</ol>
+<p>Общая схема:</p>
+<pre><code class="language-mermaid">flowchart TB
+    subgraph Sources[&quot;Event Sources&quot;]
+        H[Harness]
+        L[LLM Adapter]
+        T[Tool Runtime]
+        S[Sandbox]
+        O[Orchestrator]
+        V[Validator]
+        U[HITL]
+    end
+
+    Sources --&gt; E[Event Protocol]
+    E --&gt; N[Event Normalizer]
+    N --&gt; P[(Event Store)]
+    N --&gt; A[Activity Aggregator]
+
+    A --&gt; SNAP[Activity Snapshot]
+    A --&gt; SEM[Semantic Processor]
+    A --&gt; HEALTH[Health Analyzer]
+    A --&gt; GRAPH[Execution Graph Builder]
+    A --&gt; FOCUS[Focus Map Builder]
+
+    SEM --&gt; SNAP
+    HEALTH --&gt; SNAP
+    GRAPH --&gt; SNAP
+    FOCUS --&gt; SNAP
+
+    SNAP --&gt; API[Observability API]
+    P --&gt; API
+
+    API --&gt; WEB[Web Client]
+    API --&gt; DESK[Desktop Client]
+    API --&gt; MOB[Mobile Client]
+</code></pre>
+<p>Все источники должны использовать единый протокол. Клиенты не должны самостоятельно интерпретировать сырые события разных подсистем.</p>
+<h2 id="21-источники-событий"><a class="anchor" href="#21-источники-событий" aria-label="Section link">#</a>2.1. Источники событий</h2><table>
+<thead>
+<tr>
+<th>Источник</th>
+<th>Ответственность</th>
+<th>Примеры</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Harness</td>
+<td>Фазы выполнения и состояние агента</td>
+<td>Planning, Execution, Completion</td>
+</tr>
+<tr>
+<td>LLM Adapter</td>
+<td>Семантические аннотации</td>
+<td>Анализирую, сравниваю гипотезы</td>
+</tr>
+<tr>
+<td>Tool Runtime</td>
+<td>Работа инструментов</td>
+<td>Чтение файла, вызов API</td>
+</tr>
+<tr>
+<td>Sandbox</td>
+<td>Низкоуровневое исполнение</td>
+<td>Процессы, файлы, сеть</td>
+</tr>
+<tr>
+<td>Orchestrator</td>
+<td>Координация</td>
+<td>Делегирование, ожидание, зависимости</td>
+</tr>
+<tr>
+<td>Validator</td>
+<td>Проверки</td>
+<td>Тесты, ревью, подтверждения</td>
+</tr>
+<tr>
+<td>HITL</td>
+<td>Взаимодействие с человеком</td>
+<td>Запрос разрешения, ответ</td>
+</tr>
+<tr>
+<td>Supervisor</td>
+<td>Анализ поведения</td>
+<td>Обнаружение циклов, аномалий</td>
+</tr>
+</tbody></table>
+<p>Источники должны быть независимыми. Отсутствие одного источника не должно нарушать работу остальных.</p>
+<p><strong>Приоритет достоверности:</strong></p>
+<ol>
+<li>Фактические события инструментов и runtime.</li>
+<li>События orchestrator и harness.</li>
+<li>Результаты валидаторов.</li>
+<li>Семантические аннотации модели.</li>
+<li>Предположения и прогнозы супервизора.</li>
+</ol>
+<p>Интерфейс должен визуально различать факты и интерпретации.</p>
+<h1 id="3-unified-activity-event-protocol"><a class="anchor" href="#3-unified-activity-event-protocol" aria-label="Section link">#</a>3. Unified Activity Event Protocol</h1><p>Необходимо реализовать единый протокол передачи событий.</p>
+<h2 id="31-базовая-структура-события"><a class="anchor" href="#31-базовая-структура-события" aria-label="Section link">#</a>3.1. Базовая структура события</h2><pre><code class="language-json">{
+  &quot;event_id&quot;: &quot;evt_123&quot;,
+  &quot;run_id&quot;: &quot;run_456&quot;,
+  &quot;sequence&quot;: 1024,
+  &quot;parent_event_id&quot;: null,
+  &quot;timestamp&quot;: &quot;2026-12-16T12:00:00Z&quot;,
+  &quot;type&quot;: &quot;activity.started&quot;,
+  &quot;source&quot;: &quot;tool_runtime&quot;,
+  &quot;agent_id&quot;: &quot;agent_001&quot;,
+  &quot;task_id&quot;: &quot;task_123&quot;,
+  &quot;data&quot;: {},
+  &quot;visibility&quot;: &quot;user&quot;,
+  &quot;metadata&quot;: {}
+}
+</code></pre>
+<p>Обязательные поля:</p>
+<table>
+<thead>
+<tr>
+<th>Поле</th>
+<th>Тип</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>event_id</td>
+<td>UUID/String</td>
+<td>Уникальный ID</td>
+</tr>
+<tr>
+<td>run_id</td>
+<td>String</td>
+<td>ID запуска</td>
+</tr>
+<tr>
+<td>sequence</td>
+<td>Integer</td>
+<td>Порядковый номер события внутри run</td>
+</tr>
+<tr>
+<td>timestamp</td>
+<td>DateTime</td>
+<td>Время события</td>
+</tr>
+<tr>
+<td>type</td>
+<td>String</td>
+<td>Тип события</td>
+</tr>
+<tr>
+<td>source</td>
+<td>String</td>
+<td>Источник</td>
+</tr>
+<tr>
+<td>data</td>
+<td>Object</td>
+<td>Специфичные данные</td>
+</tr>
+<tr>
+<td>visibility</td>
+<td>Enum</td>
+<td>Уровень видимости</td>
+</tr>
+</tbody></table>
+<p>Дополнительные поля:</p>
+<ul>
+<li>parent_event_id — связь с родительским событием;</li>
+<li>agent_id — исполнитель;</li>
+<li>task_id — связанная задача;</li>
+<li>metadata — дополнительные метаданные.</li>
+</ul>
+<p>Схема должна быть версионируемой. Добавление новых типов событий не должно ломать старые клиенты.</p>
+<h2 id="32-типы-событий"><a class="anchor" href="#32-типы-событий" aria-label="Section link">#</a>3.2. Типы событий</h2><h3 id="lifecycle"><a class="anchor" href="#lifecycle" aria-label="Section link">#</a>Lifecycle</h3><ul>
+<li><code>run.started</code></li>
+<li><code>run.updated</code></li>
+<li><code>run.paused</code></li>
+<li><code>run.resumed</code></li>
+<li><code>run.completed</code></li>
+<li><code>run.failed</code></li>
+<li><code>run.cancelled</code></li>
+</ul>
+<h3 id="activity"><a class="anchor" href="#activity" aria-label="Section link">#</a>Activity</h3><ul>
+<li><code>activity.started</code></li>
+<li><code>activity.updated</code></li>
+<li><code>activity.completed</code></li>
+<li><code>activity.failed</code></li>
+<li><code>activity.abandoned</code></li>
+</ul>
+<h3 id="planning"><a class="anchor" href="#planning" aria-label="Section link">#</a>Planning</h3><ul>
+<li><code>plan.created</code></li>
+<li><code>plan.updated</code></li>
+<li><code>plan.step.started</code></li>
+<li><code>plan.step.completed</code></li>
+<li><code>plan.step.failed</code></li>
+<li><code>plan.step.skipped</code></li>
+</ul>
+<h3 id="execution-graph"><a class="anchor" href="#execution-graph" aria-label="Section link">#</a>Execution Graph</h3><ul>
+<li><code>node.created</code></li>
+<li><code>node.updated</code></li>
+<li><code>node.completed</code></li>
+<li><code>node.failed</code></li>
+<li><code>node.cancelled</code></li>
+<li><code>edge.created</code></li>
+<li><code>edge.removed</code></li>
+</ul>
+<h3 id="research-и-analysis"><a class="anchor" href="#research-и-analysis" aria-label="Section link">#</a>Research и Analysis</h3><ul>
+<li><code>hypothesis.created</code></li>
+<li><code>hypothesis.confirmed</code></li>
+<li><code>hypothesis.rejected</code></li>
+<li><code>hypothesis.revised</code></li>
+<li><code>finding.created</code></li>
+<li><code>finding.updated</code></li>
+</ul>
+<h3 id="artifacts"><a class="anchor" href="#artifacts" aria-label="Section link">#</a>Artifacts</h3><ul>
+<li><code>artifact.created</code></li>
+<li><code>artifact.updated</code></li>
+<li><code>artifact.deleted</code></li>
+<li><code>artifact.validated</code></li>
+</ul>
+<h3 id="tools-и-sandbox"><a class="anchor" href="#tools-и-sandbox" aria-label="Section link">#</a>Tools и Sandbox</h3><ul>
+<li><code>tool.started</code></li>
+<li><code>tool.completed</code></li>
+<li><code>tool.failed</code></li>
+<li><code>process.started</code></li>
+<li><code>process.completed</code></li>
+<li><code>process.failed</code></li>
+<li><code>resource.accessed</code></li>
+<li><code>resource.modified</code></li>
+<li><code>network.requested</code></li>
+<li><code>network.blocked</code></li>
+</ul>
+<h3 id="health"><a class="anchor" href="#health" aria-label="Section link">#</a>Health</h3><ul>
+<li><code>health.changed</code></li>
+<li><code>health.anomaly_detected</code></li>
+<li><code>health.recovered</code></li>
+</ul>
+<h3 id="hitl"><a class="anchor" href="#hitl" aria-label="Section link">#</a>HITL</h3><ul>
+<li><code>human.input_required</code></li>
+<li><code>human.input_received</code></li>
+<li><code>human.approval_required</code></li>
+<li><code>human.approved</code></li>
+<li><code>human.rejected</code></li>
+<li><code>human.intervention</code></li>
+</ul>
+<h3 id="budget"><a class="anchor" href="#budget" aria-label="Section link">#</a>Budget</h3><ul>
+<li><code>budget.updated</code></li>
+<li><code>budget.warning</code></li>
+<li><code>budget.exceeded</code></li>
+</ul>
+<h2 id="33-семантическая-структура-activity"><a class="anchor" href="#33-семантическая-структура-activity" aria-label="Section link">#</a>3.3. Семантическая структура Activity</h2><p>Для событий, описывающих деятельность, используется дополнительная структура:</p>
+<pre><code class="language-json">{
+  &quot;activity&quot;: {
+    &quot;id&quot;: &quot;act_123&quot;,
+    &quot;category&quot;: &quot;research&quot;,
+    &quot;label&quot;: &quot;Изучаю структуру авторизации&quot;,
+    &quot;description&quot;: &quot;Проверяю механизм обновления токенов&quot;,
+    &quot;status&quot;: &quot;running&quot;,
+    &quot;confidence&quot;: null
+  }
+}
+</code></pre>
+<p>Допустимые категории:</p>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>planning</td>
+<td>Планирование</td>
+</tr>
+<tr>
+<td>research</td>
+<td>Поиск и сбор данных</td>
+</tr>
+<tr>
+<td>analysis</td>
+<td>Анализ</td>
+</tr>
+<tr>
+<td>execution</td>
+<td>Выполнение действий</td>
+</tr>
+<tr>
+<td>validation</td>
+<td>Проверка результатов</td>
+</tr>
+<tr>
+<td>communication</td>
+<td>Взаимодействие</td>
+</tr>
+<tr>
+<td>waiting</td>
+<td>Ожидание</td>
+</tr>
+<tr>
+<td>recovery</td>
+<td>Восстановление</td>
+</tr>
+<tr>
+<td>completed</td>
+<td>Завершение</td>
+</tr>
+</tbody></table>
+<p>Категории должны быть расширяемыми.</p>
+<p><code>label</code> — короткое описание текущей деятельности.</p>
+<p><code>description</code> — необязательное пояснение.</p>
+<p>Текст должен быть на языке интерфейса пользователя. В первой версии приоритет — русский и английский.</p>
+<p>Необходимо предусмотреть локализацию фиксированных категорий и состояний.</p>
+<h2 id="34-целевые-объекты"><a class="anchor" href="#34-целевые-объекты" aria-label="Section link">#</a>3.4. Целевые объекты</h2><p>Событие может содержать список объектов, с которыми работает агент:</p>
+<pre><code class="language-json">{
+  &quot;targets&quot;: [
+    {
+      &quot;type&quot;: &quot;file&quot;,
+      &quot;id&quot;: &quot;src/auth/refresh.ts&quot;,
+      &quot;operation&quot;: &quot;read&quot;,
+      &quot;status&quot;: &quot;completed&quot;
+    },
+    {
+      &quot;type&quot;: &quot;file&quot;,
+      &quot;id&quot;: &quot;src/middleware/auth.ts&quot;,
+      &quot;operation&quot;: &quot;modify&quot;,
+      &quot;status&quot;: &quot;running&quot;
+    }
+  ]
+}
+</code></pre>
+<p>Типы объектов:</p>
+<ul>
+<li>file;</li>
+<li>directory;</li>
+<li>repository;</li>
+<li>document;</li>
+<li>database;</li>
+<li>database_table;</li>
+<li>api;</li>
+<li>url;</li>
+<li>artifact;</li>
+<li>task;</li>
+<li>agent;</li>
+<li>process;</li>
+<li>service;</li>
+<li>custom.</li>
+</ul>
+<p>Операции:</p>
+<ul>
+<li>read;</li>
+<li>create;</li>
+<li>update;</li>
+<li>delete;</li>
+<li>execute;</li>
+<li>search;</li>
+<li>validate;</li>
+<li>communicate;</li>
+<li>custom.</li>
+</ul>
+<p>Схема должна допускать дополнительные типы объектов.</p>
+<h1 id="4-event-store-и-обработка-событий"><a class="anchor" href="#4-event-store-и-обработка-событий" aria-label="Section link">#</a>4. Event Store и обработка событий</h1><h2 id="41-хранение"><a class="anchor" href="#41-хранение" aria-label="Section link">#</a>4.1. Хранение</h2><p>События необходимо хранить как последовательный журнал выполнения.</p>
+<p>Требования:</p>
+<ul>
+<li>события одного run должны иметь устойчивый порядок;</li>
+<li>повторная доставка не должна создавать дубликаты;</li>
+<li>поддержка идемпотентной обработки;</li>
+<li>возможность восстановления состояния по журналу;</li>
+<li>поддержка cursor-based pagination;</li>
+<li>возможность получения событий за временной интервал;</li>
+<li>связь событий с run, task, agent и artifact.</li>
+</ul>
+<p>Необходимо использовать существующую инфраструктуру хранения Temporality, если она подходит по нагрузке и требованиям к консистентности.</p>
+<p>Не создавать отдельную базу без обоснованной необходимости.</p>
+<h2 id="42-event-processing"><a class="anchor" href="#42-event-processing" aria-label="Section link">#</a>4.2. Event Processing</h2><p>Обработчик должен:</p>
+<ol>
+<li>Проверить структуру события.</li>
+<li>Проверить версию схемы.</li>
+<li>Проверить уникальность event_id.</li>
+<li>Назначить sequence, если он не предоставлен источником.</li>
+<li>Нормализовать событие.</li>
+<li>Сохранить событие.</li>
+<li>Обновить агрегированное состояние.</li>
+<li>Передать изменения подписчикам.</li>
+</ol>
+<p>Важно: потеря или временная недоступность клиента не должна приводить к потере событий.</p>
+<h2 id="43-snapshot"><a class="anchor" href="#43-snapshot" aria-label="Section link">#</a>4.3. Snapshot</h2><p>Activity Snapshot — агрегированное состояние запуска.</p>
+<p>Пример:</p>
+<pre><code class="language-json">{
+  &quot;run_id&quot;: &quot;run_456&quot;,
+  &quot;version&quot;: 1024,
+  &quot;status&quot;: &quot;running&quot;,
+  &quot;started_at&quot;: &quot;2026-12-16T12:00:00Z&quot;,
+  &quot;updated_at&quot;: &quot;2026-12-16T12:02:34Z&quot;,
+  &quot;current_activity&quot;: {
+    &quot;category&quot;: &quot;analysis&quot;,
+    &quot;label&quot;: &quot;Проверяю варианты исправления&quot;
+  },
+  &quot;progress&quot;: {
+    &quot;completed_steps&quot;: 2,
+    &quot;total_steps&quot;: 5,
+    &quot;percentage&quot;: null
+  },
+  &quot;health&quot;: {
+    &quot;status&quot;: &quot;healthy&quot;,
+    &quot;issues&quot;: 0,
+    &quot;warnings&quot;: 0
+  },
+  &quot;active_agents&quot;: [],
+  &quot;active_targets&quot;: [],
+  &quot;artifacts&quot;: [],
+  &quot;pending_human_actions&quot;: []
+}
+</code></pre>
+<p>Процент прогресса нельзя вычислять из произвольного количества событий.</p>
+<p>Он должен рассчитываться только на основании реального плана с известными этапами и весами.</p>
+<p>Если объективного основания нет, отображать количество завершённых этапов или неопределённый индикатор активности вместо выдуманного процента.</p>
+<h1 id="5-semantic-processing"><a class="anchor" href="#5-semantic-processing" aria-label="Section link">#</a>5. Semantic Processing</h1><p>Цель — преобразовать разрозненные технические события в понятное описание деятельности.</p>
+<h2 id="51-три-механизма-формирования-описаний"><a class="anchor" href="#51-три-механизма-формирования-описаний" aria-label="Section link">#</a>5.1. Три механизма формирования описаний</h2><h3 id="механизм-a-детерминированные-описания"><a class="anchor" href="#механизм-a-детерминированные-описания" aria-label="Section link">#</a>Механизм A. Детерминированные описания</h3><p>Используются для событий, которые имеют однозначную семантику.</p>
+<p>Примеры:</p>
+<ul>
+<li>«Запускаю тесты».</li>
+<li>«Читаю файл конфигурации».</li>
+<li>«Создаю новый артефакт».</li>
+<li>«Ожидаю ответа агента».</li>
+<li>«Проверка завершилась с ошибкой».</li>
+</ul>
+<p>Формируются по шаблонам и локализационным словарям.</p>
+<h3 id="механизм-b-llm-semantic-annotation"><a class="anchor" href="#механизм-b-llm-semantic-annotation" aria-label="Section link">#</a>Механизм B. LLM Semantic Annotation</h3><p>Основная модель может передавать структурированные аннотации своей деятельности.</p>
+<p>Аннотации не должны содержать Chain-of-Thought.</p>
+<p>Модель сообщает только:</p>
+<ul>
+<li>текущую задачу;</li>
+<li>намерение;</li>
+<li>категорию активности;</li>
+<li>краткое описание;</li>
+<li>ожидаемый следующий шаг, если он действительно известен.</li>
+</ul>
+<h3 id="механизм-c-lightweight-summarizer"><a class="anchor" href="#механизм-c-lightweight-summarizer" aria-label="Section link">#</a>Механизм C. Lightweight Summarizer</h3><p>Если основные источники не дают понятного описания, допускается использование дешёвой модели для формирования краткого статуса.</p>
+<p>Входные данные:</p>
+<ul>
+<li>последние события;</li>
+<li>текущий этап;</li>
+<li>результаты инструментов;</li>
+<li>состояние плана.</li>
+</ul>
+<p>Выход:</p>
+<ul>
+<li>категория;</li>
+<li>короткий label;</li>
+<li>краткое описание;</li>
+<li>ссылка на подтверждающие события.</li>
+</ul>
+<p>Ограничения:</p>
+<ul>
+<li>не использовать полный внутренний контекст модели;</li>
+<li>не генерировать неподтверждённые результаты;</li>
+<li>не подменять фактические события предположениями;</li>
+<li>не запускать суммаризацию при каждом токене;</li>
+<li>использовать дедупликацию;</li>
+<li>ограничивать частоту запросов;</li>
+<li>учитывать стоимость обработки.</li>
+</ul>
+<p>Рекомендуемая начальная частота — один запрос при накоплении существенного объёма новой активности либо при переходе между этапами. Интервал 5–10 секунд может использоваться как ориентир, но не как обязательный таймер.</p>
+<h2 id="52-приоритет-источников"><a class="anchor" href="#52-приоритет-источников" aria-label="Section link">#</a>5.2. Приоритет источников</h2><p>При конфликте данных:</p>
+<ol>
+<li>Фактические события runtime.</li>
+<li>Состояние harness и orchestrator.</li>
+<li>Результаты validator.</li>
+<li>Семантические аннотации LLM.</li>
+<li>Результаты summarizer.</li>
+</ol>
+<p>Например, если модель сообщает «Тесты пройдены», а runtime сообщает exit code 1, интерфейс обязан показывать ошибку.</p>
+<h2 id="53-throttling"><a class="anchor" href="#53-throttling" aria-label="Section link">#</a>5.3. Throttling</h2><p>Необходимо разделить три независимых потока:</p>
+<p><strong>Event Stream</strong></p>
+<ul>
+<li>Все значимые события передаются без искусственного throttling.</li>
+<li>Важные события не задерживаются.</li>
+<li>Сохраняется полный порядок.</li>
+</ul>
+<p><strong>UI Updates</strong></p>
+<ul>
+<li>Обновление обычного текста не чаще одного раза в 3–5 секунд.</li>
+<li>События критической важности отображаются немедленно.</li>
+<li>Частые изменения одного объекта объединяются.</li>
+</ul>
+<p><strong>Semantic Summaries</strong></p>
+<ul>
+<li>Обновляются при существенном изменении деятельности.</li>
+<li>Не должны генерироваться только ради поддержания анимации.</li>
+<li>Старые описания сохраняются в истории.</li>
+</ul>
+<h1 id="6-execution-graph"><a class="anchor" href="#6-execution-graph" aria-label="Section link">#</a>6. Execution Graph</h1><p>Execution Graph отображает структуру реальной работы агента.</p>
+<p>Это не визуализация Chain-of-Thought, а граф исполнения.</p>
+<h2 id="61-структура"><a class="anchor" href="#61-структура" aria-label="Section link">#</a>6.1. Структура</h2><p>Основные элементы:</p>
+<ul>
+<li>Root — основная задача.</li>
+<li>Node — этап или подзадача.</li>
+<li>Edge — зависимость между этапами.</li>
+<li>Branch — параллельная ветка.</li>
+<li>Agent Node — работа отдельного агента.</li>
+<li>Artifact Node — созданный результат.</li>
+<li>Validation Node — проверка.</li>
+</ul>
+<p>У каждого узла:</p>
+<ul>
+<li>ID;</li>
+<li>parent_id;</li>
+<li>тип;</li>
+<li>название;</li>
+<li>описание;</li>
+<li>статус;</li>
+<li>время начала;</li>
+<li>время окончания;</li>
+<li>исполнитель;</li>
+<li>связи;</li>
+<li>связанные артефакты;</li>
+<li>результат.</li>
+</ul>
+<h2 id="62-статусы"><a class="anchor" href="#62-статусы" aria-label="Section link">#</a>6.2. Статусы</h2><table>
+<thead>
+<tr>
+<th>Статус</th>
+<th>Отображение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>pending</td>
+<td>Серый</td>
+</tr>
+<tr>
+<td>running</td>
+<td>Синий</td>
+</tr>
+<tr>
+<td>completed</td>
+<td>Зелёный</td>
+</tr>
+<tr>
+<td>failed</td>
+<td>Красный</td>
+</tr>
+<tr>
+<td>warning</td>
+<td>Янтарный</td>
+</tr>
+<tr>
+<td>abandoned</td>
+<td>Приглушённый</td>
+</tr>
+<tr>
+<td>blocked</td>
+<td>Красный/янтарный</td>
+</tr>
+<tr>
+<td>cancelled</td>
+<td>Серый</td>
+</tr>
+</tbody></table>
+<h2 id="63-поведение"><a class="anchor" href="#63-поведение" aria-label="Section link">#</a>6.3. Поведение</h2><ul>
+<li>Граф обновляется по событиям.</li>
+<li>Завершённые ветки могут сворачиваться.</li>
+<li>Активная ветка выделяется.</li>
+<li>Параллельные процессы отображаются одновременно.</li>
+<li>Ошибки и отклонения от плана выделяются.</li>
+<li>Выбор узла открывает подробности.</li>
+<li>Доступна связь узла с Activity Feed.</li>
+<li>Доступна связь узла с артефактами.</li>
+</ul>
+<p>Граф должен поддерживать большие количества узлов через сворачивание и lazy rendering.</p>
+<p>Для MVP допускается ограниченное дерево этапов без полноценного графового редактора.</p>
+<h1 id="7-focus-map"><a class="anchor" href="#7-focus-map" aria-label="Section link">#</a>7. Focus Map</h1><p>Focus Map показывает ресурсы и объекты, с которыми агент взаимодействует.</p>
+<h2 id="71-представления"><a class="anchor" href="#71-представления" aria-label="Section link">#</a>7.1. Представления</h2><p>В зависимости от контекста работы:</p>
+<table>
+<thead>
+<tr>
+<th>Контекст</th>
+<th>Представление</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Разработка</td>
+<td>Файлы, директории, модули</td>
+</tr>
+<tr>
+<td>Research</td>
+<td>Источники, документы, URL</td>
+</tr>
+<tr>
+<td>Database</td>
+<td>Таблицы, запросы, сущности</td>
+</tr>
+<tr>
+<td>DevOps</td>
+<td>Сервисы, процессы, контейнеры</td>
+</tr>
+<tr>
+<td>Business workflows</td>
+<td>Документы, задачи, бизнес-объекты</td>
+</tr>
+<tr>
+<td>Multi-agent</td>
+<td>Другие агенты и их задачи</td>
+</tr>
+</tbody></table>
+<h2 id="72-функции"><a class="anchor" href="#72-функции" aria-label="Section link">#</a>7.2. Функции</h2><ul>
+<li>Показ текущих объектов внимания.</li>
+<li>Показ истории обращений.</li>
+<li>Показ операций над объектами.</li>
+<li>Выделение изменённых объектов.</li>
+<li>Переход к объекту.</li>
+<li>Переход к связанному событию.</li>
+<li>Фильтрация по типу объекта и операции.</li>
+</ul>
+<p>Для MVP достаточно списка активных ресурсов с историей последних обращений.</p>
+<p>Полноценная визуальная карта зависимостей — следующий этап.</p>
+<h1 id="8-execution-health"><a class="anchor" href="#8-execution-health" aria-label="Section link">#</a>8. Execution Health</h1><p>Подсистема показывает объективное состояние выполнения.</p>
+<h2 id="81-статусы"><a class="anchor" href="#81-статусы" aria-label="Section link">#</a>8.1. Статусы</h2><ul>
+<li>healthy;</li>
+<li>degraded;</li>
+<li>blocked;</li>
+<li>waiting_human;</li>
+<li>failed;</li>
+<li>completed.</li>
+</ul>
+<h2 id="82-метрики"><a class="anchor" href="#82-метрики" aria-label="Section link">#</a>8.2. Метрики</h2><p>Минимальный набор:</p>
+<ul>
+<li>elapsed time;</li>
+<li>time since last meaningful progress;</li>
+<li>количество ошибок;</li>
+<li>количество повторных попыток;</li>
+<li>количество успешных проверок;</li>
+<li>количество неразрешённых проблем;</li>
+<li>количество активных агентов;</li>
+<li>количество ожидающих подзадач;</li>
+<li>использование токенов;</li>
+<li>стоимость;</li>
+<li>использование временного бюджета;</li>
+<li>количество запросов к человеку.</li>
+</ul>
+<h2 id="83-обнаружение-аномалий"><a class="anchor" href="#83-обнаружение-аномалий" aria-label="Section link">#</a>8.3. Обнаружение аномалий</h2><p>В следующих итерациях реализовать обнаружение:</p>
+<ul>
+<li>повторяющихся одинаковых вызовов инструментов;</li>
+<li>циклического изменения одних и тех же файлов;</li>
+<li>многократного провала одинакового теста;</li>
+<li>отсутствия существенного прогресса;</li>
+<li>превышения бюджета;</li>
+<li>длительного ожидания;</li>
+<li>бесконтрольного делегирования;</li>
+<li>попыток выхода за пределы полномочий.</li>
+</ul>
+<p>Обнаружение аномалии должно создавать отдельное событие <code>health.anomaly_detected</code>.</p>
+<p>Нельзя считать отсутствие новых LLM-токенов доказательством зависания: агент может выполнять длительную операцию в runtime.</p>
+<h2 id="84-уверенность-и-достоверность"><a class="anchor" href="#84-уверенность-и-достоверность" aria-label="Section link">#</a>8.4. Уверенность и достоверность</h2><p>Не показывать произвольную уверенность модели в процентах.</p>
+<p>Вместо этого использовать:</p>
+<ul>
+<li>наличие доказательств;</li>
+<li>результаты тестирования;</li>
+<li>подтверждение валидатором;</li>
+<li>число нерешённых вопросов;</li>
+<li>наличие противоречий;</li>
+<li>состояние HITL.</li>
+</ul>
+<p>Если в будущем появится числовой confidence score, он должен иметь чёткую методику расчёта и отображать происхождение оценки.</p>
+<h1 id="9-activity-ui"><a class="anchor" href="#9-activity-ui" aria-label="Section link">#</a>9. Activity UI</h1><p>Создать универсальный компонент Activity для всех клиентских платформ.</p>
+<h2 id="91-общая-структура"><a class="anchor" href="#91-общая-структура" aria-label="Section link">#</a>9.1. Общая структура</h2><p>Компонент состоит из следующих зон:</p>
+<ol>
+<li>Header.</li>
+<li>Current Activity.</li>
+<li>Progress Indicator.</li>
+<li>Semantic Stepper.</li>
+<li>Focus Map.</li>
+<li>Execution Health.</li>
+<li>Activity Details.</li>
+</ol>
+<p>Не все зоны обязаны быть раскрыты одновременно.</p>
+<h2 id="92-header"><a class="anchor" href="#92-header" aria-label="Section link">#</a>9.2. Header</h2><p>Отображает:</p>
+<ul>
+<li>название задачи;</li>
+<li>статус;</li>
+<li>длительность;</li>
+<li>текущего исполнителя;</li>
+<li>количество активных агентов.</li>
+</ul>
+<p>Действия:</p>
+<ul>
+<li>свернуть;</li>
+<li>развернуть;</li>
+<li>открыть полное наблюдение;</li>
+<li>остановить выполнение, если доступно соответствующее полномочие.</li>
+</ul>
+<h2 id="93-current-activity"><a class="anchor" href="#93-current-activity" aria-label="Section link">#</a>9.3. Current Activity</h2><p>Самая заметная область.</p>
+<p>Показывает:</p>
+<ul>
+<li>краткое описание текущей деятельности;</li>
+<li>категорию;</li>
+<li>краткое пояснение;</li>
+<li>текущий объект внимания;</li>
+<li>статус выполнения.</li>
+</ul>
+<p>Описание должно обновляться плавно.</p>
+<p>При изменении текста использовать slide-up + fade-out либо аналогичную ненавязчивую анимацию.</p>
+<p>Не использовать постоянную бегущую строку токенов.</p>
+<h2 id="94-semantic-stepper"><a class="anchor" href="#94-semantic-stepper" aria-label="Section link">#</a>9.4. Semantic Stepper</h2><p>Основная временная шкала работы.</p>
+<p>Завершённые этапы:</p>
+<ul>
+<li>сворачиваются;</li>
+<li>показывают название и результат;</li>
+<li>показывают продолжительность;</li>
+<li>могут раскрываться по запросу.</li>
+</ul>
+<p>Текущий этап:</p>
+<ul>
+<li>раскрыт;</li>
+<li>показывает краткие обновления;</li>
+<li>содержит связанные события;</li>
+<li>показывает активные ресурсы.</li>
+</ul>
+<p>Будущие этапы:</p>
+<ul>
+<li>отображаются только если существуют в реальном плане;</li>
+<li>не должны создаваться искусственно ради визуального прогресса.</li>
+</ul>
+<p>Если план изменился, интерфейс должен показать это явно.</p>
+<h2 id="95-activity-feed"><a class="anchor" href="#95-activity-feed" aria-label="Section link">#</a>9.5. Activity Feed</h2><p>Полная хронология событий.</p>
+<p>Фильтры:</p>
+<ul>
+<li>Все;</li>
+<li>Активность;</li>
+<li>Инструменты;</li>
+<li>Результаты;</li>
+<li>Ошибки;</li>
+<li>Делегирование;</li>
+<li>Взаимодействие с человеком.</li>
+</ul>
+<p>События должны иметь уровень детализации:</p>
+<ul>
+<li>краткое описание;</li>
+<li>раскрываемые технические подробности;</li>
+<li>исходные данные события, если у пользователя есть соответствующие права.</li>
+</ul>
+<p>Raw Chain-of-Thought не отображается.</p>
+<h2 id="96-focus-map"><a class="anchor" href="#96-focus-map" aria-label="Section link">#</a>9.6. Focus Map</h2><p>В компактном режиме отображает несколько последних активных объектов.</p>
+<p>При раскрытии показывает полный список ресурсов, историю операций и связанные события.</p>
+<h2 id="97-execution-health"><a class="anchor" href="#97-execution-health" aria-label="Section link">#</a>9.7. Execution Health</h2><p>В компактном режиме:</p>
+<ul>
+<li>статус;</li>
+<li>количество предупреждений;</li>
+<li>наличие запросов к человеку.</li>
+</ul>
+<p>В полном режиме:</p>
+<ul>
+<li>ошибки;</li>
+<li>повторные попытки;</li>
+<li>бюджет;</li>
+<li>прогресс;</li>
+<li>проверки;</li>
+<li>аномалии;</li>
+<li>ограничения полномочий.</li>
+</ul>
+<h2 id="98-состояния-интерфейса"><a class="anchor" href="#98-состояния-интерфейса" aria-label="Section link">#</a>9.8. Состояния интерфейса</h2><p>Обязательно реализовать:</p>
+<ul>
+<li>idle;</li>
+<li>initializing;</li>
+<li>planning;</li>
+<li>running;</li>
+<li>waiting;</li>
+<li>waiting_human;</li>
+<li>recovering;</li>
+<li>blocked;</li>
+<li>completed;</li>
+<li>failed;</li>
+<li>cancelled;</li>
+<li>disconnected;</li>
+<li>reconnecting.</li>
+</ul>
+<p>Состояния должны различаться не только анимацией, но и текстом.</p>
+<p>Особенно важно визуально различать:</p>
+<ul>
+<li>агент думает;</li>
+<li>агент выполняет длительную операцию;</li>
+<li>агент ожидает внешний ответ;</li>
+<li>агент заблокирован;</li>
+<li>агент не передаёт события из-за проблем соединения.</li>
+</ul>
+<h1 id="10-анимация-и-визуальная-система"><a class="anchor" href="#10-анимация-и-визуальная-система" aria-label="Section link">#</a>10. Анимация и визуальная система</h1><p>Анимация должна отражать состояние, а не создавать иллюзию деятельности.</p>
+<h2 id="101-семантические-состояния"><a class="anchor" href="#101-семантические-состояния" aria-label="Section link">#</a>10.1. Семантические состояния</h2><table>
+<thead>
+<tr>
+<th>Состояние</th>
+<th>Визуальный характер</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Planning</td>
+<td>Спокойная синяя анимация</td>
+</tr>
+<tr>
+<td>Research</td>
+<td>Бирюзовая, плавная</td>
+</tr>
+<tr>
+<td>Analysis</td>
+<td>Синяя/фиолетовая</td>
+</tr>
+<tr>
+<td>Execution</td>
+<td>Активная синяя</td>
+</tr>
+<tr>
+<td>Validation</td>
+<td>Зелёная</td>
+</tr>
+<tr>
+<td>Recovery</td>
+<td>Янтарная</td>
+</tr>
+<tr>
+<td>Waiting</td>
+<td>Статичная, спокойная</td>
+</tr>
+<tr>
+<td>Error</td>
+<td>Красный акцент</td>
+</tr>
+<tr>
+<td>Completed</td>
+<td>Краткий зелёный переход</td>
+</tr>
+</tbody></table>
+<p>Цвет не должен быть единственным способом передачи состояния.</p>
+<h2 id="102-требования"><a class="anchor" href="#102-требования" aria-label="Section link">#</a>10.2. Требования</h2><ul>
+<li>Плавные переходы.</li>
+<li>Отсутствие резких скачков.</li>
+<li>Никаких бесконечных интенсивных анимаций.</li>
+<li>Поддержка prefers-reduced-motion.</li>
+<li>Сохранение читаемости на светлой и тёмной темах.</li>
+<li>Отсутствие тяжёлых canvas/WebGL-эффектов в базовом компоненте.</li>
+<li>Анимации не должны блокировать взаимодействие.</li>
+</ul>
+<h1 id="11-кроссплатформенная-реализация"><a class="anchor" href="#11-кроссплатформенная-реализация" aria-label="Section link">#</a>11. Кроссплатформенная реализация</h1><p>Единая модель данных и единый API для всех клиентов.</p>
+<h2 id="111-web"><a class="anchor" href="#111-web" aria-label="Section link">#</a>11.1. Web</h2><p>Полноценное представление:</p>
+<ul>
+<li>Semantic Stepper;</li>
+<li>Activity Feed;</li>
+<li>Focus Map;</li>
+<li>Execution Health;</li>
+<li>Execution Graph;</li>
+<li>переход к артефактам;</li>
+<li>взаимодействие с агентом.</li>
+</ul>
+<p>Компонент должен интегрироваться в существующий интерфейс чата и отображаться во время длительного выполнения.</p>
+<h2 id="112-desktop"><a class="anchor" href="#112-desktop" aria-label="Section link">#</a>11.2. Desktop</h2><p>Desktop не должен быть урезанной копией Web.</p>
+<p>Предусмотреть:</p>
+<ul>
+<li>компактную панель активности в контексте чата;</li>
+<li>отдельную разворачиваемую панель наблюдения;</li>
+<li>возможность наблюдать несколько параллельных запусков;</li>
+<li>переход к конкретному run;</li>
+<li>уведомления о критических событиях;</li>
+<li>доступ к Execution Control.</li>
+</ul>
+<p>Панель наблюдения должна оставаться доступной при переключении между чатами и задачами.</p>
+<h2 id="113-mobile"><a class="anchor" href="#113-mobile" aria-label="Section link">#</a>11.3. Mobile</h2><p>Адаптированное представление:</p>
+<ul>
+<li>компактный статус;</li>
+<li>текущая активность;</li>
+<li>Semantic Stepper;</li>
+<li>важные события;</li>
+<li>HITL-запросы;</li>
+<li>переход к подробностям.</li>
+</ul>
+<p>Не пытаться уместить полноценный Execution Graph на маленьком экране.</p>
+<h2 id="114-matrix-telegram"><a class="anchor" href="#114-matrix-telegram" aria-label="Section link">#</a>11.4. Matrix / Telegram</h2><p>Внешние каналы получают краткие события:</p>
+<ul>
+<li>начало работы;</li>
+<li>существенный прогресс;</li>
+<li>обнаружение проблемы;</li>
+<li>запрос человека;</li>
+<li>завершение.</li>
+</ul>
+<p>Полная история доступна через ссылку на интерфейс Temporality.</p>
+<h1 id="12-api-и-транспорт"><a class="anchor" href="#12-api-и-транспорт" aria-label="Section link">#</a>12. API и транспорт</h1><p>Необходимо предоставить единый API наблюдаемости.</p>
+<p>Предлагаемые операции:</p>
+<h3 id="получение-snapshot"><a class="anchor" href="#получение-snapshot" aria-label="Section link">#</a>Получение Snapshot</h3><p><code>GET /api/runs/{run_id}/activity</code></p>
+<p>Возвращает текущее агрегированное состояние.</p>
+<h3 id="получение-событий"><a class="anchor" href="#получение-событий" aria-label="Section link">#</a>Получение событий</h3><p><code>GET /api/runs/{run_id}/activity/events?cursor=...</code></p>
+<p>Возвращает события начиная с указанного cursor.</p>
+<h3 id="подписка"><a class="anchor" href="#подписка" aria-label="Section link">#</a>Подписка</h3><p><code>GET /api/runs/{run_id}/activity/stream</code></p>
+<p>Поддерживает потоковое получение обновлений через существующий транспорт Temporality.</p>
+<p>Приоритетно использовать уже имеющийся механизм realtime-коммуникации, а не вводить новый транспорт без необходимости.</p>
+<h3 id="получение-графа"><a class="anchor" href="#получение-графа" aria-label="Section link">#</a>Получение графа</h3><p><code>GET /api/runs/{run_id}/activity/graph</code></p>
+<p>Возвращает структуру Execution Graph.</p>
+<h3 id="получение-ресурсов"><a class="anchor" href="#получение-ресурсов" aria-label="Section link">#</a>Получение ресурсов</h3><p><code>GET /api/runs/{run_id}/activity/targets</code></p>
+<p>Возвращает Focus Map.</p>
+<h3 id="получение-метрик"><a class="anchor" href="#получение-метрик" aria-label="Section link">#</a>Получение метрик</h3><p><code>GET /api/runs/{run_id}/activity/health</code></p>
+<p>Возвращает Execution Health.</p>
+<h2 id="121-reconnection"><a class="anchor" href="#121-reconnection" aria-label="Section link">#</a>12.1. Reconnection</h2><p>При переподключении:</p>
+<ol>
+<li>Клиент запрашивает Snapshot.</li>
+<li>Получает актуальную версию состояния.</li>
+<li>Передаёт последний известный cursor.</li>
+<li>Получает пропущенные события.</li>
+<li>Продолжает realtime-подписку.</li>
+</ol>
+<p>Необходимо исключить потерю событий при переключении между Snapshot и Event Stream.</p>
+<h2 id="122-несколько-параллельных-запусков"><a class="anchor" href="#122-несколько-параллельных-запусков" aria-label="Section link">#</a>12.2. Несколько параллельных запусков</h2><p>API должен поддерживать:</p>
+<ul>
+<li>подписку на конкретный run;</li>
+<li>получение списка активных runs;</li>
+<li>получение краткого состояния каждого run;</li>
+<li>переключение между запусками.</li>
+</ul>
+<h1 id="13-интерактивность-и-интеграция-с-execution-control-plane"><a class="anchor" href="#13-интерактивность-и-интеграция-с-execution-control-plane" aria-label="Section link">#</a>13. Интерактивность и интеграция с Execution Control Plane</h1><p>Activity — не только средство наблюдения, но и точка входа в управление исполнением.</p>
+<p>Для каждого события, где это применимо, должны быть доступны связанные действия.</p>
+<p>Примеры:</p>
+<table>
+<thead>
+<tr>
+<th>Событие</th>
+<th>Возможное действие</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Файл изменяется</td>
+<td>Открыть diff</td>
+</tr>
+<tr>
+<td>Запущена команда</td>
+<td>Посмотреть output</td>
+</tr>
+<tr>
+<td>Тест провален</td>
+<td>Открыть лог</td>
+</tr>
+<tr>
+<td>Агент делегировал работу</td>
+<td>Открыть дочерний run</td>
+</tr>
+<tr>
+<td>Обнаружена аномалия</td>
+<td>Посмотреть причину</td>
+</tr>
+<tr>
+<td>Требуется разрешение</td>
+<td>Approve / Reject</td>
+</tr>
+<tr>
+<td>Изменён план</td>
+<td>Посмотреть diff плана</td>
+</tr>
+<tr>
+<td>Создан артефакт</td>
+<td>Открыть артефакт</td>
+</tr>
+</tbody></table>
+<h2 id="131-вмешательство"><a class="anchor" href="#131-вмешательство" aria-label="Section link">#</a>13.1. Вмешательство</h2><p>Из Activity должна быть возможность:</p>
+<ul>
+<li>остановить весь run;</li>
+<li>приостановить выполнение;</li>
+<li>остановить конкретную ветку;</li>
+<li>отправить уточнение;</li>
+<li>изменить приоритет;</li>
+<li>ограничить полномочия;</li>
+<li>потребовать дополнительную проверку;</li>
+<li>разрешить или запретить действие.</li>
+</ul>
+<p>Все управляющие действия должны проходить через Execution Control Plane.</p>
+<p>Activity UI не должен самостоятельно реализовывать механизмы управления sandbox или процессами.</p>
+<h2 id="132-обратная-связь"><a class="anchor" href="#132-обратная-связь" aria-label="Section link">#</a>13.2. Обратная связь</h2><p>После вмешательства:</p>
+<ul>
+<li>создаётся событие;</li>
+<li>фиксируется пользователь;</li>
+<li>фиксируется время;</li>
+<li>фиксируется причина, если она предоставлена;</li>
+<li>обновляется Snapshot;</li>
+<li>агент получает соответствующее управляющее событие.</li>
+</ul>
+<h1 id="14-безопасность-и-разграничение-доступа"><a class="anchor" href="#14-безопасность-и-разграничение-доступа" aria-label="Section link">#</a>14. Безопасность и разграничение доступа</h1><p>Observability не должна становиться каналом утечки данных.</p>
+<p>Требования:</p>
+<ol>
+<li>Проверка прав на уровне run.</li>
+<li>Проверка прав на связанные artifacts.</li>
+<li>Проверка доступа к файлам и документам.</li>
+<li>Разделение внутренних технических событий и пользовательских событий.</li>
+<li>Отсутствие секретов в Activity Feed.</li>
+<li>Маскирование токенов, паролей и ключей.</li>
+<li>Фильтрация чувствительных параметров инструментов.</li>
+<li>Учет tenant isolation.</li>
+<li>Аудит доступа к техническим данным.</li>
+</ol>
+<p>Поле visibility:</p>
+<ul>
+<li><code>user</code> — доступно пользователю;</li>
+<li><code>team</code> — доступно участникам команды;</li>
+<li><code>internal</code> — только внутренние сервисы;</li>
+<li><code>restricted</code> — только при специальных полномочиях.</li>
+</ul>
+<p>Нельзя полагаться только на visibility, переданное источником. Сервер обязан самостоятельно применять ACL.</p>
+<h1 id="15-производительность-и-масштабирование"><a class="anchor" href="#15-производительность-и-масштабирование" aria-label="Section link">#</a>15. Производительность и масштабирование</h1><p>Подсистема должна работать при большом количестве параллельных запусков и агентов.</p>
+<h2 id="151-основные-требования"><a class="anchor" href="#151-основные-требования" aria-label="Section link">#</a>15.1. Основные требования</h2><ul>
+<li>Асинхронная обработка событий.</li>
+<li>Отсутствие блокирующих операций в основном цикле агента.</li>
+<li>Дедупликация событий.</li>
+<li>Батчинг частых обновлений.</li>
+<li>Lazy loading истории.</li>
+<li>Инкрементальное обновление Snapshot.</li>
+<li>Ограничение частоты semantic processing.</li>
+<li>Пагинация Activity Feed.</li>
+<li>Lazy rendering Execution Graph.</li>
+<li>Ограничение объёма данных в realtime-сообщениях.</li>
+</ul>
+<h2 id="152-рекомендованные-параметры-mvp"><a class="anchor" href="#152-рекомендованные-параметры-mvp" aria-label="Section link">#</a>15.2. Рекомендованные параметры MVP</h2><table>
+<thead>
+<tr>
+<th>Параметр</th>
+<th align="right">Целевое значение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Доставка обычного события</td>
+<td align="right">P95 до 1 сек.</td>
+</tr>
+<tr>
+<td>Доставка критического события</td>
+<td align="right">P95 до 500 мс</td>
+</tr>
+<tr>
+<td>UI refresh</td>
+<td align="right">До 2–3 раз/сек.</td>
+</tr>
+<tr>
+<td>Semantic label refresh</td>
+<td align="right">Обычно 3–5 сек.</td>
+</tr>
+<tr>
+<td>Загрузка Snapshot</td>
+<td align="right">P95 до 500 мс</td>
+</tr>
+<tr>
+<td>Reconnect recovery</td>
+<td align="right">Без потери событий</td>
+</tr>
+<tr>
+<td>Отрисовка компактного Activity</td>
+<td align="right">До 100 мс после получения данных</td>
+</tr>
+</tbody></table>
+<p>Значения являются целевыми инженерными показателями и должны проверяться нагрузочными тестами.</p>
+<h2 id="153-ограничение-анимаций"><a class="anchor" href="#153-ограничение-анимаций" aria-label="Section link">#</a>15.3. Ограничение анимаций</h2><p>Анимации не должны зависеть от количества событий.</p>
+<p>Количество узлов в Activity UI не должно приводить к линейному увеличению числа постоянно работающих анимаций.</p>
+<h1 id="16-аналитика-и-метрики-самой-подсистемы"><a class="anchor" href="#16-аналитика-и-метрики-самой-подсистемы" aria-label="Section link">#</a>16. Аналитика и метрики самой подсистемы</h1><p>Необходимо собирать:</p>
+<ul>
+<li>events received;</li>
+<li>events dropped;</li>
+<li>duplicate events;</li>
+<li>processing latency;</li>
+<li>snapshot generation latency;</li>
+<li>stream delivery latency;</li>
+<li>reconnect count;</li>
+<li>semantic processing latency;</li>
+<li>semantic processing cost;</li>
+<li>summarizer failures;</li>
+<li>UI rendering performance;</li>
+<li>количество активных подписок;</li>
+<li>объём хранимых событий.</li>
+</ul>
+<p>Эти данные должны быть доступны для диагностики самой Observability.</p>
+<h1 id="17-этапы-реализации"><a class="anchor" href="#17-этапы-реализации" aria-label="Section link">#</a>17. Этапы реализации</h1><h2 id="этап-1-unified-activity-events"><a class="anchor" href="#этап-1-unified-activity-events" aria-label="Section link">#</a>Этап 1. Unified Activity Events</h2><p><strong>Приоритет: P0</strong></p>
+<ul>
+<li>Схема событий.</li>
+<li>Event Store.</li>
+<li>Нормализация.</li>
+<li>Дедупликация.</li>
+<li>Sequence и cursor.</li>
+<li>Snapshot.</li>
+<li>Realtime API.</li>
+<li>Интеграция с harness.</li>
+<li>Интеграция с Tool Runtime.</li>
+</ul>
+<p>Результат: система получает достоверные события независимо от UI.</p>
+<h2 id="этап-2-activity-ui-mvp"><a class="anchor" href="#этап-2-activity-ui-mvp" aria-label="Section link">#</a>Этап 2. Activity UI MVP</h2><p><strong>Приоритет: P0</strong></p>
+<ul>
+<li>Универсальный компонент.</li>
+<li>Header.</li>
+<li>Current Activity.</li>
+<li>Semantic Stepper.</li>
+<li>Activity Feed.</li>
+<li>Основные состояния.</li>
+<li>Адаптация Web.</li>
+<li>Адаптация Desktop.</li>
+<li>Поддержка переподключения.</li>
+</ul>
+<p>Результат: пользователь видит реальную деятельность агента в обеих платформах.</p>
+<h2 id="этап-3-semantic-processing"><a class="anchor" href="#этап-3-semantic-processing" aria-label="Section link">#</a>Этап 3. Semantic Processing</h2><p><strong>Приоритет: P1</strong></p>
+<ul>
+<li>Категоризация активности.</li>
+<li>Локализованные шаблоны.</li>
+<li>LLM Semantic Annotation.</li>
+<li>Lightweight Summarizer как fallback.</li>
+<li>Throttling.</li>
+<li>Приоритет фактических событий.</li>
+</ul>
+<p>Результат: вместо технического потока событий пользователь получает понятное описание работы.</p>
+<h2 id="этап-4-focus-map-и-execution-health"><a class="anchor" href="#этап-4-focus-map-и-execution-health" aria-label="Section link">#</a>Этап 4. Focus Map и Execution Health</h2><p><strong>Приоритет: P1</strong></p>
+<ul>
+<li>Учет ресурсов.</li>
+<li>История операций.</li>
+<li>Метрики здоровья.</li>
+<li>Выявление повторов и отсутствия прогресса.</li>
+<li>Интеграция с Validator.</li>
+<li>Бюджет и временные ограничения.</li>
+</ul>
+<p>Результат: пользователь понимает, с чем работает агент и насколько успешно.</p>
+<h2 id="этап-5-execution-graph"><a class="anchor" href="#этап-5-execution-graph" aria-label="Section link">#</a>Этап 5. Execution Graph</h2><p><strong>Приоритет: P2</strong></p>
+<ul>
+<li>Граф этапов.</li>
+<li>Зависимости.</li>
+<li>Параллельные ветки.</li>
+<li>Связи между агентами.</li>
+<li>Связи с артефактами.</li>
+<li>Интерактивное раскрытие.</li>
+</ul>
+<p>Результат: визуальное представление сложного исполнения.</p>
+<h2 id="этап-6-supervisor-integration"><a class="anchor" href="#этап-6-supervisor-integration" aria-label="Section link">#</a>Этап 6. Supervisor Integration</h2><p><strong>Приоритет: P2</strong></p>
+<ul>
+<li>Анализ поведения.</li>
+<li>Поиск циклов.</li>
+<li>Обнаружение аномалий.</li>
+<li>Оценка отклонения от плана.</li>
+<li>Прогнозирование исчерпания бюджета.</li>
+<li>Рекомендации по вмешательству.</li>
+<li>Интеграция с Execution Control Plane.</li>
+</ul>
+<p>Результат: Observability становится активной системой контроля качества работы агентов.</p>
+<h1 id="18-критерии-приёмки"><a class="anchor" href="#18-критерии-приёмки" aria-label="Section link">#</a>18. Критерии приёмки</h1><h2 id="181-backend"><a class="anchor" href="#181-backend" aria-label="Section link">#</a>18.1. Backend</h2><ul>
+<li><input disabled="" type="checkbox"> События разных источников приводятся к единому формату.</li>
+<li><input disabled="" type="checkbox"> События имеют устойчивый порядок внутри run.</li>
+<li><input disabled="" type="checkbox"> Повторная доставка не создаёт дубликаты.</li>
+<li><input disabled="" type="checkbox"> Snapshot восстанавливается из журнала.</li>
+<li><input disabled="" type="checkbox"> Доступна cursor-based загрузка.</li>
+<li><input disabled="" type="checkbox"> Realtime API поддерживает переподключение.</li>
+<li><input disabled="" type="checkbox"> Несколько параллельных запусков поддерживаются независимо.</li>
+<li><input disabled="" type="checkbox"> Ошибки источников не блокируют остальные источники.</li>
+</ul>
+<h2 id="182-semantic-processing"><a class="anchor" href="#182-semantic-processing" aria-label="Section link">#</a>18.2. Semantic Processing</h2><ul>
+<li><input disabled="" type="checkbox"> Категории активности унифицированы.</li>
+<li><input disabled="" type="checkbox"> Фактические события имеют приоритет над текстом модели.</li>
+<li><input disabled="" type="checkbox"> Описания локализованы.</li>
+<li><input disabled="" type="checkbox"> Нет необходимости показывать Chain-of-Thought.</li>
+<li><input disabled="" type="checkbox"> Summarizer не запускается на каждом токене.</li>
+<li><input disabled="" type="checkbox"> Семантические описания не выдают предположения за факты.</li>
+<li><input disabled="" type="checkbox"> При отсутствии данных отображается нейтральный статус.</li>
+</ul>
+<h2 id="183-web-и-desktop"><a class="anchor" href="#183-web-и-desktop" aria-label="Section link">#</a>18.3. Web и Desktop</h2><ul>
+<li><input disabled="" type="checkbox"> Один run отображается одинаково по смыслу в Web и Desktop.</li>
+<li><input disabled="" type="checkbox"> Есть Current Activity.</li>
+<li><input disabled="" type="checkbox"> Есть Semantic Stepper.</li>
+<li><input disabled="" type="checkbox"> Завершённые этапы сворачиваются.</li>
+<li><input disabled="" type="checkbox"> Текущий этап раскрыт.</li>
+<li><input disabled="" type="checkbox"> Отображаются ошибки и ожидания.</li>
+<li><input disabled="" type="checkbox"> Доступен Activity Feed.</li>
+<li><input disabled="" type="checkbox"> Доступен переход к связанным артефактам.</li>
+<li><input disabled="" type="checkbox"> Работает восстановление после потери соединения.</li>
+<li><input disabled="" type="checkbox"> Поддерживаются светлая и тёмная темы.</li>
+<li><input disabled="" type="checkbox"> Поддерживается reduced motion.</li>
+<li><input disabled="" type="checkbox"> Компонент не блокирует чат и другие операции.</li>
+</ul>
+<h2 id="184-focus-map-и-health"><a class="anchor" href="#184-focus-map-и-health" aria-label="Section link">#</a>18.4. Focus Map и Health</h2><ul>
+<li><input disabled="" type="checkbox"> Видны активные ресурсы.</li>
+<li><input disabled="" type="checkbox"> Видна история обращений.</li>
+<li><input disabled="" type="checkbox"> Отображаются ошибки инструментов.</li>
+<li><input disabled="" type="checkbox"> Различаются ожидание и отсутствие прогресса.</li>
+<li><input disabled="" type="checkbox"> Показываются реальные результаты проверок.</li>
+<li><input disabled="" type="checkbox"> Не отображается неподтверждённая числовая уверенность.</li>
+</ul>
+<h2 id="185-интеграция-с-execution-control-plane"><a class="anchor" href="#185-интеграция-с-execution-control-plane" aria-label="Section link">#</a>18.5. Интеграция с Execution Control Plane</h2><ul>
+<li><input disabled="" type="checkbox"> Из Activity можно перейти к управлению run.</li>
+<li><input disabled="" type="checkbox"> Доступны разрешённые управляющие действия.</li>
+<li><input disabled="" type="checkbox"> Все вмешательства фиксируются в журнале.</li>
+<li><input disabled="" type="checkbox"> Изменения состояния отражаются в Activity.</li>
+<li><input disabled="" type="checkbox"> Права доступа проверяются сервером.</li>
+</ul>
+<h1 id="19-тестирование"><a class="anchor" href="#19-тестирование" aria-label="Section link">#</a>19. Тестирование</h1><p>Обязательные сценарии:</p>
+<ol>
+<li>Агент пять минут выполняет кодогенерацию.</li>
+<li>Агент читает сотни файлов.</li>
+<li>Агент долго выполняет одну команду без генерации токенов.</li>
+<li>Агент несколько раз безуспешно запускает тесты.</li>
+<li>Агент меняет первоначальный план.</li>
+<li>Агент запускает несколько параллельных подзадач.</li>
+<li>Агент делегирует работу другому агенту.</li>
+<li>Агент ожидает HITL.</li>
+<li>Агент получает отказ на выполнение операции.</li>
+<li>Клиент отключается и подключается повторно.</li>
+<li>Web и Desktop одновременно наблюдают один run.</li>
+<li>Несколько run выполняются параллельно.</li>
+<li>Summarizer недоступен.</li>
+<li>Один из источников событий недоступен.</li>
+<li>Агент завершается с ошибкой.</li>
+<li>Агент завершает работу успешно.</li>
+<li>Источник присылает дублированные или запоздавшие события.</li>
+<li>Пользователь не имеет доступа к отдельному связанному артефакту.</li>
+</ol>
+<h1 id="20-что-не-входит-в-mvp"><a class="anchor" href="#20-что-не-входит-в-mvp" aria-label="Section link">#</a>20. Что не входит в MVP</h1><p>Необходимо сознательно не включать в первую версию:</p>
+<ul>
+<li>визуализацию буквального Chain-of-Thought;</li>
+<li>полноценную интерактивную карту всего репозитория;</li>
+<li>сложную графическую визуализацию гипотез;</li>
+<li>эмоциональные характеристики модели;</li>
+<li>произвольный confidence score;</li>
+<li>постоянную генерацию саммари;</li>
+<li>отдельную LLM для каждого источника событий;</li>
+<li>сложную систему прогнозирования завершения;</li>
+<li>самостоятельное управление sandbox из Activity UI.</li>
+</ul>
+<h1 id="21-архитектурные-ограничения-и-принципы"><a class="anchor" href="#21-архитектурные-ограничения-и-принципы" aria-label="Section link">#</a>21. Архитектурные ограничения и принципы</h1><ol>
+<li><strong>Observability не должна зависеть от LLM.</strong> Основные события поступают от runtime, harness и orchestrator.</li>
+<li><strong>UI не является источником истины.</strong> Состояние формируется на сервере.</li>
+<li><strong>События важнее анимации.</strong> Нельзя создавать иллюзию прогресса при отсутствии данных.</li>
+<li><strong>Никакой привязки к конкретной модели.</strong> Система должна работать с любым LLM provider.</li>
+<li><strong>Один протокол для всех платформ.</strong> Web, Desktop и Mobile используют одну модель данных.</li>
+<li><strong>Observability и Control разделены.</strong> Наблюдение показывает состояние, управление делегируется Execution Control Plane.</li>
+<li><strong>События должны быть пригодны для аудита.</strong> Важные операции должны иметь связь с фактическим результатом.</li>
+<li><strong>Semantic Processing — вспомогательный слой.</strong> Он улучшает понимание, но не заменяет фактические данные.</li>
+<li><strong>Не создавать второй источник истины.</strong> Использовать существующие сущности Temporality и расширять их там, где это возможно.</li>
+<li><strong>Архитектура должна поддерживать эволюцию.</strong> Новые источники, типы событий и представления добавляются без переписывания базового протокола.</li>
+</ol>
+<hr>
+<h1 id="22-ожидаемый-результат"><a class="anchor" href="#22-ожидаемый-результат" aria-label="Section link">#</a>22. Ожидаемый результат</h1><p>После реализации пользователь Temporality должен получить единое пространство наблюдения за деятельностью агента.</p>
+<p>При длительном выполнении он видит не бегущую строку английского текста, а понятную картину:</p>
+<ul>
+<li>чем агент занят прямо сейчас;</li>
+<li>какие этапы уже завершены;</li>
+<li>какие результаты получены;</li>
+<li>какие ресурсы используются;</li>
+<li>что проверено и что ещё требует подтверждения;</li>
+<li>есть ли ошибки, задержки или аномалии;</li>
+<li>где требуется участие человека.</li>
+</ul>
+<p>При этом разработчик получает полноценную инфраструктуру событий, трассировки и диагностики, пригодную не только для UI, но и для последующего развития Agent-SRE и Execution Control Plane.</p>
+<p><strong>Ключевой критерий успеха:</strong> если пользователь открыл Temporality спустя несколько минут после начала работы агента, ему достаточно нескольких секунд, чтобы понять текущее состояние выполнения, достигнутый результат и необходимость своего участия.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="agent-knowledge-exploration.html"><small>← Назад</small><strong>ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</strong></a>
+    <a class="pager-next" href="agent-quality-loop.html"><small>Далее →</small><strong>Контур качества агентов (Quality Loop)</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

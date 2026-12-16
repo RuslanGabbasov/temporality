@@ -1,0 +1,2048 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Execution Control Plane — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/execution-control-plane.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/execution-control-plane.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/execution-control-plane.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Execution Control Plane — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/execution-control-plane.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Execution Control Plane — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/execution-control-plane.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row active" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Execution Control Plane</h1>
+
+<h2 id="техническое-задание-на-систему-наблюдаемости-и-оперативного-управления-агентским-исполнением"><a class="anchor" href="#техническое-задание-на-систему-наблюдаемости-и-оперативного-управления-агентским-исполнением" aria-label="Section link">#</a>Техническое задание на систему наблюдаемости и оперативного управления агентским исполнением</h2><p><strong>Продукт:</strong> Temporality<br><strong>Компонент:</strong> Execution Control Plane (ECP)<br><strong>Статус:</strong> Проектное техническое задание<br><strong>Связанные компоненты:</strong> Agent Runtime, Conversation, Unified Execution Environment, Execution Target Registry, Mandate Service, Session Manager, Unified Execution Dispatcher, Evidence Timeline.</p>
+<hr>
+<h1 id="1-назначение-и-цели"><a class="anchor" href="#1-назначение-и-цели" aria-label="Section link">#</a>1. Назначение и цели</h1><h2 id="11-назначение"><a class="anchor" href="#11-назначение" aria-label="Section link">#</a>1.1. Назначение</h2><p>Execution Control Plane — самостоятельный контур Temporality, обеспечивающий наблюдение за текущей деятельностью агентов, контроль исполнения и оперативное вмешательство человека.</p>
+<p>Система должна позволять пользователю одновременно контролировать множество независимых Run, работающих в различных средах исполнения:</p>
+<ul>
+<li>во встроенной среде Temporality;</li>
+<li>на компьютере пользователя;</li>
+<li>на рабочих станциях других сотрудников, если доступ разрешён;</li>
+<li>на удалённых серверах;</li>
+<li>на тестовых и staging-стендах;</li>
+<li>в контейнерах и виртуальных машинах.</li>
+</ul>
+<p>Пользователь должен иметь возможность наблюдать за работой как с точки зрения отдельных Run, так и с точки зрения используемых ресурсов и сред исполнения.</p>
+<p>Например, пользователь может:</p>
+<ul>
+<li>посмотреть, чем сейчас заняты десять его агентов;</li>
+<li>открыть свою рабочую станцию и увидеть все Run, которые на ней работают;</li>
+<li>обнаружить подозрительную операцию на staging;</li>
+<li>остановить конкретную команду, не останавливая остальные Run;</li>
+<li>приостановить все исполнения на определённом стенде;</li>
+<li>объяснить конкретному агенту, что он делает неправильно;</li>
+<li>запретить определённые операции на оставшуюся часть задачи;</li>
+<li>проверить, действительно ли вмешательство было применено.</li>
+</ul>
+<h2 id="12-основная-проблема"><a class="anchor" href="#12-основная-проблема" aria-label="Section link">#</a>1.2. Основная проблема</h2><p>Текущая модель Conversation недостаточна для оперативного управления несколькими независимыми исполнениями.</p>
+<p>Сообщение, добавленное в общий Conversation, может попасть в контекст нескольких связанных Run, хотя замечание относится только к одному из них.</p>
+<p>Кроме того, сообщение в Conversation не гарантирует своевременной реакции:</p>
+<ul>
+<li>агент может выполнять длительную операцию;</li>
+<li>агент может находиться в ожидании внешнего инструмента;</li>
+<li>модель может быть занята обработкой другого запроса;</li>
+<li>Run может быть зависшим;</li>
+<li>операция может продолжаться независимо от состояния Conversation.</li>
+</ul>
+<p>Поэтому необходимо разделить:</p>
+<ol>
+<li>Общение с агентом.</li>
+<li>Наблюдение за исполнением.</li>
+<li>Управление исполнением.</li>
+<li>Делегирование и отзыв полномочий.</li>
+</ol>
+<p>Conversation остаётся основным интерфейсом постановки задач и обсуждения результатов. Execution Control Plane становится интерфейсом оперативного контроля и вмешательства.</p>
+<h2 id="13-продуктовые-цели"><a class="anchor" href="#13-продуктовые-цели" aria-label="Section link">#</a>1.3. Продуктовые цели</h2><ol>
+<li>Обеспечить единое представление всех активных агентских исполнений.</li>
+<li>Обеспечить наблюдаемость действий агентов на уровне доступных инструментов и адаптеров.</li>
+<li>Показывать не только команды, но и их последствия.</li>
+<li>Обеспечить адресное вмешательство без воздействия на посторонние Run.</li>
+<li>Обеспечить независимое от LLM выполнение управляющих команд.</li>
+<li>Предоставить возможность управления на уровне Operation, Session, Mandate, Run и Execution Target.</li>
+<li>Обеспечить прозрачность полномочий, ограничений и слепых зон наблюдения.</li>
+<li>Сохранять полную историю вмешательств и их результатов.</li>
+<li>Снизить необходимость постоянного ручного мониторинга каждого агента.</li>
+<li>Обеспечить основу для интеллектуального обнаружения отклонений и проактивных уведомлений.</li>
+</ol>
+<h2 id="14-основной-принцип"><a class="anchor" href="#14-основной-принцип" aria-label="Section link">#</a>1.4. Основной принцип</h2><p>Execution Control Plane не должен быть просто мониторингом логов.</p>
+<p>Это система оперативного управления исполнением, объединяющая:</p>
+<ul>
+<li>Execution Observability;</li>
+<li>Human Oversight;</li>
+<li>Intervention Management;</li>
+<li>Runtime Control;</li>
+<li>Risk Monitoring;</li>
+<li>Evidence Collection.</li>
+</ul>
+<hr>
+<h1 id="2-архитектурные-принципы"><a class="anchor" href="#2-архитектурные-принципы" aria-label="Section link">#</a>2. Архитектурные принципы</h1><h2 id="21-независимость-от-conversation"><a class="anchor" href="#21-независимость-от-conversation" aria-label="Section link">#</a>2.1. Независимость от Conversation</h2><p>Все события исполнения должны принадлежать объектам Execution Control Plane, а не Conversation.</p>
+<p>Conversation может отображать события и обеспечивать переход к соответствующему Run, но не является источником истины о состоянии исполнения.</p>
+<p>Вмешательство пользователя должно иметь явную адресацию и не должно автоматически распространяться на другие Run.</p>
+<h2 id="22-независимость-управляющих-команд-от-llm"><a class="anchor" href="#22-независимость-управляющих-команд-от-llm" aria-label="Section link">#</a>2.2. Независимость управляющих команд от LLM</h2><p>Команды управления исполнением должны обрабатываться Execution Control Plane и соответствующими исполнительными компонентами.</p>
+<p>Операции:</p>
+<ul>
+<li>Pause;</li>
+<li>Resume;</li>
+<li>Stop;</li>
+<li>Suspend Mandate;</li>
+<li>Revoke Mandate;</li>
+<li>Emergency Stop Target;</li>
+</ul>
+<p>не должны требовать вызова языковой модели.</p>
+<p>Агент может получить уведомление о вмешательстве и изменить свой план, но применение управляющей команды не должно зависеть от того, как быстро он прочитает и интерпретирует сообщение.</p>
+<h2 id="23-разделение-наблюдения-и-управления"><a class="anchor" href="#23-разделение-наблюдения-и-управления" aria-label="Section link">#</a>2.3. Разделение наблюдения и управления</h2><p>Наблюдение за исполнением и полномочия на управление им — разные вещи.</p>
+<p>Пользователь может иметь право наблюдать за Run, но не иметь права останавливать его.</p>
+<p>Пользователь может иметь право остановить конкретный Run, но не иметь права отзывать Mandate, выданный другим пользователем.</p>
+<p>Права на просмотр и управление определяются отдельно.</p>
+<h2 id="24-две-основные-проекции"><a class="anchor" href="#24-две-основные-проекции" aria-label="Section link">#</a>2.4. Две основные проекции</h2><p>Система должна поддерживать два равноправных измерения наблюдаемости:</p>
+<p><strong>Run-centric:</strong> что делает конкретный агент, как развивается его задача и какие действия он выполняет.</p>
+<p><strong>Target-centric:</strong> что происходит на конкретной машине или в конкретной среде исполнения независимо от количества работающих там Run.</p>
+<p>Обе проекции строятся из одного потока событий.</p>
+<h2 id="25-честная-наблюдаемость"><a class="anchor" href="#25-честная-наблюдаемость" aria-label="Section link">#</a>2.5. Честная наблюдаемость</h2><p>Система не должна создавать иллюзию полного контроля над операционной системой.</p>
+<p>Execution Control Plane гарантирует наблюдаемость событий, поступающих от контролируемых компонентов Temporality, а также дополнительных источников, поддерживаемых конкретным адаптером.</p>
+<p>Необходимо различать:</p>
+<ul>
+<li>события, непосредственно зафиксированные Dispatcher;</li>
+<li>события, сообщённые адаптером;</li>
+<li>события, обнаруженные дополнительными средствами наблюдения;</li>
+<li>аналитические выводы;</li>
+<li>предположения Supervisor.</li>
+</ul>
+<p>Отсутствие события не означает отсутствия действия.</p>
+<h2 id="26-единый-контур-управления"><a class="anchor" href="#26-единый-контур-управления" aria-label="Section link">#</a>2.6. Единый контур управления</h2><p>Все операции, проходящие через Unified Execution Interface, должны быть доступны Execution Control Plane для наблюдения и управления.</p>
+<p>Нельзя допускать, чтобы один инструмент агента был виден в Control Plane, а другой аналогичный инструмент обходил его.</p>
+<hr>
+<h1 id="3-объектная-модель"><a class="anchor" href="#3-объектная-модель" aria-label="Section link">#</a>3. Объектная модель</h1><p>Execution Control Plane должен использовать существующие сущности Temporality и дополнить их собственными объектами.</p>
+<h2 id="31-run"><a class="anchor" href="#31-run" aria-label="Section link">#</a>3.1. Run</h2><p>Run — конкретное исполнение агентской задачи.</p>
+<p>Execution Control Plane должен получать:</p>
+<ul>
+<li>Run ID;</li>
+<li>инициатора;</li>
+<li>текущий статус;</li>
+<li>текущую цель;</li>
+<li>связанный Conversation;</li>
+<li>список используемых Execution Target;</li>
+<li>список активных Workspace;</li>
+<li>список Mandate;</li>
+<li>активные Operation;</li>
+<li>последние события;</li>
+<li>уровень внимания.</li>
+</ul>
+<p>Один Run может использовать несколько Target и несколько Session.</p>
+<h2 id="32-execution-target"><a class="anchor" href="#32-execution-target" aria-label="Section link">#</a>3.2. Execution Target</h2><p>Execution Target — среда исполнения.</p>
+<p>ECP должен получать из Execution Target Registry:</p>
+<ul>
+<li>идентификатор;</li>
+<li>имя;</li>
+<li>владельца;</li>
+<li>тип;</li>
+<li>платформу;</li>
+<li>статус доступности;</li>
+<li>список Workspace;</li>
+<li>адаптер;</li>
+<li>возможности;</li>
+<li>применяемые политики;</li>
+<li>доступность наблюдения;</li>
+<li>активные Run и Session.</li>
+</ul>
+<h2 id="33-workspace"><a class="anchor" href="#33-workspace" aria-label="Section link">#</a>3.3. Workspace</h2><p>Workspace — рабочая область внутри Execution Target.</p>
+<p>ECP должен показывать:</p>
+<ul>
+<li>название;</li>
+<li>путь или идентификатор области;</li>
+<li>проект;</li>
+<li>репозиторий;</li>
+<li>активные Run;</li>
+<li>связанные изменения;</li>
+<li>доступные операции;</li>
+<li>применяемые ограничения.</li>
+</ul>
+<h2 id="34-mandate"><a class="anchor" href="#34-mandate" aria-label="Section link">#</a>3.4. Mandate</h2><p>Mandate — делегированные агенту полномочия.</p>
+<p>В контексте ECP необходимо отображать:</p>
+<ul>
+<li>область действия;</li>
+<li>инициатора;</li>
+<li>согласующего;</li>
+<li>разрешённые операции;</li>
+<li>ограничения;</li>
+<li>срок действия;</li>
+<li>состояние;</li>
+<li>связанные Run;</li>
+<li>историю изменения полномочий.</li>
+</ul>
+<p>ECP должен позволять управлять Mandate в пределах прав пользователя.</p>
+<h2 id="35-session"><a class="anchor" href="#35-session" aria-label="Section link">#</a>3.5. Session</h2><p>Session — установленный канал связи с Execution Target.</p>
+<p>ECP должен показывать:</p>
+<ul>
+<li>Target;</li>
+<li>Workspace;</li>
+<li>Mandate;</li>
+<li>адаптер;</li>
+<li>состояние соединения;</li>
+<li>время создания;</li>
+<li>последнюю активность;</li>
+<li>активные операции;</li>
+<li>состояние heartbeat.</li>
+</ul>
+<h2 id="36-operation"><a class="anchor" href="#36-operation" aria-label="Section link">#</a>3.6. Operation</h2><p>Operation — отдельная операция, инициированная агентом через Unified Execution Interface.</p>
+<p>Примеры:</p>
+<ul>
+<li>запуск команды;</li>
+<li>чтение файла;</li>
+<li>запись файла;</li>
+<li>Git commit;</li>
+<li>запуск тестов;</li>
+<li>сборка;</li>
+<li>работа с контейнером;</li>
+<li>HTTP-запрос через инструмент;</li>
+<li>создание port forwarding;</li>
+<li>управление процессом.</li>
+</ul>
+<p>Operation является основной единицей оперативного наблюдения и адресной остановки.</p>
+<p>Поля:</p>
+<ul>
+<li><code>operation_id</code>;</li>
+<li><code>run_id</code>;</li>
+<li><code>target_id</code>;</li>
+<li><code>workspace_id</code>;</li>
+<li><code>mandate_id</code>;</li>
+<li><code>session_id</code>;</li>
+<li>тип;</li>
+<li>инициатор;</li>
+<li>параметры;</li>
+<li>время начала;</li>
+<li>время завершения;</li>
+<li>статус;</li>
+<li>результат;</li>
+<li>ссылка на Evidence;</li>
+<li>сведения о проверках;</li>
+<li>поддерживаемые управляющие действия.</li>
+</ul>
+<h2 id="37-execution-event"><a class="anchor" href="#37-execution-event" aria-label="Section link">#</a>3.7. Execution Event</h2><p>Execution Event — нормализованное событие, описывающее изменение состояния или действие в контексте исполнения.</p>
+<p>События являются основой всех представлений ECP.</p>
+<h2 id="38-intervention"><a class="anchor" href="#38-intervention" aria-label="Section link">#</a>3.8. Intervention</h2><p>Intervention — адресное действие пользователя или автоматизированной политики, направленное на изменение хода исполнения.</p>
+<p>Примеры:</p>
+<ul>
+<li>передача инструкции конкретному Run;</li>
+<li>остановка Operation;</li>
+<li>приостановка Run;</li>
+<li>ограничение Mandate;</li>
+<li>отзыв Mandate;</li>
+<li>блокировка Target.</li>
+</ul>
+<p>Intervention должна существовать как самостоятельная сущность, а не как разновидность сообщения Conversation.</p>
+<h2 id="39-watch"><a class="anchor" href="#39-watch" aria-label="Section link">#</a>3.9. Watch</h2><p>Watch — подписка пользователя на определённую область событий.</p>
+<p>Watch может быть установлен на:</p>
+<ul>
+<li>Run;</li>
+<li>Execution Target;</li>
+<li>Workspace;</li>
+<li>Mandate;</li>
+<li>тип событий;</li>
+<li>уровень риска.</li>
+</ul>
+<p>Watch определяет, какие события требуют доставки уведомлений пользователю.</p>
+<p>Подписка не изменяет полномочия и не влияет на исполнение.</p>
+<h2 id="310-alert"><a class="anchor" href="#310-alert" aria-label="Section link">#</a>3.10. Alert</h2><p>Alert — сформированное системой уведомление о событии или совокупности событий, требующих внимания.</p>
+<p>Alert может быть:</p>
+<ul>
+<li>непосредственно основан на факте;</li>
+<li>результатом срабатывания формального правила;</li>
+<li>результатом аналитического обнаружения;</li>
+<li>рекомендацией Supervisor.</li>
+</ul>
+<p>Каждый Alert должен содержать источник, основание, уровень достоверности и ссылки на подтверждающие события.</p>
+<hr>
+<h1 id="4-execution-event-stream"><a class="anchor" href="#4-execution-event-stream" aria-label="Section link">#</a>4. Execution Event Stream</h1><h2 id="41-назначение"><a class="anchor" href="#41-назначение" aria-label="Section link">#</a>4.1. Назначение</h2><p>Реализовать единый поток событий исполнения, используемый всеми интерфейсами ECP.</p>
+<p>Источниками событий являются:</p>
+<ul>
+<li>Agent Runtime;</li>
+<li>Unified Execution Dispatcher;</li>
+<li>Adapter Manager;</li>
+<li>Execution Target Registry;</li>
+<li>Session Manager;</li>
+<li>Mandate Service;</li>
+<li>Policy Engine;</li>
+<li>Desktop Connector;</li>
+<li>SSH Adapter;</li>
+<li>другие адаптеры;</li>
+<li>Intervention Service;</li>
+<li>Supervisor;</li>
+<li>дополнительные средства наблюдения.</li>
+</ul>
+<h2 id="42-формат-события"><a class="anchor" href="#42-формат-события" aria-label="Section link">#</a>4.2. Формат события</h2><p>Предлагаемая логическая структура:</p>
+<pre><code class="language-json">{
+  &quot;event_id&quot;: &quot;event_123&quot;,
+  &quot;event_type&quot;: &quot;operation.started&quot;,
+  &quot;timestamp&quot;: &quot;2026-12-16T10:30:00Z&quot;,
+  &quot;source&quot;: {
+    &quot;component&quot;: &quot;execution_dispatcher&quot;,
+    &quot;adapter&quot;: &quot;desktop_connector&quot;
+  },
+  &quot;correlation&quot;: {
+    &quot;run_id&quot;: &quot;run_123&quot;,
+    &quot;target_id&quot;: &quot;target_456&quot;,
+    &quot;workspace_id&quot;: &quot;workspace_789&quot;,
+    &quot;mandate_id&quot;: &quot;mandate_111&quot;,
+    &quot;session_id&quot;: &quot;session_222&quot;,
+    &quot;operation_id&quot;: &quot;operation_333&quot;
+  },
+  &quot;actor&quot;: {
+    &quot;type&quot;: &quot;agent&quot;,
+    &quot;id&quot;: &quot;agent_123&quot;
+  },
+  &quot;payload&quot;: {},
+  &quot;severity&quot;: &quot;info&quot;,
+  &quot;evidence_refs&quot;: [],
+  &quot;observation&quot;: {
+    &quot;method&quot;: &quot;dispatcher&quot;,
+    &quot;confidence&quot;: &quot;confirmed&quot;
+  }
+}
+</code></pre>
+<p>Это логическая модель. Конкретный формат хранения и транспорт должны учитывать существующую событийную архитектуру Temporality.</p>
+<h2 id="43-требования-к-событиям"><a class="anchor" href="#43-требования-к-событиям" aria-label="Section link">#</a>4.3. Требования к событиям</h2><p>Каждое событие должно:</p>
+<ul>
+<li>иметь уникальный ID;</li>
+<li>иметь временную метку;</li>
+<li>иметь источник;</li>
+<li>содержать идентификаторы связанных объектов;</li>
+<li>иметь тип;</li>
+<li>содержать структурированные данные;</li>
+<li>иметь уровень важности;</li>
+<li>содержать сведения о способе наблюдения;</li>
+<li>поддерживать ссылку на дополнительные Evidence;</li>
+<li>быть пригодным для корреляции с другими событиями.</li>
+</ul>
+<h2 id="44-классификация-событий"><a class="anchor" href="#44-классификация-событий" aria-label="Section link">#</a>4.4. Классификация событий</h2><h3 id="события-run"><a class="anchor" href="#события-run" aria-label="Section link">#</a>События Run</h3><ul>
+<li><code>run.created</code>;</li>
+<li><code>run.started</code>;</li>
+<li><code>run.progress</code>;</li>
+<li><code>run.waiting</code>;</li>
+<li><code>run.paused</code>;</li>
+<li><code>run.resumed</code>;</li>
+<li><code>run.completed</code>;</li>
+<li><code>run.failed</code>;</li>
+<li><code>run.cancelled</code>;</li>
+<li><code>run.stalled</code>.</li>
+</ul>
+<h3 id="события-operation"><a class="anchor" href="#события-operation" aria-label="Section link">#</a>События Operation</h3><ul>
+<li><code>operation.requested</code>;</li>
+<li><code>operation.authorized</code>;</li>
+<li><code>operation.denied</code>;</li>
+<li><code>operation.started</code>;</li>
+<li><code>operation.progress</code>;</li>
+<li><code>operation.output</code>;</li>
+<li><code>operation.completed</code>;</li>
+<li><code>operation.failed</code>;</li>
+<li><code>operation.cancel_requested</code>;</li>
+<li><code>operation.cancelled</code>;</li>
+<li><code>operation.timeout</code>;</li>
+<li><code>operation.detached</code>.</li>
+</ul>
+<h3 id="события-target"><a class="anchor" href="#события-target" aria-label="Section link">#</a>События Target</h3><ul>
+<li><code>target.registered</code>;</li>
+<li><code>target.online</code>;</li>
+<li><code>target.offline</code>;</li>
+<li><code>target.degraded</code>;</li>
+<li><code>target.disabled</code>;</li>
+<li><code>target.revoked</code>;</li>
+<li><code>target.emergency_stopped</code>.</li>
+</ul>
+<h3 id="события-session"><a class="anchor" href="#события-session" aria-label="Section link">#</a>События Session</h3><ul>
+<li><code>session.created</code>;</li>
+<li><code>session.connecting</code>;</li>
+<li><code>session.connected</code>;</li>
+<li><code>session.heartbeat</code>;</li>
+<li><code>session.degraded</code>;</li>
+<li><code>session.disconnected</code>;</li>
+<li><code>session.closed</code>;</li>
+<li><code>session.failed</code>.</li>
+</ul>
+<h3 id="события-mandate"><a class="anchor" href="#события-mandate" aria-label="Section link">#</a>События Mandate</h3><ul>
+<li><code>mandate.requested</code>;</li>
+<li><code>mandate.reviewed</code>;</li>
+<li><code>mandate.authorized</code>;</li>
+<li><code>mandate.restricted</code>;</li>
+<li><code>mandate.suspended</code>;</li>
+<li><code>mandate.resumed</code>;</li>
+<li><code>mandate.revoked</code>;</li>
+<li><code>mandate.expired</code>.</li>
+</ul>
+<h3 id="события-файловых-изменений"><a class="anchor" href="#события-файловых-изменений" aria-label="Section link">#</a>События файловых изменений</h3><ul>
+<li><code>file.created</code>;</li>
+<li><code>file.modified</code>;</li>
+<li><code>file.deleted</code>;</li>
+<li><code>file.renamed</code>;</li>
+<li><code>file.read</code>;</li>
+<li><code>file.access_denied</code>.</li>
+</ul>
+<h3 id="события-процессов"><a class="anchor" href="#события-процессов" aria-label="Section link">#</a>События процессов</h3><ul>
+<li><code>process.started</code>;</li>
+<li><code>process.exited</code>;</li>
+<li><code>process.terminated</code>;</li>
+<li><code>process.observed</code>;</li>
+<li><code>process.unknown</code>.</li>
+</ul>
+<h3 id="события-git"><a class="anchor" href="#события-git" aria-label="Section link">#</a>События Git</h3><ul>
+<li><code>git.branch_created</code>;</li>
+<li><code>git.branch_changed</code>;</li>
+<li><code>git.commit_created</code>;</li>
+<li><code>git.checkout</code>;</li>
+<li><code>git.diff_available</code>;</li>
+<li><code>git.push</code>;</li>
+<li><code>git.operation_failed</code>.</li>
+</ul>
+<h3 id="сетевые-события"><a class="anchor" href="#сетевые-события" aria-label="Section link">#</a>Сетевые события</h3><ul>
+<li><code>network.requested</code>;</li>
+<li><code>network.allowed</code>;</li>
+<li><code>network.denied</code>;</li>
+<li><code>network.connection_observed</code>;</li>
+<li><code>network.forward_created</code>;</li>
+<li><code>network.forward_closed</code>.</li>
+</ul>
+<h3 id="события-вмешательства"><a class="anchor" href="#события-вмешательства" aria-label="Section link">#</a>События вмешательства</h3><ul>
+<li><code>intervention.created</code>;</li>
+<li><code>intervention.delivered</code>;</li>
+<li><code>intervention.acknowledged</code>;</li>
+<li><code>intervention.applied</code>;</li>
+<li><code>intervention.failed</code>;</li>
+<li><code>intervention.expired</code>.</li>
+</ul>
+<h3 id="события-alert"><a class="anchor" href="#события-alert" aria-label="Section link">#</a>События Alert</h3><ul>
+<li><code>alert.created</code>;</li>
+<li><code>alert.updated</code>;</li>
+<li><code>alert.acknowledged</code>;</li>
+<li><code>alert.resolved</code>;</li>
+<li><code>alert.dismissed</code>.</li>
+</ul>
+<h2 id="45-события-намерения-и-фактического-действия"><a class="anchor" href="#45-события-намерения-и-фактического-действия" aria-label="Section link">#</a>4.5. События намерения и фактического действия</h2><p>Необходимо различать:</p>
+<ol>
+<li>Намерение агента выполнить действие.</li>
+<li>Запрос операции в Dispatcher.</li>
+<li>Решение Policy Engine.</li>
+<li>Фактический запуск операции.</li>
+<li>Получение результата.</li>
+<li>Подтверждённое последствие.</li>
+</ol>
+<p>Например, агент намеревается изменить файл, но операция может быть отклонена политикой. Нельзя отображать её как фактически выполненное изменение.</p>
+<h2 id="46-временная-последовательность"><a class="anchor" href="#46-временная-последовательность" aria-label="Section link">#</a>4.6. Временная последовательность</h2><p>Система должна сохранять причинно-следственные связи между событиями.</p>
+<p>Например:</p>
+<pre><code class="language-text">agent.plan.created
+       |
+       v
+operation.requested
+       |
+       v
+policy.checked
+       |
+       v
+operation.authorized
+       |
+       v
+operation.started
+       |
+       v
+file.modified
+       |
+       v
+operation.completed
+       |
+       v
+evidence.created
+</code></pre>
+<p>Необходимо учитывать, что события от разных адаптеров могут поступать с задержкой и не всегда имеют синхронизированные часы.</p>
+<p>Для корреляции использовать:</p>
+<ul>
+<li>event ID;</li>
+<li>correlation ID;</li>
+<li>operation ID;</li>
+<li>причинную связь;</li>
+<li>временную метку источника;</li>
+<li>временную метку получения.</li>
+</ul>
+<h2 id="47-дедупликация-и-доставка"><a class="anchor" href="#47-дедупликация-и-доставка" aria-label="Section link">#</a>4.7. Дедупликация и доставка</h2><p>Поток должен поддерживать:</p>
+<ul>
+<li>повторную доставку событий;</li>
+<li>дедупликацию;</li>
+<li>восстановление после разрыва соединения;</li>
+<li>упорядочивание событий в рамках доступной причинной последовательности;</li>
+<li>обнаружение пропусков;</li>
+<li>повторное получение событий.</li>
+</ul>
+<p>Повторная доставка одного события не должна приводить к повторному применению управляющей команды или повторному созданию Alert.</p>
+<hr>
+<h1 id="5-наблюдаемость-исполнения"><a class="anchor" href="#5-наблюдаемость-исполнения" aria-label="Section link">#</a>5. Наблюдаемость исполнения</h1><h2 id="51-общая-модель"><a class="anchor" href="#51-общая-модель" aria-label="Section link">#</a>5.1. Общая модель</h2><p>ECP должен обеспечивать несколько уровней наблюдаемости.</p>
+<h3 id="уровень-1-agent-activity"><a class="anchor" href="#уровень-1-agent-activity" aria-label="Section link">#</a>Уровень 1. Agent Activity</h3><p>Показывает, чем занят агент:</p>
+<ul>
+<li>текущая цель;</li>
+<li>этап выполнения;</li>
+<li>текущая задача;</li>
+<li>последнее зафиксированное решение;</li>
+<li>планируемая операция;</li>
+<li>ожидание результата;</li>
+<li>ожидание пользователя;</li>
+<li>текущее состояние.</li>
+</ul>
+<p>Не требуется раскрывать внутренние цепочки рассуждений модели. Необходимо показывать краткое объяснение намерений и действий на основании событий Agent Runtime.</p>
+<h3 id="уровень-2-operations"><a class="anchor" href="#уровень-2-operations" aria-label="Section link">#</a>Уровень 2. Operations</h3><p>Показывает фактические операции:</p>
+<ul>
+<li>команды;</li>
+<li>файловые операции;</li>
+<li>Git;</li>
+<li>HTTP;</li>
+<li>Docker;</li>
+<li>SQL и другие интеграции;</li>
+<li>управление процессами;</li>
+<li>сетевые операции.</li>
+</ul>
+<p>Для каждой операции отображать:</p>
+<ul>
+<li>команду или описание;</li>
+<li>Target;</li>
+<li>Workspace;</li>
+<li>Run;</li>
+<li>Mandate;</li>
+<li>время начала;</li>
+<li>продолжительность;</li>
+<li>статус;</li>
+<li>вывод;</li>
+<li>результат;</li>
+<li>управляющие действия.</li>
+</ul>
+<h3 id="уровень-3-changes"><a class="anchor" href="#уровень-3-changes" aria-label="Section link">#</a>Уровень 3. Changes</h3><p>Показывает последствия работы агента:</p>
+<ul>
+<li>изменённые файлы;</li>
+<li>созданные файлы;</li>
+<li>удалённые файлы;</li>
+<li>Git diff;</li>
+<li>новые артефакты;</li>
+<li>изменения конфигурации;</li>
+<li>изменения сервисов, если они наблюдаемы;</li>
+<li>другие доступные адаптеру изменения.</li>
+</ul>
+<h3 id="уровень-4-processes"><a class="anchor" href="#уровень-4-processes" aria-label="Section link">#</a>Уровень 4. Processes</h3><p>Показывает известные системе процессы:</p>
+<ul>
+<li>PID или идентификатор процесса;</li>
+<li>команда запуска;</li>
+<li>родительский процесс, если доступен;</li>
+<li>инициировавшая Operation;</li>
+<li>Run;</li>
+<li>время запуска;</li>
+<li>состояние;</li>
+<li>способ завершения.</li>
+</ul>
+<p>Необходимо различать процессы, запущенные через Dispatcher, и процессы, обнаруженные дополнительным наблюдением.</p>
+<h3 id="уровень-5-network"><a class="anchor" href="#уровень-5-network" aria-label="Section link">#</a>Уровень 5. Network</h3><p>Показывает наблюдаемые сетевые действия:</p>
+<ul>
+<li>адрес назначения;</li>
+<li>домен;</li>
+<li>порт;</li>
+<li>инициатор;</li>
+<li>операция;</li>
+<li>разрешение или отказ;</li>
+<li>связанный Mandate;</li>
+<li>время;</li>
+<li>источник информации.</li>
+</ul>
+<p>Если адаптер не предоставляет сетевую телеметрию, соответствующий раздел должен явно показывать ограничение наблюдаемости.</p>
+<h3 id="уровень-6-risks"><a class="anchor" href="#уровень-6-risks" aria-label="Section link">#</a>Уровень 6. Risks</h3><p>Показывает события, требующие внимания:</p>
+<ul>
+<li>попытка выхода за полномочия;</li>
+<li>попытка доступа к запрещённому ресурсу;</li>
+<li>запрос дополнительных полномочий;</li>
+<li>потенциально разрушительная операция;</li>
+<li>необычная активность;</li>
+<li>отклонение от заявленного назначения;</li>
+<li>подозрительная последовательность операций;</li>
+<li>потеря наблюдаемости;</li>
+<li>потеря связи.</li>
+</ul>
+<h2 id="52-intent-map"><a class="anchor" href="#52-intent-map" aria-label="Section link">#</a>5.2. Intent Map</h2><p>Предусмотреть представление заявленного намерения агента и фактических действий.</p>
+<p>Intent Map должна показывать:</p>
+<ul>
+<li>цель Run;</li>
+<li>текущий этап;</li>
+<li>заявленные действия;</li>
+<li>фактически выполненные действия;</li>
+<li>отклонения;</li>
+<li>незавершённые операции;</li>
+<li>обнаруженные риски.</li>
+</ul>
+<p>Это не должен быть механизм обязательного раскрытия внутреннего chain-of-thought. Используются структурированные планы, summaries и события исполнения.</p>
+<h2 id="53-operation-details"><a class="anchor" href="#53-operation-details" aria-label="Section link">#</a>5.3. Operation Details</h2><p>Для каждой Operation должна существовать подробная карточка.</p>
+<p>Содержимое:</p>
+<ul>
+<li>описание;</li>
+<li>команда или параметры;</li>
+<li>инициатор;</li>
+<li>Run;</li>
+<li>Target;</li>
+<li>Workspace;</li>
+<li>Mandate;</li>
+<li>Session;</li>
+<li>временная шкала;</li>
+<li>вывод;</li>
+<li>результат;</li>
+<li>изменения;</li>
+<li>ошибки;</li>
+<li>решение Policy Engine;</li>
+<li>применённые ограничения;</li>
+<li>доступные способы вмешательства.</li>
+</ul>
+<h2 id="54-changes-view"><a class="anchor" href="#54-changes-view" aria-label="Section link">#</a>5.4. Changes View</h2><p>Предусмотреть отдельное представление изменений.</p>
+<p>Требования:</p>
+<ul>
+<li>список файлов;</li>
+<li>группировка по Workspace;</li>
+<li>просмотр diff;</li>
+<li>фильтрация по Run;</li>
+<li>фильтрация по времени;</li>
+<li>просмотр авторства изменений;</li>
+<li>связь с Operation;</li>
+<li>связь с Mandate;</li>
+<li>возможность открыть файл или артефакт;</li>
+<li>отображение изменений, обнаруженных не через Dispatcher, с соответствующей маркировкой.</li>
+</ul>
+<p>Необходимо различать изменения, выполненные агентом, и изменения, которые просто обнаружены во время его работы.</p>
+<p>Нельзя автоматически приписывать агенту изменение только потому, что оно появилось в тот же период.</p>
+<h2 id="55-terminal-view"><a class="anchor" href="#55-terminal-view" aria-label="Section link">#</a>5.5. Terminal View</h2><p>Для длительных команд необходимо показывать потоковый вывод.</p>
+<p>Функции:</p>
+<ul>
+<li>stdout;</li>
+<li>stderr;</li>
+<li>временные метки;</li>
+<li>поиск;</li>
+<li>прокрутка;</li>
+<li>копирование;</li>
+<li>пауза отображения;</li>
+<li>переход к последним строкам;</li>
+<li>завершение операции;</li>
+<li>просмотр exit code.</li>
+</ul>
+<p>Потоковый вывод должен быть доступен в Live View без необходимости открывать Conversation.</p>
+<p>Чувствительные данные должны редактироваться до отображения и сохранения в соответствии с политикой безопасности.</p>
+<hr>
+<h1 id="6-intervention-management"><a class="anchor" href="#6-intervention-management" aria-label="Section link">#</a>6. Intervention Management</h1><h2 id="61-назначение"><a class="anchor" href="#61-назначение" aria-label="Section link">#</a>6.1. Назначение</h2><p>Intervention Management — механизм адресного вмешательства человека или автоматизированной политики в ход исполнения.</p>
+<p>Intervention должен иметь явную область действия.</p>
+<h2 id="62-уровни-адресации"><a class="anchor" href="#62-уровни-адресации" aria-label="Section link">#</a>6.2. Уровни адресации</h2><p>Поддержать следующие уровни:</p>
+<table>
+<thead>
+<tr>
+<th>Уровень</th>
+<th>Объект</th>
+<th>Семантика</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Operation</td>
+<td>Операция</td>
+<td>Остановить или ограничить конкретную операцию</td>
+</tr>
+<tr>
+<td>Session</td>
+<td>Сессия</td>
+<td>Закрыть канал исполнения</td>
+</tr>
+<tr>
+<td>Mandate</td>
+<td>Полномочия</td>
+<td>Приостановить, ограничить или отозвать полномочия</td>
+</tr>
+<tr>
+<td>Run</td>
+<td>Исполнение</td>
+<td>Приостановить, остановить или скорректировать конкретную задачу</td>
+</tr>
+<tr>
+<td>Execution Target</td>
+<td>Среда</td>
+<td>Заблокировать новые исполнения и остановить доступные операции на среде</td>
+</tr>
+</tbody></table>
+<p>Для каждого вмешательства обязательно фиксировать фактический scope.</p>
+<h2 id="63-типы-intervention"><a class="anchor" href="#63-типы-intervention" aria-label="Section link">#</a>6.3. Типы Intervention</h2><h3 id="инструктивные"><a class="anchor" href="#инструктивные" aria-label="Section link">#</a>Инструктивные</h3><ul>
+<li><code>instruction</code> — передать адресное замечание агенту;</li>
+<li><code>clarification</code> — уточнить требования;</li>
+<li><code>replan</code> — запросить пересмотр плана;</li>
+<li><code>request_explanation</code> — запросить объяснение текущего действия.</li>
+</ul>
+<h3 id="управляющие"><a class="anchor" href="#управляющие" aria-label="Section link">#</a>Управляющие</h3><ul>
+<li><code>pause_run</code>;</li>
+<li><code>resume_run</code>;</li>
+<li><code>stop_operation</code>;</li>
+<li><code>stop_run</code>;</li>
+<li><code>close_session</code>;</li>
+<li><code>suspend_mandate</code>;</li>
+<li><code>resume_mandate</code>;</li>
+<li><code>restrict_mandate</code>;</li>
+<li><code>revoke_mandate</code>;</li>
+<li><code>emergency_stop_target</code>.</li>
+</ul>
+<h3 id="смешанные"><a class="anchor" href="#смешанные" aria-label="Section link">#</a>Смешанные</h3><p>Допускается создание вмешательства, которое одновременно применяет техническое ограничение и передаёт агенту инструкцию.</p>
+<p>Например: запретить запись в каталог <code>deployment</code> и сообщить агенту о необходимости изменить план.</p>
+<h2 id="64-структура-intervention"><a class="anchor" href="#64-структура-intervention" aria-label="Section link">#</a>6.4. Структура Intervention</h2><pre><code class="language-json">{
+  &quot;id&quot;: &quot;intervention_123&quot;,
+  &quot;type&quot;: &quot;instruction&quot;,
+  &quot;scope&quot;: {
+    &quot;type&quot;: &quot;run&quot;,
+    &quot;run_id&quot;: &quot;run_456&quot;
+  },
+  &quot;target_id&quot;: &quot;target_789&quot;,
+  &quot;operation_id&quot;: null,
+  &quot;mandate_id&quot;: &quot;mandate_111&quot;,
+  &quot;created_by&quot;: &quot;user_123&quot;,
+  &quot;reason&quot;: &quot;Ограничение области изменений&quot;,
+  &quot;content&quot;: &quot;Не изменяй deployment. Продолжай работу только в исходном модуле.&quot;,
+  &quot;constraints&quot;: {},
+  &quot;created_at&quot;: &quot;2026-12-16T10:30:00Z&quot;,
+  &quot;status&quot;: &quot;created&quot;
+}
+</code></pre>
+<h2 id="65-жизненный-цикл-intervention"><a class="anchor" href="#65-жизненный-цикл-intervention" aria-label="Section link">#</a>6.5. Жизненный цикл Intervention</h2><p>Состояния:</p>
+<ul>
+<li>Created;</li>
+<li>Validating;</li>
+<li>Accepted;</li>
+<li>Executing;</li>
+<li>Delivered;</li>
+<li>Acknowledged;</li>
+<li>Applied;</li>
+<li>Failed;</li>
+<li>Expired;</li>
+<li>Cancelled.</li>
+</ul>
+<p>Для управляющих команд, не требующих участия агента, состояния Delivered и Acknowledged могут отсутствовать.</p>
+<p>Необходимо различать:</p>
+<ul>
+<li>команда принята системой;</li>
+<li>команда передана адаптеру;</li>
+<li>команда фактически применена;</li>
+<li>результат подтверждён источником;</li>
+<li>результат не удалось подтвердить.</li>
+</ul>
+<h2 id="66-адресная-доставка-инструкций"><a class="anchor" href="#66-адресная-доставка-инструкций" aria-label="Section link">#</a>6.6. Адресная доставка инструкций</h2><p>Инструкции должны доставляться исключительно в контекст указанного Run.</p>
+<p>Не допускается автоматическое распространение Intervention:</p>
+<ul>
+<li>на другие Run того же пользователя;</li>
+<li>на Run того же Conversation;</li>
+<li>на другие Run того же проекта;</li>
+<li>на другие Run того же Execution Target.</li>
+</ul>
+<p>Распространение на несколько объектов допустимо только при явно выбранном пользователем scope.</p>
+<h2 id="67-подтверждение-получения-и-применения"><a class="anchor" href="#67-подтверждение-получения-и-применения" aria-label="Section link">#</a>6.7. Подтверждение получения и применения</h2><p>Для инструктивных вмешательств агент должен:</p>
+<ol>
+<li>Получить инструкцию.</li>
+<li>Подтвердить её получение.</li>
+<li>Кратко объяснить, как понял требование.</li>
+<li>Указать, какие изменения в плане собирается выполнить.</li>
+<li>Продолжить работу с учётом указания либо запросить уточнение.</li>
+</ol>
+<p>Для критических ограничений одного подтверждения недостаточно. Система должна проверить, что техническое ограничение действительно применено.</p>
+<h2 id="68-немедленные-ограничения"><a class="anchor" href="#68-немедленные-ограничения" aria-label="Section link">#</a>6.8. Немедленные ограничения</h2><p>Если пользователь сообщает, например, «не запускай миграции на этой базе», система должна предложить применить соответствующее техническое ограничение.</p>
+<p>После подтверждения:</p>
+<ul>
+<li>Policy Engine получает новое ограничение;</li>
+<li>Dispatcher блокирует запрещённые операции;</li>
+<li>активные связанные операции анализируются на предмет необходимости остановки;</li>
+<li>агент получает адресную инструкцию;</li>
+<li>создаются Evidence и события вмешательства.</li>
+</ul>
+<p>Нельзя считать текстовую инструкцию эквивалентом технического запрета.</p>
+<hr>
+<h1 id="7-runtime-control"><a class="anchor" href="#7-runtime-control" aria-label="Section link">#</a>7. Runtime Control</h1><h2 id="71-pause-run"><a class="anchor" href="#71-pause-run" aria-label="Section link">#</a>7.1. Pause Run</h2><p>Pause Run — приостановка исполнения конкретной задачи.</p>
+<p>Ожидаемое поведение:</p>
+<ul>
+<li>запрет запуска новых операций;</li>
+<li>остановка или приостановка текущих операций, если поддерживается;</li>
+<li>сохранение контекста Run;</li>
+<li>сохранение незавершённых операций;</li>
+<li>уведомление Agent Runtime;</li>
+<li>фиксация причины;</li>
+<li>перевод Run в Paused.</li>
+</ul>
+<p>Если текущая операция не поддерживает безопасную приостановку, система должна показать её фактическое состояние.</p>
+<p>Нельзя показывать Run как полностью остановленный, если дочерний или удалённый процесс продолжает работу.</p>
+<h2 id="72-resume-run"><a class="anchor" href="#72-resume-run" aria-label="Section link">#</a>7.2. Resume Run</h2><p>Возобновление Run должно:</p>
+<ul>
+<li>проверить актуальность Mandate;</li>
+<li>проверить доступность Target;</li>
+<li>проверить состояние Session;</li>
+<li>восстановить контекст;</li>
+<li>убедиться, что ограничения не были отозваны;</li>
+<li>разрешить дальнейшие операции.</li>
+</ul>
+<p>Если полномочия истекли, Run должен запросить новый Mandate.</p>
+<h2 id="73-stop-operation"><a class="anchor" href="#73-stop-operation" aria-label="Section link">#</a>7.3. Stop Operation</h2><p>Остановка конкретной Operation.</p>
+<p>Dispatcher должен:</p>
+<ol>
+<li>запретить повторный запуск этой Operation;</li>
+<li>передать запрос отмены адаптеру;</li>
+<li>выполнить доступный механизм завершения;</li>
+<li>получить подтверждение результата;</li>
+<li>зафиксировать состояние.</li>
+</ol>
+<p>Необходимо поддержать различие между:</p>
+<ul>
+<li>Cancel requested;</li>
+<li>Termination requested;</li>
+<li>Terminated;</li>
+<li>Cancellation failed;</li>
+<li>Completion raced with cancellation.</li>
+</ul>
+<p>Если операция уже завершилась, отмена не должна отображаться как успешная.</p>
+<h2 id="74-stop-run"><a class="anchor" href="#74-stop-run" aria-label="Section link">#</a>7.4. Stop Run</h2><p>Stop Run прекращает конкретное исполнение.</p>
+<p>Требования:</p>
+<ul>
+<li>запрет новых операций;</li>
+<li>отмена активных операций, насколько возможно;</li>
+<li>завершение принадлежащих Run Session, если это предусмотрено политикой;</li>
+<li>сохранение Evidence;</li>
+<li>фиксация незавершённых процессов;</li>
+<li>финализация Run.</li>
+</ul>
+<h2 id="75-suspend-mandate"><a class="anchor" href="#75-suspend-mandate" aria-label="Section link">#</a>7.5. Suspend Mandate</h2><p>Временная блокировка полномочий.</p>
+<p>После Suspend:</p>
+<ul>
+<li>новые операции не разрешаются;</li>
+<li>существующие операции обрабатываются согласно политике;</li>
+<li>Session могут сохраняться или закрываться;</li>
+<li>Run может оставаться активным в состоянии ожидания.</li>
+</ul>
+<h2 id="76-restrict-mandate"><a class="anchor" href="#76-restrict-mandate" aria-label="Section link">#</a>7.6. Restrict Mandate</h2><p>Сужение полномочий без полного отзыва.</p>
+<p>Примеры:</p>
+<ul>
+<li>запретить запись;</li>
+<li>разрешить только чтение;</li>
+<li>запретить определённые каталоги;</li>
+<li>запретить сетевые операции;</li>
+<li>запретить отдельные команды;</li>
+<li>ограничить набор ресурсов.</li>
+</ul>
+<p>Изменения применяются к будущим операциям. Уже выполняющиеся операции необходимо отдельно оценивать на соответствие новым ограничениям.</p>
+<h2 id="77-revoke-mandate"><a class="anchor" href="#77-revoke-mandate" aria-label="Section link">#</a>7.7. Revoke Mandate</h2><p>Окончательный отзыв полномочий.</p>
+<p>Требования:</p>
+<ul>
+<li>запрет новых операций;</li>
+<li>блокировка действующих handles;</li>
+<li>прекращение связанных Session;</li>
+<li>попытка остановить связанные операции;</li>
+<li>фиксация результата;</li>
+<li>уведомление Run.</li>
+</ul>
+<h2 id="78-emergency-stop-target"><a class="anchor" href="#78-emergency-stop-target" aria-label="Section link">#</a>7.8. Emergency Stop Target</h2><p>Экстренное вмешательство на уровне среды.</p>
+<p>Назначение: быстро прекратить использование определённого Execution Target через Temporality.</p>
+<p>Поведение:</p>
+<ul>
+<li>запретить новые операции на Target;</li>
+<li>заблокировать создание новых Session;</li>
+<li>приостановить или отменить активные операции, согласно политике;</li>
+<li>закрыть активные Session, если это возможно;</li>
+<li>уведомить владельца;</li>
+<li>зафиксировать все затронутые Run;</li>
+<li>создать критическое событие.</li>
+</ul>
+<p>Emergency Stop не должен автоматически отключать всю машину или останавливать посторонние процессы ОС.</p>
+<h2 id="79-составное-управление"><a class="anchor" href="#79-составное-управление" aria-label="Section link">#</a>7.9. Составное управление</h2><p>Допускается выполнение нескольких команд в рамках одного Intervention.</p>
+<p>Например:</p>
+<ul>
+<li>приостановить все Run на Target;</li>
+<li>запретить новые Session;</li>
+<li>отозвать конкретный Mandate;</li>
+<li>закрыть связанные Session.</li>
+</ul>
+<p>Операция должна показывать список затронутых объектов и результаты каждого действия.</p>
+<hr>
+<h1 id="8-execution-control-room"><a class="anchor" href="#8-execution-control-room" aria-label="Section link">#</a>8. Execution Control Room</h1><h2 id="81-назначение"><a class="anchor" href="#81-назначение" aria-label="Section link">#</a>8.1. Назначение</h2><p>Control Room — главный оперативный экран пользователя.</p>
+<p>Он показывает все активные и требующие внимания исполнения независимо от Conversation.</p>
+<p>Основной вопрос интерфейса:</p>
+<p><strong>«Что сейчас делают мои агенты и где мне нужно вмешаться?»</strong></p>
+<h2 id="82-список-исполнений"><a class="anchor" href="#82-список-исполнений" aria-label="Section link">#</a>8.2. Список исполнений</h2><p>Каждый элемент должен показывать:</p>
+<ul>
+<li>название задачи;</li>
+<li>Run;</li>
+<li>агент;</li>
+<li>текущий этап;</li>
+<li>Target;</li>
+<li>Workspace;</li>
+<li>состояние;</li>
+<li>последнюю активность;</li>
+<li>текущую Operation;</li>
+<li>время выполнения;</li>
+<li>предупреждения;</li>
+<li>необходимость участия человека.</li>
+</ul>
+<h2 id="83-группировка"><a class="anchor" href="#83-группировка" aria-label="Section link">#</a>8.3. Группировка</h2><p>Поддержать группировку:</p>
+<ul>
+<li>по Run;</li>
+<li>по Execution Target;</li>
+<li>по проекту;</li>
+<li>по Workspace;</li>
+<li>по статусу;</li>
+<li>по уровню внимания.</li>
+</ul>
+<p>Основной режим — список активных Run с возможностью переключиться на группировку по Target.</p>
+<h2 id="84-сортировка"><a class="anchor" href="#84-сортировка" aria-label="Section link">#</a>8.4. Сортировка</h2><p>Предусмотреть сортировку:</p>
+<ul>
+<li>требует немедленного внимания;</li>
+<li>есть предупреждения;</li>
+<li>ожидает пользователя;</li>
+<li>выполняется;</li>
+<li>простаивает;</li>
+<li>недавно завершено.</li>
+</ul>
+<p>Не следует сортировать только по времени создания.</p>
+<h2 id="85-быстрые-действия"><a class="anchor" href="#85-быстрые-действия" aria-label="Section link">#</a>8.5. Быстрые действия</h2><p>Для каждого Run:</p>
+<ul>
+<li>Open Live View;</li>
+<li>Pause;</li>
+<li>Resume;</li>
+<li>Stop;</li>
+<li>Send Instruction;</li>
+<li>Open Conversation.</li>
+</ul>
+<p>Для каждого Target:</p>
+<ul>
+<li>Open Target Monitor;</li>
+<li>Pause all executions;</li>
+<li>Emergency Stop;</li>
+<li>Open active Mandates.</li>
+</ul>
+<p>Все действия должны учитывать права пользователя.</p>
+<h2 id="86-показатель-внимания"><a class="anchor" href="#86-показатель-внимания" aria-label="Section link">#</a>8.6. Показатель внимания</h2><p>Каждый Run должен иметь состояние внимания:</p>
+<ul>
+<li>Normal;</li>
+<li>Attention;</li>
+<li>Critical;</li>
+<li>Unknown.</li>
+</ul>
+<p>Unknown используется, если система потеряла возможность достоверно наблюдать исполнение.</p>
+<p>Нельзя автоматически считать отсутствие событий признаком нормальной работы.</p>
+<hr>
+<h1 id="9-target-monitor"><a class="anchor" href="#9-target-monitor" aria-label="Section link">#</a>9. Target Monitor</h1><h2 id="91-назначение"><a class="anchor" href="#91-назначение" aria-label="Section link">#</a>9.1. Назначение</h2><p>Target Monitor — представление всех операций и Run, использующих определённую среду исполнения.</p>
+<p>Это обязательный интерфейс для работы с пользовательскими машинами и опасными стендами.</p>
+<h2 id="92-содержимое"><a class="anchor" href="#92-содержимое" aria-label="Section link">#</a>9.2. Содержимое</h2><p>Показывать:</p>
+<ul>
+<li>имя Target;</li>
+<li>тип;</li>
+<li>владельца;</li>
+<li>состояние;</li>
+<li>адаптер;</li>
+<li>возможности;</li>
+<li>доступность наблюдения;</li>
+<li>активные Run;</li>
+<li>активные Session;</li>
+<li>активные Mandate;</li>
+<li>текущие Operation;</li>
+<li>изменения;</li>
+<li>процессы;</li>
+<li>сетевые события;</li>
+<li>предупреждения.</li>
+</ul>
+<h2 id="93-активные-run"><a class="anchor" href="#93-активные-run" aria-label="Section link">#</a>9.3. Активные Run</h2><p>Список всех Run, использующих Target.</p>
+<p>Для каждого:</p>
+<ul>
+<li>инициатор;</li>
+<li>задача;</li>
+<li>Workspace;</li>
+<li>Mandate;</li>
+<li>Session;</li>
+<li>текущая Operation;</li>
+<li>состояние;</li>
+<li>доступные вмешательства.</li>
+</ul>
+<h2 id="94-активность-среды"><a class="anchor" href="#94-активность-среды" aria-label="Section link">#</a>9.4. Активность среды</h2><p>Показывать совокупную активность:</p>
+<ul>
+<li>операции всех Run;</li>
+<li>изменения файлов;</li>
+<li>процессы, известные адаптеру;</li>
+<li>сетевые подключения, если наблюдаемы;</li>
+<li>создание туннелей;</li>
+<li>изменения конфигураций;</li>
+<li>ошибки.</li>
+</ul>
+<p>При этом события должны сохранять привязку к конкретному Run, когда она достоверно известна.</p>
+<h2 id="95-экстренное-управление"><a class="anchor" href="#95-экстренное-управление" aria-label="Section link">#</a>9.5. Экстренное управление</h2><p>Предусмотреть кнопку Emergency Stop.</p>
+<p>Перед подтверждением показывать:</p>
+<ul>
+<li>Target;</li>
+<li>число затрагиваемых Run;</li>
+<li>список активных Session;</li>
+<li>число активных Operation;</li>
+<li>последствия;</li>
+<li>ограничения возможностей остановки.</li>
+</ul>
+<p>После выполнения показывать результат по каждому затронутому объекту.</p>
+<hr>
+<h1 id="10-live-execution-view"><a class="anchor" href="#10-live-execution-view" aria-label="Section link">#</a>10. Live Execution View</h1><h2 id="101-назначение"><a class="anchor" href="#101-назначение" aria-label="Section link">#</a>10.1. Назначение</h2><p>Live View — подробное рабочее место наблюдения и вмешательства в конкретный Run.</p>
+<p>Оно должно объединять активность агента, операции, вывод команд, изменения и управление.</p>
+<h2 id="102-основные-области"><a class="anchor" href="#102-основные-области" aria-label="Section link">#</a>10.2. Основные области</h2><h3 id="a-run-header"><a class="anchor" href="#a-run-header" aria-label="Section link">#</a>A. Run Header</h3><p>Показывать:</p>
+<ul>
+<li>название;</li>
+<li>статус;</li>
+<li>текущую цель;</li>
+<li>время выполнения;</li>
+<li>Target;</li>
+<li>Workspace;</li>
+<li>Mandate;</li>
+<li>Session;</li>
+<li>уровень внимания.</li>
+</ul>
+<h3 id="b-activity-timeline"><a class="anchor" href="#b-activity-timeline" aria-label="Section link">#</a>B. Activity Timeline</h3><p>Хронологическая лента событий:</p>
+<ul>
+<li>действия агента;</li>
+<li>операции;</li>
+<li>результаты;</li>
+<li>изменения;</li>
+<li>предупреждения;</li>
+<li>вмешательства;</li>
+<li>ответы агента.</li>
+</ul>
+<p>Лента должна поддерживать фильтры по типам событий.</p>
+<h3 id="c-current-operation"><a class="anchor" href="#c-current-operation" aria-label="Section link">#</a>C. Current Operation</h3><p>Показывать:</p>
+<ul>
+<li>текущую операцию;</li>
+<li>описание;</li>
+<li>команду;</li>
+<li>время;</li>
+<li>прогресс;</li>
+<li>статус;</li>
+<li>вывод;</li>
+<li>доступные действия.</li>
+</ul>
+<h3 id="d-terminal-output"><a class="anchor" href="#d-terminal-output" aria-label="Section link">#</a>D. Terminal Output</h3><p>Потоковый вывод stdout/stderr.</p>
+<h3 id="e-changes"><a class="anchor" href="#e-changes" aria-label="Section link">#</a>E. Changes</h3><p>Список изменённых файлов и diff.</p>
+<h3 id="f-processes"><a class="anchor" href="#f-processes" aria-label="Section link">#</a>F. Processes</h3><p>Доступные сведения о процессах.</p>
+<h3 id="g-network"><a class="anchor" href="#g-network" aria-label="Section link">#</a>G. Network</h3><p>Доступные сетевые события.</p>
+<h3 id="h-mandate"><a class="anchor" href="#h-mandate" aria-label="Section link">#</a>H. Mandate</h3><p>Текущие полномочия и ограничения.</p>
+<h3 id="i-intervention-panel"><a class="anchor" href="#i-intervention-panel" aria-label="Section link">#</a>I. Intervention Panel</h3><p>Панель оперативного вмешательства.</p>
+<h2 id="103-быстрое-вмешательство"><a class="anchor" href="#103-быстрое-вмешательство" aria-label="Section link">#</a>10.3. Быстрое вмешательство</h2><p>В Live View должны быть доступны:</p>
+<ul>
+<li>Stop Operation;</li>
+<li>Pause Run;</li>
+<li>Resume Run;</li>
+<li>Stop Run;</li>
+<li>Send Instruction;</li>
+<li>Restrict Mandate;</li>
+<li>Revoke Mandate.</li>
+</ul>
+<p>Действия, имеющие необратимые последствия, должны иметь соответствующее подтверждение.</p>
+<p>Для экстренной остановки допускается ускоренный сценарий подтверждения с учётом настроек пользователя и прав.</p>
+<h2 id="104-адресное-сообщение"><a class="anchor" href="#104-адресное-сообщение" aria-label="Section link">#</a>10.4. Адресное сообщение</h2><p>Поле инструкции должно всегда явно показывать, кому будет отправлено сообщение.</p>
+<p>Например:</p>
+<p>«Сообщение будет доставлено только в Run #123».</p>
+<p>Ввод инструкции должен создавать Intervention типа <code>instruction</code>, а не обычную реплику Conversation.</p>
+<p>Допускается переход из Live View в Conversation, но это не должно менять область адресации Intervention.</p>
+<hr>
+<h1 id="11-intervention-panel-и-ux-вмешательства"><a class="anchor" href="#11-intervention-panel-и-ux-вмешательства" aria-label="Section link">#</a>11. Intervention Panel и UX вмешательства</h1><h2 id="111-основной-интерфейс"><a class="anchor" href="#111-основной-интерфейс" aria-label="Section link">#</a>11.1. Основной интерфейс</h2><p>Панель должна предоставлять два режима:</p>
+<p><strong>Быстрые действия:</strong></p>
+<ul>
+<li>Pause;</li>
+<li>Stop;</li>
+<li>Revoke;</li>
+<li>Emergency Stop.</li>
+</ul>
+<p><strong>Инструкции агенту:</strong></p>
+<ul>
+<li>текстовое замечание;</li>
+<li>запрос объяснения;</li>
+<li>корректировка плана;</li>
+<li>запрет на определённые действия;</li>
+<li>запрос предварительного согласования.</li>
+</ul>
+<h2 id="112-режим-инструкции"><a class="anchor" href="#112-режим-инструкции" aria-label="Section link">#</a>11.2. Режим инструкции</h2><p>Пользователь вводит сообщение, например:</p>
+<p>«Не запускай миграции на этой базе. Используй отдельную тестовую базу и сначала покажи план».</p>
+<p>Перед отправкой система показывает:</p>
+<ul>
+<li>адресата;</li>
+<li>Run;</li>
+<li>текущую Operation;</li>
+<li>применяемые ограничения;</li>
+<li>необходимость подтверждения.</li>
+</ul>
+<h2 id="113-преобразование-инструкции-в-политику"><a class="anchor" href="#113-преобразование-инструкции-в-политику" aria-label="Section link">#</a>11.3. Преобразование инструкции в политику</h2><p>Система может предложить структурированные ограничения.</p>
+<p>Например:</p>
+<p>Исходная инструкция:</p>
+<p>«Не изменяй каталог deployment».</p>
+<p>Предлагаемое ограничение:</p>
+<pre><code class="language-json">{
+  &quot;operation&quot;: &quot;files.write&quot;,
+  &quot;scope&quot;: {
+    &quot;workspace&quot;: &quot;workspace_123&quot;,
+    &quot;paths&quot;: [&quot;/deployment/**&quot;]
+  },
+  &quot;effect&quot;: &quot;deny&quot;
+}
+</code></pre>
+<p>Пользователь должен подтвердить применение технического ограничения.</p>
+<p>Если невозможно однозначно преобразовать инструкцию, система должна оставить её текстовой инструкцией и явно сообщить, что техническая блокировка не установлена.</p>
+<h2 id="114-результат-вмешательства"><a class="anchor" href="#114-результат-вмешательства" aria-label="Section link">#</a>11.4. Результат вмешательства</h2><p>После отправки показывать:</p>
+<ul>
+<li>принято системой;</li>
+<li>ограничение применено;</li>
+<li>доставлено агенту;</li>
+<li>подтверждено агентом;</li>
+<li>план изменён;</li>
+<li>работа возобновлена;</li>
+<li>ошибка применения.</li>
+</ul>
+<p>Не объединять эти состояния в одно «Успешно».</p>
+<hr>
+<h1 id="12-alerts-и-интеллектуальное-обнаружение-отклонений"><a class="anchor" href="#12-alerts-и-интеллектуальное-обнаружение-отклонений" aria-label="Section link">#</a>12. Alerts и интеллектуальное обнаружение отклонений</h1><h2 id="121-назначение"><a class="anchor" href="#121-назначение" aria-label="Section link">#</a>12.1. Назначение</h2><p>Система должна выделять события, которые требуют внимания пользователя, не заставляя его читать всю ленту.</p>
+<h2 id="122-уровни-важности"><a class="anchor" href="#122-уровни-важности" aria-label="Section link">#</a>12.2. Уровни важности</h2><h3 id="critical"><a class="anchor" href="#critical" aria-label="Section link">#</a>Critical</h3><p>Требуется немедленное внимание.</p>
+<p>Примеры:</p>
+<ul>
+<li>попытка выполнить запрещённую операцию;</li>
+<li>попытка доступа к чувствительному ресурсу;</li>
+<li>обнаруженная опасная операция;</li>
+<li>попытка расширения полномочий;</li>
+<li>потеря контроля над важным Target;</li>
+<li>невозможность применить критическое ограничение.</li>
+</ul>
+<h3 id="attention"><a class="anchor" href="#attention" aria-label="Section link">#</a>Attention</h3><p>Желательно проверить.</p>
+<p>Примеры:</p>
+<ul>
+<li>неожиданное изменение файлов;</li>
+<li>необычная операция;</li>
+<li>новое сетевое направление;</li>
+<li>длительное отсутствие ожидаемого прогресса;</li>
+<li>существенное отклонение от заявленной цели;</li>
+<li>повторные ошибки;</li>
+<li>неожиданный рост потребления ресурсов.</li>
+</ul>
+<h3 id="informational"><a class="anchor" href="#informational" aria-label="Section link">#</a>Informational</h3><p>Информация для истории.</p>
+<p>Примеры:</p>
+<ul>
+<li>запуск тестов;</li>
+<li>завершение сборки;</li>
+<li>создание артефакта;</li>
+<li>успешное завершение этапа;</li>
+<li>получение результата.</li>
+</ul>
+<h2 id="123-источники-alert"><a class="anchor" href="#123-источники-alert" aria-label="Section link">#</a>12.3. Источники Alert</h2><p>Alert могут создаваться:</p>
+<ol>
+<li>Детерминированными правилами.</li>
+<li>Policy Engine.</li>
+<li>Статическими анализаторами.</li>
+<li>Специализированными анализаторами операций.</li>
+<li>Supervisor.</li>
+<li>Адаптерами наблюдения.</li>
+</ol>
+<h2 id="124-достоверность"><a class="anchor" href="#124-достоверность" aria-label="Section link">#</a>12.4. Достоверность</h2><p>Каждый Alert должен показывать:</p>
+<ul>
+<li>основание;</li>
+<li>источник;</li>
+<li>подтверждающие события;</li>
+<li>степень достоверности;</li>
+<li>тип оценки;</li>
+<li>возможное влияние;</li>
+<li>рекомендуемое действие.</li>
+</ul>
+<p>Типы основания:</p>
+<ul>
+<li>Confirmed — непосредственно подтверждённое событие;</li>
+<li>Policy Violation — нарушение формального правила;</li>
+<li>Analyzer Finding — результат специализированного анализа;</li>
+<li>Model Assessment — аналитическая оценка модели;</li>
+<li>Unknown — недостаточно данных.</li>
+</ul>
+<p>Model Assessment не должен автоматически представляться как подтверждённое нарушение.</p>
+<h2 id="125-корреляция-событий"><a class="anchor" href="#125-корреляция-событий" aria-label="Section link">#</a>12.5. Корреляция событий</h2><p>Система должна уметь формировать Alert на основании последовательности событий.</p>
+<p>Например:</p>
+<ul>
+<li>агент читает конфигурацию;</li>
+<li>пытается получить доступ к секретному файлу;</li>
+<li>запускает сетевую операцию;</li>
+<li>пытается создать туннель.</li>
+</ul>
+<p>Отдельные действия могут быть допустимыми, но последовательность заслуживает дополнительной проверки.</p>
+<p>Корреляция должна учитывать Run, Target, Mandate, Operation и временные интервалы.</p>
+<h2 id="126-реакции-на-alert"><a class="anchor" href="#126-реакции-на-alert" aria-label="Section link">#</a>12.6. Реакции на Alert</h2><p>В зависимости от политики:</p>
+<ul>
+<li>только уведомить;</li>
+<li>запросить объяснение агента;</li>
+<li>приостановить Run;</li>
+<li>заблокировать конкретную операцию;</li>
+<li>потребовать подтверждение пользователя;</li>
+<li>приостановить Mandate.</li>
+</ul>
+<p>Автоматические реакции должны быть формализованы в Policy Engine.</p>
+<p>LLM Supervisor может рекомендовать реакцию, но не должен самостоятельно расширять полномочия или обходить обязательное подтверждение.</p>
+<hr>
+<h1 id="13-watch-и-уведомления"><a class="anchor" href="#13-watch-и-уведомления" aria-label="Section link">#</a>13. Watch и уведомления</h1><h2 id="131-watch"><a class="anchor" href="#131-watch" aria-label="Section link">#</a>13.1. Watch</h2><p>Пользователь должен иметь возможность подписываться на события.</p>
+<p>Виды Watch:</p>
+<ul>
+<li>Run Watch;</li>
+<li>Target Watch;</li>
+<li>Workspace Watch;</li>
+<li>Mandate Watch;</li>
+<li>Event Type Watch;</li>
+<li>Risk Watch.</li>
+</ul>
+<h2 id="132-настройки-watch"><a class="anchor" href="#132-настройки-watch" aria-label="Section link">#</a>13.2. Настройки Watch</h2><p>Для каждой подписки:</p>
+<ul>
+<li>область действия;</li>
+<li>типы событий;</li>
+<li>минимальный уровень важности;</li>
+<li>способ уведомления;</li>
+<li>срок действия;</li>
+<li>режим агрегации.</li>
+</ul>
+<h2 id="133-примеры"><a class="anchor" href="#133-примеры" aria-label="Section link">#</a>13.3. Примеры</h2><ul>
+<li>Следить за всеми изменениями на моей рабочей станции.</li>
+<li>Следить за операциями на staging.</li>
+<li>Уведомлять о каждом запросе расширения полномочий.</li>
+<li>Уведомлять о попытках доступа к запрещённым каталогам.</li>
+<li>Уведомлять, если агент более 15 минут не демонстрирует прогресс.</li>
+<li>Уведомлять о завершении всех активных Run определённого проекта.</li>
+</ul>
+<h2 id="134-каналы-уведомлений"><a class="anchor" href="#134-каналы-уведомлений" aria-label="Section link">#</a>13.4. Каналы уведомлений</h2><p>Использовать существующую систему уведомлений Temporality.</p>
+<p>Поддержать:</p>
+<ul>
+<li>внутренние уведомления;</li>
+<li>уведомления в Matrix;</li>
+<li>desktop notifications;</li>
+<li>другие существующие интеграции.</li>
+</ul>
+<p>Уведомление должно содержать ссылку непосредственно на Run, Target или Intervention.</p>
+<p>Не следует отправлять пользователю каждое информационное событие. Нужны агрегация, дедупликация и настраиваемые пороги.</p>
+<hr>
+<h1 id="14-состояния-и-модель-внимания"><a class="anchor" href="#14-состояния-и-модель-внимания" aria-label="Section link">#</a>14. Состояния и модель внимания</h1><h2 id="141-статусы-run"><a class="anchor" href="#141-статусы-run" aria-label="Section link">#</a>14.1. Статусы Run</h2><p>Необходимо сохранить существующую модель жизненного цикла Run, расширив её необходимыми состояниями или производными признаками.</p>
+<p>Рекомендуемые состояния:</p>
+<ul>
+<li>Created;</li>
+<li>Running;</li>
+<li>Waiting;</li>
+<li>Pausing;</li>
+<li>Paused;</li>
+<li>Stopping;</li>
+<li>Completed;</li>
+<li>Failed;</li>
+<li>Cancelled;</li>
+<li>Stalled.</li>
+</ul>
+<h2 id="142-состояния-operation"><a class="anchor" href="#142-состояния-operation" aria-label="Section link">#</a>14.2. Состояния Operation</h2><ul>
+<li>Requested;</li>
+<li>Authorized;</li>
+<li>Running;</li>
+<li>CancelRequested;</li>
+<li>Terminating;</li>
+<li>Completed;</li>
+<li>Failed;</li>
+<li>Cancelled;</li>
+<li>TimedOut;</li>
+<li>Unknown.</li>
+</ul>
+<p>Unknown используется, если система не может подтвердить состояние операции.</p>
+<h2 id="143-состояния-session"><a class="anchor" href="#143-состояния-session" aria-label="Section link">#</a>14.3. Состояния Session</h2><ul>
+<li>Created;</li>
+<li>Connecting;</li>
+<li>Connected;</li>
+<li>Degraded;</li>
+<li>Disconnecting;</li>
+<li>Disconnected;</li>
+<li>Failed;</li>
+<li>Revoked.</li>
+</ul>
+<h2 id="144-уровни-внимания"><a class="anchor" href="#144-уровни-внимания" aria-label="Section link">#</a>14.4. Уровни внимания</h2><p>Уровень внимания является отдельным атрибутом и не заменяет статус Run.</p>
+<table>
+<thead>
+<tr>
+<th>Уровень</th>
+<th>Значение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Normal</td>
+<td>Нет событий, требующих внимания</td>
+</tr>
+<tr>
+<td>Attention</td>
+<td>Есть события для проверки</td>
+</tr>
+<tr>
+<td>Critical</td>
+<td>Требуется немедленное вмешательство</td>
+</tr>
+<tr>
+<td>Unknown</td>
+<td>Недостаточно данных для достоверного наблюдения</td>
+</tr>
+</tbody></table>
+<p>Уровень внимания рассчитывается на основе активных Alert и состояния наблюдаемости.</p>
+<hr>
+<h1 id="15-api-и-сервисная-архитектура"><a class="anchor" href="#15-api-и-сервисная-архитектура" aria-label="Section link">#</a>15. API и сервисная архитектура</h1><h2 id="151-основные-компоненты"><a class="anchor" href="#151-основные-компоненты" aria-label="Section link">#</a>15.1. Основные компоненты</h2><h3 id="execution-event-service"><a class="anchor" href="#execution-event-service" aria-label="Section link">#</a>Execution Event Service</h3><p>Ответственность:</p>
+<ul>
+<li>приём событий;</li>
+<li>нормализация;</li>
+<li>корреляция;</li>
+<li>дедупликация;</li>
+<li>хранение;</li>
+<li>доставка подписчикам;</li>
+<li>восстановление потока.</li>
+</ul>
+<h3 id="execution-control-service"><a class="anchor" href="#execution-control-service" aria-label="Section link">#</a>Execution Control Service</h3><p>Ответственность:</p>
+<ul>
+<li>обработка команд управления;</li>
+<li>проверка прав;</li>
+<li>управление Run;</li>
+<li>управление Operation;</li>
+<li>взаимодействие с Dispatcher;</li>
+<li>управление Session;</li>
+<li>фиксация результата.</li>
+</ul>
+<h3 id="intervention-service"><a class="anchor" href="#intervention-service" aria-label="Section link">#</a>Intervention Service</h3><p>Ответственность:</p>
+<ul>
+<li>создание Intervention;</li>
+<li>адресация;</li>
+<li>доставка инструкций;</li>
+<li>применение ограничений;</li>
+<li>получение подтверждений;</li>
+<li>управление жизненным циклом вмешательств.</li>
+</ul>
+<h3 id="observability-service"><a class="anchor" href="#observability-service" aria-label="Section link">#</a>Observability Service</h3><p>Ответственность:</p>
+<ul>
+<li>агрегирование состояния;</li>
+<li>построение проекций Run и Target;</li>
+<li>получение данных адаптеров;</li>
+<li>предоставление данных Live View;</li>
+<li>управление уровнем внимания.</li>
+</ul>
+<h3 id="alert-engine"><a class="anchor" href="#alert-engine" aria-label="Section link">#</a>Alert Engine</h3><p>Ответственность:</p>
+<ul>
+<li>обработка правил;</li>
+<li>корреляция событий;</li>
+<li>формирование Alert;</li>
+<li>управление жизненным циклом Alert;</li>
+<li>передача уведомлений.</li>
+</ul>
+<h3 id="watch-service"><a class="anchor" href="#watch-service" aria-label="Section link">#</a>Watch Service</h3><p>Ответственность:</p>
+<ul>
+<li>подписки;</li>
+<li>фильтрация;</li>
+<li>агрегация;</li>
+<li>доставка уведомлений.</li>
+</ul>
+<h3 id="evidence-integration"><a class="anchor" href="#evidence-integration" aria-label="Section link">#</a>Evidence Integration</h3><p>Ответственность:</p>
+<ul>
+<li>связь событий с Evidence Timeline;</li>
+<li>сохранение истории вмешательств;</li>
+<li>формирование Evidence Package.</li>
+</ul>
+<h2 id="152-взаимодействие-компонентов"><a class="anchor" href="#152-взаимодействие-компонентов" aria-label="Section link">#</a>15.2. Взаимодействие компонентов</h2><pre><code class="language-text">                   Agent Runtime
+                        |
+                        v
+              Unified Execution Dispatcher
+                        |
+                        v
+                  Adapter Manager
+                        |
+                        v
+                 Execution Targets
+                        |
+                        v
+                Execution Event Stream
+                        |
+          +-------------+-------------+
+          |             |             |
+          v             v             v
+   Observability    Alert Engine   Evidence
+     Service            |         Integration
+          |              |
+          |              v
+          |          Watch Service
+          |              |
+          v              v
+     Control Room   Notifications
+          |
+          v
+    Intervention UI
+          |
+          v
+    Intervention Service
+          |
+          v
+    Execution Control Service
+          |
+          +-------&gt; Dispatcher
+          |
+          +-------&gt; Session Manager
+          |
+          +-------&gt; Mandate Service
+          |
+          +-------&gt; Agent Runtime
+</code></pre>
+<h2 id="153-api-управления"><a class="anchor" href="#153-api-управления" aria-label="Section link">#</a>15.3. API управления</h2><p>Предлагаемый логический API:</p>
+<h3 id="получение-состояния"><a class="anchor" href="#получение-состояния" aria-label="Section link">#</a>Получение состояния</h3><ul>
+<li><code>GET /execution/runs</code>;</li>
+<li><code>GET /execution/runs/{run_id}</code>;</li>
+<li><code>GET /execution/targets</code>;</li>
+<li><code>GET /execution/targets/{target_id}</code>;</li>
+<li><code>GET /execution/operations/{operation_id}</code>;</li>
+<li><code>GET /execution/sessions/{session_id}</code>;</li>
+<li><code>GET /execution/mandates/{mandate_id}</code>.</li>
+</ul>
+<h3 id="получение-событий"><a class="anchor" href="#получение-событий" aria-label="Section link">#</a>Получение событий</h3><ul>
+<li><code>GET /execution/events</code>;</li>
+<li><code>GET /execution/runs/{run_id}/events</code>;</li>
+<li><code>GET /execution/targets/{target_id}/events</code>;</li>
+<li><code>GET /execution/operations/{operation_id}/events</code>.</li>
+</ul>
+<h3 id="управление-run"><a class="anchor" href="#управление-run" aria-label="Section link">#</a>Управление Run</h3><ul>
+<li><code>POST /execution/runs/{run_id}/pause</code>;</li>
+<li><code>POST /execution/runs/{run_id}/resume</code>;</li>
+<li><code>POST /execution/runs/{run_id}/stop</code>.</li>
+</ul>
+<h3 id="управление-operation"><a class="anchor" href="#управление-operation" aria-label="Section link">#</a>Управление Operation</h3><ul>
+<li><code>POST /execution/operations/{operation_id}/cancel</code>.</li>
+</ul>
+<h3 id="управление-target"><a class="anchor" href="#управление-target" aria-label="Section link">#</a>Управление Target</h3><ul>
+<li><code>POST /execution/targets/{target_id}/pause</code>;</li>
+<li><code>POST /execution/targets/{target_id}/emergency-stop</code>.</li>
+</ul>
+<h3 id="управление-mandate"><a class="anchor" href="#управление-mandate" aria-label="Section link">#</a>Управление Mandate</h3><ul>
+<li><code>POST /execution/mandates/{mandate_id}/suspend</code>;</li>
+<li><code>POST /execution/mandates/{mandate_id}/resume</code>;</li>
+<li><code>POST /execution/mandates/{mandate_id}/restrict</code>;</li>
+<li><code>POST /execution/mandates/{mandate_id}/revoke</code>.</li>
+</ul>
+<h3 id="intervention"><a class="anchor" href="#intervention" aria-label="Section link">#</a>Intervention</h3><ul>
+<li><code>POST /execution/interventions</code>;</li>
+<li><code>GET /execution/interventions/{intervention_id}</code>;</li>
+<li><code>POST /execution/interventions/{intervention_id}/cancel</code>.</li>
+</ul>
+<h3 id="watch"><a class="anchor" href="#watch" aria-label="Section link">#</a>Watch</h3><ul>
+<li><code>POST /execution/watches</code>;</li>
+<li><code>GET /execution/watches</code>;</li>
+<li><code>DELETE /execution/watches/{watch_id}</code>.</li>
+</ul>
+<p>Это логическая спецификация. Реальные маршруты должны быть согласованы с существующим API Temporality, его системой авторизации и моделью команд.</p>
+<h2 id="154-потоковые-интерфейсы"><a class="anchor" href="#154-потоковые-интерфейсы" aria-label="Section link">#</a>15.4. Потоковые интерфейсы</h2><p>Для Live View предусмотреть потоковую доставку:</p>
+<ul>
+<li>новых событий;</li>
+<li>изменений состояния Run;</li>
+<li>вывода операций;</li>
+<li>обновлений прогресса;</li>
+<li>изменений файлов;</li>
+<li>Alert;</li>
+<li>результатов Intervention.</li>
+</ul>
+<p>Использовать существующий транспорт потоковых событий Temporality, если он подходит по требованиям надёжности.</p>
+<p>Необходимо поддерживать переподключение с передачей последнего полученного event cursor.</p>
+<h2 id="155-идемпотентность"><a class="anchor" href="#155-идемпотентность" aria-label="Section link">#</a>15.5. Идемпотентность</h2><p>Все управляющие команды должны поддерживать идемпотентную обработку.</p>
+<p>Повторная отправка Pause, Stop или Revoke не должна создавать непредсказуемое состояние.</p>
+<p>Для команд с необратимыми последствиями необходимо использовать уникальные идентификаторы запросов.</p>
+<hr>
+<h1 id="16-авторизация-и-безопасность"><a class="anchor" href="#16-авторизация-и-безопасность" aria-label="Section link">#</a>16. Авторизация и безопасность</h1><h2 id="161-разделение-прав"><a class="anchor" href="#161-разделение-прав" aria-label="Section link">#</a>16.1. Разделение прав</h2><p>Предусмотреть отдельные права:</p>
+<ul>
+<li>View Run;</li>
+<li>View Target;</li>
+<li>View Operations;</li>
+<li>View Sensitive Output;</li>
+<li>View Changes;</li>
+<li>View Mandates;</li>
+<li>Send Instruction;</li>
+<li>Pause Run;</li>
+<li>Stop Operation;</li>
+<li>Stop Run;</li>
+<li>Manage Mandate;</li>
+<li>Emergency Stop Target;</li>
+<li>Manage Watches.</li>
+</ul>
+<h2 id="162-владение-и-делегирование"><a class="anchor" href="#162-владение-и-делегирование" aria-label="Section link">#</a>16.2. Владение и делегирование</h2><p>Право наблюдать за машиной не означает право управлять всеми Run на ней.</p>
+<p>Право управлять Run не означает право отзывать Mandate другого пользователя.</p>
+<p>Право владельца Target должно быть определено отдельной политикой.</p>
+<h2 id="163-подтверждение-вмешательства"><a class="anchor" href="#163-подтверждение-вмешательства" aria-label="Section link">#</a>16.3. Подтверждение вмешательства</h2><p>Для опасных действий использовать подтверждение.</p>
+<p>Примеры:</p>
+<ul>
+<li>Stop Run — подтверждение при наличии активных операций;</li>
+<li>Revoke Mandate — подтверждение с показом затрагиваемых Session;</li>
+<li>Emergency Stop Target — подтверждение с перечнем затрагиваемых Run.</li>
+</ul>
+<p>В экстренном сценарии можно предусмотреть упрощённое подтверждение, если пользователь заранее разрешил такую политику.</p>
+<h2 id="164-защита-от-prompt-injection"><a class="anchor" href="#164-защита-от-prompt-injection" aria-label="Section link">#</a>16.4. Защита от Prompt Injection</h2><p>Инструкции, полученные из файлов, командного вывода и внешних источников, не должны иметь возможности создавать Intervention или менять полномочия.</p>
+<p>Только авторизованный пользователь или формализованная системная политика могут инициировать управляющие действия.</p>
+<p>Агент не может:</p>
+<ul>
+<li>отозвать собственные ограничения;</li>
+<li>изменить область действия Mandate;</li>
+<li>отменить пользовательский Intervention;</li>
+<li>отключить наблюдаемость;</li>
+<li>скрыть событие из Timeline;</li>
+<li>изменить адресата Intervention.</li>
+</ul>
+<h2 id="165-чувствительные-данные"><a class="anchor" href="#165-чувствительные-данные" aria-label="Section link">#</a>16.5. Чувствительные данные</h2><p>В событиях и выводе команд необходимо предусмотреть:</p>
+<ul>
+<li>маскирование секретов;</li>
+<li>фильтрацию паролей и токенов;</li>
+<li>разграничение прав просмотра;</li>
+<li>ограничения на хранение stdout/stderr;</li>
+<li>защиту персональных данных;</li>
+<li>аудит просмотра чувствительных данных.</li>
+</ul>
+<p>Система должна различать наличие события и право пользователя видеть его полное содержимое.</p>
+<hr>
+<h1 id="17-надёжность-и-отказоустойчивость"><a class="anchor" href="#17-надёжность-и-отказоустойчивость" aria-label="Section link">#</a>17. Надёжность и отказоустойчивость</h1><h2 id="171-независимость-от-agent-runtime"><a class="anchor" href="#171-независимость-от-agent-runtime" aria-label="Section link">#</a>17.1. Независимость от Agent Runtime</h2><p>Execution Control Plane должен оставаться работоспособным, если Agent Runtime:</p>
+<ul>
+<li>занят;</li>
+<li>не отвечает;</li>
+<li>завис;</li>
+<li>перезапускается;</li>
+<li>потерял контекст;</li>
+<li>завершился с ошибкой.</li>
+</ul>
+<p>Команды Pause, Stop, Suspend и Revoke не должны требовать ответа модели.</p>
+<h2 id="172-потеря-связи-с-target"><a class="anchor" href="#172-потеря-связи-с-target" aria-label="Section link">#</a>17.2. Потеря связи с Target</h2><p>Если Target стал недоступен:</p>
+<ul>
+<li>показать состояние Degraded или Unknown;</li>
+<li>запретить новые операции;</li>
+<li>сохранить запросы на вмешательство;</li>
+<li>не показывать неподтверждённую остановку как успешную;</li>
+<li>повторить попытку применения управляющей команды согласно политике;</li>
+<li>уведомить пользователя.</li>
+</ul>
+<h2 id="173-разрыв-session"><a class="anchor" href="#173-разрыв-session" aria-label="Section link">#</a>17.3. Разрыв Session</h2><p>Разрыв Session не должен автоматически означать завершение Operation.</p>
+<p>Для каждого адаптера определить:</p>
+<ul>
+<li>что происходит с выполняющейся командой;</li>
+<li>может ли процесс продолжить работу;</li>
+<li>можно ли восстановить поток вывода;</li>
+<li>можно ли завершить процесс после переподключения;</li>
+<li>какие данные теряются.</li>
+</ul>
+<h2 id="174-потеря-event-stream"><a class="anchor" href="#174-потеря-event-stream" aria-label="Section link">#</a>17.4. Потеря Event Stream</h2><p>При временной недоступности Event Service источники должны по возможности буферизовать события.</p>
+<p>После восстановления связи:</p>
+<ul>
+<li>отправить накопленные события;</li>
+<li>устранить дубликаты;</li>
+<li>восстановить актуальное состояние;</li>
+<li>показать интервалы с неполной наблюдаемостью.</li>
+</ul>
+<h2 id="175-fail-closed"><a class="anchor" href="#175-fail-closed" aria-label="Section link">#</a>17.5. Fail-closed</h2><p>Если система не может проверить полномочия или состояние Mandate, новые операции не должны выполняться.</p>
+<p>При этом необходимо отдельно определить поведение уже запущенных операций и возможность их остановки.</p>
+<hr>
+<h1 id="18-производительность-и-масштабирование"><a class="anchor" href="#18-производительность-и-масштабирование" aria-label="Section link">#</a>18. Производительность и масштабирование</h1><p>Система должна поддерживать:</p>
+<ul>
+<li>десятки одновременно активных Run на одного пользователя;</li>
+<li>множество одновременно работающих пользователей;</li>
+<li>несколько Run на одном Target;</li>
+<li>несколько Target в одном Run;</li>
+<li>длительные операции;</li>
+<li>потоковый вывод;</li>
+<li>большой объём файловых событий;</li>
+<li>большие Git diff;</li>
+<li>длительное хранение Evidence.</li>
+</ul>
+<p>Необходимо разделить:</p>
+<ol>
+<li>Высокочастотные технические события.</li>
+<li>События изменения состояния.</li>
+<li>События, требующие внимания.</li>
+<li>Долговременные Evidence.</li>
+</ol>
+<p>Не все stdout-строки и технические события должны попадать в основной пользовательский Timeline.</p>
+<p>Предусмотреть:</p>
+<ul>
+<li>фильтрацию;</li>
+<li>агрегацию;</li>
+<li>пакетную доставку;</li>
+<li>ограничение частоты;</li>
+<li>сжатие;</li>
+<li>хранение больших выводов отдельно от событий;</li>
+<li>ссылки на полные логи;</li>
+<li>retention policies.</li>
+</ul>
+<p>Интерфейс должен оставаться отзывчивым при одновременном отображении нескольких активных Run.</p>
+<hr>
+<h1 id="19-интеграция-с-существующим-temporality"><a class="anchor" href="#19-интеграция-с-существующим-temporality" aria-label="Section link">#</a>19. Интеграция с существующим Temporality</h1><h2 id="191-conversation"><a class="anchor" href="#191-conversation" aria-label="Section link">#</a>19.1. Conversation</h2><p>Conversation должен:</p>
+<ul>
+<li>отображать события Run;</li>
+<li>предоставлять переход в Live View;</li>
+<li>показывать запросы Intervention;</li>
+<li>отображать результаты вмешательств;</li>
+<li>сохранять обсуждение результатов.</li>
+</ul>
+<p>Conversation не должен становиться единственным хранилищем событий и управляющих команд.</p>
+<h2 id="192-agent-runtime"><a class="anchor" href="#192-agent-runtime" aria-label="Section link">#</a>19.2. Agent Runtime</h2><p>Agent Runtime должен:</p>
+<ul>
+<li>публиковать структурированные события активности;</li>
+<li>сообщать текущую цель и этап;</li>
+<li>принимать адресные инструкции;</li>
+<li>подтверждать их получение;</li>
+<li>предоставлять возможность приостановки;</li>
+<li>корректно обрабатывать отмену Run;</li>
+<li>предоставлять состояние активных операций.</li>
+</ul>
+<h2 id="193-unified-execution-environment"><a class="anchor" href="#193-unified-execution-environment" aria-label="Section link">#</a>19.3. Unified Execution Environment</h2><p>Dispatcher должен:</p>
+<ul>
+<li>публиковать события каждой операции;</li>
+<li>предоставлять точку применения управляющих ограничений;</li>
+<li>поддерживать отмену;</li>
+<li>проверять актуальность Mandate;</li>
+<li>сообщать результат применения Intervention.</li>
+</ul>
+<p>Адаптеры должны предоставлять информацию о поддерживаемых управляющих возможностях.</p>
+<h2 id="194-evidence-timeline"><a class="anchor" href="#194-evidence-timeline" aria-label="Section link">#</a>19.4. Evidence Timeline</h2><p>Execution Event Stream должен интегрироваться с существующей системой Temporality Timeline.</p>
+<p>Необходимо обеспечить связь:</p>
+<ul>
+<li>Run;</li>
+<li>Operation;</li>
+<li>Target;</li>
+<li>Workspace;</li>
+<li>Mandate;</li>
+<li>Session;</li>
+<li>Intervention;</li>
+<li>Alert;</li>
+<li>Evidence.</li>
+</ul>
+<p>Не создавать второй независимый механизм хранения истории, если существующая событийная инфраструктура может быть расширена.</p>
+<h2 id="195-hitl"><a class="anchor" href="#195-hitl" aria-label="Section link">#</a>19.5. HITL</h2><p>Intervention Management должен использовать существующую модель HITL, если она позволяет реализовать адресное управление.</p>
+<p>Необходимо различать:</p>
+<ul>
+<li>ожидание согласования действия;</li>
+<li>запрос дополнительных полномочий;</li>
+<li>адресную инструкцию;</li>
+<li>экстренное вмешательство;</li>
+<li>остановку исполнения.</li>
+</ul>
+<p>Это разные типы взаимодействия и не должны сводиться к одной универсальной карточке подтверждения.</p>
+<hr>
+<h1 id="20-пользовательские-сценарии"><a class="anchor" href="#20-пользовательские-сценарии" aria-label="Section link">#</a>20. Пользовательские сценарии</h1><h2 id="сценарий-1-одновременная-работа-нескольких-агентов"><a class="anchor" href="#сценарий-1-одновременная-работа-нескольких-агентов" aria-label="Section link">#</a>Сценарий 1. Одновременная работа нескольких агентов</h2><p>Пользователь запустил десять независимых Run.</p>
+<p>Он открывает Control Room и видит:</p>
+<ul>
+<li>шесть Run выполняются;</li>
+<li>два ожидают внешних результатов;</li>
+<li>один требует внимания;</li>
+<li>один завершён.</li>
+</ul>
+<p>Пользователь открывает проблемный Run, изучает текущую операцию и отправляет адресную инструкцию.</p>
+<p>Остальные Run не получают это сообщение.</p>
+<h2 id="сценарий-2-несколько-run-используют-рабочую-станцию"><a class="anchor" href="#сценарий-2-несколько-run-используют-рабочую-станцию" aria-label="Section link">#</a>Сценарий 2. Несколько Run используют рабочую станцию</h2><p>На компьютере пользователя работают три Run:</p>
+<ul>
+<li>первый анализирует проект;</li>
+<li>второй запускает тесты;</li>
+<li>третий готовит изменения.</li>
+</ul>
+<p>Пользователь открывает Target Monitor своей машины.</p>
+<p>Он видит все три Run, активные Session, операции и изменения файлов.</p>
+<p>Он обнаруживает, что третий Run изменяет не тот каталог, и открывает Live View этого Run.</p>
+<p>Пользователь отправляет адресное замечание и запрещает запись в соответствующий каталог.</p>
+<p>Два остальных Run продолжают работу.</p>
+<h2 id="сценарий-3-подозрительная-операция-на-staging"><a class="anchor" href="#сценарий-3-подозрительная-операция-на-staging" aria-label="Section link">#</a>Сценарий 3. Подозрительная операция на staging</h2><p>Агент выполняет работу на staging.</p>
+<p>Пользователь получает Critical Alert о потенциально опасной операции.</p>
+<p>Он открывает Live View и видит:</p>
+<ul>
+<li>команду;</li>
+<li>Run;</li>
+<li>Target;</li>
+<li>Mandate;</li>
+<li>текущую Session;</li>
+<li>основание предупреждения.</li>
+</ul>
+<p>Пользователь останавливает Operation и приостанавливает Mandate.</p>
+<p>Агент получает уведомление о вмешательстве, но не может продолжить выполнение запрещённых операций.</p>
+<h2 id="сценарий-4-экстренная-блокировка-target"><a class="anchor" href="#сценарий-4-экстренная-блокировка-target" aria-label="Section link">#</a>Сценарий 4. Экстренная блокировка Target</h2><p>Пользователь замечает подозрительную активность на тестовом стенде, который используют несколько Run.</p>
+<p>Он открывает Target Monitor и нажимает Emergency Stop.</p>
+<p>Система:</p>
+<ol>
+<li>Блокирует новые операции.</li>
+<li>Запрещает создание новых Session.</li>
+<li>Обрабатывает активные Operation.</li>
+<li>Закрывает поддерживаемые Session.</li>
+<li>Показывает результаты по каждому Run.</li>
+<li>Создаёт Evidence.</li>
+<li>Уведомляет владельца Target.</li>
+</ol>
+<h2 id="сценарий-5-агент-завис"><a class="anchor" href="#сценарий-5-агент-завис" aria-label="Section link">#</a>Сценарий 5. Агент завис</h2><p>Пользователь замечает, что Run не демонстрирует прогресса.</p>
+<p>Он открывает Live View и видит:</p>
+<ul>
+<li>последнюю операцию;</li>
+<li>состояние Agent Runtime;</li>
+<li>состояние Session;</li>
+<li>последние события;</li>
+<li>отсутствие подтверждения завершения операции.</li>
+</ul>
+<p>Пользователь инициирует Stop Operation.</p>
+<p>Команда обрабатывается без участия LLM.</p>
+<h2 id="сценарий-6-человек-корректирует-стратегию"><a class="anchor" href="#сценарий-6-человек-корректирует-стратегию" aria-label="Section link">#</a>Сценарий 6. Человек корректирует стратегию</h2><p>Агент выполняет задачу и обнаруживает проблему.</p>
+<p>Пользователь замечает, что выбранный подход не подходит.</p>
+<p>Он отправляет адресную инструкцию:</p>
+<p>«Не переписывай весь модуль. Сначала локализуй проблему и подготовь минимальный diff».</p>
+<p>Агент подтверждает понимание, показывает изменённый план и продолжает работу.</p>
+<h2 id="сценарий-7-неизвестное-состояние-после-потери-связи"><a class="anchor" href="#сценарий-7-неизвестное-состояние-после-потери-связи" aria-label="Section link">#</a>Сценарий 7. Неизвестное состояние после потери связи</h2><p>Desktop Connector теряет соединение во время выполнения команды.</p>
+<p>ECP показывает:</p>
+<ul>
+<li>Session: Disconnected;</li>
+<li>Operation: Unknown;</li>
+<li>Target: Offline;</li>
+<li>Observability: Degraded.</li>
+</ul>
+<p>Пользователь не видит ложного сообщения «операция остановлена».</p>
+<p>После восстановления соединения адаптер передаёт фактическое состояние процесса и накопленные события.</p>
+<hr>
+<h1 id="21-этапы-реализации"><a class="anchor" href="#21-этапы-реализации" aria-label="Section link">#</a>21. Этапы реализации</h1><h2 id="этап-1-событийная-модель"><a class="anchor" href="#этап-1-событийная-модель" aria-label="Section link">#</a>Этап 1. Событийная модель</h2><p>Цель: обеспечить основу наблюдаемости.</p>
+<p>Реализовать:</p>
+<ul>
+<li>Execution Event Schema;</li>
+<li>Execution Event Service;</li>
+<li>корреляцию Run / Target / Workspace / Mandate / Session / Operation;</li>
+<li>нормализацию событий;</li>
+<li>дедупликацию;</li>
+<li>интеграцию Dispatcher;</li>
+<li>интеграцию Agent Runtime;</li>
+<li>базовую интеграцию с Evidence Timeline.</li>
+</ul>
+<p>Результат: все контролируемые операции имеют единую историю событий.</p>
+<h2 id="этап-2-независимый-механизм-вмешательства"><a class="anchor" href="#этап-2-независимый-механизм-вмешательства" aria-label="Section link">#</a>Этап 2. Независимый механизм вмешательства</h2><p>Цель: обеспечить реальное управление исполнением.</p>
+<p>Реализовать:</p>
+<ul>
+<li>Intervention Service;</li>
+<li>Execution Control Service;</li>
+<li>Stop Operation;</li>
+<li>Pause Run;</li>
+<li>Resume Run;</li>
+<li>Stop Run;</li>
+<li>Suspend Mandate;</li>
+<li>Revoke Mandate;</li>
+<li>адресную доставку инструкций;</li>
+<li>подтверждение применения;</li>
+<li>аудит вмешательств.</li>
+</ul>
+<p>Результат: пользователь может управлять конкретным Run независимо от Conversation и LLM.</p>
+<h2 id="этап-3-control-room"><a class="anchor" href="#этап-3-control-room" aria-label="Section link">#</a>Этап 3. Control Room</h2><p>Цель: дать пользователю общий оперативный обзор.</p>
+<p>Реализовать:</p>
+<ul>
+<li>список активных Run;</li>
+<li>статусы;</li>
+<li>уровни внимания;</li>
+<li>последние события;</li>
+<li>быстрые управляющие действия;</li>
+<li>переход в Live View;</li>
+<li>группировку по Target.</li>
+</ul>
+<p>Результат: пользователь видит все активные исполнения в одном месте.</p>
+<h2 id="этап-4-live-execution-view"><a class="anchor" href="#этап-4-live-execution-view" aria-label="Section link">#</a>Этап 4. Live Execution View</h2><p>Цель: обеспечить подробную наблюдаемость.</p>
+<p>Реализовать:</p>
+<ul>
+<li>Activity Timeline;</li>
+<li>Operation Details;</li>
+<li>Terminal Output;</li>
+<li>Changes View;</li>
+<li>Mandate View;</li>
+<li>Intervention Panel;</li>
+<li>потоковое обновление;</li>
+<li>адресные инструкции.</li>
+</ul>
+<p>Результат: пользователь может разобраться в действиях конкретного агента и скорректировать его работу.</p>
+<h2 id="этап-5-target-monitor"><a class="anchor" href="#этап-5-target-monitor" aria-label="Section link">#</a>Этап 5. Target Monitor</h2><p>Цель: обеспечить управление всеми исполнениями на конкретной среде.</p>
+<p>Реализовать:</p>
+<ul>
+<li>сводку Target;</li>
+<li>список Run;</li>
+<li>активные Session;</li>
+<li>активные Operation;</li>
+<li>изменения;</li>
+<li>состояние наблюдаемости;</li>
+<li>Emergency Stop;</li>
+<li>групповые управляющие действия.</li>
+</ul>
+<p>Результат: пользователь может контролировать рабочие станции и опасные стенды независимо от количества работающих там агентов.</p>
+<h2 id="этап-6-alerts-и-watch"><a class="anchor" href="#этап-6-alerts-и-watch" aria-label="Section link">#</a>Этап 6. Alerts и Watch</h2><p>Цель: обеспечить проактивное внимание.</p>
+<p>Реализовать:</p>
+<ul>
+<li>Alert Engine;</li>
+<li>уровни важности;</li>
+<li>правила;</li>
+<li>Watch;</li>
+<li>уведомления;</li>
+<li>корреляцию событий;</li>
+<li>обнаружение длительного отсутствия прогресса.</li>
+</ul>
+<p>Результат: пользователь получает уведомления о действительно важных событиях.</p>
+<h2 id="этап-7-интеллектуальная-аналитика"><a class="anchor" href="#этап-7-интеллектуальная-аналитика" aria-label="Section link">#</a>Этап 7. Интеллектуальная аналитика</h2><p>Цель: повысить качество обнаружения отклонений.</p>
+<p>Реализовать:</p>
+<ul>
+<li>Intent Map;</li>
+<li>сравнение плана и фактических действий;</li>
+<li>анализ последовательностей операций;</li>
+<li>Supervisor Assessment;</li>
+<li>выявление аномалий;</li>
+<li>рекомендации по вмешательству;</li>
+<li>автоматические реакции в рамках формальных политик.</li>
+</ul>
+<p>Результат: система помогает человеку обнаруживать проблемы до того, как они приведут к нежелательным последствиям.</p>
+<hr>
+<h1 id="22-критерии-приёмки"><a class="anchor" href="#22-критерии-приёмки" aria-label="Section link">#</a>22. Критерии приёмки</h1><h2 id="221-событийная-модель"><a class="anchor" href="#221-событийная-модель" aria-label="Section link">#</a>22.1. Событийная модель</h2><ul>
+<li><input disabled="" type="checkbox"> Все операции через Unified Dispatcher публикуют события.</li>
+<li><input disabled="" type="checkbox"> События содержат идентификаторы Run, Target, Workspace, Mandate, Session и Operation, когда они применимы.</li>
+<li><input disabled="" type="checkbox"> Поддерживается корреляция событий.</li>
+<li><input disabled="" type="checkbox"> Повторная доставка не создаёт дубликатов в пользовательском представлении.</li>
+<li><input disabled="" type="checkbox"> Отдельно фиксируются намерение, запрос, авторизация, запуск и результат.</li>
+<li><input disabled="" type="checkbox"> Поддерживается восстановление после разрыва Event Stream.</li>
+</ul>
+<h2 id="222-независимое-управление"><a class="anchor" href="#222-независимое-управление" aria-label="Section link">#</a>22.2. Независимое управление</h2><ul>
+<li><input disabled="" type="checkbox"> Pause Run работает без вызова LLM.</li>
+<li><input disabled="" type="checkbox"> Stop Operation работает без вызова LLM.</li>
+<li><input disabled="" type="checkbox"> Stop Run работает без вызова LLM.</li>
+<li><input disabled="" type="checkbox"> Revoke Mandate блокирует новые операции.</li>
+<li><input disabled="" type="checkbox"> Управляющие действия имеют отдельный статус фактического применения.</li>
+<li><input disabled="" type="checkbox"> Ошибки остановки отображаются явно.</li>
+<li><input disabled="" type="checkbox"> Повторные управляющие команды обрабатываются идемпотентно.</li>
+</ul>
+<h2 id="223-адресное-вмешательство"><a class="anchor" href="#223-адресное-вмешательство" aria-label="Section link">#</a>22.3. Адресное вмешательство</h2><ul>
+<li><input disabled="" type="checkbox"> Intervention адресуется конкретному Run, Operation, Session, Mandate или Target.</li>
+<li><input disabled="" type="checkbox"> Инструкции не рассылаются во все Run пользователя.</li>
+<li><input disabled="" type="checkbox"> Инструкции не рассылаются во все Run одного Conversation.</li>
+<li><input disabled="" type="checkbox"> Агент подтверждает получение инструкции.</li>
+<li><input disabled="" type="checkbox"> Система показывает результат применения.</li>
+<li><input disabled="" type="checkbox"> Технические ограничения не подменяются текстовыми сообщениями.</li>
+</ul>
+<h2 id="224-control-room"><a class="anchor" href="#224-control-room" aria-label="Section link">#</a>22.4. Control Room</h2><ul>
+<li><input disabled="" type="checkbox"> Отображаются все активные Run пользователя.</li>
+<li><input disabled="" type="checkbox"> Видно текущее состояние каждого Run.</li>
+<li><input disabled="" type="checkbox"> Видно используемое Execution Target.</li>
+<li><input disabled="" type="checkbox"> Видны последние события.</li>
+<li><input disabled="" type="checkbox"> Отображается уровень внимания.</li>
+<li><input disabled="" type="checkbox"> Есть быстрые действия управления.</li>
+<li><input disabled="" type="checkbox"> Можно перейти в Live View.</li>
+</ul>
+<h2 id="225-target-monitor"><a class="anchor" href="#225-target-monitor" aria-label="Section link">#</a>22.5. Target Monitor</h2><ul>
+<li><input disabled="" type="checkbox"> Видны все Run, использующие Target.</li>
+<li><input disabled="" type="checkbox"> Видны активные Session.</li>
+<li><input disabled="" type="checkbox"> Видны активные Operation.</li>
+<li><input disabled="" type="checkbox"> Видны доступные сведения об изменениях.</li>
+<li><input disabled="" type="checkbox"> Есть Emergency Stop.</li>
+<li><input disabled="" type="checkbox"> Результат группового вмешательства показывается по каждому Run.</li>
+</ul>
+<h2 id="226-live-view"><a class="anchor" href="#226-live-view" aria-label="Section link">#</a>22.6. Live View</h2><ul>
+<li><input disabled="" type="checkbox"> Отображается Activity Timeline.</li>
+<li><input disabled="" type="checkbox"> Отображается текущая Operation.</li>
+<li><input disabled="" type="checkbox"> Доступен потоковый вывод.</li>
+<li><input disabled="" type="checkbox"> Доступен просмотр изменений.</li>
+<li><input disabled="" type="checkbox"> Доступны сведения о Mandate.</li>
+<li><input disabled="" type="checkbox"> Доступна адресная инструкция.</li>
+<li><input disabled="" type="checkbox"> Доступны Pause и Stop.</li>
+<li><input disabled="" type="checkbox"> Поддерживается обновление без перезагрузки страницы.</li>
+</ul>
+<h2 id="227-наблюдаемость"><a class="anchor" href="#227-наблюдаемость" aria-label="Section link">#</a>22.7. Наблюдаемость</h2><ul>
+<li><input disabled="" type="checkbox"> Отображается источник каждого события.</li>
+<li><input disabled="" type="checkbox"> Различаются фактические события и аналитические оценки.</li>
+<li><input disabled="" type="checkbox"> Отображаются ограничения наблюдаемости.</li>
+<li><input disabled="" type="checkbox"> Потеря связи не интерпретируется как успешная остановка.</li>
+<li><input disabled="" type="checkbox"> Неизвестное состояние отображается явно.</li>
+<li><input disabled="" type="checkbox"> Изменения файлов не приписываются агенту без достаточных оснований.</li>
+</ul>
+<h2 id="228-безопасность"><a class="anchor" href="#228-безопасность" aria-label="Section link">#</a>22.8. Безопасность</h2><ul>
+<li><input disabled="" type="checkbox"> Права просмотра и управления разделены.</li>
+<li><input disabled="" type="checkbox"> Проверяются полномочия пользователя на Intervention.</li>
+<li><input disabled="" type="checkbox"> Агент не может самостоятельно отменить пользовательское вмешательство.</li>
+<li><input disabled="" type="checkbox"> Управляющие команды не могут быть инициированы недоверенным содержимым проекта.</li>
+<li><input disabled="" type="checkbox"> Чувствительные данные фильтруются.</li>
+<li><input disabled="" type="checkbox"> Все вмешательства сохраняются в Evidence Timeline.</li>
+</ul>
+<hr>
+<h1 id="23-архитектурные-ограничения"><a class="anchor" href="#23-архитектурные-ограничения" aria-label="Section link">#</a>23. Архитектурные ограничения</h1><p>При реализации запрещается:</p>
+<ol>
+<li>Делать Conversation единственным каналом управления исполнением.</li>
+<li>Рассылать инструкции во все Run пользователя по умолчанию.</li>
+<li>Реализовывать Pause и Stop как сообщения, ожидающие интерпретации LLM.</li>
+<li>Показывать операцию остановленной без подтверждения фактического результата.</li>
+<li>Смешивать статусы Run, Operation и Session.</li>
+<li>Считать отсутствие событий признаком нормального состояния.</li>
+<li>Считать все события, обнаруженные во время Run, действиями этого Run.</li>
+<li>Представлять вывод Supervisor как подтверждённый факт.</li>
+<li>Создавать отдельные независимые Timeline для Run и Target.</li>
+<li>Дублировать существующую инфраструктуру HITL и Evidence без необходимости.</li>
+<li>Скрывать ограничения конкретного адаптера.</li>
+<li>Допускать обход управляющих ограничений через альтернативные инструменты.</li>
+<li>Создавать скрытые групповые вмешательства без показа затрагиваемых Run.</li>
+<li>Прерывать все исполнения пользователя при остановке одного Run.</li>
+<li>Считать закрытие Session гарантией завершения удалённых процессов.</li>
+<li>Делать интеллектуальный анализ обязательным условием работы базового Control Plane.</li>
+</ol>
+<hr>
+<h1 id="24-итоговая-архитектура"><a class="anchor" href="#24-итоговая-архитектура" aria-label="Section link">#</a>24. Итоговая архитектура</h1><pre><code class="language-text">                         TEMPORALITY
+                              |
+                    +---------+---------+
+                    |                   |
+               Conversation        Control Room
+                    |                   |
+                    |              Target Monitor
+                    |                   |
+                    |              Live View
+                    |                   |
+                    +---------+---------+
+                              |
+                    Execution Control Plane
+                              |
+          +-------------------+-------------------+
+          |                   |                   |
+          v                   v                   v
+    Event Service       Intervention Service   Alert Engine
+          |                   |                   |
+          v                   v                   v
+    Observability       Execution Control     Watch Service
+       Service              Service                |
+          |                   |                    |
+          +-------------------+--------------------+
+                              |
+                  Unified Execution Environment
+                              |
+              +---------------+----------------+
+              |               |                |
+              v               v                v
+          Dispatcher      Session Manager   Mandate Service
+              |               |                |
+              +---------------+----------------+
+                              |
+                        Adapter Manager
+                              |
+              +---------------+----------------+
+              |               |                |
+              v               v                v
+         Native Runtime   Desktop Connector   SSH Adapter
+              |               |                |
+              v               v                v
+           Native          Workstation        Server
+              |               |                |
+              +---------------+----------------+
+                              |
+                       Evidence Timeline
+</code></pre>
+<h1 id="25-ожидаемый-продуктовый-результат"><a class="anchor" href="#25-ожидаемый-продуктовый-результат" aria-label="Section link">#</a>25. Ожидаемый продуктовый результат</h1><p>Execution Control Plane превращает Temporality из системы, в которой человек выдаёт агентам поручения и проверяет результаты, в управляемую рабочую среду для параллельного агентского исполнения.</p>
+<p>Человек может делегировать работу множеству независимых агентов, не переключаясь постоянно между их диалогами.</p>
+<p>Он видит:</p>
+<ul>
+<li>что делают агенты;</li>
+<li>где они работают;</li>
+<li>какие полномочия используют;</li>
+<li>какие операции выполняют;</li>
+<li>что меняют;</li>
+<li>какие проблемы возникают;</li>
+<li>где требуется его участие.</li>
+</ul>
+<p>Он может вмешаться на нужном уровне: остановить одну операцию, скорректировать один Run, отозвать конкретный Mandate или временно заблокировать целую среду.</p>
+<p>При этом управляющие действия исполняются системой независимо от LLM, а инструкции доставляются адресно и сохраняются в общей истории исполнения.</p>
+<p><strong>Главный принцип продукта: автономность агента не должна означать потерю управляемости. Чем больше параллельной работы человек делегирует агентам, тем важнее возможность наблюдать за ними и вмешиваться точно в нужное место, не нарушая остальную работу.</strong></p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="event-model.html"><small>← Назад</small><strong>Event model audit (Phase 2)</strong></a>
+    <a class="pager-next" href="experiment-9-corpus.html"><small>Далее →</small><strong>Experiment 9 — corpus of experience evolution comprehension</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
