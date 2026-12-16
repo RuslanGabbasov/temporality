@@ -13,24 +13,81 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// Mandate — мандат автономии. Пустой parent_id — мандат без родителя,
-// нулевой revoked_at — не отозван.
+// Mandate — мандат автономии (Unified Execution Environment §6: Task-bound
+// Mandate). Пустой parent_id — мандат без родителя, нулевой revoked_at — не
+// отозван. RunID/TargetID/WorkspaceID — привязка к задаче и среде (§6.2);
+// пустые поля оставляют старую семантику скоупа (scope_kind/scope_id).
 type Mandate struct {
-	ID        string
-	UserID    string
-	ScopeKind string
-	ScopeID   string
-	Limits    map[string]any
-	IssuedBy  string
-	ParentID  string
-	ExpiresAt *time.Time
-	RevokedAt *time.Time
-	CreatedAt time.Time
+	ID          string
+	UserID      string
+	ScopeKind   string
+	ScopeID     string
+	Limits      map[string]any
+	IssuedBy    string
+	ParentID    string
+	// Subject — субъект исполнения (агент/группа агентов), §6.2.
+	Subject     string
+	// Привязка к задаче и среде (§6.2): пустое поле = без ограничения.
+	RunID       string
+	TargetID    string
+	WorkspaceID string
+	// Status — жизненный цикл (§6.3); пустой = "authorized" (легаси-мандаты).
+	Status      string
+	ExpiresAt   *time.Time
+	RevokedAt   *time.Time
+	CreatedAt   time.Time
+}
+
+// Состояния жизненного цикла Mandate (§6.3). Переходы детерминированы
+// и журналируются (MandateTransitions).
+const (
+	MandateStatusRequested   = "requested"
+	MandateStatusReviewing   = "reviewing"
+	MandateStatusAuthorized  = "authorized"
+	MandateStatusActive      = "active"
+	MandateStatusSuspended   = "suspended"
+	MandateStatusRevoked     = "revoked"
+	MandateStatusExpired     = "expired"
+	MandateStatusCompleted   = "completed"
+	MandateStatusDenied      = "denied"
+)
+
+// MandateTransitions — допустимые переходы жизненного цикла (§6.3):
+// детерминированный граф, каждое изменение журналируется.
+var MandateTransitions = map[string][]string{
+	MandateStatusRequested:  {MandateStatusReviewing, MandateStatusAuthorized, MandateStatusDenied},
+	MandateStatusReviewing:  {MandateStatusAuthorized, MandateStatusDenied},
+	MandateStatusAuthorized: {MandateStatusActive, MandateStatusSuspended, MandateStatusRevoked, MandateStatusExpired, MandateStatusDenied},
+	MandateStatusActive:     {MandateStatusSuspended, MandateStatusRevoked, MandateStatusExpired, MandateStatusCompleted},
+	MandateStatusSuspended:  {MandateStatusActive, MandateStatusRevoked, MandateStatusExpired, MandateStatusCompleted},
+	// Терминальные состояния без переходов.
+	MandateStatusRevoked:    {},
+	MandateStatusExpired:    {},
+	MandateStatusCompleted:  {},
+	MandateStatusDenied:     {},
+}
+
+// MandateTransitionAllowed — разрешён ли переход жизненного цикла.
+func MandateTransitionAllowed(from, to string) bool {
+	if from == "" {
+		from = MandateStatusAuthorized
+	}
+	allowed, ok := MandateTransitions[from]
+	if !ok {
+		return false
+	}
+	for _, next := range allowed {
+		if next == to {
+			return true
+		}
+	}
+	return false
 }
 
 // Revoked — мандат отозван явно.
@@ -42,14 +99,15 @@ func (m Mandate) ActiveAt(now time.Time) bool {
 	return m.RevokedAt == nil && (m.ExpiresAt == nil || m.ExpiresAt.After(now))
 }
 
-const mandateColumns = `id, user_id, scope_kind, scope_id, limits, issued_by, parent_id, expires_at, revoked_at, created_at`
+const mandateColumns = `id, user_id, scope_kind, scope_id, limits, issued_by, parent_id, subject, run_id, target_id, workspace_id, status, expires_at, revoked_at, created_at`
 
 func scanMandate(scanner interface{ Scan(dest ...any) error }) (Mandate, error) {
 	var m Mandate
 	var limits []byte
 	var expiresAt, revokedAt *time.Time
 	err := scanner.Scan(&m.ID, &m.UserID, &m.ScopeKind, &m.ScopeID, &limits,
-		&m.IssuedBy, &m.ParentID, &expiresAt, &revokedAt, &m.CreatedAt)
+		&m.IssuedBy, &m.ParentID, &m.Subject, &m.RunID, &m.TargetID, &m.WorkspaceID, &m.Status,
+		&expiresAt, &revokedAt, &m.CreatedAt)
 	if err != nil {
 		return m, err
 	}
@@ -58,6 +116,9 @@ func scanMandate(scanner interface{ Scan(dest ...any) error }) (Mandate, error) 
 	}
 	if m.Limits == nil {
 		m.Limits = map[string]any{}
+	}
+	if m.Status == "" {
+		m.Status = MandateStatusAuthorized
 	}
 	m.ExpiresAt, m.RevokedAt = expiresAt, revokedAt
 	return m, nil
@@ -72,6 +133,9 @@ func (s *Store) CreateMandate(ctx context.Context, m *Mandate) error {
 	if m.Limits == nil {
 		m.Limits = map[string]any{}
 	}
+	if m.Status == "" {
+		m.Status = MandateStatusRequested
+	}
 	limits, err := json.Marshal(m.Limits)
 	if err != nil {
 		return err
@@ -81,10 +145,13 @@ func (s *Store) CreateMandate(ctx context.Context, m *Mandate) error {
 		expiresAt = *m.ExpiresAt
 	}
 	_, err = s.pool.Exec(ctx,
-		`INSERT INTO desktop_mandate (id, user_id, scope_kind, scope_id, limits, issued_by, parent_id, expires_at, created_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+		`INSERT INTO desktop_mandate
+		   (id, user_id, scope_kind, scope_id, limits, issued_by, parent_id, subject,
+		    run_id, target_id, workspace_id, status, expires_at, created_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())
 		 ON CONFLICT (id) DO NOTHING`,
-		m.ID, m.UserID, m.ScopeKind, m.ScopeID, limits, m.IssuedBy, m.ParentID, expiresAt)
+		m.ID, m.UserID, m.ScopeKind, m.ScopeID, limits, m.IssuedBy, m.ParentID, m.Subject,
+		m.RunID, m.TargetID, m.WorkspaceID, m.Status, expiresAt)
 	return err
 }
 
@@ -381,4 +448,182 @@ func mandateNumber(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// --- Mandate Service (Unified Execution Environment §6–8) ---
+
+// TransitionMandate переводит мандат в новое состояние жизненного цикла (§6.3).
+// Переходы детерминированы (MandateTransitions); повтор того же состояния и
+// переходы из терминальных состояний ничего не меняют — событие журналируется
+// только на реальном переходе (§12.2). Отзыв дополнительно фиксирует
+// revoked_at (семантика прежних RevokeMandate).
+func (s *Store) TransitionMandate(ctx context.Context, id, to string, at time.Time) (bool, error) {
+	current, err := s.GetMandate(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if current.Status == to {
+		return false, nil
+	}
+	if !MandateTransitionAllowed(current.Status, to) {
+		return false, fmt.Errorf("mandate transition not allowed: %s -> %s", current.Status, to)
+	}
+	if to == MandateStatusRevoked {
+		changed, err := s.RevokeMandate(ctx, id, at)
+		if err != nil || !changed {
+			return changed, err
+		}
+		_, err = s.pool.Exec(ctx, `UPDATE desktop_mandate SET status=$2 WHERE id=$1`, id, to)
+		return err == nil, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE desktop_mandate SET status=$2 WHERE id=$1`, id, to)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// MandateCheck — контекст проверяемой операции (§8.2).
+type MandateCheck struct {
+	RunID       string
+	TargetID    string
+	WorkspaceID string
+	// Operation — тип операции (shell.exec, files.read, files.write, ...).
+	Operation string
+	// Path — путь рабочей области для проверки ограничений путей (§6.2).
+	Path string
+	Now  time.Time
+}
+
+// Результаты проверки полномочий (§8.2).
+const (
+	MandateAllow            = "allow"
+	MandateAllowConstrained = "allow_with_constraints"
+	MandateRequireApproval  = "require_approval"
+	MandateDeny             = "deny"
+)
+
+// MandateVerdict — результат проверки полномочий с причиной.
+type MandateVerdict struct {
+	Outcome string
+	Reason  string
+}
+
+// CheckMandate — проверка операции по мандату (§8.2): действительность,
+// привязка к Run/Target/Workspace, разрешённость операции, ограничения путей.
+// Проверка не расширяет полномочия: адаптер перепроверяет ограничения своей
+// политики, и действует правило «Mandate ⊆ LocalPolicy» (§15.2).
+func CheckMandate(m Mandate, check MandateCheck) MandateVerdict {
+	now := check.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	status := m.Status
+	if status == "" {
+		status = MandateStatusAuthorized
+	}
+	switch status {
+	case MandateStatusRequested, MandateStatusReviewing:
+		return mandateDeny("mandate is not authorized yet")
+	case MandateStatusSuspended:
+		return mandateDeny("mandate is suspended")
+	case MandateStatusRevoked, MandateStatusDenied, MandateStatusCompleted, MandateStatusExpired:
+		return mandateDeny("mandate is " + status)
+	}
+	if m.RevokedAt != nil {
+		return mandateDeny("mandate is revoked")
+	}
+	if m.ExpiresAt != nil && !m.ExpiresAt.After(now) {
+		return mandateDeny("mandate expired")
+	}
+	// Привязка к задаче: handle мандата не переиспользуется в другом Run (§5.4).
+	if m.RunID != "" && m.RunID != check.RunID {
+		return mandateDeny("mandate belongs to another run")
+	}
+	if m.TargetID != "" && m.TargetID != check.TargetID {
+		return mandateDeny("mandate belongs to another target")
+	}
+	if m.WorkspaceID != "" && m.WorkspaceID != check.WorkspaceID {
+		return mandateDeny("mandate belongs to another workspace")
+	}
+	// Операции: пустые перечни — легаси-мандат старой модели (широкий скоуп);
+	// при заданном перечне операция обязана быть в нём (§6.2).
+	operations := mandateStringList(m.Limits["allowed_operations"])
+	tools := mandateStringList(m.Limits["allowed_tools"])
+	if (len(operations) > 0 || len(tools) > 0) && check.Operation != "" {
+		if !mandateContains(operations, check.Operation) && !mandateContains(tools, check.Operation) {
+			return mandateDeny("operation is not allowed by the mandate: " + check.Operation)
+		}
+	}
+	// Ограничения путей (§6.2 constraints): denied — запрет, allowed — граница.
+	for _, prefix := range mandateStringList(m.Limits["denied_paths"]) {
+		if mandatePathMatches(check.Path, prefix) {
+			return mandateDeny("path is denied by the mandate: " + check.Path)
+		}
+	}
+	allowed := mandateStringList(m.Limits["allowed_paths"])
+	constrained := false
+	if len(allowed) > 0 && check.Path != "" {
+		constrained = true
+		matched := false
+		for _, prefix := range allowed {
+			if mandatePathMatches(check.Path, prefix) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return mandateDeny("path is outside the mandate: " + check.Path)
+		}
+	}
+	if constrained {
+		return MandateVerdict{Outcome: MandateAllowConstrained, Reason: "path constrained by the mandate"}
+	}
+	return MandateVerdict{Outcome: MandateAllow}
+}
+
+func mandateDeny(reason string) MandateVerdict {
+	return MandateVerdict{Outcome: MandateDeny, Reason: reason}
+}
+
+// mandateStringList — список строк из JSON-массива карты лимитов.
+func mandateStringList(value any) []string {
+	switch list := value.(type) {
+	case []string:
+		return list
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if text, ok := item.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func mandateContains(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+// mandatePathMatches — путь внутри разрешённой области: префикс с границей
+// сегмента (/projects/demo покрывает /projects/demo/src, но не /projects/demo2).
+func mandatePathMatches(path, prefix string) bool {
+	if path == "" || prefix == "" {
+		return false
+	}
+	if path == prefix {
+		return true
+	}
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	return strings.HasPrefix(path, prefix) || strings.HasPrefix(strings.TrimSuffix(path, "/"), prefix)
 }
