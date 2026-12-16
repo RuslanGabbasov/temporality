@@ -86,6 +86,20 @@ func TestSSHAdapterLive(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0, result.ExitCode)
 	require.Contains(t, result.Stdout, "execadapter-live-ok")
+
+	// PTY (§4.3): без shell.exec.pty — отказ; с разрешением — объединённый
+	// поток псевдотерминала.
+	_, err = adapter.Exec(ctx, PolicyView{AllowedOperations: []string{OperationExec}},
+		ExecRequest{Command: "echo pty-live", PTY: &PTYRequest{Cols: 80, Rows: 24}})
+	require.ErrorIs(t, err, ErrDenied)
+
+	ptyResult, err := adapter.Exec(ctx, PolicyView{
+		AllowedOperations: []string{OperationExec, OperationExecPTY},
+	}, ExecRequest{Command: "echo pty-live-ok", PTY: &PTYRequest{Cols: 100, Rows: 30}, Timeout: 30 * time.Second})
+	require.NoError(t, err)
+	require.True(t, ptyResult.PTY)
+	require.Equal(t, 0, ptyResult.ExitCode)
+	require.Contains(t, ptyResult.Stdout, "pty-live-ok")
 }
 
 func parseSSHAddress(t *testing.T, address string) (user, host string, port int) {

@@ -25,12 +25,31 @@ import (
 // Единый словарь используется и в PolicyView, и в списке возможностей адаптера.
 const (
 	OperationExec             = "shell.exec"
+	OperationExecPTY          = "shell.exec.pty"
 	OperationFilesRead        = "files.read"
 	OperationFilesWrite       = "files.write"
 	OperationFilesList        = "files.list"
 	OperationProcessTerminate = "process.terminate"
 	OperationArtifactTransfer = "artifact.transfer"
 	OperationPortsForward     = "ports.forward"
+)
+
+// Имена возможностей поверх словаря операций (§4.6 capability negotiation):
+// не всё выражается операцией — PTY и семантика оболочки заявляются отдельно.
+const (
+	// CapabilityPTY — исполнение с псевдотерминалом (§4.3): поддерживается
+	// SSH-адаптером, но включается только при явном разрешении мандата
+	// (операция shell.exec.pty).
+	CapabilityPTY = "pty"
+	// CapabilityPowerShell — команды исполняются PowerShell, а не sh (§4.4).
+	CapabilityPowerShell = "powershell"
+)
+
+// Семантики оболочки (§4.4 «единый контракт не должен создавать иллюзию
+// идентичности оболочек»): отражаются в EnvironmentInfo и возможностях.
+const (
+	ShellSemanticsPOSIX      = "sh"
+	ShellSemanticsPowerShell = "powershell"
 )
 
 // Значения PolicyView.NetworkAccess (§11.3 egress policy).
@@ -72,6 +91,9 @@ type EnvironmentInfo struct {
 	User     string
 	Hostname string
 	Home     string
+	// ShellSemantics — семантика команд (§4.4): "sh" | "powershell".
+	// Единый контракт не притворяется, что оболочки идентичны.
+	ShellSemantics string
 }
 
 // FileInfo — метаданные файла на целевой стороне (§10.2).
@@ -80,6 +102,66 @@ type FileInfo struct {
 	Size    int64
 	IsDir   bool
 	ModTime time.Time
+}
+
+// PTYRequest — запрос исполнения с псевдотерминалом (§4.3). PTY включается
+// только при явном разрешении мандата (операция shell.exec.pty): обычный
+// shell.exec не даёт права на PTY (fail-closed, см. CheckPTYOperation).
+type PTYRequest struct {
+	// Term — тип терминала (TERM); пусто → "xterm".
+	Term string
+	// Cols/Rows — размеры терминала; 0 → 80×24.
+	Cols int
+	Rows int
+}
+
+const (
+	defaultPTYTerm      = "xterm"
+	defaultPTYCols      = 80
+	defaultPTYRows      = 24
+	maxPTYDimensionSize = 1000
+)
+
+func (p *PTYRequest) term() string {
+	if p == nil || strings.TrimSpace(p.Term) == "" {
+		return defaultPTYTerm
+	}
+	return strings.TrimSpace(p.Term)
+}
+
+func (p *PTYRequest) cols() int {
+	if p == nil || p.Cols <= 0 {
+		return defaultPTYCols
+	}
+	return p.Cols
+}
+
+func (p *PTYRequest) rows() int {
+	if p == nil || p.Rows <= 0 {
+		return defaultPTYRows
+	}
+	return p.Rows
+}
+
+// Size — фактические размеры терминала с учётом значений по умолчанию
+// (0 → 80×24).
+func (p *PTYRequest) Size() (cols, rows int) { return p.cols(), p.rows() }
+
+// validate — размеры терминала обязаны быть осмысленными: неверные значения
+// — ошибка формы, а не молчаливое подставление.
+func (p *PTYRequest) validate() error {
+	if p == nil {
+		return nil
+	}
+	for name, value := range map[string]int{"terminal_cols": p.Cols, "terminal_rows": p.Rows} {
+		if value < 0 || value > maxPTYDimensionSize {
+			return fmt.Errorf("%s must be between 0 and %d", name, maxPTYDimensionSize)
+		}
+	}
+	if strings.ContainsAny(p.term(), "\x00\r\n") {
+		return errors.New("pty terminal type is not a valid string")
+	}
+	return nil
 }
 
 // ExecRequest — запрос командного исполнения.
@@ -93,6 +175,10 @@ type ExecRequest struct {
 	Env map[string]string
 	// Timeout ограничивает время исполнения; по истечении сессия завершается.
 	Timeout time.Duration
+	// PTY — исполнение с псевдотерминалом (§4.3): nil — обычное исполнение.
+	// Непустое значение требует операции shell.exec.pty в PolicyView и
+	// объединяет stdout/stderr в один поток (PTY не разделяет потоки).
+	PTY *PTYRequest
 }
 
 // ExecResult — результат исполнения. Ненулевой ExitCode не является ошибкой
@@ -102,6 +188,9 @@ type ExecResult struct {
 	Stderr    string
 	ExitCode  int
 	Truncated bool
+	// PTY — исполнение шло с псевдотерминалом (§4.3): вывод объединён в
+	// Stdout, разделение потоков недоступно.
+	PTY bool
 }
 
 // ForwardRequest — запрос port forwarding (§11.2). LocalPort — консультативное
@@ -158,6 +247,20 @@ type PortForwarder interface {
 // ExecResult. Адаптеры без этого интерфейса продолжают работать через Exec.
 type StreamExecutor interface {
 	StreamExec(ctx context.Context, policy PolicyView, req ExecRequest, sink func(chunk string)) (ExecResult, error)
+}
+
+// CheckPTYOperation — проверка PTY-исполнения (§4.3, §4.6): PTY — отдельное
+// разрешение shell.exec.pty в мандате; обычный shell.exec его не покрывает.
+// Без явного разрешения — отказ (fail-closed) с понятной причиной.
+func CheckPTYOperation(policy PolicyView, targetPath string) error {
+	if err := CheckOperation(policy, OperationExecPTY, targetPath); err != nil {
+		if containsString(policy.AllowedOperations, OperationExec) {
+			return &PolicyError{Operation: OperationExecPTY, Path: targetPath,
+				Reason: "pty execution requires the explicit shell.exec.pty permission (§4.3): plain shell.exec does not cover it"}
+		}
+		return err
+	}
+	return nil
 }
 
 // PolicyError — типизированный отказ по политике (fail-closed).

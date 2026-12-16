@@ -195,8 +195,10 @@ func TestSSHCapabilities(t *testing.T) {
 	require.Contains(t, caps, OperationArtifactTransfer)
 	// forward_port поддерживается SSH-адаптером (§4.6).
 	require.Contains(t, caps, OperationPortsForward)
-	// Не заявляем того, чего нет (PTY, Git, Docker).
-	require.NotContains(t, caps, "pty")
+	// PTY заявлена как возможность среды (§4.3): фактическое включение
+	// требует явного разрешения мандата (shell.exec.pty) и отклоняется без него.
+	require.Contains(t, caps, CapabilityPTY)
+	// Не заявляем того, чего нет (Git, Docker).
 	require.NotContains(t, caps, "docker")
 }
 

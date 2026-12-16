@@ -756,13 +756,68 @@ func (x *executionRemote) targetCard(ctx context.Context, call agent.RemoteToolC
 		// факт их наличия для ssh-сред.
 		if isSSHTarget(target) {
 			card["connection_configured"] = x.hasSSHSettings(ctx, target.ID)
+			card["shell_semantics"] = execadapter.ShellSemanticsPOSIX
+		}
+		if execWindowsIsTarget(target) {
+			// §4.4: единый контракт не притворяется, что оболочки идентичны.
+			info := x.execWindowsInspectEnvironment(ctx, target)
+			card["os"] = info.OS
+			card["shell_semantics"] = info.ShellSemantics
 		}
 		return executionJSON(card)
 	}
-	return executionJSON(map[string]any{
-		"target_id":    target.ID,
-		"capabilities": x.targetCapabilities(ctx, target),
-	})
+	// get_capabilities (§4.6): список отражает и среду, и мандат — pty
+	// показывается только когда среда И мандат реально это позволяют (§4.3).
+	var mandate *workspace.Mandate
+	if form.TargetHandle != "" {
+		checked, err := agent.CheckExecutionHandle(ctx, x.store, form.TargetHandle, agent.ExecutionHandleCheck{
+			UserID: call.UserID, RunID: call.RunID,
+			TargetID: form.TargetID, WorkspaceID: form.WorkspaceID, Now: x.now(),
+		})
+		if err != nil {
+			return "", err
+		}
+		mandate = &checked
+	}
+	caps := x.targetCapabilities(ctx, target)
+	caps, ptyGranted := execPTYFilter(caps, mandate)
+	response := map[string]any{"target_id": target.ID, "capabilities": caps}
+	switch {
+	case isSSHTarget(target):
+		response["shell_semantics"] = execadapter.ShellSemanticsPOSIX
+		if !ptyGranted {
+			response["pty_requires"] = agent.ExecutionOpExecPTY
+		}
+	case execWindowsIsTarget(target):
+		info := x.execWindowsInspectEnvironment(ctx, target)
+		response["os"] = info.OS
+		response["shell_semantics"] = info.ShellSemantics
+	}
+	return executionJSON(response)
+}
+
+// execPTYFilter — capability-флаг PTY (§4.3, §4.6): возможность «pty» заявлена
+// только когда мандат прямо разрешает shell.exec.pty; без мандата или без
+// разрешения она убирается из списка (агент не должен предполагать PTY).
+func execPTYFilter(caps []string, mandate *workspace.Mandate) ([]string, bool) {
+	granted := mandate != nil && execPTYMandateGranted(*mandate)
+	hasPTY := false
+	for _, name := range caps {
+		if name == execadapter.CapabilityPTY {
+			hasPTY = true
+			break
+		}
+	}
+	if !hasPTY || granted {
+		return caps, granted && hasPTY
+	}
+	filtered := make([]string, 0, len(caps))
+	for _, name := range caps {
+		if name != execadapter.CapabilityPTY {
+			filtered = append(filtered, name)
+		}
+	}
+	return filtered, false
 }
 
 func (x *executionRemote) workspacesList(ctx context.Context, call agent.RemoteToolCall, form agent.ExecutionCall) (string, error) {
@@ -850,8 +905,13 @@ func (x *executionRemote) hasSSHSettings(ctx context.Context, targetID string) b
 }
 
 // targetCapabilities — возможности среды (§4.6): у ssh-адаптера их сообщает
-// сам адаптер (без подключения), иначе — карточка реестра.
+// сам адаптер (без подключения), иначе — карточка реестра. Фильтрация по
+// мандату (pty) — см. execPTYFilter: здесь только то, что поддерживает среда.
 func (x *executionRemote) targetCapabilities(ctx context.Context, target workspace.ExecutionTarget) []string {
+	if execWindowsIsTarget(target) {
+		// §4.4, §4.6: Windows-адаптер заявляет свой честный словарь (без pty).
+		return execWindowsCapabilities()
+	}
 	if isSSHTarget(target) {
 		if workspaces, err := x.store.ListExecutionWorkspaces(ctx, target.ID); err == nil {
 			for _, ws := range workspaces {
@@ -1184,26 +1244,36 @@ func (x *executionRemote) authorizeTargetOperation(
 	op string,
 ) (string, error) {
 	x.syncPendingMandate(ctx, form.TargetHandle)
-	if _, err := agent.CheckExecutionHandle(ctx, x.store, form.TargetHandle, agent.ExecutionHandleCheck{
+	checkPath := executionOperationPath(call.ToolName, form)
+	mandateLookup := executionMandateStoreOf(x.store)
+	if execWindowsIsTarget(target) {
+		// Пути Windows сверяются в каноничной форме платформы (§10.3):
+		// разделители эквивалентны, сравнение регистронезависимое (case-insensitive
+		// FS). Обе стороны сверки проходят одну нормализацию — полномочия не
+		// расширяются.
+		checkPath = execWindowsPathFold(checkPath)
+		mandateLookup = execWindowsMandateViewOf(mandateLookup)
+	}
+	if _, err := agent.CheckExecutionHandle(ctx, mandateLookup, form.TargetHandle, agent.ExecutionHandleCheck{
 		UserID:      call.UserID,
 		RunID:       call.RunID,
 		TargetID:    form.TargetID,
 		WorkspaceID: form.WorkspaceID,
 		Operation:   op,
-		Path:        executionOperationPath(call.ToolName, form),
+		Path:        checkPath,
 		Now:         x.now(),
 	}); err != nil {
 		x.closeSessionsIfMandateInactive(ctx, form.TargetHandle)
 		return "", err
 	}
-	auth, err := authorizeExecutionOperation(ctx, executionMandateStoreOf(x.store), UnifiedExecutionOperation{
+	auth, err := authorizeExecutionOperation(ctx, mandateLookup, UnifiedExecutionOperation{
 		UserID:      call.UserID,
 		RunID:       call.RunID,
 		AgentID:     call.AgentID,
 		TargetID:    form.TargetID,
 		WorkspaceID: form.WorkspaceID,
 		Operation:   op,
-		Path:        executionOperationPath(call.ToolName, form),
+		Path:        checkPath,
 	})
 	if err != nil {
 		return "", err
@@ -1293,6 +1363,11 @@ func (x *executionRemote) runOperation(ctx context.Context, call agent.RemoteToo
 	if !ok {
 		return "", fmt.Errorf("tool %s is not an execution operation", call.ToolName)
 	}
+	if call.ToolName == agent.ExecutionToolExec && form.PTY {
+		// PTY — отдельная операция-разрешение (§4.3): обычный shell.exec не
+		// даёт права запрашивать псевдотерминал.
+		op = agent.ExecutionOpExecPTY
+	}
 	if call.UserID == "" || call.RunID == "" {
 		return "", errors.New("execution operations require a run and user context")
 	}
@@ -1305,12 +1380,17 @@ func (x *executionRemote) runOperation(ctx context.Context, call agent.RemoteToo
 	if err != nil {
 		return "", err
 	}
+	if form.PTY && !isSSHTarget(target) {
+		// §4.6 capability negotiation: неподдерживаемая возможность отклоняется
+		// до авторизации — мандат её не «включит» на среде без PTY.
+		return "", fmt.Errorf("pty is not supported by this target's adapter %q (§4.6): check execution.targets.capabilities before assuming an operation", target.Adapter)
+	}
 	// История операции (§4.5): запрос → авторизация → запуск → результат.
 	// workstation-операции журналирует мост локального исполнения (runLocal),
-	// поэтому здесь фиксируются запрос/авторизация SSH-пути, а отказ — всегда:
-	// ниже по потоку его никто не увидит.
+	// поэтому здесь фиксируются запрос/авторизация SSH- и Windows-путей, а
+	// отказ — всегда: ниже по потоку его никто не увидит.
 	opCtx := x.executionOperationContext(call, form, target, op)
-	if isSSHTarget(target) {
+	if isSSHTarget(target) || execWindowsIsTarget(target) {
 		emitExecutionEvent(ctx, nil, execstream.OperationRequested(x.now(), opCtx, nil))
 	}
 	mandateID, err := x.authorizeTargetOperation(ctx, call, form, target, op)
@@ -1318,19 +1398,54 @@ func (x *executionRemote) runOperation(ctx context.Context, call agent.RemoteToo
 		emitExecutionEvent(ctx, nil, execstream.OperationDenied(x.now(), opCtx, err.Error(), nil))
 		return "", err
 	}
+	if form.PTY {
+		// Мандатная проверка PTY (§4.3, fail-closed): даже широкий легаси-мандат
+		// не даёт права на PTY — оно должно быть прямо перечислено в мандате.
+		if err := execPTYMandateCheck(ctx, x.store, mandateID); err != nil {
+			emitExecutionEvent(ctx, nil, execstream.OperationDenied(x.now(), opCtx, err.Error(), nil))
+			return "", err
+		}
+	}
 	opCtx.MandateID = mandateID
-	if isSSHTarget(target) {
+	if isSSHTarget(target) || execWindowsIsTarget(target) {
 		emitExecutionEvent(ctx, nil, execstream.OperationAuthorized(x.now(), opCtx,
 			map[string]any{"mandate_id": mandateID}))
 	}
 	switch {
 	case isSSHTarget(target):
 		return x.runOnSSH(ctx, call, form, target, mandateID, opCtx)
+	case execWindowsIsTarget(target):
+		return x.execWindowsRun(ctx, call, form, target, mandateID, opCtx)
 	case isWorkstationTarget(target):
 		return x.runOnWorkstation(ctx, call, form, target, mandateID)
 	default:
-		return "", fmt.Errorf("adapter %q is not supported by this kernel (Windows Adapter is out of scope)", target.Adapter)
+		return "", fmt.Errorf("adapter %q is not supported by this kernel", target.Adapter)
 	}
+}
+
+// execPTYMandateGranted — разрешён ли PTY мандатом (§4.3): только прямое
+// перечисление shell.exec.pty в allowed_operations считается разрешением —
+// «широкий» легаси-мандат и implicit-зонтик Run PTY не покрывают (fail-closed).
+func execPTYMandateGranted(mandate workspace.Mandate) bool {
+	for _, name := range executionStringList(mandate.Limits["allowed_operations"]) {
+		if name == agent.ExecutionOpExecPTY {
+			return true
+		}
+	}
+	return false
+}
+
+// execPTYMandateCheck — мандатная проверка PTY (§4.3): отказ понятен и
+// окончателен (повтор без нового мандата не поможет — см. IsExecutionDenial).
+func execPTYMandateCheck(ctx context.Context, store executionMandateStore, mandateID string) error {
+	mandate, err := store.GetMandate(ctx, mandateID)
+	if err != nil {
+		return errors.New("pty is denied by mandate: the mandate is not available")
+	}
+	if !execPTYMandateGranted(mandate) {
+		return errors.New("pty is denied by mandate: request the shell.exec.pty operation with execution.mandate.request (§4.3)")
+	}
+	return nil
 }
 
 // executionOperationContext — контекст операции для событий потока (§3.6):
@@ -1428,6 +1543,11 @@ func (x *executionRemote) runOnWorkstation(
 func workstationToolCall(name string, form agent.ExecutionCall) (string, map[string]any, error) {
 	switch name {
 	case agent.ExecutionToolExec:
+		if form.PTY {
+			// §20.14: ограничение адаптера честно названо, а не прикрыто
+			// фиктивной универсальностью: у моста Tool Request PTY нет (§4.6).
+			return "", nil, errors.New("pty is not supported by the workstation adapter (desktop-connector)")
+		}
 		args := map[string]any{"command": form.Command}
 		if form.Cwd != "" {
 			args["cwd"] = form.Cwd
@@ -1553,6 +1673,11 @@ func (x *executionRemote) runSSHOperation(
 		req := execadapter.ExecRequest{
 			Command: form.Command, Cwd: form.Cwd, Timeout: timeout,
 		}
+		if form.PTY {
+			// PTY-режим (§4.3): разрешение уже проверено (shell.exec.pty);
+			// вывод потоковый, как у обычного StreamExecutor.
+			req.PTY = &execadapter.PTYRequest{Cols: form.TermCols, Rows: form.TermRows}
+		}
 		// §8.4 долгие операции: адаптер со StreamExecutor отдаёт вывод чанками
 		// — живой поток идёт в реестр консоли и обновляет heartbeat сессии
 		// (last_activity_at). Итоговый ответ тот же, что у пакетного Exec
@@ -1568,7 +1693,13 @@ func (x *executionRemote) runSSHOperation(
 			return "", err
 		}
 		x.consoleDone(call, res.ExitCode)
-		return executionExecResultText(res), nil
+		out := executionExecResultText(res)
+		if form.PTY {
+			// Метаданные PTY (§4.3): размеры терминала и объединённый поток.
+			cols, rows := req.PTY.Size()
+			out = fmt.Sprintf("pty: %dx%d (stdout and stderr are merged into one stream)\n%s", cols, rows, out)
+		}
+		return out, nil
 	case agent.ExecutionToolFilesRead:
 		data, err := adapter.ReadFile(ctx, policy, form.Path)
 		if err != nil {
@@ -1854,6 +1985,15 @@ func executionPolicyView(mandate workspace.Mandate, ws workspace.ExecutionWorksp
 	paths := executionStringList(mandate.Limits["allowed_paths"])
 	if len(paths) == 0 && ws.RootPath != "" {
 		paths = []string{ws.RootPath}
+	}
+	// PTY не выдаётся «по умолчанию» (§4.3): широкий легаси-мандат без
+	// перечня операций оставляет общий словарь, но shell.exec.pty из него
+	// исключается — разрешение обязано быть явным (execPTYMandateCheck).
+	for i, name := range operations {
+		if name == agent.ExecutionOpExecPTY && !execPTYMandateGranted(mandate) {
+			operations = append(operations[:i], operations[i+1:]...)
+			break
+		}
 	}
 	network, _ := mandate.Limits["network_access"].(string)
 	if network == "" {

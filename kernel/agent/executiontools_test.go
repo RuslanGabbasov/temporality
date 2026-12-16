@@ -69,8 +69,54 @@ func TestExecutionToolOperationForUnifiedTools(t *testing.T) {
 		require.False(t, ok, name)
 	}
 	require.ElementsMatch(t,
-		[]string{"shell.exec", "files.read", "files.write", "files.list", "process.terminate", "artifact.transfer", "ports.forward"},
+		[]string{"shell.exec", "shell.exec.pty", "files.read", "files.write", "files.list", "process.terminate", "artifact.transfer", "ports.forward"},
 		ExecutionToolOperationNames())
+}
+
+func TestParseExecutionToolCallPTY(t *testing.T) {
+	// PTY-режим execution.exec (§4.3): явный флаг + размеры терминала.
+	form, err := ParseExecutionToolCall(ExecutionToolExec, map[string]any{
+		"command": "top", "pty": true, "terminal_cols": float64(132), "terminal_rows": float64(43),
+	})
+	require.NoError(t, err)
+	require.True(t, form.PTY)
+	require.Equal(t, 132, form.TermCols)
+	require.Equal(t, 43, form.TermRows)
+
+	// Без флага — обычное исполнение.
+	form, err = ParseExecutionToolCall(ExecutionToolExec, map[string]any{"command": "ls"})
+	require.NoError(t, err)
+	require.False(t, form.PTY)
+
+	// shell.exec.pty — операция запроса полномочий (отдельное разрешение).
+	form, err = ParseExecutionToolCall(ExecutionToolMandateRequest, map[string]any{
+		"target_id":  "srv-1",
+		"operations": []any{"shell.exec", "shell.exec.pty"},
+		"justification": map[string]any{
+			"goal": "интерактивная сессия", "why_not_builtin": "нужен терминал сервера",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"shell.exec", "shell.exec.pty"}, form.Operations)
+}
+
+func TestParseExecutionToolCallRejectsBadPTY(t *testing.T) {
+	cases := []struct {
+		name string
+		args map[string]any
+	}{
+		// Размеры без pty — ошибка формы: намерение не теряется молча.
+		{ExecutionToolExec, map[string]any{"command": "ls", "terminal_cols": float64(80)}},
+		{ExecutionToolExec, map[string]any{"command": "ls", "terminal_rows": float64(24)}},
+		{ExecutionToolExec, map[string]any{"command": "ls", "pty": true, "terminal_cols": float64(-1)}},
+		{ExecutionToolExec, map[string]any{"command": "ls", "pty": true, "terminal_rows": float64(2000)}},
+		{ExecutionToolExec, map[string]any{"command": "ls", "pty": "yes"}},
+		{ExecutionToolExec, map[string]any{"command": "ls", "pty": true, "terminal_cols": "wide"}},
+	}
+	for _, tc := range cases {
+		_, err := ParseExecutionToolCall(tc.name, tc.args)
+		require.Error(t, err, tc.args)
+	}
 }
 
 func TestParseExecutionToolCallForm(t *testing.T) {

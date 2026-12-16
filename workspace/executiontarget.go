@@ -25,6 +25,34 @@ const (
 	TargetTypeContainer   = "container"
 )
 
+// Виды адаптеров подключения (§4.1–4.4): способ подключения — внутренняя
+// реализация Execution Target, для агента он скрыт за единым контрактом (§4.5).
+const (
+	// AdapterNative — встроенная среда текущего Run.
+	AdapterNative = "native"
+	// AdapterSSH — SSH-адаптер (§4.3) для Linux/Unix-серверов.
+	AdapterSSH = "ssh"
+	// AdapterDesktopConnector — мост Desktop Connector (§4.2): машина
+	// пользователя, команды исполняются через tool request → узел.
+	AdapterDesktopConnector = "desktop-connector"
+	// AdapterWindows — Windows-адаптер (§4.4): PowerShell-семантика команд
+	// поверх Desktop Connector. Единый контракт не притворяется, что это sh.
+	AdapterWindows = "windows"
+)
+
+// ExecutionAdapters — словарь поддерживаемых адаптеров (валидация реестра).
+var ExecutionAdapters = []string{AdapterNative, AdapterSSH, AdapterDesktopConnector, AdapterWindows}
+
+// ValidExecutionAdapter — известный ли адаптер подключения.
+func ValidExecutionAdapter(name string) bool {
+	for _, adapter := range ExecutionAdapters {
+		if adapter == name {
+			return true
+		}
+	}
+	return false
+}
+
 // Уровни доверия среды (§2.1): влияют на политику согласования операций.
 const (
 	TrustLevelTrusted   = "trusted"
@@ -132,7 +160,10 @@ func (s *Store) CreateExecutionTarget(ctx context.Context, t *ExecutionTarget) e
 		return fmt.Errorf("unknown execution target type: %s", t.Type)
 	}
 	if t.Adapter == "" {
-		t.Adapter = "native"
+		t.Adapter = AdapterNative
+	}
+	if !ValidExecutionAdapter(t.Adapter) {
+		return fmt.Errorf("unknown execution target adapter: %s", t.Adapter)
 	}
 	if t.TrustLevel == "" {
 		t.TrustLevel = TrustLevelStandard
@@ -171,7 +202,10 @@ func (s *Store) UpsertExecutionTarget(ctx context.Context, t *ExecutionTarget) e
 		return fmt.Errorf("unknown execution target type: %s", t.Type)
 	}
 	if t.Adapter == "" {
-		t.Adapter = "native"
+		t.Adapter = AdapterNative
+	}
+	if !ValidExecutionAdapter(t.Adapter) {
+		return fmt.Errorf("unknown execution target adapter: %s", t.Adapter)
 	}
 	if t.TrustLevel == "" {
 		t.TrustLevel = TrustLevelStandard

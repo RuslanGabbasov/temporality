@@ -42,7 +42,10 @@ const (
 // Имена единых операций (§5.2/§6.2; совпадают со словарём адаптеров,
 // kernel/agent/execadapter): проверяются Mandate и PolicyView адаптера.
 const (
-	ExecutionOpExec             = "shell.exec"
+	ExecutionOpExec = "shell.exec"
+	// ExecutionOpExecPTY — исполнение с псевдотерминалом (§4.3): отдельное
+	// разрешение мандата; обычный shell.exec PTY не покрывает (fail-closed).
+	ExecutionOpExecPTY          = "shell.exec.pty"
 	ExecutionOpFilesRead        = "files.read"
 	ExecutionOpFilesWrite       = "files.write"
 	ExecutionOpFilesList        = "files.list"
@@ -53,9 +56,9 @@ const (
 
 // executionToolOperations — канонические операции исполнения (§6.2
 // allowed_operations). Управляющие вызовы (реестр, мандаты, сессии) операциями
-// исполнения не являются и авторизуются жизненным циклом мандата.
+// исполнения не являются и не входят в allowed_operations мандата.
 var executionToolOperations = []string{
-	ExecutionOpExec, ExecutionOpFilesRead, ExecutionOpFilesWrite,
+	ExecutionOpExec, ExecutionOpExecPTY, ExecutionOpFilesRead, ExecutionOpFilesWrite,
 	ExecutionOpFilesList, ExecutionOpProcessTerminate, ExecutionOpArtifactTransfer,
 	ExecutionOpPortsForward,
 }
@@ -122,11 +125,16 @@ var executionToolDefs = []llm.ToolDef{
 	{
 		Name: ExecutionToolTargetsCaps,
 		Description: "List the operations an Execution Target's adapter supports (§4.6). Adapters differ honestly: " +
-			"do not assume an operation works on a target until its capability list says so.",
+			"do not assume an operation works on a target until its capability list says so (e.g. pty appears only " +
+			"when the target supports it AND your mandate grants shell.exec.pty).",
 		Parameters: map[string]any{
-			"type":       "object",
-			"properties": map[string]any{"target_id": map[string]any{"type": "string", "description": "Target id from execution.targets.list"}},
-			"required":   []string{"target_id"},
+			"type": "object",
+			"properties": map[string]any{
+				"target_id":     map[string]any{"type": "string", "description": "Target id from execution.targets.list"},
+				"target_handle": map[string]any{"type": "string", "description": "Optional mandate id (target_handle): with it the capability list reflects what your mandate actually allows"},
+				"workspace_id":  map[string]any{"type": "string", "description": "Workspace id on the target; needed with target_handle when the mandate is bound to one workspace"},
+			},
+			"required": []string{"target_id"},
 		},
 	},
 	{
@@ -162,7 +170,7 @@ var executionToolDefs = []llm.ToolDef{
 				"target_handle":      map[string]any{"type": "string", "description": "For action=status: the requested mandate id"},
 				"target_id":          map[string]any{"type": "string", "description": "Target to request access to"},
 				"workspace_id":       map[string]any{"type": "string", "description": "Optional workspace to limit the mandate to"},
-				"operations":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Needed operations: shell.exec, files.read, files.write, files.list, process.terminate, artifact.transfer, ports.forward"},
+				"operations":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Needed operations: shell.exec, shell.exec.pty (PTY execution, separate permission §4.3), files.read, files.write, files.list, process.terminate, artifact.transfer, ports.forward"},
 				"allowed_paths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Path prefixes the mandate is limited to"},
 				"denied_paths":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Path prefixes that stay forbidden"},
 				"network_access":     map[string]any{"type": "string", "description": "Network is a separate capability (§11.1): none (default) | restricted | full. Without it port forwarding (ports.forward) is denied"},
@@ -205,16 +213,22 @@ var executionToolDefs = []llm.ToolDef{
 		Description: "Execute a command on an Execution Target (§5.3). External targets require target_id, " +
 			"workspace_id (where the adapter needs it) and target_handle — the mandate id from execution.mandate.request. " +
 			"Without target_id the command runs in the run's built-in sandbox environment. Never pass SSH hosts, " +
-			"passwords or keys here — connection details are configured server-side and secrets are never visible to you.",
+			"passwords or keys here — connection details are configured server-side and secrets are never visible to you. " +
+			"Command semantics follow the target's shell (§4.4): sh on POSIX targets, PowerShell on windows targets — " +
+			"they are NOT interchangeable. pty=true runs the command under a PTY (§4.3) and requires the shell.exec.pty " +
+			"operation in your mandate; PTY output is a single merged stream.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"target_handle":   map[string]any{"type": "string", "description": "Mandate id (target_handle) for external targets"},
 				"target_id":       map[string]any{"type": "string", "description": "External target id; omit for the run's built-in environment"},
 				"workspace_id":    map[string]any{"type": "string", "description": "Workspace id on the target"},
-				"command":         map[string]any{"type": "string", "description": "Command line to execute"},
+				"command":         map[string]any{"type": "string", "description": "Command line to execute (syntax of the target's shell)"},
 				"cwd":             map[string]any{"type": "string", "description": "Working directory on the target; must be inside the mandate's allowed paths"},
 				"timeout_seconds": map[string]any{"type": "integer", "description": "Wall-clock cap for this command (default 300, max 600)"},
+				"pty":             map[string]any{"type": "boolean", "description": "Run under a PTY (§4.3); requires the shell.exec.pty operation in the mandate and adapter support (ssh yes, windows/desktop-connector no)"},
+				"terminal_cols":   map[string]any{"type": "integer", "description": "PTY terminal width in columns (0 → 80); requires pty=true"},
+				"terminal_rows":   map[string]any{"type": "integer", "description": "PTY terminal height in rows (0 → 24); requires pty=true"},
 			},
 			"required": []string{"command"},
 		},
@@ -349,6 +363,11 @@ type ExecutionCall struct {
 	Command string
 	Cwd     string
 	Timeout time.Duration
+	// PTY/TermCols/TermRows — исполнение с псевдотерминалом (§4.3): PTY
+	// требует операции shell.exec.pty в мандате и поддержки адаптером.
+	PTY      bool
+	TermCols int
+	TermRows int
 	// Path/Content — файловые операции и передача артефакта.
 	Path    string
 	Content string
@@ -414,6 +433,9 @@ func ParseExecutionToolCall(name string, args map[string]any) (ExecutionCall, er
 			return form, err
 		}
 		form.Timeout = timeout
+		if err := parsePTYArgs(args, &form); err != nil {
+			return form, err
+		}
 	case ExecutionToolFilesRead, ExecutionToolFilesList:
 		form.Path = executionArgString(args, "path")
 		if form.Path == "" {
@@ -454,6 +476,58 @@ func ParseExecutionToolCall(name string, args map[string]any) (ExecutionCall, er
 		}
 	}
 	return form, nil
+}
+
+// parsePTYArgs — форма PTY-режима execution.exec (§4.3): явный флаг pty и
+// опциональные размеры терминала. Размеры без pty — ошибка формы, чтобы
+// намерение не терялось молча.
+func parsePTYArgs(args map[string]any, form *ExecutionCall) error {
+	pty, err := executionArgBool(args, "pty")
+	if err != nil {
+		return err
+	}
+	form.PTY = pty
+	cols, err := executionArgTerminalSize(args, "terminal_cols")
+	if err != nil {
+		return err
+	}
+	rows, err := executionArgTerminalSize(args, "terminal_rows")
+	if err != nil {
+		return err
+	}
+	form.TermCols, form.TermRows = cols, rows
+	if !form.PTY && (cols > 0 || rows > 0) {
+		return errors.New("terminal_cols/terminal_rows require pty=true")
+	}
+	return nil
+}
+
+// executionArgTerminalSize — размер терминала PTY: 0 — значение по умолчанию.
+func executionArgTerminalSize(args map[string]any, key string) (int, error) {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return 0, nil
+	}
+	value, ok := executionArgInt(args, key)
+	if !ok {
+		return 0, fmt.Errorf("%s must be an integer", key)
+	}
+	if value < 0 || value > 1000 {
+		return 0, fmt.Errorf("%s must be between 0 and 1000", key)
+	}
+	return value, nil
+}
+
+func executionArgBool(args map[string]any, key string) (bool, error) {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return false, nil
+	}
+	value, ok := raw.(bool)
+	if !ok {
+		return false, fmt.Errorf("%s must be a boolean", key)
+	}
+	return value, nil
 }
 
 // parsePortsForwardArgs — форма execution.ports.forward (§11.2): явное

@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -267,7 +268,10 @@ func (a *fakeSSHAdapter) Disconnect(context.Context) error {
 func (a *fakeSSHAdapter) HealthCheck(context.Context) error { return nil }
 
 func (a *fakeSSHAdapter) GetCapabilities(context.Context) ([]string, error) {
-	return []string{execadapter.OperationExec, execadapter.OperationFilesRead, execadapter.OperationFilesWrite}, nil
+	return []string{
+		execadapter.OperationExec, execadapter.OperationFilesRead, execadapter.OperationFilesWrite,
+		execadapter.CapabilityPTY,
+	}, nil
 }
 
 func (a *fakeSSHAdapter) InspectEnvironment(context.Context) (execadapter.EnvironmentInfo, error) {
@@ -279,14 +283,21 @@ func (a *fakeSSHAdapter) ListWorkspaces(context.Context) ([]execadapter.Workspac
 }
 
 func (a *fakeSSHAdapter) Exec(_ context.Context, policy execadapter.PolicyView, req execadapter.ExecRequest) (execadapter.ExecResult, error) {
-	if err := execadapter.CheckOperation(policy, execadapter.OperationExec, req.Cwd); err != nil {
+	// Как настоящий адаптер: PTY — отдельное разрешение shell.exec.pty (§4.3).
+	if req.PTY != nil {
+		if err := execadapter.CheckPTYOperation(policy, req.Cwd); err != nil {
+			return execadapter.ExecResult{}, err
+		}
+	} else if err := execadapter.CheckOperation(policy, execadapter.OperationExec, req.Cwd); err != nil {
 		return execadapter.ExecResult{}, err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.policy = policy
 	a.execRequests = append(a.execRequests, req)
-	return a.execResult, nil
+	result := a.execResult
+	result.PTY = req.PTY != nil
+	return result, nil
 }
 
 func (a *fakeSSHAdapter) ReadFile(_ context.Context, policy execadapter.PolicyView, path string) ([]byte, error) {
@@ -1297,4 +1308,173 @@ func TestExecutionRemoteExecStreamCancelInterrupts(t *testing.T) {
 	}
 	state, _ := console.Snapshot("proj-1", "op-cancel-1")
 	require.False(t, state.Done, "отменённая операция не завершается штатно")
+}
+
+// ---------------------------------------------------------------------------
+// PTY (§4.3): мандатная проверка и capability-флаг (§4.6)
+// ---------------------------------------------------------------------------
+
+// sshPTYMandateFixture — мандат с ЯВНЫМ разрешением shell.exec.pty (§4.3).
+func sshPTYMandateFixture(store *fakeExecutionRemoteStore) workspace.Mandate {
+	mandate := workspace.Mandate{
+		ID: execTestMandate, UserID: execTestUser, RunID: execTestRun,
+		Subject: "agent-1", TargetID: execTestTarget, WorkspaceID: execTestWS,
+		IssuedBy: execTestUser, Status: workspace.MandateStatusActive,
+		Limits: map[string]any{
+			"allowed_operations": []any{"shell.exec", "shell.exec.pty", "files.read"},
+			"allowed_paths":      []any{"/srv/app"},
+		},
+	}
+	store.mandates[mandate.ID] = mandate
+	return mandate
+}
+
+func TestExecutionRemoteSSHPTYDeniedWithoutMandatePermission(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	// Мандат с shell.exec: PTY не разрешён — отказ fail-closed (§4.3).
+	sshMandateFixture(store)
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	_, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "top", "cwd": "/srv/app", "pty": true,
+	}))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "denied by mandate")
+	require.Contains(t, err.Error(), "shell.exec.pty")
+	require.Empty(t, created, "отказ до открытия сессии (§8.2)")
+
+	// Явное разрешение shell.exec.pty — проходит; PTY-параметры доходят
+	// до адаптера, в ответе — метаданные терминала.
+	sshPTYMandateFixture(store)
+	created = nil
+	out, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "top", "cwd": "/srv/app", "pty": true,
+		"terminal_cols": float64(120), "terminal_rows": float64(40),
+	}))
+	require.NoError(t, err)
+	require.Contains(t, out, "pty: 120x40")
+	require.Contains(t, out, "[target_handle: "+execTestMandate+"]")
+	require.Len(t, created, 1)
+	require.NotNil(t, created[0].execRequests[0].PTY)
+	require.Equal(t, 120, created[0].execRequests[0].PTY.Cols)
+	require.Equal(t, 40, created[0].execRequests[0].PTY.Rows)
+	require.Contains(t, created[0].policy.AllowedOperations, agent.ExecutionOpExecPTY)
+}
+
+func TestExecutionRemoteSSHPTYDeniedOnLegacyWideMandate(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	// Легаси-мандат старой модели (широкий скоуп, без перечня операций) НЕ
+	// даёт права на PTY: разрешение обязано быть явным (§4.3, fail-closed).
+	store.mandates[execTestMandate] = workspace.Mandate{
+		ID: execTestMandate, UserID: execTestUser, RunID: execTestRun,
+		TargetID: execTestTarget, WorkspaceID: execTestWS,
+		Status: workspace.MandateStatusActive, Limits: map[string]any{},
+	}
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	_, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "top", "cwd": "/srv/app", "pty": true,
+	}))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "denied by mandate")
+	require.Contains(t, err.Error(), "shell.exec.pty")
+	require.Empty(t, created)
+
+	// Обычное исполнение на том же широком мандате работает как раньше.
+	var createdAfter []*fakeSSHAdapter
+	x.newAdapter = sshAdapterFactory(&createdAfter)
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "ls", "cwd": "/srv/app",
+	}))
+	require.NoError(t, err)
+}
+
+func TestExecutionRemotePTYCapabilityOnlyWithMandate(t *testing.T) {
+	// Capability negotiation (§4.6): «pty» заявлена только когда среда И мандат
+	// реально это позволяют (§4.3).
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	decode := func(out string) map[string]any {
+		var card map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &card))
+		return card
+	}
+	caps := func(card map[string]any) []string {
+		out := []string{}
+		for _, item := range card["capabilities"].([]any) {
+			out = append(out, item.(string))
+		}
+		return out
+	}
+
+	// Без мандата — без pty, с подсказкой как её открыть.
+	card := decode(execPTYRun(t, x, agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolTargetsCaps,
+		Arguments: map[string]any{"target_id": execTestTarget, "workspace_id": execTestWS},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	}))
+	require.NotContains(t, caps(card), execadapter.CapabilityPTY)
+	require.Equal(t, agent.ExecutionOpExecPTY, card["pty_requires"])
+	require.Equal(t, execadapter.ShellSemanticsPOSIX, card["shell_semantics"])
+
+	// Мандат без shell.exec.pty — по-прежнему без pty.
+	sshMandateFixture(store)
+	card = decode(execPTYRun(t, x, agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolTargetsCaps,
+		Arguments: map[string]any{"target_id": execTestTarget, "workspace_id": execTestWS, "target_handle": execTestMandate},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	}))
+	require.NotContains(t, caps(card), execadapter.CapabilityPTY)
+
+	// Явное разрешение — pty заявлена, подсказка не нужна.
+	sshPTYMandateFixture(store)
+	card = decode(execPTYRun(t, x, agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolTargetsCaps,
+		Arguments: map[string]any{"target_id": execTestTarget, "workspace_id": execTestWS, "target_handle": execTestMandate},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	}))
+	require.Contains(t, caps(card), execadapter.CapabilityPTY)
+	require.NotContains(t, card, "pty_requires")
+}
+
+// execPTYRun — успешный вызов инструмента (иначе паника теста).
+func execPTYRun(t *testing.T, x *executionRemote, call agent.RemoteToolCall) string {
+	t.Helper()
+	out, err := x.RunRemoteTool(context.Background(), call)
+	require.NoError(t, err)
+	return out
+}
+
+func TestExecutionRemoteWorkstationRefusesPTY(t *testing.T) {
+	// Desktop Connector не предоставляет PTY (§4.6): отказ до исполнения,
+	// без иллюзии идентичности возможностей (§20.14).
+	store := newFakeExecutionRemoteStore()
+	store.targets["ws-node-1"] = workspace.ExecutionTarget{
+		ID: "ws-node-1", OwnerID: execTestUser, Name: "ноутбук",
+		Type: workspace.TargetTypeWorkstation, Adapter: desktopTargetConnectorAdapter,
+		Enabled: true, NodeID: "node-1",
+	}
+	local := &fakeRemoteLocal{out: "hello"}
+	x := newTestExecutionRemote(store, local, nil, nil)
+
+	_, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolExec,
+		Arguments: map[string]any{
+			"target_id": "ws-node-1", "command": "top", "pty": true,
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "pty is not supported")
+	require.Empty(t, local.calls, "запрос к узлу не создавался")
 }

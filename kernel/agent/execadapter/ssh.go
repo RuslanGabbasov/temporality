@@ -40,8 +40,10 @@ const (
 	defaultMaxOutputBytes = 1 << 20 // 1 MiB на каждый поток вывода
 )
 
-// sshCapabilities — возможности SSH-адаптера (§4.6). PTY, Git, Docker и пр.
-// не заявляются: агент не должен предполагать неподдерживаемые операции.
+// sshCapabilities — возможности SSH-адаптера (§4.6). Git, Docker и пр. не
+// заявляются: агент не должен предполагать неподдерживаемые операции. PTY
+// заявляется как возможность среды (§4.3): фактическое включение требует
+// явного разрешения мандата (shell.exec.pty) и отклоняется без него.
 var sshCapabilities = []string{
 	OperationExec,
 	OperationFilesRead,
@@ -50,6 +52,7 @@ var sshCapabilities = []string{
 	OperationProcessTerminate,
 	OperationArtifactTransfer,
 	OperationPortsForward,
+	CapabilityPTY,
 }
 
 // SSHConfig — конфигурация SSH-адаптера. Секретов здесь нет: только ссылка
@@ -298,7 +301,8 @@ func (a *SSHAdapter) InspectEnvironment(ctx context.Context) (EnvironmentInfo, e
 	if len(lines) < 4 {
 		return EnvironmentInfo{}, fmt.Errorf("ssh inspect environment: unexpected output %q", out.String())
 	}
-	return EnvironmentInfo{OS: lines[0], User: lines[1], Hostname: lines[2], Home: lines[3]}, nil
+	return EnvironmentInfo{OS: lines[0], User: lines[1], Hostname: lines[2], Home: lines[3],
+		ShellSemantics: ShellSemanticsPOSIX}, nil
 }
 
 // ListWorkspaces — рабочие области из конфигурации target (§4.5): адаптер
@@ -326,12 +330,20 @@ func (a *SSHAdapter) StreamExec(ctx context.Context, policy PolicyView, req Exec
 }
 
 func (a *SSHAdapter) exec(ctx context.Context, policy PolicyView, req ExecRequest, sink func(chunk string)) (ExecResult, error) {
-	// Политика проверяется до любого обращения к соединению (§4.5).
-	if err := CheckOperation(policy, OperationExec, req.Cwd); err != nil {
+	// Политика проверяется до любого обращения к соединению (§4.5). PTY —
+	// отдельное разрешение shell.exec.pty (§4.3): без него запрос отклоняется.
+	if req.PTY != nil {
+		if err := CheckPTYOperation(policy, req.Cwd); err != nil {
+			return ExecResult{}, err
+		}
+	} else if err := CheckOperation(policy, OperationExec, req.Cwd); err != nil {
 		return ExecResult{}, err
 	}
 	if strings.TrimSpace(req.Command) == "" {
 		return ExecResult{}, errors.New("execadapter: ssh exec: empty command")
+	}
+	if err := req.PTY.validate(); err != nil {
+		return ExecResult{}, fmt.Errorf("execadapter: ssh exec: %w", err)
 	}
 	session, err := a.session()
 	if err != nil {
@@ -340,11 +352,29 @@ func (a *SSHAdapter) exec(ctx context.Context, policy PolicyView, req ExecReques
 	defer session.Close()
 
 	limit := a.cfg.maxOutputBytes()
-	stdout, stderr := &cappedBuffer{limit: limit}, &cappedBuffer{limit: limit}
-	if sink != nil {
-		session.Stdout, session.Stderr = &streamTee{buf: stdout, sink: sink}, &streamTee{buf: stderr, sink: sink}
+	// PTY (§4.3): запрашивается до запуска команды; вывод псевдотерминала
+	// объединён в один поток (stderr в канале PTY не разделяется) и копится
+	// в одном буфере с лимитом MaxOutputBytes. Без PTY потоки раздельные.
+	var stdout, stderr, combined *cappedBuffer
+	if req.PTY != nil {
+		if err := session.RequestPty(req.PTY.term(), req.PTY.rows(), req.PTY.cols(),
+			ssh.TerminalModes{ssh.ECHO: 0}); err != nil {
+			return ExecResult{}, fmt.Errorf("execadapter: ssh pty request: %w", err)
+		}
+		combined = &cappedBuffer{limit: limit}
+		if sink != nil {
+			tee := &streamTee{buf: combined, sink: sink}
+			session.Stdout, session.Stderr = tee, tee
+		} else {
+			session.Stdout, session.Stderr = combined, combined
+		}
 	} else {
-		session.Stdout, session.Stderr = stdout, stderr
+		stdout, stderr = &cappedBuffer{limit: limit}, &cappedBuffer{limit: limit}
+		if sink != nil {
+			session.Stdout, session.Stderr = &streamTee{buf: stdout, sink: sink}, &streamTee{buf: stderr, sink: sink}
+		} else {
+			session.Stdout, session.Stderr = stdout, stderr
+		}
 	}
 
 	for key, value := range req.Env {
@@ -383,10 +413,13 @@ func (a *SSHAdapter) exec(ctx context.Context, policy PolicyView, req ExecReques
 		runErr, canceled = runCtx.Err(), true
 	}
 
-	result := ExecResult{
-		Stdout:    stdout.String(),
-		Stderr:    stderr.String(),
-		Truncated: stdout.truncated || stderr.truncated,
+	result := ExecResult{PTY: req.PTY != nil}
+	if req.PTY != nil {
+		result.Stdout = combined.String()
+		result.Truncated = combined.truncatedFlag()
+	} else {
+		result.Stdout, result.Stderr = stdout.String(), stderr.String()
+		result.Truncated = stdout.truncatedFlag() || stderr.truncatedFlag()
 	}
 	if canceled {
 		result.ExitCode = -1
@@ -705,14 +738,18 @@ func shellQuote(value string) string {
 }
 
 // cappedBuffer — буфер вывода с лимитом: превышение отсекается и помечается
-// в ExecResult.Truncated, поток при этом не прерывается.
+// в ExecResult.Truncated, поток при этом не прерывается. Замок защищает от
+// конкурентной записи: при PTY stdout и stderr пишут в один буфер.
 type cappedBuffer struct {
+	mu        sync.Mutex
 	buf       bytes.Buffer
 	limit     int
 	truncated bool
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	room := b.limit - b.buf.Len()
 	switch {
 	case room <= 0:
@@ -728,7 +765,18 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (b *cappedBuffer) String() string { return b.buf.String() }
+func (b *cappedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// truncatedFlag — признак отсечения вывода (потокобезопасно).
+func (b *cappedBuffer) truncatedFlag() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.truncated
+}
 
 // streamTee — потоковый вывод (§8.4): каждый чанк уходит в sink в порядке
 // прибытия и параллельно копится в cappedBuffer с лимитом MaxOutputBytes.

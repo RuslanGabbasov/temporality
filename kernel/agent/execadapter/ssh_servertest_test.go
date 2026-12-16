@@ -37,6 +37,17 @@ type testSSHServer struct {
 	mu    sync.Mutex
 	conns []net.Conn
 	wg    sync.WaitGroup
+
+	ptyMu   sync.Mutex
+	lastPTY testSSHServerPTY
+}
+
+// testSSHServerPTY — последний принятый pty-req (размеры терминала).
+type testSSHServerPTY struct {
+	term     string
+	cols     int
+	rows     int
+	accepted bool
 }
 
 func startTestSSHServer(t *testing.T) *testSSHServer {
@@ -104,6 +115,13 @@ func (s *testSSHServer) fingerprint() string {
 	return ssh.FingerprintSHA256(s.signer.PublicKey())
 }
 
+// pty — последний принятый запрос PTY (fake PTY-вывод).
+func (s *testSSHServer) pty() testSSHServerPTY {
+	s.ptyMu.Lock()
+	defer s.ptyMu.Unlock()
+	return s.lastPTY
+}
+
 func (s *testSSHServer) track(conn net.Conn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -168,6 +186,7 @@ func (s *testSSHServer) serveConn(conn net.Conn, config *ssh.ServerConfig) {
 func (s *testSSHServer) handleSession(channel ssh.Channel, reqs <-chan *ssh.Request) {
 	defer channel.Close()
 	var env []string
+	pty := false
 	for req := range reqs {
 		switch req.Type {
 		case "env":
@@ -182,6 +201,28 @@ func (s *testSSHServer) handleSession(channel ssh.Channel, reqs <-chan *ssh.Requ
 			}
 			env = append(env, payload.Name+"="+payload.Value)
 			req.Reply(true, nil)
+		case "pty-req":
+			// PTY (§4.3): fake-сервер принимает запрос и запоминает размеры
+			// терминала; вывод при PTY объединён, как у настоящего терминала.
+			// Форма payload — ptyRequestMsg x/crypto/ssh (term, cols, rows,
+			// width/height в пикселях, modes строкой).
+			var payload struct {
+				Term     string
+				Columns  uint32
+				Rows     uint32
+				Width    uint32
+				Height   uint32
+				Modelist string
+			}
+			if err := ssh.Unmarshal(req.Payload, &payload); err != nil {
+				req.Reply(false, nil)
+				continue
+			}
+			s.ptyMu.Lock()
+			s.lastPTY = testSSHServerPTY{term: payload.Term, cols: int(payload.Columns), rows: int(payload.Rows), accepted: true}
+			s.ptyMu.Unlock()
+			pty = true
+			req.Reply(true, nil)
 		case "exec":
 			var payload struct{ Command string }
 			if err := ssh.Unmarshal(req.Payload, &payload); err != nil {
@@ -189,7 +230,7 @@ func (s *testSSHServer) handleSession(channel ssh.Channel, reqs <-chan *ssh.Requ
 				continue
 			}
 			req.Reply(true, nil)
-			s.runExec(channel, reqs, payload.Command, env)
+			s.runExec(channel, reqs, payload.Command, env, pty)
 			return
 		case "subsystem":
 			var payload struct{ Subsystem string }
@@ -211,12 +252,17 @@ func (s *testSSHServer) handleSession(channel ssh.Channel, reqs <-chan *ssh.Requ
 	}
 }
 
-func (s *testSSHServer) runExec(channel ssh.Channel, reqs <-chan *ssh.Request, command string, env []string) {
+func (s *testSSHServer) runExec(channel ssh.Channel, reqs <-chan *ssh.Request, command string, env []string, pty bool) {
 	cmd := exec.Command("sh", "-c", command)
 	// Наши переменные идут первыми: getenv возвращает первое вхождение.
 	cmd.Env = append(append([]string{}, env...), os.Environ()...)
 	cmd.Stdout = channel
-	cmd.Stderr = channel.Stderr()
+	if pty {
+		// Терминал объединяет потоки: stderr уходит в тот же канал.
+		cmd.Stderr = channel
+	} else {
+		cmd.Stderr = channel.Stderr()
+	}
 	// Не ждать вечно наследников, удерживающих пайпы вывода.
 	cmd.WaitDelay = 500 * time.Millisecond
 	if err := cmd.Start(); err != nil {
