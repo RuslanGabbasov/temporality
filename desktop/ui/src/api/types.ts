@@ -430,12 +430,46 @@ export interface AgentActivitySnapshot {
 }
 
 /** Activity UI карточки рана: снапшот §4.3, события протокола и агрегаты
- * Focus Map (§7) / Execution Health (§8). */
+ * Focus Map (§7) / Execution Health (§8) / Execution Graph (§6). */
 export interface AgentRunActivity {
   snapshot: AgentActivitySnapshot;
   events: AgentActivityEvent[];
   focus: AgentFocusMap;
   health: AgentExecutionHealth;
+  graph: AgentExecutionGraph;
+}
+
+/** Узел графа исполнения (§6.1); статусы §6.2, типы расширяемы. */
+export interface AgentGraphNode {
+  id: string;
+  parent_id?: string;
+  type: string;
+  title: string;
+  description?: string;
+  status: string;
+  started_at?: string;
+  finished_at?: string;
+  executor?: string;
+  edges?: string[];
+  artifacts?: string[];
+  result?: string;
+  /** Последнее событие узла — переход к Activity Feed (§6.3). */
+  event_id?: string;
+}
+
+/** Зависимость между узлами (§6.1 «Edge»). */
+export interface AgentGraphEdge {
+  id: string;
+  from: string;
+  to: string;
+  kind?: string;
+}
+
+/** Execution Graph запуска (§6): дерево этапов и зависимости. */
+export interface AgentExecutionGraph {
+  run_id: string;
+  nodes: AgentGraphNode[];
+  edges: AgentGraphEdge[];
 }
 
 /** Обращение к ресурсу (§7.2): переход к событию — по event_id. */

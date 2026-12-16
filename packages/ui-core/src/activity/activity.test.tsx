@@ -16,6 +16,7 @@ import {
   semanticSteps,
   type ActivityEvent,
   type ActivitySnapshot,
+  type ExecutionGraphData,
   type ExecutionHealth,
   type FocusMapData,
 } from "./model";
@@ -72,6 +73,24 @@ const LABELS: ActivityViewLabels = {
     tokens: "Токены",
     cost: "Стоимость",
     expand: "Подробнее",
+  },
+  graph: {
+    title: "Граф исполнения",
+    empty: "Нет этапов",
+    nodes: "Узлы",
+    artifacts: "Артефакты",
+    result: "Результат",
+    executor: "Исполнитель",
+    dependencies: "Зависимости",
+    openEvent: "К событию",
+    nodeTypes: {
+      root: "Задача",
+      step: "Этап",
+      branch: "Ветка",
+      agent: "Агент",
+      artifact: "Артефакт",
+      validation: "Проверка",
+    },
   },
 };
 
@@ -177,7 +196,7 @@ describe("модель Activity UI", () => {
 let root: Root | undefined;
 let container: HTMLElement | undefined;
 
-function Harness({ snapshot, events, focus, health }: { snapshot: ActivitySnapshot; events: ActivityEvent[]; focus?: FocusMapData; health?: ExecutionHealth }) {
+function Harness({ snapshot, events, focus, health, graph }: { snapshot: ActivitySnapshot; events: ActivityEvent[]; focus?: FocusMapData; health?: ExecutionHealth; graph?: ExecutionGraphData }) {
   return (
     <ActivityView
       snapshot={snapshot}
@@ -188,6 +207,7 @@ function Harness({ snapshot, events, focus, health }: { snapshot: ActivitySnapsh
       duration="2 min 3 s"
       focus={focus}
       health={health}
+      graph={graph}
       labels={LABELS}
       onToggleCollapse={() => {}}
       onOpenFull={() => {}}
@@ -318,6 +338,50 @@ describe("ActivityView", () => {
     expect(container.querySelector(".activity-health__metrics")!.textContent).toContain("Проверки: 2");
     expect(container.querySelector(".activity-health__anomaly-kind")!.textContent).toBe("Нет прогресса");
     expect(container.querySelector(".activity-health__issues")!.textContent).toContain("exit code 1");
+  });
+
+  it("рендерит Execution Graph: дерево, сворачивание, подробности (§6)", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const graph: ExecutionGraphData = {
+      run_id: "run-1",
+      nodes: [
+        { id: "root", type: "root", title: "Перезапуск demo-сервера", status: "running", event_id: "evt-1" },
+        { id: "s1", parent_id: "root", type: "step", title: "Сверка гипотезы", status: "completed", result: "подтверждена", event_id: "evt-2" },
+        { id: "s2", parent_id: "s1", type: "branch", title: "Параллельная проверка", status: "running", edges: ["e1"] },
+      ],
+      edges: [{ id: "e1", from: "s1", to: "s2", kind: "depends" }],
+    };
+    await act(async () => {
+      root!.render(<Harness snapshot={SNAPSHOT} events={[]} graph={graph} />);
+    });
+
+    // Дерево: корень → этап → ветка; активная ветка выделяется (§6.3).
+    const nodes = container.querySelectorAll(".activity-graph__node");
+    expect(nodes).toHaveLength(3);
+    expect(nodes[0]!.className).toContain("activity-graph__node--running");
+    expect(nodes[1]!.className).toContain("activity-graph__node--completed");
+    // Завершённую ветку свернуть можно (§6.3).
+    await act(async () => {
+      (container!.querySelector(".activity-graph__toggle") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelectorAll(".activity-graph__node")).toHaveLength(1);
+    await act(async () => {
+      (container!.querySelector(".activity-graph__toggle") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    // Выбор узла открывает подробности: результат и связи (§6.3).
+    const heads = container.querySelectorAll<HTMLElement>(".activity-graph__head");
+    await act(async () => {
+      heads[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    const details = container.querySelector(".activity-graph__details")!;
+    expect(details.textContent).toContain("Сверка гипотезы");
+    expect(details.textContent).toContain("подтверждена");
+    await act(async () => {
+      heads[2]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector(".activity-graph__details")!.textContent).toContain("Зависимости: e1");
   });
 
   it("без плана процент не показывается (§4.3)", async () => {

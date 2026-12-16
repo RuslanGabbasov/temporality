@@ -17,6 +17,7 @@ import {
   type ActivityFeedFilter,
   type ActivityInfo,
   type ActivitySnapshot,
+  type ExecutionGraphData,
   type ExecutionHealth,
   type FocusMapData,
   type SemanticStep,
@@ -28,6 +29,7 @@ import {
   type ExecutionHealthLabels,
   type FocusMapLabels,
 } from "./panels";
+import { ExecutionGraphPanel, type ExecutionGraphLabels } from "./graph";
 import { describeActivityEvent, useActivitySummary } from "./semantic";
 
 /** Подписи платформы (§3.3: локализация фиксированных состояний — общая,
@@ -50,6 +52,8 @@ export interface ActivityViewLabels {
   focus: FocusMapLabels;
   /** Зона Execution Health (§9.7). */
   health: ExecutionHealthLabels;
+  /** Зона Execution Graph (§6). */
+  graph: ExecutionGraphLabels;
 }
 
 export interface ActivityViewProps {
@@ -68,6 +72,8 @@ export interface ActivityViewProps {
   /** Focus Map (§7) и Execution Health (§8) — серверные агрегаты запуска. */
   focus?: FocusMapData;
   health?: ExecutionHealth;
+  /** Execution Graph (§6) — дерево этапов и зависимости. */
+  graph?: ExecutionGraphData;
   /** Переход к связанному событию (§7.2). */
   onOpenEvent?: (eventID: string) => void;
   labels: ActivityViewLabels;
@@ -93,6 +99,7 @@ export function ActivityView({
   summary,
   focus,
   health,
+  graph,
   onOpenEvent,
   labels,
   collapsed = false,
@@ -155,6 +162,7 @@ export function ActivityView({
           <CurrentActivity snapshot={snapshot} summary={summary ?? autoSummary} locale={locale} labels={labels} />
           <ProgressIndicator snapshot={snapshot} labels={labels} />
           <SemanticStepper steps={steps} locale={locale} labels={labels} />
+          {graph && <ExecutionGraphPanel graph={graph} locale={locale} labels={labels.graph} onOpenEvent={onOpenEvent} />}
           {focus && <FocusMapPanel map={focus} locale={locale} labels={labels.focus} onOpenEvent={onOpenEvent} />}
           {health && <ExecutionHealthPanel health={health} locale={locale} labels={labels.health} onOpenEvent={onOpenEvent} />}
           <ActivityFeed

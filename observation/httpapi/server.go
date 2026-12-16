@@ -196,6 +196,7 @@ func NewServer(store observation.Store, log *slog.Logger, gate *controlplane.Gat
 	mux.HandleFunc("GET /v1/observations/runs/activity/events", s.runActivityEvents)
 	mux.HandleFunc("GET /v1/observations/runs/focus", s.runFocus)
 	mux.HandleFunc("GET /v1/observations/runs/health", s.runHealth)
+	mux.HandleFunc("GET /v1/observations/runs/graph", s.runGraph)
 	mux.HandleFunc("POST /v1/observations/knowledge/invalidate", s.invalidateObservationKnowledge)
 	mux.HandleFunc("POST /v1/observations/knowledge/challenge", s.challengeObservationKnowledge)
 	mux.HandleFunc("POST /v1/observations/knowledge/bulk", s.bulkObservationKnowledge)
@@ -1712,6 +1713,16 @@ func (s *Server) runHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, activity.ComputeHealth(activity.NormalizeAll(events), time.Now()))
+}
+
+// runGraph — Execution Graph запуска (docs/agent-observability.md §6):
+// дерево этапов и зависимости собираются из журнала тем же проходом.
+func (s *Server) runGraph(w http.ResponseWriter, r *http.Request) {
+	events, ok := s.runActivityEventsFor(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, activity.BuildExecutionGraph(activity.NormalizeAll(events)))
 }
 
 // runActivityEventsFor — события запуска для агрегатов Activity UI с

@@ -280,6 +280,8 @@ func TestDesktopAgentRunActivity(t *testing.T) {
 	// Агрегаты §7–§8 приходят тем же ответом: здоровье свёрнуто из событий.
 	require.Equal(t, "bgtask-1-run", payload.Focus.RunID)
 	require.Equal(t, "completed", payload.Health.Status)
+	// Граф исполнения (§6): корень запуска есть, завершение проставлено.
+	require.Equal(t, "bgtask-1-run", payload.Graph.RunID)
 	for i, event := range payload.Events {
 		require.Equal(t, i+1, event.Sequence, "сквозной sequence без пропусков")
 		require.Equal(t, "bgtask-1-run", event.RunID)

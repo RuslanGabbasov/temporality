@@ -165,6 +165,7 @@ type desktopAgentRunActivity struct {
 	Events   []activity.Event         `json:"events"`
 	Focus    activity.FocusMap        `json:"focus"`
 	Health   activity.ExecutionHealth `json:"health"`
+	Graph    activity.ExecutionGraph  `json:"graph"`
 }
 
 // collectAgentRunActivity — события рана в порядке журнала (сквозной
@@ -227,6 +228,7 @@ func (d *desktopAPI) collectAgentRunActivity(ctx context.Context, owners []strin
 	result.Snapshot = activity.Fold(normalized)
 	result.Focus = activity.BuildFocusMap(normalized)
 	result.Health = activity.ComputeHealth(normalized, time.Now())
+	result.Graph = activity.BuildExecutionGraph(normalized)
 	return result, true
 }
 

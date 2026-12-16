@@ -326,6 +326,55 @@ pub struct AgentRunActivity {
     pub events: Vec<AgentActivityEvent>,
     pub focus: AgentFocusMap,
     pub health: AgentExecutionHealth,
+    pub graph: AgentExecutionGraph,
+}
+
+/// Узел графа исполнения (§6.1): этап, подзадача, агент, артефакт, проверка.
+/// Статусы — §6.2, типы расширяемы.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentGraphNode {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(rename = "type")]
+    pub node_type: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<String>,
+    #[serde(default)]
+    pub edges: Vec<String>,
+    #[serde(default)]
+    pub artifacts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// Последнее событие узла — переход к Activity Feed (§6.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
+}
+
+/// Зависимость между узлами (§6.1 «Edge»).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentGraphEdge {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+/// Execution Graph запуска (§6): дерево этапов и зависимости.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentExecutionGraph {
+    pub run_id: String,
+    pub nodes: Vec<AgentGraphNode>,
+    pub edges: Vec<AgentGraphEdge>,
 }
 
 /// Обращение к ресурсу (§7.2): переход к событию — по event_id.

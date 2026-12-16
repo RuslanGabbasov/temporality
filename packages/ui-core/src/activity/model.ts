@@ -137,6 +137,41 @@ export interface ExecutionHealth {
   anomalies: HealthAnomaly[];
 }
 
+/** Узел графа исполнения (§6.1): этап, подзадача, агент, артефакт,
+ *  проверка. Статусы — §6.2 (pending/running/completed/failed/warning/
+ *  abandoned/blocked/cancelled), типы расширяемы. */
+export interface GraphNode {
+  id: string;
+  parent_id?: string;
+  type: string;
+  title: string;
+  description?: string;
+  status: string;
+  started_at?: string;
+  finished_at?: string;
+  executor?: string;
+  edges?: string[];
+  artifacts?: string[];
+  result?: string;
+  /** Последнее событие узла — переход к Activity Feed (§6.3). */
+  event_id?: string;
+}
+
+/** Зависимость между узлами (§6.1 «Edge»). */
+export interface GraphEdge {
+  id: string;
+  from: string;
+  to: string;
+  kind?: string;
+}
+
+/** Execution Graph запуска (§6): дерево этапов и зависимости. */
+export interface ExecutionGraphData {
+  run_id: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
 /** Локализация фиксированных категорий и состояний (§3.3, §9). */
 const CATEGORY_LABELS: Record<string, { ru: string; en: string }> = {
   planning: { ru: "Планирование", en: "Planning" },

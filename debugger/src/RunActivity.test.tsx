@@ -13,6 +13,7 @@ const SNAPSHOT_URL = '/api/v1/observations/runs/activity?project=proj-1&run=run-
 const EVENTS_URL = '/api/v1/observations/runs/activity/events?project=proj-1&run=run-1&limit=500'
 const FOCUS_URL = '/api/v1/observations/runs/focus?project=proj-1&run=run-1'
 const HEALTH_URL = '/api/v1/observations/runs/health?project=proj-1&run=run-1'
+const GRAPH_URL = '/api/v1/observations/runs/graph?project=proj-1&run=run-1'
 const STREAM_URL = '/kernel-api/v1/workspace/runs/run-1/stream'
 
 let root: Root
@@ -94,6 +95,15 @@ const HEALTH = {
   anomalies: [],
 };
 
+const GRAPH = {
+  run_id: 'run-1',
+  nodes: [
+    { id: 'root', type: 'root', title: 'Перезапуск demo-сервера', status: 'running' },
+    { id: 's1', parent_id: 'root', type: 'step', title: 'Сверка гипотезы', status: 'completed' },
+  ],
+  edges: [],
+};
+
 function json(data: unknown): Response {
   return new Response(JSON.stringify(data), { status: 200 })
 }
@@ -132,6 +142,7 @@ beforeEach(() => {
     if (url.startsWith(EVENTS_URL)) return json({ schema: 'temporality/activity/v1', events: EVENTS })
     if (url.startsWith(FOCUS_URL)) return json(FOCUS)
     if (url.startsWith(HEALTH_URL)) return json(HEALTH)
+    if (url.startsWith(GRAPH_URL)) return json(GRAPH)
     if (url.startsWith(STREAM_URL)) return sseResponse([])
     throw new Error(`unexpected fetch: ${url}`)
   }))
@@ -179,6 +190,9 @@ describe('RunActivity', () => {
     expect(container.querySelector('.activity-focus__id')!.textContent).toBe('src/auth.ts')
     expect(container.querySelector('.activity-health__status')!.textContent).toBe('Здоров')
     expect(container.querySelector('.activity-health__human')!.textContent).toContain('запросов человеку: 0')
+    // Execution Graph (§6) — дерево этапов.
+    expect(container.querySelectorAll('.activity-graph__node')).toHaveLength(2)
+    expect(container.querySelector('.activity-graph__title')!.textContent).toContain('Узлы: 2')
   })
 
   it('кадр «done» журнального стрима будит рефетч (переподключение — journalStream)', async () => {
@@ -191,6 +205,7 @@ describe('RunActivity', () => {
       if (url.startsWith(EVENTS_URL)) return json({ schema: 'temporality/activity/v1', events: EVENTS })
       if (url.startsWith(FOCUS_URL)) return json(FOCUS)
       if (url.startsWith(HEALTH_URL)) return json(HEALTH)
+      if (url.startsWith(GRAPH_URL)) return json(GRAPH)
       if (url.startsWith(STREAM_URL)) {
         return sseResponse(['event: model.completed\ndata: {"type":"model.completed","event_id":"evt-9","occurred_at":"2023-11-14T22:14:00Z"}\n\n', 'event: done\ndata: {}\n\n'])
       }

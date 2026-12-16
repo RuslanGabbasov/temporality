@@ -133,6 +133,14 @@ const ACTIVITY = {
     issues: [{ event_id: "evt-2", type: "tool.failed", detail: "exit code 1", resolved: false }],
     anomalies: [],
   },
+  graph: {
+    run_id: "bgtask-1-run",
+    nodes: [
+      { id: "root", type: "root", title: "Минимальные тесты к PR 2519", status: "completed" },
+      { id: "s1", parent_id: "root", type: "step", title: "Прогнать тесты", status: "completed" },
+    ],
+    edges: [],
+  },
 };
 
 let root: Root;
@@ -253,6 +261,8 @@ describe("BackgroundRunsPanel", () => {
     // Зоны §9.6–§9.7: Focus Map с изменённым объектом и Execution Health.
     expect(container.querySelector(".activity-focus__badge")?.textContent).toBe("изменён");
     expect(container.querySelector(".activity-health__status")?.textContent).toBe("Деградация");
+    // Граф исполнения (§6): дерево этапов на месте.
+    expect(container.querySelectorAll(".activity-graph__node")).toHaveLength(2);
     // Сворачиваемая панель (§11.2): тело прячется, повторный клик возвращает.
     const toggle = container.querySelector<HTMLButtonElement>(".activity-view__toggle");
     expect(toggle).not.toBeNull();

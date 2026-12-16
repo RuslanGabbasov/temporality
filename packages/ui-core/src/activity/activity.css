@@ -540,3 +540,155 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+
+/* §6 Execution Graph: дерево этапов, статусы §6.2 */
+.activity-graph {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.activity-graph__title {
+  font-size: 0.72rem;
+  color: var(--tm-text-3);
+}
+.activity-graph__empty {
+  font-size: 0.78rem;
+  color: var(--tm-text-3);
+}
+.activity-graph__tree,
+.activity-graph__children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.activity-graph__node {
+  border-left: 2px solid var(--tm-border);
+  margin-left: 0.45rem;
+}
+.activity-graph__node--completed {
+  border-left-color: var(--tm-success);
+}
+.activity-graph__node--running {
+  border-left-color: var(--tm-teal);
+}
+.activity-graph__node--failed,
+.activity-graph__node--blocked {
+  border-left-color: var(--tm-danger);
+}
+.activity-graph__node--warning {
+  border-left-color: var(--tm-warning);
+}
+.activity-graph__node--abandoned,
+.activity-graph__node--cancelled,
+.activity-graph__node--pending {
+  border-left-color: var(--tm-neutral);
+  opacity: 0.75;
+}
+.activity-graph__row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+.activity-graph__toggle {
+  background: none;
+  border: none;
+  color: var(--tm-text-3);
+  cursor: pointer;
+  font-size: 0.75rem;
+  padding: 0 0.15rem;
+  flex-shrink: 0;
+}
+.activity-graph__toggle--leaf {
+  cursor: default;
+}
+.activity-graph__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  width: 100%;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0.18rem 0.35rem;
+  text-align: left;
+  color: var(--tm-text);
+  font-size: 0.78rem;
+}
+.activity-graph__status {
+  font-size: 0.68rem;
+  color: var(--tm-text-3);
+  flex-shrink: 0;
+}
+.activity-graph__node--running > .activity-graph__row .activity-graph__status {
+  color: var(--tm-teal);
+  font-weight: 600;
+}
+.activity-graph__node--failed > .activity-graph__row .activity-graph__status {
+  color: var(--tm-danger);
+}
+.activity-graph__node--warning > .activity-graph__row .activity-graph__status {
+  color: var(--tm-warning);
+}
+.activity-graph__title {
+  font-weight: 600;
+}
+.activity-graph__head .activity-graph__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-graph__type {
+  font-family: monospace;
+  font-size: 0.65rem;
+  color: var(--tm-text-3);
+  flex-shrink: 0;
+}
+.activity-graph__executor {
+  font-size: 0.68rem;
+  color: var(--tm-text-2);
+  flex-shrink: 0;
+}
+.activity-graph__branches {
+  font-size: 0.65rem;
+  color: var(--tm-text-3);
+  border: 1px solid var(--tm-border);
+  border-radius: 3px;
+  padding: 0 0.3rem;
+  flex-shrink: 0;
+}
+.activity-graph__details {
+  border: 1px solid var(--tm-border);
+  border-radius: 6px;
+  background: var(--tm-surface);
+  padding: 0.45rem 0.6rem;
+}
+.activity-graph__details-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.activity-graph__description,
+.activity-graph__result,
+.activity-graph__artifacts {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  color: var(--tm-text-2);
+  white-space: pre-wrap;
+}
+.activity-graph__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+  font-size: 0.7rem;
+  color: var(--tm-text-3);
+  margin-top: 0.25rem;
+}
+.activity-graph__event {
+  margin-top: 0.35rem;
+  background: none;
+  border: 1px solid var(--tm-border);
+  border-radius: 4px;
+  color: var(--tm-text-2);
+  cursor: pointer;
+  font-size: 0.7rem;
+  padding: 0.1rem 0.5rem;
+}

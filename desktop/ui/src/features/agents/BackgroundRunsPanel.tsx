@@ -252,6 +252,24 @@ export function BackgroundRunsPanel() {
         cost: t("agents.activity.healthCost"),
         expand: t("agents.activity.healthExpand"),
       },
+      graph: {
+        title: t("agents.activity.graphTitle"),
+        empty: t("agents.activity.graphEmpty"),
+        nodes: t("agents.activity.graphNodes"),
+        artifacts: t("agents.activity.graphArtifacts"),
+        result: t("agents.activity.graphResult"),
+        executor: t("agents.activity.graphExecutor"),
+        dependencies: t("agents.activity.graphDependencies"),
+        openEvent: t("agents.activity.graphOpenEvent"),
+        nodeTypes: {
+          root: t("agents.activity.graphTypeRoot"),
+          step: t("agents.activity.graphTypeStep"),
+          branch: t("agents.activity.graphTypeBranch"),
+          agent: t("agents.activity.graphTypeAgent"),
+          artifact: t("agents.activity.graphTypeArtifact"),
+          validation: t("agents.activity.graphTypeValidation"),
+        },
+      },
     }),
     [t],
   );
@@ -307,6 +325,7 @@ export function BackgroundRunsPanel() {
               canViewRaw
               focus={activity.focus}
               health={activity.health}
+              graph={activity.graph}
             />
           </div>
         )}

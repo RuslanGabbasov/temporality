@@ -152,10 +152,13 @@ export {
   type ActivitySnapshot,
   type ActivityTarget,
   type ActivityVisibility,
+  type ExecutionGraphData,
   type ExecutionHealth,
   type FocusMapData,
   type FocusOperation,
   type FocusTarget,
+  type GraphEdge,
+  type GraphNode,
   type HealthAnomaly,
   type HealthIssue,
   type HealthMetrics,
@@ -172,6 +175,10 @@ export {
   summarizeActivity,
   type ActivitySummary,
 } from "./activity/semantic";
+export {
+  ExecutionGraphPanel,
+  type ExecutionGraphLabels,
+} from "./activity/graph";
 export {
   ExecutionHealthPanel,
   FocusMapPanel,

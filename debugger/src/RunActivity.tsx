@@ -15,6 +15,7 @@ import {
   type ActivityEvent,
   type ActivitySnapshot,
   type ActivityViewLabels,
+  type ExecutionGraphData,
   type ExecutionHealth,
   type FocusMapData,
 } from '@temporality/ui-core'
@@ -58,6 +59,7 @@ export default function RunActivity({
   const [events, setEvents] = useState<ActivityEvent[]>([])
   const [focus, setFocus] = useState<FocusMapData | null>(null)
   const [health, setHealth] = useState<ExecutionHealth | null>(null)
+  const [graph, setGraph] = useState<ExecutionGraphData | null>(null)
   const [error, setError] = useState('')
   const [collapsed, setCollapsed] = useState(false)
   // Снимок с прошлого runId не должен мелькать в новой карточке.
@@ -66,6 +68,7 @@ export default function RunActivity({
     setEvents([])
     setFocus(null)
     setHealth(null)
+    setGraph(null)
     setError('')
   }, [project, runId])
 
@@ -77,11 +80,12 @@ export default function RunActivity({
       // Снапшот и события параллельно: снапшот — агрегат журнала (§4.1),
       // события — лента; каждая сторона падает независимо (§18.1) — сбой
       // одного агрегата не рушит остальные.
-      const [nextSnapshot, firstPage, focusData, healthData] = await Promise.all([
+      const [nextSnapshot, firstPage, focusData, healthData, graphData] = await Promise.all([
         observationApi.runActivity(project, runId),
         observationApi.runActivityEvents(project, runId, { limit: 500 }),
         observationApi.runActivityFocus(project, runId).catch(() => null),
         observationApi.runActivityHealth(project, runId).catch(() => null),
+        observationApi.runActivityGraph(project, runId).catch(() => null),
       ])
       const collected = [...firstPage.events]
       let cursor = firstPage.next_cursor
@@ -94,6 +98,7 @@ export default function RunActivity({
       setEvents(collected)
       setFocus(focusData)
       setHealth(healthData)
+      setGraph(graphData)
       setError('')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
@@ -194,6 +199,24 @@ export default function RunActivity({
         cost: t('runs.activity.health_cost'),
         expand: t('runs.activity.health_expand'),
       },
+      graph: {
+        title: t('runs.activity.graph_title'),
+        empty: t('runs.activity.graph_empty'),
+        nodes: t('runs.activity.graph_nodes'),
+        artifacts: t('runs.activity.graph_artifacts'),
+        result: t('runs.activity.graph_result'),
+        executor: t('runs.activity.graph_executor'),
+        dependencies: t('runs.activity.graph_dependencies'),
+        openEvent: t('runs.activity.graph_open_event'),
+        nodeTypes: {
+          root: t('runs.activity.graph_type_root'),
+          step: t('runs.activity.graph_type_step'),
+          branch: t('runs.activity.graph_type_branch'),
+          agent: t('runs.activity.graph_type_agent'),
+          artifact: t('runs.activity.graph_type_artifact'),
+          validation: t('runs.activity.graph_type_validation'),
+        },
+      },
     }),
     [t],
   );
@@ -229,6 +252,7 @@ export default function RunActivity({
         canViewRaw={canViewRaw}
         focus={focus ?? undefined}
         health={health ?? undefined}
+        graph={graph ?? undefined}
         onOpenEvent={onOpenFull}
       />
     </>
