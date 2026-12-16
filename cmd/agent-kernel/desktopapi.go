@@ -25,6 +25,7 @@ import (
 	"github.com/temporality-project/temporality/controlplane"
 	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -215,6 +216,29 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 			Log:       deps.log,
 		})
 	}
+	// Аналитика исполнения (§5.2, §12.4; docs/execution-control-plane.md §21
+	// «Этап 7») и Alerts/Watch (§12–13, «Этап 6»). Fail-closed: без нужной
+	// поверхности хранилища маршруты не монтируются (§17.5).
+	if eventReader, ok := deps.store.(execstream.EventReader); ok {
+		var users desktopUserResolver
+		if resolver, ok := deps.store.(desktopUserResolver); ok {
+			users = resolver
+		}
+		RegisterExecutionAnalyticsRoutes(deps.mux, ExecutionAnalyticsDeps{
+			Gate: deps.gate, Events: eventReader, Users: users, Log: deps.log,
+		})
+	}
+	if alertStore, ok := deps.store.(execAlertStore); ok {
+		RegisterExecutionAlertRoutes(deps.mux, AlertEngineDeps{
+			Gate:    deps.gate,
+			Store:   alertStore,
+			Journal: deps.events,
+			Signal:  deps.signal,
+			Log:     deps.log,
+		})
+	}
+	// Control Room (§8): сводное состояние исполнений для списка ранов.
+	d.registerDesktopControlRoomRoutes(deps.mux, deps.gate)
 	d.registerTeamOSRoutes(deps.mux, deps.gate)
 }
 

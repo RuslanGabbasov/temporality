@@ -8748,6 +8748,16 @@ func main() {
 		return temporalClient.CancelWorkflow(ctx, workflowIDFor(activities.SourceID, project, runID), "")
 	}
 	registerDesktopRoutes(mux, gate, ws, events, wake, observationURL, activities.Console, desktopApprovalHook, desktopCancelRun, temporalClient, webTurns, costAPI, activities.Tokens, log)
+	// Alert Engine и Watch Service (docs/execution-control-plane.md §12–13):
+	// детерминированные правила и корреляция событий поверх потока Execution
+	// Events; уведомления — существующими каналами (§13.4).
+	go StartExecutionAlertEngine(ctx, AlertEngineDeps{
+		Gate:    gate,
+		Store:   ws,
+		Journal: events,
+		Signal:  temporalClient,
+		Log:     log,
+	})
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every
 	// call), so an agent plans and executes the starter's tasks on their
