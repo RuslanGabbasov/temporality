@@ -138,6 +138,32 @@ export {
   type EventMeta,
 } from "./trace/catalog";
 export {
+  ACTIVITY_FEED_FILTERS,
+  activityCategoryLabel,
+  activityEventSummary,
+  activityFeedBucket,
+  activityStatusLabel,
+  semanticSteps,
+  type ActivityEvent,
+  type ActivityFeedFilter,
+  type ActivityHealth,
+  type ActivityInfo,
+  type ActivityProgress,
+  type ActivitySnapshot,
+  type ActivityTarget,
+  type ActivityVisibility,
+  type SemanticStep,
+} from "./activity/model";
+export {
+  ActivityFeed,
+  ActivityView,
+  CurrentActivity,
+  ProgressIndicator,
+  SemanticStepper,
+  type ActivityViewLabels,
+  type ActivityViewProps,
+} from "./activity/view";
+export {
   normalizeErDiagram,
   readableOnFill,
   repairFlowchartIds,

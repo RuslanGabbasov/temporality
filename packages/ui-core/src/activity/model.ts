@@ -1,0 +1,266 @@
+/**
+ * Модель Activity UI (docs/agent-observability.md §3–4, §9): типы
+ * Unified Activity Event Protocol и Activity Snapshot в форме JSON-API
+ * (`/v1/observations/runs/activity*`), категории/статусы с локализацией и
+ * разбивка ленты на фильтры (§9.5). Общее для web и desktop.
+ */
+
+export type ActivityVisibility = "user" | "internal" | "debug";
+
+export interface ActivityInfo {
+  id: string;
+  category: string;
+  label: string;
+  description?: string;
+  status: string;
+  confidence?: number;
+}
+
+export interface ActivityTarget {
+  type: string;
+  id: string;
+  operation?: string;
+  status?: string;
+}
+
+export interface ActivityEvent {
+  event_id: string;
+  run_id: string;
+  sequence: number;
+  parent_event_id?: string;
+  timestamp: string;
+  type: string;
+  source: string;
+  agent_id?: string;
+  task_id?: string;
+  data?: Record<string, unknown>;
+  visibility: ActivityVisibility;
+  metadata?: Record<string, unknown>;
+  activity?: ActivityInfo;
+  targets?: ActivityTarget[];
+}
+
+export interface ActivityProgress {
+  completed_steps: number;
+  total_steps: number;
+  /** Процент существует только при известных этапах плана (§4.3). */
+  percentage: number | null;
+}
+
+export interface ActivityHealth {
+  status: string;
+  issues: number;
+  warnings: number;
+}
+
+export interface ActivitySnapshot {
+  run_id: string;
+  version: number;
+  status: string;
+  started_at?: string;
+  updated_at?: string;
+  current_activity?: ActivityInfo;
+  progress: ActivityProgress;
+  health: ActivityHealth;
+  active_agents: string[];
+  active_targets: ActivityTarget[];
+  artifacts: string[];
+  pending_human_actions: string[];
+}
+
+/** Локализация фиксированных категорий и состояний (§3.3, §9). */
+const CATEGORY_LABELS: Record<string, { ru: string; en: string }> = {
+  planning: { ru: "Планирование", en: "Planning" },
+  research: { ru: "Поиск", en: "Research" },
+  analysis: { ru: "Анализ", en: "Analysis" },
+  execution: { ru: "Выполнение", en: "Execution" },
+  validation: { ru: "Проверка", en: "Validation" },
+  communication: { ru: "Взаимодействие", en: "Communication" },
+  waiting: { ru: "Ожидание", en: "Waiting" },
+  recovery: { ru: "Восстановление", en: "Recovery" },
+  completed: { ru: "Завершение", en: "Completion" },
+};
+
+const STATUS_LABELS: Record<string, { ru: string; en: string }> = {
+  running: { ru: "Выполняется", en: "Running" },
+  completed: { ru: "Завершено", en: "Completed" },
+  failed: { ru: "Ошибка", en: "Failed" },
+  cancelled: { ru: "Отменено", en: "Cancelled" },
+  skipped: { ru: "Пропущено", en: "Skipped" },
+  paused: { ru: "На паузе", en: "Paused" },
+  unknown: { ru: "Неизвестно", en: "Unknown" },
+  healthy: { ru: "Здоров", en: "Healthy" },
+  degraded: { ru: "Деградация", en: "Degraded" },
+  blocked: { ru: "Заблокирован", en: "Blocked" },
+  waiting_human: { ru: "Ждёт человека", en: "Waiting for human" },
+};
+
+type Locale = "ru" | "en";
+
+function pick(entry: { ru: string; en: string }, locale: string): string {
+  return entry[(locale === "ru" ? "ru" : "en") as Locale];
+}
+
+/** Локализованная подпись категории (неизвестная категория показывается как есть — словарь расширяем, §3.3). */
+export function activityCategoryLabel(category: string, locale: string): string {
+  const entry = CATEGORY_LABELS[category];
+  return entry ? pick(entry, locale) : category;
+}
+
+/** Локализованная подпись статуса; неизвестный статус показывается как есть. */
+export function activityStatusLabel(status: string, locale: string): string {
+  const entry = STATUS_LABELS[status];
+  return entry ? pick(entry, locale) : status;
+}
+
+/** Фильтры ленты событий (§9.5). */
+export type ActivityFeedFilter =
+  | "all"
+  | "activity"
+  | "tools"
+  | "results"
+  | "errors"
+  | "delegation"
+  | "human";
+
+export const ACTIVITY_FEED_FILTERS: readonly ActivityFeedFilter[] = [
+  "all",
+  "activity",
+  "tools",
+  "results",
+  "errors",
+  "delegation",
+  "human",
+];
+
+/**
+ * Разбивка события по фильтрам ленты (§9.5): тип события → корзина.
+ * Словарь типов открыт (§3.2) — неизвестные типы попадают в «Активность».
+ */
+export function activityFeedBucket(event: ActivityEvent): ActivityFeedFilter {
+  const type = event.type;
+  if (
+    type === "run.failed" ||
+    type === "activity.failed" ||
+    type === "plan.step.failed" ||
+    type === "node.failed" ||
+    type === "tool.failed" ||
+    type === "process.failed" ||
+    type.startsWith("health.") ||
+    type === "budget.exceeded"
+  ) {
+    return "errors";
+  }
+  if (
+    type.startsWith("tool.") ||
+    type.startsWith("process.") ||
+    type.startsWith("resource.") ||
+    type.startsWith("network.")
+  ) {
+    return "tools";
+  }
+  if (type.startsWith("human.") || type.startsWith("approval.") || type.startsWith("hitl.")) {
+    return "human";
+  }
+  if (type.startsWith("delegation.") || type.startsWith("node.") || type.startsWith("edge.")) {
+    return "delegation";
+  }
+  if (
+    type.startsWith("finding.") ||
+    type.startsWith("hypothesis.") ||
+    type.startsWith("artifact.") ||
+    type === "plan.step.completed" ||
+    type === "plan.step.skipped" ||
+    type === "node.completed"
+  ) {
+    return "results";
+  }
+  return "activity";
+}
+
+/**
+ * Краткая строка события для ленты: приоритет — человекочитаемые поля
+ * (activity.label, заголовки шагов плана, tool, question), затем имя типа.
+ * Raw CoT не показывается (§9.5) — технические детали остаются за раскрытием
+ * «сырых данных».
+ */
+export function activityEventSummary(event: ActivityEvent): string {
+  const data = event.data ?? {};
+  if (event.activity?.label) return event.activity.label;
+  const title =
+    (typeof data.title === "string" && data.title) || (typeof data.label === "string" && data.label) || "";
+  if (title !== "") return title;
+  const tool = typeof data.tool === "string" ? data.tool : "";
+  if (tool !== "") {
+    const operation = event.targets?.[0]?.operation ?? "";
+    return operation && operation !== "execute" ? `${tool} · ${operation}` : tool;
+  }
+  const question = typeof data.question === "string" ? data.question : "";
+  if (question !== "") return question;
+  return event.type;
+}
+
+/** Шаг Semantic Stepper (§9.4). */
+export interface SemanticStep {
+  id: string;
+  label: string;
+  status: string;
+  startedAt?: string;
+  finishedAt?: string;
+  result?: string;
+}
+
+/**
+ * Шаги шкалы строятся только из реального плана (§9.4: «будущие этапы не
+ * должны создаваться искусственно ради визуального прогресса»): события
+ * plan.step.* дают id/статус/тайминг; результат — из завершающего события.
+ */
+export function semanticSteps(events: ActivityEvent[]): SemanticStep[] {
+  const steps: SemanticStep[] = [];
+  const byID = new Map<string, SemanticStep>();
+  for (const event of events) {
+    if (!event.type.startsWith("plan.step.")) continue;
+    const data = event.data ?? {};
+    const id =
+      (typeof data.step_id === "string" && data.step_id) ||
+      (typeof data.task_id === "string" && data.task_id) ||
+      event.event_id;
+    const label =
+      (typeof data.title === "string" && data.title) ||
+      (typeof data.label === "string" && data.label) ||
+      id;
+    let step = byID.get(id);
+    if (!step) {
+      step = { id, label, status: "running" };
+      byID.set(id, step);
+      steps.push(step);
+    }
+    switch (event.type) {
+      case "plan.step.started":
+        step.status = "running";
+        step.startedAt = step.startedAt ?? event.timestamp;
+        break;
+      case "plan.step.completed":
+        step.status = "completed";
+        step.finishedAt = event.timestamp;
+        step.result =
+          (typeof data.result === "string" && data.result) ||
+          (typeof data.summary === "string" && data.summary) ||
+          step.result;
+        break;
+      case "plan.step.failed":
+        step.status = "failed";
+        step.finishedAt = event.timestamp;
+        step.result =
+          (typeof data.error === "string" && data.error) ||
+          (typeof data.reason === "string" && data.reason) ||
+          step.result;
+        break;
+      case "plan.step.skipped":
+        step.status = "skipped";
+        step.finishedAt = event.timestamp;
+        break;
+    }
+  }
+  return steps;
+}

@@ -1,0 +1,330 @@
+/**
+ * Activity UI (docs/agent-observability.md §9) — универсальный компонент
+ * наблюдаемости запуска для web и desktop: Header, Current Activity,
+ * Progress, Semantic Stepper и Activity Feed. Общая разметка
+ * (`activity-view*`/`activity-*` классы) и поведение; платформа подаёт
+ * подписи, оформление действий и «кожу» через слоты — тот же контракт, что
+ * у OutlineTree/AnnotationNotePopover.
+ */
+
+import { useMemo, useState, type ReactNode } from "react";
+import {
+  ACTIVITY_FEED_FILTERS,
+  activityCategoryLabel,
+  activityEventSummary,
+  activityFeedBucket,
+  activityStatusLabel,
+  type ActivityEvent,
+  type ActivityFeedFilter,
+  type ActivitySnapshot,
+  type SemanticStep,
+  semanticSteps,
+} from "./model";
+
+/** Подписи платформы (§3.3: локализация фиксированных состояний — общая,
+ *  служебные подписи приходят из i18n клиента). */
+export interface ActivityViewLabels {
+  current: string;
+  progress: (completed: number, total: number) => string;
+  steps: string;
+  feed: string;
+  filters: Record<ActivityFeedFilter, string>;
+  /** «Сырые данные» — подпись раскрытия технических деталей события. */
+  raw: string;
+  targets: string;
+  agents: string;
+  /** «Открыть полное наблюдение» (§9.2). */
+  openFull: string;
+  /** «Остановить» (§9.2) — только при полномочии. */
+  stop: string;
+}
+
+export interface ActivityViewProps {
+  snapshot: ActivitySnapshot;
+  events: ActivityEvent[];
+  locale: string;
+  /** Название задачи (§9.2). */
+  title: string;
+  /** Текущий исполнитель (§9.2). */
+  executor?: string;
+  /** Длительность запуска — платформа форматирует по своим правилам. */
+  duration?: string;
+  labels: ActivityViewLabels;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+  /** «Открыть полное наблюдение» (§9.2) — переход к запуску. */
+  onOpenFull?: () => void;
+  /** Остановить выполнение — показывается только при полномочии (§9.2). */
+  onStop?: () => void;
+  /** Сырые данные события — только при праве (§9.5). */
+  canViewRaw?: boolean;
+  /** Платформенная строка действий шапки. */
+  actions?: ReactNode;
+}
+
+export function ActivityView({
+  snapshot,
+  events,
+  locale,
+  title,
+  executor,
+  duration,
+  labels,
+  collapsed = false,
+  onToggleCollapse,
+  onOpenFull,
+  onStop,
+  canViewRaw = false,
+  actions,
+}: ActivityViewProps) {
+  const [filter, setFilter] = useState<ActivityFeedFilter>("all");
+  const steps = useMemo(() => semanticSteps(events), [events]);
+  const visible = useMemo(
+    () => (filter === "all" ? events : events.filter((event) => activityFeedBucket(event) === filter)),
+    [events, filter],
+  );
+  return (
+    <section className="activity-view">
+      <header className="activity-view__header">
+        {onToggleCollapse && (
+          <button
+            type="button"
+            className="activity-view__toggle"
+            aria-expanded={!collapsed}
+            onClick={onToggleCollapse}
+          >
+            <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+          </button>
+        )}
+        <span className="activity-view__title">{title}</span>
+        <span className="activity-view__meta">
+          <span className="activity-view__status">{activityStatusLabel(snapshot.status, locale)}</span>
+          {duration && <span className="activity-view__duration">{duration}</span>}
+          {executor && <span className="activity-view__executor">{executor}</span>}
+          {snapshot.active_agents.length > 0 && (
+            <span className="activity-view__agents">
+              {labels.agents}: {snapshot.active_agents.length}
+            </span>
+          )}
+        </span>
+        <span className="activity-view__actions">
+          {onOpenFull && (
+            <button type="button" className="activity-view__action" onClick={onOpenFull}>
+              {labels.openFull}
+            </button>
+          )}
+          {onStop && (
+            <button type="button" className="activity-view__action activity-view__action--stop" onClick={onStop}>
+              {labels.stop}
+            </button>
+          )}
+          {actions}
+        </span>
+      </header>
+      {!collapsed && (
+        <>
+          <CurrentActivity snapshot={snapshot} locale={locale} labels={labels} />
+          <ProgressIndicator snapshot={snapshot} labels={labels} />
+          <SemanticStepper steps={steps} locale={locale} labels={labels} />
+          <ActivityFeed
+            events={visible}
+            filter={filter}
+            onFilter={setFilter}
+            locale={locale}
+            labels={labels}
+            canViewRaw={canViewRaw}
+          />
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Текущая активность (§9.3): описание, категория, объект внимания, статус. */
+export function CurrentActivity({
+  snapshot,
+  locale,
+  labels,
+}: {
+  snapshot: ActivitySnapshot;
+  locale: string;
+  labels: ActivityViewLabels;
+}) {
+  const activity = snapshot.current_activity;
+  const target = snapshot.active_targets[0];
+  return (
+    <div className="activity-current">
+      <div className="activity-current__label">{labels.current}</div>
+      {activity ? (
+        <div className="activity-current__body">
+          <span className="activity-current__category">
+            {activityCategoryLabel(activity.category, locale)}
+          </span>
+          <span className="activity-current__text">{activity.label}</span>
+          {activity.description && (
+            <span className="activity-current__description">{activity.description}</span>
+          )}
+          <span className="activity-current__status">
+            {activityStatusLabel(activity.status, locale)}
+          </span>
+        </div>
+      ) : (
+        <div className="activity-current__body activity-current__body--idle">
+          {activityStatusLabel(snapshot.status, locale)}
+        </div>
+      )}
+      {target && (
+        <div className="activity-current__target">
+          {labels.targets}: {target.type} · {target.id}
+          {target.operation ? ` · ${target.operation}` : ""}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Индикатор прогресса (§9.3/§4.3): процент — только при известных этапах. */
+export function ProgressIndicator({ snapshot, labels }: { snapshot: ActivitySnapshot; labels: ActivityViewLabels }) {
+  const { completed_steps: completed, total_steps: total, percentage } = snapshot.progress;
+  return (
+    <div className="activity-progress">
+      <div className="activity-progress__text">
+        {labels.progress(completed, total)}
+        {percentage !== null && <span className="activity-progress__percent">{Math.round(percentage)}%</span>}
+      </div>
+      {percentage !== null && (
+        <div className="activity-progress__bar">
+          <div className="activity-progress__fill" style={{ width: `${Math.round(percentage)}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Semantic Stepper (§9.4): завершённые свёрнуты, текущий раскрыт,
+ *  будущие — только из реального плана (ничего не выдумываем). */
+export function SemanticStepper({
+  steps,
+  locale,
+  labels,
+}: {
+  steps: SemanticStep[];
+  locale: string;
+  labels: ActivityViewLabels;
+}) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  if (steps.length === 0) return null;
+  return (
+    <div className="activity-steps">
+      <div className="activity-steps__title">{labels.steps}</div>
+      {steps.map((step) => {
+        const current = step.status === "running";
+        const expanded = current || open.has(step.id);
+        return (
+          <div key={step.id} className={`activity-step activity-step--${step.status}`}>
+            <button
+              type="button"
+              className="activity-step__head"
+              aria-expanded={expanded}
+              onClick={() =>
+                setOpen((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(step.id)) next.delete(step.id);
+                  else next.add(step.id);
+                  return next;
+                })
+              }
+            >
+              <span className="activity-step__status">{activityStatusLabel(step.status, locale)}</span>
+              <span className="activity-step__label">{step.label}</span>
+              {step.duration && <span className="activity-step__duration">{step.duration}</span>}
+            </button>
+            {expanded && (
+              <div className="activity-step__body">
+                {step.result && <p className="activity-step__result">{step.result}</p>}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Activity Feed (§9.5): полная хронология с фильтрами и раскрытием деталей. */
+export function ActivityFeed({
+  events,
+  filter,
+  onFilter,
+  locale,
+  labels,
+  canViewRaw = false,
+}: {
+  events: ActivityEvent[];
+  filter: ActivityFeedFilter;
+  onFilter: (filter: ActivityFeedFilter) => void;
+  locale: string;
+  labels: ActivityViewLabels;
+  canViewRaw?: boolean;
+}) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  return (
+    <div className="activity-feed">
+      <div className="activity-feed__title">{labels.feed}</div>
+      <div className="activity-feed__filters">
+        {ACTIVITY_FEED_FILTERS.map((key) => (
+          <button
+            key={key}
+            type="button"
+            className={`activity-feed__filter${filter === key ? " activity-feed__filter--active" : ""}`}
+            aria-pressed={filter === key}
+            onClick={() => onFilter(key)}
+          >
+            {labels.filters[key]}
+          </button>
+        ))}
+      </div>
+      <ul className="activity-feed__list">
+        {events.map((event) => {
+          const expandable = canViewRaw && event.data !== undefined;
+          const expanded = open.has(event.event_id);
+          return (
+            <li key={event.event_id} className={`activity-feed__event activity-feed__event--${activityFeedBucket(event)}`}>
+              <button
+                type="button"
+                className="activity-feed__head"
+                disabled={!expandable}
+                aria-expanded={expandable ? expanded : undefined}
+                onClick={() =>
+                  setOpen((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(event.event_id)) next.delete(event.event_id);
+                    else next.add(event.event_id);
+                    return next;
+                  })
+                }
+              >
+                <span className="activity-feed__time">{formatEventTime(event.timestamp, locale)}</span>
+                <span className="activity-feed__summary">{activityEventSummary(event)}</span>
+                <span className="activity-feed__type">{event.type}</span>
+              </button>
+              {expanded && (
+                <pre className="activity-feed__raw">{JSON.stringify(event.data, null, 2)}</pre>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function formatEventTime(timestamp: string, locale: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString(locale === "ru" ? "ru-RU" : "en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
