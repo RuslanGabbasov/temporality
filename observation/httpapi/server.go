@@ -22,6 +22,7 @@ import (
 
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/observation/activity"
 )
 
 type Server struct {
@@ -191,6 +192,8 @@ func NewServer(store observation.Store, log *slog.Logger, gate *controlplane.Gat
 	mux.HandleFunc("GET /v1/observations/knowledge/chain", s.knowledgeChain)
 	mux.HandleFunc("GET /v1/observations/runs/state", s.runState)
 	mux.HandleFunc("GET /v1/observations/runs/compare", s.compareRuns)
+	mux.HandleFunc("GET /v1/observations/runs/activity", s.runActivity)
+	mux.HandleFunc("GET /v1/observations/runs/activity/events", s.runActivityEvents)
 	mux.HandleFunc("POST /v1/observations/knowledge/invalidate", s.invalidateObservationKnowledge)
 	mux.HandleFunc("POST /v1/observations/knowledge/challenge", s.challengeObservationKnowledge)
 	mux.HandleFunc("POST /v1/observations/knowledge/bulk", s.bulkObservationKnowledge)
@@ -1625,6 +1628,68 @@ func (s *Server) runState(w http.ResponseWriter, r *http.Request) {
 	}
 	factors := observation.ComputeRunHumanFactors(allEvents, human)
 	writeJSON(w, http.StatusOK, map[string]any{"project": project, "run": runID, "at": at, "status": status, "events": entries, "count": len(entries), "human": factors})
+}
+
+// runActivity — Activity Snapshot запуска (docs/agent-observability.md §4.3):
+// агрегат восстанавливается из журнала событий одним проходом (§4.1 —
+// состояние вне журнала не хранится, повторная свёртка идемпотентна).
+func (s *Server) runActivity(w http.ResponseWriter, r *http.Request) {
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	runID := strings.TrimSpace(r.URL.Query().Get("run"))
+	if project == "" || runID == "" {
+		writeError(w, http.StatusBadRequest, errors.New("project and run are required"))
+		return
+	}
+	if !s.gate.Allow(w, r, controlplane.RoleReader, project) {
+		return
+	}
+	events, err := s.store.ProjectionEvents(r.Context(), observation.Filter{Project: project, Run: runID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, errors.New("could not load events"))
+		return
+	}
+	writeJSON(w, http.StatusOK, activity.Fold(activity.NormalizeAll(events)))
+}
+
+// runActivityEvents — события Unified Activity Protocol с cursor-based
+// пагинацией (§12 «Получение событий»): страница нумеруется сквозным
+// sequence от after_sequence — клиент знает последнюю позицию (§12.1).
+func (s *Server) runActivityEvents(w http.ResponseWriter, r *http.Request) {
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	runID := strings.TrimSpace(r.URL.Query().Get("run"))
+	if project == "" || runID == "" {
+		writeError(w, http.StatusBadRequest, errors.New("project and run are required"))
+		return
+	}
+	if !s.gate.Allow(w, r, controlplane.RoleReader, project) {
+		return
+	}
+	limit := 200
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 500 {
+			limit = n
+		}
+	}
+	afterSequence := 0
+	if raw := r.URL.Query().Get("after_sequence"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			afterSequence = n
+		}
+	}
+	page, err := s.store.ListObservationPage(
+		r.Context(),
+		observation.Filter{Project: project, Run: runID, Limit: limit},
+		r.URL.Query().Get("cursor"),
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, errors.New("could not load events"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"schema":      activity.Schema,
+		"events":      activity.NormalizeAllFrom(page.Events, afterSequence),
+		"next_cursor": page.NextCursor,
+	})
 }
 
 type RunSummary struct {

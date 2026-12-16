@@ -1,0 +1,273 @@
+package activity
+
+import (
+	"encoding/json"
+	"sort"
+	"time"
+)
+
+// Статусы здоровья исполнения (§8.1).
+const (
+	HealthHealthy      = "healthy"
+	HealthDegraded     = "degraded"
+	HealthBlocked      = "blocked"
+	HealthWaitingHuman = "waiting_human"
+	HealthFailed       = "failed"
+	HealthCompleted    = "completed"
+)
+
+// Статусы запуска (Lifecycle, §3.2) для снапшота.
+const (
+	RunStatusRunning   = "running"
+	RunStatusPaused    = "paused"
+	RunStatusCompleted = "completed"
+	RunStatusFailed    = "failed"
+	RunStatusCancelled = "cancelled"
+	RunStatusUnknown   = "unknown"
+)
+
+// Progress — выполнение плана (§4.3): процент существует только при
+// известных этапах; без плана клиент видит счётчик этапов, а не выдуманный
+// процент («Процент прогресса нельзя вычислять из произвольного количества
+// событий»).
+type Progress struct {
+	CompletedSteps int      `json:"completed_steps"`
+	TotalSteps     int      `json:"total_steps"`
+	Percentage     *float64 `json:"percentage"`
+}
+
+// Health — состояние здоровья исполнения (§4.3, §8).
+type Health struct {
+	Status   string `json:"status"`
+	Issues   int    `json:"issues"`
+	Warnings int    `json:"warnings"`
+}
+
+// Snapshot — агрегированное состояние запуска (§4.3): восстанавливается из
+// журнала событий, никакого состояния вне журнала не хранится.
+type Snapshot struct {
+	RunID               string    `json:"run_id"`
+	Version             int       `json:"version"`
+	Status              string    `json:"status"`
+	StartedAt           *time.Time `json:"started_at,omitempty"`
+	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
+	CurrentActivity     *Activity `json:"current_activity,omitempty"`
+	Progress            Progress  `json:"progress"`
+	Health              Health    `json:"health"`
+	ActiveAgents        []string  `json:"active_agents"`
+	ActiveTargets       []Target  `json:"active_targets"`
+	Artifacts           []string  `json:"artifacts"`
+	PendingHumanActions []string  `json:"pending_human_actions"`
+}
+
+// Fold сворачивает упорядоченные события в Activity Snapshot (§4.2 шаг 7,
+// §4.3). Чистая функция: снапшот воспроизводим из журнала, повторная свёртка
+// идемпотентна.
+func Fold(events []Event) Snapshot {
+	snapshot := Snapshot{
+		Status:        RunStatusUnknown,
+		Health:        Health{Status: HealthHealthy},
+		ActiveAgents:  []string{},
+		ActiveTargets: []Target{},
+		Artifacts:     []string{},
+		PendingHumanActions: []string{},
+	}
+	if len(events) == 0 {
+		return snapshot
+	}
+	openTools := map[string]string{}    // operation_id → agent
+	targetState := map[string]Target{} // type:id → последнее состояние
+	steps := map[string]string{}       // step id → статус
+	pending := map[string]bool{}       // открытые запросы человеку
+	artifacts := map[string]bool{}     // известные артефакты
+	openActivity := (*Activity)(nil)
+	openActivityAgent := ""
+	health := snapshot.Health
+
+	for _, event := range events {
+		snapshot.RunID = event.RunID
+		if event.Sequence > snapshot.Version {
+			snapshot.Version = event.Sequence
+		}
+		at := event.Timestamp
+		snapshot.UpdatedAt = &at
+
+		switch event.Type {
+		case RunStarted:
+			snapshot.Status = RunStatusRunning
+			if snapshot.StartedAt == nil {
+				started := at
+				snapshot.StartedAt = &started
+			}
+		case RunPaused:
+			snapshot.Status = RunStatusPaused
+		case RunResumed:
+			snapshot.Status = RunStatusRunning
+		case RunCompleted:
+			snapshot.Status = RunStatusCompleted
+		case RunFailed:
+			snapshot.Status = RunStatusFailed
+		case RunCancelled:
+			snapshot.Status = RunStatusCancelled
+		case ActivityStarted, ActivityUpdated:
+			if event.Activity != nil {
+				activity := *event.Activity
+				if activity.Status == "" {
+					activity.Status = StatusRunning
+				}
+				openActivity = &activity
+				openActivityAgent = event.AgentID
+			}
+		case ActivityCompleted, ActivityFailed, ActivityAbandoned:
+			if event.Activity != nil && openActivity != nil && event.Activity.ID == openActivity.ID {
+				openActivity = nil
+			}
+		case PlanStepStarted:
+			steps[stepID(event)] = StatusRunning
+		case PlanStepCompleted, PlanStepSkipped:
+			steps[stepID(event)] = StatusCompleted
+		case PlanStepFailed:
+			steps[stepID(event)] = StatusFailed
+		case ToolStarted:
+			if op := dataString(event.Data, "operation_id"); op != "" {
+				openTools[op] = event.AgentID
+			}
+		case ToolCompleted, ToolFailed:
+			delete(openTools, dataString(event.Data, "operation_id"))
+		case HealthChanged:
+			if status := dataString(event.Data, "status"); status != "" {
+				health.Status = status
+			}
+			health.Issues += int(dataFloat(event.Data, "issues"))
+			health.Warnings += int(dataFloat(event.Data, "warnings"))
+		case HealthAnomalyDetected:
+			health.Warnings++
+			if health.Status == HealthHealthy {
+				health.Status = HealthDegraded
+			}
+		case HealthRecovered:
+			health.Status = HealthHealthy
+		case HumanInputRequired, HumanApprovalRequired:
+			pending[humanActionID(event)] = true
+		case HumanInputReceived, HumanApproved, HumanRejected, HumanIntervention:
+			delete(pending, humanActionID(event))
+		case ArtifactCreated, ArtifactUpdated, ArtifactValidated:
+			if id := artifactID(event); id != "" {
+				artifacts[id] = true
+			}
+		case ArtifactDeleted:
+			delete(artifacts, artifactID(event))
+		}
+
+		for _, target := range event.Targets {
+			targetState[target.Type+":"+target.ID] = target
+		}
+	}
+
+	snapshot.CurrentActivity = openActivity
+	snapshot.Health = health
+	for _, agent := range openTools {
+		if agent != "" {
+			snapshot.ActiveAgents = append(snapshot.ActiveAgents, agent)
+		}
+	}
+	if openActivity != nil && openActivity.Status == StatusRunning {
+		// Агент текущей активности активен, даже если его инструмент уже
+		// закрылся (например, активность ожидания).
+		snapshot.ActiveAgents = append(snapshot.ActiveAgents, openActivityAgent)
+	}
+	snapshot.ActiveAgents = uniqueNonEmpty(snapshot.ActiveAgents)
+	for _, target := range targetState {
+		if target.Status == StatusRunning {
+			snapshot.ActiveTargets = append(snapshot.ActiveTargets, target)
+		}
+	}
+	sort.Slice(snapshot.ActiveTargets, func(i, j int) bool {
+		return snapshot.ActiveTargets[i].Type+snapshot.ActiveTargets[i].ID <
+			snapshot.ActiveTargets[j].Type+snapshot.ActiveTargets[j].ID
+	})
+	for id := range artifacts {
+		snapshot.Artifacts = append(snapshot.Artifacts, id)
+	}
+	sort.Strings(snapshot.Artifacts)
+	for id := range pending {
+		snapshot.PendingHumanActions = append(snapshot.PendingHumanActions, id)
+	}
+	sort.Strings(snapshot.PendingHumanActions)
+
+	completed := 0
+	for _, status := range steps {
+		if status == StatusCompleted {
+			completed++
+		}
+	}
+	snapshot.Progress = Progress{CompletedSteps: completed, TotalSteps: len(steps)}
+	if len(steps) > 0 {
+		percentage := float64(completed) / float64(len(steps)) * 100
+		snapshot.Progress.Percentage = &percentage
+	}
+	return snapshot
+}
+
+func uniqueNonEmpty(values []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
+}
+
+func stepID(event Event) string {
+	if id := dataString(event.Data, "step_id"); id != "" {
+		return id
+	}
+	if id := dataString(event.Data, "task_id"); id != "" {
+		return id
+	}
+	return event.EventID
+}
+
+func humanActionID(event Event) string {
+	if id := dataString(event.Data, "request_id"); id != "" {
+		return id
+	}
+	if id := dataString(event.Data, "operation_id"); id != "" {
+		return id
+	}
+	return event.EventID
+}
+
+func artifactID(event Event) string {
+	if id := dataString(event.Data, "artifact_id"); id != "" {
+		return id
+	}
+	for _, target := range event.Targets {
+		if target.Type == TargetArtifact {
+			return target.ID
+		}
+	}
+	return dataString(event.Data, "id")
+}
+
+func dataString(data []byte, key string) string {
+	var envelope map[string]any
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return ""
+	}
+	value, _ := envelope[key].(string)
+	return value
+}
+
+func dataFloat(data []byte, key string) float64 {
+	var envelope map[string]any
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return 0
+	}
+	value, _ := envelope[key].(float64)
+	return value
+}
