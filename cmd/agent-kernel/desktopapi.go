@@ -227,6 +227,15 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 		RegisterExecutionAnalyticsRoutes(deps.mux, ExecutionAnalyticsDeps{
 			Gate: deps.gate, Events: eventReader, Users: users, Log: deps.log,
 		})
+		// Evidence Package (§12.4 Unified Execution Environment): пакет
+		// свидетельств по рану. Без workspace-хранилища — только журнал (§2.5).
+		var evidenceStore execEvidenceStore
+		if store, ok := deps.store.(execEvidenceStore); ok {
+			evidenceStore = store
+		}
+		RegisterExecutionEvidenceRoutes(deps.mux, ExecutionEvidenceDeps{
+			Gate: deps.gate, Events: eventReader, Store: evidenceStore, Users: users, Log: deps.log,
+		})
 	}
 	if alertStore, ok := deps.store.(execAlertStore); ok {
 		RegisterExecutionAlertRoutes(deps.mux, AlertEngineDeps{
