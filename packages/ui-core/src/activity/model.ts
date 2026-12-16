@@ -68,6 +68,75 @@ export interface ActivitySnapshot {
   pending_human_actions: string[];
 }
 
+// ── Focus Map (§7) и Execution Health (§8) ─────────────────────────────
+
+/** Одно обращение к ресурсу (§7.2): переход к событию — по event_id. */
+export interface FocusOperation {
+  event_id: string;
+  type: string;
+  operation?: string;
+  status?: string;
+  at: string;
+}
+
+/** Ресурс фокуса (§7): объект внимания с историей последних обращений. */
+export interface FocusTarget {
+  target: ActivityTarget;
+  first_at: string;
+  last_at: string;
+  /** Изменённый объект выделяется (§7.2). */
+  modified: boolean;
+  operations: FocusOperation[];
+}
+
+/** Focus Map запуска (§7): MVP — список активных ресурсов. */
+export interface FocusMapData {
+  run_id: string;
+  targets: FocusTarget[];
+}
+
+/** Проблема исполнения с доказательством (§8.4). */
+export interface HealthIssue {
+  event_id: string;
+  type: string;
+  detail?: string;
+  resolved: boolean;
+}
+
+/** Аномалия исполнения (§8.3): вид открыт, известные — повторы и
+ *  отсутствие прогресса. */
+export interface HealthAnomaly {
+  kind: string;
+  label?: string;
+  evidence: string[];
+  at: string;
+}
+
+/** Минимальный набор метрик (§8.2). */
+export interface HealthMetrics {
+  elapsed_ms: number;
+  since_progress_ms: number;
+  errors: number;
+  retries: number;
+  validations_passed: number;
+  unresolved_issues: number;
+  active_agents: number;
+  pending_subtasks: number;
+  tokens: number;
+  cost_usd: number;
+  budget_used_pct: number;
+  human_requests: number;
+}
+
+/** Execution Health запуска (§8): статусы §8.1, метрики, аномалии. */
+export interface ExecutionHealth {
+  run_id: string;
+  status: string;
+  metrics: HealthMetrics;
+  issues: HealthIssue[];
+  anomalies: HealthAnomaly[];
+}
+
 /** Локализация фиксированных категорий и состояний (§3.3, §9). */
 const CATEGORY_LABELS: Record<string, { ru: string; en: string }> = {
   planning: { ru: "Планирование", en: "Planning" },

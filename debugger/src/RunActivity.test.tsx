@@ -11,6 +11,8 @@ import { I18nProvider } from './i18n'
 
 const SNAPSHOT_URL = '/api/v1/observations/runs/activity?project=proj-1&run=run-1'
 const EVENTS_URL = '/api/v1/observations/runs/activity/events?project=proj-1&run=run-1&limit=500'
+const FOCUS_URL = '/api/v1/observations/runs/focus?project=proj-1&run=run-1'
+const HEALTH_URL = '/api/v1/observations/runs/health?project=proj-1&run=run-1'
 const STREAM_URL = '/kernel-api/v1/workspace/runs/run-1/stream'
 
 let root: Root
@@ -58,6 +60,40 @@ const EVENTS = [
   },
 ]
 
+const FOCUS = {
+  run_id: 'run-1',
+  targets: [
+    {
+      target: { type: 'file', id: 'src/auth.ts', operation: 'read', status: 'running' },
+      first_at: new Date(1700000000000).toISOString(),
+      last_at: new Date(1700000001000).toISOString(),
+      modified: false,
+      operations: [],
+    },
+  ],
+};
+
+const HEALTH = {
+  run_id: 'run-1',
+  status: 'healthy',
+  metrics: {
+    elapsed_ms: 60000,
+    since_progress_ms: 5000,
+    errors: 0,
+    retries: 0,
+    validations_passed: 0,
+    unresolved_issues: 0,
+    active_agents: 1,
+    pending_subtasks: 1,
+    tokens: 321,
+    cost_usd: 0,
+    budget_used_pct: 0,
+    human_requests: 0,
+  },
+  issues: [],
+  anomalies: [],
+};
+
 function json(data: unknown): Response {
   return new Response(JSON.stringify(data), { status: 200 })
 }
@@ -94,6 +130,8 @@ beforeEach(() => {
       return json(SNAPSHOT)
     }
     if (url.startsWith(EVENTS_URL)) return json({ schema: 'temporality/activity/v1', events: EVENTS })
+    if (url.startsWith(FOCUS_URL)) return json(FOCUS)
+    if (url.startsWith(HEALTH_URL)) return json(HEALTH)
     if (url.startsWith(STREAM_URL)) return sseResponse([])
     throw new Error(`unexpected fetch: ${url}`)
   }))
@@ -137,6 +175,10 @@ describe('RunActivity', () => {
     expect(container.querySelectorAll('.activity-feed__event')).toHaveLength(2)
     const filters = [...container.querySelectorAll('.activity-feed__filter')].map((el) => el.textContent)
     expect(filters).toEqual(['Все', 'Активность', 'Инструменты', 'Результаты', 'Ошибки', 'Делегирование', 'Человек'])
+    // Focus Map и Execution Health (§9.6–§9.7) — зоны на месте.
+    expect(container.querySelector('.activity-focus__id')!.textContent).toBe('src/auth.ts')
+    expect(container.querySelector('.activity-health__status')!.textContent).toBe('Здоров')
+    expect(container.querySelector('.activity-health__human')!.textContent).toContain('запросов человеку: 0')
   })
 
   it('кадр «done» журнального стрима будит рефетч (переподключение — journalStream)', async () => {
@@ -147,6 +189,8 @@ describe('RunActivity', () => {
         return json(SNAPSHOT)
       }
       if (url.startsWith(EVENTS_URL)) return json({ schema: 'temporality/activity/v1', events: EVENTS })
+      if (url.startsWith(FOCUS_URL)) return json(FOCUS)
+      if (url.startsWith(HEALTH_URL)) return json(HEALTH)
       if (url.startsWith(STREAM_URL)) {
         return sseResponse(['event: model.completed\ndata: {"type":"model.completed","event_id":"evt-9","occurred_at":"2023-11-14T22:14:00Z"}\n\n', 'event: done\ndata: {}\n\n'])
       }

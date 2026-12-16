@@ -16,6 +16,8 @@ import {
   semanticSteps,
   type ActivityEvent,
   type ActivitySnapshot,
+  type ExecutionHealth,
+  type FocusMapData,
 } from "./model";
 import { describeActivityEvent } from "./semantic";
 import { ActivityView, type ActivityViewLabels } from "./view";
@@ -42,6 +44,35 @@ const LABELS: ActivityViewLabels = {
   agents: "Агенты",
   openFull: "Открыть полное наблюдение",
   stop: "Остановить",
+  focus: {
+    title: "Фокус",
+    empty: "Нет активных объектов",
+    modified: "изменён",
+    history: "История операций",
+    showAll: "Показать все",
+    openEvent: "Перейти к событию",
+  },
+  health: {
+    title: "Состояние выполнения",
+    warnings: "предупреждений",
+    humanRequests: "запросов человеку",
+    errors: "Ошибки",
+    retries: "Повторные попытки",
+    budget: "Бюджет",
+    validations: "Проверки",
+    unresolved: "Нерешённых проблем",
+    anomalies: "Аномалии",
+    anomalyKinds: {
+      repeated_tool_calls: "Повторяющиеся вызовы",
+      no_progress: "Нет прогресса",
+    },
+    sinceProgress: "Без прогресса",
+    activeAgents: "Активных агентов",
+    pendingSubtasks: "Ожидающих подзадач",
+    tokens: "Токены",
+    cost: "Стоимость",
+    expand: "Подробнее",
+  },
 };
 
 function event(type: string, data: Record<string, unknown>, sequence: number): ActivityEvent {
@@ -146,7 +177,7 @@ describe("модель Activity UI", () => {
 let root: Root | undefined;
 let container: HTMLElement | undefined;
 
-function Harness({ snapshot, events }: { snapshot: ActivitySnapshot; events: ActivityEvent[] }) {
+function Harness({ snapshot, events, focus, health }: { snapshot: ActivitySnapshot; events: ActivityEvent[]; focus?: FocusMapData; health?: ExecutionHealth }) {
   return (
     <ActivityView
       snapshot={snapshot}
@@ -155,6 +186,8 @@ function Harness({ snapshot, events }: { snapshot: ActivitySnapshot; events: Act
       title="Перезапуск demo-сервера"
       executor="agent-001"
       duration="2 min 3 s"
+      focus={focus}
+      health={health}
       labels={LABELS}
       onToggleCollapse={() => {}}
       onOpenFull={() => {}}
@@ -214,6 +247,77 @@ describe("ActivityView", () => {
     expect(container.querySelectorAll(".activity-feed__filter")).toHaveLength(7);
     expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(4);
     expect(container.querySelector(".activity-feed__summary")!.textContent).toBe("Этап: Сверка гипотезы");
+  });
+
+  it("рендерит Focus Map и Execution Health (§9.6–§9.7)", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const focus: FocusMapData = {
+      run_id: "run-1",
+      targets: [
+        {
+          target: { type: "file", id: "src/auth.ts", operation: "update", status: "completed" },
+          first_at: new Date(1700000000000).toISOString(),
+          last_at: new Date(1700000001000).toISOString(),
+          modified: true,
+          operations: [
+            { event_id: "evt-1", type: "tool.completed", operation: "update", status: "completed", at: new Date(1700000001000).toISOString() },
+          ],
+        },
+        {
+          target: { type: "file", id: "docs/spec.md", operation: "read", status: "running" },
+          first_at: new Date(1700000002000).toISOString(),
+          last_at: new Date(1700000002000).toISOString(),
+          modified: false,
+          operations: [],
+        },
+      ],
+    };
+    const health: ExecutionHealth = {
+      run_id: "run-1",
+      status: "degraded",
+      metrics: {
+        elapsed_ms: 120000,
+        since_progress_ms: 30000,
+        errors: 1,
+        retries: 0,
+        validations_passed: 2,
+        unresolved_issues: 1,
+        active_agents: 1,
+        pending_subtasks: 1,
+        tokens: 321,
+        cost_usd: 0.01,
+        budget_used_pct: 0,
+        human_requests: 1,
+      },
+      issues: [{ event_id: "evt-1", type: "tool.failed", detail: "exit code 1", resolved: false }],
+      anomalies: [{ kind: "no_progress", evidence: ["evt-1"], at: new Date(1700000001000).toISOString() }],
+    };
+    await act(async () => {
+      root!.render(<Harness snapshot={SNAPSHOT} events={[]} focus={focus} health={health} />);
+    });
+
+    // Focus Map: изменённый объект выделен, история раскрывается (§7.2).
+    const items = container.querySelectorAll(".activity-focus__item");
+    expect(items).toHaveLength(2);
+    expect(items[0]!.className).toContain("activity-focus__item--modified");
+    expect(container.querySelector(".activity-focus__badge")!.textContent).toBe("изменён");
+    await act(async () => {
+      (container!.querySelector(".activity-focus__head") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector(".activity-focus__history")!.textContent).toContain("evt-1");
+
+    // Execution Health: компактно статус/предупреждения/человек, в раскрытии —
+    // метрики и аномалии с доказательствами (§8.4).
+    expect(container.querySelector(".activity-health__status")!.textContent).toBe("Деградация");
+    expect(container.querySelector(".activity-health__warnings")!.textContent).toContain("2");
+    await act(async () => {
+      (container!.querySelector(".activity-health__head") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector(".activity-health__metrics")!.textContent).toContain("Проверки: 2");
+    expect(container.querySelector(".activity-health__anomaly-kind")!.textContent).toBe("Нет прогресса");
+    expect(container.querySelector(".activity-health__issues")!.textContent).toContain("exit code 1");
   });
 
   it("без плана процент не показывается (§4.3)", async () => {

@@ -1,5 +1,5 @@
 import { apiUrl, authHeaders } from './api'
-import type { ActivityEvent, ActivitySnapshot } from '@temporality/ui-core'
+import type { ActivityEvent, ActivitySnapshot, ExecutionHealth, FocusMapData } from '@temporality/ui-core'
 
 export interface ObservationActor { id: string; type?: string }
 export interface ObservationEvidence { ref: string; type?: string }
@@ -263,6 +263,11 @@ export const observationApi = {
     request<{ schema: string; events: ActivityEvent[]; next_cursor?: string }>(
       '/v1/observations/runs/activity/events', undefined,
       { project, run, limit: opts?.limit, cursor: opts?.cursor, after_sequence: opts?.afterSequence }),
+  // Focus Map (§7) и Execution Health (§8) — серверные агрегаты запуска.
+  runActivityFocus: (project: string, run: string) =>
+    request<FocusMapData>('/v1/observations/runs/focus', undefined, { project, run }),
+  runActivityHealth: (project: string, run: string) =>
+    request<ExecutionHealth>('/v1/observations/runs/health', undefined, { project, run }),
 }
 
 /** All events of one run, oldest-first, following journal cursors to the end.

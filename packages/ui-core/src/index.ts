@@ -152,6 +152,13 @@ export {
   type ActivitySnapshot,
   type ActivityTarget,
   type ActivityVisibility,
+  type ExecutionHealth,
+  type FocusMapData,
+  type FocusOperation,
+  type FocusTarget,
+  type HealthAnomaly,
+  type HealthIssue,
+  type HealthMetrics,
   type SemanticStep,
 } from "./activity/model";
 export {
@@ -165,6 +172,12 @@ export {
   summarizeActivity,
   type ActivitySummary,
 } from "./activity/semantic";
+export {
+  ExecutionHealthPanel,
+  FocusMapPanel,
+  type ExecutionHealthLabels,
+  type FocusMapLabels,
+} from "./activity/panels";
 export {
   ActivityFeed,
   ActivityView,

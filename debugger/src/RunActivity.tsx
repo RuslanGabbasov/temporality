@@ -15,6 +15,8 @@ import {
   type ActivityEvent,
   type ActivitySnapshot,
   type ActivityViewLabels,
+  type ExecutionHealth,
+  type FocusMapData,
 } from '@temporality/ui-core'
 import '@temporality/ui-core/activity/activity.css'
 import { observationApi } from './observationApi'
@@ -54,12 +56,16 @@ export default function RunActivity({
   const { t, locale } = useI18n()
   const [snapshot, setSnapshot] = useState<ActivitySnapshot | null>(null)
   const [events, setEvents] = useState<ActivityEvent[]>([])
+  const [focus, setFocus] = useState<FocusMapData | null>(null)
+  const [health, setHealth] = useState<ExecutionHealth | null>(null)
   const [error, setError] = useState('')
   const [collapsed, setCollapsed] = useState(false)
   // Снимок с прошлого runId не должен мелькать в новой карточке.
   useEffect(() => {
     setSnapshot(null)
     setEvents([])
+    setFocus(null)
+    setHealth(null)
     setError('')
   }, [project, runId])
 
@@ -69,10 +75,13 @@ export default function RunActivity({
     inFlight.current = true
     try {
       // Снапшот и события параллельно: снапшот — агрегат журнала (§4.1),
-      // события — лента; каждая сторона падает независимо (§18.1).
-      const [nextSnapshot, firstPage] = await Promise.all([
+      // события — лента; каждая сторона падает независимо (§18.1) — сбой
+      // одного агрегата не рушит остальные.
+      const [nextSnapshot, firstPage, focusData, healthData] = await Promise.all([
         observationApi.runActivity(project, runId),
         observationApi.runActivityEvents(project, runId, { limit: 500 }),
+        observationApi.runActivityFocus(project, runId).catch(() => null),
+        observationApi.runActivityHealth(project, runId).catch(() => null),
       ])
       const collected = [...firstPage.events]
       let cursor = firstPage.next_cursor
@@ -83,6 +92,8 @@ export default function RunActivity({
       }
       setSnapshot(nextSnapshot)
       setEvents(collected)
+      setFocus(focusData)
+      setHealth(healthData)
       setError('')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
@@ -154,9 +165,38 @@ export default function RunActivity({
       agents: t('runs.activity.agents'),
       openFull: t('runs.activity.open_full'),
       stop: t('runs.activity.stop'),
+      focus: {
+        title: t('runs.activity.focus_title'),
+        empty: t('runs.activity.focus_empty'),
+        modified: t('runs.activity.focus_modified'),
+        history: t('runs.activity.focus_history'),
+        showAll: t('runs.activity.focus_show_all'),
+        openEvent: t('runs.activity.focus_open_event'),
+      },
+      health: {
+        title: t('runs.activity.health_title'),
+        warnings: t('runs.activity.health_warnings'),
+        humanRequests: t('runs.activity.health_human_requests'),
+        errors: t('runs.activity.health_errors'),
+        retries: t('runs.activity.health_retries'),
+        budget: t('runs.activity.health_budget'),
+        validations: t('runs.activity.health_validations'),
+        unresolved: t('runs.activity.health_unresolved'),
+        anomalies: t('runs.activity.health_anomalies'),
+        anomalyKinds: {
+          repeated_tool_calls: t('runs.activity.health_anomaly_repeated'),
+          no_progress: t('runs.activity.health_anomaly_noprogress'),
+        },
+        sinceProgress: t('runs.activity.health_since_progress'),
+        activeAgents: t('runs.activity.health_active_agents'),
+        pendingSubtasks: t('runs.activity.health_pending_subtasks'),
+        tokens: t('runs.activity.health_tokens'),
+        cost: t('runs.activity.health_cost'),
+        expand: t('runs.activity.health_expand'),
+      },
     }),
     [t],
-  )
+  );
 
   if (!snapshot) {
     return (
@@ -187,6 +227,9 @@ export default function RunActivity({
         onOpenFull={onOpenFull}
         onStop={onStop}
         canViewRaw={canViewRaw}
+        focus={focus ?? undefined}
+        health={health ?? undefined}
+        onOpenEvent={onOpenFull}
       />
     </>
   )

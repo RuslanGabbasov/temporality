@@ -429,10 +429,78 @@ export interface AgentActivitySnapshot {
   pending_human_actions: string[];
 }
 
-/** Activity UI карточки рана: снапшот §4.3 и события протокола. */
+/** Activity UI карточки рана: снапшот §4.3, события протокола и агрегаты
+ * Focus Map (§7) / Execution Health (§8). */
 export interface AgentRunActivity {
   snapshot: AgentActivitySnapshot;
   events: AgentActivityEvent[];
+  focus: AgentFocusMap;
+  health: AgentExecutionHealth;
+}
+
+/** Обращение к ресурсу (§7.2): переход к событию — по event_id. */
+export interface AgentFocusOperation {
+  event_id: string;
+  type: string;
+  operation?: string;
+  status?: string;
+  at: string;
+}
+
+/** Ресурс фокуса (§7): объект внимания с историей последних обращений. */
+export interface AgentFocusTarget {
+  target: AgentActivityTarget;
+  first_at: string;
+  last_at: string;
+  modified: boolean;
+  operations: AgentFocusOperation[];
+}
+
+/** Focus Map запуска (§7). */
+export interface AgentFocusMap {
+  run_id: string;
+  targets: AgentFocusTarget[];
+}
+
+/** Проблема исполнения с доказательством (§8.4). */
+export interface AgentHealthIssue {
+  event_id: string;
+  type: string;
+  detail?: string;
+  resolved: boolean;
+}
+
+/** Аномалия исполнения (§8.3). */
+export interface AgentHealthAnomaly {
+  kind: string;
+  label?: string;
+  evidence: string[];
+  at: string;
+}
+
+/** Минимальный набор метрик (§8.2). */
+export interface AgentHealthMetrics {
+  elapsed_ms: number;
+  since_progress_ms: number;
+  errors: number;
+  retries: number;
+  validations_passed: number;
+  unresolved_issues: number;
+  active_agents: number;
+  pending_subtasks: number;
+  tokens: number;
+  cost_usd: number;
+  budget_used_pct: number;
+  human_requests: number;
+}
+
+/** Execution Health запуска (§8): статусы §8.1, метрики, аномалии. */
+export interface AgentExecutionHealth {
+  run_id: string;
+  status: string;
+  metrics: AgentHealthMetrics;
+  issues: AgentHealthIssue[];
+  anomalies: AgentHealthAnomaly[];
 }
 
 // --- Artifacts --------------------------------------------------------------

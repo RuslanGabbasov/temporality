@@ -17,9 +17,17 @@ import {
   type ActivityFeedFilter,
   type ActivityInfo,
   type ActivitySnapshot,
+  type ExecutionHealth,
+  type FocusMapData,
   type SemanticStep,
   semanticSteps,
 } from "./model";
+import {
+  ExecutionHealthPanel,
+  FocusMapPanel,
+  type ExecutionHealthLabels,
+  type FocusMapLabels,
+} from "./panels";
 import { describeActivityEvent, useActivitySummary } from "./semantic";
 
 /** Подписи платформы (§3.3: локализация фиксированных состояний — общая,
@@ -38,6 +46,10 @@ export interface ActivityViewLabels {
   openFull: string;
   /** «Остановить» (§9.2) — только при полномочии. */
   stop: string;
+  /** Зона Focus Map (§9.6). */
+  focus: FocusMapLabels;
+  /** Зона Execution Health (§9.7). */
+  health: ExecutionHealthLabels;
 }
 
 export interface ActivityViewProps {
@@ -53,6 +65,11 @@ export interface ActivityViewProps {
   /** Текущая активность саммаризера (§5.1 Механизм C): показывается, когда
    *  снапшот не несёт явной активности — без выдуманного прогресса. */
   summary?: ActivityInfo;
+  /** Focus Map (§7) и Execution Health (§8) — серверные агрегаты запуска. */
+  focus?: FocusMapData;
+  health?: ExecutionHealth;
+  /** Переход к связанному событию (§7.2). */
+  onOpenEvent?: (eventID: string) => void;
   labels: ActivityViewLabels;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
@@ -74,6 +91,9 @@ export function ActivityView({
   executor,
   duration,
   summary,
+  focus,
+  health,
+  onOpenEvent,
   labels,
   collapsed = false,
   onToggleCollapse,
@@ -135,6 +155,8 @@ export function ActivityView({
           <CurrentActivity snapshot={snapshot} summary={summary ?? autoSummary} locale={locale} labels={labels} />
           <ProgressIndicator snapshot={snapshot} labels={labels} />
           <SemanticStepper steps={steps} locale={locale} labels={labels} />
+          {focus && <FocusMapPanel map={focus} locale={locale} labels={labels.focus} onOpenEvent={onOpenEvent} />}
+          {health && <ExecutionHealthPanel health={health} locale={locale} labels={labels.health} onOpenEvent={onOpenEvent} />}
           <ActivityFeed
             events={visible}
             filter={filter}

@@ -318,9 +318,91 @@ pub struct AgentActivitySnapshot {
 }
 
 /// Activity UI карточки рана (GET /v1/desktop/agent-runs/{id}/activity):
-/// снапшот §4.3 и события протокола в порядке журнала.
+/// снапшот §4.3, события протокола и агрегаты Focus Map (§7) /
+/// Execution Health (§8) в порядке журнала.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentRunActivity {
     pub snapshot: AgentActivitySnapshot,
     pub events: Vec<AgentActivityEvent>,
+    pub focus: AgentFocusMap,
+    pub health: AgentExecutionHealth,
+}
+
+/// Обращение к ресурсу (§7.2): переход к событию — по event_id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentFocusOperation {
+    pub event_id: String,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    pub at: DateTime<Utc>,
+}
+
+/// Ресурс фокуса (§7): объект внимания с историей последних обращений.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentFocusTarget {
+    pub target: AgentActivityTarget,
+    pub first_at: DateTime<Utc>,
+    pub last_at: DateTime<Utc>,
+    /// Изменённый объект выделяется (§7.2).
+    pub modified: bool,
+    pub operations: Vec<AgentFocusOperation>,
+}
+
+/// Focus Map запуска (§7): MVP — список активных ресурсов.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentFocusMap {
+    pub run_id: String,
+    pub targets: Vec<AgentFocusTarget>,
+}
+
+/// Проблема исполнения с доказательством (§8.4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentHealthIssue {
+    pub event_id: String,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub resolved: bool,
+}
+
+/// Аномалия исполнения (§8.3): повторы вызовов, отсутствие прогресса.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentHealthAnomaly {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub evidence: Vec<String>,
+    pub at: DateTime<Utc>,
+}
+
+/// Минимальный набор метрик (§8.2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentHealthMetrics {
+    pub elapsed_ms: i64,
+    pub since_progress_ms: i64,
+    pub errors: i64,
+    pub retries: i64,
+    pub validations_passed: i64,
+    pub unresolved_issues: i64,
+    pub active_agents: i64,
+    pub pending_subtasks: i64,
+    pub tokens: i64,
+    pub cost_usd: f64,
+    pub budget_used_pct: f64,
+    pub human_requests: i64,
+}
+
+/// Execution Health запуска (§8): статусы §8.1, метрики, аномалии.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentExecutionHealth {
+    pub run_id: String,
+    pub status: String,
+    pub metrics: AgentHealthMetrics,
+    pub issues: Vec<AgentHealthIssue>,
+    pub anomalies: Vec<AgentHealthAnomaly>,
 }

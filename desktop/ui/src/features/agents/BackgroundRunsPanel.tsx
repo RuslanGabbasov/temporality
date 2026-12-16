@@ -223,6 +223,35 @@ export function BackgroundRunsPanel() {
       agents: t("agents.activity.agents"),
       openFull: t("agents.activity.openFull"),
       stop: t("agents.activity.stop"),
+      focus: {
+        title: t("agents.activity.focusTitle"),
+        empty: t("agents.activity.focusEmpty"),
+        modified: t("agents.activity.focusModified"),
+        history: t("agents.activity.focusHistory"),
+        showAll: t("agents.activity.focusShowAll"),
+        openEvent: t("agents.activity.focusOpenEvent"),
+      },
+      health: {
+        title: t("agents.activity.healthTitle"),
+        warnings: t("agents.activity.healthWarnings"),
+        humanRequests: t("agents.activity.healthHumanRequests"),
+        errors: t("agents.activity.healthErrors"),
+        retries: t("agents.activity.healthRetries"),
+        budget: t("agents.activity.healthBudget"),
+        validations: t("agents.activity.healthValidations"),
+        unresolved: t("agents.activity.healthUnresolved"),
+        anomalies: t("agents.activity.healthAnomalies"),
+        anomalyKinds: {
+          repeated_tool_calls: t("agents.activity.healthAnomalyRepeated"),
+          no_progress: t("agents.activity.healthAnomalyNoprogress"),
+        },
+        sinceProgress: t("agents.activity.healthSinceProgress"),
+        activeAgents: t("agents.activity.healthActiveAgents"),
+        pendingSubtasks: t("agents.activity.healthPendingSubtasks"),
+        tokens: t("agents.activity.healthTokens"),
+        cost: t("agents.activity.healthCost"),
+        expand: t("agents.activity.healthExpand"),
+      },
     }),
     [t],
   );
@@ -276,6 +305,8 @@ export function BackgroundRunsPanel() {
               collapsed={activityCollapsed}
               onToggleCollapse={() => setActivityCollapsed((value) => !value)}
               canViewRaw
+              focus={activity.focus}
+              health={activity.health}
             />
           </div>
         )}

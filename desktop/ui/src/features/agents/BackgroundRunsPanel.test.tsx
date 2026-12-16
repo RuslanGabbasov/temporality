@@ -100,6 +100,39 @@ const ACTIVITY = {
       data: { tool: "run_command" },
     },
   ],
+  // Агрегаты §7–§8 приходят тем же ответом моста.
+  focus: {
+    run_id: "bgtask-1-run",
+    targets: [
+      {
+        target: { type: "file", id: "src/auth.ts", operation: "update", status: "completed" },
+        first_at: "2026-12-11T13:20:00Z",
+        last_at: "2026-12-11T13:21:30Z",
+        modified: true,
+        operations: [],
+      },
+    ],
+  },
+  health: {
+    run_id: "bgtask-1-run",
+    status: "degraded",
+    metrics: {
+      elapsed_ms: 60000,
+      since_progress_ms: 5000,
+      errors: 1,
+      retries: 0,
+      validations_passed: 0,
+      unresolved_issues: 1,
+      active_agents: 1,
+      pending_subtasks: 1,
+      tokens: 321,
+      cost_usd: 0,
+      budget_used_pct: 0,
+      human_requests: 0,
+    },
+    issues: [{ event_id: "evt-2", type: "tool.failed", detail: "exit code 1", resolved: false }],
+    anomalies: [],
+  },
 };
 
 let root: Root;
@@ -217,6 +250,9 @@ describe("BackgroundRunsPanel", () => {
     expect(container.querySelector(".activity-step")?.textContent).toContain("Прогнать тесты");
     expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(2);
     expect(container.querySelectorAll(".activity-feed__filter")).toHaveLength(7);
+    // Зоны §9.6–§9.7: Focus Map с изменённым объектом и Execution Health.
+    expect(container.querySelector(".activity-focus__badge")?.textContent).toBe("изменён");
+    expect(container.querySelector(".activity-health__status")?.textContent).toBe("Деградация");
     // Сворачиваемая панель (§11.2): тело прячется, повторный клик возвращает.
     const toggle = container.querySelector<HTMLButtonElement>(".activity-view__toggle");
     expect(toggle).not.toBeNull();

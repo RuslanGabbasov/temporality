@@ -194,6 +194,8 @@ func NewServer(store observation.Store, log *slog.Logger, gate *controlplane.Gat
 	mux.HandleFunc("GET /v1/observations/runs/compare", s.compareRuns)
 	mux.HandleFunc("GET /v1/observations/runs/activity", s.runActivity)
 	mux.HandleFunc("GET /v1/observations/runs/activity/events", s.runActivityEvents)
+	mux.HandleFunc("GET /v1/observations/runs/focus", s.runFocus)
+	mux.HandleFunc("GET /v1/observations/runs/health", s.runHealth)
 	mux.HandleFunc("POST /v1/observations/knowledge/invalidate", s.invalidateObservationKnowledge)
 	mux.HandleFunc("POST /v1/observations/knowledge/challenge", s.challengeObservationKnowledge)
 	mux.HandleFunc("POST /v1/observations/knowledge/bulk", s.bulkObservationKnowledge)
@@ -1690,6 +1692,46 @@ func (s *Server) runActivityEvents(w http.ResponseWriter, r *http.Request) {
 		"events":      activity.NormalizeAllFrom(page.Events, afterSequence),
 		"next_cursor": page.NextCursor,
 	})
+}
+
+// runFocus — Focus Map запуска (docs/agent-observability.md §7): ресурсы
+// с историей последних обращений собираются из журнала тем же проходом.
+func (s *Server) runFocus(w http.ResponseWriter, r *http.Request) {
+	events, ok := s.runActivityEventsFor(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, activity.BuildFocusMap(activity.NormalizeAll(events)))
+}
+
+// runHealth — Execution Health запуска (docs/agent-observability.md §8):
+// метрики, статусы §8.1 и аномалии §8.3 с доказательствами §8.4.
+func (s *Server) runHealth(w http.ResponseWriter, r *http.Request) {
+	events, ok := s.runActivityEventsFor(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, activity.ComputeHealth(activity.NormalizeAll(events), time.Now()))
+}
+
+// runActivityEventsFor — события запуска для агрегатов Activity UI с
+// проверкой полномочий (общий контур для snapshot/focus/health).
+func (s *Server) runActivityEventsFor(w http.ResponseWriter, r *http.Request) ([]observation.Event, bool) {
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	runID := strings.TrimSpace(r.URL.Query().Get("run"))
+	if project == "" || runID == "" {
+		writeError(w, http.StatusBadRequest, errors.New("project and run are required"))
+		return nil, false
+	}
+	if !s.gate.Allow(w, r, controlplane.RoleReader, project) {
+		return nil, false
+	}
+	events, err := s.store.ProjectionEvents(r.Context(), observation.Filter{Project: project, Run: runID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, errors.New("could not load events"))
+		return nil, false
+	}
+	return events, true
 }
 
 type RunSummary struct {

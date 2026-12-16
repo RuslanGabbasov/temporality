@@ -155,13 +155,16 @@ func (d *desktopAPI) registerDesktopAgentRunRoutes(mux *http.ServeMux, gate *con
 }
 
 // desktopAgentRunActivity — ответ Activity UI (docs/agent-observability.md
-// §4.3, §12): снапшот и события Unified Activity Protocol одного рана.
-// Нормализация и свёртка — общий пакет observation/activity: тот же
-// контракт, что у /v1/observations/runs/activity веб-журнала (§11.2
-// «Desktop не должен быть урезанной копией Web»).
+// §4.3, §12): снапшот и события Unified Activity Protocol одного рана плюс
+// агрегаты Focus Map (§7) и Execution Health (§8). Нормализация и свёртка —
+// общий пакет observation/activity: тот же контракт, что у
+// /v1/observations/runs/activity веб-журнала (§11.2 «Desktop не должен быть
+// урезанной копией Web»).
 type desktopAgentRunActivity struct {
-	Snapshot activity.Snapshot `json:"snapshot"`
-	Events   []activity.Event  `json:"events"`
+	Snapshot activity.Snapshot        `json:"snapshot"`
+	Events   []activity.Event         `json:"events"`
+	Focus    activity.FocusMap        `json:"focus"`
+	Health   activity.ExecutionHealth `json:"health"`
 }
 
 // collectAgentRunActivity — события рана в порядке журнала (сквозной
@@ -222,6 +225,8 @@ func (d *desktopAPI) collectAgentRunActivity(ctx context.Context, owners []strin
 	normalized := activity.NormalizeAll(events)
 	result.Events = normalized
 	result.Snapshot = activity.Fold(normalized)
+	result.Focus = activity.BuildFocusMap(normalized)
+	result.Health = activity.ComputeHealth(normalized, time.Now())
 	return result, true
 }
 
