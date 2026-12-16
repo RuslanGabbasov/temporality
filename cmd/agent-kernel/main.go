@@ -485,6 +485,11 @@ func main() {
 		log.Error("migrate kernel outbox", "error", err)
 		os.Exit(1)
 	}
+	// Execution Event Stream (docs/execution-control-plane.md §4, §19.4):
+	// процессный sink нормализованных событий исполнения поверх durable outbox
+	// и хук жизненного цикла мандатов (события mandate.* из фактических
+	// переходов — MandateLifecycleHook, workspace/desktopmandate.go).
+	SetExecutionEventSink(events)
 	costAPI := cost.NewCostAPI(costPrices, observationURL, os.Getenv("TEMPORALITY_API_TOKEN"))
 	// Human-attention coefficients (docs/supervisor-model.md §5) feed the
 	// persistent HAB/HWT rollups; read once at boot — settings changes apply
@@ -8742,7 +8747,7 @@ func main() {
 	desktopCancelRun := func(ctx context.Context, runID, project string) error {
 		return temporalClient.CancelWorkflow(ctx, workflowIDFor(activities.SourceID, project, runID), "")
 	}
-	registerDesktopRoutes(mux, gate, ws, events, wake, observationURL, activities.Console, desktopApprovalHook, desktopCancelRun, webTurns, costAPI, activities.Tokens, log)
+	registerDesktopRoutes(mux, gate, ws, events, wake, observationURL, activities.Console, desktopApprovalHook, desktopCancelRun, temporalClient, webTurns, costAPI, activities.Tokens, log)
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every
 	// call), so an agent plans and executes the starter's tasks on their
@@ -8915,8 +8920,8 @@ func main() {
 	// stay with the channel loops. onTurn redrives turns orphaned by a crash
 	// mid-model-call after the grace window.
 	go (&conversationOutboxLoop{
-		store:  ws,
-		lookup: func(channel string) *channelInboundLoop { return outboxLoops[channel] },
+		store:      ws,
+		lookup:     func(channel string) *channelInboundLoop { return outboxLoops[channel] },
 		resolveRun: resolveRunState,
 		onTurn: func(message workspace.ConversationMessage) {
 			if message.Source == "workspace_chat" {

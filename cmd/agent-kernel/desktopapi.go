@@ -136,9 +136,13 @@ type desktopRoutesDeps struct {
 	turns        *webTurnDispatcher
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error
 	cancelRun    func(ctx context.Context, runID, project string) error
-	cost         desktopCostSource
-	tokens       *kernelagent.TokenBus
-	log          *slog.Logger
+	// signal — сигналы workflow рана (temporal client) для Execution Control
+	// Service (docs/execution-control-plane.md §7): pause/resume и доставка
+	// инструкций Intervention; optional: nil → эти действия фиксируют отказ.
+	signal nudgeSignaler
+	cost   desktopCostSource
+	tokens *kernelagent.TokenBus
+	log    *slog.Logger
 }
 
 // registerDesktopRoutes монтирует Desktop-протокол рядом с workOS-роутером.
@@ -146,13 +150,15 @@ func registerDesktopRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws deskt
 	events desktopEventSink, wake desktopWake, journalURL string, console desktopExecConsoleTap,
 	approvalHook func(ctx context.Context, runID, operationID string, approved bool, values map[string]any, reason, actorID string) error,
 	cancelRun func(ctx context.Context, runID, project string) error,
+	signal nudgeSignaler,
 	turns *webTurnDispatcher,
 	costAPI desktopCostSource,
 	tokens *kernelagent.TokenBus,
 	log *slog.Logger) {
 	registerDesktopRoutesWith(desktopRoutesDeps{
 		mux: mux, gate: gate, store: ws, events: events, wake: wake, journalURL: journalURL,
-		console: console, approvalHook: approvalHook, cancelRun: cancelRun, turns: turns, cost: costAPI, tokens: tokens, log: log,
+		console: console, approvalHook: approvalHook, cancelRun: cancelRun, signal: signal,
+		turns: turns, cost: costAPI, tokens: tokens, log: log,
 	})
 }
 
@@ -192,6 +198,23 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 	d.registerDesktopRecurrenceRoutes(deps.mux, deps.gate)
 	d.registerDesktopEventRoutes(deps.mux, deps.gate)
 	d.registerDesktopExecutionRoutes(deps.mux, deps.gate)
+	// Execution Control Plane (docs/execution-control-plane.md): поток
+	// Execution Events + Intervention Management и Runtime Control. Control
+	// Service требует поверхность хранилища ECP (*workspace.Store) — без неё
+	// маршруты управления не монтируются (fail-closed, §17.5).
+	d.RegisterExecutionEventRoutes(deps.mux, deps.gate)
+	if ctrlStore, ok := deps.store.(executionControlStore); ok {
+		RegisterExecutionControlRoutes(deps.mux, ExecutionControlDeps{
+			Gate:      deps.gate,
+			Store:     ctrlStore,
+			Signal:    deps.signal,
+			Journal:   deps.events,
+			Wake:      deps.wake,
+			CancelRun: deps.cancelRun,
+			Sessions:  executionSessionRegistry,
+			Log:       deps.log,
+		})
+	}
 	d.registerTeamOSRoutes(deps.mux, deps.gate)
 }
 
