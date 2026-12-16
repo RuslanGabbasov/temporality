@@ -212,6 +212,10 @@ func (d *desktopAPI) registerDesktopMandateRoutes(mux *http.ServeMux, gate *cont
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+		if transitioned {
+			// Отзыв закрывает и сессии адаптеров мандата (§6.4 п.6).
+			notifyExecutionMandateRevoked(req.Context(), mandate.ID)
+		}
 		updated, err := store.GetMandate(req.Context(), mandate.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
@@ -471,6 +475,8 @@ func (d *desktopAPI) hitlRevokeMandate(ctx context.Context, store desktopMandate
 	}
 	if transitioned {
 		revoked.RevokedAt = &now
+		// Отзыв закрывает и сессии адаптеров мандата (§6.4 п.6).
+		notifyExecutionMandateRevoked(ctx, revoked.ID)
 		d.emitMandateChanged(ctx, userID, "revoke", revoked)
 	}
 	return desktopMandateOutcome{Status: "revoked", RevokedID: revoked.ID}, nil

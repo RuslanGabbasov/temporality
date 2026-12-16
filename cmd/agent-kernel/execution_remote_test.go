@@ -1,0 +1,925 @@
+package main
+
+// Тесты шлюза единого исполнения (docs/unified-execution-enviroment.md §5, §8,
+// §14.3): маршрутизация workstation → мост и ssh → адаптер, жизненный цикл
+// сессий, отзыв мандата, запрос полномочий через человека и гигиена секретов
+// (§9: секреты не попадают ни в вывод, ни в ошибки).
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/temporality-project/temporality/kernel/agent"
+	"github.com/temporality-project/temporality/kernel/agent/execadapter"
+	"github.com/temporality-project/temporality/workspace"
+)
+
+// ---------------------------------------------------------------------------
+// Фейки
+// ---------------------------------------------------------------------------
+
+// fakeExecutionRemoteStore — реестр сред, мандатов и human_request.
+type fakeExecutionRemoteStore struct {
+	mu          sync.Mutex
+	mandates    map[string]workspace.Mandate
+	targets     map[string]workspace.ExecutionTarget
+	workspaces  map[string]workspace.ExecutionWorkspace
+	human       map[string]workspace.HumanRequest
+	transitions []string
+	audits      []string
+}
+
+func newFakeExecutionRemoteStore() *fakeExecutionRemoteStore {
+	return &fakeExecutionRemoteStore{
+		mandates:   map[string]workspace.Mandate{},
+		targets:    map[string]workspace.ExecutionTarget{},
+		workspaces: map[string]workspace.ExecutionWorkspace{},
+		human:      map[string]workspace.HumanRequest{},
+	}
+}
+
+func (f *fakeExecutionRemoteStore) CreateMandate(_ context.Context, m *workspace.Mandate) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, exists := f.mandates[m.ID]; exists {
+		return nil
+	}
+	f.mandates[m.ID] = *m
+	return nil
+}
+
+func (f *fakeExecutionRemoteStore) GetMandate(_ context.Context, id string) (workspace.Mandate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.mandates[id]
+	if !ok {
+		return workspace.Mandate{}, workspace.ErrNotFound
+	}
+	return m, nil
+}
+
+func (f *fakeExecutionRemoteStore) ListMandates(_ context.Context, userID string, activeOnly bool) ([]workspace.Mandate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []workspace.Mandate{}
+	now := time.Now().UTC()
+	for _, m := range f.mandates {
+		if m.UserID != userID {
+			continue
+		}
+		if activeOnly && !m.ActiveAt(now) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+func (f *fakeExecutionRemoteStore) TransitionMandate(_ context.Context, id, to string, _ time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.mandates[id]
+	if !ok {
+		return false, workspace.ErrNotFound
+	}
+	if m.Status == to || !workspace.MandateTransitionAllowed(m.Status, to) {
+		return false, nil
+	}
+	m.Status = to
+	if to == workspace.MandateStatusRevoked {
+		now := time.Now().UTC()
+		m.RevokedAt = &now
+	}
+	f.mandates[id] = m
+	f.transitions = append(f.transitions, id+":"+to)
+	return true, nil
+}
+
+func (f *fakeExecutionRemoteStore) GetExecutionTarget(_ context.Context, id string) (workspace.ExecutionTarget, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.targets[id]
+	if !ok {
+		return workspace.ExecutionTarget{}, workspace.ErrNotFound
+	}
+	return t, nil
+}
+
+func (f *fakeExecutionRemoteStore) ListExecutionTargets(_ context.Context, ownerID string) ([]workspace.ExecutionTarget, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []workspace.ExecutionTarget{}
+	for _, t := range f.targets {
+		if t.OwnerID == ownerID {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeExecutionRemoteStore) GetExecutionWorkspace(_ context.Context, id string) (workspace.ExecutionWorkspace, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w, ok := f.workspaces[id]
+	if !ok {
+		return workspace.ExecutionWorkspace{}, workspace.ErrNotFound
+	}
+	return w, nil
+}
+
+func (f *fakeExecutionRemoteStore) ListExecutionWorkspaces(_ context.Context, targetID string) ([]workspace.ExecutionWorkspace, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []workspace.ExecutionWorkspace{}
+	for _, w := range f.workspaces {
+		if w.TargetID == targetID {
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeExecutionRemoteStore) ListExecutionWorkspacesByOwner(_ context.Context, ownerID string) ([]workspace.ExecutionWorkspace, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []workspace.ExecutionWorkspace{}
+	for _, w := range f.workspaces {
+		if w.OwnerID == ownerID {
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeExecutionRemoteStore) CreateHumanRequest(_ context.Context, r *workspace.HumanRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, exists := f.human[r.ID]; exists {
+		return nil
+	}
+	f.human[r.ID] = *r
+	return nil
+}
+
+func (f *fakeExecutionRemoteStore) GetHumanRequest(_ context.Context, id string) (workspace.HumanRequest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.human[id]
+	if !ok {
+		return workspace.HumanRequest{}, workspace.ErrNotFound
+	}
+	return r, nil
+}
+
+// RecordAccessAudit — журнал доступа (§12.2).
+func (f *fakeExecutionRemoteStore) RecordAccessAudit(_ context.Context, actor, action, entityKind, entityID string, _ map[string]any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.audits = append(f.audits, actor+":"+action+":"+entityKind+":"+entityID)
+	return nil
+}
+
+// answerHuman — решение человека по карточке согласования.
+func (f *fakeExecutionRemoteStore) answerHuman(id, response, by string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row := f.human[id]
+	row.Status = workspace.HumanStatusAnswered
+	row.Response = response
+	row.AnsweredBy = by
+	f.human[id] = row
+}
+
+// fakeRemoteLocal — мост локального исполнения (мок desktopLocalExecutor).
+type fakeRemoteLocal struct {
+	mu    sync.Mutex
+	calls []agent.LocalToolCall
+	out   string
+	err   error
+}
+
+func (f *fakeRemoteLocal) RunLocalTool(_ context.Context, call agent.LocalToolCall) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+	return f.out, f.err
+}
+
+// fakeSSHAdapter — мок адаптера (execadapter.Adapter): как настоящий,
+// резолвит учётные данные через Broker в Connect и сразу их обнуляет.
+type fakeSSHAdapter struct {
+	cfg execadapter.SSHConfig
+
+	mu           sync.Mutex
+	connects     int
+	disconnects  int
+	connectErr   error
+	user         string
+	policy       execadapter.PolicyView
+	execRequests []execadapter.ExecRequest
+	execResult   execadapter.ExecResult
+	readData     []byte
+	readErr      error
+	written      []byte
+	listItems    []execadapter.FileInfo
+	terminated   []int
+	transferred  int
+}
+
+func (a *fakeSSHAdapter) Connect(_ context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.connects++
+	if a.cfg.Broker != nil && a.cfg.CredentialRef != "" {
+		cred, err := a.cfg.Broker.Resolve(context.Background(), a.cfg.CredentialRef, "connect")
+		if err != nil {
+			return err
+		}
+		a.user = cred.User
+		cred.Clear() // §9.1: секреты живут только до конца Connect
+	}
+	if a.connectErr != nil {
+		return a.connectErr
+	}
+	return nil
+}
+
+func (a *fakeSSHAdapter) Disconnect(context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.disconnects++
+	return nil
+}
+
+func (a *fakeSSHAdapter) HealthCheck(context.Context) error { return nil }
+
+func (a *fakeSSHAdapter) GetCapabilities(context.Context) ([]string, error) {
+	return []string{execadapter.OperationExec, execadapter.OperationFilesRead, execadapter.OperationFilesWrite}, nil
+}
+
+func (a *fakeSSHAdapter) InspectEnvironment(context.Context) (execadapter.EnvironmentInfo, error) {
+	return execadapter.EnvironmentInfo{}, nil
+}
+
+func (a *fakeSSHAdapter) ListWorkspaces(context.Context) ([]execadapter.WorkspaceInfo, error) {
+	return nil, nil
+}
+
+func (a *fakeSSHAdapter) Exec(_ context.Context, policy execadapter.PolicyView, req execadapter.ExecRequest) (execadapter.ExecResult, error) {
+	if err := execadapter.CheckOperation(policy, execadapter.OperationExec, req.Cwd); err != nil {
+		return execadapter.ExecResult{}, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.policy = policy
+	a.execRequests = append(a.execRequests, req)
+	return a.execResult, nil
+}
+
+func (a *fakeSSHAdapter) ReadFile(_ context.Context, policy execadapter.PolicyView, path string) ([]byte, error) {
+	if err := execadapter.CheckOperation(policy, execadapter.OperationFilesRead, path); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.policy = policy
+	return a.readData, a.readErr
+}
+
+func (a *fakeSSHAdapter) WriteFile(_ context.Context, policy execadapter.PolicyView, path string, data []byte) error {
+	if err := execadapter.CheckOperation(policy, execadapter.OperationFilesWrite, path); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.policy = policy
+	a.written = append([]byte(nil), data...)
+	return nil
+}
+
+func (a *fakeSSHAdapter) ListFiles(_ context.Context, policy execadapter.PolicyView, path string) ([]execadapter.FileInfo, error) {
+	if err := execadapter.CheckOperation(policy, execadapter.OperationFilesList, path); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.policy = policy
+	return a.listItems, nil
+}
+
+func (a *fakeSSHAdapter) TerminateProcess(_ context.Context, policy execadapter.PolicyView, pid int) error {
+	if err := execadapter.CheckOperation(policy, execadapter.OperationProcessTerminate, ""); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.policy = policy
+	a.terminated = append(a.terminated, pid)
+	return nil
+}
+
+func (a *fakeSSHAdapter) TransferArtifact(_ context.Context, policy execadapter.PolicyView, local io.Reader, remotePath string) error {
+	if err := execadapter.CheckOperation(policy, execadapter.OperationArtifactTransfer, remotePath); err != nil {
+		return err
+	}
+	data, err := io.ReadAll(local)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.policy = policy
+	a.transferred++
+	a.written = append([]byte(nil), data...)
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Фикстуры
+// ---------------------------------------------------------------------------
+
+const (
+	execTestUser    = "alice"
+	execTestRun     = "run-1"
+	execTestTarget  = "srv-1"
+	execTestWS      = "ws-srv-1"
+	execTestMandate = "mandate-req-abc123"
+	execTestSecret  = "hunter2"
+)
+
+func executionTestLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+// sshExecutionFixture — SSH-среда: target + рабочая область с настройками
+// подключения (host/credential_ref/host_key_fingerprint живут в Settings
+// рабочей области; секретов в них нет).
+func sshExecutionFixture(store *fakeExecutionRemoteStore) {
+	store.targets[execTestTarget] = workspace.ExecutionTarget{
+		ID: execTestTarget, OwnerID: execTestUser, Name: "build-01",
+		Type: workspace.TargetTypeServer, Adapter: "ssh",
+		TrustLevel: workspace.TrustLevelStandard, Enabled: true,
+	}
+	store.workspaces[execTestWS] = workspace.ExecutionWorkspace{
+		ID: execTestWS, TargetID: execTestTarget, OwnerID: execTestUser,
+		Name: "app", Kind: workspace.WorkspaceKindDirectory, RootPath: "/srv/app",
+		Settings: map[string]any{
+			"host":                 "build-01.example",
+			"port":                 float64(2222),
+			"user":                 "deploy",
+			"credential_ref":       "ssh-deploy",
+			"host_key_fingerprint": "SHA256:fixture",
+		},
+	}
+}
+
+// sshMandateFixture — явный мандат человека: shell.exec и files.read в
+// пределах /srv/app.
+func sshMandateFixture(store *fakeExecutionRemoteStore) workspace.Mandate {
+	mandate := workspace.Mandate{
+		ID: execTestMandate, UserID: execTestUser, RunID: execTestRun,
+		Subject: "agent-1", TargetID: execTestTarget, WorkspaceID: execTestWS,
+		IssuedBy: execTestUser, Status: workspace.MandateStatusActive,
+		Limits: map[string]any{
+			"allowed_operations": []any{"shell.exec", "files.read"},
+			"allowed_paths":      []any{"/srv/app"},
+		},
+	}
+	store.mandates[mandate.ID] = mandate
+	return mandate
+}
+
+func sshCallFixture(toolName string, args map[string]any) agent.RemoteToolCall {
+	if args == nil {
+		args = map[string]any{}
+	}
+	if _, ok := args["target_handle"]; !ok {
+		args["target_handle"] = execTestMandate
+	}
+	args["target_id"] = execTestTarget
+	args["workspace_id"] = execTestWS
+	return agent.RemoteToolCall{
+		ToolName: toolName, Arguments: args,
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	}
+}
+
+// sshCredentials — источник секретов для мока адаптера (контракт Broker).
+func sshCredentials() execadapter.MapSource {
+	return execadapter.MapSource{
+		"ssh-deploy": {User: "deploy", Password: []byte(execTestSecret)},
+	}
+}
+
+// newTestExecutionRemote — шлюз с моками; сессии — процессный реестр
+// (как в production), тесты чистят его по своим (target, mandate).
+func newTestExecutionRemote(
+	store *fakeExecutionRemoteStore,
+	local agent.LocalExecutor,
+	newAdapter func(execadapter.SSHConfig) execadapter.Adapter,
+	creds execadapter.CredentialSource,
+) *executionRemote {
+	if creds == nil {
+		creds = sshCredentials()
+	}
+	return newExecutionRemote(executionRemoteDeps{
+		store:      store,
+		local:      local,
+		creds:      creds,
+		newAdapter: newAdapter,
+		log:        executionTestLogger(),
+	})
+}
+
+// sshAdapterFactory — фабрика моков: запоминает созданные адаптеры.
+func sshAdapterFactory(created *[]*fakeSSHAdapter) func(execadapter.SSHConfig) execadapter.Adapter {
+	return func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		adapter := &fakeSSHAdapter{cfg: cfg}
+		*created = append(*created, adapter)
+		return adapter
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Маршрутизация
+// ---------------------------------------------------------------------------
+
+func TestExecutionRemoteWorkstationRoutesToLocalBridge(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	store.targets["ws-node-1"] = workspace.ExecutionTarget{
+		ID: "ws-node-1", OwnerID: execTestUser, Name: "ноутбук",
+		Type: workspace.TargetTypeWorkstation, Adapter: desktopTargetConnectorAdapter,
+		Enabled: true, NodeID: "node-1",
+	}
+	local := &fakeRemoteLocal{out: "hello from node"}
+	x := newTestExecutionRemote(store, local, nil, nil)
+
+	out, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolExec,
+		Arguments: map[string]any{
+			"target_id": "ws-node-1", "command": "echo hello", "cwd": "/Users/alice/proj",
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	require.Contains(t, out, "hello from node")
+
+	// Мост получил канонический контракт localruntime (§5.5): параллельного
+	// протокола нет.
+	require.Len(t, local.calls, 1)
+	got := local.calls[0]
+	require.Equal(t, "local_shell", got.ToolName)
+	require.Equal(t, "echo hello", got.Arguments["command"])
+	require.Equal(t, "/Users/alice/proj", got.Arguments["cwd"])
+	require.Equal(t, execTestUser, got.OwnerID)
+	require.Equal(t, execTestRun, got.RunID)
+
+	// Единый контур выдал implicit-мандат Run (§6.5) и вернул его как handle.
+	require.Contains(t, out, "[target_handle: "+implicitMandateID(execTestRun)+"]")
+	require.Contains(t, store.mandates, implicitMandateID(execTestRun))
+
+	// Ограничение адаптера названо честно (§20.14).
+	_, err = x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolProcessesTerm,
+		Arguments: map[string]any{
+			"target_id": "ws-node-1", "pid": float64(7),
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not supported")
+}
+
+func TestExecutionRemoteSSHSessionLifecycle(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	sshMandateFixture(store)
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	key := executionSessionKey{targetID: execTestTarget, mandateID: execTestMandate}
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	// sessions.open: Connect при открытии.
+	opened, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolSessionsOpen, nil))
+	require.NoError(t, err)
+	require.Contains(t, opened, "state: open")
+	require.Len(t, created, 1)
+	require.Equal(t, 1, created[0].connects)
+
+	// execution.exec переиспользует сессию (Connect один раз) и несёт
+	// политику мандата (Mandate ⊆ PolicyView).
+	created[0].execResult = execadapter.ExecResult{Stdout: "tests passed\n", ExitCode: 0}
+	out, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "dotnet test", "cwd": "/srv/app", "timeout_seconds": float64(60),
+	}))
+	require.NoError(t, err)
+	require.Contains(t, out, "tests passed")
+	require.Contains(t, out, "exit_code=0")
+	require.Contains(t, out, "[target_handle: "+execTestMandate+"]")
+	require.Equal(t, 1, created[0].connects, "повторная операция не переоткрывает сессию")
+	require.Len(t, created[0].execRequests, 1)
+	require.Equal(t, 60*time.Second, created[0].execRequests[0].Timeout)
+	require.Equal(t, []string{"/srv/app"}, created[0].policy.AllowedPaths)
+	require.Contains(t, created[0].policy.AllowedOperations, execadapter.OperationExec)
+	require.Equal(t, "deploy", created[0].user, "учётные данные пришли через Broker")
+
+	// Операция вне мандата — отказ до адаптера (§8.2).
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolFilesRead, map[string]any{
+		"path": "/etc/passwd",
+	}))
+	require.Error(t, err)
+
+	// files.read внутри границы доходит до адаптера.
+	created[0].readData = []byte("package main")
+	out, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolFilesRead, map[string]any{
+		"path": "/srv/app/main.go",
+	}))
+	require.NoError(t, err)
+	require.Equal(t, "package main", out[:len("package main")])
+
+	// sessions.close: Disconnect и удаление из реестра (§14.3).
+	closed, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolSessionsClose, nil))
+	require.NoError(t, err)
+	require.Contains(t, closed, "closed: 1")
+	require.Equal(t, 1, created[0].disconnects)
+	require.Nil(t, executionSessionRegistry.get(key), "сессия убрана из реестра")
+}
+
+func TestExecutionRemoteSSHRequiresExplicitMandate(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	// Явного мандата нет: implicit-зонтик Run не открывает доступ к чужим
+	// машинам (§7, риск №1 аудита).
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), implicitMandateID(execTestRun))
+
+	_, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolExec,
+		Arguments: map[string]any{"target_id": execTestTarget, "workspace_id": execTestWS, "command": "ls"},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "execution.mandate.request")
+	require.Empty(t, created, "адаптер не создавался: подключения нет")
+
+	// Handle чужого Run — отказ (§5.4).
+	sshMandateFixture(store)
+	_, err = x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolExec,
+		Arguments: map[string]any{
+			"target_handle": execTestMandate, "target_id": execTestTarget,
+			"workspace_id": execTestWS, "command": "ls",
+		},
+		UserID: execTestUser, RunID: "run-2", AgentID: "agent-1",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "another run")
+	require.Empty(t, created)
+}
+
+// ---------------------------------------------------------------------------
+// Жизненный цикл мандата и сессий
+// ---------------------------------------------------------------------------
+
+func TestExecutionRemoteMandateRevocationClosesSession(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	sshMandateFixture(store)
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	key := executionSessionKey{targetID: execTestTarget, mandateID: execTestMandate}
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	_, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolSessionsOpen, nil))
+	require.NoError(t, err)
+	require.Equal(t, 1, created[0].connects)
+	require.NotNil(t, executionSessionRegistry.get(key))
+
+	// Отзыв мандата (путь desktop_mandate.go) закрывает сессии мандата.
+	now := time.Now().UTC()
+	revoked := store.mandates[execTestMandate]
+	revoked.RevokedAt = &now
+	revoked.Status = workspace.MandateStatusRevoked
+	store.mandates[execTestMandate] = revoked
+	notifyExecutionMandateRevoked(context.Background(), execTestMandate)
+
+	require.Equal(t, 1, created[0].disconnects, "отзыв мандата закрыл сессию")
+	require.Nil(t, executionSessionRegistry.get(key))
+
+	// Последующие операции отклоняются: мандат отозван (§8.2 п.7).
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "ls", "cwd": "/srv/app",
+	}))
+	require.Error(t, err)
+}
+
+func TestExecutionRemoteRevokedMandateClosesSessionLazily(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	sshMandateFixture(store)
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	_, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "ls", "cwd": "/srv/app",
+	}))
+	require.NoError(t, err)
+	require.Len(t, created, 1)
+
+	// Отзыв без нотификации: следующее касание сессии обнаруживает отзыв,
+	// закрывает соединение и отклоняет операцию (fail-closed).
+	now := time.Now().UTC()
+	revoked := store.mandates[execTestMandate]
+	revoked.RevokedAt = &now
+	store.mandates[execTestMandate] = revoked
+
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "ls", "cwd": "/srv/app",
+	}))
+	require.Error(t, err)
+	require.Equal(t, 1, created[0].disconnects)
+}
+
+func TestExecutionRemoteMandateRequestRequiresHuman(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), "mandate-req-")
+
+	out, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{
+			"target_id": execTestTarget, "workspace_id": execTestWS,
+			"operations":    []any{"shell.exec", "files.read"},
+			"allowed_paths": []any{"/srv/app"},
+			"justification": map[string]any{
+				"goal":            "прогнать тесты проекта",
+				"why_not_builtin": "нужен тулчейн сборочного сервера",
+				"planned_actions": []any{"запуск dotnet test"},
+				"resources":       []any{"/srv/app"},
+				"alternatives":    []any{"собрать локально"},
+			},
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	require.Contains(t, out, "status: requested")
+	require.Contains(t, out, "НЕ выданы")
+
+	// Запрос создан со статусом requested, полномочий нет (§20.12).
+	mandateID := executionHandleFrom(out)
+	require.NotEmpty(t, mandateID)
+	mandate := store.mandates[mandateID]
+	require.Equal(t, workspace.MandateStatusRequested, mandate.Status)
+	require.Equal(t, execTestTarget, mandate.TargetID)
+
+	// Карточка согласования (§7.2) несёт структурированное обоснование (§7.3).
+	row := store.human[executionMandateHumanID(mandateID)]
+	require.Equal(t, workspace.HumanStatusPending, row.Status)
+	require.Equal(t, []string{"approve", "reject"}, row.Options)
+	require.Contains(t, row.Context, "Цель: прогнать тесты проекта")
+	require.Contains(t, row.Context, "Почему не встроенная среда: нужен тулчейн сборочного сервера")
+	require.Contains(t, row.Context, "Операции: shell.exec, files.read")
+
+	// До решения человека операция отклоняется — handle «сырой».
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"target_handle": mandateID, "command": "dotnet test", "cwd": "/srv/app",
+	}))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not authorized yet")
+
+	// Человек одобрил: статус переводится в active, операции открываются.
+	store.answerHuman(executionMandateHumanID(mandateID), "approve", "alice")
+	status, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{"action": "status", "target_handle": mandateID},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	require.Contains(t, status, "status: active")
+
+	out, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"target_handle": mandateID, "command": "dotnet test", "cwd": "/srv/app",
+	}))
+	require.NoError(t, err)
+	require.Contains(t, out, "exit_code=")
+	require.Len(t, created, 1, "для исполнения переиспользована сессия запроса")
+	require.Equal(t, 1, created[0].execs())
+}
+
+// executionHandleFrom — target_handle из ответа execution.mandate.request.
+func executionHandleFrom(out string) string {
+	for line := range strings.SplitSeq(out, "\n") {
+		if rest, ok := strings.CutPrefix(line, "target_handle: "); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
+}
+
+func TestExecutionRemoteMandateRequestRejectPath(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	x := newTestExecutionRemote(store, nil, nil, nil)
+
+	out, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{
+			"target_id":  execTestTarget,
+			"operations": []any{"shell.exec"},
+			"justification": map[string]any{
+				"goal":            "удалить всё",
+				"why_not_builtin": "так хочу",
+			},
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	mandateID := executionHandleFrom(out)
+	require.NotEmpty(t, mandateID)
+	store.answerHuman(executionMandateHumanID(mandateID), "reject", "alice")
+
+	status, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{"action": "status", "target_handle": mandateID},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	require.Contains(t, status, "status: denied")
+
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"target_handle": mandateID, "command": "ls", "cwd": "/srv/app",
+	}))
+	require.Error(t, err)
+}
+
+// ---------------------------------------------------------------------------
+// Гигиена секретов (§9.1: секреты не попадают в вывод и ошибки)
+// ---------------------------------------------------------------------------
+
+// fakeSecretStore — хранилище секретов поверх SealSecret/OpenSecret.
+type fakeSecretStore struct {
+	secrets map[string]workspace.Secret
+	values  map[string][]byte // secretID → зашифрованное значение (nonce в конце — см. ниже)
+	nonces  map[string][]byte
+}
+
+func (f *fakeSecretStore) GetSecretByName(_ context.Context, name string) (workspace.Secret, error) {
+	s, ok := f.secrets[name]
+	if !ok {
+		return workspace.Secret{}, workspace.ErrNotFound
+	}
+	return s, nil
+}
+
+func (f *fakeSecretStore) GetSecretValue(_ context.Context, secretID string) ([]byte, []byte, error) {
+	ciphertext, ok := f.values[secretID]
+	if !ok {
+		return nil, nil, workspace.ErrNotFound
+	}
+	return ciphertext, f.nonces[secretID], nil
+}
+
+func TestExecutionRemoteSecretsNeverSurface(t *testing.T) {
+	masterKey := testMasterKey()
+	sealed, nonce, err := workspace.SealSecret(masterKey, []byte(`{"user":"deploy","password":"hunter2"}`))
+	require.NoError(t, err)
+	badSealed, badNonce, err := workspace.SealSecret(masterKey, []byte(`{"user":"deploy","password":"hunter2"`))
+	require.NoError(t, err)
+
+	secrets := &fakeSecretStore{
+		secrets: map[string]workspace.Secret{
+			"ssh-deploy": {ID: "sec-1", Name: "ssh-deploy", Provider: "builtin"},
+			"ssh-broken": {ID: "sec-2", Name: "ssh-broken", Provider: "builtin"},
+		},
+		values: map[string][]byte{"sec-1": sealed, "sec-2": badSealed},
+		nonces: map[string][]byte{"sec-1": nonce, "sec-2": badNonce},
+	}
+	source := &workspaceCredentialSource{store: secrets, masterKey: func() []byte { return masterKey }}
+
+	// Broker-контракт: адаптер получает транзитное значение, агент — никогда.
+	cred, err := source.Resolve(context.Background(), "ssh-deploy")
+	require.NoError(t, err)
+	require.Equal(t, "deploy", cred.User)
+	require.Equal(t, []byte("hunter2"), cred.Password)
+	cred.Clear()
+	require.Nil(t, cred.Password)
+
+	// Ошибки резолва не содержат значений (§9.1).
+	_, err = source.Resolve(context.Background(), "ssh-missing")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "hunter2")
+	_, err = source.Resolve(context.Background(), "ssh-broken")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "hunter2")
+	require.Contains(t, err.Error(), "credential document")
+
+	// Путь через шлюз: успешное исполнение и ошибки подключения чисты.
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	store.workspaces[execTestWS] = workspace.ExecutionWorkspace{
+		ID: execTestWS, TargetID: execTestTarget, OwnerID: execTestUser,
+		Name: "app", Kind: workspace.WorkspaceKindDirectory, RootPath: "/srv/app",
+		Settings: map[string]any{
+			"host":                 "build-01.example",
+			"credential_ref":       "ssh-deploy",
+			"host_key_fingerprint": "SHA256:fixture",
+		},
+	}
+	sshMandateFixture(store)
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), source)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	out, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "whoami", "cwd": "/srv/app",
+	}))
+	require.NoError(t, err)
+	require.NotContains(t, out, "hunter2")
+	require.Equal(t, 1, created[0].connects)
+	require.Equal(t, "deploy", created[0].user, "адаптер получил учётные данные из секрета")
+
+	// Ошибка Connect (секреты адаптер уже обнулил) не должна их нести.
+	// Сессия закрыта: следующая операция снова проходит Connect — и падает.
+	executionSessionRegistry.closeKey(context.Background(), executionSessionKey{targetID: execTestTarget, mandateID: execTestMandate})
+	x.newAdapter = func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		return &fakeSSHAdapter{cfg: cfg, connectErr: errors.New("ssh handshake failed: connection refused")}
+	}
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "whoami", "cwd": "/srv/app",
+	}))
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "hunter2")
+	require.Contains(t, err.Error(), "handshake")
+
+	// Неизвестный credential_ref — ошибка называет только ссылку.
+	broken := store.workspaces[execTestWS]
+	broken.Settings = map[string]any{
+		"host":                 "build-01.example",
+		"credential_ref":       "ssh-unknown",
+		"host_key_fingerprint": "SHA256:fixture",
+	}
+	store.workspaces[execTestWS] = broken
+	x.newAdapter = func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		return &fakeSSHAdapter{cfg: cfg}
+	}
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "whoami", "cwd": "/srv/app",
+	}))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "ssh-unknown")
+	require.NotContains(t, err.Error(), "hunter2")
+}
+
+// ---------------------------------------------------------------------------
+// Форма тира
+// ---------------------------------------------------------------------------
+
+func TestBuildExecutionToolsForUnifiedSurface(t *testing.T) {
+	exec := &fakeTestRemoteExecutor{out: "ok"}
+	tools := buildExecutionToolsFor(exec, "alice", "run-9", "proj-1")
+	require.Len(t, tools, len(agent.ExecutionToolDefs()))
+	names := map[string]bool{}
+	for _, tool := range tools {
+		names[tool.def.Name] = true
+		require.Equal(t, executionToolTimeout, tool.timeout)
+	}
+	require.True(t, names[agent.ExecutionToolExec])
+	require.True(t, names[agent.ExecutionToolMandateRequest])
+	require.True(t, names[agent.ExecutionToolSessionsOpen])
+
+	out, err := tools[0].run(context.Background(), map[string]any{"target_id": "srv-1", "target_id2": "x"})
+	require.NoError(t, err)
+	require.Equal(t, "ok", out)
+	require.Equal(t, "alice", exec.calls[0].UserID)
+	require.Equal(t, "run-9", exec.calls[0].RunID)
+	require.Equal(t, "conversation", exec.calls[0].AgentID)
+}
+
+// fakeTestRemoteExecutor — мост RemoteExecutor для теста тира.
+type fakeTestRemoteExecutor struct {
+	calls []agent.RemoteToolCall
+	out   string
+}
+
+func (f *fakeTestRemoteExecutor) RunRemoteTool(_ context.Context, call agent.RemoteToolCall) (string, error) {
+	f.calls = append(f.calls, call)
+	return f.out, nil
+}
+
+// execs — число вызовов Exec мока (для проверок повторного использования).
+func (a *fakeSSHAdapter) execs() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.execRequests)
+}

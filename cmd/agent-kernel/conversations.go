@@ -1362,11 +1362,15 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		// есть узел исполнения: агенту незачем звать недоступное.
 		if store != nil {
 			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID)...)
+			// Единая поверхность исполнения (§5.2): реестр сред, запрос
+			// полномочий и операции через явный target_handle.
+			turnTools = append(turnTools, buildExecutionTools(store, conversation.OwnerID, tokenKey, projectID)...)
 		}
 	} else {
 		turnTools = buildConversationDirectTools(activities, store, conversation, projectID)
 		if store != nil {
 			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID)...)
+			turnTools = append(turnTools, buildExecutionTools(store, conversation.OwnerID, tokenKey, projectID)...)
 		}
 	}
 	if matrixThread {

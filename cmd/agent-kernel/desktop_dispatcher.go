@@ -243,3 +243,12 @@ func ensureImplicitMandate(
 	}
 	return mandate, true, nil
 }
+
+// notifyExecutionMandateRevoked — отзыв мандата прекращает связанные операции
+// (§6.4 п.6): открытые tool request'ы закрывает CancelToolRequestsByMandate
+// (workspace/desktopmandate.go), адаптерные сессии (§14.3) — реестр
+// execution_remote.go. Вызывается путями отзыва мандата (HTTP-отзыв и HITL
+// revoke_permission); для мандатов без сессий вызов пуст.
+func notifyExecutionMandateRevoked(ctx context.Context, mandateID string) {
+	executionSessionRegistry.closeByMandate(ctx, mandateID)
+}
