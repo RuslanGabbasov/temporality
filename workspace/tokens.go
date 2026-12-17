@@ -3,6 +3,8 @@ package workspace
 import (
 	"context"
 	"log/slog"
+	"os"
+	"strings"
 
 	"github.com/temporality-project/temporality/controlplane"
 )
@@ -72,7 +74,27 @@ func (s *Store) PrincipalForUser(ctx context.Context, log *slog.Logger, userID s
 	return controlplane.Principal{
 		Subject: u.Name, Role: role, Projects: projects, UserID: u.ID,
 		OrgUnitID: u.OrgUnitID, VisibleUnits: visible, OrgRoles: orgRoles,
+		Grants: sensitiveOutputGrants(u.ID, u.Name),
 	}, true
+}
+
+// sensitiveOutputGrants — явная выдача View Sensitive Output (docs/
+// uee-execution-control-fixes.md §5.2: роль не даёт его автоматически, даже
+// админская). Пока нет постоянного хранилища грантов — выдача конфигурацией:
+// TEMPORALITY_VIEW_SENSITIVE_OUTPUT — id или имена пользователей через
+// запятую (один канал со статическими токенами, где grant тоже явный —
+// 5-е поле токена в controlplane).
+func sensitiveOutputGrants(userID, subject string) []string {
+	list := strings.TrimSpace(os.Getenv("TEMPORALITY_VIEW_SENSITIVE_OUTPUT"))
+	if list == "" {
+		return nil
+	}
+	for _, entry := range strings.Split(list, ",") {
+		if value := strings.TrimSpace(entry); value == userID || value == subject {
+			return []string{"View Sensitive Output"}
+		}
+	}
+	return nil
 }
 
 // LoadTokenPrincipals builds the auth gate's bearer-token → principal map
@@ -160,6 +182,7 @@ func (s *Store) LoadTokenPrincipals(ctx context.Context, log *slog.Logger) (map[
 			Subject: u.Name, Role: role, Projects: projects, UserID: u.ID,
 			OrgUnitID: u.OrgUnitID, VisibleUnits: visible,
 			OrgRoles: grantByUser[u.ID],
+			Grants:   sensitiveOutputGrants(u.ID, u.Name),
 		}
 	}
 	return principals, nil

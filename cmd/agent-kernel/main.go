@@ -1815,7 +1815,7 @@ func main() {
 	// Live console routes wiring (v2-consolidated.md §6): the registry is
 	// created next to the activity worker (above), the HTTP handlers read
 	// the same process memory. ?project= drives auth like /v1/agent/runs.
-	registerConsoleRoutes(mux, consoleDeps{console: activities.Console, gate: gate})
+	registerConsoleRoutes(mux, consoleDeps{console: activities.Console, gate: gate, audit: ws.RecordAccessAudit})
 
 	mux.HandleFunc("POST /v1/agent/runs/{runID}/note", func(w http.ResponseWriter, r *http.Request) {
 		var note agent.UserNote
@@ -8765,6 +8765,17 @@ func main() {
 			log:      log,
 		}).Notify,
 		Log: log,
+	})
+	// Semantic Activity (docs/uee-execution-control-fixes.md §7, механизм B):
+	// асинхронные LLM-аннотации поверх событий Activity — производные
+	// комментарии модели, не влияющие на исполнение; модель недоступна —
+	// аннотации честно не генерируются.
+	StartActivityAnnotationWorker(ctx, ActivityAnnotationDeps{
+		JournalURL:   observationURL,
+		JournalToken: runJournalBearer,
+		Model:        qualityModelClient,
+		Log:          log,
+		Locale:       "ru",
 	})
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every
