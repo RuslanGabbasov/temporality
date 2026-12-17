@@ -104,7 +104,12 @@ const CONTROL_STYLE: React.CSSProperties = {
   fontSize: '0.72rem',
   padding: '0.12rem 0.3rem',
   minWidth: 0,
-  height: '1.7rem',
+  // Нативные select/input в WebKit обрезают текст при жёсткой высоте
+  // («поле обрезано по высоте»): высота — контентная, с полом минимума.
+  height: 'auto',
+  minHeight: '1.7rem',
+  boxSizing: 'border-box',
+  lineHeight: 1.2,
 }
 
 /** The comma-separated multi-type semantics of filter.type: a row matches
@@ -191,7 +196,7 @@ export default function TraceFiltersPanel({ state, onState, items, consoleStates
           title={t(chip.key)}
           aria-pressed={chips.has(chip.value)}
           onClick={() => toggleChip(chip.value)}
-          style={{ background: chips.has(chip.value) ? 'rgba(122,162,247,0.15)' : 'none', border: `1px solid ${chips.has(chip.value) ? 'var(--tm-teal)' : 'var(--tm-border)'}`, color: 'var(--tm-text-2)', cursor: 'pointer', fontSize: '0.72rem', padding: '0.1rem 0.45rem', borderRadius: '4px', lineHeight: 1.4, height: '1.7rem' }}
+          style={{ background: chips.has(chip.value) ? 'rgba(122,162,247,0.15)' : 'none', border: `1px solid ${chips.has(chip.value) ? 'var(--tm-teal)' : 'var(--tm-border)'}`, color: 'var(--tm-text-2)', cursor: 'pointer', fontSize: '0.72rem', padding: '0.1rem 0.45rem', borderRadius: '4px', lineHeight: 1.4, height: 'auto', minHeight: '1.7rem', boxSizing: 'border-box' }}
         >
           {chip.icon}
         </button>
@@ -271,7 +276,7 @@ export default function TraceFiltersPanel({ state, onState, items, consoleStates
         ))}
       </select>
       {anyActive && (
-        <button type="button" onClick={reset} title={t('runs.filters.reset')} aria-label={t('runs.filters.reset')} style={{ background: 'none', border: 'none', color: 'var(--tm-text-3)', cursor: 'pointer', fontSize: '0.78rem', padding: '0.1rem 0.35rem', height: '1.7rem' }}>✕</button>
+        <button type="button" onClick={reset} title={t('runs.filters.reset')} aria-label={t('runs.filters.reset')} style={{ background: 'none', border: 'none', color: 'var(--tm-text-3)', cursor: 'pointer', fontSize: '0.78rem', padding: '0.1rem 0.35rem', height: 'auto', minHeight: '1.7rem' }}>✕</button>
       )}
       <input
         type="search"
