@@ -68,6 +68,13 @@ function pendingApprovals(events: ObservationEvent[]) {
   return events.filter((event) => (event.type === 'approval.requested' || event.type === 'human.requested') && !ended.has(event.data?.operation_id))
 }
 
+// Терминальные статусы рана (§4.2, единый словарь с сервером и десктопом):
+// карточки ожидания на таком ране неактивны — любой ответ отвечает 409
+// (run_finished), поэтому они рендерятся без кнопок.
+function runIsTerminal(status: string | undefined | null): boolean {
+  return !!status && ['completed', 'succeeded', 'failed', 'cancelled', 'turn_limit', 'time_limit', 'token_limit', 'budget_limit'].includes(status)
+}
+
 type RunStatus = 'completed' | 'failed' | 'running' | 'cancelled'
 
 type RunView = 'overview' | 'trace' | 'control' | 'trajectory' | 'budget'
@@ -1664,6 +1671,9 @@ export default function AgentRuns({ project }: { project: string }) {
   // Строка исполнителя/останова для Activity UI (§9.2): агент выбранного
   // рана и его строка списка — у карточки есть доступ и к тем, и к другому.
   const selectedRow = rows.find((row) => row.id === selected)
+  // Ран уже завершён — плитки ожидания (ask_human, мандат, approval) остаются
+  // видны как история, но без кнопок: решать некому, решение ответит 409.
+  const pendingRunClosed = runIsTerminal(selectedRow?.status)
   const selectedAgentLabel = (selectedRow?.agentId && agents.find((a) => a.id === selectedRow.agentId)?.name) || selectedRow?.agentId || undefined
   // Team runs surface their rollup in the header (docs/agent-teams.md §9):
   // tokens/cost/rework come from team.completed; a team without it either
@@ -2075,13 +2085,19 @@ export default function AgentRuns({ project }: { project: string }) {
                               <Markdown content={String(event.data?.context)} />
                             </div>
                           )}
-                          <div style={{ marginTop: '0.75rem' }}>
-                            <TextInput id="mandate-note" labelText={t('runs.decision_note') ?? 'Decision note'} value={reason} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setReason(e.target.value)} />
-                          </div>
-                          <Stack orientation="horizontal" gap={2} style={{ marginTop: '0.5rem' }}>
-                            <Button onClick={() => void decide(event, true)} disabled={busy}>{t('runs.approve') ?? 'Approve'}</Button>
-                            <Button kind="secondary" onClick={() => void decide(event, false)} disabled={busy}>{t('runs.reject') ?? 'Reject'}</Button>
-                          </Stack>
+                          {pendingRunClosed ? (
+                            <Tag type="warm-gray" size="sm" style={{ marginTop: '0.5rem' }}>{t('runs.question_run_finished') ?? 'Run finished — the question is closed'}</Tag>
+                          ) : (
+                            <>
+                              <div style={{ marginTop: '0.75rem' }}>
+                                <TextInput id="mandate-note" labelText={t('runs.decision_note') ?? 'Decision note'} value={reason} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setReason(e.target.value)} />
+                              </div>
+                              <Stack orientation="horizontal" gap={2} style={{ marginTop: '0.5rem' }}>
+                                <Button onClick={() => void decide(event, true)} disabled={busy}>{t('runs.approve') ?? 'Approve'}</Button>
+                                <Button kind="secondary" onClick={() => void decide(event, false)} disabled={busy}>{t('runs.reject') ?? 'Reject'}</Button>
+                              </Stack>
+                            </>
+                          )}
                         </>
                       ) : isHuman ? (
                         <>
@@ -2093,17 +2109,17 @@ export default function AgentRuns({ project }: { project: string }) {
                               <Markdown content={String(event.data?.context)} />
                             </div>
                           )}
-									{options.length > 0 && !schema && (
-										// flex-wrap over the container width; a single option longer
-										// than the row compresses to an ellipsis (full text on hover)
-										// instead of stretching the screen.
-										<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.5rem', maxWidth: '100%' }}>
-											{options.map((option) => (
-												<Button key={option} size="sm" className="runs-option-btn" style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%' }} title={option} onClick={() => void decide(event, true, option)} disabled={busy}>{option}</Button>
-											))}
-										</div>
-									)}
-                          {schema && (
+                          {!pendingRunClosed && options.length > 0 && !schema && (
+                            // flex-wrap over the container width; a single option longer
+                            // than the row compresses to an ellipsis (full text on hover)
+                            // instead of stretching the screen.
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.5rem', maxWidth: '100%' }}>
+                              {options.map((option) => (
+                                <Button key={option} size="sm" className="runs-option-btn" style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%' }} title={option} onClick={() => void decide(event, true, option)} disabled={busy}>{option}</Button>
+                              ))}
+                            </div>
+                          )}
+                          {schema && !pendingRunClosed && (
                             <HumanForm
                               schema={schema}
                               disabled={busy}
@@ -2111,19 +2127,23 @@ export default function AgentRuns({ project }: { project: string }) {
                               onValidSubmit={(values) => { void decide(event, true, '', values) }}
                             />
                           )}
-                          {!schema && (
+                          {!schema && !pendingRunClosed && (
                             <div style={{ marginTop: '0.75rem' }}>
                               <TextInput id="human-answer" labelText={t('runs.answer_label') ?? 'Your answer'} value={reason} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setReason(e.target.value)} placeholder={t('runs.answer_placeholder') ?? 'Type a free-form answer…'} />
                             </div>
                           )}
-                          <Stack orientation="horizontal" gap={2} style={{ marginTop: '0.5rem' }}>
-                            {/* The schema form carries its own validated send
-                                button — a second Send here would submit without
-                                the form's values; only the free-form answer
-                                needs the outer one. */}
-                            {!schema && <Button onClick={() => void decide(event, true)} disabled={busy}>{t('runs.send_answer') ?? 'Send'}</Button>}
-                            <Button kind="secondary" onClick={() => void decide(event, false)} disabled={busy}>{t('runs.cancel_question') ?? 'Cancel question'}</Button>
-                          </Stack>
+                          {pendingRunClosed ? (
+                            <Tag type="warm-gray" size="sm" style={{ marginTop: '0.5rem' }}>{t('runs.question_run_finished') ?? 'Run finished — the question is closed'}</Tag>
+                          ) : (
+                            <Stack orientation="horizontal" gap={2} style={{ marginTop: '0.5rem' }}>
+                              {/* The schema form carries its own validated send
+                                  button — a second Send here would submit without
+                                  the form's values; only the free-form answer
+                                  needs the outer one. */}
+                              {!schema && <Button onClick={() => void decide(event, true)} disabled={busy}>{t('runs.send_answer') ?? 'Send'}</Button>}
+                              <Button kind="secondary" onClick={() => void decide(event, false)} disabled={busy}>{t('runs.cancel_question') ?? 'Cancel question'}</Button>
+                            </Stack>
+                          )}
                         </>
                       ) : (
                         <>
@@ -2137,13 +2157,19 @@ export default function AgentRuns({ project }: { project: string }) {
                               </pre>
                             </>
                           )}
-                          <div style={{ marginTop: '0.75rem' }}>
-                            <TextInput id="decision-note" labelText={t('runs.decision_note') ?? 'Decision note'} value={reason} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setReason(e.target.value)} />
-                          </div>
-                          <Stack orientation="horizontal" gap={2} style={{ marginTop: '0.5rem' }}>
-                            <Button onClick={() => void decide(event, true)} disabled={busy}>{t('runs.approve') ?? 'Approve'}</Button>
-                            <Button kind="secondary" onClick={() => void decide(event, false)} disabled={busy}>{t('runs.reject') ?? 'Reject'}</Button>
-                          </Stack>
+                          {pendingRunClosed ? (
+                            <Tag type="warm-gray" size="sm" style={{ marginTop: '0.75rem' }}>{t('runs.question_run_finished') ?? 'Run finished — the question is closed'}</Tag>
+                          ) : (
+                            <>
+                              <div style={{ marginTop: '0.75rem' }}>
+                                <TextInput id="decision-note" labelText={t('runs.decision_note') ?? 'Decision note'} value={reason} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setReason(e.target.value)} />
+                              </div>
+                              <Stack orientation="horizontal" gap={2} style={{ marginTop: '0.5rem' }}>
+                                <Button onClick={() => void decide(event, true)} disabled={busy}>{t('runs.approve') ?? 'Approve'}</Button>
+                                <Button kind="secondary" onClick={() => void decide(event, false)} disabled={busy}>{t('runs.reject') ?? 'Reject'}</Button>
+                              </Stack>
+                            </>
+                          )}
                         </>
                       )}
                     </Tile>
