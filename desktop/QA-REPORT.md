@@ -270,3 +270,48 @@
 | `npx vitest run` | ✅ 309 тестов (294 до S11 + 8 регрессионных S11: triage 4, quickInput 1, AddWidgetDialog 3; +7 тестов из параллельного потока S10) |
 | `npm run build` | ✅ (tsc + vite production) |
 | `mock-server` `npm test` | ✅ (не менялся; прогнан для регрессии dev-стенда) |
+
+---
+
+## 10. Актуализация (2026-12-17)
+
+**Дата:** 2026-12-17 · **Commit:** `42042b6bb229fe445506f29104f0c2fcb4a57a7f`.
+История разделов 1–9 сохранена (состояние QA-сессии 2026-12-07). Ниже — сверка
+зафиксированных тогда проблем с текущим кодом (`desktop/` + серверная интеграция
+`cmd/agent-kernel/desktop_*`). Связанные документы: `docs/web-desktop-parity-audit.md`,
+`docs/canonical-interaction-contract.md`.
+
+### 10.1. Устранено в коде после отчёта
+
+| № отчёта | Проблема (2026-12-07) | Фактическое состояние (commit-база) | Доказательство |
+|---|---|---|---|
+| §7.1 | Заглушки `delegate_task`/`triage_inbox_item`/`create_inbox_item` → `Err("not implemented")` | Устранено: команды серверные, с offline-очередью (`server::enqueue`) и локальным фолбэком | `src-tauri/src/commands/tasks.rs:259 delegate_task_via`, `commands/inbox.rs:41 create_inbox_item_via`; в `commands/*` заглушек «not implemented» нет |
+| §7.2 | `list_artifacts`/`list_workspaces`/`list_goals` не зарегистрированы (UI на фикстурах) | Устранено: команды реализованы и зарегистрированы | `src-tauri/src/lib.rs:52–63`; `ui/src/api/mock.ts` (кейсы `list_artifacts`/`list_workspaces`/`list_goals`/`save_widget`) |
+| §7.3 | `list_time_blocks` игнорирует `day` | Устранено: фильтрация по дню реализована | `src-tauri/src/commands/calendar.rs:106–117` (`list_time_blocks_via(state, day)`) |
+| §8.2 | HTTP-only (`https://` не поддерживался) | Устранено: TLS/WSS реализованы (native-tls, строгая проверка; `TEMPORALITY_TLS_CA`/`TEMPORALITY_TLS_INSECURE`) | `crates/core/src/tls.rs`, `crates/core/src/http.rs:31–37` (тест `base_url_parsing_accepts_http_and_https`) |
+| §8.3 | In-memory stores для задач/инбокса/календаря/HITL/агентов как источник данных | Устранено как источник истины: State Sync + REST `/v1/desktop/*` (`serverapi.rs`), снимки `state.rs`; локальные фолбэки — только офлайн-режим | `crates/core/src/serverapi.rs`, `src-tauri/src/commands/*` (`*_via` → api) |
+| §8.5 | `send_message` — локальная заглушка, ответы агентов фиктивные | Устранено: `send_message_via` → `POST /v1/desktop/messages` (conversations + launcher); локальный фолбэк сохранён | `src-tauri/src/commands/agents.rs:304–321`, `cmd/agent-kernel/desktop_agents.go:178`, `desktop_conversation.go:177` |
+| §8.6 | Незарегистрированные команды | Устранено (см. §7.2) | `lib.rs` |
+| §21.1 «Показывает активность агентов», §21.3 «Видно состояние агентов» | Данные — демо-стаб | Устранено: данные серверные (`GET /v1/desktop/agent-runs[/{id}[/activity]]`, `desktop_agentruns.go:108`) | `crates/core/src/serverapi.rs:582–599` |
+| §21.2.6 «Делегирование задач» | ⚠️ заглушка delegate_task | Устранено (см. §7.1) | `tasks.rs:259` |
+| §3/§8.4 | Отсутствующие кейсы mock.ts | Частично устранено: mock.ts покрывает `save_widget`, `list_workspaces`, `list_goals`, `list_artifacts` | `ui/src/api/mock.ts:781, 848, 932` |
+
+### 10.2. Остаётся открытым (подтверждено по коду)
+
+| № отчёта | Проблема | Состояние |
+|---|---|---|
+| §8.1 | PTY-fallback: shell — pipes + killpg, PTY-эмуляции нет | Открыто (в `crates/localruntime` PTY-зависимости нет) |
+| §8.7 | Отзыв отдельной capability: нет UI-контроля и команды `revoke_capability` | Открыто: команда не зарегистрирована в `lib.rs` |
+| §8.8 | Мониторинг исполнения — best-effort (ограничения ОС) | Открыто (см. также строку E-13 паритет-аудита) |
+| §8.9 | Метрики §22 и целевые показатели §18.1 не измерялись | Открыто |
+| §5 (Waiting for Me, VirtualList) | Сгруппированные HITL-карточки не виртуализированы | Открыто (объёмы ограничены фильтром `needsAttention`) |
+
+### 10.3. Примечания
+
+1. Отчёт 2026-12-07 описывал desktop до полной серверной интеграции; фразы «демо-стаб»,
+   «локальная заглушка», «in-memory» для серверных сущностей устарели и не должны
+   использоваться как спецификация поведения без сверки с этим разделом.
+2. Статусы S11-дефектов D1–D6 (§6) остаются в силе: фиксы не откатывались.
+3. Параллельно идёт паритетный раунд (C-04/R-04..R-06/R-10/R-11/A-02..A-05/P-01..P-04/
+   N-05..N-06) — его результаты меняют §21.3/§7.4-состояния диалогов и вложений;
+   актуальные статусы — в `docs/web-desktop-parity-audit.md`.
