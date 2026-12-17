@@ -437,13 +437,13 @@ func emitExecutionSessionClosed(ctx context.Context, sess *executionSession, rea
 // TTL сессии не продлевает срок действия Mandate (§10.2): мандат
 // перепроверяется и при восстановлении, и на каждом проходе sweeper'а.
 const (
-	executionSessionIdleTimeoutDefault    = 30 * time.Minute
-	executionSessionMaxTTLDefault         = 8 * time.Hour
-	executionSessionSweepEveryDefault     = time.Minute
-	executionReconnectMaxAttemptsDefault  = 8
-	executionReconnectBaseDefault         = time.Second
-	executionReconnectMaxDelayDefault     = time.Minute
-	executionReconnectMinIntervalDefault  = 500 * time.Millisecond
+	executionSessionIdleTimeoutDefault   = 30 * time.Minute
+	executionSessionMaxTTLDefault        = 8 * time.Hour
+	executionSessionSweepEveryDefault    = time.Minute
+	executionReconnectMaxAttemptsDefault = 8
+	executionReconnectBaseDefault        = time.Second
+	executionReconnectMaxDelayDefault    = time.Minute
+	executionReconnectMinIntervalDefault = 500 * time.Millisecond
 )
 
 // executionSessionTTLConfig — TTL сессий (§10.2).
@@ -456,10 +456,10 @@ type executionSessionTTLConfig struct {
 
 // executionReconnectPolicy — управляемое восстановление (§10.1).
 type executionReconnectPolicy struct {
-	maxAttempts  int
-	baseDelay    time.Duration
-	maxDelay     time.Duration
-	minInterval  time.Duration
+	maxAttempts int
+	baseDelay   time.Duration
+	maxDelay    time.Duration
+	minInterval time.Duration
 }
 
 // executionEnvDuration читает длительность из env с дефолтом.
@@ -1412,6 +1412,150 @@ const executionMandateRequestPrefix = "mandate-request/"
 
 // executionMandateHumanID — human_request карточки согласования мандата.
 func executionMandateHumanID(mandateID string) string { return "hreq-" + mandateID }
+
+// Блокирующее ожидание решения по запросу полномочий в conversation-ходе
+// (docs/execution-control-plane.md §7.4): ход не завершается на «status:
+// requested», а ждёт решения человека и продолжает работу с выданным
+// мандатом — как workflow-ран. Позднее решение остаётся карточкой
+// Waiting for Me и закрывает ход честным «решение ещё не принято».
+const (
+	conversationMandateWaitDefault = 10 * time.Minute
+	conversationMandateWaitMax     = 15 * time.Minute
+	conversationMandatePollEvery   = 3 * time.Second
+)
+
+// conversationMandateRequested — запрос (а не проверка статуса): только
+// создание карточки блокирует ход ожиданием решения.
+func conversationMandateRequested(args map[string]any) bool {
+	raw, ok := args["action"]
+	if !ok {
+		return true
+	}
+	action := strings.TrimSpace(fmt.Sprint(raw))
+	return action == "" || action == "request"
+}
+
+// conversationMandateHandle — id запрошенного мандата из ответа тулзы
+// (строка "target_handle: <id>").
+func conversationMandateHandle(result string) string {
+	for _, line := range strings.Split(result, "\n") {
+		if id, ok := strings.CutPrefix(strings.TrimSpace(line), "target_handle:"); ok {
+			return strings.TrimSpace(id)
+		}
+	}
+	return ""
+}
+
+// conversationMandateWait — бюджет ожидания решения: timeout_sec запроса,
+// ограниченный разумным пределом диалога.
+func conversationMandateWait(args map[string]any) time.Duration {
+	wait := conversationMandateWaitDefault
+	switch raw := args["timeout_sec"].(type) {
+	case float64:
+		if raw > 0 {
+			wait = time.Duration(raw * float64(time.Second))
+		}
+	case int:
+		if raw > 0 {
+			wait = time.Duration(raw) * time.Second
+		}
+	}
+	if wait > conversationMandateWaitMax {
+		wait = conversationMandateWaitMax
+	}
+	return wait
+}
+
+// awaitMandateDecision ждёт закрытия карточки hreq-<id> решением человека и
+// возвращает итоговый текст тулзы. Контракт ожидания — сама строка
+// human_request (ApprovalSignal тут не нужен: у conversation-хода нет
+// workflow — см. conversationRunPrefix); позднее решение — честное
+// «ещё не принято», без выдуманного доступа.
+func (x *executionRemote) awaitMandateDecision(ctx context.Context, mandateID string, wait time.Duration, pending string) string {
+	rowID := executionMandateHumanID(mandateID)
+	deadline := time.Now().Add(wait)
+	tick := conversationMandatePollEvery
+	if wait < tick {
+		tick = wait
+	}
+	ticker := time.NewTicker(tick)
+	defer ticker.Stop()
+	for {
+		outcome, note := x.mandateDecision(ctx, mandateID, rowID)
+		switch outcome {
+		case "granted":
+			return pending + "\nРЕШЕНИЕ ПОЛЬЗОВАТЕЛЯ: полномочия выданы — продолжай операции на среде в рамках мандата." + note
+		case "rejected":
+			return pending + "\nРЕШЕНИЕ ПОЛЬЗОВАТЕЛЯ: запрос отклонён — доступ НЕ выдан. Не пытайся обойти отказ: сообщи пользователю и предложи альтернативы." + note
+		case "closed":
+			return pending + "\nРЕШЕНИЕ ПОЛЬЗОВАТЕЛЯ: запрос закрыт без выдачи полномочий." + note
+		}
+		if time.Now().After(deadline) {
+			return pending + conversationMandatePendingNote
+		}
+		select {
+		case <-ctx.Done():
+			return pending + conversationMandatePendingNote
+		case <-ticker.C:
+		}
+	}
+}
+
+// conversationMandatePendingNote — честный итог хода, когда решение не
+// успело прийти: карточка остаётся в Waiting for Me, доступ не выдан.
+const conversationMandatePendingNote = "\nРЕШЕНИЕ ПОЛЬЗОВАТЕЛЯ ещё не принято (карточка в Waiting for Me). Полномочия НЕ выданы. Заверши ход словами, что ждёшь решения, и не выполняй операции на среде до него."
+
+// mandateDecision — состояние решения по мандату: granted/rejected/closed
+// или "" (ожидание). Комментарий человека добавляется к итогу.
+func (x *executionRemote) mandateDecision(ctx context.Context, mandateID, rowID string) (string, string) {
+	mandate, err := x.store.GetMandate(ctx, mandateID)
+	if err == nil {
+		switch executionMandateStatusText(mandate.Status) {
+		case workspace.MandateStatusAuthorized, workspace.MandateStatusActive:
+			return "granted", mandateDecisionNote(ctx, x.store, rowID)
+		case workspace.MandateStatusDenied:
+			return "rejected", mandateDecisionNote(ctx, x.store, rowID)
+		}
+	}
+	row, err := x.store.GetHumanRequest(ctx, rowID)
+	if err == nil {
+		switch row.Status {
+		case workspace.HumanStatusAnswered, workspace.HumanStatusRejected, workspace.HumanStatusCancelled, workspace.HumanStatusExpired:
+			return "closed", mandateDecisionNote(ctx, x.store, rowID)
+		}
+	}
+	return "", ""
+}
+
+// mandateDecisionNote — комментарий решения (если человек его оставил).
+func mandateDecisionNote(ctx context.Context, store mandateDecisionStore, rowID string) string {
+	row, err := store.GetHumanRequest(ctx, rowID)
+	if err != nil {
+		return ""
+	}
+	response := strings.TrimSpace(row.Response)
+	if response == "" {
+		return ""
+	}
+	// Ответ одобрения несёт JSON-payload решения (decision/mandate_status/
+	// reason) — в контекст модели идёт только человекочитаемый комментарий.
+	var payload struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal([]byte(response), &payload) == nil {
+		if strings.TrimSpace(payload.Reason) == "" {
+			return ""
+		}
+		return " Комментарий пользователя: " + strings.TrimSpace(payload.Reason)
+	}
+	return " Комментарий пользователя: " + response
+}
+
+// mandateDecisionStore — минимум чтения для ожидания решения (тесты).
+type mandateDecisionStore interface {
+	GetMandate(ctx context.Context, id string) (workspace.Mandate, error)
+	GetHumanRequest(ctx context.Context, id string) (workspace.HumanRequest, error)
+}
 
 func (x *executionRemote) mandateRequest(ctx context.Context, call agent.RemoteToolCall, form agent.ExecutionCall) (string, error) {
 	if form.Action == "status" {
@@ -3026,7 +3170,36 @@ func buildExecutionTools(store *workspace.Store, ownerID, runID, projectID strin
 		local: desktopLocalExecutor{x: newDesktopLocalExec(store)},
 		creds: &workspaceCredentialSource{store: store, masterKey: executionSecretMasterKey(store)},
 	})
-	return buildExecutionToolsFor(x, ownerID, runID, projectID)
+	tools := buildExecutionToolsFor(x, ownerID, runID, projectID)
+	return x.blockMandateRequests(tools)
+}
+
+// blockMandateRequests делает запрос полномочий блокирующим (docs/
+// execution-control-plane.md §7.4): после создания карточки ход ЖДЁТ
+// решения пользователя и продолжает работу с выданным мандатом — иначе
+// тулза просто «дёргалась», и ход заканчивался на «запрос отправлен» без
+// всякой работы. Ожидание — то же решение, что и в workflow-ране; бюджет
+// ожидания не режется таймаутом операции.
+func (x *executionRemote) blockMandateRequests(tools []directTool) []directTool {
+	for i := range tools {
+		if tools[i].def.Name != agent.ExecutionToolMandateRequest {
+			continue
+		}
+		base := tools[i].run
+		tools[i].timeout = conversationMandateWaitMax + 2*time.Minute
+		tools[i].run = func(ctx context.Context, args map[string]any) (string, error) {
+			result, err := base(ctx, args)
+			if err != nil || !conversationMandateRequested(args) {
+				return result, err
+			}
+			mandateID := conversationMandateHandle(result)
+			if mandateID == "" {
+				return result, nil
+			}
+			return x.awaitMandateDecision(ctx, mandateID, conversationMandateWait(args), result), nil
+		}
+	}
+	return tools
 }
 
 // buildExecutionToolsFor — модель-видимый набор поверх произвольного моста

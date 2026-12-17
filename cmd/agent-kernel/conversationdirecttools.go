@@ -361,7 +361,15 @@ func resolveConversationTurnAnswerWithTools(ctx context.Context, call conversati
 		messages = append(messages, llm.Message{Role: "assistant", Content: completion.Content, ToolCalls: completion.ToolCalls})
 		failed := 0
 		for _, toolCall := range completion.ToolCalls {
+			// Блокирующее ожидание решения человека (запрос полномочий, §7.4)
+			// не расходует инструментальный бюджет фазы: потраченные на человека
+			// минуты не должны закрывать ходу работу после выдачи мандата.
+			humanWait := toolCall.Name == kernelagent.ExecutionToolMandateRequest && conversationMandateRequested(toolCall.Args)
+			started := time.Now()
 			result := executeDirectTool(ctx, tools, toolCall, limits.timeout)
+			if humanWait {
+				deadline = deadline.Add(time.Since(started))
+			}
 			if strings.HasPrefix(result, "error:") {
 				failed++
 			}

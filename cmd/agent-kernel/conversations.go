@@ -110,8 +110,10 @@ type webTurnStore interface {
 // webTurnTimeout bounds one detached turn. The model retry chain (stream
 // retries, the blocking Complete fallback, nudges) legitimately runs minutes;
 // the turn no longer rides the HTTP request, so the client's 60s disconnect
-// cannot cancel the model call mid-flight anymore.
-const webTurnTimeout = 10 * time.Minute
+// cannot cancel the model call mid-flight anymore. Включает блокирующее
+// ожидание решения человека (запрос полномочий, §7.4): ход имеет право
+// дождаться ответа и продолжить работу после него.
+const webTurnTimeout = 20 * time.Minute
 
 // webTurnDispatcher executes direct web-chat turns off the HTTP request path
 // (the channel loops' dispatch contract, docs/conversational-runtime.md):
@@ -1036,8 +1038,15 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 	return turns
 }
 
+// conversationRunPrefix — префикс RunID хода диалога: у запроса полномочий
+// из conversation-хода нет workflow — решение доходит закрытием строки
+// human_request (контур решения не шлёт ApprovalSignal в несуществующий
+// workflow — иначе карточка оставалась бы открытой вечно), а сам ход ждёт
+// закрытия строки.
+const conversationRunPrefix = "conversation:"
+
 func conversationTokenStreamKey(conversationID, messageID string) string {
-	return "conversation:" + stableConversationKey(conversationID, messageID)
+	return conversationRunPrefix + stableConversationKey(conversationID, messageID)
 }
 
 func writeConversationError(w http.ResponseWriter, err error) {

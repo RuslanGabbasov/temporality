@@ -1573,6 +1573,7 @@ func main() {
 		// Без этого ран возобновился бы с мандатом в статусе requested и
 		// fail-closed (§2.1) отклонил бы все операции. Сбой эффекта — 4xx/5xx,
 		// строка остаётся открытой, сигнал не уходит.
+		skipWorkflowSignal := false
 		if mandateID, isMandateCard := execPrefNarrowMandateID(row.RunID); isMandateCard && row.ID != "" {
 			actor := approval.ActorID
 			if principal, ok := controlplane.FromContext(r.Context()); ok && principal.UserID != "" {
@@ -1602,13 +1603,25 @@ func main() {
 				approval.Response = string(encoded)
 			}
 			approval.Values = payload
+			// Запрос полномочий из диалога (conversation-ход): ждущего workflow
+			// нет — решение доходит закрытием строки (ход ждёт её закрытия),
+			// сигнал в несуществующий workflow только вернул бы 409 и оставил
+			// карточку открытой.
+			if mandate, mErr := ws.GetMandate(r.Context(), mandateID); mErr == nil && strings.HasPrefix(mandate.RunID, conversationRunPrefix) {
+				skipWorkflowSignal = true
+			}
 		}
 		// R1 (kernel-wedge-2026-10-21): the approval signal rides the temporal
 		// RPC deadline — expiry answers 503 "temporal rpc timeout: …"; every
-		// other failure keeps the 409 mapping below.
-		signalErr, done := temporalRPC(w, r.Context(), func(ctx context.Context) error {
-			return temporalClient.SignalWorkflow(ctx, workflowID, "", agent.ApprovalSignal, approval)
-		})
+		// other failure keeps the 409 mapping below. Для запросов полномочий из
+		// диалога сигнал пропускается: их ждёт не workflow, а сам ход.
+		signalErr := error(nil)
+		done := false
+		if !skipWorkflowSignal {
+			signalErr, done = temporalRPC(w, r.Context(), func(ctx context.Context) error {
+				return temporalClient.SignalWorkflow(ctx, workflowID, "", agent.ApprovalSignal, approval)
+			})
+		}
 		if done {
 			return
 		}
@@ -8799,6 +8812,13 @@ func main() {
 				if mandate, err := ws.GetMandate(ctx, mandateID); err == nil && mandate.RunID != "" {
 					runID = mandate.RunID
 				}
+			}
+			// Запрос полномочий из диалога (conversation-ход): ждущего workflow
+			// нет — решение доходит закрытием строки (сам ход ждёт её закрытия),
+			// сигнал в несуществующий workflow только сломал бы решение 409 и
+			// оставил бы карточку открытой.
+			if strings.HasPrefix(runID, conversationRunPrefix) {
+				return nil
 			}
 		}
 		childRunID, _, _ := strings.Cut(operationID, "/turn/")
