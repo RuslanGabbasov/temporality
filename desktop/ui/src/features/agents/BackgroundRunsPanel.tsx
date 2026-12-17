@@ -230,6 +230,15 @@ export function BackgroundRunsPanel() {
         history: t("agents.activity.focusHistory"),
         showAll: t("agents.activity.focusShowAll"),
         openEvent: t("agents.activity.focusOpenEvent"),
+        filterAll: t("agents.activity.focusFilterAll"),
+        kinds: {
+          file: t("agents.activity.focusKindFile"),
+          directory: t("agents.activity.focusKindDirectory"),
+          repository: t("agents.activity.focusKindRepository"),
+          process: t("agents.activity.focusKindProcess"),
+          service: t("agents.activity.focusKindService"),
+          url: t("agents.activity.focusKindUrl"),
+        },
       },
       health: {
         title: t("agents.activity.healthTitle"),

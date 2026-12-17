@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/temporality-project/temporality/kernel/sandbox"
+	"github.com/temporality-project/temporality/observation"
 	"go.temporal.io/sdk/temporal"
 )
 
@@ -279,4 +280,75 @@ func TestFileToolsScratchPaths(t *testing.T) {
 			t.Fatalf("write_file %q: expected traversal to be rejected", hostile)
 		}
 	}
+}
+
+// TestFileToolsEmitStructuredFacts — sandbox-файлы дают file.* факты (docs/
+// uee-execution-control-fixes.md §6.2): создание/изменение/отказ, хеши и
+// ссылки вместо содержимого, честный слой наблюдения (§6.6).
+func TestFileToolsEmitStructuredFacts(t *testing.T) {
+	outbox := &capturedOutbox{}
+	activities, workspace := newFileToolActivities(t)
+	activities.Events = outbox
+
+	if _, err := activities.RunTool(context.Background(), fileToolRequest("write_file", workspace, false, map[string]any{
+		"path": "pkg/report.md", "content": "hello",
+	})); err != nil {
+		t.Fatalf("write_file: %v", err)
+	}
+	created := findCapturedEvent(outbox, "file.created")
+	if created == nil {
+		t.Fatal("write_file в новый файл должен эмитить file.created (§6.2)")
+	}
+	if created.Data["path"] != "pkg/report.md" || created.Data["change"] != "created" {
+		t.Fatalf("payload факта неверен: %+v", created.Data)
+	}
+	if created.Data["observation_method"] != "runtime" || created.Data["observation_confidence"] != "confirmed" {
+		t.Fatalf("источник должен быть подтверждённым runtime (§6.6): %+v", created.Data)
+	}
+	if created.Data["diff_stored"] != false || created.Data["diff_ref"] != "operation://frame-1/call-1" {
+		t.Fatalf("diff-store отсутствует — честная ссылка на операцию (§6.2): %+v", created.Data)
+	}
+	if _, hasContent := created.Data["content"]; hasContent {
+		t.Fatalf("содержимое не должно попадать в событие (§6.2): %+v", created.Data)
+	}
+	if created.Data["hash_after"] == "" {
+		t.Fatalf("хеш после должен фиксироваться (§6.2): %+v", created.Data)
+	}
+
+	if _, err := activities.RunTool(context.Background(), fileToolRequest("write_file", workspace, false, map[string]any{
+		"path": "pkg/report.md", "content": "hello world",
+	})); err != nil {
+		t.Fatalf("write_file 2: %v", err)
+	}
+	modified := findCapturedEvent(outbox, "file.modified")
+	if modified == nil {
+		t.Fatal("перезапись существующего файла должна эмитить file.modified (§6.2)")
+	}
+	if modified.Data["hash_before"] != created.Data["hash_after"] {
+		t.Fatalf("хеш до равен хешу после предыдущей записи: before=%v after=%v",
+			modified.Data["hash_before"], created.Data["hash_after"])
+	}
+
+	if _, err := activities.RunTool(context.Background(), fileToolRequest("edit_file", workspace, true, map[string]any{
+		"path": "pkg/report.md", "old_text": "hello", "new_text": "hallo",
+	})); err == nil {
+		t.Fatal("read-only run не должен позволять edit_file")
+	}
+	denied := findCapturedEvent(outbox, "file.access_denied")
+	if denied == nil {
+		t.Fatal("отказ изменения в read-only run — file.access_denied (§6.2)")
+	}
+	if denied.Data["severity"] != "warning" {
+		t.Fatalf("отказ доступа — warning: %+v", denied.Data)
+	}
+}
+
+// findCapturedEvent — первое событие журнала указанного типа.
+func findCapturedEvent(outbox *capturedOutbox, eventType string) *observation.Event {
+	for i := range outbox.events {
+		if outbox.events[i].Type == eventType {
+			return &outbox.events[i]
+		}
+	}
+	return nil
 }

@@ -14,18 +14,22 @@ package main
 //     listed — the LAN default-deny the whole feature exists for.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -73,6 +77,11 @@ func generateEgressConfig(agents []workspace.Agent) (string, EgressPorts) {
 	b.WriteString("# Regenerated from agent settings; reload via `squid -k reconfigure`.\n")
 	b.WriteString("acl all src all\n")
 	b.WriteString("acl private_nets dst 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8 fc00::/7\n\n")
+	// Structured observability (docs/uee-execution-control-fixes.md §6.5):
+	// access log с localport — это идентификатор агента (порт = политика),
+	// поэтому прокси может атрибутировать соединения без содержимого трафика.
+	b.WriteString("logformat temporality %9d.%03ts %6tr %>a %lp %Ss/%03>Hs %<st %rm %ru %Sh/%<A\n")
+	b.WriteString("access_log /var/log/squid/access.log temporality\n\n")
 
 	for _, agent := range entries {
 		// Allowlist-only agents (network off, specific destinations listed)
@@ -284,6 +293,9 @@ func nudgeEgress() {
 // the channel. Debounced: a burst of edits produces one write.
 func startEgressLoop(ctx context.Context, log *slog.Logger, ws *workspace.Store, dockerBinary string) {
 	egressTrigger = make(chan struct{}, 1)
+	// Наблюдение фактического трафика прокси (§6.5): network.* события из
+	// access.log — телеметрия контейнера, не выдуманные факты.
+	go observeEgressAccessLog(ctx, dockerBinary, log)
 	go func() {
 		regenerate := func() {
 			agents, err := ws.ListAllAgents(ctx)
@@ -333,4 +345,202 @@ func startEgressLoop(ctx context.Context, log *slog.Logger, ws *workspace.Store,
 			}
 		}
 	}()
+}
+
+// ---------------------------------------------------------------------------
+// Наблюдение сетевой активности прокси (docs/uee-execution-control-fixes.md §6.5)
+// ---------------------------------------------------------------------------
+
+// egressLogPath — путь access.log внутри контейнера прокси.
+const egressLogPath = "/var/log/squid/access.log"
+
+// egressLogRetryEvery — пауза перед переподключением к потоку access.log.
+const egressLogRetryEvery = 30 * time.Second
+
+// egressFactContext — контекст факта egress-прокси (§6.1/§6.6): источник —
+// внешняя система (сам прокси), она же подтверждает свои соединения; владелец
+// запроса атрибутируется по порту (порт = политика агента).
+func egressFactContext(initiator string) execstream.FactContext {
+	return execstream.FactContext{
+		Operation:  "egress.proxy",
+		Source:     execstream.SourceExternal,
+		Component:  "egress_proxy",
+		Confidence: execstream.ConfidenceConfirmed,
+		Actor:      execstream.Actor{Type: "agent", ID: initiator},
+	}
+}
+
+// parseEgressAccessLine разбирает строку access.log формата `temporality`
+// (generateEgressConfig) в сетевой факт (§6.5): направление, адресат, порт,
+// протокол, инициатор (агент по порту), решение политики и результат.
+// Содержимое трафика (включая path URL) не сохраняется.
+func parseEgressAccessLine(line string, ports EgressPorts) (execstream.NetworkFact, string, bool) {
+	fields := strings.Fields(strings.TrimSpace(line))
+	// ts tr client localport status/hs bytes method url hier/peer
+	if len(fields) < 9 {
+		return execstream.NetworkFact{}, "", false
+	}
+	localPort, err := strconv.Atoi(fields[3])
+	if err != nil {
+		return execstream.NetworkFact{}, "", false
+	}
+	status := fields[4] // например «TCP_DENIED/403» или «TCP_TUNNEL/200»
+	action, code := egressSplitStatus(status)
+	httpCode, _ := strconv.Atoi(code)
+	bytes, _ := strconv.ParseInt(fields[5], 10, 64)
+	method := fields[6]
+	rawURL := fields[7]
+	peer := ""
+	if idx := strings.LastIndex(fields[8], "/"); idx >= 0 {
+		peer = fields[8][idx+1:]
+	}
+	if peer == "-" {
+		peer = ""
+	}
+
+	fact := execstream.NetworkFact{
+		Direction: execstream.DirectionOutbound,
+		Protocol:  egressProtocol(method, rawURL),
+		Initiator: egressAgentForPort(ports, localPort),
+		IP:        peer,
+		Status:    httpCode,
+		Bytes:     bytes,
+	}
+	fact.Host, fact.Port = egressDestination(method, rawURL)
+
+	eventType := execstream.TypeNetworkConnectionObserved
+	switch {
+	case action == "TCP_DENIED":
+		eventType = execstream.TypeNetworkDenied
+		fact.Result = "denied"
+		fact.Decision = "denied"
+		fact.Policy = "egress.squid_policy"
+		fact.Reason = "denied by the egress proxy policy"
+	case strings.HasPrefix(action, "ERR_") || httpCode >= 500 || action == "NONE":
+		eventType = execstream.TypeNetworkFailed
+		fact.Result = "failed"
+		fact.Reason = "egress proxy reported a failed exchange"
+	default:
+		fact.Result = "connected"
+		fact.Decision = "allowed"
+	}
+	if fact.Host == "" {
+		return execstream.NetworkFact{}, "", false
+	}
+	return fact, eventType, true
+}
+
+// egressSplitStatus — «TCP_DENIED/403» → («TCP_DENIED», «403»).
+func egressSplitStatus(status string) (string, string) {
+	action, code, ok := strings.Cut(status, "/")
+	if !ok {
+		return status, ""
+	}
+	return action, code
+}
+
+// egressProtocol — протокол обмена по методу и URL (§6.5).
+func egressProtocol(method, rawURL string) string {
+	if strings.EqualFold(method, "CONNECT") {
+		return "tcp"
+	}
+	if parsed, err := url.Parse(rawURL); err == nil && parsed.Scheme != "" {
+		return parsed.Scheme
+	}
+	return "http"
+}
+
+// egressDestination — адресат запроса: host и порт без path (path — потенциально
+// чувствительные данные, §6.5 не сохраняются).
+func egressDestination(method, rawURL string) (string, int) {
+	if strings.EqualFold(method, "CONNECT") {
+		host, portText, err := splitHostPortLoose(rawURL)
+		if err != nil {
+			return rawURL, 0
+		}
+		port, _ := strconv.Atoi(portText)
+		return host, port
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return "", 0
+	}
+	port := 0
+	if parsed.Port() != "" {
+		port, _ = strconv.Atoi(parsed.Port())
+	} else if parsed.Scheme == "https" {
+		port = 443
+	} else if parsed.Scheme == "http" {
+		port = 80
+	}
+	return parsed.Hostname(), port
+}
+
+// splitHostPortLoose — «host:port» из URL CONNECT без net.SplitHostPort:
+// squid пишет и нестандартные формы ([v6]:443, host без порта).
+func splitHostPortLoose(target string) (string, string, error) {
+	if idx := strings.LastIndex(target, ":"); idx > 0 {
+		return target[:idx], target[idx+1:], nil
+	}
+	return target, "", nil
+}
+
+// egressAgentForPort — инициатор по локальному порту прокси (порт = политика
+// агента, §7 agent-behavior-monitoring): неизвестный порт — пусто, агент не
+// выдумывается.
+func egressAgentForPort(ports EgressPorts, localPort int) string {
+	for agent, port := range ports {
+		if agent != "default" && port == localPort {
+			return agent
+		}
+	}
+	return ""
+}
+
+// observeEgressAccessLog — стрим access.log egress-прокси: каждая строка —
+// наблюдаемое соединение/отказ/ошибка (§6.5). Без работающего контейнера
+// события не выдумываются: телеметрия недоступна (§6.6), поток переподключается.
+func observeEgressAccessLog(ctx context.Context, dockerBinary string, log *slog.Logger) {
+	for ctx.Err() == nil {
+		cmd := exec.CommandContext(ctx, dockerBinary, "exec", egressProxyContainer,
+			"tail", "-n", "0", "-F", egressLogPath)
+		stdout, err := cmd.StdoutPipe()
+		if err == nil {
+			err = cmd.Start()
+		}
+		if err != nil {
+			log.Debug("egress: access log stream unavailable", "error", err.Error())
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(egressLogRetryEvery):
+			}
+			continue
+		}
+		ports := readEgressPortsFile()
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			fact, eventType, ok := parseEgressAccessLine(scanner.Text(), ports)
+			if !ok {
+				continue
+			}
+			at := time.Now().UTC()
+			var ev execstream.ExecutionEvent
+			switch eventType {
+			case execstream.TypeNetworkDenied:
+				ev = execstream.NetworkDenied(at, egressFactContext(fact.Initiator), fact)
+			case execstream.TypeNetworkFailed:
+				ev = execstream.NetworkFailed(at, egressFactContext(fact.Initiator), fact)
+			default:
+				ev = execstream.NetworkConnected(at, egressFactContext(fact.Initiator), fact)
+			}
+			emitExecutionEvent(ctx, nil, ev)
+		}
+		_ = cmd.Wait()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(egressLogRetryEvery):
+		}
+	}
 }

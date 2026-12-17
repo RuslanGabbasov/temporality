@@ -259,6 +259,14 @@ type StreamExecutor interface {
 	StreamExec(ctx context.Context, policy PolicyView, req ExecRequest, sink func(chunk string)) (ExecResult, error)
 }
 
+// FileStater — опциональная возможность метаданных файла без чтения
+// содержимого (§6.2): размер и факт существования нужны событиям file.*,
+// чтобы честно различать создание и изменение и не читать файл целиком
+// ради хеша. Адаптеры без этого интерфейса честно не несут этих метаданных.
+type FileStater interface {
+	StatFile(ctx context.Context, policy PolicyView, path string) (FileInfo, error)
+}
+
 // CheckPTYOperation — проверка PTY-исполнения (§4.3, §4.6): PTY — отдельное
 // разрешение shell.exec.pty в мандате; обычный shell.exec его не покрывает.
 // Без явного разрешения — отказ (fail-closed) с понятной причиной.

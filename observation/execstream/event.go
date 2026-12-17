@@ -24,7 +24,11 @@ const (
 	SeverityCritical = "critical"
 )
 
-// Способы наблюдения (§2.5): что именно видело событие.
+// Способы наблюдения (§2.5): что именно видело событие. Словарь совмещает
+// прежние способы (dispatcher/adapter/detector/supervisor) и источники §6.1
+// (docs/uee-execution-control-fixes.md): событие обязано честно называть, кто
+// его наблюдал — Dispatcher, адаптер, Desktop Connector, Runtime, агент
+// (заявление), модель (вывод) или внешняя система.
 const (
 	// MethodDispatcher — непосредственно зафиксировано Dispatcher.
 	MethodDispatcher = "dispatcher"
@@ -34,7 +38,22 @@ const (
 	MethodDetector = "detector"
 	// MethodSupervisor — вывод/предположение Supervisor.
 	MethodSupervisor = "supervisor"
+	// Словарь источников §6.1: Runtime (исполнитель сам зафиксировал факт),
+	// Desktop Connector (мост узла), агент (заявлено агентом), модель
+	// (выведено моделью), внешняя система.
+	MethodRuntime          = "runtime"
+	MethodDesktopConnector = "desktop_connector"
+	MethodAgent            = "agent"
+	MethodModel            = "model"
+	MethodExternal         = "external"
 )
+
+// validObservationMethods — закрытый словарь способов наблюдения (Validate).
+var validObservationMethods = map[string]bool{
+	MethodDispatcher: true, MethodAdapter: true, MethodDetector: true,
+	MethodSupervisor: true, MethodRuntime: true, MethodDesktopConnector: true,
+	MethodAgent: true, MethodModel: true, MethodExternal: true,
+}
 
 // Уровни достоверности (§2.5).
 const (
@@ -155,8 +174,9 @@ func (e ExecutionEvent) Validate() error {
 	switch e.Observation.Method {
 	case MethodDispatcher, MethodAdapter, MethodDetector, MethodSupervisor:
 	default:
-		return fmt.Errorf("observation.method must be %s, %s, %s or %s",
-			MethodDispatcher, MethodAdapter, MethodDetector, MethodSupervisor)
+		if !validObservationMethods[e.Observation.Method] {
+			return fmt.Errorf("observation.method must name the observer (dispatcher, adapter, detector, supervisor, runtime, desktop_connector, agent, model, external)")
+		}
 	}
 	switch e.Observation.Confidence {
 	case ConfidenceConfirmed, ConfidenceReported, ConfidenceInferred:
@@ -279,9 +299,7 @@ func FromObservation(ev observation.Event) ExecutionEvent {
 		Method:     takeString(data, "observation_method"),
 		Confidence: takeString(data, "observation_confidence"),
 	}
-	switch observationLayer.Method {
-	case MethodDispatcher, MethodAdapter, MethodDetector, MethodSupervisor:
-	default:
+	if !validObservationMethods[observationLayer.Method] {
 		observationLayer.Method = MethodAdapter
 	}
 	switch observationLayer.Confidence {

@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -304,4 +306,150 @@ func TestLocalExecToolRequestCarriesCwd(t *testing.T) {
 	_, err = x.runLocal(context.Background(), "alice", "proj-1", "shell", map[string]any{"command": "ls", "cwd": 42}, "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "cwd")
+}
+
+// ---------------------------------------------------------------------------
+// Фактические события узла (docs/uee-execution-control-fixes.md §6)
+// ---------------------------------------------------------------------------
+
+// TestLocalExecShellFactsProcessAndGit — local_shell даёт process.* и git.*
+// факты с корреляцией run/operation и честным слоем наблюдения (§6.6).
+func TestLocalExecShellFactsProcessAndGit(t *testing.T) {
+	outbox := &desktopTestOutbox{}
+	SetExecutionEventSink(outbox)
+	t.Cleanup(func() { SetExecutionEventSink(nil) })
+
+	store := localExecFixture()
+	store.result = &workspace.DesktopToolResult{
+		Status: desktopExecStatusCompleted, ExitCode: localIntPtr(0),
+		Output: "[main 1234abc] feat: add\n 1 file changed\n",
+	}
+	x := newDesktopLocalExec(store)
+	x.poll = time.Millisecond
+
+	out, err := x.runLocal(context.Background(), "alice", "proj", "shell",
+		map[string]any{"command": "git commit -m 'feat: add'", "cwd": "/proj"}, "op-facts-1", "run-facts")
+	require.NoError(t, err)
+	require.Contains(t, out, "exit_code=0")
+
+	started, ok := outbox.find("process.started")
+	require.True(t, ok, "process.started должен эмититься на границе узла")
+	require.Equal(t, "run-facts", started.Context.Run)
+	require.Equal(t, "op-facts-1", started.Data["operation_id"])
+	require.Equal(t, "ws-node-1", started.Data["target_id"])
+	require.Equal(t, "desktop_connector", started.Data["observation_method"])
+	require.Equal(t, "confirmed", started.Data["observation_confidence"])
+	require.Equal(t, "git", started.Data["executable"])
+	require.Equal(t, "executed_via_operation", started.Data["observation_scope"])
+
+	exited, ok := outbox.find("process.exited")
+	require.True(t, ok, "process.exited должен эмититься по результату")
+	require.Equal(t, 0, exited.Data["exit_code"])
+
+	commit, ok := outbox.find("git.commit_created")
+	require.True(t, ok, "git-команда фиксируется структурированно (§6.4)")
+	require.Equal(t, "commit", commit.Data["git_command"])
+	require.Equal(t, "1234abc", commit.Data["commit_sha"])
+	require.Equal(t, "/proj", commit.Data["repository"])
+	require.Equal(t, "operation://op-facts-1", commit.Data["diff_ref"])
+	require.Equal(t, false, commit.Data["diff_stored"], "diff-store отсутствует — честная пометка (§6.2)")
+}
+
+// TestLocalExecFilesFacts — local_files даёт file.* факты: создание/изменение
+// различаются по метаданным узла, содержимое в событие не попадает (§6.2).
+func TestLocalExecFilesFacts(t *testing.T) {
+	outbox := &desktopTestOutbox{}
+	SetExecutionEventSink(outbox)
+	t.Cleanup(func() { SetExecutionEventSink(nil) })
+
+	store := localExecFixture()
+	store.result = &workspace.DesktopToolResult{
+		Status: desktopExecStatusCompleted, ExitCode: localIntPtr(0), Output: "wrote 5 bytes",
+		ResultData: json.RawMessage(`{"existed": false, "size_before": 0}`),
+	}
+	x := newDesktopLocalExec(store)
+	x.poll = time.Millisecond
+
+	_, err := x.runLocal(context.Background(), "alice", "proj", "files",
+		map[string]any{"action": "write", "path": "out/report.md", "content": "hello"}, "op-file-1", "run-facts")
+	require.NoError(t, err)
+
+	created, ok := outbox.find("file.created")
+	require.True(t, ok, "новый файл — file.created (§6.2)")
+	require.Equal(t, "out/report.md", created.Data["path"])
+	require.Equal(t, int64(5), created.Data["size"])
+	require.NotContains(t, created.Data, "content", "содержимое не попадает в событие")
+	require.NotContains(t, fmt.Sprint(created.Data), "hello", "содержимое не попадает в событие")
+
+	// Существующий файл — file.modified (метаданные existed=true).
+	outbox2 := &desktopTestOutbox{}
+	SetExecutionEventSink(outbox2)
+	store2 := localExecFixture()
+	store2.result = &workspace.DesktopToolResult{
+		Status: desktopExecStatusCompleted, ExitCode: localIntPtr(0), Output: "wrote 5 bytes",
+		ResultData: json.RawMessage(`{"existed": true, "size_before": 3}`),
+	}
+	x2 := newDesktopLocalExec(store2)
+	x2.poll = time.Millisecond
+	_, err = x2.runLocal(context.Background(), "alice", "proj", "files",
+		map[string]any{"action": "write", "path": "out/report.md", "content": "hello"}, "op-file-2", "run-facts")
+	require.NoError(t, err)
+	modified, ok := outbox2.find("file.modified")
+	require.True(t, ok, "существующий файл — file.modified (§6.2)")
+	require.Equal(t, int64(3), modified.Data["size_before"])
+}
+
+// TestLocalExecFilesDeniedFact — отказ узла по файлам фиксируется как
+// file.access_denied, а не пропадает молча (§6.2).
+func TestLocalExecFilesDeniedFact(t *testing.T) {
+	outbox := &desktopTestOutbox{}
+	SetExecutionEventSink(outbox)
+	t.Cleanup(func() { SetExecutionEventSink(nil) })
+
+	store := localExecFixture()
+	store.status = desktopExecStatusDenied
+	store.result = &workspace.DesktopToolResult{Status: desktopExecStatusDenied, Output: "path is outside allowed_working_dirs"}
+	x := newDesktopLocalExec(store)
+	x.poll = time.Millisecond
+
+	_, err := x.runLocal(context.Background(), "alice", "proj", "files",
+		map[string]any{"action": "read", "path": "/etc/passwd"}, "op-deny-1", "run-facts")
+	require.Error(t, err)
+
+	denied, ok := outbox.find("file.access_denied")
+	require.True(t, ok, "отказ доступа — факт file.access_denied (§6.2)")
+	require.Equal(t, "/etc/passwd", denied.Data["path"])
+	require.Equal(t, "denied by the execution node policy", denied.Data["reason"])
+	require.Equal(t, "warning", denied.Data["severity"])
+}
+
+// TestLocalExecHTTPNetworkFacts — local_http даёт network.* факты (§6.5):
+// адресация без path, результат из метаданных узла.
+func TestLocalExecHTTPNetworkFacts(t *testing.T) {
+	outbox := &desktopTestOutbox{}
+	SetExecutionEventSink(outbox)
+	t.Cleanup(func() { SetExecutionEventSink(nil) })
+
+	store := localExecFixture()
+	store.result = &workspace.DesktopToolResult{
+		Status: desktopExecStatusCompleted, ExitCode: localIntPtr(0), Output: "HTTP 200\n...",
+		ResultData: json.RawMessage(`{"status": 200}`),
+	}
+	x := newDesktopLocalExec(store)
+	x.poll = time.Millisecond
+
+	_, err := x.runLocal(context.Background(), "alice", "proj", "http",
+		map[string]any{"url": "https://api.example.com:8443/v1/data?token=secret"}, "op-http-1", "run-facts")
+	require.NoError(t, err)
+
+	requested, ok := outbox.find("network.requested")
+	require.True(t, ok, "network.requested — попытка (§6.5)")
+	connected, ok := outbox.find("network.connection_observed")
+	require.True(t, ok, "network.connected — установленное соединение (§6.5)")
+	require.Equal(t, "api.example.com", connected.Data["host"])
+	require.Equal(t, 8443, connected.Data["port"])
+	require.Equal(t, "https", connected.Data["protocol"])
+	require.Equal(t, 200, connected.Data["status_code"])
+	require.NotContains(t, fmt.Sprint(connected.Data), "token=secret", "path/содержимое не сохраняются (§6.5)")
+	_ = requested
 }

@@ -34,7 +34,7 @@ import {
 } from "./panels";
 import { ExecutionGraphPanel, type ExecutionGraphLabels } from "./graph";
 import { SupervisorPanel, type SupervisorLabels } from "./supervisor";
-import { describeActivityEvent, useActivitySummary } from "./semantic";
+import { describeActivityEvent, provenanceText, useActivitySummary } from "./semantic";
 
 /** Подписи платформы (§3.3: локализация фиксированных состояний — общая,
  *  служебные подписи приходят из i18n клиента). */
@@ -386,6 +386,9 @@ export function ActivityFeed({
               >
                 <span className="activity-feed__time">{formatEventTime(event.timestamp, locale)}</span>
                 <span className="activity-feed__summary">{describeActivityEvent(event, locale)}</span>
+                {/* Provenance (docs/uee-execution-control-fixes.md §6.6): кто
+                    наблюдал и насколько подтверждено — у каждого события. */}
+                <span className="activity-feed__provenance">{provenanceText(event, locale)}</span>
                 <span className="activity-feed__type">{event.type}</span>
               </button>
               {expanded && (

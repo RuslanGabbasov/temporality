@@ -798,3 +798,37 @@
   font-size: 0.7rem;
   padding: 0.1rem 0.55rem;
 }
+
+/* Provenance (docs/uee-execution-control-fixes.md §6.6): происхождение
+   информации события — в каждой строке ленты. */
+.activity-feed__provenance {
+  flex-shrink: 0;
+  max-width: 13rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.62rem;
+  font-style: italic;
+  color: var(--tm-text-3);
+}
+
+/* Focus Map: фильтры по типам ресурсов (§7.2). */
+.activity-focus__filters {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  margin: 0.25rem 0;
+}
+.activity-focus__filter {
+  background: none;
+  border: 1px solid var(--tm-border);
+  border-radius: 12px;
+  color: var(--tm-text-2);
+  cursor: pointer;
+  font-size: 0.7rem;
+  padding: 0.1rem 0.55rem;
+}
+.activity-focus__filter--active {
+  border-color: var(--tm-teal);
+  color: var(--tm-teal);
+}

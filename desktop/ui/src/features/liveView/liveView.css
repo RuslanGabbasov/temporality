@@ -274,3 +274,133 @@
 .ecp-stage--neutral {
   color: var(--color-text-muted);
 }
+
+/* --- Structured Observability (docs/uee-execution-control-fixes.md §6):
+       Changes View с diff, Processes и Network --- */
+
+.ecp-changes-group {
+  margin-bottom: 0.75rem;
+}
+
+.ecp-changes-group__key {
+  font-family: monospace;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  margin: 0.35rem 0 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.ecp-change__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  width: 100%;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0.3rem 0.25rem;
+  text-align: left;
+  color: inherit;
+  font-size: 0.82rem;
+}
+
+.ecp-change__kind {
+  flex-shrink: 0;
+  min-width: 6.5rem;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-muted);
+}
+
+.ecp-change[data-kind="created"] .ecp-change__kind {
+  color: var(--color-success);
+}
+
+.ecp-change[data-kind="deleted"] .ecp-change__kind,
+.ecp-change[data-kind="denied"] .ecp-change__kind {
+  color: var(--color-danger);
+}
+
+.ecp-change__path {
+  font-family: monospace;
+  overflow-wrap: anywhere;
+}
+
+.ecp-change__author {
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.ecp-change__details {
+  padding: 0.35rem 0.6rem 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.ecp-change__meta {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.ecp-change__meta code {
+  overflow-wrap: anywhere;
+}
+
+/* Provenance (§6.6): происхождение информации события. */
+.ecp-provenance {
+  align-self: flex-start;
+  font-size: 0.68rem;
+  font-style: italic;
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  padding: 0.05rem 0.5rem;
+}
+
+.ecp-provenance[data-confidence="confirmed"] {
+  color: var(--color-success);
+  border-color: var(--color-success);
+}
+
+.ecp-provenance[data-confidence="inferred"] {
+  color: var(--color-warning);
+  border-color: var(--color-warning);
+}
+
+.ecp-badge {
+  font-size: 0.68rem;
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--color-border);
+}
+
+.ecp-badge--danger {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.ecp-badge--muted {
+  color: var(--color-text-muted);
+}
+
+.ecp-chip--select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.ecp-chip--select select {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+}

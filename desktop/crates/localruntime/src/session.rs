@@ -493,6 +493,19 @@ impl LocalRuntimeService {
         let finished_at = Utc::now();
         let mut tool_result = build_tool_result(&request_id, final_status, out.exit_code, &inspected, finished_at);
         tool_result.result_data = result_data;
+        // Структурированная наблюдаемость (§6.3): таймаут — в result_data,
+        // чтобы потребитель различал timeout и прочие ошибки без разбора
+        // текста вывода.
+        if out.timed_out {
+            let mut data = tool_result
+                .result_data
+                .take()
+                .unwrap_or_else(|| Value::Object(Default::default()));
+            if let Some(map) = data.as_object_mut() {
+                map.insert("timed_out".to_string(), Value::Bool(true));
+            }
+            tool_result.result_data = Some(data);
+        }
         let summary = InspectionSummary::from(&inspected);
 
         self.emit(tx, &request_id, &session_id, "status", json!({
@@ -735,6 +748,13 @@ impl LocalRuntimeService {
                         .and_then(Value::as_str)
                         .ok_or("files: отсутствует `path`")?,
                 );
+                // Метаданные до операции (structured observability §6.2):
+                // существование и размер уходят в result_data, содержимое
+                // файла не хранится.
+                let (existed, size_before) = match path.metadata() {
+                    Ok(meta) => (true, meta.len()),
+                    Err(_) => (false, 0),
+                };
                 let op = match action {
                     "read" => FileOp::Read { path },
                     "write" => FileOp::Write {
@@ -758,14 +778,20 @@ impl LocalRuntimeService {
                 };
                 monitor.record_file_op(&format!("{action}:{}", args.get("path").unwrap_or(&Value::Null)));
                 match files::execute(&op, &self.policy.allowed_working_dirs, limits).await {
-                    Ok(res) => Ok(ExecOutput {
-                        exit_code: Some(0),
-                        stdout: res.output,
-                        stderr: String::new(),
-                        truncated: res.truncated,
-                        cancelled: false,
-                        timed_out: false,
-                    }),
+                    Ok(res) => {
+                        *result_data = Some(json!({
+                            "existed": existed,
+                            "size_before": size_before,
+                        }));
+                        Ok(ExecOutput {
+                            exit_code: Some(0),
+                            stdout: res.output,
+                            stderr: String::new(),
+                            truncated: res.truncated,
+                            cancelled: false,
+                            timed_out: false,
+                        })
+                    }
                     Err(e) => {
                         if matches!(
                             e,

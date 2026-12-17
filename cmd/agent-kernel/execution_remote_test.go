@@ -22,6 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/kernel/agent/execadapter"
+	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -1777,4 +1779,188 @@ func TestExecutionRemoteWorkstationRefusesPTY(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "pty is not supported")
 	require.Empty(t, local.calls, "запрос к узлу не создавался")
+}
+
+// ---------------------------------------------------------------------------
+// Фактические события среды (docs/uee-execution-control-fixes.md §6)
+// ---------------------------------------------------------------------------
+
+// findOutboxEvent — поиск события по типу и предикату данных (события одного
+// типа различаются адресной стороной).
+func findOutboxEvent(outbox *desktopTestOutbox, eventType string, match func(map[string]any) bool) *observation.Event {
+	outbox.mu.Lock()
+	defer outbox.mu.Unlock()
+	for i := range outbox.events {
+		if outbox.events[i].Type == eventType && match(outbox.events[i].Data) {
+			return &outbox.events[i]
+		}
+	}
+	return nil
+}
+
+// TestExecutionRemoteExecEmitsProcessAndGitFacts — SSH exec даёт process.* и
+// git.* факты: аргументы маскируются (§6.3), вывод подтверждает SHA (§6.6).
+func TestExecutionRemoteExecEmitsProcessAndGitFacts(t *testing.T) {
+	outbox := &desktopTestOutbox{}
+	SetExecutionEventSink(outbox)
+	t.Cleanup(func() { SetExecutionEventSink(nil) })
+
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	sshMandateFixture(store)
+	x := newTestExecutionRemote(store, nil, func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		return &fakeSSHAdapter{cfg: cfg, execResult: execadapter.ExecResult{
+			Stdout: "[main abcdef1] feat: add\n 1 file changed\n", ExitCode: 0,
+		}}
+	}, nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	call := sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"command": "git commit -m msg", "cwd": "/srv/app",
+	})
+	call.OperationID = "op-fact-exec"
+	out, err := x.RunRemoteTool(context.Background(), call)
+	require.NoError(t, err)
+	require.Contains(t, out, "exit_code=0")
+
+	started, ok := outbox.find(execstream.TypeProcessStarted)
+	require.True(t, ok, "process.started на границе SSH exec (§6.3)")
+	require.Equal(t, execTestRun, started.Context.Run)
+	require.Equal(t, "op-fact-exec", started.Data["operation_id"])
+	require.Equal(t, "ssh_adapter", started.Data["source_component"])
+	require.Equal(t, "adapter", started.Data["observation_method"])
+	require.Equal(t, "confirmed", started.Data["observation_confidence"])
+	require.Equal(t, "/srv/app", started.Data["working_directory"])
+
+	exited, ok := outbox.find(execstream.TypeProcessExited)
+	require.True(t, ok, "process.exited по результату exec")
+	require.Equal(t, 0, exited.Data["exit_code"])
+
+	commit, ok := outbox.find(execstream.TypeGitCommitCreated)
+	require.True(t, ok, "git-команда фиксируется структурированно (§6.4)")
+	require.Equal(t, "abcdef1", commit.Data["commit_sha"])
+	require.Equal(t, "/srv/app", commit.Data["repository"])
+	require.Equal(t, "adapter", commit.Data["observation_method"])
+}
+
+// TestExecutionRemoteTunnelEmitsNetworkFacts — туннель даёт network.* факты:
+// запрос, открытие, соединения и закрытие (§6.5), связь — с мандатом.
+func TestExecutionRemoteTunnelEmitsNetworkFacts(t *testing.T) {
+	outbox := &desktopTestOutbox{}
+	SetExecutionEventSink(outbox)
+	t.Cleanup(func() { SetExecutionEventSink(nil) })
+
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	portsForwardMandate(store, "restricted")
+	echo := &echoForwardConn{}
+	x := newTestExecutionRemote(store, nil, func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		return &fakeSSHAdapter{cfg: cfg, newForwardConn: echo.factory}
+	}, nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	out, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolPortsForward, map[string]any{
+		"remote_host": "db.internal", "remote_port": float64(5432), "purpose": "db",
+	}))
+	require.NoError(t, err)
+	port := tunnelLocalPort(t, out)
+
+	_, ok := outbox.find(execstream.TypeNetworkRequested)
+	require.True(t, ok, "network.requested — попытка (§6.5)")
+	created, ok := outbox.find(execstream.TypeNetworkForwardCreated)
+	require.True(t, ok, "network.tunnel.created (§6.5)")
+	require.Equal(t, "db.internal", created.Data["host"])
+	require.Equal(t, 5432, created.Data["port"])
+	require.Equal(t, "allowed", created.Data["decision"])
+	require.Equal(t, "mandate.network_policy", created.Data["policy"])
+	require.Equal(t, execTestMandate, created.Data["mandate_id"])
+
+	conn, err := net.Dial("tcp", "127.0.0.1:"+port)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.Write([]byte("ping"))
+	require.NoError(t, err)
+	buf := make([]byte, 4)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err = io.ReadFull(conn, buf)
+	require.NoError(t, err)
+
+	connected := findOutboxEvent(outbox, execstream.TypeNetworkConnectionObserved, func(data map[string]any) bool {
+		return data["host"] == "db.internal"
+	})
+	require.NotNil(t, connected, "соединение через туннель — network.connected (§6.5)")
+	require.Equal(t, "connected", connected.Data["result"])
+
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolSessionsClose, nil))
+	require.NoError(t, err)
+	closed, ok := outbox.find(execstream.TypeNetworkForwardClosed)
+	require.True(t, ok, "network.tunnel.closed при закрытии (§6.5)")
+	require.Equal(t, "db.internal", closed.Data["host"])
+}
+
+// TestExecutionRemoteTunnelDeniedEmitsNetworkFact — отказ политики —
+// network.denied с решением, а не молчаливый сбой (§6.5).
+func TestExecutionRemoteTunnelDeniedEmitsNetworkFact(t *testing.T) {
+	outbox := &desktopTestOutbox{}
+	SetExecutionEventSink(outbox)
+	t.Cleanup(func() { SetExecutionEventSink(nil) })
+
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	portsForwardMandate(store, "none")
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&[]*fakeSSHAdapter{}), nil)
+	defer executionSessionRegistry.closeKey(context.Background(), executionSessionKey{targetID: execTestTarget, mandateID: execTestMandate})
+
+	_, err := x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolPortsForward, map[string]any{
+		"remote_host": "db.internal", "remote_port": float64(5432), "purpose": "db",
+	}))
+	require.Error(t, err)
+
+	denied, ok := outbox.find(execstream.TypeNetworkDenied)
+	require.True(t, ok, "network.denied (§6.5)")
+	require.Equal(t, "denied", denied.Data["decision"])
+	require.Equal(t, "mandate.network_access", denied.Data["policy"])
+	require.Equal(t, "db.internal", denied.Data["host"])
+	require.Equal(t, 5432, denied.Data["port"])
+}
+
+// TestExecutionRemoteFileFacts — файловые операции SSH дают file.* факты:
+// создание/изменение/отказ; содержимое в событие не попадает (§6.2).
+func TestExecutionRemoteFileFacts(t *testing.T) {
+	outbox := &desktopTestOutbox{}
+	SetExecutionEventSink(outbox)
+	t.Cleanup(func() { SetExecutionEventSink(nil) })
+
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	mandate := sshMandateFixture(store)
+	mandate.Limits["allowed_operations"] = []any{"files.write"}
+	store.mandates[execTestMandate] = mandate
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	call := sshCallFixture(agent.ExecutionToolFilesWrite, map[string]any{
+		"path": "/srv/app/main.go", "content": "package main\n",
+	})
+	call.OperationID = "op-fact-file"
+	_, err := x.RunRemoteTool(context.Background(), call)
+	require.NoError(t, err)
+
+	createdEv, ok := outbox.find(execstream.TypeFileCreated)
+	require.True(t, ok, "запись нового файла — file.created (§6.2)")
+	require.Equal(t, "/srv/app/main.go", createdEv.Data["path"])
+	require.NotContains(t, fmt.Sprint(createdEv.Data), "package main", "содержимое не попадает в событие")
+	require.Equal(t, false, createdEv.Data["diff_stored"], "diff-store отсутствует — честная пометка (§6.2)")
+	require.Equal(t, "operation://op-fact-file", createdEv.Data["diff_ref"])
+
+	// Отказ политики для файла без права — file.access_denied (§6.2).
+	denyCall := sshCallFixture(agent.ExecutionToolFilesRead, map[string]any{"path": "/srv/app/secret.env"})
+	denyCall.OperationID = "op-fact-deny"
+	_, err = x.RunRemoteTool(context.Background(), denyCall)
+	require.Error(t, err, "files.read вне allowed_operations мандата")
+	denied, ok := outbox.find(execstream.TypeFileAccessDenied)
+	require.True(t, ok, "отказ доступа к файлу — file.access_denied (§6.2)")
+	require.Equal(t, "/srv/app/secret.env", denied.Data["path"])
+	require.Equal(t, "warning", denied.Data["severity"])
 }

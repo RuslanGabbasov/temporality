@@ -14,6 +14,7 @@ import (
 	"github.com/temporality-project/temporality/kernel/llm"
 	"github.com/temporality-project/temporality/kernel/sandbox"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"go.temporal.io/sdk/temporal"
 )
 
@@ -277,6 +278,7 @@ func (a *Activities) handleReadFile(request ToolRequest) (ToolResult, error) {
 	}
 	abs, err := a.resolveToolTarget(request, pathArg, fsOpRead)
 	if err != nil {
+		a.emitFileDenial(request, pathArg, err)
 		return ToolResult{}, err
 	}
 	info, err := os.Stat(abs)
@@ -302,6 +304,10 @@ func (a *Activities) handleReadFile(request ToolRequest) (ToolResult, error) {
 	if isProbablyBinary(data) {
 		return ToolResult{}, invalidToolArguments(fmt.Errorf("%q looks like a binary file; read_file only supports text", cleanPath(pathArg)))
 	}
+	// Факт чтения (§6.2): путь и размер, содержимое в событие не попадает.
+	size := info.Size()
+	a.emitFact(execstream.FileRead(time.Now().UTC(), a.factContext(request, "files.read"),
+		execstream.FileFact{Path: cleanPath(pathArg), Size: &size, Status: execstream.StatusCompleted}))
 	content := string(data)
 	if len(data) > maxFileReadBytes {
 		content = string(data[:maxFileReadBytes]) +
@@ -311,7 +317,7 @@ func (a *Activities) handleReadFile(request ToolRequest) (ToolResult, error) {
 }
 
 func (a *Activities) handleWriteFile(request ToolRequest) (ToolResult, error) {
-	if err := requireWritableWorkspace(request); err != nil {
+	if err := a.requireWritable(request); err != nil {
 		return ToolResult{}, err
 	}
 	pathArg, _ := request.Arguments["path"].(string)
@@ -324,6 +330,7 @@ func (a *Activities) handleWriteFile(request ToolRequest) (ToolResult, error) {
 	}
 	abs, err := a.resolveToolTarget(request, pathArg, fsOpWrite)
 	if err != nil {
+		a.emitFileDenial(request, pathArg, err)
 		return ToolResult{}, err
 	}
 	if info, err := os.Stat(abs); err == nil && info.IsDir() {
@@ -337,15 +344,18 @@ func (a *Activities) handleWriteFile(request ToolRequest) (ToolResult, error) {
 	if isTestPath(pathArg) {
 		a.guardScan(context.Background(), request, []behaviorHit{{Kind: behaviorKindTestEdit, Detail: fmt.Sprintf("правка теста/CI: %s", cleanPath(pathArg))}}, nil)
 	}
+	// Факт file.* (§6.2): состояние до записи фиксируется ДО изменения.
+	before := a.fileBeforeState(abs)
 	if err := writeFileAtomic(abs, []byte(content)); err != nil {
 		return ToolResult{}, fileToolFailure(fmt.Errorf("write %q: %w", cleanPath(pathArg), err))
 	}
 	a.journalFileChange(request, "write", abs, len(content))
+	a.emitFact(a.fileWriteFact(request, "write", pathArg, abs, before, []byte(content)))
 	return ToolResult{Content: fmt.Sprintf("wrote %d bytes to %s", len(content), cleanPath(pathArg))}, nil
 }
 
 func (a *Activities) handleEditFile(request ToolRequest) (ToolResult, error) {
-	if err := requireWritableWorkspace(request); err != nil {
+	if err := a.requireWritable(request); err != nil {
 		return ToolResult{}, err
 	}
 	pathArg, _ := request.Arguments["path"].(string)
@@ -362,6 +372,7 @@ func (a *Activities) handleEditFile(request ToolRequest) (ToolResult, error) {
 	}
 	abs, err := a.resolveToolTarget(request, pathArg, fsOpWrite)
 	if err != nil {
+		a.emitFileDenial(request, pathArg, err)
 		return ToolResult{}, err
 	}
 	data, err := os.ReadFile(abs)
@@ -387,10 +398,13 @@ func (a *Activities) handleEditFile(request ToolRequest) (ToolResult, error) {
 	if isTestPath(pathArg) {
 		a.guardScan(context.Background(), request, []behaviorHit{{Kind: behaviorKindTestEdit, Detail: fmt.Sprintf("правка теста/CI: %s", cleanPath(pathArg))}}, nil)
 	}
+	// Факт file.* (§6.2): старое содержимое уже прочитано — хеш до известен.
+	before := fileBeforeFromContent(abs, []byte(data))
 	if err := writeFileAtomic(abs, []byte(updated)); err != nil {
 		return ToolResult{}, fileToolFailure(fmt.Errorf("write %q: %w", cleanPath(pathArg), err))
 	}
 	a.journalFileChange(request, "edit", abs, len(updated))
+	a.emitFact(a.fileWriteFact(request, "edit", pathArg, abs, before, []byte(updated)))
 	return ToolResult{Content: fmt.Sprintf("replaced 1 occurrence in %s (file is now %d bytes)", cleanPath(pathArg), len(updated))}, nil
 }
 
@@ -456,4 +470,140 @@ func (a *Activities) fileChangeLocation(abs string) (area, rel string, ok bool) 
 	default:
 		return "", "", false
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Фактические события среды (docs/uee-execution-control-fixes.md §6)
+// ---------------------------------------------------------------------------
+
+// factContext — контекст факта sandbox-инструментов (§6.1): операция и Run
+// известны из запроса; target/mandate у встроенной среды не выдумываются.
+// Источник — runtime: исполнитель зафиксировал факт сам (§6.6 confirmed).
+func (a *Activities) factContext(request ToolRequest, operation string) execstream.FactContext {
+	return execstream.FactContext{
+		OperationID: request.OperationID,
+		Operation:   operation,
+		RunID:       request.RunID,
+		Source:      execstream.SourceRuntime,
+		Component:   "agent_runtime",
+		Adapter:     execstream.AdapterNative,
+		Actor:       execstream.Actor{Type: "agent", ID: request.AgentID},
+		User:        request.ActorID,
+	}
+}
+
+// emitFact — публикация факта среды (§6) в журнал ECP: best-effort — журнал
+// не должен ломать операцию (та же гарантия, что у journalFileChange).
+func (a *Activities) emitFact(ev execstream.ExecutionEvent) {
+	if a.Events == nil {
+		return
+	}
+	_ = execstream.NewEmitter(a.Events).Emit(context.Background(), ev)
+}
+
+// requireWritable — контракт read-only Run плюс факт file.access_denied
+// (§6.2): отказ изменения фиксируется, а не пропадает молча.
+func (a *Activities) requireWritable(request ToolRequest) error {
+	err := requireWritableWorkspace(request)
+	if err != nil {
+		a.emitFileDenial(request, request.Arguments["path"], err)
+	}
+	return err
+}
+
+// emitFileDenial — факт file.access_denied только для отказов политики
+// (FilesystemDenied/ToolNotAllowed), а не для любых ошибок пути.
+func (a *Activities) emitFileDenial(request ToolRequest, pathArg any, err error) {
+	if err == nil || a.Events == nil {
+		return
+	}
+	var appErr *temporal.ApplicationError
+	if !errors.As(err, &appErr) {
+		return
+	}
+	switch appErr.Type() {
+	case "FilesystemDenied", "ToolNotAllowed":
+	default:
+		return
+	}
+	path, _ := pathArg.(string)
+	path = cleanPath(path)
+	if path == "" || path == "." {
+		return
+	}
+	a.emitFact(execstream.FileAccessDenied(time.Now().UTC(),
+		a.factContext(request, "files.read"),
+		execstream.FileFact{Path: path, Reason: appErr.Error(), Status: execstream.StatusFailed}))
+}
+
+// fileBefore — состояние файла до записи (§6.2): размеры и хеш до, если
+// доступно.
+type fileBefore struct {
+	exists bool
+	size   int64
+	hash   string
+}
+
+// fileHashLimit — предел размера файла для хеширования «до»: хеш считается
+// только для небольших файлов, огромные не читаются ради метаданных.
+const fileHashLimit = 256 << 10
+
+func (a *Activities) fileBeforeState(abs string) fileBefore {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return fileBefore{}
+	}
+	state := fileBefore{exists: true, size: info.Size()}
+	if !info.IsDir() && info.Size() <= fileHashLimit {
+		if data, err := os.ReadFile(abs); err == nil {
+			state.hash = execstream.HashContent(data)
+		}
+	}
+	return state
+}
+
+// fileBeforeFromContent — состояние до записи, когда содержимое уже в
+// памяти (edit_file читает файл перед правкой).
+func fileBeforeFromContent(abs string, data []byte) fileBefore {
+	return fileBefore{exists: true, size: int64(len(data)), hash: execstream.HashContent(data)}
+}
+
+// sandboxProcessFact — процессный факт run_command (§6.3): аргументы с
+// маскированием чувствительных значений, рабочий каталог контейнера и честный
+// охват наблюдения (§6.4: только процессы, запущенные через эту границу).
+func sandboxProcessFact(command []string) execstream.ProcessFact {
+	masked := execstream.MaskArgs(command)
+	fact := execstream.ProcessFact{
+		WorkingDir: "/workspace",
+		Scope:      execstream.ScopeExecuted,
+	}
+	if len(masked) > 0 {
+		fact.Executable = execstream.BaseName(masked[0])
+		fact.Args = masked[1:]
+		fact.Command = strings.Join(masked, " ")
+	}
+	return fact
+}
+
+// fileWriteFact — событие записи/правки (§6.2): создание vs изменение по
+// состоянию до, хеши до/после вместо содержимого, ссылка на операцию вместо
+// diff (diff-store отсутствует — diff_stored=false честно).
+func (a *Activities) fileWriteFact(request ToolRequest, op, pathArg, abs string, before fileBefore, content []byte) execstream.ExecutionEvent {
+	size := int64(len(content))
+	fact := execstream.FileFact{
+		Path: cleanPath(pathArg), Size: &size,
+		HashAfter: execstream.HashContent(content),
+		Status:    execstream.StatusCompleted,
+	}
+	if area, _, ok := a.fileChangeLocation(abs); ok {
+		fact.Area = area
+	}
+	at := time.Now().UTC()
+	ctx := a.factContext(request, "files.write")
+	if !before.exists {
+		return execstream.FileCreated(at, ctx, fact)
+	}
+	fact.SizeBefore = &before.size
+	fact.HashBefore = before.hash
+	return execstream.FileModified(at, ctx, fact)
 }

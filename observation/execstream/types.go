@@ -104,6 +104,10 @@ const (
 	TypeProcessTerminated = "process.terminated"
 	TypeProcessObserved   = "process.observed"
 	TypeProcessUnknown    = "process.unknown"
+	// TypeProcessFailed — процесс завершился ошибкой (exit code != 0 или ошибка
+	// запуска); TypeProcessTimeout — превышен бюджет времени (§6.3).
+	TypeProcessFailed  = "process.failed"
+	TypeProcessTimeout = "process.timeout"
 )
 
 // События Git.
@@ -115,6 +119,13 @@ const (
 	TypeGitDiffAvailable   = "git.diff_available"
 	TypeGitPush            = "git.push"
 	TypeGitOperationFailed = "git.operation_failed"
+	// Дополнение словаря §4.4 семейством git.* из §6.4: status/diff/pull/merge/
+	// conflict — наблюдаемые git-команды на границах исполнения.
+	TypeGitStatus   = "git.status"
+	TypeGitDiff     = "git.diff"
+	TypeGitPull     = "git.pull"
+	TypeGitMerge    = "git.merge"
+	TypeGitConflict = "git.conflict"
 )
 
 // Сетевые события.
@@ -125,6 +136,9 @@ const (
 	TypeNetworkConnectionObserved = "network.connection_observed"
 	TypeNetworkForwardCreated     = "network.forward_created"
 	TypeNetworkForwardClosed      = "network.forward_closed"
+	// TypeNetworkFailed — сетевая операция не удалась (транспортная ошибка,
+	// §6.5): наблюдаемый факт, а не решение политики (network.denied).
+	TypeNetworkFailed = "network.failed"
 )
 
 // События вмешательства.
@@ -183,14 +197,17 @@ var knownTypes = map[string]bool{
 
 	TypeProcessStarted: true, TypeProcessExited: true,
 	TypeProcessTerminated: true, TypeProcessObserved: true, TypeProcessUnknown: true,
+	TypeProcessFailed: true, TypeProcessTimeout: true,
 
 	TypeGitBranchCreated: true, TypeGitBranchChanged: true,
 	TypeGitCommitCreated: true, TypeGitCheckout: true,
 	TypeGitDiffAvailable: true, TypeGitPush: true, TypeGitOperationFailed: true,
+	TypeGitStatus: true, TypeGitDiff: true, TypeGitPull: true,
+	TypeGitMerge: true, TypeGitConflict: true,
 
 	TypeNetworkRequested: true, TypeNetworkAllowed: true, TypeNetworkDenied: true,
 	TypeNetworkConnectionObserved: true, TypeNetworkForwardCreated: true,
-	TypeNetworkForwardClosed: true,
+	TypeNetworkForwardClosed: true, TypeNetworkFailed: true,
 
 	TypeInterventionCreated: true, TypeInterventionDelivered: true,
 	TypeInterventionAcknowledged: true, TypeInterventionApplied: true,
@@ -313,9 +330,9 @@ func defaultSeverity(eventType string) string {
 		TypeSessionDegraded, TypeSessionDisconnected, TypeSessionFailed,
 		TypeMandateRestricted, TypeMandateSuspended, TypeMandateRevoked, TypeMandateExpired,
 		TypeFileAccessDenied,
-		TypeProcessTerminated, TypeProcessUnknown,
-		TypeGitOperationFailed,
-		TypeNetworkDenied,
+		TypeProcessTerminated, TypeProcessUnknown, TypeProcessFailed, TypeProcessTimeout,
+		TypeGitOperationFailed, TypeGitConflict,
+		TypeNetworkDenied, TypeNetworkFailed,
 		TypeInterventionFailed, TypeInterventionExpired,
 		TypeAlertCreated:
 		return SeverityWarning

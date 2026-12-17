@@ -249,3 +249,293 @@ export function relatedMandateIds(
   for (const event of events) push(event.correlation.mandate_id);
   return [...ids];
 }
+
+// --- §6. Structured Observability: Changes / Processes / Network -------------
+// Фактические события среды (docs/uee-execution-control-fixes.md §6): честное
+// отображение — «нет данных» и «наблюдение недоступно» не смешиваются (§6.6).
+
+/** Provenance события (§6.6): кто наблюдал и насколько подтверждено. */
+export interface EventProvenance {
+  /** dispatcher | adapter | desktop_connector | runtime | agent | model | external | unknown. */
+  source: string;
+  /** confirmed | reported | inferred | unknown. */
+  confidence: string;
+}
+
+/** Происхождение информации события (§6.6) из полей потока §4.2. */
+export function eventProvenance(event: EcpExecutionEvent): EventProvenance {
+  const source = event.observation?.method ?? "unknown";
+  const confidence = event.observation?.confidence ?? "unknown";
+  return { source, confidence };
+}
+
+/** Тип изменения в Changes View (§5.4/§6.2). */
+export type ChangeKind = "created" | "changed" | "deleted" | "renamed" | "read" | "denied" | "git";
+
+/**
+ * Авторство изменения (§5.4): действие в рамках операции агента (исполнитель
+ * подтвердил), обнаруженное внешним наблюдением или неизвестное. Временное
+ * соседство не приписывает изменение агенту.
+ */
+export type ChangeAuthor = "agent" | "observed" | "unknown";
+
+/** Ссылка на diff (§6.2): содержимое может быть не сохранено. */
+export interface DiffInfo {
+  /** operation://… | event://…; пусто — ссылки нет. */
+  ref: string;
+  /** false → содержимое diff не сохранено (diff-store отсутствует). */
+  stored: boolean;
+  hashBefore?: string;
+  hashAfter?: string;
+}
+
+/** Запись Changes View: файловое или git-событие с метаданными (§6.2, §6.4). */
+export interface ChangeEntry {
+  event: EcpExecutionEvent;
+  kind: ChangeKind;
+  /** Путь файла или репозиторий для git-событий. */
+  path: string;
+  area?: string;
+  size?: number;
+  sizeBefore?: number;
+  renamedFrom?: string;
+  reason?: string;
+  diff: DiffInfo;
+  author: ChangeAuthor;
+  git?: { command?: string; branch?: string; commit?: string; result?: string };
+  at: string;
+}
+
+const CHANGE_KIND_BY_TYPE: Record<string, ChangeKind> = {
+  "file.created": "created",
+  "file.modified": "changed",
+  "file.changed": "changed",
+  "file.deleted": "deleted",
+  "file.renamed": "renamed",
+  "file.read": "read",
+  "file.access_denied": "denied",
+};
+
+function payloadString(payload: Record<string, unknown>, key: string): string | undefined {
+  const value = payload[key];
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+function payloadNumber(payload: Record<string, unknown>, key: string): number | undefined {
+  const value = payload[key];
+  return typeof value === "number" ? value : undefined;
+}
+
+/** Происхождение изменения (§5.4): исполнитель подтвердил vs обнаружено. */
+export function changeAuthorOf(event: EcpExecutionEvent): ChangeAuthor {
+  const { source } = eventProvenance(event);
+  switch (source) {
+    case "runtime":
+    case "adapter":
+    case "desktop_connector":
+    case "dispatcher":
+      return "agent";
+    case "external":
+    case "detector":
+      return "observed";
+    default:
+      return "unknown";
+  }
+}
+
+/** Записи Changes View из событий семейств file и git (§6.2, §6.4). */
+export function changeEntries(events: readonly EcpExecutionEvent[]): ChangeEntry[] {
+  const entries: ChangeEntry[] = [];
+  for (const event of events) {
+    const family = eventFamily(event.event_type);
+    const payload = event.payload ?? {};
+    if (family === "file") {
+      const kind = CHANGE_KIND_BY_TYPE[event.event_type] ?? "changed";
+      entries.push({
+        event,
+        kind,
+        path: payloadString(payload, "path") ?? event.event_type,
+        area: payloadString(payload, "area"),
+        size: payloadNumber(payload, "size"),
+        sizeBefore: payloadNumber(payload, "size_before"),
+        renamedFrom: payloadString(payload, "renamed_from"),
+        reason: payloadString(payload, "reason"),
+        diff: {
+          ref: payloadString(payload, "diff_ref") ?? "",
+          stored: payload["diff_stored"] === true,
+          hashBefore: payloadString(payload, "hash_before"),
+          hashAfter: payloadString(payload, "hash_after"),
+        },
+        author: changeAuthorOf(event),
+        at: event.timestamp,
+      });
+      continue;
+    }
+    if (family === "git") {
+      entries.push({
+        event,
+        kind: "git",
+        path: payloadString(payload, "repository") ?? "",
+        reason: payloadString(payload, "reason"),
+        diff: {
+          ref: payloadString(payload, "diff_ref") ?? "",
+          stored: payload["diff_stored"] === true,
+        },
+        author: changeAuthorOf(event),
+        git: {
+          command: payloadString(payload, "git_command"),
+          branch: payloadString(payload, "branch"),
+          commit: payloadString(payload, "commit_sha"),
+          result: payloadString(payload, "result"),
+        },
+        at: event.timestamp,
+      });
+    }
+  }
+  return entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** Группировка изменений (§5.4): по пути, типу изменения или времени. */
+export type ChangeGrouping = "path" | "kind" | "time";
+
+export interface ChangeGroup {
+  key: string;
+  entries: ChangeEntry[];
+}
+
+export function groupChanges(entries: readonly ChangeEntry[], grouping: ChangeGrouping): ChangeGroup[] {
+  const groups = new Map<string, ChangeEntry[]>();
+  for (const entry of entries) {
+    const key =
+      grouping === "path" ? entry.path : grouping === "kind" ? entry.kind : entry.at.slice(0, 13);
+    const list = groups.get(key);
+    if (list === undefined) groups.set(key, [entry]);
+    else list.push(entry);
+  }
+  return [...groups.entries()].map(([key, list]) => ({ key, entries: list }));
+}
+
+/** Фильтр изменений по типу (§5.4). */
+export function filterChanges(entries: readonly ChangeEntry[], kind: ChangeKind | "all"): ChangeEntry[] {
+  if (kind === "all") return [...entries];
+  return entries.filter((entry) => entry.kind === kind);
+}
+
+/** Запись Processes (§6.3): процессный факт с маскированными аргументами. */
+export interface ProcessRow {
+  event: EcpExecutionEvent;
+  executable: string;
+  command: string;
+  workingDirectory?: string;
+  pid?: number;
+  exitCode?: number;
+  durationMs?: number;
+  /** Охват наблюдения (§6.4): адаптер видит только свои процессы. */
+  scope?: string;
+  status: string;
+  at: string;
+}
+
+export function processRows(events: readonly EcpExecutionEvent[]): ProcessRow[] {
+  const rows: ProcessRow[] = [];
+  for (const event of events) {
+    if (eventFamily(event.event_type) !== "process") continue;
+    const payload = event.payload ?? {};
+    rows.push({
+      event,
+      executable: payloadString(payload, "executable") ?? "",
+      command: payloadString(payload, "command") ?? event.event_type,
+      workingDirectory: payloadString(payload, "working_directory"),
+      pid: payloadNumber(payload, "pid"),
+      exitCode: payloadNumber(payload, "exit_code"),
+      durationMs: payloadNumber(payload, "duration_ms"),
+      scope: payloadString(payload, "observation_scope"),
+      status: event.event_type.slice("process.".length),
+      at: event.timestamp,
+    });
+  }
+  return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** Запись Network (§6.5): направление/адрес/решение политики/результат. */
+export interface NetworkRow {
+  event: EcpExecutionEvent;
+  host: string;
+  port?: number;
+  protocol?: string;
+  direction?: string;
+  decision?: string;
+  policy?: string;
+  result?: string;
+  statusCode?: number;
+  initiator?: string;
+  tunnelId?: string;
+  reason?: string;
+  at: string;
+}
+
+export function networkRows(events: readonly EcpExecutionEvent[]): NetworkRow[] {
+  const rows: NetworkRow[] = [];
+  for (const event of events) {
+    if (eventFamily(event.event_type) !== "network") continue;
+    const payload = event.payload ?? {};
+    rows.push({
+      event,
+      host: payloadString(payload, "host") ?? payloadString(payload, "remote_addr") ?? event.event_type,
+      port: payloadNumber(payload, "port"),
+      protocol: payloadString(payload, "protocol"),
+      direction: payloadString(payload, "direction"),
+      decision: payloadString(payload, "decision"),
+      policy: payloadString(payload, "policy"),
+      result: payloadString(payload, "result"),
+      statusCode: payloadNumber(payload, "status_code"),
+      initiator: payloadString(payload, "initiator"),
+      tunnelId: payloadString(payload, "tunnel_id"),
+      reason: payloadString(payload, "reason"),
+      at: event.timestamp,
+    });
+  }
+  return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/**
+ * Доступность наблюдения (§6.5, §6.6): адаптер либо видит активность (пусть
+ * частично), либо не видит вовсе — «нет данных» и «наблюдение недоступно»
+ * показываются по-разному.
+ */
+export type ObservationCoverage = "full" | "partial" | "none";
+
+export interface AdapterObservability {
+  files: boolean;
+  processes: boolean;
+  network: ObservationCoverage;
+}
+
+/** Охват наблюдения адаптером (§6.4/§6.5): только фактические границы. */
+export function adapterObservability(adapter: string | undefined): AdapterObservability {
+  switch ((adapter ?? "").toLowerCase()) {
+    case "ssh":
+      // SSH-адаптер видит свои exec/файлы, туннели и сессии; произвольные
+      // соединения команд не видит (§6.5 — не заявляем полный охват).
+      return { files: true, processes: true, network: "partial" };
+    case "desktop_connector":
+      // Мост узла видит операции local_*: файлы/процессы и http-инструменты.
+      return { files: true, processes: true, network: "partial" };
+    case "native":
+      // Sandbox runtime: файлы/процессы своей границы; сеть — egress-прокси.
+      return { files: true, processes: true, network: "partial" };
+    case "windows":
+      return { files: true, processes: true, network: "none" };
+    default:
+      // Неизвестная среда — охват не заявляется (§6.6).
+      return { files: false, processes: false, network: "none" };
+  }
+}
+
+/** Состояние секции Network: данные / честное «нет данных» / «недоступно». */
+export type SectionState = "data" | "nodata" | "unavailable";
+
+export function sectionState(rows: number, coverage: ObservationCoverage): SectionState {
+  if (rows > 0) return "data";
+  return coverage === "none" ? "unavailable" : "nodata";
+}

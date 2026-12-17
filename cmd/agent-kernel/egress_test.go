@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -108,3 +110,61 @@ func TestAssignEgressPortNoCollision(t *testing.T) {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// ---------------------------------------------------------------------------
+// Наблюдение сетевой активности прокси (docs/uee-execution-control-fixes.md §6.5)
+// ---------------------------------------------------------------------------
+
+func TestGenerateEgressConfigObservabilityFormat(t *testing.T) {
+	conf, _ := generateEgressConfig([]workspace.Agent{
+		{ID: "agent-1", NetworkAccess: boolPtr(true)},
+	})
+	require.Contains(t, conf, "logformat temporality", "access log должен нести localport (§6.5)")
+	require.Contains(t, conf, "access_log /var/log/squid/access.log temporality")
+}
+
+func TestParseEgressAccessLine(t *testing.T) {
+	ports := EgressPorts{"agent-1": 31305, "default": 3128}
+
+	fact, eventType, ok := parseEgressAccessLine(
+		"1766000000.123    42 172.18.0.5 31305 TCP_TUNNEL/200   5432 CONNECT db.internal:5432 HIER_DIRECT/10.0.0.9", ports)
+	require.True(t, ok)
+	require.Equal(t, execstream.TypeNetworkConnectionObserved, eventType)
+	require.Equal(t, "db.internal", fact.Host)
+	require.Equal(t, 5432, fact.Port)
+	require.Equal(t, "tcp", fact.Protocol)
+	require.Equal(t, "agent-1", fact.Initiator, "инициатор — агент по локальному порту (§6.5)")
+	require.Equal(t, "10.0.0.9", fact.IP)
+	require.Equal(t, 200, fact.Status)
+	require.Equal(t, "connected", fact.Result)
+
+	denied, eventType, ok := parseEgressAccessLine(
+		"1766000000.200     1 172.18.0.5 31305 TCP_DENIED/403     0 GET http://169.254.169.254/latest/meta-data HIER_NONE/-", ports)
+	require.True(t, ok)
+	require.Equal(t, execstream.TypeNetworkDenied, eventType)
+	require.Equal(t, "169.254.169.254", denied.Host)
+	require.Equal(t, 80, denied.Port)
+	require.Equal(t, "http", denied.Protocol)
+	require.Equal(t, "denied", denied.Result)
+	require.Equal(t, "denied", denied.Decision)
+	require.Equal(t, "egress.squid_policy", denied.Policy)
+
+	failed, eventType, ok := parseEgressAccessLine(
+		"1766000000.300     2 172.18.0.5 31305 TCP_MISS/503     0 GET http://api.example.com/v1 HIER_DIRECT/93.184.216.34", ports)
+	require.True(t, ok)
+	require.Equal(t, execstream.TypeNetworkFailed, eventType)
+	require.Equal(t, "failed", failed.Result)
+
+	// Path URL не сохраняется (§6.5): только host/порт/протокол.
+	require.NotContains(t, fmt.Sprint(failed), "/v1")
+
+	// Неизвестный порт — инициатор не выдумывается (§6.6).
+	unknown, _, ok := parseEgressAccessLine(
+		"1766000000.400     1 172.18.0.5 3128 TCP_TUNNEL/200  10 CONNECT x.example:443 HIER_DIRECT/10.0.0.1", ports)
+	require.True(t, ok)
+	require.Empty(t, unknown.Initiator)
+
+	// Короткая строка — не событие.
+	_, _, ok = parseEgressAccessLine("1766000000.500 1 172.18.0.5", ports)
+	require.False(t, ok)
+}

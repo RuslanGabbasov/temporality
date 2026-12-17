@@ -122,6 +122,42 @@ export interface FocusMapData {
   targets: FocusTarget[];
 }
 
+// ── Provenance (docs/uee-execution-control-fixes.md §6.6) ─────────────
+
+/** Происхождение информации события: кто наблюдал и насколько подтверждено. */
+export interface EventProvenance {
+  /** dispatcher | adapter | desktop_connector | runtime | agent | model | external | unknown. */
+  source: string;
+  /** confirmed | reported | inferred | unknown. */
+  confidence: string;
+}
+
+/**
+ * Provenance события (§6.6) из данных журнала: событие обязано честно называть
+ * наблюдателя (observation_method) и степень подтверждения
+ * (observation_confidence). Отсутствие слоя наблюдения — «неизвестно», а не
+ * молчаливое «подтверждено».
+ */
+export function eventProvenance(event: Pick<ActivityEvent, "data">): EventProvenance {
+  const data = event.data ?? {};
+  const source = typeof data.observation_method === "string" ? data.observation_method : "unknown";
+  const confidence = typeof data.observation_confidence === "string" ? data.observation_confidence : "unknown";
+  return { source, confidence };
+}
+
+/** Ресурсы Focus Map по типам (§7.2 фильтры): файлы, процессы, хосты и пр. */
+export function focusTargetKinds(map: FocusMapData): string[] {
+  const kinds = new Set<string>();
+  for (const entry of map.targets) kinds.add(entry.target.type);
+  return [...kinds].sort();
+}
+
+/** Фильтр Focus Map по типу ресурса; "all" — все ресурсы (§7.2). */
+export function filterFocusTargets(map: FocusMapData, kind: string): FocusTarget[] {
+  if (kind === "all") return map.targets;
+  return map.targets.filter((entry) => entry.target.type === kind);
+}
+
 /** Проблема исполнения с доказательством (§8.4). */
 export interface HealthIssue {
   event_id: string;

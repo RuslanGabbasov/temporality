@@ -503,6 +503,34 @@ func (a *SSHAdapter) ListFiles(ctx context.Context, policy PolicyView, targetPat
 	return out, nil
 }
 
+// StatFile — метаданные файла без чтения содержимого (FileStater, §6.2):
+// размер и существование для событий file.*. Проверка политики — та же, что
+// у чтения: метаданные файла не менее чувствительны, чем его содержимое.
+func (a *SSHAdapter) StatFile(ctx context.Context, policy PolicyView, targetPath string) (FileInfo, error) {
+	if err := CheckOperation(policy, OperationFilesRead, targetPath); err != nil {
+		return FileInfo{}, err
+	}
+	remote, err := normalizePath(targetPath)
+	if err != nil {
+		return FileInfo{}, &PolicyError{Operation: OperationFilesRead, Path: targetPath, Reason: err.Error()}
+	}
+	if err := ctx.Err(); err != nil {
+		return FileInfo{}, err
+	}
+	client, err := a.sftp()
+	if err != nil {
+		return FileInfo{}, err
+	}
+	entry, err := client.Stat(remote)
+	if err != nil {
+		return FileInfo{}, fmt.Errorf("execadapter: ssh stat %s: %w", remote, err)
+	}
+	return FileInfo{
+		Name: entry.Name(), Size: entry.Size(),
+		IsDir: entry.IsDir(), ModTime: entry.ModTime(),
+	}, nil
+}
+
 // TerminateProcess отправляет `kill` (SIGTERM) процессу на удалённой стороне.
 // Честно (§8.3): без shell и серверных ограничений нет гарантии, что процесс
 // и его потомки действительно остановлены.

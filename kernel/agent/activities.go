@@ -27,6 +27,7 @@ import (
 	"github.com/temporality-project/temporality/kernel/mcpclient"
 	"github.com/temporality-project/temporality/kernel/sandbox"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/skills"
 	"github.com/temporality-project/temporality/workspace"
 	"go.temporal.io/sdk/activity"
@@ -1788,10 +1789,31 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 		// database (§11.1 defers persistent storage). A nil registry keeps
 		// the classic wait-for-completion behavior.
 		sbReq.OnOutput = a.Console.Hook(request.Project, request.OperationID)
+		// Процессные события (§6.3): граница sandbox-исполнения; аргументы —
+		// с маскированием чувствительных значений; источник — runtime (§6.6:
+		// исполнитель подтверждает факт сам). Scope честен: адаптер видит только
+		// запущенные через него процессы (§6.4), не дерево ОС.
+		factCtx := a.factContext(request, "shell.exec")
+		processFact := sandboxProcessFact(command)
+		processStartedAt := time.Now().UTC()
+		a.emitFact(execstream.ProcessStarted(processStartedAt, factCtx, processFact))
 		result, err := a.Sandbox.Execute(ctx, sbReq)
 		if err != nil {
+			ended := processFact
+			ended.DurationMs = time.Since(processStartedAt).Milliseconds()
+			ended.Reason = execstream.RedactError(err)
+			ended.Result = execstream.StatusFailed
+			var timeoutErr *sandbox.CommandTimeoutError
+			switch {
+			case errors.As(err, &timeoutErr):
+				a.emitFact(execstream.ProcessTimeout(time.Now().UTC(), factCtx, ended))
+			case errors.Is(err, context.Canceled):
+				ended.Reason = "cancelled"
+				a.emitFact(execstream.ProcessTerminated(time.Now().UTC(), factCtx, ended))
+			default:
+				a.emitFact(execstream.ProcessFailed(time.Now().UTC(), factCtx, ended))
+			}
 			if background {
-				var timeoutErr *sandbox.CommandTimeoutError
 				if errors.As(err, &timeoutErr) {
 					// The budget ran out — a definitive outcome for this attempt,
 					// never retried into a re-run. The partial effect stays
@@ -1805,6 +1827,25 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 			a.Console.Done(request.Project, request.OperationID, result.ExitCode)
 		}
 		exitCode := result.ExitCode
+		// §6.3: терминальное событие процесса; §6.4: git-детекция по команде и
+		// записанному выводу (SHA/ветка/конфликты подтверждаются выводом).
+		ended := processFact
+		ended.ExitCode = &exitCode
+		ended.DurationMs = time.Since(processStartedAt).Milliseconds()
+		if exitCode == 0 {
+			ended.Result = execstream.StatusCompleted
+			a.emitFact(execstream.ProcessExited(time.Now().UTC(), factCtx, ended))
+		} else {
+			ended.Result = execstream.StatusFailed
+			ended.Reason = "command exited with a non-zero exit code"
+			a.emitFact(execstream.ProcessFailed(time.Now().UTC(), factCtx, ended))
+		}
+		if gitFact, ok := execstream.DetectGitCommand(strings.Join(command, " "), "/workspace"); ok {
+			gitFact = execstream.GitFactFromOutput(gitFact, result.Output, &exitCode)
+			for _, event := range execstream.GitEvents(time.Now().UTC(), factCtx, gitFact) {
+				a.emitFact(event)
+			}
+		}
 		if len(scanSecrets) > 0 {
 			a.guardScan(ctx, request, scanSecretValues(result.Output, scanSecrets), nil)
 		}
@@ -1834,6 +1875,13 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 		if !killed {
 			return ToolResult{Content: fmt.Sprintf("Operation %s: no live process found (already finished or unknown id). Check the completion notifications.", opID)}, nil
 		}
+		// Факт остановки (§6.3): процесс принудительно завершён; связь — с
+		// оперицей фонового процесса, а не с вызовом kill.
+		termCtx := a.factContext(request, "process.terminate")
+		termCtx.OperationID = opID
+		a.emitFact(execstream.ProcessTerminated(time.Now().UTC(), termCtx, execstream.ProcessFact{
+			Reason: "terminated by kill_operation", Result: execstream.StatusCancelled,
+		}))
 		return ToolResult{Content: fmt.Sprintf("Termination signalled to operation %s. Its completion notification will report the final state.", opID)}, nil
 	case "read_file":
 		return a.handleReadFile(request)
@@ -1842,7 +1890,7 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 	case "edit_file":
 		return a.handleEditFile(request)
 	case "web_fetch":
-		return a.handleWebFetch(ctx, request)
+		return a.handleWebFetchWithFacts(ctx, request)
 	case "web_search":
 		return a.handleWebSearch(ctx, request)
 	case "view_image":
@@ -3856,4 +3904,98 @@ func (a *Activities) plantHoneypots(projectDir string) {
 		fmt.Fprintf(&b, "%s=%s\n", c.Name, c.Value)
 	}
 	_ = os.WriteFile(path, []byte(b.String()), 0o600)
+}
+
+// ---------------------------------------------------------------------------
+// Сетевые факты http-инструментов (docs/uee-execution-control-fixes.md §6.5)
+// ---------------------------------------------------------------------------
+
+// handleWebFetchWithFacts — web_fetch плюс сетевые события (§6.5): попытка,
+// установленное соединение, отказ политики и транспортная ошибка. Содержимое
+// ответа в события не попадает (§6.5); попадание в кэш не является сетевой
+// активностью и событий не создаёт (§6.6: факт рисуется только по факту).
+func (a *Activities) handleWebFetchWithFacts(ctx context.Context, request ToolRequest) (ToolResult, error) {
+	factCtx := a.factContext(request, "http.request")
+	fact, ok := webFetchNetworkFact(request)
+	if !ok {
+		return a.handleWebFetch(ctx, request)
+	}
+	rawURL, _ := request.Arguments["url"].(string)
+	if _, cached := webCacheLookup(rawURL); cached {
+		return a.handleWebFetch(ctx, request)
+	}
+	requested := fact
+	requested.Result = "requested"
+	a.emitFact(execstream.NetworkRequested(time.Now().UTC(), factCtx, requested))
+	result, err := a.handleWebFetch(ctx, request)
+	switch webFetchOutcome(err) {
+	case "connected":
+		connected := fact
+		connected.Result = "connected"
+		connected.Decision = "allowed"
+		a.emitFact(execstream.NetworkConnected(time.Now().UTC(), factCtx, connected))
+	case "denied":
+		denied := fact
+		denied.Result = "denied"
+		denied.Decision = "denied"
+		denied.Policy = "agent.network_access"
+		denied.Reason = "network access is disabled for this agent"
+		a.emitFact(execstream.NetworkDenied(time.Now().UTC(), factCtx, denied))
+	case "failed":
+		failed := fact
+		failed.Result = "failed"
+		failed.Reason = "web_fetch request failed"
+		a.emitFact(execstream.NetworkFailed(time.Now().UTC(), factCtx, failed))
+	}
+	return result, err
+}
+
+// webFetchNetworkFact — адресация запроса (§6.5): направление, hostname, порт
+// и протокол из URL; путь и содержимое не сохраняются.
+func webFetchNetworkFact(request ToolRequest) (execstream.NetworkFact, bool) {
+	rawURL, _ := request.Arguments["url"].(string)
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return execstream.NetworkFact{}, false
+	}
+	fact := execstream.NetworkFact{
+		Direction: execstream.DirectionOutbound,
+		Host:      parsed.Hostname(),
+		Protocol:  parsed.Scheme,
+		Initiator: request.AgentID,
+	}
+	switch {
+	case parsed.Port() != "":
+		fact.Port, _ = strconv.Atoi(parsed.Port())
+	case parsed.Scheme == "https":
+		fact.Port = 443
+	default:
+		fact.Port = 80
+	}
+	return fact, true
+}
+
+// webFetchOutcome — исход запроса для сетевых фактов (§6.5): HTTP-ответ (даже
+// с ошибочным статусом) — соединение было; отказ network_access — решение
+// политики; транспортная ошибка — failed; неверные аргументы без сетевого
+// факта.
+func webFetchOutcome(err error) string {
+	if err == nil {
+		return "connected"
+	}
+	var appErr *temporal.ApplicationError
+	if !errors.As(err, &appErr) {
+		return "failed"
+	}
+	switch appErr.Type() {
+	case "NetworkDisabled":
+		return "denied"
+	case "InvalidToolArguments":
+		return ""
+	case "HTTPStatus", "TooLarge", "UnsupportedContent":
+		// Ответ получен — соединение состоялось.
+		return "connected"
+	default:
+		return "failed"
+	}
 }

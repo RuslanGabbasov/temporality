@@ -43,13 +43,10 @@ import { requestDialogJump } from "../agents/navigation";
 import {
   ChatIcon,
   EmergencyIcon,
-  FileIcon,
   InterventionIcon,
   KeyIcon,
-  NetworkIcon,
   PauseIcon,
   PlayIcon,
-  ProcessIcon,
   RefreshIcon,
   ShieldIcon,
   StopIcon,
@@ -58,16 +55,17 @@ import {
 import { ATTENTION_KEYS, STATUS_KEYS, attentionLevel, attentionTone, formatDuration, runDurationMs, shortId } from "../controlRoom/model";
 import { useEcpAction } from "../controlRoom/useEcpAction";
 import { requestTargetMonitor } from "../execution/navigation";
-import { listMandates } from "../execution/targetsApi";
+import { listMandates, listTargets } from "../execution/targetsApi";
 import { limitsSummary } from "../execution/targetsModel";
 import { RunAlertsPanel } from "../alerts/RunAlertsPanel";
 import { RunAnalyticsView } from "../analytics/RunAnalyticsView";
 
 import { InterventionPanel } from "./InterventionPanel";
 import { TerminalOutput } from "./TerminalOutput";
+import { NetworkSection, ProcessesSection, ChangesSection } from "./ChangesView";
 import {
+  adapterObservability,
   eventSummary,
-  eventsOfFamilies,
   filterEvents,
   relatedMandateIds,
   selectCurrentOperation,
@@ -167,15 +165,17 @@ export function LiveExecutionView({ runId, focusInstruction = false, onBack }: L
         ),
         listInterventions({ run_id: runId }).catch(() => [] as EcpIntervention[]),
         listMandates().catch(() => [] as DesktopMandate[]),
+        listTargets().catch(() => []),
         getDesktopClient()
           .invoke<AgentRunDetail | null>("get_agent_run", { runId, run_id: runId })
           .catch(() => null),
-      ]).then(([room, operations, eventsPage, interventions, mandates, runDetail]) => ({
+      ]).then(([room, operations, eventsPage, interventions, mandates, targets, runDetail]) => ({
         room,
         operations,
         eventsPage,
         interventions,
         mandates,
+        targets,
         runDetail,
       })),
     [runId, version],
@@ -188,6 +188,16 @@ export function LiveExecutionView({ runId, focusInstruction = false, onBack }: L
   const interventions: EcpIntervention[] = data?.interventions ?? [];
   const mandates: DesktopMandate[] = data?.mandates ?? [];
   const runDetail: AgentRunDetail | null = data?.runDetail ?? null;
+
+  // Охват наблюдения среды (§6.5/§6.6): секции Processes/Network честно
+  // различают «нет данных» и «наблюдение недоступно».
+  const targetAdapter = useMemo(() => {
+    const targetId = run?.correlation?.target_id ?? "";
+    const target = (data?.targets ?? []).find((row) => row.id === targetId);
+    if (target !== undefined) return target.adapter;
+    return run === null ? "" : "native";
+  }, [data?.targets, run]);
+  const observability = adapterObservability(targetAdapter);
 
   const current = useMemo(() => selectCurrentOperation(report), [report]);
   const activeOperationId = selectedOperation ?? current?.operation_id ?? "";
@@ -322,9 +332,6 @@ export function LiveExecutionView({ runId, focusInstruction = false, onBack }: L
     [action, reload, t],
   );
 
-  const changes = eventsOfFamilies(events, ["file", "git"]);
-  const processes = eventsOfFamilies(events, ["process"]);
-  const network = eventsOfFamilies(events, ["network"]);
   const timeline = filterEvents(events, family);
 
   const renderEventList = (rows: EcpExecutionEvent[], withDetail: boolean) => (
@@ -615,37 +622,14 @@ export function LiveExecutionView({ runId, focusInstruction = false, onBack }: L
         )}
       </section>
 
-      {/* E. Changes (§10.2 E) */}
-      <section className="ecp-section">
-        <h3>
-          <FileIcon /> {t("ecp.live.changes")}
-        </h3>
-        {changes.length === 0 ? <p className="ecp-section__empty">{t("ecp.live.noSectionData")}</p> : renderEventList(changes, false)}
-      </section>
+      {/* E. Changes (§5.4, §6.2): группировка, фильтры, авторство и diff. */}
+      <ChangesSection events={events} />
 
-      {/* F. Processes (§10.2 F) */}
-      <section className="ecp-section">
-        <h3>
-          <ProcessIcon /> {t("ecp.live.processes")}
-        </h3>
-        {processes.length === 0 ? (
-          <p className="ecp-section__empty">{t("ecp.live.noSectionData")}</p>
-        ) : (
-          renderEventList(processes, false)
-        )}
-      </section>
+      {/* F. Processes (§6.3): факты процессов; охват — свои процессы (§6.4). */}
+      <ProcessesSection events={events} coverage={observability.processes ? "partial" : "none"} />
 
-      {/* G. Network (§10.2 G) */}
-      <section className="ecp-section">
-        <h3>
-          <NetworkIcon /> {t("ecp.live.network")}
-        </h3>
-        {network.length === 0 ? (
-          <p className="ecp-section__empty">{t("ecp.live.noSectionData")}</p>
-        ) : (
-          renderEventList(network, false)
-        )}
-      </section>
+      {/* G. Network (§6.5): факты сети + availability-плашка (§6.6). */}
+      <NetworkSection events={events} coverage={observability.network} />
 
       {/* H. Mandate (§10.2 H) */}
       <section className="ecp-section">

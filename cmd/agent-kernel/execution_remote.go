@@ -323,6 +323,9 @@ type executionTunnel struct {
 	RemotePort int
 	Purpose    string
 	OpenedAt   time.Time
+	// factCtx — корреляция для фактов network.* (§6.5): события туннеля
+	// несут ту же операцию/мандат, что открытие.
+	factCtx execstream.FactContext
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -346,15 +349,26 @@ func (t *executionTunnel) serve(ctx context.Context, dial func(context.Context) 
 // handleConn — одно локальное соединение: dial туннеля к удалённому сервису
 // и двунаправленное копирование. Ошибка dialа закрывает только это
 // соединение; сам туннель продолжает жить (§8.4: потеря связи не означает
-// завершённой операции).
+// завершённой операции). Каждое соединение — сетевой факт (§6.5).
 func (t *executionTunnel) handleConn(ctx context.Context, local net.Conn, dial func(context.Context) (net.Conn, error)) {
 	remote, err := dial(ctx)
 	if err != nil {
 		t.log.Warn("execution: port forward dial failed", "tunnel", t.ID,
 			"remote", net.JoinHostPort(t.RemoteHost, strconv.Itoa(t.RemotePort)), "error", err)
+		emitExecutionEvent(ctx, nil, execstream.NetworkFailed(time.Now().UTC(), t.factCtx, execstream.NetworkFact{
+			Direction: execstream.DirectionOutbound, Host: t.RemoteHost, Port: t.RemotePort,
+			Protocol: "tcp", Initiator: t.ID, Result: "failed",
+			RemoteAddr: net.JoinHostPort(t.RemoteHost, strconv.Itoa(t.RemotePort)),
+			Reason:     execstream.RedactError(err),
+		}))
 		local.Close()
 		return
 	}
+	emitExecutionEvent(ctx, nil, execstream.NetworkConnected(time.Now().UTC(), t.factCtx, execstream.NetworkFact{
+		Direction: execstream.DirectionOutbound, Host: t.RemoteHost, Port: t.RemotePort,
+		Protocol: "tcp", Initiator: t.ID, Decision: "allowed", Result: "connected",
+		LocalAddr: t.LocalAddr, RemoteAddr: net.JoinHostPort(t.RemoteHost, strconv.Itoa(t.RemotePort)),
+	}))
 	if !t.track(local) || !t.track(remote) {
 		local.Close()
 		remote.Close()
@@ -387,6 +401,7 @@ func (t *executionTunnel) untrack(conn net.Conn) {
 }
 
 // close — идемпотентное закрытие туннеля: слушатель и все net.Conn (§11.2).
+// Закрытие — сетевой факт network.forward_closed (§6.5), один на туннель.
 func (t *executionTunnel) close() {
 	t.mu.Lock()
 	if t.closed {
@@ -402,6 +417,13 @@ func (t *executionTunnel) close() {
 	t.conns = nil
 	cancel := t.cancel
 	t.mu.Unlock()
+	emitExecutionEvent(context.Background(), nil, execstream.NetworkTunnelClosed(time.Now().UTC(), t.factCtx, execstream.NetworkFact{
+		Direction: execstream.DirectionOutbound, Host: t.RemoteHost, Port: t.RemotePort,
+		Protocol: "tcp", Initiator: t.ID, Result: "closed",
+		TunnelID:  t.ID,
+		LocalAddr: t.LocalAddr, RemoteAddr: net.JoinHostPort(t.RemoteHost, strconv.Itoa(t.RemotePort)),
+		Purpose: t.Purpose,
+	}))
 	if cancel != nil {
 		cancel()
 	}
@@ -1690,6 +1712,7 @@ func (x *executionRemote) runOperation(ctx context.Context, call agent.RemoteToo
 	mandateID, err := x.authorizeTargetOperation(ctx, call, form, target, op)
 	if err != nil {
 		emitExecutionEvent(ctx, nil, execstream.OperationDenied(x.now(), opCtx, err.Error(), nil))
+		x.emitOperationDenialFacts(ctx, call, form, opCtx, err)
 		return "", err
 	}
 	if form.PTY {
@@ -1918,6 +1941,7 @@ func (x *executionRemote) runOnSSH(
 	// Адаптерная политика перепроверяется до любой операции (§4.5, §8.2).
 	if err := execadapter.CheckOperation(policy, op, executionOperationPath(call.ToolName, form)); err != nil {
 		denied(err.Error())
+		x.emitSSHFileDenied(ctx, opCtx, form, err)
 		return "", err
 	}
 	sess, err := x.openSSHSession(ctx, call, target, ws.ID, mandateID)
@@ -1929,7 +1953,8 @@ func (x *executionRemote) runOnSSH(
 	x.sessions.touch(executionSessionKey{targetID: target.ID, mandateID: mandateID}, x.now())
 	if call.ToolName == agent.ExecutionToolPortsForward {
 		emitExecutionEvent(ctx, nil, execstream.OperationStarted(x.now(), opCtx, nil))
-		out, err := x.openPortTunnel(ctx, call, form, sess, mandateID, policy)
+		out, err := x.openPortTunnel(ctx, call, form, sess, mandateID, policy,
+			execstream.FactContextOf(opCtx, execstream.SourceAdapter, executionFactComponent))
 		if err != nil {
 			failed(err.Error())
 			return "", err
@@ -1938,7 +1963,7 @@ func (x *executionRemote) runOnSSH(
 		return out + executionHandleLine(mandateID), nil
 	}
 	emitExecutionEvent(ctx, nil, execstream.OperationStarted(x.now(), opCtx, nil))
-	out, err := x.runSSHOperation(ctx, sess, call, form, policy)
+	out, err := x.runSSHOperation(ctx, sess, call, form, policy, opCtx)
 	if err != nil {
 		failed(err.Error())
 		return "", err
@@ -1953,6 +1978,7 @@ func (x *executionRemote) runSSHOperation(
 	call agent.RemoteToolCall,
 	form agent.ExecutionCall,
 	policy execadapter.PolicyView,
+	opCtx execstream.OperationContext,
 ) (string, error) {
 	adapter := sess.Adapter
 	switch call.ToolName {
@@ -1978,15 +2004,35 @@ func (x *executionRemote) runSSHOperation(
 		// (раздельные stdout/stderr, лимит MaxOutputBytes в адаптере).
 		var res execadapter.ExecResult
 		var err error
+		// Процессное событие (§6.3): старт фиксируется на границе исполнения,
+		// аргументы — с маскированием чувствительных значений.
+		factCtx := execstream.FactContextOf(opCtx, execstream.SourceAdapter, executionFactComponent)
+		executable, maskedArgs, maskedCommand := execstream.MaskExecParts(form.Command)
+		processStartedAt := x.now()
+		emitExecutionEvent(ctx, nil, execstream.ProcessStarted(processStartedAt, factCtx, execstream.ProcessFact{
+			Executable: executable, Args: maskedArgs, Command: maskedCommand,
+			WorkingDir: form.Cwd, Result: execstream.StatusRunning,
+		}))
 		if streamExec, ok := adapter.(execadapter.StreamExecutor); ok {
 			res, err = streamExec.StreamExec(ctx, policy, req, x.execStreamSink(sess, call))
 		} else {
 			res, err = adapter.Exec(ctx, policy, req)
 		}
 		if err != nil {
+			emitExecutionEvent(ctx, nil, executionSSHProcessFailure(factCtx, processStartedAt, maskedCommand, form.Cwd, err))
 			return "", err
 		}
 		x.consoleDone(call, res.ExitCode)
+		emitExecutionEvent(ctx, nil, executionSSHProcessEnd(factCtx, processStartedAt, maskedCommand, form.Cwd, res.ExitCode))
+		// Git-события (§6.4): детекция git-команды на границе исполнения;
+		// вывод подтверждает SHA/ветку/конфликты (§6.6).
+		if gitFact, ok := execstream.DetectGitCommand(form.Command, form.Cwd); ok {
+			exitCode := res.ExitCode
+			gitFact = execstream.GitFactFromOutput(gitFact, res.Stdout+res.Stderr, &exitCode)
+			for _, event := range execstream.GitEvents(x.now(), factCtx, gitFact) {
+				emitExecutionEvent(ctx, nil, event)
+			}
+		}
 		out := executionExecResultText(res)
 		if form.PTY {
 			// Метаданные PTY (§4.3): размеры терминала и объединённый поток.
@@ -1997,17 +2043,26 @@ func (x *executionRemote) runSSHOperation(
 	case agent.ExecutionToolFilesRead:
 		data, err := adapter.ReadFile(ctx, policy, form.Path)
 		if err != nil {
+			x.emitSSHFileDenied(ctx, opCtx, form, err)
 			return "", err
 		}
+		// Факт чтения (§6.2): путь и размер, содержимое в событие не попадает.
+		size := int64(len(data))
+		emitExecutionEvent(ctx, nil, execstream.FileRead(x.now(),
+			execstream.FactContextOf(opCtx, execstream.SourceAdapter, executionFactComponent),
+			execstream.FileFact{Path: form.Path, Size: &size}))
 		const readLimit = 256 << 10
 		if len(data) > readLimit {
 			return string(data[:readLimit]) + "\n[file truncated]", nil
 		}
 		return string(data), nil
 	case agent.ExecutionToolFilesWrite:
+		before := sshFileBeforeState(ctx, adapter, policy, form.Path)
 		if err := adapter.WriteFile(ctx, policy, form.Path, []byte(form.Content)); err != nil {
+			x.emitSSHFileDenied(ctx, opCtx, form, err)
 			return "", err
 		}
+		emitSSHFileWriteFact(x.now(), opCtx, before, form.Path, []byte(form.Content))
 		return fmt.Sprintf("written %d bytes to %s", len(form.Content), form.Path), nil
 	case agent.ExecutionToolFilesList:
 		items, err := adapter.ListFiles(ctx, policy, form.Path)
@@ -2027,11 +2082,17 @@ func (x *executionRemote) runSSHOperation(
 		if err := adapter.TerminateProcess(ctx, policy, form.PID); err != nil {
 			return "", err
 		}
+		// Факт остановки (§6.3): PID известен из формы.
+		emitExecutionEvent(ctx, nil, execstream.ProcessTerminated(x.now(),
+			execstream.FactContextOf(opCtx, execstream.SourceAdapter, executionFactComponent),
+			execstream.ProcessFact{PID: form.PID, Reason: "terminated by operation"}))
 		return fmt.Sprintf("terminated pid %d", form.PID), nil
 	case agent.ExecutionToolArtifactsTransfer:
+		before := sshFileBeforeState(ctx, adapter, policy, form.Path)
 		if err := adapter.TransferArtifact(ctx, policy, bytes.NewReader([]byte(form.Content)), form.Path); err != nil {
 			return "", err
 		}
+		emitSSHFileWriteFact(x.now(), opCtx, before, form.Path, []byte(form.Content))
 		return fmt.Sprintf("transferred %d bytes to %s", len(form.Content), form.Path), nil
 	default:
 		return "", fmt.Errorf("tool %s is not supported by the ssh adapter", call.ToolName)
@@ -2077,23 +2138,50 @@ func (x *executionRemote) openPortTunnel(
 	sess *executionSession,
 	mandateID string,
 	policy execadapter.PolicyView,
+	factCtx execstream.FactContext,
 ) (string, error) {
+	requestedAt := x.now()
+	networkAttempt := func(result string) execstream.NetworkFact {
+		return execstream.NetworkFact{
+			Direction: execstream.DirectionOutbound,
+			Host:      form.RemoteHost, Port: form.RemotePort, Protocol: "tcp",
+			Initiator: call.AgentID, Result: result,
+			LocalAddr:  fmt.Sprintf("127.0.0.1:%d", form.LocalPort),
+			RemoteAddr: net.JoinHostPort(form.RemoteHost, strconv.Itoa(form.RemotePort)),
+			Purpose:    form.Purpose,
+		}
+	}
+	// Сетевой факт попытки (§6.5): запрос ≠ соединение.
+	emitExecutionEvent(ctx, nil, execstream.NetworkRequested(requestedAt, factCtx, networkAttempt("requested")))
 	forwarder, ok := sess.Adapter.(execadapter.PortForwarder)
 	if !ok {
 		// §20.14: ограничение адаптера честно названо, а не прикрыто
 		// фиктивной универсальностью.
-		return "", errors.New("port forwarding is not supported by this target's adapter (forward_port capability, §4.6)")
+		err := errors.New("port forwarding is not supported by this target's adapter (forward_port capability, §4.6)")
+		return "", err
 	}
 	switch policy.NetworkAccess {
 	case execadapter.NetworkAccessRestricted, execadapter.NetworkAccessFull:
 	default:
-		return "", fmt.Errorf(
+		reason := fmt.Sprintf(
 			"port forwarding denied: the mandate grants no network access (network_access=%q, §11.3); request network_access=restricted or full with execution.mandate.request",
 			policy.NetworkAccess)
+		// Решение политики (§6.5) — отдельный факт от соединения.
+		denied := networkAttempt("denied")
+		denied.Decision = "denied"
+		denied.Policy = "mandate.network_access"
+		denied.Reason = reason
+		emitExecutionEvent(ctx, nil, execstream.NetworkDenied(x.now(), factCtx, denied))
+		return "", errors.New(reason)
 	}
 	// Egress-политика (§11.3) — до открытия слушателя (§11.2): allowlist
 	// хостов/портов и denied_hosts исполняются fail-closed.
 	if err := execadapter.CheckNetworkEgress(policy, execadapter.OperationPortsForward, form.RemoteHost, form.RemotePort); err != nil {
+		denied := networkAttempt("denied")
+		denied.Decision = "denied"
+		denied.Policy = "mandate.network_policy"
+		denied.Reason = execstream.RedactError(err)
+		emitExecutionEvent(ctx, nil, execstream.NetworkDenied(x.now(), factCtx, denied))
 		return "", fmt.Errorf("port forwarding denied: %w (§11.3)", err)
 	}
 	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(form.LocalPort)))
@@ -2110,6 +2198,7 @@ func (x *executionRemote) openPortTunnel(
 		RemotePort: form.RemotePort,
 		Purpose:    form.Purpose,
 		OpenedAt:   x.now(),
+		factCtx:    factCtx,
 		listener:   listener,
 		conns:      map[net.Conn]struct{}{},
 		cancel:     cancel,
@@ -2126,6 +2215,14 @@ func (x *executionRemote) openPortTunnel(
 		tunnel.close()
 		return "", err
 	}
+	// Туннель открыт (§6.5 network.tunnel.created): привязка и адреса — в
+	// payload, содержимое трафика не записывается.
+	created := networkAttempt("connected")
+	created.Decision = "allowed"
+	created.Policy = "mandate.network_policy"
+	created.TunnelID = tunnel.ID
+	created.LocalAddr = tunnel.LocalAddr
+	emitExecutionEvent(ctx, nil, execstream.NetworkTunnelCreated(x.now(), factCtx, created))
 	x.audit(ctx, call.UserID, "execution.port.forwarded", "mandate", mandateID, map[string]any{
 		"target_id": sess.TargetID, "remote_host": form.RemoteHost,
 		"remote_port": form.RemotePort, "local_port": localPort, "purpose": form.Purpose,
@@ -2160,6 +2257,134 @@ func executionHandleLine(mandateID string) string {
 		return ""
 	}
 	return "\n[target_handle: " + mandateID + "]"
+}
+
+// ---------------------------------------------------------------------------
+// Фактические события среды (docs/uee-execution-control-fixes.md §6)
+// ---------------------------------------------------------------------------
+
+// executionFactComponent — компонент-источник фактов шлюза (§6.1): события
+// зафиксированы адаптером подключения на границе исполнения.
+const executionFactComponent = "ssh_adapter"
+
+// executionSSHProcessEnd — терминальное процессное событие завершившейся
+// команды (§6.3): exit code 0 — exited, иначе — failed.
+func executionSSHProcessEnd(ctx execstream.FactContext, startedAt time.Time, command, cwd string, exitCode int) execstream.ExecutionEvent {
+	fact := execstream.ProcessFact{
+		Command: command, WorkingDir: cwd, ExitCode: &exitCode,
+		DurationMs: time.Since(startedAt).Milliseconds(),
+	}
+	if exitCode == 0 {
+		fact.Result = execstream.StatusCompleted
+		return execstream.ProcessExited(time.Now().UTC(), ctx, fact)
+	}
+	fact.Result = execstream.StatusFailed
+	fact.Reason = "command exited with a non-zero exit code"
+	return execstream.ProcessFailed(time.Now().UTC(), ctx, fact)
+}
+
+// executionSSHProcessFailure — процессное событие неудавшегося запуска (§6.3):
+// таймаут — process.timeout, иное — process.failed; причина без секретов.
+func executionSSHProcessFailure(ctx execstream.FactContext, startedAt time.Time, command, cwd string, err error) execstream.ExecutionEvent {
+	at := time.Now().UTC()
+	fact := execstream.ProcessFact{
+		Command: command, WorkingDir: cwd,
+		DurationMs: time.Since(startedAt).Milliseconds(),
+		Reason:     execstream.RedactError(err),
+		Result:     execstream.StatusFailed,
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return execstream.ProcessTimeout(at, ctx, fact)
+	}
+	return execstream.ProcessFailed(at, ctx, fact)
+}
+
+// emitOperationDenialFacts — факты отказов политики (§6.2, §6.5): отказ
+// файловой/сетевой операции фиксируется как факт среды, а не только как
+// решение operation.denied. Масштаб — только операции с адресной стороной.
+func (x *executionRemote) emitOperationDenialFacts(
+	ctx context.Context,
+	call agent.RemoteToolCall,
+	form agent.ExecutionCall,
+	opCtx execstream.OperationContext,
+	err error,
+) {
+	factCtx := execstream.FactContextOf(opCtx, execstream.SourceDispatcher, "execution_dispatcher")
+	switch call.ToolName {
+	case agent.ExecutionToolFilesRead, agent.ExecutionToolFilesWrite, agent.ExecutionToolArtifactsTransfer:
+		if form.Path == "" {
+			return
+		}
+		emitExecutionEvent(ctx, nil, execstream.FileAccessDenied(x.now(), factCtx,
+			execstream.FileFact{Path: form.Path, Reason: execstream.RedactError(err), Status: execstream.StatusFailed}))
+	case agent.ExecutionToolPortsForward:
+		emitExecutionEvent(ctx, nil, execstream.NetworkDenied(x.now(), factCtx, execstream.NetworkFact{
+			Direction: execstream.DirectionOutbound,
+			Host:      form.RemoteHost, Port: form.RemotePort, Protocol: "tcp",
+			Initiator: call.AgentID,
+			Decision:  "denied", Policy: "mandate.network_access",
+			Result: "denied", Reason: execstream.RedactError(err),
+		}))
+	}
+}
+
+// emitSSHFileDenied — факт file.access_denied (§6.2): фиксируется только
+// отказ политики (ErrDenied), а не любая ошибка файловой операции.
+func (x *executionRemote) emitSSHFileDenied(ctx context.Context, opCtx execstream.OperationContext, form agent.ExecutionCall, err error) {
+	if err == nil || !errors.Is(err, execadapter.ErrDenied) {
+		return
+	}
+	path := form.Path
+	if path == "" {
+		return
+	}
+	emitExecutionEvent(ctx, nil, execstream.FileAccessDenied(x.now(),
+		execstream.FactContextOf(opCtx, execstream.SourceAdapter, executionFactComponent),
+		execstream.FileFact{Path: path, Reason: execstream.RedactError(err), Status: execstream.StatusFailed}))
+}
+
+// sshFileBefore — состояние файла до записи (§6.2): существование/размер и,
+// для небольших файлов, хеш до. Снимок берётся ДО записи; отсутствие
+// FileStater или ошибки не выдумываются — поля остаются пустыми.
+type sshFileBefore struct {
+	exists     bool
+	size       int64
+	hashBefore string
+}
+
+func sshFileBeforeState(ctx context.Context, adapter execadapter.Adapter, policy execadapter.PolicyView, path string) sshFileBefore {
+	stater, ok := adapter.(execadapter.FileStater)
+	if !ok {
+		return sshFileBefore{}
+	}
+	before, err := stater.StatFile(ctx, policy, path)
+	if err != nil {
+		return sshFileBefore{}
+	}
+	state := sshFileBefore{exists: true, size: before.Size}
+	const hashLimit = 256 << 10
+	if before.Size <= hashLimit {
+		if data, err := adapter.ReadFile(ctx, policy, path); err == nil {
+			state.hashBefore = execstream.HashContent(data)
+		}
+	}
+	return state
+}
+
+// emitSSHFileWriteFact — файловое событие записи/передачи (§6.2): создание
+// или изменение различаются по метаданным до записи; содержимое в событие не
+// попадает — только размеры и хеши.
+func emitSSHFileWriteFact(at time.Time, opCtx execstream.OperationContext, before sshFileBefore, path string, content []byte) {
+	factCtx := execstream.FactContextOf(opCtx, execstream.SourceAdapter, executionFactComponent)
+	size := int64(len(content))
+	fact := execstream.FileFact{Path: path, Size: &size, HashAfter: execstream.HashContent(content), Status: execstream.StatusCompleted}
+	if !before.exists {
+		emitExecutionEvent(context.Background(), nil, execstream.FileCreated(at, factCtx, fact))
+		return
+	}
+	fact.SizeBefore = &before.size
+	fact.HashBefore = before.hashBefore
+	emitExecutionEvent(context.Background(), nil, execstream.FileModified(at, factCtx, fact))
 }
 
 // openSSHSession — сессия по (target, mandate): Connect при первом вызове,
@@ -2211,14 +2436,35 @@ func (x *executionRemote) openSSHSession(
 		return nil, err
 	}
 	adapter := x.newAdapter(x.sshConfig(ws, settings))
+	// SSH-соединение — наблюдаемая сетевая операция адаптера (§6.5):
+	// адрес/порт из настроек, содержимое трафика не записывается.
+	netCtx := execstream.FactContext{
+		OperationID: call.OperationID, Operation: "session.open",
+		RunID: call.RunID, TargetID: target.ID, WorkspaceID: workspaceID, MandateID: mandateID,
+		Source: execstream.SourceAdapter, Component: executionFactComponent,
+		Adapter: execstream.AdapterSSH,
+		Actor:   execstream.Actor{Type: "system", ID: "session_manager"}, User: call.UserID,
+	}
+	netFact := execstream.NetworkFact{
+		Direction: execstream.DirectionOutbound, Host: settings.Host, Port: settings.Port,
+		Protocol: "ssh", Initiator: sessCtx.SessionID,
+	}
 	if err := adapter.Connect(ctx); err != nil {
 		// Ошибка подключения не должна нести секреты (§9.1): адаптер их уже
 		// обнуляет, здесь — только транспортная причина.
 		_ = adapter.Disconnect(ctx)
+		failed := netFact
+		failed.Result = "failed"
+		failed.Reason = execstream.RedactError(err)
+		emitExecutionEvent(ctx, nil, execstream.NetworkFailed(x.now(), netCtx, failed))
 		emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionFailed, x.now(), sessCtx,
 			map[string]any{"reason": "connect_failed", "error": err.Error()}))
 		return nil, fmt.Errorf("execution session open failed: %w", err)
 	}
+	connected := netFact
+	connected.Result = "connected"
+	connected.Decision = "allowed"
+	emitExecutionEvent(ctx, nil, execstream.NetworkConnected(x.now(), netCtx, connected))
 	sess, existing := x.sessions.open(key, ws.ID, adapter, x.now())
 	if existing != nil {
 		_ = adapter.Disconnect(ctx)

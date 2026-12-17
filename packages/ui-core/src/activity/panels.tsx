@@ -8,6 +8,8 @@
 import { useState } from "react";
 import {
   activityStatusLabel,
+  filterFocusTargets,
+  focusTargetKinds,
   type ExecutionHealth,
   type FocusMapData,
   type FocusOperation,
@@ -24,6 +26,10 @@ export interface FocusMapLabels {
   showAll: string;
   /** «Перейти к событию» (§7.2). */
   openEvent: string;
+  /** Фильтры по типам ресурсов (§7.2): «все» + подписи типов. */
+  filterAll: string;
+  /** Подписи известных типов ресурсов (file/process/service/...); неизвестный показывается как есть. */
+  kinds: Record<string, string>;
 }
 
 export interface ExecutionHealthLabels {
@@ -68,7 +74,8 @@ function formatMs(ms: number, locale: string): string {
 }
 
 /** Focus Map (§9.6): компактно — последние объекты внимания, в раскрытии —
- *  полный список ресурсов с историей операций и переходами к событиям. */
+ *  полный список ресурсов с историей операций и переходами к событиям.
+ *  Фильтры по типам ресурсов (§7.2): файлы/процессы/хосты и другие. */
 export function FocusMapPanel({
   map,
   locale,
@@ -83,7 +90,10 @@ export function FocusMapPanel({
   compactLimit?: number;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const visible = expanded ? map.targets : map.targets.slice(0, compactLimit);
+  const [kind, setKind] = useState("all");
+  const kinds = focusTargetKinds(map);
+  const all = filterFocusTargets(map, kind);
+  const visible = expanded ? all : all.slice(0, compactLimit);
   return (
     <div className="activity-focus">
       <div className="activity-focus__title">{labels.title}</div>
@@ -91,12 +101,27 @@ export function FocusMapPanel({
         <div className="activity-focus__empty">{labels.empty}</div>
       ) : (
         <>
+          {kinds.length > 1 && (
+            <div className="activity-focus__filters">
+              {["all", ...kinds].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`activity-focus__filter${kind === value ? " activity-focus__filter--active" : ""}`}
+                  aria-pressed={kind === value}
+                  onClick={() => setKind(value)}
+                >
+                  {value === "all" ? labels.filterAll : (labels.kinds[value] ?? value)}
+                </button>
+              ))}
+            </div>
+          )}
           <ul className="activity-focus__list">
             {visible.map((entry) => (
               <FocusRow key={`${entry.target.type}:${entry.target.id}`} entry={entry} locale={locale} labels={labels} onOpenEvent={onOpenEvent} />
             ))}
           </ul>
-          {map.targets.length > compactLimit && (
+          {all.length > compactLimit && (
             <button type="button" className="activity-focus__more" onClick={() => setExpanded((value) => !value)}>
               {expanded ? labels.history : labels.showAll}
             </button>

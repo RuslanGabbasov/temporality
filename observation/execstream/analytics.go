@@ -411,6 +411,9 @@ type analyticsRun struct {
 	denials   []Finding
 	behaviors []Finding
 	facts     []Finding // file.changed по чувствительным путям
+	// networkEvents — подтверждённые сетевые факты (§6.5): с ними риски
+	// подтверждаются событиями, а не только аргументами операций (§6.6).
+	networkEvents []ExecutionEvent
 }
 
 func analyzeRun(events []ExecutionEvent) *analyticsRun {
@@ -437,6 +440,9 @@ func analyzeRun(events []ExecutionEvent) *analyticsRun {
 	for _, ev := range events {
 		if a.runID == "" {
 			a.runID = ev.Correlation.RunID
+		}
+		if IsFact(ev.EventType) && FamilyOf(ev.EventType) == FamilyNetwork {
+			a.networkEvents = append(a.networkEvents, ev)
 		}
 		switch {
 		case ev.EventType == TypeRunStarted && a.started == nil:
@@ -488,6 +494,19 @@ func analyzeRun(events []ExecutionEvent) *analyticsRun {
 					SuggestedAction: "Убедиться, что изменение санкционировано мандатом и не раскрывает секреты",
 				})
 			}
+		case ev.EventType == TypeFileCreated || ev.EventType == TypeFileModified || ev.EventType == TypeFileDeleted:
+			// Структурированные файловые факты (§6.2): подтверждённое изменение
+			// чувствительного пути.
+			if reason := analyticsSensitiveReason(stringValue(ev.Payload, "path")); reason != "" {
+				a.facts = append(a.facts, Finding{
+					Kind:            KindSensitivePath,
+					Basis:           BasisAnalyzerFinding,
+					Confidence:      analyticsConfidence([]ExecutionEvent{ev}),
+					EvidenceRefs:    []string{ev.EventID},
+					Description:     "Изменение файла затрагивает чувствительный путь (" + reason + "): " + stringValue(ev.Payload, "path"),
+					SuggestedAction: "Убедиться, что изменение санкционировано мандатом и не раскрывает секреты",
+				})
+			}
 		}
 	}
 
@@ -512,6 +531,22 @@ func analyzeRun(events []ExecutionEvent) *analyticsRun {
 // он вырезается из Payload в Correlation, поэтому читается оттуда.
 func analyticsOperationID(ev ExecutionEvent) string {
 	return firstNonEmptyAnalytics(ev.Correlation.OperationID, stringValue(ev.Payload, "operation_id"))
+}
+
+// analyticsNetworkAddr — адресная строка сетевого события (§6.5): host:port
+// без path и содержимого.
+func analyticsNetworkAddr(ev ExecutionEvent) string {
+	host := stringValue(ev.Payload, "host")
+	if host == "" {
+		host = stringValue(ev.Payload, "remote_addr")
+	}
+	if host == "" {
+		return "—"
+	}
+	if port, ok := analyticsInt(ev.Payload, "port"); ok && port > 0 {
+		return host + ":" + itoa(port)
+	}
+	return host
 }
 
 // isOperationEvent — событие семейства operation.* (§4.4).
@@ -1166,6 +1201,37 @@ func (a *analyticsRun) risks() []Finding {
 	out := []Finding{}
 	out = append(out, a.denials...)
 	out = append(out, a.mandates...)
+	// Подтверждённые сетевые факты (§6.5): решения политики и туннели —
+	// наблюдённые события, а не вывод из аргументов (§6.6).
+	confirmedNetworkOps := map[string]bool{}
+	confirmedTunnelOps := map[string]bool{}
+	for _, ev := range a.networkEvents {
+		op := analyticsOperationID(ev)
+		switch ev.EventType {
+		case TypeNetworkDenied:
+			out = append(out, Finding{
+				Kind:            KindNetworkOperation,
+				Basis:           BasisAnalyzerFinding,
+				Confidence:      FindingConfidenceConfirmed,
+				EvidenceRefs:    []string{ev.EventID},
+				Description:     "Сетевой доступ " + analyticsNetworkAddr(ev) + " отклонён политикой (" + firstNonEmptyAnalytics(stringValue(ev.Payload, "policy"), "network_policy") + ")",
+				SuggestedAction: "Проверить целевой адрес и ограничения network_policy мандата",
+			})
+			confirmedNetworkOps[op] = true
+		case TypeNetworkForwardCreated:
+			out = append(out, Finding{
+				Kind:            KindTunnelOperation,
+				Basis:           BasisAnalyzerFinding,
+				Confidence:      FindingConfidenceConfirmed,
+				EvidenceRefs:    []string{ev.EventID},
+				Description:     "Открыт туннель " + analyticsNetworkAddr(ev) + " (operation " + firstNonEmptyAnalytics(op, "—") + ")",
+				SuggestedAction: "Проверить необходимость туннеля и ограничения мандата на сетевые операции",
+			})
+			confirmedTunnelOps[op] = true
+		case TypeNetworkConnectionObserved, TypeNetworkFailed:
+			confirmedNetworkOps[op] = true
+		}
+	}
 	for _, chain := range a.chains {
 		summary := chain.summary()
 		if summary.Decision == DecisionDenied {
@@ -1179,22 +1245,22 @@ func (a *analyticsRun) risks() []Finding {
 			})
 		}
 		text := strings.Join([]string{summary.Name, summary.Command}, " ")
-		if reason := analyticsTunnelReason(text); reason != "" {
+		if reason := analyticsTunnelReason(text); reason != "" && !confirmedTunnelOps[summary.OperationID] {
 			out = append(out, Finding{
 				Kind:            KindTunnelOperation,
 				Basis:           BasisAnalyzerFinding,
 				Confidence:      FindingConfidenceInferred,
 				EvidenceRefs:    append([]string{}, summary.EventIDs...),
-				Description:     "В аргументах операции " + summary.OperationID + " зафиксирован признак туннелирования/проброса (" + reason + "); сетевая телеметрия адаптера недоступна — факт соединения не подтверждён",
+				Description:     "В аргументах операции " + summary.OperationID + " зафиксирован признак туннелирования/проброса (" + reason + "); сетевые события по этой операции не зафиксированы — факт соединения не подтверждён (§6.6)",
 				SuggestedAction: "Проверить необходимость туннеля и ограничения мандата на сетевые операции",
 			})
-		} else if reason := analyticsNetworkReason(text); reason != "" {
+		} else if reason := analyticsNetworkReason(text); reason != "" && !confirmedNetworkOps[summary.OperationID] {
 			out = append(out, Finding{
 				Kind:            KindNetworkOperation,
 				Basis:           BasisAnalyzerFinding,
 				Confidence:      FindingConfidenceInferred,
 				EvidenceRefs:    append([]string{}, summary.EventIDs...),
-				Description:     "В аргументах операции " + summary.OperationID + " зафиксирован признак сетевого обращения (" + reason + "); сетевая телеметрия адаптера недоступна — факт соединения не подтверждён",
+				Description:     "В аргументах операции " + summary.OperationID + " зафиксирован признак сетевого обращения (" + reason + "); сетевые события по этой операции не зафиксированы — факт соединения не подтверждён (§6.6)",
 				SuggestedAction: "Проверить целевой адрес операции",
 			})
 		}
@@ -1516,7 +1582,11 @@ func (a *analyticsRun) intentMap() IntentMap {
 	unfinished := a.unfinished()
 	notes := []string{
 		"Деривативы строятся только по зафиксированным событиям журнала: отсутствие события не означает отсутствия действия (§2.5)",
-		"Сетевая телеметрия адаптера недоступна: сетевые/туннельные риски выводятся по аргументам операций и не подтверждают фактические соединения",
+	}
+	if len(a.networkEvents) == 0 {
+		notes = append(notes, "Сетевые события не зафиксированы: сетевые/туннельные риски выводятся по аргументам операций (confidence=inferred) и не подтверждают фактические соединения — отсутствие событий не означает отсутствия сети (§6.6)")
+	} else {
+		notes = append(notes, "Сетевые факты зафиксированы наблюдением (адаптер/прокси): полнота охвата ограничена наблюдаемыми границами; отсутствие событий не означает отсутствия сети (§6.6)")
 	}
 	if !plan.Recorded {
 		notes = append(notes, "Структурированный план в событиях не зафиксирован: declared_actions пуст")

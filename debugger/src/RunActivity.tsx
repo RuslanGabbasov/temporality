@@ -189,6 +189,15 @@ export default function RunActivity({
         history: t('runs.activity.focus_history'),
         showAll: t('runs.activity.focus_show_all'),
         openEvent: t('runs.activity.focus_open_event'),
+        filterAll: t('runs.activity.focus_filter_all'),
+        kinds: {
+          file: t('runs.activity.focus_kind_file'),
+          directory: t('runs.activity.focus_kind_directory'),
+          repository: t('runs.activity.focus_kind_repository'),
+          process: t('runs.activity.focus_kind_process'),
+          service: t('runs.activity.focus_kind_service'),
+          url: t('runs.activity.focus_kind_url'),
+        },
       },
       health: {
         title: t('runs.activity.health_title'),

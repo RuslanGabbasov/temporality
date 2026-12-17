@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -370,12 +371,22 @@ func TestConsoleOutputNeverEntersTheJournal(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("run_command must succeed: %v", err)
 	}
-	// §11.1: the console stream adds no journaling of its own — at the
-	// activity layer run_command enqueues nothing (tool envelopes are the
-	// workflow's business, pre-existing), so the registry is the only place
-	// the output bytes exist while the command runs.
-	if len(outbox.events) != 0 {
-		t.Fatalf("run_command must not journal anything at the activity layer, got %d events", len(outbox.events))
+	// §11.1: the console stream adds no journaling of its own — run_command
+	// enqueues only structured fact events (process.*, git.* — docs/
+	// uee-execution-control-fixes.md §6), never the output bytes (tool
+	// envelopes are the workflow's business, pre-existing). The registry is
+	// the only place the output bytes exist while the command runs.
+	for _, event := range outbox.events {
+		if strings.Contains(event.Type, "console") {
+			t.Fatalf("console internals must not be journaled, got %q", event.Type)
+		}
+		encoded, err := json.Marshal(event.Data)
+		if err != nil {
+			t.Fatalf("journal data must serialize: %v", err)
+		}
+		if strings.Contains(string(encoded), "hello-from-command") {
+			t.Fatalf("console output must never enter the journal, got %q", event.Type)
+		}
 	}
 	// The registry still holds the tail for the live console; the done state
 	// is resolved with the exit code.

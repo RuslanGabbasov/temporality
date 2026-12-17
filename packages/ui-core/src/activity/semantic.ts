@@ -18,7 +18,13 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { activityCategoryOf, semanticSteps, type ActivityEvent, type ActivityInfo } from "./model";
+import {
+  activityCategoryOf,
+  eventProvenance,
+  semanticSteps,
+  type ActivityEvent,
+  type ActivityInfo,
+} from "./model";
 
 type Locale = "ru" | "en";
 
@@ -77,6 +83,38 @@ const TYPE_TEMPLATES: Record<string, Template> = {
   "health.anomaly_detected": { ru: "Обнаружена аномалия", en: "Anomaly detected" },
   "health.recovered": { ru: "Аномалия устранена", en: "Recovered" },
   "budget.exceeded": { ru: "Бюджет превышен", en: "Budget exceeded" },
+  // Факты среды (docs/uee-execution-control-fixes.md §6): файлы, процессы,
+  // git и сеть — с ресурсом из targets, без CoT и без выдумывания.
+  "file.read": { ru: "Файл прочитан: {title}", en: "File read: {title}" },
+  "file.created": { ru: "Файл создан: {title}", en: "File created: {title}" },
+  "file.modified": { ru: "Файл изменён: {title}", en: "File changed: {title}" },
+  "file.changed": { ru: "Файл изменён: {title}", en: "File changed: {title}" },
+  "file.deleted": { ru: "Файл удалён: {title}", en: "File deleted: {title}" },
+  "file.renamed": { ru: "Файл переименован: {title}", en: "File renamed: {title}" },
+  "file.access_denied": { ru: "Доступ к файлу отклонён: {title}", en: "File access denied: {title}" },
+  "process.started": { ru: "Процесс запущен: {title}", en: "Process started: {title}" },
+  "process.exited": { ru: "Процесс завершён: {title}", en: "Process finished: {title}" },
+  "process.failed": { ru: "Процесс завершился ошибкой: {title}", en: "Process failed: {title}" },
+  "process.terminated": { ru: "Процесс остановлен: {title}", en: "Process terminated: {title}" },
+  "process.timeout": { ru: "Процесс превысил таймаут: {title}", en: "Process timed out: {title}" },
+  "git.status": { ru: "Git: статус репозитория", en: "Git: repository status" },
+  "git.diff": { ru: "Git: просмотр изменений", en: "Git: diff" },
+  "git.commit_created": { ru: "Git: коммит создан", en: "Git: commit created" },
+  "git.checkout": { ru: "Git: переключение ветки", en: "Git: checkout" },
+  "git.branch_created": { ru: "Git: ветка создана", en: "Git: branch created" },
+  "git.branch_changed": { ru: "Git: ветка изменена", en: "Git: branch changed" },
+  "git.push": { ru: "Git: изменения отправлены", en: "Git: push" },
+  "git.pull": { ru: "Git: изменения получены", en: "Git: pull" },
+  "git.merge": { ru: "Git: слияние веток", en: "Git: merge" },
+  "git.conflict": { ru: "Git: конфликт слияния", en: "Git: merge conflict" },
+  "git.operation_failed": { ru: "Git: операция завершилась ошибкой", en: "Git: operation failed" },
+  "network.requested": { ru: "Сетевой запрос: {title}", en: "Network request: {title}" },
+  "network.connection_observed": { ru: "Соединение установлено: {title}", en: "Connected: {title}" },
+  "network.allowed": { ru: "Сетевой доступ разрешён: {title}", en: "Network allowed: {title}" },
+  "network.denied": { ru: "Сетевой доступ отклонён: {title}", en: "Network denied: {title}" },
+  "network.failed": { ru: "Сетевая ошибка: {title}", en: "Network failed: {title}" },
+  "network.forward_created": { ru: "Туннель открыт: {title}", en: "Tunnel opened: {title}" },
+  "network.forward_closed": { ru: "Туннель закрыт: {title}", en: "Tunnel closed: {title}" },
 };
 
 /** Целевые объекты: «Читаю файл конфигурации» (§5.1) — операция над целью. */
@@ -87,10 +125,11 @@ const OPERATION_TEMPLATES: Record<string, Template> = {
   delete: { ru: "Удаляю {target}", en: "Deleting {target}" },
   search: { ru: "Ищу в {target}", en: "Searching {target}" },
   validate: { ru: "Проверяю {target}", en: "Validating {target}" },
+  execute: { ru: "Запускаю {target}", en: "Running {target}" },
 };
 
 /** Цели, для которых шаблон операции информативнее имени инструмента. */
-const TARGET_TYPES = new Set(["file", "directory", "repository", "document", "database", "database_table", "api", "url", "artifact"]);
+const TARGET_TYPES = new Set(["file", "directory", "repository", "document", "database", "database_table", "api", "url", "artifact", "process", "service"]);
 
 function targetOf(event: ActivityEvent): { template: Template; vars: Record<string, string> } | undefined {
   for (const target of event.targets ?? []) {
@@ -105,16 +144,21 @@ function targetOf(event: ActivityEvent): { template: Template; vars: Record<stri
 /**
  * Описание события для ленты и саммари: приоритет — человекочитаемые поля
  * (аннотации §5.1B), затем детерминированные шаблоны (§5.1A), затем имя
- * типа. Raw CoT не показывается никогда (§18.2).
+ * типа. Raw CoT не показывается никогда (§18.2). Факты среды (§6)
+ * описываются по своему ресурсу (путь/команда/хост), а не по имени
+ * инструмента — иначе отказ выглядел бы как обычное чтение.
  */
 export function describeActivityEvent(event: ActivityEvent, locale: string): string {
   const data = event.data ?? {};
   if (event.activity?.label) return event.activity.label;
   const question = typeof data.question === "string" ? data.question : "";
   if (question !== "") return question;
+  const template = TYPE_TEMPLATES[event.type];
+  if (template && isFactEventType(event.type)) {
+    return fill(pick(template, locale), { tool: "", title: factTitleOf(data), id: "" });
+  }
   const target = targetOf(event);
   if (target) return fill(pick(target.template, locale), target.vars);
-  const template = TYPE_TEMPLATES[event.type];
   if (template) {
     const tool = typeof data.tool === "string" ? data.tool : "";
     const title =
@@ -134,11 +178,70 @@ export function describeActivityEvent(event: ActivityEvent, locale: string): str
   return event.type;
 }
 
+/** Семейства фактов среды (docs/uee-execution-control-fixes.md §6). */
+const FACT_FAMILIES = ["file.", "process.", "git.", "network."];
+
+/** isFactEventType — событие принадлежит фактическим семействам среды (§6). */
+export function isFactEventType(eventType: string): boolean {
+  return FACT_FAMILIES.some((prefix) => eventType.startsWith(prefix));
+}
+
+/** factTitleOf — ресурс факта для описания: путь/команда/хост/репозиторий. */
+function factTitleOf(data: Record<string, unknown>): string {
+  for (const key of ["path", "command", "executable", "repository", "host"]) {
+    const value = data[key];
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  const host = data.host;
+  const port = data.port;
+  if (typeof host === "string" && host !== "") {
+    return typeof port === "number" ? `${host}:${port}` : host;
+  }
+  return "";
+}
+
+/**
+ * Provenance (docs/uee-execution-control-fixes.md §6.6): происхождение
+ * информации события — «подтверждено Runtime/Adapter/Connector», «заявлено
+ * агентом», «выведено моделью», «внешняя система» или «неизвестно».
+ */
+export function provenanceText(event: Pick<ActivityEvent, "data">, locale: string): string {
+  const { source, confidence } = eventProvenance(event);
+  const confirmed = (label: Template) =>
+    confidence === "confirmed"
+      ? fill(pick({ ru: "подтверждено: {who}", en: "confirmed by {who}" }, locale), { who: pick(label, locale) })
+      : fill(pick({ ru: "источник: {who}", en: "source: {who}" }, locale), { who: pick(label, locale) });
+  switch (source) {
+    case "dispatcher":
+      return confirmed({ ru: "Dispatcher", en: "Dispatcher" });
+    case "adapter":
+      return confirmed({ ru: "Adapter", en: "Adapter" });
+    case "desktop_connector":
+      return confirmed({ ru: "Desktop Connector", en: "Desktop Connector" });
+    case "runtime":
+      return confirmed({ ru: "Runtime", en: "Runtime" });
+    case "agent":
+      return pick({ ru: "заявлено агентом", en: "claimed by agent" }, locale);
+    case "model":
+      return pick({ ru: "выведено моделью", en: "inferred by model" }, locale);
+    case "external":
+      return confidence === "confirmed"
+        ? pick({ ru: "подтверждено внешней системой", en: "confirmed by external system" }, locale)
+        : pick({ ru: "сообщено внешней системой", en: "reported by external system" }, locale);
+    default:
+      return pick({ ru: "источник неизвестен", en: "source unknown" }, locale);
+  }
+}
+
 /** Событие критической важности (§5.3 «UI Updates»): показывается немедленно. */
 export function isCriticalActivityEvent(event: Pick<ActivityEvent, "type">): boolean {
   return (
     event.type === "tool.failed" ||
     event.type === "process.failed" ||
+    event.type === "process.timeout" ||
+    event.type === "file.access_denied" ||
+    event.type === "network.denied" ||
+    event.type === "git.conflict" ||
     event.type === "run.failed" ||
     event.type === "run.completed" ||
     event.type === "run.cancelled" ||

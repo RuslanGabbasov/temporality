@@ -12,7 +12,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -246,20 +249,40 @@ func (x *desktopLocalExec) runLocal(
 		// невозможно — payload_hash привязан к точному запросу).
 		_ = row
 	}
-	return x.await(ctx, opCtx, payload.RequestID, now.Add(time.Duration(timeout)*time.Second))
+	return x.await(ctx, opCtx, payload, now.Add(time.Duration(timeout)*time.Second))
 }
 
 // await — опрос терминального статуса; отмена контекста останавливает и
 // запрос на узле (§5.3 «корректная отмена»). Терминальные события результата
 // эмитит мост tool request (handleToolRequestResult/finalizeToolRequest) —
-// здесь фиксируются только синтетические завершения самого моста.
-func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.OperationContext, requestID string, deadline time.Time) (string, error) {
+// здесь фиксируются только синтетические завершения самого моста и факты
+// среды узла (docs/uee-execution-control-fixes.md §6): файлы/процессы/git/
+// сеть по результатам tool-запросов localruntime.
+func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.OperationContext, payload desktopToolRequestPayload, deadline time.Time) (string, error) {
+	requestID := payload.RequestID
 	ticker := time.NewTicker(x.poll)
 	defer ticker.Stop()
+	startedObserved := false
 	for {
 		row, err := x.runtime.GetToolRequest(ctx, requestID)
-		if err == nil && desktopExecIsTerminal(row.Status) {
-			return localExecNormalize(row)
+		if err == nil {
+			// Старт процесса виден по переходу в running (§6.3): статус
+			// фиксируется опросом, момент — временем запроса на узле.
+			if !startedObserved && row.Status == desktopExecStatusRunning {
+				startedObserved = true
+				emitLocalProcessStarted(time.Now().UTC(), opCtx, payload, row)
+			}
+			if desktopExecIsTerminal(row.Status) {
+				factsAt := time.Now().UTC()
+				if !startedObserved {
+					startedObserved = true
+					// Быстрый запрос не был виден в running: старт фиксируется
+					// ретроспективно — с временем узла, а не временем опроса.
+					emitLocalProcessStarted(factsAt, opCtx, payload, row)
+				}
+				emitLocalToolFacts(factsAt, opCtx, payload, row, "")
+				return localExecNormalize(row)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -270,6 +293,9 @@ func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.Operation
 				desktopExecStatusCancelled, &finished, nil)
 			emitExecutionEvent(context.Background(), nil, execstream.OperationCancelled(finished, opCtx,
 				"cancelled", map[string]any{"request_id": requestID}))
+			emitLocalToolFacts(finished, opCtx, payload, workspace.DesktopToolRequest{
+				RequestID: requestID, Status: desktopExecStatusCancelled, FinishedAt: &finished,
+			}, "cancelled")
 			return "", fmt.Errorf("local tool cancelled: %w", ctx.Err())
 		case <-ticker.C:
 			if time.Now().After(deadline) {
@@ -278,6 +304,9 @@ func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.Operation
 					desktopExecStatusFailed, &finished, nil)
 				emitExecutionEvent(context.Background(), nil, execstream.OperationTimeout(finished, opCtx,
 					"timeout", map[string]any{"request_id": requestID}))
+				emitLocalToolFacts(finished, opCtx, payload, workspace.DesktopToolRequest{
+					RequestID: requestID, Status: desktopExecStatusFailed, FinishedAt: &finished,
+				}, "timeout")
 				return "", fmt.Errorf("local tool timed out on the execution node")
 			}
 		}
@@ -338,4 +367,276 @@ func (x *desktopLocalExec) pickNode(ctx context.Context, ownerID string) (worksp
 		return workspace.DesktopExecutionNode{}, fmt.Errorf("no local execution node is registered for this user")
 	}
 	return best, nil
+}
+
+// ---------------------------------------------------------------------------
+// Фактические события узла (docs/uee-execution-control-fixes.md §6)
+// ---------------------------------------------------------------------------
+
+// localFactContext — контекст факта моста Desktop Connector (§6.1): источник
+// — desktop_connector (получено от узла, §6.6 «подтверждено Connector»),
+// операция и корреляция — те же, что у tool request.
+func localFactContext(opCtx execstream.OperationContext) execstream.FactContext {
+	return execstream.FactContextOf(opCtx, execstream.SourceDesktopConnector, "desktop_connector")
+}
+
+// localToolIsProcess — tool_id узла запускает процессы (§6.3).
+func localToolIsProcess(toolID string) bool {
+	switch toolID {
+	case "shell", "docker", "docker_compose":
+		return true
+	}
+	return false
+}
+
+// localProcessFact — процессный факт (§6.3): аргументы маскируются; охват
+// наблюдения честен (§6.4) — узел видит только запущенные через него процессы.
+func localProcessFact(payload desktopToolRequestPayload) execstream.ProcessFact {
+	command, _ := payload.Arguments["command"].(string)
+	cwd := payload.WorkingDir
+	if raw, ok := payload.Arguments["cwd"].(string); ok && strings.TrimSpace(raw) != "" {
+		cwd = raw
+	}
+	executable, maskedArgs, maskedCommand := execstream.MaskExecParts(command)
+	return execstream.ProcessFact{
+		Executable: executable, Args: maskedArgs, Command: maskedCommand,
+		WorkingDir: cwd, Scope: execstream.ScopeExecuted,
+	}
+}
+
+// localResultData — метаданные результата узла (protocol::execution
+// result_data): JSON-объект без содержимого вывода.
+func localResultData(row workspace.DesktopToolRequest) map[string]any {
+	out := map[string]any{}
+	if row.Result != nil && len(row.Result.ResultData) > 0 {
+		_ = json.Unmarshal(row.Result.ResultData, &out)
+	}
+	return out
+}
+
+// emitLocalProcessStarted — старт процесса local_shell/docker (§6.3): момент
+// берётся из времени запроса на узле, доставка может отставать (§4.6
+// received_at) — события не переписывают фактическое время.
+func emitLocalProcessStarted(at time.Time, opCtx execstream.OperationContext, payload desktopToolRequestPayload, row workspace.DesktopToolRequest) {
+	if !localToolIsProcess(payload.ToolID) {
+		return
+	}
+	fact := localProcessFact(payload)
+	fact.Result = execstream.StatusRunning
+	started := at.UTC()
+	if row.StartedAt != nil {
+		started = row.StartedAt.UTC()
+	}
+	ev := execstream.ProcessStarted(started, localFactContext(opCtx), fact)
+	if row.StartedAt != nil {
+		received := at.UTC()
+		ev.ReceivedAt = &received
+	}
+	emitExecutionEvent(context.Background(), nil, ev)
+}
+
+// emitLocalToolFacts — факты среды по результатам tool-запроса узла (§6.2–§6.5).
+// outcome — синтетический исход моста ("timeout"|"cancelled"), иначе — статус
+// запроса узла. Содержимое файлов и вывод в события не попадают (§6.2, §6.5).
+func emitLocalToolFacts(at time.Time, opCtx execstream.OperationContext, payload desktopToolRequestPayload, row workspace.DesktopToolRequest, outcome string) {
+	factCtx := localFactContext(opCtx)
+	result := row.Result
+	denied := row.Status == desktopExecStatusDenied
+	cancelled := row.Status == desktopExecStatusCancelled || outcome == "cancelled"
+	timedOut := outcome == "timeout"
+	var exitCode *int
+	output := ""
+	resultData := localResultData(row)
+	if result != nil {
+		exitCode = result.ExitCode
+		output = result.Output
+	}
+	if value, ok := resultData["timed_out"].(bool); ok && value {
+		timedOut = true
+	}
+	switch payload.ToolID {
+	case "shell", "docker", "docker_compose":
+		if denied {
+			// Запрос отклонён до запуска: процесса не было — факт не выдумывается.
+			return
+		}
+		fact := localProcessFact(payload)
+		fact.ExitCode = exitCode
+		if row.StartedAt != nil && row.FinishedAt != nil {
+			fact.DurationMs = row.FinishedAt.Sub(*row.StartedAt).Milliseconds()
+		}
+		switch {
+		case cancelled:
+			fact.Result = execstream.StatusCancelled
+			fact.Reason = "cancelled"
+			emitExecutionEvent(context.Background(), nil, execstream.ProcessTerminated(at, factCtx, fact))
+		case timedOut:
+			fact.Result = execstream.StatusFailed
+			fact.Reason = "timeout exceeded on the execution node"
+			emitExecutionEvent(context.Background(), nil, execstream.ProcessTimeout(at, factCtx, fact))
+		case exitCode == nil:
+			fact.Result = execstream.StatusFailed
+			fact.Reason = "process failed without an exit code"
+			emitExecutionEvent(context.Background(), nil, execstream.ProcessFailed(at, factCtx, fact))
+		case *exitCode == 0:
+			fact.Result = execstream.StatusCompleted
+			emitExecutionEvent(context.Background(), nil, execstream.ProcessExited(at, factCtx, fact))
+		default:
+			fact.Result = execstream.StatusFailed
+			fact.Reason = "command exited with a non-zero exit code"
+			emitExecutionEvent(context.Background(), nil, execstream.ProcessFailed(at, factCtx, fact))
+		}
+		// Git-события (§6.4): команда и записанный вывод — на границе узла.
+		command, _ := payload.Arguments["command"].(string)
+		if gitFact, ok := execstream.DetectGitCommand(command, fact.WorkingDir); ok {
+			gitFact = execstream.GitFactFromOutput(gitFact, output, exitCode)
+			for _, event := range execstream.GitEvents(at, factCtx, gitFact) {
+				emitExecutionEvent(context.Background(), nil, event)
+			}
+		}
+	case "files":
+		emitLocalFileFact(at, factCtx, payload, row, resultData, denied)
+	case "http":
+		emitLocalNetworkFacts(at, factCtx, payload, resultData, row, denied, timedOut)
+	}
+}
+
+// emitLocalFileFact — файловое событие узла (§6.2): создание/изменение
+// различаются по метаданным результата (existed/size), хеш после — по
+// аргументу content; содержимое в событие не попадает.
+func emitLocalFileFact(at time.Time, factCtx execstream.FactContext, payload desktopToolRequestPayload, row workspace.DesktopToolRequest, resultData map[string]any, denied bool) {
+	action, _ := payload.Arguments["action"].(string)
+	path, _ := payload.Arguments["path"].(string)
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	fact := execstream.FileFact{Path: path, Status: execstream.StatusCompleted}
+	sizeBefore, hasSizeBefore := localResultInt(resultData, "size_before")
+	if denied {
+		fact.Status = execstream.StatusFailed
+		fact.Reason = "denied by the execution node policy"
+		emitExecutionEvent(context.Background(), nil, execstream.FileAccessDenied(at, factCtx, fact))
+		return
+	}
+	switch action {
+	case "read":
+		if hasSizeBefore {
+			value := int64(sizeBefore)
+			fact.Size = &value
+		}
+		emitExecutionEvent(context.Background(), nil, execstream.FileRead(at, factCtx, fact))
+	case "list":
+		// Просмотр каталога — не изменение и не факт §6.2; без событий честно.
+	default: // write/append
+		if hasSizeBefore {
+			value := int64(sizeBefore)
+			fact.SizeBefore = &value
+		}
+		if content, ok := payload.Arguments["content"].(string); ok {
+			size := int64(len(content))
+			fact.Size = &size
+			fact.HashAfter = execstream.HashContent([]byte(content))
+		}
+		existed, known := resultData["existed"].(bool)
+		if known && !existed {
+			emitExecutionEvent(context.Background(), nil, execstream.FileCreated(at, factCtx, fact))
+			return
+		}
+		// existed=true или метаданные узла старого формата: запись в
+		// существующий/неизвестный файл — честное «изменено».
+		emitExecutionEvent(context.Background(), nil, execstream.FileModified(at, factCtx, fact))
+	}
+}
+
+// emitLocalNetworkFacts — сетевые события http-инструмента узла (§6.5):
+// адресация из аргументов, результат из result_data; содержимое ответа не
+// записывается.
+func emitLocalNetworkFacts(at time.Time, factCtx execstream.FactContext, payload desktopToolRequestPayload, resultData map[string]any, row workspace.DesktopToolRequest, denied, timedOut bool) {
+	rawURL, _ := payload.Arguments["url"].(string)
+	fact, ok := localNetworkFact(rawURL, payload.AgentID)
+	if !ok {
+		return
+	}
+	requested := fact
+	requested.Result = "requested"
+	emitExecutionEvent(context.Background(), nil, execstream.NetworkRequested(at, factCtx, requested))
+	switch {
+	case denied:
+		deniedFact := fact
+		deniedFact.Result = "denied"
+		deniedFact.Decision = "denied"
+		deniedFact.Policy = "node.network_policy"
+		deniedFact.Reason = "denied by the execution node policy"
+		emitExecutionEvent(context.Background(), nil, execstream.NetworkDenied(at, factCtx, deniedFact))
+	case timedOut:
+		failed := fact
+		failed.Result = "failed"
+		failed.Reason = "timeout exceeded on the execution node"
+		emitExecutionEvent(context.Background(), nil, execstream.NetworkFailed(at, factCtx, failed))
+	default:
+		if status, ok := localResultInt(resultData, "status"); ok {
+			connected := fact
+			connected.Result = "connected"
+			connected.Decision = "allowed"
+			connected.Status = status
+			emitExecutionEvent(context.Background(), nil, execstream.NetworkConnected(at, factCtx, connected))
+			return
+		}
+		if row.Status == desktopExecStatusFailed {
+			failed := fact
+			failed.Result = "failed"
+			failed.Reason = "request failed on the execution node"
+			if strings.Contains(strings.ToLower(rowResultOutput(row)), "not allowed") {
+				// Политика узла (host/port/method): отказ, а не транспортная
+				// ошибка — сообщение узла без содержимого.
+				failed.Reason = "denied by the execution node policy"
+			}
+			emitExecutionEvent(context.Background(), nil, execstream.NetworkFailed(at, factCtx, failed))
+		}
+	}
+}
+
+func rowResultOutput(row workspace.DesktopToolRequest) string {
+	if row.Result == nil {
+		return ""
+	}
+	return row.Result.Output
+}
+
+// localNetworkFact — адресация сетевого запроса (§6.5): hostname/порт/протокол
+// из URL, путь и содержимое не сохраняются.
+func localNetworkFact(rawURL, initiator string) (execstream.NetworkFact, bool) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return execstream.NetworkFact{}, false
+	}
+	fact := execstream.NetworkFact{
+		Direction: execstream.DirectionOutbound,
+		Host:      parsed.Hostname(),
+		Protocol:  parsed.Scheme,
+		Initiator: initiator,
+	}
+	switch {
+	case parsed.Port() != "":
+		fact.Port, _ = strconv.Atoi(parsed.Port())
+	case parsed.Scheme == "https":
+		fact.Port = 443
+	default:
+		fact.Port = 80
+	}
+	return fact, true
+}
+
+// localResultInt — целочисленное поле result_data (JSON числа — float64).
+func localResultInt(data map[string]any, key string) (int, bool) {
+	switch value := data[key].(type) {
+	case float64:
+		return int(value), true
+	case int:
+		return value, true
+	case int64:
+		return int(value), true
+	}
+	return 0, false
 }

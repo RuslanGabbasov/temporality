@@ -2,6 +2,7 @@ package activity
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/temporality-project/temporality/observation"
@@ -185,7 +186,9 @@ func activityFromData(eventType string, data map[string]any) *Activity {
 
 // targetsFromData извлекает целевые объекты события (§3.4). Инструментальные
 // события несут один сводный объект — сам инструмент (operation=execute):
-// детальные цели добавляют источники, которым они известны.
+// детальные цели добавляют источники, которым они известны. Факты среды
+// (file/process/git/network — docs/uee-execution-control-fixes.md §6) получают
+// ресурс даже без явных targets: файлы, процессы и хосты попадают в Focus Map.
 func targetsFromData(eventType string, data map[string]any) []Target {
 	if raw, ok := data["targets"]; ok {
 		if encoded, err := json.Marshal(raw); err == nil {
@@ -194,6 +197,9 @@ func targetsFromData(eventType string, data map[string]any) []Target {
 				return targets
 			}
 		}
+	}
+	if targets := factTargetsFromData(eventType, data); len(targets) > 0 {
+		return targets
 	}
 	switch eventType {
 	case ToolStarted, ToolCompleted, ToolFailed:
@@ -210,4 +216,117 @@ func targetsFromData(eventType string, data map[string]any) []Target {
 		return []Target{{Type: TargetCustom, ID: tool, Operation: OpExecute, Status: status}}
 	}
 	return nil
+}
+
+// factTargetsFromData — ресурсы фактов среды (§6.2–§6.5) без явных targets:
+// события, записанные прежними продюсерами (например file.changed журнала
+// хранения), тоже попадают в Focus Map.
+func factTargetsFromData(eventType string, data map[string]any) []Target {
+	family := familyOf(eventType)
+	switch family {
+	case "file":
+		path := factDataString(data, "path")
+		if path == "" {
+			return nil
+		}
+		kind := TargetFile
+		if eventType == "file.read" && strings.HasSuffix(path, "/") {
+			kind = TargetDirectory
+		}
+		return []Target{{Type: kind, ID: path, Operation: fileOperation(eventType), Status: factStatus(eventType)}}
+	case "process":
+		id := factDataString(data, "executable")
+		if pid, ok := factDataInt(data, "pid"); ok && pid > 0 {
+			id = "pid:" + strconv.Itoa(pid)
+		}
+		if id == "" {
+			id = factDataString(data, "operation_id")
+		}
+		if id == "" {
+			return nil
+		}
+		return []Target{{Type: TargetProcess, ID: id, Operation: OpExecute, Status: factStatus(eventType)}}
+	case "git":
+		id := factDataString(data, "repository")
+		if id == "" {
+			id = factDataString(data, "workspace_id")
+		}
+		if id == "" {
+			return nil
+		}
+		return []Target{{Type: TargetRepository, ID: id, Operation: OpUpdate, Status: factStatus(eventType)}}
+	case "network":
+		host := factDataString(data, "host")
+		if host == "" {
+			host = factDataString(data, "remote_addr")
+		}
+		if host == "" {
+			return nil
+		}
+		if port, ok := factDataInt(data, "port"); ok && port > 0 {
+			host += ":" + strconv.Itoa(port)
+		}
+		return []Target{{Type: TargetService, ID: host, Operation: OpRead, Status: factStatus(eventType)}}
+	default:
+		return nil
+	}
+}
+
+// familyOf — семейство типа события («file.read» → «file»).
+func familyOf(eventType string) string {
+	family, _, ok := strings.Cut(eventType, ".")
+	if !ok {
+		return ""
+	}
+	return family
+}
+
+func factDataString(data map[string]any, key string) string {
+	value, _ := data[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func factDataInt(data map[string]any, key string) (int, bool) {
+	switch value := data[key].(type) {
+	case float64:
+		return int(value), true
+	case int:
+		return value, true
+	case int64:
+		return int(value), true
+	}
+	return 0, false
+}
+
+// fileOperation — операция над файлом по типу события (§3.4).
+func fileOperation(eventType string) string {
+	switch eventType {
+	case "file.read":
+		return OpRead
+	case "file.created", "file.changed":
+		return OpCreate
+	case "file.deleted":
+		return OpDelete
+	default:
+		return OpUpdate
+	}
+}
+
+// factStatus — статус объекта по факту среды: завершённые факты дают
+// completed/failed, остальные — без статуса (ничего не выдумывается).
+func factStatus(eventType string) string {
+	switch eventType {
+	case "process.started":
+		return StatusRunning
+	case "process.exited", "file.read", "file.created", "file.changed", "file.modified",
+		"file.deleted", "file.renamed", "git.status", "git.diff", "git.commit_created",
+		"network.connection_observed", "network.forward_created":
+		return StatusCompleted
+	case "process.failed", "process.timeout", "process.terminated", "process.unknown",
+		"file.access_denied", "git.conflict", "git.operation_failed",
+		"network.denied", "network.failed":
+		return StatusFailed
+	default:
+		return StatusRunning
+	}
 }
