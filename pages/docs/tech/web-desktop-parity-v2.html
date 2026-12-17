@@ -1,0 +1,1108 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/web-desktop-parity-v2.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/web-desktop-parity-v2.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/web-desktop-parity-v2.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/web-desktop-parity-v2.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/web-desktop-parity-v2.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row active" href="web-desktop-parity-v2.html">ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop</a>
+<a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop</h1>
+
+<p><strong>Проект:</strong> Temporality<br><strong>Тип работ:</strong> UX/UI Recovery, Cross-platform Parity, Trace Presentation<br><strong>Приоритет:</strong> P0<br><strong>Область:</strong> Web Client, Desktop Client, Shared UI Core<br><strong>Основная цель:</strong> устранить регрессии интерфейса, возникшие при последних интеграциях Execution Control Plane и Activity UI, восстановить читаемость Web Overview и обеспечить в Desktop качественное отображение истории Run на основе уже существующей реализации Web.</p>
+<hr>
+<h1 id="1-контекст-и-проблема"><a class="anchor" href="#1-контекст-и-проблема" aria-label="Section link">#</a>1. Контекст и проблема</h1><p>В ходе последних итераций разработки были реализованы новые возможности наблюдения и управления исполнением:</p>
+<ul>
+<li>Activity UI;</li>
+<li>Execution Graph;</li>
+<li>Semantic Stepper;</li>
+<li>Focus Map;</li>
+<li>Execution Health;</li>
+<li>Supervisor;</li>
+<li>Activity Feed;</li>
+<li>дополнительные представления операций и состояния выполнения;</li>
+<li>интеграция Execution Control Plane;</li>
+<li>управление Workstation и Execution Targets.</li>
+</ul>
+<p>При этом интеграция новых возможностей привела к существенной деградации пользовательского интерфейса.</p>
+<h2 id="11-web"><a class="anchor" href="#11-web" aria-label="Section link">#</a>1.1. Web</h2><p>До последних изменений в Web уже существовало достаточно удачное представление истории выполнения Run.</p>
+<p>Оно позволяло:</p>
+<ul>
+<li>последовательно читать историю работы агента;</li>
+<li>видеть модельные ходы и действия;</li>
+<li>понимать, какие инструменты вызывались;</li>
+<li>раскрывать технические подробности;</li>
+<li>просматривать результаты и ошибки;</li>
+<li>ориентироваться в последовательности выполнения задачи.</li>
+</ul>
+<p>Вместо использования этой реализации как общей основы для двух клиентов была добавлена новая система Activity UI непосредственно в Overview.</p>
+<p>В результате:</p>
+<ul>
+<li>Overview оказался перегружен;</li>
+<li>появились дублирующие представления одних и тех же данных;</li>
+<li>увеличилась визуальная плотность;</li>
+<li>основная информация о выполнении стала менее доступной;</li>
+<li>пользователю приходится просматривать несколько панелей, чтобы понять происходящее.</li>
+</ul>
+<p><strong>Это регрессия. Необходимо восстановить прежнюю пользовательскую модель Web, а не пытаться улучшить текущую композицию косметическими изменениями.</strong></p>
+<h2 id="12-desktop"><a class="anchor" href="#12-desktop" aria-label="Section link">#</a>1.2. Desktop</h2><p>В Desktop была добавлена собственная интеграция Activity UI в историю фоновых Run.</p>
+<p>Однако существующая реализация Web Trace не была полноценно переиспользована.</p>
+<p>В результате:</p>
+<ul>
+<li>история выполнения представлена менее читаемо;</li>
+<li>группировка событий не всегда соответствует их хронологии;</li>
+<li>технические записи конкурируют с важными событиями;</li>
+<li>большие Run превращаются в длинные последовательности вложенных блоков;</li>
+<li>Activity UI занимает место, необходимое для чтения истории;</li>
+<li>пользователь не получает того же качества наблюдения за выполнением, которое уже было реализовано в Web.</li>
+</ul>
+<p><strong>Desktop должен получить представление Trace, основанное на Web-реализации, а не ещё одну самостоятельную реализацию истории выполнения.</strong></p>
+<h2 id="13-workstation"><a class="anchor" href="#13-workstation" aria-label="Section link">#</a>1.3. Workstation</h2><p>Управление собственной Workstation уже реализовано в Desktop, но аналогичного интерфейса в Web пока нет.</p>
+<p>Это функциональный разрыв между клиентами.</p>
+<p>Необходимо реализовать Web-интерфейс поверх существующего backend API и общей модели Execution Targets, не создавая отдельную серверную реализацию.</p>
+<hr>
+<h1 id="2-основные-архитектурные-решения"><a class="anchor" href="#2-основные-архитектурные-решения" aria-label="Section link">#</a>2. Основные архитектурные решения</h1><h2 id="21-web-trace-эталон"><a class="anchor" href="#21-web-trace-эталон" aria-label="Section link">#</a>2.1. Web Trace — эталон</h2><p>Существующее представление истории выполнения в Web принимается за исходный эталон.</p>
+<p>Необходимо:</p>
+<ol>
+<li>Изучить существующую реализацию Web Trace до внесения изменений.</li>
+<li>Определить используемые компоненты, модели данных, правила группировки и форматирования.</li>
+<li>Выделить платформонезависимую часть.</li>
+<li>Переиспользовать её в Desktop через Shared UI Core.</li>
+<li>Сохранить существующие возможности Web.</li>
+<li>Устранять недостатки реализации только там, где они действительно обнаружены.</li>
+</ol>
+<p>Запрещается начинать разработку новой самостоятельной модели Trace для Desktop без предварительного анализа и переиспользования Web-реализации.</p>
+<p>Не требуется переносить в Desktop браузерную навигацию или всю композицию Web Workspace. Переносится именно общая модель истории, её компоненты, семантика и взаимодействия.</p>
+<h2 id="22-разделение-трёх-пользовательских-задач"><a class="anchor" href="#22-разделение-трёх-пользовательских-задач" aria-label="Section link">#</a>2.2. Разделение трёх пользовательских задач</h2><p>Интерфейс должен чётко разделять три режима работы.</p>
+<table>
+<thead>
+<tr>
+<th>Режим</th>
+<th>Основной вопрос пользователя</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Overview</td>
+<td>Что поручили и что получилось?</td>
+<td>Результат работы агента</td>
+</tr>
+<tr>
+<td>Trace</td>
+<td>Что происходило в процессе выполнения?</td>
+<td>История и диагностика Run</td>
+</tr>
+<tr>
+<td>Execution Control</td>
+<td>Что сейчас исполняется и чем я могу управлять?</td>
+<td>Оперативное управление исполнением</td>
+</tr>
+</tbody></table>
+<p>Эти режимы могут использовать общие данные и компоненты, но не должны дублировать друг друга.</p>
+<h2 id="23-сохранение-новых-backend-возможностей"><a class="anchor" href="#23-сохранение-новых-backend-возможностей" aria-label="Section link">#</a>2.3. Сохранение новых backend-возможностей</h2><p>В рамках исправления не нужно удалять:</p>
+<ul>
+<li>Execution Graph;</li>
+<li>Focus Map;</li>
+<li>Execution Health;</li>
+<li>Supervisor;</li>
+<li>Activity Feed;</li>
+<li>ECP events;</li>
+<li>операции и их метаданные;</li>
+<li>Mandates;</li>
+<li>Interventions;</li>
+<li>Target Monitor;</li>
+<li>данные о процессах, сети и изменениях.</li>
+</ul>
+<p>Необходимо пересмотреть их размещение и способ представления.</p>
+<p>Новые данные должны появляться в интерфейсе там, где они помогают решать конкретную пользовательскую задачу.</p>
+<p>Наличие backend-данных не является основанием для обязательного отображения соответствующей панели в каждом Run.</p>
+<hr>
+<h1 id="3-целевая-структура-интерфейса"><a class="anchor" href="#3-целевая-структура-интерфейса" aria-label="Section link">#</a>3. Целевая структура интерфейса</h1><h2 id="31-overview-результат-работы"><a class="anchor" href="#31-overview-результат-работы" aria-label="Section link">#</a>3.1. Overview — результат работы</h2><p>Overview должен оставаться главным пользовательским представлением Run.</p>
+<p>Его назначение — быстро дать понимание результата без необходимости изучать техническую трассу.</p>
+<h3 id="состав-overview"><a class="anchor" href="#состав-overview" aria-label="Section link">#</a>Состав Overview</h3><ol>
+<li><p>Краткая информация о Run:</p>
+<ul>
+<li>название или поручение;</li>
+<li>статус;</li>
+<li>продолжительность;</li>
+<li>время запуска и завершения;</li>
+<li>исполнитель;</li>
+<li>основная информация о результате.</li>
+</ul>
+</li>
+<li><p>Результат:</p>
+<ul>
+<li>итоговый ответ агента;</li>
+<li>созданные и изменённые артефакты;</li>
+<li>ссылки на результаты;</li>
+<li>существенные ошибки и ограничения;</li>
+<li>незавершённые действия, если они есть.</li>
+</ul>
+</li>
+<li><p>План и делегирование:</p>
+<ul>
+<li>план выполнения, если он был сформирован;</li>
+<li>дочерние Run;</li>
+<li>результаты делегирования;</li>
+<li>существенные отклонения от плана.</li>
+</ul>
+</li>
+<li><p>Переход к Trace.</p>
+</li>
+</ol>
+<h3 id="что-не-должно-постоянно-присутствовать-в-overview"><a class="anchor" href="#что-не-должно-постоянно-присутствовать-в-overview" aria-label="Section link">#</a>Что не должно постоянно присутствовать в Overview</h3><ul>
+<li>полный Activity Feed;</li>
+<li>подробная история вызовов инструментов;</li>
+<li>Execution Health;</li>
+<li>подробная Focus Map;</li>
+<li>полный Execution Graph;</li>
+<li>подробный список сетевых событий;</li>
+<li>подробный список процессов;</li>
+<li>технические метрики каждой операции;</li>
+<li>повторная визуализация всех стадий выполнения.</li>
+</ul>
+<p>Эти сведения должны оставаться доступными в Trace или Execution Control.</p>
+<h3 id="требования"><a class="anchor" href="#требования" aria-label="Section link">#</a>Требования</h3><ul>
+<li>Не дублировать одну и ту же информацию в нескольких независимых блоках.</li>
+<li>Не выводить пустые секции, если соответствующие данные отсутствуют.</li>
+<li>Не показывать сложные диагностические панели автоматически.</li>
+<li>Не заставлять пользователя прокручивать длинный технический контент ради итогового ответа.</li>
+<li>Не менять существующую семантику Overview без необходимости.</li>
+<li>Сохранить привычную навигацию и основные сценарии работы.</li>
+</ul>
+<h3 id="реализация-в-web"><a class="anchor" href="#реализация-в-web" aria-label="Section link">#</a>Реализация в Web</h3><p>В <code>debugger/src/AgentRuns.tsx</code> необходимо:</p>
+<ol>
+<li>Удалить интеграцию <code>RunActivity</code> из <code>view === &#39;overview&#39;</code>, если она приводит к текущему дублированию.</li>
+<li>Восстановить прежнюю композицию Overview.</li>
+<li>Сохранить существующие компоненты результата, делегирования, плана и существенных событий.</li>
+<li>Не удалять новые источники данных и backend-интеграции.</li>
+<li>Убедиться, что переход в Trace доступен и очевиден.</li>
+<li>Проверить, что Overview не содержит скрытого дублирования информации в дополнительных панелях.</li>
+</ol>
+<p>Если отдельные элементы Activity UI действительно полезны в Overview, их можно оставить только в компактной форме и только при наличии самостоятельной пользовательской ценности. Например, статус Run или наличие ошибки.</p>
+<hr>
+<h1 id="4-trace-единая-история-выполнения"><a class="anchor" href="#4-trace-единая-история-выполнения" aria-label="Section link">#</a>4. Trace — единая история выполнения</h1><h2 id="41-основное-решение"><a class="anchor" href="#41-основное-решение" aria-label="Section link">#</a>4.1. Основное решение</h2><p><strong>Desktop должен переиспользовать существующую реализацию Web Trace.</strong></p>
+<p>Необходимо отказаться от подхода, при котором Desktop самостоятельно строит историю из отдельных типов событий и отображает её в собственной несогласованной композиции.</p>
+<p>Вместо этого нужно сформировать единый Trace Presentation Layer, доступный обоим клиентам.</p>
+<p>Он должен использовать общую модель данных, общие правила сортировки, группировки, форматирования и раскрытия деталей.</p>
+<h2 id="42-инвентаризация-web-trace"><a class="anchor" href="#42-инвентаризация-web-trace" aria-label="Section link">#</a>4.2. Инвентаризация Web Trace</h2><p>Перед изменением кода необходимо провести инвентаризацию существующей реализации Web.</p>
+<p>Найти и зафиксировать:</p>
+<ul>
+<li>компонент истории Run;</li>
+<li>компонент отдельного события;</li>
+<li>компонент модельного хода;</li>
+<li>представление вызова инструмента;</li>
+<li>представление результата инструмента;</li>
+<li>представление ошибок;</li>
+<li>представление HITL;</li>
+<li>обработку делегирования;</li>
+<li>правила группировки;</li>
+<li>правила сортировки;</li>
+<li>правила раскрытия и сворачивания;</li>
+<li>обработку специальных событий;</li>
+<li>обработку токенов и текстовых сообщений;</li>
+<li>переходы к артефактам;</li>
+<li>обработку больших объёмов истории.</li>
+</ul>
+<p>Особое внимание уделить существующим компонентам <code>RunTrace</code>, <code>RunActivity</code>, <code>@temporality/ui-core</code> и связанным представлениям.</p>
+<p>Результат инвентаризации — схема зависимостей и перечень компонентов, которые можно использовать непосредственно, которые нужно выделить в Shared Core и которые должны остаться платформенными.</p>
+<p>Не переписывать работающую реализацию без доказанной необходимости.</p>
+<h2 id="43-shared-trace-presentation-layer"><a class="anchor" href="#43-shared-trace-presentation-layer" aria-label="Section link">#</a>4.3. Shared Trace Presentation Layer</h2><p>Общая часть должна находиться в <code>packages/ui-core</code> или в другом согласованном общем пакете.</p>
+<p>Она отвечает за:</p>
+<ul>
+<li>типизированную модель записи Trace;</li>
+<li>преобразование исходных событий в элементы истории;</li>
+<li>сортировку;</li>
+<li>группировку;</li>
+<li>отображение времени;</li>
+<li>форматирование длительности;</li>
+<li>определение типа события;</li>
+<li>формирование человекочитаемого заголовка;</li>
+<li>формирование краткого описания;</li>
+<li>отображение статуса;</li>
+<li>раскрытие технических подробностей;</li>
+<li>отображение ошибок;</li>
+<li>навигацию к артефактам;</li>
+<li>дедупликацию;</li>
+<li>восстановление исходной последовательности.</li>
+</ul>
+<p>Web и Desktop используют один и тот же Presentation Layer.</p>
+<p>Допустимы платформенные обёртки для:</p>
+<ul>
+<li>навигации;</li>
+<li>открытия файлов;</li>
+<li>открытия артефактов;</li>
+<li>переходов между окнами;</li>
+<li>системных уведомлений.</li>
+</ul>
+<p>Нельзя допускать расхождения в логике представления одних и тех же событий.</p>
+<hr>
+<h1 id="5-требования-к-отображению-trace"><a class="anchor" href="#5-требования-к-отображению-trace" aria-label="Section link">#</a>5. Требования к отображению Trace</h1><h2 id="51-хронологическая-целостность"><a class="anchor" href="#51-хронологическая-целостность" aria-label="Section link">#</a>5.1. Хронологическая целостность</h2><p>Trace должен сохранять реальную последовательность выполнения.</p>
+<p>Запрещается:</p>
+<ul>
+<li>переносить <code>hint.*</code> или <code>knowledge.*</code> в конец истории;</li>
+<li>сортировать события по типу вместо времени/sequence;</li>
+<li>группировать события таким образом, чтобы менялась последовательность выполнения;</li>
+<li>скрывать временную связь между действием и результатом;</li>
+<li>объединять события разных Run.</li>
+</ul>
+<p>Для каждой записи должны сохраняться:</p>
+<ul>
+<li>исходный идентификатор;</li>
+<li>исходный timestamp;</li>
+<li>sequence, если доступен;</li>
+<li>Run ID;</li>
+<li>тип события;</li>
+<li>ссылка на исходное событие.</li>
+</ul>
+<p>Если события имеют одинаковое время, использовать устойчивый порядок по sequence или исходному порядку журнала.</p>
+<p>Группировка может менять визуальную структуру, но не фактический порядок событий.</p>
+<h2 id="52-логические-группы"><a class="anchor" href="#52-логические-группы" aria-label="Section link">#</a>5.2. Логические группы</h2><p>В Trace необходимо поддерживать группировку по модельным ходам и другим логическим блокам, если это соответствует существующим данным.</p>
+<p>Примеры:</p>
+<ul>
+<li>запуск Run;</li>
+<li>модельный ход;</li>
+<li>вызов инструмента;</li>
+<li>результат инструмента;</li>
+<li>ожидание пользователя;</li>
+<li>ответ пользователя;</li>
+<li>делегирование;</li>
+<li>возврат результата от дочернего Run;</li>
+<li>итоговый ответ;</li>
+<li>завершение Run.</li>
+</ul>
+<p>Группа не должна скрывать важные события и не должна превращаться в отдельную громоздкую карточку.</p>
+<h3 id="правила-раскрытия"><a class="anchor" href="#правила-раскрытия" aria-label="Section link">#</a>Правила раскрытия</h3><ul>
+<li>Большие группы по умолчанию свёрнуты, если это улучшает читаемость длинной истории.</li>
+<li>Критические ошибки и незавершённые HITL-запросы должны оставаться заметными.</li>
+<li>Пользователь может раскрыть группу целиком.</li>
+<li>Пользователь может раскрыть отдельную операцию независимо от группы.</li>
+<li>Раскрытие одной группы не должно неожиданно раскрывать все остальные.</li>
+<li>Состояние раскрытия должно сохраняться при обычных обновлениях данных.</li>
+</ul>
+<p>Не вводить правило «все модельные ходы раскрыты по умолчанию».</p>
+<p>Начальное состояние должно быть оптимизировано для чтения длинных Run, а не для демонстрации максимального количества технических данных.</p>
+<h2 id="53-представление-вызовов-инструментов"><a class="anchor" href="#53-представление-вызовов-инструментов" aria-label="Section link">#</a>5.3. Представление вызовов инструментов</h2><p>Вызов инструмента должен быть понятен без обязательного раскрытия технических аргументов.</p>
+<p>В свернутом виде показывать:</p>
+<ul>
+<li>человекочитаемое название действия;</li>
+<li>краткое описание цели или результата;</li>
+<li>статус;</li>
+<li>длительность, если доступна;</li>
+<li>существенную информацию об изменениях или результате.</li>
+</ul>
+<p>Примеры названий:</p>
+<ul>
+<li>«Изучение структуры проекта»;</li>
+<li>«Поиск обработчика авторизации»;</li>
+<li>«Изменение middleware»;</li>
+<li>«Запуск тестов»;</li>
+<li>«Проверка конфигурации»;</li>
+<li>«Отправка HTTP-запроса».</li>
+</ul>
+<p>Не ограничиваться именами вроде <code>local_shell</code>, <code>files.action</code>, <code>docker_compose</code>.</p>
+<p>Техническое имя инструмента может быть показано в раскрытых подробностях.</p>
+<h3 id="подробности-операции"><a class="anchor" href="#подробности-операции" aria-label="Section link">#</a>Подробности операции</h3><p>При раскрытии показывать доступные данные:</p>
+<ul>
+<li>инструмент и операция;</li>
+<li>аргументы;</li>
+<li>рабочая директория;</li>
+<li>целевой Execution Target;</li>
+<li>stdout/stderr или структурированный результат;</li>
+<li>изменённые файлы;</li>
+<li>ошибка;</li>
+<li>длительность;</li>
+<li>связанные события;</li>
+<li>сведения об авторизации или Mandate, если они доступны и разрешены пользователю.</li>
+</ul>
+<p>Не выводить чувствительные данные без соответствующих прав.</p>
+<p>Не придумывать описание операции, если исходных данных недостаточно. В таком случае показывать нейтральное название и техническое имя в подробностях.</p>
+<h2 id="54-представление-модельных-ходов"><a class="anchor" href="#54-представление-модельных-ходов" aria-label="Section link">#</a>5.4. Представление модельных ходов</h2><p>Модельный ход должен быть логической группой, а не самостоятельной тяжёлой панелью мониторинга.</p>
+<p>В кратком представлении допустимо показывать:</p>
+<ul>
+<li>номер хода;</li>
+<li>краткую аннотацию;</li>
+<li>количество операций;</li>
+<li>длительность;</li>
+<li>использование токенов, если доступно.</li>
+</ul>
+<p>Не показывать внутренние рассуждения модели (Chain of Thought).</p>
+<p>Если используется LLM Activity Annotation, отображать только безопасную краткую аннотацию, привязанную к реальным событиям. Она не должна выдаваться за дословное содержание внутренних рассуждений.</p>
+<p>Аннотация не должна заменять фактические события и не должна изменять их порядок.</p>
+<h2 id="55-важные-события"><a class="anchor" href="#55-важные-события" aria-label="Section link">#</a>5.5. Важные события</h2><p>Следующие события должны быть заметны в общей истории:</p>
+<ul>
+<li>ошибка инструмента;</li>
+<li>повторная попытка;</li>
+<li>отказ в авторизации;</li>
+<li>запрос HITL;</li>
+<li>ответ пользователя;</li>
+<li>остановка Run;</li>
+<li>существенное изменение статуса;</li>
+<li>завершение Run;</li>
+<li>результат дочернего Run;</li>
+<li>создание или изменение артефакта.</li>
+</ul>
+<p>Необходимо обеспечить визуальное различие между:</p>
+<ul>
+<li>информационными событиями;</li>
+<li>действиями;</li>
+<li>успешными результатами;</li>
+<li>предупреждениями;</li>
+<li>ошибками;</li>
+<li>ожиданием решения пользователя.</li>
+</ul>
+<p>Не использовать яркие цветные карточки для каждого типа события. Визуальная иерархия должна выделять действительно важные ситуации.</p>
+<h2 id="56-knowledge-и-hint-events"><a class="anchor" href="#56-knowledge-и-hint-events" aria-label="Section link">#</a>5.6. Knowledge и Hint Events</h2><p>События <code>knowledge.*</code> и <code>hint.*</code> являются частью временной истории, если они относятся к выполнению Run.</p>
+<p>Их нельзя автоматически выносить в отдельный блок в конце Trace.</p>
+<p>Правила:</p>
+<ul>
+<li>сохранять исходную позицию;</li>
+<li>показывать компактно;</li>
+<li>не конкурировать визуально с действиями и результатами;</li>
+<li>при необходимости позволять сворачивать несущественные технические записи;</li>
+<li>сохранять доступ к исходному содержимому.</li>
+</ul>
+<p>Если часть knowledge является метаданными, а не пользовательски значимым событием, допускается отдельное представление метаданных. Но это не должно изменять фактическую последовательность основной истории.</p>
+<hr>
+<h1 id="6-desktop-интеграция-общей-реализации-trace"><a class="anchor" href="#6-desktop-интеграция-общей-реализации-trace" aria-label="Section link">#</a>6. Desktop: интеграция общей реализации Trace</h1><h2 id="61-общий-принцип"><a class="anchor" href="#61-общий-принцип" aria-label="Section link">#</a>6.1. Общий принцип</h2><p>Desktop не должен создавать собственный формат истории.</p>
+<p>Необходимо использовать Shared Trace Presentation Layer и компоненты, выделенные из Web.</p>
+<p>Desktop предоставляет собственную композицию рабочего пространства, но отображение записей, групп, операций и результатов должно быть единым.</p>
+<h2 id="62-background-runs-panel"><a class="anchor" href="#62-background-runs-panel" aria-label="Section link">#</a>6.2. Background Runs Panel</h2><p>В <code>desktop/ui/src/features/agents/BackgroundRunsPanel.tsx</code> необходимо пересмотреть текущую композицию.</p>
+<p>Сейчас Activity UI занимает значительную часть карточки Run, а Trace расположен ниже.</p>
+<p>Это делает чтение истории неудобным.</p>
+<p>Целевая структура карточки:</p>
+<ol>
+<li>Заголовок Run и краткий статус.</li>
+<li>Компактная сводка:<ul>
+<li>время;</li>
+<li>длительность;</li>
+<li>текущая стадия или результат;</li>
+<li>количество существенных событий;</li>
+<li>наличие ошибок или ожидающих подтверждений.</li>
+</ul>
+</li>
+<li>Основная область Trace.</li>
+<li>Краткий итоговый ответ или результат, если он нужен в данном контексте.</li>
+<li>Переход к подробному Live Execution View / Control Room.</li>
+</ol>
+<p>Не вставлять полную ActivityView перед Trace.</p>
+<p>Если Activity UI нужен для оперативного мониторинга, он должен открываться отдельно через Live Execution View или соответствующий экран Control Room.</p>
+<h3 id="важное-требование"><a class="anchor" href="#важное-требование" aria-label="Section link">#</a>Важное требование</h3><p>Background Runs Panel — это место просмотра истории фоновых Run, а не сводная панель всех метрик ECP.</p>
+<p>Она должна позволять быстро прочитать, что происходило, и найти важный момент.</p>
+<h2 id="63-desktop-run-trace"><a class="anchor" href="#63-desktop-run-trace" aria-label="Section link">#</a>6.3. Desktop Run Trace</h2><p>Использовать общую реализацию Web Trace.</p>
+<p>Допустимо:</p>
+<ul>
+<li>адаптировать ширину и плотность;</li>
+<li>использовать нативную навигацию;</li>
+<li>открывать подробности в боковой панели;</li>
+<li>использовать отдельную область для артефактов;</li>
+<li>учитывать особенности Desktop window management.</li>
+</ul>
+<p>Недопустимо:</p>
+<ul>
+<li>самостоятельно реализовывать группировку;</li>
+<li>менять порядок событий;</li>
+<li>создавать собственные типы карточек для общих событий;</li>
+<li>скрывать часть общей истории без явного указания;</li>
+<li>использовать другую семантику статусов.</li>
+</ul>
+<h2 id="64-live-execution-view"><a class="anchor" href="#64-live-execution-view" aria-label="Section link">#</a>6.4. Live Execution View</h2><p>Существующий Live Execution View сохраняется как специализированное представление текущего исполнения.</p>
+<p>Он может содержать:</p>
+<ul>
+<li>текущую операцию;</li>
+<li>активные процессы;</li>
+<li>сетевую активность;</li>
+<li>состояние Target;</li>
+<li>изменения файлов;</li>
+<li>текущие Mandates;</li>
+<li>доступные Interventions;</li>
+<li>метрики исполнения.</li>
+</ul>
+<p>Но Live Execution View не должен подменять историю Trace.</p>
+<p>После завершения Run Trace остаётся основным способом изучения того, что происходило.</p>
+<hr>
+<h1 id="7-execution-control-и-размещение-новых-возможностей"><a class="anchor" href="#7-execution-control-и-размещение-новых-возможностей" aria-label="Section link">#</a>7. Execution Control и размещение новых возможностей</h1><p>Необходимо сохранить новые возможности ECP, но перестать автоматически помещать их в Overview и историю Trace.</p>
+<table>
+<thead>
+<tr>
+<th>Возможность</th>
+<th>Основное место</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Run status</td>
+<td>Overview и Trace</td>
+</tr>
+<tr>
+<td>Итоговый ответ</td>
+<td>Overview</td>
+</tr>
+<tr>
+<td>Артефакты</td>
+<td>Overview и отдельное рабочее пространство</td>
+</tr>
+<tr>
+<td>План</td>
+<td>Overview, при необходимости Trace</td>
+</tr>
+<tr>
+<td>Delegation Tree</td>
+<td>Overview или отдельная область делегирования</td>
+</tr>
+<tr>
+<td>История событий</td>
+<td>Trace</td>
+</tr>
+<tr>
+<td>Вызовы инструментов</td>
+<td>Trace</td>
+</tr>
+<tr>
+<td>Ошибки операций</td>
+<td>Trace</td>
+</tr>
+<tr>
+<td>Execution Health</td>
+<td>Execution Control</td>
+</tr>
+<tr>
+<td>Focus Map</td>
+<td>Execution Control</td>
+</tr>
+<tr>
+<td>Execution Graph</td>
+<td>Execution Control или специализированный экран</td>
+</tr>
+<tr>
+<td>Supervisor recommendations</td>
+<td>Контекст Run / Execution Control по ситуации</td>
+</tr>
+<tr>
+<td>Processes</td>
+<td>Execution Control</td>
+</tr>
+<tr>
+<td>Network</td>
+<td>Execution Control</td>
+</tr>
+<tr>
+<td>Changes</td>
+<td>Execution Control</td>
+</tr>
+<tr>
+<td>Mandate</td>
+<td>Execution Control и карточки подтверждения</td>
+</tr>
+<tr>
+<td>Intervention</td>
+<td>Execution Control и соответствующие HITL-сценарии</td>
+</tr>
+<tr>
+<td>Target Monitor</td>
+<td>Execution Control</td>
+</tr>
+<tr>
+<td>Control Room</td>
+<td>Execution Control</td>
+</tr>
+</tbody></table>
+<p>Необходимо проверить существующие связи и не создавать искусственные ограничения, если данные нужны одновременно в нескольких контекстах.</p>
+<p>Например, факт ошибки должен быть виден в Overview как существенный итог и в Trace как подробное событие.</p>
+<p>Но подробная панель диагностики ошибки не должна целиком дублироваться в Overview.</p>
+<hr>
+<h1 id="8-web-восстановление-overview"><a class="anchor" href="#8-web-восстановление-overview" aria-label="Section link">#</a>8. Web: восстановление Overview</h1><h2 id="81-требования-к-реализации"><a class="anchor" href="#81-требования-к-реализации" aria-label="Section link">#</a>8.1. Требования к реализации</h2><p>Основная точка изменений — <code>debugger/src/AgentRuns.tsx</code>.</p>
+<p>Необходимо:</p>
+<ol>
+<li>Найти исходную композицию Overview до интеграции Activity UI.</li>
+<li>Сопоставить её с текущей реализацией.</li>
+<li>Удалить дублирующие блоки.</li>
+<li>Вернуть прежнюю иерархию информации.</li>
+<li>Сохранить новые backend-данные.</li>
+<li>Проверить все состояния Run.</li>
+</ol>
+<p>Не выполнять без необходимости полный рефакторинг <code>AgentRuns.tsx</code>.</p>
+<p>Не удалять существующие функции только потому, что они временно не отображаются в Overview.</p>
+<h2 id="82-состояния-overview"><a class="anchor" href="#82-состояния-overview" aria-label="Section link">#</a>8.2. Состояния Overview</h2><p>Проверить минимум следующие состояния:</p>
+<ul>
+<li>новый Run без событий;</li>
+<li>активный Run;</li>
+<li>Run с большим количеством операций;</li>
+<li>Run с делегированием;</li>
+<li>Run с ошибкой;</li>
+<li>Run, ожидающий HITL;</li>
+<li>завершённый Run;</li>
+<li>остановленный Run;</li>
+<li>Run с несколькими артефактами;</li>
+<li>Run с большим итоговым ответом.</li>
+</ul>
+<p>Для каждого состояния Overview должен сохранять понятную иерархию и показывать наиболее важную информацию.</p>
+<h2 id="83-запрет-на-повторную-перегрузку"><a class="anchor" href="#83-запрет-на-повторную-перегрузку" aria-label="Section link">#</a>8.3. Запрет на повторную перегрузку</h2><p>В Overview нельзя добавлять новые постоянные панели без анализа уже существующего содержимого.</p>
+<p>Любой новый блок должен иметь:</p>
+<ul>
+<li>конкретную пользовательскую задачу;</li>
+<li>уникальную информацию;</li>
+<li>обоснование расположения;</li>
+<li>оценку влияния на высоту и плотность страницы;</li>
+<li>критерии удаления или сворачивания.</li>
+</ul>
+<p>Если новая информация уже доступна в Trace или Execution Control, в Overview достаточно компактного индикатора и ссылки на подробности.</p>
+<hr>
+<h1 id="9-web-workstation-и-execution-targets"><a class="anchor" href="#9-web-workstation-и-execution-targets" aria-label="Section link">#</a>9. Web: Workstation и Execution Targets</h1><h2 id="91-цель"><a class="anchor" href="#91-цель" aria-label="Section link">#</a>9.1. Цель</h2><p>Реализовать в Web интерфейс управления Workstation, аналогичный существующей функциональности Desktop.</p>
+<p>Это обязательная часть восстановления функционального паритета.</p>
+<h2 id="92-инвентаризация-текущей-реализации"><a class="anchor" href="#92-инвентаризация-текущей-реализации" aria-label="Section link">#</a>9.2. Инвентаризация текущей реализации</h2><p>Изучить:</p>
+<ul>
+<li><code>desktop/ui/src/features/settings/MyWorkstation.tsx</code>;</li>
+<li>существующий <code>ExecutionEnvsScreen</code>;</li>
+<li>backend API для Execution Targets;</li>
+<li>механизм регистрации Desktop Connector;</li>
+<li>состояние доступности Workstation;</li>
+<li>отображение последнего подключения;</li>
+<li>механизм отзыва регистрации;</li>
+<li>правила доступа пользователя к Target.</li>
+</ul>
+<p>Не переносить реализацию Desktop буквально. Переиспользовать бизнес-логику и серверные контракты.</p>
+<h2 id="93-web-ui"><a class="anchor" href="#93-web-ui" aria-label="Section link">#</a>9.3. Web UI</h2><p>Добавить раздел <strong>«Среды исполнения»</strong> в настройки Web.</p>
+<p>Минимальная первая версия должна включать карточку «Мой компьютер».</p>
+<p>Показывать:</p>
+<ul>
+<li>название Workstation;</li>
+<li>идентификатор/тип среды в пределах допустимого отображения;</li>
+<li>состояние регистрации;</li>
+<li>состояние Desktop Connector;</li>
+<li>доступность для выполнения задач;</li>
+<li>время последнего подключения;</li>
+<li>доступные действия.</li>
+</ul>
+<h3 id="управление-доступностью"><a class="anchor" href="#управление-доступностью" aria-label="Section link">#</a>Управление доступностью</h3><p>Пользователь должен иметь возможность:</p>
+<ul>
+<li>включить доступность собственной Workstation;</li>
+<li>отключить доступность;</li>
+<li>увидеть актуальное состояние после изменения;</li>
+<li>получить понятную ошибку, если Connector недоступен;</li>
+<li>увидеть, когда состояние в последний раз обновлялось.</li>
+</ul>
+<p>Действие изменения доступности должно подтверждаться сервером. Не считать переключение успешным только по локальному изменению UI.</p>
+<h3 id="важные-различия-состояний"><a class="anchor" href="#важные-различия-состояний" aria-label="Section link">#</a>Важные различия состояний</h3><p>Не смешивать:</p>
+<ol>
+<li>Регистрация Workstation.</li>
+<li>Доступность Workstation.</li>
+<li>Состояние соединения Desktop Connector.</li>
+<li>Авторизацию конкретного Run через Mandate.</li>
+</ol>
+<p>Доступная Workstation не означает, что агент автоматически получает право исполнять на ней любые операции.</p>
+<p>Наличие Workstation в реестре не должно автоматически предоставлять Mandate.</p>
+<h3 id="следующий-этап"><a class="anchor" href="#следующий-этап" aria-label="Section link">#</a>Следующий этап</h3><p>После реализации «Мой компьютер» можно расширить страницу до общего реестра Execution Targets:</p>
+<ul>
+<li>Workstations;</li>
+<li>Servers;</li>
+<li>VMs;</li>
+<li>другие среды исполнения.</li>
+</ul>
+<p>Но не нужно задерживать первую версию управления Workstation ради полной реализации реестра.</p>
+<hr>
+<h1 id="10-shared-ui-core-требования-к-реализации"><a class="anchor" href="#10-shared-ui-core-требования-к-реализации" aria-label="Section link">#</a>10. Shared UI Core: требования к реализации</h1><h2 id="101-цель"><a class="anchor" href="#101-цель" aria-label="Section link">#</a>10.1. Цель</h2><p>Снизить расхождение между клиентами за счёт переиспользования не только типов, но и реальной логики отображения.</p>
+<h2 id="102-выделить-общие-части"><a class="anchor" href="#102-выделить-общие-части" aria-label="Section link">#</a>10.2. Выделить общие части</h2><ul>
+<li>Trace data model;</li>
+<li>Trace grouping;</li>
+<li>Trace ordering;</li>
+<li>Event presentation;</li>
+<li>Tool call presentation;</li>
+<li>Tool result presentation;</li>
+<li>Error presentation;</li>
+<li>HITL presentation;</li>
+<li>Run step presentation;</li>
+<li>Human-readable tool names;</li>
+<li>Duration formatting;</li>
+<li>Timestamp formatting;</li>
+<li>Artifact references;</li>
+<li>Expand/collapse behavior.</li>
+</ul>
+<h2 id="103-не-выносить-механически"><a class="anchor" href="#103-не-выносить-механически" aria-label="Section link">#</a>10.3. Не выносить механически</h2><p>Оставить платформенными:</p>
+<ul>
+<li>навигацию;</li>
+<li>маршрутизацию;</li>
+<li>структуру экранов;</li>
+<li>расположение панелей;</li>
+<li>системные диалоги;</li>
+<li>локальный доступ к файлам;</li>
+<li>терминал;</li>
+<li>нативные уведомления;</li>
+<li>открытие внешних ресурсов.</li>
+</ul>
+<h2 id="104-api-компонентов"><a class="anchor" href="#104-api-компонентов" aria-label="Section link">#</a>10.4. API компонентов</h2><p>Общие компоненты должны принимать нормализованные данные и платформенные callbacks.</p>
+<p>Не передавать внутрь Shared UI Core прямые зависимости от:</p>
+<ul>
+<li>Tauri API;</li>
+<li>браузерного Router;</li>
+<li>системных файловых диалогов;</li>
+<li>платформенных сервисов.</li>
+</ul>
+<p>Платформенная оболочка предоставляет необходимые действия через интерфейсы/callbacks.</p>
+<hr>
+<h1 id="11-события-и-модель-данных"><a class="anchor" href="#11-события-и-модель-данных" aria-label="Section link">#</a>11. События и модель данных</h1><p>До изменения backend-контрактов необходимо проверить, достаточно ли существующих данных для общего Trace.</p>
+<p>В первую очередь использовать существующие Run Events и Trace Entries.</p>
+<p>Не создавать новую сущность события, если текущая модель уже позволяет отобразить необходимую информацию.</p>
+<p>Если данных недостаточно, документировать конкретный пробел.</p>
+<p>Для Trace Entry желательно иметь:</p>
+<ul>
+<li><code>id</code>;</li>
+<li><code>run_id</code>;</li>
+<li><code>sequence</code>;</li>
+<li><code>timestamp</code>;</li>
+<li><code>type</code>;</li>
+<li><code>category</code>;</li>
+<li><code>title</code>;</li>
+<li><code>summary</code>;</li>
+<li><code>status</code>;</li>
+<li><code>duration</code>;</li>
+<li><code>parent_id</code> или идентификатор логической группы, если применимо;</li>
+<li><code>source_event_id</code>;</li>
+<li><code>tool_name</code>;</li>
+<li><code>tool_operation</code>;</li>
+<li><code>details_ref</code>;</li>
+<li><code>artifact_ref</code>.</li>
+</ul>
+<p>Это целевой перечень полей, а не требование добавить все поля в каждую запись.</p>
+<p>Не дублировать большие payload в Presentation Model. Использовать ссылки на исходные события или подробности, если это поддерживается текущей архитектурой.</p>
+<h2 id="111-сохранение-исходных-событий"><a class="anchor" href="#111-сохранение-исходных-событий" aria-label="Section link">#</a>11.1. Сохранение исходных событий</h2><p>Нормализация не должна уничтожать исходную информацию.</p>
+<p>Любой элемент Trace должен позволять определить, какие исходные события он представляет.</p>
+<p>При группировке нескольких событий сохранять возможность просмотра исходных записей.</p>
+<hr>
+<h1 id="12-производительность-и-большие-run"><a class="anchor" href="#12-производительность-и-большие-run" aria-label="Section link">#</a>12. Производительность и большие Run</h1><p>Новая реализация должна быть удобна не только для коротких демонстрационных задач.</p>
+<p>Обязательно проверить:</p>
+<ul>
+<li>десятки событий;</li>
+<li>сотни событий;</li>
+<li>тысячи событий;</li>
+<li>множество вызовов инструментов;</li>
+<li>несколько модельных ходов;</li>
+<li>параллельное делегирование;</li>
+<li>большое количество <code>knowledge.*</code> и <code>hint.*</code>;</li>
+<li>большие stdout/stderr;</li>
+<li>большое количество изменений файлов.</li>
+</ul>
+<p>Требования:</p>
+<ul>
+<li>не рендерить все тяжёлые payload без необходимости;</li>
+<li>использовать lazy loading для подробностей;</li>
+<li>не выполнять дорогостоящую нормализацию при каждом React render;</li>
+<li>не раскрывать все группы автоматически;</li>
+<li>сохранять доступ к исходной истории;</li>
+<li>не блокировать прокрутку при поступлении новых событий;</li>
+<li>не перемещать пользователя неожиданно в конец истории;</li>
+<li>корректно обновлять историю активного Run.</li>
+</ul>
+<p>Если потребуется виртуализация списка, она должна сохранять корректность раскрытых элементов, якорей и прокрутки.</p>
+<hr>
+<h1 id="13-acceptance-criteria"><a class="anchor" href="#13-acceptance-criteria" aria-label="Section link">#</a>13. Acceptance Criteria</h1><h2 id="131-web-overview"><a class="anchor" href="#131-web-overview" aria-label="Section link">#</a>13.1. Web Overview</h2><ul>
+<li><input disabled="" type="checkbox"> В Overview отсутствует большая ActivityView, дублирующая Trace.</li>
+<li><input disabled="" type="checkbox"> Восстановлена прежняя читаемая композиция.</li>
+<li><input disabled="" type="checkbox"> Итоговый ответ и артефакты доступны без изучения Trace.</li>
+<li><input disabled="" type="checkbox"> План и делегирование представлены компактно и по необходимости.</li>
+<li><input disabled="" type="checkbox"> Технические метрики не конкурируют с результатом.</li>
+<li><input disabled="" type="checkbox"> Все состояния Run отображаются корректно.</li>
+<li><input disabled="" type="checkbox"> Новые backend-данные не потеряны.</li>
+<li><input disabled="" type="checkbox"> Нет дублирующих блоков с одинаковым содержимым.</li>
+<li><input disabled="" type="checkbox"> Переход к Trace очевиден.</li>
+</ul>
+<h2 id="132-trace-в-web"><a class="anchor" href="#132-trace-в-web" aria-label="Section link">#</a>13.2. Trace в Web</h2><ul>
+<li><input disabled="" type="checkbox"> Сохранена существующая функциональность Web Trace.</li>
+<li><input disabled="" type="checkbox"> Нет регрессии относительно состояния до последних интеграций.</li>
+<li><input disabled="" type="checkbox"> События идут в правильной хронологии.</li>
+<li><input disabled="" type="checkbox"> Knowledge и Hint Events не перемещаются в конец.</li>
+<li><input disabled="" type="checkbox"> Модельные ходы группируются корректно.</li>
+<li><input disabled="" type="checkbox"> Большие группы не раскрываются все автоматически.</li>
+<li><input disabled="" type="checkbox"> Вызовы инструментов понятны без раскрытия технических аргументов.</li>
+<li><input disabled="" type="checkbox"> Ошибки и HITL визуально заметны.</li>
+<li><input disabled="" type="checkbox"> Подробности операции доступны.</li>
+<li><input disabled="" type="checkbox"> Нет потери исходных событий.</li>
+</ul>
+<h2 id="133-trace-в-desktop"><a class="anchor" href="#133-trace-в-desktop" aria-label="Section link">#</a>13.3. Trace в Desktop</h2><ul>
+<li><input disabled="" type="checkbox"> Используется тот же Shared Trace Presentation Layer, что и в Web.</li>
+<li><input disabled="" type="checkbox"> Используются общие правила сортировки и группировки.</li>
+<li><input disabled="" type="checkbox"> Используются общие компоненты событий и операций.</li>
+<li><input disabled="" type="checkbox"> Нет отдельной конкурирующей реализации Trace.</li>
+<li><input disabled="" type="checkbox"> Trace занимает основное место в истории Run.</li>
+<li><input disabled="" type="checkbox"> ActivityView не вытесняет историю.</li>
+<li><input disabled="" type="checkbox"> Сохраняются переходы к артефактам и подробностям.</li>
+<li><input disabled="" type="checkbox"> Ошибки, HITL и результаты читаемы.</li>
+<li><input disabled="" type="checkbox"> История корректно отображается на длинных Run.</li>
+<li><input disabled="" type="checkbox"> Desktop не теряет платформенные возможности Live Execution View.</li>
+</ul>
+<h2 id="134-cross-platform"><a class="anchor" href="#134-cross-platform" aria-label="Section link">#</a>13.4. Cross-platform</h2><ul>
+<li><input disabled="" type="checkbox"> Один и тот же Run имеет одинаковую историю в Web и Desktop.</li>
+<li><input disabled="" type="checkbox"> Количество и порядок событий совпадают.</li>
+<li><input disabled="" type="checkbox"> Статусы операций совпадают.</li>
+<li><input disabled="" type="checkbox"> Сводные описания одинаковы.</li>
+<li><input disabled="" type="checkbox"> Раскрытые подробности относятся к одним исходным событиям.</li>
+<li><input disabled="" type="checkbox"> Нет расхождений при поступлении новых событий.</li>
+<li><input disabled="" type="checkbox"> Нет потери данных после reconnect.</li>
+<li><input disabled="" type="checkbox"> Открытие одного Run в двух клиентах не создаёт дублирующих действий.</li>
+</ul>
+<h2 id="135-workstation"><a class="anchor" href="#135-workstation" aria-label="Section link">#</a>13.5. Workstation</h2><ul>
+<li><input disabled="" type="checkbox"> В Web есть раздел «Среды исполнения».</li>
+<li><input disabled="" type="checkbox"> Отображается собственная Workstation.</li>
+<li><input disabled="" type="checkbox"> Видно состояние Connector.</li>
+<li><input disabled="" type="checkbox"> Видно состояние доступности.</li>
+<li><input disabled="" type="checkbox"> Видно время последнего подключения.</li>
+<li><input disabled="" type="checkbox"> Доступность можно включать и выключать.</li>
+<li><input disabled="" type="checkbox"> Ошибки изменения состояния отображаются корректно.</li>
+<li><input disabled="" type="checkbox"> Состояния регистрации, доступности и соединения не смешиваются.</li>
+<li><input disabled="" type="checkbox"> Используется существующий backend API.</li>
+<li><input disabled="" type="checkbox"> Изменение доступности не предоставляет автоматически полномочия на исполнение.</li>
+</ul>
+<hr>
+<h1 id="14-визуальная-приёмка"><a class="anchor" href="#14-визуальная-приёмка" aria-label="Section link">#</a>14. Визуальная приёмка</h1><p>Одних unit-тестов недостаточно.</p>
+<p>Результат должен пройти визуальную проверку на реальных данных.</p>
+<h2 id="141-обязательные-тестовые-run"><a class="anchor" href="#141-обязательные-тестовые-run" aria-label="Section link">#</a>14.1. Обязательные тестовые Run</h2><p>Подготовить минимум четыре репрезентативных сценария:</p>
+<p><strong>Run A — короткая задача</strong></p>
+<ul>
+<li>1–2 модельных хода;</li>
+<li>несколько вызовов инструментов;</li>
+<li>небольшой результат.</li>
+</ul>
+<p><strong>Run B — длинная задача</strong></p>
+<ul>
+<li>10+ модельных ходов;</li>
+<li>десятки операций;</li>
+<li>большие результаты инструментов;</li>
+<li>несколько промежуточных сообщений.</li>
+</ul>
+<p><strong>Run C — задача с делегированием</strong></p>
+<ul>
+<li>родительский Run;</li>
+<li>несколько дочерних Run;</li>
+<li>параллельные операции;</li>
+<li>результаты делегирования.</li>
+</ul>
+<p><strong>Run D — задача с проблемами</strong></p>
+<ul>
+<li>ошибка инструмента;</li>
+<li>повторная попытка;</li>
+<li>HITL;</li>
+<li>отказ или остановка операции;</li>
+<li>итоговое завершение.</li>
+</ul>
+<p>Все четыре сценария должны быть проверены в Web и Desktop.</p>
+<h2 id="142-критерии-визуальной-проверки"><a class="anchor" href="#142-критерии-визуальной-проверки" aria-label="Section link">#</a>14.2. Критерии визуальной проверки</h2><p>Проверяющий должен без технического изучения содержимого суметь:</p>
+<ol>
+<li>За несколько секунд определить, что поручили агенту.</li>
+<li>Понять текущий или итоговый статус.</li>
+<li>Найти итоговый результат.</li>
+<li>Найти ошибку или ожидание подтверждения.</li>
+<li>Проследить последовательность выполнения.</li>
+<li>Найти конкретный вызов инструмента.</li>
+<li>Раскрыть его технические подробности.</li>
+<li>Вернуться к общей истории без потери позиции.</li>
+</ol>
+<h3 id="особое-требование"><a class="anchor" href="#особое-требование" aria-label="Section link">#</a>Особое требование</h3><p>Сделать сравнительные скриншоты Web и Desktop для одного и того же Run.</p>
+<p>Сравнивать не расположение элементов, а:</p>
+<ul>
+<li>полноту информации;</li>
+<li>порядок;</li>
+<li>читаемость;</li>
+<li>иерархию;</li>
+<li>количество действий, необходимых для получения информации.</li>
+</ul>
+<p>Desktop может иметь другую компоновку, но не более сложную модель чтения истории.</p>
+<hr>
+<h1 id="15-защита-от-повторных-ux-регрессий"><a class="anchor" href="#15-защита-от-повторных-ux-регрессий" aria-label="Section link">#</a>15. Защита от повторных UX-регрессий</h1><p>Ввести обязательную процедуру при добавлении новых компонентов наблюдения и управления.</p>
+<h2 id="151-правило-добавления-ui"><a class="anchor" href="#151-правило-добавления-ui" aria-label="Section link">#</a>15.1. Правило добавления UI</h2><p>Новый блок нельзя добавлять в существующий экран только потому, что соответствующие данные появились в backend.</p>
+<p>Перед добавлением необходимо ответить:</p>
+<ol>
+<li>Какую пользовательскую задачу решает блок?</li>
+<li>Где пользователь ожидает получить эту информацию?</li>
+<li>Есть ли уже другой блок с тем же содержимым?</li>
+<li>Что он заменяет или дополняет?</li>
+<li>Почему информация должна быть постоянно видимой?</li>
+<li>Можно ли показать её по запросу?</li>
+<li>Не ухудшает ли она чтение основного содержимого?</li>
+</ol>
+<p>Если блок не имеет самостоятельной пользовательской задачи, он не должен появляться в основном интерфейсе.</p>
+<h2 id="152-визуальная-регрессия"><a class="anchor" href="#152-визуальная-регрессия" aria-label="Section link">#</a>15.2. Визуальная регрессия</h2><p>Каждое изменение Overview и Trace должно сопровождаться:</p>
+<ul>
+<li>скриншотом до изменения;</li>
+<li>скриншотом после изменения;</li>
+<li>проверкой короткого Run;</li>
+<li>проверкой длинного Run;</li>
+<li>проверкой ошибки;</li>
+<li>проверкой делегирования.</li>
+</ul>
+<p>Unit-тесты компонентов не заменяют визуальную приёмку композиции экрана.</p>
+<h2 id="153-запрет-на-накопление-панелей"><a class="anchor" href="#153-запрет-на-накопление-панелей" aria-label="Section link">#</a>15.3. Запрет на накопление панелей</h2><p>Не допускать ситуации, когда каждый новый этап разработки добавляет ещё одну панель в Overview.</p>
+<p>Основной экран должен оставаться компактным и результатоцентричным.</p>
+<p>Дополнительная аналитика и технические сведения должны быть доступны через Trace и Execution Control.</p>
+<hr>
+<h1 id="16-план-реализации"><a class="anchor" href="#16-план-реализации" aria-label="Section link">#</a>16. План реализации</h1><h2 id="этап-0-фиксация-текущего-состояния"><a class="anchor" href="#этап-0-фиксация-текущего-состояния" aria-label="Section link">#</a>Этап 0. Фиксация текущего состояния</h2><p>Перед изменениями:</p>
+<ol>
+<li>Зафиксировать текущий commit.</li>
+<li>Сохранить скриншоты Web Overview и Desktop Trace.</li>
+<li>Найти предыдущую реализацию Web Overview и Trace.</li>
+<li>Определить точку, в которой возникла регрессия.</li>
+<li>Составить список компонентов, которые были добавлены или перемещены.</li>
+<li>Не удалять backend-код и новые модели до завершения анализа.</li>
+</ol>
+<p>Результат: точная карта изменений и baseline для регрессии.</p>
+<h2 id="этап-1-восстановление-web-overview"><a class="anchor" href="#этап-1-восстановление-web-overview" aria-label="Section link">#</a>Этап 1. Восстановление Web Overview</h2><ol>
+<li>Убрать дублирующую ActivityView.</li>
+<li>Восстановить прежнюю композицию.</li>
+<li>Проверить результат на четырёх тестовых Run.</li>
+<li>Убедиться, что все новые данные остаются доступны через соответствующие режимы.</li>
+</ol>
+<p>Это первый обязательный этап. Не нужно ждать завершения Shared Core.</p>
+<h2 id="этап-2-инвентаризация-и-выделение-web-trace"><a class="anchor" href="#этап-2-инвентаризация-и-выделение-web-trace" aria-label="Section link">#</a>Этап 2. Инвентаризация и выделение Web Trace</h2><ol>
+<li>Разобрать существующий Web Trace.</li>
+<li>Выделить общую модель.</li>
+<li>Выделить общие компоненты.</li>
+<li>Выделить общие правила группировки и сортировки.</li>
+<li>Написать тесты на сохранение хронологии.</li>
+<li>Не менять визуальное поведение Web без необходимости.</li>
+</ol>
+<p>Результат: стабильный Shared Trace Presentation Layer.</p>
+<h2 id="этап-3-переиспользование-trace-в-desktop"><a class="anchor" href="#этап-3-переиспользование-trace-в-desktop" aria-label="Section link">#</a>Этап 3. Переиспользование Trace в Desktop</h2><ol>
+<li>Подключить Shared Trace Presentation Layer.</li>
+<li>Заменить самостоятельную группировку Desktop на общую.</li>
+<li>Удалить ActivityView из основной области истории Background Runs.</li>
+<li>Встроить общую историю в Desktop Workspace.</li>
+<li>Сохранить платформенные переходы к Live Execution View.</li>
+<li>Проверить длинные Run.</li>
+</ol>
+<p>Результат: Web и Desktop используют общую модель чтения Trace.</p>
+<h2 id="этап-4-исправление-деталей-trace"><a class="anchor" href="#этап-4-исправление-деталей-trace" aria-label="Section link">#</a>Этап 4. Исправление деталей Trace</h2><ol>
+<li>Восстановить хронологию knowledge/hint.</li>
+<li>Исправить раскрытие групп.</li>
+<li>Улучшить человекочитаемые названия операций.</li>
+<li>Обеспечить краткое описание результата.</li>
+<li>Сделать ошибки и HITL заметными.</li>
+<li>Сохранить доступ к техническим подробностям.</li>
+</ol>
+<p>Результат: читаемая история без потери диагностической глубины.</p>
+<h2 id="этап-5-web-workstation"><a class="anchor" href="#этап-5-web-workstation" aria-label="Section link">#</a>Этап 5. Web Workstation</h2><ol>
+<li>Интегрировать существующий API.</li>
+<li>Добавить раздел «Среды исполнения».</li>
+<li>Реализовать карточку «Мой компьютер».</li>
+<li>Реализовать управление доступностью.</li>
+<li>Показать состояние Connector и последнее подключение.</li>
+<li>Проверить обработку ошибок и актуализацию состояния.</li>
+</ol>
+<p>Результат: управление собственной Workstation доступно из Web.</p>
+<h2 id="этап-6-регрессия-и-приёмка"><a class="anchor" href="#этап-6-регрессия-и-приёмка" aria-label="Section link">#</a>Этап 6. Регрессия и приёмка</h2><ol>
+<li>Проверить все четыре тестовых Run.</li>
+<li>Сравнить Web и Desktop.</li>
+<li>Проверить reconnect.</li>
+<li>Проверить параллельные Run.</li>
+<li>Проверить большие Trace.</li>
+<li>Проверить навигацию к артефактам.</li>
+<li>Проверить все состояния Workstation.</li>
+<li>Обновить документацию.</li>
+</ol>
+<hr>
+<h1 id="17-приоритеты-и-границы-работ"><a class="anchor" href="#17-приоритеты-и-границы-работ" aria-label="Section link">#</a>17. Приоритеты и границы работ</h1><h2 id="p0-восстановление-качества"><a class="anchor" href="#p0-восстановление-качества" aria-label="Section link">#</a>P0 — восстановление качества</h2><ul>
+<li>Восстановить Web Overview.</li>
+<li>Убрать дублирующие панели.</li>
+<li>Сделать Web Trace эталоном.</li>
+<li>Переиспользовать Trace в Desktop.</li>
+<li>Убрать ActivityView из основной истории Desktop.</li>
+<li>Исправить хронологию событий.</li>
+<li>Обеспечить читаемость длинных Run.</li>
+</ul>
+<h2 id="p1-функциональное-выравнивание"><a class="anchor" href="#p1-функциональное-выравнивание" aria-label="Section link">#</a>P1 — функциональное выравнивание</h2><ul>
+<li>Реализовать Web Workstation.</li>
+<li>Обеспечить одинаковые описания событий и операций.</li>
+<li>Обеспечить одинаковые правила раскрытия.</li>
+<li>Проверить переходы к артефактам.</li>
+<li>Добавить кроссплатформенные визуальные тесты.</li>
+</ul>
+<h2 id="p2-дальнейшее-улучшение"><a class="anchor" href="#p2-дальнейшее-улучшение" aria-label="Section link">#</a>P2 — дальнейшее улучшение</h2><ul>
+<li>Улучшение производительности больших Trace.</li>
+<li>Дополнительные фильтры.</li>
+<li>Дополнительные представления диагностики.</li>
+<li>Оптимизация сложных сценариев делегирования.</li>
+</ul>
+<h2 id="не-входит-в-текущую-задачу"><a class="anchor" href="#не-входит-в-текущую-задачу" aria-label="Section link">#</a>Не входит в текущую задачу</h2><ul>
+<li>Полный редизайн Control Room.</li>
+<li>Переработка backend Execution Control Plane.</li>
+<li>Новая система событий.</li>
+<li>Новая модель Run Lifecycle.</li>
+<li>Полный перенос всех Desktop-настроек в Web.</li>
+<li>Переработка Local Runtime.</li>
+<li>Изменение модели Mandates и Interventions.</li>
+</ul>
+<p>Если в ходе работы обнаружатся дефекты этих подсистем, их необходимо зафиксировать отдельно, не расширяя автоматически объём текущего ТЗ.</p>
+<hr>
+<h1 id="18-definition-of-done"><a class="anchor" href="#18-definition-of-done" aria-label="Section link">#</a>18. Definition of Done</h1><p>Работа считается завершённой, если:</p>
+<ul>
+<li><input disabled="" type="checkbox"> Web Overview восстановлен до читаемого состояния.</li>
+<li><input disabled="" type="checkbox"> Основной экран показывает результат, а не техническую телеметрию.</li>
+<li><input disabled="" type="checkbox"> Удалено дублирование между Overview, Trace и Activity UI.</li>
+<li><input disabled="" type="checkbox"> Существующая функциональность Web Trace сохранена.</li>
+<li><input disabled="" type="checkbox"> Desktop использует общую реализацию Trace.</li>
+<li><input disabled="" type="checkbox"> В обоих клиентах одинаковая семантика событий.</li>
+<li><input disabled="" type="checkbox"> Сохранена фактическая хронология.</li>
+<li><input disabled="" type="checkbox"> Knowledge и Hint Events не перемещаются произвольно.</li>
+<li><input disabled="" type="checkbox"> Длинные Run читаются без необходимости раскрывать все группы.</li>
+<li><input disabled="" type="checkbox"> Вызовы инструментов понятны в свернутом состоянии.</li>
+<li><input disabled="" type="checkbox"> Ошибки и HITL легко обнаруживаются.</li>
+<li><input disabled="" type="checkbox"> Технические подробности доступны по запросу.</li>
+<li><input disabled="" type="checkbox"> Activity UI не вытесняет историю Desktop.</li>
+<li><input disabled="" type="checkbox"> Web и Desktop прошли проверку на одних и тех же тестовых Run.</li>
+<li><input disabled="" type="checkbox"> В Web появился раздел «Среды исполнения».</li>
+<li><input disabled="" type="checkbox"> В Web работает управление собственной Workstation.</li>
+<li><input disabled="" type="checkbox"> Визуальная регрессия проверена скриншотами.</li>
+<li><input disabled="" type="checkbox"> Документация отражает фактическую архитектуру.</li>
+</ul>
+<hr>
+<h1 id="19-ожидаемый-результат"><a class="anchor" href="#19-ожидаемый-результат" aria-label="Section link">#</a>19. Ожидаемый результат</h1><p>После выполнения задачи пользователь должен получить:</p>
+<p><strong>В Web:</strong></p>
+<ul>
+<li>прежний удобный Overview;</li>
+<li>сохранённую качественную историю Trace;</li>
+<li>доступ к расширенной диагностике в соответствующих разделах;</li>
+<li>управление собственной Workstation.</li>
+</ul>
+<p><strong>В Desktop:</strong></p>
+<ul>
+<li>ту же качественную историю Trace, что и в Web;</li>
+<li>удобную нативную композицию;</li>
+<li>доступ к Live Execution View и Control Room;</li>
+<li>управление локальным исполнением.</li>
+</ul>
+<p><strong>В обеих платформах:</strong></p>
+<ul>
+<li>одинаковое понимание того, что происходило в Run;</li>
+<li>одинаковую хронологию;</li>
+<li>одинаковую семантику событий;</li>
+<li>отсутствие дублирующих панелей;</li>
+<li>сохранение технической глубины без ущерба читаемости.</li>
+</ul>
+<p>Главный критерий: <strong>мы не должны создавать новую систему наблюдения там, где хорошая система уже существует. Нужно переиспользовать её, сохранить сильные стороны Web и обеспечить тот же пользовательский опыт в Desktop.</strong></p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="web-desktop-parity-audit.html"><small>← Назад</small><strong>Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</strong></a>
+    <a class="pager-next" href="web-desktop-parity.html"><small>Далее →</small><strong>Web/Desktop Parity Audit & Acceptance Matrix</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
