@@ -22,7 +22,7 @@ use crate::state::AppState;
 const SERVER_REQUIRED: &str = "сервер не подключён";
 
 /// Чтение через серверный API: недоступный сервер отмечается в индикаторе (§16.3).
-async fn call_api<T>(
+pub(crate) async fn call_api<T>(
     state: &State<'_, AppState>,
     call: impl std::future::Future<Output = Result<T, ServerApiError>>,
 ) -> Result<T, String> {

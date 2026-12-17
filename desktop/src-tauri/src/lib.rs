@@ -119,6 +119,11 @@ pub fn run() {
             commands::targets::delete_execution_workspace,
             commands::targets::list_execution_mandates,
             commands::targets::revoke_execution_mandate,
+            // учётные данные Credential Broker (§9): метаданные и запись значений
+            commands::secrets::list_secrets,
+            commands::secrets::create_secret,
+            commands::secrets::set_secret_value,
+            commands::secrets::delete_secret,
             // execution control plane (§5–§13): Control Room, управление, вмешательства,
             // аналитика, Alerts и Watch
             commands::ecp::ecp_control_room,

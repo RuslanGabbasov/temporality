@@ -247,3 +247,78 @@
   gap: var(--space-2);
   font-size: var(--text-sm);
 }
+
+/* Учётные данные Credential Broker (§9): метаданные без значений. */
+.execenv-credentials {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.execenv-credentials-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.execenv-credentials-head h3 {
+  margin: 0;
+}
+
+.execenv-credentials-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.execenv-credentials-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.execenv-credentials-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.execenv-credentials-name {
+  font-weight: 600;
+}
+
+.execenv-credentials-actions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* Ввод значения секрета: write-only, без автозаполнения и эха после записи. */
+.execenv-secret-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.execenv-secret-value {
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-sm);
+  resize: vertical;
+}

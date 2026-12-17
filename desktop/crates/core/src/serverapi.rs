@@ -126,6 +126,41 @@ pub struct ServerAuthStatus {
 // Unified Execution Environment (§2–3 ТЗ): реестр сред и мандаты
 // ---------------------------------------------------------------------------
 
+/// Метаданные учётной записи Credential Broker (`GET /v1/workspace/secrets`,
+/// §9). Значение секрета write-only: вводится один раз и никогда не
+/// возвращается клиенту (§9.1) — здесь только признак его наличия.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecretRow {
+    pub id: String,
+    pub name: String,
+    /// builtin — значение хранит сервер; env — внешний источник.
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub has_value: bool,
+}
+
+/// Создание учётной записи (§9.2): значение передаётся только на запись.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecretCreateCommand {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+/// Запись значения секрета (write-only by design).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecretValueCommand {
+    pub value: String,
+}
+
 /// Строка реестра сред исполнения (`GET /v1/desktop/execution-targets`, §3.1).
 /// Секреты и чувствительные параметры подключения сервер не отдаёт (§3.4).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1644,6 +1679,47 @@ impl ServerApiClient {
             &["target"],
         )
         .await
+    }
+
+    // -- Учётные данные Credential Broker (§9) ------------------------------
+
+    /// `GET /v1/workspace/secrets` — метаданные учётных данных. Значения
+    /// секретов write-only и в ответах не возвращаются никогда (§9.1).
+    pub async fn list_secrets(&self) -> Result<Vec<SecretRow>, ServerApiError> {
+        self.list_retry("/v1/workspace/secrets", &["secrets"]).await
+    }
+
+    /// `POST /v1/workspace/secrets` — создать учётную запись (значение —
+    /// только на запись, в ответе сервер его не отдаёт).
+    pub async fn create_secret(&self, cmd: &SecretCreateCommand) -> Result<SecretRow, ServerApiError> {
+        let body = to_value(cmd)?;
+        self.entity("POST", "/v1/workspace/secrets", Some(&body), &["secret"]).await
+    }
+
+    /// `POST /v1/workspace/secrets/{id}/value` — записать или сменить
+    /// значение (write-only by design).
+    pub async fn set_secret_value(&self, secret_id: &str, value: &str) -> Result<(), ServerApiError> {
+        let body = to_value(&SecretValueCommand { value: value.to_owned() })?;
+        self.entity::<Value>(
+            "POST",
+            &format!("/v1/workspace/secrets/{secret_id}/value"),
+            Some(&body),
+            &[],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// `DELETE /v1/workspace/secrets/{id}` — удаление учётной записи.
+    pub async fn delete_secret(&self, secret_id: &str) -> Result<(), ServerApiError> {
+        self.entity::<Value>(
+            "DELETE",
+            &format!("/v1/workspace/secrets/{secret_id}"),
+            None,
+            &[],
+        )
+        .await?;
+        Ok(())
     }
 
     /// `POST /v1/desktop/execution-targets/{id}/workspaces` — рабочая область (§2.2).

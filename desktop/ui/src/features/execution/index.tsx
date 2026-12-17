@@ -28,6 +28,7 @@ import type { MessageKey } from "../../i18n";
 import { useEcpAction } from "../controlRoom/useEcpAction";
 import { requestLiveView } from "../controlRoom/navigation";
 import { PlusIcon } from "./icons";
+import { CredentialsPanel } from "./CredentialsPanel";
 import { consumePendingTargetMonitor, onTargetMonitor, type TargetMonitorRequest } from "./navigation";
 import { TargetCard } from "./TargetCard";
 import { TargetCreateForm } from "./TargetCreateForm";
@@ -365,6 +366,8 @@ export function ExecutionEnvsScreen() {
           ))}
         </div>
       )}
+
+      {selectedId === null && <CredentialsPanel />}
 
       <TargetCreateForm
         open={createOpen}

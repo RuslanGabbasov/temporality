@@ -179,8 +179,29 @@ describe("TargetCreateFields (§3.1, §3.4)", () => {
     );
     expect(html).toContain("Параметры подключения SSH");
     expect(html).toContain("Отпечаток ключа хоста");
-    expect(html).toContain("Секреты не вводятся и не отображаются");
+    // Форма среды не содержит ввода значений секретов — только ссылка (§3.4);
+    // значение вводится один раз в разделе «Учётные данные» (§9).
+    expect(html).toContain("Ключи и пароли хранит Credential Broker");
+    expect(html).toContain("— выбрать учётную запись —");
     expect(html).not.toContain('type="password"');
+    expect(html).not.toContain("execenv-secret-value");
+  });
+
+  it("credential_ref выбирается из учётных данных и создаётся на месте", () => {
+    const html = renderToString(
+      createElement(TargetCreateFields, {
+        draft,
+        onChange: () => {},
+        secrets: [
+          { id: "s1", name: "vm-ssh-key", provider: "builtin", has_value: true },
+          { id: "s2", name: "pending-key", provider: "builtin", has_value: false },
+        ],
+      }),
+    );
+    // Предлагаются только записи с записанным значением + создание новой.
+    expect(html).toContain("vm-ssh-key");
+    expect(html).not.toContain("pending-key");
+    expect(html).toContain("Создать новую учётную запись");
   });
 
   it("не-ssh адаптер скрывает ssh-параметры", () => {
