@@ -1888,6 +1888,20 @@ func (s *Server) compareRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"project": project, "run1": s1, "run2": s2})
 }
 
+// knowledgeView — та же проекция знаний, что показывает список (lenient:
+// отравленные события скипаются в лог). Действия человека применяются к тому,
+// что он видит: одна конфликтующая пере-предложенная запись в истории проекта
+// не должна ронять 422 на всех кнопках сразу (инвалидация, челлендж, промоут,
+// снятие связи, bulk). Strict-проекция остаётся инвариантом тестов
+// (observation.ProjectKnowledge), а не условием кнопок.
+func (s *Server) knowledgeView(events []observation.Event, project string) ([]observation.Knowledge, error) {
+	return observation.ProjectKnowledgeLenient(events, func(msg string) {
+		if s.log != nil {
+			s.log.Warn("knowledge projection skipped events", "project", project, "detail", msg)
+		}
+	})
+}
+
 func (s *Server) invalidateObservationKnowledge(w http.ResponseWriter, r *http.Request) {
 	var input invalidateObservationRequest
 	if err := decodeJSON(r, &input); err != nil {
@@ -1917,7 +1931,7 @@ func (s *Server) invalidateObservationKnowledge(w http.ResponseWriter, r *http.R
 		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
-	knowledge, err := observation.ProjectKnowledge(projectEvents)
+	knowledge, err := s.knowledgeView(projectEvents, input.Project)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
@@ -2042,7 +2056,7 @@ func (s *Server) challengeObservationKnowledge(w http.ResponseWriter, r *http.Re
 		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
-	knowledge, err := observation.ProjectKnowledge(events)
+	knowledge, err := s.knowledgeView(events, input.Project)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
@@ -2141,7 +2155,7 @@ func (s *Server) bulkObservationKnowledge(w http.ResponseWriter, r *http.Request
 		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
-	knowledge, err := observation.ProjectKnowledge(projectEvents)
+	knowledge, err := s.knowledgeView(projectEvents, input.Project)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
@@ -2244,7 +2258,7 @@ func (s *Server) dismissKnowledgeRelation(w http.ResponseWriter, r *http.Request
 		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
-	knowledge, err := observation.ProjectKnowledge(events)
+	knowledge, err := s.knowledgeView(events, input.Project)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
@@ -2353,7 +2367,7 @@ func (s *Server) promoteObservationKnowledge(w http.ResponseWriter, r *http.Requ
 		s.writeKnowledgeHistoryError(w, input.Project, err)
 		return
 	}
-	knowledge, err := observation.ProjectKnowledge(events)
+	knowledge, err := s.knowledgeView(events, input.Project)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return

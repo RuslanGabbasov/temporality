@@ -35,6 +35,9 @@ var observationEventsRetention string
 //go:embed migrations/observation_events_redact_repair.up.sql
 var observationEventsRedactRepair string
 
+//go:embed migrations/observation_events_redact_repair_knowledge.up.sql
+var observationEventsRedactRepairKnowledge string
+
 //go:embed migrations/observation_events_dead_indexes.up.sql
 var observationEventsDeadIndexes string
 
@@ -59,6 +62,7 @@ var journalMigrations = []string{
 	observationEventsIndexes,
 	observationEventsRetention,
 	observationEventsRedactRepair,
+	observationEventsRedactRepairKnowledge,
 	observationEventsDeadIndexes,
 }
 

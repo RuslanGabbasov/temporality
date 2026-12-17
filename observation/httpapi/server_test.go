@@ -104,6 +104,49 @@ func proposedEvent(project, eventID, knowledgeID, proposition string) observatio
 	}
 }
 
+// Regression: конфликтующая пере-предложенная запись (один knowledge_id,
+// разные proposition — печать инцидента со склейкой ID при редакции секретов)
+// раньше роняла 422 на всех кнопках действий: список показывал знание
+// (lenient-проекция), а кнопка шла через strict-проекцию всего проекта.
+// Что видно — то и обслуживаемо.
+func TestKnowledgeVerdictsSurviveConflictingReproposal(t *testing.T) {
+	handler := newTestServer(t)
+	if res, body := doJSON(t, handler, "POST", "/v1/observations/events", map[string]any{
+		"events": []observation.Event{
+			proposedEvent("lighthouse", "evt-r1", "K1", "gatekeeper v2 authenticates via .token-file"),
+			proposedEvent("lighthouse", "evt-r2", "K1", "gatekeeper v3 authenticates via the vault"),
+			proposedEvent("lighthouse", "evt-r3", "K2", "the report command writes to out/report.txt"),
+			proposedEvent("lighthouse", "evt-r4", "K2", "the report command writes to out/report.md"),
+		},
+	}); res.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status = %d, body = %v", res.StatusCode, body)
+	}
+
+	// Список жив (lenient: первая формулировка побеждает) — кнопка обязана
+	// обслуживать именно то, что показано.
+	res, body := doJSON(t, handler, "GET", "/v1/observations/knowledge?project=lighthouse", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("list status = %d, body = %v", res.StatusCode, body)
+	}
+	items, _ := body["knowledge"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("knowledge items = %d, want 2 (K1 и K2), body = %v", len(items), body)
+	}
+
+	// Та самая кнопка «Инвалидировать»: раньше 422 с "was proposed twice".
+	if res, body := doJSON(t, handler, "POST", "/v1/observations/knowledge/invalidate", map[string]any{
+		"knowledge_id": "K1", "project": "lighthouse", "actor": map[string]any{"id": "operator", "type": "human"}, "reason": "confirmed wrong",
+	}); res.StatusCode != http.StatusCreated {
+		t.Fatalf("invalidate status = %d, want 201 (раньше 422), body = %v", res.StatusCode, body)
+	}
+	// Челлендж на другом отравленном знании — тоже без 422.
+	if res, body := doJSON(t, handler, "POST", "/v1/observations/knowledge/challenge", map[string]any{
+		"knowledge_id": "K2", "project": "lighthouse", "actor": map[string]any{"id": "operator", "type": "human"}, "reason": "which one is right?",
+	}); res.StatusCode != http.StatusCreated {
+		t.Fatalf("challenge status = %d, want 201 (раньше 422), body = %v", res.StatusCode, body)
+	}
+}
+
 func TestJournalFlowIngestListHintsInvalidate(t *testing.T) {
 	handler := newTestServer(t)
 
