@@ -120,6 +120,45 @@ func (s *desktopTestStore) UpsertExecutionTarget(_ context.Context, t *workspace
 	return nil
 }
 
+// SyncExecutionTargetLiveness — liveness-синхронизация (зеркало SQL): имя/
+// возможности/узел обновляются, enabled и отзыв пользователя сохраняются;
+// created=true — запись создана (первая регистрация машины).
+func (s *desktopTestStore) SyncExecutionTargetLiveness(_ context.Context, t *workspace.ExecutionTarget) (bool, error) {
+	if err := desktopTestTargetDefaults(t); err != nil {
+		return false, err
+	}
+	state := desktopTestTargetsOf(s)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if existing, ok := state.targets[t.ID]; ok {
+		existing.Name = t.Name
+		existing.Capabilities = t.Capabilities
+		existing.NodeID = t.NodeID
+		existing.UpdatedAt = time.Now().UTC()
+		return false, nil
+	}
+	now := time.Now().UTC()
+	t.RegisteredAt, t.UpdatedAt = now, now
+	t.RevokedAt = nil
+	clone := *t
+	state.targets[t.ID] = &clone
+	return true, nil
+}
+
+// ReinstateExecutionTarget — явный возврат в строй (§3.5).
+func (s *desktopTestStore) ReinstateExecutionTarget(_ context.Context, id string) error {
+	state := desktopTestTargetsOf(s)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	target, ok := state.targets[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	target.Enabled = true
+	target.RevokedAt = nil
+	return nil
+}
+
 func (s *desktopTestStore) GetExecutionTarget(_ context.Context, id string) (workspace.ExecutionTarget, error) {
 	state := desktopTestTargetsOf(s)
 	state.mu.Lock()
@@ -524,6 +563,39 @@ func TestDesktopExecutionTargetPermanentDelete(t *testing.T) {
 	require.Contains(t, desktopRegistryAuditActions(store), "execution_target.deleted")
 }
 
+func TestDesktopWorkstationDeleteIsDurable(t *testing.T) {
+	store := newDesktopTestStore()
+	server := newDesktopRegistryTestServer(t, store)
+
+	// Машина обнаружена: регистрация узла создаёт workstation-цель (§3.2).
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/nodes",
+		`{"node":{"id":"node-del","os":"macos"},"attestation":"sig"}`)
+	require.Equal(t, 201, status, body)
+
+	// Отзыв + удаление (единственная дорога к удалению).
+	status, body = desktopDelete(t, server, "alicetoken", "/v1/desktop/execution-targets/ws-node-del")
+	require.Equal(t, 200, status, body)
+	status, body = desktopDelete(t, server, "alicetoken", "/v1/desktop/execution-targets/ws-node-del/permanent")
+	require.Equal(t, 200, status, body)
+
+	// Перерегистрация узла не воссоздаёт удалённую машину: узел помечен
+	// отозванным при удалении (§3.5).
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/nodes",
+		`{"node":{"id":"node-del","os":"macos"},"attestation":"sig"}`)
+	require.Equal(t, 200, status, body)
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets/ws-node-del")
+	require.Equal(t, 404, status, body)
+
+	// Явный возврат в строй воссоздаёт среду (§3.2/§3.5).
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/nodes/node-del/reinstate", `{}`)
+	require.Equal(t, 200, status, body)
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets/ws-node-del")
+	require.Equal(t, 200, status, body)
+	target := desktopRegistryDecodeCard(t, body).Target
+	require.Nil(t, target.RevokedAt)
+	require.True(t, target.Enabled)
+}
+
 func TestDesktopExecutionTargetForeignOwnerHidden(t *testing.T) {
 	store := newDesktopTestStore()
 	server := newDesktopRegistryTestServer(t, store)
@@ -721,8 +793,9 @@ func TestDesktopNodeRegistrationUpsertsWorkstationTarget(t *testing.T) {
 	require.NotNil(t, target.RevokedAt)
 	require.Equal(t, desktopTargetStateRevoked, target.ConnectionState)
 
-	// Перерегистрация узла снимает отзыв и обновляет имя/возможности —
-	// семантика повторной регистрации (§3.2).
+	// §3.5: перерегистрация узла НЕ снимает отзыв и не меняет доступность —
+	// переподключение это признак жизни, а не разрешение; имя/возможности
+	// при этом обновляются.
 	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/nodes",
 		`{"node":{"id":"node-1","os":"macos","available_tools":["shell"]},"attestation":"sig"}`)
 	require.Equal(t, 200, status, body)
@@ -730,11 +803,19 @@ func TestDesktopNodeRegistrationUpsertsWorkstationTarget(t *testing.T) {
 	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets/ws-node-1")
 	require.Equal(t, 200, status, body)
 	card = desktopRegistryDecodeCard(t, body)
-	require.Nil(t, card.Target.RevokedAt)
-	require.True(t, card.Target.Enabled)
-	require.Equal(t, desktopTargetStateOnline, card.Target.ConnectionState)
-	require.Equal(t, []string{"shell"}, card.Target.Capabilities)
+	require.NotNil(t, card.Target.RevokedAt, "отзыв переживает перерегистрацию (§3.5)")
+	require.False(t, card.Target.Enabled)
+	require.Equal(t, []string{"shell"}, card.Target.Capabilities, "liveness-данные обновляются")
 	require.Equal(t, "node-1/macos", card.Target.Name)
+
+	// Явный возврат в строй (§3.5): availability=enabled снимает отзыв и
+	// возвращает доступность — единственная дорога назад.
+	status, body = desktopPatch(t, server, "alicetoken", "/v1/desktop/execution-targets/ws-node-1",
+		`{"availability":"enabled"}`)
+	require.Equal(t, 200, status, body)
+	target = desktopRegistryDecodeTarget(t, body)
+	require.Nil(t, target.RevokedAt)
+	require.True(t, target.Enabled)
 }
 
 func TestDesktopNodeRevokeRevokesWorkstationTarget(t *testing.T) {

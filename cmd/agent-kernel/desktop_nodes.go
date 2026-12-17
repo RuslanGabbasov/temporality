@@ -50,6 +50,7 @@ type desktopRuntimeStore interface {
 	GetExecutionNode(ctx context.Context, id string) (workspace.DesktopExecutionNode, error)
 	ListExecutionNodes(ctx context.Context, owner string) ([]workspace.DesktopExecutionNode, error)
 	RevokeExecutionNode(ctx context.Context, id string) error
+	ReinstateExecutionNode(ctx context.Context, id string) error
 	TouchNodeHeartbeat(ctx context.Context, id string, at time.Time) error
 
 	InsertToolRequest(ctx context.Context, req workspace.DesktopToolRequest) (bool, error)
@@ -246,6 +247,21 @@ func (m desktopMemoryRuntime) RevokeExecutionNode(_ context.Context, id string) 
 	return nil
 }
 
+// ReinstateExecutionNode — явный возврат узла в строй (§3.5); перерегистрация
+// сама отзыв не снимает.
+func (m desktopMemoryRuntime) ReinstateExecutionNode(_ context.Context, id string) error {
+	m.reg.mu.Lock()
+	defer m.reg.mu.Unlock()
+	m.reg.ensureLocked()
+	node, ok := m.reg.nodes[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	node.RevokedAt = nil
+	m.reg.nodes[id] = node
+	return nil
+}
+
 func (m desktopMemoryRuntime) TouchNodeHeartbeat(_ context.Context, id string, at time.Time) error {
 	m.reg.mu.Lock()
 	defer m.reg.mu.Unlock()
@@ -377,12 +393,18 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			return
 		}
 		rt := d.desktopRuntime()
-		if existing, err := rt.GetExecutionNode(req.Context(), node.ID); err == nil && existing.Owner != userID {
-			writeError(w, http.StatusConflict, &desktopAPIError{
-				Code: "node_conflict", Message: "node id is registered to another owner",
-			})
-			return
-		} else if err != nil && !errors.Is(err, workspace.ErrNotFound) {
+		nodeRevoked := false
+		if existing, err := rt.GetExecutionNode(req.Context(), node.ID); err == nil {
+			if existing.Owner != userID {
+				writeError(w, http.StatusConflict, &desktopAPIError{
+					Code: "node_conflict", Message: "node id is registered to another owner",
+				})
+				return
+			}
+			// Отзыв узла переживает переподключения (§3.5): регистрация
+			// обновляет liveness, но не снимает отзыв и не воссоздаёт среду.
+			nodeRevoked = existing.RevokedAt != nil
+		} else if !errors.Is(err, workspace.ErrNotFound) {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -410,9 +432,9 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			return
 		}
 		// Регистрация машины отражается в Registry сред (Этап 3, §3.2):
-		// workstation-цель перерегистрируется с той же семантикой снятия
-		// отзыва, что и узел; полномочия при этом не выдаются.
-		d.syncWorkstationTarget(req.Context(), node)
+		// liveness-обновление без отмены решений пользователя; полномочия при
+		// этом не выдаются. Отозванный узел среды не воссоздаёт (§3.5).
+		d.syncWorkstationTarget(req.Context(), node, nodeRevoked)
 		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_node.registered",
 			"execution_node", node.ID, map[string]any{"client_version": node.ClientVersion, "os": node.OS}); err != nil {
 			d.log.Warn("desktop: node audit failed", "node", node.ID, "err", err)
@@ -484,6 +506,47 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			d.log.Warn("desktop: node audit failed", "node", node.ID, "err", err)
 		}
 		d.emitDesktopEvent(req.Context(), userID, "execution.node_revoked", node.ID, map[string]any{
+			"node_id": node.ID,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"node": node})
+	})
+
+	// POST /v1/desktop/nodes/{id}/reinstate — возврат машины в строй (§3.5):
+	// снимает отзыв узла и (пере)создаёт workstation-цель. Явное действие
+	// пользователя: удалённая/отозванная машина не возвращается сама —
+	// перерегистрация обновляет только liveness.
+	mux.HandleFunc("POST /v1/desktop/nodes/{id}/reinstate", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		nodeID := req.PathValue("id")
+		node, exists, err := d.desktopExecNode(req.Context(), nodeID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !exists || node.Owner != userID {
+			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown node"})
+			return
+		}
+		if err := d.desktopRuntime().ReinstateExecutionNode(req.Context(), nodeID); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		node.ConnectionState = desktopNodeConnected
+		// Возврат в строй воссоздаёт workstation-цель (§3.2): машина снова
+		// видна в реестре; полномочия по-прежнему выдаёт только Mandate.
+		d.syncWorkstationTarget(req.Context(), node, false)
+		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_node.reinstated",
+			"execution_node", nodeID, nil); err != nil {
+			d.log.Warn("desktop: node audit failed", "node", nodeID, "err", err)
+		}
+		d.emitDesktopEvent(req.Context(), userID, "execution.node_reinstated", node.ID, map[string]any{
 			"node_id": node.ID,
 		})
 		writeJSON(w, http.StatusOK, map[string]any{"node": node})

@@ -1695,6 +1695,19 @@ impl ServerApiClient {
         Ok(())
     }
 
+    /// `POST /v1/desktop/nodes/{id}/reinstate` — возврат машины в строй (§3.5):
+    /// снимает отзыв узла и (пере)создаёт workstation-цель.
+    pub async fn reinstate_workstation_node(&self, node_id: &str) -> Result<(), ServerApiError> {
+        self.entity::<Value>(
+            "POST",
+            &format!("/v1/desktop/nodes/{node_id}/reinstate"),
+            Some(&to_value(&serde_json::json!({}))?),
+            &[],
+        )
+        .await?;
+        Ok(())
+    }
+
     // -- Учётные данные Credential Broker (§9) ------------------------------
 
     /// `GET /v1/workspace/secrets` — метаданные учётных данных. Значения

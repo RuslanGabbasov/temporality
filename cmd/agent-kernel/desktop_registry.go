@@ -51,6 +51,8 @@ const desktopTargetConnectorAdapter = "desktop-connector"
 type desktopTargetStore interface {
 	CreateExecutionTarget(ctx context.Context, t *workspace.ExecutionTarget) error
 	UpsertExecutionTarget(ctx context.Context, t *workspace.ExecutionTarget) error
+	SyncExecutionTargetLiveness(ctx context.Context, t *workspace.ExecutionTarget) (bool, error)
+	ReinstateExecutionTarget(ctx context.Context, id string) error
 	GetExecutionTarget(ctx context.Context, id string) (workspace.ExecutionTarget, error)
 	ListExecutionTargets(ctx context.Context, ownerID string) ([]workspace.ExecutionTarget, error)
 	UpdateExecutionTarget(ctx context.Context, t workspace.ExecutionTarget) error
@@ -289,21 +291,36 @@ func (d *desktopAPI) emitTargetEvent(ctx context.Context, eventType string, targ
 }
 
 // syncWorkstationTarget перерегистрирует workstation-цель при (пере)регистрации
-// узла: имя/возможности обновляются, отзыв снимается, среда включается —
-// семантика повторной регистрации узла (desktopExecNodeRow). Отсутствие
-// поверхности реестра не мешает регистрации узла.
-func (d *desktopAPI) syncWorkstationTarget(ctx context.Context, node desktopExecutionNode) {
+// узла. Переподключение — признак жизни машины, а НЕ разрешение: решения
+// пользователя (доступность, отзыв) переживают перерегистрацию (§3.5).
+// Отозванный узел не воссоздаёт среду — удалённая/отозванная машина не
+// возвращается сама (возврат — явным действием, §3.2). Отсутствие поверхности
+// реестра не мешает регистрации узла.
+func (d *desktopAPI) syncWorkstationTarget(ctx context.Context, node desktopExecutionNode, nodeRevoked bool) {
 	store, ok := d.targetStore()
 	if !ok {
 		return
 	}
+	if nodeRevoked {
+		// Узел отозван пользователем: целевая запись не создаётся и не
+		// обновляется (liveness самого узла уже зафиксирован вызывающей стороной).
+		return
+	}
 	target := workstationExecutionTarget(node)
-	if err := store.UpsertExecutionTarget(ctx, &target); err != nil {
+	created, err := store.SyncExecutionTargetLiveness(ctx, &target)
+	if err != nil {
 		d.log.Warn("desktop: workstation target sync failed", "node", node.ID, "err", err)
 		return
 	}
-	// Регистрация машины = среда зарегистрирована и онлайн (§4.4).
-	d.emitTargetEvent(ctx, execstream.TypeTargetRegistered, target, map[string]any{"node_id": node.ID})
+	// События — по фактическому состоянию записи (решения пользователя
+	// сохранены: enabled/revoke могли быть иными, чем в шаблоне).
+	if fresh, gErr := store.GetExecutionTarget(ctx, target.ID); gErr == nil {
+		target = fresh
+	}
+	if created {
+		d.emitTargetEvent(ctx, execstream.TypeTargetRegistered, target, map[string]any{"node_id": node.ID})
+	}
+	// Регистрация машины = среда онлайн (§4.4).
 	d.emitTargetEvent(ctx, execstream.TypeTargetOnline, target, map[string]any{"node_id": node.ID})
 	if status := strings.TrimSpace(node.SecurityStatus); status != "" && status != "ok" {
 		d.emitTargetEvent(ctx, execstream.TypeTargetDegraded, target,
@@ -553,12 +570,6 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 		if !ok {
 			return
 		}
-		if target.Revoked() {
-			writeError(w, http.StatusConflict, &desktopAPIError{
-				Code: "target_revoked", Message: "registration is revoked",
-			})
-			return
-		}
 		var body struct {
 			Name         *string `json:"name"`
 			TrustLevel   *string `json:"trust_level"`
@@ -566,6 +577,46 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			Availability *string `json:"availability"`
 		}
 		if !decodeDesktopBody(w, req, &body) {
+			return
+		}
+		// Отозванная среда не правится (§3.5), кроме явного возврата в строй:
+		// availability=enabled / enabled=true снимают отзыв и включают среду.
+		reinstate := (body.Availability != nil && strings.TrimSpace(*body.Availability) == "enabled") ||
+			(body.Enabled != nil && *body.Enabled)
+		if target.Revoked() {
+			if !reinstate {
+				writeError(w, http.StatusConflict, &desktopAPIError{
+					Code: "target_revoked", Message: "registration is revoked — reinstate with availability=enabled",
+				})
+				return
+			}
+			if err := store.ReinstateExecutionTarget(req.Context(), target.ID); err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			// Возврат в строй возвращает и узел машины (§3.2/§3.5).
+			if target.NodeID != "" {
+				if err := d.desktopRuntime().ReinstateExecutionNode(req.Context(), target.NodeID); err != nil &&
+					!errors.Is(err, workspace.ErrNotFound) {
+					d.log.Warn("desktop: node reinstate failed", "node", target.NodeID, "err", err)
+				}
+			}
+			if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_target.reinstated",
+				"execution_target", target.ID, nil); err != nil {
+				d.log.Warn("desktop: target audit failed", "target", target.ID, "err", err)
+			}
+			d.emitTargetEvent(req.Context(), execstream.TypeTargetOnline, target, map[string]any{"reason": "reinstated"})
+			fresh, gErr := store.GetExecutionTarget(req.Context(), target.ID)
+			if gErr != nil {
+				writeError(w, http.StatusInternalServerError, gErr)
+				return
+			}
+			view, _, vErr := d.desktopTargetView(req.Context(), store, fresh)
+			if vErr != nil {
+				writeError(w, http.StatusInternalServerError, vErr)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"target": view})
 			return
 		}
 		update := workspace.ExecutionTarget{ID: target.ID, Enabled: target.Enabled}
@@ -736,6 +787,16 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			}
 			writeError(w, http.StatusInternalServerError, err)
 			return
+		}
+		// Удалённая машина не возвращается сама: узел помечается отозванным,
+		// перерегистрация не воссоздаёт среду (§3.5); возврат — явным
+		// действием (availability=enabled, тумблер «Моя рабочая станция»).
+		if target.Type == workspace.TargetTypeWorkstation && target.NodeID != "" {
+			if err := d.desktopRuntime().RevokeExecutionNode(req.Context(), target.NodeID); err != nil &&
+				!errors.Is(err, workspace.ErrNotFound) {
+				d.log.Warn("desktop: node revoke on target delete failed", "node", target.NodeID, "err", err)
+			}
+			d.cancelNodeToolRequests(req.Context(), target.NodeID)
 		}
 		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_target.deleted",
 			"execution_target", target.ID, map[string]any{"name": target.Name, "node_id": target.NodeID}); err != nil {

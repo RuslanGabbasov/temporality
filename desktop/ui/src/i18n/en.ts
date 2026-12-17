@@ -2030,4 +2030,8 @@ export const en = {
   "execenv.deleteTargetConfirm": "Delete target permanently?",
   "execenv.deleteTargetWarning": "The record will be removed from the registry together with its workspaces. Operation and mandate history stays in the audit log. This cannot be undone.",
   "execenv.deletedNotice": "Target removed from the registry",
+  "execenv.reinstate": "Bring back",
+  "execenv.reinstatedNotice": "Target is back in the registry",
+  "settings.workstationReinstate": "Connect this machine",
+  "settings.workstationReinstateHint": "The machine is revoked: enabling it brings it back to the target registry (task permissions are granted separately).",
 } as const;

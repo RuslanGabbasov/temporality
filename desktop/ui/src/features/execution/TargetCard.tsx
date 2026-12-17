@@ -45,11 +45,13 @@ export interface TargetCardProps {
   onOpen: () => void;
   onToggleAvailability: () => void;
   onRevoke: () => void;
+  /** Возврат отозванной среды в строй (§3.5). */
+  onReinstate: () => void;
   /** Безвозвратное удаление — только для отозванных сред (§3.5). */
   onDelete: () => void;
 }
 
-export function TargetCard({ target, onOpen, onToggleAvailability, onRevoke, onDelete }: TargetCardProps) {
+export function TargetCard({ target, onOpen, onToggleAvailability, onRevoke, onReinstate, onDelete }: TargetCardProps) {
   const { t } = useLocale();
   const revoked = isRevoked(target);
   return (
@@ -105,6 +107,16 @@ export function TargetCard({ target, onOpen, onToggleAvailability, onRevoke, onD
               icon={<BanIcon />}
               aria-label={t("execenv.revoke")}
               title={t("execenv.revoke")}
+            />
+          )}
+          {revoked && (
+            <Button
+              size="sm"
+              className="execenv-iconbtn"
+              onClick={onReinstate}
+              icon={<PlayIcon />}
+              aria-label={t("execenv.reinstate")}
+              title={t("execenv.reinstate")}
             />
           )}
           {revoked && (

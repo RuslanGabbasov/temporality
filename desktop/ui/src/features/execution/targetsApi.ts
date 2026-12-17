@@ -49,6 +49,11 @@ export async function deleteTarget(targetId: string): Promise<void> {
   await getDesktopClient().invoke<void>("delete_execution_target", withId("target_id", targetId));
 }
 
+/** Возврат своей машины в строй (§3.5): снимает отзыв узла и восстанавливает среду. */
+export async function reinstateWorkstation(): Promise<void> {
+  await getDesktopClient().invoke<void>("reinstate_workstation", {});
+}
+
 export async function createWorkspace(cmd: CreateExecutionWorkspaceCommand): Promise<ExecutionWorkspace> {
   return getDesktopClient().invoke<ExecutionWorkspace>("create_execution_workspace", { cmd });
 }

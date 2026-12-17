@@ -58,6 +58,7 @@ func (f *execEventsLocalStore) ListExecutionNodes(_ context.Context, owner strin
 }
 
 func (f *execEventsLocalStore) RevokeExecutionNode(context.Context, string) error { return nil }
+func (f *execEventsLocalStore) ReinstateExecutionNode(context.Context, string) error { return nil }
 
 func (f *execEventsLocalStore) TouchNodeHeartbeat(context.Context, string, time.Time) error {
 	return nil
@@ -269,7 +270,7 @@ func TestExecutionEventsTargetLifecycle(t *testing.T) {
 	d.nodes.init()
 	node := desktopExecutionNode{ID: "node-1", Owner: "alice", OS: "macOS", SecurityStatus: "ok"}
 
-	d.syncWorkstationTarget(context.Background(), node)
+	d.syncWorkstationTarget(context.Background(), node, false)
 	require.Contains(t, outbox.types(), execstream.TypeTargetRegistered)
 	require.Contains(t, outbox.types(), execstream.TypeTargetOnline)
 	registered, ok := outbox.find(execstream.TypeTargetRegistered)
@@ -284,6 +285,19 @@ func TestExecutionEventsTargetLifecycle(t *testing.T) {
 	before := len(outbox.types())
 	d.revokeWorkstationTarget(context.Background(), node.ID)
 	require.Len(t, outbox.types(), before)
+
+	// §3.5: перерегистрация машины не отменяет отзыв — целевая запись
+	// остаётся отозванной и не «воскресает» событием registered.
+	d.syncWorkstationTarget(context.Background(), node, false)
+	target, err := store.GetExecutionTarget(context.Background(), "ws-node-1")
+	require.NoError(t, err)
+	require.True(t, target.Revoked(), "отзыв переживает перерегистрацию")
+	require.False(t, target.Enabled)
+
+	// Отозванный узел не воссоздаёт среду вообще (удалённая машина).
+	d.syncWorkstationTarget(context.Background(), desktopExecutionNode{ID: "node-9", Owner: "alice", OS: "macOS"}, true)
+	_, err = store.GetExecutionTarget(context.Background(), "ws-node-9")
+	require.ErrorIs(t, err, workspace.ErrNotFound, "отозванный узел не создаёт среду")
 }
 
 // ---------------------------------------------------------------------------

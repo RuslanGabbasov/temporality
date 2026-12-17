@@ -140,6 +140,16 @@ pub async fn delete_execution_target(
     call_api(&state, api.delete_execution_target(&target_id)).await
 }
 
+/// `POST /v1/desktop/nodes/{id}/reinstate` — вернуть свою машину в строй
+/// (§3.5): снимает отзыв узла и восстанавливает workstation-цель. Использует
+/// id узла приложения — возврат всегда относится к этой машине.
+#[tauri::command]
+pub async fn reinstate_workstation(state: State<'_, AppState>) -> Result<(), String> {
+    let api = server::api(&state).ok_or(SERVER_REQUIRED)?;
+    let node_id = state.runtime.node().id.as_str().to_string();
+    call_api(&state, api.reinstate_workstation_node(&node_id)).await
+}
+
 /// `POST /v1/desktop/execution-targets/{id}/workspaces` — рабочая область (§2.2).
 #[tauri::command]
 pub async fn create_execution_workspace(

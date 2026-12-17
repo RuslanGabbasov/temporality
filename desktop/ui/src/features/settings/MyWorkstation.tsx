@@ -9,9 +9,9 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { ExecutionTarget } from "../../api/types";
-import { Badge, Spinner, Toggle } from "../../design";
+import { Badge, Button, Spinner, Toggle } from "../../design";
 import { useLocale } from "../../i18n";
-import { getTargetDetail, listTargets, updateTarget } from "../execution/targetsApi";
+import { getTargetDetail, listTargets, reinstateWorkstation, updateTarget } from "../execution/targetsApi";
 import {
   availabilityUpdate,
   connectionLabelKey,
@@ -35,17 +35,25 @@ export function MyWorkstationView({ target, lastSeenAt, error, onToggle }: MyWor
     return <p className="settings-muted">{t("settings.workstationLoadError", { error })}</p>;
   }
   if (target === undefined) {
-    return <p className="settings-muted">{t("settings.workstationMissing")}</p>;
+    // Машина вне реестра (удалена или ещё не обнаружена, §3.5): возврат —
+    // явное действие пользователя.
+    return (
+      <div className="settings-workstation">
+        <p className="settings-muted">{t("settings.workstationMissing")}</p>
+        <Button variant="secondary" onClick={() => onToggle(true)}>
+          {t("settings.workstationReinstate")}
+        </Button>
+      </div>
+    );
   }
   const revoked = isRevoked(target);
   return (
     <div className="settings-workstation">
       <Toggle
         checked={target.enabled && !revoked}
-        disabled={revoked}
         onChange={onToggle}
         label={t("settings.workstationToggle")}
-        hint={t("settings.workstationHint")}
+        hint={revoked ? t("settings.workstationReinstateHint") : t("settings.workstationHint")}
       />
       <div className="settings-workstation-status">
         <span className="settings-stat-label">{t("settings.workstationConnector")}</span>
@@ -93,14 +101,23 @@ export function MyWorkstation() {
   }, [load]);
 
   const onToggle = (enable: boolean) => {
-    if (target === undefined) {
-      return;
-    }
     void (async () => {
       try {
+        if (target === undefined) {
+          // Машина вне реестра — вернуть в строй (§3.5): снимается отзыв
+          // узла и восстанавливается workstation-цель.
+          await reinstateWorkstation();
+          await load();
+          return;
+        }
+        const wasRevoked = isRevoked(target);
         const updated = await updateTarget(availabilityUpdate(target, enable));
         setTarget(updated);
         setError(null);
+        if (enable && wasRevoked) {
+          // Возврат из отзыва меняет и узел машины — перечитываем состояние.
+          await load();
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }

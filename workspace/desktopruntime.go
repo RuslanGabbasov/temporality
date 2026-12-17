@@ -156,10 +156,24 @@ func (s *Store) UpsertExecutionNode(ctx context.Context, node DesktopExecutionNo
 	}
 	_, err = s.pool.Exec(ctx,
 		`UPDATE desktop_execution_node SET owner_id = $2, os = $3, client_version = $4,
-			available_tools = $5, security_status = $6, registered_at = $7, last_seen_at = $8,
-			revoked_at = NULL
+			available_tools = $5, security_status = $6, registered_at = $7, last_seen_at = $8
 		 WHERE id = $1`, args...)
 	return true, err
+}
+
+// ReinstateExecutionNode снимает отзыв узла (§3.5): явное действие
+// пользователя; перерегистрация сама отзыв не снимает (решения владельца
+// переживают переподключения).
+func (s *Store) ReinstateExecutionNode(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE desktop_execution_node SET revoked_at = NULL, last_seen_at = now() WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // GetExecutionNode возвращает один узел (ErrNotFound — не зарегистрирован).

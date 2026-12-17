@@ -45,6 +45,7 @@ func (f *fakeLocalExecStore) ListExecutionNodes(_ context.Context, owner string)
 }
 
 func (f *fakeLocalExecStore) RevokeExecutionNode(context.Context, string) error { return nil }
+func (f *fakeLocalExecStore) ReinstateExecutionNode(context.Context, string) error { return nil }
 
 func (f *fakeLocalExecStore) TouchNodeHeartbeat(context.Context, string, time.Time) error {
 	return nil

@@ -103,6 +103,7 @@ describe("TargetCard", () => {
         onOpen: () => {},
         onToggleAvailability: () => {},
         onRevoke: () => {},
+        onReinstate: () => {},
         onDelete: () => {},
       }),
     );
@@ -124,12 +125,14 @@ describe("TargetCard", () => {
         onOpen: () => {},
         onToggleAvailability: () => {},
         onRevoke: () => {},
+        onReinstate: () => {},
         onDelete: () => {},
       }),
     );
     expect(html).toContain("Отозвана");
     expect(html).not.toContain("Приостановить");
     expect(html).toContain("Удалить");
+    expect(html).toContain("Вернуть в строй");
     expect(html).toContain("Открыть");
   });
 });

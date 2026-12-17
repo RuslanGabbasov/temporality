@@ -217,6 +217,15 @@ export function ExecutionEnvsScreen() {
     });
   };
 
+  // Возврат отозванной среды в строй (§3.5): PATCH availability=enabled —
+  // сервер снимает отзыв и возвращает узел машины.
+  const onReinstate = (target: ExecutionTarget) =>
+    void action(() => updateTarget(availabilityUpdate(target, true)), t("execenv.reinstatedNotice"), () => {
+      if (selectedId === target.id) {
+        void loadDetail(target.id);
+      }
+    });
+
   const onCreate = (cmd: CreateExecutionTargetCommand) => {
     setCreateError(null);
     void (async () => {
@@ -376,6 +385,7 @@ export function ExecutionEnvsScreen() {
               onOpen={() => setSelectedId(target.id)}
               onToggleAvailability={() => onToggleAvailability(target)}
               onRevoke={() => onRevoke(target)}
+              onReinstate={() => onReinstate(target)}
               onDelete={() => setPendingDelete(target)}
             />
           ))}

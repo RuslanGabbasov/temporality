@@ -2029,4 +2029,8 @@ export const ru = {
   "execenv.deleteTargetConfirm": "Удалить среду безвозвратно?",
   "execenv.deleteTargetWarning": "Запись будет удалена из реестра вместе с рабочими областями. История операций и мандатов сохранится в аудите. Действие необратимо.",
   "execenv.deletedNotice": "Среда удалена из реестра",
+  "execenv.reinstate": "Вернуть в строй",
+  "execenv.reinstatedNotice": "Среда возвращена в строй",
+  "settings.workstationReinstate": "Подключить эту машину",
+  "settings.workstationReinstateHint": "Машина отозвана: включение вернёт её в реестр сред (полномочия задач выдаются отдельно).",
 } as const;

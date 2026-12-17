@@ -116,6 +116,7 @@ pub fn run() {
             commands::targets::update_execution_target,
             commands::targets::revoke_execution_target,
             commands::targets::delete_execution_target,
+            commands::targets::reinstate_workstation,
             commands::targets::create_execution_workspace,
             commands::targets::delete_execution_workspace,
             commands::targets::list_execution_mandates,

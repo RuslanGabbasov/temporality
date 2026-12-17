@@ -327,6 +327,63 @@ func (s *Store) DeleteExecutionTarget(ctx context.Context, id string) error {
 	return nil
 }
 
+// SyncExecutionTargetLiveness обновляет данные среды при (пере)регистрации
+// узла, СОХРАНЯЯ решения пользователя: enabled и revoked_at не меняются
+// (переподключение машины — признак жизни, а не разрешение; §3.5).
+// created=true — запись отсутствовала и создана (обнаружение машины).
+func (s *Store) SyncExecutionTargetLiveness(ctx context.Context, t *ExecutionTarget) (bool, error) {
+	if t.ID == "" || t.OwnerID == "" || t.Name == "" || t.Type == "" {
+		return false, errors.New("id, owner_id, name and type are required")
+	}
+	if t.Capabilities == nil {
+		t.Capabilities = []string{}
+	}
+	capabilities, err := json.Marshal(t.Capabilities)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().UTC()
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE execution_target SET name=$2, capabilities=$3, node_id=$4, updated_at=$5
+		 WHERE id=$1`, t.ID, t.Name, capabilities, t.NodeID, now)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() > 0 {
+		return false, nil
+	}
+	// Первая регистрация машины — обнаружение: среда появляется включённой
+	// (доступность по умолчанию утверждает владелец — тумблер в настройках).
+	t.RegisteredAt, t.UpdatedAt = now, now
+	t.RevokedAt = nil
+	if _, err := s.pool.Exec(ctx,
+		`INSERT INTO execution_target
+		   (id, owner_id, name, type, adapter, trust_level, org_unit_id, enabled, capabilities, node_id,
+		    registered_at, updated_at, revoked_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL)
+		 ON CONFLICT (id) DO NOTHING`,
+		t.ID, t.OwnerID, t.Name, t.Type, t.Adapter, t.TrustLevel, t.OrgUnitID, t.Enabled,
+		capabilities, t.NodeID, t.RegisteredAt, t.UpdatedAt); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ReinstateExecutionTarget возвращает отозванную среду в строй (§3.5):
+// явное действие пользователя — отзыв снимается, доступность включается.
+func (s *Store) ReinstateExecutionTarget(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE execution_target SET enabled=TRUE, revoked_at=NULL, updated_at=now()
+		 WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // CreateExecutionWorkspace регистрирует рабочую область внутри среды.
 func (s *Store) CreateExecutionWorkspace(ctx context.Context, w *ExecutionWorkspace) error {
 	if w.ID == "" || w.TargetID == "" || w.OwnerID == "" || w.Name == "" || w.Kind == "" {

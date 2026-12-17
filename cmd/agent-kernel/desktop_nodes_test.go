@@ -86,6 +86,18 @@ func (r *desktopExecFakeRuntime) RevokeExecutionNode(_ context.Context, id strin
 	return nil
 }
 
+func (r *desktopExecFakeRuntime) ReinstateExecutionNode(_ context.Context, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	node, ok := r.nodes[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	node.RevokedAt = nil
+	r.nodes[id] = node
+	return nil
+}
+
 func (r *desktopExecFakeRuntime) TouchNodeHeartbeat(_ context.Context, id string, at time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -225,6 +237,10 @@ func (f *desktopExecFakeStore) ListExecutionNodes(ctx context.Context, owner str
 
 func (f *desktopExecFakeStore) RevokeExecutionNode(ctx context.Context, id string) error {
 	return f.runtime.RevokeExecutionNode(ctx, id)
+}
+
+func (f *desktopExecFakeStore) ReinstateExecutionNode(ctx context.Context, id string) error {
+	return f.runtime.ReinstateExecutionNode(ctx, id)
 }
 
 func (f *desktopExecFakeStore) TouchNodeHeartbeat(ctx context.Context, id string, at time.Time) error {
