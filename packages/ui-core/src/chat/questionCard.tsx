@@ -15,6 +15,10 @@ export interface ChatQuestionData {
   state: QuestionState;
   /** Ответ/решение — показывается в строке исхода решённого вопроса. */
   response?: string;
+  /** Субъект решения (H-10 «история решений»): кто ответил. */
+  actor?: string;
+  /** Время решения (H-10) — ISO-время события human.answered. */
+  answeredAt?: string;
 }
 
 export interface ChatQuestionCardProps {
@@ -32,6 +36,9 @@ export interface ChatQuestionCardProps {
   actions?: ReactNode;
   /** Ошибка ответа — chrome платформы (web: строка под карточкой). */
   error?: ReactNode;
+  /** Мета решённого вопроса (H-10: субъект и время решения) — chrome
+   *  платформы; показывается рядом со строкой исхода. */
+  resolvedMeta?: ReactNode;
   /** Полный рендер решённого вопроса (§10: карточка остаётся в истории с
    *  принятым решением). Без него — компактная строка исхода (веб). */
   renderResolved?: (question: ChatQuestionData) => ReactNode;
@@ -45,6 +52,7 @@ export function ChatQuestionCard({
   hint,
   actions,
   error,
+  resolvedMeta,
   renderResolved,
 }: ChatQuestionCardProps): ReactNode {
   if (question.state !== "pending") {
@@ -55,6 +63,7 @@ export function ChatQuestionCard({
         <span style={{ fontSize: "0.72rem", color: "var(--tm-muted)" }}>
           {outcome}
           {question.response ? `: ${question.response.slice(0, 120)}` : ""}
+          {resolvedMeta ? <> · {resolvedMeta}</> : null}
         </span>
       </div>
     );

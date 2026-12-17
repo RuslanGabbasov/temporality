@@ -81,6 +81,19 @@ func (s *desktopTestStore) addRun(run workspace.Run) {
 	s.runs = append(s.runs, run)
 }
 
+// GetRun — строка Run для проверки «завершившийся Run» (desktop_hitl.go,
+// §4.4 H-07): ищем по обеим идентичностям строки, как workspace.Store.
+func (s *desktopTestStore) GetRun(_ context.Context, id string) (workspace.Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, run := range s.runs {
+		if run.ID == id || run.RunID == id {
+			return run, nil
+		}
+	}
+	return workspace.Run{}, workspace.ErrNotFound
+}
+
 // ---- пользователи ----
 
 func (s *desktopTestStore) GetUser(_ context.Context, id string) (workspace.User, error) {

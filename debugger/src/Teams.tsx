@@ -42,7 +42,7 @@ import {
 } from './workspaceApi'
 import { observationApi, type ObservationEvent } from './observationApi'
 import { teamRunsFromEvents, type TeamRunRow } from './teamRuns'
-import { useT } from './i18n'
+import { useI18n, useT } from './i18n'
 import RichDiff from './RichDiff'
 import { runStatusLabel } from './eventPresentation'
 import { useOrgUnits, OrgUnitSelect, OrgBadge } from './orgUnits'
@@ -868,6 +868,7 @@ function TeamSlotsTab({ team, agentName, t }: { team: Team; agentName: (id: stri
  *  rollup (wave G) — click a row to see every child run with its tokens,
  *  cost and duration, plus the approval budget of the whole tree. */
 function TeamRunsTab({ runs, project, t }: { runs: TeamRunRow[]; project: string; t: Translate }) {
+  const { locale } = useI18n()
   const [expanded, setExpanded] = useState<string | null>(null)
   const [rollup, setRollup] = useState<TeamRunCost | null>(null)
   const [rollupBusy, setRollupBusy] = useState(false)
@@ -956,7 +957,7 @@ function TeamRunsTab({ runs, project, t }: { runs: TeamRunRow[]; project: string
                             <tr key={row.run_id} style={{ borderTop: '1px solid var(--tm-border)' }}>
                               <td style={{ padding: '0.2rem 0.4rem', fontFamily: 'monospace', maxWidth: '18rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.run_id}>{row.run_id}</td>
                               <td style={{ padding: '0.2rem 0.4rem' }}>{row.agent_id || '—'}</td>
-                              <td style={{ padding: '0.2rem 0.4rem' }}>{runStatusLabel(row.status, t)}</td>
+                              <td style={{ padding: '0.2rem 0.4rem' }}>{runStatusLabel(row.status, locale)}</td>
                               <td style={{ padding: '0.2rem 0.4rem' }}>{formatMS(row.duration_ms)}</td>
                               <td style={{ padding: '0.2rem 0.4rem' }}>{row.total_tokens.toLocaleString()}</td>
                               <td style={{ padding: '0.2rem 0.4rem' }}>{row.cost_usd > 0 ? `$${row.cost_usd.toFixed(4)}` : '—'}</td>

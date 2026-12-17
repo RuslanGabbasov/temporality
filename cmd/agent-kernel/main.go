@@ -1474,6 +1474,9 @@ func main() {
 			writeError(w, 422, err)
 			return
 		}
+		// Решения одного запроса сериализуются (§4.4 H-08, parity-контракт):
+		// конкурентный двойной submit не прокачивает сигнал workflow дважды.
+		defer desktopHitlLock(approval.OperationID)()
 		project := r.URL.Query().Get("project")
 		if project == "" {
 			writeError(w, 400, errors.New("project query parameter is required"))
@@ -1496,8 +1499,11 @@ func main() {
 		// resume the run, and the workflow must receive the payload, not an
 		// empty string. Tool approvals carry operation ids matching no row —
 		// values are then ignored.
+		// Строка human_request читается всегда: идемпотентность submit'а (§ ниже)
+		// и свёртка значений формы. Tool approvals несут operation id без строки
+		// — тогда значения игнорируются, устаревания нет.
 		var row workspace.HumanRequest
-		if strings.HasPrefix(childRunID, "matrix-task-") || (approval.Approved && len(approval.Values) > 0) {
+		{
 			var rowErr error
 			row, rowErr = ws.GetHumanRequest(r.Context(), approval.OperationID)
 			if rowErr != nil && !errors.Is(rowErr, workspace.ErrNotFound) {
@@ -1533,6 +1539,32 @@ func main() {
 					return
 				}
 				approval.Response = canonical
+			}
+		}
+		// Идемпотентность и устаревание (docs/web-desktop-parity.md §4.4/§8.4,
+		// контракт HL-6..HL-8): повторный submit по закрытому запросу (двойной
+		// клик, ответ после reconnect, решение из второго клиента) не отправляет
+		// сигнал workflow повторно — типизированный отказ stale_request с текущим
+		// состоянием. Сервер — источник истины (§5.4).
+		if row.ID != "" {
+			switch row.Status {
+			case workspace.HumanStatusPending, workspace.HumanStatusDelivered:
+				// Открытый запрос — решение применяется ниже.
+			default:
+				reason := "already_closed"
+				switch row.Status {
+				case workspace.HumanStatusAnswered:
+					reason = "already_decided"
+				case workspace.HumanStatusCancelled:
+					reason = "cancelled"
+				case workspace.HumanStatusExpired:
+					reason = "expired"
+				case workspace.HumanStatusRejected:
+					reason = "rejected"
+				}
+				desktopHitlWriteStale(w, row, reason,
+					"request is "+row.Status+" — the answer is not applied again")
+				return
 			}
 		}
 		// R1 (kernel-wedge-2026-10-21): the approval signal rides the temporal

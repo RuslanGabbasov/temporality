@@ -99,7 +99,25 @@ import AppModal from './Modal'
 import ProjectRequired from './ProjectRequired'
 import { useI18n, pluralT } from './i18n'
 import { pseudoToolLabel, formatDuration, friendlyRunFailure } from './eventSummary'
-import { chatFragmentLine, formatStreamEvent, isLocalExecutionTool, type ChatStreamLine } from '@temporality/ui-core'
+import {
+  StreamRecovery,
+  chatFragmentLine,
+  clientErrorFromException,
+  createEventDeduplicator,
+  describeError,
+  eventKey,
+  formatStreamEvent,
+  hitlQuestionState,
+  hitlQuestionStateLabel,
+  isLocalExecutionTool,
+  isStaleRequest,
+  normalizeRunStatus as coreNormalizeRunStatus,
+  parseErrorResponse,
+  type ChatStreamLine,
+  type ClientErrorModel,
+  type EventCursor,
+} from '@temporality/ui-core'
+import { journalFramePayload } from './journalStream'
 // Карточка вопроса HITL — общий рендер (@temporality/ui-core): текст вопроса,
 // контекст и исход рисует пакет, здесь — web-кожа действий.
 import { ChatQuestionCard as CoreChatQuestionCard } from '@temporality/ui-core'
@@ -116,6 +134,12 @@ import { useMentionMenu, MentionMenu } from './MentionMenu'
 import { randomUUID } from './uuid'
 
 function message(error: unknown) { return error instanceof Error ? error.message : 'Request failed' }
+
+// Позиции последних доставленных событий run-stream'ов (§4.3 S-04/S-08):
+// живут дольше подписки — ресабскрайб чата продолжает поток с курсора
+// (?after=occurred_at|event_id), без дублей и без потерь. Контракт и
+// хелперы — @temporality/ui-core (events/recovery).
+const runStreamCursors = new Map<string, EventCursor>()
 
 /** The runs-tab trace view of one chat run — the «Трейс» link next to Stop.
  *  Same URL contract AgentRuns' initializers read (project/run/view), so the
@@ -166,9 +190,11 @@ export function sortConversationsByActivity<T extends { messages: { timestamp: D
 
 /** Normalize a run status from the backend into the canonical vocabulary.
  * Temporal-derived statuses used to arrive as American "canceled" while the
- * whole UI (terminal lists, tags, colors) speaks British "cancelled". */
+ * whole UI (terminal lists, tags, colors) speaks British "cancelled". Единый
+ * словарь живёт в @temporality/ui-core (lifecycle) — web и desktop нормализуют
+ * статусы одинаково (§4.2 R-02). */
 export function normalizeRunStatus(status: string | undefined | null): string {
-  return status === 'canceled' ? 'cancelled' : (status ?? '')
+  return coreNormalizeRunStatus(status)
 }
 
 // One ask_human question bound to a run (docs/interactive-HITL.md §5): the
@@ -188,6 +214,8 @@ export interface ChatQuestion {
   state: 'pending' | 'answered' | 'cancelled' | 'timed_out' | 'rejected'
   response?: string
   actor?: string
+  /** Время решения (H-10 «история решений») — ISO из события human.answered. */
+  answeredAt?: string
   busy?: boolean
   error?: string
 }
@@ -550,14 +578,34 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile }:
   project: string
   onFile: (path: string) => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [answer, setAnswer] = useState('')
   const renderText = (text: string) => (
     <Markdown content={linkifyWorkspacePaths(text, project)} project={project} onFile={onFile} />
   )
-  const stateLabel = (state: ChatQuestion['state']) => t(`chat.question.${state}`) ?? state
+  // Состояния HITL — единый словарь (@temporality/ui-core lifecycle, §4.2):
+  // подписи карточки совпадают с серверными состояниями и с десктопом.
+  const stateLabel = (state: ChatQuestion['state']) => hitlQuestionStateLabel(state, locale)
   if (question.state !== 'pending') {
-    return <CoreChatQuestionCard question={question} title={null} stateLabel={stateLabel} renderText={renderText} />
+    // H-10 «история принятых решений»: решение/субъект/время — в строке
+    // исхода решённого вопроса (данные — из серверного human_request или
+    // события human.answered: actor + occurred_at).
+    const decidedAt = question.answeredAt ? shortTime(question.answeredAt) : ''
+    const resolvedMeta = question.actor || decidedAt
+      ? [question.actor, decidedAt].filter(Boolean).join(' · ')
+      : undefined
+    return (
+      <CoreChatQuestionCard
+        question={question}
+        title={null}
+        stateLabel={stateLabel}
+        renderText={renderText}
+        resolvedMeta={resolvedMeta}
+        error={question.error ? (
+          <div style={{ fontSize: '0.7rem', color: 'var(--tm-danger)', marginTop: '0.25rem' }}>{question.error}</div>
+        ) : undefined}
+      />
+    )
   }
   return (
     <CoreChatQuestionCard
@@ -655,7 +703,13 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   // Chat state
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations())
   const [activeConvId, setActiveConvId] = useState<string | null>(null)
-  const [inputValue, setInputValue] = useState('')
+  // Черновик сообщения — по диалогам (§4.1 C-07 «черновик не теряется при
+  // переключении диалога», §5.3 «состояния не смешиваются»): переключение
+  // не теряет текст и не «переносит» его в чужой разговор.
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const draftKey = activeConvId ?? '__new__'
+  const inputValue = drafts[draftKey] ?? ''
+  const setInputValue = (text: string) => setDrafts((prev) => ({ ...prev, [draftKey]: text }))
   const [showNewChat, setShowNewChat] = useState(false)
   const [newChatAgentId, setNewChatAgentId] = useState('')
   const [attachments, setAttachments] = useState<UploadedFile[]>([])
@@ -1577,12 +1631,22 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
 
   const streamRun = (runId: string, convId: string, opts?: { tail?: boolean }) => {
     const token = localStorage.getItem('temporality_token') ?? ''
+    // Общий контракт восстановления (@temporality/ui-core): курсор последней
+    // доставленной позиции + честная фиксация пропуска tail-окна (S-04/S-10).
+    const recovery = new StreamRecovery({
+      after: runStreamCursors.get(runId) ?? null,
+      onEventsLost: (lost) => pushLine(t('chat.stream.events_lost', { at: lost.before.occurredAt })),
+    })
     // tail=1 asks the kernel to skip the journal backlog and replay only the
     // recent past + live events: reconnecting to a long in-flight run must not
     // storm the chat with hundreds of stale updates before catching up.
+    // Известная позиция важнее хвоста: ?after= отдаёт ровно пропущенные
+    // события (workspace.StreamCursor), а tail-окно может их перепрыгнуть.
     const streamParams = new URLSearchParams()
     if (token) streamParams.set('token', token)
-    if (opts?.tail) streamParams.set('tail', '1')
+    const resumeFrom = recovery.resumeParam()
+    if (resumeFrom) streamParams.set('after', resumeFrom)
+    else if (opts?.tail) streamParams.set('tail', '1')
     const streamQS = streamParams.toString()
     const es = new EventSource(`/kernel-api/v1/workspace/runs/${encodeURIComponent(runId)}/stream${streamQS ? `?${streamQS}` : ''}`)
     streamRef.current.set(convId, es)
@@ -1762,6 +1826,32 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     })
     tes.addEventListener('done', closeTokenStream)
     tes.onerror = closeTokenStream
+
+    // S-07 (docs/web-desktop-parity.md §4.3): повторная доставка события
+    // (tail-replay при браузерном переподключении, ресабскрайб) не приводит к
+    // повторному UI-эффекту — общий гейт по устойчивому ключу события
+    // (event_id + seq, scope=run) из @temporality/ui-core. Обёртка вешается на
+    // сам объект EventSource: все обработчики ниже регистрируются через неё
+    // без механических правок каждой регистрации.
+    const seenEvents = createEventDeduplicator({ limit: 8192 })
+    const rawAddEventListener = es.addEventListener.bind(es)
+    es.addEventListener = ((type: string, handler: EventListenerOrEventListenerObject) => {
+      rawAddEventListener(type, ((e: Event) => {
+        const payload = journalFramePayload({ event: type, data: (e as MessageEvent).data })
+        if (payload) {
+          recovery.observe(payload)
+          const cursor = recovery.lastCursor()
+          if (cursor) runStreamCursors.set(runId, cursor)
+        }
+        const key = payload ? eventKey(payload, runId) : `${runId}|~${type}|${(e as MessageEvent).data ?? ''}`
+        seenEvents.apply(key, () => (handler as (ev: Event) => void)(e))
+      }) as EventListener)
+    }) as typeof es.addEventListener
+    // 'open' приходит на каждое (пере)подключение EventSource, включая
+    // браузерный auto-reconnect — проверка пропуска армится заново (S-04).
+    rawAddEventListener('open', () => {
+      recovery.begin(resumeFrom ? 'resume' : opts?.tail ? 'tail' : 'full')
+    })
 
     es.onmessage = () => {}
 
@@ -2022,7 +2112,9 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
           ...c,
           messages: c.messages.map((m) => m.runId !== runId || m.question?.operationId !== String(d.operation_id ?? '') ? m : ({
             ...m,
-            question: { ...m.question!, state: 'answered', response: d.response ? String(d.response) : undefined, actor: d.actor ? String(d.actor) : undefined },
+            // H-10 «история решений»: решение, субъект и время — из события
+            // (actor + occurred_at), карточка вопроса показывает их в исходе.
+            question: { ...m.question!, state: 'answered', response: d.response ? String(d.response) : undefined, actor: d.actor ? String(d.actor) : undefined, answeredAt: outer.occurred_at ? String(outer.occurred_at) : undefined },
           })),
         })))
       } catch { /* ignore */ }
@@ -2256,6 +2348,10 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     })
 
     es.onerror = () => {
+      // Транзиентный обрыв (readyState CONNECTING): браузер переподключается
+      // сам, повторные кадры гасит дедупликация. Потеря соединения ≠ остановка
+      // Run и ≠ конец подписки (§5.3, S-10) — поток не закрываем.
+      if (es.readyState === EventSource.CONNECTING) return
       es.close(); streamRef.current.delete(convId)
       closeTokenStream()
       stopLinesTimer()
@@ -2351,19 +2447,64 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   // journaled human.answered/human.cancelled event is the authoritative card
   // state; the optimistic update below only keeps the UI honest while the
   // event travels (and on flaky SSE reconnects).
+  // §5.4 «Сервер как источник истины»: подтверждение не показывается успешным
+  // до серверного ответа; устаревший запрос (H-07/H-09: уже отвечён/отменён/
+  // завершившийся Run) объясняется и состояние карточки сверяется с сервером.
   const answerQuestion = async (convId: string, runId: string, q: ChatQuestion, response: string, approved: boolean, values?: Record<string, unknown>) => {
     updateMsg(convId, runId, { question: { ...q, busy: true, error: undefined } })
+    let failure: ClientErrorModel | null = null
     try {
       const resp = await fetch(`${KERNEL_API}/v1/agent/runs/${encodeURIComponent(runId)}/approval?project=${encodeURIComponent(project)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ operation_id: q.operationId, arguments_hash: q.argumentsHash, approved, actor_id: humanActorID, response, values }),
       })
-      if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
-      updateMsg(convId, runId, { question: { ...q, state: approved ? 'answered' : 'cancelled', response: response || undefined, busy: false } })
+      if (!resp.ok) failure = parseErrorResponse(resp.status, await resp.text())
     } catch (f) {
-      updateMsg(convId, runId, { question: { ...q, busy: false, error: message(f) } })
+      failure = clientErrorFromException(f)
     }
+    if (failure) {
+      if (isStaleRequest(failure) || failure.status === 409 || failure.status === 410) {
+        await reconcileQuestion(convId, runId, q, failure)
+        return
+      }
+      updateMsg(convId, runId, { question: { ...q, busy: false, error: describeError(failure, locale) } })
+      return
+    }
+    // Успех — только после серверного ответа (§5.4); окончательное состояние
+    // подтвердит событие журнала human.answered (с субъектом и временем).
+    updateMsg(convId, runId, { question: { ...q, state: approved ? 'answered' : 'cancelled', response: response || undefined, busy: false } })
+  }
+
+  // Устаревший HITL-запрос (§4.4 H-07/H-09): сервер отвечает typed-кодом
+  // stale_request/409/410 и НЕ применяет решение повторно. UI объясняет это
+  // и сверяет карточку с серверным human_request (§5.4): состояние, ответ,
+  // субъект и время решения (H-10) приходят от сервера, а не из догадок.
+  const reconcileQuestion = async (convId: string, runId: string, q: ChatQuestion, failure: ClientErrorModel) => {
+    const staleNote = t('chat.question.stale', { detail: describeError(failure, locale) })
+    try {
+      const page = await workspaceApi.listHumanRequests({ project })
+      const row = (page.requests ?? []).find((r) => r.id === q.operationId)
+      if (row && hitlQuestionState(row.status) !== 'pending') {
+        updateMsg(convId, runId, {
+          question: {
+            ...q,
+            state: hitlQuestionState(row.status),
+            response: row.response ?? q.response,
+            actor: row.answered_by ?? q.actor,
+            answeredAt: row.answered_at ?? q.answeredAt,
+            busy: false,
+            error: staleNote,
+          },
+        })
+        return
+      }
+    } catch { /* сервер недоступен — остаёмся при своих данных */ }
+    // Строка ещё открыта или не найдена — это не подтверждённое устаревание
+    // (например, сбой сигнала): показываем ошибку как есть, повтор безопасен.
+    updateMsg(convId, runId, {
+      question: { ...q, busy: false, error: isStaleRequest(failure) ? staleNote : describeError(failure, locale) },
+    })
   }
 
   const sendMessage = async () => {

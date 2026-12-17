@@ -1,11 +1,14 @@
 package main
 
 // Тесты HITL Desktop-протокола (§8): список Waiting for Me, все ветки
-// решений, defer не решает, повторное решение по закрытому запросу — 409.
+// решений, defer не решает, идемпотентный повтор того же решения (двойной
+// submit/ответ после reconnect) и typed stale_request для устаревших
+// запросов (docs/web-desktop-parity.md §4.4 H-07..H-10).
 
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -217,24 +220,197 @@ func TestDesktopHitlDecisionDeferDoesNotResolve(t *testing.T) {
 	require.Equal(t, "2026-12-07T11:00:00Z", *payload.Deadline)
 }
 
-func TestDesktopHitlDecisionRepeatIsConflict(t *testing.T) {
+func TestDesktopHitlDecisionResubmitIsTypedAndSafe(t *testing.T) {
+	// Повторная отправка ответа безопасна (§4.4: двойной submit, ответ после
+	// reconnect): закрытый запрос отвечает типизированным 409 stale_request,
+	// эффекты НЕ применяются повторно — ни хук, ни события, ни аудит;
+	// зафиксированное решение не перетирается.
 	store := newDesktopTestStore()
 	desktopSeedHitl(t, store)
 	server := newDesktopTestServer(t, store, "")
 	hook := server.installApprovalHook()
 
-	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision",
-		`{"decision":"approve","comment":"ок"}`)
-	require.Equal(t, 200, status, body)
+	body := `{"decision":"approve","comment":"ок"}`
+	status, first := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision", body)
+	require.Equal(t, 200, status, first)
 
-	// Инвариант: повторное решение по закрытому запросу → 409.
-	for _, decision := range []string{"approve", "reject", "defer", "request_changes"} {
+	// Двойной submit и «ответ после reconnect» — ровно один и тот же случай.
+	for i := 0; i < 2; i++ {
+		status, second := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision", body)
+		require.Equal(t, 409, status, second)
+		var payload struct {
+			Code   string `json:"code"`
+			State  string `json:"state"`
+			Reason string `json:"reason"`
+			Error  string `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(second), &payload), second)
+		require.Equal(t, "stale_request", payload.Code, second)
+		require.Equal(t, "decided", payload.State, second)
+		require.Equal(t, "already_decided", payload.Reason, second)
+		require.Contains(t, payload.Error, "already", second)
+	}
+
+	// Эффекты применены ровно один раз.
+	require.Len(t, hook.all(), 1, "хук не прокачивается повторно")
+	require.Len(t, desktopOutboxCount(server.outbox.types(), "human.approval_granted"), 1)
+	require.Len(t, desktopOutboxCount(server.outbox.types(), "hitl.verdict.recorded"), 1)
+	require.Len(t, store.auditsBy(workspace.AuditHumanAnswered), 1)
+
+	// Решение в строке — первое; повтор его не перетёр (H-10: решение/субъект).
+	row, err := store.GetHumanRequest(nil, "ask-1")
+	require.NoError(t, err)
+	require.Equal(t, workspace.HumanStatusAnswered, row.Status)
+	require.Equal(t, "alice", row.AnsweredBy)
+	var recorded map[string]any
+	require.NoError(t, json.Unmarshal([]byte(row.Response), &recorded))
+	require.Equal(t, "approve", recorded["decision"])
+	require.Equal(t, "ок", recorded["comment"])
+}
+
+func TestDesktopHitlDecisionStaleAfterDifferentAnswer(t *testing.T) {
+	// Устаревший запрос (H-07): уже отвечён ДРУГИМ решением — typed-ответ
+	// 409 stale_request, повторного применения нет, состояние не перетирается.
+	store := newDesktopTestStore()
+	desktopSeedHitl(t, store)
+	server := newDesktopTestServer(t, store, "")
+	hook := server.installApprovalHook()
+
+	status, _ := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision", `{"decision":"approve"}`)
+	require.Equal(t, 200, status)
+
+	for _, decision := range []string{"reject", "defer", "request_changes"} {
 		status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision",
 			`{"decision":"`+decision+`"}`)
 		require.Equal(t, 409, status, decision+": "+body)
+		var payload struct {
+			Code   string `json:"code"`
+			State  string `json:"state"`
+			Reason string `json:"reason"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &payload), body)
+		require.Equal(t, "stale_request", payload.Code, body)
+		require.Equal(t, "decided", payload.State, body)
+		require.Equal(t, "already_decided", payload.Reason, body)
 	}
 	// Хук срабатывал ровно один раз — на первом решении.
 	require.Len(t, hook.all(), 1)
+}
+
+func TestDesktopHitlDecisionOnCancelledAndExpiredRequests(t *testing.T) {
+	// Ответ на отменённый/истёкший запрос (H-07): typed stale_request,
+	// состояние запроса в ответе, никакого применения.
+	for _, tc := range []struct {
+		status string
+		state  string
+		reason string
+	}{
+		{workspace.HumanStatusCancelled, "cancelled", "cancelled"},
+		{workspace.HumanStatusExpired, "expired", "expired"},
+		{workspace.HumanStatusRejected, "cancelled", "cancelled"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			store := newDesktopTestStore()
+			desktopSeedHitl(t, store)
+			row := store.human["ask-1"]
+			row.Status = tc.status
+			store.human["ask-1"] = row
+			server := newDesktopTestServer(t, store, "")
+			hook := server.installApprovalHook()
+
+			status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision", `{"decision":"approve"}`)
+			require.Equal(t, 409, status, body)
+			var payload struct {
+				Code   string `json:"code"`
+				State  string `json:"state"`
+				Reason string `json:"reason"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(body), &payload), body)
+			require.Equal(t, "stale_request", payload.Code)
+			require.Equal(t, tc.state, payload.State)
+			require.Equal(t, tc.reason, payload.Reason)
+			require.Empty(t, hook.all(), "устаревшее решение не применяется")
+		})
+	}
+}
+
+func TestDesktopHitlDecisionRunFinishedIsStale(t *testing.T) {
+	// Устаревший запрос (H-07): Run уже завершился — ответ не может дойти
+	// до рана, решение не применяется и не притворяется принятым.
+	store := newDesktopTestStore()
+	desktopSeedHitl(t, store)
+	store.addRun(workspace.Run{ID: "run-1", ProjectID: "proj-1", Status: "completed"})
+	server := newDesktopTestServer(t, store, "")
+	hook := server.installApprovalHook()
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision", `{"decision":"approve"}`)
+	require.Equal(t, 409, status, body)
+	var payload struct {
+		Code   string `json:"code"`
+		State  string `json:"state"`
+		Reason string `json:"reason"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload), body)
+	require.Equal(t, "stale_request", payload.Code)
+	require.Equal(t, "run_finished", payload.Reason)
+	require.Equal(t, "pending", payload.State)
+	require.Empty(t, hook.all())
+	row, err := store.GetHumanRequest(nil, "ask-1")
+	require.NoError(t, err)
+	require.Equal(t, workspace.HumanStatusPending, row.Status, "запрос не закрывается молча")
+
+	// Живой Run принимает решение как обычно (сервер — источник истины).
+	store.addRun(workspace.Run{ID: "run-2", ProjectID: "proj-1", Status: "running"})
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-2/decision", `{"decision":"approve"}`)
+	require.Equal(t, 200, status, body)
+	require.Len(t, hook.all(), 1)
+}
+
+func TestDesktopHitlParallelRequestsDoNotMix(t *testing.T) {
+	// Параллельные запросы не смешиваются (H-08): решения разных запросов
+	// независимы и фиксируются каждый в своём запросе.
+	store := newDesktopTestStore()
+	desktopSeedHitl(t, store)
+	server := newDesktopTestServer(t, store, "")
+	hook := server.installApprovalHook()
+
+	var wg sync.WaitGroup
+	statuses := make([]int, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		statuses[0], _ = desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision", `{"decision":"approve"}`)
+	}()
+	go func() {
+		defer wg.Done()
+		statuses[1], _ = desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-2/decision", `{"decision":"reject"}`)
+	}()
+	wg.Wait()
+	require.Equal(t, 200, statuses[0])
+	require.Equal(t, 200, statuses[1])
+
+	first, err := store.GetHumanRequest(nil, "ask-1")
+	require.NoError(t, err)
+	require.Equal(t, workspace.HumanStatusAnswered, first.Status)
+	require.Contains(t, first.Response, `"approve"`)
+	second, err := store.GetHumanRequest(nil, "ask-2")
+	require.NoError(t, err)
+	require.Equal(t, workspace.HumanStatusAnswered, second.Status)
+	require.Contains(t, second.Response, `"reject"`)
+	// Хук видит оба решения — по одному на свой запрос.
+	calls := hook.all()
+	require.Len(t, calls, 2)
+}
+
+// desktopOutboxCount — сколько событий данного типа записал протокол.
+func desktopOutboxCount(types []string, eventType string) []string {
+	out := []string{}
+	for _, item := range types {
+		if item == eventType {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func TestDesktopHitlDecisionHookFailureKeepsRequestOpen(t *testing.T) {

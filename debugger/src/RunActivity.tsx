@@ -23,7 +23,7 @@ import {
 } from '@temporality/ui-core'
 import '@temporality/ui-core/activity/activity.css'
 import { observationApi } from './observationApi'
-import { subscribeRunJournal, type JournalStreamStatus } from './journalStream'
+import { subscribeRunJournal, type EventsLostInfo, type JournalStreamStatus } from './journalStream'
 import { useI18n } from './i18n'
 
 /** Потолок ленты: длинные раны не должны тащить в браузер весь журнал. */
@@ -72,6 +72,10 @@ export default function RunActivity({
   // журнала не доходят — панель честно показывает состояние соединения, а не
   // «застывший» поток событий.
   const [connection, setConnection] = useState<ActivityConnectionState | undefined>(undefined)
+  // Честная индикация потери событий (§4.3 S-04/S-10, §8.1): если
+  // восстановление подписки перепрыгнуло часть журнала, панель говорит об
+  // этом явно, а не молча показывает неполную ленту.
+  const [eventsLost, setEventsLost] = useState<EventsLostInfo | null>(null)
   // Снимок с прошлого runId не должен мелькать в новой карточке.
   useEffect(() => {
     setSnapshot(null)
@@ -82,6 +86,7 @@ export default function RunActivity({
     setSupervisor(null)
     setError('')
     setConnection(undefined)
+    setEventsLost(null)
   }, [project, runId])
 
   const inFlight = useRef(false)
@@ -158,7 +163,11 @@ export default function RunActivity({
         schedule(critical ? 0 : UI_UPDATE_MIN_INTERVAL_MS)
       },
       controller.signal,
-      { tail: true, onStatus: (status: JournalStreamStatus) => setConnection(status) },
+      {
+        tail: true,
+        onStatus: (status: JournalStreamStatus) => setConnection(status),
+        onEventsLost: (lost: EventsLostInfo) => setEventsLost(lost),
+      },
     )
     const poll = window.setInterval(() => void reload(), LIVE_POLL_MS)
     return () => {
@@ -306,6 +315,11 @@ export default function RunActivity({
       {/* Ошибка догрузки не рушит панель: показываем последний снимок и
           подсказку (§18.1 «ошибки источников не блокируют остальное»). */}
       {error && <div className="activity-view__error">{t('runs.activity.load_failed')}: {error}</div>}
+      {eventsLost && (
+        <div className="activity-view__error">
+          {t('runs.activity.events_lost', { at: eventsLost.before.occurredAt })}
+        </div>
+      )}
       <ActivityView
         snapshot={snapshot}
         events={events}

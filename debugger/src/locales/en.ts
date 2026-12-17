@@ -1036,6 +1036,8 @@ export const en: Record<string, string> = {
     'chat.question.timed_out': '⏱ Timed out',
     'chat.question.rejected': '⚠ Not deliverable',
     'chat.question.error': 'Answer failed: {{error}}',
+    'chat.question.stale': 'The question was already resolved on the server — state refreshed ({{detail}})',
+    'chat.stream.events_lost': '⚠ Some events were skipped during reconnection — showing events since {{at}}',
     'chat.stream.note_accepted': '⤳ Addendum accepted · consumed in turn {{turn}}',
     'chat.stream.note_forwarded': ' · forwarded to running delegations',
     'chat.stream.note_dropped': '⚠ Addendum not delivered — turn budget exhausted',
@@ -1120,6 +1122,7 @@ export const en: Record<string, string> = {
     'runs.ops_trace_mark': 'Effect unresolved — verdict pending',
     'runs.send_answer': 'Send',
     'runs.cancel_question': 'Cancel question',
+    'runs.hitl_stale': 'The decision was not applied: the request is stale ({{detail}}) — state refreshed from the server',
     'runs.approve': 'Approve',
     'runs.reject': 'Reject',
     'runs.disputes.title': 'Disputes between agents',
@@ -1173,6 +1176,7 @@ export const en: Record<string, string> = {
     'runs.call_report_hint': 'Token is masked. «env fallback» = the agent model was not found in any enabled provider.',
     'runs.activity.loading': 'Loading activity…',
     'runs.activity.load_failed': 'Could not load activity',
+    'runs.activity.events_lost': '⚠ Part of the journal was skipped during reconnection — showing events since {{at}}',
     'runs.activity.current': 'Current activity',
     'runs.activity.progress': 'Steps: {{completed}}/{{total}}',
     'runs.activity.steps': 'Steps',
@@ -1503,6 +1507,8 @@ export const en: Record<string, string> = {
     'runs.live.waiting_first_token': 'waiting for first token',
     'runs.live.sse_down': 'Waiting for connection',
     'runs.live.sse_reconnecting': 'Reconnecting (attempt {{count}})',
+    'runs.live.gap_title': 'Events skipped',
+    'runs.live.gap': 'Part of the journal was skipped during recovery — the trace may be incomplete (since {{at}})',
 
     // Console output of run_command (v2-consolidated.md §6, DoD-5)
     'runs.console.tabs': 'Command output streams',

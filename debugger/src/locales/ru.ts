@@ -1036,6 +1036,8 @@ export const ru: Record<string, string> = {
     'chat.question.timed_out': '⏱ Время истекло',
     'chat.question.rejected': '⚠ Не удалось доставить',
     'chat.question.error': 'Не удалось отправить ответ: {{error}}',
+    'chat.question.stale': 'Вопрос уже закрыт сервером — состояние обновлено ({{detail}})',
+    'chat.stream.events_lost': '⚠ Часть событий пропущена при переподключении — показаны события с {{at}}',
     'chat.stream.note_accepted': '⤳ Дополнение принято · будет учтено в ходе {{turn}}',
     'chat.stream.note_forwarded': ' · переслано в выполняющиеся делегации',
     'chat.stream.note_dropped': '⚠ Дополнение не доставлено — бюджет хода исчерпан',
@@ -1120,6 +1122,7 @@ export const ru: Record<string, string> = {
     'runs.ops_trace_mark': 'Эффект не подтверждён — ждёт вердикта',
     'runs.send_answer': 'Отправить',
     'runs.cancel_question': 'Отменить вопрос',
+    'runs.hitl_stale': 'Решение не применено: запрос устарел ({{detail}}) — состояние обновлено с сервера',
     'runs.approve': 'Подтвердить',
     'runs.reject': 'Отклонить',
     'runs.disputes.title': 'Споры между агентами',
@@ -1173,6 +1176,7 @@ export const ru: Record<string, string> = {
     'runs.call_report_hint': 'Токен замаскирован. «env fallback» = модель агента не найдена ни в одном включённом провайдере.',
     'runs.activity.loading': 'Загружаем активность…',
     'runs.activity.load_failed': 'Не удалось загрузить активность',
+    'runs.activity.events_lost': '⚠ Часть событий журнала пропущена при переподключении — показаны события с {{at}}',
     'runs.activity.current': 'Текущая активность',
     'runs.activity.progress': 'Этапы: {{completed}}/{{total}}',
     'runs.activity.steps': 'Этапы',
@@ -1503,6 +1507,8 @@ export const ru: Record<string, string> = {
     'runs.live.waiting_first_token': 'ждём первый токен',
     'runs.live.sse_down': 'Ожидание подключения',
     'runs.live.sse_reconnecting': 'Переподключение (попытка {{count}})',
+    'runs.live.gap_title': 'Пропуск событий',
+    'runs.live.gap': 'Часть событий журнала пропущена при восстановлении — лента может быть неполной (с {{at}})',
 
     // Console output of run_command (v2-consolidated.md §6, DoD-5)
     'runs.console.tabs': 'Потоки вывода команды',

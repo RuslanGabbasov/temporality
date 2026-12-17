@@ -2,7 +2,7 @@ import type { Locale } from './locales'
 import { eventInfo, type EventMeta } from './eventCatalog'
 import { explainKernelError, unwrapJsonString } from './eventSummary'
 import { runOrigin } from './runOrigin'
-import { isLocalExecutionTool } from '@temporality/ui-core'
+import { isLocalExecutionTool, runStatusLabel as runStatusLabelCore } from '@temporality/ui-core'
 import type { ObservationEvent } from './observationApi'
 
 /** Цвет строки локального исполнения (§5.2): оранжевый опасности — читается
@@ -166,18 +166,11 @@ export function shortHandle(id: unknown): string {
 
 /** Localized run status: the raw journal values (running/completed/…) never
  *  reach the user — callers keep their own tag colors, only the label is
- *  shared. Unknown values fall back to the raw string. */
-export function runStatusLabel(status: unknown, t: TranslateFn): string {
-  const value = String(status ?? '')
-  if (!value) return ''
-  const key = value === 'cancelled' ? 'status.cancelled'
-    : value === 'completed' ? 'chat.delegation.completed'
-      : value === 'failed' ? 'chat.delegation.failed'
-        : value === 'running' ? 'chat.delegation.running'
-          : ''
-  if (!key) return value
-  const label = t(key)
-  return label === key ? value : label
+ *  shared. Единый словарь статусов (@temporality/ui-core lifecycle, §4.2
+ *  R-02): web и desktop называют серверные состояния одинаково. Unknown
+ *  values fall back to the raw string. */
+export function runStatusLabel(status: unknown, locale: Locale | string): string {
+  return runStatusLabelCore(status, locale)
 }
 
 /** Try to parse JSON-encoded tool arguments; tool payloads arrive as JSON

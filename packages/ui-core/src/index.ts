@@ -5,6 +5,83 @@
  */
 
 export { compactTokens, formatDuration, pluralT, type TranslateFn } from "./format";
+// Единая модель событий потока и правила дедупликации (docs/web-desktop-parity.md
+// §4.3, §6.1): устойчивый ключ события (event_id + seq), курсор восстановления,
+// однократное применение UI-эффекта. Общий контракт web и desktop.
+export {
+  TERMINAL_RUN_EVENTS,
+  compareEventCursors,
+  eventCursor,
+  eventKey,
+  eventSeq,
+  formatEventCursor,
+  parseEventCursor,
+  type EventCursor,
+  type StreamEventLike,
+} from "./events/types";
+export {
+  EventDeduplicator,
+  SequenceTracker,
+  createEventDeduplicator,
+  type EventApplyOutcome,
+  type EventDeduplicatorOptions,
+  type SequenceOutcome,
+} from "./events/dedup";
+export {
+  StreamRecovery,
+  type EventsLostInfo,
+  type StreamConnectionMode,
+  type StreamRecoveryOptions,
+} from "./events/recovery";
+// Единый словарь жизненного цикла Run / Tool Operation / HITL (§4.2 R-02,
+// §6.1 «форматирование статусов»): типы, константы и лейблы RU/EN,
+// согласованные с серверными состояниями.
+export {
+  HITL_DECISIONS,
+  HITL_DECISION_LABELS,
+  HITL_OPEN_STATUSES,
+  HITL_QUESTION_STATE_LABELS,
+  HITL_STATE_LABELS,
+  RUN_ACTIVE_STATUSES,
+  RUN_STATUS_LABELS,
+  RUN_STATUS_TONE,
+  RUN_SUCCESS_STATUSES,
+  RUN_TERMINAL_STATUSES,
+  TOOL_OPERATION_LABELS,
+  TOOL_OPERATION_TERMINAL_STATUSES,
+  hitlAcceptsDecision,
+  hitlDecisionLabel,
+  hitlProtocolState,
+  hitlQuestionState,
+  hitlQuestionStateLabel,
+  hitlStateLabel,
+  isRunActive,
+  isRunTerminal,
+  isToolOperationTerminal,
+  normalizeRunStatus,
+  runStatusLabel,
+  runStatusTone,
+  toolOperationStatusLabel,
+  type HitlProtocolState,
+  type HitlQuestionState,
+  type HitlRequestStatus,
+  type LocalizedLabel,
+  type RunStatus,
+  type ToolOperationStatus,
+} from "./lifecycle";
+// Общая модель ошибок (§5 «Error Model»): типизированные коды + локализуемые
+// сообщения для отказа авторизации, устаревшей команды и ошибок сервера.
+export {
+  ERROR_CODE_LABELS,
+  clientErrorFromException,
+  describeError,
+  errorLabel,
+  isStaleRequest,
+  parseErrorBody,
+  parseErrorResponse,
+  type ClientErrorCode,
+  type ClientErrorModel,
+} from "./errors";
 export {
   chatFragmentLine,
   formatStreamEvent,

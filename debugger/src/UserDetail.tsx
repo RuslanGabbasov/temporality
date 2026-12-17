@@ -231,7 +231,7 @@ export function UserDetailPanel({ row }: { row: UserMetricsRow }) {
           {row.last_run && (
             <span>
               {t('dashboard.users_last_run_did')}: <strong style={{ color: 'var(--tm-text)' }}>{row.last_run.title || row.last_run.run_id}</strong>
-              {' '}· [{row.last_run.project}] · {runStatusLabel(row.last_run.status, t)}
+              {' '}· [{row.last_run.project}] · {runStatusLabel(row.last_run.status, locale)}
               {row.failed_runs > 0 && <span style={{ color: 'var(--tm-danger)' }}> · ⚠ {pluralT(t, locale, 'dashboard.users_failed_n', row.failed_runs)}</span>}
             </span>
           )}

@@ -7,11 +7,19 @@ package main
 // проекцию desktopHitlRequestCtx; решения приходят через
 // POST /v1/desktop/hitl/{id}/decision.
 //
-// Инварианты §8.5:
+// Инварианты §8.5 + контракт HITL (docs/web-desktop-parity.md §4.4 H-07..H-10,
+// cmd/agent-kernel/parity_test.go):
 //   - defer ничего не разрешает: строка остаётся открытой, решение позже;
 //   - истечение срока не означает автоматического разрешения (авто-решений
 //     не делает ни этот модуль, ни его события);
-//   - решение по уже закрытому запросу — 409, повторное решение невозможно.
+//   - у запроса устойчивый id (human_request.id), решения разных запросов не
+//     смешиваются, решения одного запроса сериализуются (H-08);
+//   - повторная отправка ответа безопасна: закрытый запрос НИКОГДА не
+//     принимает решения повторно — типизированный отказ 409 stale_request,
+//     эффекты (хук/вердикт/аудит) применяются ровно один раз (H-07);
+//   - устаревший запрос (уже отвечён/отменён/истёк/ран завершился) — тот же
+//     типизированный 409 (code/state/reason в конверте), состояние не
+//     перетирается (H-07/H-09).
 
 import (
 	"context"
@@ -20,6 +28,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
@@ -171,8 +180,75 @@ func desktopHitlDecisionPermission(decision string) Permission {
 	return PermSendInstruction
 }
 
+// desktopHitlDecisionLocks — решения одного запроса сериализуются: двойной
+// submit и параллельные ответы после reconnect не применяют эффект дважды,
+// а решения разных запросов идут независимо (H-08). Записи малочисленны
+// (решения принимают люди) — чистка не требуется.
+var desktopHitlDecisionLocks sync.Map // requestID → *sync.Mutex
+
+func desktopHitlLock(requestID string) func() {
+	mu, _ := desktopHitlDecisionLocks.LoadOrStore(requestID, &sync.Mutex{})
+	lock := mu.(*sync.Mutex)
+	lock.Lock()
+	return lock.Unlock
+}
+
+// desktopHitlRunLookup — опциональный доступ к строке workspace_run.
+// Запросы локального исполнения несут в RunID id запроса инструмента, а
+// дочерние раны строки не имеют — проверка «завершившийся Run» применима
+// только когда строка есть (H-07).
+type desktopHitlRunLookup interface {
+	GetRun(ctx context.Context, id string) (workspace.Run, error)
+}
+
+func desktopHitlRunRow(ctx context.Context, store any, runID string) (workspace.Run, bool) {
+	if runID == "" {
+		return workspace.Run{}, false
+	}
+	lookup, ok := store.(desktopHitlRunLookup)
+	if !ok {
+		return workspace.Run{}, false
+	}
+	run, err := lookup.GetRun(ctx, runID)
+	if err != nil {
+		return workspace.Run{}, false
+	}
+	return run, true
+}
+
+// desktopHitlRunTerminal — терминальные статусы workspace_run (единый
+// словарь §4.2): ответ уже не может дойти до рана.
+func desktopHitlRunTerminal(status string) bool {
+	switch status {
+	case "completed", "succeeded", "failed", "cancelled", "turn_limit", "time_limit", "token_limit", "budget_limit":
+		return true
+	}
+	return false
+}
+
+// desktopHitlWriteStale — typed-ответ устаревшего запроса (§4.4 H-07/H-09):
+// 409 + code=stale_request + текущее состояние запроса. Поле error сохранено
+// для прежних клиентов (слово already — прежний контракт), code/state/reason —
+// машиночитаемый контракт. Решение по закрытому запросу не применяется
+// никогда: повторный submit безопасен именно отказом, а не повторным эффектом.
+func desktopHitlWriteStale(w http.ResponseWriter, row workspace.HumanRequest, reason, detail string) {
+	state := desktopHitlState(row.Status)
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":      "stale_request: " + detail,
+		"code":       "stale_request",
+		"state":      state,
+		"reason":     reason,
+		"request_id": row.ID,
+		"request":    desktopHitlRequestCtx{Request: desktopHitlRequestFrom(row), State: state},
+	})
+}
+
 func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request, userID string, decision desktopHitlDecision) {
 	requestID := req.PathValue("id")
+	// Решения одного запроса сериализуются (H-08): конкурентный двойной
+	// submit не прокачивает хук дважды, параллельные разные запросы идут
+	// независимо.
+	defer desktopHitlLock(requestID)()
 	row, err := d.store.GetHumanRequest(req.Context(), requestID)
 	if err != nil {
 		if errors.Is(err, workspace.ErrNotFound) {
@@ -186,9 +262,25 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 		writeError(w, http.StatusForbidden, errors.New("this human request is addressed to another user"))
 		return
 	}
-	// Закрытый запрос не принимает ни одно решение, включая defer.
+	// Закрытый запрос не принимает ни одно решение, включая defer (H-07).
+	// Повторная отправка (двойной submit, ответ после reconnect) безопасна
+	// именно типизированным отказом: эффект уже применён, повторное
+	// применение запрещено (§4.4, §8.1 «Нет повторного применения»).
 	if !desktopHitlOpenStatuses[row.Status] {
-		writeError(w, http.StatusConflict, errors.New("the request is already "+desktopHitlState(row.Status)))
+		reason := "already_decided"
+		switch row.Status {
+		case workspace.HumanStatusCancelled, workspace.HumanStatusRejected:
+			reason = "cancelled"
+		case workspace.HumanStatusExpired:
+			reason = "expired"
+		}
+		desktopHitlWriteStale(w, row, reason, "the request is already "+desktopHitlState(row.Status))
+		return
+	}
+	// Завершившийся Run (H-07): ответ уже не может дойти до рана — запрос
+	// устарел, решение не применяется и не притворяется принятым.
+	if runRow, ok := desktopHitlRunRow(req.Context(), d.store, row.RunID); ok && desktopHitlRunTerminal(runRow.Status) {
+		desktopHitlWriteStale(w, row, "run_finished", "the run is already "+runRow.Status)
 		return
 	}
 
@@ -274,8 +366,10 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 		return
 	}
 	if !transitioned {
-		// Строка закрылась между проверкой и записью (гонка с workflow).
-		writeError(w, http.StatusConflict, errors.New("the request is already "+desktopHitlState(answered.Status)))
+		// Строка закрылась между проверкой и записью (гонка с workflow или
+		// параллельный submit из другого процесса) — типизированный отказ,
+		// чужое решение не перетирается (H-07).
+		desktopHitlWriteStale(w, answered, "already_decided", "the request is already "+desktopHitlState(answered.Status))
 		return
 	}
 	// Только реальный переход журналирует вердикт и событие — как в
@@ -456,6 +550,11 @@ func desktopHitlResponsePayload(decision desktopHitlDecision, outcome desktopMan
 		"decision": decision.Decision,
 		"comment":  decision.Comment,
 		"reason":   decision.Reason,
+	}
+	// Ответ свободным текстом (H-05) связан с исходным запросом через
+	// зафиксированный payload ответа human_request.
+	if strings.TrimSpace(decision.Response) != "" {
+		payload["response"] = decision.Response
 	}
 	// Поля формы решения (§7.2 «Изменить ограничения») фиксируются в ответе:
 	// ленивое отражение решения (syncMandateRequest) применяет те же ограничения.

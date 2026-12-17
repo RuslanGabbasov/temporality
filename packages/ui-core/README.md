@@ -27,6 +27,28 @@
 - `src/chat/` — лента активности чата и таймлайн.
 - `src/editor.tsx` — WYSIWYG-редактор артефактов (MDXEditor).
 
+## Контракт паритета (docs/web-desktop-parity.md §4–§6)
+
+Общая семантика событий и жизненного цикла для обоих клиентов — один
+источник, клиенты не создают собственных конкурирующих моделей:
+
+- `src/events/types.ts` + `src/events/dedup.ts` + `src/events/recovery.ts` —
+  Event Contract §4.3: устойчивый ключ события (`event_id` + `seq`, scope =
+  Run — события разных Run не смешиваются), позиция в журнале
+  (`occurred_at`, `event_id`) и формат серверного курсора `?after=`,
+  однократное применение UI-эффекта при повторной доставке
+  (`EventDeduplicator`), детектор пропуска последовательности
+  (`SequenceTracker`) и честная фиксация пропуска tail-восстановления
+  (`StreamRecovery.onEventsLost`).
+- `src/lifecycle.ts` — единый словарь статусов Run / Tool Operation / HITL
+  (§4.2 R-02, §6.1 «форматирование статусов»): значения согласованы с
+  серверными состояниями (`workspace.Run.Status`, `ToolRequestStatus`,
+  `human_request.status`/`desktopHitlState`), лейблы RU/EN, тона,
+  терминальность, нормализация (`canceled` → `cancelled`).
+- `src/errors.ts` — Error Model (§5, §8.4): типизированные коды ошибок
+  (`stale_request`, `unauthorized`, `forbidden`, …) из всех серверных
+  конвертов + локализуемые сообщения RU/EN (`describeError`).
+
 ## Инъекция платформы (слоты)
 
 Унифицированные компоненты не импортируют ui-kit приложения: платформенные

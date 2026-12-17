@@ -969,7 +969,7 @@ export default function ExperienceTimeline({ project }: { project: string }) {
                     <label>
                       <input type="checkbox" checked={!hiddenRoots.has(root.id)} onChange={() => toggleRoot(root.id)} />
                       <span>{title ?? shortRun(root.id)}</span>
-                      <small className={root.status === 'failed' ? 'failed' : ''}>{when(root.startedAt)}{root.status ? ` · ${runStatusLabel(root.status, t)}` : ''}</small>
+                      <small className={root.status === 'failed' ? 'failed' : ''}>{when(root.startedAt)}{root.status ? ` · ${runStatusLabel(root.status, locale)}` : ''}</small>
                     </label>
                   </li>
                 )
@@ -1193,7 +1193,7 @@ export default function ExperienceTimeline({ project }: { project: string }) {
                     const chainRoot = view.rootOf.get(run.id) ?? run.id
                     const runMisleads = view.misleadsByRun.get(run.id) ?? []
                     return <g key={run.id} className={`run-lane ${selected === run.id ? 'selected' : ''}`}>
-                      <text x={20} y={yLane + 3} className="lane-label run-label">{run.parentRun ? '↳ ' : ''}{shortRun(run.id)}{run.status ? ` · ${runStatusLabel(run.status, t)}` : ''}</text>
+                      <text x={20} y={yLane + 3} className="lane-label run-label">{run.parentRun ? '↳ ' : ''}{shortRun(run.id)}{run.status ? ` · ${runStatusLabel(run.status, locale)}` : ''}</text>
                       <text x={runIndex === 0 ? GUTTER - 18 : GUTTER - 8} y={yLane + 3} textAnchor="end" className="lane-sublabel" onClick={(click) => { click.stopPropagation(); window.location.assign(`/agents?project=${encodeURIComponent(project)}&run=${encodeURIComponent(run.id)}`) }} style={{ cursor: 'pointer' }}>
                         <title>{t('timeline.open_in_runs')}</title>↗
                       </text>

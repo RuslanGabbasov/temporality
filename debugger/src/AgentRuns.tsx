@@ -17,6 +17,13 @@ import { useRunTokenMetrics } from './tokenStream'
 import { operationKey, turnAlignedWindow } from './traceModel'
 import { subscribeRunJournal } from './journalStream'
 import {
+  clientErrorFromException,
+  describeError,
+  isStaleRequest,
+  parseErrorResponse,
+  type ClientErrorModel,
+} from '@temporality/ui-core'
+import {
   Button,
   TextInput,
   InlineNotification,
@@ -1484,6 +1491,10 @@ export default function AgentRuns({ project }: { project: string }) {
   // {type, occurred_at, event_id, data}; the shape the rows expect (source,
   // context) is stamped from the run's own root event. The poll stays as the
   // safety net (and covers team-run children the per-run stream skips).
+  // Честная индикация потери событий (§4.3 S-04/S-10, §8.1): если
+  // восстановление журнального стрима перепрыгнуло часть ленты, трейс
+  // говорит об этом явно.
+  const [streamGap, setStreamGap] = useState<string | null>(null)
   useEffect(() => {
     if (!selected || !selectedLive || !pageVisible) return
     // The live tail is for eyes on screen: a hidden tab pauses the stream
@@ -1493,6 +1504,7 @@ export default function AgentRuns({ project }: { project: string }) {
     const controller = new AbortController()
     // §8 search index holds only this run's loaded console buffers.
     setConsoleStates(new Map())
+    setStreamGap(null)
     subscribeRunJournal(selected, (frame) => {
       if (frame.event === 'done') return
       let parsed: { type?: string; event_id?: string; occurred_at?: string; data?: Record<string, unknown> }
@@ -1513,7 +1525,10 @@ export default function AgentRuns({ project }: { project: string }) {
         }
         return [...prev, normalized].sort((left, right) => left.occurred_at.localeCompare(right.occurred_at))
       })
-    }, controller.signal, { tail: true })
+    }, controller.signal, {
+      tail: true,
+      onEventsLost: (lost) => setStreamGap(lost.before.occurredAt),
+    })
     return () => controller.abort()
   }, [selected, selectedLive, pageVisible])
   // Agents power the delegation tree node names; they rarely change.
@@ -1577,6 +1592,7 @@ export default function AgentRuns({ project }: { project: string }) {
   async function decide(event: ObservationEvent, approved: boolean, response = '', values?: Record<string, unknown>) {
     const operationID = String(event.data?.operation_id ?? '')
     setBusy(true); setError('')
+    let failure: ClientErrorModel | null = null
     try {
       const root = timeline.find((item) => item.type === 'run.started' && runID(item) === selected)
       const operation = event.data?.operation as Record<string, unknown> | undefined
@@ -1585,15 +1601,29 @@ export default function AgentRuns({ project }: { project: string }) {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ operation_id: operationID, arguments_hash: operation?.arguments_hash ?? String(event.data?.arguments_hash ?? ''), approved, actor_id: 'human-ui', reason: reason.trim(), response: response.trim(), values }),
       })
-      if (!response2.ok) throw new Error(`${response2.status} ${await response2.text()}`)
+      if (!response2.ok) failure = parseErrorResponse(response2.status, await response2.text())
+    } catch (thrown) {
+      failure = clientErrorFromException(thrown)
+    }
+    if (failure) {
+      // §5.4 «Сервер как источник истины»: подтверждение не показывается
+      // успешным до серверного ответа. Устаревший запрос (H-07/H-09 — уже
+      // отвечён/отменён/завершившийся Run; сервер отвечает typed-кодом
+      // stale_request либо 409/410 и не применяет решение повторно)
+      // объясняется, а состояние ниже перечитывается с сервера.
+      setError(isStaleRequest(failure) || failure.status === 409 || failure.status === 410
+        ? t('runs.hitl_stale', { detail: describeError(failure, locale) })
+        : describeError(failure, locale))
+    } else {
       await loadRun(selected, true)
-      // The answered question no longer marks the run — refresh the open set.
-      try {
-        const open = await workspaceApi.listHumanRequests({ project: selectedProject || undefined, onlyOpen: true })
-        setQuestionRuns(new Set((open.requests ?? []).map((request) => request.run_id)))
-      } catch { /* best-effort */ }
-    } catch (failure) { setError(message(failure)) }
-    finally { setBusy(false) }
+    }
+    // The answered question no longer marks the run — refresh the open set
+    // и в stale-ветке: запрос мог закрыться на сервере параллельно.
+    try {
+      const open = await workspaceApi.listHumanRequests({ project: selectedProject || undefined, onlyOpen: true })
+      setQuestionRuns(new Set((open.requests ?? []).map((request) => request.run_id)))
+    } catch { /* best-effort */ }
+    setBusy(false)
   }
 
   // Nudge is the escape hatch for a stuck provider call: it cancels the
@@ -2005,6 +2035,18 @@ export default function AgentRuns({ project }: { project: string }) {
                 {pending.length > 0 && error && (
                   <InlineNotification kind="error" title={t('action.error') ?? 'Error'} subtitle={error} onClose={() => setError('')} lowContrast style={{ marginBottom: '0.75rem' }} />
                 )}
+                {streamGap && (
+                  /* S-04/S-10: пропуск событий при восстановлении показан
+                     явно — лента может быть неполной, это не молчит. */
+                  <InlineNotification
+                    kind="warning"
+                    title={t('runs.live.gap_title') ?? 'Events skipped'}
+                    subtitle={t('runs.live.gap', { at: streamGap })}
+                    onClose={() => setStreamGap(null)}
+                    lowContrast
+                    style={{ marginBottom: '0.75rem' }}
+                  />
+                )}
                 {pending.map((event) => {
                   const details = event.data?.details as Record<string, unknown> | undefined
                   const operation = event.data?.operation as Record<string, unknown> | undefined
@@ -2412,7 +2454,7 @@ export default function AgentRuns({ project }: { project: string }) {
                   <Tile>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
                       <Heading style={{ fontSize: '0.875rem' }}>{t('runs.answer') ?? 'Agent Answer'}</Heading>
-                      <Tag type={result?.status === 'completed' ? 'green' : result?.status === 'cancelled' ? 'warm-gray' : 'red'} size="sm">{runStatusLabel(result?.status, t)}</Tag>
+                      <Tag type={result?.status === 'completed' ? 'green' : result?.status === 'cancelled' ? 'warm-gray' : 'red'} size="sm">{runStatusLabel(result?.status, locale)}</Tag>
                     </div>
                     <Markdown content={answer} />
                   </Tile>
