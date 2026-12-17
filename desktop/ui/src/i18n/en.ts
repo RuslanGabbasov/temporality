@@ -1930,4 +1930,25 @@ export const en = {
   "ecp.target.pauseRunPartial": "partially",
   "ecp.target.pauseRunFailed": "failed",
   "ecp.target.pauseRunSkipped": "skipped",
+
+  // LLM Activity annotations (docs/uee-execution-control-fixes.md §7.5) and
+  // the unified connection state badge for the Activity/BackgroundRuns panels
+  // (§9.8, §16).
+  "agents.activity.annotationBadge": "Model annotation",
+  "agents.activity.annotationTypeProgress": "progress",
+  "agents.activity.annotationTypeSummary": "summary",
+  "agents.activity.annotationTypeExplanation": "explanation",
+  "agents.activity.annotationTypeWarning": "warning",
+  "agents.activity.annotationTypeDecisionContext": "decision context",
+  "agents.activity.annotationTypeResult": "result",
+  "agents.activity.annotationRelated": "Evidence",
+  "agents.activity.annotationOperations": "Operations",
+  "agents.activity.annotationOpenEvent": "Go to event",
+  "agents.activity.connectionConnected": "Connected",
+  "agents.activity.connectionReconnecting": "Reconnecting…",
+  "agents.activity.connectionDisconnected": "No connection",
+  "agents.activity.feedMore": "Show earlier events",
+  // Localized durations (RU/EN parity: units used to be English-only).
+  "agents.runs.durationSec": "{seconds} s",
+  "agents.runs.durationMinSec": "{minutes} min {seconds} s",
 } as const;

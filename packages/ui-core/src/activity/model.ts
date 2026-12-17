@@ -417,6 +417,7 @@ const CATEGORY_BY_PREFIX: Record<string, string> = {
   "approval.": "waiting",
   "hitl.": "waiting",
   "model.": "analysis",
+  "annotation.": "analysis",
   "hypothesis.": "research",
   "finding.": "analysis",
   "health.": "validation",
@@ -431,6 +432,79 @@ export function activityCategoryOf(event: ActivityEvent): string {
     if (event.type.startsWith(prefix)) return category;
   }
   return "";
+}
+
+// ── LLM-аннотации Activity (docs/uee-execution-control-fixes.md §7) ──────
+
+/** Типы аннотаций модели (§7.3). */
+export const ANNOTATION_TYPES = [
+  "progress",
+  "summary",
+  "explanation",
+  "warning",
+  "decision_context",
+  "result",
+] as const;
+
+export type ActivityAnnotationType = (typeof ANNOTATION_TYPES)[number];
+
+/**
+ * Аннотация модели (§7.3): производное событие `annotation.<тип>` с
+ * полями аннотации и ссылками на события-основания. Аннотация — только
+ * наблюдение: не заменяет факты исполнения и не даёт полномочий (§7.4).
+ */
+export interface ActivityAnnotation {
+  annotation_id: string;
+  annotation_type: string;
+  text: string;
+  related_event_ids: string[];
+  related_operation_ids: string[];
+  model?: string;
+  model_version?: string;
+  prompt_version?: string;
+  generation_status?: string;
+  created_at?: string;
+}
+
+/** isAnnotationEvent — событие является аннотацией модели (§7), а не фактом. */
+export function isAnnotationEvent(event: Pick<ActivityEvent, "type">): boolean {
+  return event.type.startsWith("annotation.");
+}
+
+/**
+ * activityAnnotationOf — аннотация модели из события (null для фактов).
+ * Chain of Thought никогда не читается (§7.4.1): единственный текст,
+ * который показывается, — text самой аннотации (или её activity.label).
+ */
+export function activityAnnotationOf(
+  event: Pick<ActivityEvent, "type" | "data" | "activity">,
+): ActivityAnnotation | null {
+  const data = event.data ?? {};
+  const declared = typeof data.annotation_type === "string" ? data.annotation_type.trim() : "";
+  if (declared === "" && !isAnnotationEvent(event)) return null;
+  const related = Array.isArray(data.related_event_ids)
+    ? data.related_event_ids.filter((id): id is string => typeof id === "string" && id !== "")
+    : [];
+  const operations = Array.isArray(data.related_operation_ids)
+    ? data.related_operation_ids.filter((id): id is string => typeof id === "string" && id !== "")
+    : [];
+  const text =
+    (typeof data.text === "string" && data.text.trim() !== "" ? data.text.trim() : "") ||
+    event.activity?.label ||
+    "";
+  return {
+    annotation_id:
+      (typeof data.annotation_id === "string" && data.annotation_id) || event.activity?.id || "",
+    annotation_type: declared || event.type.slice("annotation.".length),
+    text,
+    related_event_ids: related,
+    related_operation_ids: operations,
+    model: typeof data.model === "string" ? data.model : undefined,
+    model_version: typeof data.model_version === "string" ? data.model_version : undefined,
+    prompt_version: typeof data.prompt_version === "string" ? data.prompt_version : undefined,
+    generation_status: typeof data.generation_status === "string" ? data.generation_status : undefined,
+    created_at: typeof data.created_at === "string" ? data.created_at : undefined,
+  };
 }
 
 /** Шаг Semantic Stepper (§9.4). */

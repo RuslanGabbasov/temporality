@@ -131,6 +131,14 @@ var categoryByType = map[string]string{
 	BudgetUpdated:                 CategoryPlanning,
 	BudgetWarning:                 CategoryPlanning,
 	BudgetExceeded:                CategoryRecovery,
+	// LLM-аннотации Activity (§7): тип события annotation.<тип> → категория
+	// AnnotationCategory (зеркало для событий без явной data.activity).
+	"annotation.progress":         CategoryExecution,
+	"annotation.summary":          CategoryAnalysis,
+	"annotation.explanation":      CategoryAnalysis,
+	"annotation.warning":          CategoryRecovery,
+	"annotation.decision_context": CategoryPlanning,
+	"annotation.result":           CategoryCompleted,
 }
 
 // CategoryOf — категория события по типу (§5.1): детерминированная привязка
@@ -174,4 +182,81 @@ func SemanticCategory(eventType string) string {
 		return category
 	}
 	return categoryByPrefix(eventType)
+}
+
+// ── LLM-аннотации Activity — механизм B (docs/uee-execution-control-fixes.md §7) ──
+//
+// Аннотации модели пишутся в журнал производными событиями
+// annotation.<annotation_type> (§8.3: удаляемы ретеншеном по префиксу
+// «annotation.», в отличие от защищённых фактов) с семантической структурой
+// data.activity (§3.3) и полями аннотации §7.3. Словарь типов событий §3.2
+// открытый — новые типы проходят нормализатор как есть.
+
+// Префикс событий LLM-аннотаций (§7): производные данные журнала.
+const AnnotationEventPrefix = "annotation."
+
+// Типы аннотаций (§7.3): progress, summary, explanation, warning,
+// decision_context, result.
+const (
+	AnnotationProgress        = "progress"
+	AnnotationSummary         = "summary"
+	AnnotationExplanation     = "explanation"
+	AnnotationWarning         = "warning"
+	AnnotationDecisionContext = "decision_context"
+	AnnotationResult          = "result"
+)
+
+// AnnotationTypes — закрытый список типов аннотаций §7.3.
+var AnnotationTypes = []string{
+	AnnotationProgress,
+	AnnotationSummary,
+	AnnotationExplanation,
+	AnnotationWarning,
+	AnnotationDecisionContext,
+	AnnotationResult,
+}
+
+// AnnotationEventType — тип события аннотации: annotation.<annotation_type>.
+func AnnotationEventType(annotationType string) string {
+	return AnnotationEventPrefix + annotationType
+}
+
+// AnnotationTypeOf — тип аннотации из типа события (annotation.progress →
+// progress); ok=false для событий вне словаря аннотаций.
+func AnnotationTypeOf(eventType string) (string, bool) {
+	name, found := strings.CutPrefix(eventType, AnnotationEventPrefix)
+	if !found {
+		return "", false
+	}
+	for _, known := range AnnotationTypes {
+		if name == known {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// IsAnnotationEventType — событие является LLM-аннотацией Activity (§7).
+func IsAnnotationEventType(eventType string) bool {
+	_, ok := AnnotationTypeOf(eventType)
+	return ok
+}
+
+// AnnotationCategory — категория активности аннотации (§3.3) по её типу:
+// аннотация описывает ход работы, а не сама по себе деятельность.
+func AnnotationCategory(annotationType string) string {
+	switch annotationType {
+	case AnnotationProgress:
+		return CategoryExecution
+	case AnnotationSummary, AnnotationExplanation:
+		return CategoryAnalysis
+	case AnnotationWarning:
+		return CategoryRecovery
+	case AnnotationDecisionContext:
+		return CategoryPlanning
+	case AnnotationResult:
+		return CategoryCompleted
+	default:
+		return CategoryAnalysis
+	}
 }

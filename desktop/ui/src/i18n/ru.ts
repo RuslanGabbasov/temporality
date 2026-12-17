@@ -1930,4 +1930,24 @@ export const ru = {
   "ecp.target.pauseRunPartial": "частично",
   "ecp.target.pauseRunFailed": "ошибка",
   "ecp.target.pauseRunSkipped": "пропущен",
+
+  // LLM-аннотации Activity (docs/uee-execution-control-fixes.md §7.5) и
+  // единый state-бейдж соединения панели Activity/BackgroundRuns (§9.8, §16).
+  "agents.activity.annotationBadge": "Аннотация модели",
+  "agents.activity.annotationTypeProgress": "прогресс",
+  "agents.activity.annotationTypeSummary": "сводка",
+  "agents.activity.annotationTypeExplanation": "пояснение",
+  "agents.activity.annotationTypeWarning": "предупреждение",
+  "agents.activity.annotationTypeDecisionContext": "контекст решения",
+  "agents.activity.annotationTypeResult": "результат",
+  "agents.activity.annotationRelated": "Основания",
+  "agents.activity.annotationOperations": "Операции",
+  "agents.activity.annotationOpenEvent": "Перейти к событию",
+  "agents.activity.connectionConnected": "Соединение",
+  "agents.activity.connectionReconnecting": "Переподключение…",
+  "agents.activity.connectionDisconnected": "Нет соединения",
+  "agents.activity.feedMore": "Показать ранние события",
+  // Локализация длительностей (паритет RU/EN: раньше единицы были только EN).
+  "agents.runs.durationSec": "{seconds} с",
+  "agents.runs.durationMinSec": "{minutes} мин {seconds} с",
 } as const;

@@ -281,4 +281,66 @@ describe('RunActivity', () => {
     expect(snapshotFetches).toBe(1)
     await vi.waitFor(() => expect(snapshotFetches).toBe(2), { timeout: 3000 })
   })
+
+  it('аннотация модели в ленте отличается от событий и ведёт к событиям-основаниям (§7.5)', async () => {
+    const annotation = {
+      event_id: 'annotation/run-1/evt-2',
+      run_id: 'run-1',
+      sequence: 3,
+      timestamp: new Date(1700000002000).toISOString(),
+      type: 'annotation.progress',
+      source: 'harness',
+      visibility: 'user',
+      data: {
+        annotation_id: 'annotation/run-1/evt-2',
+        annotation_type: 'progress',
+        text: 'Проверка гипотезы завершена, перехожу к правке',
+        related_event_ids: ['evt-1', 'evt-2'],
+        model: 'test-model',
+        prompt_version: 'activity-annotations/v1',
+        generation_status: 'ok',
+        observation_method: 'model',
+        observation_confidence: 'inferred',
+      },
+    }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith(SNAPSHOT_URL)) return json(SNAPSHOT)
+      if (url.startsWith(EVENTS_URL)) return json({ schema: 'temporality/activity/v1', events: [...EVENTS, annotation] })
+      if (url.startsWith(FOCUS_URL)) return json(FOCUS)
+      if (url.startsWith(HEALTH_URL)) return json(HEALTH)
+      if (url.startsWith(GRAPH_URL)) return json(GRAPH)
+      if (url.startsWith(SUPERVISOR_URL)) return json(SUPERVISOR)
+      throw new Error(`unexpected fetch: ${url}`)
+    }))
+    const opened: string[] = []
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <RunActivity
+            project="proj-1"
+            runId="run-1"
+            live={false}
+            title="Перезапуск demo-сервера"
+            onOpenFull={(id?: string) => { if (id) opened.push(id) }}
+          />
+        </I18nProvider>,
+      )
+    })
+    // Аннотация — бейджем, а не обычной строкой события.
+    const annotationRow = container.querySelector('.activity-feed__event--annotation')
+    expect(annotationRow).not.toBeNull()
+    expect(annotationRow!.querySelector('.activity-feed__annotation-badge')!.textContent).toBe('Аннотация модели')
+    expect(annotationRow!.querySelector('.activity-feed__provenance')!.textContent).toBe('выведено моделью')
+    // Клик раскрывает события-основания; клик по событию — переход (§7.5).
+    await act(async () => {
+      annotationRow!.querySelector<HTMLButtonElement>('.activity-feed__head')!.click()
+    })
+    const related = annotationRow!.querySelectorAll<HTMLButtonElement>('.activity-feed__annotation-event')
+    expect([...related].map((el) => el.textContent)).toEqual(['evt-1', 'evt-2'])
+    await act(async () => {
+      related[0].click()
+    })
+    expect(opened).toEqual(['evt-1'])
+  })
 })

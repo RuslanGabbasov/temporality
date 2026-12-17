@@ -19,6 +19,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import {
+  activityAnnotationOf,
   activityCategoryOf,
   eventProvenance,
   semanticSteps,
@@ -151,6 +152,10 @@ function targetOf(event: ActivityEvent): { template: Template; vars: Record<stri
 export function describeActivityEvent(event: ActivityEvent, locale: string): string {
   const data = event.data ?? {};
   if (event.activity?.label) return event.activity.label;
+  // Аннотация модели (§7.5): показывается только текст аннотации — никакой
+  // Chain of Thought и никакой raw-текст model.* (§7.4.1, §18.2).
+  const annotation = activityAnnotationOf(event);
+  if (annotation && annotation.text !== "") return annotation.text;
   const question = typeof data.question === "string" ? data.question : "";
   if (question !== "") return question;
   const template = TYPE_TEMPLATES[event.type];

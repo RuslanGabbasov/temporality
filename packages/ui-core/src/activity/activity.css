@@ -832,3 +832,124 @@
   border-color: var(--tm-teal);
   color: var(--tm-teal);
 }
+
+/* §7.5 LLM-аннотации Activity: визуально отличаются от фактов исполнения —
+   бейдж «Аннотация модели», акцент края и собственный блок раскрытия с
+   переходом к событиям-основаниям. Цвет — не единственный сигнал: бейдж и
+   тип аннотации передают состояние текстом (§10.2). */
+.activity-feed__event--annotation {
+  border-left: 3px solid var(--tm-warning);
+  background: var(--tm-elevated);
+  border-radius: 0 4px 4px 0;
+}
+.activity-feed__event--highlight {
+  outline: 1px solid var(--tm-teal);
+}
+.activity-feed__annotation-badge {
+  flex-shrink: 0;
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--tm-warning);
+  border: 1px solid var(--tm-warning);
+  border-radius: 3px;
+  padding: 0 0.3rem;
+}
+.activity-feed__annotation-type {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  color: var(--tm-text-3);
+}
+.activity-feed__annotation {
+  margin: 0.15rem 0 0.35rem;
+  padding: 0.35rem 0.55rem;
+  background: var(--tm-surface);
+  border: 1px solid var(--tm-border);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.activity-feed__annotation-row {
+  display: flex;
+  gap: 0.55rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.activity-feed__annotation-label {
+  font-size: 0.68rem;
+  color: var(--tm-text-3);
+  flex-shrink: 0;
+}
+.activity-feed__annotation-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.activity-feed__annotation-event {
+  background: none;
+  border: 1px solid var(--tm-border);
+  border-radius: 3px;
+  color: var(--tm-teal);
+  cursor: pointer;
+  font-family: monospace;
+  font-size: 0.68rem;
+  padding: 0 0.3rem;
+}
+.activity-feed__annotation-event:hover {
+  border-color: var(--tm-teal);
+}
+.activity-feed__annotation-ops {
+  font-family: monospace;
+  font-size: 0.68rem;
+  color: var(--tm-text-2);
+}
+.activity-feed__more {
+  align-self: flex-start;
+  background: none;
+  border: 1px solid var(--tm-border);
+  border-radius: 4px;
+  color: var(--tm-text-2);
+  cursor: pointer;
+  font-size: 0.7rem;
+  padding: 0.12rem 0.55rem;
+}
+
+/* §9.8/§16: единый state-бейдж соединения (disconnected/reconnecting) —
+   текст + цвет, одинаково на Web и Desktop. */
+.activity-view__connection {
+  font-size: 0.72rem;
+  border: 1px solid var(--tm-border);
+  border-radius: 3px;
+  padding: 0 0.3rem;
+  color: var(--tm-text-2);
+}
+.activity-view__connection--connected {
+  color: var(--tm-success);
+  border-color: var(--tm-success);
+}
+.activity-view__connection--reconnecting {
+  color: var(--tm-warning);
+  border-color: var(--tm-warning);
+}
+.activity-view__connection--disconnected {
+  color: var(--tm-danger);
+  border-color: var(--tm-danger);
+}
+
+/* §15.3 «Анимации не должны зависеть от количества событий»: у строк ленты
+   нет анимаций вообще, а offscreen-строки не рендерятся (content-visibility)
+   — работа отрисовки длинных лент не растёт линейно с журналом. */
+.activity-feed__event {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 2.5rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-feed__event--highlight {
+    transition: none;
+  }
+}

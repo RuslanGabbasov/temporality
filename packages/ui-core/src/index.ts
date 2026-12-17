@@ -139,11 +139,16 @@ export {
 } from "./trace/catalog";
 export {
   ACTIVITY_FEED_FILTERS,
+  ANNOTATION_TYPES,
+  activityAnnotationOf,
   activityCategoryLabel,
   activityCategoryOf,
   activityFeedBucket,
   activityStatusLabel,
+  isAnnotationEvent,
   semanticSteps,
+  type ActivityAnnotation,
+  type ActivityAnnotationType,
   type ActivityEvent,
   type ActivityFeedFilter,
   type ActivityHealth,
@@ -197,6 +202,7 @@ export {
   CurrentActivity,
   ProgressIndicator,
   SemanticStepper,
+  type ActivityConnectionState,
   type ActivityViewLabels,
   type ActivityViewProps,
 } from "./activity/view";

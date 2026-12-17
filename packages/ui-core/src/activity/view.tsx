@@ -7,13 +7,15 @@
  * у OutlineTree/AnnotationNotePopover.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ACTIVITY_FEED_FILTERS,
+  activityAnnotationOf,
   activityCategoryLabel,
   activityEventVisible,
   activityFeedBucket,
   activityStatusLabel,
+  type ActivityAnnotation,
   type ActivityEvent,
   type ActivityFeedFilter,
   type ActivityInfo,
@@ -52,6 +54,24 @@ export interface ActivityViewLabels {
   openFull: string;
   /** «Остановить» (§9.2) — только при полномочии. */
   stop: string;
+  /** Аннотации модели (§7.5): бейдж отличия от фактов и переход к событиям. */
+  annotation: {
+    /** «Аннотация модели» — бейдж, что это вывод модели, а не факт. */
+    badge: string;
+    /** Подписи типов аннотаций §7.3 (progress…result). */
+    types: Record<string, string>;
+    /** «Основания» — заголовок списка related_event_ids. */
+    related: string;
+    /** «Операции» — заголовок related_operation_ids. */
+    operations: string;
+    /** «Перейти к событию» — переход к событию-основанию. */
+    openEvent: string;
+  };
+  /** State-бейдж соединения (§9.8 disconnected/reconnecting, §16):
+   *  единый вид для Web и Desktop, различается текстом, не только цветом. */
+  connection: Record<ActivityConnectionState, string>;
+  /** «Показать ранние события» — окно отрисовки длинной ленты (§15.3). */
+  feedMore: string;
   /** Зона Focus Map (§9.6). */
   focus: FocusMapLabels;
   /** Зона Execution Health (§9.7). */
@@ -61,6 +81,12 @@ export interface ActivityViewLabels {
   /** Зона рекомендаций Supervisor (§13, §17). */
   supervisor: SupervisorLabels;
 }
+
+/**
+ * Состояние соединения панели (§9.8: «агент не передаёт события из-за
+ * проблем соединения» — отдельное состояние, а не просто пауза).
+ */
+export type ActivityConnectionState = "connected" | "reconnecting" | "disconnected";
 
 export interface ActivityViewProps {
   snapshot: ActivitySnapshot;
@@ -100,6 +126,9 @@ export interface ActivityViewProps {
   canViewRaw?: boolean;
   /** Платформенная строка действий шапки. */
   actions?: ReactNode;
+  /** Состояние соединения ленты (§9.8, §16): единый state-бейдж
+   *  disconnected/reconnecting для Web и Desktop. */
+  connection?: ActivityConnectionState;
 }
 
 export function ActivityView({
@@ -124,6 +153,7 @@ export function ActivityView({
   onStop,
   canViewRaw = false,
   actions,
+  connection,
 }: ActivityViewProps) {
   const [filter, setFilter] = useState<ActivityFeedFilter>("all");
   // Доступ по visibility (§14): restricted — только со спецполномочиями (как
@@ -159,6 +189,16 @@ export function ActivityView({
         <span className="activity-view__title">{title}</span>
         <span className="activity-view__meta">
           <span className="activity-view__status">{activityStatusLabel(snapshot.status, locale)}</span>
+          {/* §9.8/§16: disconnected/reconnecting — state-бейдж с текстом,
+              одинаковый для Web и Desktop (цвет — не единственный сигнал). */}
+          {connection && (
+            <span
+              className={`activity-view__connection activity-view__connection--${connection}`}
+              role="status"
+            >
+              {labels.connection[connection]}
+            </span>
+          )}
           {duration && <span className="activity-view__duration">{duration}</span>}
           {executor && <span className="activity-view__executor">{executor}</span>}
           {snapshot.active_agents.length > 0 && (
@@ -206,6 +246,7 @@ export function ActivityView({
             locale={locale}
             labels={labels}
             canViewRaw={canViewRaw}
+            onOpenEvent={onOpenEvent}
           />
         </>
       )}
@@ -331,7 +372,117 @@ export function SemanticStepper({
   );
 }
 
-/** Activity Feed (§9.5): полная хронология с фильтрами и раскрытием деталей. */
+/**
+ * Окно отрисовки ленты (§15.3 «Анимации не должны зависеть от количества
+ * событий»): рендерится только хвост длинной ленты, ранние события
+ * догружаются кнопкой. Число живых узлов и работа рендера не растут
+ * линейно с журналом; per-row анимаций нет вообще (только статические
+ * состояния и переходы уровня панели).
+ */
+const FEED_RENDER_WINDOW = 200;
+
+/** Строка ленты: мемоизирована — обновление соседних зон панели не
+ *  перерисовывает всю ленту (§15.3 производительность). */
+const FeedRow = memo(function FeedRow({
+  event,
+  locale,
+  labels,
+  expanded,
+  canViewRaw,
+  annotation,
+  highlighted,
+  registerRow,
+  onToggle,
+  onOpenEvent,
+}: {
+  event: ActivityEvent;
+  locale: string;
+  labels: ActivityViewLabels;
+  expanded: boolean;
+  canViewRaw: boolean;
+  annotation: ActivityAnnotation | null;
+  highlighted: boolean;
+  registerRow: (eventID: string, element: HTMLLIElement | null) => void;
+  onToggle: (eventID: string) => void;
+  onOpenEvent?: (eventID: string) => void;
+}) {
+  // Аннотация (§7.5) раскрывается всегда — переход к событиям-основаниям
+  // доступен и без права на raw-данные; raw-JSON — только с правом (§9.5).
+  const expandable = annotation !== null || (canViewRaw && event.data !== undefined);
+  const className =
+    `activity-feed__event activity-feed__event--${activityFeedBucket(event)}` +
+    (annotation ? " activity-feed__event--annotation" : "") +
+    (highlighted ? " activity-feed__event--highlight" : "");
+  return (
+    <li
+      ref={(element) => registerRow(event.event_id, element)}
+      className={className}
+    >
+      <button
+        type="button"
+        className="activity-feed__head"
+        disabled={!expandable}
+        aria-expanded={expandable ? expanded : undefined}
+        onClick={() => onToggle(event.event_id)}
+      >
+        <span className="activity-feed__time">{formatEventTime(event.timestamp, locale)}</span>
+        {annotation && (
+          <span className="activity-feed__annotation-badge">{labels.annotation.badge}</span>
+        )}
+        <span className="activity-feed__summary">{describeActivityEvent(event, locale)}</span>
+        {annotation && (
+          <span className="activity-feed__annotation-type">
+            {labels.annotation.types[annotation.annotation_type] ?? annotation.annotation_type}
+          </span>
+        )}
+        {/* Provenance (docs/uee-execution-control-fixes.md §6.6): аннотации
+            честно показывают «выведено моделью», факты — своего наблюдателя. */}
+        <span className="activity-feed__provenance">{provenanceText(event, locale)}</span>
+        <span className="activity-feed__type">{event.type}</span>
+      </button>
+      {expanded && annotation && (
+        <div className="activity-feed__annotation">
+          {/* §7.5: переход от аннотации к исходным событиям-основаниям. */}
+          <div className="activity-feed__annotation-row">
+            <span className="activity-feed__annotation-label">{labels.annotation.related}</span>
+            <ul className="activity-feed__annotation-events">
+              {annotation.related_event_ids.map((eventID) => (
+                <li key={eventID}>
+                  <button
+                    type="button"
+                    className="activity-feed__annotation-event"
+                    title={labels.annotation.openEvent}
+                    onClick={() => onOpenEvent?.(eventID)}
+                  >
+                    {eventID}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {annotation.related_operation_ids.length > 0 && (
+            <div className="activity-feed__annotation-row">
+              <span className="activity-feed__annotation-label">{labels.annotation.operations}</span>
+              <span className="activity-feed__annotation-ops">
+                {annotation.related_operation_ids.join(" · ")}
+              </span>
+            </div>
+          )}
+          {canViewRaw && event.data !== undefined && (
+            <pre className="activity-feed__raw">{JSON.stringify(event.data, null, 2)}</pre>
+          )}
+        </div>
+      )}
+      {expanded && !annotation && canViewRaw && event.data !== undefined && (
+        <pre className="activity-feed__raw">{JSON.stringify(event.data, null, 2)}</pre>
+      )}
+    </li>
+  );
+});
+
+/** Activity Feed (§9.5): полная хронология с фильтрами и раскрытием деталей.
+ *  Аннотации модели (§7.5) визуально отличаются от событий и ведут к своим
+ *  событиям-основаниям; длинная лента рендерится окном (§15.3). */
 export function ActivityFeed({
   events,
   filter,
@@ -339,6 +490,7 @@ export function ActivityFeed({
   locale,
   labels,
   canViewRaw = false,
+  onOpenEvent,
 }: {
   events: ActivityEvent[];
   filter: ActivityFeedFilter;
@@ -346,8 +498,48 @@ export function ActivityFeed({
   locale: string;
   labels: ActivityViewLabels;
   canViewRaw?: boolean;
+  /** Переход к событию-основанию аннотации (§7.5). */
+  onOpenEvent?: (eventID: string) => void;
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [windowSize, setWindowSize] = useState(FEED_RENDER_WINDOW);
+  const [highlighted, setHighlighted] = useState("");
+  const rowRefs = useRef(new Map<string, HTMLLIElement>());
+
+  const shown = useMemo(
+    () => (events.length > windowSize ? events.slice(events.length - windowSize) : events),
+    [events, windowSize],
+  );
+  const rows = useMemo(
+    () => shown.map((event) => ({ event, annotation: activityAnnotationOf(event) })),
+    [shown],
+  );
+  const registerRow = useCallback((eventID: string, element: HTMLLIElement | null) => {
+    if (element) rowRefs.current.set(eventID, element);
+    else rowRefs.current.delete(eventID);
+  }, []);
+  const toggle = useCallback((eventID: string) => {
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(eventID)) next.delete(eventID);
+      else next.add(eventID);
+      return next;
+    });
+  }, []);
+  const jumpToEvent = useCallback(
+    (eventID: string) => {
+      onOpenEvent?.(eventID);
+      const row = rowRefs.current.get(eventID);
+      if (row) {
+        // Подсветка без анимации (§15.3): статический акцент + скролл.
+        if (typeof row.scrollIntoView === "function") {
+          row.scrollIntoView({ block: "center", behavior: "auto" });
+        }
+        setHighlighted(eventID);
+      }
+    },
+    [onOpenEvent],
+  );
   return (
     <div className="activity-feed">
       <div className="activity-feed__title">{labels.feed}</div>
@@ -364,39 +556,31 @@ export function ActivityFeed({
           </button>
         ))}
       </div>
+      {events.length > shown.length && (
+        <button
+          type="button"
+          className="activity-feed__more"
+          onClick={() => setWindowSize((size) => size + FEED_RENDER_WINDOW)}
+        >
+          {labels.feedMore}
+        </button>
+      )}
       <ul className="activity-feed__list">
-        {events.map((event) => {
-          const expandable = canViewRaw && event.data !== undefined;
-          const expanded = open.has(event.event_id);
-          return (
-            <li key={event.event_id} className={`activity-feed__event activity-feed__event--${activityFeedBucket(event)}`}>
-              <button
-                type="button"
-                className="activity-feed__head"
-                disabled={!expandable}
-                aria-expanded={expandable ? expanded : undefined}
-                onClick={() =>
-                  setOpen((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(event.event_id)) next.delete(event.event_id);
-                    else next.add(event.event_id);
-                    return next;
-                  })
-                }
-              >
-                <span className="activity-feed__time">{formatEventTime(event.timestamp, locale)}</span>
-                <span className="activity-feed__summary">{describeActivityEvent(event, locale)}</span>
-                {/* Provenance (docs/uee-execution-control-fixes.md §6.6): кто
-                    наблюдал и насколько подтверждено — у каждого события. */}
-                <span className="activity-feed__provenance">{provenanceText(event, locale)}</span>
-                <span className="activity-feed__type">{event.type}</span>
-              </button>
-              {expanded && (
-                <pre className="activity-feed__raw">{JSON.stringify(event.data, null, 2)}</pre>
-              )}
-            </li>
-          );
-        })}
+        {rows.map(({ event, annotation }) => (
+          <FeedRow
+            key={event.event_id}
+            event={event}
+            locale={locale}
+            labels={labels}
+            expanded={open.has(event.event_id)}
+            canViewRaw={canViewRaw}
+            annotation={annotation}
+            highlighted={highlighted === event.event_id}
+            registerRow={registerRow}
+            onToggle={toggle}
+            onOpenEvent={jumpToEvent}
+          />
+        ))}
       </ul>
     </div>
   );

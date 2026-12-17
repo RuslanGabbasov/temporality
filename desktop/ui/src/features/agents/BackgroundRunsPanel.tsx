@@ -10,8 +10,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRun, AgentRunActivity, AgentRunDetail, AgentRunStatus, AgentRunTraceEntry } from "../../api/types";
 import { Badge, EmptyState, Markdown, Spinner } from "../../design";
 import { useReloadOnEvents } from "../../app/useAsync";
+import { useConnectionStatus } from "../../app/connection";
 import { useLocale, type MessageKey } from "../../i18n";
-import { ActivityView, eventInfo, type ActivityViewLabels } from "@temporality/ui-core";
+import { ActivityView, eventInfo, type ActivityConnectionState, type ActivityViewLabels } from "@temporality/ui-core";
 import "@temporality/ui-core/activity/activity.css";
 import { loadAgentRunActivity, loadAgentRunDetail, loadAgentRuns } from "./api";
 
@@ -41,21 +42,21 @@ function formatTime(value: string | undefined, locale: string): string {
   });
 }
 
-function formatDuration(from: string | undefined, to: string | undefined): string {
+function formatDuration(from: string | undefined, to: string | undefined, t: Translate): string {
   if (!from || !to) return "";
   const seconds = Math.max(0, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 1000));
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
-  if (minutes === 0) return `${rest} s`;
-  return `${minutes} min ${rest} s`;
+  if (minutes === 0) return t("agents.runs.durationSec", { seconds: rest });
+  return t("agents.runs.durationMinSec", { minutes, seconds: rest });
 }
 
-function formatMs(ms: number): string {
+function formatMs(ms: number, t: Translate): string {
   const seconds = Math.max(1, Math.round(ms / 1000));
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
-  if (minutes === 0) return `${rest} s`;
-  return `${minutes} min ${rest} s`;
+  if (minutes === 0) return t("agents.runs.durationSec", { seconds: rest });
+  return t("agents.runs.durationMinSec", { minutes, seconds: rest });
 }
 
 type Translate = ReturnType<typeof useLocale>["t"];
@@ -125,6 +126,15 @@ function traceRowClass(entry: AgentRunTraceEntry): string {
 
 export function BackgroundRunsPanel() {
   const { t, locale } = useLocale();
+  // §9.8/§16: единый state-бейдж соединения (disconnected/reconnecting) —
+  // тот же вид, что в web-панели Activity: состояние текстом, не только цветом.
+  const connection = useConnectionStatus();
+  const connectionState: ActivityConnectionState =
+    connection.view.phase === "offline"
+      ? "disconnected"
+      : connection.view.phase === "connecting"
+        ? "reconnecting"
+        : "connected";
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -223,6 +233,26 @@ export function BackgroundRunsPanel() {
       agents: t("agents.activity.agents"),
       openFull: t("agents.activity.openFull"),
       stop: t("agents.activity.stop"),
+      annotation: {
+        badge: t("agents.activity.annotationBadge"),
+        types: {
+          progress: t("agents.activity.annotationTypeProgress"),
+          summary: t("agents.activity.annotationTypeSummary"),
+          explanation: t("agents.activity.annotationTypeExplanation"),
+          warning: t("agents.activity.annotationTypeWarning"),
+          decision_context: t("agents.activity.annotationTypeDecisionContext"),
+          result: t("agents.activity.annotationTypeResult"),
+        },
+        related: t("agents.activity.annotationRelated"),
+        operations: t("agents.activity.annotationOperations"),
+        openEvent: t("agents.activity.annotationOpenEvent"),
+      },
+      connection: {
+        connected: t("agents.activity.connectionConnected"),
+        reconnecting: t("agents.activity.connectionReconnecting"),
+        disconnected: t("agents.activity.connectionDisconnected"),
+      },
+      feedMore: t("agents.activity.feedMore"),
       focus: {
         title: t("agents.activity.focusTitle"),
         empty: t("agents.activity.focusEmpty"),
@@ -330,8 +360,8 @@ export function BackgroundRunsPanel() {
           {detail.completed_at && (
             <span>
               {t("agents.runs.finished")}: {formatTime(detail.completed_at, locale)}
-              {formatDuration(detail.started_at, detail.completed_at) !== "" &&
-                ` · ${formatDuration(detail.started_at, detail.completed_at)}`}
+              {formatDuration(detail.started_at, detail.completed_at, t) !== "" &&
+                ` · ${formatDuration(detail.started_at, detail.completed_at, t)}`}
             </span>
           )}
           {detail.project && <span className="runs-card__chip">{detail.project}</span>}
@@ -349,9 +379,10 @@ export function BackgroundRunsPanel() {
               locale={locale}
               title={detail.title}
               executor={detail.agent_id}
-              duration={formatDuration(detail.started_at, detail.completed_at ?? new Date().toISOString())}
+              duration={formatDuration(detail.started_at, detail.completed_at ?? new Date().toISOString(), t)}
               labels={activityLabels}
               collapsed={activityCollapsed}
+              connection={connectionState}
               onToggleCollapse={() => setActivityCollapsed((value) => !value)}
               canViewRaw
               focus={activity.focus}
@@ -404,7 +435,7 @@ export function BackgroundRunsPanel() {
                       <span className="runs-trace__badge">{t("agents.runs.traceTokens", { count: entry.tokens })}</span>
                     )}
                     {entry.duration_ms !== undefined && entry.duration_ms > 0 && (
-                      <span className="runs-trace__badge">{formatMs(entry.duration_ms)}</span>
+                      <span className="runs-trace__badge">{formatMs(entry.duration_ms, t)}</span>
                     )}
                     {entry.exit_code !== undefined && entry.exit_code !== 0 && (
                       <span className="runs-trace__badge runs-trace__badge--error">exit {entry.exit_code}</span>

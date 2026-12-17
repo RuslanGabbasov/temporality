@@ -11,6 +11,11 @@ export interface JournalFrame {
   data: string
 }
 
+/** Состояние журнал-стрима для state-бейджа панели (§9.8 disconnected/
+ *  reconnecting, §16 «единообразное отображение»): соединение установлено,
+ *  идёт переподключение с backoff или сеть недоступна. */
+export type JournalStreamStatus = 'connected' | 'reconnecting' | 'disconnected'
+
 /** Parse one blank-line-terminated SSE block into a frame. */
 export function parseSSEBlock(block: string): JournalFrame | null {
   let event = ''
@@ -32,7 +37,12 @@ export function parseSSEBlock(block: string): JournalFrame | null {
  * endpoint reconnects with capped backoff while the signal lives: a kernel
  * restart must not downgrade the trace to polling for the page's lifetime.
  * Errors that persist still degrade to the caller's polling fallback. */
-export function subscribeRunJournal(runId: string, onEvent: (frame: JournalFrame) => void, signal: AbortSignal, opts?: { tail?: boolean }): void {
+export function subscribeRunJournal(
+  runId: string,
+  onEvent: (frame: JournalFrame) => void,
+  signal: AbortSignal,
+  opts?: { tail?: boolean; onStatus?: (status: JournalStreamStatus) => void },
+): void {
   const token = localStorage.getItem('temporality_token') ?? ''
   let backoff = 1_000
   const connect = () => {
@@ -52,6 +62,7 @@ export function subscribeRunJournal(runId: string, onEvent: (frame: JournalFrame
         const decoder = new TextDecoder()
         let buffer = ''
         backoff = 1_000 // a successful open resets the ladder
+        opts?.onStatus?.('connected')
         for (;;) {
           const { done, value } = await reader.read()
           if (done) break
@@ -81,11 +92,13 @@ export function subscribeRunJournal(runId: string, onEvent: (frame: JournalFrame
     // hundreds of dead requests bury the network log. Wait for 'online'
     // instead; it reconnects within a beat of the network returning.
     if (isOffline()) {
+      opts?.onStatus?.('disconnected')
       void waitOnline(signal).then(() => {
         if (!signal.aborted) connect()
       })
       return
     }
+    opts?.onStatus?.('reconnecting')
     const delay = backoff
     backoff = Math.min(backoff * 2, 30_000)
     const timer = window.setTimeout(connect, delay)

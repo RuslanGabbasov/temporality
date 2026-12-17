@@ -99,6 +99,28 @@ const ACTIVITY = {
       visibility: "user",
       data: { tool: "run_command" },
     },
+    // LLM-аннотация Activity (docs/uee-execution-control-fixes.md §7.5):
+    // в ленте отличается от фактов и ведёт к событиям-основаниям.
+    {
+      event_id: "annotation/bgtask-1-run/evt-2",
+      run_id: "bgtask-1-run",
+      sequence: 3,
+      timestamp: "2026-12-11T13:21:45Z",
+      type: "annotation.progress",
+      source: "harness",
+      visibility: "user",
+      data: {
+        annotation_id: "annotation/bgtask-1-run/evt-2",
+        annotation_type: "progress",
+        text: "Прогоняю тесты пакета",
+        related_event_ids: ["evt-1", "evt-2"],
+        model: "test-model",
+        prompt_version: "activity-annotations/v1",
+        generation_status: "ok",
+        observation_method: "model",
+        observation_confidence: "inferred",
+      },
+    },
   ],
   // Агрегаты §7–§8 приходят тем же ответом моста.
   focus: {
@@ -214,7 +236,7 @@ describe("BackgroundRunsPanel", () => {
     expect(trace[0].textContent).toContain("Запуск");
     expect(trace[0].className).toContain("runs-trace__row--muted");
     expect(trace[1].textContent).toContain("⚙ run_command");
-    expect(trace[1].textContent).toContain("4 s");
+    expect(trace[1].textContent).toContain("4 с");
     expect(trace[2].textContent).toContain("выполняется…");
     expect(trace[3].textContent).toContain("Ответ модели");
     expect(trace[3].textContent).toContain("321 токенов");
@@ -270,8 +292,20 @@ describe("BackgroundRunsPanel", () => {
     expect(container.querySelector(".activity-current__text")?.textContent).toBe("Проверяю тесты");
     expect(container.querySelector(".activity-progress__percent")?.textContent).toBe("33%");
     expect(container.querySelector(".activity-step")?.textContent).toContain("Прогнать тесты");
-    expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(2);
+    expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(3);
     expect(container.querySelectorAll(".activity-feed__filter")).toHaveLength(7);
+    // Аннотация модели (§7.5): бейдж отличает её от фактов, раскрытие ведёт
+    // к событиям-основаниям (related_event_ids).
+    const annotationRow = container.querySelector(".activity-feed__event--annotation");
+    expect(annotationRow?.querySelector(".activity-feed__annotation-badge")?.textContent).toBe("Аннотация модели");
+    expect(annotationRow?.querySelector(".activity-feed__summary")?.textContent).toBe("Прогоняю тесты пакета");
+    expect(annotationRow?.querySelector(".activity-feed__provenance")?.textContent).toBe("выведено моделью");
+    await act(async () => {
+      annotationRow?.querySelector<HTMLButtonElement>(".activity-feed__head")?.click();
+    });
+    expect(
+      [...(annotationRow?.querySelectorAll(".activity-feed__annotation-event") ?? [])].map((el) => el.textContent),
+    ).toEqual(["evt-1", "evt-2"]);
     // Зоны §9.6–§9.7: Focus Map с изменённым объектом и Execution Health.
     expect(container.querySelector(".activity-focus__badge")?.textContent).toBe("изменён");
     expect(container.querySelector(".activity-health__status")?.textContent).toBe("Деградация");

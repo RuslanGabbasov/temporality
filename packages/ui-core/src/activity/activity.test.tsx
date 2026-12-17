@@ -47,6 +47,26 @@ const LABELS: ActivityViewLabels = {
   agents: "Агенты",
   openFull: "Открыть полное наблюдение",
   stop: "Остановить",
+  annotation: {
+    badge: "Аннотация модели",
+    types: {
+      progress: "прогресс",
+      summary: "сводка",
+      explanation: "пояснение",
+      warning: "предупреждение",
+      decision_context: "контекст решения",
+      result: "результат",
+    },
+    related: "Основания",
+    operations: "Операции",
+    openEvent: "Перейти к событию",
+  },
+  connection: {
+    connected: "Соединение",
+    reconnecting: "Переподключение…",
+    disconnected: "Нет соединения",
+  },
+  feedMore: "Показать ранние события",
   focus: {
     title: "Фокус",
     empty: "Нет активных объектов",
@@ -54,6 +74,15 @@ const LABELS: ActivityViewLabels = {
     history: "История операций",
     showAll: "Показать все",
     openEvent: "Перейти к событию",
+    filterAll: "Все ресурсы",
+    kinds: {
+      file: "Файлы",
+      directory: "Каталоги",
+      repository: "Репозитории",
+      process: "Процессы",
+      service: "Сеть",
+      url: "URL",
+    },
   },
   health: {
     title: "Состояние выполнения",
@@ -244,6 +273,8 @@ function Harness({
   supervisor,
   onAction,
   onManage,
+  onOpenEvent,
+  connection,
   canViewRaw = true,
 }: {
   snapshot: ActivitySnapshot;
@@ -254,6 +285,8 @@ function Harness({
   supervisor?: SupervisorReport;
   onAction?: (action: string) => void;
   onManage?: () => void;
+  onOpenEvent?: (eventID: string) => void;
+  connection?: "connected" | "reconnecting" | "disconnected";
   canViewRaw?: boolean;
 }) {
   return (
@@ -270,6 +303,8 @@ function Harness({
       supervisor={supervisor}
       onAction={onAction}
       onManage={onManage}
+      onOpenEvent={onOpenEvent}
+      connection={connection}
       labels={LABELS}
       onToggleCollapse={() => {}}
       onOpenFull={() => {}}
@@ -538,5 +573,104 @@ describe("ActivityView", () => {
     // Нейтральный статус без данных (§18.2): без событий саммари не
     // выдумывает активность.
     expect(container.querySelector(".activity-current__body--idle")!.textContent).toBe("Нет данных об активности");
+  });
+
+  it("аннотации модели отличаются от событий и ведут к событиям-основаниям (§7.5)", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const opened: string[] = [];
+    const events: ActivityEvent[] = [
+      event("tool.completed", { tool: "read_file", operation_id: "op-9" }, 1),
+      {
+        ...event("annotation.progress", {}, 2),
+        event_id: "annotation/run-1/evt-1",
+        data: {
+          annotation_id: "annotation/run-1/evt-1",
+          annotation_type: "progress",
+          text: "Читаю src/a.ts перед правкой",
+          related_event_ids: ["evt-1", "evt-gone"],
+          related_operation_ids: ["op-9"],
+          model: "test-model",
+          prompt_version: "activity-annotations/v1",
+          generation_status: "ok",
+          observation_method: "model",
+          observation_confidence: "inferred",
+        },
+      },
+    ];
+    await act(async () => {
+      root!.render(<Harness snapshot={SNAPSHOT} events={events} onOpenEvent={(id) => opened.push(id)} />);
+    });
+
+    // Аннотация визуально отличается от факта: бейдж и отдельный стиль строки.
+    const rows = container.querySelectorAll(".activity-feed__event");
+    expect(rows).toHaveLength(2);
+    const annotationRow = container.querySelector(".activity-feed__event--annotation")!;
+    expect(annotationRow.querySelector(".activity-feed__annotation-badge")!.textContent).toBe("Аннотация модели");
+    expect(annotationRow.querySelector(".activity-feed__annotation-type")!.textContent).toBe("прогресс");
+    expect(annotationRow.querySelector(".activity-feed__summary")!.textContent).toBe("Читаю src/a.ts перед правкой");
+    // Provenance честно «выведено моделью» (§6.6), не «подтверждено».
+    expect(annotationRow.querySelector(".activity-feed__provenance")!.textContent).toBe("выведено моделью");
+
+    // Клик по аннотации раскрывает related_event_ids (§7.5) без CoT-текста.
+    await act(async () => {
+      (annotationRow.querySelector(".activity-feed__head") as HTMLElement).dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    const related = container.querySelectorAll(".activity-feed__annotation-event");
+    expect([...related].map((el) => el.textContent)).toEqual(["evt-1", "evt-gone"]);
+    expect(container.querySelector(".activity-feed__annotation-ops")!.textContent).toBe("op-9");
+
+    // Переход к событию-основанию уходит платформе (onOpenEvent).
+    await act(async () => {
+      (related[0] as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(opened).toEqual(["evt-1"]);
+  });
+
+  it("длинная лента рендерится окном с догрузкой (§15.3)", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const events = Array.from({ length: 230 }, (_, index) =>
+      event("tool.completed", { tool: `tool-${index}` }, index + 1),
+    );
+    await act(async () => {
+      root!.render(<Harness snapshot={SNAPSHOT} events={events} />);
+    });
+    // Окно отрисовки держит число живых узлов константой: анимации и работа
+    // рендера не зависят от количества событий (§15.3).
+    expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(200);
+    const more = container.querySelector(".activity-feed__more")!;
+    expect(more.textContent).toBe("Показать ранние события");
+    await act(async () => {
+      (more as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(230);
+    expect(container.querySelector(".activity-feed__more")).toBeNull();
+  });
+
+  it("state-бейдж соединения единый для Web и Desktop (§9.8, §16)", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<Harness snapshot={SNAPSHOT} events={[]} connection="reconnecting" />);
+    });
+    const badge = container.querySelector(".activity-view__connection")!;
+    expect(badge.className).toContain("activity-view__connection--reconnecting");
+    // Состояние различается текстом, а не только цветом (§10.2).
+    expect(badge.textContent).toBe("Переподключение…");
+    await act(async () => {
+      root!.render(<Harness snapshot={SNAPSHOT} events={[]} connection="disconnected" />);
+    });
+    expect(container.querySelector(".activity-view__connection")!.textContent).toBe("Нет соединения");
+    // Без состояния бейджа нет — панель не выдумывает проблемы соединения.
+    await act(async () => {
+      root!.render(<Harness snapshot={SNAPSHOT} events={[]} />);
+    });
+    expect(container.querySelector(".activity-view__connection")).toBeNull();
   });
 });

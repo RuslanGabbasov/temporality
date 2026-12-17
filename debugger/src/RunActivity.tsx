@@ -12,6 +12,7 @@ import {
   ActivityView,
   UI_UPDATE_MIN_INTERVAL_MS,
   isCriticalActivityEvent,
+  type ActivityConnectionState,
   type ActivityEvent,
   type ActivitySnapshot,
   type ActivityViewLabels,
@@ -22,7 +23,7 @@ import {
 } from '@temporality/ui-core'
 import '@temporality/ui-core/activity/activity.css'
 import { observationApi } from './observationApi'
-import { subscribeRunJournal } from './journalStream'
+import { subscribeRunJournal, type JournalStreamStatus } from './journalStream'
 import { useI18n } from './i18n'
 
 /** Потолок ленты: длинные раны не должны тащить в браузер весь журнал. */
@@ -67,6 +68,10 @@ export default function RunActivity({
   const [supervisor, setSupervisor] = useState<SupervisorReport | null>(null)
   const [error, setError] = useState('')
   const [collapsed, setCollapsed] = useState(false)
+  // State-бейдж соединения (§9.8 disconnected/reconnecting, §16): пока кадры
+  // журнала не доходят — панель честно показывает состояние соединения, а не
+  // «застывший» поток событий.
+  const [connection, setConnection] = useState<ActivityConnectionState | undefined>(undefined)
   // Снимок с прошлого runId не должен мелькать в новой карточке.
   useEffect(() => {
     setSnapshot(null)
@@ -76,6 +81,7 @@ export default function RunActivity({
     setGraph(null)
     setSupervisor(null)
     setError('')
+    setConnection(undefined)
   }, [project, runId])
 
   const inFlight = useRef(false)
@@ -152,7 +158,7 @@ export default function RunActivity({
         schedule(critical ? 0 : UI_UPDATE_MIN_INTERVAL_MS)
       },
       controller.signal,
-      { tail: true },
+      { tail: true, onStatus: (status: JournalStreamStatus) => setConnection(status) },
     )
     const poll = window.setInterval(() => void reload(), LIVE_POLL_MS)
     return () => {
@@ -182,6 +188,26 @@ export default function RunActivity({
       agents: t('runs.activity.agents'),
       openFull: t('runs.activity.open_full'),
       stop: t('runs.activity.stop'),
+      annotation: {
+        badge: t('runs.activity.annotation_badge'),
+        types: {
+          progress: t('runs.activity.annotation_type_progress'),
+          summary: t('runs.activity.annotation_type_summary'),
+          explanation: t('runs.activity.annotation_type_explanation'),
+          warning: t('runs.activity.annotation_type_warning'),
+          decision_context: t('runs.activity.annotation_type_decision_context'),
+          result: t('runs.activity.annotation_type_result'),
+        },
+        related: t('runs.activity.annotation_related'),
+        operations: t('runs.activity.annotation_operations'),
+        openEvent: t('runs.activity.annotation_open_event'),
+      },
+      connection: {
+        connected: t('runs.activity.connection_connected'),
+        reconnecting: t('runs.activity.connection_reconnecting'),
+        disconnected: t('runs.activity.connection_disconnected'),
+      },
+      feedMore: t('runs.activity.feed_more'),
       focus: {
         title: t('runs.activity.focus_title'),
         empty: t('runs.activity.focus_empty'),
@@ -289,6 +315,7 @@ export default function RunActivity({
         duration={duration}
         labels={labels}
         collapsed={collapsed}
+        connection={connection}
         onToggleCollapse={() => setCollapsed((value) => !value)}
         onOpenFull={onOpenFull}
         onStop={onStop}
