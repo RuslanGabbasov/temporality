@@ -283,48 +283,33 @@ describe("BackgroundRunsPanel", () => {
     expect(container.querySelector(".runs-trace__body")).toBeNull();
   });
 
-  it("renders the Activity UI panel and collapses it (§9, §11.2)", async () => {
+  it("shows the trace as the main area without the observation panel (§6.2)", async () => {
     await renderPanel();
     await clickRow(0);
+    // События Unified Activity Protocol по-прежнему грузятся: по ним живут
+    // план и дерево делегирования (P-01..P-04) — источник данных не удалён.
     expect(loadAgentRunActivity).toHaveBeenCalledWith("bgtask-1-run");
-    // Зоны §9: шапка, текущая активность, прогресс, шаги и лента с фильтрами.
-    expect(container.querySelector(".activity-view__title")?.textContent).toContain("Минимальные тесты к PR 2519");
-    expect(container.querySelector(".activity-current__text")?.textContent).toBe("Проверяю тесты");
-    expect(container.querySelector(".activity-progress__percent")?.textContent).toBe("33%");
-    expect(container.querySelector(".activity-step")?.textContent).toContain("Прогнать тесты");
-    expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(3);
-    expect(container.querySelectorAll(".activity-feed__filter")).toHaveLength(7);
-    // Аннотация модели (§7.5): бейдж отличает её от фактов, раскрытие ведёт
-    // к событиям-основаниям (related_event_ids).
-    const annotationRow = container.querySelector(".activity-feed__event--annotation");
-    expect(annotationRow?.querySelector(".activity-feed__annotation-badge")?.textContent).toBe("Аннотация модели");
-    expect(annotationRow?.querySelector(".activity-feed__summary")?.textContent).toBe("Прогоняю тесты пакета");
-    expect(annotationRow?.querySelector(".activity-feed__provenance")?.textContent).toBe("выведено моделью");
-    await act(async () => {
-      annotationRow?.querySelector<HTMLButtonElement>(".activity-feed__head")?.click();
-    });
-    expect(
-      [...(annotationRow?.querySelectorAll(".activity-feed__annotation-event") ?? [])].map((el) => el.textContent),
-    ).toEqual(["evt-1", "evt-2"]);
-    // Зоны §9.6–§9.7: Focus Map с изменённым объектом и Execution Health.
-    expect(container.querySelector(".activity-focus__badge")?.textContent).toBe("изменён");
-    expect(container.querySelector(".activity-health__status")?.textContent).toBe("Деградация");
-    // Граф исполнения (§6): дерево этапов на месте.
-    expect(container.querySelectorAll(".activity-graph__node")).toHaveLength(2);
-    // Supervisor (§17): наблюдение с доказательством и рекомендацией.
-    expect(container.querySelector(".activity-supervisor__kind")?.textContent).toBe("Отклонение от плана");
-    expect(container.querySelector(".activity-supervisor__event")?.textContent).toBe("evt-1");
-    // Сворачиваемая панель (§11.2): тело прячется, повторный клик возвращает.
-    const toggle = container.querySelector<HTMLButtonElement>(".activity-view__toggle");
-    expect(toggle).not.toBeNull();
-    await act(async () => {
-      toggle!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-    expect(container.querySelector(".activity-current")).toBeNull();
-    await act(async () => {
-      toggle!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-    expect(container.querySelector(".activity-current")).not.toBeNull();
+    // Полная панель наблюдения не вставляется в историю (web-desktop-parity-v2
+    // §6.2): карточка — место чтения трассы, мониторинг — в Live Execution View.
+    expect(container.querySelector(".activity-view")).toBeNull();
+    // Основная область — Trace: строки истории читаются без панелей перед ними.
+    const sections = container.querySelectorAll(".runs-card__section h4");
+    expect(sections[0]?.textContent).toContain("Трейс");
+    expect(container.querySelectorAll(".runs-trace__row").length).toBeGreaterThan(0);
+    // Ответ идёт после истории (§6.2: 3. Trace → 4. ответ).
+    const traceSection = sections[0]?.closest(".runs-card__section");
+    const answerSection = container.querySelector(".runs-card__answer")?.closest(".runs-card__section");
+    expect(traceSection).not.toBeNull();
+    expect(answerSection).not.toBeNull();
+    expect(traceSection!.compareDocumentPosition(answerSection!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Компактная сводка (§6.2): объём истории и наличие ошибок.
+    const meta = container.querySelector(".runs-card__meta");
+    expect(meta?.textContent).toContain("событий: 6");
+    // Переход к Live Execution View / Control Room (§6.2.5).
+    const liveButton = [...container.querySelectorAll<HTMLButtonElement>(".runs-board__bar button")].find((button) =>
+      button.textContent?.includes("Live View"),
+    );
+    expect(liveButton).toBeDefined();
   });
 
   it("returns from the detail back to the list", async () => {

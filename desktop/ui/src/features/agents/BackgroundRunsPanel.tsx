@@ -5,15 +5,15 @@
  * (agent.summary) и компактный трейс, у живого рана карточка тоже обновляется.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AgentRun, AgentRunActivity, AgentRunDetail, AgentRunStatus, AgentRunTraceEntry } from "../../api/types";
 import { Badge, Button, EmptyState, Markdown, Spinner, cx } from "../../design";
 import { useReloadOnEvents, useReloadOnReconnect } from "../../app/useAsync";
-import { useConnectionStatus } from "../../app/connection";
 import { requestDialogJump } from "./navigation";
 import { useLocale, type MessageKey } from "../../i18n";
-import { ActivityView, eventInfo, type ActivityConnectionState, type ActivityViewLabels } from "@temporality/ui-core";
+import { eventInfo } from "@temporality/ui-core";
+import { requestLiveView } from "../controlRoom/navigation";
 import "@temporality/ui-core/activity/activity.css";
 import { continueRunTurn, loadAgentRunActivity, loadAgentRunDetail, loadAgentRuns, startRun, stopRun } from "./api";
 import { buildPlanView } from "./planView";
@@ -166,24 +166,16 @@ function traceRowClass(entry: AgentRunTraceEntry): string {
 
 export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) {
   const { t, locale } = useLocale();
-  // §9.8/§16: единый state-бейдж соединения (disconnected/reconnecting) —
-  // тот же вид, что в web-панели Activity: состояние текстом, не только цветом.
-  const connection = useConnectionStatus();
-  const connectionState: ActivityConnectionState =
-    connection.view.phase === "offline"
-      ? "disconnected"
-      : connection.view.phase === "connecting"
-        ? "reconnecting"
-        : "connected";
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<AgentRunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  // Activity UI (docs/agent-observability.md §9): снапшот и события протокола
-  // того же рана; панель сворачивается — §11.2 «разворачиваемая панель».
+  // События Unified Activity Protocol того же рана: питают план и дерево
+  // делегирования (P-01..P-04). Полная панель наблюдения в историю не
+  // вставляется (web-desktop-parity-v2 §6.2): карточка — место чтения
+  // истории, оперативный мониторинг живёт в Live Execution View.
   const [activity, setActivity] = useState<AgentRunActivity | null>(null);
-  const [activityCollapsed, setActivityCollapsed] = useState(false);
   // Развернутые тела записей трейса и свёрнутые группы — локальное состояние
   // карточки, сбрасывается при открытии другого рана.
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
@@ -228,7 +220,6 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
     setExpanded(new Set());
     setCollapsedTurns(new Set());
     setKnowledgeOpen(false);
-    setActivityCollapsed(false);
     const [loaded, runActivity] = await Promise.all([loadAgentRunDetail(runId), loadAgentRunActivity(runId)]);
     // Клик по другой строке успел обогнать ответ: показываем только актуальный.
     if (selectedRunRef.current === runId) {
@@ -347,129 +338,6 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
     if (selectedRunRef.current !== undefined) void openRun(selectedRunRef.current);
   });
 
-  // Подписи Activity UI из i18n приложения (§9: служебные подписи — из i18n
-  // клиента, локализация состояний — общий словарь ui-core).
-  const activityLabels: ActivityViewLabels = useMemo(
-    () => ({
-      current: t("agents.activity.current"),
-      progress: (completed, total) => t("agents.activity.progress", { completed, total }),
-      steps: t("agents.activity.steps"),
-      feed: t("agents.activity.feed"),
-      filters: {
-        all: t("agents.activity.filterAll"),
-        activity: t("agents.activity.filterActivity"),
-        tools: t("agents.activity.filterTools"),
-        results: t("agents.activity.filterResults"),
-        errors: t("agents.activity.filterErrors"),
-        delegation: t("agents.activity.filterDelegation"),
-        human: t("agents.activity.filterHuman"),
-      },
-      raw: t("agents.activity.raw"),
-      targets: t("agents.activity.targets"),
-      agents: t("agents.activity.agents"),
-      openFull: t("agents.activity.openFull"),
-      stop: t("agents.activity.stop"),
-      annotation: {
-        badge: t("agents.activity.annotationBadge"),
-        types: {
-          progress: t("agents.activity.annotationTypeProgress"),
-          summary: t("agents.activity.annotationTypeSummary"),
-          explanation: t("agents.activity.annotationTypeExplanation"),
-          warning: t("agents.activity.annotationTypeWarning"),
-          decision_context: t("agents.activity.annotationTypeDecisionContext"),
-          result: t("agents.activity.annotationTypeResult"),
-        },
-        related: t("agents.activity.annotationRelated"),
-        operations: t("agents.activity.annotationOperations"),
-        openEvent: t("agents.activity.annotationOpenEvent"),
-      },
-      connection: {
-        connected: t("agents.activity.connectionConnected"),
-        reconnecting: t("agents.activity.connectionReconnecting"),
-        disconnected: t("agents.activity.connectionDisconnected"),
-      },
-      feedMore: t("agents.activity.feedMore"),
-      focus: {
-        title: t("agents.activity.focusTitle"),
-        empty: t("agents.activity.focusEmpty"),
-        modified: t("agents.activity.focusModified"),
-        history: t("agents.activity.focusHistory"),
-        showAll: t("agents.activity.focusShowAll"),
-        openEvent: t("agents.activity.focusOpenEvent"),
-        filterAll: t("agents.activity.focusFilterAll"),
-        kinds: {
-          file: t("agents.activity.focusKindFile"),
-          directory: t("agents.activity.focusKindDirectory"),
-          repository: t("agents.activity.focusKindRepository"),
-          process: t("agents.activity.focusKindProcess"),
-          service: t("agents.activity.focusKindService"),
-          url: t("agents.activity.focusKindUrl"),
-        },
-      },
-      health: {
-        title: t("agents.activity.healthTitle"),
-        warnings: t("agents.activity.healthWarnings"),
-        humanRequests: t("agents.activity.healthHumanRequests"),
-        errors: t("agents.activity.healthErrors"),
-        retries: t("agents.activity.healthRetries"),
-        budget: t("agents.activity.healthBudget"),
-        validations: t("agents.activity.healthValidations"),
-        unresolved: t("agents.activity.healthUnresolved"),
-        anomalies: t("agents.activity.healthAnomalies"),
-        anomalyKinds: {
-          repeated_tool_calls: t("agents.activity.healthAnomalyRepeated"),
-          no_progress: t("agents.activity.healthAnomalyNoprogress"),
-        },
-        sinceProgress: t("agents.activity.healthSinceProgress"),
-        activeAgents: t("agents.activity.healthActiveAgents"),
-        pendingSubtasks: t("agents.activity.healthPendingSubtasks"),
-        tokens: t("agents.activity.healthTokens"),
-        cost: t("agents.activity.healthCost"),
-        expand: t("agents.activity.healthExpand"),
-      },
-      graph: {
-        title: t("agents.activity.graphTitle"),
-        empty: t("agents.activity.graphEmpty"),
-        nodes: t("agents.activity.graphNodes"),
-        artifacts: t("agents.activity.graphArtifacts"),
-        result: t("agents.activity.graphResult"),
-        executor: t("agents.activity.graphExecutor"),
-        dependencies: t("agents.activity.graphDependencies"),
-        openEvent: t("agents.activity.graphOpenEvent"),
-        nodeTypes: {
-          root: t("agents.activity.graphTypeRoot"),
-          step: t("agents.activity.graphTypeStep"),
-          branch: t("agents.activity.graphTypeBranch"),
-          agent: t("agents.activity.graphTypeAgent"),
-          artifact: t("agents.activity.graphTypeArtifact"),
-          validation: t("agents.activity.graphTypeValidation"),
-        },
-      },
-      supervisor: {
-        title: t("agents.activity.supervisorTitle"),
-        empty: t("agents.activity.supervisorEmpty"),
-        manage: t("agents.activity.supervisorManage"),
-        kinds: {
-          cycle: t("agents.activity.supervisorKindCycle"),
-          plan_deviation: t("agents.activity.supervisorKindPlanDeviation"),
-          budget_risk: t("agents.activity.supervisorKindBudgetRisk"),
-          no_progress: t("agents.activity.supervisorKindNoProgress"),
-          repeated_tool_calls: t("agents.activity.supervisorKindRepeated"),
-        },
-        actions: {
-          pause_run: t("agents.activity.supervisorActionPause"),
-          stop_run: t("agents.activity.supervisorActionStop"),
-          stop_operation: t("agents.activity.supervisorActionStopOperation"),
-          clarification: t("agents.activity.supervisorActionClarify"),
-          request_explanation: t("agents.activity.supervisorActionVerify"),
-          restrict_mandate: t("agents.activity.supervisorActionRestrict"),
-        },
-        reason: t("agents.activity.supervisorReason"),
-        openEvent: t("agents.activity.supervisorOpenEvent"),
-      },
-    }),
-    [t],
-  );
 
   if (loading) return <Spinner label={t("agents.loading")} />;
 
@@ -527,6 +395,16 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
               aria-label={t("agents.runs.openInDialog")}
               onClick={() => requestDialogJump({ taskId: detail.task_id || detail.run_id })}
             />
+            {/* Переход к оперативному мониторингу (§6.2.5): карточка —
+                история, полная панель наблюдения живёт в Live Execution View. */}
+            <Button
+              size="sm"
+              variant="secondary"
+              title={t("agents.runs.openLiveView")}
+              onClick={() => requestLiveView({ runId: detail.run_id })}
+            >
+              {t("agents.runs.openLiveView")}
+            </Button>
           </span>
         </div>
         {notice !== null && (
@@ -551,101 +429,22 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
           )}
           {detail.project && <span className="runs-card__chip">{detail.project}</span>}
           {detail.agent_id && <span className="runs-card__chip">{detail.agent_id}</span>}
+          {/* Компактная сводка (§6.2): объём истории и наличие ошибок —
+              чтобы оценить ран до чтения трассы. */}
+          <span className="runs-card__chip" title={t("agents.runs.summaryEvents")}>
+            {t("agents.runs.summaryEvents", { count: detail.trace.length })}
+          </span>
+          {(() => {
+            const errors = detail.trace.filter((entry) => entry.event.endsWith(".failed") || entry.event === "tool.blocked").length;
+            return errors > 0 ? (
+              <span className="runs-card__chip runs-card__chip--error" title={t("agents.runs.summaryErrors")}>
+                {t("agents.runs.summaryErrors", { count: errors })}
+              </span>
+            ) : null;
+          })()}
         </div>
-        {/* Activity UI (docs/agent-observability.md §9, §11.2): единая
-            панель наблюдаемости рана поверх Unified Activity Protocol —
-            Current Activity, прогресс, Semantic Stepper и лента; обновляется
-            вместе с карточкой (та же страховочная периодичность). */}
-        {activity !== null && (
-          <div className="runs-card__activity">
-            <ActivityView
-              snapshot={activity.snapshot}
-              events={activity.events}
-              locale={locale}
-              title={detail.title}
-              executor={detail.agent_id}
-              duration={formatDuration(detail.started_at, detail.completed_at ?? new Date().toISOString(), t)}
-              labels={activityLabels}
-              collapsed={activityCollapsed}
-              connection={connectionState}
-              onToggleCollapse={() => setActivityCollapsed((value) => !value)}
-              canViewRaw
-              focus={activity.focus}
-              health={activity.health}
-              graph={activity.graph}
-              supervisor={activity.supervisor}
-            />
-          </div>
-        )}
-        {detail.answer !== undefined && detail.answer !== "" && (
-          <section className="runs-card__section">
-            <h4>{t("agents.runs.answer")}</h4>
-            {/* Тот же markdown-стек, что и в чате/web: заголовки, списки, код. */}
-            <Markdown content={detail.answer} className="runs-card__answer" />
-          </section>
-        )}
         {detail.error !== undefined && detail.error !== "" && (
           <div className="error-banner">{detail.error}</div>
-        )}
-        {/* P-01/P-02: план Run — те же события plan.*, что видит web. */}
-        {plan !== null && plan.total > 0 && (
-          <section className="runs-card__section">
-            <h4>
-              {t("agents.contextPlan")} ({t("agents.planProgress", { done: plan.done, total: plan.total })})
-            </h4>
-            {plan.goal !== "" && <div className="context-plan__goal">{plan.goal}</div>}
-            {plan.tasks.map((item) => (
-              <div key={item.id} className={`plan-item plan-item--${item.state}`}>
-                <span className="plan-item__mark">{PLAN_MARK[item.state]}</span>
-                <span className="plan-item__text">{item.id}</span>
-                {item.agentId !== undefined && <span className="plan-item__agent"> · {item.agentId}</span>}
-              </div>
-            ))}
-            <div className="plan-bar">
-              <i style={{ width: plan.total > 0 ? `${(plan.done / plan.total) * 100}%` : "0%" }} />
-            </div>
-          </section>
-        )}
-        {/* P-03/P-04: дерево делегирования с переходом к дочернему Run
-            (стек родителей хранит путь возврата). */}
-        {delegation.length > 0 && (
-          <section className="runs-card__section">
-            <h4>{t("agents.runs.delegation")}</h4>
-            <ul className="runs-delegation">
-              {delegation.map((node) => (
-                <li key={node.childRunId} className="runs-delegation__node">
-                  <button
-                    type="button"
-                    className="runs-delegation__row"
-                    title={t("agents.runs.openChild")}
-                    onClick={() => void openRun(node.childRunId, detail.run_id)}
-                  >
-                    <Badge tone={STATUS_TONES[node.status === "incomplete" ? "failed" : node.status] ?? "neutral"}>
-                      {t(
-                        node.status === "running"
-                          ? "agentStatus.running"
-                          : node.status === "completed"
-                            ? "agentStatus.completed"
-                            : node.status === "failed"
-                              ? "agentStatus.failed"
-                              : "agents.runs.incomplete",
-                      )}
-                    </Badge>
-                    <span className="runs-delegation__title">{node.agentId || node.childRunId}</span>
-                    <span className="runs-delegation__id">#{node.childRunId.slice(-6)}</span>
-                    {node.turns !== undefined && (
-                      <span className="runs-trace__badge">
-                        {t("agents.runTurns", { count: node.turns })}
-                      </span>
-                    )}
-                  </button>
-                  {node.error !== undefined && node.error !== "" && (
-                    <div className="error-banner">{node.error}</div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
         )}
         <section className="runs-card__section">
           <h4>
@@ -754,6 +553,73 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
               </ul>
             );
           })()}
+        {detail.answer !== undefined && detail.answer !== "" && (
+          <section className="runs-card__section">
+            <h4>{t("agents.runs.answer")}</h4>
+            {/* Тот же markdown-стек, что и в чате/web: заголовки, списки, код. */}
+            <Markdown content={detail.answer} className="runs-card__answer" />
+          </section>
+        )}
+        {/* P-01/P-02: план Run — те же события plan.*, что видит web. */}
+        {plan !== null && plan.total > 0 && (
+          <section className="runs-card__section">
+            <h4>
+              {t("agents.contextPlan")} ({t("agents.planProgress", { done: plan.done, total: plan.total })})
+            </h4>
+            {plan.goal !== "" && <div className="context-plan__goal">{plan.goal}</div>}
+            {plan.tasks.map((item) => (
+              <div key={item.id} className={`plan-item plan-item--${item.state}`}>
+                <span className="plan-item__mark">{PLAN_MARK[item.state]}</span>
+                <span className="plan-item__text">{item.id}</span>
+                {item.agentId !== undefined && <span className="plan-item__agent"> · {item.agentId}</span>}
+              </div>
+            ))}
+            <div className="plan-bar">
+              <i style={{ width: plan.total > 0 ? `${(plan.done / plan.total) * 100}%` : "0%" }} />
+            </div>
+          </section>
+        )}
+        {/* P-03/P-04: дерево делегирования с переходом к дочернему Run
+            (стек родителей хранит путь возврата). */}
+        {delegation.length > 0 && (
+          <section className="runs-card__section">
+            <h4>{t("agents.runs.delegation")}</h4>
+            <ul className="runs-delegation">
+              {delegation.map((node) => (
+                <li key={node.childRunId} className="runs-delegation__node">
+                  <button
+                    type="button"
+                    className="runs-delegation__row"
+                    title={t("agents.runs.openChild")}
+                    onClick={() => void openRun(node.childRunId, detail.run_id)}
+                  >
+                    <Badge tone={STATUS_TONES[node.status === "incomplete" ? "failed" : node.status] ?? "neutral"}>
+                      {t(
+                        node.status === "running"
+                          ? "agentStatus.running"
+                          : node.status === "completed"
+                            ? "agentStatus.completed"
+                            : node.status === "failed"
+                              ? "agentStatus.failed"
+                              : "agents.runs.incomplete",
+                      )}
+                    </Badge>
+                    <span className="runs-delegation__title">{node.agentId || node.childRunId}</span>
+                    <span className="runs-delegation__id">#{node.childRunId.slice(-6)}</span>
+                    {node.turns !== undefined && (
+                      <span className="runs-trace__badge">
+                        {t("agents.runTurns", { count: node.turns })}
+                      </span>
+                    )}
+                  </button>
+                  {node.error !== undefined && node.error !== "" && (
+                    <div className="error-banner">{node.error}</div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         </section>
       </div>
     );
