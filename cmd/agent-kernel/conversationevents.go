@@ -71,9 +71,9 @@ const (
 	turnCompleted = "turn.completed"
 	turnFailed    = "turn.failed"
 
-	taskStarting = "task.starting"
-	taskStarted  = "task.started"
-	taskFailed   = "task.failed"
+	taskStarting  = "task.starting"
+	taskStarted   = "task.started"
+	taskFailed    = "task.failed"
 	taskCancelled = "task.cancelled"
-	taskAmended  = "task.amended"
+	taskAmended   = "task.amended"
 )

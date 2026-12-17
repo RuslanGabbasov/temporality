@@ -195,22 +195,22 @@ type backupSummary struct {
 
 // backupFile is one finished artifact in the root.
 type backupFile struct {
-	ID        string `json:"id"`
-	File      string `json:"file"`
-	SizeBytes int64  `json:"size_bytes"`
+	ID         string `json:"id"`
+	File       string `json:"file"`
+	SizeBytes  int64  `json:"size_bytes"`
 	SizePretty string `json:"size_pretty"`
-	CreatedAt string `json:"created_at"`
+	CreatedAt  string `json:"created_at"`
 }
 
 // backupSize is the GET /v1/backup/size payload — what the operator sees before
 // starting: total footprint, the uncompressed dump volume (progress
 // denominator), and the heaviest tables.
 type backupSize struct {
-	DatabaseBytes  int64                `json:"database_bytes"`
-	DatabasePretty string               `json:"database_pretty"`
-	LogicalBytes   int64                `json:"logical_bytes"`
-	LogicalPretty  string               `json:"logical_pretty"`
-	Relations      int                  `json:"relations"`
+	DatabaseBytes  int64                    `json:"database_bytes"`
+	DatabasePretty string                   `json:"database_pretty"`
+	LogicalBytes   int64                    `json:"logical_bytes"`
+	LogicalPretty  string                   `json:"logical_pretty"`
+	Relations      int                      `json:"relations"`
 	Top            []workspace.RelationSize `json:"top"`
 }
 

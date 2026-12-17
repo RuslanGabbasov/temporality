@@ -232,10 +232,10 @@ func MonitorTurnCase(ctx context.Context, model *llm.Client, in MonitorTurnInput
 // are mechanical and the kernel's conflict sweep applies them without
 // bothering anyone (docs/supervisor-model.md §3, C5).
 const (
-	ConflictResolutionConflict  = "conflict"   // genuine contradiction — a human decides which side wins
+	ConflictResolutionConflict   = "conflict"   // genuine contradiction — a human decides which side wins
 	ConflictResolutionGeneralize = "generalize" // two narrow wordings of one fact — replace both with one broader statement
-	ConflictResolutionOutdated  = "outdated"   // the existing statement is an older version — retire it in favor of the new one
-	ConflictResolutionKeepBoth  = "keep_both"  // valid in different scopes/aspects — both stay
+	ConflictResolutionOutdated   = "outdated"   // the existing statement is an older version — retire it in favor of the new one
+	ConflictResolutionKeepBoth   = "keep_both"  // valid in different scopes/aspects — both stay
 )
 
 // ConflictPredictionVerdict is the judge's answer to „what is the
@@ -243,9 +243,9 @@ const (
 // nominates a candidate; this verdict decides whether a human ever sees it
 // (resolution=conflict) or the sweep resolves it mechanically.
 type ConflictPredictionVerdict struct {
-	Resolution              string `json:"resolution"`
-	GeneralizedProposition  string `json:"generalized_proposition"`
-	Explanation             string `json:"explanation"`
+	Resolution             string `json:"resolution"`
+	GeneralizedProposition string `json:"generalized_proposition"`
+	Explanation            string `json:"explanation"`
 }
 
 // ConflictPredictionPrompt asks the judge to classify a close-in-embedding

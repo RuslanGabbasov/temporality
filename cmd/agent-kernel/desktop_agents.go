@@ -265,14 +265,14 @@ func (d *desktopAPI) collectAgentTasks(ctx context.Context, userID string) ([]de
 		delegation := desktopRunDelegation(run, byRun, byWorkspaceTask)
 		status := desktopAgentRunStatus(run.Status)
 		item := desktopAgentTask{
-			ID:           id,
-			AgentID:      run.AgentID,
-			Title:        d.desktopRunTitle(ctx, run, delegation),
-			Status:       status,
-			Turns:        run.Turns,
-			ArtifactIDs:  []string{},
-			CreatedAt:    run.CreatedAt,
-			UpdatedAt:    run.UpdatedAt,
+			ID:          id,
+			AgentID:     run.AgentID,
+			Title:       d.desktopRunTitle(ctx, run, delegation),
+			Status:      status,
+			Turns:       run.Turns,
+			ArtifactIDs: []string{},
+			CreatedAt:   run.CreatedAt,
+			UpdatedAt:   run.UpdatedAt,
 		}
 		if delegation != nil {
 			item.SourceTaskID = delegation.ID
@@ -632,9 +632,9 @@ func (d *desktopAPI) collectAgentActivity(ctx context.Context, userID string) ([
 		}
 	}
 	events := d.desktopJournalEvents(ctx, url.Values{
-		"types":  {strings.Join(desktopActivityEventTypes, ",")},
-		"limit":  {"200"},
-		"order":  {"desc"},
+		"types": {strings.Join(desktopActivityEventTypes, ",")},
+		"limit": {"200"},
+		"order": {"desc"},
 	})
 	out := []desktopAgentActivity{}
 	for _, ev := range events {

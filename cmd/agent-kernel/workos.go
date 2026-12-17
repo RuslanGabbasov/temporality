@@ -1483,7 +1483,7 @@ type workTaskInput struct {
 	// nil = untouched (a PATCH that does not speak about participants leaves
 	// them alone); an empty slice clears them.
 	Participants *[]workParticipantInput `json:"participants"`
-	Sort         *int                     `json:"sort"`
+	Sort         *int                    `json:"sort"`
 }
 
 // workParticipantInput is one participant the user confirmed on accept

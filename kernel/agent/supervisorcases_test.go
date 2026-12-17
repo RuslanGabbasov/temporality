@@ -139,9 +139,9 @@ func TestConflictPredictionPromptMentionsVocabulary(t *testing.T) {
 
 func TestConflictPredictionCaseParsesResolutions(t *testing.T) {
 	replies := map[string]string{
-		ConflictResolutionConflict:  `{"resolution": "conflict", "explanation": "одно отрицает другое"}`,
-		ConflictResolutionKeepBoth:  `{"resolution": "keep_both", "explanation": "разные scope"}`,
-		ConflictResolutionOutdated:  `{"resolution": "outdated", "explanation": "новая версия того же факта"}`,
+		ConflictResolutionConflict:   `{"resolution": "conflict", "explanation": "одно отрицает другое"}`,
+		ConflictResolutionKeepBoth:   `{"resolution": "keep_both", "explanation": "разные scope"}`,
+		ConflictResolutionOutdated:   `{"resolution": "outdated", "explanation": "новая версия того же факта"}`,
 		ConflictResolutionGeneralize: `{"resolution": "generalize", "generalized_proposition": "деплой требует подписи QA", "explanation": "две узкие формулировки одного факта"}`,
 	}
 	for want, reply := range replies {

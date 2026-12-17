@@ -256,15 +256,15 @@ func TestIngestDebouncesKnowledgeInvalidation(t *testing.T) {
 			Type:    "hint.used", Data: map[string]any{"hint_id": "h1"},
 		}
 	}
-		ingest := func(event observation.Event) {
-			t.Helper()
-			if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": []observation.Event{event}}); res.StatusCode != http.StatusOK {
-				t.Fatalf("ingest %s status = %d, body = %v", event.EventID, res.StatusCode, body)
-			}
+	ingest := func(event observation.Event) {
+		t.Helper()
+		if res, body := doJSON(t, s, "POST", "/v1/observations/events", map[string]any{"events": []observation.Event{event}}); res.StatusCode != http.StatusOK {
+			t.Fatalf("ingest %s status = %d, body = %v", event.EventID, res.StatusCode, body)
 		}
+	}
 
-		plantSentinel(s, "lighthouse")
-		ingest(confirmed("evt-confirm-1"))
+	plantSentinel(s, "lighthouse")
+	ingest(confirmed("evt-confirm-1"))
 	if !sentinelDirty(s, "lighthouse") {
 		t.Fatal("a state-change ingest must mark the cache entry dirty")
 	}

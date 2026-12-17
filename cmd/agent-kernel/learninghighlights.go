@@ -73,7 +73,7 @@ var learningPageHighlights = []pageHighlight{
 	},
 	{
 		Route: "/artifacts", Title: "Артефакты",
-		About:   "Реестр документов с версиями и кругами согласования: агент готовит черновик, человек утверждает или возвращает.",
+		About: "Реестр документов с версиями и кругами согласования: агент готовит черновик, человек утверждает или возвращает.",
 		// artifact.list is the always-mounted registry; the «На согласование»
 		// button exists only for a selected draft, so a lesson points at the
 		// list first and the button appears under the spotlight.

@@ -274,7 +274,7 @@ func TestDesktopAgentDialogHistory(t *testing.T) {
 	require.Equal(t, 200, status, body)
 
 	var payload struct {
-		AgentID  string               `json:"agent_id"`
+		AgentID  string                 `json:"agent_id"`
 		Messages []desktopDialogMessage `json:"messages"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &payload))

@@ -44,7 +44,7 @@ func TestRunReviewPromptCarriesContext(t *testing.T) {
 		Trace: "1. tool.started read_file", AgentName: "coder", AgentDesc: "writes code",
 		Constraints: []string{"never force-push"}, Completion: []string{"tests green"},
 		BoundSkills: []RunReviewSkillRef{{ID: "tdd", Name: "TDD", Description: "red-green"}},
-		Tools: "read_file, run_command", FinalAnswer: "I could not finish", Focus: "lost context after step 3",
+		Tools:       "read_file, run_command", FinalAnswer: "I could not finish", Focus: "lost context after step 3",
 	})
 	if err != nil {
 		t.Fatalf("RunReviewCase: %v", err)

@@ -839,24 +839,24 @@ func TestRunStorageRetentionCycle(t *testing.T) {
 	}
 	// Аудит-критичный факт с крупным телом вывода.
 	appendEvent(observation.Event{Schema: observation.Schema, EventID: "run-old", OccurredAt: old,
-		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Source:  observation.Source{ID: "test", Integration: "test", Version: "1"},
 		Context: observation.Context{Project: "alpha"}, Type: "run.started",
 		Data: map[string]any{"output": strings.Repeat("x", observation.PayloadInlineLimit)}})
 	// Просроченные производная и незащищённый факт.
 	appendEvent(observation.Event{Schema: observation.Schema, EventID: "ann-old", OccurredAt: old,
-		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Source:  observation.Source{ID: "test", Integration: "test", Version: "1"},
 		Context: observation.Context{Project: "alpha"}, Type: "annotation.summary",
 		Data: map[string]any{"text": "derived"}})
 	appendEvent(observation.Event{Schema: observation.Schema, EventID: "custom-old", OccurredAt: old,
-		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Source:  observation.Source{ID: "test", Integration: "test", Version: "1"},
 		Context: observation.Context{Project: "alpha"}, Type: "custom.widget", Data: map[string]any{"k": "v"}})
 	// Свежие производная и факт — в сроке.
 	appendEvent(observation.Event{Schema: observation.Schema, EventID: "ann-new", OccurredAt: recent,
-		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Source:  observation.Source{ID: "test", Integration: "test", Version: "1"},
 		Context: observation.Context{Project: "alpha"}, Type: "annotation.summary",
 		Data: map[string]any{"text": "derived"}})
 	appendEvent(observation.Event{Schema: observation.Schema, EventID: "custom-new", OccurredAt: recent,
-		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Source:  observation.Source{ID: "test", Integration: "test", Version: "1"},
 		Context: observation.Context{Project: "alpha"}, Type: "custom.widget", Data: map[string]any{"k": "v"}})
 
 	policy := DefaultStorageRetentionPolicy()
@@ -916,7 +916,7 @@ func TestPurgeProjectRetentionKeepsAuditFacts(t *testing.T) {
 	events := &retentionEventSink{}
 	ws := newFakeStorageSweepStore()
 	base := observation.Event{Schema: observation.Schema, OccurredAt: time.Now().UTC(),
-		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Source:  observation.Source{ID: "test", Integration: "test", Version: "1"},
 		Context: observation.Context{Project: "alpha"}}
 	keep := base
 	keep.EventID, keep.Type = "run-1", "run.completed"

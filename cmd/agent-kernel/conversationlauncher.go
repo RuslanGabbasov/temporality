@@ -46,14 +46,14 @@ type startBackgroundTaskRef struct {
 // supplies them, neither do actor identity, organization, permissions or the
 // execution policy.
 type StartBackgroundTaskRequest struct {
-	Title              string                  `json:"title"`
-	Objective          string                  `json:"objective"`
-	ProjectID          string                  `json:"project_id"`
-	AcceptanceCriteria []string                `json:"acceptance_criteria"`
-	Constraints        []string                `json:"constraints"`
+	Title              string                   `json:"title"`
+	Objective          string                   `json:"objective"`
+	ProjectID          string                   `json:"project_id"`
+	AcceptanceCriteria []string                 `json:"acceptance_criteria"`
+	Constraints        []string                 `json:"constraints"`
 	ContextRefs        []startBackgroundTaskRef `json:"context_refs"`
-	ParentTaskID       string                  `json:"parent_task_id"`
-	ExecutionMode      string                  `json:"execution_mode"`
+	ParentTaskID       string                   `json:"parent_task_id"`
+	ExecutionMode      string                   `json:"execution_mode"`
 }
 
 // StartBackgroundTaskResult reports the reserved work (§5.2): the user must

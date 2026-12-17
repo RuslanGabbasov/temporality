@@ -28,7 +28,7 @@ type memoryConversationStore struct {
 	// Conversation Turn 2.0 (docs/conversational-runtime-refactoring.md §8):
 	// the per-message turn ledger — claim/lease bookkeeping mirrors
 	// workspace.Store so the concurrency tests pin the real semantics.
-	turns        map[string]workspace.ConversationTurn
+	turns         map[string]workspace.ConversationTurn
 	turnByMessage map[string]string
 	// Task Runtime rows behind the task-control routes (§11.4).
 	workTasks map[string]workspace.Task

@@ -39,9 +39,9 @@ const (
 	widgetInt      widgetKind = "int"
 	widgetNum      widgetKind = "num"
 	widgetBool     widgetKind = "bool"
-	widgetChoice   widgetKind = "choice"   // string + enum
-	widgetMulti    widgetKind = "multi"    // array + items.enum
-	widgetDate     widgetKind = "date"     // string + format=date
+	widgetChoice   widgetKind = "choice"    // string + enum
+	widgetMulti    widgetKind = "multi"     // array + items.enum
+	widgetDate     widgetKind = "date"      // string + format=date
 	widgetDatePair widgetKind = "daterange" // 2-element date array (§7 range picker)
 )
 
@@ -78,7 +78,7 @@ type WidgetModel struct {
 // WidgetOp is one user action from the widget: set a field value, submit the
 // form, or reset it. Field references go by index (tokens stay ≤64 bytes).
 type WidgetOp struct {
-	Op    string `json:"op"`        // set | submit | reset
+	Op    string `json:"op"` // set | submit | reset
 	Index int    `json:"i,omitempty"`
 	Value any    `json:"v,omitempty"`
 }
@@ -90,19 +90,19 @@ var ErrWidgetDataTooLarge = errors.New("widget model exceeds the data limit")
 // widgetSchemaField is the slice of the JSON Schema subset widgetform reads —
 // the same subset workspace.ValidateFormValues enforces server-side (§7).
 type widgetSchemaField struct {
-	Type       string `json:"type"`
-	Title      string `json:"title"`
-	Desc       string `json:"description"`
-	Format     string `json:"format"`
-	MinItems   *int   `json:"minItems"`
-	MaxItems   *int   `json:"maxItems"`
-	Minimum    *float64
-	Maximum    *float64
-	MinLength  int    `json:"minLength"`
-	MaxLength  int    `json:"maxLength"`
-	Pattern    string `json:"pattern"`
-	Enum       []any  `json:"enum"`
-	ItemsEnum  []any  `json:"items"`
+	Type        string `json:"type"`
+	Title       string `json:"title"`
+	Desc        string `json:"description"`
+	Format      string `json:"format"`
+	MinItems    *int   `json:"minItems"`
+	MaxItems    *int   `json:"maxItems"`
+	Minimum     *float64
+	Maximum     *float64
+	MinLength   int    `json:"minLength"`
+	MaxLength   int    `json:"maxLength"`
+	Pattern     string `json:"pattern"`
+	Enum        []any  `json:"enum"`
+	ItemsEnum   []any  `json:"items"`
 	RequiredTag bool
 }
 
@@ -112,10 +112,10 @@ type widgetSchemaField struct {
 // contract the web renderer uses (§7: нерабочая схема не роняет tool call).
 func BuildWidgetModel(question string, schema json.RawMessage, state WidgetState) (WidgetModel, error) {
 	var parsed struct {
-		Type       string                          `json:"type"`
-		Required   []string                        `json:"required"`
-		Properties map[string]json.RawMessage      `json:"properties"`
-		Order      map[string]int                  `json:"-"`
+		Type       string                     `json:"type"`
+		Required   []string                   `json:"required"`
+		Properties map[string]json.RawMessage `json:"properties"`
+		Order      map[string]int             `json:"-"`
 	}
 	if err := json.Unmarshal(schema, &parsed); err != nil {
 		return WidgetModel{}, fmt.Errorf("widget schema: %w", err)
@@ -145,8 +145,8 @@ func BuildWidgetModel(question string, schema json.RawMessage, state WidgetState
 			MinimumAlias *float64 `json:"minimum"`
 			MaximumAlias *float64 `json:"maximum"`
 			Items        *struct {
-				Enum []any `json:"enum"`
-				Type string `json:"type"`
+				Enum   []any  `json:"enum"`
+				Type   string `json:"type"`
 				Format string `json:"format"`
 			} `json:"items"`
 		}

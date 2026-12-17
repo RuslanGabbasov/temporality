@@ -72,8 +72,8 @@ func TestConversationLaunchIDsAreDeterministic(t *testing.T) {
 
 func TestBuildBackgroundTaskPrompt(t *testing.T) {
 	prompt := buildBackgroundTaskPrompt(StartBackgroundTaskRequest{
-		Title:     "Исследовать модуль",
-		Objective: "Разобраться, почему падает календарный модуль",
+		Title:              "Исследовать модуль",
+		Objective:          "Разобраться, почему падает календарный модуль",
 		AcceptanceCriteria: []string{"причина найдена", "фигма приложена"},
 		Constraints:        []string{"не трогать прод"},
 		ContextRefs:        []startBackgroundTaskRef{{Type: "artifact", ID: "a-1"}, {Type: "", ID: "x"}},
@@ -187,16 +187,16 @@ func TestStartBackgroundTaskToolContract(t *testing.T) {
 	require.Equal(t, []string{"title", "objective"}, tool.def.Parameters["required"])
 
 	result, err := tool.run(context.Background(), map[string]any{
-		"title":     "Исследовать модуль",
-		"objective": "Полный аудит календарного модуля",
-		"project_id": "alpha",
+		"title":               "Исследовать модуль",
+		"objective":           "Полный аудит календарного модуля",
+		"project_id":          "alpha",
 		"acceptance_criteria": []any{"отчёт готов"},
-		"parent_task_id": "parent-9",
+		"parent_task_id":      "parent-9",
 		// Модель ПЫТАЕТСЯ подсунуть чужой контекст — сервер обязан его игнорировать.
-		"conversation_id": "conv-foreign",
-		"turn_id":         "turn-foreign",
+		"conversation_id":   "conv-foreign",
+		"turn_id":           "turn-foreign",
 		"origin_message_id": "msg-foreign",
-		"actor_id":        "mallory",
+		"actor_id":          "mallory",
 	})
 	require.NoError(t, err)
 	require.Contains(t, result, `"task_id":"t-1"`)

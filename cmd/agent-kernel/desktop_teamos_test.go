@@ -930,7 +930,7 @@ func TestTeamOSActivityPagination(t *testing.T) {
 		}
 		require.NoError(t, store.RecordWorkActivity(context.Background(), &workspace.WorkActivity{
 			Kind: kind, Actor: "writer", ProjectID: "proj-1",
-			GoalID: map[bool]string{true: "goal-1", false: ""}[i%2 == 1],
+			GoalID:  map[bool]string{true: "goal-1", false: ""}[i%2 == 1],
 			Summary: fmt.Sprintf("событие %d", i),
 		}))
 	}
@@ -1021,7 +1021,7 @@ func TestTeamOSBudgets(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &created))
 	require.Equal(t, 70, created.Budget.WarnThresholdPct)
 	require.Equal(t, "total", created.Budget.PeriodKind) // дефолт периода
-	require.Equal(t, "warn", created.Budget.OnExceed)   // дефолт действия
+	require.Equal(t, "warn", created.Budget.OnExceed)    // дефолт действия
 
 	// Список по scope.
 	status, body = workGet(t, server, "writertoken", "/v1/desktop/budgets?scope_kind=workspace&scope_id=proj-1")
@@ -1114,10 +1114,10 @@ func TestTeamOSCostSummaryWithoutJournal(t *testing.T) {
 	status, body := workGet(t, server, "writertoken", "/v1/desktop/cost/summary?scope=workspace&scope_id=proj-1")
 	require.Equal(t, 200, status, body)
 	var summary struct {
-		Scope      string `json:"scope"`
-		Workspace  string `json:"workspace_id"`
-		Complete   bool   `json:"complete"`
-		Note       string `json:"note"`
+		Scope      string           `json:"scope"`
+		Workspace  string           `json:"workspace_id"`
+		Complete   bool             `json:"complete"`
+		Note       string           `json:"note"`
 		BudgetsRaw []map[string]any `json:"budgets"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &summary))

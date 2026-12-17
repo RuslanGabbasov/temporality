@@ -46,17 +46,17 @@ type desktopPerson struct {
 // ---------------------------------------------------------------------------
 
 type desktopTask struct {
-	ID                   string                 `json:"id"`
-	Title                string                 `json:"title"`
-	Description          string                 `json:"description,omitempty"`
-	Status               string                 `json:"status"`
-	Priority             string                 `json:"priority"`
-	DueAt                *time.Time             `json:"due_at,omitempty"`
-	ScheduledAt          *time.Time             `json:"scheduled_at,omitempty"`
-	EstimateMinutes      *int                   `json:"estimate_minutes,omitempty"`
-	Assignee             string                 `json:"assignee,omitempty"`
-	ProjectID            string                 `json:"project_id,omitempty"`
-	WorkspaceIDs         []string               `json:"workspace_ids"`
+	ID              string     `json:"id"`
+	Title           string     `json:"title"`
+	Description     string     `json:"description,omitempty"`
+	Status          string     `json:"status"`
+	Priority        string     `json:"priority"`
+	DueAt           *time.Time `json:"due_at,omitempty"`
+	ScheduledAt     *time.Time `json:"scheduled_at,omitempty"`
+	EstimateMinutes *int       `json:"estimate_minutes,omitempty"`
+	Assignee        string     `json:"assignee,omitempty"`
+	ProjectID       string     `json:"project_id,omitempty"`
+	WorkspaceIDs    []string   `json:"workspace_ids"`
 	// Team OS контекст (docs/team-os.md §6): цель и этап задачи.
 	GoalID               string                 `json:"goal_id,omitempty"`
 	StageID              string                 `json:"stage_id,omitempty"`
@@ -99,22 +99,22 @@ type desktopProject struct {
 }
 
 type desktopWorkspace struct {
-	ID              string                   `json:"id"`
-	Name            string                   `json:"name"`
-	Purpose         string                   `json:"purpose,omitempty"`
-	ExpectedOutcome string                   `json:"expected_outcome,omitempty"`
-	OwnerID         string                   `json:"owner_id,omitempty"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Purpose         string `json:"purpose,omitempty"`
+	ExpectedOutcome string `json:"expected_outcome,omitempty"`
+	OwnerID         string `json:"owner_id,omitempty"`
 	// Status — жизненный цикл Team OS (§4.2): active | archived.
-	Status          string                   `json:"status,omitempty"`
-	Members         []desktopWorkspaceMember `json:"members"`
-	GoalIDs         []string                 `json:"goal_ids"`
-	TaskIDs         []string                 `json:"task_ids"`
+	Status  string                   `json:"status,omitempty"`
+	Members []desktopWorkspaceMember `json:"members"`
+	GoalIDs []string                 `json:"goal_ids"`
+	TaskIDs []string                 `json:"task_ids"`
 	// StageIDs — этапы workspace (§8); порядок = позиция этапа.
-	StageIDs        []string                 `json:"stage_ids,omitempty"`
+	StageIDs []string `json:"stage_ids,omitempty"`
 	// Progress считается сервером по статистике задач (§14.4); nil = задач нет.
-	Progress        *float32                 `json:"progress,omitempty"`
-	CreatedAt       time.Time                `json:"created_at"`
-	UpdatedAt       time.Time                `json:"updated_at"`
+	Progress  *float32  `json:"progress,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type desktopWorkspaceMember struct {
@@ -133,18 +133,18 @@ type desktopGoal struct {
 	Progress    *float32   `json:"progress,omitempty"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	// Team OS расширения (docs/team-os.md §5.2): рабочая модель цели.
-	OwnerID      string                    `json:"owner_id,omitempty"`
-	Priority     string                    `json:"priority,omitempty"`
-	ParentGoalID string                    `json:"parent_goal_id,omitempty"`
+	OwnerID      string `json:"owner_id,omitempty"`
+	Priority     string `json:"priority,omitempty"`
+	ParentGoalID string `json:"parent_goal_id,omitempty"`
 	// SagaID — связь с исполнительным представлением (сага); SagaID у легаси-целей
 	// (только сага) совпадает с ID.
-	SagaID       string                    `json:"saga_id,omitempty"`
+	SagaID string `json:"saga_id,omitempty"`
 	// ProgressKind — как считается прогресс: criteria | tasks | manual (§5.2).
-	ProgressKind string                    `json:"progress_kind,omitempty"`
-	Criteria     []desktopGoalCriterion    `json:"criteria,omitempty"`
+	ProgressKind string                 `json:"progress_kind,omitempty"`
+	Criteria     []desktopGoalCriterion `json:"criteria,omitempty"`
 	// CreatedAt — указатель: легаси saga-only цели времени создания не несут.
-	CreatedAt    *time.Time                `json:"created_at,omitempty"`
-	TaskIDs      []string                  `json:"task_ids,omitempty"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+	TaskIDs   []string   `json:"task_ids,omitempty"`
 }
 
 // desktopGoalCriterion — критерий достижения цели (§5.2).
@@ -258,24 +258,24 @@ type desktopAgent struct {
 }
 
 type desktopAgentTask struct {
-	ID             string     `json:"id"`
-	AgentID        string     `json:"agent_id"`
-	SagaID         string     `json:"saga_id,omitempty"`
-	SourceTaskID   string     `json:"source_task_id,omitempty"`
-	WorkspaceID    string     `json:"workspace_id,omitempty"`
-	Title          string     `json:"title"`
-	Status         string     `json:"status"`
-	Stage          string     `json:"stage,omitempty"`
-	ExpectedResult string     `json:"expected_result,omitempty"`
-	BlockedReason  string     `json:"blocked_reason,omitempty"`
-	Progress       *float32   `json:"progress,omitempty"`
+	ID             string   `json:"id"`
+	AgentID        string   `json:"agent_id"`
+	SagaID         string   `json:"saga_id,omitempty"`
+	SourceTaskID   string   `json:"source_task_id,omitempty"`
+	WorkspaceID    string   `json:"workspace_id,omitempty"`
+	Title          string   `json:"title"`
+	Status         string   `json:"status"`
+	Stage          string   `json:"stage,omitempty"`
+	ExpectedResult string   `json:"expected_result,omitempty"`
+	BlockedReason  string   `json:"blocked_reason,omitempty"`
+	Progress       *float32 `json:"progress,omitempty"`
 	// Turns — число завершённых ходов рана: компактный сигнал прогресса
 	// карточки запуска в диалоге (§5).
-	Turns          int        `json:"turns,omitempty"`
-	ArtifactIDs    []string   `json:"artifact_ids"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+	Turns       int        `json:"turns,omitempty"`
+	ArtifactIDs []string   `json:"artifact_ids"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
 type desktopDialogMessage struct {
@@ -311,11 +311,11 @@ type desktopAgentActivity struct {
 // ---------------------------------------------------------------------------
 
 type desktopArtifact struct {
-	ID             string                   `json:"id"`
-	Kind           string                   `json:"kind"`
-	Title          string                   `json:"title"`
-	Description    string                   `json:"description,omitempty"`
-	MimeType       string                   `json:"mime_type,omitempty"`
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	MimeType    string `json:"mime_type,omitempty"`
 	// Content — тело документа (текст или base64 для бинарных вложений).
 	// Заполняется только в GET по id: списки контент не тащат.
 	Content        string                   `json:"content,omitempty"`
@@ -330,10 +330,10 @@ type desktopArtifact struct {
 }
 
 type desktopArtifactVersion struct {
-	ID        string    `json:"id"`
-	Version   int       `json:"version"`
-	Hash      string    `json:"content_hash,omitempty"`
-	Summary   string    `json:"summary,omitempty"`
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Hash    string `json:"content_hash,omitempty"`
+	Summary string `json:"summary,omitempty"`
 	// Content — тело версии (для диффа и просмотра истории).
 	Content   string    `json:"content,omitempty"`
 	Status    string    `json:"status,omitempty"`
@@ -345,27 +345,27 @@ type desktopArtifactVersion struct {
 // ---------------------------------------------------------------------------
 
 type desktopHitlRequest struct {
-	ID                string     `json:"id"`
-	Requester         string     `json:"requester"`
-	Reason            string     `json:"reason"`
-	EffectSummary     string     `json:"effect_summary"`
-	AffectedResources []string   `json:"affected_resources"`
-	Risks             []string   `json:"risks"`
-	ReviewerSummaries []string   `json:"reviewer_summaries"`
-	OnReject          string     `json:"on_reject,omitempty"`
-	GrantsPermission  string     `json:"grants_permission,omitempty"`
-	Risk              string     `json:"risk"`
-	ToolRequestID     string     `json:"tool_request_id,omitempty"`
-	RunID             string     `json:"run_id,omitempty"`
-	OperationID       string     `json:"operation_id,omitempty"`
+	ID                string   `json:"id"`
+	Requester         string   `json:"requester"`
+	Reason            string   `json:"reason"`
+	EffectSummary     string   `json:"effect_summary"`
+	AffectedResources []string `json:"affected_resources"`
+	Risks             []string `json:"risks"`
+	ReviewerSummaries []string `json:"reviewer_summaries"`
+	OnReject          string   `json:"on_reject,omitempty"`
+	GrantsPermission  string   `json:"grants_permission,omitempty"`
+	Risk              string   `json:"risk"`
+	ToolRequestID     string   `json:"tool_request_id,omitempty"`
+	RunID             string   `json:"run_id,omitempty"`
+	OperationID       string   `json:"operation_id,omitempty"`
 	// Team OS контекст (docs/team-os.md §11.2): привязка запроса к объектам.
-	WorkspaceID       string     `json:"workspace_id,omitempty"`
-	GoalID            string     `json:"goal_id,omitempty"`
-	TaskID            string     `json:"task_id,omitempty"`
-	ArtifactID        string     `json:"artifact_id,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	Deadline          *time.Time `json:"deadline,omitempty"`
-	Critical          bool       `json:"critical"`
+	WorkspaceID string     `json:"workspace_id,omitempty"`
+	GoalID      string     `json:"goal_id,omitempty"`
+	TaskID      string     `json:"task_id,omitempty"`
+	ArtifactID  string     `json:"artifact_id,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	Deadline    *time.Time `json:"deadline,omitempty"`
+	Critical    bool       `json:"critical"`
 }
 
 type desktopHitlRequestCtx struct {
@@ -387,15 +387,15 @@ type desktopHitlDecision struct {
 // desktopMandate — мандат автономии (§9 Budget of Autonomy): область
 // действия и карта лимитов; дочерний мандат не шире родителя.
 type desktopMandate struct {
-	ID        string             `json:"id"`
+	ID        string              `json:"id"`
 	Scope     desktopMandateScope `json:"scope"`
-	ScopeKind string             `json:"scope_kind,omitempty"`
-	ScopeID   string             `json:"scope_id,omitempty"`
-	Limits    map[string]any     `json:"limits"`
-	IssuedBy  string             `json:"issued_by"`
-	ParentID  string             `json:"parent_id,omitempty"`
-	ExpiresAt *time.Time         `json:"expires_at,omitempty"`
-	Revoked   bool               `json:"revoked"`
+	ScopeKind string              `json:"scope_kind,omitempty"`
+	ScopeID   string              `json:"scope_id,omitempty"`
+	Limits    map[string]any      `json:"limits"`
+	IssuedBy  string              `json:"issued_by"`
+	ParentID  string              `json:"parent_id,omitempty"`
+	ExpiresAt *time.Time          `json:"expires_at,omitempty"`
+	Revoked   bool                `json:"revoked"`
 }
 
 // desktopMandateScope — область действия в форме протокола (serde tag = kind:
@@ -591,8 +591,8 @@ type desktopCreateTaskCommand struct {
 	ScheduledAt       *time.Time `json:"scheduled_at,omitempty"`
 	SourceInboxItemID string     `json:"source_inbox_item_id,omitempty"`
 	// Team OS (docs/team-os.md §6): привязка к цели/этапу при создании.
-	GoalID            string     `json:"goal_id,omitempty"`
-	StageID           string     `json:"stage_id,omitempty"`
+	GoalID  string `json:"goal_id,omitempty"`
+	StageID string `json:"stage_id,omitempty"`
 }
 
 type desktopUpdateTaskCommand struct {
@@ -605,8 +605,8 @@ type desktopUpdateTaskCommand struct {
 	ScheduledAt     *time.Time `json:"scheduled_at,omitempty"`
 	EstimateMinutes *int       `json:"estimate_minutes,omitempty"`
 	// Team OS (docs/team-os.md §6): перенос задачи между целью/этапом.
-	GoalID          string     `json:"goal_id,omitempty"`
-	StageID         string     `json:"stage_id,omitempty"`
+	GoalID  string `json:"goal_id,omitempty"`
+	StageID string `json:"stage_id,omitempty"`
 	// Clear* — явная очистка дат: команда без этих флагов поля не трогает.
 	ClearDueAt       bool   `json:"clear_due_at,omitempty"`
 	ClearScheduledAt bool   `json:"clear_scheduled_at,omitempty"`

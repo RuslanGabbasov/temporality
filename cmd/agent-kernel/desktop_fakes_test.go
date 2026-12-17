@@ -31,17 +31,17 @@ import (
 type desktopTestStore struct {
 	mu sync.Mutex
 
-	users     map[string]workspace.User
-	human     map[string]workspace.HumanRequest
-	artifacts map[string]*workspace.Artifact
-	versions  map[string][]workspace.ArtifactVersion
-	reviews   map[string]*workspace.ArtifactReview
-	runs      []workspace.Run
-	workTasks map[string]*workspace.WorkTask
-	execTasks map[string]*workspace.Task
-	agents    map[string]workspace.Agent
+	users      map[string]workspace.User
+	human      map[string]workspace.HumanRequest
+	artifacts  map[string]*workspace.Artifact
+	versions   map[string][]workspace.ArtifactVersion
+	reviews    map[string]*workspace.ArtifactReview
+	runs       []workspace.Run
+	workTasks  map[string]*workspace.WorkTask
+	execTasks  map[string]*workspace.Task
+	agents     map[string]workspace.Agent
 	taskEvents []workspace.WorkTaskEvent
-	audits    []storedAudit
+	audits     []storedAudit
 
 	// artifactRefs — ссылки манифестов скиллов (guard удаления артефакта).
 	artifactRefs map[string][]string
@@ -59,17 +59,17 @@ var _ desktopDialogHider = (*desktopTestStore)(nil)
 func newDesktopTestStore() *desktopTestStore {
 	return &desktopTestStore{
 		users: map[string]workspace.User{
-			"alice": {ID: "alice", Name: "Алиса", Email: "alice@example.com", Role: "operator", Active: true},
-			"bob":   {ID: "bob", Name: "Борис", Email: "bob@example.com", Role: "operator", Active: true},
+			"alice":  {ID: "alice", Name: "Алиса", Email: "alice@example.com", Role: "operator", Active: true},
+			"bob":    {ID: "bob", Name: "Борис", Email: "bob@example.com", Role: "operator", Active: true},
 			"reader": {ID: "reader", Name: "Читатель", Role: "viewer", Active: true},
 		},
-		human:     map[string]workspace.HumanRequest{},
-		artifacts: map[string]*workspace.Artifact{},
-		versions:  map[string][]workspace.ArtifactVersion{},
-		reviews:   map[string]*workspace.ArtifactReview{},
-		workTasks: map[string]*workspace.WorkTask{},
-		execTasks: map[string]*workspace.Task{},
-		agents:    map[string]workspace.Agent{},
+		human:        map[string]workspace.HumanRequest{},
+		artifacts:    map[string]*workspace.Artifact{},
+		versions:     map[string][]workspace.ArtifactVersion{},
+		reviews:      map[string]*workspace.ArtifactReview{},
+		workTasks:    map[string]*workspace.WorkTask{},
+		execTasks:    map[string]*workspace.Task{},
+		agents:       map[string]workspace.Agent{},
 		artifactRefs: map[string][]string{},
 		hidden:       map[string]map[string]bool{},
 	}

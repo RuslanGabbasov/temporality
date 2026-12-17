@@ -1083,8 +1083,8 @@ const (
 	defaultRetentionOutputDays      = 30  // тела вывода — месяц
 	defaultRetentionDiffDays        = 180 // diff хранится дольше: он нужен для ревью
 	defaultRetentionArtifactDays    = 90
-	defaultRetentionAnnotationsDays = 90  // производные пересчитываемы
-	defaultRetentionCompressDays    = 7   // текстовые хвосты старше недели — gzip
+	defaultRetentionAnnotationsDays = 90 // производные пересчитываемы
+	defaultRetentionCompressDays    = 7  // текстовые хвосты старше недели — gzip
 	defaultRetentionOutboxDays      = 7
 	defaultRetentionBatchSize       = 5000
 )
@@ -1245,7 +1245,7 @@ func RunStorageRetentionCycle(ctx context.Context, policy StorageRetentionPolicy
 			}
 			emitStorageQuotaExceededEvent(ctx, events, observation.Context{Actor: retentionSystemActor}, map[string]any{
 				"scope":       "event_payloads",
-				"quota_bytes":  policy.PayloadQuotaBytes,
+				"quota_bytes": policy.PayloadQuotaBytes,
 				"used_bytes":  used,
 				"evicted":     n,
 				"trigger":     "background",
@@ -1287,20 +1287,20 @@ func RunStorageRetentionCycle(ctx context.Context, policy StorageRetentionPolicy
 	}
 	result.PayloadBytesAfter, _ = journal.PayloadStoreBytes(ctx)
 	emitStorageSweptEvent(ctx, events, observation.Context{Actor: retentionSystemActor}, map[string]any{
-		"trigger":               "retention",
-		"compressed_payloads":   result.CompressedPayloads,
-		"evicted_output":        result.EvictedOutput,
-		"evicted_diff":          result.EvictedDiff,
-		"evicted_artifact":      result.EvictedArtifact,
-		"evicted_orphans":       result.EvictedOrphans,
-		"quota_evicted":         result.QuotaEvicted,
-		"deleted_derived":       result.DeletedDerived,
-		"deleted_facts":         result.DeletedFacts,
-		"outbox_deleted":        result.OutboxDeleted,
-		"payload_bytes_before":  result.PayloadBytesBefore,
-		"payload_bytes_after":   result.PayloadBytesAfter,
-		"quota_exceeded":        result.QuotaExceeded,
-		"duration_ms":           time.Since(started).Milliseconds(),
+		"trigger":              "retention",
+		"compressed_payloads":  result.CompressedPayloads,
+		"evicted_output":       result.EvictedOutput,
+		"evicted_diff":         result.EvictedDiff,
+		"evicted_artifact":     result.EvictedArtifact,
+		"evicted_orphans":      result.EvictedOrphans,
+		"quota_evicted":        result.QuotaEvicted,
+		"deleted_derived":      result.DeletedDerived,
+		"deleted_facts":        result.DeletedFacts,
+		"outbox_deleted":       result.OutboxDeleted,
+		"payload_bytes_before": result.PayloadBytesBefore,
+		"payload_bytes_after":  result.PayloadBytesAfter,
+		"quota_exceeded":       result.QuotaExceeded,
+		"duration_ms":          time.Since(started).Milliseconds(),
 	})
 	slog.Info("retention sweep cycle done",
 		"compressed", result.CompressedPayloads, "evicted", result.EvictedOutput+result.EvictedDiff+result.EvictedArtifact+result.EvictedOrphans,
@@ -1359,13 +1359,13 @@ func PurgeProjectRetention(ctx context.Context, journal storageRetentionJournal,
 		return deletedEvents, deletedBlobs, err
 	}
 	emitStorageEvictedEvent(ctx, events, observation.Context{Project: project, Actor: retentionSystemActor}, map[string]any{
-		"project":           project,
-		"area":              "event_data",
-		"policy":            "project_purge",
-		"trigger":           "manual",
-		"keep_audit_facts":  keepAuditFacts,
-		"deleted_events":    deletedEvents,
-		"evicted_blobs":     deletedBlobs,
+		"project":          project,
+		"area":             "event_data",
+		"policy":           "project_purge",
+		"trigger":          "manual",
+		"keep_audit_facts": keepAuditFacts,
+		"deleted_events":   deletedEvents,
+		"evicted_blobs":    deletedBlobs,
 	})
 	if ws != nil {
 		_ = ws.RecordAccessAudit(ctx, actor, "storage.project_purged", "project", project, map[string]any{

@@ -129,8 +129,8 @@ const (
 // and records how it went (docs/conversational-runtime.md §13.3 — повторная
 // доставка, идемпотентность, фиксация ошибок, восстановление).
 type conversationOutboxLoop struct {
-	store          outboxStore
-	lookup         func(channel string) *channelInboundLoop
+	store  outboxStore
+	lookup func(channel string) *channelInboundLoop
 	// resolveRun merges the stored run row with its live Temporal state for
 	// transports without their own loop (web conversations): the row alone
 	// stays "started" forever.

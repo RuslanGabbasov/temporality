@@ -943,16 +943,16 @@ func (d *desktopAPI) registerTeamOSGoalRoutes(mux *http.ServeMux, gate *controlp
 		}
 		ctx := req.Context()
 		var cmd struct {
-			WorkspaceID  string                       `json:"workspace_id"`
-			Title        string                       `json:"title"`
-			Description  string                       `json:"description,omitempty"`
-			OwnerID      string                       `json:"owner_id,omitempty"`
-			Priority     string                       `json:"priority,omitempty"`
-			DueAt        *time.Time                   `json:"due_at,omitempty"`
-			ParentGoalID string                       `json:"parent_goal_id,omitempty"`
-			TaskID       string                       `json:"task_id,omitempty"`
-			ProgressKind string                       `json:"progress_kind,omitempty"`
-			Progress     *float64                     `json:"progress,omitempty"`
+			WorkspaceID  string                        `json:"workspace_id"`
+			Title        string                        `json:"title"`
+			Description  string                        `json:"description,omitempty"`
+			OwnerID      string                        `json:"owner_id,omitempty"`
+			Priority     string                        `json:"priority,omitempty"`
+			DueAt        *time.Time                    `json:"due_at,omitempty"`
+			ParentGoalID string                        `json:"parent_goal_id,omitempty"`
+			TaskID       string                        `json:"task_id,omitempty"`
+			ProgressKind string                        `json:"progress_kind,omitempty"`
+			Progress     *float64                      `json:"progress,omitempty"`
 			Criteria     []workspace.WorkGoalCriterion `json:"criteria,omitempty"`
 		}
 		if !decodeDesktopBody(w, req, &cmd) {
@@ -1093,14 +1093,14 @@ func (d *desktopAPI) registerTeamOSGoalRoutes(mux *http.ServeMux, gate *controlp
 			return
 		}
 		var cmd struct {
-			Title        string                       `json:"title,omitempty"`
-			Description  *string                      `json:"description,omitempty"`
-			OwnerID      string                       `json:"owner_id,omitempty"`
-			Priority     string                       `json:"priority,omitempty"`
-			DueAt        *time.Time                   `json:"due_at,omitempty"`
-			ParentGoalID *string                      `json:"parent_goal_id,omitempty"`
-			ProgressKind string                       `json:"progress_kind,omitempty"`
-			Progress     *float64                     `json:"progress,omitempty"`
+			Title        string                         `json:"title,omitempty"`
+			Description  *string                        `json:"description,omitempty"`
+			OwnerID      string                         `json:"owner_id,omitempty"`
+			Priority     string                         `json:"priority,omitempty"`
+			DueAt        *time.Time                     `json:"due_at,omitempty"`
+			ParentGoalID *string                        `json:"parent_goal_id,omitempty"`
+			ProgressKind string                         `json:"progress_kind,omitempty"`
+			Progress     *float64                       `json:"progress,omitempty"`
 			Criteria     *[]workspace.WorkGoalCriterion `json:"criteria,omitempty"`
 		}
 		if !decodeDesktopBody(w, req, &cmd) {
@@ -2320,17 +2320,17 @@ func (d *desktopAPI) registerTeamOSCostRoutes(mux *http.ServeMux, gate *controlp
 // costSpend — фактические затраты в форме ответа (§12.2: агрегаты считает
 // сервер; здесь уже свёрнутые данные журнала стоимости).
 type costSpend struct {
-	TotalCostUSD          float64    `json:"total_cost_usd"`
-	TotalTokens           int        `json:"total_tokens"`
-	PromptTokens          int        `json:"prompt_tokens"`
-	CompletionTokens      int        `json:"completion_tokens"`
-	CachedTokens          int        `json:"cached_tokens"`
-	RunCount              int        `json:"run_count"`
-	ModelCalls            int        `json:"model_calls"`
-	ElapsedMS             int64      `json:"elapsed_ms"`
-	ActiveMS              int64      `json:"active_ms"`
-	FirstStartedAt        *time.Time `json:"first_started_at,omitempty"`
-	LastEndedAt           *time.Time `json:"last_ended_at,omitempty"`
+	TotalCostUSD     float64    `json:"total_cost_usd"`
+	TotalTokens      int        `json:"total_tokens"`
+	PromptTokens     int        `json:"prompt_tokens"`
+	CompletionTokens int        `json:"completion_tokens"`
+	CachedTokens     int        `json:"cached_tokens"`
+	RunCount         int        `json:"run_count"`
+	ModelCalls       int        `json:"model_calls"`
+	ElapsedMS        int64      `json:"elapsed_ms"`
+	ActiveMS         int64      `json:"active_ms"`
+	FirstStartedAt   *time.Time `json:"first_started_at,omitempty"`
+	LastEndedAt      *time.Time `json:"last_ended_at,omitempty"`
 }
 
 func spendFromTotals(prompt, cached, completion, totalTokens int, runCount, modelCalls int, elapsed, active int64, cost float64, first, last *time.Time) costSpend {

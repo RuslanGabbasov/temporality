@@ -138,7 +138,7 @@ func buildConversationAssistantTools(activities *kernelagent.Activities, store *
 func buildAssistantStartBackgroundTaskTool(starter backgroundTaskStarter, conversation workspace.Conversation, origin workspace.ConversationMessage) directTool {
 	return directTool{
 		def: llm.ToolDef{
-			Name: "start_background_task",
+			Name:        "start_background_task",
 			Description: "Start substantial project work in the existing Task Runtime (research, implementation, investigation, audit — anything needing independent multi-step execution). A work assignment is already the explicit ask: launch it immediately in the same turn without asking for confirmation — «сделай/доделай/исследуй…» or a terse «пуск»/«давай» over discussed work both qualify. Do not use for discussion, brainstorming, short lookups, or personal Work OS tasks. Keep the call compact and complete: short title, one focused objective.",
 			Parameters: map[string]any{
 				"type": "object",
@@ -237,7 +237,7 @@ func buildAssistantGetTaskDetailsTool(store conversationTaskStore, conversation 
 			return string(encoded), nil
 		},
 	}
-	}
+}
 
 // buildAssistantAmendBackgroundTaskTool passes a change to an already running
 // task (§7.4): a follow-up run on the SAME task through the launcher's

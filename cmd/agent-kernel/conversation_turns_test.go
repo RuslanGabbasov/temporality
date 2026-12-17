@@ -336,7 +336,7 @@ func TestConversationTurnHTTPSurface(t *testing.T) {
 
 	var accepted struct {
 		Message workspace.ConversationMessage `json:"message"`
-		Turn    workspace.ConversationTurn   `json:"turn"`
+		Turn    workspace.ConversationTurn    `json:"turn"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &accepted))
 	require.Equal(t, "api-msg-1", accepted.Message.ID)
@@ -379,9 +379,9 @@ func TestConversationTurnContextSnapshotFreezesThroughSeq(t *testing.T) {
 	require.NoError(t, err)
 	snapshot := buildTurnContext(context.Background(), store, conv, message)
 	var parsed struct {
-		ThroughSeq    int64 `json:"through_seq"`
-		ActiveTasks   []any `json:"active_tasks"`
-		ExplicitTarget any  `json:"explicit_target"`
+		ThroughSeq     int64 `json:"through_seq"`
+		ActiveTasks    []any `json:"active_tasks"`
+		ExplicitTarget any   `json:"explicit_target"`
 	}
 	require.NoError(t, json.Unmarshal(snapshot, &parsed))
 	require.Equal(t, message.Sequence, parsed.ThroughSeq)

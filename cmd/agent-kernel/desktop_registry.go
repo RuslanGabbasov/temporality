@@ -741,13 +741,13 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			return
 		}
 		var body struct {
-			Name      string         `json:"name"`
-			Kind      string         `json:"kind"`
-			RootPath  string         `json:"root_path"`
-			ProjectID string         `json:"project_id"`
+			Name      string `json:"name"`
+			Kind      string `json:"kind"`
+			RootPath  string `json:"root_path"`
+			ProjectID string `json:"project_id"`
 			// Settings — настройки рабочей области (SSH: host/port/user,
 			// credential_ref, host_key_fingerprint; §4.3). Секретов здесь нет.
-			Settings  map[string]any `json:"settings"`
+			Settings map[string]any `json:"settings"`
 		}
 		if !decodeDesktopBody(w, req, &body) {
 			return
@@ -759,7 +759,7 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			switch strings.ToLower(key) {
 			case "password", "private_key", "passphrase", "token", "secret":
 				writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
-					Code: "secret_in_settings",
+					Code:    "secret_in_settings",
 					Message: "secret values belong to the Credential Broker, not to workspace settings (§9): " + key,
 				})
 				return

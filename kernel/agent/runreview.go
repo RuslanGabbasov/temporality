@@ -88,10 +88,10 @@ type RunReviewSkillChange struct {
 
 // RunReviewVerdict is the judge's whole answer.
 type RunReviewVerdict struct {
-	Agent    RunReviewAgentChange    `json:"agent"`
-	Skills   []RunReviewSkillChange  `json:"skills"`
-	Findings []RunReviewFinding      `json:"findings"`
-	Summary  string                  `json:"summary"`
+	Agent    RunReviewAgentChange   `json:"agent"`
+	Skills   []RunReviewSkillChange `json:"skills"`
+	Findings []RunReviewFinding     `json:"findings"`
+	Summary  string                 `json:"summary"`
 }
 
 const runReviewSystemPrompt = `You are the Temporality supervisor reviewing ONE finished run of an AI agent. Your job is to make the NEXT similar run go better — not to grade this one.

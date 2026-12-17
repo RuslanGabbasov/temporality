@@ -54,13 +54,13 @@ type OrgBatchDelivery struct {
 
 // OrgBatchInput is the full batch payload (§6.2).
 type OrgBatchInput struct {
-	NodeID           string            `json:"org_node_id"`
-	Now              string            `json:"now"`
-	Events           []OrgBatchEvent   `json:"events"`
-	ActiveRuns       []OrgBatchRun     `json:"active_runs"`
-	RecentDeliveries []OrgBatchDelivery `json:"recent_deliveries,omitempty"`
-	MaxRecipientsPerEvent int           `json:"max_recipients_per_event,omitempty"`
-	MaxDeliveriesPerRun   int           `json:"max_deliveries_per_run_per_window,omitempty"`
+	NodeID                string             `json:"org_node_id"`
+	Now                   string             `json:"now"`
+	Events                []OrgBatchEvent    `json:"events"`
+	ActiveRuns            []OrgBatchRun      `json:"active_runs"`
+	RecentDeliveries      []OrgBatchDelivery `json:"recent_deliveries,omitempty"`
+	MaxRecipientsPerEvent int                `json:"max_recipients_per_event,omitempty"`
+	MaxDeliveriesPerRun   int                `json:"max_deliveries_per_run_per_window,omitempty"`
 }
 
 // OrgSuggestedLookup points the recipient at the source run (§6.4).

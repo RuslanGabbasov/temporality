@@ -623,7 +623,7 @@ var learningLessons = []LearningLesson{
 			{Type: StepExplain, Title: "Как это работает", Text: "Агент с делегированием создаёт подзадачи другим агентам и собирает результаты. Ширина — сколько подзадач параллельно, глубина — сколько уровней вложенности."},
 			{Type: StepNavigate, Title: "Открываем агентов", Route: "/agent-config", Text: "Делегирование настраивается на карточке агента."},
 			// The delegation toggle lives under the agent form's Capabilities tab,
-		// which is not the tab the form opens on: lead the user there first.
+			// which is not the tab the form opens on: lead the user there first.
 			{Type: StepUserAction, Title: "Откройте агента и вкладку «Возможности»", TargetID: "agent.list", Text: "Выберите агента в списке и перейдите на вкладку «Возможности» (Capabilities) — там живут переключатели способностей.", ActionHint: "открыть агента и вкладку «Возможности»"},
 			{Type: StepHighlight, Title: "Delegation", TargetID: "agent.delegation.configuration", Text: "Пул агентов и лимиты делегирования."},
 			{Type: StepUserAction, Title: "Попробуйте", TargetID: "agent.delegation.configuration", Text: "Включите делегирование и задайте ширину. Нажмите «Готово», когда сохраните.", ActionHint: "включить делегирование и сохранить"},

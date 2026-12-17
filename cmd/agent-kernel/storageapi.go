@@ -84,17 +84,17 @@ type storageTopPathView struct {
 }
 
 type storageProjectView struct {
-	Project        string               `json:"project"`
-	WorkspaceBytes int64                `json:"workspace_bytes"`
-	WorkspaceFiles int64                `json:"workspace_files"`
-	CacheBytes     int64                `json:"cache_bytes"`
-	ScratchBytes   int64                `json:"scratch_bytes"`
-	ScratchFiles   int64                `json:"scratch_files"`
+	Project        string                  `json:"project"`
+	WorkspaceBytes int64                   `json:"workspace_bytes"`
+	WorkspaceFiles int64                   `json:"workspace_files"`
+	CacheBytes     int64                   `json:"cache_bytes"`
+	ScratchBytes   int64                   `json:"scratch_bytes"`
+	ScratchFiles   int64                   `json:"scratch_files"`
 	ScratchRuns    []storageScratchRunView `json:"scratch_runs"`
-	QuotaBytes     int64                `json:"quota_bytes"`
-	QuotaUsed      float64              `json:"quota_used"`
-	TopPaths       []storageTopPathView `json:"top_paths"`
-	LastActivityAt *time.Time           `json:"last_activity_at,omitempty"`
+	QuotaBytes     int64                   `json:"quota_bytes"`
+	QuotaUsed      float64                 `json:"quota_used"`
+	TopPaths       []storageTopPathView    `json:"top_paths"`
+	LastActivityAt *time.Time              `json:"last_activity_at,omitempty"`
 }
 
 // storageScratchRunView is one run-scoped scratch tree in the overview.
