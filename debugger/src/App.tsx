@@ -20,6 +20,7 @@ import Skills from './Skills'
 import Artifacts from './Artifacts'
 import Mcp from './Mcp'
 import Secrets from './Secrets'
+import ExecutionTargets from './ExecutionTargets'
 import Sandbox from './Sandbox'
 import Storage from './Storage'
 import Org from './Org'
@@ -56,6 +57,7 @@ const Routes = {
   secrets: /^\/secrets(\/|$)/,
   sandbox: /^\/sandbox(\/|$)/,
   storage: /^\/storage(\/|$)/,
+  'execution-targets': /^\/execution-targets(\/|$)/,
   providers: /^\/providers(\/|$)/,
   users: /^\/users(\/$|)/,
   triggers: /^\/triggers(\/$|)/,
@@ -73,7 +75,7 @@ const Routes = {
   backup: /^\/backup(\/|$)/,
 } as const
 
-type Page = 'dashboard' | 'supervisor' | 'experience' | 'agents' | 'teams' | 'knowledge' | 'workspace' | 'agent-config' | 'skills' | 'artifacts' | 'mcp' | 'secrets' | 'sandbox' | 'storage' | 'providers' | 'users' | 'triggers' | 'org' | 'org/activity' | 'org/work' | 'org/flow' | 'channels' | 'inbound' | 'supervisor-model' | 'harness' | 'learning' | 'backup'
+type Page = 'dashboard' | 'supervisor' | 'experience' | 'agents' | 'teams' | 'knowledge' | 'workspace' | 'agent-config' | 'skills' | 'artifacts' | 'mcp' | 'secrets' | 'sandbox' | 'storage' | 'execution-targets' | 'providers' | 'users' | 'triggers' | 'org' | 'org/activity' | 'org/work' | 'org/flow' | 'channels' | 'inbound' | 'supervisor-model' | 'harness' | 'learning' | 'backup'
 
 function pageFor(pathname: string): Page {
   // /brief folded into the dashboard (navigate() rewrites the URL before
@@ -92,6 +94,7 @@ function pageFor(pathname: string): Page {
   if (Routes.secrets.test(pathname)) return 'secrets'
   if (Routes.sandbox.test(pathname)) return 'sandbox'
   if (Routes.storage.test(pathname)) return 'storage'
+  if (Routes['execution-targets'].test(pathname)) return 'execution-targets'
   if (Routes.providers.test(pathname)) return 'providers'
   if (Routes.users.test(pathname)) return 'users'
   if (Routes.triggers.test(pathname)) return 'triggers'
@@ -179,6 +182,8 @@ export default function App() {
             return <Sandbox project={project} />
           case 'storage':
             return <Storage project={project} />
+          case 'execution-targets':
+            return <ExecutionTargets />
           case 'providers':
             return <Providers />
           case 'users':

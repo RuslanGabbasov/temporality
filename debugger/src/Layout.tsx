@@ -140,6 +140,7 @@ const CONFIG_GROUPS: { title: string; items: { path: string; label: string; admi
       { path: '/mcp', label: 'nav.mcp' },
       { path: '/sandbox', label: 'nav.sandbox' },
       { path: '/secrets', label: 'nav.secrets' },
+      { path: '/execution-targets', label: 'nav.execution_targets' },
       { path: '/channels', label: 'nav.channels', adminOnly: true },
       { path: '/backup', label: 'nav.backup', adminOnly: true },
     ],
