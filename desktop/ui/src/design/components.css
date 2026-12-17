@@ -35,12 +35,15 @@
 }
 
 .btn--primary {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
+  /* Главные действия читают поток «действие» (tokens.css): светлая тема —
+     forest/teal, тёмная — тёплый янтарь (как в тёмной теме веб-эталона).
+     Фолбэк на accent — на случай рендера без tokens.css. */
+  background: var(--color-action, var(--color-accent));
+  color: var(--color-action-fg, var(--color-on-accent));
 }
 
 .btn--primary:hover:not(:disabled) {
-  background: var(--color-accent-hover);
+  background: var(--color-action-hover, var(--color-accent-hover));
 }
 
 .btn--secondary {

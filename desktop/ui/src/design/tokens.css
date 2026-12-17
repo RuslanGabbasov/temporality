@@ -40,6 +40,13 @@
   --color-accent-soft: #e3ebe8;
   --color-on-accent: #f7f5f0;
 
+  /* Главные действия (DESIGN.md §12) — поток «действие» отдельно от
+     системного акцента: светлая тема — forest/teal с тёплым светлым
+     текстом, тёмная — тёплый янтарь (см. блоки тем ниже). */
+  --color-action: #2a6b63;
+  --color-action-hover: #21564f;
+  --color-action-fg: #f7f5f0;
+
   /* Янтарный несёт событие: внимание, переходы, важные изменения */
   --color-amber: #e09b5a;
   --color-amber-soft: #f6e7d5;
@@ -115,6 +122,13 @@
   --color-accent-soft: #e3ebe8;
   --color-on-accent: #f7f5f0;
 
+  /* Главные действия (DESIGN.md §12) — поток «действие» отдельно от
+     системного акцента: светлая тема — forest/teal с тёплым светлым
+     текстом, тёмная — тёплый янтарь (см. блоки тем ниже). */
+  --color-action: #2a6b63;
+  --color-action-hover: #21564f;
+  --color-action-fg: #f7f5f0;
+
   --color-success-soft: #e4ebe8;
   --color-warning-soft: #f6e7d5;
   --color-danger-soft: #f3e2df;
@@ -140,6 +154,14 @@
     --color-accent-hover: #95c7be;
     --color-accent-soft: #213a35;
     --color-on-accent: #0f1f1d;
+
+    /* Главное действие в тёмной теме — тёплый янтарь (DESIGN.md §3:
+       --tm-amber «primary semantic accent»; тот же цвет главных действий,
+       что в тёмной теме веб-эталона). Системный зелёный остаётся за
+       навигацией и активными состояниями. */
+    --color-action: #e09b5a;
+    --color-action-hover: #c8843f;
+    --color-action-fg: #0f1f1d;
 
     --color-success: #7faa9c;
     --color-success-soft: #21332e;
@@ -169,6 +191,14 @@
   --color-accent-hover: #95c7be;
   --color-accent-soft: #213a35;
   --color-on-accent: #0f1f1d;
+
+  /* Главное действие в тёмной теме — тёплый янтарь (DESIGN.md §3:
+     --tm-amber «primary semantic accent»; тот же цвет главных действий,
+     что в тёмной теме веб-эталона). Системный зелёный остаётся за
+     навигацией и активными состояниями. */
+  --color-action: #e09b5a;
+  --color-action-hover: #c8843f;
+  --color-action-fg: #0f1f1d;
 
   --color-success: #7faa9c;
   --color-success-soft: #21332e;

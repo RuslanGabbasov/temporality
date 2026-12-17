@@ -385,6 +385,11 @@ Primary button:
 - 8–10 px radius;
 - medium weight.
 
+On dark surfaces the primary button inverts to the warm amber accent
+(`--tm-amber` — the palette's **primary semantic accent**) with ink text: the
+main-action color of the web dark theme. Forest/teal stays structural on dark
+surfaces (navigation, active states, toggles).
+
 Accent action:
 
 - amber;
