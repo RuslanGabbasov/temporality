@@ -1837,6 +1837,10 @@ export const workspaceApi = {
     request<{ trigger_id: string; token: string }>(`/v1/workspace/triggers/${id}/webhook-token`, { method: 'POST' }),
   revokeWebhookToken: (id: string) =>
     request<{ trigger_id: string; revoked: boolean }>(`/v1/workspace/triggers/${id}/webhook-token`, { method: 'DELETE' }),
+  // Test fire with demo payload (202 = run started; 403/422/409 = rejection
+  // with the reason the real fire would have hit).
+  testTrigger: (id: string, payload?: Record<string, unknown>) =>
+    request<{ trigger_id: string; run_id: string; workflow_id: string }>(`/v1/workspace/triggers/${id}/test`, { method: 'POST', body: JSON.stringify({ payload: payload ?? null }) }),
 
   // Execution identities (org-structure.md §20): CRUD is admin-gated; the
   // store defaults absent allowed-lists to ["*"], so an empty list = any.

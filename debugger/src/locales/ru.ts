@@ -2852,6 +2852,15 @@ export const ru: Record<string, string> = {
     'triggers.delivery_rejected': 'отклонено',
     'triggers.delivery_empty': 'В последних 100 записях нет срабатываний выбранного типа.',
     'triggers.open_run': 'Открыть запуск →',
+    'triggers.test': 'Тестовый запуск',
+    'triggers.test_title': 'Тестовый запуск',
+    'triggers.test_payload_label': 'Payload (JSON)',
+    'triggers.test_payload_hint': 'Демо-JSON: промпт рендерится по нему точно так же, как при реальной доставке.',
+    'triggers.test_schedule_note': 'Промпт фиксирован в настройках триггера — тестовый запуск пойдёт с ним.',
+    'triggers.test_run': 'Запустить тест',
+    'triggers.test_success': 'Тестовый запуск стартовал',
+    'triggers.test_success_hint': 'Запуск прошёл тем же путём, что и реальное срабатывание триггера.',
+    'triggers.test_failed': 'Тест не удался',
 
     // Projects
     'projects.title': 'Проекты',

@@ -2852,6 +2852,15 @@ export const en: Record<string, string> = {
     'triggers.delivery_rejected': 'rejected',
     'triggers.delivery_empty': 'No matching trigger outcomes in the latest 100 records.',
     'triggers.open_run': 'Open run →',
+    'triggers.test': 'Test run',
+    'triggers.test_title': 'Test run',
+    'triggers.test_payload_label': 'Payload (JSON)',
+    'triggers.test_payload_hint': 'Demo JSON payload — the prompt is rendered against it exactly as a live delivery would be.',
+    'triggers.test_schedule_note': 'The prompt is fixed in the trigger config — the test fires with it.',
+    'triggers.test_run': 'Run test',
+    'triggers.test_success': 'Test run started',
+    'triggers.test_success_hint': 'The run went through the same path as a live trigger fire.',
+    'triggers.test_failed': 'Test failed',
 
     // Projects
     'projects.title': 'Projects',

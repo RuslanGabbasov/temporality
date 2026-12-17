@@ -17,7 +17,7 @@ import {
   SelectItemGroup,
 } from '@carbon/react'
 import PageLoading from './PageLoading'
-import { Add, Copy, Edit, TrashCan } from '@carbon/icons-react'
+import { Add, Copy, Edit, Play, TrashCan } from '@carbon/icons-react'
 import { workspaceApi, type Trigger, type Agent, type ExecutionIdentity, type Project } from './workspaceApi'
 import { copyText } from './clipboard'
 import { INTAKE_PROJECT_ID, whoami } from './kernelApi'
@@ -104,6 +104,13 @@ export default function Triggers({ project }: { project: string }) {
   const [generatedToken, setGeneratedToken] = useState<string | null>(null)
   const [tokenBusy, setTokenBusy] = useState(false)
   const [tokenError, setTokenError] = useState('')
+  // Test fire (карточка → «Тест»): демо-payload в textarea для webhook/event,
+  // результат — 202 с run_id (переход в трейс) или отказ с причиной боя.
+  const [testTarget, setTestTarget] = useState<Trigger | null>(null)
+  const [testPayload, setTestPayload] = useState('')
+  const [testBusy, setTestBusy] = useState(false)
+  const [testError, setTestError] = useState('')
+  const [testResult, setTestResult] = useState<{ runId: string } | null>(null)
   // Keep the fetched window so filtering precedes the 20-row display limit.
   const [deliveries, setDeliveries] = useState<ObservationEvent[]>([])
   const [deliverySource, setDeliverySource] = useState('')
@@ -295,6 +302,37 @@ export default function Triggers({ project }: { project: string }) {
     finally { setTokenBusy(false) }
   }
 
+  // Открытие тестового прогона: дефолтный демо-payload по типу — webhook
+  // получает форму реальной доставки, event — тело демо-события, schedule —
+  // без payload (промпт фиксированный).
+  const openTest = (trigger: Trigger) => {
+    setTestTarget(trigger)
+    setTestError('')
+    setTestResult(null)
+    const cfg = typeof trigger.config === 'string' ? JSON.parse(trigger.config) : (trigger.config ?? {})
+    if (trigger.type === 'webhook') {
+      setTestPayload(JSON.stringify({ demo: true, message: 'Test delivery from the triggers UI', ...((cfg.path ? { path: cfg.path } : {}) as Record<string, unknown>) }, null, 2))
+    } else if (trigger.type === 'event') {
+      setTestPayload(JSON.stringify({ demo: true, ...(cfg.filter ?? {}) }, null, 2))
+    } else {
+      setTestPayload('')
+    }
+  }
+
+  const runTest = async () => {
+    if (!testTarget) return
+    setTestBusy(true); setTestError(''); setTestResult(null)
+    try {
+      let payload: Record<string, unknown> | undefined
+      if (testTarget.type !== 'schedule' && testPayload.trim()) {
+        payload = JSON.parse(testPayload)
+      }
+      const res = await workspaceApi.testTrigger(testTarget.id, payload)
+      setTestResult({ runId: res.run_id })
+    } catch (f) { setTestError(message(f)) }
+    finally { setTestBusy(false) }
+  }
+
   return (
     <div data-learn="page.triggers" style={{ padding: '1rem' }}>
       {confirmDialogNode}
@@ -353,6 +391,7 @@ export default function Triggers({ project }: { project: string }) {
                     </div>
                   </div>
                   <Stack orientation="horizontal" gap={1}>
+                    {canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Play} iconDescription={t('triggers.test') ?? 'Test run'} onClick={() => openTest(trigger)} />}
                     {canWrite && <Button size="sm" kind="ghost" hasIconOnly renderIcon={Edit} iconDescription="Edit" onClick={() => startEdit(trigger)} />}
                     {canOperator && <Button size="sm" kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription="Delete" onClick={() => void remove(trigger)} />}
                   </Stack>
@@ -624,6 +663,34 @@ export default function Triggers({ project }: { project: string }) {
           <div className="form-actions">
             <Button kind="secondary" onClick={() => setGeneratedToken(null)}>{t('action.close') ?? 'Close'}</Button>
             <Button onClick={() => { copyToClipboard(generatedToken); setGeneratedToken(null) }}>{t('triggers.token_copy_close') ?? 'Copy & Close'}</Button>
+          </div>
+        </AppModal>
+      )}
+      {/* Test fire: renders the real prompt from demo data and starts a run
+          through the same path a live delivery would take. */}
+      {testTarget && (
+        <AppModal onClose={() => setTestTarget(null)} panelStyle={{ width: '600px' }}>
+          <Heading>{t('triggers.test_title') ?? 'Test run'} — {testTarget.name}</Heading>
+          {testTarget.type === 'schedule' ? (
+            <p style={{ color: 'var(--tm-text-3)', marginBottom: '1rem' }}>{t('triggers.test_schedule_note') ?? 'The prompt is fixed in the trigger config — the test runs with it.'}</p>
+          ) : (
+            <>
+              <p style={{ color: 'var(--tm-text-3)', marginBottom: '0.5rem' }}>{t('triggers.test_payload_hint') ?? 'Demo JSON payload: the prompt template is rendered against it exactly as a live delivery would be.'}</p>
+              <TextArea id="trigger-test-payload" labelText={t('triggers.test_payload_label') ?? 'Payload (JSON)'} value={testPayload} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setTestPayload(e.target.value)} rows={8} style={{ marginBottom: '1rem' }} />
+            </>
+          )}
+          {testError && <InlineNotification kind="error" title={t('triggers.test_failed') ?? 'Test failed'} subtitle={testError} onClose={() => setTestError('')} lowContrast style={{ marginBottom: '1rem' }} />}
+          {testResult && (
+            <InlineNotification kind="success" title={t('triggers.test_success') ?? 'Test run started'} subtitle={t('triggers.test_success_hint') ?? 'The run went through the same path as a live trigger fire.'} lowContrast style={{ marginBottom: '1rem' }} />
+          )}
+          {testResult && testTarget.project_id && (
+            <p style={{ marginBottom: '1rem' }}>
+              <a href={`/agents?project=${encodeURIComponent(testTarget.project_id)}&run=${encodeURIComponent(testResult.runId)}`}>{t('triggers.open_run') ?? 'Open run →'}</a>
+            </p>
+          )}
+          <div className="form-actions">
+            <Button kind="secondary" onClick={() => setTestTarget(null)}>{t('action.close') ?? 'Close'}</Button>
+            <Button onClick={() => void runTest()} disabled={testBusy} renderIcon={Play}>{t('triggers.test_run') ?? 'Run test'}</Button>
           </div>
         </AppModal>
       )}

@@ -5388,6 +5388,127 @@ func main() {
 		writeJSON(w, 200, map[string]bool{"deleted": true})
 	})
 
+	// POST /v1/workspace/triggers/{triggerID}/test — тестовый прогон триггера
+	// с демо-данными (отладка из карточки в UI). Тот же боевой путь, что у
+	// реальных срабатываний (агент → конфиг → политика → авторизация →
+	// задача → workflow → строка рана), но: демо-payload вместо реальной
+	// доставки, выключенный триггер тестируется (в этом и смысл), уникальный
+	// по времени task id — повторные тесты не дедуплицируются, source="test"
+	// во всех журнальных событиях — лента доставок отличает тест от боя.
+	mux.HandleFunc("POST /v1/workspace/triggers/{triggerID}/test", func(w http.ResponseWriter, r *http.Request) {
+		if !gate.Allow(w, r, controlplane.RoleWriter) {
+			return
+		}
+		trigger, err := ws.GetTrigger(r.Context(), r.PathValue("triggerID"))
+		if err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, 404, err)
+				return
+			}
+			writeError(w, 500, err)
+			return
+		}
+		if !workspace.OrgVisible(trigger.OrgUnitID, visibleUnits(r)) {
+			writeError(w, 404, workspace.ErrNotFound)
+			return
+		}
+		// Демо-payload: присланный из UI или честный дефолт по типу — пустой
+		// payload для webhook рендерит пустые плейсхолдеры, это скрывает ошибки
+		// шаблона, поэтому дефолт показывает, что шаблон жив.
+		var body struct {
+			Payload map[string]any `json:"payload"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
+		}
+		demo := body.Payload
+		if demo == nil {
+			demo = map[string]any{"demo": true, "message": "Test delivery from the triggers UI"}
+		}
+		prompt, pErr := triggerTestPrompt(trigger, demo, requestUserID(r))
+		if pErr != nil {
+			writeError(w, 422, pErr)
+			return
+		}
+		now := time.Now().UTC()
+		taskID := "trigger-" + trigger.ID + "-test-" + now.Format("20060102-150405")
+		input := agent.RunInput{RunID: taskID + "-" + now.Format("150405"), Project: trigger.ProjectID, TaskID: taskID, Prompt: prompt}
+		input.ActorID = "test-" + trigger.ID
+		emitOutcome := func(kind, reason string, identityID string) {
+			data := map[string]any{"trigger_id": trigger.ID, "trigger_name": trigger.Name, "source": "test", "test": true}
+			if reason != "" {
+				data["reason"] = reason
+			} else {
+				data["run_id"] = input.RunID
+				data["execution_identity_id"] = identityID
+			}
+			item := observation.Event{
+				Schema: observation.Schema, EventID: "trigger/" + agent.EventScope(activities.SourceID, trigger.ProjectID, input.RunID) + "/" + kind,
+				OccurredAt: time.Now().UTC(),
+				Source:     observation.Source{ID: activities.SourceID, Integration: "temporality-agent-kernel", Version: "0.1"},
+				Context:    observation.Context{Project: trigger.ProjectID, Run: input.RunID, Task: taskID, Actor: observation.Actor{ID: input.ActorID, Type: "trigger"}},
+				Type:       "trigger." + kind, Data: data,
+			}
+			if err := events.Enqueue(r.Context(), item); err != nil {
+				slog.Error("emit trigger test outcome", "trigger", trigger.ID, "kind", kind, "error", err)
+			}
+		}
+		effectiveAgentID, triggerAgent, aErr := resolveRunAgent(r.Context(), ws, trigger.ProjectID, trigger.AgentID)
+		if aErr != nil {
+			emitOutcome("rejected", aErr.Error(), "")
+			writeError(w, 422, aErr)
+			return
+		}
+		if cfgErr := applyAgentConfig(r.Context(), ws, triggerAgent, &input); cfgErr != nil {
+			emitOutcome("rejected", cfgErr.Error(), "")
+			writeError(w, 409, cfgErr)
+			return
+		}
+		applyProjectModel(r.Context(), ws, trigger.ProjectID, &input)
+		policyErr := applyRunPolicy(r.Context(), ws, costPrices, trigger.ProjectID, "", trigger.OrgUnitID, &input)
+		if err := activities.PrepareRun(&input); err != nil {
+			emitOutcome("rejected", err.Error(), "")
+			writeError(w, 422, err)
+			return
+		}
+		// Fire-time re-authorization (§21): тест проходит те же ворота, что и
+		// бой — отказ виден сразу в UI, а не после тишины.
+		identityID, authErr := authorizeTriggerRun(r.Context(), ws, &trigger, effectiveAgentID, triggerAgent, &input)
+		if authErr == nil {
+			authErr = policyErr
+		}
+		if authErr != nil {
+			emitOutcome("rejected", authErr.Error(), "")
+			writeError(w, 403, authErr)
+			return
+		}
+		task := &workspace.Task{ID: taskID, ProjectID: trigger.ProjectID, AgentID: trigger.AgentID, Title: "Test: " + trigger.Name, Prompt: prompt}
+		if err := ws.CreateTask(r.Context(), task); err != nil {
+			writeError(w, 500, err)
+			return
+		}
+		input.Title = task.Title
+		input.ExecutionIdentityID = identityID
+		workflowID := workflowIDFor(activities.SourceID, trigger.ProjectID, input.RunID)
+		options := client.StartWorkflowOptions{ID: workflowID, TaskQueue: taskQueue, WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE}
+		attemptCtx, cancelAttempt := context.WithTimeout(r.Context(), temporalRPCTimeout())
+		_, wfErr := temporalClient.ExecuteWorkflow(attemptCtx, options, "AgentRun", input)
+		cancelAttempt()
+		if wfErr != nil {
+			emitOutcome("rejected", wfErr.Error(), "")
+			writeError(w, 409, wfErr)
+			return
+		}
+		wsRun := &workspace.Run{ID: input.RunID, TaskID: taskID, ProjectID: trigger.ProjectID, AgentID: effectiveAgentID, AgentVersion: input.AgentVersion, RunID: input.RunID, Status: "started", Model: input.Model, ExecContext: runExecContext(r.Context(), &input, effectiveAgentID, controlplane.RoleNone)}
+		wsRun.ExecContext["execution_identity_id"] = identityID
+		_ = ws.CreateRun(r.Context(), wsRun)
+		emitOutcome("accepted", "", identityID)
+		if err := ws.RecordAccessAudit(r.Context(), requestUserID(r), workspace.AuditTriggerUpdated, "trigger", trigger.ID, map[string]any{"name": trigger.Name, "test_run": input.RunID}); err != nil {
+			log.Warn("audit trigger test", "error", err)
+		}
+		writeJSON(w, 202, map[string]string{"trigger_id": trigger.ID, "run_id": input.RunID, "workflow_id": workflowID})
+	})
+
 	// Skills (Living Skills registry — docs/living-skills.md). Skills are
 	// workspace-global: one registry shared by every project.
 	mux.HandleFunc("GET /v1/workspace/skills", func(w http.ResponseWriter, r *http.Request) {
@@ -9942,6 +10063,40 @@ func authorizeTriggerRun(ctx context.Context, ws *workspace.Store, t *workspace.
 		}
 	}
 	return identity.ID, nil
+}
+
+// triggerTestPrompt builds the demo-fire prompt for a trigger — the same text
+// a live delivery would send: schedule and event take the configured prompt
+// (event appends the demo event context), webhook renders the prompt template
+// against the demo payload. Config problems surface as 422-grade errors, not
+// as silent empty placeholders.
+func triggerTestPrompt(trigger workspace.Trigger, demo map[string]any, actorID string) (string, error) {
+	switch trigger.Type {
+	case "schedule":
+		var cfg workspace.ScheduleConfig
+		if err := json.Unmarshal(trigger.Config, &cfg); err != nil || cfg.Prompt == "" {
+			return "", errors.New("schedule trigger has no prompt configured")
+		}
+		return cfg.Prompt, nil
+	case "webhook":
+		var cfg workspace.WebhookConfig
+		if err := json.Unmarshal(trigger.Config, &cfg); err != nil {
+			return "", errors.New("webhook trigger config is malformed")
+		}
+		return renderTriggerTemplate(cfg.PromptTemplate, demo), nil
+	case "event":
+		var cfg workspace.EventConfig
+		if err := json.Unmarshal(trigger.Config, &cfg); err != nil || cfg.Prompt == "" {
+			return "", errors.New("event trigger has no prompt configured")
+		}
+		return cfg.Prompt + "\n\n--- Trigger event ---\n" + eventTriggerContextJSON(observation.Event{
+			Schema: observation.Schema, EventID: "test/demo-event", Type: cfg.EventType, OccurredAt: time.Now().UTC(),
+			Context: observation.Context{Project: trigger.ProjectID, Actor: observation.Actor{ID: actorID, Type: "user"}},
+			Data:    demo,
+		}), nil
+	default:
+		return "", errors.New("unknown trigger type: " + trigger.Type)
+	}
 }
 
 // runExecContext snapshots the authorization state at run start
