@@ -758,6 +758,118 @@ func TestAgentRunMandateRequestTimeout(t *testing.T) {
 	require.False(t, types["tool.failed"], "timeout mirrors the ask_human fail policy: no separate tool.failed event")
 }
 
+// Отмена рана в ожидании ответа ask_human: вопрос уже никому не решить —
+// строка закрывается «cancelled» и журналируется human.cancelled, чтобы
+// плитка веба и «Waiting for Me» десктопа не висели открытыми вечно
+// (решение по такой карточке отвечает 409 run_finished).
+func TestAgentRunAskHumanCancelledWithRunClosesQuestion(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(AgentRun, workflow.RegisterOptions{Name: "AgentRun"})
+	registerExtractionChild(env)
+	recorder := newEventRecorder()
+	env.RegisterActivityWithOptions(func(_ context.Context, event observation.Event) error {
+		if err := event.Validate(); err != nil {
+			return err
+		}
+		recorder.record(event)
+		return nil
+	}, activity.RegisterOptions{Name: ActivityRecordEvent})
+	env.RegisterActivityWithOptions(func(context.Context, HintRequest) ([]Hint, error) { return nil, nil }, activity.RegisterOptions{Name: ActivityKnowledgeHints})
+	env.RegisterActivityWithOptions(func(context.Context, NotifyChannelRequest) (NotificationDelivery, error) {
+		return NotificationDelivery{Recipient: "lead", Channel: "web", Status: "delivered"}, nil
+	}, activity.RegisterOptions{Name: ActivityNotifyChannel})
+	var closedID, closedStatus string
+	env.RegisterActivityWithOptions(func(_ context.Context, input CloseHumanRequestInput) error {
+		closedID, closedStatus = input.OperationID, input.Status
+		return nil
+	}, activity.RegisterOptions{Name: ActivityCloseHumanRequest})
+	modelCalls := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, request ModelRequest) (llm.Completion, error) {
+		modelCalls++
+		if modelCalls == 1 {
+			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "ask-1", Name: "ask_human", Args: map[string]any{"question": "Which database should I use?", "options": []any{"postgres", "sqlite"}, "timeout_sec": 120}}}}, nil
+		}
+		return llm.Completion{Content: "completed"}, nil
+	}, activity.RegisterOptions{Name: ActivityCallModel})
+	// Ответа не шлём: ран отменяют, пока вопрос висит открытым.
+	env.RegisterDelayedCallback(func() {
+		env.CancelWorkflow()
+	}, time.Second)
+	registerExtraction(env, KnowledgeExtractResult{}, nil)
+	env.ExecuteWorkflow("AgentRun", RunInput{RunID: "run-1", Project: "repo-a", TaskID: "task-1", ActorID: "lead", Prompt: "set up the database", MaxTurns: 4})
+	require.True(t, env.IsWorkflowCompleted())
+	require.Error(t, env.GetWorkflowError(), "the run was cancelled — it must not complete as successful")
+	require.Equal(t, "run-1/turn/01/ask-1", closedID)
+	require.Equal(t, "cancelled", closedStatus)
+
+	types := make(map[string]bool)
+	for _, event := range recorder.snapshot() {
+		types[event.Type] = true
+	}
+	require.True(t, types["human.cancelled"], "missing human.cancelled — the open question tile would hang in web trace/chat and the desktop inbox")
+	require.True(t, types["run.cancelled"], "missing run.cancelled")
+	require.False(t, types["tool.completed"], "a cancelled wait never completes the tool")
+}
+
+// Отмена рана в ожидании решения по мандату: карточка согласования закрывается
+// «cancelled» и журналируется human.cancelled по ключу карточки — и веб, и
+// десктоп перестают показывать живой запрос. Сам мандат остаётся «requested»
+// (fail-closed): его догоняет ленивый sweep терминальных ранов.
+func TestAgentRunMandateRequestCancelledWithRunClosesCard(t *testing.T) {
+	const mandateID = "mand-req-cancel"
+	toolText := "Запрос полномочий создан и ожидает решения пользователя (§7). Полномочия НЕ выданы.\n" +
+		"target_handle: " + mandateID + "\nstatus: requested\ntarget: Стенд 99 (target-1)\noperations: shell.exec\n"
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(AgentRun, workflow.RegisterOptions{Name: "AgentRun"})
+	registerExtractionChild(env)
+	recorder := newEventRecorder()
+	env.RegisterActivityWithOptions(func(_ context.Context, event observation.Event) error {
+		recorder.record(event)
+		return nil
+	}, activity.RegisterOptions{Name: ActivityRecordEvent})
+	env.RegisterActivityWithOptions(func(context.Context, HintRequest) ([]Hint, error) { return nil, nil }, activity.RegisterOptions{Name: ActivityKnowledgeHints})
+	env.RegisterActivityWithOptions(func(context.Context, ToolRequest) (ToolResult, error) {
+		return ToolResult{Content: toolText}, nil
+	}, activity.RegisterOptions{Name: ActivityRunTool})
+	env.RegisterActivityWithOptions(func(context.Context, NotifyChannelRequest) (NotificationDelivery, error) {
+		return NotificationDelivery{Recipient: "lead", Channel: "web", Status: "delivered"}, nil
+	}, activity.RegisterOptions{Name: ActivityNotifyChannel})
+	var closedID, closedStatus string
+	env.RegisterActivityWithOptions(func(_ context.Context, input CloseHumanRequestInput) error {
+		closedID, closedStatus = input.OperationID, input.Status
+		return nil
+	}, activity.RegisterOptions{Name: ActivityCloseHumanRequest})
+	modelCalls := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, request ModelRequest) (llm.Completion, error) {
+		modelCalls++
+		if modelCalls == 1 {
+			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "mand-c", Name: "execution.mandate.request", Args: map[string]any{"target_id": "target-1", "operations": []any{"shell.exec"}, "timeout_sec": 120}}}}, nil
+		}
+		return llm.Completion{Content: "completed"}, nil
+	}, activity.RegisterOptions{Name: ActivityCallModel})
+	env.RegisterDelayedCallback(func() {
+		env.CancelWorkflow()
+	}, time.Second)
+	registerExtraction(env, KnowledgeExtractResult{}, nil)
+	env.ExecuteWorkflow("AgentRun", RunInput{RunID: "run-1", Project: "repo-a", TaskID: "task-1", ActorID: "lead", Prompt: "run the tests", MaxTurns: 4})
+	require.True(t, env.IsWorkflowCompleted())
+	require.Error(t, env.GetWorkflowError())
+	require.Equal(t, mandateRequestWaitKey(mandateID), closedID)
+	require.Equal(t, "cancelled", closedStatus)
+
+	var cancelledData map[string]any
+	for _, event := range recorder.snapshot() {
+		if event.Type == "human.cancelled" {
+			cancelledData = event.Data
+		}
+	}
+	require.NotNil(t, cancelledData, "missing human.cancelled — the mandate card would hang open everywhere")
+	require.Equal(t, mandateID, cancelledData["mandate_id"])
+	require.Equal(t, mandateRequestWaitKey(mandateID), cancelledData["operation_id"])
+}
+
 func TestMatrixAskHumanWaitDoesNotSpendRunDeadline(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()

@@ -70,8 +70,8 @@ function pendingApprovals(events: ObservationEvent[]) {
 
 type RunStatus = 'completed' | 'failed' | 'running' | 'cancelled'
 
-type RunView = 'overview' | 'trace' | 'trajectory' | 'budget'
-const RUN_VIEWS: RunView[] = ['overview', 'trace', 'trajectory', 'budget']
+type RunView = 'overview' | 'trace' | 'control' | 'trajectory' | 'budget'
+const RUN_VIEWS: RunView[] = ['overview', 'trace', 'control', 'trajectory', 'budget']
 
 /** Trace window (NFR-5): the timeline renders a bounded window of the newest
  *  rows — 50 at first, extended 50 per explicit request — so a 4000-event run
@@ -2012,6 +2012,7 @@ export default function AgentRuns({ project }: { project: string }) {
                   {([
                     { key: 'overview' as RunView, label: t('runs.view_overview') ?? 'Overview', badge: selectedOps.length > 0 ? `⚠ ${selectedOps.length}` : '' },
                     { key: 'trace' as RunView, label: t('runs.trace') ?? 'Trace', badge: String(trace.visible.length) },
+                    { key: 'control' as RunView, label: t('runs.view_control') ?? 'Control', badge: '' },
                     { key: 'trajectory' as RunView, label: t('runs.trajectory') ?? 'Trajectory', badge: '' },
                     { key: 'budget' as RunView, label: t('runs.task_budget') ?? 'Budget', badge: '' },
                   ]).map((v) => (
@@ -2366,31 +2367,6 @@ export default function AgentRuns({ project }: { project: string }) {
                 })()}
 
                 {view === 'overview' && (<>
-                {/* Unified Activity UI (docs/agent-observability.md §9):
-                    наблюдаемость запуска поверх Unified Activity Events —
-                    Current Activity, прогресс, Semantic Stepper и лента;
-                    обновляется по журнал-стриму выбранного рана. */}
-                <RunActivity
-                  project={selectedProject}
-                  runId={selected}
-                  live={selectedLive}
-                  title={runTitle || selected}
-                  executor={selectedAgentLabel}
-                  duration={overviewStartedAt ? formatDuration(Math.max(0, nowTick - Date.parse(overviewStartedAt)), t) : undefined}
-                  onOpenFull={() => setView('trace')}
-                  onManage={() => {
-                    // «Перейти к управлению run» (§18.5): строка списка несёт
-                    // управляющие кнопки (остановка/перезапуск) с проверкой прав.
-                    const container = runsListRef.current
-                    const target = container?.querySelector(`[data-run-id="${CSS.escape(selected)}"]`)
-                    if (target) {
-                      target.scrollIntoView({ block: 'center', behavior: 'smooth' })
-                      target.classList.add('run-flash')
-                      window.setTimeout(() => target.classList.remove('run-flash'), 2400)
-                    }
-                  }}
-                  onStop={writer && selectedRow && selectedRow.status === 'running' ? () => void stopRun(selectedRow) : undefined}
-                />
                 {/* Empty-state onboarding: the overview tab opens by default,
                     and until the run answers it would be blank. Show the current
                     phase, progress counters and where to watch the run live. */}
@@ -2519,6 +2495,37 @@ export default function AgentRuns({ project }: { project: string }) {
                   <PlanGraph project={selectedProject} runId={selected} agents={agents} live={selectedLive} onOpenRun={setSelected} />
                 </div>
                 </>)}
+
+                {/* Execution Control (web-desktop-parity-v2 §2.2, §7):
+                    наблюдение и управление исполнением вынесены из Overview —
+                    активность/здоровье/фокус/граф/рекомендации живут здесь,
+                    история событий остаётся в Trace (лента скрыта). */}
+                {view === 'control' && (
+                <RunActivity
+                  project={selectedProject}
+                  runId={selected}
+                  live={selectedLive}
+                  title={runTitle || selected}
+                  executor={selectedAgentLabel}
+                  duration={overviewStartedAt ? formatDuration(Math.max(0, nowTick - Date.parse(overviewStartedAt)), t) : undefined}
+                  onOpenFull={() => setView('trace')}
+                  onManage={() => {
+                    // «Перейти к управлению run» (§18.5): строка списка несёт
+                    // управляющие кнопки (остановка/перезапуск) с проверкой прав.
+                    const container = runsListRef.current
+                    const target = container?.querySelector(`[data-run-id="${CSS.escape(selected)}"]`)
+                    if (target) {
+                      target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                      target.classList.add('run-flash')
+                      window.setTimeout(() => target.classList.remove('run-flash'), 2400)
+                    }
+                  }}
+                  onStop={writer && selectedRow && selectedRow.status === 'running' ? () => void stopRun(selectedRow) : undefined}
+                  // История событий остаётся в Trace (§2.2): режим «Управление»
+                  // не дублирует ленту истории.
+                  hideFeed
+                />
+                )}
 
                 {view === 'trace' && (
                 <Tile>

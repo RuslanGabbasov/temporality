@@ -1102,6 +1102,7 @@ export const en: Record<string, string> = {
     'runs.decision_note': 'Decision note',
     'runs.human_question': 'Agent asks',
     'runs.mandate_request': 'Mandate request — access approval required',
+    'runs.question_run_finished': 'Run finished — the question is closed',
     'runs.asks_human': 'asks you',
     'runs.attempt_title': 'Which attempt of the original task this run is',
     'runs.chain_hint': 'Auto-continuation — the same agent kept this task going in fresh runs',

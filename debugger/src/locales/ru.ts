@@ -1102,6 +1102,7 @@ export const ru: Record<string, string> = {
     'runs.decision_note': 'Примечание к решению',
     'runs.human_question': 'Агент спрашивает',
     'runs.mandate_request': 'Запрос полномочий — требуется согласование доступа',
+    'runs.question_run_finished': 'Ран завершён — вопрос закрыт',
     'runs.asks_human': 'спрашивает вас',
     'runs.attempt_title': 'Какая это по счёту попытка выполнения исходной задачи',
     'runs.chain_hint': 'Автопродолжение — тот же агент вёл эту задачу новыми ранами',

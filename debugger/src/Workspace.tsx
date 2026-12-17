@@ -568,7 +568,7 @@ function hintQueryForFollowUp(messages: ChatMessage[]): string {
  * re-rendering the whole conversation. Рендер карточки (текст вопроса,
  * контекст, исход) — общий @temporality/ui-core; здесь — web-кожа действий:
  * варианты ответа, свободный ввод, отмена и HumanForm для схем. */
-function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile }: {
+function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, runFinished }: {
   question: ChatQuestion
   busy: boolean
   // HITL approvals are operator-gated server-side; a lower role sees the
@@ -577,6 +577,10 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile }:
   onAnswer: (response: string, approved: boolean, values?: Record<string, unknown>) => void
   project: string
   onFile: (path: string) => void
+  // Ран уже завершён (отменён/упал/кончился лимит): ждать ответа некому —
+  // карточка сворачивается в исход «отменён» без кнопок. Страхует и старые
+  // раны без события human.cancelled в журнале: решение всё равно отвечает 409.
+  runFinished?: boolean
 }) {
   const { t, locale } = useI18n()
   const [answer, setAnswer] = useState('')
@@ -586,23 +590,26 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile }:
   // Состояния HITL — единый словарь (@temporality/ui-core lifecycle, §4.2):
   // подписи карточки совпадают с серверными состояниями и с десктопом.
   const stateLabel = (state: ChatQuestion['state']) => hitlQuestionStateLabel(state, locale)
-  if (question.state !== 'pending') {
+  const effective = question.state === 'pending' && runFinished
+    ? { ...question, state: 'cancelled' as const }
+    : question
+  if (effective.state !== 'pending') {
     // H-10 «история принятых решений»: решение/субъект/время — в строке
     // исхода решённого вопроса (данные — из серверного human_request или
     // события human.answered: actor + occurred_at).
-    const decidedAt = question.answeredAt ? shortTime(question.answeredAt) : ''
-    const resolvedMeta = question.actor || decidedAt
-      ? [question.actor, decidedAt].filter(Boolean).join(' · ')
+    const decidedAt = effective.answeredAt ? shortTime(effective.answeredAt) : ''
+    const resolvedMeta = effective.actor || decidedAt
+      ? [effective.actor, decidedAt].filter(Boolean).join(' · ')
       : undefined
     return (
       <CoreChatQuestionCard
-        question={question}
+        question={effective}
         title={null}
         stateLabel={stateLabel}
         renderText={renderText}
         resolvedMeta={resolvedMeta}
-        error={question.error ? (
-          <div style={{ fontSize: '0.7rem', color: 'var(--tm-danger)', marginTop: '0.25rem' }}>{question.error}</div>
+        error={effective.error ? (
+          <div style={{ fontSize: '0.7rem', color: 'var(--tm-danger)', marginTop: '0.25rem' }}>{effective.error}</div>
         ) : undefined}
       />
     )
@@ -3221,6 +3228,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                           question={msg.question}
                           busy={!!msg.question.busy}
                           locked={!canOperatorChat}
+                          runFinished={!!msg.status && msg.status !== 'running'}
                           project={project}
                           onFile={(path) => { void onFileLink(path) }}
                           onAnswer={(response, approved, values) => { void answerQuestion(activeConv.id, msg.runId!, msg.question!, response, approved, values) }}

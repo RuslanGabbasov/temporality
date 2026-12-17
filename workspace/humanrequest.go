@@ -431,8 +431,20 @@ func (s *Store) ExpireHumanRequests(ctx context.Context) ([]string, error) {
 	if gErr != nil {
 		return ids, gErr
 	}
-	return append(ids, ghostIds...), nil
+	ids = append(ids, ghostIds...)
+	// Мандат-карточки (run_id «mandate-request/…») первым sweep'ом не
+	// накрывались: их run_id с раном напрямую не соединяется.
+	mandateIds, mErr := s.cancelMandateCardsOfTerminalRuns(ctx)
+	if mErr != nil {
+		return ids, mErr
+	}
+	return append(ids, mandateIds...), nil
 }
+
+// terminalRunStatusesSQL — словарь терминальных статусов workspace_run (§4.2,
+// единый с desktopHitlRunTerminal): вопрос рана с таким статусом не может
+// быть отвечен — workflow, который бы его закрыл, уже завершён.
+const terminalRunStatusesSQL = `'completed','succeeded','failed','cancelled','turn_limit','time_limit','token_limit','budget_limit'`
 
 // cancelAsksOfTerminalRuns closes open asks whose workspace_run row reached
 // a terminal status. Returns the closed request ids.
@@ -443,7 +455,52 @@ func (s *Store) cancelAsksOfTerminalRuns(ctx context.Context) ([]string, error) 
 			 FROM workspace_run r
 			 WHERE h.run_id = r.run_id
 			   AND h.status IN ('pending','delivered')
-			   AND r.status IN ('completed','failed','cancelled')
+			   AND r.status IN (`+terminalRunStatusesSQL+`)
+			 RETURNING h.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) > 0 {
+		s.supersedeDeliveries(ctx, ids...)
+	}
+	return ids, nil
+}
+
+// cancelMandateCardsOfTerminalRuns — мандат-карточки запроса полномочий
+// (execution.mandate.request): run_id у них «mandate-request/«id»» и с раном
+// напрямую не соединяется, поэтому предыдущий sweep их не видел — карточка
+// висела открытой вечно, хотя её ран уже завершён. Закрываем карточку и
+// отказываем сам запрошенный мандат (requested/reviewing → denied, §6.3 —
+// выдать его больше некому и нечем: workflow решения мёртв). Активные
+// (выданные) мандаты не трогаем — они живут своей жизнью и истекают сами.
+func (s *Store) cancelMandateCardsOfTerminalRuns(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx,
+		`WITH denied AS (
+			UPDATE desktop_mandate m
+				SET status = 'denied', revoked_at = now()
+				FROM workspace_run r
+				WHERE m.run_id = r.run_id
+				  AND m.status IN ('requested','reviewing')
+				  AND r.status IN (`+terminalRunStatusesSQL+`)
+				RETURNING m.id
+		)
+		UPDATE human_request h
+			 SET status = 'cancelled', answered_by = 'system-sweep', answered_at = now()
+			 FROM denied d
+			 WHERE h.run_id = 'mandate-request/' || d.id
+			   AND h.status IN ('pending','delivered')
 			 RETURNING h.id`)
 	if err != nil {
 		return nil, err

@@ -2859,6 +2859,20 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					}
 				}
 				if waitErr != nil {
+					// Отмена рана приходит новым экземпляром *CanceledError («Await…
+					// context canceled»), не сентинелом — сравниваем по типу.
+					if temporal.IsCanceledError(waitErr) {
+						// Ран отменили в ожидании ответа: решать вопрос больше
+						// некому — строка закрывается и журналируется
+						// human.cancelled (disconnected-контекст, как run.cancelled
+						// ниже), иначе плитка веба и «Waiting for Me» десктопа
+						// вечно выглядят открытыми, хотя решение отвечает 409.
+						cancelCtx, cancelCtxCancel := workflow.NewDisconnectedContext(ctx)
+						defer cancelCtxCancel()
+						cancelCtx = workflow.WithActivityOptions(cancelCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 5}})
+						_ = workflow.ExecuteActivity(cancelCtx, ActivityCloseHumanRequest, CloseHumanRequestInput{OperationID: operationID, Status: "cancelled", ActorID: "system:run-cancelled"}).Get(cancelCtx, nil)
+						_ = emit(cancelCtx, state, "human.cancelled", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "actor": "system:run-cancelled", "reason": "run cancelled while waiting for an answer"})
+					}
 					return result, waitErr
 				}
 				// The run resumed (or the wait ended): close the entity row so the
@@ -2978,6 +2992,20 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					}
 					approved, answer, timedOut, waitErr := awaitApproval(ctx, waitKey, wait)
 					if waitErr != nil {
+						// Отмена рана приходит новым экземпляром *CanceledError
+						// («Await… context canceled»), не сентинелом — по типу.
+						if temporal.IsCanceledError(waitErr) {
+							// Ран отменили в ожидании решения по мандату: карточка
+							// закрывается (отменённой) и журналируется human.cancelled
+							// по ключу карточки — тем же контуром, что и ask_human.
+							// Сам мандат остаётся «requested» (fail-closed, §2.1):
+							// переходы — зона decision-контура и ленивого sweep'а.
+							cancelCtx, cancelCtxCancel := workflow.NewDisconnectedContext(ctx)
+							defer cancelCtxCancel()
+							cancelCtx = workflow.WithActivityOptions(cancelCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 5}})
+							_ = workflow.ExecuteActivity(cancelCtx, ActivityCloseHumanRequest, CloseHumanRequestInput{OperationID: waitKey, Status: "cancelled", ActorID: "system:run-cancelled"}).Get(cancelCtx, nil)
+							_ = emit(cancelCtx, state, "human.cancelled", map[string]any{"operation_id": waitKey, "arguments_hash": argumentsHash, "actor": "system:run-cancelled", "reason": "run cancelled while waiting for the mandate decision", "mandate_id": mandateID})
+						}
 						return result, waitErr
 					}
 					closeCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 15 * time.Second, ScheduleToCloseTimeout: 20 * time.Second, RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, MaximumAttempts: 2}})

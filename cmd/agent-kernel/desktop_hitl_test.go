@@ -6,6 +6,7 @@ package main
 // запросов (docs/web-desktop-parity.md §4.4 H-07..H-10).
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -463,6 +464,33 @@ func TestDesktopHitlDecisionValidationAndAccess(t *testing.T) {
 }
 
 var errTestTemporalDown = &desktopAPIError{Code: "temporal_unavailable", Message: "temporal rpc timeout"}
+
+// desktopSweepStore — обёртка над фейковым store с опциональной sweep-поверхностью
+// (в продакшене её реализует *workspace.Store, фейки — нет).
+type desktopSweepStore struct {
+	*desktopTestStore
+	sweeps int
+}
+
+func (s *desktopSweepStore) ExpireHumanRequests(context.Context) ([]string, error) {
+	s.sweeps++
+	return nil, nil
+}
+
+// Список «Waiting for Me» лениво закрывает вопросы уже завершившихся ранов —
+// тот же sweep, что и GET /v1/workspace/human-requests (§33): иначе вопросы
+// отменённых ранов вечно висят открытыми, хотя решение отвечает 409.
+func TestDesktopHitlListRunsLazySweep(t *testing.T) {
+	store := newDesktopTestStore()
+	desktopSeedHitl(t, store)
+	wrapped := &desktopSweepStore{desktopTestStore: store}
+	server := newDesktopTestServer(t, store, "")
+	server.api.store = wrapped
+
+	status, _ := desktopGet(t, server, "alicetoken", "/v1/desktop/hitl")
+	require.Equal(t, 200, status)
+	require.Equal(t, 1, wrapped.sweeps, "the hitl list sweeps terminal-run asks on read")
+}
 
 func TestDesktopHitlResponseJSONNotesMandateModel(t *testing.T) {
 	response := desktopHitlResponseJSON(desktopHitlDecision{Decision: "grant_scoped_permission", Comment: "разрешаю деплой"})

@@ -442,6 +442,18 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 
 // collectHitlRequests — открытые запросы пользователя для Waiting for Me.
 func (d *desktopAPI) collectHitlRequests(ctx context.Context, userID string) ([]desktopHitlRequestCtx, error) {
+	// Ленивый sweep (§33) — тот же контур, что и GET /v1/workspace/human-requests:
+	// открытые вопросы ранов, которые уже завершились (kernel пал, workflow
+	// потерян), закрываются при чтении списка — иначе «Waiting for Me» вечно
+	// показывает вопросы, на которые некому отвечать (решение отвечает 409).
+	// Поверхность опциональна: фейковые store тестов sweep не реализуют.
+	if sweeper, ok := d.store.(interface {
+		ExpireHumanRequests(context.Context) ([]string, error)
+	}); ok {
+		if _, err := sweeper.ExpireHumanRequests(ctx); err != nil && d.log != nil {
+			d.log.Warn("sweep human requests (desktop hitl list)", "error", err)
+		}
+	}
 	rows, err := d.store.ListHumanRequests(ctx, "", "", userID, true)
 	if err != nil {
 		return nil, err
