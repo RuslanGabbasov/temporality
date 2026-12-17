@@ -813,13 +813,20 @@ func (f *executionControlToolCancel) call(ctx context.Context, requestID, actorI
 
 func newExecutionControlEnv(t *testing.T) *executionControlEnv {
 	t.Helper()
+	return newExecutionControlEnvWithTokens(t, executionControlTestTokens)
+}
+
+// newExecutionControlEnvWithTokens — тот же контур с произвольным набором
+// токенов (тесты гранулярных permissions, §5).
+func newExecutionControlEnvWithTokens(t *testing.T, tokens string) *executionControlEnv {
+	t.Helper()
 	store := newExecutionControlFakeStore()
 	sessions := newExecutionControlFakeSessions()
 	signal := &executionControlFakeSignal{}
 	outbox := &desktopTestOutbox{}
 	cancel := &executionControlCancelCapture{}
 	toolCancel := &executionControlToolCancel{store: store}
-	gate, err := controlplane.NewGate(executionControlTestTokens)
+	gate, err := controlplane.NewGate(tokens)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
 	RegisterExecutionControlRoutes(mux, ExecutionControlDeps{
@@ -1708,4 +1715,82 @@ func TestExecutionControlOperationCard(t *testing.T) {
 	require.Contains(t, raw, "another user")
 	status, _ = desktopGet(t, env.server, "alicetoken", "/v1/desktop/operations/op-none")
 	require.Equal(t, http.StatusNotFound, status)
+}
+
+// ---------------------------------------------------------------------------
+// §5.1–5.5 Гранулярные permissions: просмотр vs управление, право по типу
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlGranularPermissions(t *testing.T) {
+	// Права выдаются явно поверх роли reader (§5.2): отправка инструкций без
+	// права паузы, пауза без права остановки, экстренная остановка отдельно.
+	tokens := strings.Join([]string{
+		"aliceinst:alice:reader:*:Send Instruction",
+		"alicepause:alice:reader:*:Pause Run",
+		"aliceestop:alice:reader:*:Emergency Stop Target",
+		"readertoken:reader:reader:*",
+	}, "\n")
+	env := newExecutionControlEnvWithTokens(t, tokens)
+	env.seedRun1()
+	env.store.addTarget(workspace.ExecutionTarget{
+		ID: "target-1", OwnerID: "alice", Name: "Машина", Enabled: true,
+	})
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "op-1", UserID: "alice", RunID: "run-1", ToolID: "shell",
+		Status: desktopExecStatusRunning,
+	})
+
+	// Send Instruction: инструкция создаётся.
+	status, body := executionControlPost(t, env, "aliceinst", "/v1/desktop/interventions",
+		`{"type":"instruction","scope":{"type":"run","run_id":"run-1"},"content":"уточни план"}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, workspace.InterventionTypeInstruction, body.Intervention.Type)
+	instructionID := body.Intervention.ID
+
+	// ...а пауза/остановка тому же пользователю запрещены (§5.5: прямой
+	// HTTP-запрос с недостаточными правами отклоняется).
+	status, raw := desktopPost(t, env.server, "aliceinst", "/v1/desktop/runs/run-1/pause", `{"reason":"wait"}`)
+	require.Equal(t, http.StatusForbidden, status, raw)
+	require.Contains(t, raw, "Pause Run")
+	status, _ = desktopPost(t, env.server, "aliceinst", "/v1/desktop/interventions",
+		`{"type":"pause_run","scope":{"type":"run","run_id":"run-1"}}`)
+	require.Equal(t, http.StatusForbidden, status, "право проверяется по типу вмешательства")
+	status, _ = desktopPost(t, env.server, "aliceinst", "/v1/desktop/operations/op-1/stop", `{"reason":"x"}`)
+	require.Equal(t, http.StatusForbidden, status, "Stop Operation — отдельное право")
+
+	// Pause Run: пауза разрешена, Stop Run — нет.
+	status, body = executionControlPost(t, env, "alicepause", "/v1/desktop/runs/run-1/pause", `{"reason":"wait"}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, workspace.InterventionTypePauseRun, body.Intervention.Type)
+	status, raw = desktopPost(t, env.server, "alicepause", "/v1/desktop/runs/run-1/stop", `{"reason":"enough","confirm":true}`)
+	require.Equal(t, http.StatusForbidden, status, raw)
+	require.Contains(t, raw, "Stop Run")
+
+	// Emergency Stop Target — только с отдельным правом.
+	status, _ = desktopPost(t, env.server, "alicepause", "/v1/desktop/targets/target-1/emergency-stop",
+		`{"reason":"x","confirm":true}`)
+	require.Equal(t, http.StatusForbidden, status)
+	status, body = executionControlPost(t, env, "aliceestop", "/v1/desktop/targets/target-1/emergency-stop",
+		`{"reason":"x","confirm":true}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, workspace.InterventionTypeEmergencyStopTarget, body.Intervention.Type)
+	estopID := body.Intervention.ID
+
+	// Отмена вмешательства требует права его типа: инструкцию не отменит
+	// обладатель Pause Run.
+	status, _ = desktopPost(t, env.server, "alicepause", "/v1/desktop/interventions/"+instructionID+"/cancel", `{"reason":"передумал"}`)
+	require.Equal(t, http.StatusForbidden, status, "отмена инструкции — право Send Instruction")
+	status, body = executionControlPost(t, env, "aliceinst", "/v1/desktop/interventions/"+instructionID+"/cancel", `{"reason":"передумал"}`)
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, workspace.InterventionStatusCancelled, body.Intervention.Status)
+	// Экстренную остановку не отменит обладатель Send Instruction.
+	status, _ = desktopPost(t, env.server, "aliceinst", "/v1/desktop/interventions/"+estopID+"/cancel", `{"reason":"передумал"}`)
+	require.Equal(t, http.StatusForbidden, status, "отмена emergency_stop — право Emergency Stop Target")
+
+	// Просмотр: View Run/View Target входят во все роли — список вмешательств
+	// и сессии доступны reader'у без управленческих прав (просмотр ≠ управление).
+	status, raw = desktopGet(t, env.server, "readertoken", "/v1/desktop/interventions")
+	require.Equal(t, http.StatusOK, status, raw)
+	status, raw = desktopGet(t, env.server, "readertoken", "/v1/desktop/sessions")
+	require.Equal(t, http.StatusOK, status, raw)
 }

@@ -53,10 +53,33 @@ var desktopMandateScopeKinds = map[string]bool{
 	"tool_request": true, "human_request": true,
 }
 
+// desktopMandateLimited — мандат ограниченной области доступа (§5.3): узкая
+// область действия или явные ограничения/бюджеты в лимитах — детали такого
+// мандата относятся к чувствительным сведениям и читаются под аудитом.
+func desktopMandateLimited(m workspace.Mandate) bool {
+	if m.ScopeKind != "" || m.ScopeID != "" {
+		return true
+	}
+	for key := range m.Limits {
+		if key == "implicit" {
+			continue
+		}
+		if strings.HasPrefix(key, "max_") {
+			return true
+		}
+		switch key {
+		case "allowed_paths", "denied_paths", "operations", "network_access",
+			"allowed_hosts", "allowed_ports", "denied_hosts", "human_required":
+			return true
+		}
+	}
+	return false
+}
+
 func (d *desktopAPI) registerDesktopMandateRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
-	// Выдача мандата — акт полномочий: оператор и выше.
+	// Выдача мандата — акт полномочий (§5.1 Manage Mandate).
 	mux.HandleFunc("POST /v1/desktop/mandates", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermManageMandate) {
 			return
 		}
 		userID, ok := d.user(req)
@@ -110,7 +133,7 @@ func (d *desktopAPI) registerDesktopMandateRoutes(mux *http.ServeMux, gate *cont
 
 	// Действительные мандаты пользователя: без отозванных и истёкших.
 	mux.HandleFunc("GET /v1/desktop/mandates", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewMandates) {
 			return
 		}
 		userID, ok := d.user(req)
@@ -136,7 +159,7 @@ func (d *desktopAPI) registerDesktopMandateRoutes(mux *http.ServeMux, gate *cont
 	})
 
 	mux.HandleFunc("GET /v1/desktop/mandates/{id}", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewMandates) {
 			return
 		}
 		userID, ok := d.user(req)
@@ -153,12 +176,20 @@ func (d *desktopAPI) registerDesktopMandateRoutes(mux *http.ServeMux, gate *cont
 		if !ok {
 			return
 		}
+		// §5.3: детали ограниченного мандата — чувствительные сведения;
+		// фактическое чтение фиксируется аудитом (открытие содержимого).
+		if desktopMandateLimited(mandate) {
+			auditSensitiveView(req.Context(), d.store, req, workspace.AuditMandateDetailsViewed, workspace.SensitiveViewAccess{
+				DataType: "mandate_details", EntityKind: "mandate", EntityID: mandate.ID,
+				RunID: mandate.RunID, TargetID: mandate.TargetID,
+			}, sensitiveFingerprint(fmt.Sprint(mandate.Limits), mandate.ScopeKind, mandate.ScopeID, mandate.Status))
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"mandate": desktopMandateFrom(mandate)})
 	})
 
 	// Сужение: новые лимиты обязаны быть подмножеством текущих.
 	mux.HandleFunc("POST /v1/desktop/mandates/{id}/narrow", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermManageMandate) {
 			return
 		}
 		userID, ok := d.user(req)
@@ -202,7 +233,7 @@ func (d *desktopAPI) registerDesktopMandateRoutes(mux *http.ServeMux, gate *cont
 
 	// Отзыв идемпотентен; событие mandate.changed — только на реальном переходе.
 	mux.HandleFunc("POST /v1/desktop/mandates/{id}/revoke", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermManageMandate) {
 			return
 		}
 		userID, ok := d.user(req)

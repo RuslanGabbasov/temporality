@@ -337,8 +337,11 @@ func TestMandateLifecycleEventMapping(t *testing.T) {
 
 func newExecEventsAPI(t *testing.T) (*desktopTestServer, *execEventsTestStore) {
 	t.Helper()
-	gate, err := controlplane.NewGate("readertoken:reader:reader:*\nalicetoken:alice:operator:*")
+	// sensitivetoken — оператор с явным grant «View Sensitive Output» (§5.2):
+	// только он получает сырые payload событий.
+	gate, err := controlplane.NewGate("readertoken:reader:reader:*\nalicetoken:alice:operator:*\nsensitivetoken:alice:operator:*:View Sensitive Output")
 	require.NoError(t, err)
+	resetSensitiveAuditDedupe()
 	store := &execEventsTestStore{desktopTestStore: newDesktopTestStore()}
 	outbox := &desktopTestOutbox{}
 	d := &desktopAPI{
@@ -493,4 +496,51 @@ func jsonField(t *testing.T, body, field string) string {
 		end++
 	}
 	return body[start:end]
+}
+
+// ---------------------------------------------------------------------------
+// §5.3–5.5: payload событий — чувствительное содержимое
+// ---------------------------------------------------------------------------
+
+func TestExecutionEventsPayloadRequiresSensitivePermission(t *testing.T) {
+	server, store := execEventsAPIFixture(t)
+	base := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+	op := execstream.OperationContext{
+		OperationID: "op-secret", Name: "shell.exec", RunID: "run-3",
+		Actor: execstream.Actor{Type: "agent", ID: "agent-1"},
+	}
+	ev := execstream.OperationCompleted(base, op, map[string]any{
+		"output": "token ghp_abcdefghijklmnopqrstuvwxyz123456",
+	})
+	observed, err := ev.ToObservation(base)
+	require.NoError(t, err)
+	store.addEvent(observed)
+
+	// Без View Sensitive Output: наличие и факт события видны (View
+	// Operations), payload — нет (§5.4).
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/execution-events?run_id=run-3")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Contains(t, body, `"event_type":"operation.completed"`)
+	require.NotContains(t, body, "ghp_")
+	require.NotContains(t, body, `"payload"`, "чувствительный payload опускается, метаданные остаются")
+	require.Empty(t, execEventsAuditActions(store), "без отданного содержимого аудит чтения не пишется")
+
+	// С явным grant payload отдаётся маскированным (§5.4), чтение — под
+	// аудитом (§5.3).
+	status, body = desktopGet(t, server, "sensitivetoken", "/v1/desktop/execution-events?run_id=run-3")
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, body, `"payload"`)
+	require.NotContains(t, body, "ghp_abcdefghijklmnopqrstuvwxyz123456", "секреты маскируются до передачи клиенту")
+	require.Contains(t, body, "redacted:github_token", "< и > экранируются JSON-кодировщиком")
+	require.Equal(t, []string{"alice/sensitive_output.viewed/execution_events/run-3"}, execEventsAuditActions(store))
+}
+
+func execEventsAuditActions(store *execEventsTestStore) []string {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	out := []string{}
+	for _, audit := range store.audits {
+		out = append(out, audit.actor+"/"+audit.action+"/"+audit.entityKind+"/"+audit.entityID)
+	}
+	return out
 }

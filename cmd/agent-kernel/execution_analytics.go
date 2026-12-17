@@ -106,10 +106,11 @@ func RegisterExecutionAnalyticsRoutes(mux *http.ServeMux, deps ExecutionAnalytic
 	svc := newExecAnalyticsService(deps)
 	gate := deps.Gate
 
-	// load — общий вход маршрутов: RBAC, идентичность, владение раном и вся
-	// цепочка его событий (с потолком и честной пометкой усечения).
+	// load — общий вход маршрутов: RBAC (просмотр операций §5.1), идентичность,
+	// владение раном и вся цепочка его событий (с потолком и честной пометкой
+	// усечения).
 	load := func(w http.ResponseWriter, req *http.Request) (string, []execstream.ExecutionEvent, bool, bool) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
 			return "", nil, false, false
 		}
 		if requestUserID(req) == "" {
@@ -165,6 +166,14 @@ func RegisterExecutionAnalyticsRoutes(mux *http.ServeMux, deps ExecutionAnalytic
 		report.GeneratedAt = svc.now().Format(time.RFC3339Nano)
 		report.Truncated = truncated
 		report.Observability.Truncated = truncated
+		// §5.4: вывод операций в фактических действиях — чувствительное
+		// содержимое; без View Sensitive Output остаются метаданные.
+		sensitive := requestHasPermission(req, gate, PermViewSensitiveOutput)
+		report.ActualActions = execAnalyticsSanitizeSummaries(report.ActualActions, sensitive)
+		report.UnfinishedOperations = execAnalyticsSanitizeSummaries(report.UnfinishedOperations, sensitive)
+		if sensitive {
+			execAnalyticsAuditOutput(req.Context(), req, deps, runID, append(append([]execstream.OperationSummary{}, report.ActualActions...), report.UnfinishedOperations...))
+		}
 		writeJSON(w, http.StatusOK, report)
 	})
 
@@ -237,8 +246,60 @@ func RegisterExecutionAnalyticsRoutes(mux *http.ServeMux, deps ExecutionAnalytic
 		report.RunID = runID
 		report.GeneratedAt = svc.now().Format(time.RFC3339Nano)
 		report.Truncated = truncated
+		// §5.4: output операции — чувствительный вывод (§5.1 View Sensitive
+		// Output); статус/результат/таймлайн остаются видны с View Operations.
+		sensitive := requestHasPermission(req, gate, PermViewSensitiveOutput)
+		report.Operations = execAnalyticsSanitizeSummaries(report.Operations, sensitive)
+		if sensitive {
+			execAnalyticsAuditOutput(req.Context(), req, deps, runID, report.Operations)
+		}
 		writeJSON(w, http.StatusOK, report)
 	})
+}
+
+// execAnalyticsSanitizeSummaries — вывод операций по правилам §5.4: без
+// View Sensitive Output поле output опускается, с ним — маскируется до
+// передачи клиенту (§5.4). Ошибочные тексты маскируются всегда.
+func execAnalyticsSanitizeSummaries(items []execstream.OperationSummary, includeOutput bool) []execstream.OperationSummary {
+	out := make([]execstream.OperationSummary, len(items))
+	for i, item := range items {
+		item.Error = redactSensitiveText(item.Error)
+		item.Output = redactSensitiveText(item.Output)
+		if !includeOutput {
+			item.Output = ""
+		}
+		out[i] = item
+	}
+	return out
+}
+
+// execAnalyticsAuditOutput — аудит фактического чтения вывода операций (§5.3):
+// операция_output.viewed один раз на отданное содержимое (дедуп UI-кадров).
+func execAnalyticsAuditOutput(ctx context.Context, req *http.Request, deps ExecutionAnalyticsDeps, runID string, items []execstream.OperationSummary) {
+	parts := []string{}
+	for _, item := range items {
+		if item.Output != "" {
+			parts = append(parts, item.OperationID, item.Output)
+		}
+	}
+	if len(parts) == 0 {
+		return
+	}
+	auditSensitiveView(ctx, execAnalyticsAuditor(deps), req, workspace.AuditOperationOutputViewed, workspace.SensitiveViewAccess{
+		DataType: "operation_output", EntityKind: "run", EntityID: runID, RunID: runID,
+	}, sensitiveFingerprint(parts...))
+}
+
+// execAnalyticsAuditor — носитель аудита: журнал событий в проде —
+// *workspace.Store с RecordAccessAudit; в тестах может отсутствовать.
+func execAnalyticsAuditor(deps ExecutionAnalyticsDeps) any {
+	if auditor, ok := any(deps.Events).(accessAuditor); ok {
+		return auditor
+	}
+	if auditor, ok := any(deps.Users).(accessAuditor); ok {
+		return auditor
+	}
+	return nil
 }
 
 // loadRunEvents — цепочка событий рана и владельческая проверка (как у

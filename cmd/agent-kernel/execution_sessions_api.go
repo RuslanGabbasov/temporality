@@ -356,7 +356,7 @@ func executionSessionMatches(info ExecutionSessionInfo, filter executionSessionF
 // RegisterExecutionControlRoutes.
 func (s *executionControlService) registerSessionRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
 	mux.HandleFunc("GET /v1/desktop/sessions", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewTarget) {
 			return
 		}
 		actor, ok := s.actor(req)
@@ -381,7 +381,7 @@ func (s *executionControlService) registerSessionRoutes(mux *http.ServeMux, gate
 	})
 
 	mux.HandleFunc("GET /v1/desktop/sessions/{id}", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewTarget) {
 			return
 		}
 		actor, ok := s.actor(req)

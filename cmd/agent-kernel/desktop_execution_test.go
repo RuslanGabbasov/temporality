@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/temporality-project/temporality/workspace"
 )
 
 // desktopExecTestReq собирает тело POST /v1/desktop/tool-requests с корректным
@@ -232,6 +233,7 @@ func TestDesktopExecCanonicalNumberClassification(t *testing.T) {
 }
 
 func TestDesktopToolRequestLifecycle(t *testing.T) {
+	resetSensitiveAuditDedupe()
 	server, _, store, sink := newDesktopExecTestServer(t)
 	defer server.Close()
 	desktopExecRegisterNode(t, server, "node-1")
@@ -286,6 +288,8 @@ func TestDesktopToolRequestLifecycle(t *testing.T) {
 	require.Contains(t, sink.types(), "tool.completed")
 	require.Contains(t, store.actions(), "tool_request.result")
 
+	// operatortoken несёт явный grant «View Sensitive Output» (§5.1/§5.2) —
+	// вывод результатов отдаётся, и факт чтения фиксируется аудитом (§5.3).
 	status, resp = desktopExecGet(t, server, "operatortoken", "/v1/desktop/tool-requests?node_id=node-1")
 	require.Equal(t, 200, status)
 	require.NoError(t, json.Unmarshal([]byte(resp), &queue))
@@ -295,6 +299,21 @@ func TestDesktopToolRequestLifecycle(t *testing.T) {
 	require.NotNil(t, queue.ToolRequests[0].Result)
 	require.Equal(t, "hi\n", queue.ToolRequests[0].Result.Output)
 	require.Len(t, queue.ToolRequests[0].Result.Redactions, 1)
+	require.Contains(t, store.actions(), workspace.AuditOperationOutputViewed)
+
+	// §5.5: тот же пользователь БЕЗ View Sensitive Output (тот же subject,
+	// роль operator, но без явного grant) получает метаданные без stdout/stderr.
+	var plain struct {
+		ToolRequests []desktopToolRequestView `json:"tool_requests"`
+	}
+	status, resp = desktopExecGet(t, server, "operatortokenplain", "/v1/desktop/tool-requests?node_id=node-1")
+	require.Equal(t, 200, status)
+	require.NoError(t, json.Unmarshal([]byte(resp), &plain))
+	require.Len(t, plain.ToolRequests, 1)
+	require.NotNil(t, plain.ToolRequests[0].Result)
+	require.Empty(t, plain.ToolRequests[0].Result.Output, "без View Sensitive Output вывод не отдаётся")
+	require.Equal(t, "completed", plain.ToolRequests[0].Result.Status, "метаданные результата остаются видны")
+	require.Len(t, plain.ToolRequests[0].Result.Redactions, 1)
 
 	// Терминальное состояние финально: повторный результат/отмена/вывод — 409.
 	status, resp = desktopExecPost(t, server, "operatortoken", "/v1/desktop/tool-requests/req-1/result", `{"status":"failed"}`)

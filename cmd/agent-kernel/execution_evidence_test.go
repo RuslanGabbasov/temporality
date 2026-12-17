@@ -122,6 +122,22 @@ type execEvidenceStoreFake struct {
 	alerts        []workspace.Alert
 	humans        []workspace.HumanRequest
 	artifacts     []workspace.Artifact
+	mu            sync.Mutex
+	audits        []string
+}
+
+// RecordAccessAudit — захват аудита чтения пакета (§5.3).
+func (f *execEvidenceStoreFake) RecordAccessAudit(_ context.Context, actor, action, entityKind, entityID string, _ map[string]any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.audits = append(f.audits, actor+"/"+action+"/"+entityKind+"/"+entityID)
+	return nil
+}
+
+func (f *execEvidenceStoreFake) auditActions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.audits...)
 }
 
 func (f *execEvidenceStoreFake) GetMandate(_ context.Context, id string) (workspace.Mandate, error) {
@@ -239,12 +255,14 @@ type execEvidenceTestServer struct {
 }
 
 // execEvidenceFixture — сервер с маршрутами пакета. Токены: alicetoken
-// (alice/operator/все проекты) и readertoken (reader/reader/все проекты) —
-// оба резолвятся в user-1; projtoken (proj/reader/proj1) — чужой проект.
+// (alice/operator/все проекты, явный grant «View Sensitive Output» — §5.2) и
+// readertoken (reader/reader/все проекты, без grant — вывод опущен); оба
+// резолвятся в user-1; projtoken (proj/reader/proj1) — чужой проект.
 func execEvidenceFixture(t *testing.T) *execEvidenceTestServer {
 	t.Helper()
-	gate, err := controlplane.NewGate("alicetoken:alice:operator:*\nprojtoken:proj:reader:proj1\nreadertoken:reader:reader:*")
+	gate, err := controlplane.NewGate("alicetoken:alice:operator:*:View Sensitive Output\nprojtoken:proj:reader:proj1\nreadertoken:reader:reader:*")
 	require.NoError(t, err)
+	resetSensitiveAuditDedupe()
 	journal := &execEvidenceJournalFake{}
 	store := &execEvidenceStoreFake{
 		mandates: map[string]workspace.Mandate{},
@@ -750,6 +768,92 @@ func TestExecEvidenceFormatValidation(t *testing.T) {
 	_, explicit, _ := execEvidenceGet(t, server, "alicetoken",
 		"/v1/desktop/runs/run-1/evidence-package?format=json")
 	require.Equal(t, plain, explicit)
+}
+
+// ---------------------------------------------------------------------------
+// §5.3–5.5: чувствительные секции, аудит чтения, экспорт без обхода
+// ---------------------------------------------------------------------------
+
+func TestExecEvidenceSensitiveSectionsGatedAndAudited(t *testing.T) {
+	server := execEvidenceFixture(t)
+	execEvidenceSeedFull(t, server)
+
+	// readertoken (без View Sensitive Output): вывод операций опущен,
+	// метаданные, мандаты и изменения видны (эти права входят в роли).
+	status, body, _ := execEvidenceGet(t, server, "readertoken", "/v1/desktop/runs/run-1/evidence-package")
+	require.Equal(t, http.StatusOK, status)
+	plain := execEvidencePackageOf(t, body)
+	require.NotEmpty(t, plain.Sections.Operations)
+	for _, op := range plain.Sections.Operations {
+		require.Empty(t, op.Output, "без View Sensitive Output вывод опускается (§5.4/§5.5)")
+	}
+	require.NotEmpty(t, plain.Sections.BuildTest)
+	require.Empty(t, plain.Sections.BuildTest[0].OutputTail)
+	require.Len(t, plain.Sections.FileChanges, 1, "View Changes входит в роли reader")
+
+	// Аудит (§5.3): пакет и дифф прочитаны, вывод — нет (не отдавался).
+	actions := strings.Join(server.store.auditActions(), "\n")
+	require.Contains(t, actions, "reader/execution_evidence.viewed/run/run-1")
+	require.Contains(t, actions, "reader/file_diff.viewed/run/run-1")
+	require.Contains(t, actions, "reader/mandate_details.viewed/mandate/mandate-1", "детали ограниченного мандата — под аудитом")
+	require.NotContains(t, actions, workspace.AuditOperationOutputViewed, "вывод не читался — аудита вывода нет")
+
+	// Экспорт (markdown) — тот же фильтр: обходной путь не отдаёт чувствительное.
+	status, markdown, _ := execEvidenceGet(t, server, "readertoken", "/v1/desktop/runs/run-1/evidence-package?format=markdown")
+	require.Equal(t, http.StatusOK, status)
+	require.NotContains(t, markdown, "PASS", "экспорт не обходит View Sensitive Output (§5.5)")
+	require.Contains(t, markdown, "notes.md", "diff-секции экспортируются с View Changes")
+
+	// С явным grant вывод отдаётся и фиксируется аудитом (полный контур — в
+	// TestExecEvidencePackageFullSections).
+	resetSensitiveAuditDedupe()
+	status, body, _ = execEvidenceGet(t, server, "alicetoken", "/v1/desktop/runs/run-1/evidence-package")
+	require.Equal(t, http.StatusOK, status)
+	granted := execEvidencePackageOf(t, body)
+	require.NotEmpty(t, granted.Sections.BuildTest[0].OutputTail)
+	actions = strings.Join(server.store.auditActions(), "\n")
+	require.Contains(t, actions, "alice/"+workspace.AuditOperationOutputViewed+"/run/run-1")
+}
+
+func TestExecEvidenceSectionPermissionFilter(t *testing.T) {
+	// §5.5: пользователь без View Changes не получает diff; без View Mandates —
+	// детали мандатов. Встроенные роли несут оба права, поэтому фильтр проверяется
+	// на составной роли (§5.1 «составление ролей из permissions»).
+	pkg := execEvidencePackage{
+		Sections: execEvidenceSections{
+			Mandates:    []execEvidenceMandate{{MandateID: "m-1", ScopeKind: "run", Constraints: map[string]any{"allowed_paths": []string{"/tmp"}}}},
+			FileChanges: []execEvidenceFileChange{{Path: "a.txt", Op: "write"}},
+			Git:         execEvidenceGit{DiffSummary: "-secret +line"},
+			Operations:  []execstream.OperationSummary{{OperationID: "op-1", Output: "ok", Error: "boom"}},
+			BuildTest:   []execEvidenceBuildTest{{OperationID: "op-2", OutputTail: "PASS"}},
+		},
+	}
+
+	full := execEvidenceApplyPermissions(pkg, execEvidencePermissions{Mandates: true, Changes: true, Sensitive: true})
+	require.Len(t, full.Sections.Mandates, 1)
+	require.Len(t, full.Sections.FileChanges, 1)
+	require.Equal(t, "-secret +line", full.Sections.Git.DiffSummary)
+	require.Equal(t, "ok", full.Sections.Operations[0].Output)
+
+	filtered := execEvidenceApplyPermissions(pkg, execEvidencePermissions{})
+	require.Empty(t, filtered.Sections.Mandates)
+	require.Empty(t, filtered.Sections.FileChanges)
+	require.Empty(t, filtered.Sections.Git.DiffSummary)
+	require.Empty(t, filtered.Sections.Operations[0].Output)
+	require.Empty(t, filtered.Sections.BuildTest[0].OutputTail)
+	require.Equal(t, "boom", filtered.Sections.Operations[0].Error, "причина ошибки — метаданные")
+
+	// Маскирование секретов до передачи клиенту (§5.4).
+	leaky := execEvidencePackage{
+		Sections: execEvidenceSections{
+			Git:        execEvidenceGit{DiffSummary: "key ghp_abcdefghijklmnopqrstuvwxyz123456"},
+			Operations: []execstream.OperationSummary{{OperationID: "op-3", Output: "token ghp_abcdefghijklmnopqrstuvwxyz123456"}},
+		},
+	}
+	masked := execEvidenceApplyPermissions(leaky, execEvidencePermissions{Changes: true, Sensitive: true})
+	require.NotContains(t, masked.Sections.Git.DiffSummary, "ghp_")
+	require.NotContains(t, masked.Sections.Operations[0].Output, "ghp_")
+	require.Contains(t, masked.Sections.Operations[0].Output, "<redacted:github_token>")
 }
 
 // ---------------------------------------------------------------------------

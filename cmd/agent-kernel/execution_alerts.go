@@ -913,13 +913,15 @@ const (
 	execAlertChainTunnel  = 4
 )
 
-type execAlertChainStage struct {
-	at      time.Time
-	eventID string
-}
-
 type execAlertChain struct {
-	stages map[int]execAlertChainStage
+	// since — момент первой стадии (конфигурация): вся цепочка обязана
+	// уложиться в окно корреляции (§12.5, порог без спама).
+	since time.Time
+	// stage — последняя достигнутая стадия; продвижение строго по порядку
+	// конфиг → секрет → сеть → туннель.
+	stage int
+	// events — подтверждающие события по стадиям (для EvidenceRefs).
+	events map[int]string
 }
 
 // StartExecutionAlertEngine запускает Alert Engine и Watch Service (§12.1,
@@ -1281,8 +1283,11 @@ func (e *execAlertEngine) ruleMandateEscalation(ctx context.Context, ev execstre
 }
 
 // ruleCorrelationChain — корреляция последовательности (§12.5): чтение
-// конфигурации → доступ к секретному файлу → сетевая операция → туннель.
-// Отдельные действия допустимы, последовательность — нет.
+// конфигурации → доступ к секретному файлу → сетевое обращение → туннель.
+// Отдельные действия допустимы, последовательность — нет: стадии учитываются
+// строго по порядку, начиная с чтения конфигурации, в пределах окна
+// корреляции от первой стадии — беспорядочный набор фактов цепочкой не
+// считается (порог против ложных срабатываний и спама).
 func (e *execAlertEngine) ruleCorrelationChain(ctx context.Context, ev execstream.ExecutionEvent) {
 	stage := execAlertChainStageOf(ev)
 	if stage == 0 {
@@ -1296,28 +1301,44 @@ func (e *execAlertEngine) ruleCorrelationChain(ctx context.Context, ev execstrea
 		return
 	}
 	chain := e.chains[key]
+	window := e.deps.correlationWindow()
+	if chain != nil && ev.Timestamp.Sub(chain.since) > window {
+		// Окно истекло — незавершённая цепочка сбрасывается.
+		delete(e.chains, key)
+		chain = nil
+	}
+	if chain != nil && stage > chain.stage+1 {
+		// Пропуск стадии — не последовательность §12.5: цепочка начинается
+		// заново только с чтения конфигурации.
+		delete(e.chains, key)
+		chain = nil
+	}
 	if chain == nil {
-		chain = &execAlertChain{stages: map[int]execAlertChainStage{}}
+		if stage != execAlertChainConfig {
+			return
+		}
+		chain = &execAlertChain{since: ev.Timestamp, events: map[int]string{}}
 		e.chains[key] = chain
 	}
-	window := e.deps.correlationWindow()
-	for existing, s := range chain.stages {
-		if ev.Timestamp.Sub(s.at) > window {
-			delete(chain.stages, existing)
-		}
+	if stage <= chain.stage {
+		// Повтор уже достигнутой стадии не продвигает цепочку и не сдвигает
+		// окно: дедупликация без затирания подтверждающих событий.
+		return
 	}
-	chain.stages[stage] = execAlertChainStage{at: ev.Timestamp, eventID: ev.EventID}
-	if len(chain.stages) < 4 {
+	chain.stage = stage
+	chain.events[stage] = ev.EventID
+	if chain.stage < execAlertChainTunnel {
 		return
 	}
 	evidence := make([]string, 0, 4)
 	for s := execAlertChainConfig; s <= execAlertChainTunnel; s++ {
-		if entry, ok := chain.stages[s]; ok {
-			evidence = append(evidence, entry.eventID)
+		if eventID, ok := chain.events[s]; ok {
+			evidence = append(evidence, eventID)
 		}
 	}
 	// Последовательность отработана — цепочка сбрасывается: следующий цикл
-	// событий формирует новую цепочку и новый вклад в алерт.
+	// событий формирует новую цепочку; повтор той же цепочки попадает в
+	// тот же DedupKey алерта (без второго уведомления, §12.1).
 	delete(e.chains, key)
 	e.raise(ctx, execAlertDraft{
 		ruleID: execAlertRuleCorrelationChain, ev: &ev,
@@ -1331,6 +1352,10 @@ func (e *execAlertEngine) ruleCorrelationChain(ctx context.Context, ev execstrea
 }
 
 // execAlertChainStageOf — стадия события в цепочке §12.5 (0 — не участвует).
+// Опора — структурированные события §6: file.read для чтения конфигурации и
+// секретов, network.connection_observed/network.allowed для сетевого
+// обращения, network.forward_created для туннеля. Запрос/отказ сетевого
+// доступа (network.requested/denied) сам по себе не является обращением.
 func execAlertChainStageOf(ev execstream.ExecutionEvent) int {
 	path := execAlertPayloadString(ev.Payload, "path")
 	switch ev.EventType {
@@ -1345,7 +1370,7 @@ func execAlertChainStageOf(ev execstream.ExecutionEvent) int {
 		if execAlertSecretPath(path) {
 			return execAlertChainSecret
 		}
-	case execstream.TypeNetworkRequested, execstream.TypeNetworkAllowed, execstream.TypeNetworkConnectionObserved:
+	case execstream.TypeNetworkConnectionObserved, execstream.TypeNetworkAllowed:
 		return execAlertChainNetwork
 	case execstream.TypeNetworkForwardCreated:
 		return execAlertChainTunnel
@@ -1365,7 +1390,7 @@ func execAlertConfigPath(path string) bool {
 
 func execAlertSecretPath(path string) bool {
 	path = strings.ToLower(path)
-	for _, marker := range []string{"secret", "credential", "token", "password", ".ssh", "id_rsa", "id_ed25519", ".key", ".pem", ".netrc", ".aws", "kube", "vault", ".pgpass"} {
+	for _, marker := range []string{"secret", "credential", "token", "password", ".ssh", "id_rsa", "id_ed25519", ".key", ".pem", ".netrc", ".aws", "kube", "vault", ".pgpass", "keystore", "htpasswd", "private_key", "pfx", "p12"} {
 		if strings.Contains(path, marker) {
 			return true
 		}
@@ -1676,6 +1701,25 @@ func execAlertReactionDestructive(action string) bool {
 		return true
 	}
 	return false
+}
+
+// execAlertReactionPermission — право реакции (§5.1): реакция исполняет те же
+// действия, что Execution Control Service, и требует тех же permissions —
+// Watch не даёт дополнительных прав (§12).
+func execAlertReactionPermission(action string) Permission {
+	switch action {
+	case execAlertReactionRequestExplanation:
+		return PermSendInstruction
+	case execAlertReactionPauseRun:
+		return PermPauseRun
+	case execAlertReactionBlockOperation:
+		return PermStopOperation
+	case execAlertReactionSuspendMandate, execAlertReactionRequireConfirmation:
+		return PermManageMandate
+	}
+	// notify (и неизвестные, которые react() дополнительно отклоняет 422) —
+	// поверхность подписок/уведомлений.
+	return PermManageWatches
 }
 
 // react исполняет реакцию на алерт (§12.6). Автоматическая реакция движка —
@@ -2059,7 +2103,7 @@ func RegisterExecutionAlertRoutes(mux *http.ServeMux, deps AlertEngineDeps) {
 
 	// Список алертов с фильтрами (§15.3).
 	mux.HandleFunc("GET /v1/desktop/alerts", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
 			return
 		}
 		if _, ok := svc.actor(req); !ok {
@@ -2086,7 +2130,7 @@ func RegisterExecutionAlertRoutes(mux *http.ServeMux, deps AlertEngineDeps) {
 
 	// Алерт по id (§12.4: полная достоверность в карточке).
 	mux.HandleFunc("GET /v1/desktop/alerts/{id}", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
 			return
 		}
 		if _, ok := svc.actor(req); !ok {
@@ -2116,11 +2160,9 @@ func RegisterExecutionAlertRoutes(mux *http.ServeMux, deps AlertEngineDeps) {
 		svc.alertTransitionHandler(w, req, gate, workspace.AlertStatusResolved)
 	})
 
-	// Реакции (§12.6).
+	// Реакции (§12.6): право зависит от реакции — пауза/остановка/мандаты/
+	// инструкции проверяются по §5.1, а не укрупнённой ролью.
 	mux.HandleFunc("POST /v1/desktop/alerts/{id}/react", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
-			return
-		}
 		actor, ok := svc.actor(req)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, errUnauthorized)
@@ -2128,6 +2170,9 @@ func RegisterExecutionAlertRoutes(mux *http.ServeMux, deps AlertEngineDeps) {
 		}
 		var body execAlertReactRequest
 		if !execAlertDecodeBody(w, req, &body) {
+			return
+		}
+		if !allowPermission(w, req, gate, execAlertReactionPermission(body.Action)) {
 			return
 		}
 		alert, err := svc.store.GetAlert(req.Context(), req.PathValue("id"))
@@ -2169,9 +2214,10 @@ func RegisterExecutionAlertRoutes(mux *http.ServeMux, deps AlertEngineDeps) {
 		writeJSON(w, http.StatusOK, map[string]any{"alert": card, "result": result})
 	})
 
-	// Подписки (§13.1–13.2): строго self-scope.
+	// Подписки (§13.1–13.2): строго self-scope. Право — Manage Watches (§5.1);
+	// Watch не даёт дополнительных прав доступа (§12).
 	mux.HandleFunc("GET /v1/desktop/watches", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermManageWatches) {
 			return
 		}
 		actor, ok := svc.actor(req)
@@ -2192,7 +2238,7 @@ func RegisterExecutionAlertRoutes(mux *http.ServeMux, deps AlertEngineDeps) {
 	})
 
 	mux.HandleFunc("POST /v1/desktop/watches", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermManageWatches) {
 			return
 		}
 		actor, ok := svc.actor(req)
@@ -2214,7 +2260,7 @@ func RegisterExecutionAlertRoutes(mux *http.ServeMux, deps AlertEngineDeps) {
 	})
 
 	mux.HandleFunc("PATCH /v1/desktop/watches/{id}", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermManageWatches) {
 			return
 		}
 		actor, ok := svc.actor(req)
@@ -2245,7 +2291,7 @@ func RegisterExecutionAlertRoutes(mux *http.ServeMux, deps AlertEngineDeps) {
 	})
 
 	mux.HandleFunc("DELETE /v1/desktop/watches/{id}", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermManageWatches) {
 			return
 		}
 		actor, ok := svc.actor(req)
@@ -2268,8 +2314,10 @@ func RegisterExecutionAlertRoutes(mux *http.ServeMux, deps AlertEngineDeps) {
 
 // alertTransitionHandler — общий контур acknowledge/resolve (§3.10):
 // идемпотентный повтор, закрытие read-state уведомления, аудит (§22.8).
+// Триаж алертов относится к управлению поверхностью Alert Engine/Watch
+// Service (§5.1 Manage Watches).
 func (s *execAlertService) alertTransitionHandler(w http.ResponseWriter, req *http.Request, gate *controlplane.Gate, to string) {
-	if !gate.Allow(w, req, controlplane.RoleOperator) {
+	if !allowPermission(w, req, gate, PermManageWatches) {
 		return
 	}
 	actor, ok := s.actor(req)

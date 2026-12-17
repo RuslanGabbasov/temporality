@@ -299,7 +299,7 @@ func desktopExecRestart(t *testing.T, runtime *desktopExecFakeRuntime) (*httptes
 
 func desktopExecServe(t *testing.T, runtime *desktopExecFakeRuntime) (*httptest.Server, *desktopAPI, *desktopExecFakeStore, *desktopExecFakeSink) {
 	t.Helper()
-	gate, err := controlplane.NewGate("readertoken:reader:reader:*\noperatortoken:operator:operator:*\notheroperator:other:operator:*\ninternaltoken:kernel-internal:operator:*")
+	gate, err := controlplane.NewGate("readertoken:reader:reader:*\noperatortoken:operator:operator:*:View Sensitive Output\noperatortokenplain:operator:operator:*\notheroperator:other:operator:*\ninternaltoken:kernel-internal:operator:*")
 	require.NoError(t, err)
 	store := &desktopExecFakeStore{runtime: runtime}
 	sink := &desktopExecFakeSink{}

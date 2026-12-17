@@ -121,7 +121,7 @@ type execRoomResponse struct {
 // (состояние не выдумывается, §2.5).
 func (d *desktopAPI) registerDesktopControlRoomRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
 	mux.HandleFunc("GET /v1/desktop/control-room", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewRun) {
 			return
 		}
 		owners := d.desktopRunActors(req)

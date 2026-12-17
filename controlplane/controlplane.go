@@ -4,10 +4,12 @@
 //
 // Tokens are configured as ;-separated entries
 //
-//	<token>:<subject>:<role>:<projects>
+//	<token>:<subject>:<role>:<projects>[:<grants>]
 //
-// where role is one of reader, writer, operator, admin and projects is "*"
-// or a comma-separated project list. When no tokens are configured the gate
+// where role is one of reader, writer, operator, admin, projects is "*"
+// or a comma-separated project list and grants is an optional comma-separated
+// list of explicit permission grants (e.g. "View Sensitive Output") beyond
+// the role set. When no tokens are configured the gate
 // is disabled and every request passes as an anonymous admin — this keeps
 // local development and existing fixtures working. Deployment for a team is
 // expected to always configure tokens.
@@ -84,6 +86,25 @@ type Principal struct {
 	// each acts on its unit and subtree, upgrading the installation role
 	// inside that scope. Empty for static tokens.
 	OrgRoles []OrgRoleGrant
+	// Grants are explicit permission grants beyond the role set (granular
+	// authorization §5.1): a permission that no role carries by default — most
+	// notably "View Sensitive Output" — is only ever added here, never implied
+	// by a role. Static tokens carry grants in the optional fifth entry field
+	// `token:subject:role:projects:grants` (comma-separated); token/DB/session
+	// principals may set the field directly. Empty for principals built before
+	// this field existed.
+	Grants []string
+}
+
+// HasGrant reports whether the principal holds the named explicit grant.
+func (p Principal) HasGrant(name string) bool {
+	name = strings.TrimSpace(name)
+	for _, grant := range p.Grants {
+		if strings.EqualFold(strings.TrimSpace(grant), name) {
+			return true
+		}
+	}
+	return false
 }
 
 // OrgRoleGrant is one role granted on an org unit. Path is the unit's self
@@ -238,9 +259,11 @@ func NewGate(raw string) (*Gate, error) {
 		if entry == "" {
 			continue
 		}
-		parts := strings.Split(entry, ":")
-		if len(parts) != 4 {
-			return nil, fmt.Errorf("auth token entry must be token:subject:role:projects, got %q", entry)
+		// Five fields at most: the fifth (optional) field carries explicit
+		// permission grants, comma-separated — `token:subject:role:projects:grants`.
+		parts := strings.SplitN(entry, ":", 5)
+		if len(parts) < 4 {
+			return nil, fmt.Errorf("auth token entry must be token:subject:role:projects[:grants], got %q", entry)
 		}
 		token := strings.TrimSpace(parts[0])
 		subject := strings.TrimSpace(parts[1])
@@ -260,7 +283,15 @@ func NewGate(raw string) (*Gate, error) {
 		if len(projects) == 0 {
 			return nil, fmt.Errorf("auth token entry needs at least one project (or *), got %q", entry)
 		}
-		gate.byToken[token] = Principal{Subject: subject, Role: role, Projects: projects}
+		var grants []string
+		if len(parts) == 5 {
+			for _, grant := range strings.Split(parts[4], ",") {
+				if grant = strings.TrimSpace(grant); grant != "" {
+					grants = append(grants, grant)
+				}
+			}
+		}
+		gate.byToken[token] = Principal{Subject: subject, Role: role, Projects: projects, Grants: grants}
 	}
 	if len(gate.byToken) == 0 {
 		return nil, nil

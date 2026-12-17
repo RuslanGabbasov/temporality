@@ -109,6 +109,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -487,7 +488,7 @@ func RegisterExecutionEvidenceRoutes(mux *http.ServeMux, deps ExecutionEvidenceD
 	gate := deps.Gate
 
 	mux.HandleFunc("GET /v1/desktop/runs/{id}/evidence-package", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewRun) {
 			return
 		}
 		if requestUserID(req) == "" {
@@ -516,6 +517,12 @@ func RegisterExecutionEvidenceRoutes(mux *http.ServeMux, deps ExecutionEvidenceD
 			return
 		}
 		pkg := svc.buildPackage(req.Context(), runID, events, truncated)
+		// §5.5: экспорт не обходит право — секции пакета фильтруются до
+		// форматирования: диффы — View Changes, вывод операций — View Sensitive
+		// Output, детали мандатов — View Mandates.
+		perms := execEvidenceRequestPermissions(req, gate)
+		pkg = execEvidenceApplyPermissions(pkg, perms)
+		execEvidenceAuditView(req.Context(), req, svc, runID, pkg, format, perms)
 		if format == "markdown" {
 			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
@@ -524,6 +531,131 @@ func RegisterExecutionEvidenceRoutes(mux *http.ServeMux, deps ExecutionEvidenceD
 		}
 		writeJSON(w, http.StatusOK, pkg)
 	})
+}
+
+// execEvidencePermissions — права читателя пакета свидетельств (§5.1).
+type execEvidencePermissions struct {
+	Mandates  bool
+	Changes   bool
+	Sensitive bool
+}
+
+// execEvidenceRequestPermissions — фактические права запроса; выключенный
+// gate (anonymous admin) видит всё, как и остальные маршруты.
+func execEvidenceRequestPermissions(req *http.Request, gate *controlplane.Gate) execEvidencePermissions {
+	return execEvidencePermissions{
+		Mandates:  requestHasPermission(req, gate, PermViewMandates),
+		Changes:   requestHasPermission(req, gate, PermViewChanges),
+		Sensitive: requestHasPermission(req, gate, PermViewSensitiveOutput),
+	}
+}
+
+// execEvidenceApplyPermissions — разделение «наличие события / факт события /
+// чтение содержимого» (§5.4) внутри пакета: без View Changes пакет не отдаёт
+// файловые изменения и diff, без View Sensitive Output — вывод операций и
+// хвосты команд, без View Mandates — детали мандатов. Маскирование секретов —
+// до передачи клиенту в любом случае.
+func execEvidenceApplyPermissions(pkg execEvidencePackage, perms execEvidencePermissions) execEvidencePackage {
+	if !perms.Mandates {
+		pkg.Sections.Mandates = nil
+	}
+	if !perms.Changes {
+		pkg.Sections.FileChanges = nil
+		pkg.Sections.Git.DiffSummary = ""
+	}
+	for i := range pkg.Sections.Operations {
+		pkg.Sections.Operations[i].Error = redactSensitiveText(pkg.Sections.Operations[i].Error)
+		pkg.Sections.Operations[i].Output = redactSensitiveText(pkg.Sections.Operations[i].Output)
+		if !perms.Sensitive {
+			pkg.Sections.Operations[i].Output = ""
+		}
+	}
+	for i := range pkg.Sections.BuildTest {
+		pkg.Sections.BuildTest[i].OutputTail = redactSensitiveText(pkg.Sections.BuildTest[i].OutputTail)
+		if !perms.Sensitive {
+			pkg.Sections.BuildTest[i].OutputTail = ""
+		}
+	}
+	for i := range pkg.Sections.Git.Operations {
+		pkg.Sections.Git.Operations[i].OutputTail = redactSensitiveText(pkg.Sections.Git.Operations[i].OutputTail)
+		if !perms.Sensitive {
+			pkg.Sections.Git.Operations[i].OutputTail = ""
+		}
+	}
+	pkg.Sections.Git.DiffSummary = redactSensitiveText(pkg.Sections.Git.DiffSummary)
+	return pkg
+}
+
+// execEvidenceAuditView — аудит фактического чтения пакета (§5.3):
+// execution_evidence.viewed на каждый отвёрнутый пакет (открытие/экспорт),
+// плюс file_diff.viewed / operation_output.viewed / mandate_details.viewed —
+// только когда соответствующее содержимое действительно отдано.
+func execEvidenceAuditView(ctx context.Context, req *http.Request, svc *execEvidenceService, runID string, pkg execEvidencePackage, format string, perms execEvidencePermissions) {
+	recorder := execEvidenceAuditor(svc.deps)
+	readType := sensitiveReadType(req)
+	if format == "markdown" {
+		readType = workspace.AccessReadExport
+	}
+	auditSensitiveView(ctx, recorder, req, workspace.AuditExecutionEvidenceViewed, workspace.SensitiveViewAccess{
+		DataType: "evidence", EntityKind: "run", EntityID: runID, RunID: runID, ReadType: readType,
+	}, sensitiveFingerprint("evidence", runID, format))
+	if perms.Mandates {
+		for _, mandate := range pkg.Sections.Mandates {
+			if !execEvidenceMandateLimited(mandate) {
+				continue
+			}
+			auditSensitiveView(ctx, recorder, req, workspace.AuditMandateDetailsViewed, workspace.SensitiveViewAccess{
+				DataType: "mandate_details", EntityKind: "mandate", EntityID: mandate.MandateID,
+				RunID: runID, TargetID: mandate.TargetID, ReadType: readType,
+			}, sensitiveFingerprint("evidence-mandate", runID, mandate.MandateID))
+		}
+	}
+	if perms.Changes && (len(pkg.Sections.FileChanges) > 0 || pkg.Sections.Git.DiffSummary != "") {
+		auditSensitiveView(ctx, recorder, req, workspace.AuditFileDiffViewed, workspace.SensitiveViewAccess{
+			DataType: "file_diff", EntityKind: "run", EntityID: runID, RunID: runID, ReadType: readType,
+		}, sensitiveFingerprint("evidence-diff", runID, fmt.Sprint(len(pkg.Sections.FileChanges)), pkg.Sections.Git.DiffSummary))
+	}
+	if perms.Sensitive {
+		parts := []string{}
+		for _, op := range pkg.Sections.Operations {
+			if op.Output != "" {
+				parts = append(parts, op.OperationID, op.Output)
+			}
+		}
+		for _, build := range pkg.Sections.BuildTest {
+			if build.OutputTail != "" {
+				parts = append(parts, build.OperationID, build.OutputTail)
+			}
+		}
+		for _, op := range pkg.Sections.Git.Operations {
+			if op.OutputTail != "" {
+				parts = append(parts, op.OperationID, op.OutputTail)
+			}
+		}
+		if len(parts) > 0 {
+			auditSensitiveView(ctx, recorder, req, workspace.AuditOperationOutputViewed, workspace.SensitiveViewAccess{
+				DataType: "operation_output", EntityKind: "run", EntityID: runID, RunID: runID, ReadType: readType,
+			}, sensitiveFingerprint(parts...))
+		}
+	}
+}
+
+// execEvidenceMandateLimited — мандат ограниченной области доступа (§5.3):
+// его детали (лимиты/ограничения) читаются под аудитом.
+func execEvidenceMandateLimited(m execEvidenceMandate) bool {
+	return m.ScopeKind != "" || m.ScopeID != "" || len(m.Constraints) > 0
+}
+
+// execEvidenceAuditor — носитель аудита пакета: хранилище в проде —
+// *workspace.Store (RecordAccessAudit); в тестах может отсутствовать.
+func execEvidenceAuditor(deps ExecutionEvidenceDeps) any {
+	if auditor, ok := any(deps.Store).(accessAuditor); ok {
+		return auditor
+	}
+	if auditor, ok := any(deps.Events).(accessAuditor); ok {
+		return auditor
+	}
+	return nil
 }
 
 // loadRunEvents — цепочка событий рана и владельческая проверка (как у

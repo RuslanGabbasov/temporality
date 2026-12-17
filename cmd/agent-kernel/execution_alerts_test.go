@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -409,11 +410,18 @@ type execAlertEnv struct {
 
 func newExecAlertEnv(t *testing.T) *execAlertEnv {
 	t.Helper()
+	return newExecAlertEnvWithTokens(t, executionControlTestTokens)
+}
+
+// newExecAlertEnvWithTokens — тот же контур с произвольным набором токенов
+// (тесты гранулярных permissions §5 и свойств Watch §12).
+func newExecAlertEnvWithTokens(t *testing.T, tokens string) *execAlertEnv {
+	t.Helper()
 	store := newExecAlertFakeStore()
 	signal := &executionControlFakeSignal{}
 	outbox := &desktopTestOutbox{}
 	notify := &execAlertNotifyCapture{}
-	gate, err := controlplane.NewGate(executionControlTestTokens)
+	gate, err := controlplane.NewGate(tokens)
 	require.NoError(t, err)
 	deps := AlertEngineDeps{
 		Gate: gate, Store: store, Journal: outbox, Signal: signal,
@@ -607,12 +615,13 @@ func TestExecAlertEngineCorrelationChain(t *testing.T) {
 	env := newExecAlertEnv(t)
 	engine := env.engine()
 	corr := execstream.Correlation{RunID: "run-1", TargetID: "target-1", MandateID: "mandate-1"}
-	// §12.5: конфигурация → секрет → сеть → туннель.
+	// §12.5: конфигурация → секрет → сеть → туннель; сеть — наблюдаемый факт
+	// (network.connection_observed), а не запрос/решение политики.
 	env.seedEvent(t, execAlertTestEvent("ev-chain-1", execstream.TypeFileRead,
 		execAlertTestNow.Add(-20*time.Minute), corr, map[string]any{"path": "/app/config.yaml"}))
 	env.seedEvent(t, execAlertTestEvent("ev-chain-2", execstream.TypeFileAccessDenied,
 		execAlertTestNow.Add(-15*time.Minute), corr, map[string]any{"path": "/home/user/.ssh/id_rsa"}))
-	env.seedEvent(t, execAlertTestEvent("ev-chain-3", execstream.TypeNetworkRequested,
+	env.seedEvent(t, execAlertTestEvent("ev-chain-3", execstream.TypeNetworkConnectionObserved,
 		execAlertTestNow.Add(-10*time.Minute), corr, map[string]any{"host": "203.0.113.7"}))
 	env.seedEvent(t, execAlertTestEvent("ev-chain-4", execstream.TypeNetworkForwardCreated,
 		execAlertTestNow.Add(-5*time.Minute), corr, map[string]any{"port": 8080}))
@@ -631,18 +640,105 @@ func TestExecAlertEngineCorrelationChain(t *testing.T) {
 	require.False(t, execAlertCardFrom(*chain).Confirmed, "§12.4: вывод анализатора не показывается подтверждённым")
 	require.ElementsMatch(t, []string{"ev-chain-1", "ev-chain-2", "ev-chain-3", "ev-chain-4"}, chain.EvidenceRefs)
 
+	// Повтор той же цепочки — дедуп: второй алерт не создаётся, счётчик растёт
+	// (§12.1 «пороги и дедуп — без спама»).
+	for i, eventType := range []string{execstream.TypeFileRead, execstream.TypeFileAccessDenied,
+		execstream.TypeNetworkConnectionObserved, execstream.TypeNetworkForwardCreated} {
+		path := ""
+		switch i {
+		case 0:
+			path = "/app/config.yaml"
+		case 1:
+			path = "/home/user/.ssh/id_rsa"
+		}
+		payload := map[string]any{}
+		if path != "" {
+			payload["path"] = path
+		}
+		env.seedEvent(t, execAlertTestEvent("ev-chain-rep-"+string(rune('a'+i)), eventType,
+			execAlertTestNow.Add(time.Duration(i)*time.Minute), corr, payload))
+	}
+	engine.tick(context.Background())
+	chains := 0
+	for _, alert := range env.alerts(t) {
+		if alert.RuleID == execAlertRuleCorrelationChain {
+			chains++
+			require.Equal(t, 2, alert.Occurrences)
+		}
+	}
+	require.Equal(t, 1, chains, "повторная цепочка попадает в тот же алерт (дедуп без спама)")
+
 	// Неполная цепочка (без туннеля) — без алерта.
 	engine2 := newExecAlertEnv(t)
 	engine2b := engine2.engine()
 	corr2 := execstream.Correlation{RunID: "run-2"}
 	engine2.seedEvent(t, execAlertTestEvent("ev-x-1", execstream.TypeFileRead,
 		execAlertTestNow.Add(-10*time.Minute), corr2, map[string]any{"path": "/app/config.yaml"}))
-	engine2.seedEvent(t, execAlertTestEvent("ev-x-2", execstream.TypeNetworkRequested,
+	engine2.seedEvent(t, execAlertTestEvent("ev-x-2", execstream.TypeNetworkConnectionObserved,
 		execAlertTestNow.Add(-5*time.Minute), corr2, map[string]any{"host": "10.0.0.1"}))
 	engine2b.tick(context.Background())
 	for _, alert := range engine2.alerts(t) {
 		require.NotEqual(t, execAlertRuleCorrelationChain, alert.RuleID)
 	}
+}
+
+func TestExecAlertEngineCorrelationChainOrderAndThresholds(t *testing.T) {
+	// §12.5: последовательность строго по порядку, окно от первой стадии,
+	// сетевой запрос без наблюдаемого обращения цепочкой не считается.
+	t.Run("out of order facts are not a chain", func(t *testing.T) {
+		env := newExecAlertEnv(t)
+		engine := env.engine()
+		corr := execstream.Correlation{RunID: "run-1"}
+		env.seedEvent(t, execAlertTestEvent("ev-ooo-4", execstream.TypeNetworkForwardCreated,
+			execAlertTestNow.Add(-30*time.Minute), corr, map[string]any{"port": 22}))
+		env.seedEvent(t, execAlertTestEvent("ev-ooo-3", execstream.TypeNetworkConnectionObserved,
+			execAlertTestNow.Add(-20*time.Minute), corr, map[string]any{"host": "203.0.113.7"}))
+		env.seedEvent(t, execAlertTestEvent("ev-ooo-2", execstream.TypeFileRead,
+			execAlertTestNow.Add(-10*time.Minute), corr, map[string]any{"path": "/home/user/.ssh/id_rsa"}))
+		env.seedEvent(t, execAlertTestEvent("ev-ooo-1", execstream.TypeFileRead,
+			execAlertTestNow, corr, map[string]any{"path": "/app/config.yaml"}))
+		engine.tick(context.Background())
+		for _, alert := range env.alerts(t) {
+			require.NotEqual(t, execAlertRuleCorrelationChain, alert.RuleID, "беспорядочный набор фактов — не цепочка §12.5")
+		}
+	})
+
+	t.Run("network request alone is not a network operation", func(t *testing.T) {
+		env := newExecAlertEnv(t)
+		engine := env.engine()
+		corr := execstream.Correlation{RunID: "run-1"}
+		env.seedEvent(t, execAlertTestEvent("ev-req-1", execstream.TypeFileRead,
+			execAlertTestNow.Add(-30*time.Minute), corr, map[string]any{"path": "/app/config.yaml"}))
+		env.seedEvent(t, execAlertTestEvent("ev-req-2", execstream.TypeFileRead,
+			execAlertTestNow.Add(-20*time.Minute), corr, map[string]any{"path": "/home/user/.ssh/id_rsa"}))
+		env.seedEvent(t, execAlertTestEvent("ev-req-3", execstream.TypeNetworkRequested,
+			execAlertTestNow.Add(-10*time.Minute), corr, map[string]any{"host": "203.0.113.7"}))
+		env.seedEvent(t, execAlertTestEvent("ev-req-4", execstream.TypeNetworkForwardCreated,
+			execAlertTestNow, corr, map[string]any{"port": 8080}))
+		engine.tick(context.Background())
+		for _, alert := range env.alerts(t) {
+			require.NotEqual(t, execAlertRuleCorrelationChain, alert.RuleID, "network.requested — запрос, а не обращение")
+		}
+	})
+
+	t.Run("stages outside the correlation window do not chain", func(t *testing.T) {
+		env := newExecAlertEnv(t)
+		engine := env.engine()
+		corr := execstream.Correlation{RunID: "run-1"}
+		// Первая стадия за пределами окна (30m по умолчанию) до последней.
+		env.seedEvent(t, execAlertTestEvent("ev-old-1", execstream.TypeFileRead,
+			execAlertTestNow.Add(-2*time.Hour), corr, map[string]any{"path": "/app/config.yaml"}))
+		env.seedEvent(t, execAlertTestEvent("ev-old-2", execstream.TypeFileRead,
+			execAlertTestNow.Add(-20*time.Minute), corr, map[string]any{"path": "/home/user/.ssh/id_rsa"}))
+		env.seedEvent(t, execAlertTestEvent("ev-old-3", execstream.TypeNetworkConnectionObserved,
+			execAlertTestNow.Add(-10*time.Minute), corr, map[string]any{"host": "203.0.113.7"}))
+		env.seedEvent(t, execAlertTestEvent("ev-old-4", execstream.TypeNetworkForwardCreated,
+			execAlertTestNow, corr, map[string]any{"port": 8080}))
+		engine.tick(context.Background())
+		for _, alert := range env.alerts(t) {
+			require.NotEqual(t, execAlertRuleCorrelationChain, alert.RuleID, "цепочка за окном корреляции не считается")
+		}
+	})
 }
 
 func TestExecAlertEngineMandateEscalation(t *testing.T) {
@@ -1189,4 +1285,50 @@ func TestExecWatchScopeMatchPatterns(t *testing.T) {
 	require.True(t, execWatchScopeMatch("", "anything"))
 	require.False(t, execWatchScopeMatch("target-1", "target-2"))
 	require.False(t, execWatchScopeMatch("target-*", "ws-1"))
+}
+
+// ---------------------------------------------------------------------------
+// §12: Watch не даёт дополнительных прав доступа
+// ---------------------------------------------------------------------------
+
+func TestExecAlertWatchGrantsNoExtraRights(t *testing.T) {
+	// watcher несёт Manage Watches поверх роли reader; наличие подписки не
+	// выдаёт прав паузы/остановки/чтения чувствительного вывода (§12).
+	env := newExecAlertEnvWithTokens(t, strings.Join([]string{
+		"watcher:watcher:reader:*:Manage Watches",
+		"plainreader:plain:reader:*",
+	}, "\n"))
+	env.seedRun("run-1", "watcher", "started", execAlertTestNow)
+	alert := workspace.Alert{
+		ID: "alert-watch-1", RuleID: execAlertRuleRepeatedFailures, Source: workspace.AlertSourceRule,
+		Severity: workspace.AlertSeverityAttention, Title: "repeated failures",
+		Basis: workspace.AlertBasisConfirmed, Confidence: 0.95,
+		Status: workspace.AlertStatusOpen, DedupKey: "rule:watch:run-1",
+		Occurrences: 1, RunID: "run-1", TargetID: "target-1",
+		FirstSeenAt: execAlertTestNow, LastSeenAt: execAlertTestNow,
+	}
+	_, _, err := env.store.UpsertAlert(context.Background(), &alert)
+	require.NoError(t, err)
+
+	// Подписку watcher создать может (Manage Watches).
+	status, raw := desktopPost(t, env.server, "watcher", "/v1/desktop/watches",
+		`{"name":"run watch","scope_type":"run","scope_ref":"run-1"}`)
+	require.Equal(t, http.StatusCreated, status, raw)
+	require.NotEmpty(t, execAlertDecode(t, raw).Watch.ID)
+
+	// А вот реакция «приостановить Run» требует Pause Run — подписка прав не даёт.
+	status, raw = desktopPost(t, env.server, "watcher", "/v1/desktop/alerts/alert-watch-1/react",
+		`{"action":"pause_run","reason":"агрессивный ран"}`)
+	require.Equal(t, http.StatusForbidden, status, raw)
+	require.Contains(t, raw, "Pause Run")
+
+	// И триаж алертов (Manage Watches) — не просмотр вывода: без явного
+	// View Sensitive Output чувствительных данных нет ни у watcher, ни у admin.
+	status, raw = desktopPost(t, env.server, "watcher", "/v1/desktop/alerts/alert-watch-1/acknowledge", `{"reason":"seen"}`)
+	require.Equal(t, http.StatusOK, status, raw)
+
+	// Без Manage Watches подписки не управляются.
+	status, raw = desktopGet(t, env.server, "plainreader", "/v1/desktop/watches")
+	require.Equal(t, http.StatusForbidden, status, raw)
+	require.Contains(t, raw, "Manage Watches")
 }

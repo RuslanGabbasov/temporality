@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,8 +31,23 @@ import (
 // execAnalyticsJournalFake — журнал наблюдений (поверхность
 // execstream.EventReader) с кортеж-порядком и курсором, как у *workspace.Store.
 type execAnalyticsJournalFake struct {
-	mu   sync.Mutex
-	rows []observation.Event
+	mu     sync.Mutex
+	rows   []observation.Event
+	audits []string
+}
+
+// RecordAccessAudit — захват аудита чтения вывода операций (§5.3).
+func (f *execAnalyticsJournalFake) RecordAccessAudit(_ context.Context, actor, action, entityKind, entityID string, _ map[string]any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.audits = append(f.audits, actor+"/"+action+"/"+entityKind+"/"+entityID)
+	return nil
+}
+
+func (f *execAnalyticsJournalFake) auditActions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.audits...)
 }
 
 func (f *execAnalyticsJournalFake) add(row observation.Event) {
@@ -139,16 +155,18 @@ type execAnalyticsTestServer struct {
 }
 
 // execAnalyticsFixture — сервер, журнал и резолвер пользователей.
-// Токены: alicetoken (alice/operator/все проекты), readertoken
-// (reader/reader/все проекты) — оба принадлежат user-1; projtoken
+// Токены: alicetoken (alice/operator/все проекты, без чувствительного вывода),
+// sensitivetoken (alice/operator + явный grant «View Sensitive Output»),
+// readertoken (reader/reader/все проекты) — оба принадлежат user-1; projtoken
 // (proj/reader/proj1) — чужой проект.
 func execAnalyticsFixture(t *testing.T) *execAnalyticsTestServer {
 	t.Helper()
-	gate, err := controlplane.NewGate("alicetoken:alice:operator:*\nprojtoken:proj:reader:proj1\nreadertoken:reader:reader:*")
+	gate, err := controlplane.NewGate("alicetoken:alice:operator:*\nsensitivetoken:alice:operator:*:View Sensitive Output\nprojtoken:proj:reader:proj1\nreadertoken:reader:reader:*")
 	require.NoError(t, err)
+	resetSensitiveAuditDedupe()
 	journal := &execAnalyticsJournalFake{}
 	users := &execAnalyticsUsersFake{
-		byToken: map[string]string{"alicetoken": "user-1", "readertoken": "user-1"},
+		byToken: map[string]string{"alicetoken": "user-1", "readertoken": "user-1", "sensitivetoken": "user-1"},
 		byLogin: map[string]string{"alice": "user-1"},
 	}
 	mux := http.NewServeMux()
@@ -358,6 +376,29 @@ func TestExecAnalyticsOperationsRoute(t *testing.T) {
 	require.Equal(t, "completed", tool["status"])
 	require.NotEmpty(t, tool["started_at"])
 	require.NotEmpty(t, tool["finished_at"])
+}
+
+func TestExecAnalyticsOutputRequiresSensitivePermission(t *testing.T) {
+	server := execAnalyticsFixture(t)
+	execAnalyticsSeedRun(t, server.journal, "run-1", "user-1", "proj-a")
+
+	// Без View Sensitive Output операции видны как факт, вывод — нет (§5.4/§5.5).
+	status, body := execAnalyticsGet(t, server, "alicetoken", "/v1/desktop/execution/analytics/runs/run-1/operations")
+	require.Equal(t, http.StatusOK, status)
+	for _, operation := range execAnalyticsItems(t, execAnalyticsJSON(t, body), "operations") {
+		require.Empty(t, operation["output"], "без права вывод опускается, метаданные остаются")
+	}
+	require.NotContains(t, strings.Join(server.journal.auditActions(), "\n"), workspace.AuditOperationOutputViewed)
+
+	// С явным grant вывод отдаётся (маскированный) и фиксируется аудитом (§5.3).
+	status, body = execAnalyticsGet(t, server, "sensitivetoken", "/v1/desktop/execution/analytics/runs/run-1/operations")
+	require.Equal(t, http.StatusOK, status)
+	byID := map[string]map[string]any{}
+	for _, operation := range execAnalyticsItems(t, execAnalyticsJSON(t, body), "operations") {
+		byID[operation["operation_id"].(string)] = operation
+	}
+	require.Equal(t, "ok", byID["op-tool"]["output"])
+	require.Contains(t, strings.Join(server.journal.auditActions(), "\n"), "alice/"+workspace.AuditOperationOutputViewed+"/run/run-1")
 }
 
 func TestExecAnalyticsUnfinishedOperation(t *testing.T) {

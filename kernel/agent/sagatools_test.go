@@ -308,4 +308,3 @@ func TestResolveSagaTiers(t *testing.T) {
 		t.Fatalf("unrelated hint must not resolve: %v", conf)
 	}
 }
-

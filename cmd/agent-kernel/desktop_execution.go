@@ -1010,7 +1010,8 @@ func (d *desktopAPI) registerDesktopExecutionRoutes(mux *http.ServeMux, gate *co
 // повторная отправка того же request_id с другим содержимым отклоняется.
 func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		// §5.2: создание операции — право отправки инструкции (§5.1).
+		if !allowPermission(w, req, gate, PermSendInstruction) {
 			return
 		}
 		actorID, ok := d.user(req)
@@ -1232,9 +1233,11 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 }
 
 // handleToolRequestList — очередь запросов для узла (владелец = uid).
+// Вывод результатов (stdout/stderr) — только с View Sensitive Output (§5.4):
+// без него список отдаёт метаданные и результат без содержимого вывода.
 func (d *desktopAPI) handleToolRequestList(gate *controlplane.Gate) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
 			return
 		}
 		userID, ok := d.user(req)
@@ -1263,9 +1266,21 @@ func (d *desktopAPI) handleToolRequestList(gate *controlplane.Gate) http.Handler
 			return
 		}
 		d.recoverDesktopExecRequests(req.Context(), recs)
+		// §5.4: наличие/факт операции видны с View Operations; чтение вывода —
+		// отдельное право, проверяемое на сервере (UI-скрытие не считается).
+		sensitive := requestHasPermission(req, gate, PermViewSensitiveOutput)
 		views := []desktopToolRequestView{}
 		for _, rec := range recs {
-			views = append(views, rec.view())
+			view := desktopToolViewSanitized(rec.view(), sensitive)
+			views = append(views, view)
+			if sensitive && view.Result != nil && view.Result.Output != "" {
+				// §5.3: аудит фактического чтения вывода операции; повторные
+				// UI-кадры с тем же содержимым не записываются.
+				auditSensitiveView(req.Context(), d.store, req, workspace.AuditOperationOutputViewed, workspace.SensitiveViewAccess{
+					DataType: "operation_output", EntityKind: "tool_request", EntityID: view.RequestID,
+					RunID: view.RunID,
+				}, sensitiveFingerprint(view.Result.Output))
+			}
 		}
 		sort.SliceStable(views, func(i, j int) bool {
 			if views[i].StartedAt.Equal(views[j].StartedAt) {
@@ -1277,11 +1292,28 @@ func (d *desktopAPI) handleToolRequestList(gate *controlplane.Gate) http.Handler
 	}
 }
 
+// desktopToolViewSanitized — копия view с результатом-копией (кэш записи не
+// мутируется): вывод маскируется до передачи клиенту (§5.4), а без права
+// View Sensitive Output опускается полностью — остаются метаданные результата
+// (статус, exit code, признак усечения, redactions).
+func desktopToolViewSanitized(view desktopToolRequestView, includeOutput bool) desktopToolRequestView {
+	if view.Result == nil {
+		return view
+	}
+	result := *view.Result
+	result.Output = redactSensitiveText(result.Output)
+	if !includeOutput {
+		result.Output = ""
+	}
+	view.Result = &result
+	return view
+}
+
 // handleToolRequestResult — завершение запроса результатом узла. Вывод
 // считается уже маскированным клиентом; сервер ограничивает его размер.
 func (d *desktopAPI) handleToolRequestResult(gate *controlplane.Gate) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermSendInstruction) {
 			return
 		}
 		actorID, ok := d.user(req)
@@ -1427,7 +1459,7 @@ func (d *desktopAPI) executionToolCancel(ctx context.Context, requestID, actorID
 
 func (d *desktopAPI) handleToolRequestCancel(gate *controlplane.Gate) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermStopOperation) {
 			return
 		}
 		actorID, ok := d.user(req)
@@ -1469,7 +1501,7 @@ func (d *desktopAPI) handleToolRequestCancel(gate *controlplane.Gate) http.Handl
 // progress рассылаются подписчикам WS; status-чанки дополнительно журналируются.
 func (d *desktopAPI) handleToolRequestStream(gate *controlplane.Gate) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermSendInstruction) {
 			return
 		}
 		actorID, ok := d.user(req)
@@ -1590,9 +1622,12 @@ func (d *desktopAPI) handleToolRequestStream(gate *controlplane.Gate) http.Handl
 // наличии привязки operation_id, живой вывод agent.Console.
 func (d *desktopAPI) handleExecutionStream(gate *controlplane.Gate) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
 			return
 		}
+		// §5.4: живой вывод stdout/stderr — чувствительное содержимое; без
+		// View Sensitive Output канал отдаёт только статус/прогресс.
+		sensitive := requestHasPermission(req, gate, PermViewSensitiveOutput)
 		userID, ok := d.user(req)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, errUnauthorized)
@@ -1665,6 +1700,7 @@ func (d *desktopAPI) handleExecutionStream(gate *controlplane.Gate) http.Handler
 		}()
 
 		seq := int64(0)
+		audited := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -1676,6 +1712,27 @@ func (d *desktopAPI) handleExecutionStream(gate *controlplane.Gate) http.Handler
 					}
 				}
 			case frame := <-sub.ch:
+				if frame.Stream == "stdout" || frame.Stream == "stderr" {
+					if !sensitive {
+						// Метаданные без содержимого (§5.4); терминальность
+						// обрабатывается даже без отданного фрейма.
+						if frame.Terminal && requestID != "" && frame.ToolRequestID == requestID {
+							conn.Close(websocket.StatusNormalClosure, "done")
+							return
+						}
+						continue
+					}
+					// Маскирование секретов до передачи клиенту (§5.4).
+					frame.Chunk = redactSensitiveText(frame.Chunk)
+					if !audited && frame.Chunk != "" {
+						audited = true
+						// §5.3: открытие живого вывода — фактическое чтение.
+						auditSensitiveView(ctx, d.store, req, workspace.AuditSensitiveOutputViewed, workspace.SensitiveViewAccess{
+							DataType: "operation_output", EntityKind: "tool_request",
+							EntityID: firstNonEmpty(requestID, frame.ToolRequestID),
+						}, sensitiveFingerprint("execution-stream", requestID, frame.ToolRequestID))
+					}
+				}
 				if err := desktopExecWriteWS(ctx, conn, desktopExecChunkMessage(frame, &seq)); err != nil {
 					return
 				}

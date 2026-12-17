@@ -206,7 +206,9 @@ func TestDirectToolsBudgetNudge(t *testing.T) {
 // Ассистентский бюджет доводит цепочку до записи и отвечает после неё.
 func TestAssistantLimitsFinishLookupThenWrite(t *testing.T) {
 	tools := []directTool{
-		{def: llm.ToolDef{Name: "my_day"}, run: func(context.Context, map[string]any) (string, error) { return "свободно после обеда", nil }},
+		{def: llm.ToolDef{Name: "my_day"}, run: func(context.Context, map[string]any) (string, error) {
+			return "свободно после обеда", nil
+		}},
 		{def: llm.ToolDef{Name: "find_slot"}, run: func(context.Context, map[string]any) (string, error) { return "слот 14:00", nil }},
 		{def: llm.ToolDef{Name: "create_meeting"}, run: func(context.Context, map[string]any) (string, error) { return "встреча создана", nil }},
 	}

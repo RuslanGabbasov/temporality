@@ -1984,10 +1984,9 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 	gate := deps.Gate
 
 	// Создание вмешательства (§6.4); идемпотентность по client_request_id (§15.5).
+	// Право зависит от типа вмешательства (§5.1): инструкция — Send Instruction,
+	// пауза — Pause Run, остановка — Stop/Manage Mandate/Emergency Stop.
 	mux.HandleFunc("POST /v1/desktop/interventions", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
-			return
-		}
 		actor, ok := svc.actor(req)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, errUnauthorized)
@@ -1995,6 +1994,9 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 		}
 		draft, ok := decodeInterventionCommand(w, req)
 		if !ok {
+			return
+		}
+		if !allowPermission(w, req, gate, interventionPermission(draft.Type)) {
 			return
 		}
 		it, app, err := svc.executeIntervention(req.Context(), actor, draft)
@@ -2017,7 +2019,7 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 
 	// Список: адресация фильтрами §6.2.
 	mux.HandleFunc("GET /v1/desktop/interventions", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewRun) {
 			return
 		}
 		actor, ok := svc.actor(req)
@@ -2054,7 +2056,7 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 	})
 
 	mux.HandleFunc("GET /v1/desktop/interventions/{id}", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewRun) {
 			return
 		}
 		actor, ok := svc.actor(req)
@@ -2085,7 +2087,7 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 	// понял требование и что меняет в плане. applied=true — best-effort вывод о
 	// применении (evidence=inferred, §2.5).
 	mux.HandleFunc("POST /v1/desktop/interventions/{id}/acknowledge", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermSendInstruction) {
 			return
 		}
 		actor, ok := svc.actor(req)
@@ -2174,9 +2176,6 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 	// Отмена: только инициатор (агент не отменяет пользовательское
 	// вмешательство, §22.8); применённое вмешательство не отменяется.
 	mux.HandleFunc("POST /v1/desktop/interventions/{id}/cancel", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
-			return
-		}
 		actor, ok := svc.actor(req)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, errUnauthorized)
@@ -2189,6 +2188,10 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 		it, err := svc.getInterventionOwned(req.Context(), actor, req.PathValue("id"))
 		if err != nil {
 			writeControlError(w, err)
+			return
+		}
+		// Право отмены — то же, что требовалось для создания (§5.1).
+		if !allowPermission(w, req, gate, interventionPermission(it.Type)) {
 			return
 		}
 		if it.Status == workspace.InterventionStatusCancelled {
@@ -2260,9 +2263,9 @@ func (s *executionControlService) runControlAction(w http.ResponseWriter, req *h
 }
 
 func (s *executionControlService) registerRunControlRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
-	handle := func(pattern, typ string) {
+	handle := func(pattern, typ string, perm Permission) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
-			if !gate.Allow(w, req, controlplane.RoleOperator) {
+			if !allowPermission(w, req, gate, perm) {
 				return
 			}
 			actor, ok := s.actor(req)
@@ -2283,9 +2286,9 @@ func (s *executionControlService) registerRunControlRoutes(mux *http.ServeMux, g
 			s.runControlAction(w, req, actor, draft)
 		})
 	}
-	handle("POST /v1/desktop/runs/{id}/pause", workspace.InterventionTypePauseRun)
-	handle("POST /v1/desktop/runs/{id}/resume", workspace.InterventionTypeResumeRun)
-	handle("POST /v1/desktop/runs/{id}/stop", workspace.InterventionTypeStopRun)
+	handle("POST /v1/desktop/runs/{id}/pause", workspace.InterventionTypePauseRun, PermPauseRun)
+	handle("POST /v1/desktop/runs/{id}/resume", workspace.InterventionTypeResumeRun, PermPauseRun)
+	handle("POST /v1/desktop/runs/{id}/stop", workspace.InterventionTypeStopRun, PermStopRun)
 }
 
 // stopRunPreview — затрагиваемые объекты Stop Run (§16.3 подтверждение).
@@ -2314,7 +2317,7 @@ func executionOperationCards(reqs []workspace.DesktopToolRequest) []map[string]a
 
 func (s *executionControlService) registerOperationControlRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
 	mux.HandleFunc("POST /v1/desktop/operations/{id}/stop", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermStopOperation) {
 			return
 		}
 		actor, ok := s.actor(req)
@@ -2337,7 +2340,7 @@ func (s *executionControlService) registerOperationControlRoutes(mux *http.Serve
 	// из tool request и событий operation.* (§14.2). Аргументы и вывод не
 	// ретранслируются (§16.5) — только результат и причина ошибки.
 	mux.HandleFunc("GET /v1/desktop/operations/{id}", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
 			return
 		}
 		actor, ok := s.actor(req)
@@ -2642,7 +2645,7 @@ func executionTimePtr(t time.Time) *time.Time {
 func (s *executionControlService) registerMandateControlRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
 	handle := func(pattern, typ string) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
-			if !gate.Allow(w, req, controlplane.RoleOperator) {
+			if !allowPermission(w, req, gate, PermManageMandate) {
 				return
 			}
 			actor, ok := s.actor(req)
@@ -2672,7 +2675,7 @@ func (s *executionControlService) registerMandateControlRoutes(mux *http.ServeMu
 
 func (s *executionControlService) registerTargetControlRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
 	mux.HandleFunc("POST /v1/desktop/targets/{id}/emergency-stop", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermEmergencyStopTarget) {
 			return
 		}
 		actor, ok := s.actor(req)
@@ -2698,7 +2701,7 @@ func (s *executionControlService) registerTargetControlRoutes(mux *http.ServeMux
 	// что POST /v1/desktop/runs/{id}/pause, по каждому. Не деструктивно —
 	// confirm не требуется; ответ несёт результат по каждому Run (§22.5).
 	mux.HandleFunc("POST /v1/desktop/targets/{id}/pause", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
+		if !allowPermission(w, req, gate, PermPauseRun) {
 			return
 		}
 		actor, ok := s.actor(req)

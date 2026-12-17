@@ -670,3 +670,57 @@ func TestDesktopHitlNarrowScopedGrantForPlainAsk(t *testing.T) {
 	require.WithinDuration(t, time.Now().Add(600*time.Second), *mandate.ExpiresAt, 10*time.Second)
 	require.Equal(t, []string{"grant"}, desktopMandateEventActions(server))
 }
+
+// ---------------------------------------------------------------------------
+// §5.3 Аудит чтения деталей ограниченного мандата
+// ---------------------------------------------------------------------------
+
+func TestDesktopMandateDetailsViewIsAudited(t *testing.T) {
+	resetSensitiveAuditDedupe()
+	store := newDesktopMandateTestStore()
+	server := newDesktopMandateTestServer(t, store)
+	now := time.Now().UTC()
+	// Ограниченная область доступа: scope + лимиты — детали под аудитом.
+	store.mandates["mand-limited"] = &workspace.Mandate{
+		ID: "mand-limited", UserID: "alice", ScopeKind: "tool_request", ScopeID: "req-1",
+		Limits: map[string]any{"allowed_paths": []any{"/tmp"}, "network_access": "none"},
+		Status: workspace.MandateStatusActive, CreatedAt: now,
+	}
+	// Мандат без ограничений области — чтение без записи mandate_details.
+	store.mandates["mand-open"] = &workspace.Mandate{
+		ID: "mand-open", UserID: "alice",
+		Status: workspace.MandateStatusActive, CreatedAt: now,
+	}
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/mandates/mand-limited")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Equal(t, "mand-limited", desktopMandateFromBody(t, body).ID)
+
+	actions := mandateAuditActions(store)
+	require.Contains(t, actions, "alice/mandate_details.viewed/mandate/mand-limited",
+		"§5.3: фактическое чтение деталей ограниченного мандата фиксируется")
+
+	// Повторный UI-кадр с тем же содержимым — без новой записи.
+	status, _ = desktopGet(t, server, "alicetoken", "/v1/desktop/mandates/mand-limited")
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, mandateAuditActions(store), 1, "гранулярность: не каждый UI-кадр")
+
+	// Неограниченный мандат — без записи mandate_details.
+	status, _ = desktopGet(t, server, "alicetoken", "/v1/desktop/mandates/mand-open")
+	require.Equal(t, http.StatusOK, status)
+	for _, action := range mandateAuditActions(store) {
+		require.NotContains(t, action, "mand-open", "неограниченный мандат — без mandate_details.viewed")
+	}
+}
+
+func mandateAuditActions(store *desktopMandateTestStore) []string {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	out := []string{}
+	for _, audit := range store.audits {
+		if audit.action == workspace.AuditMandateDetailsViewed {
+			out = append(out, audit.actor+"/"+audit.action+"/"+audit.entityKind+"/"+audit.entityID)
+		}
+	}
+	return out
+}

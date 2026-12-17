@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -195,9 +196,13 @@ func execTerminalOperationEvent(status string, at time.Time, opCtx execstream.Op
 // registerDesktopRoutesWith (desktopapi.go) или из main.go:
 //
 //	d.RegisterExecutionEventRoutes(mux, gate)
+//
+// §5.4 «разделить наличие события / факт события / чтение содержимого»:
+// View Operations получает метаданные событий (тип, корреляция, времена),
+// сырой payload (включая вывод операций) — только с View Sensitive Output.
 func (d *desktopAPI) RegisterExecutionEventRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
 	mux.HandleFunc("GET /v1/desktop/execution-events", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
 			return
 		}
 		if _, ok := d.user(req); !ok {
@@ -223,8 +228,114 @@ func (d *desktopAPI) RegisterExecutionEventRoutes(mux *http.ServeMux, gate *cont
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"events": page.Events, "next_cursor": page.NextCursor})
+		events := page.Events
+		if requestHasPermission(req, gate, PermViewSensitiveOutput) {
+			// Маскирование секретов до передачи клиенту (§5.4) — без изменения
+			// хранимых событий.
+			events = execEventsRedacted(events)
+			if execEventsAnyPayload(events) {
+				// §5.3: фактическое чтение сырых payload; повтор того же
+				// диапазона (UI-кадр) не записывается.
+				auditSensitiveView(req.Context(), d.store, req, workspace.AuditSensitiveOutputViewed, workspace.SensitiveViewAccess{
+					DataType: "event_payload", EntityKind: "execution_events", EntityID: execEventsPageKey(query),
+				}, sensitiveFingerprint(execEventsPageFingerprint(events)))
+			}
+		} else {
+			events = execEventsWithoutPayload(events)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"events": events, "next_cursor": page.NextCursor})
 	})
+}
+
+// execEventsWithoutPayload — метаданные событий без чувствительного payload
+// (§5.4): событие и его факт видны, содержимое — нет.
+func execEventsWithoutPayload(events []execstream.ExecutionEvent) []execstream.ExecutionEvent {
+	out := make([]execstream.ExecutionEvent, len(events))
+	for i, ev := range events {
+		clone := ev
+		clone.Payload = nil
+		out[i] = clone
+	}
+	return out
+}
+
+// execEventsRedacted — копии событий с маскированными секретами в payload
+// (§5.4 «до передачи данных клиенту»).
+func execEventsRedacted(events []execstream.ExecutionEvent) []execstream.ExecutionEvent {
+	out := make([]execstream.ExecutionEvent, len(events))
+	for i, ev := range events {
+		clone := ev
+		if ev.Payload != nil {
+			payload := make(map[string]any, len(ev.Payload))
+			for key, value := range ev.Payload {
+				payload[key] = execRedactValue(value)
+			}
+			clone.Payload = payload
+		}
+		out[i] = clone
+	}
+	return out
+}
+
+// execRedactValue маскирует строки внутри payload события рекурсивно,
+// возвращая копии (хранимые события не мутируются).
+func execRedactValue(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return redactSensitiveText(typed)
+	case []string:
+		out := make([]string, len(typed))
+		for i, s := range typed {
+			out[i] = redactSensitiveText(s)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, inner := range typed {
+			out[key] = execRedactValue(inner)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, inner := range typed {
+			out[i] = execRedactValue(inner)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+// execEventsAnyPayload — есть ли в странице события с содержимым payload.
+func execEventsAnyPayload(events []execstream.ExecutionEvent) bool {
+	for _, ev := range events {
+		if len(ev.Payload) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// execEventsPageKey — объект аудита: выбранный диапазон событий.
+func execEventsPageKey(query execstream.Query) string {
+	parts := []string{query.RunID, query.TargetID, query.OperationID, query.SessionID, query.MandateID, query.Type, query.Cursor}
+	key := strings.Trim(strings.Join(parts, "/"), "/")
+	if key == "" {
+		return "all"
+	}
+	return key
+}
+
+// execEventsPageFingerprint — отпечаток содержимого страницы для дедуп-аудита.
+func execEventsPageFingerprint(events []execstream.ExecutionEvent) string {
+	parts := make([]string, 0, len(events)*2)
+	for _, ev := range events {
+		parts = append(parts, ev.EventID)
+		for key, value := range ev.Payload {
+			parts = append(parts, key+"="+fmt.Sprint(value))
+		}
+	}
+	return sensitiveFingerprint(parts...)
 }
 
 // parseExecutionEventQuery разбирает фильтры запроса (§15.3):

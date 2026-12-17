@@ -70,7 +70,7 @@ var desktopHitlPermissionKinds = map[string]bool{
 func (d *desktopAPI) registerDesktopHitlRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
 	// Waiting for Me (§6.5): запросы, адресованные пользователю.
 	mux.HandleFunc("GET /v1/desktop/hitl", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleReader) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
 			return
 		}
 		userID, ok := d.user(req)
@@ -142,12 +142,10 @@ func (d *desktopAPI) registerDesktopHitlRoutes(mux *http.ServeMux, gate *control
 		writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
 	})
 
-	// Решение пользователя (§8.4). Оператор: согласование — персональная
-	// ответственность, роль ниже оператора решать не может.
+	// Решение пользователя (§8.4). Право зависит от решения (§5.1): выдача,
+	// сужение и отзыв полномочий — Manage Mandate; согласование/ответ агенту —
+	// Send Instruction. Роль ниже оператора решать не может (наборы ролей).
 	mux.HandleFunc("POST /v1/desktop/hitl/{id}/decision", func(w http.ResponseWriter, req *http.Request) {
-		if !gate.Allow(w, req, controlplane.RoleOperator) {
-			return
-		}
 		userID, ok := d.user(req)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, errUnauthorized)
@@ -157,8 +155,20 @@ func (d *desktopAPI) registerDesktopHitlRoutes(mux *http.ServeMux, gate *control
 		if !ok {
 			return
 		}
+		if !allowPermission(w, req, gate, desktopHitlDecisionPermission(decision.Decision)) {
+			return
+		}
 		d.serveHitlDecision(w, req, userID, decision)
 	})
+}
+
+// desktopHitlDecisionPermission — право для решения HITL (§5.1): решения о
+// полномочиях управляют Mandate, остальные — инструкция Run.
+func desktopHitlDecisionPermission(decision string) Permission {
+	if desktopHitlPermissionKinds[decision] {
+		return PermManageMandate
+	}
+	return PermSendInstruction
 }
 
 func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request, userID string, decision desktopHitlDecision) {
@@ -345,13 +355,13 @@ func desktopHitlRequestFrom(row workspace.HumanRequest) desktopHitlRequest {
 		RunID:             row.RunID,
 		OperationID:       row.ID,
 		// Team OS контекст (docs/team-os.md §11.2): workspace = project_id.
-		WorkspaceID:       row.ProjectID,
-		GoalID:            row.GoalID,
-		TaskID:            row.TaskID,
-		ArtifactID:        row.ArtifactID,
-		CreatedAt:         row.CreatedAt,
-		Deadline:          row.ExpiresAt,
-		Critical:          critical,
+		WorkspaceID: row.ProjectID,
+		GoalID:      row.GoalID,
+		TaskID:      row.TaskID,
+		ArtifactID:  row.ArtifactID,
+		CreatedAt:   row.CreatedAt,
+		Deadline:    row.ExpiresAt,
+		Critical:    critical,
 	}
 }
 
