@@ -1186,13 +1186,22 @@ func (x *executionRemote) RunRemoteTool(ctx context.Context, call agent.RemoteTo
 // --- реестр сред (доступность ≠ доступ, §3.1) ---
 
 func (x *executionRemote) targetsList(ctx context.Context, call agent.RemoteToolCall) (string, error) {
-	targets, err := x.store.ListExecutionTargets(ctx, call.UserID)
-	if err != nil {
-		return "", err
-	}
-	out := make([]map[string]any, 0, len(targets))
-	for _, target := range targets {
-		out = append(out, executionTargetCard(target))
+	// Владелец в двух формах записи (id ↔ login): машина, зарегистрированная
+	// под статическим subject, видна и агенту пользователя с тем же login.
+	seen := map[string]bool{}
+	out := make([]map[string]any, 0, 8)
+	for _, owner := range executionOwnerAliases(ctx, ownerResolverOf(x.store), call.UserID) {
+		targets, err := x.store.ListExecutionTargets(ctx, owner)
+		if err != nil {
+			return "", err
+		}
+		for _, target := range targets {
+			if seen[target.ID] {
+				continue
+			}
+			seen[target.ID] = true
+			out = append(out, executionTargetCard(target))
+		}
 	}
 	return executionJSON(out)
 }
@@ -1285,7 +1294,21 @@ func (x *executionRemote) workspacesList(ctx context.Context, call agent.RemoteT
 		}
 		workspaces, err = x.store.ListExecutionWorkspaces(ctx, form.TargetID)
 	} else {
-		workspaces, err = x.store.ListExecutionWorkspacesByOwner(ctx, call.UserID)
+		// Владелец в обеих формах записи — как в targetsList.
+		seen := map[string]bool{}
+		for _, owner := range executionOwnerAliases(ctx, ownerResolverOf(x.store), call.UserID) {
+			items, listErr := x.store.ListExecutionWorkspacesByOwner(ctx, owner)
+			if listErr != nil {
+				return "", listErr
+			}
+			for _, item := range items {
+				if seen[item.ID] {
+					continue
+				}
+				seen[item.ID] = true
+				workspaces = append(workspaces, item)
+			}
+		}
 	}
 	if err != nil {
 		return "", err
@@ -1305,7 +1328,7 @@ func (x *executionRemote) workspaceInspect(ctx context.Context, call agent.Remot
 		}
 		return "", err
 	}
-	if ws.OwnerID != "" && ws.OwnerID != call.UserID {
+	if ws.OwnerID != "" && !executionOwnerMatches(ctx, ownerResolverOf(x.store), call.UserID, ws.OwnerID) {
 		return "", errors.New("execution workspace belongs to another user")
 	}
 	return executionJSON(executionWorkspaceCard(ws))
@@ -1386,6 +1409,57 @@ func (x *executionRemote) targetCapabilities(ctx context.Context, target workspa
 
 // resolveTarget — среда по id: владение, доступность (регистрация ≠ доступ,
 // §3.1). Без target_id скрытой «текущей машины» нет (§20.9).
+// executionOwnerResolver — резолвер идентичности владельца среды.
+//
+// Статический токен даёт principal.Subject (например «ruslan»),
+// пользовательский — id записи workspace_user: одна и та же машина
+// принадлежит «одному человеку в двух формах записи». Без сверки форм
+// агент из веб-чата не видел рабочие станции пользователя (инциденты
+// «ruslan vs id пользователя» — тот же класс, что у ListRunsByActor).
+type executionOwnerResolver interface {
+	GetUser(ctx context.Context, id string) (workspace.User, error)
+	GetUserByLogin(ctx context.Context, login string) (workspace.User, error)
+}
+
+// ownerResolverOf — резолвер идентичности из хранилища: подойдёт любое,
+// умеющее резолвить пользователей (у тестовых фейков может не быть —
+// алиасы тогда просто не строятся).
+func ownerResolverOf(store any) executionOwnerResolver {
+	resolver, _ := store.(executionOwnerResolver)
+	return resolver
+}
+
+// executionOwnerAliases — допустимые формы идентичности владельца: сам
+// идентификатор плюс вторая форма записи (login ↔ id).
+func executionOwnerAliases(ctx context.Context, resolver executionOwnerResolver, owner string) []string {
+	aliases := []string{owner}
+	if resolver == nil || owner == "" {
+		return aliases
+	}
+	if user, err := resolver.GetUser(ctx, owner); err == nil && user.Name != "" && user.Name != owner {
+		return append(aliases, user.Name)
+	}
+	if user, err := resolver.GetUserByLogin(ctx, owner); err == nil && user.ID != "" && user.ID != owner {
+		return append(aliases, user.ID)
+	}
+	return aliases
+}
+
+// executionOwnerMatches — владелец равен одной из форм идентичности
+// (машина, зарегистрированная под статическим subject, принадлежит и
+// пользователю с тем же login).
+func executionOwnerMatches(ctx context.Context, resolver executionOwnerResolver, owner, targetOwner string) bool {
+	if targetOwner == "" || targetOwner == owner {
+		return true
+	}
+	for _, alias := range executionOwnerAliases(ctx, resolver, owner) {
+		if targetOwner == alias {
+			return true
+		}
+	}
+	return false
+}
+
 func (x *executionRemote) resolveTarget(ctx context.Context, userID, targetID string) (workspace.ExecutionTarget, error) {
 	target, err := x.store.GetExecutionTarget(ctx, targetID)
 	if err != nil {
@@ -1394,7 +1468,7 @@ func (x *executionRemote) resolveTarget(ctx context.Context, userID, targetID st
 		}
 		return target, err
 	}
-	if target.OwnerID != "" && target.OwnerID != userID {
+	if target.OwnerID != "" && !executionOwnerMatches(ctx, ownerResolverOf(x.store), userID, target.OwnerID) {
 		return target, errors.New("execution target belongs to another user")
 	}
 	if target.Revoked() {

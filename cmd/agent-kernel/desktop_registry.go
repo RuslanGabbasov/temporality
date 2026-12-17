@@ -411,7 +411,7 @@ func (d *desktopAPI) ownedExecutionTarget(w http.ResponseWriter, req *http.Reque
 		writeError(w, http.StatusInternalServerError, err)
 		return workspace.ExecutionTarget{}, false
 	}
-	if target.OwnerID != userID {
+	if !executionOwnerMatches(req.Context(), ownerResolverOf(d.store), userID, target.OwnerID) {
 		writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown execution target"})
 		return workspace.ExecutionTarget{}, false
 	}
@@ -439,10 +439,23 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		targets, err := store.ListExecutionTargets(req.Context(), userID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
+		// Владелец в двух формах записи (id ↔ login): машина, зарегистрированная
+		// под статическим subject, видна и пользователю с тем же login.
+		seen := map[string]bool{}
+		targets := []workspace.ExecutionTarget{}
+		for _, owner := range executionOwnerAliases(req.Context(), ownerResolverOf(d.store), userID) {
+			items, err := store.ListExecutionTargets(req.Context(), owner)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			for _, item := range items {
+				if seen[item.ID] {
+					continue
+				}
+				seen[item.ID] = true
+				targets = append(targets, item)
+			}
 		}
 		rows := make([]desktopExecutionTarget, 0, len(targets))
 		for _, target := range targets {
@@ -467,13 +480,13 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			return
 		}
 		var body struct {
-			Name         string         `json:"name"`
-			Type         string         `json:"type"`
-			Adapter      string         `json:"adapter"`
-			TrustLevel   string         `json:"trust_level"`
-			OrgUnitID    string         `json:"org_unit_id"`
-			NodeID       string         `json:"node_id"`
-			Capabilities []string       `json:"capabilities"`
+			Name         string   `json:"name"`
+			Type         string   `json:"type"`
+			Adapter      string   `json:"adapter"`
+			TrustLevel   string   `json:"trust_level"`
+			OrgUnitID    string   `json:"org_unit_id"`
+			NodeID       string   `json:"node_id"`
+			Capabilities []string `json:"capabilities"`
 			// Settings — настройки подключения (§2.2 «настройки рабочей среды»):
 			// для ssh-адаптера хранятся на автоматически создаваемой базовой
 			// рабочей области. Секретов здесь нет (§9).

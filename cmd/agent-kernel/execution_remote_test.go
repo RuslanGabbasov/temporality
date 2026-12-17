@@ -41,6 +41,7 @@ type fakeExecutionRemoteStore struct {
 	human       map[string]workspace.HumanRequest
 	prefs       map[string]workspace.MandatePref
 	runs        map[string]workspace.Run
+	users       map[string]workspace.User
 	transitions []string
 	audits      []string
 }
@@ -53,7 +54,30 @@ func newFakeExecutionRemoteStore() *fakeExecutionRemoteStore {
 		human:      map[string]workspace.HumanRequest{},
 		prefs:      map[string]workspace.MandatePref{},
 		runs:       map[string]workspace.Run{},
+		users:      map[string]workspace.User{},
 	}
+}
+
+// GetUser / GetUserByLogin — алиасы идентичности владельца среды (id ↔
+// name): статический subject и учётная запись пользователя — одно лицо.
+func (f *fakeExecutionRemoteStore) GetUser(_ context.Context, id string) (workspace.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u, ok := f.users[id]; ok {
+		return u, nil
+	}
+	return workspace.User{}, workspace.ErrNotFound
+}
+
+func (f *fakeExecutionRemoteStore) GetUserByLogin(_ context.Context, login string) (workspace.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.users {
+		if strings.EqualFold(u.Name, login) {
+			return u, nil
+		}
+	}
+	return workspace.User{}, workspace.ErrNotFound
 }
 
 // GetRun — состояние Run для политики TTL сессий (§10.2).
