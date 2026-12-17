@@ -789,9 +789,14 @@ func TestExecutionRemoteMandateRequestRequiresHuman(t *testing.T) {
 
 	// Карточка согласования (§7.2) несёт структурированное обоснование (§7.3)
 	// и три действия пользователя: Разрешить / Изменить ограничения / Отклонить.
+	// Адресат — владелец рана: карточка попадает в его «Waiting for Me»
+	// (фильтр по resolved_user) и несёт проект рана для маршрутизации ответа.
 	row := store.human[executionMandateHumanID(mandateID)]
 	require.Equal(t, workspace.HumanStatusPending, row.Status)
 	require.Equal(t, []string{"approve", "narrow", "reject"}, row.Options)
+	require.Equal(t, execTestUser, row.Recipient)
+	require.Equal(t, execTestUser, row.ResolvedUser)
+	require.Equal(t, executionMandateRequestPrefix+mandateID, row.RunID)
 	require.Contains(t, row.Context, "Цель: прогнать тесты проекта")
 	require.Contains(t, row.Context, "Почему не встроенная среда: нужен тулчейн сборочного сервера")
 	require.Contains(t, row.Context, "Операции: shell.exec, files.read")

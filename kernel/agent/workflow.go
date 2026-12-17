@@ -2912,6 +2912,107 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": call.Name}); err != nil {
 					return result, err
 				}
+			} else if call.Name == ExecutionToolMandateRequest && mandateRequestAction(call.Args) != "status" {
+				// Запрос полномочий (§7): тулза создаёт мандат и карточку согласования,
+				// затем ран останавливается до решения человека (§7.4). Модель не
+				// опрашивает статус по кругу и не расходует ходы на операции по ещё не
+				// выданному мандату — fail-closed (§2.1) отклонил бы их все. Решение
+				// прилетает тем же ApprovalSignal по ключу карточки (hreq-<mandate_id>);
+				// переходы мандата (requested → authorized → active / denied) выполняет
+				// decision-контур до сигнала — не модель и не workflow.
+				if err := startTool(); err != nil {
+					return result, err
+				}
+				if err := startMCP(); err != nil {
+					return result, err
+				}
+				mandateStartedAt := workflow.Now(ctx)
+				if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
+					toolFailed = true
+					activationErrorClass = runtimeActivationErrorClass(err)
+					activationDiagnostic = boundedFailureDetail(err)
+					failure := toolFailureData(operationID, argumentsHash, call.Name, call.Args, err)
+					failure["latency_ms"] = workflow.Now(ctx).Sub(mandateStartedAt).Milliseconds()
+					if err := emit(activityCtx, state, "tool.failed", failure); err != nil {
+						return result, err
+					}
+					toolResult.Content = toolFailureMessage(call.Name, err)
+				} else if mandateID, target := mandateRequestHandle(toolResult.Content); mandateID != "" && strings.Contains(toolResult.Content, "status: requested") {
+					// Ключ ожидания = id карточки согласования (executionMandateHumanID
+					// ядра): веб шлёт operation_id из события, десктоп — row.ID, оба
+					// совпадают с этим ключом.
+					waitKey := mandateRequestWaitKey(mandateID)
+					question := "Запрос полномочий execution.mandate.request"
+					if target != "" {
+						question = "Запрос полномочий: доступ к среде " + target
+					}
+					timeoutSeconds := input.ApprovalTimeoutSeconds
+					if requested, ok := numericArg(call.Args["timeout_sec"]); ok && requested > 0 {
+						timeoutSeconds = int(requested)
+					}
+					if timeoutSeconds > 86400 {
+						timeoutSeconds = 86400
+					}
+					if err := emit(activityCtx, state, "human.requested", map[string]any{"operation_id": waitKey, "arguments_hash": argumentsHash, "recipient": input.ActorID, "question": question, "context": toolResult.Content, "options": []string{}, "kind": "mandate_request", "mandate_id": mandateID, "target": target, "tool_operation_id": operationID, "timeout_seconds": timeoutSeconds, "timeout_policy": "fail"}); err != nil {
+						return result, err
+					}
+					// Доставка карточки каналам — best-effort (§26-27): плитка рана и
+					// Waiting for Me построены на событии и строке, сбой канала ожидание
+					// не отменяет.
+					notifyCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 45 * time.Second, RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, MaximumInterval: 10 * time.Second, MaximumAttempts: 2}})
+					notifyReq := NotifyChannelRequest{Project: input.Project, RunID: input.RunID, OperationID: waitKey, ActorID: input.ActorID, AgentID: input.AgentID, Question: question, Context: toolResult.Content, TimeoutSeconds: timeoutSeconds, TimeoutPolicy: "fail"}
+					var delivery NotificationDelivery
+					if err := workflow.ExecuteActivity(notifyCtx, ActivityNotifyChannel, notifyReq).Get(ctx, &delivery); err != nil {
+						delivery = NotificationDelivery{Recipient: input.ActorID, Channel: "web", Status: "failed", Detail: boundedFailureDetail(err)}
+					}
+					notificationSent := map[string]any{"kind": "mandate_request", "operation_id": waitKey, "recipient": delivery.Recipient, "channel": delivery.Channel, "status": delivery.Status, "detail": delivery.Detail}
+					if len(delivery.DeliveredTo) > 0 {
+						notificationSent["delivered_to"] = delivery.DeliveredTo
+					}
+					if err := emit(activityCtx, state, "notification.sent", notificationSent); err != nil {
+						return result, err
+					}
+					wait := time.Duration(timeoutSeconds) * time.Second
+					if timeoutSeconds <= 0 {
+						wait = -1 // без дедлайна: серьёзное решение не должно истекать молча
+					}
+					approved, answer, timedOut, waitErr := awaitApproval(ctx, waitKey, wait)
+					if waitErr != nil {
+						return result, waitErr
+					}
+					closeCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 15 * time.Second, ScheduleToCloseTimeout: 20 * time.Second, RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, MaximumAttempts: 2}})
+					switch {
+					case timedOut:
+						_ = workflow.ExecuteActivity(closeCtx, ActivityCloseHumanRequest, CloseHumanRequestInput{OperationID: waitKey, Status: "expired"}).Get(ctx, nil)
+						if err := emit(activityCtx, state, "human.timed_out", map[string]any{"operation_id": waitKey, "arguments_hash": argumentsHash, "mandate_id": mandateID, "timeout_seconds": timeoutSeconds, "timeout_policy": "fail"}); err != nil {
+							return result, err
+						}
+						toolResult.Content = fmt.Sprintf("Решение по запросу полномочий %s не получено за %d с (policy: fail). Мандат остался в статусе «requested», среда остаётся заблокированной (fail-closed): операции на ней отклоняются. Не повторяйте запрос доступа и не пытайтесь обойти его — сообщите пользователю, что согласование не завершено.", mandateID, timeoutSeconds)
+						toolFailed = true
+					case approved:
+						// Карточку закрывает decision-контур до сигнала (AnswerHumanRequest),
+						// поэтому здесь строки не трогаем — только журнал и ответ модели.
+						answerText := formAnswerText(answer)
+						if err := emit(activityCtx, state, "human.answered", map[string]any{"operation_id": waitKey, "arguments_hash": argumentsHash, "actor": answer.ActorID, "response": answerText, "mandate_id": mandateID}); err != nil {
+							return result, err
+						}
+						toolResult.Content = fmt.Sprintf("Решение пользователя по мандату %s: выдан. Решение: %s. Мандат активен в рамках согласованных ограничений — продолжайте запрошенную работу, target_handle: %s.", mandateID, answerText, mandateID)
+					default:
+						if err := emit(activityCtx, state, "human.rejected", map[string]any{"operation_id": waitKey, "arguments_hash": argumentsHash, "actor": answer.ActorID, "reason": approvalText(answer.Reason), "mandate_id": mandateID}); err != nil {
+							return result, err
+						}
+						toolResult.Content = fmt.Sprintf("Решение пользователя по мандату %s: отказ. Доступ к среде не выдан, мандат закрыт. Не пытайтесь получить доступ к этой среде в этом ране и не обходите ограничения — сообщите пользователю, что запрос полномочий отклонён%s.", mandateID, approvalSuffix(answer.Reason))
+					}
+					if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": call.Name, "output": compactJSON(toolResult.Content, 1000), "latency_ms": workflow.Now(ctx).Sub(mandateStartedAt).Milliseconds()}); err != nil {
+						return result, err
+					}
+				} else {
+					// Ответ не содержит ожидающего запроса (status-форматируемый дрейф,
+					// уже решённый дубликат): обычное завершение тулзы без паузы рана.
+					if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": call.Name, "output": compactJSON(toolResult.Content, 1000), "latency_ms": workflow.Now(ctx).Sub(mandateStartedAt).Milliseconds()}); err != nil {
+						return result, err
+					}
+				}
 			} else if call.Name == "notify_human" {
 				// Одностороннее уведомление (docs/interactive-HITL.md §13): сообщение
 				// в избранный канал получателя без паузы рана и без записи вопроса —
@@ -5457,6 +5558,39 @@ func skillsPromptSection(refs []SkillRef) string {
 		b.WriteString(ref.Digest)
 	}
 	return b.String()
+}
+
+// mandateRequestWaitKey — ключ ожидания решения по запросу полномочий:
+// совпадает с id human_request-карточки, который создаёт ядро
+// (executionMandateHumanID в cmd/agent-kernel, «hreq-<mandate_id>»). Веб шлёт
+// operation_id из события human.requested, десктоп — row.ID; оба попадают в
+// ApprovalSignal и матчатся здесь.
+func mandateRequestWaitKey(mandateID string) string { return "hreq-" + mandateID }
+
+// mandateRequestAction — действие вызова execution.mandate.request: пустое
+// значение и «request» создают запрос (блокирующее ожидание решения),
+// «status» — опрос уже созданного.
+func mandateRequestAction(args map[string]any) string {
+	action, _ := args["action"].(string)
+	return strings.TrimSpace(action)
+}
+
+// mandateRequestHandle разбирает ответ тулзы запроса полномочий: id мандата
+// (target_handle) и запрошенную среду («имя (id)»). Пустой id — ответ не
+// содержит ожидающего запроса (опрос статуса, дрейф формата): пауза рана
+// не нужна.
+func mandateRequestHandle(content string) (string, string) {
+	mandateID, target := "", ""
+	for _, line := range strings.Split(content, "\n") {
+		if id, ok := strings.CutPrefix(line, "target_handle: "); ok && mandateID == "" {
+			mandateID = strings.TrimSpace(id)
+			continue
+		}
+		if t, ok := strings.CutPrefix(line, "target: "); ok && target == "" {
+			target = strings.TrimSpace(t)
+		}
+	}
+	return mandateID, target
 }
 
 func awaitApproval(ctx workflow.Context, operationID string, timeout time.Duration, validate ...func(Approval) bool) (bool, Approval, bool, error) {

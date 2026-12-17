@@ -565,6 +565,199 @@ func TestAgentRunAskHumanDeliversResponseAndRecordsTrajectory(t *testing.T) {
 	require.Equal(t, 1, closed, "the request row is closed exactly once")
 }
 
+// execution.mandate.request (§7): тулза создаёт мандат и карточку, затем ран
+// останавливается до решения человека. Решение прилетает ApprovalSignal по
+// ключу карточки (hreq-<mandate_id>) — как из веба, так и из десктопа.
+func TestAgentRunMandateRequestBlocksUntilDecision(t *testing.T) {
+	const mandateID = "mand-req-1"
+	toolText := "Запрос полномочий создан и ожидает решения пользователя (§7). Полномочия НЕ выданы.\n" +
+		"target_handle: " + mandateID + "\nstatus: requested\ntarget: Стенд 99 (target-1)\noperations: shell.exec\n"
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(AgentRun, workflow.RegisterOptions{Name: "AgentRun"})
+	registerExtractionChild(env)
+	recorder := newEventRecorder()
+	env.RegisterActivityWithOptions(func(_ context.Context, event observation.Event) error {
+		if err := event.Validate(); err != nil {
+			return err
+		}
+		recorder.record(event)
+		return nil
+	}, activity.RegisterOptions{Name: ActivityRecordEvent})
+	env.RegisterActivityWithOptions(func(context.Context, HintRequest) ([]Hint, error) { return nil, nil }, activity.RegisterOptions{Name: ActivityKnowledgeHints})
+	var asked bool
+	env.RegisterActivityWithOptions(func(_ context.Context, request ToolRequest) (ToolResult, error) {
+		require.Equal(t, "execution.mandate.request", request.Name)
+		return ToolResult{Content: toolText}, nil
+	}, activity.RegisterOptions{Name: ActivityRunTool})
+	env.RegisterActivityWithOptions(func(_ context.Context, request NotifyChannelRequest) (NotificationDelivery, error) {
+		asked = true
+		require.Equal(t, mandateRequestWaitKey(mandateID), request.OperationID)
+		require.Equal(t, "run-1", request.RunID)
+		require.Equal(t, "fail", request.TimeoutPolicy)
+		return NotificationDelivery{Recipient: "lead", Channel: "web", Status: "delivered"}, nil
+	}, activity.RegisterOptions{Name: ActivityNotifyChannel})
+	closed := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, input CloseHumanRequestInput) error {
+		closed++
+		return nil
+	}, activity.RegisterOptions{Name: ActivityCloseHumanRequest})
+	var answerSeen string
+	modelCalls := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, request ModelRequest) (llm.Completion, error) {
+		modelCalls++
+		if modelCalls == 1 {
+			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "mand-1", Name: "execution.mandate.request", Args: map[string]any{"target_id": "target-1", "operations": []any{"shell.exec"}, "timeout_sec": 120}}}}, nil
+		}
+		for _, message := range request.Messages {
+			if message.Role == "tool" && strings.Contains(message.Content, "Решение пользователя по мандату") {
+				answerSeen = message.Content
+			}
+		}
+		return llm.Completion{Content: "completed"}, nil
+	}, activity.RegisterOptions{Name: ActivityCallModel})
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(ApprovalSignal, Approval{OperationID: mandateRequestWaitKey(mandateID), Approved: true, ActorID: "human-1", Values: map[string]any{"decision": "grant_scoped_permission", "granted_mandate_id": mandateID, "mandate_status": "active"}})
+	}, time.Second)
+	registerExtraction(env, KnowledgeExtractResult{}, nil)
+	env.ExecuteWorkflow("AgentRun", RunInput{RunID: "run-1", Project: "repo-a", TaskID: "task-1", ActorID: "lead", Prompt: "run the tests on the stand", MaxTurns: 4})
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	var result RunResult
+	require.NoError(t, env.GetWorkflowResult(&result))
+	require.Equal(t, "completed", result.Status)
+	require.True(t, asked, "the mandate card is delivered once")
+	require.Contains(t, answerSeen, "выдан")
+	require.Contains(t, answerSeen, mandateID)
+
+	types := make(map[string]bool)
+	for _, event := range recorder.snapshot() {
+		types[event.Type] = true
+	}
+	for _, expected := range []string{"human.requested", "human.answered", "notification.sent", "tool.completed", "run.completed"} {
+		require.True(t, types[expected], "missing %s in recorded event stream", expected)
+	}
+	// Мандат-запрос — не approval-запрос: сигналов approval.* быть не должно.
+	for _, forbidden := range []string{"approval.requested", "approval.granted"} {
+		require.False(t, types[forbidden], "mandate request must not emit approval events, found %s", forbidden)
+	}
+	require.Equal(t, 0, closed, "the decision endpoint closes the card, not the workflow")
+}
+
+// Отказ человека: ран возобновляется с human.rejected, тулза завершается без
+// сбоя (решение получено), модель получает прямой запрет на обход.
+func TestAgentRunMandateRequestRejected(t *testing.T) {
+	const mandateID = "mand-req-2"
+	toolText := "Запрос полномочий создан и ожидает решения пользователя (§7). Полномочия НЕ выданы.\n" +
+		"target_handle: " + mandateID + "\nstatus: requested\ntarget: Стенд 99 (target-1)\noperations: shell.exec\n"
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(AgentRun, workflow.RegisterOptions{Name: "AgentRun"})
+	registerExtractionChild(env)
+	recorder := newEventRecorder()
+	env.RegisterActivityWithOptions(func(_ context.Context, event observation.Event) error {
+		recorder.record(event)
+		return nil
+	}, activity.RegisterOptions{Name: ActivityRecordEvent})
+	env.RegisterActivityWithOptions(func(context.Context, HintRequest) ([]Hint, error) { return nil, nil }, activity.RegisterOptions{Name: ActivityKnowledgeHints})
+	env.RegisterActivityWithOptions(func(context.Context, ToolRequest) (ToolResult, error) {
+		return ToolResult{Content: toolText}, nil
+	}, activity.RegisterOptions{Name: ActivityRunTool})
+	env.RegisterActivityWithOptions(func(context.Context, NotifyChannelRequest) (NotificationDelivery, error) {
+		return NotificationDelivery{Recipient: "lead", Channel: "web", Status: "delivered"}, nil
+	}, activity.RegisterOptions{Name: ActivityNotifyChannel})
+	var answerSeen string
+	modelCalls := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, request ModelRequest) (llm.Completion, error) {
+		modelCalls++
+		if modelCalls == 1 {
+			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "mand-2", Name: "execution.mandate.request", Args: map[string]any{"target_id": "target-1", "operations": []any{"shell.exec"}}}}}, nil
+		}
+		for _, message := range request.Messages {
+			if message.Role == "tool" && strings.Contains(message.Content, "Решение пользователя по мандату") {
+				answerSeen = message.Content
+			}
+		}
+		return llm.Completion{Content: "completed"}, nil
+	}, activity.RegisterOptions{Name: ActivityCallModel})
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(ApprovalSignal, Approval{OperationID: mandateRequestWaitKey(mandateID), Approved: false, ActorID: "human-1", Reason: "не в этом ране"})
+	}, time.Second)
+	registerExtraction(env, KnowledgeExtractResult{}, nil)
+	env.ExecuteWorkflow("AgentRun", RunInput{RunID: "run-1", Project: "repo-a", TaskID: "task-1", ActorID: "lead", Prompt: "run the tests", MaxTurns: 4})
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	var result RunResult
+	require.NoError(t, env.GetWorkflowResult(&result))
+	require.Equal(t, "completed", result.Status)
+	require.Contains(t, answerSeen, "отказ")
+
+	types := make(map[string]bool)
+	for _, event := range recorder.snapshot() {
+		types[event.Type] = true
+	}
+	for _, expected := range []string{"human.requested", "human.rejected", "notification.sent", "tool.completed", "run.completed"} {
+		require.True(t, types[expected], "missing %s in recorded event stream", expected)
+	}
+	require.False(t, types["tool.failed"], "a rejected mandate is a completed tool call with a decision, not a failure")
+}
+
+// Нет решения за отведённое время: карточка закрывается expired, тулза
+// завершается сбоем — среда остаётся заблокированной (fail-closed), модель
+// получает прямой запрет на повторные попытки доступа.
+func TestAgentRunMandateRequestTimeout(t *testing.T) {
+	const mandateID = "mand-req-3"
+	toolText := "Запрос полномочий создан и ожидает решения пользователя (§7). Полномочия НЕ выданы.\n" +
+		"target_handle: " + mandateID + "\nstatus: requested\ntarget: Стенд 99 (target-1)\noperations: shell.exec\n"
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(AgentRun, workflow.RegisterOptions{Name: "AgentRun"})
+	registerExtractionChild(env)
+	recorder := newEventRecorder()
+	env.RegisterActivityWithOptions(func(_ context.Context, event observation.Event) error {
+		recorder.record(event)
+		return nil
+	}, activity.RegisterOptions{Name: ActivityRecordEvent})
+	env.RegisterActivityWithOptions(func(context.Context, HintRequest) ([]Hint, error) { return nil, nil }, activity.RegisterOptions{Name: ActivityKnowledgeHints})
+	env.RegisterActivityWithOptions(func(context.Context, ToolRequest) (ToolResult, error) {
+		return ToolResult{Content: toolText}, nil
+	}, activity.RegisterOptions{Name: ActivityRunTool})
+	env.RegisterActivityWithOptions(func(context.Context, NotifyChannelRequest) (NotificationDelivery, error) {
+		return NotificationDelivery{Recipient: "lead", Channel: "web", Status: "delivered"}, nil
+	}, activity.RegisterOptions{Name: ActivityNotifyChannel})
+	closed := ""
+	env.RegisterActivityWithOptions(func(_ context.Context, input CloseHumanRequestInput) error {
+		closed = input.Status
+		return nil
+	}, activity.RegisterOptions{Name: ActivityCloseHumanRequest})
+	modelCalls := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, request ModelRequest) (llm.Completion, error) {
+		modelCalls++
+		if modelCalls == 1 {
+			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "mand-3", Name: "execution.mandate.request", Args: map[string]any{"target_id": "target-1", "operations": []any{"shell.exec"}, "timeout_sec": 1}}}}, nil
+		}
+		return llm.Completion{Content: "completed"}, nil
+	}, activity.RegisterOptions{Name: ActivityCallModel})
+	registerExtraction(env, KnowledgeExtractResult{}, nil)
+	env.ExecuteWorkflow("AgentRun", RunInput{RunID: "run-1", Project: "repo-a", TaskID: "task-1", ActorID: "lead", Prompt: "run the tests", MaxTurns: 4})
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	var result RunResult
+	require.NoError(t, env.GetWorkflowResult(&result))
+	require.Equal(t, "completed", result.Status)
+	require.Equal(t, "expired", closed)
+
+	types := make(map[string]bool)
+	for _, event := range recorder.snapshot() {
+		types[event.Type] = true
+	}
+	require.True(t, types["human.timed_out"], "missing human.timed_out")
+	// Как у ask_human с policy=fail: сбой фиксируется флагом траектории
+	// (turnActivations), журнал завершается tool.completed с текстом отказа.
+	require.True(t, types["tool.completed"], "missing tool.completed")
+	require.False(t, types["tool.failed"], "timeout mirrors the ask_human fail policy: no separate tool.failed event")
+}
+
 func TestMatrixAskHumanWaitDoesNotSpendRunDeadline(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()

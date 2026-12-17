@@ -1478,14 +1478,19 @@ func (x *executionRemote) mandateRequest(ctx context.Context, call agent.RemoteT
 	// структурированное обоснование (§7.3) и три действия пользователя —
 	// Разрешить / Изменить ограничения / Отклонить. Решение принимает только
 	// человек — агент не может выдать полномочия сам (§7.4, §20.12).
+	// Адресат — владелец рана: карточка попадает в его «Waiting for Me»
+	// (фильтр по resolved_user) и требует решение именно от него.
 	row := &workspace.HumanRequest{
-		ID:       executionMandateHumanID(mandate.ID),
-		RunID:    executionMandateRequestPrefix + mandate.ID,
-		AgentID:  call.AgentID,
-		Question: fmt.Sprintf("Разрешить агенту доступ к среде «%s» (%s)?", target.Name, target.ID),
-		Context:  executionMandateCard(target, form, pref),
-		Options:  []string{"approve", "narrow", "reject"},
-		Status:   workspace.HumanStatusPending,
+		ID:           executionMandateHumanID(mandate.ID),
+		RunID:        executionMandateRequestPrefix + mandate.ID,
+		ProjectID:    call.Project,
+		AgentID:      call.AgentID,
+		Recipient:    call.UserID,
+		ResolvedUser: call.UserID,
+		Question:     fmt.Sprintf("Разрешить агенту доступ к среде «%s» (%s)?", target.Name, target.ID),
+		Context:      executionMandateCard(target, form, pref),
+		Options:      []string{"approve", "narrow", "reject"},
+		Status:       workspace.HumanStatusPending,
 	}
 	if err := x.store.CreateHumanRequest(ctx, row); err != nil {
 		// Повтор запроса (идемпотентный id) не должен ломать ответ: карточка

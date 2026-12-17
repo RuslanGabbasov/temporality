@@ -289,6 +289,19 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 	decision.DecidedBy = userID
 	decision.DecidedAt = now
 
+	// Карточка запроса полномочий (execution.mandate.request): обычные
+	// approve/reject маппятся в мандат-эффект (выдача запрошенного мандата /
+	// отказ), решение уходит сигналом в ждущий workflow рана (ниже).
+	_, isMandateCard := execPrefNarrowMandateID(row.RunID)
+	if isMandateCard {
+		switch decision.Decision {
+		case "approve":
+			decision.Decision = "grant_scoped_permission"
+		case "reject":
+			decision.Decision = "revoke_permission"
+		}
+	}
+
 	// §8.5: defer ничего не разрешает — ни строка, ни ран не меняются.
 	if decision.Decision == "defer" {
 		d.recordTeamActivity(req.Context(), &workspace.WorkActivity{
@@ -355,6 +368,25 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 		payload := desktopHitlResponsePayload(decision, outcome)
 		encoded, _ := json.Marshal(payload)
 		response = string(encoded)
+	}
+	// Решение по карточке запроса полномочий возобновляет ждущий workflow
+	// рана (блокирующий execution.mandate.request): сигнал — до закрытия
+	// строки, чтобы сбой сигнала не оставил решённую карточку без
+	// возобновления рана (409 → повтор позже). Реальный RunID хук резолвит
+	// сам из мандата (main.go desktopApprovalHook).
+	if isMandateCard && d.approvalHook != nil {
+		approved := decision.Decision == "grant_scoped_permission" || decision.Decision == "narrow"
+		values := map[string]any{"decision": decision.Decision, "mandate_status": outcome.Status}
+		if outcome.GrantedID != "" {
+			values["granted_mandate_id"] = outcome.GrantedID
+		}
+		if outcome.RevokedID != "" {
+			values["revoked_mandate_id"] = outcome.RevokedID
+		}
+		if err := d.approvalHook(req.Context(), row.RunID, row.ID, approved, values, desktopHitlDecisionReason(decision), userID); err != nil {
+			writeError(w, http.StatusConflict, err)
+			return
+		}
 	}
 	answered, transitioned, err := d.store.AnswerHumanRequest(req.Context(), requestID, response, userID)
 	if err != nil {

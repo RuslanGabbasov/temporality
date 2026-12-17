@@ -470,3 +470,80 @@ func TestDesktopHitlResponseJSONNotesMandateModel(t *testing.T) {
 	require.Contains(t, response, "not_supported")
 	require.False(t, strings.Contains(desktopHitlResponseJSON(desktopHitlDecision{Decision: "approve"}), "mandate_status"))
 }
+
+// Одобрение карточки запроса полномочий: активируется сам запрошенный мандат
+// (requested → authorized → active), а решение уходит сигналом в ждущий
+// workflow рана (Approved=true; RunID — карточка «mandate-request/…», реальный
+// ран хук резолвит из мандата — main.go desktopApprovalHook).
+func TestDesktopHitlMandateCardGrantActivatesRequestedMandateAndSignals(t *testing.T) {
+	store := newDesktopMandateTestStore()
+	server := newDesktopMandateTestServer(t, store)
+	desktopMandateSeedMandateRequest(t, store, "mand-req-grant")
+	hook := server.installApprovalHook()
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/hreq-mand-req-grant/decision",
+		`{"decision":"approve","comment":"согласовано"}`)
+	require.Equal(t, 200, status, body)
+
+	// Выдан сам запрошенный мандат, а не параллельный скоуп-мандат.
+	var payload struct {
+		GrantedMandateID *string `json:"granted_mandate_id"`
+		MandateStatus    string  `json:"mandate_status"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.NotNil(t, payload.GrantedMandateID)
+	require.Equal(t, "mand-req-grant", *payload.GrantedMandateID)
+	require.Equal(t, "active", payload.MandateStatus)
+
+	mandate, err := store.GetMandate(nil, "mand-req-grant")
+	require.NoError(t, err)
+	require.Equal(t, workspace.MandateStatusActive, mandate.Status)
+
+	// Ждущий ран возобновляется ровно один раз, ключ — id карточки.
+	calls := hook.all()
+	require.Len(t, calls, 1, "the waiting run resumes exactly once")
+	require.Equal(t, "mandate-request/mand-req-grant", calls[0].RunID)
+	require.Equal(t, "hreq-mand-req-grant", calls[0].OperationID)
+	require.True(t, calls[0].Approved)
+
+	row, err := store.GetHumanRequest(nil, "hreq-mand-req-grant")
+	require.NoError(t, err)
+	require.Equal(t, workspace.HumanStatusAnswered, row.Status)
+	require.Contains(t, row.Response, "grant_scoped_permission")
+	require.Contains(t, row.Response, "mand-req-grant")
+}
+
+// Отказ: запрошенный мандат переходит в denied, ран возобновляется сигналом
+// с Approved=false; повторная отправка безопасна (эффект не дублируется).
+func TestDesktopHitlMandateCardRejectDeniesRequestedMandateAndSignals(t *testing.T) {
+	store := newDesktopMandateTestStore()
+	server := newDesktopMandateTestServer(t, store)
+	desktopMandateSeedMandateRequest(t, store, "mand-req-reject")
+	hook := server.installApprovalHook()
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/hreq-mand-req-reject/decision",
+		`{"decision":"reject","reason":"не в этом ране"}`)
+	require.Equal(t, 200, status, body)
+
+	mandate, err := store.GetMandate(nil, "mand-req-reject")
+	require.NoError(t, err)
+	require.Equal(t, workspace.MandateStatusDenied, mandate.Status)
+
+	calls := hook.all()
+	require.Len(t, calls, 1)
+	require.False(t, calls[0].Approved)
+	require.Equal(t, "mandate-request/mand-req-reject", calls[0].RunID)
+	require.Equal(t, "hreq-mand-req-reject", calls[0].OperationID)
+
+	row, err := store.GetHumanRequest(nil, "hreq-mand-req-reject")
+	require.NoError(t, err)
+	require.Equal(t, workspace.HumanStatusAnswered, row.Status)
+
+	// Повтор — типизированный stale, эффекты не применяются повторно.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/hreq-mand-req-reject/decision", `{"decision":"approve"}`)
+	require.Equal(t, 409, status, body)
+	require.Len(t, hook.all(), 1)
+	mandate, err = store.GetMandate(nil, "mand-req-reject")
+	require.NoError(t, err)
+	require.Equal(t, workspace.MandateStatusDenied, mandate.Status)
+}

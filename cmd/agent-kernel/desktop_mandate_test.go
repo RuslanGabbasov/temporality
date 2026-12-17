@@ -579,6 +579,7 @@ func desktopMandateSeedMandateRequest(t *testing.T, store *desktopMandateTestSto
 func TestDesktopHitlNarrowGrantsMandateRequestNarrowed(t *testing.T) {
 	store := newDesktopMandateTestStore()
 	server := newDesktopMandateTestServer(t, store)
+	hook := server.installApprovalHook()
 	desktopMandateSeedMandateRequest(t, store, "mand-req-1")
 
 	// §7.2 «Изменить ограничения»: значения формы сужают ограничения запроса.
@@ -618,6 +619,13 @@ func TestDesktopHitlNarrowGrantsMandateRequestNarrowed(t *testing.T) {
 	require.Equal(t, workspace.HumanStatusAnswered, row.Status)
 	require.Contains(t, row.Response, `"decision":"narrow"`)
 	require.Contains(t, row.Response, "mand-req-1")
+
+	// Сужение тоже возобновляет ждущий workflow рана (блокирующий запрос).
+	calls := hook.all()
+	require.Len(t, calls, 1)
+	require.Equal(t, "mandate-request/mand-req-1", calls[0].RunID)
+	require.Equal(t, "hreq-mand-req-1", calls[0].OperationID)
+	require.True(t, calls[0].Approved)
 }
 
 func TestDesktopHitlNarrowRejectsWideningAndKeepsRequest(t *testing.T) {

@@ -475,6 +475,15 @@ func (d *desktopAPI) hitlMandateScope(row workspace.HumanRequest) (string, strin
 // область — запрос (tool request / human request), срок — дедлайн запроса или
 // 24 часа, без делегирований; выдал — пользователь.
 func (d *desktopAPI) hitlGrantMandate(ctx context.Context, store desktopMandateStore, row workspace.HumanRequest, userID string, now time.Time) (desktopMandateOutcome, error) {
+	// Карточка запроса полномочий (execution.mandate.request): выдаётся сам
+	// запрошенный мандат (requested → authorized → active, §6.3), а не
+	// параллельный скоуп-мандат — агент ждёт именно его (блокирующий тулза),
+	// и только его проверяет fail-closed контур операций (§2.1).
+	if mandateID, ok := execPrefNarrowMandateID(row.RunID); ok {
+		return applyExecPrefMandateDecision(ctx, store, mandateID, userID, now, true, func(action string, m workspace.Mandate) {
+			d.emitMandateChanged(ctx, userID, action, m)
+		})
+	}
 	expires := now.Add(24 * time.Hour)
 	if row.ExpiresAt != nil && row.ExpiresAt.After(now) {
 		expires = *row.ExpiresAt
@@ -564,9 +573,85 @@ func (d *desktopAPI) hitlNarrowMandate(ctx context.Context, store desktopMandate
 	return d.hitlCreateScopedMandate(ctx, store, row, userID, now, limits, expires)
 }
 
+// applyExecPrefMandateDecision — решение по мандату карточки запроса
+// полномочий (execution.mandate.request), общее для десктопа и веб-роута
+// approval: «одобрить» переводит запрошенный мандат requested/reviewing →
+// authorized → active (§6.3), «отклонить» — requested/reviewing → denied,
+// активный отзывается (revoked). Повторное применение идемпотентно: уже
+// активный мандат при повторном одобрении не падает с ошибкой. changed —
+// необязательное уведомление подписчиков десктопа (mandate.changed).
+func applyExecPrefMandateDecision(ctx context.Context, store desktopMandateStore, mandateID, userID string, now time.Time, approve bool, changed func(action string, m workspace.Mandate)) (desktopMandateOutcome, error) {
+	mandate, err := store.GetMandate(ctx, mandateID)
+	if err != nil {
+		return desktopMandateOutcome{}, err
+	}
+	if mandate.UserID != "" && mandate.UserID != userID {
+		return desktopMandateOutcome{}, errors.New("this mandate belongs to another user")
+	}
+	if approve {
+		if mandate.Status == workspace.MandateStatusActive {
+			return desktopMandateOutcome{Status: "active", GrantedID: mandate.ID}, nil
+		}
+		if mandate.Status != workspace.MandateStatusRequested && mandate.Status != workspace.MandateStatusReviewing {
+			return desktopMandateOutcome{}, fmt.Errorf("mandate is %s: only a requested mandate can be granted", mandate.Status)
+		}
+		// Выдача запрошенным набором ограничений: requested → authorized →
+		// active (§6.3, детерминированный граф). Сужение — отдельное решение
+		// narrow (hitlNarrowMandate).
+		if _, err := store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusAuthorized, now); err != nil {
+			return desktopMandateOutcome{}, err
+		}
+		if _, err := store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusActive, now); err != nil {
+			return desktopMandateOutcome{}, err
+		}
+		mandate.Status = workspace.MandateStatusActive
+		if changed != nil {
+			changed("grant", mandate)
+		}
+		return desktopMandateOutcome{Status: "active", GrantedID: mandate.ID}, nil
+	}
+	if mandate.Revoked() {
+		return desktopMandateOutcome{Status: "revoked", RevokedID: mandate.ID}, nil
+	}
+	if mandate.Status == workspace.MandateStatusActive || mandate.Status == workspace.MandateStatusSuspended {
+		transitioned, err := store.RevokeMandate(ctx, mandate.ID, now)
+		if err != nil {
+			return desktopMandateOutcome{}, err
+		}
+		if transitioned {
+			// Отзыв закрывает и сессии адаптеров мандата (§6.4 п.6).
+			notifyExecutionMandateRevoked(ctx, mandate.ID)
+			mandate.Status = workspace.MandateStatusRevoked
+			if changed != nil {
+				changed("revoke", mandate)
+			}
+		}
+		return desktopMandateOutcome{Status: "revoked", RevokedID: mandate.ID}, nil
+	}
+	if mandate.Status != workspace.MandateStatusRequested && mandate.Status != workspace.MandateStatusReviewing {
+		return desktopMandateOutcome{}, fmt.Errorf("mandate is %s: it cannot be denied from this state", mandate.Status)
+	}
+	if _, err := store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusDenied, now); err != nil {
+		return desktopMandateOutcome{}, err
+	}
+	mandate.Status = workspace.MandateStatusDenied
+	if changed != nil {
+		changed("revoke", mandate)
+	}
+	return desktopMandateOutcome{Status: "revoked", RevokedID: mandate.ID}, nil
+}
+
 // hitlRevokeMandate — revoke_permission отзывает последний действительный
 // мандат запроса (область запроса — как при выдаче).
 func (d *desktopAPI) hitlRevokeMandate(ctx context.Context, store desktopMandateStore, row workspace.HumanRequest, userID string, now time.Time) (desktopMandateOutcome, error) {
+	// Карточка запроса полномочий: отказ/отзыв адресует сам запрошенный мандат
+	// (denied, пока он не выдан; revoked — если уже активен), а не
+	// параллельные скоуп-мандаты, которых у такой карточки нет.
+	if mandateID, ok := execPrefNarrowMandateID(row.RunID); ok {
+		return applyExecPrefMandateDecision(ctx, store, mandateID, userID, now, false, func(action string, m workspace.Mandate) {
+			d.emitMandateChanged(ctx, userID, action, m)
+		})
+	}
 	kind, scopeID := d.hitlMandateScope(row)
 	mandates, err := store.ListMandates(ctx, userID, true)
 	if err != nil {

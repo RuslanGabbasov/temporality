@@ -1567,6 +1567,42 @@ func main() {
 				return
 			}
 		}
+		// Карточка запроса полномочий (execution.mandate.request): веб-решение
+		// применяет мандат-эффект (выдача запрошенного мандата / отказ) до
+		// сигнала — тот же контур, что у десктоп-решений (desktop_mandate.go).
+		// Без этого ран возобновился бы с мандатом в статусе requested и
+		// fail-closed (§2.1) отклонил бы все операции. Сбой эффекта — 4xx/5xx,
+		// строка остаётся открытой, сигнал не уходит.
+		if mandateID, isMandateCard := execPrefNarrowMandateID(row.RunID); isMandateCard && row.ID != "" {
+			actor := approval.ActorID
+			if principal, ok := controlplane.FromContext(r.Context()); ok && principal.UserID != "" {
+				actor = principal.UserID
+			}
+			outcome, mandateErr := applyExecPrefMandateDecision(r.Context(), ws, mandateID, actor, time.Now().UTC(), approval.Approved, nil)
+			if mandateErr != nil {
+				if errors.Is(mandateErr, workspace.ErrNotFound) {
+					writeError(w, http.StatusNotFound, mandateErr)
+				} else {
+					writeError(w, http.StatusConflict, mandateErr)
+				}
+				return
+			}
+			payload := map[string]any{"decision": map[bool]string{true: "grant_scoped_permission", false: "revoke_permission"}[approval.Approved], "mandate_status": outcome.Status}
+			if outcome.GrantedID != "" {
+				payload["granted_mandate_id"] = outcome.GrantedID
+			}
+			if outcome.RevokedID != "" {
+				payload["revoked_mandate_id"] = outcome.RevokedID
+			}
+			if comment := strings.TrimSpace(approval.Reason); comment != "" {
+				payload["reason"] = comment
+			}
+			if approval.Response == "" {
+				encoded, _ := json.Marshal(payload)
+				approval.Response = string(encoded)
+			}
+			approval.Values = payload
+		}
 		// R1 (kernel-wedge-2026-10-21): the approval signal rides the temporal
 		// RPC deadline — expiry answers 503 "temporal rpc timeout: …"; every
 		// other failure keeps the 409 mapping below.
@@ -8755,6 +8791,14 @@ func main() {
 			project = row.ProjectID
 			if row.RunID != "" {
 				runID = row.RunID
+			}
+			// Карточка запроса полномочий (execution.mandate.request): run_id —
+			// «mandate-request/<id>», а ждёт решения workflow реального рана —
+			// он записан в самом мандате.
+			if mandateID, ok := execPrefNarrowMandateID(row.RunID); ok {
+				if mandate, err := ws.GetMandate(ctx, mandateID); err == nil && mandate.RunID != "" {
+					runID = mandate.RunID
+				}
 			}
 		}
 		childRunID, _, _ := strings.Cut(operationID, "/turn/")

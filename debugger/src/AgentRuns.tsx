@@ -2054,12 +2054,35 @@ export default function AgentRuns({ project }: { project: string }) {
                   const command = operationArgs?.command
                   const risk = event.data?.risk as Record<string, unknown> | undefined
                   const isHuman = event.type === 'human.requested'
+                  // Запрос полномочий (execution.mandate.request): решение
+                  // approve/reject применяет мандат-эффект на сервере, поэтому
+                  // кнопки опций ask_human (они шлют approved=true для любой
+                  // опции) сюда не подходят — только да/нет.
+                  const isMandate = isHuman && event.data?.kind === 'mandate_request'
                   const options = Array.isArray(event.data?.options) ? (event.data?.options as unknown[]).map((o) => String(o)) : []
                   const schema = (event.data?.schema && typeof event.data.schema === 'object' && !Array.isArray(event.data.schema)) ? event.data.schema as FormSchema : undefined
                   return (
                     <Tile key={event.event_id} style={{ borderLeft: `3px solid ${isHuman ? 'var(--tm-amber)' : '#e6b85c'}` }}>
-                      <Heading style={{ fontSize: '0.875rem' }}>{isHuman ? `❓ ${t('runs.human_question') ?? 'Agent asks'}` : `⚠ ${t('runs.approval_required') ?? 'Approval Required'}`}</Heading>
-                      {isHuman ? (
+                      <Heading style={{ fontSize: '0.875rem' }}>{isMandate ? `🔑 ${t('runs.mandate_request') ?? 'Mandate request'}` : isHuman ? `❓ ${t('runs.human_question') ?? 'Agent asks'}` : `⚠ ${t('runs.approval_required') ?? 'Approval Required'}`}</Heading>
+                      {isMandate ? (
+                        <>
+                          <div className="runs-question-body" style={{ fontSize: '0.9rem', margin: '0.5rem 0' }}>
+                            <Markdown content={String(event.data?.question ?? '')} />
+                          </div>
+                          {Boolean(event.data?.context) && (
+                            <div style={{ fontSize: '0.8rem', color: 'var(--tm-text-2)', margin: '0 0 0.5rem' }}>
+                              <Markdown content={String(event.data?.context)} />
+                            </div>
+                          )}
+                          <div style={{ marginTop: '0.75rem' }}>
+                            <TextInput id="mandate-note" labelText={t('runs.decision_note') ?? 'Decision note'} value={reason} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setReason(e.target.value)} />
+                          </div>
+                          <Stack orientation="horizontal" gap={2} style={{ marginTop: '0.5rem' }}>
+                            <Button onClick={() => void decide(event, true)} disabled={busy}>{t('runs.approve') ?? 'Approve'}</Button>
+                            <Button kind="secondary" onClick={() => void decide(event, false)} disabled={busy}>{t('runs.reject') ?? 'Reject'}</Button>
+                          </Stack>
+                        </>
+                      ) : isHuman ? (
                         <>
                           <div className="runs-question-body" style={{ fontSize: '0.9rem', margin: '0.5rem 0' }}>
                             <Markdown content={String(event.data?.question ?? '')} />
