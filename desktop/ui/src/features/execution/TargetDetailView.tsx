@@ -21,6 +21,7 @@ import { Badge, Button, Card, Input, Select } from "../../design";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import { ConfirmDialog } from "../../shared/ConfirmDialog";
+import { listSecrets, type SecretRow } from "../../api/secretsApi";
 import { BanIcon, FolderIcon, KeyIcon, PauseIcon, PlayIcon, PlusIcon } from "./icons";
 import { targetIcon } from "./TargetCard";
 import { RunRow } from "../controlRoom/RunRow";
@@ -29,6 +30,7 @@ import { eventSummary } from "../liveView/model";
 import {
   connectionLabelKey,
   connectionTone,
+  emptySshDraft,
   formatLastSeen,
   isRevoked,
   limitsSummary,
@@ -40,6 +42,7 @@ import {
   trustTone,
   typeLabelKey,
   workspaceKindKey,
+  type SshConnectionDraft,
 } from "./targetsModel";
 
 const WORKSPACE_KINDS: ExecutionWorkspaceKind[] = ["repository", "directory", "project", "native"];
@@ -72,6 +75,8 @@ export interface WorkspaceDraft {
   name: string;
   kind: ExecutionWorkspaceKind;
   root_path: string;
+  /** Настройки подключения (§2.2) — только для ssh-среды; секретов нет (§9). */
+  ssh: SshConnectionDraft;
 }
 
 export interface TargetDetailViewProps {
@@ -139,7 +144,15 @@ export function TargetDetailView({
     name: "",
     kind: "repository",
     root_path: "",
+    ssh: emptySshDraft,
   });
+  // Учётные данные Credential Broker — для выбора credential_ref (§9).
+  const [secrets, setSecrets] = useState<SecretRow[]>([]);
+  useEffect(() => {
+    void listSecrets()
+      .then(setSecrets)
+      .catch(() => setSecrets([]));
+  }, []);
   const [pendingRevoke, setPendingRevoke] = useState(false);
   const [pendingWorkspace, setPendingWorkspace] = useState<ExecutionWorkspace | null>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -384,6 +397,43 @@ export function TargetDetailView({
               onValueChange={(root_path) => setWorkspaceDraft((draft) => ({ ...draft, root_path }))}
               placeholder="/home/user/project"
             />
+            {target.adapter === "ssh" && (
+              <fieldset className="execenv-fieldset">
+                <legend>{t("execenv.sshSettings")}</legend>
+                <Input
+                  label={t("execenv.sshHost")}
+                  value={workspaceDraft.ssh.host}
+                  onValueChange={(host) => setWorkspaceDraft((draft) => ({ ...draft, ssh: { ...draft.ssh, host } }))}
+                />
+                <Input
+                  label={t("execenv.sshPort")}
+                  value={workspaceDraft.ssh.port}
+                  onValueChange={(port) => setWorkspaceDraft((draft) => ({ ...draft, ssh: { ...draft.ssh, port } }))}
+                />
+                <Input
+                  label={t("execenv.sshUser")}
+                  value={workspaceDraft.ssh.user}
+                  onValueChange={(user) => setWorkspaceDraft((draft) => ({ ...draft, ssh: { ...draft.ssh, user } }))}
+                />
+                <Select
+                  label={t("execenv.sshCredentialRef")}
+                  value={workspaceDraft.ssh.credential_ref}
+                  options={[
+                    { value: "", label: t("execenv.credentialsSelect") },
+                    ...secrets.filter((secret) => secret.has_value).map((secret) => ({ value: secret.name, label: secret.name })),
+                  ]}
+                  onValueChange={(credential_ref) => setWorkspaceDraft((draft) => ({ ...draft, ssh: { ...draft.ssh, credential_ref } }))}
+                />
+                <Input
+                  label={t("execenv.sshHostKeyFingerprint")}
+                  value={workspaceDraft.ssh.host_key_fingerprint}
+                  onValueChange={(host_key_fingerprint) =>
+                    setWorkspaceDraft((draft) => ({ ...draft, ssh: { ...draft.ssh, host_key_fingerprint } }))
+                  }
+                />
+                <p className="execenv-muted">{t("execenv.settingsNote")}</p>
+              </fieldset>
+            )}
             <Button
               size="sm"
               variant="primary"
@@ -394,8 +444,9 @@ export function TargetDetailView({
                   name: workspaceDraft.name.trim(),
                   kind: workspaceDraft.kind,
                   root_path: workspaceDraft.root_path.trim(),
+                  ssh: workspaceDraft.ssh,
                 });
-                setWorkspaceDraft({ name: "", kind: "repository", root_path: "" });
+                setWorkspaceDraft({ name: "", kind: "repository", root_path: "", ssh: emptySshDraft });
               }}
             >
               {t("execenv.addWorkspace")}

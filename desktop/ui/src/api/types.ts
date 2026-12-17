@@ -845,6 +845,8 @@ export interface CreateExecutionWorkspaceCommand {
   kind: ExecutionWorkspaceKind;
   root_path?: string;
   project_id?: string;
+  /** Настройки подключения (§2.2): ssh — host/port/user/credential_ref/host_key_fingerprint. Секретов нет. */
+  settings?: Record<string, unknown>;
 }
 
 /** Область действия мандата в проекции desktop API (§2.3). */

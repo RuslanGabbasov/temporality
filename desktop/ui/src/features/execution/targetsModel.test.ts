@@ -30,7 +30,7 @@ function target(overrides: Partial<ExecutionTarget> = {}): ExecutionTarget {
     owner_id: "u1",
     name: "MacBook",
     type: "workstation",
-    adapter: "connector",
+    adapter: "desktop-connector",
     trust_level: "standard",
     enabled: true,
     capabilities: ["shell.exec"],
@@ -164,7 +164,7 @@ describe("форма регистрации среды (§3.1, §3.4)", () => {
     const nativeCmd = buildCreateTargetCommand({
       name: "vm-1",
       type: "vm",
-      adapter: "connector",
+      adapter: "desktop-connector",
       trust: "standard",
       ssh: { ...emptySshDraft, host: "ignored.example" },
     });

@@ -45,7 +45,7 @@ import {
   revokeTarget,
   updateTarget,
 } from "./targetsApi";
-import { availabilityUpdate } from "./targetsModel";
+import { availabilityUpdate, sshSettings } from "./targetsModel";
 import "./targets.css";
 
 function errorMessage(error: unknown): string {
@@ -242,7 +242,15 @@ export function ExecutionEnvsScreen() {
 
   const onAddWorkspace = (target: ExecutionTarget, draft: WorkspaceDraft) =>
     void action(
-      () => createWorkspace({ target_id: target.id, name: draft.name, kind: draft.kind, root_path: draft.root_path }),
+      () =>
+        createWorkspace({
+          target_id: target.id,
+          name: draft.name,
+          kind: draft.kind,
+          root_path: draft.root_path,
+          // Настройки подключения (§2.2) — только для ssh-среды (§4.3).
+          ...(target.adapter === "ssh" ? { settings: sshSettings(draft.ssh) } : {}),
+        }),
       t("execenv.workspaceAdded"),
       () => loadDetail(target.id),
     );

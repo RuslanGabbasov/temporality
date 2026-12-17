@@ -640,7 +640,7 @@ func TestDesktopWorkspaceSettingsWithoutSecrets(t *testing.T) {
 	server := newDesktopRegistryTestServer(t, store)
 
 	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets",
-		`{"name":"Ферма","type":"server"}`)
+		`{"name":"Ферма","type":"server","adapter":"ssh"}`)
 	require.Equal(t, 201, status, body)
 	target := desktopRegistryDecodeTarget(t, body)
 
@@ -658,6 +658,71 @@ func TestDesktopWorkspaceSettingsWithoutSecrets(t *testing.T) {
 	// Секрет в настройках отклоняется: значение не должно храниться открыто.
 	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/workspaces",
 		`{"name":"Плохой","kind":"directory","settings":{"password":"hunter2"}}`)
+	require.Equal(t, 422, status, body)
+	require.Contains(t, body, "secret_in_settings")
+
+	// Неполные ssh-настройки отклоняются до записи: молча потерянное
+	// подключение — худший исход (агент видит неисполнимую среду).
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/workspaces",
+		`{"name":"Без ключа","kind":"directory","settings":{"host":"srv.local","user":"deploy","credential_ref":"ssh-prod"}}`)
+	require.Equal(t, 422, status, body)
+	require.Contains(t, body, "invalid_settings")
+}
+
+// Регистрация ssh-среды с настройками подключения: настройки не теряются,
+// а попадают на автоматически создаваемую базовую рабочую область (§2.2) —
+// без неё ssh-среда неисполнима (агенту для exec нужен workspace_id).
+func TestDesktopExecutionTargetSSHSettingsCreateBaseWorkspace(t *testing.T) {
+	store := newDesktopTestStore()
+	server := newDesktopRegistryTestServer(t, store)
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets",
+		`{"name":"srv99","type":"server","adapter":"ssh","trust_level":"trusted","settings":{"host":"10.0.0.9","port":22,"user":"deploy","credential_ref":"ssh-srv99","host_key_fingerprint":"SHA256:abc"}}`)
+	require.Equal(t, 201, status, body)
+	target := desktopRegistryDecodeTarget(t, body)
+	require.Equal(t, 1, target.WorkspacesCount)
+
+	// Базовая область хранит настройки подключения.
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/workspaces")
+	require.Equal(t, 200, status, body)
+	var list struct {
+		Workspaces []desktopExecutionWorkspace `json:"workspaces"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	require.Len(t, list.Workspaces, 1)
+	stored, err := store.GetExecutionWorkspace(context.Background(), list.Workspaces[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, "10.0.0.9", stored.Settings["host"])
+	require.Equal(t, "ssh-srv99", stored.Settings["credential_ref"])
+
+	// Цель без настроек регистрируется как раньше — без базовой области.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets",
+		`{"name":"Без настроек","type":"server","adapter":"ssh"}`)
+	require.Equal(t, 201, status, body)
+	require.Equal(t, 0, desktopRegistryDecodeTarget(t, body).WorkspacesCount)
+}
+
+// Контракт регистрации отвергает невалидные формы до записи: неизвестный
+// адаптер, настройки не для ssh, секрет в настройках (§9).
+func TestDesktopExecutionTargetCreateValidation(t *testing.T) {
+	server := newDesktopRegistryTestServer(t, newDesktopTestStore())
+
+	// Неизвестный адаптер раньше сохранялся как есть и делал среду
+	// неисполнимой — ни ssh, ни workstation-мост её не брали.
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets",
+		`{"name":"Ферма","type":"server","adapter":"connector"}`)
+	require.Equal(t, 422, status, body)
+	require.Contains(t, body, "invalid_adapter")
+
+	// Настройки допустимы только для ssh-адаптера.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets",
+		`{"name":"Натив","type":"native","adapter":"native","settings":{"host":"srv.local"}}`)
+	require.Equal(t, 422, status, body)
+	require.Contains(t, body, "invalid_settings")
+
+	// Секрет в настройках цели отклоняется так же, как в рабочей области.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets",
+		`{"name":"Ферма","type":"server","adapter":"ssh","settings":{"private_key":"-----BEGIN"}}`)
 	require.Equal(t, 422, status, body)
 	require.Contains(t, body, "secret_in_settings")
 }

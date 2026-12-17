@@ -16,6 +16,7 @@ import type {
 } from "../../api/types";
 import { Button, Input, Modal, Select } from "../../design";
 import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 import { SecretCreateDialog } from "./CredentialsPanel";
 import {
   buildCreateTargetCommand,
@@ -25,7 +26,13 @@ import {
 } from "./targetsModel";
 
 const TARGET_TYPES: ExecutionTargetType[] = ["server", "vm", "container"];
-const ADAPTERS = ["ssh", "connector", "native"] as const;
+// Значение адаптера — словарь ядра (workspace.AdapterDesktopConnector =
+// "desktop-connector"); подпись остаётся короткой (execenv.adapter.connector).
+const ADAPTERS: { value: string; label: MessageKey }[] = [
+  { value: "ssh", label: "execenv.adapter.ssh" },
+  { value: "desktop-connector", label: "execenv.adapter.connector" },
+  { value: "native", label: "execenv.adapter.native" },
+];
 const TRUST_LEVELS: TargetTrustLevel[] = ["standard", "trusted", "untrusted"];
 
 export interface TargetCreateFieldsProps {
@@ -76,7 +83,7 @@ export function TargetCreateFields({ draft, onChange, error, secrets, onRequestC
       <Select
         label={t("execenv.fieldAdapter")}
         value={draft.adapter}
-        options={ADAPTERS.map((value) => ({ value, label: t(`execenv.adapter.${value}`) }))}
+        options={ADAPTERS.map((adapter) => ({ value: adapter.value, label: t(adapter.label) }))}
         onValueChange={(adapter) => onChange({ ...draft, adapter })}
       />
       <Select

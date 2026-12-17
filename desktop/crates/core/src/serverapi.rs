@@ -289,6 +289,10 @@ pub struct CreateExecutionWorkspaceCommand {
     pub root_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// Настройки подключения (§2.2): ssh — host/port/user/credential_ref/
+    /// host_key_fingerprint. Секреты не передаются (§9) — только ссылки.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<serde_json::Value>,
 }
 
 // ---------------------------------------------------------------------------

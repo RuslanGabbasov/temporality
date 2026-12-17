@@ -24,6 +24,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -179,6 +180,42 @@ func (d *desktopAPI) desktopTargetNode(ctx context.Context, t workspace.Executio
 		return nil
 	}
 	return &node
+}
+
+// ---------------------------------------------------------------------------
+// Настройки подключения рабочей области (§2.2, §4.3)
+// ---------------------------------------------------------------------------
+
+// secretSettingsKey — имя секретного ключа в настройках (§9): значения такого
+// рода живут в Credential Broker, в настройках допустимы только ссылки.
+func secretSettingsKey(settings map[string]any) string {
+	for key := range settings {
+		switch strings.ToLower(key) {
+		case "password", "private_key", "passphrase", "token", "secret":
+			return key
+		}
+	}
+	return ""
+}
+
+// validateExecutionWorkspaceSettings — контракт настроек подключения до записи
+// (§2.2, §4.3): настройки без адаптера их не поддерживающего отклоняются,
+// ssh-настройки проверяются на полноту (host, credential_ref, пиннинг ключа).
+// Так форма регистрации не может молча потерять введённое — невалидное
+// настройки отклоняются с внятной ошибкой.
+func validateExecutionWorkspaceSettings(adapter string, settings map[string]any) (string, error) {
+	if len(settings) == 0 {
+		return "", nil
+	}
+	// Пустой адаптер не запрещаем: цели, зарегистрированные до того, как
+	// адаптер стал обязательным, исторически несли ssh-настройки в областях.
+	if adapter != "" && adapter != workspace.AdapterSSH {
+		return "invalid_settings", fmt.Errorf("connection settings apply only to the %q adapter", workspace.AdapterSSH)
+	}
+	if _, err := sshTargetSettingsFrom(workspace.ExecutionWorkspace{Settings: settings}); err != nil {
+		return "invalid_settings", err
+	}
+	return "", nil
 }
 
 // desktopTargetView — строка реестра с рабочими областями: общий контекст
@@ -430,13 +467,17 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			return
 		}
 		var body struct {
-			Name         string   `json:"name"`
-			Type         string   `json:"type"`
-			Adapter      string   `json:"adapter"`
-			TrustLevel   string   `json:"trust_level"`
-			OrgUnitID    string   `json:"org_unit_id"`
-			NodeID       string   `json:"node_id"`
-			Capabilities []string `json:"capabilities"`
+			Name         string         `json:"name"`
+			Type         string         `json:"type"`
+			Adapter      string         `json:"adapter"`
+			TrustLevel   string         `json:"trust_level"`
+			OrgUnitID    string         `json:"org_unit_id"`
+			NodeID       string         `json:"node_id"`
+			Capabilities []string       `json:"capabilities"`
+			// Settings — настройки подключения (§2.2 «настройки рабочей среды»):
+			// для ssh-адаптера хранятся на автоматически создаваемой базовой
+			// рабочей области. Секретов здесь нет (§9).
+			Settings map[string]any `json:"settings"`
 		}
 		if !decodeDesktopBody(w, req, &body) {
 			return
@@ -467,6 +508,30 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			})
 			return
 		}
+		adapter := strings.TrimSpace(body.Adapter)
+		// Адаптер валидируется: неизвестное значение раньше сохранялось как есть
+		// и делало среду неисполнимой — ни ssh, ни workstation-мост её не брали.
+		if adapter != "" && !workspace.ValidExecutionAdapter(adapter) {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: "invalid_adapter", Message: "unknown execution adapter: " + adapter,
+			})
+			return
+		}
+		// Секреты в настройках не хранятся (§9) — та же гвардия, что у рабочих
+		// областей; проверки идут до валидации, чтобы ошибка называла причину.
+		if key := secretSettingsKey(body.Settings); key != "" {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code:    "secret_in_settings",
+				Message: "secret values belong to the Credential Broker, not to workspace settings (§9): " + key,
+			})
+			return
+		}
+		// Настройки подключения не отбрасываются молча: невалидные отклоняются
+		// сразу, валидные попадают на базовую рабочую области среды (§2.2).
+		if code, err := validateExecutionWorkspaceSettings(adapter, body.Settings); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{Code: code, Message: err.Error()})
+			return
+		}
 		store, ok := d.targetStore()
 		if !ok {
 			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
@@ -477,7 +542,7 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			OwnerID:      userID,
 			Name:         name,
 			Type:         targetType,
-			Adapter:      strings.TrimSpace(body.Adapter),
+			Adapter:      adapter,
 			TrustLevel:   trust,
 			OrgUnitID:    strings.TrimSpace(body.OrgUnitID),
 			Enabled:      true,
@@ -487,6 +552,28 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 		if err := store.CreateExecutionTarget(req.Context(), &target); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
+		}
+		// ssh-среда без рабочей области неисполнима: агенту для exec нужен
+		// workspace_id. Настройки подключения (§2.2) живут на области.
+		if adapter == workspace.AdapterSSH && len(body.Settings) > 0 {
+			base := workspace.ExecutionWorkspace{
+				ID:       desktopExecID("exws-"),
+				TargetID: target.ID,
+				OwnerID:  userID,
+				Name:     "Основная",
+				Kind:     workspace.WorkspaceKindDirectory,
+				Settings: body.Settings,
+			}
+			if err := store.CreateExecutionWorkspace(req.Context(), &base); err != nil {
+				d.log.Error("desktop: base workspace creation failed", "target", target.ID, "err", err)
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_workspace.created",
+				"execution_workspace", base.ID,
+				map[string]any{"target_id": target.ID, "name": base.Name, "kind": base.Kind, "base_for_target": true}); err != nil {
+				d.log.Warn("desktop: workspace audit failed", "workspace", base.ID, "err", err)
+			}
 		}
 		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_target.created",
 			"execution_target", target.ID,
@@ -869,15 +956,16 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 		// Секреты не хранятся в настройках (§9): значения живут в зашифрованном
 		// хранилище и резолвятся Credential Broker'ом, в настройках — только
 		// ссылки (credential_ref) и пиннинг ключа.
-		for key := range body.Settings {
-			switch strings.ToLower(key) {
-			case "password", "private_key", "passphrase", "token", "secret":
-				writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
-					Code:    "secret_in_settings",
-					Message: "secret values belong to the Credential Broker, not to workspace settings (§9): " + key,
-				})
-				return
-			}
+		if key := secretSettingsKey(body.Settings); key != "" {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code:    "secret_in_settings",
+				Message: "secret values belong to the Credential Broker, not to workspace settings (§9): " + key,
+			})
+			return
+		}
+		if code, err := validateExecutionWorkspaceSettings(target.Adapter, body.Settings); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{Code: code, Message: err.Error()})
+			return
 		}
 		name := strings.TrimSpace(body.Name)
 		if name == "" {

@@ -23,7 +23,7 @@ function target(overrides: Partial<ExecutionTarget> = {}): ExecutionTarget {
     owner_id: "u1",
     name: "MacBook Pro",
     type: "workstation",
-    adapter: "connector",
+    adapter: "desktop-connector",
     trust_level: "standard",
     enabled: true,
     capabilities: ["shell.exec", "fs.read"],
@@ -171,6 +171,22 @@ describe("TargetDetailView (§3.4)", () => {
     expect(html).toContain("Активных мандатов нет");
     expect(html).not.toContain("Приостановить");
   });
+
+  // Настройки подключения (§2.2, §4.3) — атрибут рабочей области ssh-среды:
+  // без них область создаётся, но остаётся неисполнимой (нет host/ключа).
+  it("ssh-среда показывает поля подключения в форме рабочей области", () => {
+    const html = detailView(
+      detail({ target: target({ adapter: "ssh", type: "server" }) }),
+      [],
+    );
+    expect(html).toContain("Параметры подключения SSH");
+    expect(html).toContain("Хост");
+  });
+
+  it("не-ssh среда не показывает поля подключения в форме рабочей области", () => {
+    const html = detailView();
+    expect(html).not.toContain("Параметры подключения SSH");
+  });
 });
 
 describe("TargetCreateFields (§3.1, §3.4)", () => {
@@ -215,7 +231,7 @@ describe("TargetCreateFields (§3.1, §3.4)", () => {
 
   it("не-ssh адаптер скрывает ssh-параметры", () => {
     const html = renderToString(
-      createElement(TargetCreateFields, { draft: { ...draft, adapter: "connector" }, onChange: () => {} }),
+      createElement(TargetCreateFields, { draft: { ...draft, adapter: "desktop-connector" }, onChange: () => {} }),
     );
     expect(html).not.toContain("Параметры подключения SSH");
     expect(html).toContain("build-01");
