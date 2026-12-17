@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,38 +26,38 @@ import (
 // отозван. RunID/TargetID/WorkspaceID — привязка к задаче и среде (§6.2);
 // пустые поля оставляют старую семантику скоупа (scope_kind/scope_id).
 type Mandate struct {
-	ID          string
-	UserID      string
-	ScopeKind   string
-	ScopeID     string
-	Limits      map[string]any
-	IssuedBy    string
-	ParentID    string
+	ID        string
+	UserID    string
+	ScopeKind string
+	ScopeID   string
+	Limits    map[string]any
+	IssuedBy  string
+	ParentID  string
 	// Subject — субъект исполнения (агент/группа агентов), §6.2.
-	Subject     string
+	Subject string
 	// Привязка к задаче и среде (§6.2): пустое поле = без ограничения.
 	RunID       string
 	TargetID    string
 	WorkspaceID string
 	// Status — жизненный цикл (§6.3); пустой = "authorized" (легаси-мандаты).
-	Status      string
-	ExpiresAt   *time.Time
-	RevokedAt   *time.Time
-	CreatedAt   time.Time
+	Status    string
+	ExpiresAt *time.Time
+	RevokedAt *time.Time
+	CreatedAt time.Time
 }
 
 // Состояния жизненного цикла Mandate (§6.3). Переходы детерминированы
 // и журналируются (MandateTransitions).
 const (
-	MandateStatusRequested   = "requested"
-	MandateStatusReviewing   = "reviewing"
-	MandateStatusAuthorized  = "authorized"
-	MandateStatusActive      = "active"
-	MandateStatusSuspended   = "suspended"
-	MandateStatusRevoked     = "revoked"
-	MandateStatusExpired     = "expired"
-	MandateStatusCompleted   = "completed"
-	MandateStatusDenied      = "denied"
+	MandateStatusRequested  = "requested"
+	MandateStatusReviewing  = "reviewing"
+	MandateStatusAuthorized = "authorized"
+	MandateStatusActive     = "active"
+	MandateStatusSuspended  = "suspended"
+	MandateStatusRevoked    = "revoked"
+	MandateStatusExpired    = "expired"
+	MandateStatusCompleted  = "completed"
+	MandateStatusDenied     = "denied"
 )
 
 // MandateTransitions — допустимые переходы жизненного цикла (§6.3):
@@ -67,10 +69,10 @@ var MandateTransitions = map[string][]string{
 	MandateStatusActive:     {MandateStatusSuspended, MandateStatusRevoked, MandateStatusExpired, MandateStatusCompleted},
 	MandateStatusSuspended:  {MandateStatusActive, MandateStatusRevoked, MandateStatusExpired, MandateStatusCompleted},
 	// Терминальные состояния без переходов.
-	MandateStatusRevoked:    {},
-	MandateStatusExpired:    {},
-	MandateStatusCompleted:  {},
-	MandateStatusDenied:     {},
+	MandateStatusRevoked:   {},
+	MandateStatusExpired:   {},
+	MandateStatusCompleted: {},
+	MandateStatusDenied:    {},
 }
 
 // MandateTransitionAllowed — разрешён ли переход жизненного цикла.
@@ -251,12 +253,27 @@ func (s *Store) RevokeMandate(ctx context.Context, id string, at time.Time) (boo
 // NarrowMandate сужает лимиты мандата (проверка «только ⊆» — на стороне
 // вызывающего, см. MandateLimitsViolations).
 func (s *Store) NarrowMandate(ctx context.Context, id string, limits map[string]any) error {
+	return s.NarrowMandateUntil(ctx, id, limits, nil)
+}
+
+// NarrowMandateUntil сужает лимиты и (если задан) срок мандата (§7.2
+// «Изменить ограничения»): новый срок может быть только короче текущего —
+// сужение никогда не расширяет полномочия (§6.4 п.2).
+func (s *Store) NarrowMandateUntil(ctx context.Context, id string, limits map[string]any, expiresAt *time.Time) error {
 	if limits == nil {
 		limits = map[string]any{}
 	}
 	encoded, err := json.Marshal(limits)
 	if err != nil {
 		return err
+	}
+	if expiresAt != nil {
+		// Срок только сокращается: продление через сужение невозможно.
+		if _, err := s.pool.Exec(ctx,
+			`UPDATE desktop_mandate SET expires_at = $2 WHERE id = $1 AND (expires_at IS NULL OR expires_at > $2)`,
+			id, *expiresAt); err != nil {
+			return err
+		}
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE desktop_mandate SET limits = $2 WHERE id = $1`, id, encoded)
 	if err != nil {
@@ -542,6 +559,11 @@ type MandateCheck struct {
 	Operation string
 	// Path — путь рабочей области для проверки ограничений путей (§6.2).
 	Path string
+	// Host/Port — адрес назначения сетевой операции (port forwarding, §11.2):
+	// с ними проверяется egress-политика мандата (§11.3). Пустой Host и нулевой
+	// Port — операция без привязки к сети, egress не проверяется.
+	Host string
+	Port int
 	Now  time.Time
 }
 
@@ -626,6 +648,13 @@ func CheckMandate(m Mandate, check MandateCheck) MandateVerdict {
 			return mandateDeny("path is outside the mandate: " + check.Path)
 		}
 	}
+	// Сетевые ограничения (§11.1, §11.3): операция с адресом назначения
+	// (port forwarding) перепроверяется по egress-политике мандата.
+	if check.Host != "" || check.Port > 0 {
+		if err := MandateEgressAllowed(m.Limits, check.Host, check.Port); err != nil {
+			return mandateDeny(err.Error())
+		}
+	}
 	if constrained {
 		return MandateVerdict{Outcome: MandateAllowConstrained, Reason: "path constrained by the mandate"}
 	}
@@ -676,4 +705,433 @@ func mandatePathMatches(path, prefix string) bool {
 		prefix += "/"
 	}
 	return strings.HasPrefix(path, prefix) || strings.HasPrefix(strings.TrimSuffix(path, "/"), prefix)
+}
+
+// ---------------------------------------------------------------------------
+// Egress Policy (§11.3): allowlist хостов/портов в network_policy
+// ---------------------------------------------------------------------------
+
+// Уровни сетевого доступа мандата (network_access Limits, §11.1/§11.3).
+const (
+	MandateNetworkNone       = "none"
+	MandateNetworkRestricted = "restricted"
+	MandateNetworkFull       = "full"
+)
+
+// Ключи Limits egress-политики — канон MandateLimitsViolations
+// ("network.allowed_hosts") и protocol::NetworkPolicy (desktop/crates/protocol):
+//
+//	"network_access": "none" | "restricted" | "full"
+//	"network_policy": {
+//	  "allowed_hosts": ["db.internal", "*.example.com", "10.0.0.5", "10.0.0.0/8"],
+//	  "allowed_ports": [5432, 22],
+//	  "denied_hosts":  ["169.254.0.0/16", "metadata.google.internal"]
+//	}
+const (
+	MandateLimitsNetworkAccess = "network_access"
+	MandateLimitsNetworkPolicy = "network_policy"
+	MandateNetworkAllowedHosts = "allowed_hosts"
+	MandateNetworkAllowedPorts = "allowed_ports"
+	MandateNetworkDeniedHosts  = "denied_hosts"
+)
+
+// MandateEgressAllowed — исполнение egress-политики мандата (§11.3) для сетевой
+// операции к host:port. Fail-closed, семантика ключей Limits:
+//
+//   - network_access "none" (или пусто) — любой сетевой запрос отклоняется
+//     (сетевой доступ — отдельная возможность, §11.1);
+//   - "restricted" — только явно перечисленное: ПУСТОЙ allowed_hosts = отказ
+//     всему (deny-all) — «restricted = ограниченный доступ» задаётся явным
+//     перечнем, иначе он совпал бы с full; loopback тоже требует явного
+//     перечисления ("localhost", "127.0.0.1", "::1"); пустой allowed_ports =
+//     любой порт разрешённого хоста (порт — необязательное уточнение §11.3);
+//   - "full" — любой хост и порт, КРОМЕ denied_hosts;
+//   - denied_hosts побеждает всегда (и при full) — «запрет доступа к
+//     чувствительным сетям» (§11.3);
+//   - wildcard "*.example.com" покрывает поддомены (a.example.com,
+//     x.a.example.com), но не сам example.com; "*" — любой хост; IP
+//     сравнивается по значению, CIDR — по вхождению адреса; сравнение
+//     регистронезависимое.
+func MandateEgressAllowed(limits map[string]any, host string, port int) error {
+	network := mandateNetworkAccess(limits)
+	if network != MandateNetworkRestricted && network != MandateNetworkFull {
+		return fmt.Errorf(
+			"network access is not granted (network_access=%q, §11.3): request network_access=restricted or full with execution.mandate.request",
+			network)
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	policy := mandateNetworkPolicy(limits)
+	// denied_hosts всегда побеждает, включая full (§11.3).
+	for _, pattern := range mandateStringList(policy[MandateNetworkDeniedHosts]) {
+		if mandateHostMatches(pattern, host) {
+			return fmt.Errorf("host %q is denied by the mandate egress policy (denied_hosts, §11.3)", host)
+		}
+	}
+	if network == MandateNetworkFull {
+		return nil
+	}
+	allowedHosts := mandateStringList(policy[MandateNetworkAllowedHosts])
+	if len(allowedHosts) == 0 {
+		return errors.New(
+			`restricted network access (network_access="restricted") with empty allowed_hosts grants nothing (§11.3): list the permitted hosts in network_policy.allowed_hosts`)
+	}
+	matched := false
+	for _, pattern := range allowedHosts {
+		if mandateHostMatches(pattern, host) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return fmt.Errorf("host %q is outside network_policy.allowed_hosts (network_access=restricted, §11.3)", host)
+	}
+	allowedPorts := mandateIntList(policy[MandateNetworkAllowedPorts])
+	if len(allowedPorts) == 0 {
+		return nil // порт не ограничен: уточнение allowed_ports необязательно
+	}
+	if port <= 0 {
+		return errors.New("network_policy.allowed_ports is set (§11.3): the destination port must be listed there")
+	}
+	for _, allowed := range allowedPorts {
+		if allowed == port {
+			return nil
+		}
+	}
+	return fmt.Errorf("port %d is outside network_policy.allowed_ports (network_access=restricted, §11.3)", port)
+}
+
+// mandateNetworkAccess — уровень network_access мандата; пусто = none (§11.1:
+// сетевой доступ не запрашивался — его нет).
+func mandateNetworkAccess(limits map[string]any) string {
+	network, _ := limits[MandateLimitsNetworkAccess].(string)
+	network = strings.TrimSpace(network)
+	if network == "" {
+		return MandateNetworkNone
+	}
+	return network
+}
+
+// mandateNetworkPolicy — карта network_policy Limits (пустая карта, если нет).
+func mandateNetworkPolicy(limits map[string]any) map[string]any {
+	policy, _ := limits[MandateLimitsNetworkPolicy].(map[string]any)
+	if policy == nil {
+		return map[string]any{}
+	}
+	return policy
+}
+
+// mandateHostMatches — покрытие хоста паттерном egress-списка (§11.3):
+// "*" — любой; "*.example.com" — поддомены (не сам example.com); CIDR —
+// вхождение IP; иначе точное совпадение (регистронезависимое).
+func mandateHostMatches(pattern, host string) bool {
+	pattern = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(pattern, ".")))
+	host = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(host, ".")))
+	if pattern == "" || host == "" {
+		return false
+	}
+	if pattern == "*" {
+		return true
+	}
+	if suffix, ok := strings.CutPrefix(pattern, "*."); ok {
+		return strings.HasSuffix(host, "."+suffix) && len(host) > len(suffix)+1
+	}
+	if strings.Contains(pattern, "/") {
+		_, cidr, err := net.ParseCIDR(pattern)
+		if err != nil {
+			return false
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && cidr.Contains(ip)
+	}
+	if ip := net.ParseIP(pattern); ip != nil {
+		other := net.ParseIP(host)
+		return other != nil && ip.Equal(other)
+	}
+	return pattern == host
+}
+
+// mandateHostCovered — покрывает ли паттерн родителя паттерн ребёнка при
+// сужении allowlist (§7.2): точный хост ⊆ wildcard-суффикса/CIDR-сети/"*",
+// wildcard ребёнка ⊆ wildcard того же или более широкого суффикса.
+func mandateHostCovered(parent, child string) bool {
+	parent = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(parent, ".")))
+	child = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(child, ".")))
+	if parent == "" || child == "" {
+		return false
+	}
+	if parent == "*" || parent == child {
+		return true
+	}
+	if suffix, ok := strings.CutPrefix(parent, "*."); ok {
+		if childSuffix, ok := strings.CutPrefix(child, "*."); ok {
+			return strings.HasSuffix(childSuffix, "."+suffix)
+		}
+		return strings.HasSuffix(child, "."+suffix) && len(child) > len(suffix)+1
+	}
+	if strings.Contains(parent, "/") {
+		if strings.Contains(child, "/") {
+			return false // CIDR ⊆ CIDR не вычисляется — только равенство выше
+		}
+		_, cidr, err := net.ParseCIDR(parent)
+		if err != nil {
+			return false
+		}
+		ip := net.ParseIP(child)
+		return ip != nil && cidr.Contains(ip)
+	}
+	return false
+}
+
+// mandateIntList — список целых из JSON-массива (числа и строки «80»).
+func mandateIntList(value any) []int {
+	out := []int{}
+	add := func(item any) {
+		if n, ok := mandateNumber(item); ok {
+			out = append(out, int(n))
+			return
+		}
+		if text, ok := item.(string); ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(text)); err == nil {
+				out = append(out, n)
+			}
+		}
+	}
+	switch items := value.(type) {
+	case []int:
+		return append(out, items...)
+	case []any:
+		for _, item := range items {
+			add(item)
+		}
+	case []string:
+		for _, item := range items {
+			add(item)
+		}
+	}
+	return out
+}
+
+// mandateUnionStrings — объединение списков без дублей (порядок первого появления).
+func mandateUnionStrings(lists ...[]string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, list := range lists {
+		for _, item := range list {
+			if item == "" || seen[item] {
+				continue
+			}
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// Сужение ограничений (§7.2 «Изменить ограничения»)
+// ---------------------------------------------------------------------------
+
+// MandateNarrowSpec — согласованные пользователем ограничения формы
+// «Изменить ограничения» (§7.2). Имена полей совпадают с аргументами
+// execution.mandate.request; непустое поле — предложение сужения, пустое
+// оставляет текущее ограничение мандата без изменений.
+type MandateNarrowSpec struct {
+	Operations         []string
+	AllowedPaths       []string
+	DeniedPaths        []string
+	NetworkAccess      string
+	AllowedHosts       []string
+	AllowedPorts       []int
+	DeniedHosts        []string
+	MaxDurationSeconds int
+}
+
+// MandateNarrowSpecFromValues разбирает values решения пользователя (§7.2):
+// ключи формы — operations, allowed_paths, denied_paths, network_access,
+// allowed_hosts, allowed_ports, denied_hosts, expires_in_seconds.
+func MandateNarrowSpecFromValues(values map[string]any) MandateNarrowSpec {
+	var spec MandateNarrowSpec
+	if values == nil {
+		return spec
+	}
+	spec.Operations = mandateStringList(values["operations"])
+	if spec.Operations == nil {
+		spec.Operations = mandateStringList(values["allowed_operations"])
+	}
+	spec.AllowedPaths = mandateStringList(values["allowed_paths"])
+	spec.DeniedPaths = mandateStringList(values["denied_paths"])
+	spec.NetworkAccess = strings.TrimSpace(mandateValueString(values["network_access"]))
+	spec.AllowedHosts = mandateStringList(values[MandateNetworkAllowedHosts])
+	spec.AllowedPorts = mandateIntList(values[MandateNetworkAllowedPorts])
+	spec.DeniedHosts = mandateStringList(values[MandateNetworkDeniedHosts])
+	if n, ok := mandateNumber(values["expires_in_seconds"]); ok && n > 0 {
+		spec.MaxDurationSeconds = int(n)
+	}
+	return spec
+}
+
+func mandateValueString(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
+// Empty — форма «Изменить ограничения» без единого ограничения: сужать нечего,
+// такое решение ничего не выдаёт (авто-согласование запрещено, §6.4).
+func (spec MandateNarrowSpec) Empty() bool {
+	return len(spec.Operations) == 0 && len(spec.AllowedPaths) == 0 && len(spec.DeniedPaths) == 0 &&
+		spec.NetworkAccess == "" && len(spec.AllowedHosts) == 0 && len(spec.AllowedPorts) == 0 &&
+		len(spec.DeniedHosts) == 0 && spec.MaxDurationSeconds == 0
+}
+
+// NarrowedMandateLimits строит лимиты после решения «Изменить ограничения»
+// (§7.2): результат — всегда ⊆ текущих ограничений (§6.4 п.2): множества
+// только сужаются, запреты (denied_paths/denied_hosts) объединяются, сетевой
+// доступ и срок только ужесточаются. Любое расширение — ошибка с перечнем
+// нарушений: мандат выдаётся только суженным.
+func NarrowedMandateLimits(current map[string]any, spec MandateNarrowSpec) (map[string]any, error) {
+	out := map[string]any{}
+	for key, value := range current {
+		out[key] = value
+	}
+	if len(spec.Operations) > 0 {
+		out["allowed_operations"] = append([]string(nil), spec.Operations...)
+	}
+	violations := []string{}
+	if len(spec.AllowedPaths) > 0 {
+		// allowed_paths не входит в mandateSetKeys — граница путей проверяется
+		// здесь: путь сужения обязан лежать внутри текущей области (§6.2).
+		parentPaths := mandateStringList(current["allowed_paths"])
+		for _, child := range spec.AllowedPaths {
+			covered := false
+			for _, parent := range parentPaths {
+				if mandatePathMatches(child, parent) {
+					covered = true
+					break
+				}
+			}
+			if !covered && len(parentPaths) > 0 {
+				violations = append(violations, fmt.Sprintf("allowed_paths: '%s' not permitted by the current mandate", child))
+			}
+		}
+		out["allowed_paths"] = append([]string(nil), spec.AllowedPaths...)
+	}
+	if len(spec.DeniedPaths) > 0 {
+		out["denied_paths"] = mandateUnionStrings(mandateStringList(current["denied_paths"]), spec.DeniedPaths)
+	}
+	// Сетевой доступ — только ужесточение: none < restricted < full.
+	if spec.NetworkAccess != "" {
+		if mandateNetworkRank(spec.NetworkAccess) < 0 {
+			violations = append(violations, "network_access must be none, restricted or full")
+		} else if mandateNetworkRank(spec.NetworkAccess) > mandateNetworkRank(mandateNetworkAccess(current)) {
+			violations = append(violations, fmt.Sprintf(
+				"network_access cannot be widened by narrowing: %q -> %q", mandateNetworkAccess(current), spec.NetworkAccess))
+		} else {
+			out[MandateLimitsNetworkAccess] = spec.NetworkAccess
+		}
+	}
+	// Egress (§11.3): allowed_hosts/allowed_ports — только ⊆ текущих,
+	// denied_hosts только пополняются.
+	currentPolicy := mandateNetworkPolicy(current)
+	if len(spec.AllowedHosts) > 0 || len(spec.AllowedPorts) > 0 || len(spec.DeniedHosts) > 0 {
+		policy := map[string]any{}
+		for key, value := range currentPolicy {
+			policy[key] = value
+		}
+		if len(spec.AllowedHosts) > 0 {
+			parentHosts := mandateStringList(currentPolicy[MandateNetworkAllowedHosts])
+			if len(parentHosts) == 0 && mandateNetworkRank(mandateNetworkAccess(current)) != mandateNetworkRank(MandateNetworkFull) {
+				// Пустой allowlist у restricted на исполнении — deny-all:
+				// добавить хосты сужением нельзя (§6.4 п.2).
+				violations = append(violations, "allowed_hosts cannot be added by narrowing: the current policy allows no host")
+			} else {
+				for _, child := range spec.AllowedHosts {
+					covered := false
+					for _, parent := range parentHosts {
+						if mandateHostCovered(parent, child) {
+							covered = true
+							break
+						}
+					}
+					if !covered && len(parentHosts) > 0 {
+						violations = append(violations, fmt.Sprintf("network.allowed_hosts: '%s' not permitted by the current mandate", child))
+					}
+				}
+				policy[MandateNetworkAllowedHosts] = append([]string(nil), spec.AllowedHosts...)
+			}
+		}
+		if len(spec.AllowedPorts) > 0 {
+			// Пустой allowed_ports = любой порт → любые порты допустимы как сужение.
+			for _, child := range spec.AllowedPorts {
+				covered := false
+				for _, parent := range mandateIntList(currentPolicy[MandateNetworkAllowedPorts]) {
+					if parent == child {
+						covered = true
+						break
+					}
+				}
+				if !covered && len(mandateIntList(currentPolicy[MandateNetworkAllowedPorts])) > 0 {
+					violations = append(violations, fmt.Sprintf("network.allowed_ports: '%d' not permitted by the current mandate", child))
+				}
+			}
+			policy[MandateNetworkAllowedPorts] = append([]int(nil), spec.AllowedPorts...)
+		}
+		if len(spec.DeniedHosts) > 0 {
+			policy[MandateNetworkDeniedHosts] = mandateUnionStrings(
+				mandateStringList(currentPolicy[MandateNetworkDeniedHosts]), spec.DeniedHosts)
+		}
+		out[MandateLimitsNetworkPolicy] = policy
+	}
+	// Срок — только сокращение (бюджет ≤ родительского, mandateBudgetKeys).
+	if spec.MaxDurationSeconds > 0 {
+		if currentBudget, ok := mandateNumber(out["max_duration_seconds"]); !ok || currentBudget > float64(spec.MaxDurationSeconds) {
+			out["max_duration_seconds"] = float64(spec.MaxDurationSeconds)
+		}
+	}
+	// Общая гарантия «только ⊆» (множества/бюджеты). network_policy сверяется
+	// отдельно — семантика wildcard-хостов (§11.3) шире префиксов
+	// mandatePatternMatches, поэтому исключается из общей проверки.
+	violations = append(violations, MandateLimitsViolations(mandateWithoutNetworkPolicy(out), mandateWithoutNetworkPolicy(current))...)
+	if len(violations) > 0 {
+		return nil, fmt.Errorf("narrowed limits exceed the current mandate: %s", strings.Join(violations, "; "))
+	}
+	return out, nil
+}
+
+func mandateWithoutNetworkPolicy(limits map[string]any) map[string]any {
+	out := map[string]any{}
+	for key, value := range limits {
+		if key == MandateLimitsNetworkPolicy {
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// mandateNetworkRank — уровни network_access для сравнения жёсткости
+// (none < restricted < full); неизвестное значение — ниже всех (fail-closed).
+func mandateNetworkRank(network string) int {
+	switch network {
+	case MandateNetworkNone, "":
+		return 0
+	case MandateNetworkRestricted:
+		return 1
+	case MandateNetworkFull:
+		return 2
+	default:
+		return -1
+	}
+}
+
+// NarrowedMandateExpiry — срок после сужения (§7.2): заявленный срок действия
+// только сокращает текущий (или задаёт срок бессрочному мандату).
+func NarrowedMandateExpiry(current *time.Time, spec MandateNarrowSpec, now time.Time) *time.Time {
+	if spec.MaxDurationSeconds <= 0 {
+		return current
+	}
+	candidate := now.Add(time.Duration(spec.MaxDurationSeconds) * time.Second).UTC()
+	if current == nil || candidate.Before(*current) {
+		return &candidate
+	}
+	return current
 }

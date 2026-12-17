@@ -105,3 +105,68 @@ func TestCheckOperationPolicyErrorType(t *testing.T) {
 	require.Equal(t, "/projects/demo/x", policyErr.Path)
 	require.NotEmpty(t, policyErr.Reason)
 }
+
+func TestCheckNetworkEgress(t *testing.T) {
+	policy := PolicyView{
+		AllowedOperations: []string{OperationPortsForward},
+		NetworkAccess:     NetworkAccessRestricted,
+		AllowedHosts:      []string{"db.internal", "*.example.com", "10.0.0.5"},
+		AllowedPorts:      []int{5432},
+		DeniedHosts:       []string{"secret.example.com"},
+	}
+	// Разрешённый хост и порт проходят.
+	require.NoError(t, CheckNetworkEgress(policy, OperationPortsForward, "db.internal", 5432))
+	require.NoError(t, CheckNetworkEgress(policy, OperationPortsForward, "DB.INTERNAL.", 5432), "регистр и точка не важны")
+	require.NoError(t, CheckNetworkEgress(policy, OperationPortsForward, "10.0.0.5", 5432), "IP по значению")
+	// Чужой хост и чужой порт — отказ (fail-closed).
+	err := CheckNetworkEgress(policy, OperationPortsForward, "evil.com", 5432)
+	require.ErrorIs(t, err, ErrDenied)
+	require.Contains(t, err.Error(), "allowed_hosts")
+	err = CheckNetworkEgress(policy, OperationPortsForward, "db.internal", 22)
+	require.ErrorIs(t, err, ErrDenied)
+	require.Contains(t, err.Error(), "allowed_ports")
+	// Wildcard-домен: поддомены — да, сам домен — нет.
+	require.NoError(t, CheckNetworkEgress(policy, OperationPortsForward, "api.example.com", 5432))
+	require.NoError(t, CheckNetworkEgress(policy, OperationPortsForward, "x.a.example.com", 5432))
+	require.Error(t, CheckNetworkEgress(policy, OperationPortsForward, "example.com", 5432))
+	// denied_hosts побеждает даже разрешённый wildcard (§11.3).
+	err = CheckNetworkEgress(policy, OperationPortsForward, "secret.example.com", 5432)
+	require.ErrorIs(t, err, ErrDenied)
+	require.Contains(t, err.Error(), "denied_hosts")
+}
+
+func TestCheckNetworkEgressEmptyAllowlistSemantics(t *testing.T) {
+	// Пустой allowlist при restricted — deny-all (loopback требует явного
+	// перечисления).
+	empty := PolicyView{NetworkAccess: NetworkAccessRestricted, AllowedOperations: []string{OperationPortsForward}}
+	for _, host := range []string{"db.internal", "localhost", "127.0.0.1", "::1"} {
+		err := CheckNetworkEgress(empty, OperationPortsForward, host, 80)
+		require.Error(t, err, host)
+		require.ErrorIs(t, err, ErrDenied, host)
+		require.Contains(t, err.Error(), "allowed_hosts", host)
+	}
+	// Явное перечисление loopback — честный путь; пустой AllowedPorts = любой порт.
+	loopback := PolicyView{
+		NetworkAccess: NetworkAccessRestricted, AllowedOperations: []string{OperationPortsForward},
+		AllowedHosts: []string{"localhost", "127.0.0.1"},
+	}
+	require.NoError(t, CheckNetworkEgress(loopback, OperationPortsForward, "127.0.0.1", 8080))
+	require.NoError(t, CheckNetworkEgress(loopback, OperationPortsForward, "localhost", 1))
+
+	// none/пусто — сетевой доступ не выдан; неизвестное значение — fail-closed.
+	for _, network := range []string{"", NetworkAccessNone, "wifi"} {
+		policy := PolicyView{NetworkAccess: network, AllowedOperations: []string{OperationPortsForward}, AllowedHosts: []string{"*"}}
+		err := CheckNetworkEgress(policy, OperationPortsForward, "db.internal", 1)
+		require.ErrorIs(t, err, ErrDenied, network)
+		require.Contains(t, err.Error(), "network access", network)
+	}
+
+	// full — любой хост/порт; denied_hosts всё равно побеждает.
+	full := PolicyView{NetworkAccess: NetworkAccessFull, AllowedOperations: []string{OperationPortsForward},
+		DeniedHosts: []string{"169.254.0.0/16", "metadata.google.internal"}}
+	require.NoError(t, CheckNetworkEgress(full, OperationPortsForward, "anything.example", 1))
+	err := CheckNetworkEgress(full, OperationPortsForward, "169.254.169.254", 80)
+	require.ErrorIs(t, err, ErrDenied, "CIDR в denied_hosts — «запрет чувствительных сетей»")
+	err = CheckNetworkEgress(full, OperationPortsForward, "metadata.google.internal", 80)
+	require.ErrorIs(t, err, ErrDenied)
+}

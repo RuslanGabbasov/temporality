@@ -91,3 +91,113 @@ func TestMandateActiveAt(t *testing.T) {
 	require.False(t, Mandate{ID: "m-4", RevokedAt: &past}.ActiveAt(now), "отозванный не действует")
 	require.True(t, Mandate{ID: "m-5", RevokedAt: &past}.Revoked())
 }
+
+// ---- Сужение ограничений (§7.2 «Изменить ограничения») ----
+
+func TestMandateNarrowSpecFromValues(t *testing.T) {
+	spec := MandateNarrowSpecFromValues(map[string]any{
+		"operations":         []any{"shell.exec", "files.read"},
+		"allowed_paths":      []any{"/srv/app"},
+		"denied_paths":       []any{"/srv/app/.env"},
+		"network_access":     "restricted",
+		"allowed_hosts":      []any{"db.internal"},
+		"allowed_ports":      []any{float64(5432), "8000"},
+		"denied_hosts":       []any{"evil.internal"},
+		"expires_in_seconds": float64(3600),
+	})
+	require.Equal(t, []string{"shell.exec", "files.read"}, spec.Operations)
+	require.Equal(t, []string{"/srv/app"}, spec.AllowedPaths)
+	require.Equal(t, []string{"/srv/app/.env"}, spec.DeniedPaths)
+	require.Equal(t, "restricted", spec.NetworkAccess)
+	require.Equal(t, []string{"db.internal"}, spec.AllowedHosts)
+	require.Equal(t, []int{5432, 8000}, spec.AllowedPorts, "порты принимаются и числами, и строками")
+	require.Equal(t, []string{"evil.internal"}, spec.DeniedHosts)
+	require.Equal(t, 3600, spec.MaxDurationSeconds)
+	// Пустые values — пустой spec (решение без ограничений ничего не меняет).
+	require.Equal(t, MandateNarrowSpec{}, MandateNarrowSpecFromValues(nil))
+}
+
+func TestNarrowedMandateLimitsOnlyShrinks(t *testing.T) {
+	current := map[string]any{
+		"allowed_operations": []any{"shell.exec", "files.read", "files.write"},
+		"allowed_paths":      []any{"/srv/app"},
+		"denied_paths":       []any{"/srv/app/secrets"},
+		"network_access":     "full",
+		"network_policy": map[string]any{
+			"allowed_hosts": []any{"*"},
+			"allowed_ports": []any{float64(8000), float64(8001)},
+			"denied_hosts":  []any{"evil.internal"},
+		},
+	}
+	spec := MandateNarrowSpec{
+		Operations:         []string{"shell.exec", "files.read"},
+		AllowedPaths:       []string{"/srv/app/src"},
+		DeniedPaths:        []string{"/srv/app/.env"},
+		NetworkAccess:      "restricted",
+		AllowedHosts:       []string{"api.example.com"},
+		AllowedPorts:       []int{8000},
+		DeniedHosts:        []string{"db.internal"},
+		MaxDurationSeconds: 600,
+	}
+	limits, err := NarrowedMandateLimits(current, spec)
+	require.NoError(t, err)
+	require.Equal(t, []string{"shell.exec", "files.read"}, limits["allowed_operations"])
+	require.Equal(t, []string{"/srv/app/src"}, limits["allowed_paths"])
+	// Запреты объединяются (объединение — сужение).
+	require.Equal(t, []string{"/srv/app/secrets", "/srv/app/.env"}, limits["denied_paths"])
+	require.Equal(t, "restricted", limits["network_access"])
+	policy := limits["network_policy"].(map[string]any)
+	require.Equal(t, []string{"api.example.com"}, policy["allowed_hosts"])
+	require.Equal(t, []int{8000}, policy["allowed_ports"])
+	require.Equal(t, []string{"evil.internal", "db.internal"}, policy["denied_hosts"])
+	require.Equal(t, float64(600), limits["max_duration_seconds"])
+	// Общая гарантия «только ⊆» (§6.4 п.2) — без нарушений.
+	require.Empty(t, MandateLimitsViolations(mandateWithoutNetworkPolicy(limits), mandateWithoutNetworkPolicy(current)))
+
+	// Расширение перечня операций — отказ.
+	_, err = NarrowedMandateLimits(current, MandateNarrowSpec{Operations: []string{"files.delete"}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "files.delete")
+	// Выход за пределы текущей области путей — отказ.
+	_, err = NarrowedMandateLimits(current, MandateNarrowSpec{AllowedPaths: []string{"/etc"}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "allowed_paths")
+	// Расширение сетевого доступа — отказ.
+	_, err = NarrowedMandateLimits(map[string]any{"network_access": "restricted"}, MandateNarrowSpec{NetworkAccess: "full"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "network_access")
+	// Добавить хосты в пустой allowlist restricted (deny-all) — расширение.
+	_, err = NarrowedMandateLimits(
+		map[string]any{"network_access": "restricted"},
+		MandateNarrowSpec{AllowedHosts: []string{"db.internal"}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "allowed_hosts")
+	// Сужение wildcard-списка до конкретного поддомена — допустимо.
+	limits, err = NarrowedMandateLimits(
+		map[string]any{
+			"network_access": "restricted",
+			"network_policy": map[string]any{"allowed_hosts": []any{"*.example.com"}},
+		},
+		MandateNarrowSpec{AllowedHosts: []string{"api.example.com"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"api.example.com"},
+		limits["network_policy"].(map[string]any)["allowed_hosts"])
+}
+
+func TestNarrowedMandateExpiryShortensOnly(t *testing.T) {
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	spec := MandateNarrowSpec{MaxDurationSeconds: 3600}
+	// Без текущего срока сужение задаёт срок.
+	expires := NarrowedMandateExpiry(nil, spec, now)
+	require.NotNil(t, expires)
+	require.Equal(t, now.Add(time.Hour), *expires)
+	// Более поздний срок сокращается.
+	later := now.Add(5 * time.Hour)
+	expires = NarrowedMandateExpiry(&later, spec, now)
+	require.Equal(t, now.Add(time.Hour), *expires)
+	// Более короткий срок не продлевается.
+	earlier := now.Add(10 * time.Minute)
+	require.Equal(t, &earlier, NarrowedMandateExpiry(&earlier, spec, now))
+	// Без срока в форме текущий срок остаётся.
+	require.Equal(t, &earlier, NarrowedMandateExpiry(&earlier, MandateNarrowSpec{}, now))
+}

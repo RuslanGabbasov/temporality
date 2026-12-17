@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,8 +162,11 @@ var executionToolDefs = []llm.ToolDef{
 		Description: "Request execution mandate (§7) for an external Execution Target — the only way to get access. " +
 			"You MUST provide a structured justification (goal, why the built-in environment is not enough, planned " +
 			"actions, resources, alternatives) and the exact operations and path limits you need. The request goes to " +
-			"the user for approval; no permission is granted without their decision (§7.4). Use action=\"status\" with " +
-			"target_handle to check a pending request. The approved mandate id is your target_handle for later calls.",
+			"the user for approval; no permission is granted without their decision (§7.4) — saved user preferences " +
+			"only pre-fill the request card and never grant access by themselves (§6.5). The user may approve as " +
+			"requested, modify the constraints (the mandate is then issued narrowed), or reject (§7.2). Use " +
+			"action=\"status\" with target_handle to check a pending request. The approved mandate id is your " +
+			"target_handle for later calls.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -174,6 +178,9 @@ var executionToolDefs = []llm.ToolDef{
 				"allowed_paths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Path prefixes the mandate is limited to"},
 				"denied_paths":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Path prefixes that stay forbidden"},
 				"network_access":     map[string]any{"type": "string", "description": "Network is a separate capability (§11.1): none (default) | restricted | full. Without it port forwarding (ports.forward) is denied"},
+				"allowed_hosts":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Egress allowlist (§11.3) for restricted/full: hosts, IP addresses, CIDR networks or wildcard domains like *.example.com. Empty with network_access=restricted denies everything at execution time"},
+				"allowed_ports":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Egress allowlist (§11.3): destination ports; omitted = any port of an allowed host"},
+				"denied_hosts":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Egress denylist (§11.3): always denied hosts/networks (sensitive networks), wins over allowed_hosts even with network_access=full"},
 				"expires_in_seconds": map[string]any{"type": "integer", "description": "Requested lifetime; the user may shorten it"},
 				"justification":      map[string]any{"type": "object", "description": "Structured justification: goal, why_not_builtin, planned_actions[], resources[], alternatives[]"},
 				"restrictions":       map[string]any{"type": "string", "description": "Extra constraints to record with the request"},
@@ -384,6 +391,12 @@ type ExecutionCall struct {
 	AllowedPaths  []string
 	DeniedPaths   []string
 	NetworkAccess string
+	// AllowedHosts/AllowedPorts/DeniedHosts — egress-политика запроса (§11.3):
+	// хранится в Limits мандата под network_policy; осмысленна только вместе с
+	// network_access=restricted|full.
+	AllowedHosts  []string
+	AllowedPorts  []int
+	DeniedHosts   []string
 	ExpiresIn     time.Duration
 	Justification map[string]any
 	Restrictions  string
@@ -603,6 +616,19 @@ func parseMandateRequestArgs(args map[string]any, form *ExecutionCall) error {
 	default:
 		return errors.New("network_access must be 'none', 'restricted' or 'full'")
 	}
+	// Egress-ограничения (§11.3): allowlist хостов/портов и запреты.
+	form.AllowedHosts = executionArgStringList(args, "allowed_hosts")
+	form.AllowedPorts = executionArgIntList(args, "allowed_ports")
+	form.DeniedHosts = executionArgStringList(args, "denied_hosts")
+	if form.NetworkAccess == "" && (len(form.AllowedHosts) > 0 || len(form.AllowedPorts) > 0) {
+		return errors.New("allowed_hosts/allowed_ports require network_access=restricted or full (§11.3)")
+	}
+	if form.NetworkAccess == "restricted" && len(form.AllowedHosts) == 0 {
+		// §11.3: restricted = ограниченный доступ — только явно перечисленные
+		// адреса; пустой allowlist на исполнении ничего не разрешает (deny-all),
+		// поэтому запрос без перечня сразу бессмыслен.
+		return errors.New("network_access=restricted requires allowed_hosts (§11.3): list the permitted hosts, e.g. [\"db.internal\", \"*.example.com\"]")
+	}
 	expires, err := executionArgSeconds(args, "expires_in_seconds")
 	if err != nil {
 		return err
@@ -694,6 +720,51 @@ func executionArgInt(args map[string]any, key string) (int, bool) {
 	}
 }
 
+// executionArgIntList — список положительных портов из аргумента формы
+// (числа и строки «5432»); невалидные значения отбрасываются.
+func executionArgIntList(args map[string]any, key string) []int {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	out := []int{}
+	add := func(item any) {
+		switch value := item.(type) {
+		case int:
+			if value > 0 && value <= 65535 {
+				out = append(out, value)
+			}
+		case int64:
+			if value > 0 && value <= 65535 {
+				out = append(out, int(value))
+			}
+		case float64:
+			if value > 0 && value <= 65535 {
+				out = append(out, int(value))
+			}
+		case string:
+			if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && n > 0 && n <= 65535 {
+				out = append(out, n)
+			}
+		}
+	}
+	switch list := raw.(type) {
+	case []any:
+		for _, item := range list {
+			add(item)
+		}
+	case []int:
+		for _, item := range list {
+			add(item)
+		}
+	case []string:
+		for _, item := range list {
+			add(item)
+		}
+	}
+	return out
+}
+
 func executionArgSeconds(args map[string]any, key string) (time.Duration, error) {
 	raw, ok := args[key]
 	if !ok || raw == nil {
@@ -727,7 +798,11 @@ type ExecutionHandleCheck struct {
 	// только действительность и привязки мандата.
 	Operation string
 	Path      string
-	Now       time.Time
+	// Host/Port — адрес назначения сетевой операции (§11.2 port forwarding):
+	// с ними перепроверяется egress-политика мандата (§11.3).
+	Host string
+	Port int
+	Now  time.Time
 }
 
 // CheckExecutionHandle — проверка target_handle (§5.4): handle = id мандата,
@@ -767,6 +842,8 @@ func CheckExecutionHandle(
 		WorkspaceID: check.WorkspaceID,
 		Operation:   check.Operation,
 		Path:        check.Path,
+		Host:        check.Host,
+		Port:        check.Port,
 		Now:         now,
 	})
 	if verdict.Outcome == workspace.MandateDeny {

@@ -29,13 +29,15 @@ import (
 // Фейки
 // ---------------------------------------------------------------------------
 
-// fakeExecutionRemoteStore — реестр сред, мандатов и human_request.
+// fakeExecutionRemoteStore — реестр сред, мандатов, human_request и
+// предпочтений пользователя (§6.5).
 type fakeExecutionRemoteStore struct {
 	mu          sync.Mutex
 	mandates    map[string]workspace.Mandate
 	targets     map[string]workspace.ExecutionTarget
 	workspaces  map[string]workspace.ExecutionWorkspace
 	human       map[string]workspace.HumanRequest
+	prefs       map[string]workspace.MandatePref
 	transitions []string
 	audits      []string
 }
@@ -46,6 +48,7 @@ func newFakeExecutionRemoteStore() *fakeExecutionRemoteStore {
 		targets:    map[string]workspace.ExecutionTarget{},
 		workspaces: map[string]workspace.ExecutionWorkspace{},
 		human:      map[string]workspace.HumanRequest{},
+		prefs:      map[string]workspace.MandatePref{},
 	}
 }
 
@@ -104,6 +107,41 @@ func (f *fakeExecutionRemoteStore) TransitionMandate(_ context.Context, id, to s
 	f.mandates[id] = m
 	f.transitions = append(f.transitions, id+":"+to)
 	return true, nil
+}
+
+// NarrowMandateUntil — сужение лимитов и (опционально) срока мандата (§7.2).
+func (f *fakeExecutionRemoteStore) NarrowMandateUntil(_ context.Context, id string, limits map[string]any, expiresAt *time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.mandates[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	m.Limits = limits
+	if expiresAt != nil && (m.ExpiresAt == nil || expiresAt.Before(*m.ExpiresAt)) {
+		m.ExpiresAt = expiresAt
+	}
+	f.mandates[id] = m
+	return nil
+}
+
+// GetMandatePref/PutMandatePref — предпочтения пользователя (§6.5).
+func (f *fakeExecutionRemoteStore) GetMandatePref(_ context.Context, userID, key string) (workspace.MandatePref, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pref, ok := f.prefs[userID+"\x00"+key]
+	if !ok {
+		return workspace.MandatePref{}, workspace.ErrNotFound
+	}
+	return pref, nil
+}
+
+func (f *fakeExecutionRemoteStore) PutMandatePref(_ context.Context, pref workspace.MandatePref) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pref.UpdatedAt = time.Now().UTC()
+	f.prefs[pref.UserID+"\x00"+pref.Key] = pref
+	return nil
 }
 
 func (f *fakeExecutionRemoteStore) GetExecutionTarget(_ context.Context, id string) (workspace.ExecutionTarget, error) {
@@ -364,8 +402,8 @@ func (a *fakeSSHAdapter) ForwardPort(_ context.Context, policy execadapter.Polic
 	if err := execadapter.CheckOperation(policy, execadapter.OperationPortsForward, ""); err != nil {
 		return nil, err
 	}
-	if policy.NetworkAccess != execadapter.NetworkAccessRestricted && policy.NetworkAccess != execadapter.NetworkAccessFull {
-		return nil, &execadapter.PolicyError{Operation: execadapter.OperationPortsForward, Reason: "network access is denied"}
+	if err := execadapter.CheckNetworkEgress(policy, execadapter.OperationPortsForward, req.RemoteHost, req.RemotePort); err != nil {
+		return nil, err
 	}
 	a.mu.Lock()
 	a.forwards = append(a.forwards, req)
@@ -726,13 +764,16 @@ func TestExecutionRemoteMandateRequestRequiresHuman(t *testing.T) {
 	require.Equal(t, workspace.MandateStatusRequested, mandate.Status)
 	require.Equal(t, execTestTarget, mandate.TargetID)
 
-	// Карточка согласования (§7.2) несёт структурированное обоснование (§7.3).
+	// Карточка согласования (§7.2) несёт структурированное обоснование (§7.3)
+	// и три действия пользователя: Разрешить / Изменить ограничения / Отклонить.
 	row := store.human[executionMandateHumanID(mandateID)]
 	require.Equal(t, workspace.HumanStatusPending, row.Status)
-	require.Equal(t, []string{"approve", "reject"}, row.Options)
+	require.Equal(t, []string{"approve", "narrow", "reject"}, row.Options)
 	require.Contains(t, row.Context, "Цель: прогнать тесты проекта")
 	require.Contains(t, row.Context, "Почему не встроенная среда: нужен тулчейн сборочного сервера")
 	require.Contains(t, row.Context, "Операции: shell.exec, files.read")
+	require.Contains(t, row.Context, "Изменить ограничения")
+	require.Contains(t, row.Context, "Предварительная оценка политики (§7.4)")
 
 	// До решения человека операция отклоняется — handle «сырой».
 	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
@@ -804,6 +845,195 @@ func TestExecutionRemoteMandateRequestRejectPath(t *testing.T) {
 		"target_handle": mandateID, "command": "ls", "cwd": "/srv/app",
 	}))
 	require.Error(t, err)
+}
+
+// ---------------------------------------------------------------------------
+// Повторное использование настроек (§6.5): только подсказка, никогда не доступ
+// ---------------------------------------------------------------------------
+
+func TestExecutionRemoteMandatePrefSuggestsWithoutGranting(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	// Прежнее согласованное решение пользователя для этой среды (§6.5).
+	prefKey, err := workspace.MandatePrefKey(workspace.MandatePrefScopeTarget, execTestTarget)
+	require.NoError(t, err)
+	require.NoError(t, store.PutMandatePref(context.Background(), workspace.MandatePref{
+		UserID: execTestUser, Key: prefKey,
+		Value: map[string]any{
+			"operations":         []string{"shell.exec", "files.read"},
+			"allowed_paths":      []string{"/srv/app"},
+			"network_access":     "none",
+			"expires_in_seconds": 3600,
+		},
+	}))
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), "mandate-req-")
+
+	out, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{
+			"target_id": execTestTarget, "workspace_id": execTestWS,
+			"operations":    []any{"shell.exec"},
+			"allowed_paths": []any{"/srv/app"},
+			"justification": map[string]any{
+				"goal": "прогнать тесты", "why_not_builtin": "нужен тулчейн",
+			},
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	mandateID := executionHandleFrom(out)
+
+	// Карточка предзаполнена прежними решениями: suggested_constraints + текст
+	// «по вашим прежним решениям» (§6.5/§7.2).
+	row := store.human[executionMandateHumanID(mandateID)]
+	require.Contains(t, row.Context, "По вашим прежним решениям")
+	require.Contains(t, row.Context, "suggested_constraints:")
+	require.Contains(t, row.Context, `"operations":["shell.exec","files.read"]`)
+	require.Contains(t, row.Context, "ТОЛЬКО подсказка")
+	require.Contains(t, row.Context, "авто-согласование запрещено")
+
+	// ИНВАРИАНТ §6.5/§6.4: предпочтение НЕ выдало доступ — мандат остаётся
+	// requested до явного решения человека.
+	require.Equal(t, workspace.MandateStatusRequested, store.mandates[mandateID].Status)
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolExec, map[string]any{
+		"target_handle": mandateID, "command": "dotnet test", "cwd": "/srv/app",
+	}))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not authorized yet")
+
+	// После одобрения (JSON desktop-протокола) предпочтение сохраняется по
+	// фактическим одобренным ограничениям.
+	store.answerHuman(executionMandateHumanID(mandateID), `{"decision":"approve","comment":"ок"}`, "alice")
+	status, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{"action": "status", "target_handle": mandateID},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	require.Contains(t, status, "status: active")
+
+	targetPref, err := store.GetMandatePref(context.Background(), execTestUser, prefKey)
+	require.NoError(t, err)
+	require.Equal(t, []string{"shell.exec"}, targetPref.Value["operations"])
+	require.Equal(t, []string{"/srv/app"}, targetPref.Value["allowed_paths"])
+	require.Equal(t, mandateID, targetPref.Value["saved_from_mandate"])
+	require.Equal(t, "alice", targetPref.Value["saved_by"])
+	// Область типа операции — вторая подсказка (§6.5).
+	opKey, err := workspace.MandatePrefKey(workspace.MandatePrefScopeOperation, "shell.exec")
+	require.NoError(t, err)
+	opPref, err := store.GetMandatePref(context.Background(), execTestUser, opKey)
+	require.NoError(t, err)
+	require.Equal(t, []string{"shell.exec"}, opPref.Value["operations"])
+}
+
+// ---------------------------------------------------------------------------
+// Карточка запроса: «Изменить ограничения» (§7.2) — третий вариант решения
+// ---------------------------------------------------------------------------
+
+func TestExecutionRemoteMandateNarrowDecisionGrantsNarrowed(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), "mandate-req-")
+
+	out, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{
+			"target_id": execTestTarget, "workspace_id": execTestWS,
+			"operations":         []any{"shell.exec", "files.read"},
+			"allowed_paths":      []any{"/srv/app"},
+			"network_access":     "restricted",
+			"allowed_hosts":      []any{"db.internal", "api.internal.test"},
+			"allowed_ports":      []any{float64(5432)},
+			"expires_in_seconds": float64(3600),
+			"justification": map[string]any{
+				"goal": "прогнать тесты", "why_not_builtin": "нужен тулчейн",
+			},
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	mandateID := executionHandleFrom(out)
+	require.Contains(t, store.human[executionMandateHumanID(mandateID)].Context, "Сетевая политика (egress, network_policy")
+	require.Contains(t, store.human[executionMandateHumanID(mandateID)].Context, `"allowed_hosts":["db.internal","api.internal.test"]`)
+
+	// Решение «Изменить ограничения» (§7.2): значения формы сужают ограничения.
+	store.answerHuman(executionMandateHumanID(mandateID),
+		`{"decision":"narrow","comment":"сужаю до чтения","values":{`+
+			`"operations":["files.read"],"allowed_paths":["/srv/app/src"],`+
+			`"allowed_hosts":["api.internal.test"],"denied_hosts":["db.internal"],`+
+			`"expires_in_seconds":600}}`, "alice")
+	status, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{"action": "status", "target_handle": mandateID},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	require.Contains(t, status, "status: active")
+
+	// Мандат выдан СУЖЕННЫМ (§6.4 п.2): только согласованные ограничения.
+	mandate := store.mandates[mandateID]
+	require.Equal(t, workspace.MandateStatusActive, mandate.Status)
+	require.Equal(t, []string{"files.read"}, mandate.Limits["allowed_operations"])
+	require.Equal(t, []string{"/srv/app/src"}, mandate.Limits["allowed_paths"])
+	policy := mandate.Limits["network_policy"].(map[string]any)
+	require.Equal(t, []string{"api.internal.test"}, policy["allowed_hosts"])
+	require.Equal(t, []string{"db.internal"}, policy["denied_hosts"])
+	require.Equal(t, float64(600), mandate.Limits["max_duration_seconds"])
+	require.WithinDuration(t, time.Now().Add(600*time.Second), *mandate.ExpiresAt, 10*time.Second,
+		"срок действия сокращён согласованным")
+
+	// Сужение запоминается как предпочтение (§6.5).
+	prefKey, err := workspace.MandatePrefKey(workspace.MandatePrefScopeTarget, execTestTarget)
+	require.NoError(t, err)
+	pref, err := store.GetMandatePref(context.Background(), execTestUser, prefKey)
+	require.NoError(t, err)
+	require.Equal(t, []string{"files.read"}, pref.Value["operations"])
+}
+
+func TestExecutionRemoteMandateNarrowRejectsWidening(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	x := newTestExecutionRemote(store, nil, nil, nil)
+
+	out, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{
+			"target_id": execTestTarget, "workspace_id": execTestWS,
+			"operations": []any{"shell.exec"},
+			"justification": map[string]any{
+				"goal": "прогнать тесты", "why_not_builtin": "нужен тулчейн",
+			},
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	mandateID := executionHandleFrom(out)
+
+	// «Сужение» с расширением операций — не сужение: мандат не выдаётся (§6.4 п.2).
+	store.answerHuman(executionMandateHumanID(mandateID),
+		`{"decision":"narrow","values":{"operations":["files.write","shell.exec"]}}`, "alice")
+	status, err := x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{"action": "status", "target_handle": mandateID},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	require.Contains(t, status, "status: requested", "расширение не выдаёт мандат")
+	require.Equal(t, workspace.MandateStatusRequested, store.mandates[mandateID].Status)
+
+	// Решение narrow без полей формы — тоже не выдаёт ничего (авто-approve запрещён).
+	store.answerHuman(executionMandateHumanID(mandateID), `{"decision":"narrow"}`, "alice")
+	status, err = x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolMandateRequest,
+		Arguments: map[string]any{"action": "status", "target_handle": mandateID},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	require.Contains(t, status, "status: requested")
 }
 
 // ---------------------------------------------------------------------------
@@ -972,7 +1202,8 @@ func (a *fakeSSHAdapter) execs() int {
 // ---------------------------------------------------------------------------
 
 // portsForwardMandate — мандат с операцией ports.forward; network — значение
-// network_access мандата ("" — возможность не запрашивалась, §11.1).
+// network_access мандата ("" — возможность не запрашивалась, §11.1). При
+// restricted задан egress-allowlist (§11.3): restricted без перечня — deny-all.
 func portsForwardMandate(store *fakeExecutionRemoteStore, network string) workspace.Mandate {
 	mandate := workspace.Mandate{
 		ID: execTestMandate, UserID: execTestUser, RunID: execTestRun,
@@ -984,6 +1215,13 @@ func portsForwardMandate(store *fakeExecutionRemoteStore, network string) worksp
 	}
 	if network != "" {
 		mandate.Limits["network_access"] = network
+	}
+	if network == "restricted" {
+		mandate.Limits["network_policy"] = map[string]any{
+			"allowed_hosts": []any{"db.internal", "*.internal.test"},
+			"allowed_ports": []any{float64(5432)},
+			"denied_hosts":  []any{"secret.internal.test"},
+		}
 	}
 	store.mandates[mandate.ID] = mandate
 	return mandate
@@ -1083,7 +1321,8 @@ func TestExecutionRemotePortForwardDeniedWithoutNetwork(t *testing.T) {
 	store := newFakeExecutionRemoteStore()
 	sshExecutionFixture(store)
 	// Сетевой доступ — отдельная возможность (§11.1): явный none и его
-	// отсутствие — одно и то же (§11.3, fail-closed).
+	// отсутствие — одно и то же (§11.3, fail-closed). Отказ звучит до адаптера:
+	// egress-проверка идёт в общем контуре мандата (§8.2).
 	for _, network := range []string{"none", ""} {
 		portsForwardMandate(store, network)
 		var created []*fakeSSHAdapter
@@ -1094,8 +1333,7 @@ func TestExecutionRemotePortForwardDeniedWithoutNetwork(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "network access")
 		require.Contains(t, err.Error(), "network_access")
-		require.Len(t, created, 1)
-		require.Zerof(t, created[0].forwardCalls(), "адаптер не должен открывать туннель (network_access=%q)", network)
+		require.Empty(t, created, "отказ до адаптера (network_access=%q, §8.2)", network)
 		executionSessionRegistry.closeKey(context.Background(), executionSessionKey{targetID: execTestTarget, mandateID: execTestMandate})
 	}
 }
@@ -1114,6 +1352,68 @@ func TestExecutionRemotePortForwardDeniedOutsideMandate(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not allowed by the mandate")
 	require.Empty(t, created, "отказ до адаптера (§8.2)")
+}
+
+// TestExecutionRemotePortForwardEgressAllowlist — §11.3: allowlist хостов/портов
+// исполняется на пути порт-форвардинга (§11.2), fail-closed.
+func TestExecutionRemotePortForwardEgressAllowlist(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	// restricted: db.internal:5432, поддомены *.internal.test:5432,
+	// denied — secret.internal.test (побеждает wildcard).
+	portsForwardMandate(store, "restricted")
+	echo := &echoForwardConn{}
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, func(cfg execadapter.SSHConfig) execadapter.Adapter {
+		adapter := &fakeSSHAdapter{cfg: cfg, newForwardConn: echo.factory}
+		created = append(created, adapter)
+		return adapter
+	}, nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	forward := func(host string, port int) (string, error) {
+		return x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolPortsForward, map[string]any{
+			"remote_host": host, "remote_port": float64(port), "purpose": "проверка egress",
+		}))
+	}
+
+	// Разрешённый хост и порт — туннель открывается и проксирует трафик.
+	out, err := forward("db.internal", 5432)
+	require.NoError(t, err)
+	require.Contains(t, out, "tunnel opened: localhost:")
+	require.Contains(t, out, "→ db.internal:5432")
+	require.Len(t, created, 1)
+	port := tunnelLocalPort(t, out)
+	conn, err := net.Dial("tcp", "127.0.0.1:"+port)
+	require.NoError(t, err)
+	buf := make([]byte, 4)
+	_, err = conn.Write([]byte("ping"))
+	require.NoError(t, err)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err = io.ReadFull(conn, buf)
+	require.NoError(t, err)
+	require.Equal(t, "ping", string(buf))
+	conn.Close()
+	require.Equal(t, 1, created[0].forwardCalls())
+
+	// Wildcard-домен: поддомен проходит, чужой хост и чужой порт — нет.
+	out, err = forward("api.internal.test", 5432)
+	require.NoError(t, err)
+	require.Contains(t, out, "→ api.internal.test:5432")
+	_, err = forward("evil.com", 5432)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "allowed_hosts")
+	_, err = forward("db.internal", 22)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "allowed_ports")
+
+	// denied_hosts побеждает разрешённый wildcard (§11.3).
+	_, err = forward("secret.internal.test", 5432)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "denied_hosts")
+
+	// Отказы не открывают ни туннелей, ни соединений адаптера.
+	require.Equal(t, 1, created[0].forwardCalls(), "до адаптера дошли только разрешённые соединения")
 }
 
 func TestExecutionRemotePortForwardClosesOnMandateRevocation(t *testing.T) {

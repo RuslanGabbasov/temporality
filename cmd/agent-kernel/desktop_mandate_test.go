@@ -103,6 +103,41 @@ func (s *desktopMandateTestStore) NarrowMandate(_ context.Context, id string, li
 	return nil
 }
 
+// NarrowMandateUntil — сужение лимитов и (опционально) срока (§7.2): срок
+// только сокращается.
+func (s *desktopMandateTestStore) NarrowMandateUntil(_ context.Context, id string, limits map[string]any, expiresAt *time.Time) error {
+	s.mandateMu.Lock()
+	defer s.mandateMu.Unlock()
+	m, ok := s.mandates[id]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	m.Limits = limits
+	if expiresAt != nil && (m.ExpiresAt == nil || expiresAt.Before(*m.ExpiresAt)) {
+		m.ExpiresAt = expiresAt
+	}
+	return nil
+}
+
+// TransitionMandate — детерминированный жизненный цикл (§6.3).
+func (s *desktopMandateTestStore) TransitionMandate(_ context.Context, id, to string, at time.Time) (bool, error) {
+	s.mandateMu.Lock()
+	defer s.mandateMu.Unlock()
+	m, ok := s.mandates[id]
+	if !ok {
+		return false, workspace.ErrNotFound
+	}
+	if m.Status == to || !workspace.MandateTransitionAllowed(m.Status, to) {
+		return false, nil
+	}
+	m.Status = to
+	if to == workspace.MandateStatusRevoked {
+		now := at
+		m.RevokedAt = &now
+	}
+	return true, nil
+}
+
 func (s *desktopMandateTestStore) seedMandate(m workspace.Mandate) {
 	s.mandateMu.Lock()
 	defer s.mandateMu.Unlock()
@@ -505,4 +540,133 @@ func TestDesktopHitlRevokePermissionWithoutMandateIsNone(t *testing.T) {
 	require.Equal(t, 200, status, body)
 	require.Contains(t, body, `"mandate_status":"none"`)
 	require.Empty(t, desktopMandateEventActions(server), "без мандата отзывать нечего и событий нет")
+}
+
+// ---------------------------------------------------------------------------
+// «Изменить ограничения» (§7.2) — третье действие карточки запроса
+// ---------------------------------------------------------------------------
+
+// desktopMandateSeedMandateRequest — карточка execution.mandate.request (RunID
+// "mandate-request/«id»") и запрошенный мандат в статусе requested.
+func desktopMandateSeedMandateRequest(t *testing.T, store *desktopMandateTestStore, mandateID string) {
+	t.Helper()
+	store.human["hreq-"+mandateID] = workspace.HumanRequest{
+		ID: "hreq-" + mandateID, RunID: "mandate-request/" + mandateID,
+		ProjectID: "proj-1", AgentID: "agent-1",
+		Question: "Разрешить агенту доступ к среде?", Context: "Карточка запроса (§7.2)",
+		Options: []string{"approve", "narrow", "reject"},
+		Status:  workspace.HumanStatusPending, ResolvedUser: "alice",
+		TimeoutPolicy: "fail", CreatedAt: time.Now().UTC(),
+	}
+	store.seedMandate(workspace.Mandate{
+		ID: mandateID, UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+		Subject: "agent-1", RunID: "run-1", TargetID: "srv-1", WorkspaceID: "ws-1",
+		IssuedBy: "agent:agent-1", Status: workspace.MandateStatusRequested,
+		Limits: map[string]any{
+			"allowed_operations": []string{"shell.exec", "files.read"},
+			"allowed_paths":      []string{"/srv/app"},
+			"network_access":     "restricted",
+			"network_policy": map[string]any{
+				"allowed_hosts": []string{"db.internal", "api.internal.test"},
+				"allowed_ports": []int{5432},
+			},
+			"human_required": true,
+		},
+		CreatedAt: time.Now().UTC(),
+	})
+}
+
+func TestDesktopHitlNarrowGrantsMandateRequestNarrowed(t *testing.T) {
+	store := newDesktopMandateTestStore()
+	server := newDesktopMandateTestServer(t, store)
+	desktopMandateSeedMandateRequest(t, store, "mand-req-1")
+
+	// §7.2 «Изменить ограничения»: значения формы сужают ограничения запроса.
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/hreq-mand-req-1/decision",
+		`{"decision":"narrow","comment":"сужаю до чтения","values":{`+
+			`"operations":["files.read"],"allowed_paths":["/srv/app/src"],`+
+			`"allowed_hosts":["api.internal.test"],"expires_in_seconds":600}}`)
+	require.Equal(t, 200, status, body)
+
+	// Ответ несёт id выданного мандата — самого запрошенного, но суженного.
+	var payload struct {
+		GrantedMandateID *string `json:"granted_mandate_id"`
+		MandateStatus    string  `json:"mandate_status"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.NotNil(t, payload.GrantedMandateID)
+	require.Equal(t, "mand-req-1", *payload.GrantedMandateID)
+	require.Equal(t, "active", payload.MandateStatus)
+
+	mandate, err := store.GetMandate(nil, "mand-req-1")
+	require.NoError(t, err)
+	require.Equal(t, workspace.MandateStatusActive, mandate.Status,
+		"requested → authorized → active (§6.3)")
+	// Согласованные ограничения применены (§7.2): мандат СУЖЕН (§6.4 п.2).
+	require.Equal(t, []string{"files.read"}, mandate.Limits["allowed_operations"])
+	require.Equal(t, []string{"/srv/app/src"}, mandate.Limits["allowed_paths"])
+	policy := mandate.Limits["network_policy"].(map[string]any)
+	require.Equal(t, []string{"api.internal.test"}, policy["allowed_hosts"])
+	require.Equal(t, float64(600), mandate.Limits["max_duration_seconds"])
+	require.NotNil(t, mandate.ExpiresAt)
+	require.WithinDuration(t, time.Now().Add(600*time.Second), *mandate.ExpiresAt, 10*time.Second)
+
+	// Событие сужения и фиксация решения в human_request.response.
+	require.Equal(t, []string{"narrow"}, desktopMandateEventActions(server))
+	row, err := store.GetHumanRequest(nil, "hreq-mand-req-1")
+	require.NoError(t, err)
+	require.Equal(t, workspace.HumanStatusAnswered, row.Status)
+	require.Contains(t, row.Response, `"decision":"narrow"`)
+	require.Contains(t, row.Response, "mand-req-1")
+}
+
+func TestDesktopHitlNarrowRejectsWideningAndKeepsRequest(t *testing.T) {
+	store := newDesktopMandateTestStore()
+	server := newDesktopMandateTestServer(t, store)
+	desktopMandateSeedMandateRequest(t, store, "mand-req-2")
+
+	// «Сужение» с новой операцией и расширением сетевого доступа — расширение
+	// полномочий (§6.4 п.2): отказ 422, запрос остаётся открытым.
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/hreq-mand-req-2/decision",
+		`{"decision":"narrow","values":{"operations":["files.write"],"network_access":"full"}}`)
+	require.Equal(t, 422, status, body)
+	require.Contains(t, body, "exceed")
+
+	mandate, err := store.GetMandate(nil, "mand-req-2")
+	require.NoError(t, err)
+	require.Equal(t, workspace.MandateStatusRequested, mandate.Status)
+	require.Equal(t, []string{"shell.exec", "files.read"}, mandate.Limits["allowed_operations"])
+	row, err := store.GetHumanRequest(nil, "hreq-mand-req-2")
+	require.NoError(t, err)
+	require.Equal(t, workspace.HumanStatusPending, row.Status)
+	require.Empty(t, desktopMandateEventActions(server))
+
+	// Решение narrow без полей формы — ошибка формы (422), ничего не выдаёт.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/hreq-mand-req-2/decision",
+		`{"decision":"narrow"}`)
+	require.Equal(t, 422, status, body)
+}
+
+func TestDesktopHitlNarrowScopedGrantForPlainAsk(t *testing.T) {
+	store := newDesktopMandateTestStore()
+	server := newDesktopMandateTestServer(t, store)
+	desktopMandateSeedAsk(t, store, "ask-n", nil)
+
+	// Для обычного запроса narrow выдаёт ограниченный мандат области запроса с
+	// суженными лимитами (каркас grant_scoped_permission).
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-n/decision",
+		`{"decision":"narrow","values":{"allowed_paths":["/tmp/narrow"],"expires_in_seconds":600}}`)
+	require.Equal(t, 200, status, body)
+	var payload struct {
+		GrantedMandateID *string `json:"granted_mandate_id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	require.NotNil(t, payload.GrantedMandateID)
+	mandate, err := store.GetMandate(nil, *payload.GrantedMandateID)
+	require.NoError(t, err)
+	require.Equal(t, "human_request", mandate.ScopeKind)
+	require.Equal(t, "ask-n", mandate.ScopeID)
+	require.Equal(t, []string{"/tmp/narrow"}, mandate.Limits["allowed_paths"])
+	require.WithinDuration(t, time.Now().Add(600*time.Second), *mandate.ExpiresAt, 10*time.Second)
+	require.Equal(t, []string{"grant"}, desktopMandateEventActions(server))
 }

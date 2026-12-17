@@ -53,6 +53,7 @@ import (
 type executionRemoteStore interface {
 	executionMandateStore
 	TransitionMandate(ctx context.Context, id, to string, at time.Time) (bool, error)
+	NarrowMandateUntil(ctx context.Context, id string, limits map[string]any, expiresAt *time.Time) error
 
 	GetExecutionTarget(ctx context.Context, id string) (workspace.ExecutionTarget, error)
 	ListExecutionTargets(ctx context.Context, ownerID string) ([]workspace.ExecutionTarget, error)
@@ -62,6 +63,10 @@ type executionRemoteStore interface {
 
 	CreateHumanRequest(ctx context.Context, r *workspace.HumanRequest) error
 	GetHumanRequest(ctx context.Context, id string) (workspace.HumanRequest, error)
+
+	// Предпочтения пользователя (§6.5): подсказки карточки запроса.
+	GetMandatePref(ctx context.Context, userID, key string) (workspace.MandatePref, error)
+	PutMandatePref(ctx context.Context, pref workspace.MandatePref) error
 }
 
 var _ executionRemoteStore = (*workspace.Store)(nil)
@@ -1006,19 +1011,29 @@ func (x *executionRemote) mandateRequest(ctx context.Context, call agent.RemoteT
 		// ограничениях мандата и без явного запроса остаётся none.
 		mandate.Limits["network_access"] = form.NetworkAccess
 	}
+	// Egress-политика (§11.3): allowlist хостов/портов и запреты хранятся
+	// под network_policy — тот же ключ, что у наследования лимитов.
+	if policy := execEgressPolicyFrom(form); len(policy) > 0 {
+		mandate.Limits["network_policy"] = policy
+	}
 	if err := x.store.CreateMandate(ctx, &mandate); err != nil {
 		return "", fmt.Errorf("mandate request cannot be stored: %w", err)
 	}
+	// Последние согласованные ограничения пользователя (§6.5) предзаполняют
+	// карточку как suggested_constraints. ПРЕДПОЧТЕНИЕ НЕ ДАЁТ ДОСТУПА (§6.4):
+	// мандат остаётся requested до явного решения человека.
+	pref := x.execPrefLookup(ctx, call.UserID, form)
 	// Карточка согласования (§7.2): вопрос, среда, операции, ограничения, срок,
-	// структурированное обоснование (§7.3). Решение принимает только человек —
-	// агент не может выдать полномочия сам (§7.4, §20.12).
+	// структурированное обоснование (§7.3) и три действия пользователя —
+	// Разрешить / Изменить ограничения / Отклонить. Решение принимает только
+	// человек — агент не может выдать полномочия сам (§7.4, §20.12).
 	row := &workspace.HumanRequest{
 		ID:       executionMandateHumanID(mandate.ID),
 		RunID:    executionMandateRequestPrefix + mandate.ID,
 		AgentID:  call.AgentID,
 		Question: fmt.Sprintf("Разрешить агенту доступ к среде «%s» (%s)?", target.Name, target.ID),
-		Context:  executionMandateCard(target, form),
-		Options:  []string{"approve", "reject"},
+		Context:  executionMandateCard(target, form, pref),
+		Options:  []string{"approve", "narrow", "reject"},
 		Status:   workspace.HumanStatusPending,
 	}
 	if err := x.store.CreateHumanRequest(ctx, row); err != nil {
@@ -1042,6 +1057,10 @@ func (x *executionRemote) mandateRequest(ctx context.Context, call agent.RemoteT
 	if form.NetworkAccess != "" {
 		fmt.Fprintf(&b, "network_access: %s\n", form.NetworkAccess)
 	}
+	if policy := execEgressPolicyFrom(form); len(policy) > 0 {
+		encoded, _ := json.Marshal(policy)
+		fmt.Fprintf(&b, "network_policy: %s\n", encoded)
+	}
 	if len(form.AllowedPaths) > 0 {
 		fmt.Fprintf(&b, "allowed_paths: %s\n", strings.Join(form.AllowedPaths, ", "))
 	}
@@ -1051,6 +1070,10 @@ func (x *executionRemote) mandateRequest(ctx context.Context, call agent.RemoteT
 	if form.ExpiresIn > 0 {
 		fmt.Fprintf(&b, "expires_in_seconds: %d\n", int(form.ExpiresIn/time.Second))
 	}
+	if pref.Key != "" {
+		b.WriteString("suggested_constraints: подставлены по прежним решениям пользователя (§6.5) — только подсказка, не разрешение\n")
+	}
+	b.WriteString("решения пользователя (§7.2): approve | narrow (изменить ограничения) | reject\n")
 	fmt.Fprintf(&b, "Проверить решение: execution.mandate.request {\"action\":\"status\", \"target_handle\":%q}", mandate.ID)
 	return b.String(), nil
 }
@@ -1091,8 +1114,11 @@ func (x *executionRemote) mandateRequestStatus(ctx context.Context, call agent.R
 }
 
 // syncMandateRequest — отражает решение человека на мандате запроса (§7.5):
-// одобрение переводит requested → authorized → active, отказ — requested →
+// одобрение переводит requested → authorized → active, «изменить ограничения»
+// (§7.2) выдаёт мандат СУЖЕННЫМ (только ⊆, §6.4 п.2), отказ — requested →
 // denied. Без решения мандат остаётся requested и полномочий не даёт (§20.12).
+// Согласованные ограничения сохраняются как предпочтение (§6.5) — только
+// подсказка следующих карточек, никогда не авто-доступ.
 func (x *executionRemote) syncMandateRequest(ctx context.Context, mandate workspace.Mandate) (workspace.Mandate, string) {
 	if mandate.Status != workspace.MandateStatusRequested && mandate.Status != workspace.MandateStatusReviewing {
 		return mandate, ""
@@ -1104,19 +1130,45 @@ func (x *executionRemote) syncMandateRequest(ctx context.Context, mandate worksp
 	if row.Status != workspace.HumanStatusAnswered {
 		return mandate, row.Status
 	}
-	response := strings.ToLower(strings.TrimSpace(row.Response))
+	decision, values := execPrefDecisionFrom(row.Response)
 	now := x.now()
-	switch {
-	case strings.HasPrefix(response, "approve"), strings.HasPrefix(response, "разреш"):
-		if _, err := x.store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusAuthorized, now); err == nil {
-			if _, err := x.store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusActive, now); err == nil {
-				mandate.Status = workspace.MandateStatusActive
-				x.audit(ctx, mandate.UserID, "mandate.granted", "mandate", mandate.ID, map[string]any{"target_id": mandate.TargetID, "approved_by": row.AnsweredBy})
-				return mandate, row.Response
-			}
+	switch decision {
+	case "approve":
+		if x.grantMandateRequest(ctx, &mandate, now) {
+			x.audit(ctx, mandate.UserID, "mandate.granted", "mandate", mandate.ID, map[string]any{
+				"target_id": mandate.TargetID, "approved_by": row.AnsweredBy,
+			})
+			x.execPrefSave(ctx, mandate, row.AnsweredBy)
 		}
 		return mandate, row.Response
-	case strings.HasPrefix(response, "reject"), strings.HasPrefix(response, "deny"), strings.HasPrefix(response, "отклон"):
+	case "narrow":
+		// §7.2 «Изменить ограничения»: согласованные ограничения применяются
+		// через сужение (только ⊆), мандат выдаётся суженным. Решение без полей
+		// формы ничего не выдаёт — авто-согласование запрещено (§6.4).
+		spec := workspace.MandateNarrowSpecFromValues(values)
+		if spec.Empty() {
+			return mandate, row.Response
+		}
+		limits, err := workspace.NarrowedMandateLimits(mandate.Limits, spec)
+		if err != nil {
+			x.log.Warn("execution mandate narrow rejected", "mandate", mandate.ID, "error", err)
+			return mandate, row.Response
+		}
+		expires := workspace.NarrowedMandateExpiry(mandate.ExpiresAt, spec, now)
+		if err := x.store.NarrowMandateUntil(ctx, mandate.ID, limits, expires); err != nil {
+			x.log.Warn("execution mandate narrow store", "mandate", mandate.ID, "error", err)
+			return mandate, row.Response
+		}
+		mandate.Limits = limits
+		mandate.ExpiresAt = expires
+		if x.grantMandateRequest(ctx, &mandate, now) {
+			x.audit(ctx, mandate.UserID, "mandate.granted", "mandate", mandate.ID, map[string]any{
+				"target_id": mandate.TargetID, "approved_by": row.AnsweredBy, "narrowed": true,
+			})
+			x.execPrefSave(ctx, mandate, row.AnsweredBy)
+		}
+		return mandate, row.Response
+	case "reject":
 		if _, err := x.store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusDenied, now); err == nil {
 			mandate.Status = workspace.MandateStatusDenied
 		}
@@ -1126,13 +1178,32 @@ func (x *executionRemote) syncMandateRequest(ctx context.Context, mandate worksp
 	}
 }
 
+// grantMandateRequest — выдача мандата запроса: requested → authorized →
+// active (§6.3, детерминированный граф).
+func (x *executionRemote) grantMandateRequest(ctx context.Context, mandate *workspace.Mandate, now time.Time) bool {
+	if _, err := x.store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusAuthorized, now); err != nil {
+		return false
+	}
+	if _, err := x.store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusActive, now); err != nil {
+		return false
+	}
+	mandate.Status = workspace.MandateStatusActive
+	return true
+}
+
 // executionMandateRequestID — детерминированный id запроса: повтор того же
-// запроса не создаёт второй мандат (идемпотентность §5.3).
+// запроса не создаёт второй мандат (идемпотентность §5.3). Сетевые поля формы
+// входят в ключ: запросы с разными ограничениями — разные запросы.
 func executionMandateRequestID(call agent.RemoteToolCall, form agent.ExecutionCall) string {
 	parts := []string{
 		call.RunID, call.AgentID, form.TargetID, form.WorkspaceID,
 		strings.Join(form.Operations, ","), strings.Join(form.AllowedPaths, ","),
 		strings.Join(form.DeniedPaths, ","), form.Restrictions,
+		form.NetworkAccess,
+		strings.Join(form.AllowedHosts, ","),
+		strings.Join(execEgressPortStrings(form.AllowedPorts), ","),
+		strings.Join(form.DeniedHosts, ","),
+		fmt.Sprint(form.ExpiresIn),
 	}
 	justificationKeys := make([]string, 0, len(form.Justification))
 	for key := range form.Justification {
@@ -1147,8 +1218,10 @@ func executionMandateRequestID(call agent.RemoteToolCall, form agent.ExecutionCa
 }
 
 // executionMandateCard — карточка запроса (§7.2): цель, среда, операции,
-// ограничения, срок и риски.
-func executionMandateCard(target workspace.ExecutionTarget, form agent.ExecutionCall) string {
+// ограничения, срок, риски, три действия пользователя (Разрешить / Изменить
+// ограничения / Отклонить), предзаполненные по прежним решениям ограничения
+// (§6.5, suggested_constraints) и предварительная оценка политики (§7.4).
+func executionMandateCard(target workspace.ExecutionTarget, form agent.ExecutionCall, pref workspace.MandatePref) string {
 	just := func(key string) string {
 		if form.Justification == nil {
 			return ""
@@ -1165,6 +1238,10 @@ func executionMandateCard(target workspace.ExecutionTarget, form agent.Execution
 	fmt.Fprintf(&b, "Операции: %s\n", strings.Join(form.Operations, ", "))
 	if form.NetworkAccess != "" {
 		fmt.Fprintf(&b, "Сетевой доступ: %s\n", form.NetworkAccess)
+	}
+	if policy := execEgressPolicyFrom(form); len(policy) > 0 {
+		encoded, _ := json.Marshal(policy)
+		fmt.Fprintf(&b, "Сетевая политика (egress, network_policy, §11.3): %s\n", encoded)
 	}
 	fmt.Fprintf(&b, "Планируемые действия: %s\n", just("planned_actions"))
 	fmt.Fprintf(&b, "Ресурсы: %s\n", just("resources"))
@@ -1183,8 +1260,217 @@ func executionMandateCard(target workspace.ExecutionTarget, form agent.Execution
 	if form.Restrictions != "" {
 		fmt.Fprintf(&b, "Ограничения: %s\n", form.Restrictions)
 	}
-	b.WriteString("Риски: операции выполняются на зарегистрированной среде в рамках перечисленных операций и путей; передача полномочий другим агентам запрещена.")
+	b.WriteString("Риски: операции выполняются на зарегистрированной среде в рамках перечисленных операций и путей; передача полномочий другим агентам запрещена.\n")
+	b.WriteString("Действия пользователя (§7.2):\n")
+	b.WriteString("- approve — Разрешить с перечисленными ограничениями;\n")
+	b.WriteString("- narrow — Изменить ограничения (мандат выдаётся СУЖЕННЫМ, §6.4 п.2);\n")
+	b.WriteString("- reject — Отклонить.\n")
+	b.WriteString("Поля решения narrow (values, только сужение): operations, allowed_paths, denied_paths, network_access (none|restricted|full), allowed_hosts, allowed_ports, denied_hosts, expires_in_seconds.\n")
+	if pref.Key != "" {
+		encoded, _ := json.Marshal(execPrefConstraintsForCard(pref))
+		b.WriteString("По вашим прежним решениям (§6.5) предлагаются ограничения — ТОЛЬКО подсказка формы, не разрешение: авто-согласование запрещено (§6.4), решение принимаете только вы:\n")
+		fmt.Fprintf(&b, "suggested_constraints: %s\n", encoded)
+	}
+	b.WriteString("Предварительная оценка политики (§7.4): require_human_approval — полномочия к внешней среде выдаёт только человек; Supervisor может рекомендовать сократить полномочия, но не может выдать их сам. ")
+	if pref.Key != "" {
+		b.WriteString("Рекомендация: рассмотреть вариант narrow до suggested_constraints (прежние одобренные ограничения).")
+	} else {
+		b.WriteString("Прежних решений нет (§6.5) — ограничения оцениваются с нуля.")
+	}
 	return b.String()
+}
+
+// ---------------------------------------------------------------------------
+// Предпочтения пользователя (§6.5) и egress-ключи Limits (§11.3)
+// ---------------------------------------------------------------------------
+
+// execEgressPolicyFrom — карта network_policy Limits из формы запроса (§11.3):
+// {allowed_hosts, allowed_ports, denied_hosts}; nil/пусто — egress не запрошен.
+func execEgressPolicyFrom(form agent.ExecutionCall) map[string]any {
+	if len(form.AllowedHosts) == 0 && len(form.AllowedPorts) == 0 && len(form.DeniedHosts) == 0 {
+		return nil
+	}
+	policy := map[string]any{}
+	if len(form.AllowedHosts) > 0 {
+		policy["allowed_hosts"] = append([]string(nil), form.AllowedHosts...)
+	}
+	if len(form.AllowedPorts) > 0 {
+		policy["allowed_ports"] = append([]int(nil), form.AllowedPorts...)
+	}
+	if len(form.DeniedHosts) > 0 {
+		policy["denied_hosts"] = append([]string(nil), form.DeniedHosts...)
+	}
+	return policy
+}
+
+// execEgressPortStrings — порты в строковом виде (ключи идемпотентности формы).
+func execEgressPortStrings(ports []int) []string {
+	out := make([]string, 0, len(ports))
+	for _, port := range ports {
+		out = append(out, strconv.Itoa(port))
+	}
+	return out
+}
+
+// execEgressPorts — список портов из JSON-значения network_policy.allowed_ports
+// (числа и строки).
+func execEgressPorts(value any) []int {
+	out := []int{}
+	add := func(item any) {
+		switch n := item.(type) {
+		case int:
+			out = append(out, n)
+		case int64:
+			out = append(out, int(n))
+		case float64:
+			out = append(out, int(n))
+		case string:
+			if port, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
+				out = append(out, port)
+			}
+		}
+	}
+	switch list := value.(type) {
+	case []int:
+		return append(out, list...)
+	case []any:
+		for _, item := range list {
+			add(item)
+		}
+	case []string:
+		for _, item := range list {
+			add(item)
+		}
+	}
+	return out
+}
+
+// execPrefLookup — последние согласованные ограничения пользователя для карточки
+// запроса (§6.5): сначала область среды, затем — тип операции. Предпочтение —
+// ТОЛЬКО подсказка формы: оно никогда не выдаёт доступ и не согласовывает
+// запрос само (§6.4, §6.5).
+func (x *executionRemote) execPrefLookup(ctx context.Context, userID string, form agent.ExecutionCall) workspace.MandatePref {
+	keys := []string{}
+	if key, err := workspace.MandatePrefKey(workspace.MandatePrefScopeTarget, form.TargetID); err == nil {
+		keys = append(keys, key)
+	}
+	if len(form.Operations) > 0 {
+		if key, err := workspace.MandatePrefKey(workspace.MandatePrefScopeOperation, form.Operations[0]); err == nil {
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range keys {
+		pref, err := x.store.GetMandatePref(ctx, userID, key)
+		if err == nil {
+			return pref
+		}
+	}
+	return workspace.MandatePref{}
+}
+
+// execPrefConstraintsFrom — значение предпочтения из фактически одобренных
+// ограничений мандата (§6.5): операции, пути, сетевой доступ, egress, срок.
+func execPrefConstraintsFrom(mandate workspace.Mandate, decidedBy string, now time.Time) map[string]any {
+	limits := mandate.Limits
+	value := map[string]any{
+		"operations":     executionStringList(limits["allowed_operations"]),
+		"allowed_paths":  executionStringList(limits["allowed_paths"]),
+		"denied_paths":   executionStringList(limits["denied_paths"]),
+		"network_access": workspace.MandateNetworkNone,
+	}
+	if network, ok := limits["network_access"].(string); ok && network != "" {
+		value["network_access"] = network
+	}
+	if policy, ok := limits["network_policy"].(map[string]any); ok && len(policy) > 0 {
+		value["network_policy"] = policy
+	}
+	switch seconds := limits["max_duration_seconds"].(type) {
+	case float64:
+		value["expires_in_seconds"] = int(seconds)
+	case int:
+		value["expires_in_seconds"] = seconds
+	default:
+		if mandate.ExpiresAt != nil {
+			value["expires_in_seconds"] = int(mandate.ExpiresAt.Sub(now) / time.Second)
+		}
+	}
+	if mandate.WorkspaceID != "" {
+		value["workspace_id"] = mandate.WorkspaceID
+	}
+	value["saved_from_mandate"] = mandate.ID
+	value["saved_by"] = decidedBy
+	value["saved_at"] = now.Format(time.RFC3339)
+	return value
+}
+
+// execPrefConstraintsForCard — suggested_constraints для карточки (§6.5): только
+// поля формы, без служебных ключей сохранения.
+func execPrefConstraintsForCard(pref workspace.MandatePref) map[string]any {
+	out := map[string]any{}
+	for _, key := range []string{
+		"operations", "allowed_paths", "denied_paths", "network_access",
+		"network_policy", "expires_in_seconds", "workspace_id",
+	} {
+		if value, ok := pref.Value[key]; ok {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+// execPrefSave — сохранение предпочтения после согласования (§6.5): области
+// среды и типа операции. Сбой записи не влияет на решение — предпочтение лишь
+// подсказка следующих карточек, никогда не доступ (§6.4).
+func (x *executionRemote) execPrefSave(ctx context.Context, mandate workspace.Mandate, decidedBy string) {
+	value := execPrefConstraintsFrom(mandate, decidedBy, x.now())
+	keys := []string{}
+	if mandate.TargetID != "" {
+		if key, err := workspace.MandatePrefKey(workspace.MandatePrefScopeTarget, mandate.TargetID); err == nil {
+			keys = append(keys, key)
+		}
+	}
+	if ops := executionStringList(mandate.Limits["allowed_operations"]); len(ops) > 0 {
+		if key, err := workspace.MandatePrefKey(workspace.MandatePrefScopeOperation, ops[0]); err == nil {
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range keys {
+		if err := x.store.PutMandatePref(ctx, workspace.MandatePref{UserID: mandate.UserID, Key: key, Value: value}); err != nil {
+			x.log.Warn("execution mandate pref save", "key", key, "error", err)
+		}
+	}
+}
+
+// execPrefDecisionFrom — разбор решения человека: JSON desktop-протокола
+// ({"decision": …, "values": {…}}) или текст из каналов («approve», …).
+// JSON разбирается первым: решения desktop приходят в JSON-обёртке, и
+// сопоставление по префиксу текста их бы не увидело.
+func execPrefDecisionFrom(response string) (string, map[string]any) {
+	var payload struct {
+		Decision string         `json:"decision"`
+		Values   map[string]any `json:"values"`
+	}
+	if err := json.Unmarshal([]byte(response), &payload); err == nil && strings.TrimSpace(payload.Decision) != "" {
+		return execPrefNormalizeDecision(payload.Decision), payload.Values
+	}
+	return execPrefNormalizeDecision(response), nil
+}
+
+// execPrefNormalizeDecision — каноническое имя решения (§7.2): approve |
+// narrow | reject; неопознанный ответ ничего не решает.
+func execPrefNormalizeDecision(raw string) string {
+	text := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.HasPrefix(text, "approve"), strings.HasPrefix(text, "разреш"):
+		return "approve"
+	case strings.HasPrefix(text, "reject"), strings.HasPrefix(text, "deny"), strings.HasPrefix(text, "отклон"):
+		return "reject"
+	case strings.HasPrefix(text, "narrow"), strings.HasPrefix(text, "modify"),
+		strings.HasPrefix(text, "измен"), strings.HasPrefix(text, "суз"):
+		return "narrow"
+	default:
+		return ""
+	}
 }
 
 // --- сессии (§2.4, §14.3) ---
@@ -1261,6 +1547,8 @@ func (x *executionRemote) authorizeTargetOperation(
 		WorkspaceID: form.WorkspaceID,
 		Operation:   op,
 		Path:        checkPath,
+		Host:        form.RemoteHost,
+		Port:        form.RemotePort,
 		Now:         x.now(),
 	}); err != nil {
 		x.closeSessionsIfMandateInactive(ctx, form.TargetHandle)
@@ -1384,6 +1672,12 @@ func (x *executionRemote) runOperation(ctx context.Context, call agent.RemoteToo
 		// §4.6 capability negotiation: неподдерживаемая возможность отклоняется
 		// до авторизации — мандат её не «включит» на среде без PTY.
 		return "", fmt.Errorf("pty is not supported by this target's adapter %q (§4.6): check execution.targets.capabilities before assuming an operation", target.Adapter)
+	}
+	if call.ToolName == agent.ExecutionToolPortsForward && !isSSHTarget(target) {
+		// §4.6/§20.14: port forwarding требует возможности forward_port — у моста
+		// Tool Request (workstation) и Windows-адаптера её нет. Отказ capability
+		// идёт до авторизации: сначала «может ли среда», затем «разрешено ли».
+		return "", fmt.Errorf("port forwarding is not supported by this target's adapter %q (forward_port capability, §4.6)", target.Adapter)
 	}
 	// История операции (§4.5): запрос → авторизация → запуск → результат.
 	// workstation-операции журналирует мост локального исполнения (runLocal),
@@ -1797,6 +2091,11 @@ func (x *executionRemote) openPortTunnel(
 			"port forwarding denied: the mandate grants no network access (network_access=%q, §11.3); request network_access=restricted or full with execution.mandate.request",
 			policy.NetworkAccess)
 	}
+	// Egress-политика (§11.3) — до открытия слушателя (§11.2): allowlist
+	// хостов/портов и denied_hosts исполняются fail-closed.
+	if err := execadapter.CheckNetworkEgress(policy, execadapter.OperationPortsForward, form.RemoteHost, form.RemotePort); err != nil {
+		return "", fmt.Errorf("port forwarding denied: %w (§11.3)", err)
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(form.LocalPort)))
 	if err != nil {
 		return "", fmt.Errorf("cannot listen on localhost:%d: %w (choose another local_port)", form.LocalPort, err)
@@ -1999,12 +2298,20 @@ func executionPolicyView(mandate workspace.Mandate, ws workspace.ExecutionWorksp
 	if network == "" {
 		network = execadapter.NetworkAccessNone
 	}
-	return execadapter.PolicyView{
+	policy := execadapter.PolicyView{
 		AllowedOperations: operations,
 		AllowedPaths:      paths,
 		DeniedPaths:       executionStringList(mandate.Limits["denied_paths"]),
 		NetworkAccess:     network,
 	}
+	// Egress-политика (§11.3) мандата перепроверяется и адаптером (Mandate ⊆
+	// PolicyView): allowlist хостов/портов и denied_hosts идут в PolicyView.
+	if netPolicy, ok := mandate.Limits["network_policy"].(map[string]any); ok {
+		policy.AllowedHosts = executionStringList(netPolicy["allowed_hosts"])
+		policy.AllowedPorts = execEgressPorts(netPolicy["allowed_ports"])
+		policy.DeniedHosts = executionStringList(netPolicy["denied_hosts"])
+	}
+	return policy
 }
 
 // audit — журнал доступа (§12.2): выдача мандатов и сессии на границе

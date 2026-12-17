@@ -201,11 +201,16 @@ func TestParseExecutionToolCallForm(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0, form.LocalPort)
 
-	// network_access — явная возможность (§11.1): запрашивается вместе с мандатом.
+	// network_access — явная возможность (§11.1): запрашивается вместе с мандатом;
+	// restricted требует egress-allowlist (§11.3) — пустой список на исполнении
+	// ничего не разрешает (deny-all), поэтому запрос без перечня отклоняется.
 	form, err = ParseExecutionToolCall(ExecutionToolMandateRequest, map[string]any{
 		"target_id":      "srv-1",
 		"operations":     []any{"ports.forward"},
 		"network_access": "restricted",
+		"allowed_hosts":  []any{"db.internal", "*.example.com"},
+		"allowed_ports":  []any{float64(5432), "8000"},
+		"denied_hosts":   []any{"169.254.0.0/16"},
 		"justification": map[string]any{
 			"goal": "туннель к тестовой БД", "why_not_builtin": "сервис в целевой сети",
 		},
@@ -213,6 +218,22 @@ func TestParseExecutionToolCallForm(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "restricted", form.NetworkAccess)
 	require.Equal(t, []string{"ports.forward"}, form.Operations)
+	require.Equal(t, []string{"db.internal", "*.example.com"}, form.AllowedHosts)
+	require.Equal(t, []int{5432, 8000}, form.AllowedPorts, "порты принимаются и числами, и строками")
+	require.Equal(t, []string{"169.254.0.0/16"}, form.DeniedHosts)
+
+	// full — allowlist опционален; denied_hosts работает и там (§11.3).
+	form, err = ParseExecutionToolCall(ExecutionToolMandateRequest, map[string]any{
+		"target_id":      "srv-1",
+		"operations":     []any{"ports.forward"},
+		"network_access": "full",
+		"denied_hosts":   []any{"169.254.0.0/16"},
+		"justification": map[string]any{
+			"goal": "туннель", "why_not_builtin": "сервис в целевой сети",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"169.254.0.0/16"}, form.DeniedHosts)
 }
 
 func TestParseExecutionToolCallRejectsBadForms(t *testing.T) {
@@ -237,6 +258,10 @@ func TestParseExecutionToolCallRejectsBadForms(t *testing.T) {
 		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1", "operations": []any{"shell.exec"}, "justification": map[string]any{"goal": "x"}}},
 		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1", "operations": []any{"net.forward"}, "justification": map[string]any{"goal": "x", "why_not_builtin": "y"}}},
 		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1", "operations": []any{"ports.forward"}, "network_access": "open", "justification": map[string]any{"goal": "x", "why_not_builtin": "y"}}},
+		// §11.3: restricted без allowed_hosts — бессмысленный запрос (deny-all);
+		// egress-списки без сетевой возможности — тоже ошибка формы.
+		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1", "operations": []any{"ports.forward"}, "network_access": "restricted", "justification": map[string]any{"goal": "x", "why_not_builtin": "y"}}},
+		{ExecutionToolMandateRequest, map[string]any{"target_id": "srv-1", "operations": []any{"ports.forward"}, "allowed_hosts": []any{"db.internal"}, "justification": map[string]any{"goal": "x", "why_not_builtin": "y"}}},
 		{ExecutionToolPortsForward, map[string]any{}},
 		{ExecutionToolPortsForward, map[string]any{"target_id": "srv-1", "remote_port": float64(5432), "purpose": "db"}},
 		{ExecutionToolPortsForward, map[string]any{"target_id": "srv-1", "remote_host": "db.internal", "purpose": "db"}},

@@ -149,6 +149,9 @@ func TestDesktopHitlDecisionAnswerVariants(t *testing.T) {
 		{"ask_agent", "human.agent_asked"},
 		{"grant_scoped_permission", "human.permission_granted"},
 		{"revoke_permission", "human.permission_revoked"},
+		// §7.2 «Изменить ограничения» — третье действие карточки запроса:
+		// выдаёт мандат суженным (здесь — без мандат-поверхности).
+		{"narrow", "human.permission_granted"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.decision, func(t *testing.T) {
@@ -157,8 +160,12 @@ func TestDesktopHitlDecisionAnswerVariants(t *testing.T) {
 			server := newDesktopTestServer(t, store, "")
 			hook := server.installApprovalHook()
 
-			status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision",
-				`{"decision":"`+tc.decision+`","comment":"переделать шапку"}`)
+			body := `{"decision":"` + tc.decision + `","comment":"переделать шапку"`
+			if tc.decision == "narrow" {
+				body += `,"values":{"allowed_paths":["/srv/app/src"]}`
+			}
+			body += `}`
+			status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision", body)
 			require.Equal(t, 200, status, body)
 
 			// Не approve/reject — хук не вызывается, строка отвечена.
@@ -171,7 +178,7 @@ func TestDesktopHitlDecisionAnswerVariants(t *testing.T) {
 			require.Contains(t, server.outbox.types(), tc.eventType)
 
 			// Мандат-модели на сервере нет — фиксируем в response.
-			if tc.decision == "grant_scoped_permission" || tc.decision == "revoke_permission" {
+			if tc.decision != "request_changes" && tc.decision != "ask_agent" {
 				require.Contains(t, row.Response, "not_supported")
 			}
 		})
@@ -258,6 +265,14 @@ func TestDesktopHitlDecisionValidationAndAccess(t *testing.T) {
 	// Неизвестное решение.
 	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision", `{"decision":"maybe"}`)
 	require.Equal(t, 422, status, body)
+
+	// §7.2: «Изменить ограничения» без полей формы — ошибка формы, запрос открыт.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision", `{"decision":"narrow"}`)
+	require.Equal(t, 422, status, body)
+	require.Contains(t, body, "narrow requires")
+	row, err := store.GetHumanRequest(nil, "ask-1")
+	require.NoError(t, err)
+	require.Equal(t, workspace.HumanStatusPending, row.Status, "отклонённая форма не закрывает запрос")
 
 	// Обёртка HITLDecisionCommand принимается тоже.
 	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-1/decision",

@@ -558,14 +558,16 @@ func (a *SSHAdapter) ForwardPort(ctx context.Context, policy PolicyView, req For
 	if err := CheckOperation(policy, OperationPortsForward, ""); err != nil {
 		return nil, err
 	}
-	if err := networkGranted(policy, OperationPortsForward); err != nil {
-		return nil, err
-	}
 	if strings.TrimSpace(req.RemoteHost) == "" || strings.ContainsRune(req.RemoteHost, 0) {
 		return nil, errors.New("execadapter: ssh forward port: remote host is not set")
 	}
 	if req.RemotePort <= 0 || req.RemotePort > 65535 {
 		return nil, fmt.Errorf("execadapter: ssh forward port: invalid remote port %d", req.RemotePort)
+	}
+	// Egress-политика (§11.3) перепроверяется адаптером независимо от слоя
+	// ядра: allowlist хостов/портов и denied_hosts — до открытия туннеля.
+	if err := CheckNetworkEgress(policy, OperationPortsForward, req.RemoteHost, req.RemotePort); err != nil {
+		return nil, err
 	}
 	client, err := a.connected()
 	if err != nil {

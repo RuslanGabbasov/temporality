@@ -100,6 +100,22 @@ func TestSSHForwardPortNetworkPolicy(t *testing.T) {
 		PolicyView{AllowedOperations: []string{OperationPortsForward}, NetworkAccess: "wifi"},
 		ForwardRequest{RemoteHost: "127.0.0.1", RemotePort: 1})
 	require.ErrorIs(t, err, ErrDenied)
+	// restricted без allowlist — deny-all (§11.3); denied_hosts побеждает full.
+	_, err = adapter.ForwardPort(context.Background(),
+		PolicyView{AllowedOperations: []string{OperationPortsForward}, NetworkAccess: NetworkAccessRestricted},
+		ForwardRequest{RemoteHost: "127.0.0.1", RemotePort: 1})
+	require.ErrorIs(t, err, ErrDenied)
+	_, err = adapter.ForwardPort(context.Background(),
+		PolicyView{AllowedOperations: []string{OperationPortsForward}, NetworkAccess: NetworkAccessFull,
+			DeniedHosts: []string{"127.0.0.1"}},
+		ForwardRequest{RemoteHost: "127.0.0.1", RemotePort: 1})
+	require.ErrorIs(t, err, ErrDenied)
+	// Разрешённый хост/порт проходит egress и упирается в соединение.
+	_, err = adapter.ForwardPort(context.Background(),
+		PolicyView{AllowedOperations: []string{OperationPortsForward}, NetworkAccess: NetworkAccessRestricted,
+			AllowedHosts: []string{"127.0.0.1"}, AllowedPorts: []int{1}},
+		ForwardRequest{RemoteHost: "127.0.0.1", RemotePort: 1})
+	require.ErrorIs(t, err, ErrNotConnected)
 }
 
 func TestSSHConnectRequiresHostKeyPinning(t *testing.T) {

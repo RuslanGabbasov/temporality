@@ -83,6 +83,16 @@ type PolicyView struct {
 	// NetworkAccess — "none" | "restricted" | "full"; сетевые операции
 	// (ports.forward) требуют значения restricted или full (§11.3).
 	NetworkAccess string
+	// AllowedHosts/AllowedPorts/DeniedHosts — egress-политика (§11.3),
+	// перепроверяемая адаптером независимо от слоя ядра:
+	//   - AllowedHosts: домены ("db.internal", "*.example.com" — поддомены, но не
+	//     сам домен), IP, CIDR, "*"; при restricted ПУСТОЙ список = deny-all
+	//     («restricted = ограниченный доступ» задаётся явным перечнем);
+	//   - AllowedPorts: порты назначения; пусто — любой порт разрешённого хоста;
+	//   - DeniedHosts: всегда запрещённые хосты/сети — побеждают даже при full.
+	AllowedHosts []string
+	AllowedPorts []int
+	DeniedHosts  []string
 }
 
 // EnvironmentInfo — сведения о целевой среде (§4.5 inspect_environment).
@@ -380,4 +390,89 @@ func networkGranted(policy PolicyView, operation string) error {
 		return &PolicyError{Operation: operation,
 			Reason: fmt.Sprintf("network access is not granted (NetworkAccess=%q)", policy.NetworkAccess)}
 	}
+}
+
+// CheckNetworkEgress — перепроверка egress-политики сетевой операции к host:port
+// на уровне адаптера (§11.3, Mandate ⊆ PolicyView): базовая проверка
+// network_access + allowlist/denylist хостов и портов. Fail-closed:
+//
+//   - none (или пусто) — отказ (сетевой доступ — отдельная возможность, §11.1);
+//   - restricted — только явно перечисленные хосты; ПУСТОЙ AllowedHosts =
+//     отказ всему (deny-all); пустой AllowedPorts = любой порт разрешённого
+//     хоста; wildcard "*.example.com" покрывает поддомены, но не сам домен;
+//   - full — любой хост/порт, КРОМЕ DeniedHosts;
+//   - DeniedHosts побеждает всегда («запрет чувствительных сетей»).
+func CheckNetworkEgress(policy PolicyView, operation, host string, port int) error {
+	if err := networkGranted(policy, operation); err != nil {
+		return err
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	for _, pattern := range policy.DeniedHosts {
+		if egressHostMatches(pattern, host) {
+			return &PolicyError{Operation: operation,
+				Reason: fmt.Sprintf("host %q is denied by the policy (denied_hosts, §11.3)", host)}
+		}
+	}
+	if policy.NetworkAccess == NetworkAccessFull {
+		return nil
+	}
+	if len(policy.AllowedHosts) == 0 {
+		return &PolicyError{Operation: operation,
+			Reason: `restricted network access with empty allowed_hosts grants nothing (§11.3): list the permitted hosts`}
+	}
+	matched := false
+	for _, pattern := range policy.AllowedHosts {
+		if egressHostMatches(pattern, host) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return &PolicyError{Operation: operation,
+			Reason: fmt.Sprintf("host %q is outside allowed_hosts (restricted, §11.3)", host)}
+	}
+	if len(policy.AllowedPorts) == 0 {
+		return nil // порт не ограничен: allowed_ports — необязательное уточнение
+	}
+	if port <= 0 {
+		return &PolicyError{Operation: operation,
+			Reason: "allowed_ports is set (§11.3): the destination port must be listed there"}
+	}
+	for _, allowed := range policy.AllowedPorts {
+		if allowed == port {
+			return nil
+		}
+	}
+	return &PolicyError{Operation: operation,
+		Reason: fmt.Sprintf("port %d is outside allowed_ports (restricted, §11.3)", port)}
+}
+
+// egressHostMatches — покрытие хоста паттерном egress-списка (§11.3): "*" —
+// любой; "*.example.com" — поддомены (не сам example.com); CIDR — вхождение IP;
+// иначе точное совпадение (регистронезависимое).
+func egressHostMatches(pattern, host string) bool {
+	pattern = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(pattern, ".")))
+	host = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(host, ".")))
+	if pattern == "" || host == "" {
+		return false
+	}
+	if pattern == "*" {
+		return true
+	}
+	if suffix, ok := strings.CutPrefix(pattern, "*."); ok {
+		return strings.HasSuffix(host, "."+suffix) && len(host) > len(suffix)+1
+	}
+	if strings.Contains(pattern, "/") {
+		_, cidr, err := net.ParseCIDR(pattern)
+		if err != nil {
+			return false
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && cidr.Contains(ip)
+	}
+	if ip := net.ParseIP(pattern); ip != nil {
+		other := net.ParseIP(host)
+		return other != nil && ip.Equal(other)
+	}
+	return pattern == host
 }

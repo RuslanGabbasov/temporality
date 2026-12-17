@@ -19,9 +19,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
@@ -29,13 +31,17 @@ import (
 )
 
 // desktopMandateStore — поверхность мандатов; опциональна, как и прочие
-// расширения desktopStore (см. desktopRunTaskStore и др.).
+// расширения desktopStore (см. desktopRunTaskStore и др.). NarrowMandateUntil и
+// TransitionMandate нужны решению «Изменить ограничения» (§7.2): сужение
+// лимитов/срока и выдача суженного мандата.
 type desktopMandateStore interface {
 	CreateMandate(ctx context.Context, m *workspace.Mandate) error
 	GetMandate(ctx context.Context, id string) (workspace.Mandate, error)
 	ListMandates(ctx context.Context, userID string, activeOnly bool) ([]workspace.Mandate, error)
 	RevokeMandate(ctx context.Context, id string, at time.Time) (bool, error)
 	NarrowMandate(ctx context.Context, id string, limits map[string]any) error
+	NarrowMandateUntil(ctx context.Context, id string, limits map[string]any, expiresAt *time.Time) error
+	TransitionMandate(ctx context.Context, id, to string, at time.Time) (bool, error)
 }
 
 var _ desktopMandateStore = (*workspace.Store)(nil)
@@ -432,17 +438,23 @@ func (d *desktopAPI) hitlMandateScope(row workspace.HumanRequest) (string, strin
 // область — запрос (tool request / human request), срок — дедлайн запроса или
 // 24 часа, без делегирований; выдал — пользователь.
 func (d *desktopAPI) hitlGrantMandate(ctx context.Context, store desktopMandateStore, row workspace.HumanRequest, userID string, now time.Time) (desktopMandateOutcome, error) {
-	kind, scopeID := d.hitlMandateScope(row)
 	expires := now.Add(24 * time.Hour)
 	if row.ExpiresAt != nil && row.ExpiresAt.After(now) {
 		expires = *row.ExpiresAt
 	}
+	return d.hitlCreateScopedMandate(ctx, store, row, userID, now, desktopHitlMandateLimits(row), expires)
+}
+
+// hitlCreateScopedMandate — каркас выдачи мандата HITL-решения: область —
+// запрос, лимиты и срок задаёт решение (для narrow — суженные, §7.2).
+func (d *desktopAPI) hitlCreateScopedMandate(ctx context.Context, store desktopMandateStore, row workspace.HumanRequest, userID string, now time.Time, limits map[string]any, expires time.Time) (desktopMandateOutcome, error) {
+	kind, scopeID := d.hitlMandateScope(row)
 	mandate := &workspace.Mandate{
 		ID:        desktopMandateID(),
 		UserID:    userID,
 		ScopeKind: kind,
 		ScopeID:   scopeID,
-		Limits:    desktopHitlMandateLimits(row),
+		Limits:    limits,
 		IssuedBy:  userID,
 		ExpiresAt: &expires,
 		CreatedAt: now,
@@ -452,6 +464,67 @@ func (d *desktopAPI) hitlGrantMandate(ctx context.Context, store desktopMandateS
 	}
 	d.emitMandateChanged(ctx, userID, "grant", *mandate)
 	return desktopMandateOutcome{Status: "active", GrantedID: mandate.ID}, nil
+}
+
+// errExecPrefNarrowViolation — решение «Изменить ограничения» расширяет
+// текущие ограничения (§6.4 п.2): HTTP-контур отвечает 422 с деталями.
+var errExecPrefNarrowViolation = errors.New("narrowed limits exceed the current mandate")
+
+// execPrefNarrowMandateID — id мандата запроса полномочий по RunID human_request
+// карточки execution.mandate.request ("mandate-request/«id»").
+func execPrefNarrowMandateID(runID string) (string, bool) {
+	id, ok := strings.CutPrefix(runID, executionMandateRequestPrefix)
+	return id, ok && id != ""
+}
+
+// hitlNarrowMandate — решение «Изменить ограничения» (§7.2): согласованные
+// ограничения применяются и мандат выдаётся СУЖЕННЫМ (только ⊆, §6.4 п.2).
+// Для строки запроса полномочий сужается и выдаётся сам запрошенный мандат
+// (requested → authorized → active); для прочих запросов выдаётся ограниченный
+// мандат области запроса с суженными лимитами (каркас grant_scoped_permission).
+// Сужение никогда не выдаёт больше запрошенного — расширение отклоняется.
+func (d *desktopAPI) hitlNarrowMandate(ctx context.Context, store desktopMandateStore, row workspace.HumanRequest, decision desktopHitlDecision, userID string, now time.Time) (desktopMandateOutcome, error) {
+	spec := workspace.MandateNarrowSpecFromValues(decision.Values)
+	if spec.Empty() {
+		return desktopMandateOutcome{}, errors.New("narrow requires narrowed values (allowed_paths, denied_paths, operations, network_access, allowed_hosts, allowed_ports, denied_hosts, expires_in_seconds)")
+	}
+	if mandateID, ok := execPrefNarrowMandateID(row.RunID); ok {
+		mandate, err := store.GetMandate(ctx, mandateID)
+		if err == nil && mandate.UserID == userID &&
+			(mandate.Status == workspace.MandateStatusRequested || mandate.Status == workspace.MandateStatusReviewing) {
+			limits, err := workspace.NarrowedMandateLimits(mandate.Limits, spec)
+			if err != nil {
+				return desktopMandateOutcome{}, fmt.Errorf("%w: %s", errExecPrefNarrowViolation, err)
+			}
+			expires := workspace.NarrowedMandateExpiry(mandate.ExpiresAt, spec, now)
+			if err := store.NarrowMandateUntil(ctx, mandate.ID, limits, expires); err != nil {
+				return desktopMandateOutcome{}, err
+			}
+			// Выдача суженным: requested → authorized → active (§6.3).
+			if _, err := store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusAuthorized, now); err != nil {
+				return desktopMandateOutcome{}, err
+			}
+			if _, err := store.TransitionMandate(ctx, mandate.ID, workspace.MandateStatusActive, now); err != nil {
+				return desktopMandateOutcome{}, err
+			}
+			mandate.Limits = limits
+			mandate.ExpiresAt = expires
+			mandate.Status = workspace.MandateStatusActive
+			d.emitMandateChanged(ctx, userID, "narrow", mandate)
+			return desktopMandateOutcome{Status: "active", GrantedID: mandate.ID}, nil
+		}
+	}
+	// Прочие запросы: ограниченный мандат области запроса с суженными лимитами.
+	limits, err := workspace.NarrowedMandateLimits(desktopHitlMandateLimits(row), spec)
+	if err != nil {
+		return desktopMandateOutcome{}, fmt.Errorf("%w: %s", errExecPrefNarrowViolation, err)
+	}
+	expires := now.Add(24 * time.Hour)
+	if row.ExpiresAt != nil && row.ExpiresAt.After(now) {
+		expires = *row.ExpiresAt
+	}
+	expires = *workspace.NarrowedMandateExpiry(&expires, spec, now)
+	return d.hitlCreateScopedMandate(ctx, store, row, userID, now, limits, expires)
 }
 
 // hitlRevokeMandate — revoke_permission отзывает последний действительный
@@ -491,12 +564,17 @@ func (d *desktopAPI) hitlRevokeMandate(ctx context.Context, store desktopMandate
 }
 
 // applyHitlMandate — мандат-операция решения пользователя: выдача
-// ограниченного мандата или отзыв последнего мандата запроса.
+// ограниченного мандата, выдача суженного («Изменить ограничения», §7.2) или
+// отзыв последнего мандата запроса.
 func (d *desktopAPI) applyHitlMandate(ctx context.Context, store desktopMandateStore, row workspace.HumanRequest, decision desktopHitlDecision, userID string, now time.Time) (desktopMandateOutcome, error) {
-	if decision.Decision == "grant_scoped_permission" {
+	switch decision.Decision {
+	case "grant_scoped_permission":
 		return d.hitlGrantMandate(ctx, store, row, userID, now)
+	case "narrow":
+		return d.hitlNarrowMandate(ctx, store, row, decision, userID, now)
+	default:
+		return d.hitlRevokeMandate(ctx, store, row, userID, now)
 	}
-	return d.hitlRevokeMandate(ctx, store, row, userID, now)
 }
 
 // desktopHitlMandateLimits — «ограниченный» набор лимитов HITL-мандата: только

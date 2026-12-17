@@ -361,6 +361,7 @@ func TestSSHAdapterForwardPortEndToEnd(t *testing.T) {
 	policy := PolicyView{
 		AllowedOperations: []string{OperationPortsForward},
 		NetworkAccess:     NetworkAccessRestricted,
+		AllowedHosts:      []string{host},
 	}
 	conn, err := adapter.ForwardPort(ctx, policy, ForwardRequest{
 		LocalPort: 0, RemoteHost: host, RemotePort: port, Purpose: "dev server",

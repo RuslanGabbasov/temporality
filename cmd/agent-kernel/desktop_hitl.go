@@ -32,10 +32,13 @@ var desktopHitlOpenStatuses = map[string]bool{
 	workspace.HumanStatusDelivered: true,
 }
 
-// desktopHitlDecisionKinds — решения пользователя (§8.4).
+// desktopHitlDecisionKinds — решения пользователя (§8.4); narrow — третье
+// действие карточки запроса полномочий «Изменить ограничения» (§7.2):
+// согласованные ограничения применяются, мандат выдаётся СУЖЕННЫМ (§6.4 п.2).
 var desktopHitlDecisionKinds = map[string]bool{
 	"approve":                 true,
 	"reject":                  true,
+	"narrow":                  true,
 	"request_changes":         true,
 	"ask_agent":               true,
 	"grant_scoped_permission": true,
@@ -45,9 +48,11 @@ var desktopHitlDecisionKinds = map[string]bool{
 
 // desktopHitlEventTypes — события протокола для закрывающих решений
 // (семейство human.* в журнале; имена согласованы с mock-server hitl.decide).
+// narrow выдаёт суженный мандат — как grant_scoped_permission.
 var desktopHitlEventTypes = map[string]string{
 	"approve":                 "human.approval_granted",
 	"reject":                  "human.approval_rejected",
+	"narrow":                  "human.permission_granted",
 	"request_changes":         "human.changes_requested",
 	"ask_agent":               "human.agent_asked",
 	"grant_scoped_permission": "human.permission_granted",
@@ -55,10 +60,11 @@ var desktopHitlEventTypes = map[string]string{
 }
 
 // desktopHitlPermissionKinds — решения о полномочиях (§8.4 → §9): они
-// выдают/отзывают мандат автономии, когда хранилище мандатов подключено.
+// выдают/отзывают/сужают мандат автономии, когда хранилище мандатов подключено.
 var desktopHitlPermissionKinds = map[string]bool{
 	"grant_scoped_permission": true,
 	"revoke_permission":       true,
+	"narrow":                  true,
 }
 
 func (d *desktopAPI) registerDesktopHitlRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
@@ -234,7 +240,13 @@ func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request,
 		if store, ok := d.mandateStore(); ok {
 			outcome, err = d.applyHitlMandate(req.Context(), store, row, decision, userID, now)
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, err)
+				// Расширение сужением (§6.4 п.2) — ошибка формы (422), не сервера:
+				// запрос остаётся открытым, решение не зафиксировано.
+				status := http.StatusInternalServerError
+				if errors.Is(err, errExecPrefNarrowViolation) {
+					status = http.StatusUnprocessableEntity
+				}
+				writeError(w, status, err)
 				return
 			}
 		}
@@ -406,7 +418,13 @@ func decodeDesktopHitlDecision(w http.ResponseWriter, req *http.Request) (deskto
 	}
 	decision.Decision = strings.TrimSpace(decision.Decision)
 	if !desktopHitlDecisionKinds[decision.Decision] {
-		writeError(w, http.StatusUnprocessableEntity, errors.New("decision must be approve, reject, request_changes, ask_agent, grant_scoped_permission, revoke_permission or defer"))
+		writeError(w, http.StatusUnprocessableEntity, errors.New("decision must be approve, reject, narrow, request_changes, ask_agent, grant_scoped_permission, revoke_permission or defer"))
+		return desktopHitlDecision{}, false
+	}
+	// §7.2: «Изменить ограничения» без полей формы сужать нечего — решение
+	// отклоняется, запрос остаётся открытым (авто-согласование запрещено, §6.4).
+	if decision.Decision == "narrow" && workspace.MandateNarrowSpecFromValues(decision.Values).Empty() {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("narrow requires narrowed values: allowed_paths, denied_paths, operations, network_access, allowed_hosts, allowed_ports, denied_hosts or expires_in_seconds"))
 		return desktopHitlDecision{}, false
 	}
 	return decision, true
@@ -428,6 +446,11 @@ func desktopHitlResponsePayload(decision desktopHitlDecision, outcome desktopMan
 		"decision": decision.Decision,
 		"comment":  decision.Comment,
 		"reason":   decision.Reason,
+	}
+	// Поля формы решения (§7.2 «Изменить ограничения») фиксируются в ответе:
+	// ленивое отражение решения (syncMandateRequest) применяет те же ограничения.
+	if len(decision.Values) > 0 {
+		payload["values"] = decision.Values
 	}
 	if desktopHitlPermissionKinds[decision.Decision] {
 		payload["granted_mandate_id"] = desktopStringOrNil(outcome.GrantedID)
