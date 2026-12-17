@@ -365,10 +365,11 @@
   cursor: default;
   padding: 0.12rem 0.6rem;
 }
+/* Подписи (тип/операция) — локализованный текст; идентификаторы (путь,
+   тип события, id события) остаются моноширинным «кодом» — см. ниже. */
 .activity-focus__type {
-  font-family: monospace;
-  font-size: 0.68rem;
-  color: var(--tm-text-3);
+  font-size: 0.7rem;
+  color: var(--tm-text-2);
   flex-shrink: 0;
 }
 .activity-focus__id {
@@ -377,10 +378,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.activity-focus__op,
-.activity-focus__op-type {
+.activity-focus__op {
   font-size: 0.7rem;
   color: var(--tm-text-2);
+  flex-shrink: 0;
+}
+.activity-focus__op-type {
+  font-family: monospace;
+  font-size: 0.68rem;
+  color: var(--tm-text-3);
   flex-shrink: 0;
 }
 .activity-focus__status {

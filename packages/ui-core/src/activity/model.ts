@@ -300,6 +300,52 @@ export function activityStatusLabel(status: string, locale: string): string {
   return entry ? pick(entry, locale) : status;
 }
 
+/** Типы целевых объектов Focus Map (§3.4; словарь observation/activity):
+ *  локализованные подписи вместо сырых значений («custom»/«file»); неизвестный
+ *  тип показывается как есть. */
+const TARGET_KIND_LABELS: Record<string, { ru: string; en: string }> = {
+  file: { ru: "Файл", en: "File" },
+  directory: { ru: "Папка", en: "Directory" },
+  repository: { ru: "Репозиторий", en: "Repository" },
+  document: { ru: "Документ", en: "Document" },
+  database: { ru: "База данных", en: "Database" },
+  database_table: { ru: "Таблица БД", en: "Database table" },
+  api: { ru: "API", en: "API" },
+  url: { ru: "URL", en: "URL" },
+  artifact: { ru: "Артефакт", en: "Artifact" },
+  task: { ru: "Задача", en: "Task" },
+  agent: { ru: "Агент", en: "Agent" },
+  process: { ru: "Процесс", en: "Process" },
+  service: { ru: "Сервис", en: "Service" },
+  custom: { ru: "Прочее", en: "Custom" },
+};
+
+/** Операции над объектами (§3.4): локализованные подписи вместо сырых
+ *  значений («execute»/«create»); неизвестная показывается как есть. */
+const OPERATION_LABELS: Record<string, { ru: string; en: string }> = {
+  read: { ru: "чтение", en: "read" },
+  create: { ru: "создание", en: "create" },
+  update: { ru: "изменение", en: "update" },
+  delete: { ru: "удаление", en: "delete" },
+  execute: { ru: "выполнение", en: "execute" },
+  search: { ru: "поиск", en: "search" },
+  validate: { ru: "проверка", en: "validate" },
+  communicate: { ru: "обмен", en: "communicate" },
+  custom: { ru: "операция", en: "custom" },
+};
+
+/** Локализованная подпись типа ресурса; неизвестный тип — как есть. */
+export function targetKindLabel(type: string, locale: string): string {
+  const entry = TARGET_KIND_LABELS[type];
+  return entry ? pick(entry, locale) : type;
+}
+
+/** Локализованная подпись операции; неизвестная операция — как есть. */
+export function operationLabel(operation: string, locale: string): string {
+  const entry = OPERATION_LABELS[operation];
+  return entry ? pick(entry, locale) : operation;
+}
+
 /** Фильтры ленты событий (§9.5). */
 export type ActivityFeedFilter =
   | "all"

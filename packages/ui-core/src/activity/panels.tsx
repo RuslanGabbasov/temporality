@@ -10,6 +10,8 @@ import {
   activityStatusLabel,
   filterFocusTargets,
   focusTargetKinds,
+  operationLabel,
+  targetKindLabel,
   type ExecutionHealth,
   type FocusMapData,
   type FocusOperation,
@@ -111,7 +113,7 @@ export function FocusMapPanel({
                   aria-pressed={kind === value}
                   onClick={() => setKind(value)}
                 >
-                  {value === "all" ? labels.filterAll : (labels.kinds[value] ?? value)}
+                  {value === "all" ? labels.filterAll : (labels.kinds[value] ?? targetKindLabel(value, locale))}
                 </button>
               ))}
             </div>
@@ -147,9 +149,9 @@ function FocusRow({
   return (
     <li className={`activity-focus__item${entry.modified ? " activity-focus__item--modified" : ""}`}>
       <button type="button" className="activity-focus__head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="activity-focus__type">{entry.target.type}</span>
+        <span className="activity-focus__type">{labels.kinds[entry.target.type] ?? targetKindLabel(entry.target.type, locale)}</span>
         <span className="activity-focus__id">{entry.target.id}</span>
-        {entry.target.operation && <span className="activity-focus__op">{entry.target.operation}</span>}
+        {entry.target.operation && <span className="activity-focus__op">{operationLabel(entry.target.operation, locale)}</span>}
         {entry.target.status && <span className="activity-focus__status">{activityStatusLabel(entry.target.status, locale)}</span>}
         {entry.modified && <span className="activity-focus__badge">{labels.modified}</span>}
         <span className="activity-focus__time">{formatAt(entry.last_at, locale)}</span>
@@ -183,7 +185,7 @@ function FocusOperationRow({
     <li className="activity-focus__op-row">
       <span className="activity-focus__time">{formatAt(operation.at, locale)}</span>
       <span className="activity-focus__op-type">{operation.type}</span>
-      {operation.operation && <span className="activity-focus__op">{operation.operation}</span>}
+      {operation.operation && <span className="activity-focus__op">{operationLabel(operation.operation, locale)}</span>}
       {operation.status && <span className="activity-focus__status">{activityStatusLabel(operation.status, locale)}</span>}
       {onOpenEvent ? (
         <button type="button" className="activity-focus__event" title={labels.openEvent} onClick={() => onOpenEvent(operation.event_id)}>

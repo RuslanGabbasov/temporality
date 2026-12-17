@@ -411,6 +411,15 @@ describe("ActivityView", () => {
           modified: false,
           operations: [],
         },
+        {
+          // Сырые значения словаря (custom/execute) показываются
+          // локализованными подписями, а не английским текстом (§7.2).
+          target: { type: "custom", id: "run_command", operation: "execute", status: "completed" },
+          first_at: new Date(1700000003000).toISOString(),
+          last_at: new Date(1700000003000).toISOString(),
+          modified: false,
+          operations: [],
+        },
       ],
     };
     const health: ExecutionHealth = {
@@ -439,9 +448,17 @@ describe("ActivityView", () => {
 
     // Focus Map: изменённый объект выделен, история раскрывается (§7.2).
     const items = container.querySelectorAll(".activity-focus__item");
-    expect(items).toHaveLength(2);
+    expect(items).toHaveLength(3);
     expect(items[0]!.className).toContain("activity-focus__item--modified");
     expect(container.querySelector(".activity-focus__badge")!.textContent).toBe("изменён");
+    // Сырые значения custom/execute не утекают в подписи — только
+    // локализованные «Прочее»/«выполнение»; идентификаторы остаются кодом.
+    const focusText = container.querySelector(".activity-focus")!.textContent ?? "";
+    expect(focusText).toContain("Прочее");
+    expect(focusText).toContain("выполнение");
+    expect(focusText).toContain("чтение");
+    expect(focusText).not.toMatch(/\bcustom\b/);
+    expect(focusText).not.toMatch(/\bexecute\b/);
     await act(async () => {
       (container!.querySelector(".activity-focus__head") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
