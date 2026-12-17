@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Web/Desktop Parity — Acceptance Test Suite (T-01..T-10) — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/web-desktop-parity-acceptance.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/web-desktop-parity-acceptance.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/web-desktop-parity-acceptance.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Web/Desktop Parity — Acceptance Test Suite (T-01..T-10) — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/web-desktop-parity-acceptance.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Web/Desktop Parity — Acceptance Test Suite (T-01..T-10) — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/web-desktop-parity-acceptance.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row active" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</h1>
+
+<p><strong>Дата:</strong> 2026-12-17 · <strong>Commit-база:</strong> <code>42042b6bb229fe445506f29104f0c2fcb4a57a7f</code>
+<strong>Основание:</strong> <code>docs/web-desktop-parity.md</code> §7 (Этап 5 частично). Контракт:
+<code>docs/canonical-interaction-contract.md</code>; подтверждённые статусы: <code>docs/web-desktop-parity-audit.md</code>.</p>
+<p>Легенда колонки «Автоматизация»:</p>
+<ul>
+<li><strong>auto</strong> — закрыто автоматическим тестом (ссылка);</li>
+<li><strong>manual</strong> — требует ручного прогона в приложении/стенде;</li>
+<li><strong>hybrid</strong> — серверная семантика автоматизирована, UI-часть ручная.</li>
+</ul>
+<p>Статусы сценариев на commit-базе: большинство <strong>не прогонялись end-to-end</strong> (нет стендов
+Web+Desktop+Temporal в этой сессии) — это честно отражено и не выдаётся за зелёный прогон.</p>
+<hr>
+<h2 id="t-01-начало-работы-в-web-продолжение-в-desktop"><a class="anchor" href="#t-01-начало-работы-в-web-продолжение-в-desktop" aria-label="Section link">#</a>T-01. Начало работы в Web, продолжение в Desktop</h2><p><strong>Шаги:</strong> 1) в Web создать Conversation; 2) запустить Run; 3) дождаться событий и ответа
+агента; 4) открыть тот же Conversation в Desktop; 5) проверить историю, состояние Run и
+доступные действия; 6) продолжить работу; 7) вернуться в Web.</p>
+<p><strong>Ожидаемый результат:</strong> одинаковая история и состояние Run, возможность продолжения; нет
+дублирования и потери сообщений; упоминания/ссылки на артефакты разрешаются одинаково (C-08/C-09).</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Единая серверная сущность Conversation/Run, история с cursor</td>
+<td>auto</td>
+<td><code>cmd/agent-kernel/conversations_test.go</code>, <code>desktop_conversation_test.go</code></td>
+</tr>
+<tr>
+<td>Догон истории после переключения (без потерь/дублей)</td>
+<td>auto</td>
+<td><code>parity_test.go::TestParityEventRecoveryAfterCursorIsLossless</code></td>
+</tr>
+<tr>
+<td>Порядок и состав сообщений одинаков в обоих клиентах</td>
+<td>manual</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Упоминания/ссылки: единый словарь разрешения</td>
+<td>manual</td>
+<td>—</td>
+</tr>
+</tbody></table>
+<h2 id="t-02-начало-работы-в-desktop-продолжение-в-web"><a class="anchor" href="#t-02-начало-работы-в-desktop-продолжение-в-web" aria-label="Section link">#</a>T-02. Начало работы в Desktop, продолжение в Web</h2><p><strong>Шаги:</strong> зеркально T-01 (создать диалог и Run в Desktop, продолжить в Web).</p>
+<p><strong>Ожидаемый результат:</strong> локальные возможности Desktop (Local Runtime, Control Room) не
+показываются в Web как доступные действия (§8.4), но общие результаты и артефакты доступны.</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Артефакты/версии, созданные в Desktop, открываются в Web</td>
+<td>hybrid</td>
+<td>сервер: <code>desktop_artifacts_test.go</code>, <code>artifactlifecycle_test.go</code>; UI — manual</td>
+</tr>
+<tr>
+<td>Desktop-команды не прокидываются в Web</td>
+<td>manual</td>
+<td>платформенный уровень (§1.1 ур. 3)</td>
+</tr>
+</tbody></table>
+<h2 id="t-03-параллельные-run"><a class="anchor" href="#t-03-параллельные-run" aria-label="Section link">#</a>T-03. Параллельные Run</h2><p><strong>Шаги:</strong> 1) запустить два независимых Run (один или разные диалоги); 2) получать события
+одновременно; 3) переключаться между диалогами; 4) отправить отдельную инструкцию каждому
+Run; 5) остановить один Run.</p>
+<p><strong>Ожидаемый результат:</strong> события/сообщения/статусы не смешиваются; второй Run продолжает
+работу; инструкция адресна конкретному Run.</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Изоляция потоков событий и токенов по run_id</td>
+<td>auto</td>
+<td><code>cmd/agent-kernel/desktop_tokens_test.go</code>, <code>desktop_events_test.go</code> (topic/visibility)</td>
+</tr>
+<tr>
+<td>Остановка одного Run не трогает второй</td>
+<td>auto</td>
+<td><code>parity_test.go::TestParityCancelTurnIsNotRunStop</code> (run-1/run-2)</td>
+</tr>
+<tr>
+<td>Продолжение/инструкция не создают дубликат Run</td>
+<td>auto</td>
+<td><code>parity_test.go::TestParityNudgeContinuesWithoutNewRun</code></td>
+</tr>
+<tr>
+<td>UI: адресность инструкции, независимые статусы</td>
+<td>manual</td>
+<td>C-05/R-12</td>
+</tr>
+</tbody></table>
+<h2 id="t-04-reconnect-во-время-активного-run"><a class="anchor" href="#t-04-reconnect-во-время-активного-run" aria-label="Section link">#</a>T-04. Reconnect во время активного Run</h2><p><strong>Шаги:</strong> 1) запустить длительную задачу; 2) прервать соединение клиента; 3) дождаться новых
+событий на сервере; 4) восстановить соединение; 5) проверить историю.</p>
+<p><strong>Ожидаемый результат:</strong> клиент восстанавливает пропущенные события и актуальный статус без
+повторного запуска Run.</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Resume после cursor: без потерь и дублей</td>
+<td>auto</td>
+<td><code>parity_test.go::TestParityWSResumeDeliversMissedEventsExactlyOnce</code>, <code>desktop_events_test.go::TestDesktopEventsResumeFromCursor</code></td>
+</tr>
+<tr>
+<td>Retention-разрыв → gap + снимок состояния</td>
+<td>auto</td>
+<td><code>desktop_events_test.go::TestDesktopEventsGapInvalidCursor/GapRetention</code></td>
+</tr>
+<tr>
+<td>Дедупликация повторной доставки</td>
+<td>auto</td>
+<td><code>parity_test.go::TestParityJournalRedeliveryIsDeduplicated</code>, <code>desktop_events_test.go::TestDesktopEventsDedupByID</code></td>
+</tr>
+<tr>
+<td>Нет повторного запуска Run при reconnect</td>
+<td>auto (сервер)</td>
+<td><code>parity_test.go::TestParityNudgeContinuesWithoutNewRun</code> (continue ≠ start); UI-часть — manual</td>
+</tr>
+<tr>
+<td>Web: SSE reconnect + статус бейджа</td>
+<td>hybrid</td>
+<td><code>debugger/src/journalStream.test.ts</code>; runtime — manual</td>
+</tr>
+</tbody></table>
+<h2 id="t-05-перезапуск-desktop"><a class="anchor" href="#t-05-перезапуск-desktop" aria-label="Section link">#</a>T-05. Перезапуск Desktop</h2><p><strong>Шаги:</strong> 1) запустить длительный Run; 2) закрыть и повторно открыть Desktop; 3) открыть
+исходный Conversation.</p>
+<p><strong>Ожидаемый результат:</strong> серверное состояние восстановлено, Run не дублируется, видны
+актуальные результаты и ожидающие действия (HITL).</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Снимок состояния с сервера (не локальный кэш)</td>
+<td>hybrid</td>
+<td><code>desktop/crates/core/src/serverapi.rs:404</code> (state), <code>persistence.rs</code>; runtime — manual</td>
+</tr>
+<tr>
+<td>HITL-запросы переживают перезапуск</td>
+<td>auto (сервер)</td>
+<td><code>parity_test.go::TestParityHitlStaleDecisionIsTypedException</code> (персистентность закрытых), <code>desktop_hitl_test.go</code></td>
+</tr>
+<tr>
+<td>Выбор диалога/позиция восстанавливаются</td>
+<td>manual</td>
+<td>R-11 — в работе (паритетный раунд)</td>
+</tr>
+</tbody></table>
+<h2 id="t-06-hitl-между-клиентами"><a class="anchor" href="#t-06-hitl-между-клиентами" aria-label="Section link">#</a>T-06. HITL между клиентами</h2><p><strong>Шаги:</strong> 1) запустить задачу, требующую подтверждения; 2) получить запрос в Web; 3) открыть
+тот же Run в Desktop; 4) подтвердить в Desktop; 5) вернуться в Web.</p>
+<p><strong>Ожидаемый результат:</strong> решение отражено в обоих клиентах; повторное подтверждение не
+приводит к повторному исполнению; устаревший запрос отклоняется типизированно.</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Повторный submit безопасен (эффекты ровно один раз)</td>
+<td>auto</td>
+<td><code>parity_test.go::TestParityHitlResubmitIsSafe</code></td>
+</tr>
+<tr>
+<td>Stale-решение → 409, состояние не перетирается</td>
+<td>auto</td>
+<td><code>parity_test.go::TestParityHitlStaleDecisionIsTypedException</code></td>
+</tr>
+<tr>
+<td>Гонка закрытия → 409 без применения</td>
+<td>auto</td>
+<td><code>parity_test.go::TestParityHitlCloseRaceRefusesSecondSubmit</code></td>
+</tr>
+<tr>
+<td>defer не решает; сбой не закрывает запрос</td>
+<td>auto</td>
+<td><code>desktop_hitl_test.go::TestDesktopHitlDecisionDeferDoesNotResolve/HookFailure*</code></td>
+</tr>
+<tr>
+<td>Отражение решения в обоих клиентах (WS-событие + refresh)</td>
+<td>manual</td>
+<td>H-07/H-09 клиентская часть — в работе</td>
+</tr>
+</tbody></table>
+<h2 id="t-07-отмена-между-клиентами"><a class="anchor" href="#t-07-отмена-между-клиентами" aria-label="Section link">#</a>T-07. Отмена между клиентами</h2><p><strong>Шаги:</strong> 1) запустить длительную задачу в Web; 2) открыть её в Desktop; 3) остановить Run в
+Desktop; 4) проверить Web.</p>
+<p><strong>Ожидаемый результат:</strong> Web получает актуальный статус остановки; нет состояния, когда один
+клиент показывает завершение, а другой — активный Run.</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>stop ≠ cancel: статусы и терминальность</td>
+<td>auto</td>
+<td><code>parity_test.go::TestParityCancelTurnIsNotRunStop</code>, <code>parity_test.go::TestContractRunAndOperationStatusVocabulary</code>, <code>temporalrpc_test.go</code> (cancel_requested/terminated)</td>
+</tr>
+<tr>
+<td>Единый словарь статусов Run в клиентах</td>
+<td>auto (сервер)</td>
+<td><code>TestContractRunAndOperationStatusVocabulary</code>; shared-словарь — в работе</td>
+</tr>
+<tr>
+<td>Синхронизация статуса в Web после stop в Desktop</td>
+<td>manual</td>
+<td>T-07 runtime</td>
+</tr>
+</tbody></table>
+<h2 id="t-08-артефакт-между-клиентами"><a class="anchor" href="#t-08-артефакт-между-клиентами" aria-label="Section link">#</a>T-08. Артефакт между клиентами</h2><p><strong>Шаги:</strong> 1) создать артефакт в Web; 2) отредактировать в Desktop; 3) добавить комментарий к
+выделенному фрагменту; 4) создать новую версию; 5) открыть артефакт в Web.</p>
+<p><strong>Ожидаемый результат:</strong> совпадают содержимое, версия и аннотации. Обязательные тестовые
+документы §4.7 (большой Markdown, сложные таблицы, Mermaid, MDX, кодовые блоки, ссылки,
+аннотации, несколько версий) — прогоняются на этом сценарии.</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Единые версии/ревизии, неизменяемость approved</td>
+<td>auto</td>
+<td><code>cmd/agent-kernel/artifactlifecycle_test.go</code>, <code>artifactupdate_test.go</code>, <code>desktop_artifacts_test.go</code></td>
+</tr>
+<tr>
+<td>Аннотации привязаны к версии, CRUD серверный</td>
+<td>auto</td>
+<td><code>activityannotations_test.go</code></td>
+</tr>
+<tr>
+<td>Diff-семантика одинакова</td>
+<td>auto (компоненты)</td>
+<td><code>debugger/src/RichDiff.test.tsx</code>, <code>desktop/ui/src/shared/richDiff.test.tsx</code></td>
+</tr>
+<tr>
+<td>Таблицы/Mermaid/MDX: корректный рендер или fallback</td>
+<td>hybrid</td>
+<td><code>Markdown.test.tsx</code>, <code>MermaidDiagram.test.ts</code>, <code>mdxroundtrip.test.tsx</code> (Web); Desktop — manual (AR-09..AR-11)</td>
+</tr>
+<tr>
+<td>Кросс-клиентное сохранение без потерь</td>
+<td>manual</td>
+<td>T-08 runtime</td>
+</tr>
+</tbody></table>
+<h2 id="t-09-вложения-между-клиентами"><a class="anchor" href="#t-09-вложения-между-клиентами" aria-label="Section link">#</a>T-09. Вложения между клиентами</h2><p><strong>Шаги:</strong> 1) добавить несколько вложений в Web; 2) запустить Run; 3) открыть Conversation в
+Desktop; 4) проверить вложения и возможность продолжения работы с ними.</p>
+<p><strong>Ожидаемый результат:</strong> вложения доступны в общей истории, не теряют метаданные и связь с
+исходным сообщением.</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Вложения персистентны в ConversationMessage</td>
+<td>auto</td>
+<td><code>cmd/agent-kernel/conversation_attachments_test.go</code></td>
+</tr>
+<tr>
+<td>Метаданные и привязка к сообщению</td>
+<td>manual</td>
+<td>T-09 runtime (A-02..A-05 Desktop — в работе)</td>
+</tr>
+<tr>
+<td>Ошибки загрузки локальны для файла</td>
+<td>hybrid</td>
+<td>Web <code>Workspace.tsx</code> (allSettled); Desktop — manual</td>
+</tr>
+</tbody></table>
+<h2 id="t-10-ошибка-инструмента"><a class="anchor" href="#t-10-ошибка-инструмента" aria-label="Section link">#</a>T-10. Ошибка инструмента</h2><p><strong>Шаги:</strong> 1) запустить задачу с неуспешным вызовом инструмента; 2) просмотреть событие в Web;
+3) открыть тот же Run в Desktop.</p>
+<p><strong>Ожидаемый результат:</strong> причина ошибки, статус операции и диагностическая информация
+согласованы (с учётом прав: маскирование секретов).</p>
+<table>
+<thead>
+<tr>
+<th>Проверка</th>
+<th>Автоматизация</th>
+<th>Ссылка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Статусы операций едины (<code>failed</code> и др.)</td>
+<td>auto</td>
+<td><code>parity_test.go::TestContractRunAndOperationStatusVocabulary</code> (tool.* не терминальны для Run), <code>desktop_execution_test.go</code></td>
+</tr>
+<tr>
+<td>Диагностика (output/exit_code) согласована</td>
+<td>hybrid</td>
+<td><code>desktop_agentruns_test.go</code>, <code>debugger/src/RunActivity.test.tsx</code>; визуально — manual</td>
+</tr>
+<tr>
+<td>Маскирование секретов</td>
+<td>auto</td>
+<td><code>observation/redact.go</code>-тесты, <code>desktop/QA-REPORT.md</code> §21.5</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="матрица-окружений-72"><a class="anchor" href="#матрица-окружений-72" aria-label="Section link">#</a>Матрица окружений (§7.2)</h2><table>
+<thead>
+<tr>
+<th>Клиент</th>
+<th>Окружение</th>
+<th>Обязательные проверки</th>
+<th>Статус стенда</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Web</td>
+<td>Chromium</td>
+<td>Все общие сценарии (T-01..T-10)</td>
+<td>требует стенда (browser + kernel + journal + Temporal)</td>
+</tr>
+<tr>
+<td>Web</td>
+<td>Firefox</td>
+<td>Streaming, reconnect, attachments, artifacts</td>
+<td>требует стенда; Safari/Firefox — отдельные прогоны SSE/EventSource</td>
+</tr>
+<tr>
+<td>Web</td>
+<td>Safari</td>
+<td>Streaming, reconnect, attachments, artifacts</td>
+<td>требует стенда (WebKit); macOS-хост</td>
+</tr>
+<tr>
+<td>Desktop</td>
+<td>macOS</td>
+<td>Общие сценарии, Local Runtime, уведомления</td>
+<td>сборка/тесты кода — зелёные; GUI-прогон — требует стенда</td>
+</tr>
+<tr>
+<td>Desktop</td>
+<td>Windows</td>
+<td>Общие сценарии, PowerShell, локальное исполнение</td>
+<td><strong>требуется Windows-стенд</strong> (в этой сессии недоступен); execution_windowsadapter_test.go — кодовая проверка</td>
+</tr>
+<tr>
+<td>Desktop</td>
+<td>Linux</td>
+<td>Общие сценарии, shell, Docker/Compose</td>
+<td><strong>требуется Linux-стенд</strong> (в этой сессии недоступен)</td>
+</tr>
+</tbody></table>
+<p>Честные оговорки:</p>
+<ol>
+<li>Все runtime-прогоны сценариев T-01..T-10 требуют работающего стенда (kernel + journal +
+Temporal + клиенты); в этой сессии они <strong>не выполнялись</strong>. Автоматизация закрывает серверную
+семантику (контурные тесты ниже) и компонентные тесты клиентов.</li>
+<li>Windows/Linux: кроссплатформенность подтверждена только кодом/тестами
+(<code>desktop/crates/localruntime</code> детект ОС, <code>execution_windowsadapter_test.go</code>) —
+физические прогоны требуют соответствующих стендов.</li>
+<li>Функции, зависящие от браузерной/системной возможности (браузерные уведомления Web,
+нативные уведомления Desktop, трей, PTY, Docker), зафиксированы как PLATFORM в
+<code>docs/web-desktop-parity-audit.md</code> §4.8–4.9.</li>
+</ol>
+<h2 id="контурные-автотесты-серверной-семантики-прогон-в-этой-сессии"><a class="anchor" href="#контурные-автотесты-серверной-семантики-прогон-в-этой-сессии" aria-label="Section link">#</a>Контурные автотесты серверной семантики (прогон в этой сессии)</h2><pre><code>go test ./cmd/agent-kernel/ -run &#39;TestParity|TestContract&#39; \
+    -skip TestRetriedBackgroundActivityAttachesWithoutRerunning
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Тест</th>
+<th>Инвариант контракта</th>
+<th>Сценарии</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>TestContractRunAndOperationStatusVocabulary</code></td>
+<td>RL-1/RL-2, HL-7/HL-8</td>
+<td>T-03, T-07, T-10</td>
+</tr>
+<tr>
+<td><code>TestParityHitlResubmitIsSafe</code></td>
+<td>HL-2</td>
+<td>T-06</td>
+</tr>
+<tr>
+<td><code>TestParityHitlStaleDecisionIsTypedException</code></td>
+<td>HL-3</td>
+<td>T-05, T-06</td>
+</tr>
+<tr>
+<td><code>TestParityHitlCloseRaceRefusesSecondSubmit</code></td>
+<td>HL-4</td>
+<td>T-06</td>
+</tr>
+<tr>
+<td><code>TestParityNudgeContinuesWithoutNewRun</code></td>
+<td>RL-3</td>
+<td>T-03, T-04</td>
+</tr>
+<tr>
+<td><code>TestParityContinueHealIsIdempotent</code></td>
+<td>RL-4</td>
+<td>T-04, T-07</td>
+</tr>
+<tr>
+<td><code>TestParityCancelTurnIsNotRunStop</code></td>
+<td>RL-5/RL-6</td>
+<td>T-03, T-07</td>
+</tr>
+<tr>
+<td><code>TestParityJournalRedeliveryIsDeduplicated</code></td>
+<td>ER-1</td>
+<td>T-04</td>
+</tr>
+<tr>
+<td><code>TestParityEventRecoveryAfterCursorIsLossless</code></td>
+<td>ER-2</td>
+<td>T-01, T-04</td>
+</tr>
+<tr>
+<td><code>TestParityWSResumeDeliversMissedEventsExactlyOnce</code></td>
+<td>ER-3</td>
+<td>T-04</td>
+</tr>
+</tbody></table>
+<p>Дополнительно существующие тесты пакета: <code>desktop_hitl_test.go</code> (HL-5/HL-6, EM-3),
+<code>nudge_test.go</code> (EM-1, RL-4), <code>desktop_events_test.go</code> (ER-4/ER-6, CS-5), <code>temporalrpc_test.go</code>
+(RL-5), <code>desktop_tokens_test.go</code> (S-06), <code>artifactlifecycle_test.go</code>/<code>artifactupdate_test.go</code>/
+<code>activityannotations_test.go</code> (AR-*), <code>conversation_attachments_test.go</code> (AL-1).</p>
+<h2 id="ручная-часть-что-осталось"><a class="anchor" href="#ручная-часть-что-осталось" aria-label="Section link">#</a>Ручная часть (что осталось)</h2><ol>
+<li>End-to-end прогоны T-01..T-10 на стенде Web+Desktop (все — manual/hybrid выше).</li>
+<li>Матрица окружений: Chromium/Firefox/Safari + macOS GUI; Windows/Linux — по мере появления стендов.</li>
+<li>Обязательные тестовые документы §4.7 в T-08 (визуальный контроль сложных таблиц, Mermaid, MDX).</li>
+<li>Проверки UX-части строк «в работе» (C-04, R-04..R-06, R-10/R-11, A-02..A-05, P-01..P-04,
+N-05/N-06) после завершения паритетного раунда.</li>
+</ol>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="usage-report.html"><small>← Назад</small><strong>Usage aggregates and monthly reports</strong></a>
+    <a class="pager-next" href="web-desktop-parity-audit.html"><small>Далее →</small><strong>Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

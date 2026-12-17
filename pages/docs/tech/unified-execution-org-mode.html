@@ -1,0 +1,1545 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Unified Execution Environment — Organization Mode — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/unified-execution-org-mode.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/unified-execution-org-mode.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/unified-execution-org-mode.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Unified Execution Environment — Organization Mode — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/unified-execution-org-mode.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Unified Execution Environment — Organization Mode — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/unified-execution-org-mode.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row active" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Unified Execution Environment — Organization Mode</h1>
+
+<h2 id="архитектура-корпоративного-режима-дизайн-документ-к-согласованию"><a class="anchor" href="#архитектура-корпоративного-режима-дизайн-документ-к-согласованию" aria-label="Section link">#</a>Архитектура корпоративного режима (дизайн-документ к согласованию)</h2><p><strong>Статус:</strong> проект архитектуры. Реализация не выполняется до согласования этого документа
+(ТЗ <code>docs/uee-execution-control-fixes.md</code> §13: «UEE Этап 5 не следует реализовывать в рамках
+текущего ТЗ без предварительного дизайн-документа»).</p>
+<p><strong>Назначение:</strong> определить модель субъектов, ресурсов, политик и границ доверия для
+корпоративного режима UEE: общие рабочие станции, командные политики, организационные роли,
+IAM/PAM, делегирование, break-glass, аудит действий администраторов, тенантная изоляция.</p>
+<p><strong>Обязательная часть:</strong> все 10 архитектурных решений §13.2 получают явный ответ в §8.
+Сводка ответов — в таблице §8.0.</p>
+<hr>
+<h2 id="1-область-проектирования-и-ограничения"><a class="anchor" href="#1-область-проектирования-и-ограничения" aria-label="Section link">#</a>1. Область проектирования и ограничения</h2><h3 id="11-область-тз-131"><a class="anchor" href="#11-область-тз-131" aria-label="Section link">#</a>1.1. Область (ТЗ §13.1)</h3><table>
+<thead>
+<tr>
+<th>Область</th>
+<th>Раздел документа</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Общие рабочие станции</td>
+<td>§5.2, §8.1</td>
+</tr>
+<tr>
+<td>Серверы и выделенные среды команды</td>
+<td>§5.2, §8.1</td>
+</tr>
+<tr>
+<td>Несколько пользователей на одном Target</td>
+<td>§5.2, §8.2</td>
+</tr>
+<tr>
+<td>Владельцы Target и Workspace</td>
+<td>§5.3, §8.1, §8.5</td>
+</tr>
+<tr>
+<td>Командные политики</td>
+<td>§7</td>
+</tr>
+<tr>
+<td>Наследование политик</td>
+<td>§7.2</td>
+</tr>
+<tr>
+<td>Конфликты пользовательских и организационных ограничений</td>
+<td>§7.3, §8.6</td>
+</tr>
+<tr>
+<td>Организационные роли</td>
+<td>§6</td>
+</tr>
+<tr>
+<td>IAM</td>
+<td>§11</td>
+</tr>
+<tr>
+<td>PAM</td>
+<td>§8.8, §13</td>
+</tr>
+<tr>
+<td>Делегирование полномочий</td>
+<td>§10.3</td>
+</tr>
+<tr>
+<td>Break-glass</td>
+<td>§12</td>
+</tr>
+<tr>
+<td>Аудит действий администраторов</td>
+<td>§8.10, §14</td>
+</tr>
+<tr>
+<td>Управление секретами</td>
+<td>§13</td>
+</tr>
+<tr>
+<td>Жизненный цикл сотрудников</td>
+<td>§11.3</td>
+</tr>
+<tr>
+<td>Отзыв доступа при увольнении или изменении роли</td>
+<td>§11.4</td>
+</tr>
+<tr>
+<td>Изоляция организаций и тенантов</td>
+<td>§8.9</td>
+</tr>
+</tbody></table>
+<h3 id="12-явные-ограничения-тз-133"><a class="anchor" href="#12-явные-ограничения-тз-133" aria-label="Section link">#</a>1.2. Явные ограничения (ТЗ §13.3)</h3><ol>
+<li><strong>Корпоративный режим НЕ реализуется простым расширением текущих трёх ролей</strong>
+(<code>reader/writer/operator</code> + <code>admin</code> из <code>controlplane/controlplane.go</code>). Лестница ролей
+остаётся единицей сравнения внутри одного скоупа, но не становится моделью доступа:
+доступ определяется скоупированными grants (роль × ресурс/поддерево), а не высотой роли.</li>
+<li>Сначала согласовывается модель субъектов, ресурсов, политик и границ доверия (этот
+документ), затем — реализация по этапам §15.</li>
+<li>Документ не расширяет текущее ТЗ исправлений (<code>docs/uee-execution-control-fixes.md</code>) —
+Этап 5 UEE остаётся отдельным проектом.</li>
+</ol>
+<hr>
+<h2 id="2-связанные-документы-и-кодовая-база"><a class="anchor" href="#2-связанные-документы-и-кодовая-база" aria-label="Section link">#</a>2. Связанные документы и кодовая база</h2><table>
+<thead>
+<tr>
+<th>Документ / код</th>
+<th>Что используется</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>docs/unified-execution-enviroment.md</code> §2–§14, §18 (Этап 5)</td>
+<td>объектная модель UEE, Mandate, Session, секреты, Evidence Timeline</td>
+</tr>
+<tr>
+<td><code>docs/execution-control-plane.md</code> §16</td>
+<td>перечень прав, «владение ≠ управление», подтверждения, Prompt Injection, чувствительные данные</td>
+</tr>
+<tr>
+<td><code>docs/org-structure.md</code> §6–§13, §24, §36</td>
+<td>Org Unit дерево, наследование, роли со скоупом, политики, access audit</td>
+</tr>
+<tr>
+<td><code>docs/auth-federation.md</code></td>
+<td>SSO/OIDC, JIT-провижининг, claim mapping, деактивация, break-glass входа</td>
+</tr>
+<tr>
+<td><code>docs/secrets-management.md</code></td>
+<td>Secret Reference, Credential Lease, границы доверия, PAM-бэкенды</td>
+</tr>
+<tr>
+<td><code>workspace/executiontarget.go</code></td>
+<td><code>ExecutionTarget.OwnerID</code>, <code>OrgUnitID</code>, <code>TrustLevel</code>, <code>ExecutionWorkspace.OwnerID</code></td>
+</tr>
+<tr>
+<td><code>workspace/desktopmandate.go</code></td>
+<td><code>Mandate</code>, жизненный цикл, <code>MandateLimitsViolations</code> («дочерний ⊆ родителя»)</td>
+</tr>
+<tr>
+<td><code>workspace/policy.go</code></td>
+<td><code>Policy</code>, <code>MergePolicies</code> (рестриктивное слияние, egress — union)</td>
+</tr>
+<tr>
+<td><code>controlplane/controlplane.go</code></td>
+<td>лестница <code>Role</code>, <code>OrgRoleGrant</code>, <code>MaxRoleAt(unitID, unitPath)</code></td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/desktop_registry.go</code></td>
+<td>self-scope реестра (<code>ownedExecutionTarget</code> → 404 на чужое), владение таргетами</td>
+</tr>
+<tr>
+<td><code>cmd/agent-kernel/desktop_mandate.go</code></td>
+<td><code>checkMandateParent</code> (родитель существует, принадлежит пользователю, лимиты ⊆)</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="3-текущая-модель-и-её-границы"><a class="anchor" href="#3-текущая-модель-и-её-границы" aria-label="Section link">#</a>3. Текущая модель и её границы</h2><h3 id="31-что-уже-есть"><a class="anchor" href="#31-что-уже-есть" aria-label="Section link">#</a>3.1. Что уже есть</h3><ul>
+<li><strong>Роли.</strong> <code>controlplane.Role</code>: <code>reader ⊂ writer ⊂ operator ⊂ admin</code> — лестница с
+глобальным скоупом плюс <code>OrgRoleGrant</code> (роль на Org Unit и поддерево, <code>MaxRoleAt</code>
+поднимает роль внутри скоупа ресурса). Проектный скоуп — <code>Principal.Projects</code>.</li>
+<li><strong>Владение.</strong> <code>ExecutionTarget.OwnerID</code> — единственный владелец среды; реестр работает
+по self-scope: чужая среда закрыта как 404 (<code>ownedExecutionTarget</code>).</li>
+<li><strong>Полномочия.</strong> <code>workspace.Mandate</code> — task-bound: привязан к Run/Target/Workspace,
+состояния <code>requested → … → revoked</code>, наследование ограничено правилом
+«дочерний не шире родителя» (<code>MandateLimitsViolations</code>: множества ⊆, бюджеты ≤).</li>
+<li><strong>Политики.</strong> <code>workspace.Policy</code> привязана к Org Unit (пустой unit — инсталляция),
+наследуется сверху вниз, сливается рестриктивно (<code>MergePolicies</code>); deny-измерения
+(filesystem/network/intake) абсолютны; egress-база сливается union&#39;ом.</li>
+<li><strong>Оргструктура.</strong> Org Unit дерево с материализованным путём, роли на подразделениях,
+привязка проектов к нескольким узлам, access audit (<code>access_audit_log</code>).</li>
+<li><strong>Аудит.</strong> Evidence Timeline событий UEE (§12 <code>unified-execution-enviroment.md</code>) и
+append-only <code>access_audit_log</code>.</li>
+</ul>
+<h3 id="32-чего-не-хватает-для-организационного-режима"><a class="anchor" href="#32-чего-не-хватает-для-организационного-режима" aria-label="Section link">#</a>3.2. Чего не хватает для организационного режима</h3><table>
+<thead>
+<tr>
+<th>Проблема</th>
+<th>Решение в этом документе</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Target принадлежит одному <code>OwnerID</code>; общей станции быть не может</td>
+<td>двойное владение: custodian + owning unit (§5.3)</td>
+</tr>
+<tr>
+<td>Видимость Run не отделена от полномочий на вывод</td>
+<td>градация видимости (§8.2)</td>
+</tr>
+<tr>
+<td>Нет модели «кто останавливает чужой Run»</td>
+<td>матрица действий (§8.3)</td>
+</tr>
+<tr>
+<td>Mandate выдаёт только владелец/пользователь своей машины</td>
+<td>approver-модель, шаблоны, N-of-M (§10)</td>
+</tr>
+<tr>
+<td>Нет формального правила конфликтов политик</td>
+<td>базис + ограничения (§7.2–§7.3)</td>
+</tr>
+<tr>
+<td>ОС-учётки не смоделированы</td>
+<td>TargetIdentityBinding (§8.7)</td>
+</tr>
+<tr>
+<td>Нет PAM-контура</td>
+<td>Credential Lease + PAM Provider (§8.8, §13)</td>
+</tr>
+<tr>
+<td>Тенантность не формализована</td>
+<td>границы тенанта (§8.9)</td>
+</tr>
+<tr>
+<td>Действия админов не выделены в отдельный класс</td>
+<td>политика админ-аудита (§8.10, §14)</td>
+</tr>
+<tr>
+<td>Нет делегирования и break-glass со сроками</td>
+<td>§10.3, §12</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="4-модель-субъектов"><a class="anchor" href="#4-модель-субъектов" aria-label="Section link">#</a>4. Модель субъектов</h2><h3 id="41-типы-субъектов"><a class="anchor" href="#41-типы-субъектов" aria-label="Section link">#</a>4.1. Типы субъектов</h3><table>
+<thead>
+<tr>
+<th>Субъект</th>
+<th>Описание</th>
+<th>Аутентификация</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>User</strong></td>
+<td>сотрудник; инициатор Run</td>
+<td>SSO/OIDC (auth-federation), локальный пароль (break-glass), сессии</td>
+</tr>
+<tr>
+<td><strong>Service Principal</strong></td>
+<td>автоматизация, интеграции, CI</td>
+<td>токены (<code>workspace/servicetoken.go</code>), machine identity</td>
+</tr>
+<tr>
+<td><strong>Agent / Run</strong></td>
+<td>субъект исполнения внутри Mandate (<code>Mandate.Subject</code>)</td>
+<td>не аутентифицируется сам; действует в границах Mandate</td>
+</tr>
+<tr>
+<td><strong>Target Owner (custodian)</strong></td>
+<td>ответственный за Execution Target</td>
+<td>роль на ресурсе (target-scoped grant)</td>
+</tr>
+<tr>
+<td><strong>Workspace Owner</strong></td>
+<td>ответственный за рабочую область</td>
+<td>роль на ресурсе</td>
+</tr>
+<tr>
+<td><strong>Team Lead / Approver</strong></td>
+<td>согласует Mandate команды</td>
+<td>роль на Org Unit (делегируемая)</td>
+</tr>
+<tr>
+<td><strong>Org Admin</strong></td>
+<td>администрирует Org Unit и поддерево</td>
+<td><code>OrgRoleGrant{Role: admin, Unit}</code></td>
+</tr>
+<tr>
+<td><strong>Tenant Admin</strong></td>
+<td>администрирует тенант целиком</td>
+<td><code>OrgRoleGrant</code> на корень тенанта</td>
+</tr>
+<tr>
+<td><strong>Auditor</strong></td>
+<td>читает аудит без операций</td>
+<td>роль <code>reader</code> + grant <code>view_audit</code></td>
+</tr>
+<tr>
+<td><strong>Platform Operator</strong></td>
+<td>эксплуатация инсталляции</td>
+<td>роль <code>operator</code> на installation</td>
+</tr>
+</tbody></table>
+<h3 id="42-принципы"><a class="anchor" href="#42-принципы" aria-label="Section link">#</a>4.2. Принципы</h3><ol>
+<li><strong>Субъект ≠ роль.</strong> Роль — набор прав на скоупе; владение ресурсом — отдельное
+отношение (<code>owns</code>), из которого вытекают конкретные права, а не «всё».</li>
+<li><strong>Видимость ≠ полномочия</strong> (<code>docs/org-structure.md</code> §10). Видеть ресурс — не значит
+управлять им; управлять Run — не значит отзывать чужой Mandate
+(<code>docs/execution-control-plane.md</code> §16.2).</li>
+<li><strong>Агент не является субъектом прав.</strong> Агент действует в границах Mandate конкретного
+Run; агент не может выдать/расширить Mandate, отменить Intervention, скрыть событие
+(§16.4).</li>
+<li><strong>Сервисные принципалы</strong> подчинены тем же скоупированным grants; runtime-токены ядра
+не зависят от персональных прав (принцип уже заложен в <code>controlplane.Principal</code>).</li>
+</ol>
+<hr>
+<h2 id="5-ресурсы-и-владение"><a class="anchor" href="#5-ресурсы-и-владение" aria-label="Section link">#</a>5. Ресурсы и владение</h2><h3 id="51-ресурсы"><a class="anchor" href="#51-ресурсы" aria-label="Section link">#</a>5.1. Ресурсы</h3><table>
+<thead>
+<tr>
+<th>Ресурс</th>
+<th>Владелец</th>
+<th>Скоуп видимости</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Tenant (организация)</td>
+<td>Tenant Admin</td>
+<td>верхняя граница</td>
+</tr>
+<tr>
+<td>Org Unit</td>
+<td>Org Admin / Head Unit</td>
+<td>поддерево</td>
+</tr>
+<tr>
+<td>Execution Target</td>
+<td>custodian + owning unit</td>
+<td>команда/владелец (§8.1)</td>
+</tr>
+<tr>
+<td>Execution Workspace</td>
+<td>Workspace Owner (+ владелец Target)</td>
+<td>команда</td>
+</tr>
+<tr>
+<td>Run</td>
+<td>инициатор (User/Principal)</td>
+<td>§8.2</td>
+</tr>
+<tr>
+<td>Mandate</td>
+<td>выдавший (approver)</td>
+<td>участники Run</td>
+</tr>
+<tr>
+<td>Session</td>
+<td>Mandate</td>
+<td>участники Run</td>
+</tr>
+<tr>
+<td>Secret / Credential</td>
+<td>владелец секрета + ACL агент→секрет</td>
+<td>§13</td>
+</tr>
+<tr>
+<td>Audit records</td>
+<td>не имеют владельца-редактора</td>
+<td>Auditor, SIEM</td>
+</tr>
+</tbody></table>
+<h3 id="52-execution-target-персональные-и-общие"><a class="anchor" href="#52-execution-target-персональные-и-общие" aria-label="Section link">#</a>5.2. Execution Target: персональные и общие</h3><table>
+<thead>
+<tr>
+<th>Тип</th>
+<th>Владение</th>
+<th>Доступ</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Персональная рабочая станция</td>
+<td>custodian = <code>OwnerID</code> (как сейчас)</td>
+<td>Run владельца; по приглашению — Mandate с согласия владельца</td>
+</tr>
+<tr>
+<td>Общая рабочая станция команды</td>
+<td>custodian (администратор станции) + owning unit (Org Unit)</td>
+<td>члены owning unit по Mandate; согласование — §8.4</td>
+</tr>
+<tr>
+<td>Сервер / выделенная среда команды</td>
+<td>owning unit (custodian — ответственный SRE)</td>
+<td>по Mandate в рамках политики команды</td>
+</tr>
+<tr>
+<td>Native</td>
+<td>инсталляция</td>
+<td>Run инсталляции</td>
+</tr>
+</tbody></table>
+<p>Общая станция не «ничейная»: у неё всегда есть конкретный custodian — человек,
+ответственный за машину, и организационный владелец (Org Unit). Это делает ответственность
+за станцию и её аудит персональной даже при коллективном доступе.</p>
+<h3 id="53-владение-кастодиан-vs-организационный-владелец"><a class="anchor" href="#53-владение-кастодиан-vs-организационный-владелец" aria-label="Section link">#</a>5.3. Владение: кастодиан vs организационный владелец</h3><table>
+<thead>
+<tr>
+<th>Право</th>
+<th>custodian</th>
+<th>owning unit (admin)</th>
+<th>владелец Workspace</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Включить/отключить Target</td>
+<td>да</td>
+<td>да (в своём поддереве)</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Отозвать регистрацию Target</td>
+<td>да</td>
+<td>да, с аудитом</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Передать custodian-ство</td>
+<td>да</td>
+<td>да, процедура с аудитом (§15.3)</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Управлять Workspace на Target</td>
+<td>все Workspace</td>
+<td>все Workspace</td>
+<td>свой Workspace</td>
+</tr>
+<tr>
+<td>Выдать Mandate на Target</td>
+<td>да</td>
+<td>да (или делегат, §10)</td>
+<td>только на свой Workspace при grant</td>
+</tr>
+<tr>
+<td>Остановить любой Run на Target</td>
+<td>да (§8.3)</td>
+<td>да, в границах owning unit</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Менять орг-политики</td>
+<td>нет</td>
+<td>да</td>
+<td>нет</td>
+</tr>
+</tbody></table>
+<p>Миграция: <code>OwnerID</code> остаётся в схеме как custodian; <code>OrgUnitID</code> у <code>ExecutionTarget</code>
+(уже есть в <code>workspace/executiontarget.go</code>) становится owning unit. Пустой <code>OrgUnitID</code>
+сохраняет текущую семантику персонального Target.</p>
+<h3 id="54-границы-доверия"><a class="anchor" href="#54-границы-доверия" aria-label="Section link">#</a>5.4. Границы доверия</h3><pre><code class="language-text">Tenant (организация)                        ← граница №1: полная изоляция (§8.9)
+ └── Org Unit (поддерево)                   ← граница №2: админ видит/управляет в поддереве
+      ├── Team / Project
+      │    └── Run (Mandate ⊆ Effective)    ← граница №3: полномочия выдаются на Run, не на субъекта
+      │         └── Agent / Sandboxed exec  ← граница №4: песочница, минимальные привилегии ОС
+      └── Execution Target
+           ├── LocalPolicy узла (адаптер перепроверяет операции)
+           └── ОС-учётка (TargetIdentityBinding) ← граница №5: права ОС, PAM-креденшелы
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Граница</th>
+<th>Что её пересекает</th>
+<th>Контроль</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Тенант</td>
+<td>ничего без явного механизма</td>
+<td>tenant-скоупинг, 404 на чужое, per-tenant секреты/ключи</td>
+</tr>
+<tr>
+<td>Org Unit</td>
+<td>grants, Mandate, знание (промоушен)</td>
+<td><code>OrgRoleGrant</code>, политики, audit</td>
+</tr>
+<tr>
+<td>Run / Mandate</td>
+<td>операции агента</td>
+<td><code>CheckMandate</code>, Dispatcher, Mandate ⊆ Effective</td>
+</tr>
+<tr>
+<td>Песочница</td>
+<td>вывод/файлы/сеть</td>
+<td>sandbox profile, redaction, egress policy</td>
+</tr>
+<tr>
+<td>ОС / PAM</td>
+<td>креденшелы, привилегии</td>
+<td>Credential Lease, session recording, минимальные привилегии</td>
+</tr>
+</tbody></table>
+<p>Принцип: каждая граница проверяет операцию независимо (defense in depth) — пройти одну
+недостаточно; сбой проверки на одной границе не расширяет права на соседней
+(«адаптер перепроверяет ограничения своей политики», UEE §15.2).</p>
+<hr>
+<h2 id="6-роли-и-права"><a class="anchor" href="#6-роли-и-права" aria-label="Section link">#</a>6. Роли и права</h2><h3 id="61-модель-скоупированные-grants-а-не-лестница"><a class="anchor" href="#61-модель-скоупированные-grants-а-не-лестница" aria-label="Section link">#</a>6.1. Модель: скоупированные grants, а не лестница</h3><p>Существующие роли <code>reader/writer/operator/admin</code> сохраняются как <strong>уровень прав внутри
+одного скоупа</strong> (как уже сделано в <code>controlplane.OrgRoleGrant</code> и <code>docs/org-structure.md</code> §13),
+но доступ строится как пара:</p>
+<pre><code class="language-text">grant = (subject, role_level, scope)
+scope ∈ {installation, tenant, org_unit(+subtree), project, target, workspace}
+</code></pre>
+<p>Эффективная роль субъекта на ресурсе — максимум по grants, чей скоуп покрывает ресурс
+(<code>MaxRoleAt</code> — уже реализованная семантика). Это НЕ простое расширение трёх ролей
+(ТЗ §13.3): добавляется измерение скоупа, отношения владения, делегирование и
+политики-ограничения, которых у лестницы ролей нет.</p>
+<h3 id="62-матрица-операций-перечень-161-execution-control-planemd"><a class="anchor" href="#62-матрица-операций-перечень-161-execution-control-planemd" aria-label="Section link">#</a>6.2. Матрица операций (перечень §16.1 <code>execution-control-plane.md</code>)</h3><table>
+<thead>
+<tr>
+<th>Право</th>
+<th>User (свои Run)</th>
+<th>Владелец Target</th>
+<th>Approver команды</th>
+<th>Org Admin</th>
+<th>Tenant Admin</th>
+<th>Auditor</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>View Run (свои)</td>
+<td>да</td>
+<td>да</td>
+<td>по grant</td>
+<td>по grant</td>
+<td>по grant</td>
+<td>по grant</td>
+</tr>
+<tr>
+<td>View Run (чужие, метаданные)</td>
+<td>нет</td>
+<td>да (на своём Target)</td>
+<td>по grant</td>
+<td>да (свой Org Unit)</td>
+<td>да</td>
+<td>да</td>
+</tr>
+<tr>
+<td>View Sensitive Output (чужой)</td>
+<td>нет</td>
+<td>да (на своём Target)</td>
+<td>нет</td>
+<td>по grant / break-glass</td>
+<td>break-glass</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>View Operations / Changes</td>
+<td>свои</td>
+<td>свои + на своём Target</td>
+<td>по grant</td>
+<td>свой Org Unit</td>
+<td>тенант</td>
+<td>чтение</td>
+</tr>
+<tr>
+<td>View Mandates</td>
+<td>свои</td>
+<td>выданные им</td>
+<td>выданные им</td>
+<td>свой Org Unit</td>
+<td>тенант</td>
+<td>по grant</td>
+</tr>
+<tr>
+<td>Send Instruction</td>
+<td>свои</td>
+<td>по grant</td>
+<td>по grant</td>
+<td>по grant</td>
+<td>по grant</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Pause Run</td>
+<td>свои</td>
+<td>да (свой Target)</td>
+<td>по grant</td>
+<td>да (свой Org Unit)</td>
+<td>да</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Stop Operation / Stop Run</td>
+<td>свои</td>
+<td>да (свой Target)</td>
+<td>по grant</td>
+<td>да, с подтверждением и аудитом</td>
+<td>да</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Manage Mandate (выдать)</td>
+<td>свой Target</td>
+<td>да</td>
+<td>да (по шаблону)</td>
+<td>да (свой Org Unit)</td>
+<td>да</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Revoke Mandate (чужой)</td>
+<td>нет</td>
+<td>выданные им</td>
+<td>выданные им</td>
+<td>да, с аудитом</td>
+<td>да</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Emergency Stop Target</td>
+<td>нет</td>
+<td>да</td>
+<td>нет</td>
+<td>да (свой Org Unit)</td>
+<td>да</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Manage Watches</td>
+<td>свои</td>
+<td>свои</td>
+<td>по grant</td>
+<td>свой Org Unit</td>
+<td>тенант</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Manage Roles / Policies</td>
+<td>нет</td>
+<td>нет</td>
+<td>нет</td>
+<td>свой Org Unit</td>
+<td>тенант</td>
+<td>нет</td>
+</tr>
+<tr>
+<td>Break-glass (см. §12)</td>
+<td>нет</td>
+<td>сценарий свой Target</td>
+<td>нет</td>
+<td>да</td>
+<td>да</td>
+<td>нет</td>
+</tr>
+</tbody></table>
+<p>Подтверждения опасных действий (Stop Run при активных операциях, Revoke Mandate с
+перечнем Session, Emergency Stop с перечнем Run) — обязательны (§16.3); упрощённое
+подтверждение допустимо только по заранее заданной политике.</p>
+<hr>
+<h2 id="7-политики-слои-наследование-конфликты"><a class="anchor" href="#7-политики-слои-наследование-конфликты" aria-label="Section link">#</a>7. Политики: слои, наследование, конфликты</h2><h3 id="71-слои"><a class="anchor" href="#71-слои" aria-label="Section link">#</a>7.1. Слои</h3><table>
+<thead>
+<tr>
+<th>Слой</th>
+<th>Субъект авторства</th>
+<th>Пример</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>OrgPolicy</strong> (организационная, Tenant/Org Unit)</td>
+<td>Org/Tenant Admin</td>
+<td>запрет внешней сети, обязательный sandbox, egress-база</td>
+</tr>
+<tr>
+<td><strong>TeamPolicy</strong> (командная)</td>
+<td>Team Lead / Approver</td>
+<td>разрешённые инструменты команды, бюджеты команды</td>
+</tr>
+<tr>
+<td><strong>LocalPolicy</strong> (пользовательская/среды)</td>
+<td>User, владелец Target</td>
+<td>личные сужения: запрет путей, меньший бюджет, свои egress-исключения</td>
+</tr>
+<tr>
+<td><strong>Mandate</strong></td>
+<td>выдавший Mandate</td>
+<td>task-bound пределы конкретного Run</td>
+</tr>
+</tbody></table>
+<p><code>TeamPolicy</code> включает настройки команд (<code>docs/team-os.md</code>), <code>LocalPolicy</code> — локальную
+политику узла/пользователя («два policy-контура: LocalPolicy на узле + approval-политика
+workflow», <code>docs/unified-execution-enviroment-audit.md</code>) и пользовательские предпочтения
+(<code>workspace/mandateprefs.go</code> — предзаполнение, не полномочия).</p>
+<h3 id="72-формальное-правило-наследования"><a class="anchor" href="#72-формальное-правило-наследования" aria-label="Section link">#</a>7.2. Формальное правило наследования</h3><p>Обозначим для политики P два семейства измерений:</p>
+<ul>
+<li><strong>базис B(P)</strong> — гарантированные разрешения (например, egress-домены, обязательные
+инструменты): наследуются <strong>вниз с расширением</strong>, B(Org) ⊆ B(Team) ⊆ B(Local);</li>
+<li><strong>ограничения C(P)</strong> — потолки и запреты (бюджеты, пути, режимы, deny-измерения):
+наследуются <strong>вниз с сужением</strong>, C(Local) ⊆ C(Team) ⊆ C(Org).</li>
+</ul>
+<p>Требования ТЗ «командная ⊇ организационная, пользовательская ⊆ командной» формализуются
+как <strong>правила корректности авторства</strong>:</p>
+<ol>
+<li><code>B(Team) ⊇ B(Org)</code>: командная политика не может отобрать гарантированные разрешения
+организации (команда дополняет базис, но не сужает его); исключение — явный
+deny-констрейнт на том же измерении.</li>
+<li><code>C(Local) ⊆ C(Team)</code>: пользовательская политика может только сужать («дочерний ⊆
+родителя» — та же семантика, что у <code>MandateLimitsViolations</code> и <code>checkMandateParent</code>).</li>
+<li>Запрет отрицательного наследования (<code>docs/org-structure.md</code> §7): deny-измерения
+(filesystem deny, network deny, intake deny) не отменяются нижними уровнями.</li>
+</ol>
+<p>Это соответствует уже реализованному <code>workspace.MergePolicies</code>: бюджеты и множества
+сливаются рестриктивно (min / intersect), а egress-база сливается union&#39;ом —
+«политика расширяется, агент сужается на неё».</p>
+<h3 id="73-формальное-правило-разрешения-конфликтов"><a class="anchor" href="#73-формальное-правило-разрешения-конфликтов" aria-label="Section link">#</a>7.3. Формальное правило разрешения конфликтов</h3><p>Для контекста исполнения <code>с = (tenant, org_unit, project, target, workspace, run)</code>:</p>
+<pre><code class="language-text">Effective(с) = C(OrgPolicy(с)) ⊓ C(TeamPolicy(с)) ⊓ C(LocalPolicy(с))
+Baseline(с)  = B(OrgPolicy(с)) ∪ B(TeamPolicy(с)) ∪ B(LocalPolicy(с))
+
+Операция A допустима ⇔
+    A ∈ Mandate(run)                     — полномочие выдано
+  ∧ A ⊆ Effective(с)                     — Mandate ⊆ Effective (§15.2 UEE)
+  ∧ A не нарушен deny-констрейнт ни одного слоя
+  ∧ A не требует базиса, отсутствующего в Baseline(с)
+</code></pre>
+<p>Оператор <code>⊓</code> — рестриктивное слияние (та же функция, что <code>MergePolicies</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Измерение</th>
+<th>Слияние при конфликте</th>
+<th>Побеждает</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Множества (модели, MCP, пути, инструменты)</td>
+<td>пересечение</td>
+<td>более узкое</td>
+</tr>
+<tr>
+<td>Бюджеты (токены, $, время, параллельность)</td>
+<td>минимум</td>
+<td>меньший</td>
+</tr>
+<tr>
+<td>Режимы (network/sandbox/approval/intake)</td>
+<td>deny-wins (deny ⊏ allow; read_only ⊏ standard; tools ⊏ auto)</td>
+<td>более строгий</td>
+</tr>
+<tr>
+<td>Egress-база</td>
+<td><strong>union базиса</strong>, затем сужение выбором LocalPolicy</td>
+<td>базис не сужается вниз; выбор — уже</td>
+</tr>
+<tr>
+<td>Mandate ⊆ родителя</td>
+<td><code>MandateLimitsViolations</code> (множества ⊆, бюджеты ≤)</td>
+<td>родитель</td>
+</tr>
+</tbody></table>
+<p><strong>Приоритет более строгого — абсолютен</strong>: ни роль, ни владение, ни положение в дереве не
+могут ослабить ограничение вышестоящего слоя. Расширение возможно только в пределах
+базиса и только авторством слоя, у которого есть на это право (§6).</p>
+<p>Проверка выполняется в двух точках: (1) при выдаче Mandate (согласование сразу отклоняет
+или сужает запрос, §7.4 UEE «Supervisor и Policy Engine»); (2) при каждой операции
+(<code>CheckMandate</code> + повторная проверка локальной политики адаптером — «адаптер перепроверяет
+ограничения своей политики»). Отказ Policy Engine блокирует новые операции (§19.5 UEE).</p>
+<hr>
+<h2 id="8-обязательные-архитектурные-решения-тз-132"><a class="anchor" href="#8-обязательные-архитектурные-решения-тз-132" aria-label="Section link">#</a>8. Обязательные архитектурные решения (ТЗ §13.2)</h2><h3 id="80-сводка"><a class="anchor" href="#80-сводка" aria-label="Section link">#</a>8.0. Сводка</h3><table>
+<thead>
+<tr>
+<th>№</th>
+<th>Вопрос</th>
+<th>Ответ (кратко)</th>
+<th>Раздел</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>Кто владеет общей рабочей станцией?</td>
+<td>Двойное владение: custodian (человек) + owning unit (Org Unit); <code>OwnerID</code> = custodian</td>
+<td>§8.1</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Видит ли админ все Run на ней?</td>
+<td>Метаданные — да; вывод/изменения — по grant или break-glass с аудитом</td>
+<td>§8.2</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Кто останавливает чужой Run?</td>
+<td>Владелец Target — любой на своём Target; Org Admin — в своём Org Unit с подтверждением и аудитом</td>
+<td>§8.3</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Кто выдаёт Mandate на общую станцию?</td>
+<td>target.owner/custodian или делегированный approver команды (возможен N-of-M); self-service запрещён</td>
+<td>§8.4</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Соотношение прав</td>
+<td>Скоупированные grants; владение ≠ роль; ограничения — по более строгому, действия — по наличию права</td>
+<td>§8.5</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Конфликты LocalPolicy/TeamPolicy/Mandate</td>
+<td>Effective = ⊓ ограничений, Baseline = ∪ базиса; Mandate ⊆ Effective; deny-wins</td>
+<td>§8.6 (= §7.3)</td>
+</tr>
+<tr>
+<td>7</td>
+<td>ОС-учётки</td>
+<td>TargetIdentityBinding: персональные учётки, общие — только brokered + recording; Mandate ≠ права ОС</td>
+<td>§8.7</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Привилегированные credentials</td>
+<td>Credential Lease (TTL) + внешний PAM как Secret Provider; отзыв = revoke lease + ротация</td>
+<td>§8.8</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Изоляция тенантов</td>
+<td>Tenant-скоупинг всех запросов/данных/секретов; кросс-тенант доступ отсутствует на уровне запросов</td>
+<td>§8.9</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Аудит действий админов</td>
+<td>Отдельный класс событий в append-only access audit + Evidence Timeline; без права редактирования; экспорт SIEM</td>
+<td>§8.10</td>
+</tr>
+</tbody></table>
+<h3 id="81-вопрос-1-кто-является-владельцем-общей-рабочей-станции"><a class="anchor" href="#81-вопрос-1-кто-является-владельцем-общей-рабочей-станции" aria-label="Section link">#</a>8.1. Вопрос 1. Кто является владельцем общей рабочей станции?</h3><p><strong>Решение.</strong> Владельцем общей рабочей станции является <strong>команда (Org Unit)</strong> в лице
+owning unit, а персональную ответственность несёт <strong>custodian</strong> — зарегистрировавший
+станцию сотрудник (или назначенный администратор станции).</p>
+<ul>
+<li><code>ExecutionTarget.OwnerID</code> (существующее поле) продолжает означать custodian — это
+сохраняет текущее поведение self-scope реестра.</li>
+<li><code>ExecutionTarget.OrgUnitID</code> (существующее поле) становится owning unit. Пустое
+значение = персональная станция (текущая семантика).</li>
+<li>Общая станция — Target с непустым <code>OrgUnitID</code> и типом <code>workstation</code>/<code>server</code>/<code>vm</code>.</li>
+<li>Workspace остаётся со своим <code>OwnerID</code>: владелец Workspace управляет областью, но не
+станцией; владелец станции не получает автоматических прав на содержимое чужих
+Workspace (доступ к данным — по Mandate, §8.2–§8.3).</li>
+<li>Смена custodian — отдельная операция с audit-событием (§14), двумя подтверждениями
+(старый и новый custodian либо Org Admin) и фиксацией в Evidence Timeline.</li>
+<li>Удаление/отзыв Target: custodian и Org Admin owning unit; отзыв завершает активные
+Session (семантика <code>RevokeExecutionTarget</code> + Mandate-ревокация).</li>
+</ul>
+<p><strong>Альтернативы отклонены:</strong> коллективное владение «только командой» (нет персональной
+ответственности за машину и аудит); «каждый член команды — совладелец» (размывает
+ответственность и право остановки).</p>
+<h3 id="82-вопрос-2-может-ли-администратор-организации-видеть-все-run-на-ней"><a class="anchor" href="#82-вопрос-2-может-ли-администратор-организации-видеть-все-run-на-ней" aria-label="Section link">#</a>8.2. Вопрос 2. Может ли администратор организации видеть все Run на ней?</h3><p><strong>Решение.</strong> Нет — не автоматически и не в полном объёме. Видимость градуируется:</p>
+<table>
+<thead>
+<tr>
+<th>Уровень</th>
+<th>Кто</th>
+<th>Что видно</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Метаданные чужих Run</td>
+<td>Org Admin (свой Org Unit), владелец Target (свой Target)</td>
+<td>инициатор, статус, Target/Workspace, тайминг, наличие ошибок/алертов</td>
+</tr>
+<tr>
+<td>Полный Timeline чужого Run</td>
+<td>инициатор, участники Run, делегаты</td>
+<td>события, операции, статусы</td>
+</tr>
+<tr>
+<td>Sensitive Output, Diff, содержимое артефактов чужого Run</td>
+<td>инициатор; владелец Target (его машина — он отвечает за неё); по отдельному grant <code>view_sensitive_output</code></td>
+<td>вывод команд, изменения файлов</td>
+</tr>
+</tbody></table>
+<ul>
+<li>Org Admin получает метаданные всех Run своего Org Unit для эксплуатации и расследований.</li>
+<li>Полный вывод чужого Run открывается только: (а) по явному grant&#39;у (например, роль
+инцидент-менеджера), или (б) через break-glass (§12) — с обязательным обоснованием,
+сроком действия и audit-событием.</li>
+<li>Просмотр чувствительных данных аудируется всегда (§16.5 <code>execution-control-plane.md</code>:
+«аудит просмотра чувствительных данных»; «система должна различать наличие события и
+право пользователя видеть его полное содержимое»).</li>
+<li>На общей станции custodian видит все Run, исполнявшиеся на его машине (он отвечает за
+неё и её аудит); это не даёт ему доступа к Run на других станциях того же Org Unit.</li>
+</ul>
+<h3 id="83-вопрос-3-кто-вправе-останавливать-чужой-run"><a class="anchor" href="#83-вопрос-3-кто-вправе-останавливать-чужой-run" aria-label="Section link">#</a>8.3. Вопрос 3. Кто вправе останавливать чужой Run?</h3><p><strong>Решение.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Действие</th>
+<th>Кто вправе</th>
+<th>Условия</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Pause/Stop своего Run</td>
+<td>инициатор</td>
+<td>без условий</td>
+</tr>
+<tr>
+<td>Pause/Stop чужого Run на своём Target</td>
+<td>custodian/владелец Target</td>
+<td>аудит-событие; для Stop — подтверждение (§16.3)</td>
+</tr>
+<tr>
+<td>Pause/Stop чужого Run в своём Org Unit</td>
+<td>Org Admin</td>
+<td>подтверждение + обязательное обоснование + аудит</td>
+</tr>
+<tr>
+<td>Emergency Stop Target</td>
+<td>владелец Target, Org Admin owning unit</td>
+<td>подтверждение с перечнем затрагиваемых Run</td>
+</tr>
+<tr>
+<td>Revoke чужого Mandate</td>
+<td>только выдавший Mandate (approver) или Org Admin</td>
+<td>аудит; перечень затрагиваемых Session в подтверждении</td>
+</tr>
+<tr>
+<td>Остановка Run другого тенанта</td>
+<td>никто</td>
+<td>запрещена (§8.9)</td>
+</tr>
+</tbody></table>
+<ul>
+<li>«Право управлять Run не означает право отзывать Mandate другого пользователя»
+(§16.2) сохраняется: Stop Run останавливает исполнение, Revoke Mandate — отдельное
+право и отдельное аудируемое действие.</li>
+<li>Остановка не требует ответа модели (§17.1 <code>execution-control-plane.md</code>).</li>
+<li>Инструкции из вывода команд/файлов не могут инициировать остановку или вмешательство
+(Prompt Injection, §16.4).</li>
+</ul>
+<h3 id="84-вопрос-4-кто-выдаёт-mandate-на-общую-станцию"><a class="anchor" href="#84-вопрос-4-кто-выдаёт-mandate-на-общую-станцию" aria-label="Section link">#</a>8.4. Вопрос 4. Кто выдаёт Mandate на общую станцию?</h3><p><strong>Решение.</strong> Mandate выдаёт <strong>уполномоченный выдающий (issuer)</strong>, а не сам пользователь:</p>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>Issuer Mandate</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Персональный Target пользователя</td>
+<td>владелец Target (он же инициатор) — текущая семантика</td>
+</tr>
+<tr>
+<td>Общая станция команды</td>
+<td>custodian или делегированный approver команды (<code>docs/team-os.md</code>); политика может требовать N-of-M согласующих</td>
+</tr>
+<tr>
+<td>Сервер/среда команды</td>
+<td>owning unit admin или делегированный approver</td>
+</tr>
+<tr>
+<td>Целевой запрет</td>
+<td>self-service выдача Mandate на чужой Target без одобрения запрещена</td>
+</tr>
+</tbody></table>
+<ul>
+<li>Mandate всегда task-bound (UEE §6): привязка к Run/Target/Workspace, срок, ограничения.</li>
+<li>Mandate ⊆ Effective политики (§7.3): выдающий не может выдать Mandate шире, чем
+допускает конъюнкция политик; согласование обязано сужать избыточный запрос
+(UEE §7.4).</li>
+<li>Наследование/делегирование Mandate проверяется существующим правилом
+«дочерний ⊆ родителя» (<code>MandateLimitsViolations</code>, <code>checkMandateParent</code>): родитель
+существует, принадлежит выдающему, действителен, лимиты ⊆.</li>
+<li>Каждая выдача, изменение, отказ и отзыв — audit-событие (UEE §12.2).</li>
+<li>Шаблоны Mandate (Этап 5) — сохранённые пределы для типовых задач команды; шаблон — не
+действующее разрешение и не превращается в постоянный доступ (UEE §6.5).</li>
+</ul>
+<h3 id="85-вопрос-5-как-соотносятся-права-пользователя-владельца-target-и-администратора-организации"><a class="anchor" href="#85-вопрос-5-как-соотносятся-права-пользователя-владельца-target-и-администратора-организации" aria-label="Section link">#</a>8.5. Вопрос 5. Как соотносятся права пользователя, владельца Target и администратора организации?</h3><p><strong>Решение.</strong> Права — это скоупированные grants (§6), отношения владения — отдельное
+измерение. Соотношение:</p>
+<ol>
+<li><strong>Ни один субъект не «выше» другого по умолчанию.</strong> Действие допустимо, только если
+у действующего субъекта есть grant на это действие в этом скоупе (§6.2).</li>
+<li><strong>Владелец Target</strong> управляет средой (включение, отзыв, Mandate на неё, остановка
+Run на ней) и не управляет политиками Org Unit и чужими Mandate вне его Target.</li>
+<li><strong>Org Admin</strong> управляет ролями/политиками в поддереве, может останавливать Run и
+отзывать Mandate с аудитом, но не подменяет владельца Target и не читает sensitive
+output без grant/break-glass (§8.2).</li>
+<li><strong>Пользователь</strong> управляет своими Run и своим Mandate, может лишь сужать свои
+ограничения (LocalPolicy ⊆ TeamPolicy), не может расширить свои права ни одним
+способом (включая prompt injection — §16.4).</li>
+<li><strong>При конфликте ограничений</strong> действует более строгий (§7.3). <strong>При конфликте
+полномочий</strong> (два субъекта претендуют на действие) действует правило специфики:
+выигрывает grant с более узким скоупом, покрывающим ресурс (target-grant сильнее
+org-grant на этом Target); эквивалентность — требование обоих grants (AND), а не OR.</li>
+<li><strong>Роль не наследует владение</strong>: смена владельца Target не меняет grants, смена роли
+не передаёт ресурсы.</li>
+</ol>
+<h3 id="86-вопрос-6-как-разрешаются-конфликты-localpolicy-teampolicy-и-mandate"><a class="anchor" href="#86-вопрос-6-как-разрешаются-конфликты-localpolicy-teampolicy-и-mandate" aria-label="Section link">#</a>8.6. Вопрос 6. Как разрешаются конфликты LocalPolicy, TeamPolicy и Mandate?</h3><p><strong>Решение.</strong> — §7.3 полностью. Кратко: <code>Effective = C(Org) ⊓ C(Team) ⊓ C(Local)</code>,
+<code>Baseline = B(Org) ∪ B(Team) ∪ B(Local)</code>; операция допустима ⇔ <code>A ∈ Mandate ∧ A ⊆ Effective ∧ deny-констрейнты не нарушены</code>; приоритет более строгого абсолютен
+(min для бюджетов, intersect для множеств, deny-wins для режимов, union — только для
+базиса egress). Mandate ⊆ LocalPolicy — действующее правило (UEE §15.2,
+<code>desktop_dispatcher.go</code>); корректность цепочки Mandate — <code>MandateLimitsViolations</code>.
+Отказ Policy Engine — deny по умолчанию (fail-closed, §19.5 UEE).</p>
+<h3 id="87-вопрос-7-как-учитываются-разные-учётные-записи-ос"><a class="anchor" href="#87-вопрос-7-как-учитываются-разные-учётные-записи-ос" aria-label="Section link">#</a>8.7. Вопрос 7. Как учитываются разные учётные записи ОС?</h3><p><strong>Решение.</strong> Вводится модель привязки <strong>TargetIdentityBinding</strong>:</p>
+<pre><code class="language-text">(subject: user | service_principal | execution_identity, target, os_account, kind)
+kind ∈ {personal, shared, privileged}
+</code></pre>
+<ol>
+<li><strong>Персональные ОС-учётки предпочтительны</strong>: операция на общей станции выполняется от
+имени явно связанной учётной записи субъекта; связь устанавливает custodian/Org Admin
+(audit-событие).</li>
+<li><strong>Общая ОС-учётка</strong> допустима только для brokered operations (команда исполняется
+брокером без интерактивного shell) либо с session recording и явным audit; интерактивный
+shell под общей учёткой по умолчанию запрещён политикой Target.</li>
+<li><strong>Mandate привязан к execution identity, а не к ОС-учётке.</strong> Мандат не расширяет
+права ОС: фактические права — пересечение полномочий Mandate и прав ОС-учётки
+(минимальные привилегии на стороне ОС — UEE §9.3).</li>
+<li><strong>Смена привязки</strong> (subject ↔ os_account) — аудируемое действие; привязка участвует в
+отзыве доступа (§11.4).</li>
+<li><strong>Секреты ОС-учёток</strong> (пароли, ключи) — только в Credential Broker/PAM (§8.8);
+агент и модель их не получают (UEE §9.1).</li>
+<li>Учётные записи ОС наследуются по Target, не по пользователю: один пользователь может
+иметь разные учётки на разных Target; кластерные/доменные идентичности — через
+внешний IAM (§11).</li>
+</ol>
+<p><strong>Ограничение:</strong> Temporality не является источником истины для прав ОС (sudo, группы,
+ACL файловой системы) — это контур целевой системы. Продукт фиксирует факт
+использования учётной записи и согласованность привязок, но не реплицирует политику ОС.</p>
+<h3 id="88-вопрос-8-как-выдаются-и-отзываются-привилегированные-credentials"><a class="anchor" href="#88-вопрос-8-как-выдаются-и-отзываются-привилегированные-credentials" aria-label="Section link">#</a>8.8. Вопрос 8. Как выдаются и отзываются привилегированные credentials?</h3><p><strong>Решение.</strong> Два контура (оба — через Credential Broker, UEE §9.2 и
+<code>docs/secrets-management.md</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Контур</th>
+<th>Выдача</th>
+<th>Срок</th>
+<th>Отзыв</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Обычные секреты (API keys, git tokens)</td>
+<td>Secret Reference → lease на время Run</td>
+<td>TTL lease (часы), привязка к Run/Mandate/execution identity</td>
+<td>revoke lease; отзыв Mandate завершает Session; ротация</td>
+</tr>
+<tr>
+<td>Привилегированные (root/sudo, admin-аккаунты, break-glass creds)</td>
+<td>только через PAM-воркфлоу: запрос → одобрение (approver/Org Admin) → короткий lease → session recording → post-review</td>
+<td>≤ 1 часа (настраиваемо); break-glass ≤ 4 часов (§12)</td>
+<td>немедленный revoke lease + деактивация ОС-учётки + принудительная ротация</td>
+</tr>
+</tbody></table>
+<p>Требования:</p>
+<ol>
+<li>Динамические креденшалы предпочтительны статическим (DB-аккаунты, PKI, STS) —
+<code>docs/secrets-management.md</code> §6.</li>
+<li>Внешний PAM (HashiCorp Vault, CyberArk, облачные Secret Manager) подключается как
+Secret Provider; Temporality хранит только ссылки (<code>docs/org-structure.md</code> §23:
+«видимость Provider не означает доступ к credentials»).</li>
+<li>Значение креденшела не попадает: в контекст модели, аргументы инструментов, event
+journal, логи (redaction — вторая линия, <code>docs/secrets-management.md</code> §4.3).</li>
+<li>Каждая выдача/использование/отзыв креденшела — audit-событие с actor, целью,
+lease id.</li>
+<li>Истечение lease закрывает доступ (UEE §6.4); при недоступности Policy Engine/PAM
+новые выдачи блокируются (fail-closed).</li>
+<li>Квоты на привилегированные сессии и частоту break-glass — настраиваются на уровне
+Org Unit.</li>
+</ol>
+<h3 id="89-вопрос-9-как-обеспечивается-отсутствие-доступа-между-тенантами"><a class="anchor" href="#89-вопрос-9-как-обеспечивается-отсутствие-доступа-между-тенантами" aria-label="Section link">#</a>8.9. Вопрос 9. Как обеспечивается отсутствие доступа между тенантами?</h3><p><strong>Решение.</strong> Tenant — верхняя граница доверия. Механизмы:</p>
+<ol>
+<li><strong>Скоупинг данных.</strong> Каждый ресурс несёт tenant/org-принадлежность; каждый запрос
+выполняется в tenant-скоупе принципала; запрос без скоупа отклоняется. Запросы к
+чужому тенанту выглядят как 404 (принцип <code>ownedExecutionTarget</code> — «чужое = не
+существует», а не 403 с подтверждением существования).</li>
+<li><strong>Отсутствие кросс-тенант ссылок.</strong> Внешние ключи и проверки приложения не допускают
+ссылок ресурсов одного тенанта на другой; кросс-тенант знание (shared knowledge)
+передаётся только явным промоушеном с провенансом (семантика <code>knowledge.promoted</code>).</li>
+<li><strong>Секреты и ключи.</strong> Секреты видимы только в своём тенанте
+(<code>docs/secrets-management.md</code> §5); шифрование at-rest — per-tenant ключами (опция).</li>
+<li><strong>Аудит и события.</strong> Audit-потоки и Event Ledger разделены по tenant-скоупу;
+админ одного тенанта не видит даже метаданные другого (в отличие от admin-видимости
+внутри своего тенанта, §8.2).</li>
+<li><strong>Сеть.</strong> Egress-политики и порт-форвардинг ограничены тенантом; сетевые границы
+инсталляции — ответственность оператора.</li>
+<li><strong>Ресурсы.</strong> Лимиты (бюджеты, параллельность, квоты хранения) задаются per-tenant.</li>
+</ol>
+<p><strong>Честное ограничение.</strong> Базовый уровень изоляции — shared schema + tenant scoping на
+каждом запросе; это не изоляция на уровне БД/кластера. Для тенантов с повышенными
+требованиями — отдельная инсталляция/кластер (это поддерживаемая конфигурация, а не
+исключение). Многоуровневая аренда (несколько организаций в одном тенанте) — вне
+области; модель Org Unit уже покрывает иерархию внутри тенанта.</p>
+<h3 id="810-вопрос-10-как-фиксируются-действия-администраторов"><a class="anchor" href="#810-вопрос-10-как-фиксируются-действия-администраторов" aria-label="Section link">#</a>8.10. Вопрос 10. Как фиксируются действия администраторов?</h3><p><strong>Решение.</strong> Действия администраторов — отдельный класс аудита, пишущийся в append-only
+<code>access_audit_log</code> (<code>workspace/audit.go</code>, <code>docs/org-structure.md</code> §36) и дублируемый
+событиями Evidence Timeline (UEE §12).</p>
+<p><strong>Обязательно фиксируемые действия:</strong></p>
+<ul>
+<li>выдача/изменение/отзыв ролей и grants;</li>
+<li>создание/изменение/удаление политик;</li>
+<li>выдача/изменение/отзыв Mandate (включая отказ);</li>
+<li>Pause/Stop чужого Run, Emergency Stop Target;</li>
+<li>включение/отключение/отзыв Execution Target, смена custodian;</li>
+<li>break-glass: активация, обоснование, действия в рамках, завершение;</li>
+<li>просмотр Sensitive Output чужого Run;</li>
+<li>выдача/отзыв привилегированных credentials, PAM-сессии;</li>
+<li>изменения ОС-привязок (TargetIdentityBinding);</li>
+<li>жизненный цикл сотрудников: деактивация, отзыв доступа (§11).</li>
+</ul>
+<p><strong>Поля записи:</strong> actor (subject + роль + скоуп), action, entity kind/id, affected
+subjects, justification (обязательно для break-glass и действий на чужих ресурсах),
+timestamp, result (ok/denied), контекст (IP/session/request id).</p>
+<p><strong>Защита от изменения:</strong></p>
+<ol>
+<li>Append-only на уровне БД (триггерный запрет UPDATE/DELETE — по образцу
+<code>observation_events</code> в <code>observation/postgres/migrations/</code>); редактирование недоступно
+даже админам.</li>
+<li>Отдельная retention-политика: audit-записи не подпадают под общие свипы хранения;
+срок — по регламенту тенанта (по умолчанию бессрочно), допустимо только архивирование,
+не удаление «вручную».</li>
+<li>Экспорт в SIEM/внешний архив (push или pull), периодическая сверка целостности
+(хеши/цепочка при наличии внешнего хранилища).</li>
+<li>Просмотр audit-лога — тоже аудируемое действие (для Auditor и админов).</li>
+</ol>
+<hr>
+<h2 id="9-роли-организационного-режима-спецификация"><a class="anchor" href="#9-роли-организационного-режима-спецификация" aria-label="Section link">#</a>9. Роли организационного режима (спецификация)</h2><table>
+<thead>
+<tr>
+<th>Роль</th>
+<th>Скоуп</th>
+<th>Ключевые grants</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>tenant.admin</code></td>
+<td>тенант</td>
+<td>все админ-права; управление тенант-политиками</td>
+</tr>
+<tr>
+<td><code>org.admin</code></td>
+<td>Org Unit + поддерево</td>
+<td>роли/политики поддеревa, остановка Run, отзыв Mandate, break-glass</td>
+</tr>
+<tr>
+<td><code>team.lead</code> / <code>approver</code></td>
+<td>команда (Org Unit)</td>
+<td>выдача Mandate по шаблонам, согласование запросов</td>
+</tr>
+<tr>
+<td><code>target.owner</code> (custodian)</td>
+<td>конкретный Target</td>
+<td>управление Target, Mandate на него, остановка Run на нём, видимость вывода на нём</td>
+</tr>
+<tr>
+<td><code>workspace.owner</code></td>
+<td>конкретный Workspace</td>
+<td>управление областью, Mandate на неё</td>
+</tr>
+<tr>
+<td><code>operator</code></td>
+<td>installation / Org Unit</td>
+<td>эксплуатация, ручные свипы/сборки</td>
+</tr>
+<tr>
+<td><code>writer</code> / <code>reader</code></td>
+<td>проект</td>
+<td>текущие права на данные</td>
+</tr>
+<tr>
+<td><code>auditor</code></td>
+<td>тенант / Org Unit</td>
+<td>чтение audit и метаданных без операций</td>
+</tr>
+</tbody></table>
+<p>Все роли — конкретные grants <code>(subject, role_level, scope)</code>; «админ» без скоупа
+существует только как <code>tenant.admin</code>. Текущая лестница <code>controlplane.Role</code> остаётся
+единицей сравнения уровней внутри одного скоупа.</p>
+<hr>
+<h2 id="10-mandate-в-организационном-режиме"><a class="anchor" href="#10-mandate-в-организационном-режиме" aria-label="Section link">#</a>10. Mandate в организационном режиме</h2><h3 id="101-выдача-и-согласование"><a class="anchor" href="#101-выдача-и-согласование" aria-label="Section link">#</a>10.1. Выдача и согласование</h3><ul>
+<li>Поток UEE §7 сохраняется: агент запрашивает Mandate с обоснованием → карточка в
+Conversation → решение выдающего.</li>
+<li>Новое: выдающий определяется политикой Target (§8.4); допустимы <strong>несколько
+согласующих</strong> (N-of-M, порядок согласований, эскалация на Org Admin при таймауте —
+<code>docs/triggers-and-escalations.md</code>).</li>
+<li>Supervisor/Policy Engine предварительно оценивает запрос и обязан предложить более
+ограничительный вариант; самостоятельно полномочия не выдаёт (UEE §7.4).</li>
+</ul>
+<h3 id="102-шаблоны-mandate"><a class="anchor" href="#102-шаблоны-mandate" aria-label="Section link">#</a>10.2. Шаблоны Mandate</h3><ul>
+<li>Сохранённые наборы (Target-тип, Workspace-тип, операции, ограничения, срок) уровня
+команды; применяются как предзаполнение, действующим разрешением не становятся
+(UEE §6.5).</li>
+<li>Шаблон принадлежит команде (owning unit), а не создателю; изменение шаблона —
+аудируемое действие; использование шаблона ссылается на его версию.</li>
+</ul>
+<h3 id="103-делегирование-полномочий"><a class="anchor" href="#103-делегирование-полномочий" aria-label="Section link">#</a>10.3. Делегирование полномочий</h3><ul>
+<li>Делегирование права (role grant) и делегирование Mandate — разные операции:<ul>
+<li><strong>role delegation:</strong> Org Admin может делегировать свои grants в пределах своего
+поддерева со сроком; делегат не может делегировать дальше, если это не разрешено
+явно (цепочка ⊆, глубина ограничена политикой);</li>
+<li><strong>mandate delegation:</strong> <code>allow_delegation</code> в Mandate (UEE §6.2); дочерний Mandate ⊆
+родителя (<code>MandateLimitsViolations</code>), родитель — действителен и принадлежит
+выдающему (<code>checkMandateParent</code>).</li>
+</ul>
+</li>
+<li>Любое делегирование — audit-событие с указанием цепочки; отзыв родителя отзывает
+дочерние.</li>
+</ul>
+<hr>
+<h2 id="11-iam-интеграции-и-жизненный-цикл-сотрудников"><a class="anchor" href="#11-iam-интеграции-и-жизненный-цикл-сотрудников" aria-label="Section link">#</a>11. IAM-интеграции и жизненный цикл сотрудников</h2><h3 id="111-аутентификация"><a class="anchor" href="#111-аутентификация" aria-label="Section link">#</a>11.1. Аутентификация</h3><ul>
+<li>SSO/OIDC через Auth Federation (<code>docs/auth-federation.md</code>): Authorization Code + PKCE,
+сессии, JIT-создание пользователей, клеймы.</li>
+<li>Локальный пароль — break-glass вход для админов при недоступном IdP (§5.6
+<code>auth-federation.md</code>).</li>
+</ul>
+<h3 id="112-авторизация-и-провижининг"><a class="anchor" href="#112-авторизация-и-провижининг" aria-label="Section link">#</a>11.2. Авторизация и провижининг</h3><ul>
+<li>Claim mapping (<code>auth_claim_mapping</code>): клеймы IdP → installation role / Org Unit;
+«эффективная роль = максимум по сработавшим правилам»; ручная смена роли
+федеративного пользователя запрещена (источник истины — каталог).</li>
+<li>Для организационного режима claim mapping расширяется: клеймы → OrgRoleGrant
+(роль на поддерево), членство в командах → членство в Org Unit.</li>
+<li>Маппинги — настройка уровня тенанта, изменение — аудируемое действие.</li>
+</ul>
+<h3 id="113-жизненный-цикл-сотрудника"><a class="anchor" href="#113-жизненный-цикл-сотрудника" aria-label="Section link">#</a>11.3. Жизненный цикл сотрудника</h3><table>
+<thead>
+<tr>
+<th>Событие</th>
+<th>Действия</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Приём (Onboarding)</td>
+<td>JIT/создание Identity → Org Unit и роли по клеймам → обучение/доступы по заявке</td>
+</tr>
+<tr>
+<td>Смена роли/команды</td>
+<td>пересчёт OrgRoleGrant по клеймам; отзыв grants вне новой роли; переиздание действующих Mandate НЕ выполняется — они истекают сами, но могут быть отозваны</td>
+</tr>
+<tr>
+<td>Отпуск/декрет</td>
+<td>приостановка grants (не удаление), отзыв привилегированных lease</td>
+</tr>
+<tr>
+<td>Увольнение (Offboarding)</td>
+<td>см. §11.4</td>
+</tr>
+</tbody></table>
+<h3 id="114-отзыв-доступа"><a class="anchor" href="#114-отзыв-доступа" aria-label="Section link">#</a>11.4. Отзыв доступа</h3><p>Отзыв при увольнении или смене роли — процедура с SLA (настраиваемо; по умолчанию —
+немедленно для активных сессий, ≤ 1 часа для всех механизмов):</p>
+<ol>
+<li>Деактивация Identity в Temporality (<code>active=false</code>; удаление запрещено — на
+пользователей ссылаются Run и аудит; <code>auth-federation.md</code> §6.3).</li>
+<li>Отзыв активных Session и Mandate субъекта (UEE §6.4: «отзыв Mandate должен прекращать
+возможность новых операций и завершать связанные Session»).</li>
+<li>Отозвание role grants и TargetIdentityBinding.</li>
+<li>Отзыв/ротация credential leases (PAM) и сервисных токенов; ротация общих секретов,
+к которым был доступ.</li>
+<li>Audit-события на каждом шаге; отчёт об отзыве — часть Evidence Package.</li>
+</ol>
+<p>Автоматизация: reconcile-задача (по образцу <code>auth-federation.md</code> §6.3) сверяет состояние
+с IdP; расхождения — кандидаты на деактивацию с уведомлением Org Admin.</p>
+<hr>
+<h2 id="12-break-glass"><a class="anchor" href="#12-break-glass" aria-label="Section link">#</a>12. Break-glass</h2><p>Break-glass — временный доступ вне обычной ролевой модели для инцидентов
+(недоступен IdP, сломан контур согласования, критический сбой на Target).</p>
+<table>
+<thead>
+<tr>
+<th>Параметр</th>
+<th>Решение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Кто может активировать</td>
+<td>Org Admin / Tenant Admin; владелец Target — в границах своего Target</td>
+</tr>
+<tr>
+<td>Процедура</td>
+<td>запрос с обязательным обоснованием → подтверждение вторым админом (если онлайн; иначе постфактум-review) → выдача временного grant</td>
+</tr>
+<tr>
+<td>Срок</td>
+<td>≤ 4 часов (настраиваемо per Org Unit); автоистечение обязательно</td>
+</tr>
+<tr>
+<td>Пределы</td>
+<td>грант описывает допустимые действия (stop, revoke, credential use); «полный доступ без ограничений» не выдаётся</td>
+</tr>
+<tr>
+<td>Аудит</td>
+<td>все действия в рамках break-glass помечаются <code>break_glass=true</code> и связаны с заявкой; обязательный post-review в течение 24 часов</td>
+</tr>
+<tr>
+<td>Повторные активации</td>
+<td>квота и алерт при частых активациях (сигнал злоупотребления)</td>
+</tr>
+<tr>
+<td>Отзыв</td>
+<td>немедленный по завершении инцидента или автоистечению; сопутствующие leases/sessions завершаются вместе</td>
+</tr>
+</tbody></table>
+<p>Отдельный механизм — break-glass <strong>вход</strong> локальным паролем при недоступном IdP
+(<code>auth-federation.md</code> §5.6): ограничен ролью admin, пароль задаётся заранее.</p>
+<hr>
+<h2 id="13-управление-секретами-и-pam-детали-интеграции"><a class="anchor" href="#13-управление-секретами-и-pam-детали-интеграции" aria-label="Section link">#</a>13. Управление секретами и PAM (детали интеграции)</h2><ul>
+<li>Базовая модель — <code>docs/secrets-management.md</code>: Secret Reference (<code>secret://…</code>),
+Credential Lease, Provider (Vault / Infisical / облачные SM / builtin), ротация.</li>
+<li>Видимость секретов наследуется по оргдереву; привязка «агент → секрет» — отдельный
+ACL (видимость департаменту ≠ выдача каждому агенту).</li>
+<li>PAM-интеграция расширяет Provider: привилегированные аккаунты, session recording,
+approval-воркфлоу (§8.8). Рекорд сессии PAM — артефакт со ссылкой в Evidence Package
+и собственной retention-политикой.</li>
+<li>Mandate может требовать конкретный secret scope (какие секреты необходимы задаче);
+выдача lease проверяется против Mandate и Effective политики.</li>
+<li>Агент никогда не получает значение секрета в контекст (UEE §9.1); даже скрытие
+секрета от модели не заменяет минимальные привилегии ОС (UEE §9.3).</li>
+</ul>
+<hr>
+<h2 id="14-аудит-и-доказательная-база-сводка"><a class="anchor" href="#14-аудит-и-доказательная-база-сводка" aria-label="Section link">#</a>14. Аудит и доказательная база (сводка)</h2><table>
+<thead>
+<tr>
+<th>Поток</th>
+<th>Хранение</th>
+<th>Политика</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Evidence Timeline (события UEE/Run)</td>
+<td>Event Ledger (<code>observation_events</code>)</td>
+<td>retention по категориям (см. док. retention §8.3 ТЗ); факты неизменяемы</td>
+</tr>
+<tr>
+<td>Access audit (действия, в т.ч. админов)</td>
+<td><code>access_audit_log</code> (append-only)</td>
+<td>вне общих свипов; отдельная политика; экспорт SIEM</td>
+</tr>
+<tr>
+<td>PAM session records</td>
+<td>внешний PAM / артефакты</td>
+<td>по регламенту тенанта</td>
+</tr>
+<tr>
+<td>Break-glass заявки</td>
+<td>audit + Evidence Package</td>
+<td>бессрочно (минимум — регламент тенанта)</td>
+</tr>
+</tbody></table>
+<p>Evidence Package задачи (UEE §12.4) для организационного режима дополняется: цепочкой
+согласований Mandate, использованными ОС-учётками, фактом использования
+привилегированных credentials и действиями администраторов в период Run.</p>
+<hr>
+<h2 id="15-миграция-от-текущей-модели"><a class="anchor" href="#15-миграция-от-текущей-модели" aria-label="Section link">#</a>15. Миграция от текущей модели</h2><h3 id="151-исходное-состояние"><a class="anchor" href="#151-исходное-состояние" aria-label="Section link">#</a>15.1. Исходное состояние</h3><p><code>controlplane</code>: 3 уровня ролей + admin, статические токены с проектным скоупом,
+<code>OrgRoleGrant</code> (частично); <code>ExecutionTarget.OwnerID</code> — единственный владелец;
+Mandate — task-bound с правилом ⊆; <code>workspace.Policy</code> — орг-политики с рестриктивным
+слиянием.</p>
+<h3 id="152-этапы"><a class="anchor" href="#152-этапы" aria-label="Section link">#</a>15.2. Этапы</h3><table>
+<thead>
+<tr>
+<th>Этап</th>
+<th>Содержание</th>
+<th>Обратная совместимость</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0. Фиксация</td>
+<td>документ согласован; feature flag <code>org_mode</code> выключен; поведение не меняется</td>
+<td>полная</td>
+</tr>
+<tr>
+<td>1. Скоупированные grants</td>
+<td>роль × скоуп поверх существующей лестницы; <code>OrgRoleGrant</code> становится основной моделью; API ролей сохраняет старые ответы (роль = grant на installation)</td>
+<td>полная: без grants действует текущая глобальная роль</td>
+</tr>
+<tr>
+<td>2. Владение Target</td>
+<td><code>OwnerID</code> = custodian; <code>OrgUnitID</code> = owning unit; shared Target; передача custodian-ства</td>
+<td>полная: пустой <code>OrgUnitID</code> = персональный Target, текущий self-scope реестра</td>
+</tr>
+<tr>
+<td>3. Политики</td>
+<td>слои Org/Team/Local поверх <code>workspace.Policy</code>; формальное правило §7.3; TeamPolicy-настройки</td>
+<td>без TeamPolicy/LocalPolicy Effective = OrgPolicy (текущее поведение)</td>
+</tr>
+<tr>
+<td>4. Mandate-процессы</td>
+<td>approver-модель, шаблоны, N-of-M, делегирование</td>
+<td>для персональных Target выдача прежняя (владелец)</td>
+</tr>
+<tr>
+<td>5. Интеграции</td>
+<td>IAM claim mapping → OrgRoleGrant, PAM Provider, TargetIdentityBinding, break-glass, тенантная изоляция</td>
+<td>каждая интеграция опциональна; без PAM — builtin Credential Broker</td>
+</tr>
+</tbody></table>
+<h3 id="153-правила-совместимости"><a class="anchor" href="#153-правила-совместимости" aria-label="Section link">#</a>15.3. Правила совместимости</h3><ol>
+<li>Роли <code>reader/writer/operator/admin</code> не переименовываются и не удаляются; новые
+возможности выражаются grants и отношениями владения.</li>
+<li>Пустые <code>OrgUnitID</code>/<code>Status</code>/<code>ParentID</code> сохраняют текущую семантику (легаси-мандаты,
+персональные Target) — уже принятый паттерн в <code>workspace/desktopmandate.go</code>.</li>
+<li>Передача владения — явная операция (не сопоставление <code>OwnerID</code>): ручной UPDATE
+<code>owner_id</code> без audit-события считается ошибкой эксплуатации и выявляется сверкой.</li>
+<li>Анонимный admin при пустом списке токенов (<code>controlplane.NewGate</code>) — dev-режим;
+организационный режим требует настроенного Gate; включение <code>org_mode</code> при пустом
+токен-списке запрещено.</li>
+<li>Данные мигрируют добавочно (новые таблицы/grants), без переписывания событий
+Event Ledger.</li>
+</ol>
+<hr>
+<h2 id="16-ограничения-и-открытые-вопросы"><a class="anchor" href="#16-ограничения-и-открытые-вопросы" aria-label="Section link">#</a>16. Ограничения и открытые вопросы</h2><ol>
+<li><strong>Внутрикластерная изоляция тенантов</strong> — shared schema scoping, не отдельные БД;
+для высоких требований — отдельная инсталляция (§8.9).</li>
+<li><strong>Права ОС</strong> — вне контура: Temporality фиксирует привязки и аудит, но не
+реплицирует sudo/группы/ACL целевых систем (§8.7).</li>
+<li><strong>Session recording PAM</strong> — зависит от внешнего PAM; в builtin-контуре recording
+не предоставляется (только аудит операций).</li>
+<li><strong>N-of-M согласование и шаблоны Mandate</strong> — проектируются на Этапе 4; формат
+хранения шаблонов уточняется в ТЗ этапа.</li>
+<li><strong>Cost-лимиты команд</strong> (командные бюджеты) — пересекаются с <code>workspace.Policy</code>
+бюджетами; детальная модель «бюджет команды vs бюджет Org Unit» — в отдельном
+решении (min-слияние уже покрывает конфликты).</li>
+<li><strong>Многоуровневая аренда</strong> (тенант ⊃ несколько независимых организаций с разными
+compliance-режимами) — вне области; модель предполагает «тенант = организация».</li>
+<li><strong>Хранение и retention</strong> аудита и событий — см. политику retention (ТЗ §8.3);
+факты событий неизменяемы, audit не подпадает под свипы.</li>
+</ol>
+<hr>
+<h2 id="17-критерии-приёмки-дизайн-документа"><a class="anchor" href="#17-критерии-приёмки-дизайн-документа" aria-label="Section link">#</a>17. Критерии приёмки дизайн-документа</h2><ul>
+<li><input disabled="" type="checkbox"> Все 10 вопросов §13.2 имеют явный ответ (§8.0–§8.10).</li>
+<li><input disabled="" type="checkbox"> Модель субъектов, ресурсов, политик и границ доверия определена (§4–§7).</li>
+<li><input disabled="" type="checkbox"> Наследование политики формализовано (§7.2), правило конфликтов — формально (§7.3).</li>
+<li><input disabled="" type="checkbox"> IAM/PAM, делегирование, break-glass, жизненный цикл сотрудников, отзыв доступа
+описаны (§10–§13).</li>
+<li><input disabled="" type="checkbox"> Аудит действий администраторов определён (§8.10, §14).</li>
+<li><input disabled="" type="checkbox"> Тенантная изоляция определена с честными ограничениями (§8.9, §16).</li>
+<li><input disabled="" type="checkbox"> Миграция от текущей модели разбита на этапы с обратной совместимостью (§15).</li>
+<li><input disabled="" type="checkbox"> Запрет ТЗ §13.3 соблюдён: режим не выражается простым расширением трёх ролей
+(§1.2, §6.1).</li>
+<li><input disabled="" type="checkbox"> Открытые вопросы названы явно (§16).</li>
+</ul>
+<p>Согласование этого документа — входное условие для проектирования Этапа 5 UEE.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="unified-execution-enviroment.html"><small>← Назад</small><strong>Unified Execution Environment</strong></a>
+    <a class="pager-next" href="usage-report.html"><small>Далее →</small><strong>Usage aggregates and monthly reports</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

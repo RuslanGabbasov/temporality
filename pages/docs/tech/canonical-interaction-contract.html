@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Canonical Interaction Contract — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/canonical-interaction-contract.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/canonical-interaction-contract.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/canonical-interaction-contract.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Canonical Interaction Contract — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/canonical-interaction-contract.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Canonical Interaction Contract — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/canonical-interaction-contract.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row active" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Canonical Interaction Contract</h1>
+
+<p><strong>Дата:</strong> 2026-12-17 · <strong>Commit-база:</strong> <code>42042b6bb229fe445506f29104f0c2fcb4a57a7f</code>
+<strong>Основание:</strong> <code>docs/web-desktop-parity.md</code> §5 (Этап 2). Контракт фиксирует фактические
+серверные маршруты и модели commit-базы; каждый раздел содержит инварианты, проверяемые
+тестами (<code>cmd/agent-kernel/parity_test.go</code>, существующие тесты пакета).</p>
+<p><strong>Стороны:</strong> Web (<code>debugger/</code>), Desktop (<code>desktop/ui</code> + <code>desktop/crates</code> + <code>desktop/src-tauri</code>),
+Backend (<code>cmd/agent-kernel/</code> + <code>workspace/</code> + <code>observation/</code> + <code>kernel/agent/</code>).
+<strong>Принцип (§1.2):</strong> сервер определяет жизненный цикл и состояние; клиенты — отображение и
+платформенную композицию; ни один клиент не переопределяет смысл серверного состояния.</p>
+<hr>
+<h2 id="1-общие-сущности-51"><a class="anchor" href="#1-общие-сущности-51" aria-label="Section link">#</a>1. Общие сущности (§5.1)</h2><p>Клиенты не создают конкурирующих моделей этих сущностей — они зеркалят серверные JSON-схемы.</p>
+<table>
+<thead>
+<tr>
+<th>Сущность</th>
+<th>Серверная модель</th>
+<th>Идентичность / ключевые поля</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Conversation</code></td>
+<td><code>workspace.Conversation</code> (<code>workspace/conversation.go:19</code>)</td>
+<td><code>id</code>; <code>last_message_sequence</code> — позиция истории; <code>status</code>, <code>owner_id</code>, <code>agent_id</code></td>
+</tr>
+<tr>
+<td><code>ConversationMessage</code></td>
+<td><code>workspace.ConversationMessage</code> (<code>workspace/conversation.go:35</code>)</td>
+<td><code>(conversation_id, sequence)</code> — упорядоченная история; <code>content</code>/<code>attachments</code> — JSON; <code>status</code></td>
+</tr>
+<tr>
+<td><code>Run</code></td>
+<td><code>workspace.Run</code> (<code>workspace/models.go:573</code>)</td>
+<td><code>id</code> (run_id); <code>status</code>; <code>task_id</code>/<code>project_id</code>; <code>answer</code>, <code>turns</code>, <code>error</code>; связь с Conversation — <code>workspace.ConversationTask</code> (<code>workspace/conversation.go:90</code>)</td>
+</tr>
+<tr>
+<td><code>RunEvent</code></td>
+<td><code>observation.Event</code> (<code>observation/event.go</code>)</td>
+<td><code>event_id</code> (устойчивый), <code>source_id</code>; позиция — cursor <code>(occurred_at, received_at, source_id, event_id)</code> (<code>observation/cursor.go:10</code>); <code>context.run</code>/<code>context.operation_id</code></td>
+</tr>
+<tr>
+<td><code>RunInstruction</code></td>
+<td>сигнал <code>kernel.user_note</code> → <code>agent.UserNote</code> (<code>kernel/agent/workflow.go:46, 645</code>)</td>
+<td><code>message_id</code>, <code>text</code>, <code>actor_id</code>; серверная поверхность — <code>POST /v1/agent/runs/{runID}/note</code> и <code>POST /v1/conversations/{id}/tasks/{taskID}/amend</code> (<code>conversationtasks.go:230</code>)</td>
+</tr>
+<tr>
+<td><code>ToolOperation</code></td>
+<td>события <code>tool.*</code>/<code>execution.*</code> + desktop tool-request (<code>cmd/agent-kernel/desktop_execution.go:104 desktopToolRequestView</code>)</td>
+<td><code>operation_id</code>; статусы: <code>authorized | awaiting_human | running | completed | failed | denied | cancelled</code> (<code>desktop_execution.go:57–63</code>)</td>
+</tr>
+<tr>
+<td><code>HITLRequest</code></td>
+<td><code>workspace.HumanRequest</code> (<code>workspace/models.go:108</code>)</td>
+<td><code>id</code> (устойчивый); <code>status</code>: <code>pending | delivered | answered | expired | cancelled | rejected</code> (<code>workspace/models.go:95–100</code>); <code>options</code>, <code>schema</code> (JSON-Schema формы), <code>deadline</code> (<code>expires_at</code>)</td>
+</tr>
+<tr>
+<td><code>Attachment</code></td>
+<td><code>ConversationMessage.Attachments</code> (<code>workspace/conversation.go:44</code>) + загруженные файлы (<code>POST /v1/workspace/storage/projects/{id}/files</code>, <code>storagefiles.go:142</code>; desktop — <code>POST /v1/desktop/artifacts</code>, <code>desktop_artifacts.go:42</code>)</td>
+<td>идентификатор файла/артефакта; состояние local → uploading → accepted (см. §6)</td>
+</tr>
+<tr>
+<td><code>Artifact</code></td>
+<td><code>workspace.Artifact</code> (<code>workspace/artifacts.go:26</code>)</td>
+<td><code>id</code>; <code>status</code>: <code>draft | in_review | approved | rejected</code>; <code>kind</code>: <code>reference | work</code>; <code>version</code> (1-based); <code>content_hash</code></td>
+</tr>
+<tr>
+<td><code>ArtifactVersion</code></td>
+<td><code>workspace.ArtifactVersion</code> (<code>workspace/artifacts.go:706</code>)</td>
+<td><code>(artifact_id, version)</code>; approved-тела неизменяемы по версии</td>
+</tr>
+<tr>
+<td><code>ArtifactAnnotation</code></td>
+<td><code>workspace.ArtifactAnnotation</code> (<code>workspace/artifactlifecycle.go:63</code>)</td>
+<td><code>id</code>; привязка <code>(artifact_id, version)</code> + <code>quote</code>/<code>start_offset</code>/<code>end_offset</code>; <code>kind</code>: <code>comment | change | approve | reject</code>; <code>resolved</code></td>
+</tr>
+<tr>
+<td><code>ExecutionTarget</code></td>
+<td><code>workspace.ExecutionTarget</code> (<code>workspace/executiontarget.go:65</code>)</td>
+<td><code>id</code>, <code>type</code>/<code>adapter</code>, <code>trust_level</code>, <code>enabled</code>/<code>revoked_at</code>; <code>Usable()</code> — зарегистрирована и не отозвана</td>
+</tr>
+<tr>
+<td><code>Intervention</code></td>
+<td><code>workspace.Intervention</code> (<code>workspace/intervention.go:84</code>)</td>
+<td><code>id</code>; <code>status</code>: <code>plan_updated | applied | failed | expired | cancelled</code>; <code>client_request_id</code> — идемпотентность; <code>applied_evidence</code>: <code>confirmed | inferred</code></td>
+</tr>
+</tbody></table>
+<p>Словари событий: <code>observation/event.go</code> (типы <code>run.*</code>, <code>model.*</code>, <code>tool.*</code>, <code>human.*</code>,
+<code>approval.*</code>, <code>delegation.*</code>, <code>plan.*</code>, <code>artifact.*</code>, <code>turn.*</code>, <code>execution.*</code>); терминальные
+для Run — <code>observation.TerminalRunEventTypes</code> (<code>observation/store.go:97</code>).</p>
+<h2 id="2-команды-пользователя-52"><a class="anchor" href="#2-команды-пользователя-52" aria-label="Section link">#</a>2. Команды пользователя (§5.2)</h2><p>Фактические API-маршруты commit-базы. Смысл операций различим и одинаков в двух клиентах.</p>
+<table>
+<thead>
+<tr>
+<th>Команда</th>
+<th>Назначение</th>
+<th>Backend-маршрут(ы)</th>
+<th>Сигнал/эффект</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>send_message</code></td>
+<td>Сообщение в Conversation</td>
+<td><code>POST /v1/conversations/{id}/messages</code> (<code>conversations.go:913</code>); desktop-обёртка <code>POST /v1/desktop/messages</code> (<code>desktop_agents.go:178</code>)</td>
+<td>создаёт <code>ConversationMessage</code>; запуск/инструкция решаются отдельно</td>
+</tr>
+<tr>
+<td><code>start_run</code></td>
+<td>Запуск нового Run</td>
+<td><code>POST /v1/workspace/tasks/{taskID}/runs</code> (<code>main.go:3772</code>); <code>POST /v1/agent/runs</code> (<code>main.go:1036</code>); desktop — через conversation launcher (<code>desktop_conversation.go:177</code>)</td>
+<td><code>run.started</code>; новая строка <code>workspace.Run</code></td>
+</tr>
+<tr>
+<td><code>add_run_instruction</code></td>
+<td>Инструкция активному Run</td>
+<td><code>POST /v1/agent/runs/{runID}/note</code> (<code>main.go:1820</code>, тело <code>agent.UserNote</code>); conversation-вариант <code>POST /v1/conversations/{id}/tasks/{taskID}/amend</code> (<code>conversationtasks.go:230</code>)</td>
+<td>сигнал <code>kernel.user_note</code>: append на ближайшей границе хода; <strong>не создаёт новый Run</strong>; терминальному Run — 409</td>
+</tr>
+<tr>
+<td><code>continue_run</code></td>
+<td>Продолжение прерванного Run</td>
+<td><code>POST /v1/agent/runs/{runID}/nudge</code> (<code>nudge.go:67</code>, тело <code>agent.Nudge</code>); продолжение задачи — <code>POST /v1/conversations/{id}/tasks/{taskID}/amend</code>/<code>POST /v1/workspace/tasks/{taskID}/runs</code> (PriorTail)</td>
+<td>сигнал <code>kernel.nudge</code> существующему workflow (retry зависшего хода); исчезнувший workflow лечится в <code>run.cancelled</code>; <strong>дубликат Run не создаётся</strong></td>
+</tr>
+<tr>
+<td><code>cancel_turn</code></td>
+<td>Отмена текущего хода</td>
+<td><code>POST /v1/conversations/{id}/messages/{messageID}/cancel</code> (<code>conversations.go:894</code>)</td>
+<td>прерывает ход; ответ <code>{cancelled: bool}</code> честен (false — ход уже не в полёте); <strong>не терминален для Run</strong></td>
+</tr>
+<tr>
+<td><code>stop_run</code></td>
+<td>Остановка всего Run</td>
+<td><code>POST /v1/workspace/runs/{runID}/cancel</code> (<code>main.go:4033</code>) → <code>cancel_requested</code>; форс-стоп <code>POST /v1/agent/runs/{runID}/terminate</code> (<code>main.go:1719</code>) → <code>terminated</code>/<code>already_gone</code> + <code>run.cancelled</code>; desktop-операции <code>POST /v1/desktop/operations/{id}/stop</code> (<code>execution_control.go:2319</code>)</td>
+<td>cancel — запрос отмены (workflow завершается сам); terminate — принудительно и терминально</td>
+</tr>
+<tr>
+<td><code>respond_to_hitl</code></td>
+<td>Ответ на HITL-запрос</td>
+<td>Web: <code>POST /v1/agent/runs/{runID}/approval</code> (<code>main.go:1467</code>, тело <code>agent.Approval</code>); Desktop: <code>POST /v1/desktop/hitl/{id}/decision</code> (<code>desktop_hitl.go:148</code>, <code>desktopHitlDecision</code>)</td>
+<td>решения: <code>approve | reject | narrow | request_changes | ask_agent | grant_scoped_permission | revoke_permission | defer</code> (<code>desktop_hitl.go:38</code>); закрытие строки <code>human_request</code> + сигнал workflow (approve/reject)</td>
+</tr>
+<tr>
+<td><code>open_artifact</code></td>
+<td>Открыть артефакт и версию</td>
+<td><code>GET /v1/workspace/artifacts/{artifactID}</code> (<code>main.go:6852</code>), <code>GET …/versions</code> (<code>artifactlifecycle.go:355</code>), <code>GET …/revision</code> (<code>artifactlifecycle.go:370</code>); desktop <code>GET /v1/desktop/artifacts/{id}</code> (<code>desktop_artifacts.go:112</code>)</td>
+<td>чтение; версия фиксируется в запросе</td>
+</tr>
+<tr>
+<td><code>update_artifact</code></td>
+<td>Сохранить изменения</td>
+<td>Web <code>PUT /v1/workspace/artifacts/{artifactID}</code> (<code>main.go:6877</code>), <code>POST …/revision</code> (<code>main.go:7010</code>); Desktop <code>PATCH /v1/desktop/artifacts/{id}</code> (<code>desktop_artifacts.go:147</code>)</td>
+<td><code>SaveArtifactEdit</code> (правка) или новая редакция (<code>SaveArtifactNewVersion</code>); аннотации — <code>POST …/annotations</code> (<code>artifactlifecycle.go:196</code>)</td>
+</tr>
+</tbody></table>
+<p>Опционально-эквивалентные маршруты существуют в обоих клиентах; расхождение имен не является
+дефектом, если смысл операций совпадает (§5.2 ТЗ).</p>
+<h2 id="3-run-lifecycle"><a class="anchor" href="#3-run-lifecycle" aria-label="Section link">#</a>3. Run Lifecycle</h2><p>Состояния Run: <code>started → running → (completed | failed | cancelled)</code>; в workspace-строке
+встречаются <code>started</code>/<code>running</code> как живые (<code>workspace/store.go:783 SettleRunStatus</code>,
+guard <code>status IN (&#39;started&#39;,&#39;running&#39;)</code>), терминалы — <code>completed|failed|cancelled</code>
+(<code>workspace/store.go:797 SettleRunCancelled</code>, терминал не откатывается).</p>
+<p>Инварианты:</p>
+<ul>
+<li><strong>RL-1.</strong> Терминальность Run определяется только <code>observation.TerminalRunEventTypes</code> =
+<code>run.completed | run.failed | run.cancelled</code> (<code>observation/store.go:97</code>). События хода,
+операции, модели и HITL не закрывают Run.
+Тест: <code>parity_test.go::TestContractRunAndOperationStatusVocabulary</code>, <code>TestParityCancelTurnIsNotRunStop</code>.</li>
+<li><strong>RL-2.</strong> Словарь статусов един для всех клиентов: <code>running|completed|failed|cancelled</code>.
+Temporal-состояния сводятся к нему <code>workflowStatusName</code> (<code>main.go:9236</code>), desktop-фолд —
+<code>desktopRunStatuses</code> (<code>desktop_agentruns.go:280</code>).
+Тест: <code>TestContractRunAndOperationStatusVocabulary</code>.</li>
+<li><strong>RL-3.</strong> <code>continue_run</code>/<code>add_run_instruction</code> никогда не создают новый Run: nudge —
+сигнал существующему workflow (<code>nudge.go:103–125</code>), note — сигнал <code>kernel.user_note</code>.
+Новый Run — только <code>start_run</code>.
+Тест: <code>TestParityNudgeContinuesWithoutNewRun</code>.</li>
+<li><strong>RL-4.</strong> Продолжение исчезнувшего workflow идемпотентно: детерминированный
+<code>event_id = run-nudge/{runID}/gone</code>, один терминальный <code>run.cancelled</code>, статус settle-ится
+один раз, повтор — тот же структурированный ответ <code>already_gone</code>.
+Тест: <code>TestParityContinueHealIsIdempotent</code> (<code>nudge_test.go::TestNudgeHealIsIdempotent</code>).</li>
+<li><strong>RL-5.</strong> <code>cancel_turn</code> ≠ <code>stop_run</code>: cancel не пишет терминальных <code>run.*</code>; stop пишет
+<code>run.cancelled</code> (terminate) либо приводит к нему через workflow (cancel).
+Тест: <code>TestParityCancelTurnIsNotRunStop</code>; ответы <code>cancel_requested</code> vs <code>terminated</code> —
+<code>temporalrpc_test.go</code>.</li>
+<li><strong>RL-6.</strong> Остановленный Run не влияет на соседние Run (изоляция по <code>run_id</code>).
+Тест: <code>TestParityCancelTurnIsNotRunStop</code> (run-2 жив после stop run-1).</li>
+</ul>
+<h2 id="4-conversation-interaction"><a class="anchor" href="#4-conversation-interaction" aria-label="Section link">#</a>4. Conversation Interaction</h2><p>Инварианты:</p>
+<ul>
+<li><strong>CI-1.</strong> История — упорядоченный поток <code>ConversationMessage</code> с монотонным <code>sequence</code>;
+догон — <code>GET /v1/conversations/{id}/messages?after_sequence=</code> (<code>conversations.go:766</code>).</li>
+<li><strong>CI-2.</strong> Три операции различимы на уровне API: сообщение (<code>send_message</code>), инструкция
+активному Run (<code>add_run_instruction</code>), запуск (<code>start_run</code>). Отправка сообщения в диалог
+с активным Run не означает его продолжение (критическое требование §4.1).</li>
+<li><strong>CI-3.</strong> Связь «сообщение → задача/Run» серверная: <code>ConversationTask</code>
+(<code>workspace/conversation.go:90</code>, <code>POST /v1/conversations/{id}/tasks</code>, <code>conversations.go:818</code>).</li>
+<li><strong>CI-4.</strong> Продолжение/амендмент выполняется на СУЩЕСТВУЮЩЕЙ задаче: «a follow-up run on
+the SAME task … never a new task and never a hijack of an unrelated one»
+(<code>conversationtasks.go:227–230</code>).</li>
+<li><strong>CI-5.</strong> Отмена хода честна: <code>{cancelled: false}</code>, если ход уже не в полёте
+(<code>workspaceApi.ts:1750</code>, <code>conversations.go:894</code>).</li>
+</ul>
+<h2 id="5-event-recovery"><a class="anchor" href="#5-event-recovery" aria-label="Section link">#</a>5. Event Recovery</h2><p>Модель: <code>observation.Event</code> + cursor <code>(occurred_at, received_at, source_id, event_id)</code>
+(<code>observation/cursor.go:17–48</code>). Транспорты: Web — SSE (<code>/v1/workspace/runs/{id}/stream</code>,
+<code>tail=1</code>), Desktop — WS <code>/v1/desktop/events</code> (<code>hello/subscribe/ack/resume/ping</code>).</p>
+<p>Инварианты:</p>
+<ul>
+<li><strong>ER-1.</strong> У события устойчивый <code>event_id</code>; повторная доставка того же события в журнал —
+идемпотентный no-op (дедуп по <code>(source_id, event_id)</code>: <code>observation/postgres/store.go:200</code>,
+<code>observation/memory/store.go:77</code>); другое содержимое под тем же ключом — типизированный
+<code>observation.ErrConflict</code>, не перезапись.
+Тест: <code>TestParityJournalRedeliveryIsDeduplicated</code>.</li>
+<li><strong>ER-2.</strong> Чтение строго после курсора: <code>AfterCursor</code> детерминированно разрешает tie
+по <code>(source_id, event_id)</code>; догон по цепочке <code>next_cursor</code> не теряет и не дублирует
+события.
+Тест: <code>TestParityEventRecoveryAfterCursorIsLossless</code>.</li>
+<li><strong>ER-3.</strong> Resume после известной позиции доставляет пропущенные события ровно один раз за
+resume, по порядку; повторный resume детерминирован и неизменяем (дубли безопасны —
+клиент дедуплицирует по <code>event_id</code>).
+Тест: <code>TestParityWSResumeDeliversMissedEventsExactlyOnce</code>,
+<code>desktop_events_test.go::TestDesktopEventsResumeFromCursor</code>.</li>
+<li><strong>ER-4.</strong> Retention-разрыв (курсор раньше живого начала журнала) или невалидный курсор —
+<code>gap</code>-пачка с новым курсором; клиент обязан перезапросить снимок состояния
+(<code>desktop_events.go:375–409</code>, <code>GET /v1/desktop/state</code>). Никаких «догадок» о потерянном.
+Тест: <code>desktop_events_test.go::TestDesktopEventsGap*</code>.</li>
+<li><strong>ER-5.</strong> События разных Run не смешиваются: фильтрация по <code>context.run</code>, изоляция
+token-потоков по <code>run_id</code> (<code>desktop_events.go:702–768</code>).</li>
+<li><strong>ER-6.</strong> Доставка дедуплицируется на WS-уровне между журналом и шиной по <code>event_id</code>
+(<code>desktopSeenSet</code>, <code>desktop_events.go:1009</code>); журнал — истина для журнальных событий.
+Тест: <code>desktop_events_test.go::TestDesktopEventsDedupByID</code>.</li>
+<li><strong>ER-7.</strong> Клиентский дедуп по <code>event_id</code> обязателен (повторная доставка не должна
+повторять UI-эффекты) — реализуется в shared-ядре (паритетный раунд).</li>
+</ul>
+<h2 id="6-hitl"><a class="anchor" href="#6-hitl" aria-label="Section link">#</a>6. HITL</h2><p>Инварианты:</p>
+<ul>
+<li><strong>HL-1.</strong> У запроса устойчивый ID (<code>HumanRequest.ID</code>); источник истины — строка
+<code>human_request</code> на сервере.</li>
+<li><strong>HL-2.</strong> Повторная отправка решения безопасна: закрытый запрос принимает только
+типизированный отказ 409 (<code>{&quot;error&quot;: &quot;the request is already …&quot;}</code>), эффекты (approval-сигнал,
+<code>hitl.verdict.recorded</code>, аудит) применяются ровно один раз.
+Тест: <code>TestParityHitlResubmitIsSafe</code>, <code>desktop_hitl_test.go::TestDesktopHitlDecisionRepeatIsConflict</code>.</li>
+<li><strong>HL-3.</strong> Устаревший запрос (answered/expired/cancelled/rejected) не принимает ни одного
+решения, включая <code>defer</code>; состояние не перетирается.
+Тест: <code>TestParityHitlStaleDecisionIsTypedException</code>.</li>
+<li><strong>HL-4.</strong> Гонка закрытия (строка закрылась между проверкой и записью) возвращает 409 и не
+применяет проигравшее решение (guard <code>transitioned</code> в <code>workspace.AnswerHumanRequest</code>,
+<code>desktop_hitl.go:276–280</code>).
+Тест: <code>TestParityHitlCloseRaceRefusesSecondSubmit</code>.</li>
+<li><strong>HL-5.</strong> <code>defer</code> ничего не разрешает: строка остаётся открытой, вердикт не журналируется,
+ответ несёт <code>deadline</code> (<code>desktop_hitl.go:200–223</code>).
+Тест: <code>desktop_hitl_test.go::TestDesktopHitlDecisionDeferDoesNotResolve</code>.</li>
+<li><strong>HL-6.</strong> Сбой доставки решения в workflow не закрывает запрос (409, запрос открыт — повтор
+безопасен) (<code>desktop_hitl.go:231–239</code>).
+Тест: <code>desktop_hitl_test.go::TestDesktopHitlDecisionHookFailureKeepsRequestOpen</code>.</li>
+<li><strong>HL-7.</strong> Статусы запроса едины: <code>pending|delivered</code> — открыт, остальное — закрыт;
+маппинг в UI-состояния (<code>desktopHitlState</code>, <code>desktop_hitl.go:382</code>) тотален.
+Тест: <code>TestContractRunAndOperationStatusVocabulary</code>.</li>
+<li><strong>HL-8.</strong> Решения о полномочиях (<code>grant_scoped_permission|revoke_permission|narrow</code>)
+управляют Mandate и требуют <code>PermManageMandate</code>; остальные — <code>PermSendInstruction</code>
+(<code>desktopHitlDecisionPermission</code>, <code>desktop_hitl.go:167</code>).
+Тест: <code>TestContractRunAndOperationStatusVocabulary</code>.</li>
+<li><strong>HL-9.</strong> История решений персистентна: <code>response</code>, <code>answered_by</code>, <code>answered_at</code>,
+вердикт-событие и аудит (<code>workspace.AuditHumanAnswered</code>).</li>
+</ul>
+<h2 id="7-attachment-lifecycle"><a class="anchor" href="#7-attachment-lifecycle" aria-label="Section link">#</a>7. Attachment Lifecycle</h2><p>Состояния: <strong>local → uploading → accepted (сервер подтвердил) → удалено/привязано к сообщению</strong>.</p>
+<p>Инварианты:</p>
+<ul>
+<li><strong>AL-1.</strong> Вложение не считается отправленным до серверного подтверждения; привязка —
+<code>ConversationMessage.Attachments</code> (<code>workspace/conversation.go:44</code>) или <code>attachment_ids</code>
+(<code>SendMessageCommand</code>, <code>desktop/crates/protocol/src/api.rs:143</code>).</li>
+<li><strong>AL-2.</strong> Ошибка загрузки локальна для конкретного файла (частичный успех не отменяет
+остальные): Web <code>Promise.allSettled</code> (<code>Workspace.tsx:1157</code>).</li>
+<li><strong>AL-3.</strong> Множественный выбор — общий сценарий (Web реализован; Desktop — Gap Backlog P1,
+строка A-02).</li>
+<li><strong>AL-4.</strong> Метаданные вложения (имя, тип, размер) переживают перенос между клиентами —
+серверное хранение, не локальный кэш.</li>
+<li><strong>AL-5.</strong> Ограничения (размер/тип/количество) должны быть едиными — на commit-базе явно не
+зафиксированы; фиксируются этим контрактом как открытый пункт (Gap Backlog P1, A-07).</li>
+</ul>
+<h2 id="8-artifact-lifecycle"><a class="anchor" href="#8-artifact-lifecycle" aria-label="Section link">#</a>8. Artifact Lifecycle</h2><p>Состояния версии: <code>draft → in_review → approved | rejected</code> (+ <code>deprecated</code>,
+<code>return-to-draft</code>); approved-тела неизменяемы на версию.</p>
+<p>Инварианты:</p>
+<ul>
+<li><strong>AR-1.</strong> Идентичность артефакта и версии серверная: ссылка между клиентами ведёт на один
+<code>artifact_id</code> и одну версию (<code>workspace/artifacts.go:706</code>).</li>
+<li><strong>AR-2.</strong> Сохранение создаёт либо правку редакции (<code>SaveArtifactEdit</code>/<code>POST …/revision</code>), либо
+новую версию (<code>SaveArtifactNewVersion</code>); последовательность версий едина
+(<code>GET …/versions</code>, <code>artifactlifecycle.go:355</code>).</li>
+<li><strong>AR-3.</strong> Аннотации привязаны к версии и фрагменту (<code>quote</code>/offsets, лимит 8192 байт,
+<code>workspace/artifactlifecycle.go:89</code>); создание/удаление/resolve — серверные маршруты
+(<code>artifactlifecycle.go:196/216</code>, <code>desktop_teamos.go:2700</code>).</li>
+<li><strong>AR-4.</strong> Документ, созданный/отредактированный в одном клиенте, открывается и продолжает
+редактироваться в другом без потери содержимого, структуры, версий и аннотаций
+(acceptance T-08).</li>
+<li><strong>AR-5.</strong> Удаление артефакта защищено ссылками (guard <code>ArtifactReferencedBy</code>).</li>
+</ul>
+<h2 id="9-error-model"><a class="anchor" href="#9-error-model" aria-label="Section link">#</a>9. Error Model</h2><p>Формы отказов сервера (commit-база):</p>
+<table>
+<thead>
+<tr>
+<th>Форма</th>
+<th>Когда</th>
+<th>Пример</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>{&quot;error&quot;: &quot;&lt;message&gt;&quot;}</code> + статус</td>
+<td>общие отказы (<code>writeError</code>, <code>main.go:9385</code>)</td>
+<td>409 <code>the request is already decided</code> (HL-2)</td>
+</tr>
+<tr>
+<td><code>{&quot;run_id&quot;: …, &quot;error&quot;: …}</code> 409</td>
+<td>nudge не дошёл до workflow, run жив (<code>nudge.go:111</code>)</td>
+<td>«the nudge could not reach the run&#39;s workflow…»</td>
+</tr>
+<tr>
+<td><code>{&quot;run_id&quot;: …, &quot;status&quot;: &quot;already_gone&quot;}</code> 200</td>
+<td>heal исчезнувшего workflow (<code>nudge.go:147</code>, <code>main.go:1791</code>)</td>
+<td>идемпотентный исход</td>
+</tr>
+<tr>
+<td><code>{&quot;cancelled&quot;: false}</code> 200</td>
+<td>cancel_turn, ход уже не в полёте (<code>conversations.go:909</code>)</td>
+<td>честный отказ, не ошибка</td>
+</tr>
+<tr>
+<td>503 <code>temporal rpc timeout: …</code></td>
+<td>дедлайн RPC (<code>temporalRPC</code>, R1)</td>
+<td>не путать с 409</td>
+</tr>
+</tbody></table>
+<p>Инварианты:</p>
+<ul>
+<li><strong>EM-1.</strong> Клиент не получает сырых transport/RPC-текстов: стабильные человекочитаемые
+сообщения (<code>nudge.go:108–114</code>; тест <code>nudge_test.go::TestNudgeSignalFailureIsStructured</code>).</li>
+<li><strong>EM-2.</strong> Устаревшие/повторные команды безопасны и отвечают типизированно (409/404/422),
+не изменяя состояние.</li>
+<li><strong>EM-3.</strong> Ошибка формы (422, напр. <code>narrow</code> без полей) не закрывает запрос и не меняет
+состояние (<code>desktop_hitl.go:254–259</code>; тест <code>desktop_hitl_test.go::TestDesktopHitlDecisionValidationAndAccess</code>).</li>
+<li><strong>EM-4.</strong> Ошибки аутентификации/прав: 401 (нет пользователя), 403 (чужой запрос/недостаточно
+прав) — <code>allowPermission</code>, <code>desktopHitlAddressedTo</code> (<code>desktop_hitl.go:185–188</code>).</li>
+</ul>
+<h2 id="10-connection-state"><a class="anchor" href="#10-connection-state" aria-label="Section link">#</a>10. Connection State</h2><p>Состояния соединения клиента (уровень 1 — семантика, уровень 2 — транспорт):</p>
+<ul>
+<li><strong>CS-1.</strong> Состояние соединения отделено от состояния Run: потеря соединения не останавливает
+Run (§5.3). Web показывает <code>connected | reconnecting | disconnected</code>
+(<code>journalStream.ts:13–15</code>); Desktop — reconnect backoff + <code>resync</code>
+(<code>desktop/crates/core/src/connection.rs</code>).</li>
+<li><strong>CS-2.</strong> Переустановка соединения не запускает Run повторно: восстановление — только чтение
+(resume/tail/snapshot) (RL-3, ER-3).</li>
+<li><strong>CS-3.</strong> Протокол версионируется: <code>hello {protocol_version}</code> → <code>hello_ack</code>/<code>version_mismatch</code>
+(<code>desktop_events.go:295–317</code>); несовместимость — явное закрытие, не деградация.</li>
+<li><strong>CS-4.</strong> Keepalive обязателен для долгоживущих соединений (WS-ping,
+<code>desktop_events.go:231–241</code>); простоявший клиент не теряет подписку незаметно (S-10).</li>
+<li><strong>CS-5.</strong> <code>ack</code> двигает позицию чтения только вперёд (<code>desktop_events.go:338–348</code>) —
+подтверждение не может откатить догон.</li>
+</ul>
+<h2 id="11-разделение-состояний-53-и-сервер-источник-истины-54"><a class="anchor" href="#11-разделение-состояний-53-и-сервер-источник-истины-54" aria-label="Section link">#</a>11. Разделение состояний (§5.3) и «сервер — источник истины» (§5.4)</h2><p>Не смешиваются (каждый — отдельный жизненный цикл): Conversation, Run, ход ответа,
+Tool Operation, соединение клиента, загрузка вложения, HITL-запрос.</p>
+<p>Запрещено клиентам (<strong>INV</strong>):</p>
+<ul>
+<li><strong>INV-1.</strong> самостоятельно переводить Run в завершённое состояние — терминал даёт только
+серверное событие (RL-1);</li>
+<li><strong>INV-2.</strong> считать операцию отменённой после отправки команды — только по серверному
+ответу/событию (<code>cancel_requested</code> ≠ <code>cancelled</code>);</li>
+<li><strong>INV-3.</strong> считать HITL подтверждённым до серверного ответа (HL-2; оптимистичный UI обязан
+откатываться по 409);</li>
+<li><strong>INV-4.</strong> восстанавливать активность по локальному кэшу без сверки с сервером (CS-2,
+ER-4: gap → снимок состояния);</li>
+<li><strong>INV-5.</strong> трактовать отсутствие события как доказательство отсутствия операции —
+единственный источник — журнал/снимок сервера.</li>
+</ul>
+<h2 id="12-сводная-таблица-инвариант-тест"><a class="anchor" href="#12-сводная-таблица-инвариант-тест" aria-label="Section link">#</a>12. Сводная таблица «инвариант → тест»</h2><table>
+<thead>
+<tr>
+<th>Инвариант</th>
+<th>Тест</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>RL-1, RL-2, HL-7, HL-8</td>
+<td><code>parity_test.go::TestContractRunAndOperationStatusVocabulary</code></td>
+</tr>
+<tr>
+<td>RL-3</td>
+<td><code>parity_test.go::TestParityNudgeContinuesWithoutNewRun</code></td>
+</tr>
+<tr>
+<td>RL-4</td>
+<td><code>parity_test.go::TestParityContinueHealIsIdempotent</code>, <code>nudge_test.go::TestNudgeHealIsIdempotent</code></td>
+</tr>
+<tr>
+<td>RL-5, RL-6</td>
+<td><code>parity_test.go::TestParityCancelTurnIsNotRunStop</code>, <code>temporalrpc_test.go</code></td>
+</tr>
+<tr>
+<td>HL-2</td>
+<td><code>parity_test.go::TestParityHitlResubmitIsSafe</code></td>
+</tr>
+<tr>
+<td>HL-3</td>
+<td><code>parity_test.go::TestParityHitlStaleDecisionIsTypedException</code></td>
+</tr>
+<tr>
+<td>HL-4</td>
+<td><code>parity_test.go::TestParityHitlCloseRaceRefusesSecondSubmit</code></td>
+</tr>
+<tr>
+<td>HL-5, HL-6, EM-3</td>
+<td><code>desktop_hitl_test.go</code> (defer / hook failure / validation)</td>
+</tr>
+<tr>
+<td>ER-1</td>
+<td><code>parity_test.go::TestParityJournalRedeliveryIsDeduplicated</code></td>
+</tr>
+<tr>
+<td>ER-2</td>
+<td><code>parity_test.go::TestParityEventRecoveryAfterCursorIsLossless</code></td>
+</tr>
+<tr>
+<td>ER-3, CS-5</td>
+<td><code>parity_test.go::TestParityWSResumeDeliversMissedEventsExactlyOnce</code></td>
+</tr>
+<tr>
+<td>ER-4</td>
+<td><code>desktop_events_test.go::TestDesktopEventsGap*</code></td>
+</tr>
+<tr>
+<td>ER-6</td>
+<td><code>desktop_events_test.go::TestDesktopEventsDedupByID</code></td>
+</tr>
+<tr>
+<td>EM-1</td>
+<td><code>nudge_test.go::TestNudgeSignalFailureIsStructured</code></td>
+</tr>
+</tbody></table>
+<p>Прогон контурных тестов: <code>go test ./cmd/agent-kernel/ -run &#39;TestParity|TestContract&#39; -skip TestRetriedBackgroundActivityAttachesWithoutRerunning</code>.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="builtin-skills.html"><small>← Назад</small><strong>Предустановленные скилы: офисный пакет (builtin skills)</strong></a>
+    <a class="pager-next" href="channels.html"><small>Далее →</small><strong>Каналы коммуникации: единая абстракция (Channel Drivers)</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

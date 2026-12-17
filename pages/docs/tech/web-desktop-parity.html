@@ -1,0 +1,1666 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Web/Desktop Parity Audit & Acceptance Matrix — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/web-desktop-parity.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/web-desktop-parity.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/web-desktop-parity.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Web/Desktop Parity Audit & Acceptance Matrix — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/web-desktop-parity.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Web/Desktop Parity Audit & Acceptance Matrix — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/web-desktop-parity.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row active" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Web/Desktop Parity Audit & Acceptance Matrix</h1>
+
+<p><strong>Статус:</strong> техническое задание<br><strong>Область:</strong> Web Client, Desktop Client, Backend API, Shared UI/Core<br><strong>Цель:</strong> определить и устранить функциональные и поведенческие расхождения между Web и Desktop, сохранив преимущества каждой платформы.</p>
+<hr>
+<h2 id="1-цель-и-принципы"><a class="anchor" href="#1-цель-и-принципы" aria-label="Section link">#</a>1. Цель и принципы</h2><p>Temporality развивается как единая рабочая среда для взаимодействия с агентами. Пользователь должен иметь возможность начать работу в Web, продолжить её в Desktop и вернуться обратно без потери контекста, состояния или доступных действий.</p>
+<p>При этом Web и Desktop не обязаны иметь идентичную структуру экранов.</p>
+<h3 id="11-три-уровня-паритета"><a class="anchor" href="#11-три-уровня-паритета" aria-label="Section link">#</a>1.1. Три уровня паритета</h3><p><strong>Уровень 1. Semantic Parity — обязательный</strong></p>
+<p>Одинаковая бизнес-семантика и поведение в обоих клиентах:</p>
+<ul>
+<li>создание и управление Run;</li>
+<li>жизненный цикл выполнения;</li>
+<li>отправка сообщений и инструкций;</li>
+<li>потоковое отображение ответа;</li>
+<li>отображение событий и статусов;</li>
+<li>HITL и подтверждение действий;</li>
+<li>отмена и остановка;</li>
+<li>восстановление после обрыва связи и перезапуска;</li>
+<li>работа с вложениями;</li>
+<li>просмотр и редактирование артефактов;</li>
+<li>история и контекст работы.</li>
+</ul>
+<p><strong>Уровень 2. Platform-specific Composition — допустимые различия</strong></p>
+<p>Разные интерфейсные решения для одинаковых сценариев:</p>
+<ul>
+<li>Web: браузерная навигация, вкладки, адаптация под браузерный viewport.</li>
+<li>Desktop: нативная навигация, панели, системные уведомления, локальные ресурсы.</li>
+<li>Различия в способе открытия артефактов, расположении контекстных панелей и организации рабочего пространства.</li>
+</ul>
+<p><strong>Уровень 3. Platform-specific Capabilities — осознанные преимущества платформ</strong></p>
+<p>Функции, которые не требуется дублировать:</p>
+<ul>
+<li>Desktop: Local Runtime, PTY, Docker, локальные процессы, Execution Targets, Control Room, Target Monitor, системные разрешения.</li>
+<li>Web: браузерные сценарии, не требующие доступа к локальной машине, и возможности, специфичные для браузерного окружения.</li>
+</ul>
+<p>Отсутствие функции в другой платформе не считается дефектом, если она явно обозначена как платформенная возможность и не нарушает общий пользовательский сценарий.</p>
+<h3 id="12-главный-архитектурный-принцип"><a class="anchor" href="#12-главный-архитектурный-принцип" aria-label="Section link">#</a>1.2. Главный архитектурный принцип</h3><p>Выравнивать нужно не экраны, а контракты:</p>
+<ol>
+<li>Backend определяет единый жизненный цикл и состояние сущностей.</li>
+<li>Shared Core определяет общую семантику событий и пользовательских операций.</li>
+<li>Клиенты отвечают за отображение и платформенную композицию.</li>
+<li>Платформенные адаптеры реализуют специфичные возможности.</li>
+<li>Никакой клиент не должен самостоятельно переопределять смысл серверного состояния.</li>
+</ol>
+<hr>
+<h2 id="2-результат-аудита"><a class="anchor" href="#2-результат-аудита" aria-label="Section link">#</a>2. Результат аудита</h2><p>Работа должна завершиться следующими результатами:</p>
+<ol>
+<li>Web/Desktop Parity Matrix — таблица всех пользовательских сценариев, состояния реализации и выявленных расхождений.</li>
+<li>Canonical Interaction Contract — единый контракт взаимодействия с Run, Conversation, HITL, Artifact и другими общими сущностями.</li>
+<li>Gap Backlog — перечень конкретных дефектов и недостающих функций с приоритетами.</li>
+<li>Acceptance Test Suite — набор сценариев, проверяющих одинаковое поведение в двух клиентах.</li>
+<li>Актуализированная документация по архитектуре клиентов и их возможностям.</li>
+</ol>
+<p>Не считать аудит завершённым только на основании наличия одинаковых кнопок или компонентов.</p>
+<hr>
+<h2 id="3-текущая-исходная-оценка"><a class="anchor" href="#3-текущая-исходная-оценка" aria-label="Section link">#</a>3. Текущая исходная оценка</h2><p>Ниже зафиксировано состояние по результатам предыдущего анализа исходного кода. Это исходная гипотеза для дальнейшей проверки, а не результат полного регрессионного тестирования.</p>
+<table>
+<thead>
+<tr>
+<th>Область</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Предварительный вывод</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Базовый диалог</td>
+<td>Зрелая реализация</td>
+<td>Зрелая реализация</td>
+<td>Близко к паритету</td>
+</tr>
+<tr>
+<td>Отображение токенов</td>
+<td>SSE</td>
+<td>WebSocket через Rust Core</td>
+<td>Разные механизмы, требуется проверить восстановление</td>
+</tr>
+<tr>
+<td>История событий</td>
+<td>Cursor/tail recovery</td>
+<td>WS resume + reload истории</td>
+<td>Семантику восстановления необходимо выровнять</td>
+</tr>
+<tr>
+<td>Параллельные Run</td>
+<td>Поддерживаются</td>
+<td>Независимые task streams</td>
+<td>Проверить все сценарии переключения</td>
+</tr>
+<tr>
+<td>HITL</td>
+<td>Формы и подтверждения</td>
+<td>Формы, карточки, контекстная панель</td>
+<td>Близко к паритету</td>
+</tr>
+<tr>
+<td>Продолжение прерванного Run</td>
+<td>Более развито</td>
+<td>Ограниченная реализация</td>
+<td>Существенный разрыв</td>
+</tr>
+<tr>
+<td>Инструкция активному Run</td>
+<td>Есть отдельная семантика</td>
+<td>Нет полного эквивалента</td>
+<td>Существенный разрыв</td>
+</tr>
+<tr>
+<td>Планирование и делегирование</td>
+<td>Более богатое представление</td>
+<td>Базовые блоки и контекстная панель</td>
+<td>Функциональный разрыв</td>
+</tr>
+<tr>
+<td>Вложения</td>
+<td>Более развитое управление</td>
+<td>Более простой сценарий</td>
+<td>Требуется расширение Desktop</td>
+</tr>
+<tr>
+<td>Артефакты</td>
+<td>Более тесная интеграция в диалог</td>
+<td>Отдельное рабочее пространство</td>
+<td>Разная композиция, не обязательно дефект</td>
+</tr>
+<tr>
+<td>Редактирование артефактов</td>
+<td>MDX, block diff</td>
+<td>Markdown, Outline, версии, сравнение, аннотации</td>
+<td>Требуется проверка сложных сценариев</td>
+</tr>
+<tr>
+<td>Execution Control</td>
+<td>Activity, Run Trace</td>
+<td>Control Room, Target Monitor, Live Execution</td>
+<td>Desktop имеет дополнительные возможности</td>
+</tr>
+<tr>
+<td>Локальное исполнение</td>
+<td>Ограничено браузерной средой</td>
+<td>Local Runtime, PTY, Docker</td>
+<td>Осознанное преимущество Desktop</td>
+</tr>
+<tr>
+<td>Уведомления</td>
+<td>Браузерные</td>
+<td>Нативные системные</td>
+<td>Платформенное различие</td>
+</tr>
+<tr>
+<td>Восстановление после перезапуска</td>
+<td>Проверить</td>
+<td>Проверить</td>
+<td>Нет подтверждённого паритета</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="4-webdesktop-parity-matrix"><a class="anchor" href="#4-webdesktop-parity-matrix" aria-label="Section link">#</a>4. Web/Desktop Parity Matrix</h2><p>При реализации использовать следующие обозначения:</p>
+<ul>
+<li><strong>P</strong> — реализовано, требуется регрессионная проверка.</li>
+<li><strong>PP</strong> — реализовано частично.</li>
+<li><strong>GAP</strong> — функциональный пробел.</li>
+<li><strong>PLATFORM</strong> — осознанное платформенное различие.</li>
+<li><strong>VERIFY</strong> — состояние требует проверки в работающем приложении.</li>
+</ul>
+<h3 id="41-conversation-и-управление-диалогом"><a class="anchor" href="#41-conversation-и-управление-диалогом" aria-label="Section link">#</a>4.1. Conversation и управление диалогом</h3><table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Требуемый результат</th>
+<th>Приоритет</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>C-01</td>
+<td>Создание нового диалога</td>
+<td>P</td>
+<td>P</td>
+<td>Одинаковый результат и создание серверной сущности</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>C-02</td>
+<td>Открытие существующего диалога</td>
+<td>P</td>
+<td>P</td>
+<td>Одинаковая история и состояние</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>C-03</td>
+<td>Отправка сообщения</td>
+<td>P</td>
+<td>P</td>
+<td>Единый контракт отправки и подтверждения</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>C-04</td>
+<td>Отправка сообщения во время активного Run</td>
+<td>P</td>
+<td>PP</td>
+<td>Явно различать новое сообщение и инструкцию текущему Run</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>C-05</td>
+<td>Создание независимого параллельного Run</td>
+<td>P</td>
+<td>P</td>
+<td>Run не должны смешивать сообщения, события и потоки</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>C-06</td>
+<td>Переключение между диалогами с активными Run</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Не терять активные потоки и состояние</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>C-07</td>
+<td>Сохранение черновика</td>
+<td>VERIFY</td>
+<td>P</td>
+<td>Черновик не теряется при переключении диалога</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>C-08</td>
+<td>Упоминание агентов и ресурсов</td>
+<td>P</td>
+<td>P</td>
+<td>Одинаковая семантика разрешения упоминаний</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>C-09</td>
+<td>Отображение ссылок на артефакты</td>
+<td>P</td>
+<td>P</td>
+<td>Ссылка ведёт к одному и тому же артефакту и версии</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>C-10</td>
+<td>Удаление/архивация диалога</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Одинаковые правила жизненного цикла</td>
+<td>P2</td>
+</tr>
+</tbody></table>
+<p><strong>Критические требования:</strong></p>
+<ul>
+<li>Отправка сообщения в активный диалог не должна автоматически означать продолжение текущего Run.</li>
+<li>Должны существовать разные операции: сообщение в Conversation, инструкция активному Run, запуск нового Run.</li>
+<li>Пользователь должен понимать, к какому Run адресована инструкция.</li>
+<li>При параллельных Run UI должен сохранять однозначную связь между сообщением, Run и результатами.</li>
+</ul>
+<h3 id="42-run-lifecycle"><a class="anchor" href="#42-run-lifecycle" aria-label="Section link">#</a>4.2. Run Lifecycle</h3><p>Это наиболее важная область для обеспечения реального паритета.</p>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Требуемый результат</th>
+<th>Приоритет</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>R-01</td>
+<td>Запуск Run</td>
+<td>P</td>
+<td>P</td>
+<td>Единая модель запуска и подтверждения</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-02</td>
+<td>Отображение статуса Run</td>
+<td>P</td>
+<td>P</td>
+<td>Единый набор статусов и переходов</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-03</td>
+<td>Отображение прогресса</td>
+<td>P</td>
+<td>P</td>
+<td>Прогресс привязан к конкретному Run</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>R-04</td>
+<td>Продолжение прерванного Run</td>
+<td>P</td>
+<td>GAP/PP</td>
+<td>Desktop должен поддерживать эквивалентный сценарий</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-05</td>
+<td>Отправка addendum активному Run</td>
+<td>P</td>
+<td>GAP/PP</td>
+<td>Отдельная операция добавления инструкции</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-06</td>
+<td>Отмена текущего хода ответа</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Не должна случайно останавливать весь Run</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-07</td>
+<td>Остановка Run</td>
+<td>P</td>
+<td>P</td>
+<td>Единая серверная семантика остановки</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-08</td>
+<td>Отображение завершённого Run</td>
+<td>P</td>
+<td>P</td>
+<td>Единый итоговый статус и результаты</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-09</td>
+<td>Отображение ошибки Run</td>
+<td>P</td>
+<td>P</td>
+<td>Причина ошибки, доступные действия и контекст</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>R-10</td>
+<td>Восстановление активного Run после reconnect</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Восстановление без повторного запуска</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-11</td>
+<td>Восстановление после перезапуска клиента</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Клиент получает актуальное состояние сервера</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-12</td>
+<td>Несколько активных Run</td>
+<td>P</td>
+<td>P</td>
+<td>Независимые состояния и управление каждым Run</td>
+<td>P0</td>
+</tr>
+</tbody></table>
+<p><strong>Единая модель жизненного цикла</strong></p>
+<p>Клиенты должны опираться на серверные состояния, а не на собственные локальные интерпретации.</p>
+<p>Минимально должны быть согласованы:</p>
+<ul>
+<li>идентификатор Run;</li>
+<li>состояние Run;</li>
+<li>время начала и завершения;</li>
+<li>текущая стадия;</li>
+<li>активные операции;</li>
+<li>ожидаемые подтверждения;</li>
+<li>причина остановки или ошибки;</li>
+<li>доступность продолжения;</li>
+<li>связь с Conversation и родительским Run, если применимо.</li>
+</ul>
+<p>Необходимо проверить, что терминология статусов в интерфейсах не расходится с реальными серверными состояниями.</p>
+<h3 id="43-streaming-и-event-recovery"><a class="anchor" href="#43-streaming-и-event-recovery" aria-label="Section link">#</a>4.3. Streaming и Event Recovery</h3><p>Механизмы транспортировки могут различаться, но поведение для пользователя должно быть одинаковым.</p>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Требуемый результат</th>
+<th>Приоритет</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>S-01</td>
+<td>Отображение token delta</td>
+<td>SSE</td>
+<td>WS через Rust Core</td>
+<td>Одинаковое отображение потока</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-02</td>
+<td>Отображение событий Run</td>
+<td>SSE/journal</td>
+<td>WS/events</td>
+<td>Одинаковая семантика событий</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-03</td>
+<td>Потеря соединения</td>
+<td>Reconnect</td>
+<td>WS reconnect</td>
+<td>Пользователь видит состояние соединения</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-04</td>
+<td>Восстановление пропущенных событий</td>
+<td>Cursor/tail recovery</td>
+<td>WS resume + reload</td>
+<td>Нет потери и дублирования событий</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-05</td>
+<td>Переключение активного диалога</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Потоки продолжают корректно обновляться</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-06</td>
+<td>Одновременные потоки нескольких Run</td>
+<td>P</td>
+<td>P</td>
+<td>Нет смешивания token delta и событий</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-07</td>
+<td>Повторная доставка события</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Дедупликация по устойчивому идентификатору/sequence</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-08</td>
+<td>Получение истории после reconnect</td>
+<td>P</td>
+<td>P/VERIFY</td>
+<td>Восстановление с корректного cursor</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-09</td>
+<td>Периодический fallback polling</td>
+<td>P</td>
+<td>P</td>
+<td>Polling не создаёт дубли и не ломает streaming</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>S-10</td>
+<td>Долгая работа клиента без активности</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Нет незаметной потери подписки</td>
+<td>P1</td>
+</tr>
+</tbody></table>
+<p><strong>Требования к Event Contract:</strong></p>
+<ol>
+<li>У события должен быть устойчивый идентификатор.</li>
+<li>Должна существовать последовательность событий в рамках соответствующего потока.</li>
+<li>Клиент должен иметь возможность запросить события после известной позиции.</li>
+<li>Повторная доставка события не должна приводить к повторному выполнению UI-эффекта.</li>
+<li>Пропуск последовательности должен инициировать восстановление.</li>
+<li>Поток токенов и журнал событий должны оставаться логически связанными с одним Run.</li>
+<li>События, относящиеся к разным Run, не должны объединяться в один неразличимый поток.</li>
+</ol>
+<p><strong>Важно:</strong> Web использует SSE и cursor-based recovery, Desktop — WebSocket через Rust Core и reload истории. Не требуется унифицировать транспорт. Требуется унифицировать гарантии доставки, восстановления и отображения.</p>
+<h3 id="44-hitl-и-подтверждение-действий"><a class="anchor" href="#44-hitl-и-подтверждение-действий" aria-label="Section link">#</a>4.4. HITL и подтверждение действий</h3><table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Требуемый результат</th>
+<th>Приоритет</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>H-01</td>
+<td>Запрос подтверждения</td>
+<td>P</td>
+<td>P</td>
+<td>Единая модель HITL-запроса</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>H-02</td>
+<td>Отображение формы</td>
+<td>P</td>
+<td>P</td>
+<td>Одинаковые поля и ограничения</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>H-03</td>
+<td>Подтверждение</td>
+<td>P</td>
+<td>P</td>
+<td>Единая серверная операция</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>H-04</td>
+<td>Отклонение</td>
+<td>P</td>
+<td>P</td>
+<td>Единая серверная операция</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>H-05</td>
+<td>Ответ свободным текстом</td>
+<td>P</td>
+<td>P</td>
+<td>Ответ связан с исходным запросом</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>H-06</td>
+<td>Ожидание подтверждения</td>
+<td>P</td>
+<td>P</td>
+<td>Видимый статус ожидания</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>H-07</td>
+<td>Устаревший запрос подтверждения</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Нельзя подтвердить уже завершённую или отменённую операцию</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>H-08</td>
+<td>Несколько параллельных HITL-запросов</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Запросы не смешиваются</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>H-09</td>
+<td>Подтверждение после reconnect</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Корректная проверка актуальности запроса</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>H-10</td>
+<td>История принятых решений</td>
+<td>P</td>
+<td>P</td>
+<td>Сохраняются решение, субъект и время</td>
+<td>P1</td>
+</tr>
+</tbody></table>
+<p>Требования:</p>
+<ul>
+<li>HITL-запрос должен иметь устойчивый ID.</li>
+<li>Повторная отправка подтверждения должна быть безопасной.</li>
+<li>Сервер является источником истины по состоянию запроса.</li>
+<li>UI не должен показывать подтверждение как успешное до получения результата операции.</li>
+<li>Если запрос устарел, интерфейс должен объяснить это и обновить состояние.</li>
+</ul>
+<h3 id="45-attachments"><a class="anchor" href="#45-attachments" aria-label="Section link">#</a>4.5. Attachments</h3><table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Требуемый результат</th>
+<th>Приоритет</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A-01</td>
+<td>Прикрепление одного файла</td>
+<td>P</td>
+<td>P</td>
+<td>Одинаковая серверная модель вложения</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-02</td>
+<td>Прикрепление нескольких файлов</td>
+<td>P</td>
+<td>GAP/PP</td>
+<td>Desktop поддерживает множественный выбор и отправку</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-03</td>
+<td>Просмотр списка вложений до отправки</td>
+<td>P</td>
+<td>PP</td>
+<td>Пользователь видит полный состав вложений</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-04</td>
+<td>Удаление вложения до отправки</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Одинаковое поведение</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-05</td>
+<td>Просмотр вложения в истории</td>
+<td>P</td>
+<td>PP</td>
+<td>Одинаковая доступность и метаданные</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-06</td>
+<td>Ошибка загрузки</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Видимая ошибка, возможность повторить загрузку</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-07</td>
+<td>Большой файл</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Единые ограничения и сообщения</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-08</td>
+<td>Несколько типов файлов</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Единые правила поддержки типов</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-09</td>
+<td>Вложения при продолжении Run</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Контекст вложения не теряется</td>
+<td>P1</td>
+</tr>
+</tbody></table>
+<p>Требования:</p>
+<ul>
+<li>Согласовать ограничения на размер, тип и количество файлов.</li>
+<li>Поддержать множественный выбор в Desktop.</li>
+<li>Разделять состояния локального файла, загрузки и принятого сервером вложения.</li>
+<li>Не считать вложение отправленным до подтверждения сервером.</li>
+<li>Ошибки загрузки должны быть локальными для конкретного файла.</li>
+</ul>
+<h3 id="46-plan-delegation-и-run-activity"><a class="anchor" href="#46-plan-delegation-и-run-activity" aria-label="Section link">#</a>4.6. Plan, Delegation и Run Activity</h3><table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Требуемый результат</th>
+<th>Приоритет</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>P-01</td>
+<td>Просмотр плана Run</td>
+<td>P</td>
+<td>PP</td>
+<td>Одинаковая информация о плане</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>P-02</td>
+<td>Изменение состояния этапов</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Единые статусы этапов</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>P-03</td>
+<td>Просмотр дерева делегирования</td>
+<td>P</td>
+<td>PP</td>
+<td>Desktop отображает иерархию делегирования</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>P-04</td>
+<td>Просмотр дочернего Run</td>
+<td>P</td>
+<td>PP</td>
+<td>Переход к дочернему Run и возврат</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>P-05</td>
+<td>Просмотр событий агента</td>
+<td>P</td>
+<td>P</td>
+<td>Одинаковая семантика Activity</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>P-06</td>
+<td>Просмотр вызовов инструментов</td>
+<td>P</td>
+<td>P</td>
+<td>Единые названия, статусы и аргументы с учётом прав</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>P-07</td>
+<td>Сворачивание/разворачивание вызовов</td>
+<td>P</td>
+<td>P</td>
+<td>Удобная работа с длинными трассами</td>
+<td>P2</td>
+</tr>
+<tr>
+<td>P-08</td>
+<td>Просмотр ошибок инструментов</td>
+<td>P</td>
+<td>P</td>
+<td>Полная диагностическая информация в пределах прав</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>P-09</td>
+<td>Презентации и сложные представления</td>
+<td>P</td>
+<td>PP</td>
+<td>Desktop поддерживает необходимые форматы либо даёт корректный fallback</td>
+<td>P2</td>
+</tr>
+<tr>
+<td>P-10</td>
+<td>Media Viewer</td>
+<td>P</td>
+<td>PP/VERIFY</td>
+<td>Согласованная поддержка доступных медиаформатов</td>
+<td>P2</td>
+</tr>
+<tr>
+<td>P-11</td>
+<td>Run Console</td>
+<td>P</td>
+<td>PP</td>
+<td>Desktop предоставляет сопоставимый способ диагностики Run</td>
+<td>P1</td>
+</tr>
+</tbody></table>
+<p><strong>Цель:</strong> пользователь должен иметь возможность понять, что агент делает, что уже выполнено, что ожидает решения и где возникла проблема.</p>
+<p>Не требуется копировать Plan Graph или Delegation Tree один в один. Требуется сохранить информацию и навигационные возможности.</p>
+<h3 id="47-artifacts"><a class="anchor" href="#47-artifacts" aria-label="Section link">#</a>4.7. Artifacts</h3><p>Desktop уже имеет отдельное рабочее пространство, Outline, Markdown rendering, версии, сравнение и аннотации. Это самостоятельное преимущество, которое следует сохранить.</p>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Требуемый результат</th>
+<th>Приоритет</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>AR-01</td>
+<td>Создание артефакта</td>
+<td>P</td>
+<td>P</td>
+<td>Одна серверная модель артефакта</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>AR-02</td>
+<td>Просмотр артефакта</td>
+<td>P</td>
+<td>P</td>
+<td>Одинаковый контент и версия</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>AR-03</td>
+<td>Редактирование</td>
+<td>P</td>
+<td>P</td>
+<td>Согласованные правила сохранения</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>AR-04</td>
+<td>Версионирование</td>
+<td>P</td>
+<td>P</td>
+<td>Единая последовательность версий</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>AR-05</td>
+<td>Сравнение версий</td>
+<td>P</td>
+<td>P</td>
+<td>Сравниваются одинаковые версии</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>AR-06</td>
+<td>Outline/навигация по разделам</td>
+<td>VERIFY</td>
+<td>P</td>
+<td>Функция Desktop сохраняется</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>AR-07</td>
+<td>Комментарии к выделенному фрагменту</td>
+<td>VERIFY</td>
+<td>P</td>
+<td>Общая модель аннотаций и привязки к версии</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>AR-08</td>
+<td>Удаление комментария</td>
+<td>VERIFY</td>
+<td>P</td>
+<td>Согласованные права и результат</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>AR-09</td>
+<td>Таблицы Markdown</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Корректное отображение сложных таблиц</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>AR-10</td>
+<td>Mermaid</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Корректный preview или fallback</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>AR-11</td>
+<td>MDX</td>
+<td>P</td>
+<td>VERIFY</td>
+<td>Не теряется исходная структура и содержимое</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>AR-12</td>
+<td>Большие документы</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Нет критических проблем производительности</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>AR-13</td>
+<td>Ссылки между артефактами</td>
+<td>VERIFY</td>
+<td>VERIFY</td>
+<td>Ссылки разрешаются одинаково</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>AR-14</td>
+<td>Сохранение после редактирования</td>
+<td>P</td>
+<td>P</td>
+<td>Нет потери изменений при переключении клиента</td>
+<td>P0</td>
+</tr>
+</tbody></table>
+<p><strong>Обязательные тестовые документы:</strong></p>
+<ol>
+<li>Большой Markdown-документ с несколькими уровнями заголовков.</li>
+<li>Документ со сложными таблицами.</li>
+<li>Документ с Mermaid-диаграммами.</li>
+<li>Документ с MDX-конструкциями.</li>
+<li>Документ с кодовыми блоками разных языков.</li>
+<li>Документ с внутренними и внешними ссылками.</li>
+<li>Документ с аннотациями на выделенных фрагментах.</li>
+<li>Документ с несколькими версиями и существенными изменениями между ними.</li>
+</ol>
+<p>Ключевой acceptance: документ, созданный или отредактированный в одном клиенте, должен корректно открываться и продолжать редактироваться в другом без потери содержимого, структуры, версий и аннотаций.</p>
+<h3 id="48-execution-control-plane"><a class="anchor" href="#48-execution-control-plane" aria-label="Section link">#</a>4.8. Execution Control Plane</h3><p>Здесь не требуется полный паритет интерфейсов.</p>
+<p><strong>Desktop-first:</strong></p>
+<ul>
+<li>Control Room;</li>
+<li>Target Monitor;</li>
+<li>Live Execution View;</li>
+<li>локальные процессы;</li>
+<li>PTY;</li>
+<li>Docker и Docker Compose;</li>
+<li>Execution Targets;</li>
+<li>Local Runtime;</li>
+<li>системные разрешения и локальные действия.</li>
+</ul>
+<p><strong>Общие возможности:</strong></p>
+<ul>
+<li>просмотр активности Run;</li>
+<li>просмотр событий;</li>
+<li>просмотр статусов операций;</li>
+<li>просмотр доступных вмешательств;</li>
+<li>запрос подтверждения;</li>
+<li>остановка Run там, где она поддерживается общим контрактом.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Требуемый результат</th>
+<th>Приоритет</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>E-01</td>
+<td>Просмотр Activity Run</td>
+<td>P</td>
+<td>P</td>
+<td>Общая семантика событий</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>E-02</td>
+<td>Просмотр Run Trace</td>
+<td>P</td>
+<td>P</td>
+<td>Одинаковая информация о выполнении</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>E-03</td>
+<td>Просмотр операций</td>
+<td>PP</td>
+<td>P</td>
+<td>Общая модель Operation</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>E-04</td>
+<td>Просмотр состояния Target</td>
+<td>VERIFY</td>
+<td>P</td>
+<td>Desktop-first, без требования полного Web UI</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-05</td>
+<td>Control Room</td>
+<td>—</td>
+<td>P</td>
+<td>Desktop-first</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-06</td>
+<td>Target Monitor</td>
+<td>—</td>
+<td>P</td>
+<td>Desktop-first</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-07</td>
+<td>Live Execution View</td>
+<td>—</td>
+<td>P</td>
+<td>Desktop-first</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-08</td>
+<td>Локальный PTY</td>
+<td>—</td>
+<td>P</td>
+<td>Desktop-first</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-09</td>
+<td>Локальные процессы</td>
+<td>—</td>
+<td>P</td>
+<td>Desktop-first</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-10</td>
+<td>Docker/Compose</td>
+<td>—</td>
+<td>P</td>
+<td>Desktop-first</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-11</td>
+<td>Emergency Stop Target</td>
+<td>—</td>
+<td>P</td>
+<td>Desktop-first, с реальным подтверждением результата</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-12</td>
+<td>Просмотр изменений файлов</td>
+<td>VERIFY</td>
+<td>P</td>
+<td>Desktop-first, если источник локальный</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-13</td>
+<td>Просмотр сетевой активности</td>
+<td>VERIFY</td>
+<td>P</td>
+<td>Desktop-first, в пределах доступной телеметрии</td>
+<td>PLATFORM</td>
+</tr>
+<tr>
+<td>E-14</td>
+<td>Базовые вмешательства в Run</td>
+<td>P/VERIFY</td>
+<td>P</td>
+<td>Общая семантика и серверная авторизация</td>
+<td>P0</td>
+</tr>
+</tbody></table>
+<p>Важно: наличие UI для управления исполнением не доказывает, что соответствующая операция действительно исполняется и надёжно контролируется. Корректность runtime enforcement, отмены процессов и Mandate проверяется отдельными тестами ECP.</p>
+<h3 id="49-notifications-и-background-runs"><a class="anchor" href="#49-notifications-и-background-runs" aria-label="Section link">#</a>4.9. Notifications и Background Runs</h3><table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Сценарий</th>
+<th>Web</th>
+<th>Desktop</th>
+<th>Требуемый результат</th>
+<th>Приоритет</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>N-01</td>
+<td>Уведомление о завершении Run</td>
+<td>P/VERIFY</td>
+<td>P</td>
+<td>Событие не теряется</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>N-02</td>
+<td>Уведомление о HITL</td>
+<td>P/VERIFY</td>
+<td>P</td>
+<td>Пользователь узнаёт о необходимости решения</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>N-03</td>
+<td>Уведомление об ошибке</td>
+<td>P/VERIFY</td>
+<td>P</td>
+<td>Доступен переход к Run</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>N-04</td>
+<td>Активный Run в фоне</td>
+<td>P</td>
+<td>P</td>
+<td>Run продолжает существовать независимо от выбранного диалога</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>N-05</td>
+<td>Просмотр списка фоновых Run</td>
+<td>VERIFY</td>
+<td>P</td>
+<td>Desktop сохраняет преимущество Background Runs Panel</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>N-06</td>
+<td>Переход из уведомления к Run</td>
+<td>P/VERIFY</td>
+<td>P</td>
+<td>Открывается нужный Run и контекст</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>N-07</td>
+<td>Работа после закрытия окна</td>
+<td>PLATFORM</td>
+<td>VERIFY</td>
+<td>Чётко определённая политика жизненного цикла Desktop</td>
+<td>P1</td>
+</tr>
+</tbody></table>
+<p>Desktop должен корректно обрабатывать нативные уведомления и переходы в нужный диалог/Run. Web может использовать браузерные уведомления в рамках поддерживаемого окружения.</p>
+<hr>
+<h2 id="5-canonical-interaction-contract"><a class="anchor" href="#5-canonical-interaction-contract" aria-label="Section link">#</a>5. Canonical Interaction Contract</h2><p>Нужно зафиксировать единый контракт, которым пользуются оба клиента.</p>
+<h3 id="51-общие-сущности"><a class="anchor" href="#51-общие-сущности" aria-label="Section link">#</a>5.1. Общие сущности</h3><p>Минимальный перечень:</p>
+<ul>
+<li><code>Conversation</code></li>
+<li><code>Run</code></li>
+<li><code>RunEvent</code></li>
+<li><code>RunInstruction</code></li>
+<li><code>ToolOperation</code></li>
+<li><code>HITLRequest</code></li>
+<li><code>Attachment</code></li>
+<li><code>Artifact</code></li>
+<li><code>ArtifactVersion</code></li>
+<li><code>ArtifactAnnotation</code></li>
+<li><code>ExecutionTarget</code></li>
+<li><code>Intervention</code></li>
+</ul>
+<p>Клиенты не должны создавать собственные конкурирующие модели этих сущностей.</p>
+<h3 id="52-команды-пользователя"><a class="anchor" href="#52-команды-пользователя" aria-label="Section link">#</a>5.2. Команды пользователя</h3><p>Взаимодействия должны быть различимы на уровне API и UI:</p>
+<table>
+<thead>
+<tr>
+<th>Команда</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>send_message</code></td>
+<td>Отправить сообщение в Conversation</td>
+</tr>
+<tr>
+<td><code>start_run</code></td>
+<td>Запустить новый Run</td>
+</tr>
+<tr>
+<td><code>add_run_instruction</code></td>
+<td>Передать инструкцию активному Run</td>
+</tr>
+<tr>
+<td><code>continue_run</code></td>
+<td>Продолжить прерванный Run, если это допустимо</td>
+</tr>
+<tr>
+<td><code>cancel_turn</code></td>
+<td>Отменить текущий ход/ответ</td>
+</tr>
+<tr>
+<td><code>stop_run</code></td>
+<td>Остановить весь Run</td>
+</tr>
+<tr>
+<td><code>respond_to_hitl</code></td>
+<td>Ответить на HITL-запрос</td>
+</tr>
+<tr>
+<td><code>open_artifact</code></td>
+<td>Открыть артефакт и конкретную версию</td>
+</tr>
+<tr>
+<td><code>update_artifact</code></td>
+<td>Сохранить изменения артефакта</td>
+</tr>
+</tbody></table>
+<p>Фактические названия API могут отличаться. Важно, чтобы смысл операций был однозначным и одинаковым в двух клиентах.</p>
+<h3 id="53-разделение-состояния"><a class="anchor" href="#53-разделение-состояния" aria-label="Section link">#</a>5.3. Разделение состояния</h3><p>Нельзя смешивать:</p>
+<ul>
+<li>состояние Conversation;</li>
+<li>состояние Run;</li>
+<li>состояние отдельного хода ответа;</li>
+<li>состояние Tool Operation;</li>
+<li>состояние соединения клиента;</li>
+<li>состояние загрузки вложения;</li>
+<li>состояние HITL-запроса.</li>
+</ul>
+<p>Например, потеря WebSocket-соединения не означает остановку Run. Закрытие диалога не означает отмену Run. Отмена хода ответа не должна автоматически отменять весь Run, если контракт явно этого не предусматривает.</p>
+<h3 id="54-сервер-как-источник-истины"><a class="anchor" href="#54-сервер-как-источник-истины" aria-label="Section link">#</a>5.4. Сервер как источник истины</h3><p>Клиент может оптимистично отображать пользовательское действие, но должен корректно обрабатывать отказ сервера.</p>
+<p>Запрещается:</p>
+<ul>
+<li>самостоятельно переводить Run в завершённое состояние;</li>
+<li>считать операцию отменённой только после отправки команды отмены;</li>
+<li>считать HITL подтверждённым до серверного ответа;</li>
+<li>восстанавливать активность по локальному кэшу без сверки с сервером;</li>
+<li>трактовать отсутствие события как доказательство отсутствия операции.</li>
+</ul>
+<hr>
+<h2 id="6-shared-uicore"><a class="anchor" href="#6-shared-uicore" aria-label="Section link">#</a>6. Shared UI/Core</h2><p>Нужно провести отдельную проверку того, какие компоненты и модели действительно общие.</p>
+<p>Сейчас <code>@temporality/ui-core</code> используется для Activity UI и отображения событий/инструментов. Это правильное направление, но не нужно механически переносить все компоненты в общий пакет.</p>
+<h3 id="61-кандидаты-на-shared-core"><a class="anchor" href="#61-кандидаты-на-shared-core" aria-label="Section link">#</a>6.1. Кандидаты на Shared Core</h3><ul>
+<li>типы общих событий;</li>
+<li>форматирование статусов;</li>
+<li>модели Run и Operation;</li>
+<li>правила отображения HITL;</li>
+<li>компоненты карточек событий;</li>
+<li>отображение вызовов инструментов;</li>
+<li>Markdown renderer и общие правила рендеринга;</li>
+<li>обработка ошибок;</li>
+<li>форматирование времени и длительности;</li>
+<li>обработка ссылок на артефакты;</li>
+<li>правила дедупликации событий.</li>
+</ul>
+<h3 id="62-что-оставить-платформенным"><a class="anchor" href="#62-что-оставить-платформенным" aria-label="Section link">#</a>6.2. Что оставить платформенным</h3><ul>
+<li>навигация;</li>
+<li>структура рабочего пространства;</li>
+<li>панели и боковые области;</li>
+<li>системные уведомления;</li>
+<li>файловые диалоги;</li>
+<li>доступ к локальным ресурсам;</li>
+<li>локальный терминал;</li>
+<li>управление Execution Targets;</li>
+<li>системные разрешения.</li>
+</ul>
+<h3 id="63-критерий-выделения-в-shared-core"><a class="anchor" href="#63-критерий-выделения-в-shared-core" aria-label="Section link">#</a>6.3. Критерий выделения в Shared Core</h3><p>Компонент имеет смысл выносить в общий пакет, если:</p>
+<ol>
+<li>У него одинаковая семантика.</li>
+<li>Его поведение не зависит от платформенного API.</li>
+<li>Его повторное использование уменьшает риск расхождения.</li>
+<li>Он не заставляет Desktop имитировать браузерную композицию или наоборот.</li>
+</ol>
+<p>Не следует создавать абстракции только ради формального увеличения процента переиспользования кода.</p>
+<hr>
+<h2 id="7-acceptance-test-suite"><a class="anchor" href="#7-acceptance-test-suite" aria-label="Section link">#</a>7. Acceptance Test Suite</h2><p>Для каждой строки Parity Matrix необходимо определить автоматизируемый или ручной тест.</p>
+<h3 id="71-кроссплатформенные-сценарии"><a class="anchor" href="#71-кроссплатформенные-сценарии" aria-label="Section link">#</a>7.1. Кроссплатформенные сценарии</h3><p><strong>T-01. Начало работы в Web, продолжение в Desktop</strong></p>
+<ol>
+<li>В Web создать Conversation.</li>
+<li>Запустить Run.</li>
+<li>Дождаться нескольких событий и ответа агента.</li>
+<li>Открыть тот же Conversation в Desktop.</li>
+<li>Проверить историю, состояние Run и доступные действия.</li>
+<li>Продолжить работу.</li>
+<li>Вернуться в Web.</li>
+</ol>
+<p>Ожидаемый результат: одинаковая история, состояние Run и возможность продолжения. Нет дублирования и потери сообщений.</p>
+<p><strong>T-02. Начало работы в Desktop, продолжение в Web</strong></p>
+<p>Аналогичный сценарий в обратном направлении.</p>
+<p>Ожидаемый результат: локальные возможности Desktop не переносятся в Web как доступные действия, но общие результаты и артефакты доступны.</p>
+<p><strong>T-03. Параллельные Run</strong></p>
+<ol>
+<li>Запустить два независимых Run в одном или разных диалогах.</li>
+<li>Получать события одновременно.</li>
+<li>Переключаться между диалогами.</li>
+<li>Отправить отдельную инструкцию каждому Run.</li>
+<li>Остановить один Run.</li>
+</ol>
+<p>Ожидаемый результат: события, сообщения, статусы и действия не смешиваются. Второй Run продолжает работать.</p>
+<p><strong>T-04. Reconnect во время активного Run</strong></p>
+<ol>
+<li>Запустить длительную задачу.</li>
+<li>Прервать соединение клиента.</li>
+<li>Дождаться появления новых событий на сервере.</li>
+<li>Восстановить соединение.</li>
+<li>Проверить историю.</li>
+</ol>
+<p>Ожидаемый результат: клиент восстанавливает пропущенные события и актуальный статус без повторного запуска Run.</p>
+<p><strong>T-05. Перезапуск Desktop</strong></p>
+<ol>
+<li>Запустить длительный Run.</li>
+<li>Закрыть и повторно открыть Desktop.</li>
+<li>Открыть исходный Conversation.</li>
+</ol>
+<p>Ожидаемый результат: серверное состояние восстановлено, Run не дублируется, пользователь видит актуальные результаты и ожидающие действия.</p>
+<p><strong>T-06. HITL между клиентами</strong></p>
+<ol>
+<li>Запустить задачу, требующую подтверждения.</li>
+<li>Получить запрос в Web.</li>
+<li>Открыть тот же Run в Desktop.</li>
+<li>Подтвердить запрос в Desktop.</li>
+<li>Вернуться в Web.</li>
+</ol>
+<p>Ожидаемый результат: решение отражено в обоих клиентах; повторное подтверждение не приводит к повторному исполнению.</p>
+<p><strong>T-07. Отмена между клиентами</strong></p>
+<ol>
+<li>Запустить длительную задачу в Web.</li>
+<li>Открыть её в Desktop.</li>
+<li>Остановить Run в Desktop.</li>
+<li>Проверить Web.</li>
+</ol>
+<p>Ожидаемый результат: Web получает актуальный статус остановки. Нет ситуации, когда один клиент показывает завершение, а другой продолжает отображать активный Run.</p>
+<p><strong>T-08. Артефакт между клиентами</strong></p>
+<ol>
+<li>Создать артефакт в Web.</li>
+<li>Отредактировать его в Desktop.</li>
+<li>Добавить комментарий к выделенному фрагменту.</li>
+<li>Создать новую версию.</li>
+<li>Открыть артефакт в Web.</li>
+</ol>
+<p>Ожидаемый результат: совпадают содержимое, версия и доступные аннотации.</p>
+<p><strong>T-09. Вложения между клиентами</strong></p>
+<ol>
+<li>Добавить несколько вложений в Web.</li>
+<li>Запустить Run.</li>
+<li>Открыть Conversation в Desktop.</li>
+<li>Проверить вложения и возможность продолжения работы с ними.</li>
+</ol>
+<p>Ожидаемый результат: вложения доступны в общей истории, не теряют метаданные и связь с исходным сообщением.</p>
+<p><strong>T-10. Ошибка инструмента</strong></p>
+<ol>
+<li>Запустить задачу с преднамеренно неуспешным вызовом инструмента.</li>
+<li>Просмотреть событие в Web.</li>
+<li>Открыть тот же Run в Desktop.</li>
+</ol>
+<p>Ожидаемый результат: причина ошибки, статус операции и диагностическая информация согласованы.</p>
+<h3 id="72-матрица-окружений"><a class="anchor" href="#72-матрица-окружений" aria-label="Section link">#</a>7.2. Матрица окружений</h3><p>Проверки должны проводиться минимум на следующих конфигурациях:</p>
+<table>
+<thead>
+<tr>
+<th>Клиент</th>
+<th>Окружение</th>
+<th>Обязательные проверки</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Web</td>
+<td>Chromium</td>
+<td>Все общие сценарии</td>
+</tr>
+<tr>
+<td>Web</td>
+<td>Firefox</td>
+<td>Streaming, reconnect, attachments, artifacts</td>
+</tr>
+<tr>
+<td>Web</td>
+<td>Safari</td>
+<td>Streaming, reconnect, attachments, artifacts</td>
+</tr>
+<tr>
+<td>Desktop</td>
+<td>macOS</td>
+<td>Общие сценарии, Local Runtime, уведомления</td>
+</tr>
+<tr>
+<td>Desktop</td>
+<td>Windows</td>
+<td>Общие сценарии, PowerShell, локальное исполнение</td>
+</tr>
+<tr>
+<td>Desktop</td>
+<td>Linux</td>
+<td>Общие сценарии, shell, Docker/Compose</td>
+</tr>
+</tbody></table>
+<p>Если конкретная функция зависит от браузерной или системной возможности, её доступность должна быть явно зафиксирована.</p>
+<hr>
+<h2 id="8-нефункциональные-критерии"><a class="anchor" href="#8-нефункциональные-критерии" aria-label="Section link">#</a>8. Нефункциональные критерии</h2><h3 id="81-согласованность-состояния"><a class="anchor" href="#81-согласованность-состояния" aria-label="Section link">#</a>8.1. Согласованность состояния</h3><ul>
+<li>Нет противоречащих статусов Run между клиентами после синхронизации.</li>
+<li>Нет потери событий при штатном reconnect.</li>
+<li>Нет повторного применения событий после восстановления.</li>
+<li>Нет повторного запуска Run вследствие восстановления соединения.</li>
+<li>Нет потери подтверждений HITL.</li>
+<li>Нет потери сохранённых версий артефактов.</li>
+</ul>
+<h3 id="82-производительность"><a class="anchor" href="#82-производительность" aria-label="Section link">#</a>8.2. Производительность</h3><p>Для сравнения Web и Desktop необходимо фиксировать:</p>
+<ul>
+<li>время от отправки сообщения до подтверждения сервером;</li>
+<li>время до первого отображённого токена;</li>
+<li>задержку между серверным событием и отображением;</li>
+<li>время восстановления после reconnect;</li>
+<li>время загрузки истории;</li>
+<li>время открытия больших артефактов;</li>
+<li>потребление памяти при нескольких активных Run.</li>
+</ul>
+<p>Пороговые значения должны быть согласованы с существующими SLO проекта. Не вводить произвольные цифры до получения baseline.</p>
+<h3 id="83-надёжность"><a class="anchor" href="#83-надёжность" aria-label="Section link">#</a>8.3. Надёжность</h3><p>Проверить:</p>
+<ul>
+<li>длительные Run;</li>
+<li>несколько параллельных Run;</li>
+<li>длительное бездействие клиента;</li>
+<li>потерю и восстановление сети;</li>
+<li>перезапуск приложения;</li>
+<li>дублирование событий;</li>
+<li>события не по порядку;</li>
+<li>устаревшие HITL-запросы;</li>
+<li>конкурентное изменение артефакта в двух клиентах.</li>
+</ul>
+<h3 id="84-безопасность"><a class="anchor" href="#84-безопасность" aria-label="Section link">#</a>8.4. Безопасность</h3><ul>
+<li>Клиент не может выполнять действия, запрещённые серверной авторизацией.</li>
+<li>Отображение чувствительных данных подчиняется серверным правам.</li>
+<li>Наличие UI-кнопки не является основанием для разрешения операции.</li>
+<li>Повторные запросы и устаревшие команды безопасно обрабатываются сервером.</li>
+<li>Локальные возможности Desktop не становятся автоматически доступными Web.</li>
+<li>Платформенные возможности не должны обходить Mandate и Policy Engine.</li>
+</ul>
+<hr>
+<h2 id="9-приоритеты-реализации"><a class="anchor" href="#9-приоритеты-реализации" aria-label="Section link">#</a>9. Приоритеты реализации</h2><h3 id="p0-критический-функциональный-паритет"><a class="anchor" href="#p0-критический-функциональный-паритет" aria-label="Section link">#</a>P0 — критический функциональный паритет</h3><p>Без этого нельзя считать Web и Desktop взаимозаменяемыми для общей работы с агентами.</p>
+<ol>
+<li>Единая семантика Run Lifecycle.</li>
+<li>Отдельная операция <code>add_run_instruction</code>.</li>
+<li>Эквивалентное продолжение прерванного Run в Desktop.</li>
+<li>Единая семантика cancel turn / stop Run.</li>
+<li>Восстановление активного Run после reconnect.</li>
+<li>Восстановление состояния после перезапуска Desktop.</li>
+<li>Согласованная обработка HITL.</li>
+<li>Единая модель событий и дедупликации.</li>
+<li>Кроссплатформенное продолжение работы с артефактами.</li>
+<li>Кроссплатформенные acceptance-тесты ключевых сценариев.</li>
+</ol>
+<h3 id="p1-полноценный-пользовательский-паритет"><a class="anchor" href="#p1-полноценный-пользовательский-паритет" aria-label="Section link">#</a>P1 — полноценный пользовательский паритет</h3><ol>
+<li>Множественные вложения в Desktop.</li>
+<li>Улучшение Plan и Delegation UI.</li>
+<li>Более полное представление Run Activity.</li>
+<li>Согласованный просмотр ошибок и диагностики.</li>
+<li>Полноценная навигация по Background Runs.</li>
+<li>Проверка сложных артефактов.</li>
+<li>Проверка уведомлений и переходов к Run.</li>
+<li>Унификация обработки ошибок и состояний соединения.</li>
+</ol>
+<h3 id="p2-качество-и-ux"><a class="anchor" href="#p2-качество-и-ux" aria-label="Section link">#</a>P2 — качество и UX</h3><ol>
+<li>Согласованность мелких UI-паттернов.</li>
+<li>Улучшение Media Viewer.</li>
+<li>Оптимизация больших документов.</li>
+<li>Улучшение визуального представления длинных Run.</li>
+<li>Устранение несущественных различий в форматировании и навигации.</li>
+</ol>
+<h3 id="platform-не-включать-в-паритетный-backlog"><a class="anchor" href="#platform-не-включать-в-паритетный-backlog" aria-label="Section link">#</a>PLATFORM — не включать в паритетный backlog</h3><p>Не считать расхождениями:</p>
+<ul>
+<li>Control Room только в Desktop;</li>
+<li>Target Monitor только в Desktop;</li>
+<li>Local Runtime только в Desktop;</li>
+<li>локальный PTY и Docker только в Desktop;</li>
+<li>нативные уведомления Desktop;</li>
+<li>браузерные особенности Web.</li>
+</ul>
+<p>Такие возможности должны иметь собственные критерии качества и доступности.</p>
+<hr>
+<h2 id="10-план-выполнения"><a class="anchor" href="#10-план-выполнения" aria-label="Section link">#</a>10. План выполнения</h2><h3 id="этап-1-подтверждение-фактического-состояния"><a class="anchor" href="#этап-1-подтверждение-фактического-состояния" aria-label="Section link">#</a>Этап 1. Подтверждение фактического состояния</h3><p>Для каждой строки матрицы:</p>
+<ol>
+<li>Найти реализацию в Web.</li>
+<li>Найти реализацию в Desktop.</li>
+<li>Найти соответствующий Backend API/событие.</li>
+<li>Проверить сценарий в работающем приложении.</li>
+<li>Установить, является ли различие функциональным или платформенным.</li>
+<li>Зафиксировать ссылку на код и тест.</li>
+</ol>
+<p>Результат: обновлённая Parity Matrix с подтверждёнными статусами.</p>
+<h3 id="этап-2-canonical-interaction-contract"><a class="anchor" href="#этап-2-canonical-interaction-contract" aria-label="Section link">#</a>Этап 2. Canonical Interaction Contract</h3><p>Зафиксировать:</p>
+<ul>
+<li>Run Lifecycle;</li>
+<li>Conversation Interaction;</li>
+<li>Event Recovery;</li>
+<li>HITL;</li>
+<li>Attachment Lifecycle;</li>
+<li>Artifact Lifecycle;</li>
+<li>Error Model;</li>
+<li>Connection State.</li>
+</ul>
+<p>Результат: единый контракт, на который опираются оба клиента.</p>
+<h3 id="этап-3-устранение-p0"><a class="anchor" href="#этап-3-устранение-p0" aria-label="Section link">#</a>Этап 3. Устранение P0</h3><p>Реализовать критические сценарии из раздела 9.</p>
+<p>В первую очередь исправлять backend/contract, если расхождение вызвано разной трактовкой серверной сущности. Не маскировать такие проблемы локальными UI-костылями.</p>
+<h3 id="этап-4-устранение-p1"><a class="anchor" href="#этап-4-устранение-p1" aria-label="Section link">#</a>Этап 4. Устранение P1</h3><p>Довести Desktop до полноценной работы с общими пользовательскими сценариями, сохраняя его отдельную композицию и платформенные преимущества.</p>
+<h3 id="этап-5-регрессия"><a class="anchor" href="#этап-5-регрессия" aria-label="Section link">#</a>Этап 5. Регрессия</h3><p>Прогнать Acceptance Test Suite на всех поддерживаемых платформах. Зафиксировать результаты и известные ограничения.</p>
+<hr>
+<h2 id="11-документация-требующая-актуализации"><a class="anchor" href="#11-документация-требующая-актуализации" aria-label="Section link">#</a>11. Документация, требующая актуализации</h2><p>В предыдущем анализе обнаружены устаревшие материалы:</p>
+<ul>
+<li><code>docs/desktop-ux-redesign/research.md</code> — содержит устаревшее описание streaming и артефактов;</li>
+<li><code>desktop/QA-REPORT.md</code> — отчёт от 7 декабря, в котором присутствуют проблемы, уже исправленные в коде.</li>
+</ul>
+<p>Необходимо:</p>
+<ol>
+<li>Обновить описание потоковой передачи и восстановления событий.</li>
+<li>Обновить описание Artifact Workspace.</li>
+<li>Зафиксировать актуальную архитектуру Desktop Core и WebSocket.</li>
+<li>Разделить реализованные возможности и незавершённые задачи.</li>
+<li>Указать дату последней проверки и версию/commit, на которых основаны выводы.</li>
+</ol>
+<p>Старые отчёты не должны использоваться как актуальная спецификация поведения без повторной проверки.</p>
+<hr>
+<h2 id="12-definition-of-done"><a class="anchor" href="#12-definition-of-done" aria-label="Section link">#</a>12. Definition of Done</h2><p>Работа считается завершённой, если:</p>
+<ul>
+<li><input disabled="" type="checkbox"> Все строки Parity Matrix имеют подтверждённый статус.</li>
+<li><input disabled="" type="checkbox"> Для всех общих сценариев определён единый контракт.</li>
+<li><input disabled="" type="checkbox"> Нет критических расхождений P0.</li>
+<li><input disabled="" type="checkbox"> Все P0 acceptance-сценарии проходят в Web и Desktop.</li>
+<li><input disabled="" type="checkbox"> P1-сценарии либо реализованы, либо имеют согласованный backlog и сроки.</li>
+<li><input disabled="" type="checkbox"> Run можно начать в одном клиенте и продолжить в другом.</li>
+<li><input disabled="" type="checkbox"> Активные Run корректно переживают reconnect и перезапуск клиента.</li>
+<li><input disabled="" type="checkbox"> HITL-запросы не теряются и не подтверждаются повторно.</li>
+<li><input disabled="" type="checkbox"> События не теряются и не дублируются при восстановлении.</li>
+<li><input disabled="" type="checkbox"> Артефакты и их версии совместимы между клиентами.</li>
+<li><input disabled="" type="checkbox"> Вложения доступны в общей истории.</li>
+<li><input disabled="" type="checkbox"> Платформенные различия документированы и не маскируются под дефекты.</li>
+<li><input disabled="" type="checkbox"> Устаревшая документация обновлена.</li>
+<li><input disabled="" type="checkbox"> Результаты регрессионного тестирования сохранены.</li>
+</ul>
+<hr>
+<h2 id="13-архитектурное-решение"><a class="anchor" href="#13-архитектурное-решение" aria-label="Section link">#</a>13. Архитектурное решение</h2><p><strong>Не делать два одинаковых клиента. Сделать один продукт с двумя полноценными рабочими средами.</strong></p>
+<p>Web должен оставаться зрелой средой для диалога, запуска и сопровождения агентской работы.</p>
+<p>Desktop должен стать полноценной средой той же работы, но дополнительно предоставлять контроль над локальными ресурсами и исполнением.</p>
+<p>Общий фундамент — Conversation, Run, Events, HITL, Attachments, Artifacts и их серверные контракты.</p>
+<p>Платформенная композиция — отдельная ответственность каждого клиента.</p>
+<p>Итоговый критерий качества: пользователь может свободно переключаться между Web и Desktop в ходе одной задачи, не задумываясь о том, в каком клиенте она была начата, и не теряя ни контекста, ни контроля над её выполнением.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="web-desktop-parity-audit.html"><small>← Назад</small><strong>Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</strong></a>
+    <a class="pager-next" href="web-research.html"><small>Далее →</small><strong>Веб-исследования агентов (Web Research)</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>

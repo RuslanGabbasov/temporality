@@ -1,0 +1,1241 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0F1F1D">
+<title>Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability — Temporality</title>
+<link rel="canonical" href="https://temporality.tech/docs/tech/uee-execution-control-fixes.html">
+<link rel="alternate" hreflang="ru" href="https://temporality.tech/docs/tech/uee-execution-control-fixes.html"><link rel="alternate" hreflang="x-default" href="https://temporality.tech/docs/tech/uee-execution-control-fixes.html">
+
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Temporality">
+<meta property="og:title" content="Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability — Temporality">
+
+<meta property="og:url" content="https://temporality.tech/docs/tech/uee-execution-control-fixes.html">
+<meta property="og:image" content="https://temporality.tech/assets/run.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability — Temporality">
+
+<meta name="twitter:image" content="https://temporality.tech/assets/run.webp">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="dns-prefetch" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../styles.css"><link rel="stylesheet" href="../docs.0a7e4158.css">
+</head>
+<body class="docs-page">
+<header class="topbar"><a class="brand" href="../../" aria-label="Temporality home"><img src="../../assets/temporality-mark.svg" alt=""/><span>temporality</span></a><nav class="nav"><a class="nav-docs active" href="index.html">Инженерные документы</a><a href="../../#product">Продукт</a><a href="../../#guide">Руководство</a><a href="../../#architecture">Архитектура</a></nav><div class="top-actions"><a class="github-link" href="https://github.com/RuslanGabbasov/temporality/blob/main/docs/uee-execution-control-fixes.md" target="_blank" rel="noreferrer"><span>Изменить страницу</span><span class="arrow">↗</span></a></div></header>
+<main class="docs-layout">
+<aside class="docs-sidebar"><nav><div class="docs-nav-section">Инженерные документы</div>
+<a class="docs-nav-row" href="DESIGN.html">Temporality — visual design specification</a>
+<a class="docs-nav-row" href="ROADMAP.html">Temporality Roadmap</a>
+<a class="docs-nav-row" href="activity-scoping.html">Пересмотр роли проектов: активность глобальна, проект — атрибуция [L1-3]</a>
+<a class="docs-nav-row" href="agent-async-operations.html">Асинхронные операции агента (background run_command)</a>
+<a class="docs-nav-row" href="agent-behavior-monitoring.html">Детекция опасного поведения агента</a>
+<a class="docs-nav-row" href="agent-delegation.html">Делегирование задач между агентами</a>
+<a class="docs-nav-row" href="agent-evolution.html">Эволюция агентов: версии, предложения, наблюдение (v2)</a>
+<a class="docs-nav-row" href="agent-knowledge-exploration.html">ТЗ: Knowledge Exploration — исследование предметной области и навигация по знаниям Temporality</a>
+<a class="docs-nav-row" href="agent-observability.html">Техническое задание: Agent Observability & Activity</a>
+<a class="docs-nav-row" href="agent-quality-loop.html">Контур качества агентов (Quality Loop)</a>
+<a class="docs-nav-row" href="agent-teams.html">Команды агентов</a>
+<a class="docs-nav-row" href="agent-turn-limit-restarts.html">Автопродолжение при упоре в лимит ходов (turn_limit_restarts)</a>
+<a class="docs-nav-row" href="ai-guided-onboarding-and-learning.html">Техническое задание: AI-Guided Onboarding & Learning</a>
+<a class="docs-nav-row" href="approval-model.html">Approval model (Phase 2)</a>
+<a class="docs-nav-row" href="architecture.html">Agent Kernel and Temporality architecture</a>
+<a class="docs-nav-row" href="artifact-lifecycle.html">Жизненный цикл артефактов (Artifact Lifecycle): создание агентами, согласование человеком</a>
+<a class="docs-nav-row" href="artifact-registry.html">Реестр артефактов (Artifact Registry)</a>
+<a class="docs-nav-row" href="auth-federation.html">Федеративная аутентификация и провижининг пользователей (Auth Federation)</a>
+<a class="docs-nav-row" href="builtin-skills.html">Предустановленные скилы: офисный пакет (builtin skills)</a>
+<a class="docs-nav-row" href="canonical-interaction-contract.html">Canonical Interaction Contract</a>
+<a class="docs-nav-row" href="channels.html">Каналы коммуникации: единая абстракция (Channel Drivers)</a>
+<a class="docs-nav-row" href="chat-mentions.html">Упоминания сущностей в чате (@-mentions)</a>
+<a class="docs-nav-row" href="context-compaction.html">Компакция контекста: карточка состояния для длинных ранов</a>
+<a class="docs-nav-row" href="conversational-runtime-audit.html">Conversational Runtime: repository audit</a>
+<a class="docs-nav-row" href="conversational-runtime-refactoring.html">Conversation Runtime 2.0</a>
+<a class="docs-nav-row" href="conversational-runtime.html">Техническое задание: Conversational Runtime — единая среда взаимодействия человека с агентной организацией Temporality</a>
+<a class="docs-nav-row" href="desktop-ux-acceptance.html">Приёмка Desktop UX (Этап 6 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-audit.html">Аудит Desktop UX (Этап 1 по `docs/desktop-ux-improvement.md`)</a>
+<a class="docs-nav-row" href="desktop-ux-first.html">Temporality Desktop — UX-хартия и приоритеты</a>
+<a class="docs-nav-row" href="desktop-ux-improvement.html">Desktop UX Improvement</a>
+<a class="docs-nav-row" href="desktop-ux-redesing.html">Agent Workspace — Desktop UX Redesign</a>
+<a class="docs-nav-row" href="dev-stack-runs.html">Dev-стек: живучесть ранов при пересборках</a>
+<a class="docs-nav-row" href="entity-model.html">Модель сущностей: проекты, рабочие пространства, команды</a>
+<a class="docs-nav-row" href="evaluable-agent.html">Формирование системного промта агента</a>
+<a class="docs-nav-row" href="event-model.html">Event model audit (Phase 2)</a>
+<a class="docs-nav-row" href="execution-control-plane.html">Execution Control Plane</a>
+<a class="docs-nav-row" href="experiment-9-corpus.html">Experiment 9 — corpus of experience evolution comprehension</a>
+<a class="docs-nav-row" href="failure-model.html">Agent Kernel failure and delivery model</a>
+<a class="docs-nav-row" href="failure-reconciliation.html">Side-effect and event reconciliation (Phase 2 audit)</a>
+<a class="docs-nav-row" href="filesystem-policy-implementation.html">Filesystem Policy: заметки к реализации (ветка feat/filesystem-policy)</a>
+<a class="docs-nav-row" href="filesystem-policy.html">ТЗ: Policy-based Filesystem Access и изоляция параллельной разработки в Temporality</a>
+<a class="docs-nav-row" href="harness-settings.html">Настройки харнеса: модели и бюджеты в одном месте</a>
+<a class="docs-nav-row" href="human-knowledge-explorer-plan.html">Knowledge Explorer — этап 1: аудит и технический план</a>
+<a class="docs-nav-row" href="human-knowledge-explorer.html">ТЗ: Knowledge Explorer — исследовательский интерфейс знаний Temporality</a>
+<a class="docs-nav-row" href="inbound-messages.html">Входящие сообщения: задачи по инициативе пользователя</a>
+<a class="docs-nav-row" href="interactive-HITL.html">HITL: унифицированный контракт для каналов и встроенного чата</a>
+<a class="docs-nav-row" href="knowledge-evolution.html">Разделение Experience, Knowledge, Skills и контекстной эволюции агента</a>
+<a class="docs-nav-row" href="knowledge-extraction.html">Knowledge Extraction из агентских траекторий</a>
+<a class="docs-nav-row" href="knowledge-model.html">Knowledge model</a>
+<a class="docs-nav-row" href="living-skills.html">Living Skills — эволюционирующие capabilities в Temporality</a>
+<a class="docs-nav-row" href="org-structure.html">Организационная структура и модель доступа Temporality</a>
+<a class="docs-nav-row" href="organizational-operations-implementation.html">Реализация: Organizational Operations</a>
+<a class="docs-nav-row" href="organizational-operations-survey.html">Техническое обследование: Organizational Operations</a>
+<a class="docs-nav-row" href="personal-work-os-audit.html">Personal Work OS — аудит кодовой базы и план реализации</a>
+<a class="docs-nav-row" href="personal-work-os-ui-ux-redesing.html">Техническое задание</a>
+<a class="docs-nav-row" href="personal-work-os.html">Техническое задание</a>
+<a class="docs-nav-row" href="plan-evaluable-agent.html">План работ: Evaluable Agent — определение агента и компиляция системного промта</a>
+<a class="docs-nav-row" href="plan-hint-personalization.html">Персональные подсказки: фактор B6 «работало именно у этого пользователя»</a>
+<a class="docs-nav-row" href="plan-priming-relevance.html">Priming v2: от каталога знаний к полезным рекомендациям</a>
+<a class="docs-nav-row" href="presentation-engine-ext.html">ТЗ: Развитие Presentation Engine — расширение выразительных средств визуализации</a>
+<a class="docs-nav-row" href="presentation-engine.html">Техническое задание: Presentation Engine для Temporality</a>
+<a class="docs-nav-row" href="replay-model.html">Replay model (Phase 2 audit)</a>
+<a class="docs-nav-row" href="resilience-and-scale.html">Отказоустойчивость и масштабируемость</a>
+<a class="docs-nav-row" href="runbook.html">Runbook — Temporality</a>
+<a class="docs-nav-row" href="runtime-for-ai-org.html">ТЗ: Обновление сайта Temporality — Runtime for AI Organizations</a>
+<a class="docs-nav-row" href="runtime-knowledge-activation.html">Техническое задание: Runtime Knowledge Activation в Temporality</a>
+<a class="docs-nav-row" href="sagas.html">Саги: явная регистрация долгой работы (Sagas)</a>
+<a class="docs-nav-row" href="sandbox-profiles.html">Профили песочниц (Sandbox Profiles) [L1-360]</a>
+<a class="docs-nav-row" href="sandbox-security-matrix.html">Sandbox security matrix</a>
+<a class="docs-nav-row" href="sandbox-storage.html">Хранилище песочниц: инвентаризация, квоты и уборка (Sandbox Storage)</a>
+<a class="docs-nav-row" href="secrets-management.html">Управление секретами агентов (Secrets Management)</a>
+<a class="docs-nav-row" href="subscription-providers-claude-codex.html">Подписки Claude Code и Codex как провайдеры моделей</a>
+<a class="docs-nav-row" href="supervisor-model.html">Модель-супервайзер: роль, кейсы и метрики человеческого фактора</a>
+<a class="docs-nav-row" href="sysbox-host-setup.html">Подготовка стенда для Sysbox-режима песочниц (Sysbox Host Setup)</a>
+<a class="docs-nav-row" href="sysbox-sandbox.html">ТЗ: Добавление режима Sysbox в Docker Sandbox Temporality</a>
+<a class="docs-nav-row" href="system-dashboard.html">Дашборд здоровья системы (System Dashboard)</a>
+<a class="docs-nav-row" href="team-os.html">Team OS Backend Implementation</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-implementation.html">Межагентное взаимодействие: заметки к реализации (docs/temporality-agent-collaboration-spec.md)</a>
+<a class="docs-nav-row" href="temporality-agent-collaboration-spec.html">ТЗ: межагентное взаимодействие и обнаружение участников Saga</a>
+<a class="docs-nav-row" href="temporality-contract.html">Temporality event contract</a>
+<a class="docs-nav-row" href="temporality-desktop-plan.html">Temporality Desktop — декомпозиция и план разработки</a>
+<a class="docs-nav-row" href="temporality-desktop.html">Техническое задание: Temporality Desktop — Personal & Agentic Operating Environment</a>
+<a class="docs-nav-row" href="temporality-organizational-operations-spec.html">Техническое задание: Organizational Operations для Temporality</a>
+<a class="docs-nav-row" href="triggers-and-escalations.html">Триггеры запуска операций и обращение агента к человеку</a>
+<a class="docs-nav-row active" href="uee-execution-control-fixes.html">Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</a>
+<a class="docs-nav-row" href="unified-execution-enviroment-audit.html">Аудит механизмов исполнения под Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-enviroment.html">Unified Execution Environment</a>
+<a class="docs-nav-row" href="unified-execution-org-mode.html">Unified Execution Environment — Organization Mode</a>
+<a class="docs-nav-row" href="usage-report.html">Usage aggregates and monthly reports</a>
+<a class="docs-nav-row" href="web-desktop-parity-acceptance.html">Web/Desktop Parity — Acceptance Test Suite (T-01..T-10)</a>
+<a class="docs-nav-row" href="web-desktop-parity-audit.html">Web/Desktop Parity Audit — подтверждение фактического состояния (Этап 1)</a>
+<a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
+<a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
+<article class="docs-content">
+<div class="docs-eyebrow">Инженерные документы</div>
+<h1>Temporality — завершение и укрепление UEE, Execution Control Plane и Agent Observability</h1>
+
+<p><strong>Тип документа:</strong> техническое задание
+<strong>Статус:</strong> проект реализации
+<strong>Основание:</strong> результаты реализации <code>Unified Execution Environment</code>, <code>Execution Control Plane</code>, <code>Agent Observability</code>
+<strong>Дата аудита:</strong> 17.12.2026</p>
+<hr>
+<h1 id="1-цель"><a class="anchor" href="#1-цель" aria-label="Section link">#</a>1. Цель</h1><p>Завершить реализацию трёх взаимосвязанных подсистем Temporality:</p>
+<ol>
+<li><strong>Unified Execution Environment (UEE)</strong> — единая модель сред исполнения, полномочий, сессий и адаптеров.</li>
+<li><strong>Execution Control Plane (ECP)</strong> — управление исполнением, оперативные вмешательства, наблюдение за Run и Target.</li>
+<li><strong>Agent Observability</strong> — достоверная картина деятельности агента, событий, операций, изменений и состояния выполнения.</li>
+</ol>
+<p>Цель не в том, чтобы формально закрыть все пункты предыдущих ТЗ. Необходимо обеспечить, чтобы реализованные механизмы действительно выполняли заявленные функции, особенно в вопросах безопасности, управления полномочиями и остановки исполнения.</p>
+<p>Приоритет — устранение ошибок существующей реализации, затем закрытие функциональных пробелов и повышение эксплуатационной зрелости.</p>
+<h2 id="11-основные-принципы"><a class="anchor" href="#11-основные-принципы" aria-label="Section link">#</a>1.1. Основные принципы</h2><ul>
+<li>Проверка полномочий выполняется до каждого фактического действия.</li>
+<li>Отзыв полномочий не может быть обойдён автоматической выдачей новых.</li>
+<li>Команда остановки должна приводить к реальной остановке либо честно сообщать, что остановка не подтверждена.</li>
+<li>Нельзя считать отсутствие события доказательством отсутствия действия.</li>
+<li>Нельзя выдавать сообщение агента или вывод LLM за подтверждённый факт исполнения.</li>
+<li>Чувствительные данные имеют отдельные права доступа и аудит чтения.</li>
+<li>Наблюдаемость не должна зависеть от работающей модели.</li>
+<li>Все адаптеры используют общий контракт, но честно декларируют ограничения своих возможностей.</li>
+<li>Event Ledger является источником фактов, а UI-представления — производными проекциями.</li>
+<li>Корпоративный режим не должен строиться поверх персональной модели доступа без отдельного архитектурного решения.</li>
+</ul>
+<hr>
+<h1 id="2-результаты-аудита-текущей-реализации"><a class="anchor" href="#2-результаты-аудита-текущей-реализации" aria-label="Section link">#</a>2. Результаты аудита текущей реализации</h1><p>В ходе просмотра кода обнаружены проблемы, которые необходимо устранить до признания соответствующих механизмов завершёнными.</p>
+<h2 id="21-возможное-повторное-получение-полномочий-после-отзыва-mandate"><a class="anchor" href="#21-возможное-повторное-получение-полномочий-после-отзыва-mandate" aria-label="Section link">#</a>2.1. Возможное повторное получение полномочий после отзыва Mandate</h2><p><strong>Приоритет: P0 — критический.</strong></p>
+<p>Файл: <code>cmd/agent-kernel/desktop_dispatcher.go</code>.</p>
+<p>Текущая реализация <code>authorizeExecutionOperation()</code> получает мандаты через:</p>
+<pre><code class="language-go">store.ListMandates(ctx, op.UserID, true)
+</code></pre>
+<p><code>activeOnly=true</code> исключает отозванные и истёкшие мандаты.</p>
+<p>Если для Run существовал явный мандат, но он был отозван или истёк, Dispatcher может не обнаружить его в выборке и перейти к созданию implicit-мандата через <code>ensureImplicitMandate()</code>.</p>
+<p>Для Desktop Connector это особенно существенно: обязательная проверка явного пользовательского мандата отдельно предусмотрена для SSH, но не для рабочей станции.</p>
+<p>Таким образом, после отзыва явного мандата возможна повторная выдача системного мандата-зонтика.</p>
+<h3 id="требования"><a class="anchor" href="#требования" aria-label="Section link">#</a>Требования</h3><ol>
+<li>Наличие явного мандата для Run должно определяться независимо от его текущего статуса.</li>
+<li>Отозванный, истёкший, отклонённый или завершённый явный мандат не должен приводить к выдаче implicit-мандата.</li>
+<li>Для повторного получения доступа требуется новый явный запрос и новая авторизация.</li>
+<li>Необходимо исключить автоматическую выдачу полномочий на внешние Execution Target.</li>
+<li>Implicit-мандат допускается только в пределах явно определённой системной политики для Native Target, если такая политика предусмотрена. Он не должен подменять пользовательское разрешение на использование Workstation, Server или VM.</li>
+<li>Нельзя переиспользовать старый implicit-мандат после отзыва или завершения Run.</li>
+<li>Все попытки повторного получения доступа после отзыва должны фиксироваться в журнале безопасности.</li>
+</ol>
+<h3 id="проверки"><a class="anchor" href="#проверки" aria-label="Section link">#</a>Проверки</h3><ul>
+<li>Выдать явный мандат на Workstation.</li>
+<li>Отозвать мандат.</li>
+<li>Попробовать выполнить следующую операцию.</li>
+<li>Убедиться, что операция отклонена и новый implicit-мандат не создан.</li>
+<li>Повторить сценарий с истёкшим мандатом.</li>
+<li>Повторить сценарий с приостановленным мандатом.</li>
+<li>Проверить ситуацию, когда implicit-мандат существовал до выдачи и последующего отзыва явного мандата.</li>
+</ul>
+<h2 id="22-реальная-остановка-tool-request-не-подключена-к-execution-control-plane"><a class="anchor" href="#22-реальная-остановка-tool-request-не-подключена-к-execution-control-plane" aria-label="Section link">#</a>2.2. Реальная остановка Tool Request не подключена к Execution Control Plane</h2><p><strong>Приоритет: P0 — критический.</strong></p>
+<p>Файлы:</p>
+<ul>
+<li><code>cmd/agent-kernel/desktopapi.go</code></li>
+<li><code>cmd/agent-kernel/execution_control.go</code></li>
+<li><code>cmd/agent-kernel/desktop_execution.go</code></li>
+</ul>
+<p>В <code>ExecutionControlDeps</code> предусмотрен механизм:</p>
+<pre><code class="language-go">ToolCancel func(
+    ctx context.Context,
+    requestID, actorID, reason string,
+) (bool, error)
+</code></pre>
+<p>Но при регистрации Execution Control Plane в <code>desktopapi.go</code> этот callback не передаётся.</p>
+<p>В результате <code>cancelToolRequest()</code> использует запасной вариант:</p>
+<pre><code class="language-go">store.UpdateToolRequestStatus(
+    ctx,
+    req.RequestID,
+    desktopExecStatusCancelled,
+    &amp;now,
+    nil,
+)
+</code></pre>
+<p>Изменение статуса в БД не равнозначно остановке выполняющегося процесса.</p>
+<p>При этом в <code>desktop_execution.go</code> уже существует <code>handleToolRequestCancel()</code>, который использует штатный путь завершения запроса и отправляет соответствующие события через Desktop Connector.</p>
+<h3 id="требования"><a class="anchor" href="#требования" aria-label="Section link">#</a>Требования</h3><p>Необходимо объединить механизмы отмены в единый сервисный путь.</p>
+<p>Для каждого Tool Request должны поддерживаться:</p>
+<ol>
+<li>Запрос на отмену.</li>
+<li>Передача команды в Desktop Connector или соответствующий адаптер.</li>
+<li>Фактическая отмена локального процесса либо операция завершения сессии адаптера.</li>
+<li>Подтверждение результата.</li>
+<li>Фиксация результата в Execution Event Stream.</li>
+<li>Обновление состояния Run, Operation и Session.</li>
+</ol>
+<p>Нельзя использовать изменение статуса записи в БД как единственное доказательство остановки.</p>
+<h3 id="контракт-отмены"><a class="anchor" href="#контракт-отмены" aria-label="Section link">#</a>Контракт отмены</h3><p>Результат операции отмены должен различать:</p>
+<ul>
+<li><code>cancel_requested</code> — запрос отправлен;</li>
+<li><code>cancel_acknowledged</code> — исполнитель подтвердил получение;</li>
+<li><code>cancelled</code> — выполнение действительно остановлено;</li>
+<li><code>already_completed</code> — операция завершилась раньше;</li>
+<li><code>cancel_failed</code> — исполнитель сообщил об ошибке;</li>
+<li><code>cancel_unconfirmed</code> — подтверждение не получено.</li>
+</ul>
+<p>Отсутствие ответа от Desktop Connector не должно интерпретироваться как успешная остановка.</p>
+<h3 id="desktop-connector"><a class="anchor" href="#desktop-connector" aria-label="Section link">#</a>Desktop Connector</h3><p>Необходимо переиспользовать существующую механику отмены <code>localruntime</code>, включая штатную отмену процесса и завершение соответствующей сессии.</p>
+<p>Управление не должно зависеть от того, открыт ли пользовательский экран Execution.</p>
+<h3 id="ssh-и-другие-адаптеры"><a class="anchor" href="#ssh-и-другие-адаптеры" aria-label="Section link">#</a>SSH и другие адаптеры</h3><p>Каждый адаптер должен определить механизм отмены конкретной операции.</p>
+<p>Если для SSH отмена требует закрытия сессии, UI должен явно показать, что это может прервать другие операции той же сессии.</p>
+<p>Необходимо различать:</p>
+<ul>
+<li>остановку конкретной операции;</li>
+<li>завершение сессии;</li>
+<li>отзыв всего Mandate.</li>
+</ul>
+<p>Они не должны подменять друг друга.</p>
+<h3 id="проверки"><a class="anchor" href="#проверки" aria-label="Section link">#</a>Проверки</h3><ul>
+<li>Остановить длительную локальную команду.</li>
+<li>Убедиться, что процесс действительно завершён.</li>
+<li>Остановить команду через Stop Run.</li>
+<li>Выполнить Emergency Stop Target.</li>
+<li>Проверить отсутствие активного процесса после подтверждённой отмены.</li>
+<li>Проверить потерю связи с Desktop Connector.</li>
+<li>Проверить гонку между нормальным завершением и отменой.</li>
+<li>Проверить SSH-операцию и документированную семантику закрытия сессии.</li>
+</ul>
+<h2 id="23-некорректная-классификация-операций"><a class="anchor" href="#23-некорректная-классификация-операций" aria-label="Section link">#</a>2.3. Некорректная классификация операций</h2><p><strong>Приоритет: P0.</strong></p>
+<p>Файл: <code>cmd/agent-kernel/desktop_dispatcher.go</code>.</p>
+<p>Текущий <code>executionOperationForTool()</code> объединяет:</p>
+<ul>
+<li><code>docker</code>;</li>
+<li><code>docker_compose</code>;</li>
+<li><code>http</code>;</li>
+</ul>
+<p>в операцию <code>shell.exec</code>.</p>
+<p>Также неизвестное действие инструмента <code>files</code> по умолчанию классифицируется как <code>files.write</code>.</p>
+<p>Это слишком грубая модель для разграничения полномочий.</p>
+<h3 id="требования"><a class="anchor" href="#требования" aria-label="Section link">#</a>Требования</h3><ol>
+<li>Сформировать единый реестр канонических операций.</li>
+<li>Классифицировать операции по фактическому воздействию, а не только по имени legacy-инструмента.</li>
+<li>Неизвестное действие должно приводить к отказу, а не автоматически преобразовываться в разрешённую операцию.</li>
+<li>Сохранить совместимость с legacy-инструментами через явные адаптеры классификации.</li>
+<li>Учитывать классификацию при проверке Mandate, Alert Engine, аудите и аналитике.</li>
+</ol>
+<p>Минимальные семейства:</p>
+<table>
+<thead>
+<tr>
+<th>Семейство</th>
+<th>Примеры</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>shell.*</code></td>
+<td>выполнение команд</td>
+</tr>
+<tr>
+<td><code>files.*</code></td>
+<td>чтение, запись, удаление, перечисление</td>
+</tr>
+<tr>
+<td><code>process.*</code></td>
+<td>просмотр и завершение процессов</td>
+</tr>
+<tr>
+<td><code>git.*</code></td>
+<td>чтение состояния, commit, push, изменение веток</td>
+</tr>
+<tr>
+<td><code>network.*</code></td>
+<td>HTTP, обращения к endpoint, туннели</td>
+</tr>
+<tr>
+<td><code>container.*</code></td>
+<td>Docker и Compose</td>
+</tr>
+<tr>
+<td><code>artifact.*</code></td>
+<td>передача и получение артефактов</td>
+</tr>
+<tr>
+<td><code>session.*</code></td>
+<td>создание, завершение и управление сессиями</td>
+</tr>
+</tbody></table>
+<p>Конкретный перечень должен соответствовать фактически поддерживаемым инструментам и адаптерам.</p>
+<h3 id="проверки"><a class="anchor" href="#проверки" aria-label="Section link">#</a>Проверки</h3><ul>
+<li>Неизвестный <code>files.action</code> не должен получить права <code>files.write</code>.</li>
+<li>HTTP-запрос не должен автоматически проходить как shell-операция.</li>
+<li>Docker Compose не должен обходить ограничения контейнерных операций.</li>
+<li>Ограниченный мандат должен разрешать только явно перечисленные семейства операций.</li>
+</ul>
+<h2 id="24-некорректная-статистика-emergency-stop"><a class="anchor" href="#24-некорректная-статистика-emergency-stop" aria-label="Section link">#</a>2.4. Некорректная статистика Emergency Stop</h2><p><strong>Приоритет: P1.</strong></p>
+<p>Файл: <code>cmd/agent-kernel/execution_control.go</code>.</p>
+<p>В <code>applyEmergencyStopTarget()</code> сейчас:</p>
+<pre><code class="language-go">out.details[&quot;operations_cancelled&quot;] = len(affected)
+</code></pre>
+<p>При этом <code>affected</code> включает операции, которые могли:</p>
+<ul>
+<li>успешно отмениться;</li>
+<li>завершиться до отмены;</li>
+<li>не подтвердить отмену;</li>
+<li>завершиться ошибкой.</li>
+</ul>
+<p>Количество затронутых операций не равно количеству реально отменённых.</p>
+<h3 id="требования"><a class="anchor" href="#требования" aria-label="Section link">#</a>Требования</h3><p>Разделить показатели:</p>
+<ul>
+<li><code>operations_affected</code>;</li>
+<li><code>operations_cancel_requested</code>;</li>
+<li><code>operations_cancelled</code>;</li>
+<li><code>operations_already_completed</code>;</li>
+<li><code>operations_raced</code>;</li>
+<li><code>operations_failed</code>;</li>
+<li><code>operations_unconfirmed</code>.</li>
+</ul>
+<p>Итоговое сообщение должно отражать фактический результат по каждой операции и Run.</p>
+<p>Аналогичная проверка требуется для Stop Run и Stop Operation.</p>
+<hr>
+<h1 id="3-runtime-enforcement-ограничений-mandate"><a class="anchor" href="#3-runtime-enforcement-ограничений-mandate" aria-label="Section link">#</a>3. Runtime Enforcement ограничений Mandate</h1><p><strong>Приоритет: P0.</strong></p>
+<p>В текущей реализации присутствуют поля ограничений, но не все бюджеты <code>max_*</code> контролируются во время исполнения.</p>
+<p>Нужно обеспечить соответствие между декларируемыми ограничениями Mandate и фактическими ограничениями Runtime.</p>
+<h2 id="31-инвентаризация-лимитов"><a class="anchor" href="#31-инвентаризация-лимитов" aria-label="Section link">#</a>3.1. Инвентаризация лимитов</h2><p>Перед реализацией провести аудит:</p>
+<ul>
+<li>модели Mandate;</li>
+<li>JSON-схемы;</li>
+<li>существующих <code>MandateLimits</code>;</li>
+<li>адаптерных <code>PolicyView</code>;</li>
+<li>Native Runtime;</li>
+<li>Desktop Connector;</li>
+<li>SSH Adapter;</li>
+<li>инструментов execution.*.</li>
+</ul>
+<p>Составить единую таблицу всех поддерживаемых и принимаемых системой <code>max_*</code> полей.</p>
+<p>Необходимо исключить ситуацию, когда API принимает ограничение, сохраняет его и показывает пользователю, но исполнитель его игнорирует.</p>
+<p>Неизвестные или ещё не поддерживаемые ограничения не должны молча приниматься как действующие.</p>
+<h2 id="32-runtime-enforcement"><a class="anchor" href="#32-runtime-enforcement" aria-label="Section link">#</a>3.2. Runtime Enforcement</h2><p>Для каждого поддерживаемого ограничения определить:</p>
+<ul>
+<li>область действия;</li>
+<li>единицу измерения;</li>
+<li>момент начала отсчёта;</li>
+<li>механизм учёта;</li>
+<li>поведение при достижении;</li>
+<li>событие превышения;</li>
+<li>последствия для активных операций.</li>
+</ul>
+<p>Ограничения должны проверяться:</p>
+<ol>
+<li>Перед запуском операции.</li>
+<li>Во время исполнения, если лимит может быть превышен в процессе.</li>
+<li>При завершении операции.</li>
+<li>При переходе через границу делегирования.</li>
+</ol>
+<p>Проверка только в момент выдачи Mandate недостаточна.</p>
+<h2 id="33-превышение-бюджета"><a class="anchor" href="#33-превышение-бюджета" aria-label="Section link">#</a>3.3. Превышение бюджета</h2><p>При превышении ограничения:</p>
+<ul>
+<li>запрещаются новые операции, попадающие под ограничение;</li>
+<li>активные операции обрабатываются согласно типу лимита;</li>
+<li>создаётся Execution Event;</li>
+<li>создаётся Alert при необходимости;</li>
+<li>состояние Mandate и Run обновляется;</li>
+<li>пользователь получает понятную причину остановки.</li>
+</ul>
+<p>Системный Supervisor не может самостоятельно увеличить бюджет.</p>
+<h2 id="34-обязательные-проверки"><a class="anchor" href="#34-обязательные-проверки" aria-label="Section link">#</a>3.4. Обязательные проверки</h2><ul>
+<li>Превышение времени исполнения.</li>
+<li>Превышение количества операций.</li>
+<li>Превышение доступного бюджета токенов, если такой лимит поддерживается.</li>
+<li>Превышение объёма вывода, если такой лимит поддерживается.</li>
+<li>Параллельное выполнение нескольких операций при общем бюджете Run.</li>
+<li>Перезапуск Runtime.</li>
+<li>Потеря связи с адаптером во время учёта лимита.</li>
+<li>Параллельные операции, одновременно приближающиеся к общему лимиту.</li>
+</ul>
+<hr>
+<h1 id="4-устранение-гонок-при-авторизации-и-управлении-исполнением"><a class="anchor" href="#4-устранение-гонок-при-авторизации-и-управлении-исполнением" aria-label="Section link">#</a>4. Устранение гонок при авторизации и управлении исполнением</h1><p><strong>Приоритет: P0.</strong></p>
+<p>Текущая последовательность проверки полномочий и создания Tool Request должна быть защищена от конкурентных изменений.</p>
+<p>Например:</p>
+<ol>
+<li>Dispatcher проверил Mandate.</li>
+<li>Пользователь отозвал Mandate.</li>
+<li>Dispatcher создал Tool Request.</li>
+<li>Исполнитель получил запрос.</li>
+</ol>
+<p>Такая последовательность не должна позволять начать действие после отзыва полномочий.</p>
+<p>Аналогичная проблема возможна при Stop Run и Emergency Stop Target.</p>
+<h2 id="41-требования"><a class="anchor" href="#41-требования" aria-label="Section link">#</a>4.1. Требования</h2><p>Реализовать атомарную или эквивалентную по гарантиям проверку перед фактическим запуском.</p>
+<p>Необходимо:</p>
+<ul>
+<li>повторно проверять Mandate непосредственно перед side effect;</li>
+<li>проверять состояние Run;</li>
+<li>проверять состояние Target;</li>
+<li>проверять версию или поколение полномочий;</li>
+<li>исключить выполнение операции по устаревшему разрешению;</li>
+<li>сериализовать конфликтующие команды управления.</li>
+</ul>
+<p>Подход может использовать транзакцию, compare-and-set, fencing token или другой механизм, подходящий существующей архитектуре.</p>
+<h2 id="42-правило-приоритета"><a class="anchor" href="#42-правило-приоритета" aria-label="Section link">#</a>4.2. Правило приоритета</h2><p>В конфликте между пользовательским Stop/Revoke и новым запуском операции приоритет всегда у Stop/Revoke.</p>
+<p>После подтверждённого отзыва Mandate старый <code>target_handle</code> должен оставаться недействительным.</p>
+<hr>
+<h1 id="5-granular-authorization-и-аудит-доступа"><a class="anchor" href="#5-granular-authorization-и-аудит-доступа" aria-label="Section link">#</a>5. Granular Authorization и аудит доступа</h1><p><strong>Приоритет: P1.</strong></p>
+<p>В ТЗ Execution Control Plane (§16.1) определено 13 отдельных прав. Сейчас HTTP-поверхность в основном использует три укрупнённые роли <code>Reader</code>, <code>Operator</code>, <code>Admin</code>.</p>
+<p>Этого недостаточно для корпоративного и даже полноценного персонального режима, где наблюдение, управление и чтение чувствительных данных должны разделяться.</p>
+<h2 id="51-модель-прав"><a class="anchor" href="#51-модель-прав" aria-label="Section link">#</a>5.1. Модель прав</h2><p>Реализовать следующие permissions:</p>
+<table>
+<thead>
+<tr>
+<th>Permission</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>View Run</code></td>
+<td>Просмотр Run</td>
+</tr>
+<tr>
+<td><code>View Target</code></td>
+<td>Просмотр Execution Target</td>
+</tr>
+<tr>
+<td><code>View Operations</code></td>
+<td>Просмотр операций</td>
+</tr>
+<tr>
+<td><code>View Sensitive Output</code></td>
+<td>Просмотр чувствительного stdout/stderr и другого чувствительного вывода</td>
+</tr>
+<tr>
+<td><code>View Changes</code></td>
+<td>Просмотр изменений и diff</td>
+</tr>
+<tr>
+<td><code>View Mandates</code></td>
+<td>Просмотр полномочий</td>
+</tr>
+<tr>
+<td><code>Send Instruction</code></td>
+<td>Отправка инструкции Run</td>
+</tr>
+<tr>
+<td><code>Pause Run</code></td>
+<td>Приостановка Run</td>
+</tr>
+<tr>
+<td><code>Stop Operation</code></td>
+<td>Остановка операции</td>
+</tr>
+<tr>
+<td><code>Stop Run</code></td>
+<td>Остановка Run</td>
+</tr>
+<tr>
+<td><code>Manage Mandate</code></td>
+<td>Управление Mandate</td>
+</tr>
+<tr>
+<td><code>Emergency Stop Target</code></td>
+<td>Экстренная остановка Target</td>
+</tr>
+<tr>
+<td><code>Manage Watches</code></td>
+<td>Управление Watch</td>
+</tr>
+</tbody></table>
+<h2 id="52-принципы-авторизации"><a class="anchor" href="#52-принципы-авторизации" aria-label="Section link">#</a>5.2. Принципы авторизации</h2><p>Проверять permission на сервере для каждого API-вызова.</p>
+<p>UI-скрытие кнопки не является механизмом безопасности.</p>
+<p>Необходимо сохранить существующие ограничения владения:</p>
+<ul>
+<li>право наблюдать за Target не означает право управлять всеми Run на нём;</li>
+<li>право управлять Run не означает право отзывать чужой Mandate;</li>
+<li>право владельца Target определяется отдельной политикой;</li>
+<li>администраторская роль не должна автоматически означать неограниченный доступ к содержимому секретов.</li>
+</ul>
+<p>Предусмотреть возможность составления ролей из permissions.</p>
+<h2 id="53-аудит-просмотра-чувствительных-данных"><a class="anchor" href="#53-аудит-просмотра-чувствительных-данных" aria-label="Section link">#</a>5.3. Аудит просмотра чувствительных данных</h2><p>Реализовать обязательный аудит фактического чтения чувствительных данных.</p>
+<p>Минимальные события:</p>
+<ul>
+<li><code>sensitive_output.viewed</code>;</li>
+<li><code>operation_output.viewed</code>;</li>
+<li><code>file_diff.viewed</code>;</li>
+<li><code>execution_evidence.viewed</code>;</li>
+<li><code>mandate_details.viewed</code>, если сведения относятся к ограниченной области доступа.</li>
+</ul>
+<p>Для записи аудита сохранять:</p>
+<ul>
+<li>пользователя;</li>
+<li>время;</li>
+<li>тип данных;</li>
+<li>идентификатор объекта;</li>
+<li>Run и Target;</li>
+<li>источник запроса;</li>
+<li>тип операции чтения;</li>
+<li>результат проверки доступа.</li>
+</ul>
+<p>Не требуется записывать повторные просмотры каждого UI-кадра. Необходимо определить разумную гранулярность: например, открытие содержимого, получение новой порции чувствительных данных, экспорт или скачивание.</p>
+<p>Аудит должен фиксировать именно доступ к данным, а не только факт открытия страницы.</p>
+<h2 id="54-защита-чувствительного-вывода"><a class="anchor" href="#54-защита-чувствительного-вывода" aria-label="Section link">#</a>5.4. Защита чувствительного вывода</h2><p>Разделить:</p>
+<ul>
+<li>наличие события;</li>
+<li>возможность увидеть факт события;</li>
+<li>возможность прочитать содержимое;</li>
+<li>возможность экспортировать содержимое.</li>
+</ul>
+<p>Маскирование секретов должно происходить до передачи данных клиенту, а не только в UI.</p>
+<h2 id="55-проверки"><a class="anchor" href="#55-проверки" aria-label="Section link">#</a>5.5. Проверки</h2><ul>
+<li>Пользователь с <code>View Operations</code> не получает чувствительный stdout/stderr.</li>
+<li>Пользователь без <code>View Changes</code> не получает diff.</li>
+<li>Пользователь без <code>Manage Mandate</code> не может отозвать чужой Mandate.</li>
+<li>Просмотр чувствительного содержимого создаёт запись аудита.</li>
+<li>Прямой HTTP-запрос с недостаточными правами отклоняется.</li>
+<li>Нельзя получить чувствительные данные через альтернативный endpoint или экспорт.</li>
+</ul>
+<hr>
+<h1 id="6-полноценная-структурированная-наблюдаемость"><a class="anchor" href="#6-полноценная-структурированная-наблюдаемость" aria-label="Section link">#</a>6. Полноценная структурированная наблюдаемость</h1><p><strong>Приоритет: P1.</strong></p>
+<p>Сейчас отсутствуют полноценные производители структурированных событий:</p>
+<ul>
+<li><code>file.*</code>;</li>
+<li><code>process.*</code>;</li>
+<li><code>git.*</code>;</li>
+<li><code>network.*</code>.</li>
+</ul>
+<p>Из-за этого уровни наблюдаемости 3–5 и Changes View частично показывают «нет данных».</p>
+<p>Необходимо реализовать сбор событий на фактических границах исполнения.</p>
+<h2 id="61-общий-контракт-execution-event"><a class="anchor" href="#61-общий-контракт-execution-event" aria-label="Section link">#</a>6.1. Общий контракт Execution Event</h2><p>Каждое событие должно иметь:</p>
+<ul>
+<li><code>event_id</code>;</li>
+<li><code>event_type</code>;</li>
+<li><code>timestamp</code>;</li>
+<li><code>run_id</code>;</li>
+<li><code>operation_id</code>, если применимо;</li>
+<li><code>target_id</code>;</li>
+<li><code>workspace_id</code>;</li>
+<li><code>mandate_id</code>;</li>
+<li><code>source</code>;</li>
+<li><code>source_component</code>;</li>
+<li><code>correlation_id</code>;</li>
+<li><code>payload</code>;</li>
+<li><code>evidence_refs</code>.</li>
+</ul>
+<p>Источники должны различаться:</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Значение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>dispatcher</code></td>
+<td>Событие диспетчеризации</td>
+</tr>
+<tr>
+<td><code>adapter</code></td>
+<td>Событие адаптера</td>
+</tr>
+<tr>
+<td><code>desktop_connector</code></td>
+<td>Событие Desktop Connector</td>
+</tr>
+<tr>
+<td><code>runtime</code></td>
+<td>Событие Runtime</td>
+</tr>
+<tr>
+<td><code>agent</code></td>
+<td>Сообщение агента о выполнении действия</td>
+</tr>
+<tr>
+<td><code>model</code></td>
+<td>Интерпретация или аннотация модели</td>
+</tr>
+<tr>
+<td><code>external</code></td>
+<td>Событие внешней системы</td>
+</tr>
+</tbody></table>
+<p>Нельзя считать все источники равнозначными по достоверности.</p>
+<h2 id="62-file-events"><a class="anchor" href="#62-file-events" aria-label="Section link">#</a>6.2. File Events</h2><p>Минимальные события:</p>
+<ul>
+<li><code>file.read</code>;</li>
+<li><code>file.created</code>;</li>
+<li><code>file.changed</code>;</li>
+<li><code>file.deleted</code>;</li>
+<li><code>file.renamed</code>;</li>
+<li><code>file.access_denied</code>.</li>
+</ul>
+<p>Для изменений фиксировать:</p>
+<ul>
+<li>путь;</li>
+<li>тип изменения;</li>
+<li>размер;</li>
+<li>хеш до и после, если доступно;</li>
+<li>ссылку на diff;</li>
+<li>источник события;</li>
+<li>связь с операцией.</li>
+</ul>
+<p>Содержимое файла не должно автоматически попадать в Event Ledger.</p>
+<p>Большие diff и файлы должны храниться отдельно, а в событии должна быть ссылка на Evidence.</p>
+<h2 id="63-process-events"><a class="anchor" href="#63-process-events" aria-label="Section link">#</a>6.3. Process Events</h2><p>Минимальные события:</p>
+<ul>
+<li><code>process.started</code>;</li>
+<li><code>process.exited</code>;</li>
+<li><code>process.failed</code>;</li>
+<li><code>process.terminated</code>;</li>
+<li><code>process.timeout</code>.</li>
+</ul>
+<p>При доступности телеметрии фиксировать:</p>
+<ul>
+<li>PID;</li>
+<li>PPID;</li>
+<li>executable;</li>
+<li>аргументы с маскированием чувствительных значений;</li>
+<li>рабочую директорию;</li>
+<li>владельца процесса;</li>
+<li>время запуска;</li>
+<li>exit code;</li>
+<li>связь с Operation.</li>
+</ul>
+<p>Необходимо явно указывать источник наблюдения.</p>
+<p>Нельзя заявлять о полной видимости дерева процессов ОС, если адаптер фактически видит только процессы, запущенные через него.</p>
+<h2 id="64-git-events"><a class="anchor" href="#64-git-events" aria-label="Section link">#</a>6.4. Git Events</h2><p>Минимальные события:</p>
+<ul>
+<li><code>git.status</code>;</li>
+<li><code>git.diff</code>;</li>
+<li><code>git.commit</code>;</li>
+<li><code>git.checkout</code>;</li>
+<li><code>git.branch.created</code>;</li>
+<li><code>git.branch.changed</code>;</li>
+<li><code>git.push</code>;</li>
+<li><code>git.pull</code>;</li>
+<li><code>git.merge</code>;</li>
+<li><code>git.conflict</code>.</li>
+</ul>
+<p>Фиксировать:</p>
+<ul>
+<li>repository;</li>
+<li>branch;</li>
+<li>commit SHA;</li>
+<li>изменённые файлы;</li>
+<li>автора операции;</li>
+<li>результат;</li>
+<li>ссылку на diff или commit.</li>
+</ul>
+<p>Git Events не должны подменять реальные File Events: это разные уровни наблюдения.</p>
+<h2 id="65-network-events"><a class="anchor" href="#65-network-events" aria-label="Section link">#</a>6.5. Network Events</h2><p>Минимальные события:</p>
+<ul>
+<li><code>network.requested</code>;</li>
+<li><code>network.connected</code>;</li>
+<li><code>network.denied</code>;</li>
+<li><code>network.failed</code>;</li>
+<li><code>network.tunnel.created</code>;</li>
+<li><code>network.tunnel.closed</code>.</li>
+</ul>
+<p>Фиксировать доступные метаданные:</p>
+<ul>
+<li>направление;</li>
+<li>hostname/IP;</li>
+<li>порт;</li>
+<li>протокол;</li>
+<li>инициатор;</li>
+<li>операция;</li>
+<li>решение политики;</li>
+<li>результат;</li>
+<li>время;</li>
+<li>связь с Mandate.</li>
+</ul>
+<p>Не записывать произвольное содержимое сетевых payload без отдельного основания и политики хранения.</p>
+<p>Если адаптер не поддерживает наблюдение сетевой активности, показывать <code>unsupported</code> или <code>unavailable</code>, а не отсутствие сетевых действий.</p>
+<h2 id="66-достоверность-событий"><a class="anchor" href="#66-достоверность-событий" aria-label="Section link">#</a>6.6. Достоверность событий</h2><p>Ввести единый принцип отображения происхождения информации:</p>
+<ul>
+<li>подтверждено Runtime;</li>
+<li>подтверждено Adapter;</li>
+<li>получено от Desktop Connector;</li>
+<li>заявлено агентом;</li>
+<li>выведено моделью;</li>
+<li>неизвестно.</li>
+</ul>
+<p>Отсутствие события не должно превращаться в вывод «ничего не происходило».</p>
+<hr>
+<h1 id="7-llm-аннотации-activity-механизм-b"><a class="anchor" href="#7-llm-аннотации-activity-механизм-b" aria-label="Section link">#</a>7. LLM-аннотации Activity — механизм B</h1><p><strong>Приоритет: P2.</strong></p>
+<p>Протокол аннотаций уже подготовлен, но отсутствует полноценный производитель от модели.</p>
+<p>Необходимо реализовать асинхронный компонент, который формирует семантические аннотации на основании событий Activity.</p>
+<h2 id="71-назначение"><a class="anchor" href="#71-назначение" aria-label="Section link">#</a>7.1. Назначение</h2><p>Аннотации должны помогать пользователю быстро понимать ход работы агента:</p>
+<ul>
+<li>что сейчас происходит;</li>
+<li>какой этап выполняется;</li>
+<li>что изменилось;</li>
+<li>почему агент перешёл к следующему действию;</li>
+<li>где возникла проблема;</li>
+<li>что требует внимания пользователя.</li>
+</ul>
+<p>Аннотации не должны заменять реальные события исполнения.</p>
+<h2 id="72-источник-данных"><a class="anchor" href="#72-источник-данных" aria-label="Section link">#</a>7.2. Источник данных</h2><p>Модель получает структурированный набор событий и контекст плана.</p>
+<p>Не требуется передавать модели весь Event Ledger при каждом обновлении.</p>
+<p>Использовать:</p>
+<ul>
+<li>новые события после предыдущего cursor;</li>
+<li>релевантные события текущего этапа;</li>
+<li>структуру Execution Graph;</li>
+<li>текущий статус Run;</li>
+<li>связанные артефакты.</li>
+</ul>
+<h2 id="73-формат-аннотации"><a class="anchor" href="#73-формат-аннотации" aria-label="Section link">#</a>7.3. Формат аннотации</h2><p>Каждая аннотация должна содержать:</p>
+<ul>
+<li><code>annotation_id</code>;</li>
+<li><code>run_id</code>;</li>
+<li><code>related_event_ids</code>;</li>
+<li><code>related_operation_ids</code>;</li>
+<li><code>annotation_type</code>;</li>
+<li><code>text</code>;</li>
+<li><code>created_at</code>;</li>
+<li><code>model</code>;</li>
+<li><code>model_version</code>;</li>
+<li><code>prompt_version</code>;</li>
+<li><code>generation_status</code>.</li>
+</ul>
+<p>Типы:</p>
+<ul>
+<li><code>progress</code>;</li>
+<li><code>summary</code>;</li>
+<li><code>explanation</code>;</li>
+<li><code>warning</code>;</li>
+<li><code>decision_context</code>;</li>
+<li><code>result</code>.</li>
+</ul>
+<h2 id="74-ограничения"><a class="anchor" href="#74-ограничения" aria-label="Section link">#</a>7.4. Ограничения</h2><ol>
+<li>Не генерировать и не показывать Chain of Thought.</li>
+<li>Не выдавать гипотезы за факты.</li>
+<li>Каждая содержательная аннотация должна иметь ссылки на события-основания.</li>
+<li>Аннотация не может разрешать операции или расширять Mandate.</li>
+<li>Аннотация не может автоматически выполнять Intervention.</li>
+<li>Ошибка генерации не должна влиять на основной цикл исполнения.</li>
+<li>Повторная обработка одних и тех же событий должна быть идемпотентной.</li>
+<li>Необходимо ограничить частоту генерации и стоимость.</li>
+</ol>
+<h2 id="75-ui"><a class="anchor" href="#75-ui" aria-label="Section link">#</a>7.5. UI</h2><p>В Activity Feed аннотации должны визуально отличаться от событий исполнения.</p>
+<p>Пользователь должен иметь возможность перейти от аннотации к исходным событиям.</p>
+<hr>
+<h1 id="8-event-ledger-snapshot-и-производительность"><a class="anchor" href="#8-event-ledger-snapshot-и-производительность" aria-label="Section link">#</a>8. Event Ledger, Snapshot и производительность</h1><p><strong>Приоритет: P1–P2.</strong></p>
+<p>Необходимо подготовить подсистему к реальному количеству параллельных Run.</p>
+<h2 id="81-event-ledger"><a class="anchor" href="#81-event-ledger" aria-label="Section link">#</a>8.1. Event Ledger</h2><p>Разделить:</p>
+<ol>
+<li>Неизменяемые факты исполнения.</li>
+<li>Производные проекции.</li>
+<li>Крупные бинарные и текстовые данные.</li>
+<li>LLM-аннотации.</li>
+</ol>
+<p>Event Ledger должен оставаться источником фактов.</p>
+<p>Проекции должны восстанавливаться из событий.</p>
+<p>Не следует хранить большие stdout/stderr, diff и содержимое артефактов непосредственно в основной записи события.</p>
+<p>Для таких данных использовать отдельное хранилище с контролируемыми ссылками и политиками доступа.</p>
+<h2 id="82-инкрементальный-snapshot"><a class="anchor" href="#82-инкрементальный-snapshot" aria-label="Section link">#</a>8.2. Инкрементальный Snapshot</h2><p>Сейчас используется полный replay событий.</p>
+<p>Реализовать инкрементальное построение Snapshot:</p>
+<ul>
+<li>checkpoint;</li>
+<li>последний обработанный sequence/cursor;</li>
+<li>версия проекции;</li>
+<li>применение новых событий;</li>
+<li>восстановление после рестарта;</li>
+<li>периодическая сверка с полным replay.</li>
+</ul>
+<p>Полный replay должен оставаться контрольным способом восстановления и проверки корректности.</p>
+<p>При переходе между Snapshot и Event Stream нельзя терять или дублировать события.</p>
+<h2 id="83-retention-и-компрессия"><a class="anchor" href="#83-retention-и-компрессия" aria-label="Section link">#</a>8.3. Retention и компрессия</h2><p>Разработать политику хранения для разных категорий данных.</p>
+<table>
+<thead>
+<tr>
+<th>Категория</th>
+<th>Требования</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Execution Events</td>
+<td>Сохранение фактов и возможности восстановления</td>
+</tr>
+<tr>
+<td>Terminal Output</td>
+<td>Ограничение объёма и сроков хранения</td>
+</tr>
+<tr>
+<td>Diff</td>
+<td>Отдельное хранение, дедупликация</td>
+</tr>
+<tr>
+<td>Артефакты</td>
+<td>Управление жизненным циклом и ссылками</td>
+</tr>
+<tr>
+<td>LLM-аннотации</td>
+<td>Возможность удаления производных данных</td>
+</tr>
+<tr>
+<td>Audit Log</td>
+<td>Отдельная политика хранения и защиты от изменения</td>
+</tr>
+</tbody></table>
+<p>Необходимо определить:</p>
+<ul>
+<li>сроки хранения;</li>
+<li>допустимость архивирования;</li>
+<li>компрессию;</li>
+<li>дедупликацию;</li>
+<li>удаление крупных payload;</li>
+<li>поведение при удалении проекта или тенанта;</li>
+<li>обработку ссылок на удалённые артефакты;</li>
+<li>восстановление проекций после архивации.</li>
+</ul>
+<p>Нельзя удалять исходные события, если от них зависит обязательный аудит или восстановление состояния.</p>
+<h2 id="84-нагрузочные-испытания"><a class="anchor" href="#84-нагрузочные-испытания" aria-label="Section link">#</a>8.4. Нагрузочные испытания</h2><p>Провести отдельную серию нагрузочных тестов.</p>
+<p>Проверить:</p>
+<ul>
+<li>большое количество одновременно работающих Run;</li>
+<li>высокую частоту событий от одного Run;</li>
+<li>большое количество параллельных операций;</li>
+<li>массовые обновления Snapshot;</li>
+<li>одновременные подписки нескольких клиентов;</li>
+<li>reconnect после потери связи;</li>
+<li>построение Execution Graph;</li>
+<li>работу Alert Engine;</li>
+<li>генерацию LLM-аннотаций;</li>
+<li>очистку и архивацию старых данных.</li>
+</ul>
+<p>Использовать профили нагрузки 1x, 2x и 5x от согласованного целевого эксплуатационного профиля.</p>
+<p>Зафиксировать потребление CPU, RAM, диска, DB connections, сетевого трафика и задержки обработки.</p>
+<h2 id="85-целевые-показатели"><a class="anchor" href="#85-целевые-показатели" aria-label="Section link">#</a>8.5. Целевые показатели</h2><p>Сохранить ориентиры предыдущего ТЗ Agent Observability:</p>
+<table>
+<thead>
+<tr>
+<th>Показатель</th>
+<th align="right">Целевое значение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Доставка обычного события</td>
+<td align="right">P95 до 1 сек.</td>
+</tr>
+<tr>
+<td>Доставка критического события</td>
+<td align="right">P95 до 500 мс</td>
+</tr>
+<tr>
+<td>UI refresh</td>
+<td align="right">До 2–3 раз/сек.</td>
+</tr>
+<tr>
+<td>Semantic label refresh</td>
+<td align="right">Обычно 3–5 сек.</td>
+</tr>
+<tr>
+<td>Загрузка Snapshot</td>
+<td align="right">P95 до 500 мс</td>
+</tr>
+<tr>
+<td>Reconnect recovery</td>
+<td align="right">Без потери событий</td>
+</tr>
+<tr>
+<td>Отрисовка компактного Activity</td>
+<td align="right">До 100 мс после получения данных</td>
+</tr>
+</tbody></table>
+<p>Результаты нагрузочных испытаний должны подтверждать достижимость этих показателей.</p>
+<hr>
+<h1 id="9-terminal-output-и-потоковое-обновление"><a class="anchor" href="#9-terminal-output-и-потоковое-обновление" aria-label="Section link">#</a>9. Terminal Output и потоковое обновление</h1><p><strong>Приоритет: P2.</strong></p>
+<p>Сейчас Live Execution View использует snapshot и polling.</p>
+<p>При этом в системе уже есть механизмы потоковой передачи консольного вывода.</p>
+<p>Необходимо использовать существующий realtime-транспорт вместо постоянного опроса состояния.</p>
+<h2 id="91-требования"><a class="anchor" href="#91-требования" aria-label="Section link">#</a>9.1. Требования</h2><ul>
+<li>Потоковая передача stdout/stderr.</li>
+<li>Поддержка нескольких подписчиков.</li>
+<li>Ограничение буфера медленного потребителя.</li>
+<li>Возможность получить snapshot при открытии Live View.</li>
+<li>Продолжение потока с cursor/sequence.</li>
+<li>Восстановление после переподключения.</li>
+<li>Отображение потери части вывода, если она произошла.</li>
+<li>Разделение терминального вывода и событий жизненного цикла Operation.</li>
+</ul>
+<p>Polling допустим как fallback, но не должен оставаться основным механизмом при наличии доступного realtime-транспорта.</p>
+<h2 id="92-проверки"><a class="anchor" href="#92-проверки" aria-label="Section link">#</a>9.2. Проверки</h2><ul>
+<li>Длительная операция.</li>
+<li>Несколько подписчиков.</li>
+<li>Медленный клиент.</li>
+<li>Потеря сети.</li>
+<li>Переподключение.</li>
+<li>Большой объём вывода.</li>
+<li>Завершение операции во время переподключения.</li>
+</ul>
+<hr>
+<h1 id="10-reconnection-и-жизненный-цикл-session"><a class="anchor" href="#10-reconnection-и-жизненный-цикл-session" aria-label="Section link">#</a>10. Reconnection и жизненный цикл Session</h1><p><strong>Приоритет: P2.</strong></p>
+<p>Сейчас отсутствует фоновое автоматическое переподключение.</p>
+<p>Реализовать управляемый механизм восстановления соединения.</p>
+<h2 id="101-требования"><a class="anchor" href="#101-требования" aria-label="Section link">#</a>10.1. Требования</h2><ul>
+<li>exponential backoff;</li>
+<li>jitter;</li>
+<li>ограничение частоты попыток;</li>
+<li>контроль доступности Target;</li>
+<li>повторная проверка Mandate;</li>
+<li>восстановление только допустимых Session;</li>
+<li>корректное отображение <code>disconnected</code> и <code>reconnecting</code>;</li>
+<li>фиксация результата восстановления.</li>
+</ul>
+<p>Нельзя автоматически повторять команды, которые могли быть выполнены до потери связи.</p>
+<p>Повторное выполнение допустимо только для идемпотентных операций либо после явной проверки их фактического состояния.</p>
+<h2 id="102-ttl-session"><a class="anchor" href="#102-ttl-session" aria-label="Section link">#</a>10.2. TTL Session</h2><p>Реализовать:</p>
+<ul>
+<li>idle timeout;</li>
+<li>максимальный TTL;</li>
+<li>продление активной сессии;</li>
+<li>закрытие сессии при отзыве Mandate;</li>
+<li>закрытие при завершении Run согласно политике;</li>
+<li>аудит открытия и закрытия.</li>
+</ul>
+<p>Срок жизни Session не должен продлевать срок действия Mandate.</p>
+<hr>
+<h1 id="11-подтверждение-применения-intervention"><a class="anchor" href="#11-подтверждение-применения-intervention" aria-label="Section link">#</a>11. Подтверждение применения Intervention</h1><p><strong>Приоритет: P2.</strong></p>
+<p>Сейчас подтверждение применения инструкции агентом best-effort.</p>
+<p>Необходимо сохранить разделение между техническим результатом доставки и подтверждением применения инструкции.</p>
+<p>Состояния:</p>
+<ol>
+<li><code>created</code>;</li>
+<li><code>delivered</code>;</li>
+<li><code>acknowledged</code>;</li>
+<li><code>plan_updated</code>;</li>
+<li><code>applied</code>;</li>
+<li><code>failed</code>;</li>
+<li><code>expired</code>.</li>
+</ol>
+<p>Нельзя автоматически переводить инструкцию в <code>applied</code> только потому, что агент получил сообщение или отправил подтверждение.</p>
+<p><code>acknowledged</code> означает, что агент сообщил о получении инструкции.</p>
+<p><code>applied</code> требует подтверждения через последующие события, результат операции или явное подтверждение с соответствующими evidence.</p>
+<p>Автоматическое подтверждение (§6.7) должно использовать только достоверный критерий из ТЗ.</p>
+<hr>
+<h1 id="12-alert-engine-и-watch"><a class="anchor" href="#12-alert-engine-и-watch" aria-label="Section link">#</a>12. Alert Engine и Watch</h1><p><strong>Приоритет: P2.</strong></p>
+<p>Проверить качество правил и корреляции после появления структурированных событий.</p>
+<p>Особенно важны сценарии:</p>
+<ul>
+<li>чтение конфигурации;</li>
+<li>доступ к секрету;</li>
+<li>сетевое обращение;</li>
+<li>создание туннеля;</li>
+<li>передача данных;</li>
+<li>изменение полномочий;</li>
+<li>повторные неудачные операции;</li>
+<li>отсутствие прогресса;</li>
+<li>потеря наблюдаемости.</li>
+</ul>
+<p>Alert должен содержать:</p>
+<ul>
+<li>основание;</li>
+<li>подтверждающие события;</li>
+<li>источник;</li>
+<li>степень достоверности;</li>
+<li>область действия;</li>
+<li>рекомендуемое действие.</li>
+</ul>
+<p>Watch является подпиской на уведомления, но не предоставляет дополнительных прав доступа.</p>
+<p>Модельная оценка не должна автоматически становиться подтверждённым нарушением.</p>
+<hr>
+<h1 id="13-uee-организационный-режим"><a class="anchor" href="#13-uee-организационный-режим" aria-label="Section link">#</a>13. UEE — организационный режим</h1><p><strong>Приоритет: отдельный архитектурный проект.</strong></p>
+<p>UEE Этап 5 не следует реализовывать в рамках текущего ТЗ без предварительного дизайн-документа.</p>
+<p>Необходимо подготовить отдельный документ:</p>
+<p><code>docs/unified-execution-org-mode.md</code></p>
+<p>Документ должен определить архитектуру корпоративного режима.</p>
+<h2 id="131-область-проектирования"><a class="anchor" href="#131-область-проектирования" aria-label="Section link">#</a>13.1. Область проектирования</h2><ul>
+<li>общие рабочие станции;</li>
+<li>серверы и выделенные среды команды;</li>
+<li>несколько пользователей на одном Target;</li>
+<li>владельцы Target и Workspace;</li>
+<li>командные политики;</li>
+<li>наследование политик;</li>
+<li>конфликты пользовательских и организационных ограничений;</li>
+<li>организационные роли;</li>
+<li>IAM;</li>
+<li>PAM;</li>
+<li>делегирование полномочий;</li>
+<li>break-glass;</li>
+<li>аудит действий администраторов;</li>
+<li>управление секретами;</li>
+<li>жизненный цикл сотрудников;</li>
+<li>отзыв доступа при увольнении или изменении роли;</li>
+<li>изоляция организаций и тенантов.</li>
+</ul>
+<h2 id="132-обязательные-архитектурные-решения"><a class="anchor" href="#132-обязательные-архитектурные-решения" aria-label="Section link">#</a>13.2. Обязательные архитектурные решения</h2><ol>
+<li>Кто является владельцем общей рабочей станции?</li>
+<li>Может ли администратор организации видеть все Run на ней?</li>
+<li>Кто вправе останавливать чужой Run?</li>
+<li>Кто выдаёт Mandate на общую станцию?</li>
+<li>Как соотносятся права пользователя, владельца Target и администратора организации?</li>
+<li>Как разрешаются конфликты LocalPolicy, TeamPolicy и Mandate?</li>
+<li>Как учитываются разные учётные записи ОС?</li>
+<li>Как выдаются и отзываются привилегированные credentials?</li>
+<li>Как обеспечивается отсутствие доступа между тенантами?</li>
+<li>Как фиксируются действия администраторов?</li>
+</ol>
+<h2 id="133-ограничение"><a class="anchor" href="#133-ограничение" aria-label="Section link">#</a>13.3. Ограничение</h2><p>Не реализовывать корпоративный режим через простое расширение текущих трёх ролей.</p>
+<p>Сначала согласовать модель субъектов, ресурсов, политик и границ доверия.</p>
+<hr>
+<h1 id="14-mobile"><a class="anchor" href="#14-mobile" aria-label="Section link">#</a>14. Mobile</h1><p><strong>Статус: отложено.</strong></p>
+<p>В продукте отсутствует мобильный клиент.</p>
+<p>Не создавать отдельный мобильный интерфейс в рамках текущего этапа.</p>
+<p>Сохранить требования предыдущего ТЗ к платформенно-независимому API:</p>
+<ul>
+<li>Snapshot;</li>
+<li>Activity Events;</li>
+<li>Semantic Stepper;</li>
+<li>важные события;</li>
+<li>HITL;</li>
+<li>переход к подробностям;</li>
+<li>Execution Control.</li>
+</ul>
+<p>При появлении мобильного клиента использовать тот же контракт данных, не создавая отдельную модель наблюдаемости.</p>
+<hr>
+<h1 id="15-адаптеры-и-windows"><a class="anchor" href="#15-адаптеры-и-windows" aria-label="Section link">#</a>15. Адаптеры и Windows</h1><p><strong>Статус: принятые ограничения.</strong></p>
+<p>Не расширять текущий объём работ ради формального паритета всех адаптеров.</p>
+<p>Сохранить:</p>
+<ul>
+<li>полноценный Adapter Contract для SSH;</li>
+<li>Desktop Connector для Windows;</li>
+<li>честные отказы адаптеров, не поддерживающих операцию;</li>
+<li>capability negotiation;</li>
+<li>отдельную проверку полномочий на каждом фактическом вызове.</li>
+</ul>
+<p>WinRM не является обязательным условием завершения текущего этапа.</p>
+<p>Нельзя показывать неподдерживаемую операцию как доступную только потому, что она присутствует в общем интерфейсе.</p>
+<hr>
+<h1 id="16-небольшие-ux-доработки"><a class="anchor" href="#16-небольшие-ux-доработки" aria-label="Section link">#</a>16. Небольшие UX-доработки</h1><p><strong>Приоритет: P3.</strong></p>
+<p>В рамках стабилизации реализовать:</p>
+<ul>
+<li>завершение механизма auto-ack согласно §6.7;</li>
+<li>понятное отображение TTL Session;</li>
+<li>улучшение фильтров Focus Map;</li>
+<li>унификацию палитры категорий;</li>
+<li>корректную работу анимаций при большом количестве событий;</li>
+<li>завершение метрик подсистемы из §16;</li>
+<li>единообразное отображение <code>disconnected</code> / <code>reconnecting</code>;</li>
+<li>проверку локализации RU/EN;</li>
+<li>устранение расхождений UI между Web и Desktop.</li>
+</ul>
+<p>Эти задачи не должны задерживать устранение проблем P0.</p>
+<hr>
+<h1 id="17-архитектура-реализации"><a class="anchor" href="#17-архитектура-реализации" aria-label="Section link">#</a>17. Архитектура реализации</h1><p>Рекомендуемая последовательность работ:</p>
+<h2 id="этап-1-security-amp-runtime-enforcement"><a class="anchor" href="#этап-1-security-amp-runtime-enforcement" aria-label="Section link">#</a>Этап 1. Security &amp; Runtime Enforcement</h2><p>Закрыть:</p>
+<ul>
+<li>обход отзыва Mandate;</li>
+<li>implicit-мандаты на внешних Target;</li>
+<li>корректную классификацию операций;</li>
+<li>runtime enforcement всех поддерживаемых <code>max_*</code>;</li>
+<li>гонки авторизации и исполнения;</li>
+<li>реальные механизмы отмены;</li>
+<li>точность результатов Stop/Emergency Stop.</li>
+</ul>
+<p>Результат: полномочия и команды управления действительно обеспечиваются исполнительным контуром.</p>
+<h2 id="этап-2-granular-authorization-amp-audit"><a class="anchor" href="#этап-2-granular-authorization-amp-audit" aria-label="Section link">#</a>Этап 2. Granular Authorization &amp; Audit</h2><p>Закрыть:</p>
+<ul>
+<li>13 permissions;</li>
+<li>серверную проверку прав;</li>
+<li>аудит чувствительных просмотров;</li>
+<li>разграничение содержимого и метаданных;</li>
+<li>защиту альтернативных API-путей.</li>
+</ul>
+<p>Результат: полноценная модель безопасности персонального режима.</p>
+<h2 id="этап-3-structured-observability"><a class="anchor" href="#этап-3-structured-observability" aria-label="Section link">#</a>Этап 3. Structured Observability</h2><p>Закрыть:</p>
+<ul>
+<li>file events;</li>
+<li>process events;</li>
+<li>git events;</li>
+<li>network events;</li>
+<li>корректную provenance;</li>
+<li>интеграцию с Changes View, Focus Map и Execution Graph.</li>
+</ul>
+<p>Результат: UI отображает реальные данные, а не пустые разделы или предположения.</p>
+<h2 id="этап-4-reliability-amp-scale"><a class="anchor" href="#этап-4-reliability-amp-scale" aria-label="Section link">#</a>Этап 4. Reliability &amp; Scale</h2><p>Закрыть:</p>
+<ul>
+<li>инкрементальные Snapshot;</li>
+<li>Retention;</li>
+<li>компрессию;</li>
+<li>нагрузочные тесты;</li>
+<li>потоковый Terminal Output;</li>
+<li>reconnect;</li>
+<li>TTL Session.</li>
+</ul>
+<p>Результат: подсистемы готовы к увеличению числа Run и событий.</p>
+<h2 id="этап-5-semantic-activity"><a class="anchor" href="#этап-5-semantic-activity" aria-label="Section link">#</a>Этап 5. Semantic Activity</h2><p>Закрыть:</p>
+<ul>
+<li>производителя LLM-аннотаций;</li>
+<li>асинхронную обработку;</li>
+<li>ссылки на evidence;</li>
+<li>защиту от выдачи предположений за факты.</li>
+</ul>
+<p>Результат: Activity становится понятнее без зависимости безопасности от модели.</p>
+<h2 id="этап-6-ux-completion"><a class="anchor" href="#этап-6-ux-completion" aria-label="Section link">#</a>Этап 6. UX Completion</h2><p>Закрыть небольшие UX-доработки.</p>
+<h2 id="отдельный-проект-organization-mode"><a class="anchor" href="#отдельный-проект-organization-mode" aria-label="Section link">#</a>Отдельный проект: Organization Mode</h2><p>Подготовить дизайн-документ, согласовать архитектуру и только затем планировать реализацию.</p>
+<p>Mobile остаётся отложенным до появления мобильного клиента.</p>
+<hr>
+<h1 id="18-требования-к-тестированию"><a class="anchor" href="#18-требования-к-тестированию" aria-label="Section link">#</a>18. Требования к тестированию</h1><h2 id="181-security-tests"><a class="anchor" href="#181-security-tests" aria-label="Section link">#</a>18.1. Security Tests</h2><p>Обязательно покрыть:</p>
+<ul>
+<li>отзыв Mandate;</li>
+<li>истечение Mandate;</li>
+<li>повторную выдачу implicit-мандата;</li>
+<li>использование старого handle;</li>
+<li>несовпадение Target и Workspace;</li>
+<li>попытки расширения полномочий;</li>
+<li>неизвестные операции;</li>
+<li>конкурентные Stop/Revoke/Dispatch;</li>
+<li>доступ к чувствительным данным без permission;</li>
+<li>аудит чтения.</li>
+</ul>
+<h2 id="182-runtime-tests"><a class="anchor" href="#182-runtime-tests" aria-label="Section link">#</a>18.2. Runtime Tests</h2><ul>
+<li>отмена длительного процесса;</li>
+<li>остановка нескольких операций;</li>
+<li>Emergency Stop Target;</li>
+<li>потеря соединения;</li>
+<li>завершение операции во время отмены;</li>
+<li>отмена SSH-сессии;</li>
+<li>переподключение;</li>
+<li>превышение каждого поддерживаемого лимита.</li>
+</ul>
+<h2 id="183-observability-tests"><a class="anchor" href="#183-observability-tests" aria-label="Section link">#</a>18.3. Observability Tests</h2><ul>
+<li>корректная корреляция событий;</li>
+<li>отсутствие дублирования;</li>
+<li>порядок событий;</li>
+<li>восстановление после reconnect;</li>
+<li>построение Snapshot;</li>
+<li>построение Execution Graph;</li>
+<li>отображение отсутствующих данных;</li>
+<li>различение источников и достоверности;</li>
+<li>работа с большими diff и выводом команд.</li>
+</ul>
+<h2 id="184-load-tests"><a class="anchor" href="#184-load-tests" aria-label="Section link">#</a>18.4. Load Tests</h2><p>Проверить нагрузочные профили 1x, 2x и 5x целевого эксплуатационного профиля.</p>
+<p>Отдельно проверить деградацию:</p>
+<ul>
+<li>базы данных;</li>
+<li>Event Ledger;</li>
+<li>Event Stream;</li>
+<li>генерации Snapshot;</li>
+<li>Alert Engine;</li>
+<li>клиентских подписок;</li>
+<li>хранилища артефактов.</li>
+</ul>
+<hr>
+<h1 id="19-критерии-приёмки"><a class="anchor" href="#19-критерии-приёмки" aria-label="Section link">#</a>19. Критерии приёмки</h1><p>Работа считается завершённой при выполнении следующих условий.</p>
+<h3 id="безопасность"><a class="anchor" href="#безопасность" aria-label="Section link">#</a>Безопасность</h3><ul>
+<li><input disabled="" type="checkbox"> Отзыв или истечение явного Mandate не приводит к повторной выдаче implicit-полномочий.</li>
+<li><input disabled="" type="checkbox"> Внешние Target требуют явного пользовательского разрешения.</li>
+<li><input disabled="" type="checkbox"> Все поддерживаемые <code>max_*</code> реально ограничивают исполнение.</li>
+<li><input disabled="" type="checkbox"> Неизвестная операция не получает разрешение через ошибочное сопоставление.</li>
+<li><input disabled="" type="checkbox"> Конкурентная операция не может начаться после отзыва полномочий.</li>
+<li><input disabled="" type="checkbox"> Реализованы все 13 permissions.</li>
+<li><input disabled="" type="checkbox"> Чтение чувствительных данных аудируется.</li>
+</ul>
+<h3 id="управление-исполнением"><a class="anchor" href="#управление-исполнением" aria-label="Section link">#</a>Управление исполнением</h3><ul>
+<li><input disabled="" type="checkbox"> Stop Operation вызывает реальную отмену или честно сообщает об отсутствии подтверждения.</li>
+<li><input disabled="" type="checkbox"> Stop Run останавливает workflow и обрабатывает активные операции.</li>
+<li><input disabled="" type="checkbox"> Emergency Stop Target блокирует новые операции и обрабатывает активные операции и Session.</li>
+<li><input disabled="" type="checkbox"> Статистика отмены соответствует реальным результатам.</li>
+<li><input disabled="" type="checkbox"> Результат каждой операции управления можно проверить по событиям.</li>
+</ul>
+<h3 id="наблюдаемость"><a class="anchor" href="#наблюдаемость" aria-label="Section link">#</a>Наблюдаемость</h3><ul>
+<li><input disabled="" type="checkbox"> Реализованы структурированные file events.</li>
+<li><input disabled="" type="checkbox"> Реализованы структурированные process events.</li>
+<li><input disabled="" type="checkbox"> Реализованы структурированные git events.</li>
+<li><input disabled="" type="checkbox"> Реализованы структурированные network events.</li>
+<li><input disabled="" type="checkbox"> Источник каждого события однозначно определяется.</li>
+<li><input disabled="" type="checkbox"> Отсутствие телеметрии не трактуется как отсутствие активности.</li>
+<li><input disabled="" type="checkbox"> Changes View использует реальные данные и diff.</li>
+</ul>
+<h3 id="производительность"><a class="anchor" href="#производительность" aria-label="Section link">#</a>Производительность</h3><ul>
+<li><input disabled="" type="checkbox"> Инкрементальные Snapshot работают корректно.</li>
+<li><input disabled="" type="checkbox"> Retention и компрессия определены и протестированы.</li>
+<li><input disabled="" type="checkbox"> Нагрузочные испытания проведены.</li>
+<li><input disabled="" type="checkbox"> Целевые показатели производительности подтверждены.</li>
+<li><input disabled="" type="checkbox"> Terminal Output использует realtime-транспорт с восстановлением после reconnect.</li>
+</ul>
+<h3 id="semantic-activity"><a class="anchor" href="#semantic-activity" aria-label="Section link">#</a>Semantic Activity</h3><ul>
+<li><input disabled="" type="checkbox"> LLM-аннотации производятся автоматически.</li>
+<li><input disabled="" type="checkbox"> Каждая аннотация связана с исходными событиями.</li>
+<li><input disabled="" type="checkbox"> Аннотации не влияют на полномочия и управление.</li>
+<li><input disabled="" type="checkbox"> Ошибки генерации не блокируют исполнение.</li>
+</ul>
+<h3 id="архитектура"><a class="anchor" href="#архитектура" aria-label="Section link">#</a>Архитектура</h3><ul>
+<li><input disabled="" type="checkbox"> Подготовлен отдельный дизайн-документ Organization Mode.</li>
+<li><input disabled="" type="checkbox"> WinRM не является блокером.</li>
+<li><input disabled="" type="checkbox"> Mobile не реализуется до появления мобильного клиента.</li>
+<li><input disabled="" type="checkbox"> Все ограничения адаптеров явно отражаются в capabilities и UI.</li>
+</ul>
+<hr>
+<h1 id="20-что-не-следует-делать"><a class="anchor" href="#20-что-не-следует-делать" aria-label="Section link">#</a>20. Что не следует делать</h1><ol>
+<li>Не считать изменение статуса в БД фактической остановкой процесса.</li>
+<li>Не создавать implicit-мандат после отзыва или истечения явного мандата.</li>
+<li>Не принимать неподдерживаемые <code>max_*</code> как работающие ограничения.</li>
+<li>Не сводить все операции к <code>shell.exec</code>.</li>
+<li>Не выдавать отсутствие события за отсутствие действия.</li>
+<li>Не делать LLM-аннотации источником истины.</li>
+<li>Не строить корпоративный IAM/PAM на текущих трёх ролях без отдельного проектирования.</li>
+<li>Не создавать собственный realtime-транспорт, если существующий уже решает задачу.</li>
+<li>Не реализовывать мобильный UI без мобильного клиента.</li>
+<li>Не превращать UEE/ECP в универсальный EDR или перехватчик всех системных вызовов ОС.</li>
+</ol>
+<hr>
+<h1 id="21-итоговое-определение-готовности"><a class="anchor" href="#21-итоговое-определение-готовности" aria-label="Section link">#</a>21. Итоговое определение готовности</h1><p>После выполнения этого ТЗ Temporality должна обеспечивать три свойства:</p>
+<p><strong>1. Контролируемое исполнение.</strong>
+Платформа не просто записывает полномочия, а реально обеспечивает их соблюдение и может остановить управляемую операцию.</p>
+<p><strong>2. Достоверная наблюдаемость.</strong>
+Пользователь видит подтверждённые факты, сообщения агента и выводы модели как разные сущности.</p>
+<p><strong>3. Проверяемая ответственность.</strong>
+Можно установить, кто выдал полномочия, кто управлял Run, кто просматривал чувствительные данные, какие действия были выполнены и чем подтверждается результат.</p>
+<p>Это является базовым условием для дальнейшего перехода от персонального агентского инструмента к корпоративной платформе управления автономным исполнением.</p>
+
+
+  <nav class="docs-pager">
+    <a class="pager-prev" href="triggers-and-escalations.html"><small>← Назад</small><strong>Триггеры запуска операций и обращение агента к человеку</strong></a>
+    <a class="pager-next" href="unified-execution-enviroment-audit.html"><small>Далее →</small><strong>Аудит механизмов исполнения под Unified Execution Environment</strong></a>
+  </nav>
+</article>
+</main>
+</body>
+</html>
