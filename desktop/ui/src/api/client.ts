@@ -17,6 +17,13 @@ export interface DesktopClient {
   invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
   /** Подписка на серверные события и поток исполнения. Возвращает отписку. */
   subscribe(handler: EventHandler): () => void;
+  /**
+   * Подписка на применение снимка состояния (§16.3): bootstrap-снимок Core
+   * загружается асинхронно, и списки из State Sync (проекты, агенты),
+   * прочитанные до его прихода, оставались пустыми до перезапуска. Сигнал
+   * опционален: транспорт без него просто не уведомляет подписчиков.
+   */
+  subscribeStateSnapshot?(handler: () => void): () => void;
   /** Отправить сообщение потокового протокола (ack, resume, ping). */
   send(msg: ClientMessage): void;
 }
@@ -33,12 +40,17 @@ function tauriAvailable(): boolean {
 
 class TauriDesktopClient implements DesktopClient {
   private handlers = new Set<EventHandler>();
+  private snapshotHandlers = new Set<() => void>();
   private unlisten: (() => void) | null = null;
+  private unlistenSnapshot: (() => void) | null = null;
 
   async init(): Promise<void> {
     const { listen } = await import("@tauri-apps/api/event");
     this.unlisten = await listen<{ message: ServerMessage }>("desktop://server-message", (e) => {
       for (const h of this.handlers) h(e.payload.message);
+    });
+    this.unlistenSnapshot = await listen("desktop://state-snapshot", () => {
+      for (const h of this.snapshotHandlers) h();
     });
   }
 
@@ -52,6 +64,11 @@ class TauriDesktopClient implements DesktopClient {
     return () => this.handlers.delete(handler);
   }
 
+  subscribeStateSnapshot(handler: () => void): () => void {
+    this.snapshotHandlers.add(handler);
+    return () => this.snapshotHandlers.delete(handler);
+  }
+
   send(msg: ClientMessage): void {
     void this.invoke("send_protocol_message", { msg }).catch((err) => {
       console.error("failed to send protocol message", err);
@@ -61,7 +78,10 @@ class TauriDesktopClient implements DesktopClient {
   dispose(): void {
     this.unlisten?.();
     this.unlisten = null;
+    this.unlistenSnapshot?.();
+    this.unlistenSnapshot = null;
     this.handlers.clear();
+    this.snapshotHandlers.clear();
   }
 }
 

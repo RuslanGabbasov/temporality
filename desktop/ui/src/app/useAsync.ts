@@ -75,6 +75,21 @@ export function useReloadOnEvents(reload: () => void, filter?: (eventType: strin
 }
 
 /**
+ * Перезагрузка после применения снимка состояния Core (§16.3): bootstrap-снимок
+ * State Sync загружается асинхронно, и списки из него (проекты, агенты),
+ * прочитанные до его прихода, оставались пустыми до перезапуска. Смена фазы
+ * подключения не спасала: «connected» наступает при рукопожатии WS, раньше,
+ * чем доезжает HTTP-снимок. Сигнал о применённом снимке — точный триггер.
+ */
+export function useReloadOnStateSnapshot(reload: () => void): void {
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  useEffect(() => {
+    return getDesktopClient().subscribeStateSnapshot?.(() => reloadRef.current()) ?? (() => undefined);
+  }, []);
+}
+
+/**
  * Перезагрузка после восстановления WS-сессии (§5.4, R-10): `hello_ack`
  * означает новое рукопожатие — пропущенные события могли не дойти, экраны
  * перечитывают состояние с сервера вместо устаревшего оптимизма. Первый

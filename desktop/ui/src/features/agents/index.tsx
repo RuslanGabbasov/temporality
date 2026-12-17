@@ -31,7 +31,7 @@ import {
   updateArtifact,
 } from "./api";
 import { onDialogJump, onRunJump, type DialogJump } from "./navigation";
-import { useReloadOnEvents } from "../../app/useAsync";
+import { useReloadOnEvents, useReloadOnStateSnapshot } from "../../app/useAsync";
 import "./agents.css";
 
 type AgentsTab = "dialog" | "activity" | "runs";
@@ -61,6 +61,7 @@ export function AgentsScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
   const [tasksVersion, setTasksVersion] = useState(0);
+  const [loadVersion, setLoadVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,7 +83,12 @@ export function AgentsScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadVersion]);
+
+  // Каталог агентов живёт в снимке State Sync: прочитанный до загрузки
+  // bootstrap-снимка, он оставался пустым («пустой список агентов при новом
+  // диалоге») — перечитываем по сигналу «снимок применён» (§16.3).
+  useReloadOnStateSnapshot(useCallback(() => setLoadVersion((version) => version + 1), []));
 
   // Задачи/раны живут в событиях: карточки запуска в ленте диалога должны
   // показывать свежий статус и прогресс без перезахода на экран (§5).

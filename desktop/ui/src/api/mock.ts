@@ -63,6 +63,7 @@ function today(h: number, m = 0, dayOffset = 0): string {
 
 export class MockDesktopClient implements DesktopClient {
   private handlers = new Set<EventHandler>();
+  private snapshotHandlers = new Set<() => void>();
   private tasks: Task[] = [];
   private projects: Project[] = [];
   private agents: Agent[] = [];
@@ -1067,6 +1068,16 @@ export class MockDesktopClient implements DesktopClient {
   subscribe(handler: EventHandler): () => void {
     this.handlers.add(handler);
     return () => this.handlers.delete(handler);
+  }
+
+  subscribeStateSnapshot(handler: () => void): () => void {
+    this.snapshotHandlers.add(handler);
+    return () => this.snapshotHandlers.delete(handler);
+  }
+
+  /** Тесты: применение снимка состояния (§16.3) — списки перечитываются. */
+  notifyStateSnapshot(): void {
+    for (const handler of [...this.snapshotHandlers]) handler();
   }
 
   send(_msg: ClientMessage): void {

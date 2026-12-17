@@ -26,6 +26,22 @@ pub struct Payload {
     pub message: ServerMessage,
 }
 
+/// Событие «снимок состояния применён» (§16.3): списки из State Sync
+/// (проекты, агенты) обязаны перечитаться после загрузки bootstrap-снимка.
+/// Фаза подключения не годится как сигнал: она наступает при рукопожатии WS,
+/// раньше, чем доезжает HTTP-снимок — и списки, прочитанные в этом окне,
+/// оставались пустыми до перезапуска («пустые списки агентов и проектов»).
+pub const STATE_SNAPSHOT_EVENT: &str = "desktop://state-snapshot";
+
+/// Уведомляет UI о применении снимка состояния.
+pub fn emit_state_snapshot(app: &AppHandle) {
+    #[derive(Clone, Serialize)]
+    struct Applied {
+        applied: bool,
+    }
+    let _ = app.emit(STATE_SNAPSHOT_EVENT, Applied { applied: true });
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn get_connection_status(
     state: State<'_, AppState>,
@@ -72,7 +88,7 @@ pub async fn post_auth_connect(
         tracing::warn!("events channel not connected: {error}; retrying in background");
         spawn_connection_retry(app.clone(), base_url.to_string(), token);
     }
-    bootstrap_after_connect(&state.core, api, state.runtime.node());
+    bootstrap_after_connect(app.clone(), &state.core, api, state.runtime.node());
     Ok(())
 }
 
@@ -113,20 +129,25 @@ pub async fn connect_server(
 
 /// Начальный снимок состояния и регистрация узла после подключения (best-effort).
 fn bootstrap_after_connect(
+    app: AppHandle,
     core: &Arc<CoreServices>,
     api: Arc<desktop_core::serverapi::ServerApiClient>,
     node: ExecutionNode,
 ) {
     let core = Arc::clone(core);
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = api.fetch_state().await.map(|snapshot| {
-            if let Some(cursor) = &snapshot.event_cursor {
-                core.connection.router().set_cursor(cursor.clone());
-                core.state_sync.set_event_cursor(Some(cursor.clone()));
+        match api.fetch_state().await {
+            Ok(snapshot) => {
+                if let Some(cursor) = &snapshot.event_cursor {
+                    core.connection.router().set_cursor(cursor.clone());
+                    core.state_sync.set_event_cursor(Some(cursor.clone()));
+                }
+                core.state_sync.replace_snapshot(snapshot);
+                // Снимок применился — UI перечитывает списки из State Sync
+                // (проекты, агенты), иначе они остаются пустыми (§16.3).
+                emit_state_snapshot(&app);
             }
-            core.state_sync.replace_snapshot(snapshot);
-        }) {
-            tracing::warn!("initial state sync failed: {error}");
+            Err(error) => tracing::warn!("initial state sync failed: {error}"),
         }
         let _ = api
             .register_node(&RegisterNodeCommand {
@@ -167,6 +188,10 @@ fn ensure_forwarder(app: &AppHandle, core: &Arc<CoreServices>) {
                     if let Some(cursor) = snapshot.event_cursor {
                         core.state_sync.set_event_cursor(Some(cursor));
                     }
+                    // Применённый снимок — сигнал UI перечитать списки из
+                    // State Sync (§16.3): фаза подключения приходит раньше
+                    // снимка и не годится как триггер обновления.
+                    emit_state_snapshot(&app);
                 }
                 Ok(CoreEvent::Gap { to_cursor, .. }) => {
                     core.state_sync.set_event_cursor(Some(to_cursor));

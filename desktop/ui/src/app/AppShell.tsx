@@ -14,7 +14,7 @@ import { ROUTES } from "./routes";
 import { QuickPanel } from "./QuickPanel";
 import type { ConnectionView } from "./connection";
 import { useConnectionStatus } from "./connection";
-import { useAsync, useReloadOnEvents } from "./useAsync";
+import { useAsync, useReloadOnEvents, useReloadOnStateSnapshot } from "./useAsync";
 
 import { MyDayScreen } from "../features/myday";
 import { CalendarScreen } from "../features/calendar";
@@ -133,6 +133,9 @@ export function AppShell() {
     // invoke при монтировании выигрывает гонку у bootstrap-снапшота (§16.3).
     [connection.view.phase],
   );
+  // Фаза подключения приходит раньше HTTP-снимка (рукопожатие WS быстрее),
+  // поэтому главный триггер — сигнал «снимок применён» (§16.3).
+  useReloadOnStateSnapshot(projectsState.reload);
   const projects = useMemo(() => projectsState.data ?? [], [projectsState.data]);
 
   // Глобальные хоткеи (§18.4): Cmd/Ctrl+K — Quick Panel, Cmd/Ctrl+1..5 — разделы.

@@ -416,6 +416,8 @@ pub async fn sync_state(
         *auth = "authenticated".to_string();
     }
     state.core.diagnostics.set_connection_state("connected");
+    // Снимок применён — списки из State Sync перечитываются (§16.3).
+    crate::commands::connection::emit_state_snapshot(&app);
     Ok(snapshot)
 }
 
