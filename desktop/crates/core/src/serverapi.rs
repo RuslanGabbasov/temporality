@@ -624,6 +624,153 @@ impl ServerApiClient {
         .await
     }
 
+    // -- Операции жизненного цикла Run (контракт паритета §5.2) --------------
+    //
+    // Те же серверные маршруты, что использует web-клиент (debugger): разные
+    // команды пользователя обязаны идти разными операциями (C-04/R-05).
+
+    /// `POST /v1/agent/runs/{run_id}/note` — `add_run_instruction`: инструкция
+    /// АКТИВНОМУ Run (сигнал kernel.user_note). Сервер принимает инструкцию
+    /// только для живого Run; 409 терминального Run отражается статусом
+    /// `stale` — вызывающий честно предлагает новый Run, а не «успех».
+    pub async fn run_note(
+        &self,
+        run_id: &str,
+        project: &str,
+        text: &str,
+        message_id: &str,
+    ) -> Result<protocol::api::RunOpResult, ServerApiError> {
+        let body = serde_json::json!({
+            "text": text,
+            "message_id": message_id,
+        });
+        let path = query_path(
+            &format!("/v1/agent/runs/{run_id}/note"),
+            &[("project", Some(project.to_string()))],
+        );
+        match self.call("POST", &path, Some(&body)).await {
+            Ok(_) => Ok(run_op(run_id, "accepted", None)),
+            Err(ServerApiError::Conflict { message, .. }) => Ok(run_op(run_id, "stale", Some(message))),
+            Err(ServerApiError::NotFound(message)) => Ok(run_op(run_id, "not_found", Some(message))),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `POST /v1/agent/runs/{run_id}/nudge` — `continue_run`/перезапуск
+    /// зависшего хода (сигнал kernel.nudge): отменяет вызов модели в полёте и
+    /// повторяет ход. 200 `already_gone` — workflow уже нет, сервер залечил
+    /// состояние; 409 — сигнал не дошёл (обычно Run уже терминален).
+    pub async fn run_nudge(
+        &self,
+        run_id: &str,
+        project: &str,
+        turn: u32,
+    ) -> Result<protocol::api::RunOpResult, ServerApiError> {
+        let body = serde_json::json!({ "turn": turn });
+        let path = query_path(
+            &format!("/v1/agent/runs/{run_id}/nudge"),
+            &[("project", Some(project.to_string()))],
+        );
+        match self.call("POST", &path, Some(&body)).await {
+            Ok(value) => {
+                let status = value
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("accepted");
+                Ok(run_op(run_id, status, None))
+            }
+            Err(ServerApiError::Conflict { message, .. }) => Ok(run_op(run_id, "stale", Some(message))),
+            Err(ServerApiError::NotFound(message)) => Ok(run_op(run_id, "not_found", Some(message))),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `POST /v1/agent/runs/{run_id}/cancel` — `stop_run`: остановка всего Run
+    /// (не путать с отменой хода). Ответ — `cancel_requested`: Run ещё
+    /// останавливается, терминальный статус придёт событием журнала.
+    pub async fn run_cancel(&self, run_id: &str, project: &str) -> Result<protocol::api::RunOpResult, ServerApiError> {
+        let path = query_path(
+            &format!("/v1/agent/runs/{run_id}/cancel"),
+            &[("project", Some(project.to_string()))],
+        );
+        let value = self.call("POST", &path, None).await?;
+        let status = value
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("cancel_requested");
+        Ok(run_op(run_id, status, None))
+    }
+
+    /// `POST /v1/workspace/tasks` — задача для запуска Run (первая половина
+    /// web-сценария launchRun: поручение → задача → Run).
+    pub async fn create_workspace_task(
+        &self,
+        project_id: &str,
+        agent_id: Option<&str>,
+        title: &str,
+        prompt: &str,
+    ) -> Result<protocol::api::StartedRun, ServerApiError> {
+        let body = serde_json::json!({
+            "project_id": project_id,
+            "agent_id": agent_id.unwrap_or(""),
+            "title": title,
+            "prompt": prompt,
+        });
+        let value = self.call("POST", "/v1/workspace/tasks", Some(&body)).await?;
+        let task_id = value
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        Ok(protocol::api::StartedRun {
+            run_id: String::new(),
+            task_id,
+            project: project_id.to_string(),
+            status: "task_created".to_string(),
+        })
+    }
+
+    /// `POST /v1/workspace/tasks/{task_id}/runs` — `start_run`: новый Run по
+    /// задаче. Сервер подтверждает запуск ответом 202; для прерванного
+    /// прошлого запуска той же задачи он сам подставляет хвост журнала
+    /// (PriorTail) — «Продолжить» = новый заход с места остановки.
+    pub async fn start_task_run(
+        &self,
+        task_id: &str,
+        cmd: &protocol::api::StartRunCommand,
+    ) -> Result<protocol::api::StartedRun, ServerApiError> {
+        let body = serde_json::json!({
+            "agent_id": cmd.agent_id.clone().unwrap_or_default(),
+            "hint_query": cmd.hint_query.clone().unwrap_or_default(),
+        });
+        self.entity(
+            "POST",
+            &format!("/v1/workspace/tasks/{task_id}/runs"),
+            Some(&body),
+            &["run"],
+        )
+        .await
+    }
+
+    /// `POST /v1/conversations/{id}/messages/{message_id}/cancel` —
+    /// `cancel_turn`: прерывание текущего хода ответа conversation-движка
+    /// (не остановка Run). false — ход уже не в полёте.
+    pub async fn cancel_conversation_turn(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<bool, ServerApiError> {
+        self.entity(
+            "POST",
+            &format!(
+                "/v1/conversations/{conversation_id}/messages/{message_id}/cancel"
+            ),
+            None,
+            &["cancelled"],
+        )
+        .await
+    }
+
     /// `GET /v1/workspace/artifacts/{id}/annotations?version=` — замечания
     /// к фрагментам версии документа (§6.4 плана UX).
     pub async fn artifact_annotations(
@@ -1780,6 +1927,15 @@ fn to_value<T: Serialize>(value: &T) -> Result<Value, ServerApiError> {
     serde_json::to_value(value).map_err(|error| ServerApiError::Protocol(error.to_string()))
 }
 
+/// Итог операции над Run (§5.4): только серверный ответ определяет статус.
+fn run_op(run_id: &str, status: &str, detail: Option<String>) -> protocol::api::RunOpResult {
+    protocol::api::RunOpResult {
+        status: status.to_string(),
+        run_id: run_id.to_string(),
+        detail,
+    }
+}
+
 /// Строка очереди запросов локального исполнения: канонический запрос и его
 /// серверный статус (authorized / awaiting_human / running / терминальные).
 #[derive(Debug, Clone, Deserialize)]
@@ -1991,6 +2147,119 @@ mod tests {
         let request = requests.lock().unwrap()[0].clone();
         assert!(request.starts_with("POST /v1/desktop/tasks HTTP/1.1"), "{request}");
         assert!(request.contains("\"text\":\"Из сервера\""), "{request}");
+    }
+
+    #[tokio::test]
+    async fn run_note_is_accepted_or_honestly_stale() {
+        let (port, requests) = fake_server(vec![
+            response("202 Accepted", r#"{"accepted":true}"#),
+            response("409 Conflict", r#"{"ok":false,"code":"conflict","message":"the run is already finished"}"#),
+            response("404 Not Found", r#"{"ok":false,"code":"not_found","message":"unknown run"}"#),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        let accepted = api.run_note("run-1", "proj", "учти новое", "msg-1").await.unwrap();
+        assert_eq!(accepted.status, "accepted");
+        let stale = api.run_note("run-1", "proj", "ещё", "msg-2").await.unwrap();
+        assert_eq!(stale.status, "stale");
+        assert!(stale.detail.unwrap().contains("already finished"));
+        let missing = api.run_note("run-1", "proj", "ещё", "msg-3").await.unwrap();
+        assert_eq!(missing.status, "not_found");
+
+        let requests = requests.lock().unwrap();
+        // Инструкция идёт отдельным маршрутом run.note (kernel.user_note),
+        // а не через send_message (C-04/R-05).
+        assert!(requests[0].starts_with("POST /v1/agent/runs/run-1/note?project=proj "), "{}", requests[0]);
+        assert!(requests[0].contains("\"text\":\"учти новое\""), "{}", requests[0]);
+    }
+
+    #[tokio::test]
+    async fn run_nudge_distinguishes_gone_stale_and_accepted() {
+        let (port, requests) = fake_server(vec![
+            response("202 Accepted", r#"{"accepted":true}"#),
+            response("200 OK", r#"{"run_id":"run-1","status":"already_gone"}"#),
+            response("409 Conflict", r#"{"run_id":"run-1","error":"the run may already be finished"}"#),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        assert_eq!(api.run_nudge("run-1", "proj", 0).await.unwrap().status, "accepted");
+        assert_eq!(api.run_nudge("run-1", "proj", 3).await.unwrap().status, "already_gone");
+        let stale = api.run_nudge("run-1", "proj", 0).await.unwrap();
+        assert_eq!(stale.status, "stale");
+        assert!(stale.detail.unwrap().contains("already be finished"));
+
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].starts_with("POST /v1/agent/runs/run-1/nudge?project=proj "), "{}", requests[0]);
+        assert!(requests[0].contains("\"turn\":0"), "{}", requests[0]);
+    }
+
+    #[tokio::test]
+    async fn run_cancel_reports_requested_state() {
+        let (port, requests) = fake_server(vec![response(
+            "200 OK",
+            r#"{"run_id":"run-1","status":"cancel_requested"}"#,
+        )])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        let outcome = api.run_cancel("run-1", "proj").await.unwrap();
+        assert_eq!(outcome.status, "cancel_requested");
+        assert!(requests.lock().unwrap()[0].starts_with("POST /v1/agent/runs/run-1/cancel?project=proj "));
+    }
+
+    #[tokio::test]
+    async fn start_run_uses_workspace_task_routes() {
+        let (port, requests) = fake_server(vec![
+            response(
+                "201 Created",
+                r#"{"id":"task-7","project_id":"proj","title":"Т","prompt":"П"}"#,
+            ),
+            response(
+                "202 Accepted",
+                r#"{"run_id":"run-7","task_id":"task-7","project":"proj","status":"started"}"#,
+            ),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        let task = api
+            .create_workspace_task("proj", Some("agent-1"), "Т", "П")
+            .await
+            .unwrap();
+        assert_eq!(task.task_id, "task-7");
+        let cmd = protocol::api::StartRunCommand {
+            task_id: Some("task-7".into()),
+            project_id: Some("proj".into()),
+            agent_id: Some("agent-1".into()),
+            title: None,
+            prompt: None,
+            hint_query: Some("новое поручение".into()),
+        };
+        let started = api.start_task_run("task-7", &cmd).await.unwrap();
+        assert_eq!(started.run_id, "run-7");
+        assert_eq!(started.status, "started");
+
+        let requests = requests.lock().unwrap();
+        assert!(requests[0].starts_with("POST /v1/workspace/tasks "), "{}", requests[0]);
+        assert!(requests[1].starts_with("POST /v1/workspace/tasks/task-7/runs "), "{}", requests[1]);
+        assert!(requests[1].contains("\"hint_query\":\"новое поручение\""), "{}", requests[1]);
+    }
+
+    #[tokio::test]
+    async fn cancel_turn_answers_honestly() {
+        let (port, requests) = fake_server(vec![
+            response("200 OK", r#"{"cancelled":true}"#),
+            response("200 OK", r#"{"cancelled":false}"#),
+        ])
+        .await;
+        let api = ServerApiClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+
+        assert!(api.cancel_conversation_turn("conv-1", "msg-1").await.unwrap());
+        assert!(!api.cancel_conversation_turn("conv-1", "msg-2").await.unwrap());
+        assert!(requests.lock().unwrap()[0]
+            .starts_with("POST /v1/conversations/conv-1/messages/msg-1/cancel "));
     }
 
     #[tokio::test]

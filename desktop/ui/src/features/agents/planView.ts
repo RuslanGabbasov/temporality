@@ -4,7 +4,13 @@
  * агенты и прогресс. Источник — журнал, план не дублирует переписку.
  */
 
-import type { DialogMessage } from "../../api/types";
+/** Событие с типом и данными — лента диалога и события Activity Protocol. */
+export interface PlanEventLike {
+  event?: string;
+  /** Activity Protocol несёт тип в поле `type`. */
+  type?: string;
+  data?: unknown;
+}
 
 export type PlanTaskState = "pending" | "running" | "done" | "failed" | "rework" | "skipped";
 
@@ -37,15 +43,16 @@ function str(data: Record<string, unknown>, key: string): string {
   return value === undefined || value === null ? "" : String(value);
 }
 
-/** План диалога или null, если агент плана не вёл. */
-export function buildPlanView(messages: readonly DialogMessage[]): PlanView | null {
+/** План диалога или null, если агент плана не вёл. Источник — события
+ * plan.*: лента диалога (DialogMessage) или события Activity рана. */
+export function buildPlanView(messages: readonly PlanEventLike[]): PlanView | null {
   const tasks = new Map<string, PlanTaskView>();
   let goal = "";
   let seen = false;
   for (const message of messages) {
-    const event = message.event ?? "";
+    const event = message.event ?? message.type ?? "";
     if (!event.startsWith("plan.")) continue;
-    const data = message.data ?? {};
+    const data = (message.data ?? {}) as Record<string, unknown>;
     if (event === "plan.started") {
       seen = true;
       goal = str(data, "goal") || goal;

@@ -6,18 +6,48 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Agent, AgentTask, Artifact, DialogMessage } from "../../api/types";
+import type { Agent, AgentRun, AgentTask, Artifact, DialogMessage } from "../../api/types";
 import { Badge, Button, EmptyState, Markdown, Select, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
 import { bytesToBase64 } from "../../api/base64";
-import { cancelOperation, deleteDialog, loadDialog, sendMessage } from "./api";
-import { emptyDraft, getDraftStorage, loadDrafts, saveDrafts, type ComposerDraft } from "./drafts";
+import {
+  addRunInstruction,
+  cancelOperation,
+  cancelTurn,
+  deleteDialog,
+  loadAgentRuns,
+  loadDialog,
+  sendMessage,
+  startRun,
+  stopRun,
+} from "./api";
+import {
+  composeAttachmentNote,
+  emptyDraft,
+  getDraftStorage,
+  hasPendingAttachments,
+  loadDrafts,
+  patchAttachment,
+  readyArtifactIds,
+  removeAttachment,
+  saveDrafts,
+  type ComposerDraft,
+  type DraftAttachment,
+} from "./drafts";
 import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
+import {
+  isActiveRun,
+  resolveSendAction,
+  resolveStopActions,
+  runIdsForThread,
+  type SendMode,
+} from "./sendSemantics";
 import { AGENT_ACTIVE_STATUSES, buildTimeline, displayToolName, groupTimeline, type TimelineNode } from "@temporality/ui-core";
 import { countWorkRuns, EventFeed, QuestionBlock } from "./TimelineBlocks";
 import { DialogContextPanel, type PendingQuestionRef } from "./DialogContextPanel";
 import { buildPlanView } from "./planView";
 import { useActiveProject } from "../../app/activeProject";
+import { useReloadOnEvents, useReloadOnReconnect } from "../../app/useAsync";
 import { StatusBadge } from "./StatusBadge";
 import { ConfirmDialog } from "../../shared";
 import { useLocale } from "../../i18n";
@@ -31,7 +61,21 @@ import {
   waitingStream,
   type StreamState,
 } from "./streaming";
-import { CopyIcon, DialogIcon, PaperclipIcon, SendIcon, TaskIcon, TrashIcon } from "./icons";
+import {
+  ContinueIcon,
+  CopyIcon,
+  DialogIcon,
+  InstructionIcon,
+  InterruptIcon,
+  MessageIcon,
+  PaperclipIcon,
+  PlayIcon,
+  RetryIcon,
+  SendIcon,
+  StopIcon,
+  TaskIcon,
+  TrashIcon,
+} from "./icons";
 import { deriveTurnPhase, type TurnPhase } from "./turnState";
 
 /** Примеры запросов для пустого диалога — подставляются в поле ввода. */
@@ -146,6 +190,17 @@ export function DialogWorkspace({
   // Черновики композера по потокам (§4.6): несохранённый текст и вложения
   // переживают переключение потоков и перезапуск приложения.
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>(() => loadDrafts(getDraftStorage()));
+  // Семантика отправки (§5.2, C-04): три разные операции выбираются явно,
+  // сообщение никогда не продолжает текущий Run молча.
+  const [sendMode, setSendMode] = useState<SendMode>("message");
+  const [targetRunId, setTargetRunId] = useState<string | undefined>();
+  // Фоновые раны: адресаты инструкций, статусы для баннера и кнопок R-04/R-06.
+  const [runs, setRuns] = useState<AgentRun[]>([]);
+  // Инструкции, отправленные в Run (локальная презентация до прихода
+  // журнальной копии — web-конвенция addendum у исходного сообщения).
+  const [addenda, setAddenda] = useState<Record<string, { text: string; at: string; runId: string }[]>>({});
+  // Файлы на повторную загрузку (A-06): живут в памяти сессии.
+  const pendingFiles = useRef(new Map<string, File>());
   // Фильтр списка потоков: тип (все/диалоги/задачи) и показ старых —
   // минималистично; по умолчанию видны только актуальные строки.
   const [typeFilter, setTypeFilter] = useState<ThreadKind | "all">("all");
@@ -180,7 +235,7 @@ export function DialogWorkspace({
     if (threadId === undefined) return;
     setDrafts((prev) => ({ ...prev, [threadId]: { ...(prev[threadId] ?? emptyDraft()), text } }));
   };
-  const setDraftAttachments = (update: (prev: string[]) => string[]): void => {
+  const setDraftAttachments = (update: (prev: DraftAttachment[]) => DraftAttachment[]): void => {
     if (threadId === undefined) return;
     setDrafts((prev) => {
       const current = prev[threadId] ?? emptyDraft();
@@ -278,6 +333,21 @@ export function DialogWorkspace({
     };
   }, [threadId, messages]);
 
+  // Фоновые раны пользователя: адресаты инструкций (C-04/R-05) и статусы для
+  // «Продолжить»/«Остановить» (R-04/R-06). Источник истины — сервер; список
+  // догружается по событиям ранов и после reconnect (R-10).
+  const refreshRuns = useCallback((): void => {
+    void loadAgentRuns()
+      .then((loaded) => setRuns(loaded))
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    refreshRuns();
+  }, [refreshRuns]);
+  useReloadOnEvents(refreshRuns, (eventType) =>
+    eventType.startsWith("run.") || eventType === "model.nudged" || eventType === "agent.completed",
+  );
+
   // Живой поток токенов и durable-догрузка (§6): дельты текста идут по
   // token_stream, события журнала догружают историю с debounce. Механизм
   // работает для всех потоков, а не только выбранного (§7.1); опрос — только
@@ -327,6 +397,14 @@ export function DialogWorkspace({
     [refreshThread],
   );
 
+  // R-10/R-11: после восстановления WS и при старте перечитываем загруженные
+  // истории с сервера — устаревший оптимизм не показывается, активные Run
+  // продолжают обновляться без повторного запуска (§5.4).
+  useReloadOnReconnect(() => {
+    for (const id of Object.keys(messagesCache.current)) refreshThread(id);
+    refreshRuns();
+  });
+
   useEffect(() => {
     // Поток/событие → поток-задача: события несут context.run/context.task,
     // для conversation-ходов ключ потока токенов выводится из пары run/task.
@@ -355,6 +433,13 @@ export function DialogWorkspace({
         return;
       }
       if (msg.type !== "events") return;
+      // R-10/S-04: gap-батч — пропущенные события могли не дойти; все
+      // загруженные потоки перечитываются с сервера (§5.4).
+      if (msg.payload.gap) {
+        for (const id of Object.keys(messagesCache.current)) refreshThread(id);
+        refreshRuns();
+        return;
+      }
       const dirty = new Set<string>();
       for (const env of msg.payload.events) {
         const runId = env.context?.run ?? dataString(env.data?.run_id);
@@ -435,6 +520,45 @@ export function DialogWorkspace({
   const currentStream = threadId !== undefined ? streams[threadId] : undefined;
   const currentBusy = currentStream !== undefined && isBusy(currentStream);
   const currentActive = currentBusy || (thread !== undefined && isServerActive(thread));
+  // Раны потока (C-04): связь по correlation_id сообщений и совпадению id;
+  // живые раны — адресаты инструкций, прерванные — кандидаты «Продолжить».
+  const threadRunIds = useMemo(
+    () =>
+      new Set([
+        ...(threadId !== undefined ? runIdsForThread(threadId, threadMessages ?? []) : []),
+        ...(threadId !== undefined ? [threadId] : []),
+      ]),
+    [threadId, threadMessages],
+  );
+  const threadRuns = useMemo(
+    () => runs.filter((run) => threadRunIds.has(run.run_id)),
+    [runs, threadRunIds],
+  );
+  const activeRuns = useMemo(() => runs.filter((run) => isActiveRun(run)), [runs]);
+  const threadActiveRun = threadRuns.find((run) => isActiveRun(run));
+  const interruptedRun = threadRuns.find(
+    (run) => run.status === "failed" || run.status === "cancelled",
+  );
+  // Адресат инструкции: по умолчанию живой ран потока, иначе первый живой.
+  const runTargets = useMemo(() => {
+    const ordered = [
+      ...activeRuns.filter((run) => threadRunIds.has(run.run_id)),
+      ...activeRuns.filter((run) => !threadRunIds.has(run.run_id)),
+    ];
+    return ordered;
+  }, [activeRuns, threadRunIds]);
+  useEffect(() => {
+    setTargetRunId((prev) =>
+      prev !== undefined && runTargets.some((run) => run.run_id === prev)
+        ? prev
+        : runTargets[0]?.run_id,
+    );
+  }, [runTargets]);
+  const stopActions = resolveStopActions({
+    streamOrigin: currentBusy ? currentStream?.origin : undefined,
+    threadHasRun: threadRuns.length > 0,
+    hasActiveRun: threadActiveRun !== undefined,
+  });
   // Технические значения причины блокировки показываем по-человечески (§3.3):
   // «cancelled»/«failed» — это статусы, а не причины для пользователя.
   const blockedReason = thread?.blocked_reason ?? "";
@@ -478,20 +602,64 @@ export function DialogWorkspace({
     }
   }
 
-  // Файл → артефакт на сервере → чип вложения к сообщению.
-  async function uploadFile(file: File): Promise<void> {
-    try {
-      const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
-      const artifact = await getDesktopClient().invoke<Artifact>("upload_chat_attachment", {
-        name: file.name,
-        data_base64: data,
-        dataBase64: data,
-      });
-      setDraftAttachments((prev) => [...prev, artifact.id]);
-      flashNotice(artifact.title);
-    } catch {
-      flashNotice(t("common.error"));
-    }
+  // Файл → запись вложения с жизненным циклом (§4.5, A-02..A-06): «локальный
+  // файл» → «загрузка» → «принят сервером». Ошибка локальна для файла и
+  // позволяет повторить загрузку, не теряя остальные вложения.
+  function uploadFile(file: File, existingId?: string): void {
+    const localId =
+      existingId ?? `file-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    pendingFiles.current.set(localId, file);
+    const entry: DraftAttachment = {
+      id: localId,
+      name: file.name,
+      size: file.size,
+      mime: file.type === "" ? undefined : file.type,
+      status: "uploading",
+      error: undefined,
+    };
+    setDrafts((prev) => {
+      const current = prev[threadId ?? ""] ?? emptyDraft();
+      const attachments =
+        existingId === undefined
+          ? [...current.attachments, entry]
+          : current.attachments.map((item) => (item.id === localId ? entry : item));
+      return { ...prev, [threadId ?? ""]: { ...current, attachments } };
+    });
+    void (async () => {
+      try {
+        const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+        const artifact = await getDesktopClient().invoke<Artifact>("upload_chat_attachment", {
+          name: file.name,
+          data_base64: data,
+          dataBase64: data,
+        });
+        setDrafts((prev) => {
+          const current = prev[threadId ?? ""] ?? emptyDraft();
+          return {
+            ...prev,
+            [threadId ?? ""]: {
+              ...current,
+              attachments: current.attachments.map((item) =>
+                item.id === localId
+                  ? { ...item, status: "ready" as const, artifact_id: artifact.id, error: undefined }
+                  : item,
+              ),
+            },
+          };
+        });
+      } catch (err: unknown) {
+        setDrafts((prev) => {
+          const current = prev[threadId ?? ""] ?? emptyDraft();
+          return {
+            ...prev,
+            [threadId ?? ""]: patchAttachment(current, localId, {
+              status: "error",
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          };
+        });
+      }
+    })();
   }
 
   useEffect(() => {
@@ -517,17 +685,195 @@ export function DialogWorkspace({
     flashNotice(outcome === "stopped" ? t("agents.generationStopped") : t("agents.alreadyFinished"));
   }
 
+  /** Черновик активного потока целиком (для восстановления при неуспехе). */
+  const currentDraft = (): ComposerDraft =>
+    (threadId !== undefined ? drafts[threadId] : undefined) ?? emptyDraft();
+
+  /**
+   * Прерывание текущего хода ответа (R-06, `cancel_turn`): только ход
+   * conversation-движка; Run не останавливается — для него есть отдельное
+   * действие. Сервер честно отвечает not_in_flight, если ход уже завершён.
+   */
+  async function interruptTurn(): Promise<void> {
+    if (!threadId) return;
+    const lastUserMessageId =
+      [...(threadMessages ?? [])].reverse().find((message) => message.role === "user")?.id ?? "";
+    try {
+      const result = await cancelTurn(threadId, lastUserMessageId);
+      if (result.status === "cancelled") {
+        setStreams((prev) => {
+          const state = prev[threadId];
+          if (state === undefined) return prev;
+          return { ...prev, [threadId]: cancelStream(state) };
+        });
+        flashNotice(t("agents.turnInterrupted"));
+      } else {
+        flashNotice(t("agents.turnNotInFlight"));
+        refreshThread(threadId);
+      }
+    } catch {
+      flashNotice(t("agents.stopFailed"));
+    }
+  }
+
+  /**
+   * Остановка ВСЕГО Run (R-07, `stop_run`): сервер подтверждает
+   * `cancel_requested` — остановка запрошена, но ещё не наступила (§5.4).
+   */
+  async function stopRunAction(): Promise<void> {
+    const run = threadActiveRun;
+    if (run === undefined) return;
+    try {
+      const result = await stopRun(run.run_id, run.project ?? activeProjectId ?? "");
+      if (result.status === "cancel_requested") {
+        flashNotice(t("agents.runStopRequested"));
+        refreshRuns();
+      } else {
+        flashNotice(result.detail ?? t("agents.runStopFailed"));
+        refreshRuns();
+      }
+    } catch {
+      flashNotice(t("agents.runStopFailed"));
+    }
+  }
+
+  /**
+   * «Продолжить» прерванный Run (R-04): новый заход той же задачи — сервер
+   * подставляет хвост прерванного прошлого запуска (web-сценарий continueRun).
+   * Подтверждение — серверный run_id нового запуска (§5.4).
+   */
+  async function continueRunAction(run: AgentRun): Promise<void> {
+    const taskId = run.task_id ?? "";
+    if (taskId === "") {
+      flashNotice(t("agents.runContinueNoTask"));
+      return;
+    }
+    try {
+      const started = await startRun({
+        task_id: taskId,
+        project_id: run.project ?? activeProjectId,
+        agent_id: run.agent_id ?? thread?.agent_id,
+        hint_query: draft.trim() || undefined,
+      });
+      flashNotice(t("agents.runContinueStarted", { id: started.run_id }));
+      refreshRuns();
+      refreshThread(threadId ?? run.run_id);
+    } catch {
+      flashNotice(t("agents.runContinueFailed"));
+    }
+  }
+
+  /**
+   * Отправка из композера (C-04/R-05, §5.2): три РАЗНЫЕ операции выбираются
+   * явно; сообщение никогда не продолжает текущий Run молча.
+   */
   async function send(): Promise<void> {
     const text = draft.trim();
-    if (!text || !threadId) return;
-    const attachments = [...draftAttachments];
+    if (!threadId) return;
+    const resolution = resolveSendAction({
+      mode: sendMode,
+      threadId,
+      text,
+      targetRunId,
+      runs: runTargets,
+    });
+    if (!resolution.ok) {
+      const reasonKeys: Record<string, MessageKey> = {
+        empty: "agents.sendEmpty",
+        no_thread: "agents.sendEmpty",
+        no_target_run: "agents.instructionNoTarget",
+        run_not_active: "agents.instructionNotActive",
+      };
+      flashNotice(t(reasonKeys[resolution.reason]));
+      return;
+    }
+    const draftAtSend = currentDraft();
+    // §4.5: незавершённые загрузки не отправляются молча — файл либо ждёт
+    // подтверждения, либо пользователь убирает его из списка.
+    if (hasPendingAttachments(draftAtSend)) {
+      flashNotice(t("agents.attachmentUploading"));
+      return;
+    }
+    const attachmentIds = readyArtifactIds(draftAtSend);
+    const attachmentNote = composeAttachmentNote(draftAtSend.attachments);
+    const fullText = attachmentNote === "" ? text : `${text}\n\n${attachmentNote}`;
+    const { decision } = resolution;
+
+    if (decision.op === "add_run_instruction") {
+      // Инструкция ТОЛЬКО адресату Run (kernel.user_note); терминальный Run
+      // честно отклоняется — текст возвращается в черновик без «успеха».
+      setDrafts((prev) => ({ ...prev, [threadId]: emptyDraft() }));
+      try {
+        const result = await addRunInstruction(
+          decision.runId!,
+          decision.project ?? activeProjectId ?? "",
+          fullText,
+          `desktop-${Date.now().toString(36)}`,
+        );
+        if (result.status === "accepted") {
+          setAddenda((prev) => ({
+            ...prev,
+            [threadId]: [
+              ...(prev[threadId] ?? []),
+              { text, at: new Date().toISOString(), runId: decision.runId! },
+            ],
+          }));
+          flashNotice(t("agents.instructionSent", { id: decision.runId! }));
+        } else {
+          // Сервер ответил stale/not_found — не «успех» и не автоматический
+          // новый Run: пользователь решает сам (§5.4).
+          setDrafts((prev) => ({
+            ...prev,
+            [threadId]: { ...draftAtSend, text },
+          }));
+          setSendMode("start_run");
+          flashNotice(
+            result.status === "stale" ? t("agents.instructionStale") : t("agents.instructionFailed"),
+          );
+        }
+      } catch {
+        setDrafts((prev) => ({
+          ...prev,
+          [threadId]: { ...draftAtSend, text },
+        }));
+        flashNotice(t("agents.instructionFailed"));
+      }
+      return;
+    }
+
+    if (decision.op === "start_run") {
+      // Новый независимый Run (C-05): создаётся задача поручения (как web
+      // launchRun), подтверждение — серверный run_id (§5.4).
+      setDrafts((prev) => ({ ...prev, [threadId]: emptyDraft() }));
+      try {
+        const started = await startRun({
+          project_id: activeProjectId,
+          agent_id: thread?.agent_id,
+          title: text.split("\n")[0]!.slice(0, 80),
+          prompt: fullText,
+          hint_query: text,
+        });
+        setStreams((prev) => ({ ...prev, [threadId]: waitingStream("run", started.run_id) }));
+        flashNotice(t("agents.runStarted", { id: started.run_id }));
+        refreshRuns();
+      } catch {
+        setDrafts((prev) => ({
+          ...prev,
+          [threadId]: { ...draftAtSend, text },
+        }));
+        flashNotice(t("agents.runStartFailed"));
+      }
+      return;
+    }
+
+    // send_message: сообщение в Conversation (не инструкция и не запуск).
     const userMessage: DialogMessage = {
       id: `local-user-${Date.now()}`,
       role: "user",
       content: text,
       created_at: new Date().toISOString(),
       done: true,
-      attachment_ids: attachments,
+      attachment_ids: attachmentIds,
       linked_task_ids: [],
     };
     setMessages((prev) => ({ ...prev, [threadId]: [...(prev[threadId] ?? []), userMessage] }));
@@ -537,8 +883,8 @@ export function DialogWorkspace({
     const reply = await sendMessage({
       agent_id: thread?.agent_id,
       agent_task_id: threadId,
-      text,
-      attachment_ids: attachments,
+      text: fullText,
+      attachment_ids: attachmentIds,
       project_id: activeProjectId,
     });
     if (!reply) {
@@ -549,7 +895,7 @@ export function DialogWorkspace({
       }));
       setDrafts((prev) => ({
         ...prev,
-        [threadId]: { ...(prev[threadId] ?? emptyDraft()), text, attachments },
+        [threadId]: { ...draftAtSend, text },
       }));
       setStreams((prev) => ({ ...prev, [threadId]: failStream(t("agents.noReply")) }));
       return;
@@ -760,6 +1106,27 @@ export function DialogWorkspace({
               <div className="info-banner">{t("agents.workCompleted")}</div>
             )}
             {blockerText !== "" && <div className="info-banner info-banner--danger">{blockerText}</div>}
+            {/* R-04: прерванный Run можно продолжить — новый заход той же
+                задачи с серверным подтверждением (web-сценарий «Продолжить»). */}
+            {interruptedRun !== undefined && (
+              <div className="info-banner info-banner--danger" role="status">
+                <span>
+                  {t("agents.runInterruptedBanner", {
+                    title: interruptedRun.title,
+                    id: interruptedRun.run_id,
+                  })}
+                </span>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<ContinueIcon />}
+                  title={t("agents.runContinue")}
+                  onClick={() => void continueRunAction(interruptedRun)}
+                >
+                  {t("agents.runContinue")}
+                </Button>
+              </div>
+            )}
 
             <div className="dialog-messages" ref={messagesRef}>
               {(threadMessages ?? []).length === 0 && (
@@ -872,16 +1239,24 @@ export function DialogWorkspace({
                       )}
                       {(attachmentIds.length > 0 || linkedTaskIds.length > 0) && (
                         <div className="message__links">
-                          {attachmentIds.map((id) => (
-                            <button
-                              key={id}
-                              type="button"
-                              className="chip chip--link"
-                              onClick={() => onOpenArtifact(id)}
-                            >
-                              📎 {attachmentTitle(id)}
-                            </button>
-                          ))}
+                          {attachmentIds.map((id) => {
+                            const attachment = artifacts.find((a) => a.id === id);
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                className="chip chip--link"
+                                title={
+                                  attachment?.mime_type !== undefined
+                                    ? `${attachmentTitle(id)} · ${attachment.mime_type}`
+                                    : attachmentTitle(id)
+                                }
+                                onClick={() => onOpenArtifact(id)}
+                              >
+                                📎 {attachmentTitle(id)}
+                              </button>
+                            );
+                          })}
                           {linkedTaskIds.map((id) => {
                             const run = tasks.find((candidate) => candidate.id === id);
                             if (run === undefined) {
@@ -918,6 +1293,23 @@ export function DialogWorkspace({
                   );
                 }
                 flushFeed();
+                // Инструкции активному Run (C-04/R-05): показываются строками
+                // addendum (web-конвенция) — это НЕ сообщения в Conversation.
+                for (const addendum of addenda[threadId] ?? []) {
+                  blocks.push(
+                    <div key={`addendum-${addendum.at}`} className="message message--user message--addendum">
+                      <div className="message__meta">
+                        <span className="message__time">{formatTime(new Date(addendum.at))}</span>
+                        <span className="message__addendum-target">
+                          {t("agents.addendumTo", { id: addendum.runId })}
+                        </span>
+                      </div>
+                      <div className="message__content">
+                        <span className="message__plain">{addendum.text}</span>
+                      </div>
+                    </div>,
+                  );
+                }
                 // Живой блок генерации (§5.4/§6): текст появляется по мере
                 // прихода дельт, пока durable-сообщение не заменило его.
                 if (currentStream !== undefined && isBusy(currentStream)) {
@@ -957,19 +1349,110 @@ export function DialogWorkspace({
             </div>
 
             <footer className="composer">
+              <div className="composer__modes" role="radiogroup" aria-label={t("agents.sendMode")}>
+                <button
+                  type="button"
+                  className={cx("composer-mode", sendMode === "message" && "composer-mode--active")}
+                  role="radio"
+                  aria-checked={sendMode === "message"}
+                  title={t("agents.modeMessage")}
+                  aria-label={t("agents.modeMessage")}
+                  onClick={() => setSendMode("message")}
+                >
+                  <MessageIcon />
+                </button>
+                <button
+                  type="button"
+                  className={cx("composer-mode", sendMode === "instruction" && "composer-mode--active")}
+                  role="radio"
+                  aria-checked={sendMode === "instruction"}
+                  title={t("agents.modeInstruction")}
+                  aria-label={t("agents.modeInstruction")}
+                  disabled={runTargets.length === 0}
+                  onClick={() => setSendMode("instruction")}
+                >
+                  <InstructionIcon />
+                </button>
+                <button
+                  type="button"
+                  className={cx("composer-mode", sendMode === "start_run" && "composer-mode--active")}
+                  role="radio"
+                  aria-checked={sendMode === "start_run"}
+                  title={t("agents.modeNewRun")}
+                  aria-label={t("agents.modeNewRun")}
+                  onClick={() => setSendMode("start_run")}
+                >
+                  <PlayIcon />
+                </button>
+                <span className="composer__mode-hint">
+                  {t(
+                    sendMode === "message"
+                      ? "agents.modeMessageHint"
+                      : sendMode === "instruction"
+                        ? "agents.modeInstructionHint"
+                        : "agents.modeNewRunHint",
+                  )}
+                </span>
+              </div>
+              {sendMode === "instruction" && (
+                <div className="composer__run-target">
+                  <Select
+                    label={t("agents.instructionTarget")}
+                    value={targetRunId ?? ""}
+                    options={runTargets.map((run) => ({
+                      value: run.run_id,
+                      label: `${run.title} · #${run.run_id.slice(-6)}`,
+                    }))}
+                    onValueChange={(value) => setTargetRunId(value || undefined)}
+                  />
+                </div>
+              )}
               <div className="composer__attachments">
-                {draftAttachments.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className="chip chip--link"
-                    onClick={() =>
-                      setDraftAttachments((prev) => prev.filter((attached) => attached !== id))
+                {draftAttachments.map((item) => (
+                  <span
+                    key={item.id}
+                    className={cx(
+                      "chip attachment-chip",
+                      item.status === "error" && "attachment-chip--error",
+                    )}
+                    title={
+                      item.mime !== undefined
+                        ? `${item.name} · ${item.mime}${item.error ? ` · ${item.error}` : ""}`
+                        : item.name
                     }
-                    title={t("agents.removeAttachment")}
                   >
-                    ✕ {attachmentTitle(id)}
-                  </button>
+                    {item.status === "uploading" && <span className="stream-dot" aria-label={t("agents.attachmentUploading")} />}
+                    {item.status === "error" && (
+                      <button
+                        type="button"
+                        className="attachment-chip__retry"
+                        title={t("agents.attachmentRetry")}
+                        aria-label={t("agents.attachmentRetry")}
+                        onClick={() => {
+                          const file = pendingFiles.current.get(item.id);
+                          if (file !== undefined) uploadFile(file, item.id);
+                        }}
+                      >
+                        <RetryIcon />
+                      </button>
+                    )}
+                    <span className="attachment-chip__name">
+                      {item.name}
+                      {item.status === "uploading" ? ` · ${t("agents.attachmentUploading")}` : ""}
+                      {item.status === "error" ? ` · ${t("agents.attachmentError")}` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      className="attachment-chip__remove"
+                      title={t("agents.removeAttachment")}
+                      aria-label={t("agents.removeAttachment")}
+                      onClick={() =>
+                        setDraftAttachments((prev) => removeAttachment({ text: draft, attachments: prev }, item.id).attachments)
+                      }
+                    >
+                      ✕
+                    </button>
+                  </span>
                 ))}
                 <Button
                   size="sm"
@@ -987,7 +1470,7 @@ export function DialogWorkspace({
                   onChange={(event) => {
                     const files = Array.from(event.target.files ?? []);
                     event.target.value = "";
-                    for (const file of files) void uploadFile(file);
+                    for (const file of files) uploadFile(file);
                   }}
                 />
               </div>
@@ -1073,10 +1556,34 @@ export function DialogWorkspace({
                     ? t("agents.generatingHint", { count: activeCount })
                     : t("agents.composerHint")}
                 </span>
-                {currentActive && (
-                  <Button variant="danger" onClick={() => void stopGeneration()}>
-                    {t("agents.stopGeneration")}
-                  </Button>
+                {/* R-06: прерывание хода и остановка Run — разные действия с
+                    разной серверной семантикой, оба — иконками. */}
+                {stopActions.canCancelTurn && (
+                  <Button
+                    variant="secondary"
+                    icon={<InterruptIcon />}
+                    title={t("agents.interruptTurn")}
+                    aria-label={t("agents.interruptTurn")}
+                    onClick={() => void interruptTurn()}
+                  />
+                )}
+                {stopActions.canStopRun && (
+                  <Button
+                    variant="danger"
+                    icon={<StopIcon />}
+                    title={t("agents.stopRun")}
+                    aria-label={t("agents.stopRun")}
+                    onClick={() => void stopRunAction()}
+                  />
+                )}
+                {currentActive && !stopActions.canCancelTurn && !stopActions.canStopRun && threadRuns.length === 0 && (
+                  <Button
+                    variant="danger"
+                    icon={<StopIcon />}
+                    title={t("agents.stopGeneration")}
+                    aria-label={t("agents.stopGeneration")}
+                    onClick={() => void stopGeneration()}
+                  />
                 )}
                 <Button
                   variant="primary"

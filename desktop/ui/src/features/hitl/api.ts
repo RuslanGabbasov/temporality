@@ -8,6 +8,7 @@ import type {
   Artifact,
   ArtifactReviewCommand,
   HITLDecision,
+  HitlOutcome,
   Notification,
   Task,
 } from "../../api/types";
@@ -56,6 +57,17 @@ export async function decideRequest(decision: HITLDecision): Promise<boolean> {
   } catch {
     return false; // вызывающий применяет решение локально (стейт обновится сразу)
   }
+}
+
+/**
+ * Решение по HITL с честным исходом (H-07..H-09): `applied` — сервер принял
+ * решение; `stale`/`missing` — запрос уже закрыт или неизвестен (нужно
+ * показать причину и перечитать состояние); `queued` — решение ждёт связи и
+ * НЕ считается принятым; `unavailable` — состояние неизвестно, ответ не
+ * потерян: вызывающий может повторить отправку (идемпотентность — серверная).
+ */
+export async function respondRequest(decision: HITLDecision): Promise<HitlOutcome> {
+  return await getDesktopClient().invoke<HitlOutcome>("respond_to_hitl", { cmd: { decision } });
 }
 
 /**

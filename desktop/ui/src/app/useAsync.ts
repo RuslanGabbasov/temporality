@@ -61,9 +61,32 @@ export function useReloadOnEvents(reload: () => void, filter?: (eventType: strin
   useEffect(() => {
     return getDesktopClient().subscribe((msg) => {
       if (msg.type !== "events") return;
+      // S-04/R-10: разрыв последовательности (gap-батч) — пропущенные события
+      // могли не дойти, экран перечитывает данные с сервера (§5.4).
+      if (msg.payload.gap) {
+        reloadRef.current();
+        return;
+      }
       const types = msg.payload.events.map((e) => e.event_type);
       const relevant = filterRef.current ? types.some((t) => filterRef.current?.(t)) : types.length > 0;
       if (relevant) reloadRef.current();
+    });
+  }, []);
+}
+
+/**
+ * Перезагрузка после восстановления WS-сессии (§5.4, R-10): `hello_ack`
+ * означает новое рукопожатие — пропущенные события могли не дойти, экраны
+ * перечитывают состояние с сервера вместо устаревшего оптимизма. Первый
+ * `hello_ack` при старте даёт ту же сверку (R-11).
+ */
+export function useReloadOnReconnect(reload: () => void): void {
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+
+  useEffect(() => {
+    return getDesktopClient().subscribe((msg) => {
+      if (msg.type === "hello_ack") reloadRef.current();
     });
   }, []);
 }

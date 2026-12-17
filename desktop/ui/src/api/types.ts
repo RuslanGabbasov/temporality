@@ -1281,6 +1281,63 @@ export interface HITLDecisionCommand {
   decision: HITLDecision;
 }
 
+// --- Run Lifecycle (контракт паритета §5.2) ---------------------------------
+
+/**
+ * Итог операции над Run: статус отражает СЕРВЕРНЫЙ ответ (§5.4), а не
+ * локальную трактовку: `accepted` — команда принята (не «выполнено»),
+ * `cancel_requested` — отмена запрошена, `already_gone` — workflow уже нет,
+ * `stale` — Run терминален, команда не применима, `not_found` — Run неизвестен.
+ */
+export type RunOpStatus =
+  | "accepted"
+  | "cancel_requested"
+  | "already_gone"
+  | "stale"
+  | "not_found";
+
+export interface RunOpResult {
+  status: RunOpStatus;
+  run_id: string;
+  detail?: string;
+}
+
+/** Команда запуска Run (start_run/continue_run): новая задача или существующая. */
+export interface StartRunCommand {
+  task_id?: string;
+  project_id?: string;
+  agent_id?: AgentId;
+  title?: string;
+  prompt?: string;
+  hint_query?: string;
+}
+
+/** Подтверждённый сервером запуск Run. */
+export interface StartedRun {
+  run_id: string;
+  task_id: string;
+  project: string;
+  status: string;
+}
+
+/** Итог прерывания текущего хода (cancel_turn): Run не затрагивается (R-06). */
+export interface CancelTurnResult {
+  status: "cancelled" | "not_in_flight";
+  detail?: string;
+}
+
+/**
+ * Итог решения HITL (H-07..H-09): `applied` — сервер принял решение;
+ * `stale`/`missing` — запрос уже закрыт/неизвестен; `queued` — решение ждёт
+ * восстановления связи и НЕ считается принятым; `unavailable` — неизвестно.
+ */
+export interface HitlOutcome {
+  status: "applied" | "stale" | "missing" | "queued" | "unavailable";
+  request_id: string;
+  state?: string;
+  detail?: string;
+}
+
 // --- Personal Supervisor -----------------------------------------------------
 
 export type SupervisorSeverity = "low" | "medium" | "high" | "critical";

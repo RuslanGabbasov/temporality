@@ -12,6 +12,7 @@
 
 import type {
   Agent,
+  AgentRun,
   AgentTask,
   AppSettings,
   CalendarEvent,
@@ -25,6 +26,7 @@ import type {
   PlanningSuggestion,
   Project,
   ServerMessage,
+  StartRunCommand,
   Task,
   TimeBlock,
   UserStateSnapshot,
@@ -84,6 +86,7 @@ export class MockDesktopClient implements DesktopClient {
   private timeBlocks: TimeBlock[] = [];
   private planningSuggestions: PlanningSuggestion[] = [];
   private agentTasks: AgentTask[] = [];
+  private agentRuns: AgentRun[] = [];
   private dialog: DialogMessage[] = [];
   private cursor = 0;
 
@@ -747,6 +750,83 @@ export class MockDesktopClient implements DesktopClient {
       case "cancel_agent_task":
         // Демо-режим: генерация визуальная — остановка всегда успешна.
         return true as T;
+      // --- Операции жизненного цикла Run (§5.2, C-04/R-04..R-06) -----------
+      case "add_run_instruction": {
+        const runId = String(args.run_id ?? args.runId ?? "");
+        const known = this.agentRuns.find((run) => run.run_id === runId);
+        if (known && known.status !== "running") {
+          return { status: "stale", run_id: runId, detail: "run is not active" } as T;
+        }
+        return { status: "accepted", run_id: runId } as T;
+      }
+      case "continue_run": {
+        const runId = String(args.run_id ?? args.runId ?? "");
+        const known = this.agentRuns.find((run) => run.run_id === runId);
+        if (known && known.status !== "running") {
+          return { status: "stale", run_id: runId, detail: "run is not active" } as T;
+        }
+        return { status: "accepted", run_id: runId } as T;
+      }
+      case "start_run": {
+        const cmd = (args.cmd ?? {}) as StartRunCommand;
+        const runId = `run-${Date.now().toString(36)}`;
+        const started = {
+          run_id: runId,
+          task_id: cmd.task_id ?? `task-${Date.now().toString(36)}`,
+          project: cmd.project_id ?? "demo",
+          status: "started",
+        };
+        this.agentRuns = [
+          {
+            run_id: started.run_id,
+            task_id: started.task_id,
+            project: started.project,
+            title: cmd.title ?? cmd.prompt ?? started.run_id,
+            status: "running",
+            started_at: now(),
+          },
+          ...this.agentRuns,
+        ];
+        return started as T;
+      }
+      case "stop_run": {
+        const runId = String(args.run_id ?? args.runId ?? "");
+        this.agentRuns = this.agentRuns.map((run) =>
+          run.run_id === runId ? { ...run, status: "cancelled" as const } : run,
+        );
+        return { status: "cancel_requested", run_id: runId } as T;
+      }
+      case "cancel_turn":
+        return { status: "cancelled" } as T;
+      case "list_agent_runs":
+        return this.agentRuns as T;
+      case "get_agent_run": {
+        const runId = String(args.run_id ?? args.runId ?? "");
+        const run = this.agentRuns.find((candidate) => candidate.run_id === runId);
+        return (run ? { ...run, trace: [] } : null) as T;
+      }
+      case "get_agent_run_activity":
+        return null as T;
+      case "respond_to_hitl": {
+        const cmd = args.cmd as { decision: { request_id: string; decision: string } };
+        const requestId = cmd.decision.request_id;
+        const found = this.hitl.find((item) => item.request.id === requestId);
+        if (found === undefined) {
+          return { status: "missing", request_id: requestId, detail: "unknown request" } as T;
+        }
+        if (found.state === "decided" || found.state === "cancelled") {
+          return {
+            status: "stale",
+            request_id: requestId,
+            state: found.state,
+            detail: `the request is already ${found.state}`,
+          } as T;
+        }
+        this.hitl = this.hitl.map((item) =>
+          item.request.id === requestId ? { ...item, state: "decided" as const } : item,
+        );
+        return { status: "applied", request_id: requestId } as T;
+      }
       case "list_artifact_annotations":
         return [] as T;
       case "add_artifact_annotation": {

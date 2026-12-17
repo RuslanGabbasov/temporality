@@ -30,7 +30,7 @@ import {
   reviewArtifact,
   updateArtifact,
 } from "./api";
-import { onDialogJump, type DialogJump } from "./navigation";
+import { onDialogJump, onRunJump, type DialogJump } from "./navigation";
 import { useReloadOnEvents } from "../../app/useAsync";
 import "./agents.css";
 
@@ -56,6 +56,8 @@ export function AgentsScreen() {
   // вопроса из внешнего раздела (§10).
   const [workspaceArtifactId, setWorkspaceArtifactId] = useState<string | undefined>();
   const [jump, setJump] = useState<DialogJump | undefined>();
+  // Переход к карточке Run из уведомления (N-06): вкладка «Раны» + карточка.
+  const [runJumpId, setRunJumpId] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
   const [tasksVersion, setTasksVersion] = useState(0);
@@ -150,6 +152,13 @@ export function AgentsScreen() {
     selectDialog(next.taskId);
     setJump(next);
   }), [selectDialog]);
+
+  // Переход из уведомления к фоновому Run (N-06): вкладка «Раны», карточка
+  // Run открывается с контекстом.
+  useEffect(() => onRunJump((next) => {
+    setTab("runs");
+    setRunJumpId(next.runId);
+  }), []);
 
   // Новый диалог: черновой поток до первого сообщения; после отправки сервер
   // создаёт разговор с тем же ключом, поток остаётся на месте без скачков.
@@ -260,7 +269,7 @@ export function AgentsScreen() {
             <AgentActivityPanel tasks={tasks} activity={activity} />
           </TabPanel>
           <TabPanel className="agents-screen__panel" id="runs" active={tab}>
-            <BackgroundRunsPanel />
+            <BackgroundRunsPanel openRunId={runJumpId} />
           </TabPanel>
         </>
       )}

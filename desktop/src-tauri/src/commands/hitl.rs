@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use chrono::Duration;
 use tauri::State;
 
-use protocol::api::HITLDecisionCommand;
+use protocol::api::{HITLDecisionCommand, HitlOutcome};
 use protocol::hitl::{HITLDecision, HITLDecisionKind, HITLRequestState, HITLRequestWithContext};
 #[cfg(test)]
 use protocol::hitl::HITLRequest;
@@ -25,6 +25,7 @@ use protocol::supervision::RiskLevel;
 
 use crate::commands::server;
 use crate::state::AppState;
+use desktop_core::serverapi::ServerApiError;
 
 struct HitlStore {
     requests: Vec<HITLRequestWithContext>,
@@ -207,6 +208,64 @@ async fn decide_hitl_local(cmd: HITLDecisionCommand) -> Result<(), String> {
 #[tauri::command]
 pub async fn defer_hitl(state: State<'_, AppState>, request_id: String) -> Result<(), String> {
     defer_hitl_via(&state, request_id).await
+}
+
+/// Решение HITL с честным исходом (§4.4 матрицы H-07..H-09):
+/// `applied` — сервер принял решение; `stale`/`missing` — запрос уже
+/// завершён/неизвестен (UI показывает причину и перечитывает состояние,
+/// без «успешного» подтверждения); `queued` — сервер недоступен, решение
+/// сохранено в offline-очереди и НЕ считается принятым; `unavailable` —
+/// состояние неизвестно. Идемпотентность повторов обеспечивает сервер (§4.4).
+#[tauri::command]
+pub async fn respond_to_hitl(
+    state: State<'_, AppState>,
+    cmd: HITLDecisionCommand,
+) -> Result<HitlOutcome, String> {
+    respond_to_hitl_via(&state, cmd).await
+}
+
+pub async fn respond_to_hitl_via(app: &AppState, cmd: HITLDecisionCommand) -> Result<HitlOutcome, String> {
+    let request_id = cmd.decision.request_id.as_str().to_string();
+    let outcome = |status: &str, state: Option<String>, detail: Option<String>| HitlOutcome {
+        status: status.to_string(),
+        request_id: request_id.clone(),
+        state,
+        detail,
+    };
+    let Some(api) = server::api(app) else {
+        return Ok(outcome(
+            "unavailable",
+            None,
+            Some("server connection is required for HITL decisions".to_string()),
+        ));
+    };
+    match api.hitl_decision(&cmd).await {
+        Ok(()) => Ok(outcome("applied", None, None)),
+        Err(error) => {
+            if error.is_recoverable() {
+                server::mark_unavailable(app, &error);
+            }
+            match &error {
+                ServerApiError::Conflict { message, .. } => {
+                    // Сервер уже закрыл запрос (решён/отменён) — сообщаем
+                    // причину, состояние обновит вызывающий (H-07).
+                    Ok(outcome("stale", Some("closed".to_string()), Some(message.clone())))
+                }
+                ServerApiError::NotFound(message) => {
+                    Ok(outcome("missing", None, Some(message.clone())))
+                }
+                ServerApiError::Unavailable(_) | ServerApiError::Unauthorized(_) => {
+                    if error.is_offline() {
+                        server::enqueue(app, "hitl.decide", "hitl", request_id.clone(), server::payload(&cmd));
+                        Ok(outcome("queued", None, Some(error.to_string())))
+                    } else {
+                        Ok(outcome("unavailable", None, Some(error.to_string())))
+                    }
+                }
+                other => Ok(outcome("unavailable", None, Some(other.to_string()))),
+            }
+        }
+    }
 }
 
 /// Отложить решение: на сервере это решение `defer` (§8.5), локально — состояние

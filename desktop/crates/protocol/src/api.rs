@@ -266,8 +266,81 @@ pub struct ApiError {
     pub conflict: bool,
 }
 
+/// Итог операции над Run (§5.2 контракта паритета): статус отражает
+/// СЕРВЕРНЫЙ ответ, а не локальную трактовку (§5.4) — «accepted» означает
+/// лишь принятие команды, а не наступление результата.
+///
+/// Возможные статусы: `accepted` (команда принята), `cancel_requested`
+/// (отмена запрошена, Run ещё не остановлен), `already_gone` (workflow
+/// отсутствует в оркестраторе, состояние залечено сервером), `stale`
+/// (Run уже терминален — команда не применима), `not_found` (Run неизвестен
+/// серверу).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunOpResult {
+    pub status: String,
+    pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Команда запуска Run (§5.2 `start_run`/`continue_run`): либо новый Run
+/// по существующей задаче, либо задача создаётся из текста поручения
+/// (web-эквивалент launchRun). `task_id` пуст → сервер создаёт задачу.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartRunCommand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// Текст нового запроса пользователя для подбора подсказок знаний
+    /// (hint_query веб-клиента).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint_query: Option<String>,
+}
+
+/// Подтверждённый сервером запуск Run (`POST /v1/workspace/tasks/{id}/runs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartedRun {
+    pub run_id: String,
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// Итог отмены текущего хода (§5.2 `cancel_turn`): ход conversation-движка
+/// прерван (`cancelled`) либо в полёте уже ничего нет (`not_in_flight`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CancelTurnResult {
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Итог решения HITL (§4.4 матрицы, H-07..H-09): `applied` — сервер принял
+/// решение; `stale`/`missing` — запрос уже завершён или неизвестен (пользователю
+/// показывается причина, состояние перечитывается); `unavailable` — сервер
+/// недоступен, решение НЕ считается принятым.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HitlOutcome {
+    pub status: String,
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 /// Результат удаления потока диалога (§3.2 редизайна UX): разговор удалён
-/// физически (`deleted`), поток архивирован из списка (`archived`) — раны и
+/// физически (`deleted`), поток заархивирован из списка (`archived`) — раны и
 /// делегирования неизменяемы и только скрываются.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteDialogResult {

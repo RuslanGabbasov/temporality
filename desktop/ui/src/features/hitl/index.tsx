@@ -8,14 +8,25 @@ import { useState } from "react";
 
 import type { HITLDecisionKind } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Spinner, Toggle, cx, formatDue } from "../../design";
-import { openNotificationTarget, parseNotificationTarget } from "../../app/notificationTarget";
+import { openNotificationTarget, parseNotificationRunTarget, parseNotificationTarget } from "../../app/notificationTarget";
+import { useReloadOnEvents, useReloadOnReconnect } from "../../app/useAsync";
 import { groupWaiting, countNeedsAction, type WaitingItem } from "./aggregate";
 import { HitlRequestCard } from "./HitlRequestCard";
 import type { DecisionDraft } from "./logic";
-import { usePendingDecisionsCount, useWaitingState, waitingStore } from "./store";
+import { usePendingDecisionsCount, useWaitingState, waitingStore, type DecisionNoticeKind } from "./store";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import "./hitl.css";
+
+const NOTICE_TEXT: Record<DecisionNoticeKind, MessageKey> = {
+  applied: "hitl.notice.applied",
+  stale: "hitl.notice.stale",
+  missing: "hitl.notice.missing",
+  queued: "hitl.notice.queued",
+  unavailable: "hitl.notice.failed",
+  deferred: "hitl.notice.deferred",
+  failed: "hitl.notice.failed",
+};
 
 const KIND_BADGES: Record<WaitingItem["kind"], { label: MessageKey; tone: "accent" | "info" | "warning" | "neutral" }> = {
   hitl: { label: "hitl.itemKind.hitl", tone: "accent" },
@@ -55,12 +66,15 @@ function QuickActions({
     );
   }
   if (item.kind === "notice") {
-    // Навигабельное уведомление (§13): переход к контексту в диалоге;
-    // решение (если оно нужно) принимается в чате, тут — только переход.
-    const target = item.action_route ? parseNotificationTarget(item.action_route) : null;
+    // Навигабельное уведомление (§13, N-06): переход к контексту в диалоге
+    // или к карточке Run; решение (если оно нужно) принимается в чате.
+    const navigable =
+      item.action_route !== undefined &&
+      (parseNotificationTarget(item.action_route) !== null ||
+        parseNotificationRunTarget(item.action_route) !== null);
     return (
       <span className="chip-row">
-        {target && (
+        {navigable && (
           <Button size="sm" variant="secondary" onClick={() => openNotificationTarget(item.action_route!)}>
             {t("hitl.openDialog")}
           </Button>
@@ -76,10 +90,19 @@ function QuickActions({
 
 export function WaitingForMeScreen() {
   const { t } = useLocale();
-  const { loading, items, error } = useWaitingState();
+  const { loading, items, error, notice } = useWaitingState();
   const pendingCount = usePendingDecisionsCount();
   const [onlyCritical, setOnlyCritical] = useState(false);
   const [showResolved, setShowResolved] = useState(false);
+
+  // H-09: после reconnect карточки сверяются с сервером до показа/решения.
+  useReloadOnReconnect(() => void waitingStore.refresh());
+  // События решений (H-07/H-10): ответ, отмена или истечение срока любого
+  // запроса сразу перечитывается с сервера — без устаревших карточек.
+  useReloadOnEvents(
+    () => void waitingStore.refresh(),
+    (type) => type.startsWith("human.") || type === "tool.denied",
+  );
 
   const now = new Date();
   const filtered = items.filter((item) => {
@@ -107,6 +130,17 @@ export function WaitingForMeScreen() {
       </div>
 
       {error && <div className="error-banner">Ошибка загрузки: {error}</div>}
+      {notice !== null && (
+        <div
+          className={cx("info-banner", notice !== "applied" && notice !== "deferred" && "info-banner--danger")}
+          role="status"
+        >
+          {t(NOTICE_TEXT[notice])}
+          <Button size="sm" variant="ghost" onClick={() => waitingStore.clearNotice()}>
+            {t("common.close")}
+          </Button>
+        </div>
+      )}
       {loading ? (
         <Spinner label={t("hitl.loading")} />
       ) : filtered.length === 0 ? (

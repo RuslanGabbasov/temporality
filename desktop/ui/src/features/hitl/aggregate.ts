@@ -33,6 +33,12 @@ export interface WaitingItem {
   deferred_until?: string;
   /** Уже решено / отменено (показывается только при showResolved). */
   resolved: boolean;
+  /** Решение отправляется (§5.4: успех ещё не подтверждён сервером). */
+  submitting?: boolean;
+  /** Решение сохранено в offline-очереди и ждёт восстановления связи (H-09). */
+  awaiting_sync?: boolean;
+  /** Последняя причина не-успеха действия (устаревший запрос и т.п., H-07). */
+  status_notice?: string;
   /** Полный запрос HITL для карточки (§8.3); только для kind === "hitl". */
   request?: HITLRequest;
   /** Решение Policy Engine для карточки; только для kind === "hitl". */

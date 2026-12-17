@@ -16,8 +16,12 @@ import type {
   ArtifactAnnotation,
   ArtifactReviewCommand,
   ArtifactReviewState,
+  CancelTurnResult,
   DialogMessage,
+  RunOpResult,
   SendMessageCommand,
+  StartRunCommand,
+  StartedRun,
   UpdateArtifactCommand,
 } from "../../api/types";
 import { previewKind } from "../../shared";
@@ -140,6 +144,76 @@ export async function cancelOperation(agentTaskId: string, messageId: string): P
   } catch {
     return "failed";
   }
+}
+
+// -------------------------------------------------------------------------
+// Операции жизненного цикла Run (§5.2 контракта паритета, C-04/R-04..R-06)
+// -------------------------------------------------------------------------
+
+/**
+ * Инструкция активному Run (R-05): `add_run_instruction` → серверный маршрут
+ * run.note (сигнал kernel.user_note). Отдельная операция от send_message;
+ * `stale` — Run уже терминален, инструкция не применима (§5.4).
+ */
+export async function addRunInstruction(
+  runId: string,
+  project: string,
+  text: string,
+  messageId: string,
+): Promise<RunOpResult> {
+  return await getDesktopClient().invoke<RunOpResult>("add_run_instruction", {
+    runId,
+    run_id: runId,
+    project,
+    text,
+    messageId,
+    message_id: messageId,
+  });
+}
+
+/**
+ * Перезапуск зависшего хода живого Run (R-04): `continue_run` → серверный
+ * маршрут run.nudge (kernel.nudge: отмена вызова модели в полёте + повтор
+ * хода). `stale`/`already_gone` — честный ответ сервера, не «успех».
+ */
+export async function continueRunTurn(runId: string, project: string, turn = 0): Promise<RunOpResult> {
+  return await getDesktopClient().invoke<RunOpResult>("continue_run", {
+    runId,
+    run_id: runId,
+    project,
+    turn,
+  });
+}
+
+/**
+ * Новый Run (C-04/R-04): `start_run` — та же серверная операция, что web
+ * launchRun/«Продолжить»; для существующей задачи сервер сам подставляет
+ * хвост прерванного прошлого запуска (PriorTail).
+ */
+export async function startRun(cmd: StartRunCommand): Promise<StartedRun> {
+  return await getDesktopClient().invoke<StartedRun>("start_run", { cmd });
+}
+
+/** Остановка ВСЕГО Run (R-07): сервер подтверждает `cancel_requested`. */
+export async function stopRun(runId: string, project: string): Promise<RunOpResult> {
+  return await getDesktopClient().invoke<RunOpResult>("stop_run", {
+    runId,
+    run_id: runId,
+    project,
+  });
+}
+
+/**
+ * Прерывание текущего хода ответа (R-06): только ход conversation-движка,
+ * Run не останавливается. `not_in_flight` — ход уже завершился.
+ */
+export async function cancelTurn(agentTaskId: string, messageId: string): Promise<CancelTurnResult> {
+  return await getDesktopClient().invoke<CancelTurnResult>("cancel_turn", {
+    agentTaskId,
+    agent_task_id: agentTaskId,
+    messageId,
+    message_id: messageId,
+  });
 }
 
 /** Удаление артефакта со всеми версиями (§11). Сервер — источник истины. */

@@ -87,3 +87,46 @@ describe("streaming", () => {
     expect(cancelStream(waitingStream()).phase).toBe("done");
   });
 });
+
+describe("streaming: происхождение хода (R-06)", () => {
+  it("ход диалога помечается conversation и не смешивается с ходом Run", () => {
+    const conversation = applyToken(waitingStream(), {
+      turn: 1,
+      kind: "delta",
+      text: "x",
+      run_id: "conversation:conv-1:msg-1",
+    });
+    expect(conversation.origin).toBe("conversation");
+
+    const run = applyToken(waitingStream("run", "run-7"), {
+      turn: 1,
+      kind: "delta",
+      text: "y",
+      run_id: "run-7",
+    });
+    expect(run.origin).toBe("run");
+    expect(run.originId).toBe("run-7");
+  });
+
+  it("смена источника потока обновляет происхождение хода", () => {
+    let state = applyToken(waitingStream("conversation"), {
+      turn: 1,
+      kind: "delta",
+      text: "a",
+      run_id: "conversation:conv-1:msg-1",
+    });
+    state = applyToken(state, { turn: 2, kind: "snapshot", text: "b", run_id: "run-2" });
+    expect(state.origin).toBe("run");
+    expect(state.originId).toBe("run-2");
+  });
+
+  it("восстановление после завершения сохраняет показанное", () => {
+    let state = applyToken(waitingStream("run", "run-1"), { turn: 1, kind: "delta", text: "текст" });
+    state = cancelStream(state);
+    expect(state.phase).toBe("done");
+    expect(state.shown).toBe("текст");
+    state = applyToken(state, { turn: 2, kind: "delta", text: "после закрытия" });
+    expect(state.shown).toBe("текст");
+    expect(completeStream(state).phase).toBe("done");
+  });
+});

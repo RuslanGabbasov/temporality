@@ -15,7 +15,10 @@ use chrono::Duration;
 #[cfg(test)]
 use serde_json::json;
 
-use protocol::api::{ArtifactReviewCommand, SendMessageCommand, UpdateArtifactCommand};
+use protocol::api::{
+    ArtifactReviewCommand, CancelTurnResult, RunOpResult, SendMessageCommand, StartRunCommand,
+    StartedRun, UpdateArtifactCommand,
+};
 use protocol::entities::agent::{AgentActivity, AgentRun, AgentRunActivity, AgentRunDetail, DialogMessage};
 #[cfg(test)]
 use protocol::entities::agent::AgentStatus;
@@ -344,6 +347,168 @@ pub async fn cancel_agent_task_via(app: &AppState, task_id: String, message_id: 
         // Локальный режим: визуальная генерация останавливается локально.
         Ok(true)
     }
+}
+
+// -------------------------------------------------------------------------
+// Операции жизненного цикла Run (контракт паритета §5.2, C-04/R-04..R-06)
+// -------------------------------------------------------------------------
+
+/// Инструкция АКТИВНОМУ Run (§5.2 `add_run_instruction`, C-04/R-05):
+/// `POST /v1/agent/runs/{id}/note` — сигнал kernel.user_note. Отдельная от
+/// сообщения операция: адресат (Run) явный, терминальный Run не принимает
+/// инструкции — статус `stale`, а не «успех» (§5.4).
+#[tauri::command]
+pub async fn add_run_instruction(
+    state: State<'_, AppState>,
+    run_id: String,
+    project: String,
+    text: String,
+    message_id: String,
+) -> Result<RunOpResult, String> {
+    add_run_instruction_via(&state, run_id, project, text, message_id).await
+}
+
+pub async fn add_run_instruction_via(
+    app: &AppState,
+    run_id: String,
+    project: String,
+    text: String,
+    message_id: String,
+) -> Result<RunOpResult, String> {
+    let api = server::api(app).ok_or("server connection is required for run instructions")?;
+    api.run_note(&run_id, &project, &text, &message_id).await.map_err(|error| {
+        if error.is_recoverable() {
+            server::mark_unavailable(app, &error);
+        }
+        error.to_string()
+    })
+}
+
+/// Перезапуск зависшего хода живого Run (§5.2 `continue_run`, R-04):
+/// `POST /v1/agent/runs/{id}/nudge` — kernel.nudge отменяет вызов модели
+/// в полёте и повторяет ход. Для прерванного (терминального) Run сервер
+/// честно отвечает `stale`/`already_gone` — тогда UI предлагает новый заход
+/// той же задачи (`start_run`), как в web-сценарии «Продолжить».
+#[tauri::command]
+pub async fn continue_run(
+    state: State<'_, AppState>,
+    run_id: String,
+    project: String,
+    turn: u32,
+) -> Result<RunOpResult, String> {
+    continue_run_via(&state, run_id, project, turn).await
+}
+
+pub async fn continue_run_via(
+    app: &AppState,
+    run_id: String,
+    project: String,
+    turn: u32,
+) -> Result<RunOpResult, String> {
+    let api = server::api(app).ok_or("server connection is required for run continuation")?;
+    api.run_nudge(&run_id, &project, turn).await.map_err(|error| {
+        if error.is_recoverable() {
+            server::mark_unavailable(app, &error);
+        }
+        error.to_string()
+    })
+}
+
+/// Новый Run (§5.2 `start_run`, C-04): `POST /v1/workspace/tasks` +
+/// `POST /v1/workspace/tasks/{id}/runs` — тот же сценарий, что web launchRun.
+/// Существующая задача (`task_id`) получает новый заход с хвостом прерванного
+/// рана (PriorTail добавляет сервер) — «Продолжить» после сбоя.
+#[tauri::command]
+pub async fn start_run(state: State<'_, AppState>, cmd: StartRunCommand) -> Result<StartedRun, String> {
+    start_run_via(&state, cmd).await
+}
+
+pub async fn start_run_via(app: &AppState, cmd: StartRunCommand) -> Result<StartedRun, String> {
+    let api = server::api(app).ok_or("server connection is required for run start")?;
+    let task_id = match cmd.task_id.as_deref().filter(|id| !id.is_empty()) {
+        Some(id) => id.to_string(),
+        None => {
+            let project = cmd
+                .project_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .ok_or("project is required to create a run task")?;
+            let title = cmd
+                .title
+                .as_deref()
+                .filter(|title| !title.is_empty())
+                .ok_or("title is required to create a run task")?;
+            let prompt = cmd.prompt.as_deref().unwrap_or(title);
+            api.create_workspace_task(project, cmd.agent_id.as_deref(), title, prompt)
+                .await
+                .map_err(|error| {
+                    if error.is_recoverable() {
+                        server::mark_unavailable(app, &error);
+                    }
+                    error.to_string()
+                })?
+                .task_id
+        }
+    };
+    api.start_task_run(&task_id, &cmd).await.map_err(|error| {
+        if error.is_recoverable() {
+            server::mark_unavailable(app, &error);
+        }
+        error.to_string()
+    })
+}
+
+/// Остановка ВСЕГО Run (§5.2 `stop_run`, R-06) — не путать с прерыванием
+/// хода: сервер возвращает `cancel_requested`, терминальный статус придёт
+/// событием журнала (§5.4: не считаем Run остановленным до подтверждения).
+#[tauri::command]
+pub async fn stop_run(state: State<'_, AppState>, run_id: String, project: String) -> Result<RunOpResult, String> {
+    stop_run_via(&state, run_id, project).await
+}
+
+pub async fn stop_run_via(app: &AppState, run_id: String, project: String) -> Result<RunOpResult, String> {
+    let api = server::api(app).ok_or("server connection is required for run stop")?;
+    api.run_cancel(&run_id, &project).await.map_err(|error| {
+        if error.is_recoverable() {
+            server::mark_unavailable(app, &error);
+        }
+        error.to_string()
+    })
+}
+
+/// Прерывание текущего хода ответа (§5.2 `cancel_turn`, R-06): только ход
+/// conversation-движка, Run не останавливается. Сервер честно отвечает
+/// `not_in_flight`, если ход уже завершился.
+#[tauri::command]
+pub async fn cancel_turn(
+    state: State<'_, AppState>,
+    agent_task_id: String,
+    message_id: String,
+) -> Result<CancelTurnResult, String> {
+    cancel_turn_via(&state, agent_task_id, message_id).await
+}
+
+pub async fn cancel_turn_via(
+    app: &AppState,
+    agent_task_id: String,
+    message_id: String,
+) -> Result<CancelTurnResult, String> {
+    if let Some(api) = server::api(app) {
+        let cancelled = api.cancel_agent_task(&agent_task_id, &message_id).await.map_err(|error| {
+            if error.is_recoverable() {
+                server::mark_unavailable(app, &error);
+            }
+            error.to_string()
+        })?;
+        return Ok(CancelTurnResult {
+            status: if cancelled { "cancelled" } else { "not_in_flight" }.to_string(),
+            detail: None,
+        });
+    }
+    Ok(CancelTurnResult {
+        status: "cancelled".to_string(),
+        detail: Some("local mode: turn stopped locally".to_string()),
+    })
 }
 
 /// Замечания к фрагментам артефакта (§6.4 плана UX): список версии, создание

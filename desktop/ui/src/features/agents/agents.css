@@ -2120,3 +2120,153 @@
   margin: var(--space-3, 12px) 0;
   min-width: 0;
 }
+
+/* --- Контракт паритета (§5.2): режимы отправки и операции Run ------------- */
+
+.composer__modes {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-bottom: var(--space-1);
+}
+
+.composer-mode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-2);
+  cursor: pointer;
+}
+
+.composer-mode:hover:not(:disabled) {
+  background: var(--color-surface-2);
+}
+
+.composer-mode--active {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.composer-mode:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.composer__mode-hint {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.composer__run-target {
+  padding-bottom: var(--space-1);
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 260px;
+}
+
+.attachment-chip--error {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.attachment-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-chip__retry,
+.attachment-chip__remove {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+}
+
+.message--addendum {
+  opacity: 0.95;
+  border-left: 2px solid var(--color-border-strong, var(--color-border));
+  padding-left: var(--space-2);
+}
+
+.message__addendum-target {
+  margin-left: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+/* --- Background Runs: навигация и карточка (N-05, R-04, P-03/P-04) ------- */
+
+.runs-board__search {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  min-width: 180px;
+}
+
+.runs-board__filters {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.runs-card__actions {
+  display: inline-flex;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.runs-delegation {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.runs-delegation__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.runs-delegation__row:hover {
+  background: var(--color-surface-2);
+}
+
+.runs-delegation__title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runs-delegation__id {
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+}

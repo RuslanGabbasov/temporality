@@ -79,6 +79,14 @@ pub fn run() {
             commands::agents::list_dialog,
             commands::agents::send_message,
             commands::agents::cancel_agent_task,
+            // операции жизненного цикла Run (§5.2 контракта паритета):
+            // сообщение / инструкция Run / новый Run / продолжение /
+            // прерывание хода / остановка Run — разные семантики (C-04)
+            commands::agents::add_run_instruction,
+            commands::agents::continue_run,
+            commands::agents::start_run,
+            commands::agents::stop_run,
+            commands::agents::cancel_turn,
             commands::agents::list_artifact_annotations,
             commands::agents::add_artifact_annotation,
             commands::agents::delete_artifact_annotation,
@@ -95,6 +103,7 @@ pub fn run() {
             commands::hitl::list_hitl_requests,
             commands::hitl::decide_hitl,
             commands::hitl::defer_hitl,
+            commands::hitl::respond_to_hitl,
             // execution (S5)
             commands::execution::list_execution_nodes,
             commands::execution::list_execution_sessions,

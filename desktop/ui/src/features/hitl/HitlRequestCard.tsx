@@ -94,7 +94,9 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
   const reviewerSummaries = request.reviewer_summaries ?? [];
   const state = item.hitl_state ?? "pending";
   const kind = requestKind(request);
-  const decidable = canDecide(state);
+  // §5.4: пока решение отправляется, кнопки заблокированы — но успех ещё
+  // НЕ подтверждён; устаревший запрос (H-07) показывает причину, а не «Done».
+  const decidable = canDecide(state) && !item.submitting;
 
   const decide = (decision: HITLDecisionKind, extra: DecisionDraft = {}): void => {
     const draft: DecisionDraft = { comment: comment.trim() || undefined, ...extra };
@@ -172,6 +174,32 @@ export function HitlRequestCard({ item, onDecide, onDefer }: HitlRequestCardProp
       </dl>
 
       {item.policy_decision && <PolicySummary decision={item.policy_decision} />}
+
+      {item.submitting && (
+        <p className="muted" role="status">
+          {t("hitl.notice.submitting")}
+        </p>
+      )}
+      {item.awaiting_sync && (
+        <p className="muted" role="status">
+          {t("hitl.notice.queued")}
+        </p>
+      )}
+      {item.status_notice === "stale" && (
+        <p className="info-banner" role="status">
+          {t("hitl.notice.stale")}
+        </p>
+      )}
+      {item.status_notice === "missing" && (
+        <p className="info-banner" role="status">
+          {t("hitl.notice.missing")}
+        </p>
+      )}
+      {(item.status_notice === "unavailable" || item.status_notice === "failed") && (
+        <p className="info-banner info-banner--danger" role="status">
+          {t("hitl.notice.failed")}
+        </p>
+      )}
 
       {(request.run_id || request.task_id) && (
         <div className="hitl-open-dialog">

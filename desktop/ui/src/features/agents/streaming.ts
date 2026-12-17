@@ -7,6 +7,9 @@
 
 export type StreamPhase = "waiting" | "streaming" | "done" | "error";
 
+/** Источник текущего хода: ход диалога (прерываемый) или модель внутри Run. */
+export type StreamOrigin = "conversation" | "run";
+
 export interface StreamState {
   phase: StreamPhase;
   /** Ход генерации: смена хода начинает новый текстовый сегмент. */
@@ -19,6 +22,10 @@ export interface StreamState {
   tool?: string;
   args?: string;
   error?: string;
+  /** Кто крутит ход (R-06: прервать ход ≠ остановить Run). */
+  origin?: StreamOrigin;
+  /** id потока токенов/рана источника. */
+  originId?: string;
 }
 
 /** Дельта живого потока (эфемерная, не durable). */
@@ -29,11 +36,22 @@ export interface TokenChunk {
   reasoning?: string;
   tool?: string;
   args?: string;
+  /** Ключ потока токенов: conversation:* — ход диалога, иначе — Run. */
+  run_id?: string;
 }
 
 /** Отправка начата: компактный индикатор ожидания первого текста. */
-export function waitingStream(): StreamState {
-  return { phase: "waiting", turn: 0, shown: "" };
+export function waitingStream(
+  origin: StreamOrigin = "conversation",
+  originId?: string,
+): StreamState {
+  return { phase: "waiting", turn: 0, shown: "", origin, originId };
+}
+
+/** Источник хода по ключу потока токенов: conversation:* — ход диалога. */
+export function originOfChunk(runId: string | undefined): StreamOrigin | undefined {
+  if (runId === undefined || runId === "") return undefined;
+  return runId.startsWith("conversation:") ? "conversation" : "run";
 }
 
 /**
@@ -51,6 +69,8 @@ export function applyToken(state: StreamState, chunk: TokenChunk): StreamState {
     reasoning: chunk.reasoning,
     tool: chunk.tool,
     args: chunk.args,
+    origin: originOfChunk(chunk.run_id) ?? state.origin,
+    originId: chunk.run_id ?? state.originId,
   };
 }
 
