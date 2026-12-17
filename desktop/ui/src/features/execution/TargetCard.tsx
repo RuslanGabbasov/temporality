@@ -5,7 +5,17 @@ import type { ReactNode } from "react";
 import type { ExecutionTarget } from "../../api/types";
 import { Badge, Button, Card } from "../../design";
 import { useLocale } from "../../i18n";
-import { BanIcon, BoxIcon, ChipIcon, MonitorIcon, PauseIcon, PlayIcon, ServerIcon, TrashIcon } from "./icons";
+import {
+  BanIcon,
+  BoxIcon,
+  ChipIcon,
+  MonitorIcon,
+  OpenIcon,
+  PauseIcon,
+  PlayIcon,
+  ServerIcon,
+  TrashIcon,
+} from "./icons";
 import {
   connectionLabelKey,
   connectionTone,
@@ -63,28 +73,50 @@ export function TargetCard({ target, onOpen, onToggleAvailability, onRevoke, onD
         </span>
       }
       actions={
+        // Иконочные кнопки (требование: иконки вместо текста там, где есть
+        // устоявшаяся метафора): строка действий всегда влезает по ширине
+        // карточки; подписи — в title/aria-label.
         <span className="execenv-actions">
-          <Button size="sm" variant="secondary" onClick={onOpen}>
-            {t("execenv.open")}
-          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="execenv-iconbtn"
+            onClick={onOpen}
+            icon={<OpenIcon />}
+            aria-label={t("execenv.open")}
+            title={t("execenv.open")}
+          />
           {!revoked && (
             <Button
               size="sm"
+              className="execenv-iconbtn"
               onClick={onToggleAvailability}
               icon={target.enabled ? <PauseIcon /> : <PlayIcon />}
-            >
-              {target.enabled ? t("execenv.pause") : t("execenv.enable")}
-            </Button>
+              aria-label={target.enabled ? t("execenv.pause") : t("execenv.enable")}
+              title={target.enabled ? t("execenv.pause") : t("execenv.enable")}
+            />
           )}
           {!revoked && (
-            <Button size="sm" variant="danger" onClick={onRevoke} icon={<BanIcon />}>
-              {t("execenv.revoke")}
-            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              className="execenv-iconbtn"
+              onClick={onRevoke}
+              icon={<BanIcon />}
+              aria-label={t("execenv.revoke")}
+              title={t("execenv.revoke")}
+            />
           )}
           {revoked && (
-            <Button size="sm" variant="danger" onClick={onDelete} icon={<TrashIcon />}>
-              {t("execenv.delete")}
-            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              className="execenv-iconbtn"
+              onClick={onDelete}
+              icon={<TrashIcon />}
+              aria-label={t("execenv.delete")}
+              title={t("execenv.delete")}
+            />
           )}
         </span>
       }
