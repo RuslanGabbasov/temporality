@@ -15,16 +15,32 @@ import (
 // (§3.1 «Схема должна быть версионируемой»).
 const Schema = "temporality.activity/1"
 
-// Visibility — уровень видимости события (§3.1).
+// Visibility — уровень видимости события (§3.1, словарь §14:
+// user|team|internal|restricted). Семантика доступа — в visibility.go
+// (NormalizeVisibility/VisibleTo/FilterVisible).
 type Visibility string
 
 const (
-	// VisibilityUser — пользовательская лента: Activity UI показывает всегда.
+	// VisibilityUser — доступно пользователю: Activity UI показывает всегда.
 	VisibilityUser Visibility = "user"
-	// VisibilityInternal — служебное событие (шум эксплуатации): UI скрывает
-	// по умолчанию, но оно остаётся в журнале и в раскрытии трассы.
+	// VisibilityTeam — доступно участникам команды. Полноценной модели
+	// членства команды в системе нет: team-события показываются в пределах
+	// ACL рана наравне с user (доступ к run — текущая граница «команды»).
+	// Ограничение задокументировано: при появлении модели членства фильтр
+	// нужно сузить в FilterVisible/VisibleTo.
+	VisibilityTeam Visibility = "team"
+	// VisibilityInternal — только внутренние сервисы (шум эксплуатации): в
+	// пользовательской ленте скрыто, остаётся в журнале и в раскрытии трассы.
 	VisibilityInternal Visibility = "internal"
-	// VisibilityDebug — отладочное; в пользовательские представления не попадает.
+	// VisibilityRestricted — только при специальных полномочиях (§14):
+	// сервер не отдаёт событие читателю без допуска, UI скрывает его как
+	// raw-данные.
+	VisibilityRestricted Visibility = "restricted"
+	// VisibilityDebug — уровень до приведения словаря к §14.
+	//
+	// Deprecated: принимается для обратной совместимости и нормализуется в
+	// VisibilityInternal (NormalizeVisibility); новые события debug не
+	// назначают.
 	VisibilityDebug Visibility = "debug"
 )
 
@@ -256,7 +272,7 @@ func (e Event) Validate() error {
 		return fmt.Errorf("source is required")
 	}
 	switch e.Visibility {
-	case VisibilityUser, VisibilityInternal, VisibilityDebug:
+	case VisibilityUser, VisibilityTeam, VisibilityInternal, VisibilityRestricted, VisibilityDebug:
 	default:
 		return fmt.Errorf("unknown visibility %q", e.Visibility)
 	}

@@ -194,7 +194,10 @@ function isSuccessClaim(event: ActivityEvent): boolean {
  * нейтральный статус (§18.2), без выдуманного прогресса.
  */
 export function summarizeActivity(events: readonly ActivityEvent[], locale: string): ActivitySummary {
-  const visible = events.filter((event) => event.visibility !== "debug");
+  // Саммари — пользовательское описание деятельности (§5.1): restricted-
+  // контент в него не попадает даже у читателя с правом на raw-данные (§14),
+  // устаревший debug — тоже никогда (словарь приведён к §14).
+  const visible = events.filter((event) => event.visibility !== "debug" && event.visibility !== "restricted");
   if (visible.length === 0) {
     return {
       id: "activity-summary",

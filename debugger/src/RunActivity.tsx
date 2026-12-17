@@ -97,7 +97,11 @@ export default function RunActivity({
       const collected = [...firstPage.events]
       let cursor = firstPage.next_cursor
       while (cursor && collected.length < EVENTS_CAP) {
-        const page = await observationApi.runActivityEvents(project, runId, { limit: 500, cursor })
+        // Сквозной sequence внутри run (§3.1): сервер нумерует страницу от
+        // after_sequence (§12.1) — передаём последнюю позицию полученной
+        // страницы, иначе sequence страниц дублируются.
+        const afterSequence = collected[collected.length - 1]?.sequence ?? 0
+        const page = await observationApi.runActivityEvents(project, runId, { limit: 500, cursor, afterSequence })
         collected.push(...page.events)
         cursor = page.next_cursor
       }

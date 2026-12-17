@@ -171,3 +171,42 @@ func TestFoldResolvesLifecycleAndHumanActions(t *testing.T) {
 		t.Fatalf("completed activity must close: %+v", snapshot.CurrentActivity)
 	}
 }
+
+func TestFoldHealthCountersAssignNotAccumulate(t *testing.T) {
+	// Повторные переоценки одного и того же состояния (health.changed с теми
+	// же issues/warnings) не должны накапливать счётчики — иначе возможен
+	// дрейф. Отсутствующее поле счётчик не трогает.
+	at := time.Now().UTC()
+	events := NormalizeAll([]observation.Event{
+		journalEvent("h1", "health.changed", at, `{"status":"degraded","issues":2,"warnings":1}`),
+		journalEvent("h2", "health.changed", at.Add(time.Minute), `{"status":"degraded","issues":2,"warnings":1}`),
+		journalEvent("h3", "health.changed", at.Add(2*time.Minute), `{"status":"degraded","issues":1}`),
+	})
+	snapshot := Fold(events)
+	if snapshot.Health.Issues != 1 {
+		t.Fatalf("issues = %d, want 1 (последняя переоценка): %+v", snapshot.Health.Issues, snapshot.Health)
+	}
+	if snapshot.Health.Warnings != 1 {
+		t.Fatalf("warnings = %d, want 1 (поле не переоценивалось): %+v", snapshot.Health.Warnings, snapshot.Health)
+	}
+}
+
+func TestFoldDeduplicatesAnomaliesByIssueKey(t *testing.T) {
+	// Одна неразрешённая аномалия — одно предупреждение: повторные
+	// обнаружения того же issue_key счётчик не двигают, маркер resolved
+	// его снимает, новый эпизод считается заново.
+	at := time.Now().UTC()
+	events := NormalizeAll([]observation.Event{
+		journalEvent("a1", "health.anomaly_detected", at, `{"issue_key":"no_progress/evt-2"}`),
+		journalEvent("a2", "health.anomaly_detected", at.Add(time.Minute), `{"issue_key":"no_progress/evt-2"}`),
+		journalEvent("r1", "health.changed", at.Add(2*time.Minute), `{"issue_key":"no_progress/evt-2","resolved":true}`),
+		journalEvent("a3", "health.anomaly_detected", at.Add(3*time.Minute), `{"issue_key":"no_progress/evt-3"}`),
+	})
+	snapshot := Fold(events)
+	if snapshot.Health.Warnings != 1 {
+		t.Fatalf("warnings = %d, want 1 (открыта только no_progress/evt-3): %+v", snapshot.Health.Warnings, snapshot.Health)
+	}
+	if snapshot.Health.Status != HealthDegraded {
+		t.Fatalf("status = %q, want degraded", snapshot.Health.Status)
+	}
+}

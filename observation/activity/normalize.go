@@ -69,14 +69,19 @@ var internalNoise = map[string]bool{
 // Unified Activity Protocol (§3): назначает sequence, источник, уровень
 // видимости и извлекает семантические поля activity/targets из data (§3.3–3.4).
 // Неизвестные типы проходят как есть — словарь событий расширяем (§3.2).
+//
+// Видимость (§14): сервер не доверяет заявлению источника (data.visibility) —
+// заявленный уровень только ужимает видимость, служебный шум остаётся
+// internal независимо от заявления, устаревший debug нормализуется в internal.
 func Normalize(ev observation.Event, sequence int) Event {
 	typeName := ev.Type
 	if alias, ok := typeAliases[typeName]; ok {
 		typeName = alias
 	}
-	visibility := VisibilityUser
+	declared, _ := ev.Data["visibility"].(string)
+	visibility := NormalizeVisibility(Visibility(declared))
 	if internalNoise[ev.Type] {
-		visibility = VisibilityInternal
+		visibility = tighterVisibility(visibility, VisibilityInternal)
 	}
 	event := Event{
 		EventID:       ev.EventID,

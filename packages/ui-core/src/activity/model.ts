@@ -5,7 +5,34 @@
  * разбивка ленты на фильтры (§9.5). Общее для web и desktop.
  */
 
-export type ActivityVisibility = "user" | "internal" | "debug";
+/**
+ * Уровень видимости события (§3.1, словарь §14: `user|team|internal|restricted`).
+ * `debug` — устаревший уровень до приведения словаря к ТЗ: сервер нормализует
+ * его в `internal`, в выдаче его быть не должно (сохранён для обратной
+ * совместимости со старыми источниками).
+ */
+export type ActivityVisibility = "user" | "team" | "internal" | "restricted" | "debug";
+
+/**
+ * Правило показа события в UI (§14): `user` — всегда; `team` — уровень
+ * команды (модели членства команды нет — показывается в пределах доступа к
+ * run, ограничение задокументировано); `internal` — служебный шум, только с
+ * правом на технические данные (как raw); `restricted` — только со
+ * спецполномочиями (как raw-данные, §9.5); устаревший `debug` — никогда.
+ * Сервер применяет тот же ACL (§14) — это защита клиента, а не единственная
+ * граница.
+ */
+export function activityEventVisible(event: Pick<ActivityEvent, "visibility">, canViewRaw: boolean): boolean {
+  switch (event.visibility) {
+    case "restricted":
+    case "internal":
+      return canViewRaw;
+    case "debug":
+      return false;
+    default:
+      return true;
+  }
+}
 
 export interface ActivityInfo {
   id: string;

@@ -11,6 +11,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   ACTIVITY_FEED_FILTERS,
   activityCategoryLabel,
+  activityEventVisible,
   activityFeedBucket,
   activityStatusLabel,
   type ActivityEvent,
@@ -125,14 +126,22 @@ export function ActivityView({
   actions,
 }: ActivityViewProps) {
   const [filter, setFilter] = useState<ActivityFeedFilter>("all");
-  const steps = useMemo(() => semanticSteps(events), [events]);
+  // Доступ по visibility (§14): restricted — только со спецполномочиями (как
+  // raw-данные), internal — с правом на технические данные; фильтруется до
+  // ленты, шагов и саммари (сервер применяет тот же ACL — здесь защита
+  // клиента).
+  const permitted = useMemo(
+    () => events.filter((event) => activityEventVisible(event, canViewRaw)),
+    [events, canViewRaw],
+  );
+  const steps = useMemo(() => semanticSteps(permitted), [permitted]);
   // Текущая активность без явной аннотации снапшота — саммари §5
   // (Механизм C) с политикой §5.3: обновляется при существенном изменении
   // деятельности, а не на каждом событии.
-  const autoSummary = useActivitySummary(events, locale);
+  const autoSummary = useActivitySummary(permitted, locale);
   const visible = useMemo(
-    () => (filter === "all" ? events : events.filter((event) => activityFeedBucket(event) === filter)),
-    [events, filter],
+    () => (filter === "all" ? permitted : permitted.filter((event) => activityFeedBucket(event) === filter)),
+    [permitted, filter],
   );
   return (
     <section className="activity-view">

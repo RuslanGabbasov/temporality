@@ -1652,7 +1652,31 @@ func (s *Server) runActivity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, errors.New("could not load events"))
 		return
 	}
-	writeJSON(w, http.StatusOK, activity.Fold(activity.NormalizeAll(events)))
+	writeJSON(w, http.StatusOK, activity.Fold(visibleActivityEvents(r, events)))
+}
+
+// activityClearance — допуск читателя к уровням visibility (§14): роль
+// operator+ даёт специальные полномочия (restricted и служебные детали),
+// обычный читатель видит user-уровень. Ограничение модели: командной модели
+// членства нет — team-события отдаются в пределах ACL рана (см.
+// activity.VisibilityTeam). Анонимный доступ возможен только при выключенном
+// gate (локальная разработка) — без ограничений.
+func activityClearance(r *http.Request) activity.Clearance {
+	principal, ok := controlplane.FromContext(r.Context())
+	if !ok {
+		return activity.ClearanceRestricted
+	}
+	if principal.Role >= controlplane.RoleOperator {
+		return activity.ClearanceRestricted
+	}
+	return activity.ClearanceUser
+}
+
+// visibleActivityEvents — нормализация журнала с серверным фильтром видимости
+// (§14 «Сервер обязан самостоятельно применять ACL»): агрегаты Activity UI
+// считаются над событиями в допуске читателя.
+func visibleActivityEvents(r *http.Request, events []observation.Event) []activity.Event {
+	return activity.FilterVisible(activity.NormalizeAll(events), activityClearance(r))
 }
 
 // runActivityEvents — события Unified Activity Protocol с cursor-based
@@ -1689,9 +1713,16 @@ func (s *Server) runActivityEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, errors.New("could not load events"))
 		return
 	}
+	// Сквозной sequence (§3.1) + серверный ACL (§14): скрытые фильтром
+	// события не занимают номер — следующая страница нумеруется от
+	// последнего выданного sequence, дублей между страницами нет.
+	events := activity.FilterVisible(activity.NormalizeAllFrom(page.Events, afterSequence), activityClearance(r))
+	for i := range events {
+		events[i].Sequence = afterSequence + i + 1
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"schema":      activity.Schema,
-		"events":      activity.NormalizeAllFrom(page.Events, afterSequence),
+		"events":      events,
 		"next_cursor": page.NextCursor,
 	})
 }
@@ -1703,17 +1734,30 @@ func (s *Server) runFocus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, activity.BuildFocusMap(activity.NormalizeAll(events)))
+	writeJSON(w, http.StatusOK, activity.BuildFocusMap(visibleActivityEvents(r, events)))
 }
 
 // runHealth — Execution Health запуска (docs/agent-observability.md §8):
-// метрики, статусы §8.1 и аномалии §8.3 с доказательствами §8.4.
+// метрики, статусы §8.1 и аномалии §8.3 с доказательствами §8.4. Агрегат
+// считается на чтение, но обнаруженные аномалии публикуются в журнал
+// отдельным шагом «эмиссии перехода» (§8.3): on-read агрегаты остаются
+// чистыми функциями — см. activity.EmitHealthAnomalies.
 func (s *Server) runHealth(w http.ResponseWriter, r *http.Request) {
 	events, ok := s.runActivityEventsFor(w, r)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, activity.ComputeHealth(activity.NormalizeAll(events), time.Now()))
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	runID := strings.TrimSpace(r.URL.Query().Get("run"))
+	normalized := activity.NormalizeAll(events)
+	now := s.now()
+	// Эмиссия идёт по полному журналу (серверная проекция над фактом, как
+	// knowledge projection); ответ — агрегат над событиями в допуске
+	// читателя (§14). Сбой эмиссии не блокирует чтение (§18.1).
+	if _, err := activity.EmitHealthAnomalies(r.Context(), s.store, project, runID, normalized, now); err != nil {
+		s.log.Warn("health anomaly emission failed", "error", err, "run", runID)
+	}
+	writeJSON(w, http.StatusOK, activity.ComputeHealth(activity.FilterVisible(normalized, activityClearance(r)), now))
 }
 
 // runGraph — Execution Graph запуска (docs/agent-observability.md §6):
@@ -1723,7 +1767,7 @@ func (s *Server) runGraph(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, activity.BuildExecutionGraph(activity.NormalizeAll(events)))
+	writeJSON(w, http.StatusOK, activity.BuildExecutionGraph(visibleActivityEvents(r, events)))
 }
 
 // runSupervisor — разбор поведения запуска Supervisor (docs/agent-observability.md
@@ -1733,7 +1777,7 @@ func (s *Server) runSupervisor(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, activity.AnalyzeSupervisor(activity.NormalizeAll(events), time.Now()))
+	writeJSON(w, http.StatusOK, activity.AnalyzeSupervisor(visibleActivityEvents(r, events), time.Now()))
 }
 
 // runActivityEventsFor — события запуска для агрегатов Activity UI с

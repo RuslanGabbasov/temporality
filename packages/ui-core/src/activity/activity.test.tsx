@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ACTIVITY_FEED_FILTERS,
   activityCategoryLabel,
+  activityEventVisible,
   activityFeedBucket,
   activityStatusLabel,
   semanticSteps,
@@ -214,6 +215,21 @@ describe("модель Activity UI", () => {
     expect(activityStatusLabel("waiting_human", "ru")).toBe("Ждёт человека");
     expect(activityStatusLabel("weird", "en")).toBe("weird");
   });
+
+  it("видимость события держит словарь §14: restricted — как raw", () => {
+    const base = event("tool.started", {}, 1);
+    expect(activityEventVisible({ ...base, visibility: "user" }, false)).toBe(true);
+    // team — уровень команды: модели членства нет, показывается в пределах
+    // доступа к run (ограничение задокументировано).
+    expect(activityEventVisible({ ...base, visibility: "team" }, false)).toBe(true);
+    // internal и restricted — только с правом на технические данные (как raw).
+    expect(activityEventVisible({ ...base, visibility: "internal" }, false)).toBe(false);
+    expect(activityEventVisible({ ...base, visibility: "internal" }, true)).toBe(true);
+    expect(activityEventVisible({ ...base, visibility: "restricted" }, false)).toBe(false);
+    expect(activityEventVisible({ ...base, visibility: "restricted" }, true)).toBe(true);
+    // Устаревший debug (до приведения словаря к §14) — никогда.
+    expect(activityEventVisible({ ...base, visibility: "debug" }, true)).toBe(false);
+  });
 });
 
 let root: Root | undefined;
@@ -228,6 +244,7 @@ function Harness({
   supervisor,
   onAction,
   onManage,
+  canViewRaw = true,
 }: {
   snapshot: ActivitySnapshot;
   events: ActivityEvent[];
@@ -237,6 +254,7 @@ function Harness({
   supervisor?: SupervisorReport;
   onAction?: (action: string) => void;
   onManage?: () => void;
+  canViewRaw?: boolean;
 }) {
   return (
     <ActivityView
@@ -255,7 +273,7 @@ function Harness({
       labels={LABELS}
       onToggleCollapse={() => {}}
       onOpenFull={() => {}}
-      canViewRaw
+      canViewRaw={canViewRaw}
     />
   );
 }
@@ -311,6 +329,28 @@ describe("ActivityView", () => {
     expect(container.querySelectorAll(".activity-feed__filter")).toHaveLength(7);
     expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(4);
     expect(container.querySelector(".activity-feed__summary")!.textContent).toBe("Этап: Сверка гипотезы");
+  });
+
+  it("restricted-события скрыты без права (как raw, §14)", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const events = [
+      event("tool.started", { tool: "local_shell" }, 1),
+      { ...event("vendor.thing.happened", { detail: "секретные детали" }, 2), visibility: "restricted" as const },
+    ];
+    // Без права на технические данные restricted-событие не показывается.
+    await act(async () => {
+      root!.render(<Harness snapshot={SNAPSHOT} events={events} canViewRaw={false} />);
+    });
+    expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(1);
+    expect(container.querySelector(".activity-feed__summary")!.textContent).toBe("Выполняю: local_shell");
+
+    // С правом (как raw-данные) — показывается.
+    await act(async () => {
+      root!.render(<Harness snapshot={SNAPSHOT} events={events} canViewRaw />);
+    });
+    expect(container.querySelectorAll(".activity-feed__event")).toHaveLength(2);
   });
 
   it("рендерит Focus Map и Execution Health (§9.6–§9.7)", async () => {

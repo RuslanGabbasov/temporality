@@ -80,12 +80,14 @@ func Fold(events []Event) Snapshot {
 	steps := map[string]string{}       // step id → статус
 	pending := map[string]bool{}       // открытые запросы человеку
 	artifacts := map[string]bool{}     // известные артефакты
+	openAnomalies := map[string]bool{} // issue_key → открытая аномалия
 	openActivity := (*Activity)(nil)
 	openActivityAgent := ""
 	openActivityAt := time.Time{}
 	failureAt := time.Time{}
 	failureID := ""
 	health := snapshot.Health
+	warnings := 0 // предупреждения источника (warnings из health.changed)
 
 	for _, event := range events {
 		snapshot.RunID = event.RunID
@@ -142,14 +144,38 @@ func Fold(events []Event) Snapshot {
 			if status := dataString(event.Data, "status"); status != "" {
 				health.Status = status
 			}
-			health.Issues += int(dataFloat(event.Data, "issues"))
-			health.Warnings += int(dataFloat(event.Data, "warnings"))
+			// data.issues/data.warnings — переоценка счётчиков источником, а не
+			// прирост: присваиваем (последняя переоценка главнее), иначе повторные
+			// переоценки одного и того же состояния накапливаются и счётчики
+			// дрейфуют. Отсутствующее поле счётчик не трогает.
+			if value, ok := dataNumber(event.Data, "issues"); ok {
+				health.Issues = int(value)
+			}
+			if value, ok := dataNumber(event.Data, "warnings"); ok {
+				warnings = int(value)
+			}
+			// Маркер затухания аномалии (§8.3): {"issue_key":…, "resolved":true}
+			// закрывает аномалию — открытых предупреждений становится меньше.
+			if key := dataString(event.Data, "issue_key"); key != "" && dataBool(event.Data, "resolved") {
+				delete(openAnomalies, key)
+			}
 		case HealthAnomalyDetected:
-			health.Warnings++
+			// Одна неразрешённая аномалия — одно предупреждение (§8.3):
+			// повторные обнаружения того же issue_key счётчик не двигают.
+			key := dataString(event.Data, "issue_key")
+			if key == "" {
+				key = event.EventID
+			}
+			openAnomalies[key] = true
 			if health.Status == HealthHealthy {
 				health.Status = HealthDegraded
 			}
 		case HealthRecovered:
+			// Общее восстановление («Аномалия устранена») закрывает открытые
+			// аномалии без разбора ключей.
+			for key := range openAnomalies {
+				delete(openAnomalies, key)
+			}
 			health.Status = HealthHealthy
 		case HumanInputRequired, HumanApprovalRequired:
 			pending[humanActionID(event)] = true
@@ -196,6 +222,9 @@ func Fold(events []Event) Snapshot {
 	}
 
 	snapshot.CurrentActivity = openActivity
+	// Предупреждения: переоценённые источником (warnings из health.changed)
+	// плюс открытые аномалии — по одному на уникальный issue_key.
+	health.Warnings = warnings + len(openAnomalies)
 	snapshot.Health = health
 	for _, agent := range openTools {
 		if agent != "" {
@@ -300,5 +329,25 @@ func dataFloat(data []byte, key string) float64 {
 		return 0
 	}
 	value, _ := envelope[key].(float64)
+	return value
+}
+
+// dataNumber — числовое поле с проводкой присутствия: «0» отличается от
+// отсутствующего поля (переоценка счётчика не трогает пропущенные поля).
+func dataNumber(data []byte, key string) (float64, bool) {
+	var envelope map[string]any
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return 0, false
+	}
+	value, ok := envelope[key].(float64)
+	return value, ok
+}
+
+func dataBool(data []byte, key string) bool {
+	var envelope map[string]any
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return false
+	}
+	value, _ := envelope[key].(bool)
 	return value
 }

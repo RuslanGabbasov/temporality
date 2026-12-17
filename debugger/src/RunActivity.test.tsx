@@ -216,6 +216,50 @@ describe('RunActivity', () => {
     expect(container.querySelector('.activity-supervisor__action')!.textContent).toBe('Потребовать проверку')
   })
 
+  it('страницы событий продолжают сквозной sequence (after_sequence, §3.1)', async () => {
+    const eventUrls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith(SNAPSHOT_URL)) return json(SNAPSHOT)
+      if (url.startsWith(EVENTS_URL)) {
+        eventUrls.push(url)
+        // Сервер нумерует страницу от after_sequence (NormalizeAllFrom,
+        // §12.1) — мок повторяет это поведение.
+        const params = new URL(url, 'http://localhost').searchParams
+        const after = Number(params.get('after_sequence') ?? '0')
+        const item = (id: string, sequence: number) => ({
+          event_id: id,
+          run_id: 'run-1',
+          sequence,
+          timestamp: new Date(1700000000000 + sequence * 1000).toISOString(),
+          type: 'tool.started',
+          source: 'harness',
+          visibility: 'user',
+          data: { tool: 'local_shell' },
+        })
+        if (!params.get('cursor')) {
+          return json({
+            schema: 'temporality/activity/v1',
+            events: [item('evt-1', after + 1), item('evt-2', after + 2)],
+            next_cursor: 'c1',
+          })
+        }
+        return json({ schema: 'temporality/activity/v1', events: [item('evt-3', after + 1)] })
+      }
+      if (url.startsWith(FOCUS_URL)) return json(FOCUS)
+      if (url.startsWith(HEALTH_URL)) return json(HEALTH)
+      if (url.startsWith(GRAPH_URL)) return json(GRAPH)
+      if (url.startsWith(SUPERVISOR_URL)) return json(SUPERVISOR)
+      if (url.startsWith(STREAM_URL)) return sseResponse([])
+      throw new Error(`unexpected fetch: ${url}`)
+    }))
+    await renderPanel()
+    // Клиент передаёт after_sequence от последней полученной страницы — иначе
+    // у страниц дублируются sequence (§3.1 «порядковый номер внутри run»).
+    expect(eventUrls).toEqual([EVENTS_URL, `${EVENTS_URL}&cursor=c1&after_sequence=2`])
+    expect(container.querySelectorAll('.activity-feed__event')).toHaveLength(3)
+  })
+
   it('кадр «done» журнального стрима будит рефетч (переподключение — journalStream)', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
