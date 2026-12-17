@@ -238,10 +238,16 @@ func (x *desktopLocalExec) runLocal(
 	if err != nil {
 		return "", fmt.Errorf("tool request is not serializable: %w", err)
 	}
-	inserted, err := x.runtime.InsertToolRequest(ctx, row)
+	// §4: fenced-создание — мандат/Run/среда перепроверяются атомарно с
+	// вставкой: отозванный в момент авторизации мандат не выпускает операцию.
+	inserted, denyReason, err := desktopFenceInsertToolRequest(ctx, x.runtime, row, auth.MandateID)
 	if err != nil {
 		emitExecutionEvent(ctx, nil, execstream.OperationFailed(now, opCtx, "tool request insert failed", opDetail))
 		return "", err
+	}
+	if denyReason != "" {
+		emitExecutionEvent(ctx, nil, execstream.OperationDenied(now, opCtx, denyReason, opDetail))
+		return "", fmt.Errorf("access denied: %s", denyReason)
 	}
 	if !inserted {
 		// Идемпотентная повторная доставка того же запроса — ок: терминал

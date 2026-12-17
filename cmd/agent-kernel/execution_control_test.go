@@ -761,12 +761,54 @@ var executionControlTestTokens = strings.Join([]string{
 // ---------------------------------------------------------------------------
 
 type executionControlEnv struct {
-	server   *desktopTestServer
+	server     *desktopTestServer
+	store      *executionControlFakeStore
+	sessions   *executionControlFakeSessions
+	signal     *executionControlFakeSignal
+	outbox     *desktopTestOutbox
+	cancel     *executionControlCancelCapture
+	toolCancel *executionControlToolCancel
+}
+
+// executionControlToolCancel — фейк сервисной отмены операций (§2.2):
+// закрывает запись запроса, как это делает desktop-путь отмены, и возвращает
+// настраиваемый результат контракта отмены (дефолт — подтверждённая
+// остановка; results — построчные исключения для смешанных сценариев).
+type executionControlToolCancel struct {
 	store    *executionControlFakeStore
-	sessions *executionControlFakeSessions
-	signal   *executionControlFakeSignal
-	outbox   *desktopTestOutbox
-	cancel   *executionControlCancelCapture
+	mu       sync.Mutex
+	requests []string
+	status   string
+	detail   string
+	results  map[string]executionCancelResult
+}
+
+func (f *executionControlToolCancel) call(ctx context.Context, requestID, actorID, reason string) (executionCancelResult, error) {
+	f.mu.Lock()
+	f.requests = append(f.requests, requestID)
+	status, detail, override := f.status, f.detail, executionCancelResult{}
+	if f.results != nil {
+		override = f.results[requestID]
+	}
+	f.mu.Unlock()
+	if override.Status != "" {
+		status, detail = override.Status, override.Detail
+	}
+	if status == "" {
+		status = execCancelCancelled
+	}
+	switch status {
+	case execCancelCancelled, execCancelRequested, execCancelAcknowledged:
+		now := time.Now().UTC()
+		ok, err := f.store.UpdateToolRequestStatus(ctx, requestID, desktopExecStatusCancelled, &now, nil)
+		if err != nil {
+			return executionCancelResult{Status: execCancelFailed, Detail: err.Error()}, err
+		}
+		if !ok {
+			return executionCancelResult{Status: execCancelRaced, Detail: "completion raced with cancellation"}, nil
+		}
+	}
+	return executionCancelResult{Status: status, Detail: detail}, nil
 }
 
 func newExecutionControlEnv(t *testing.T) *executionControlEnv {
@@ -776,24 +818,26 @@ func newExecutionControlEnv(t *testing.T) *executionControlEnv {
 	signal := &executionControlFakeSignal{}
 	outbox := &desktopTestOutbox{}
 	cancel := &executionControlCancelCapture{}
+	toolCancel := &executionControlToolCancel{store: store}
 	gate, err := controlplane.NewGate(executionControlTestTokens)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
 	RegisterExecutionControlRoutes(mux, ExecutionControlDeps{
-		Gate:      gate,
-		Store:     store,
-		Signal:    signal,
-		Journal:   outbox,
-		Sessions:  sessions,
-		CancelRun: cancel.call,
-		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Now:       func() time.Time { return time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC) },
+		Gate:       gate,
+		Store:      store,
+		Signal:     signal,
+		Journal:    outbox,
+		Sessions:   sessions,
+		CancelRun:  cancel.call,
+		ToolCancel: toolCancel.call,
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:        func() time.Time { return time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC) },
 	})
 	server := &desktopTestServer{Server: httptest.NewServer(gate.Authenticate(mux)), outbox: outbox}
 	t.Cleanup(server.Close)
 	return &executionControlEnv{
 		server: server, store: store, sessions: sessions,
-		signal: signal, outbox: outbox, cancel: cancel,
+		signal: signal, outbox: outbox, cancel: cancel, toolCancel: toolCancel,
 	}
 }
 
@@ -847,6 +891,71 @@ func TestExecutionControlStopOperationApplies(t *testing.T) {
 	actions := env.store.auditActions()
 	require.Contains(t, actions, "intervention.created")
 	require.Contains(t, actions, "intervention.applied")
+}
+
+// TestExecutionControlCancelContractRequested — §2.2: отправка команды
+// отмены фиксируется контрактом cancel_requested и НЕ выдаётся за
+// подтверждённую остановку (подтверждение — отчёт исполнителя).
+func TestExecutionControlCancelContractRequested(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.toolCancel.status = execCancelRequested
+	env.toolCancel.detail = "delivered to the connector"
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "op-req", UserID: "alice", RunID: "run-1", ToolID: "shell",
+		Status: desktopExecStatusRunning,
+	})
+
+	_, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/operations/op-req/stop", `{}`)
+	require.Equal(t, "cancel_requested", body.Application.Details["cancel_status"])
+	require.Equal(t, "cancellation_requested", body.Application.Details["mechanism"])
+}
+
+// TestExecutionControlCancelUnconfirmedIsNotSuccess — §2.2: отсутствие
+// подтверждения остановки не считается успехом — действие помечается
+// неуспешным с честной причиной.
+func TestExecutionControlCancelUnconfirmedIsNotSuccess(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.toolCancel.status = execCancelUnconfirmed
+	env.toolCancel.detail = "connector did not answer"
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "op-unc", UserID: "alice", RunID: "run-1", ToolID: "shell",
+		Status: desktopExecStatusRunning,
+	})
+
+	_, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/operations/op-unc/stop", `{}`)
+	require.Equal(t, "failed", body.Application.Status)
+	require.Equal(t, "cancel_unconfirmed", body.Application.Details["cancel_status"])
+	require.False(t, body.Application.Applied, "неподтверждённая остановка не успех")
+}
+
+// TestExecutionControlCancelBreakdown — §2.4: итоговые показатели отмены
+// отражают фактический результат по каждой операции («затронуто» ≠
+// «отменено»), для каждого показателя — своя операция.
+func TestExecutionControlCancelBreakdown(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addRun("run-1", "alice")
+	env.toolCancel.results = map[string]executionCancelResult{
+		"op-done":  {Status: execCancelCancelled},
+		"op-req":   {Status: execCancelRequested},
+		"op-unc":   {Status: execCancelUnconfirmed, Detail: "no answer"},
+		"op-race":  {Status: execCancelRaced, Detail: "completion raced with cancellation"},
+		"op-again": {Status: execCancelAlreadyDone, Detail: "operation is already finished"},
+	}
+	env.store.addRequest(workspace.DesktopToolRequest{RequestID: "op-done", UserID: "alice", RunID: "run-1", ToolID: "shell", Status: desktopExecStatusRunning})
+	env.store.addRequest(workspace.DesktopToolRequest{RequestID: "op-req", UserID: "alice", RunID: "run-1", ToolID: "shell", Status: desktopExecStatusRunning})
+	env.store.addRequest(workspace.DesktopToolRequest{RequestID: "op-unc", UserID: "alice", RunID: "run-1", ToolID: "shell", Status: desktopExecStatusRunning})
+	env.store.addRequest(workspace.DesktopToolRequest{RequestID: "op-race", UserID: "alice", RunID: "run-1", ToolID: "shell", Status: desktopExecStatusRunning})
+	env.store.addRequest(workspace.DesktopToolRequest{RequestID: "op-again", UserID: "alice", RunID: "run-1", ToolID: "shell", Status: desktopExecStatusRunning})
+
+	_, body := executionControlPost(t, env, "alicetoken", "/v1/desktop/runs/run-1/stop", `{"confirm":true}`)
+	details := body.Application.Details
+	require.Equal(t, float64(5), details["operations_affected"], "затронуто — все открытые операции Run")
+	require.Equal(t, float64(1), details["operations_cancelled"], "фактически остановлена одна")
+	require.Equal(t, float64(1), details["operations_cancel_requested"], "по одной — отправлен запрос")
+	require.Equal(t, float64(1), details["operations_unconfirmed"], "по одной — без подтверждения")
+	require.Equal(t, float64(1), details["operations_raced"], "по одной — завершение обогнало отмену")
+	require.Equal(t, float64(1), details["operations_already_completed"], "по одной — завершилась до отмены")
+	require.Equal(t, float64(0), details["operations_failed"])
 }
 
 func TestExecutionControlStopOperationFinishedIsNotSuccess(t *testing.T) {
@@ -1012,7 +1121,11 @@ func TestExecutionControlInstructionDeliveredToAddressedRunOnly(t *testing.T) {
 	require.Contains(t, note.Text, "Продолжай только в исходном модуле.")
 }
 
-func TestExecutionControlInstructionAcknowledgeAppliesInferred(t *testing.T) {
+// TestExecutionControlInstructionAcknowledgeRequiresEvidence — §11: заявление
+// «применил» без подтверждающих оснований НЕ переводит в applied; обновление
+// плана фиксируется отдельным состоянием plan_updated; applied — только с
+// явным подтверждением, сопровождённым evidence.
+func TestExecutionControlInstructionAcknowledgeRequiresEvidence(t *testing.T) {
 	env := newExecutionControlEnv(t)
 	env.store.addRun("run-a", "alice")
 
@@ -1020,18 +1133,26 @@ func TestExecutionControlInstructionAcknowledgeAppliesInferred(t *testing.T) {
 		`{"intervention":{"type":"instruction","scope":{"type":"run","run_id":"run-a"},"content":"Сделай минимальный diff."}}`)
 	require.Equal(t, workspace.InterventionStatusDelivered, created.Intervention.Status)
 
-	// §6.7: подтверждение получения — агент объясняет понимание и изменения плана;
-	// applied=true — best-effort вывод о применении (evidence=inferred, §2.5).
+	// §11: подтверждение с обновлением плана и заявлением применения БЕЗ
+	// evidence — состояние plan_updated, применение не подтверждено.
 	status, raw := desktopPost(t, env.server, "alicetoken",
 		"/v1/desktop/interventions/"+created.Intervention.ID+"/acknowledge",
 		`{"understanding":"Локализую проблему.","plan_changes":"Минимальный diff вместо переписывания.","applied":true}`)
 	require.Equal(t, http.StatusOK, status)
 	var body executionControlBody
 	require.NoError(t, json.Unmarshal([]byte(raw), &body))
+	require.Equal(t, workspace.InterventionStatusPlanUpdated, body.Intervention.Status)
+	require.Contains(t, raw, "applied_note", "отказ от applied без evidence показан явно")
+	require.Equal(t, "Локализую проблему.", body.Intervention.Understanding)
+
+	// Явное подтверждение с evidence → applied (evidence=inferred, §2.5).
+	status, raw = desktopPost(t, env.server, "alicetoken",
+		"/v1/desktop/interventions/"+created.Intervention.ID+"/acknowledge",
+		`{"applied":true,"applied_evidence":"run-a/evt-42"}`)
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, json.Unmarshal([]byte(raw), &body))
 	require.Equal(t, workspace.InterventionStatusApplied, body.Intervention.Status)
 	require.Equal(t, "inferred", body.Intervention.AppliedEvidence)
-	require.Equal(t, "Локализую проблему.", body.Intervention.Understanding)
-	require.Equal(t, "Минимальный diff вместо переписывания.", body.Intervention.PlanChanges)
 	require.NotNil(t, body.Intervention.DeliveredAt)
 	require.NotNil(t, body.Intervention.AcknowledgedAt)
 	require.NotNil(t, body.Intervention.AppliedAt)
@@ -1389,12 +1510,14 @@ func TestExecutionControlInterventionLifecycleEvents(t *testing.T) {
 	require.Equal(t, "instruction", createdEv.Data["intervention_type"])
 	require.Equal(t, "run-1", createdEv.Context.Run)
 
-	// §6.7: подтверждение применения — acknowledged + applied.
+	// §6.7/§11: подтверждение получения и применение — applied только с
+	// подтверждающим evidence; цепочка acknowledged → plan_updated → applied.
 	status, _ = desktopPost(t, env.server, "alicetoken",
 		"/v1/desktop/interventions/"+created.Intervention.ID+"/acknowledge",
-		`{"understanding":"не трогаю deploy","plan_changes":"исключаю deployment","applied":true}`)
+		`{"understanding":"не трогаю deploy","plan_changes":"исключаю deployment","applied":true,"applied_evidence":"run-1/evt-77"}`)
 	require.Equal(t, http.StatusOK, status)
 	require.Contains(t, env.outbox.types(), "intervention.acknowledged")
+	require.Contains(t, env.outbox.types(), "intervention.plan_updated")
 	require.Contains(t, env.outbox.types(), "intervention.applied")
 
 	// Отмена инициатором — intervention.cancelled (словарь §4.4).

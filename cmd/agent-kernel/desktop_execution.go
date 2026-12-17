@@ -1161,9 +1161,23 @@ func (d *desktopAPI) handleToolRequestCreate(gate *controlplane.Gate) http.Handl
 			return
 		}
 		rt := d.desktopRuntime()
-		inserted, err := rt.InsertToolRequest(req.Context(), row)
+		// §4: fenced-создание — мандат/Run/среда перепроверяются атомарно
+		// с вставкой: отменённый в момент авторизации мандат не выпускает
+		// операцию (приоритет у команды управления).
+		inserted, denyReason, err := desktopFenceInsertToolRequest(req.Context(), rt, row, auth.MandateID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if denyReason != "" {
+			emitExecutionEvent(req.Context(), d.events, execstream.OperationDenied(opAt, opCtx, denyReason, opDetail))
+			if auditErr := d.store.RecordAccessAudit(req.Context(), actorID, "execution.denied_after_mandate_end",
+				"mandate", auth.MandateID, map[string]any{"run_id": payload.RunID, "reason": denyReason}); auditErr != nil {
+				d.log.Warn("desktop: fence deny audit failed", "mandate", auth.MandateID, "err", auditErr)
+			}
+			writeError(w, http.StatusForbidden, &desktopAPIError{
+				Code: "mandate_denied", Message: denyReason,
+			})
 			return
 		}
 		if !inserted {
@@ -1373,6 +1387,44 @@ func (d *desktopAPI) handleToolRequestResult(gate *controlplane.Gate) http.Handl
 
 // handleToolRequestCancel — немедленная остановка: запрос и его сессия
 // закрываются со статусом cancelled (§17.2).
+// executionToolCancel — единый сервисный путь отмены tool request (§2.2):
+// тот же механизм, что POST /v1/desktop/tool-requests/{id}/cancel — команда
+// отмены узлу (WS-кадр статуса → localruntime убивает процесс), терминальность
+// записи и события операции. Контракт результата честный: изменение записи
+// в БД не выдаётся за доказательство остановки — для запущенного процесса
+// команда доставлена узлу (cancel_requested), остановку подтверждает отчёт
+// исполнителя; никогда не запущенный запрос отменён полностью (cancelled).
+// Управление не зависит от того, открыт ли экран Execution (§2.2).
+func (d *desktopAPI) executionToolCancel(ctx context.Context, requestID, actorID, reason string) (executionCancelResult, error) {
+	rec, exists, err := d.desktopExecRequest(ctx, requestID)
+	if err != nil {
+		return executionCancelResult{Status: execCancelFailed}, err
+	}
+	if !exists {
+		return executionCancelResult{Status: execCancelFailed}, &desktopAPIError{Code: "not_found", Message: "unknown tool request"}
+	}
+	if desktopExecIsTerminal(rec.status) {
+		return executionCancelResult{Status: execCancelAlreadyDone,
+			Detail: "tool request is already in a terminal state (" + rec.status + ")"}, nil
+	}
+	wasRunning := rec.runningAt != nil
+	emitExecutionEvent(ctx, d.events, execstream.OperationCancelRequested(time.Now().UTC(),
+		execToolOperationContext(rec.payload, rec.userID, rec.sessionID), reason,
+		map[string]any{"requested_by": actorID}))
+	if !d.finalizeToolRequest(ctx, rec, desktopExecStatusCancelled, map[string]any{"reason": reason, "requested_by": actorID}) {
+		return executionCancelResult{Status: execCancelRaced, Detail: "completion raced with cancellation"}, nil
+	}
+	if err := d.store.RecordAccessAudit(ctx, actorID, "tool_request.cancelled", "tool_request", requestID, map[string]any{"reason": reason}); err != nil {
+		d.log.Warn("desktop: tool cancel audit failed", "request", requestID, "err", err)
+	}
+	if !wasRunning {
+		return executionCancelResult{Status: execCancelCancelled,
+			Detail: "queued request dropped; no process was running"}, nil
+	}
+	return executionCancelResult{Status: execCancelRequested,
+		Detail: "cancellation delivered to the connector; the connector confirms termination with its result"}, nil
+}
+
 func (d *desktopAPI) handleToolRequestCancel(gate *controlplane.Gate) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if !gate.Allow(w, req, controlplane.RoleOperator) {
@@ -1393,20 +1445,23 @@ func (d *desktopAPI) handleToolRequestCancel(gate *controlplane.Gate) http.Handl
 			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown tool request"})
 			return
 		}
-		if desktopExecIsTerminal(rec.status) {
+		// Единый сервисный путь (§2.2): тот же код, что у Execution Control
+		// (Stop Operation / Stop Run / Emergency Stop).
+		result, err := d.executionToolCancel(req.Context(), id, actorID, "cancelled_by_operator")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if result.Status == execCancelAlreadyDone {
 			writeError(w, http.StatusConflict, &desktopAPIError{
 				Code: "already_finished", Message: "tool request is already in a terminal state",
 			})
 			return
 		}
-
-		emitExecutionEvent(req.Context(), d.events, execstream.OperationCancelRequested(time.Now().UTC(),
-			execToolOperationContext(rec.payload, rec.userID, rec.sessionID), "cancelled_by_operator", nil))
-		d.finalizeToolRequest(req.Context(), rec, desktopExecStatusCancelled, map[string]any{"reason": "cancelled_by_operator"})
-		if err := d.store.RecordAccessAudit(req.Context(), actorID, "tool_request.cancelled", "tool_request", id, nil); err != nil {
-			d.log.Warn("desktop: tool cancel audit failed", "request", id, "err", err)
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"request_id": id, "status": desktopExecStatusCancelled})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"request_id": id, "status": desktopExecStatusCancelled,
+			"cancel_status": result.Status, "cancel_detail": result.Detail,
+		})
 	}
 }
 

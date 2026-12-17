@@ -623,7 +623,7 @@ func CheckMandate(m Mandate, check MandateCheck) MandateVerdict {
 	operations := mandateStringList(m.Limits["allowed_operations"])
 	tools := mandateStringList(m.Limits["allowed_tools"])
 	if (len(operations) > 0 || len(tools) > 0) && check.Operation != "" {
-		if !mandateContains(operations, check.Operation) && !mandateContains(tools, check.Operation) {
+		if !mandateOperationAllowed(operations, check.Operation) && !mandateContains(tools, check.Operation) {
 			return mandateDeny("operation is not allowed by the mandate: " + check.Operation)
 		}
 	}
@@ -687,6 +687,25 @@ func mandateContains(list []string, value string) bool {
 	for _, item := range list {
 		if item == value {
 			return true
+		}
+	}
+	return false
+}
+
+// mandateOperationAllowed — проверка операции по allowed_operations с
+// поддержкой семейств (docs/uee-execution-control-fixes.md §2.3): «shell.*»
+// покрывает все операции семейства shell; точное имя — как раньше. Пустой
+// список трактуется вызывающей стороной (нет ограничений).
+func mandateOperationAllowed(list []string, operation string) bool {
+	for _, item := range list {
+		if item == operation {
+			return true
+		}
+		if strings.HasSuffix(item, ".*") {
+			family := strings.TrimSuffix(item, "*") // "shell." → префикс
+			if family != "" && strings.HasPrefix(operation, family) {
+				return true
+			}
 		}
 	}
 	return false

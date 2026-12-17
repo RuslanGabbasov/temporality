@@ -210,9 +210,12 @@ type ExecutionControlDeps struct {
 	Wake    desktopWake
 	// CancelRun — отмена workflow рана (desktopCancelRun, main.go).
 	CancelRun func(ctx context.Context, runID, project string) error
-	// ToolCancel — отмена tool request через desktop-путь (finalizeToolRequest:
-	// WS-кадр подписчикам + события). nil → используется UpdateToolRequestStatus.
-	ToolCancel func(ctx context.Context, requestID, actorID, reason string) (bool, error)
+	// ToolCancel — отмена tool request штатным сервисным путём (тот же
+	// механизм, что POST /v1/desktop/tool-requests/{id}/cancel: фактическая
+	// остановка процесса узла/завершение сессии, а не запись статуса в БД,
+	// §2.2). Контракт результата — executionCancelResult. nil → запасной путь
+	// помечает запись честным «cancel_unconfirmed» (остановка не подтверждена).
+	ToolCancel func(ctx context.Context, requestID, actorID, reason string) (executionCancelResult, error)
 	// Sessions — адаптерные сессии; nil → глобальный executionSessionRegistry.
 	Sessions executionControlSessions
 	Log      *slog.Logger
@@ -428,10 +431,11 @@ type desktopInterventionDraft struct {
 	CloseSession     *bool          `json:"close_session"`
 	CancelOperations *bool          `json:"cancel_operations"`
 	Limits           map[string]any `json:"limits"`
-	// Поля подтверждения (§6.7).
-	Understanding string `json:"understanding"`
-	PlanChanges   string `json:"plan_changes"`
-	Applied       *bool  `json:"applied"`
+	// Поля подтверждения (§6.7, §11).
+	Understanding   string `json:"understanding"`
+	PlanChanges     string `json:"plan_changes"`
+	Applied         *bool  `json:"applied"`
+	AppliedEvidence string `json:"applied_evidence"`
 }
 
 // desktopInterventionCard — представление Intervention (§6.4) в API.
@@ -745,6 +749,8 @@ func interventionEventType(status string) string {
 		return execstream.TypeInterventionDelivered
 	case workspace.InterventionStatusAcknowledged:
 		return execstream.TypeInterventionAcknowledged
+	case workspace.InterventionStatusPlanUpdated:
+		return execstream.TypeInterventionPlanUpdated
 	case workspace.InterventionStatusApplied:
 		return execstream.TypeInterventionApplied
 	case workspace.InterventionStatusFailed:
@@ -1104,23 +1110,22 @@ func (s *executionControlService) applyStopRun(ctx context.Context, actor execut
 		out.record("run_cancel", runIdent, "done", "workflow cancel requested")
 	}
 
-	// Отмена активных операций Run.
+	// Отмена активных операций Run (§2.4: фактический результат по каждой).
 	open := s.openRunOperations(ctx, run)
-	cancelled, raced := 0, 0
+	tally := &execCancelTally{}
 	for _, req := range open {
-		switch s.cancelToolRequest(ctx, req, actor.ID, "run_stopped") {
-		case "cancelled":
-			cancelled++
-		case "raced":
-			raced++
-		}
+		tally.add(s.cancelToolRequest(ctx, req, actor.ID, "run_stopped"))
 	}
-	out.details["operations_cancelled"] = cancelled
-	if raced > 0 {
-		out.details["operations_raced"] = raced
-		out.record("stop_operations", runIdent, "done", fmt.Sprintf("%d operations finished before cancellation", raced))
+	for key, value := range tally.details() {
+		out.details[key] = value
 	}
-	out.record("stop_operations", runIdent, "done", fmt.Sprintf("%d operations cancelled", cancelled))
+	if tally.Raced > 0 || tally.AlreadyCompleted > 0 {
+		out.record("stop_operations", runIdent, "done", fmt.Sprintf(
+			"%d operations finished before cancellation", tally.Raced+tally.AlreadyCompleted))
+	}
+	out.record("stop_operations", runIdent, "done", fmt.Sprintf(
+		"%d operations processed: %d cancelled, %d cancel requested, %d unconfirmed",
+		tally.Affected, tally.Cancelled, tally.Requested+tally.Acknowledged, tally.Unconfirmed))
 
 	// Сессии: политика задаётся вызывающим (§7.4 «если предусмотрено политикой»).
 	closeSessions := true
@@ -1136,8 +1141,13 @@ func (s *executionControlService) applyStopRun(ctx context.Context, actor execut
 	out.details["sessions_closed"] = sessionsClosed
 	out.record("close_sessions", runIdent, "done", fmt.Sprintf("%d sessions closed", sessionsClosed))
 	out.details["affected_runs"] = []map[string]any{{
-		"run_id": runIdent, "operations_cancelled": cancelled, "sessions_closed": sessionsClosed,
+		"run_id": runIdent, "sessions_closed": sessionsClosed,
 	}}
+	// Показатели операций Run — те же, что в общих деталях (§2.4).
+	runEntry := out.details["affected_runs"].([]map[string]any)[0]
+	for key, value := range tally.details() {
+		runEntry[key] = value
+	}
 	return out.application()
 }
 
@@ -1182,25 +1192,112 @@ func runMandateIDs(ctx context.Context, store executionControlStore, actorID str
 	return ids
 }
 
-// cancelToolRequest отменяет операцию; исход честный: "raced" — завершение
-// обогнало отмену (§7.3 «completion raced with cancellation»).
-func (s *executionControlService) cancelToolRequest(ctx context.Context, req workspace.DesktopToolRequest, actorID, reason string) string {
-	now := s.now()
-	var ok bool
-	var err error
-	if s.deps.ToolCancel != nil {
-		ok, err = s.deps.ToolCancel(ctx, req.RequestID, actorID, reason)
-	} else {
-		ok, err = s.store.UpdateToolRequestStatus(ctx, req.RequestID, desktopExecStatusCancelled, &now, nil)
+// executionCancelResult — результат отмены операции (§2.2 «Контракт отмены»):
+// изменение статуса записи в БД не является доказательством остановки.
+type executionCancelResult struct {
+	// Status: cancel_requested | cancel_acknowledged | cancelled |
+	// already_completed | cancel_failed | cancel_unconfirmed.
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+const (
+	execCancelRequested    = "cancel_requested"    // запрос отмены отправлен исполнителю
+	execCancelAcknowledged = "cancel_acknowledged" // исполнитель подтвердил получение
+	execCancelCancelled    = "cancelled"           // выполнение действительно остановлено
+	execCancelAlreadyDone  = "already_completed"   // операция завершилась раньше
+	execCancelFailed       = "cancel_failed"       // исполнитель сообщил об ошибке
+	execCancelUnconfirmed  = "cancel_unconfirmed"  // подтверждение остановки не получено
+	execCancelRaced        = "raced"               // завершение обогнало отмену (§7.3)
+)
+
+// execCancelTally — показатели отмены операций (§2.4): фактический результат
+// по каждой операции; «затронуто» ≠ «отменено».
+type execCancelTally struct {
+	Affected         int
+	Requested        int
+	Acknowledged     int
+	Cancelled        int
+	AlreadyCompleted int
+	Raced            int
+	Failed           int
+	Unconfirmed      int
+}
+
+func (t *execCancelTally) add(result executionCancelResult) {
+	t.Affected++
+	switch result.Status {
+	case execCancelCancelled:
+		t.Cancelled++
+	case execCancelRequested:
+		t.Requested++
+	case execCancelAcknowledged:
+		t.Acknowledged++
+	case execCancelAlreadyDone:
+		t.AlreadyCompleted++
+	case execCancelRaced:
+		t.Raced++
+	case execCancelFailed:
+		t.Failed++
+	default:
+		t.Unconfirmed++
 	}
+}
+
+// details — показатели в итоговом сообщении (§2.4 «Итоговое сообщение должно
+// отражать фактический результат»): acknowledged/requested свёрнуты в
+// operations_cancel_requested (отправлено, не подтверждено как остановлено).
+func (t execCancelTally) details() map[string]any {
+	return map[string]any{
+		"operations_affected":          t.Affected,
+		"operations_cancel_requested":  t.Requested + t.Acknowledged,
+		"operations_cancelled":         t.Cancelled,
+		"operations_already_completed": t.AlreadyCompleted,
+		"operations_raced":             t.Raced,
+		"operations_failed":            t.Failed,
+		"operations_unconfirmed":       t.Unconfirmed,
+	}
+}
+
+// execEventPayloadMerge — payload события с показателями отмены (§2.4).
+func execEventPayloadMerge(base map[string]any, extra map[string]any) map[string]any {
+	for key, value := range extra {
+		base[key] = value
+	}
+	return base
+}
+
+// cancelToolRequest отменяет операцию сервисным путём (§2.2): результат
+// честный — «raced»/«already_completed» не выдаются за успех отмены,
+// отсутствие подтверждения не считается успешной остановкой.
+func (s *executionControlService) cancelToolRequest(ctx context.Context, req workspace.DesktopToolRequest, actorID, reason string) executionCancelResult {
+	now := s.now()
+	if desktopExecIsTerminal(req.Status) {
+		return executionCancelResult{Status: execCancelAlreadyDone, Detail: "operation is already finished (" + req.Status + ")"}
+	}
+	if s.deps.ToolCancel != nil {
+		result, err := s.deps.ToolCancel(ctx, req.RequestID, actorID, reason)
+		if err != nil {
+			s.log.Warn("execution control: operation cancel failed", "request", req.RequestID, "error", err)
+			return executionCancelResult{Status: execCancelFailed, Detail: err.Error()}
+		}
+		if result.Status == "" {
+			result.Status = execCancelUnconfirmed
+		}
+		return result
+	}
+	// Запасной путь без сервисной отмены: запись статуса в БД не является
+	// доказательством остановки (§2.2) — подтверждение не получено.
+	ok, err := s.store.UpdateToolRequestStatus(ctx, req.RequestID, desktopExecStatusCancelled, &now, nil)
 	if err != nil {
 		s.log.Warn("execution control: operation cancel failed", "request", req.RequestID, "error", err)
-		return "failed"
+		return executionCancelResult{Status: execCancelFailed, Detail: err.Error()}
 	}
 	if !ok {
-		return "raced"
+		return executionCancelResult{Status: execCancelRaced, Detail: "completion raced with cancellation"}
 	}
-	return "cancelled"
+	return executionCancelResult{Status: execCancelUnconfirmed,
+		Detail: "tool request marked cancelled; process termination is not confirmed (no cancel service wired)"}
 }
 
 // applyStopOperation — Stop Operation (§7.3): запрет повторного запуска
@@ -1229,16 +1326,27 @@ func (s *executionControlService) applyStopOperation(ctx context.Context, actor 
 		out.failf("stop_operation", it.OperationID, "operation is already finished (%s) — cancellation was not applied", req.Status)
 		return out.application()
 	}
-	switch s.cancelToolRequest(ctx, req, actor.ID, "stopped_by_intervention") {
-	case "cancelled":
+	result := s.cancelToolRequest(ctx, req, actor.ID, "stopped_by_intervention")
+	out.details["cancel_status"] = result.Status
+	if result.Detail != "" {
+		out.details["cancel_detail"] = result.Detail
+	}
+	switch result.Status {
+	case execCancelCancelled:
 		out.details["mechanism"] = "tool_request_cancelled"
 		out.record("stop_operation", it.OperationID, "done", "operation cancelled; repeat runs are blocked (terminal state)")
-	case "raced":
+	case execCancelRequested, execCancelAcknowledged:
+		out.details["mechanism"] = "cancellation_requested"
+		out.record("stop_operation", it.OperationID, "done",
+			"cancellation command delivered to the executor ("+result.Status+"); termination is confirmed by the executor report")
+	case execCancelAlreadyDone, execCancelRaced:
 		out.details["state"] = "completion_raced_with_cancellation"
-		out.failf("stop_operation", it.OperationID, "completion raced with cancellation — the operation finished first")
+		out.details["operation_status"] = req.Status
+		out.failf("stop_operation", it.OperationID, "completion raced with cancellation — the operation finished first (%s)", result.Detail)
 		return out.application()
 	default:
-		out.failf("stop_operation", it.OperationID, "cancellation failed")
+		// Отсутствие подтверждения — не успех (§2.2).
+		out.failf("stop_operation", it.OperationID, "cancellation is not confirmed: %s", result.Detail)
 		return out.application()
 	}
 	// SSH/адаптерные операции: отмена идёт через завершение сессии адаптера
@@ -1415,27 +1523,36 @@ func (s *executionControlService) applyEmergencyStopTarget(ctx context.Context, 
 	}
 
 	affected := s.targetAffectedOperations(ctx, target)
-	perRun := map[string]map[string]any{}
+	total := &execCancelTally{}
+	perRun := map[string]*execCancelTally{}
 	for _, req := range affected {
-		entry, ok := perRun[req.RunID]
+		tally, ok := perRun[req.RunID]
 		if !ok {
-			entry = map[string]any{"run_id": req.RunID, "operations_cancelled": 0, "operations_raced": 0}
-			perRun[req.RunID] = entry
+			tally = &execCancelTally{}
+			perRun[req.RunID] = tally
 		}
-		switch s.cancelToolRequest(ctx, req, actor.ID, "target_emergency_stopped") {
-		case "cancelled":
-			entry["operations_cancelled"] = entry["operations_cancelled"].(int) + 1
-		case "raced":
-			entry["operations_raced"] = entry["operations_raced"].(int) + 1
-		}
+		result := s.cancelToolRequest(ctx, req, actor.ID, "target_emergency_stopped")
+		tally.add(result)
+		total.add(result)
 	}
 	runs := make([]map[string]any, 0, len(perRun))
-	for _, entry := range perRun {
+	for runID, tally := range perRun {
+		entry := map[string]any{"run_id": runID}
+		for key, value := range tally.details() {
+			entry[key] = value
+		}
 		runs = append(runs, entry)
 	}
+	sort.Slice(runs, func(i, j int) bool {
+		return runs[i]["run_id"].(string) < runs[j]["run_id"].(string)
+	})
 	out.details["affected_runs"] = runs
-	out.details["operations_cancelled"] = len(affected)
-	out.record("stop_operations", it.TargetID, "done", fmt.Sprintf("%d operations on the target processed", len(affected)))
+	for key, value := range total.details() {
+		out.details[key] = value
+	}
+	out.record("stop_operations", it.TargetID, "done", fmt.Sprintf(
+		"%d operations on the target processed: %d cancelled, %d cancel requested, %d already completed, %d unconfirmed",
+		total.Affected, total.Cancelled, total.Requested+total.Acknowledged, total.AlreadyCompleted, total.Unconfirmed))
 
 	closed := s.sessions().closeByTarget(ctx, it.TargetID, "target_emergency_stopped")
 	out.details["sessions_closed"] = closed
@@ -1461,16 +1578,15 @@ func (s *executionControlService) applyEmergencyStopTarget(ctx context.Context, 
 	if len(mandateIDs) == 1 {
 		targetRef.MandateID = mandateIDs[0]
 	}
-	emitExecutionEvent(ctx, s.deps.Journal, execstream.TargetEmergencyStopped(s.now(), targetRef, map[string]any{
-		"stopped_by":           actor.ID,
-		"reason":               it.Reason,
-		"intervention_id":      it.ID,
-		"target_name":          target.Name,
-		"affected_runs":        runs,
-		"affected_mandates":    mandateIDs,
-		"operations_cancelled": len(affected),
-		"sessions_closed":      closed,
-	}))
+	emitExecutionEvent(ctx, s.deps.Journal, execstream.TargetEmergencyStopped(s.now(), targetRef, execEventPayloadMerge(map[string]any{
+		"stopped_by":        actor.ID,
+		"reason":            it.Reason,
+		"intervention_id":   it.ID,
+		"target_name":       target.Name,
+		"affected_runs":     runs,
+		"affected_mandates": mandateIDs,
+		"sessions_closed":   closed,
+	}, total.details())))
 
 	// §7.8/сценарий 4 п.7: уведомление владельца среды (Alert + каналы).
 	s.notifyTargetOwner(ctx, actor, target, it, out, runs, mandateIDs)
@@ -1996,9 +2112,9 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 					"understanding": draft.Understanding, "plan_changes": draft.PlanChanges,
 				})
 			}
-		case workspace.InterventionStatusAcknowledged:
+		case workspace.InterventionStatusAcknowledged, workspace.InterventionStatusPlanUpdated:
 			if draft.Understanding != "" || draft.PlanChanges != "" {
-				it, err = svc.advance(req.Context(), it.ID, workspace.InterventionStatusAcknowledged, workspace.InterventionPatch{
+				it, err = svc.advance(req.Context(), it.ID, it.Status, workspace.InterventionPatch{
 					Understanding: draft.Understanding, PlanChanges: draft.PlanChanges,
 				})
 			}
@@ -2012,20 +2128,47 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 			writeControlError(w, err)
 			return
 		}
-		if draft.Applied != nil && *draft.Applied && it.Status == workspace.InterventionStatusAcknowledged {
-			it, err = svc.advance(req.Context(), it.ID, workspace.InterventionStatusApplied, workspace.InterventionPatch{
-				AppliedEvidence: workspace.InterventionEvidenceInferred,
-			})
-			if err != nil {
-				writeControlError(w, err)
-				return
+		// §11: обновление плана фиксируется отдельным состоянием — получение
+		// подтверждено, но применение ещё нет.
+		if draft.PlanChanges != "" && it.Status == workspace.InterventionStatusAcknowledged {
+			if planUpdated, planErr := svc.advance(req.Context(), it.ID, workspace.InterventionStatusPlanUpdated, workspace.InterventionPatch{
+				PlanChanges: draft.PlanChanges,
+			}); planErr == nil {
+				it = planUpdated
+				svc.emitInterventionEvent(req.Context(), it, execstream.TypeInterventionPlanUpdated, map[string]any{
+					"plan_changes": draft.PlanChanges,
+				})
 			}
-			svc.audit(req.Context(), it, "intervention.applied", map[string]any{"evidence": workspace.InterventionEvidenceInferred})
-			svc.emitInterventionEvent(req.Context(), it, execstream.TypeInterventionApplied, map[string]any{
-				"evidence": workspace.InterventionEvidenceInferred,
-			})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"intervention": desktopInterventionCardFrom(it)})
+		// §11: applied — только по подтверждающему evidence (явное подтверждение
+		// с соответствующими основаниями); сам факт подтверждения получения
+		// или заявления «применил» без оснований НЕ переводит в applied.
+		appliedNote := ""
+		if draft.Applied != nil && *draft.Applied && (it.Status == workspace.InterventionStatusAcknowledged || it.Status == workspace.InterventionStatusPlanUpdated) {
+			evidenceRef := strings.TrimSpace(draft.AppliedEvidence)
+			if evidenceRef == "" {
+				appliedNote = "applied is not confirmed: §11 requires confirming evidence (applied_evidence — ссылка на событие/результат операции)"
+			} else {
+				it, err = svc.advance(req.Context(), it.ID, workspace.InterventionStatusApplied, workspace.InterventionPatch{
+					AppliedEvidence: workspace.InterventionEvidenceInferred,
+					Result:          map[string]any{"applied_evidence_ref": evidenceRef},
+				})
+				if err != nil {
+					writeControlError(w, err)
+					return
+				}
+				svc.audit(req.Context(), it, "intervention.applied", map[string]any{"evidence": workspace.InterventionEvidenceInferred, "evidence_ref": evidenceRef})
+				svc.emitInterventionEvent(req.Context(), it, execstream.TypeInterventionApplied, map[string]any{
+					"evidence": workspace.InterventionEvidenceInferred, "evidence_ref": evidenceRef,
+				})
+			}
+		}
+		response := map[string]any{"intervention": desktopInterventionCardFrom(it)}
+		if appliedNote != "" {
+			response["applied"] = false
+			response["applied_note"] = appliedNote
+		}
+		writeJSON(w, http.StatusOK, response)
 	})
 
 	// Отмена: только инициатор (агент не отменяет пользовательское

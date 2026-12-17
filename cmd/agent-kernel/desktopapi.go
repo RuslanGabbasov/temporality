@@ -212,8 +212,11 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 			Journal:   deps.events,
 			Wake:      deps.wake,
 			CancelRun: deps.cancelRun,
-			Sessions:  executionSessionRegistry,
-			Log:       deps.log,
+			// Единый сервисный путь отмены операций (§2.2): фактическая
+			// остановка через механику localruntime, а не запись статуса в БД.
+			ToolCancel: d.executionToolCancel,
+			Sessions:   executionSessionRegistry,
+			Log:        deps.log,
 		})
 	}
 	// Аналитика исполнения (§5.2, §12.4; docs/execution-control-plane.md §21

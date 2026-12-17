@@ -198,6 +198,13 @@ func TestExecutionEventsOperationCorrelation(t *testing.T) {
 
 	now := time.Now().UTC()
 	store := &execEventsLocalStore{mandates: map[string]workspace.Mandate{
+		// Явный мандат Run-1 на среду узла (§2.1: implicit на внешние среды
+		// не выдаётся — требуется пользовательское разрешение).
+		"mandate-bridge": {
+			ID: "mandate-bridge", UserID: "alice", Status: workspace.MandateStatusActive,
+			ScopeKind: "run", ScopeID: "run-1", RunID: "run-1", TargetID: "ws-node-1",
+			Limits: map[string]any{"allowed_operations": []any{"shell.exec"}},
+		},
 		// Явный мандат Run не покрывает цель — авторизация откажет (fail-closed).
 		"mandate-explicit": {
 			ID: "mandate-explicit", UserID: "alice", Status: workspace.MandateStatusActive,
@@ -227,9 +234,10 @@ func TestExecutionEventsOperationCorrelation(t *testing.T) {
 	require.Equal(t, "run-1", authorized.Context.Run)
 	require.Equal(t, "op-1", authorized.Data["operation_id"])
 	require.Equal(t, "ws-node-1", authorized.Data["target_id"])
-	// Implicit-мандат Run идентифицируется в корреляции (§6.5).
-	require.Equal(t, "mandate-imp-run-1", authorized.Data["mandate_id"])
-	require.Equal(t, true, authorized.Data["implicit"])
+	// Мандат Run идентифицируется в корреляции (§6.5): явный мандат
+	// рабочей станции (§2.1 — implicit на внешние среды не выдаётся).
+	require.Equal(t, "mandate-bridge", authorized.Data["mandate_id"])
+	require.NotEqual(t, true, authorized.Data["implicit"])
 
 	// Отказ контура полномочий — operation.denied (решение, не факт, §4.5).
 	_, err = x.runLocal(context.Background(), "alice", "proj-1", "shell",

@@ -99,7 +99,13 @@ func (d *desktopAPI) registerDesktopMandateRoutes(mux *http.ServeMux, gate *cont
 			return
 		}
 		d.emitMandateChanged(req.Context(), userID, "grant", *mandate)
-		writeJSON(w, http.StatusOK, map[string]any{"mandate": desktopMandateFrom(*mandate)})
+		response := map[string]any{"mandate": desktopMandateFrom(*mandate)}
+		// §3.1: ограничения, не исполняемые в runtime, помечаются явно —
+		// не молча принимаются как действующие.
+		if notes := execBudgetUnsupportedNotes(mandate.Limits); len(notes) > 0 {
+			response["limits_notes"] = notes
+		}
+		writeJSON(w, http.StatusOK, response)
 	})
 
 	// Действительные мандаты пользователя: без отозванных и истёкших.

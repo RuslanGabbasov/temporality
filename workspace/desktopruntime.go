@@ -73,21 +73,21 @@ type DesktopToolRequest struct {
 	OperationID           string
 	// RunID — ран-владелец вызова: события инструмента привязываются к
 	// трейсу рана в журнале наблюдений (context.run).
-	RunID                 string
+	RunID string
 	// MandateID — мандат, которым авторизована операция (Unified Execution
 	// Dispatcher §8): проверка полномочий до выполнения, связь с Run и
 	// отзывом (§12.3). Пустой — легаси-запрос без мандата.
-	MandateID             string
-	PayloadHash           string
-	TimeoutSeconds        *int64
-	ExpiresAt             *time.Time
-	CreatedAt             time.Time
-	AuthorizedAt          time.Time
-	StartedAt             *time.Time
-	FinishedAt            *time.Time
-	SessionID             string
-	Status                string
-	Result                *DesktopToolResult
+	MandateID      string
+	PayloadHash    string
+	TimeoutSeconds *int64
+	ExpiresAt      *time.Time
+	CreatedAt      time.Time
+	AuthorizedAt   time.Time
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+	SessionID      string
+	Status         string
+	Result         *DesktopToolResult
 }
 
 // DesktopToolRequestFilter сужает выборку запросов; пустое поле — без фильтра.
@@ -237,7 +237,18 @@ func scanDesktopExecutionNode(row pgx.Row) (DesktopExecutionNode, error) {
 
 // InsertToolRequest вставляет запрос; false — request_id уже занят
 // (идемпотентная повторная доставка возвращает существующую строку).
-func (s *Store) InsertToolRequest(ctx context.Context, req DesktopToolRequest) (bool, error) {
+// insertToolRequestSQL — вставка tool request (общая для обычного и
+// fenced-путей; §4 — проверки в одной транзакции с вставкой).
+const insertToolRequestSQL = `INSERT INTO desktop_tool_request (request_id, user_id, node_id, task_id, saga_id, agent_id,
+	supervisor_context_id, tool_id, tool_version, arguments, working_directory,
+	requested_resources, expected_effects, expected_result_schema, risk_context,
+	requested_capabilities, project, operation_id, run_id, mandate_id, payload_hash, timeout_seconds, expires_at,
+	created_at, authorized_at, session_id, status)
+	 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+	$19, $20, $21, $22, $23, $24, $25, $26, $27)
+	 ON CONFLICT (request_id) DO NOTHING`
+
+func toolRequestInsertArgs(req DesktopToolRequest) []any {
 	resources := req.RequestedResources
 	if resources == nil {
 		resources = []string{}
@@ -246,15 +257,7 @@ func (s *Store) InsertToolRequest(ctx context.Context, req DesktopToolRequest) (
 	if effects == nil {
 		effects = []string{}
 	}
-	tag, err := s.pool.Exec(ctx,
-		`INSERT INTO desktop_tool_request (request_id, user_id, node_id, task_id, saga_id, agent_id,
-			supervisor_context_id, tool_id, tool_version, arguments, working_directory,
-			requested_resources, expected_effects, expected_result_schema, risk_context,
-			requested_capabilities, project, operation_id, run_id, mandate_id, payload_hash, timeout_seconds, expires_at,
-			created_at, authorized_at, session_id, status)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-			$19, $20, $21, $22, $23, $24, $25, $26, $27)
-		 ON CONFLICT (request_id) DO NOTHING`,
+	return []any{
 		req.RequestID, req.UserID, req.NodeID, req.TaskID, req.SagaID, req.AgentID,
 		req.SupervisorContextID, req.ToolID, req.ToolVersion,
 		desktopRawJSONB(req.Arguments), req.WorkingDirectory,
@@ -262,11 +265,107 @@ func (s *Store) InsertToolRequest(ctx context.Context, req DesktopToolRequest) (
 		desktopRawJSONB(req.ExpectedResultSchema), desktopRawJSONB(req.RiskContext),
 		jsonbBytes(req.RequestedCapabilities),
 		req.Project, req.OperationID, req.RunID, req.MandateID, req.PayloadHash, req.TimeoutSeconds, req.ExpiresAt,
-		req.CreatedAt, req.AuthorizedAt, req.SessionID, req.Status)
+		req.CreatedAt, req.AuthorizedAt, req.SessionID, req.Status,
+	}
+}
+
+func (s *Store) InsertToolRequest(ctx context.Context, req DesktopToolRequest) (bool, error) {
+	tag, err := s.pool.Exec(ctx, insertToolRequestSQL, toolRequestInsertArgs(req)...)
 	if err != nil {
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// MandateUsage — фактическое потребление бюджета мандата
+// (docs/uee-execution-control-fixes.md §3.2): число операций и накопленное
+// время исполнения по журналу tool request (незавершённые не считаются:
+// их время ещё неизвестно, завершение добавит).
+type MandateUsage struct {
+	Operations     int
+	RuntimeSeconds float64
+}
+
+// MandateUsage считает операции мандата и сумму (finished_at - started_at)
+// завершённых запросов — для runtime-проверки бюджетов (§3.2–3.4).
+func (s *Store) MandateUsage(ctx context.Context, mandateID string) (MandateUsage, error) {
+	var usage MandateUsage
+	err := s.pool.QueryRow(ctx,
+		`SELECT COUNT(*),
+		        COALESCE(SUM(EXTRACT(EPOCH FROM (finished_at - started_at))), 0)
+		 FROM desktop_tool_request
+		 WHERE mandate_id = $1`, mandateID).Scan(&usage.Operations, &usage.RuntimeSeconds)
+	if err != nil {
+		return MandateUsage{}, err
+	}
+	return usage, nil
+}
+
+// CreateToolRequestUnderMandate — атомарная проверка полномочий перед
+// фактическим запуском (docs/uee-execution-control-fixes.md §4.1): строка
+// мандата блокируется FOR UPDATE, поэтому отзыв/приостановка мандата (UPDATE
+// той же строки) сериализуется с созданием — приоритет у команды управления
+// (§4.2), операция по устаревшему разрешению не начинается. В той же
+// транзакции перепроверяются состояние Run (ECP pause/stop) и доступность
+// среды. ok=false — запрос не создан (reason — причина для пользователя).
+func (s *Store) CreateToolRequestUnderMandate(ctx context.Context, req DesktopToolRequest, mandateID string) (bool, string, error) {
+	if mandateID == "" {
+		ok, err := s.InsertToolRequest(ctx, req)
+		return ok, "", err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var status, targetID string
+	err = tx.QueryRow(ctx,
+		`SELECT status, COALESCE(target_id, '') FROM desktop_mandate WHERE id=$1 FOR UPDATE`,
+		mandateID).Scan(&status, &targetID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "mandate " + mandateID + " is not active: it no longer exists (request a new mandate)", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	if status != MandateStatusActive {
+		return false, "mandate " + mandateID + " is " + status + ": user stop/revocation wins over the new operation (§4.2)", nil
+	}
+	// Состояние Run: приостановленный/остановленный Run не получает операций.
+	var blockType string
+	err = tx.QueryRow(ctx,
+		`SELECT type FROM intervention
+		 WHERE run_id=$1 AND status='applied' AND type IN ('pause_run','stop_run')
+		 LIMIT 1`, req.RunID).Scan(&blockType)
+	if err == nil {
+		return false, "run " + req.RunID + " is " + blockType + " by an execution intervention", nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, "", err
+	}
+	// Доступность среды: заблокированная/отозванная среда не получает операций.
+	if targetID != "" {
+		var enabled bool
+		var revokedAt *time.Time
+		err = tx.QueryRow(ctx,
+			`SELECT enabled, revoked_at FROM execution_target WHERE id=$1`, targetID).Scan(&enabled, &revokedAt)
+		if err == nil && (!enabled || revokedAt != nil) {
+			return false, "target " + targetID + " is not available (disabled or revoked)", nil
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, "", err
+		}
+	}
+
+	tag, err := tx.Exec(ctx, insertToolRequestSQL, toolRequestInsertArgs(req)...)
+	if err != nil {
+		return false, "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, "", err
+	}
+	return tag.RowsAffected() > 0, "", nil
 }
 
 // GetToolRequest возвращает один запрос (ErrNotFound — неизвестный request_id).

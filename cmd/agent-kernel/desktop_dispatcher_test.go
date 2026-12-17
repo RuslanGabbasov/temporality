@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,29 @@ import (
 // dispatcherMandateStore — минимальная поверхность мандатов для диспетчера.
 type dispatcherMandateStore struct {
 	mandates map[string]workspace.Mandate
+	audits   []string
+}
+
+// GetExecutionTarget — реестр сред для правила implicit-мандатов (§2.1):
+// native-* — встроенная среда, ws-* — рабочая станция, прочее — сервер.
+func (s *dispatcherMandateStore) GetExecutionTarget(_ context.Context, id string) (workspace.ExecutionTarget, error) {
+	switch {
+	case strings.HasPrefix(id, "native-"):
+		return workspace.ExecutionTarget{ID: id, Type: "native"}, nil
+	case strings.HasPrefix(id, "ws-"):
+		return workspace.ExecutionTarget{ID: id, Type: "workstation"}, nil
+	case id == "":
+		return workspace.ExecutionTarget{}, workspace.ErrNotFound
+	default:
+		return workspace.ExecutionTarget{ID: id, Type: "server"}, nil
+	}
+}
+
+// RecordAccessAudit — журнал безопасности: попытки доступа после отзыва
+// должны фиксироваться (§2.1 п.7).
+func (s *dispatcherMandateStore) RecordAccessAudit(_ context.Context, _, action, _, _ string, _ map[string]any) error {
+	s.audits = append(s.audits, action)
+	return nil
 }
 
 func newDispatcherMandateStore() *dispatcherMandateStore {
@@ -65,6 +89,7 @@ func dispatcherOp() UnifiedExecutionOperation {
 func TestDispatcherIssuesImplicitMandateOncePerRun(t *testing.T) {
 	store := newDispatcherMandateStore()
 	op := dispatcherOp()
+	op.TargetID = "native-alice" // implicit — только Native Target (§2.1 п.4–5)
 
 	first, err := authorizeExecutionOperation(context.Background(), store, op)
 	require.NoError(t, err)
@@ -74,7 +99,7 @@ func TestDispatcherIssuesImplicitMandateOncePerRun(t *testing.T) {
 
 	mandate := store.mandates[first.MandateID]
 	require.Equal(t, "run-1", mandate.RunID, "мандат привязан к Run (§5.4)")
-	require.Equal(t, "ws-node-1", mandate.TargetID)
+	require.Equal(t, "native-alice", mandate.TargetID)
 
 	second, err := authorizeExecutionOperation(context.Background(), store, op)
 	require.NoError(t, err)
@@ -159,10 +184,69 @@ func TestDispatcherLegacyWithoutMandateStore(t *testing.T) {
 
 func TestDispatcherOperationMapping(t *testing.T) {
 	require.Equal(t, "shell.exec", executionOperationForTool("shell", nil))
-	require.Equal(t, "shell.exec", executionOperationForTool("docker", nil))
+	require.Equal(t, "container.run", executionOperationForTool("docker", nil), "docker — контейнерная операция, не shell (§2.3)")
+	require.Equal(t, "container.compose", executionOperationForTool("docker_compose", nil))
+	require.Equal(t, "network.request", executionOperationForTool("http", nil), "http — сетевая операция (§2.3)")
 	require.Equal(t, "files.read", executionOperationForTool("files", map[string]any{"action": "read"}))
 	require.Equal(t, "files.write", executionOperationForTool("files", map[string]any{"action": "write"}))
 	require.Equal(t, "files.list", executionOperationForTool("files", map[string]any{"action": "list"}))
-	require.Equal(t, "custom.op", executionOperationForTool("custom.op", nil))
+	require.Equal(t, "files.delete", executionOperationForTool("files", map[string]any{"action": "delete"}))
+	require.Equal(t, "unclassified", executionOperationForTool("files", map[string]any{"action": "hexdump"}),
+		"неизвестное действие не становится files.write (§2.3 п.3)")
+	require.Equal(t, "unclassified", executionOperationForTool("custom.op", nil))
+	_, err := execOpClassify("files", map[string]any{"action": "hexdump"})
+	require.ErrorIs(t, err, errExecOpUnclassified, "авторизация отклоняет неизвестное действие")
 	require.Equal(t, "ws-node-1", workstationTargetID("node-1"))
+}
+
+// TestDispatcherRevokedExplicitMandateNeverFallsBackToImplicit — §2.1:
+// отозванный/истёкший явный мандат Run не заменяется implicit-зонтиком;
+// повторный доступ фиксируется в журнале безопасности.
+func TestDispatcherRevokedExplicitMandateNeverFallsBackToImplicit(t *testing.T) {
+	for _, status := range []string{workspace.MandateStatusRevoked, workspace.MandateStatusExpired, workspace.MandateStatusCompleted, workspace.MandateStatusDenied} {
+		store := newDispatcherMandateStore()
+		store.mandates["mandate-explicit"] = workspace.Mandate{
+			ID: "mandate-explicit", UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+			RunID: "run-1", TargetID: "ws-node-1", Status: status,
+		}
+		_, err := authorizeExecutionOperation(context.Background(), store, dispatcherOp())
+		require.Error(t, err, "статус %s: операция после окончания мандата отклоняется", status)
+		require.Empty(t, store.mandates[implicitMandateID("run-1")].ID,
+			"статус %s: implicit-мандат не выдан взамен завершённого явного", status)
+		require.Contains(t, store.audits, "execution.denied_after_mandate_end",
+			"статус %s: попытка доступа зафиксирована в журнале безопасности", status)
+	}
+}
+
+// TestDispatcherImplicitDeniedForExternalTarget — §2.1 п.4–5: implicit-мандат
+// не выдаётся на внешние среды (Workstation/Server/VM) — требуется явный
+// пользовательский мандат.
+func TestDispatcherImplicitDeniedForExternalTarget(t *testing.T) {
+	for _, target := range []string{"ws-node-1", "srv-1"} {
+		store := newDispatcherMandateStore()
+		op := dispatcherOp()
+		op.TargetID = target
+		_, err := authorizeExecutionOperation(context.Background(), store, op)
+		require.Error(t, err, "target %s: implicit-мандат на внешнюю среду запрещён", target)
+		require.Contains(t, err.Error(), "execution.mandate.request", "отказ подсказывает путь получения мандата")
+		require.Empty(t, store.mandates[implicitMandateID("run-1")].ID)
+	}
+}
+
+// TestDispatcherRevokedImplicitMandateIsNotReissued — §2.1 п.6: старый
+// implicit-мандат после отзыва не переиспользуется и не перевыдаётся.
+func TestDispatcherRevokedImplicitMandateIsNotReissued(t *testing.T) {
+	store := newDispatcherMandateStore()
+	store.mandates[implicitMandateID("run-1")] = workspace.Mandate{
+		ID: implicitMandateID("run-1"), UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+		RunID: "run-1", TargetID: "native-alice", IssuedBy: "system:implicit",
+		Status: workspace.MandateStatusRevoked,
+	}
+	op := dispatcherOp()
+	op.TargetID = "native-alice"
+	_, err := authorizeExecutionOperation(context.Background(), store, op)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "implicit mandate of the run is revoked")
+	require.Equal(t, workspace.MandateStatusRevoked, store.mandates[implicitMandateID("run-1")].Status,
+		"отозванный зонтик не перевыдаётся")
 }

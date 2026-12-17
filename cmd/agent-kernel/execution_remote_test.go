@@ -541,6 +541,13 @@ func TestExecutionRemoteWorkstationRoutesToLocalBridge(t *testing.T) {
 		Type: workspace.TargetTypeWorkstation, Adapter: desktopTargetConnectorAdapter,
 		Enabled: true, NodeID: "node-1",
 	}
+	// Явный мандат Run на рабочую станцию (§2.1: implicit на внешние среды
+	// не выдаётся — требуется пользовательское разрешение).
+	store.mandates["mandate-bridge"] = workspace.Mandate{
+		ID: "mandate-bridge", UserID: execTestUser, ScopeKind: "run", ScopeID: execTestRun,
+		RunID: execTestRun, TargetID: "ws-node-1", Status: workspace.MandateStatusActive,
+		Limits: map[string]any{"allowed_operations": []any{"shell.exec", "process.terminate"}},
+	}
 	local := &fakeRemoteLocal{out: "hello from node"}
 	x := newTestExecutionRemote(store, local, nil, nil)
 
@@ -564,9 +571,10 @@ func TestExecutionRemoteWorkstationRoutesToLocalBridge(t *testing.T) {
 	require.Equal(t, execTestUser, got.OwnerID)
 	require.Equal(t, execTestRun, got.RunID)
 
-	// Единый контур выдал implicit-мандат Run (§6.5) и вернул его как handle.
-	require.Contains(t, out, "[target_handle: "+implicitMandateID(execTestRun)+"]")
-	require.Contains(t, store.mandates, implicitMandateID(execTestRun))
+	// Единый контур вернул мандат Run как handle (§6.5): явный мандат
+	// рабочей станции (§2.1 — implicit на внешние среды не выдаётся).
+	require.Contains(t, out, "[target_handle: mandate-bridge]")
+	require.Contains(t, store.mandates, "mandate-bridge")
 
 	// Ограничение адаптера названо честно (§20.14).
 	_, err = x.RunRemoteTool(context.Background(), agent.RemoteToolCall{

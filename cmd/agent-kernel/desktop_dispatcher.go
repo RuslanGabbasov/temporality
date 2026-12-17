@@ -15,6 +15,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
@@ -105,34 +106,17 @@ type ExecutionAuthorization struct {
 }
 
 // executionOperations — набор операций implicit-мандата Run: зонтик над
-// разрешённым тиром инструментов рана. Явный мандат может быть уже.
+// разрешённым тиром инструментов рана встроенной (Native) среды. Явный
+// мандат может быть уже́. Семейства канонических операций — executionops.go.
 var executionOperations = []string{
-	"shell.exec", "files.read", "files.write", "files.list",
-	"process.terminate", "artifact.transfer",
+	"shell.exec", "files.read", "files.write", "files.list", "files.delete", "files.rename",
+	"process.terminate", "process.inspect", "artifact.transfer",
+	"git.read", "network.request", "container.run", "container.compose",
 }
 
-// executionOperationForTool переводит канонический tool_id локального
-// исполнения в имя единой операции (§5.5 совместимость с существующими
-// инструментами; неизвестный tool_id остаётся собой — узкий мандат решает).
-func executionOperationForTool(toolID string, arguments map[string]any) string {
-	switch toolID {
-	case "files":
-		action, _ := arguments["action"].(string)
-		switch action {
-		case "read":
-			return "files.read"
-		case "list":
-			return "files.list"
-		default:
-			return "files.write"
-		}
-	case "shell", "docker", "docker_compose", "http":
-		// Легаси docker/compose/http — команды/запросы через исполнение.
-		return "shell.exec"
-	default:
-		return toolID
-	}
-}
+// executionOperationForTool и канонический реестр операций — см. executionops.go
+// (docs/uee-execution-control-fixes.md §2.3: классификация по фактическому
+// воздействию; неизвестное действие — отказ, не files.write).
 
 // implicitMandateID — детерминированный id мандата-зонтика Run (идемпотентность).
 func implicitMandateID(runID string) string {
@@ -177,18 +161,29 @@ func authorizeExecutionOperation(
 	}
 	now := time.Now().UTC()
 
-	mandates, err := store.ListMandates(ctx, op.UserID, true)
+	// §2.1: факт наличия ЯВНОГО мандата Run определяется независимо от его
+	// статуса (выборка всех статусов): отозванный/истёкший/отклонённый/
+	// завершённый явный мандат никогда не заменяется implicit-зонтиком —
+	// повторный доступ требует нового запроса и новой авторизации.
+	mandates, err := store.ListMandates(ctx, op.UserID, false)
 	if err != nil {
 		return ExecutionAuthorization{Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny}}, err
 	}
 	var chosen *workspace.Mandate
-	runScoped := false
+	hadExplicit := false
+	inactiveReason := ""
 	for i := range mandates {
 		m := mandates[i]
-		if m.RunID != op.RunID {
+		if m.RunID != op.RunID || execMandateIsImplicit(m) {
 			continue
 		}
-		runScoped = true
+		hadExplicit = true
+		if m.Status != workspace.MandateStatusActive {
+			if inactiveReason == "" {
+				inactiveReason = "explicit mandate " + m.ID + " is " + m.Status
+			}
+			continue
+		}
 		if m.TargetID != "" && op.TargetID != "" && m.TargetID != op.TargetID {
 			continue
 		}
@@ -201,19 +196,48 @@ func authorizeExecutionOperation(
 		}
 	}
 	if chosen == nil {
-		if runScoped {
-			// Явные мандаты Run есть, но не покрывают эту среду: implicit-зонтик
-			// не подменяет пользовательские ограничения (fail-closed, §8.2).
+		if hadExplicit {
+			// §2.1 п.2–3: у Run был явный мандат — implicit не подменяет его;
+			// попытка повторного доступа после отзыва фиксируется в журнале
+			// безопасности (§2.1 п.7).
+			reason := inactiveReason
+			if reason == "" {
+				reason = "run mandates do not cover this target"
+			}
+			execDenyAudit(ctx, store, op, reason)
 			return ExecutionAuthorization{
-				Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny, Reason: "run mandates do not cover this target"},
-			}, fmt.Errorf("access denied by mandate: run mandates do not cover this target")
+				Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny, Reason: reason},
+			}, fmt.Errorf("access denied by mandate: %s; request a new mandate", reason)
+		}
+		// §2.1 п.4–5: implicit-мандат — только для встроенной (Native) среды
+		// в рамках системной политики; Workstation/Server/VM требуют явного
+		// пользовательского разрешения — зонтик его не подменяет.
+		if err := execRequireNativeTarget(ctx, store, op.TargetID); err != nil {
+			execDenyAudit(ctx, store, op, err.Error())
+			return ExecutionAuthorization{Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny, Reason: err.Error()}}, err
 		}
 		m, created, err := ensureImplicitMandate(ctx, store, op, now)
 		if err != nil {
 			return ExecutionAuthorization{Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny}}, err
 		}
+		if m.Status != workspace.MandateStatusActive {
+			// §2.1 п.6: старый implicit-мандат после отзыва не переиспользуется
+			// и не перевыдаётся автоматически.
+			reason := "implicit mandate of the run is " + m.Status
+			execDenyAudit(ctx, store, op, reason)
+			return ExecutionAuthorization{Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny, Reason: reason}},
+				fmt.Errorf("access denied by mandate: %s", reason)
+		}
 		chosen = &m
 		verdict := workspace.CheckMandate(*chosen, mandateCheckFor(op, now))
+		if verdict.Outcome != workspace.MandateDeny {
+			// §3.2: бюджетные ограничения мандата — до фактического запуска.
+			if reason := execBudgetCheckOperation(ctx, store, *chosen); reason != "" {
+				execDenyAudit(ctx, store, op, reason)
+				return ExecutionAuthorization{MandateID: chosen.ID, Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny, Reason: reason}},
+					fmt.Errorf("access denied: %s", reason)
+			}
+		}
 		return ExecutionAuthorization{MandateID: chosen.ID, Implicit: created, Verdict: verdict}, nil
 	}
 
@@ -221,6 +245,12 @@ func authorizeExecutionOperation(
 	if verdict.Outcome == workspace.MandateDeny {
 		return ExecutionAuthorization{MandateID: chosen.ID, Verdict: verdict},
 			fmt.Errorf("access denied by mandate: %s", verdict.Reason)
+	}
+	// §3.2: бюджетные ограничения мандата — до фактического запуска.
+	if reason := execBudgetCheckOperation(ctx, store, *chosen); reason != "" {
+		execDenyAudit(ctx, store, op, reason)
+		return ExecutionAuthorization{MandateID: chosen.ID, Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny, Reason: reason}},
+			fmt.Errorf("access denied: %s", reason)
 	}
 	return ExecutionAuthorization{MandateID: chosen.ID, Verdict: verdict}, nil
 }
@@ -295,4 +325,67 @@ func ensureImplicitMandate(
 // revoke_permission); для мандатов без сессий вызов пуст.
 func notifyExecutionMandateRevoked(ctx context.Context, mandateID string) {
 	executionSessionRegistry.closeByMandate(ctx, mandateID, "mandate_revoked")
+}
+
+// execMandateIsImplicit — системный мандат-зонтик Run (§6.5): не является
+// пользовательским разрешением и не считается явным мандатом (§2.1).
+func execMandateIsImplicit(m workspace.Mandate) bool {
+	if m.IssuedBy == "system:implicit" || strings.HasPrefix(m.ID, "mandate-imp-") {
+		return true
+	}
+	if m.Limits != nil {
+		if flag, ok := m.Limits["implicit"].(bool); ok && flag {
+			return true
+		}
+	}
+	return false
+}
+
+// executionTargetLookup — поверхность реестра сред (тип Target для правила
+// implicit-мандатов, §2.1). *workspace.Store удовлетворяет.
+type executionTargetLookup interface {
+	GetExecutionTarget(ctx context.Context, id string) (workspace.ExecutionTarget, error)
+}
+
+// execRequireNativeTarget — implicit-мандат допустим только для встроенной
+// (Native) среды или операции без явной среды (sandbox-тир рана). Внешние
+// среды (Workstation/Server/VM/Container) требуют явного пользовательского
+// мандата: системный зонтик не подменяет разрешение (§2.1 п.4–5).
+func execRequireNativeTarget(ctx context.Context, store executionMandateStore, targetID string) error {
+	if strings.TrimSpace(targetID) == "" {
+		return nil // встроенная среда (sandbox-инструменты рана)
+	}
+	lookup, ok := store.(executionTargetLookup)
+	if !ok {
+		return fmt.Errorf("implicit mandate is denied for external target %s: explicit user mandate required — request one with execution.mandate.request (target registry unavailable)", targetID)
+	}
+	target, err := lookup.GetExecutionTarget(ctx, targetID)
+	if err != nil {
+		return fmt.Errorf("implicit mandate is denied for target %s: target cannot be resolved, explicit user mandate required — request one with execution.mandate.request (%v)", targetID, err)
+	}
+	if target.Type == "native" {
+		return nil
+	}
+	return fmt.Errorf("implicit mandate is denied for %s target %s: explicit user mandate required — request one with execution.mandate.request (system policy covers only the native target)", target.Type, targetID)
+}
+
+// executionAccessAuditor — журнал безопасности (журнал доступа).
+type executionAccessAuditor interface {
+	RecordAccessAudit(ctx context.Context, actor, action, entityKind, entityID string, details map[string]any) error
+}
+
+// execDenyAudit — попытка доступа без действующих полномочий фиксируется в
+// журнале безопасности (§2.1 п.7). Событие operation.denied публикует
+// вызывающая сторона; здесь — access-audit. Сбой аудита не меняет отказ.
+func execDenyAudit(ctx context.Context, store executionMandateStore, op UnifiedExecutionOperation, reason string) {
+	auditor, ok := store.(executionAccessAuditor)
+	if !ok {
+		return
+	}
+	_ = auditor.RecordAccessAudit(ctx, op.UserID, "execution.denied_after_mandate_end", "run", op.RunID, map[string]any{
+		"operation":    op.Operation,
+		"target_id":    op.TargetID,
+		"workspace_id": op.WorkspaceID,
+		"reason":       reason,
+	})
 }

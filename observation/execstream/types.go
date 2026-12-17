@@ -153,6 +153,9 @@ const (
 	// стадия жизненного цикла есть в workspace.Intervention, событие дописано
 	// в словарь для полноты жизненного цикла §4.4.
 	TypeInterventionCancelled = "intervention.cancelled"
+	// TypeInterventionPlanUpdated — агент обновил план после инструкции
+	// (docs/uee-execution-control-fixes.md §11): применение ещё не подтверждено.
+	TypeInterventionPlanUpdated = "intervention.plan_updated"
 )
 
 // События Alert.
@@ -210,8 +213,9 @@ var knownTypes = map[string]bool{
 	TypeNetworkForwardClosed: true, TypeNetworkFailed: true,
 
 	TypeInterventionCreated: true, TypeInterventionDelivered: true,
-	TypeInterventionAcknowledged: true, TypeInterventionApplied: true,
-	TypeInterventionFailed: true, TypeInterventionExpired: true,
+	TypeInterventionAcknowledged: true, TypeInterventionPlanUpdated: true,
+	TypeInterventionApplied: true,
+	TypeInterventionFailed:  true, TypeInterventionExpired: true,
 	TypeInterventionCancelled: true,
 
 	TypeAlertCreated: true, TypeAlertUpdated: true, TypeAlertAcknowledged: true,

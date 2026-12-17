@@ -59,10 +59,14 @@ const (
 	InterventionStatusExecuting    = "executing"
 	InterventionStatusDelivered    = "delivered"
 	InterventionStatusAcknowledged = "acknowledged"
-	InterventionStatusApplied      = "applied"
-	InterventionStatusFailed       = "failed"
-	InterventionStatusExpired      = "expired"
-	InterventionStatusCancelled    = "cancelled"
+	// InterventionStatusPlanUpdated — агент обновил план после инструкции
+	// (docs/uee-execution-control-fixes.md §11): получение подтверждено, план
+	// скорректирован, применение ещё НЕ подтверждено.
+	InterventionStatusPlanUpdated = "plan_updated"
+	InterventionStatusApplied     = "applied"
+	InterventionStatusFailed      = "failed"
+	InterventionStatusExpired     = "expired"
+	InterventionStatusCancelled   = "cancelled"
 )
 
 // Основания применения (§2.5 честная наблюдаемость): «подтверждено
@@ -115,8 +119,11 @@ var InterventionTransitions = map[string][]string{
 	InterventionStatusValidating:   {InterventionStatusAccepted, InterventionStatusFailed, InterventionStatusCancelled},
 	InterventionStatusAccepted:     {InterventionStatusExecuting, InterventionStatusExpired, InterventionStatusCancelled},
 	InterventionStatusExecuting:    {InterventionStatusDelivered, InterventionStatusApplied, InterventionStatusFailed, InterventionStatusExpired},
-	InterventionStatusDelivered:    {InterventionStatusAcknowledged, InterventionStatusApplied, InterventionStatusFailed, InterventionStatusExpired, InterventionStatusCancelled},
-	InterventionStatusAcknowledged: {InterventionStatusApplied, InterventionStatusFailed, InterventionStatusExpired},
+	InterventionStatusDelivered:    {InterventionStatusAcknowledged, InterventionStatusPlanUpdated, InterventionStatusApplied, InterventionStatusFailed, InterventionStatusExpired, InterventionStatusCancelled},
+	InterventionStatusAcknowledged: {InterventionStatusPlanUpdated, InterventionStatusApplied, InterventionStatusFailed, InterventionStatusExpired},
+	// plan_updated (§11): применение подтверждается отдельно — событиями,
+	// результатом операции или явным подтверждением с evidence.
+	InterventionStatusPlanUpdated: {InterventionStatusApplied, InterventionStatusFailed, InterventionStatusExpired},
 	// Терминальные состояния без переходов.
 	InterventionStatusApplied:   {},
 	InterventionStatusFailed:    {},
