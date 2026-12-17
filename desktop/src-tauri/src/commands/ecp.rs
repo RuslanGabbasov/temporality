@@ -22,8 +22,8 @@ use desktop_core::serverapi::ServerApiError;
 use protocol::{
     EcpAcknowledgeBody, EcpActionResult, EcpAlert, EcpAlertReactBody, EcpConsoleTail,
     EcpControlBody, EcpControlRoom, EcpDeviationReport, EcpEventsPage, EcpIntervention,
-    EcpInterventionDraft, EcpInterventionScope, EcpIntentMap, EcpOperationReport, EcpWatch,
-    EcpWatchDeletion, EcpWatchDraft,
+    EcpInterventionDraft, EcpInterventionScope, EcpIntentMap, EcpOperationReport, EcpSession,
+    EcpTargetPauseResult, EcpWatch, EcpWatchDeletion, EcpWatchDraft,
 };
 
 use crate::commands::server;
@@ -87,6 +87,7 @@ pub async fn ecp_run_action(
         reason,
         confirm,
         limits: None,
+        client_request_id: None,
     };
     api.run_control(&run_id, &action, &body)
         .await
@@ -106,6 +107,7 @@ pub async fn ecp_stop_operation(
         reason,
         confirm,
         limits: None,
+        client_request_id: None,
     };
     api.stop_operation(&operation_id, &body)
         .await
@@ -125,8 +127,31 @@ pub async fn ecp_emergency_stop_target(
         reason,
         confirm,
         limits: None,
+        client_request_id: None,
     };
     api.emergency_stop_target(&target_id, &body)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+/// `POST /v1/desktop/targets/{id}/pause` — составное управление (§7.9):
+/// сервер приостанавливает все активные Run среды; ответ несёт per-run
+/// результат (§22.5). Действие не деструктивно — без confirm.
+#[tauri::command]
+pub async fn ecp_pause_target(
+    state: State<'_, AppState>,
+    target_id: String,
+    reason: Option<String>,
+    client_request_id: Option<String>,
+) -> Result<EcpTargetPauseResult, String> {
+    let api = api(&state)?;
+    let body = EcpControlBody {
+        reason,
+        confirm: None,
+        limits: None,
+        client_request_id,
+    };
+    api.pause_target(&target_id, &body)
         .await
         .map_err(|error| report(&state, &error))
 }
@@ -148,6 +173,7 @@ pub async fn ecp_mandate_action(
         reason: reason.clone(),
         confirm,
         limits,
+        client_request_id: None,
     };
     match action.as_str() {
         "suspend" | "resume" | "restrict" => api
@@ -269,6 +295,7 @@ pub async fn ecp_cancel_intervention(
         reason,
         confirm: None,
         limits: None,
+        client_request_id: None,
     };
     api.cancel_intervention(&intervention_id, &body)
         .await
@@ -306,6 +333,37 @@ pub async fn ecp_execution_events(
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
     api.execution_events(&refs)
+        .await
+        .map_err(|error| report(&state, &error))
+}
+
+// -- Sessions (§3.5/§15.3) ---------------------------------------------------
+
+/// `GET /v1/desktop/sessions?...` — сессии адаптеров (§3.5): состояние §14.3
+/// деривативно, закрытые сессии несут причину разрыва.
+#[tauri::command]
+pub async fn ecp_list_sessions(
+    state: State<'_, AppState>,
+    target_id: Option<String>,
+    mandate_id: Option<String>,
+    run_id: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<EcpSession>, String> {
+    let api = api(&state)?;
+    let pairs = query_pairs(vec![
+        ("target_id".into(), target_id.unwrap_or_default()),
+        ("mandate_id".into(), mandate_id.unwrap_or_default()),
+        ("run_id".into(), run_id.unwrap_or_default()),
+        (
+            "limit".into(),
+            limit.map(|value| value.to_string()).unwrap_or_default(),
+        ),
+    ]);
+    let refs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    api.list_sessions(&refs)
         .await
         .map_err(|error| report(&state, &error))
 }

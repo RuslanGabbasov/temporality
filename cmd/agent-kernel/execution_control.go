@@ -38,6 +38,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,7 @@ import (
 	"github.com/temporality-project/temporality/controlplane"
 	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -81,6 +83,15 @@ type executionControlStore interface {
 	ListRunsByActor(ctx context.Context, actorID string, limit int) ([]workspace.Run, error)
 	RunSourceID(ctx context.Context, project, runID string) (string, error)
 
+	// Уведомление владельца среды (§7.8): критический Alert (Attention +
+	// Watch) и доставка каналами пользователя (execalertnotify.go).
+	UpsertAlert(ctx context.Context, a *workspace.Alert) (workspace.Alert, bool, error)
+	GetUser(ctx context.Context, id string) (workspace.User, error)
+
+	// Журнал событий (execstream.EventReader, §19.4): деривативная сводка
+	// состояния операции (§14.2) и история закрытия сессий.
+	ListDesktopEvents(ctx context.Context, after [4]string, types []string, limit int) ([]observation.Event, error)
+
 	RecordAccessAudit(ctx context.Context, actor, action, entityKind, entityID string, details map[string]any) error
 }
 
@@ -96,6 +107,9 @@ type executionControlSessions interface {
 	closeByID(ctx context.Context, sessionID string, reason ...string) bool
 	countByMandate(ctx context.Context, mandateID string) int
 	countByTarget(ctx context.Context, targetID string) int
+	// Список/деталь сессий (§15.3, execution_sessions_api.go).
+	ListExecutionSessions() []ExecutionSessionInfo
+	GetExecutionSession(id string) (ExecutionSessionInfo, bool)
 }
 
 var _ executionControlSessions = (*executionSessionManager)(nil)
@@ -681,6 +695,11 @@ func (s *executionControlService) finishApplied(ctx context.Context, it workspac
 		return it, err
 	}
 	s.audit(ctx, updated, "intervention."+to, map[string]any{"application_status": app.Status, "errors": app.Errors})
+	if eventType := interventionEventType(to); eventType != "" {
+		s.emitInterventionEvent(ctx, updated, eventType, map[string]any{
+			"application_status": app.Status, "errors": app.Errors,
+		})
+	}
 	return updated, nil
 }
 
@@ -694,6 +713,48 @@ func (s *executionControlService) audit(ctx context.Context, it workspace.Interv
 	if err := s.store.RecordAccessAudit(ctx, it.CreatedBy, action, "intervention", it.ID, details); err != nil {
 		s.log.Warn("execution control: audit failed", "intervention", it.ID, "action", action, "error", err)
 	}
+}
+
+// emitInterventionEvent публикует событие жизненного цикла Intervention в
+// потоке Execution Events (§4.4 «события вмешательства», §22.8): тот же
+// жизненный цикл, что фиксируется access-audit, попадает в журнал событий.
+func (s *executionControlService) emitInterventionEvent(ctx context.Context, it workspace.Intervention, eventType string, payload map[string]any) {
+	ref := execstream.InterventionContext{
+		InterventionID: it.ID,
+		Type:           it.Type,
+		Scope:          it.ScopeType,
+		Status:         it.Status,
+		RunID:          it.RunID,
+		TargetID:       it.TargetID,
+		OperationID:    it.OperationID,
+		SessionID:      it.SessionID,
+		MandateID:      it.MandateID,
+		Actor:          execstream.Actor{Type: "user", ID: it.CreatedBy},
+		User:           it.CreatedBy,
+	}
+	emitExecutionEvent(ctx, s.deps.Journal, execstream.InterventionEvent(eventType, s.now(), ref, payload))
+}
+
+// interventionEventType — событие потока по состоянию жизненного цикла (§6.5);
+// "" — переход без события (executing/accepted — служебные стадии).
+func interventionEventType(status string) string {
+	switch status {
+	case workspace.InterventionStatusCreated:
+		return execstream.TypeInterventionCreated
+	case workspace.InterventionStatusDelivered:
+		return execstream.TypeInterventionDelivered
+	case workspace.InterventionStatusAcknowledged:
+		return execstream.TypeInterventionAcknowledged
+	case workspace.InterventionStatusApplied:
+		return execstream.TypeInterventionApplied
+	case workspace.InterventionStatusFailed:
+		return execstream.TypeInterventionFailed
+	case workspace.InterventionStatusExpired:
+		return execstream.TypeInterventionExpired
+	case workspace.InterventionStatusCancelled:
+		return execstream.TypeInterventionCancelled
+	}
+	return ""
 }
 
 // applicationFromResult восстанавливает статус применения из сохранённого
@@ -756,6 +817,8 @@ func (s *executionControlService) executeIntervention(ctx context.Context, actor
 		return workspace.Intervention{}, executionApplication{}, err
 	}
 	s.audit(ctx, it, "intervention.created", map[string]any{"run_id": it.RunID, "target_id": it.TargetID})
+	// §4.4/§22.8: создание вмешательства — событие потока (не только audit).
+	s.emitInterventionEvent(ctx, it, execstream.TypeInterventionCreated, nil)
 	for _, to := range []string{
 		workspace.InterventionStatusValidating,
 		workspace.InterventionStatusAccepted,
@@ -1378,7 +1441,171 @@ func (s *executionControlService) applyEmergencyStopTarget(ctx context.Context, 
 	out.details["sessions_closed"] = closed
 	out.record("close_sessions", it.TargetID, "done", fmt.Sprintf("%d adapter sessions closed", closed))
 	out.details["note"] = "the machine itself and unrelated OS processes are untouched (§7.8)"
+
+	// §7.8/§4.4: критическое событие target.emergency_stopped — кто остановил,
+	// затронутые Run/мандаты/сессии/операции. Корреляция target/run/mandate:
+	// однозначный адресат попадает в correlation, множественные — в payload.
+	workspaceID, mandateIDs := targetEventRefs(ctx, s.store, affected)
+	targetRef := execstream.TargetContext{
+		TargetID:    target.ID,
+		WorkspaceID: workspaceID,
+		Adapter:     target.Adapter,
+		Actor:       execstream.Actor{Type: "user", ID: actor.ID},
+		User:        target.OwnerID,
+	}
+	if len(runs) == 1 {
+		if runID, ok := runs[0]["run_id"].(string); ok {
+			targetRef.RunID = runID
+		}
+	}
+	if len(mandateIDs) == 1 {
+		targetRef.MandateID = mandateIDs[0]
+	}
+	emitExecutionEvent(ctx, s.deps.Journal, execstream.TargetEmergencyStopped(s.now(), targetRef, map[string]any{
+		"stopped_by":           actor.ID,
+		"reason":               it.Reason,
+		"intervention_id":      it.ID,
+		"target_name":          target.Name,
+		"affected_runs":        runs,
+		"affected_mandates":    mandateIDs,
+		"operations_cancelled": len(affected),
+		"sessions_closed":      closed,
+	}))
+
+	// §7.8/сценарий 4 п.7: уведомление владельца среды (Alert + каналы).
+	s.notifyTargetOwner(ctx, actor, target, it, out, runs, mandateIDs)
 	return out.application()
+}
+
+// targetEventRefs — корреляция события остановки (§4.3): мандаты операций
+// среды (отсортированы для стабильного события) и их рабочая область
+// (DesktopToolRequest не несёт workspace явно — берётся из мандата).
+func targetEventRefs(ctx context.Context, store executionControlStore, affected []workspace.DesktopToolRequest) (string, []string) {
+	seen := map[string]bool{}
+	workspaceID := ""
+	for _, req := range affected {
+		if req.MandateID == "" || seen[req.MandateID] {
+			continue
+		}
+		seen[req.MandateID] = true
+		if mandate, err := store.GetMandate(ctx, req.MandateID); err == nil && mandate.WorkspaceID != "" && workspaceID == "" {
+			workspaceID = mandate.WorkspaceID
+		}
+	}
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return workspaceID, ids
+}
+
+// execAlertRuleTargetEmergencyStopped — детерминированное правило алерта
+// экстренной остановки среды (§7.8/§12.3); дедуп — по среде.
+const execAlertRuleTargetEmergencyStopped = "ecp.target.emergency_stopped"
+
+// notifyTargetOwner — уведомление владельца среды об Emergency Stop (§7.8,
+// сценарий 4 п.7): критический Alert правила ecp.target.emergency_stopped
+// (дедуп по среде) попадает в Attention и события alert.* в журнале; прямая
+// доставка — каналами владельца через execalertnotify.go (§13.4). Best-effort:
+// сбой фиксируется явно (§22.2), но не отменяет саму остановку.
+func (s *executionControlService) notifyTargetOwner(ctx context.Context, actor executionActor, target workspace.ExecutionTarget, it workspace.Intervention, out *executionOutcome, runs []map[string]any, mandateIDs []string) {
+	now := s.now()
+	alert := workspace.Alert{
+		ID:       "alert-" + shortID(),
+		RuleID:   execAlertRuleTargetEmergencyStopped,
+		Source:   workspace.AlertSourceRule,
+		Severity: workspace.AlertSeverityCritical,
+		Title: fmt.Sprintf("Emergency stop: target %s (%s) was blocked by %s",
+			target.Name, target.ID, actor.ID),
+		Detail:            execEmergencyStopAlertDetail(it, runs, mandateIDs),
+		TargetID:          target.ID,
+		MandateID:         firstStringOf(mandateIDs),
+		Basis:             workspace.AlertBasisConfirmed,
+		Confidence:        execAlertBasisConfidence(workspace.AlertBasisConfirmed),
+		Assessment:        "emergency stop of an execution target (§7.8)",
+		Impact:            "new operations and sessions on the target are denied; active ones were stopped",
+		RecommendedAction: "review the target's recent operations and re-enable or revoke it explicitly",
+		Status:            workspace.AlertStatusOpen,
+		DedupKey:          execAlertRuleTargetEmergencyStopped + ":" + target.ID,
+		Occurrences:       1,
+		FirstSeenAt:       now,
+		LastSeenAt:        now,
+	}
+	if len(runs) == 1 {
+		if runID, ok := runs[0]["run_id"].(string); ok {
+			alert.RunID = runID
+		}
+	}
+	saved, created, err := s.store.UpsertAlert(ctx, &alert)
+	if err != nil {
+		out.failf("notify_owner", target.OwnerID, "owner alert create failed: %v", err)
+		return
+	}
+	out.details["owner_alert_id"] = saved.ID
+	out.details["owner_alert"] = execAlertRuleTargetEmergencyStopped
+	if created {
+		// Событие alert.* — доставка in-app фида уведомлений (§13.4).
+		emitExecutionEvent(ctx, s.deps.Journal, execAlertStreamEvent(execstream.TypeAlertCreated, now, saved))
+	}
+	user, err := s.store.GetUser(ctx, target.OwnerID)
+	if err != nil {
+		out.failf("notify_owner", target.OwnerID, "owner lookup failed: %v", err)
+		return
+	}
+	notifier := NewExecAlertChannelNotifier(s.store, s.log)
+	note := ExecAlertNotification{
+		Key:            "alert:" + saved.ID,
+		OwnerID:        user.ID,
+		AlertID:        saved.ID,
+		RuleID:         saved.RuleID,
+		Severity:       saved.Severity,
+		Title:          saved.Title,
+		Body:           saved.Detail,
+		TargetID:       target.ID,
+		RunID:          saved.RunID,
+		MandateID:      saved.MandateID,
+		InterventionID: it.ID,
+		Count:          1,
+		CreatedAt:      now,
+	}
+	sent := 0
+	for _, channel := range user.Channels {
+		if !channel.Enabled || channel.Address == "" {
+			continue
+		}
+		delivery := note
+		delivery.Channel = channel.Type
+		if err := notifier.Notify(ctx, delivery); err != nil {
+			out.failf("notify_owner", channel.Type, "owner notification via %s failed: %v", channel.Type, err)
+			continue
+		}
+		sent++
+	}
+	out.details["owner_notified"] = user.ID
+	out.details["owner_notification_channels"] = sent
+	out.record("notify_owner", user.ID, "done",
+		fmt.Sprintf("critical alert %s created; %d external channel(s)", saved.ID, sent))
+}
+
+// execEmergencyStopAlertDetail — текст алерта владельца: ссылки на Target/Run
+// и перечень затронутых объектов (§13.4 «ссылка непосредственно на Run»).
+func execEmergencyStopAlertDetail(it workspace.Intervention, runs []map[string]any, mandateIDs []string) string {
+	var b strings.Builder
+	b.WriteString("Execution target was emergency stopped (§7.8). ")
+	if it.Reason != "" {
+		fmt.Fprintf(&b, "Reason: %s. ", it.Reason)
+	}
+	fmt.Fprintf(&b, "Affected runs: %d, mandates: %d. Intervention: %s.",
+		len(runs), len(mandateIDs), it.ID)
+	return b.String()
+}
+
+func firstStringOf(values []string) string {
+	if len(values) > 0 {
+		return values[0]
+	}
+	return ""
 }
 
 // targetAffectedOperations — операции на среде: запросы узла Target и запросы,
@@ -1764,6 +1991,11 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 			it, err = svc.advance(req.Context(), it.ID, workspace.InterventionStatusAcknowledged, workspace.InterventionPatch{
 				Understanding: draft.Understanding, PlanChanges: draft.PlanChanges,
 			})
+			if err == nil {
+				svc.emitInterventionEvent(req.Context(), it, execstream.TypeInterventionAcknowledged, map[string]any{
+					"understanding": draft.Understanding, "plan_changes": draft.PlanChanges,
+				})
+			}
 		case workspace.InterventionStatusAcknowledged:
 			if draft.Understanding != "" || draft.PlanChanges != "" {
 				it, err = svc.advance(req.Context(), it.ID, workspace.InterventionStatusAcknowledged, workspace.InterventionPatch{
@@ -1789,6 +2021,9 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 				return
 			}
 			svc.audit(req.Context(), it, "intervention.applied", map[string]any{"evidence": workspace.InterventionEvidenceInferred})
+			svc.emitInterventionEvent(req.Context(), it, execstream.TypeInterventionApplied, map[string]any{
+				"evidence": workspace.InterventionEvidenceInferred,
+			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"intervention": desktopInterventionCardFrom(it)})
 	})
@@ -1829,6 +2064,7 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 			return
 		}
 		svc.audit(req.Context(), it, "intervention.cancelled", map[string]any{"reason": draft.Reason})
+		svc.emitInterventionEvent(req.Context(), it, execstream.TypeInterventionCancelled, map[string]any{"reason": draft.Reason})
 		writeJSON(w, http.StatusOK, map[string]any{"intervention": desktopInterventionCardFrom(it)})
 	})
 
@@ -1838,8 +2074,10 @@ func RegisterExecutionControlRoutes(mux *http.ServeMux, deps ExecutionControlDep
 	svc.registerOperationControlRoutes(mux, gate)
 	// Управление Mandate (§7.5–7.7).
 	svc.registerMandateControlRoutes(mux, gate)
-	// Emergency Stop Target (§7.8).
+	// Emergency Stop Target (§7.8) и составное управление (§7.9).
 	svc.registerTargetControlRoutes(mux, gate)
+	// Сессии адаптеров (§3.5/§15.3).
+	svc.registerSessionRoutes(mux, gate)
 }
 
 // getInterventionOwned — вмешательство с проверкой права (§16.1).
@@ -1951,6 +2189,311 @@ func (s *executionControlService) registerOperationControlRoutes(mux *http.Serve
 		draft.OperationID = operationID
 		s.runControlAction(w, req, actor, draft)
 	})
+
+	// Карточка состояния операции (§5.3/§15.3): read-only сводка деривативно
+	// из tool request и событий operation.* (§14.2). Аргументы и вывод не
+	// ретранслируются (§16.5) — только результат и причина ошибки.
+	mux.HandleFunc("GET /v1/desktop/operations/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleReader) {
+			return
+		}
+		actor, ok := s.actor(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		card, err := s.operationCard(req.Context(), actor, req.PathValue("id"))
+		if err != nil {
+			writeControlError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"operation": card})
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Состояние операции (§5.3/§14.2)
+// ---------------------------------------------------------------------------
+
+// executionOperationCard — короткая карточка состояния операции (§5.3):
+// идентификаторы корреляции (§4.3), производный статус §14.2, времена и
+// результат. Вывод/аргументы операции в ответ не попадают (§16.5).
+type executionOperationCard struct {
+	OperationID  string         `json:"operation_id"`
+	RequestID    string         `json:"request_id,omitempty"`
+	Name         string         `json:"name"`
+	Status       string         `json:"status"`
+	RawStatus    string         `json:"raw_status,omitempty"`
+	RunID        string         `json:"run_id,omitempty"`
+	TargetID     string         `json:"target_id,omitempty"`
+	WorkspaceID  string         `json:"workspace_id,omitempty"`
+	MandateID    string         `json:"mandate_id,omitempty"`
+	SessionID    string         `json:"session_id,omitempty"`
+	UserID       string         `json:"user_id,omitempty"`
+	Project      string         `json:"project,omitempty"`
+	CreatedAt    *time.Time     `json:"created_at,omitempty"`
+	AuthorizedAt *time.Time     `json:"authorized_at,omitempty"`
+	StartedAt    *time.Time     `json:"started_at,omitempty"`
+	FinishedAt   *time.Time     `json:"finished_at,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	Result       map[string]any `json:"result,omitempty"`
+}
+
+// operationCard — сводка операции из событий + tool request (§5.3).
+func (s *executionControlService) operationCard(ctx context.Context, actor executionActor, operationID string) (executionOperationCard, error) {
+	operationID = strings.TrimSpace(operationID)
+	if operationID == "" {
+		return executionOperationCard{}, controlValidation("operation id is required")
+	}
+	req, found, err := s.findOperation(ctx, operationID)
+	if err != nil {
+		return executionOperationCard{}, err
+	}
+	events := s.operationEvents(ctx, operationID, &req, found)
+	if !found && len(events) == 0 {
+		return executionOperationCard{}, controlNotFound("operation %s is not known", operationID)
+	}
+	owner := ""
+	if found {
+		owner = req.UserID
+	} else {
+		for _, ev := range events {
+			if user := execOperationEventUser(ev); user != "" {
+				owner = user
+				break
+			}
+		}
+	}
+	if owner != "" && !actor.owns(owner) {
+		return executionOperationCard{}, controlForbidden("operation %s belongs to another user", operationID)
+	}
+	card := executionOperationCard{OperationID: firstNonEmptyControl(operationEventID(events), operationID)}
+	if found {
+		card.RequestID = req.RequestID
+		card.Name = firstNonEmptyControl(req.ToolID, operationEventName(events))
+		card.RunID = req.RunID
+		card.MandateID = req.MandateID
+		card.SessionID = req.SessionID
+		card.UserID = req.UserID
+		card.Project = req.Project
+		card.CreatedAt = executionTimePtr(req.CreatedAt)
+		card.AuthorizedAt = executionTimePtr(req.AuthorizedAt)
+		card.StartedAt = req.StartedAt
+		card.FinishedAt = req.FinishedAt
+		card.RawStatus = req.Status
+		if req.Result != nil {
+			card.Result = executionOperationResultSummary(req.Result)
+		}
+	} else {
+		card.Name = operationEventName(events)
+	}
+	for _, ev := range events {
+		if card.RunID == "" {
+			card.RunID = ev.Correlation.RunID
+		}
+		if card.TargetID == "" {
+			card.TargetID = ev.Correlation.TargetID
+		}
+		if card.WorkspaceID == "" {
+			card.WorkspaceID = ev.Correlation.WorkspaceID
+		}
+		if card.MandateID == "" {
+			card.MandateID = ev.Correlation.MandateID
+		}
+		if card.SessionID == "" {
+			card.SessionID = ev.Correlation.SessionID
+		}
+		if card.UserID == "" {
+			card.UserID = execOperationEventUser(ev)
+		}
+	}
+	if card.TargetID == "" || card.WorkspaceID == "" {
+		if mandate, err := s.store.GetMandate(ctx, card.MandateID); err == nil {
+			if card.TargetID == "" {
+				card.TargetID = mandate.TargetID
+			}
+			if card.WorkspaceID == "" {
+				card.WorkspaceID = mandate.WorkspaceID
+			}
+		}
+	}
+	card.Status, card.Error = executionOperationState(found, &req, events)
+	return card, nil
+}
+
+// operationEvents — события operation.* операции (§4): идентификатор запроса
+// и operation_id могут различаться — читаются оба ключа без дублей.
+func (s *executionControlService) operationEvents(ctx context.Context, ident string, req *workspace.DesktopToolRequest, found bool) []execstream.ExecutionEvent {
+	keys := []string{ident}
+	if found {
+		if req.OperationID != "" && req.OperationID != ident {
+			keys = append(keys, req.OperationID)
+		}
+		if req.RequestID != "" && req.RequestID != ident {
+			keys = append(keys, req.RequestID)
+		}
+	}
+	seen := map[string]bool{}
+	out := []execstream.ExecutionEvent{}
+	for _, key := range keys {
+		page, err := execstream.List(ctx, s.store, execstream.Query{OperationID: key, Limit: 200})
+		if err != nil {
+			s.log.Warn("execution control: operation events read failed", "operation", key, "error", err)
+			continue
+		}
+		for _, ev := range page.Events {
+			if execstream.FamilyOf(ev.EventType) != execstream.FamilyOperation || seen[ev.EventID] {
+				continue
+			}
+			seen[ev.EventID] = true
+			out = append(out, ev)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Timestamp.Before(out[j].Timestamp) })
+	return out
+}
+
+// executionOperationState — производный статус §14.2: терминальные события
+// приоритетнее состояния запроса (§4: событийный поток — источник истины);
+// без данных — честный unknown (§2.5).
+func executionOperationState(found bool, req *workspace.DesktopToolRequest, events []execstream.ExecutionEvent) (string, string) {
+	state, reason := "", ""
+	for _, ev := range events {
+		switch ev.EventType {
+		case execstream.TypeOperationRequested:
+			state, reason = "requested", ""
+		case execstream.TypeOperationAuthorized:
+			state, reason = "authorized", ""
+		case execstream.TypeOperationStarted, execstream.TypeOperationProgress,
+			execstream.TypeOperationOutput, execstream.TypeOperationDetached:
+			state, reason = "running", ""
+		case execstream.TypeOperationCancelRequested:
+			state, reason = "cancel_requested", ""
+		case execstream.TypeOperationCompleted:
+			state, reason = "completed", ""
+		case execstream.TypeOperationCancelled:
+			state, reason = "cancelled", ""
+		case execstream.TypeOperationTimeout:
+			state, reason = "timed_out", execOperationEventReason(ev)
+		case execstream.TypeOperationFailed:
+			state, reason = "failed", execOperationEventReason(ev)
+		case execstream.TypeOperationDenied:
+			state, reason = "failed", firstNonEmptyControl(execOperationEventReason(ev), "denied by policy")
+		}
+	}
+	if !found {
+		if state == "" {
+			return "unknown", reason
+		}
+		return state, reason
+	}
+	reqState := executionRequestOperationState(req.Status)
+	switch {
+	case desktopExecIsTerminal(req.Status) && !executionOperationStateTerminal(state):
+		// Запрос уже завершён, терминального события нет — состояние запроса новее.
+		return reqState, reason
+	case executionOperationStateTerminal(state):
+		return state, reason
+	case req.Status == desktopExecStatusRunning:
+		return "running", reason
+	case state != "":
+		return state, reason
+	default:
+		return reqState, reason
+	}
+}
+
+func executionOperationStateTerminal(state string) bool {
+	switch state {
+	case "completed", "failed", "cancelled", "timed_out":
+		return true
+	}
+	return false
+}
+
+// executionRequestOperationState — статус tool request → §14.2 (denied —
+// частный случай failed с причиной; raw_status сохраняется в карточке).
+func executionRequestOperationState(status string) string {
+	switch status {
+	case desktopExecStatusAuthorized, desktopExecStatusAwaiting:
+		return "authorized"
+	case desktopExecStatusRunning:
+		return "running"
+	case desktopExecStatusCompleted:
+		return "completed"
+	case desktopExecStatusFailed, desktopExecStatusDenied:
+		return "failed"
+	case desktopExecStatusCancelled:
+		return "cancelled"
+	}
+	return "unknown"
+}
+
+// executionOperationResultSummary — результат операции без вывода (§16.5).
+func executionOperationResultSummary(result *workspace.DesktopToolResult) map[string]any {
+	out := map[string]any{}
+	if result.Status != "" {
+		out["status"] = result.Status
+	}
+	if result.ExitCode != nil {
+		out["exit_code"] = *result.ExitCode
+	}
+	if result.OutputTruncated {
+		out["output_truncated"] = true
+	}
+	if result.FinishedAt != nil {
+		out["finished_at"] = result.FinishedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func execOperationEventUser(ev execstream.ExecutionEvent) string {
+	if ev.Payload != nil {
+		if user, ok := ev.Payload["user_id"].(string); ok {
+			return user
+		}
+	}
+	return ev.Actor.ID
+}
+
+func execOperationEventReason(ev execstream.ExecutionEvent) string {
+	if ev.Payload != nil {
+		if reason, ok := ev.Payload["reason"].(string); ok {
+			return reason
+		}
+	}
+	return ""
+}
+
+func operationEventName(events []execstream.ExecutionEvent) string {
+	for _, ev := range events {
+		if ev.Payload != nil {
+			if name, ok := ev.Payload["operation"].(string); ok && name != "" {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+func operationEventID(events []execstream.ExecutionEvent) string {
+	for _, ev := range events {
+		if ev.Correlation.OperationID != "" {
+			return ev.Correlation.OperationID
+		}
+	}
+	return ""
+}
+
+func executionTimePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	value := t
+	return &value
 }
 
 func (s *executionControlService) registerMandateControlRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
@@ -2006,4 +2549,171 @@ func (s *executionControlService) registerTargetControlRoutes(mux *http.ServeMux
 		// (confirmDangerous), до создания вмешательства.
 		s.runControlAction(w, req, actor, draft)
 	})
+
+	// Составное управление (§7.9): «приостановить все исполнения среды» —
+	// серверная команда находит активные Run среды и выполняет тот же pause,
+	// что POST /v1/desktop/runs/{id}/pause, по каждому. Не деструктивно —
+	// confirm не требуется; ответ несёт результат по каждому Run (§22.5).
+	mux.HandleFunc("POST /v1/desktop/targets/{id}/pause", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleOperator) {
+			return
+		}
+		actor, ok := s.actor(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		draft, ok := decodeControlBody(w, req)
+		if !ok {
+			return
+		}
+		target, err := s.requireTarget(req.Context(), actor, req.PathValue("id"))
+		if err != nil {
+			writeControlError(w, err)
+			return
+		}
+		results, app := s.pauseTargetRuns(req.Context(), actor, target, draft)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"target_id":   target.ID,
+			"application": app,
+			"results":     results,
+		})
+	})
+}
+
+// targetRunPauseResult — результат паузы одного Run (§7.9 «результаты каждого
+// действия»): статус отдельного применения (§22.2) и явные ошибки.
+type targetRunPauseResult struct {
+	RunID          string   `json:"run_id"`
+	InterventionID string   `json:"intervention_id,omitempty"`
+	Status         string   `json:"status"` // applied | already_applied | failed | skipped
+	Applied        bool     `json:"applied"`
+	Detail         string   `json:"detail,omitempty"`
+	Errors         []string `json:"errors,omitempty"`
+}
+
+// pauseTargetRuns — «приостановить все исполнения среды» (§7.9): активные Run
+// находятся по открытым операциям, сессиям (через мандаты) и активным мандатам
+// среды (образец — affected_runs в applyEmergencyStopTarget); для каждого
+// выполняется тот же pause_run, что POST /v1/desktop/runs/{id}/pause.
+// Права: пауза чужого Run требует владения Run (или роли admin) — владение
+// средой не выдаёт полномочий на чужие исполнения (§2.3/§16.2); такие Run
+// попадают в результат явным отказом, а не пропускаются молча.
+func (s *executionControlService) pauseTargetRuns(ctx context.Context, actor executionActor, target workspace.ExecutionTarget, draft desktopInterventionDraft) ([]targetRunPauseResult, executionApplication) {
+	out := newExecutionOutcome()
+	// Составное действие (§7.9): итог сводится по всем Run — частичное
+	// применение показывается как partial с явными ошибками (§22.2), а не
+	// маскируется и не ломается из-за одного отказа.
+	results := []targetRunPauseResult{}
+	for _, runIdent := range s.targetActiveRuns(ctx, target) {
+		if run, err := s.store.GetRun(ctx, runIdent); err == nil && !executionRunLive(run) {
+			detail := "the run is not active (" + run.Status + ")"
+			results = append(results, targetRunPauseResult{RunID: runIdent, Status: "skipped", Detail: detail})
+			out.record("pause_run", runIdent, "skipped", detail)
+			continue
+		}
+		state, stateErr := s.store.InterventionRunControlState(ctx, runIdent)
+		if stateErr == nil {
+			switch state {
+			case "paused":
+				results = append(results, targetRunPauseResult{RunID: runIdent, Status: executionApplicationIdempotent, Applied: true, Detail: "the run is already paused"})
+				out.record("pause_run", runIdent, "already_applied", "the run is already paused")
+				continue
+			case "stopped":
+				results = append(results, targetRunPauseResult{RunID: runIdent, Status: "skipped", Detail: "the run is stopped"})
+				out.record("pause_run", runIdent, "skipped", "the run is stopped")
+				continue
+			}
+		}
+		pause := desktopInterventionDraft{
+			Type:   workspace.InterventionTypePauseRun,
+			Scope:  desktopInterventionScope{Type: workspace.InterventionScopeRun, RunID: runIdent},
+			RunID:  runIdent,
+			Reason: draft.Reason,
+		}
+		if draft.ClientRequestID != "" {
+			pause.ClientRequestID = draft.ClientRequestID + "/" + runIdent
+		}
+		it, app, err := s.executeIntervention(ctx, actor, pause)
+		if err != nil {
+			message := err.Error()
+			var ce *controlError
+			if errors.As(err, &ce) {
+				message = ce.Message
+			}
+			results = append(results, targetRunPauseResult{RunID: runIdent, Status: executionApplicationFailed, Errors: []string{message}})
+			out.failf("pause_run", runIdent, "%s", message)
+			continue
+		}
+		status := app.Status
+		if status == executionApplicationDelivered {
+			status = executionApplicationApplied
+		}
+		results = append(results, targetRunPauseResult{
+			RunID: runIdent, InterventionID: it.ID, Status: status, Applied: app.Applied, Errors: app.Errors,
+		})
+		switch {
+		case !app.Applied:
+			out.failf("pause_run", runIdent, "pause failed: %s", strings.Join(app.Errors, "; "))
+		case app.Status == executionApplicationIdempotent:
+			out.record("pause_run", runIdent, "already_applied", "repeat request, pause was already applied")
+		default:
+			out.record("pause_run", runIdent, "done", "kernel.pause delivered to the run")
+		}
+	}
+	app := out.application()
+	if len(results) == 0 {
+		// Нечего приостанавливать — идемпотентный успех, а не ложное «применено».
+		app.Status, app.Applied = executionApplicationIdempotent, true
+		app.Details["note"] = "no active runs on the target"
+	}
+	app.Details["affected_runs"] = results
+	app.Details["runs_paused"] = len(results)
+	return results, app
+}
+
+// executionRunLive — Run ещё идёт (статусы started/running — workspace.Store).
+// Неизвестный статус считается живым: останавливать лишнее нельзя, а
+// отсутствие данных не повод притворяться, что Run завершён (§2.5).
+func executionRunLive(run workspace.Run) bool {
+	switch strings.ToLower(strings.TrimSpace(run.Status)) {
+	case "completed", "failed", "cancelled", "canceled", "stopped":
+		return false
+	}
+	return true
+}
+
+// targetActiveRuns — активные Run среды (§7.9): открытые операции узла/мандатов
+// среды, сессии среды (через их мандаты) и активные мандаты на эту среду.
+func (s *executionControlService) targetActiveRuns(ctx context.Context, target workspace.ExecutionTarget) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(runID string) {
+		runID = strings.TrimSpace(runID)
+		if runID == "" || seen[runID] {
+			return
+		}
+		seen[runID] = true
+		out = append(out, runID)
+	}
+	for _, req := range s.targetAffectedOperations(ctx, target) {
+		add(req.RunID)
+	}
+	for _, session := range s.sessions().ListExecutionSessions() {
+		if session.TargetID != target.ID || session.MandateID == "" {
+			continue
+		}
+		if mandate, err := s.store.GetMandate(ctx, session.MandateID); err == nil {
+			add(mandate.RunID)
+		}
+	}
+	if mandates, err := s.store.ListMandates(ctx, target.OwnerID, true); err == nil {
+		for _, mandate := range mandates {
+			if mandate.TargetID == target.ID {
+				add(mandate.RunID)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }

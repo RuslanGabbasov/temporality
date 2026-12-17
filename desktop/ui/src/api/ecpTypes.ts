@@ -618,3 +618,40 @@ export interface EcpDeviationReport {
   plan_recorded: boolean;
   findings: EcpFinding[];
 }
+
+// --- Составное управление средой (§7.9) и сессии (§3.5/§14.3) ----------------
+
+/** Результат паузы одного Run в составной команде (§7.9/§22.5). */
+export interface EcpTargetPauseRun {
+  run_id: string;
+  intervention_id?: string;
+  /** applied | already_applied | failed | skipped (§22.2). */
+  status: string;
+  applied: boolean;
+  detail?: string;
+  errors?: string[];
+}
+
+/** `POST /v1/desktop/targets/{id}/pause` (§7.9): общий статус + per-run. */
+export interface EcpTargetPauseResult {
+  target_id: string;
+  application?: EcpApplication | null;
+  results: EcpTargetPauseRun[];
+}
+
+/** Сессия адаптера (`GET /v1/desktop/sessions`, §3.5/§15.3). */
+export interface EcpSession {
+  id: string;
+  target_id: string;
+  workspace_id?: string;
+  mandate_id?: string;
+  run_id?: string;
+  adapter?: string;
+  /** created | connecting | connected | degraded | disconnecting | disconnected | failed | revoked (§14.3). */
+  state: string;
+  opened_at?: string;
+  last_active?: string;
+  closed?: boolean;
+  close_reason?: string;
+  closed_at?: string;
+}

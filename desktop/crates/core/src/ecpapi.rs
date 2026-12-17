@@ -30,7 +30,7 @@ use protocol::{
     EcpAcknowledgeBody, EcpActionResult, EcpAffected, EcpAffectedOperation, EcpAlert,
     EcpAlertReactBody, EcpConfirmation, EcpConsoleTail, EcpControlBody, EcpControlRoom,
     EcpDeviationReport, EcpEventsPage, EcpIntervention, EcpInterventionDraft, EcpIntentMap,
-    EcpOperationReport, EcpWatch, EcpWatchDeletion, EcpWatchDraft,
+    EcpOperationReport, EcpSession, EcpTargetPauseResult, EcpWatch, EcpWatchDeletion, EcpWatchDraft,
 };
 
 /// Ошибка ECP API с сохранённым телом ответа.
@@ -310,6 +310,39 @@ impl EcpApi {
             Some(&payload),
         )
         .await
+    }
+
+    /// `POST /v1/desktop/targets/{id}/pause` — составное управление (§7.9):
+    /// сервер приостанавливает все активные Run среды и возвращает результат
+    /// по каждому Run (§22.5). Действие не деструктивно — без confirm.
+    pub async fn pause_target(
+        &self,
+        target_id: &str,
+        body: &EcpControlBody,
+    ) -> Result<EcpTargetPauseResult, EcpApiError> {
+        let payload = serde_json::to_value(body).unwrap_or(Value::Null);
+        let value = self
+            .call(
+                "POST",
+                &format!("/v1/desktop/targets/{target_id}/pause"),
+                Some(&payload),
+            )
+            .await?;
+        decode(value, &[])
+    }
+
+    // -- Sessions (§3.5/§15.3) ----------------------------------------------
+
+    /// `GET /v1/desktop/sessions?...` — сессии адаптеров (§3.5): состояние
+    /// §14.3 деривативно, закрытые несут причину разрыва.
+    pub async fn list_sessions(&self, query: &[(&str, &str)]) -> Result<Vec<EcpSession>, EcpApiError> {
+        let value = self
+            .call("GET", &with_query("/v1/desktop/sessions", query), None)
+            .await?;
+        match value.get("sessions") {
+            Some(inner) if inner.is_array() => decode(value, &["sessions"]),
+            _ => Ok(Vec::new()),
+        }
     }
 
     /// `POST /v1/desktop/mandates/{id}/suspend|resume|restrict` (§7.5–7.6).
@@ -610,6 +643,38 @@ mod tests {
         assert_eq!(bare.id, "a");
         let wrapped: Row = decode(serde_json::json!({"row": {"id": "b"}}), &["row"]).unwrap();
         assert_eq!(wrapped.id, "b");
+    }
+
+    #[test]
+    fn target_pause_result_parses_per_run() {
+        let value = serde_json::json!({
+            "target_id": "target-1",
+            "application": {"status": "partial", "applied": true, "errors": ["run-3: another user"]},
+            "results": [
+                {"run_id": "run-1", "intervention_id": "intervention-1", "status": "applied", "applied": true},
+                {"run_id": "run-3", "status": "failed", "errors": ["another user"]}
+            ]
+        });
+        let result: EcpTargetPauseResult = decode(value, &[]).unwrap();
+        assert_eq!(result.target_id, "target-1");
+        assert_eq!(result.results.len(), 2);
+        assert_eq!(result.results[0].run_id, "run-1");
+        assert!(result.results[0].applied);
+        assert_eq!(result.results[1].status, "failed");
+        assert_eq!(result.application.unwrap().status, "partial");
+    }
+
+    #[test]
+    fn session_list_decodes_state_and_close_reason() {
+        let value = serde_json::json!({"sessions": [{
+            "id": "ses-1", "target_id": "target-1", "state": "revoked",
+            "closed": true, "close_reason": "target_emergency_stopped",
+            "opened_at": "2026-12-17T09:00:00Z", "last_active": "2026-12-17T09:02:00Z"
+        }]});
+        let sessions: Vec<EcpSession> = decode(value, &["sessions"]).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].state, "revoked");
+        assert_eq!(sessions[0].close_reason, "target_emergency_stopped");
     }
 
     #[test]

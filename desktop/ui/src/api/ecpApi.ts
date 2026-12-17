@@ -28,6 +28,8 @@ import type {
   EcpIntervention,
   EcpInterventionDraft,
   EcpOperationReport,
+  EcpSession,
+  EcpTargetPauseResult,
   EcpWatch,
   EcpWatchDeletion,
   EcpWatchDraft,
@@ -106,6 +108,40 @@ export async function emergencyStopTarget(
     ...withId("target_id", targetId),
     ...actionArgs(options),
   });
+}
+
+/**
+ * `POST /v1/desktop/targets/{id}/pause` — составное управление (§7.9):
+ * сервер приостанавливает все активные Run среды и возвращает результат
+ * по каждому Run (§22.5). Действие не деструктивно — без `confirm`.
+ */
+export async function pauseTargetRuns(
+  targetId: string,
+  options: EcpActionOptions & { clientRequestId?: string } = {},
+): Promise<EcpTargetPauseResult> {
+  return getDesktopClient().invoke<EcpTargetPauseResult>("ecp_pause_target", {
+    ...withId("target_id", targetId),
+    reason: options.reason,
+    client_request_id: options.clientRequestId,
+  });
+}
+
+// --- Sessions (§3.5/§15.3) --------------------------------------------------
+
+/** Фильтр списка сессий (§15.3). */
+export interface EcpSessionsQuery {
+  target_id?: string;
+  mandate_id?: string;
+  run_id?: string;
+  limit?: number;
+}
+
+/** `GET /v1/desktop/sessions?...` — сессии адаптеров (§3.5). */
+export async function listSessions(query: EcpSessionsQuery = {}): Promise<EcpSession[]> {
+  const rows = await getDesktopClient().invoke<EcpSession[] | null>("ecp_list_sessions", {
+    ...query,
+  });
+  return rows ?? [];
 }
 
 /**

@@ -135,6 +135,10 @@ const (
 	TypeInterventionApplied      = "intervention.applied"
 	TypeInterventionFailed       = "intervention.failed"
 	TypeInterventionExpired      = "intervention.expired"
+	// TypeInterventionCancelled — отмена вмешательства инициатором (§6.5):
+	// стадия жизненного цикла есть в workspace.Intervention, событие дописано
+	// в словарь для полноты жизненного цикла §4.4.
+	TypeInterventionCancelled = "intervention.cancelled"
 )
 
 // События Alert.
@@ -191,6 +195,7 @@ var knownTypes = map[string]bool{
 	TypeInterventionCreated: true, TypeInterventionDelivered: true,
 	TypeInterventionAcknowledged: true, TypeInterventionApplied: true,
 	TypeInterventionFailed: true, TypeInterventionExpired: true,
+	TypeInterventionCancelled: true,
 
 	TypeAlertCreated: true, TypeAlertUpdated: true, TypeAlertAcknowledged: true,
 	TypeAlertResolved: true, TypeAlertDismissed: true,

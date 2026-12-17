@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-import type { EcpExecutionEvent, EcpRunRow } from "../../api/ecpTypes";
+import type { EcpExecutionEvent, EcpRunRow, EcpSession } from "../../api/ecpTypes";
 import type {
   DesktopMandate,
   ExecutionTargetDetail,
@@ -44,6 +44,30 @@ import {
 
 const WORKSPACE_KINDS: ExecutionWorkspaceKind[] = ["repository", "directory", "project", "native"];
 
+/** Состояние сессии → ключ словаря (§14.3: производные состояния). */
+export function sessionStateKey(state: string): MessageKey {
+  switch (state) {
+    case "created":
+      return "ecp.sessions.state.created";
+    case "connecting":
+      return "ecp.sessions.state.connecting";
+    case "connected":
+      return "ecp.sessions.state.connected";
+    case "degraded":
+      return "ecp.sessions.state.degraded";
+    case "disconnecting":
+      return "ecp.sessions.state.disconnecting";
+    case "disconnected":
+      return "ecp.sessions.state.disconnected";
+    case "failed":
+      return "ecp.sessions.state.failed";
+    case "revoked":
+      return "ecp.sessions.state.revoked";
+    default:
+      return "ecp.sessions.state.unknown";
+  }
+}
+
 export interface WorkspaceDraft {
   name: string;
   kind: ExecutionWorkspaceKind;
@@ -58,6 +82,8 @@ export interface TargetDetailViewProps {
   runs?: EcpRunRow[];
   /** Активность среды (§9.4): события target_id с привязкой к Run. */
   events?: EcpExecutionEvent[];
+  /** Сессии среды (§3.5/§9.2): `GET /v1/desktop/sessions` — живые и закрытые. */
+  sessions?: EcpSession[];
   /** Якорь раздела карточки («mandates» — к активным мандатам, §8.5). */
   scrollToSection?: "mandates" | "runs" | "activity" | null;
   onBack: () => void;
@@ -91,6 +117,7 @@ export function TargetDetailView({
   status,
   runs = [],
   events = [],
+  sessions = [],
   scrollToSection = null,
   onBack,
   onRename,
@@ -126,6 +153,7 @@ export function TargetDetailView({
 
   const activeRuns = runs.filter((run) => run.status === "running" || run.control_state === "paused");
   const openOperations = runs.filter((run) => run.current_operation != null).length;
+  const activeSessions = sessions.filter((session) => session.closed !== true);
 
   const related = mandates
     .filter((mandate) => mandateRelatedToTarget(mandate, target, detail.workspaces))
@@ -189,7 +217,30 @@ export function TargetDetailView({
           </Field>
           <Field label={t("execenv.fieldState")}>{t(connectionLabelKey(target.connection_state))}</Field>
           <Field label={t("execenv.fieldLastSeen")}>{formatLastSeen(detail.last_seen_at)}</Field>
-          <Field label={t("execenv.fieldActiveSessions")}>{detail.active_sessions}</Field>
+          <div className="execenv-field execenv-field--sessions">
+            <span className="execenv-meta-label">{t("ecp.sessions.label")}</span>
+            {sessions.length === 0 ? (
+              <span className="execenv-muted">{t("ecp.sessions.empty")}</span>
+            ) : (
+              <ul className="execenv-sessionlist">
+                {sessions.map((session) => (
+                  <li key={session.id}>
+                    <code title={session.id}>{shortId(session.id)}</code>
+                    <Badge tone={session.closed === true ? "neutral" : "info"}>
+                      {t(sessionStateKey(session.state))}
+                    </Badge>
+                    <span className="execenv-muted">{session.adapter || "—"}</span>
+                    <span className="execenv-muted">{formatLastSeen(session.last_active)}</span>
+                    {session.close_reason !== undefined && session.close_reason !== "" && (
+                      <span className="execenv-muted">
+                        {t("ecp.sessions.closeReason")}: {session.close_reason}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           <Field label={t("execenv.fieldRegistered")}>{formatLastSeen(target.registered_at)}</Field>
           <Field label={t("execenv.fieldUpdated")}>{formatLastSeen(target.updated_at)}</Field>
         </div>
@@ -410,7 +461,7 @@ export function TargetDetailView({
           <p className="execenv-muted">
             {t("ecp.target.emergencyPreview", {
               runs: activeRuns.length,
-              sessions: detail.active_sessions,
+              sessions: activeSessions.length,
               operations: openOperations,
             })}
           </p>

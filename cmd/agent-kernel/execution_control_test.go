@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,10 @@ type executionControlFakeStore struct {
 	runs          map[string]*workspace.Run
 	runOwners     map[string]string
 	audits        []storedAudit
+	alerts        map[string]*workspace.Alert
+	alertsByDedup map[string]string
+	users         map[string]workspace.User
+	events        []observation.Event
 
 	narrowCalls      []string
 	transitionCalls  []string
@@ -64,6 +69,9 @@ func newExecutionControlFakeStore() *executionControlFakeStore {
 		targets:       map[string]*workspace.ExecutionTarget{},
 		runs:          map[string]*workspace.Run{},
 		runOwners:     map[string]string{},
+		alerts:        map[string]*workspace.Alert{},
+		alertsByDedup: map[string]string{},
+		users:         map[string]workspace.User{},
 	}
 }
 
@@ -445,6 +453,81 @@ func (s *executionControlFakeStore) RecordAccessAudit(_ context.Context, actor, 
 	return nil
 }
 
+func (s *executionControlFakeStore) UpsertAlert(_ context.Context, a *workspace.Alert) (workspace.Alert, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id, ok := s.alertsByDedup[a.DedupKey]; ok {
+		existing := s.alerts[id]
+		existing.Occurrences++
+		existing.LastSeenAt = time.Now().UTC()
+		return *existing, false, nil
+	}
+	clone := *a
+	if clone.Status == "" {
+		clone.Status = workspace.AlertStatusOpen
+	}
+	s.alerts[clone.ID] = &clone
+	s.alertsByDedup[clone.DedupKey] = clone.ID
+	return clone, true, nil
+}
+
+func (s *executionControlFakeStore) GetUser(_ context.Context, id string) (workspace.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[id]
+	if !ok {
+		return workspace.User{}, workspace.ErrNotFound
+	}
+	return user, nil
+}
+
+func (s *executionControlFakeStore) ListDesktopEvents(_ context.Context, _ [4]string, types []string, limit int) ([]observation.Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []observation.Event{}
+	for _, ev := range s.events {
+		if len(types) > 0 {
+			matched := false
+			for _, want := range types {
+				if ev.Type == want {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		out = append(out, ev)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (s *executionControlFakeStore) addUser(user workspace.User) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.users[user.ID] = user
+}
+
+func (s *executionControlFakeStore) addEvent(ev observation.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, ev)
+}
+
+func (s *executionControlFakeStore) alertList() []workspace.Alert {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []workspace.Alert{}
+	for _, alert := range s.alerts {
+		out = append(out, *alert)
+	}
+	return out
+}
+
 func (s *executionControlFakeStore) auditActions() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -503,6 +586,7 @@ type executionControlFakeSessions struct {
 	mandateSessions map[string]int
 	targetSessions  map[string]int
 	ids             map[string]bool
+	infos           map[string]ExecutionSessionInfo
 	closedMandates  []string
 	closedTargets   []string
 	closedIDs       []string
@@ -513,6 +597,7 @@ func newExecutionControlFakeSessions() *executionControlFakeSessions {
 		mandateSessions: map[string]int{},
 		targetSessions:  map[string]int{},
 		ids:             map[string]bool{},
+		infos:           map[string]ExecutionSessionInfo{},
 	}
 }
 
@@ -522,6 +607,12 @@ func (f *executionControlFakeSessions) open(mandateID, targetID string) {
 	f.mandateSessions[mandateID]++
 	f.targetSessions[targetID]++
 	f.ids["ses-"+mandateID] = true
+	now := time.Now().UTC()
+	f.infos["ses-"+mandateID] = ExecutionSessionInfo{
+		ID: "ses-" + mandateID, TargetID: targetID, MandateID: mandateID,
+		Adapter: "ssh", State: executionSessionStateConnected,
+		OpenedAt: now, LastActive: now,
+	}
 }
 
 func (f *executionControlFakeSessions) closeByMandate(_ context.Context, mandateID string, reason ...string) int {
@@ -531,6 +622,7 @@ func (f *executionControlFakeSessions) closeByMandate(_ context.Context, mandate
 	delete(f.mandateSessions, mandateID)
 	if count > 0 {
 		f.closedMandates = append(f.closedMandates, mandateID+"/"+sessionReason(reason))
+		delete(f.infos, "ses-"+mandateID)
 	}
 	return count
 }
@@ -542,6 +634,11 @@ func (f *executionControlFakeSessions) closeByTarget(_ context.Context, targetID
 	delete(f.targetSessions, targetID)
 	if count > 0 {
 		f.closedTargets = append(f.closedTargets, targetID+"/"+sessionReason(reason))
+		for id, info := range f.infos {
+			if info.TargetID == targetID {
+				delete(f.infos, id)
+			}
+		}
 	}
 	return count
 }
@@ -553,8 +650,27 @@ func (f *executionControlFakeSessions) closeByID(_ context.Context, sessionID st
 		return false
 	}
 	delete(f.ids, sessionID)
+	delete(f.infos, sessionID)
 	f.closedIDs = append(f.closedIDs, sessionID+"/"+sessionReason(reason))
 	return true
+}
+
+func (f *executionControlFakeSessions) ListExecutionSessions() []ExecutionSessionInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []ExecutionSessionInfo{}
+	for _, info := range f.infos {
+		out = append(out, info)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (f *executionControlFakeSessions) GetExecutionSession(id string) (ExecutionSessionInfo, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	info, ok := f.infos[id]
+	return info, ok
 }
 
 func (f *executionControlFakeSessions) countByMandate(_ context.Context, mandateID string) int {
@@ -1067,6 +1183,7 @@ func TestExecutionControlRecordMandateRevokeIdempotent(t *testing.T) {
 
 func TestExecutionControlEmergencyStopTarget(t *testing.T) {
 	env := newExecutionControlEnv(t)
+	env.store.addUser(workspace.User{ID: "alice"})
 	env.store.addTarget(workspace.ExecutionTarget{
 		ID: "target-1", OwnerID: "alice", Name: "staging", Type: workspace.TargetTypeServer,
 		Adapter: "ssh", NodeID: "node-1", Enabled: true,
@@ -1117,6 +1234,32 @@ func TestExecutionControlEmergencyStopTarget(t *testing.T) {
 	require.Len(t, runs, 2)
 	require.Equal(t, float64(1), runs["run-1"]["operations_cancelled"])
 	require.Equal(t, float64(1), runs["run-2"]["operations_cancelled"])
+
+	// §7.8/§4.4: критическое событие target.emergency_stopped в потоке событий.
+	stopped, ok := env.outbox.find("target.emergency_stopped")
+	require.True(t, ok, "событие target.emergency_stopped опубликовано")
+	require.Equal(t, "alice", stopped.Data["stopped_by"])
+	require.Equal(t, "target-1", stopped.Data["target_id"])
+	require.Equal(t, "critical", stopped.Data["severity"])
+
+	// §7.8/сценарий 4 п.7: уведомление владельца — критический Alert
+	// (правило ecp.target.emergency_stopped, дедуп по среде) в Attention.
+	alerts := env.store.alertList()
+	require.Len(t, alerts, 1)
+	require.Equal(t, "ecp.target.emergency_stopped", alerts[0].RuleID)
+	require.Equal(t, workspace.AlertSeverityCritical, alerts[0].Severity)
+	require.Equal(t, "target-1", alerts[0].TargetID)
+	require.Equal(t, "ecp.target.emergency_stopped:target-1", alerts[0].DedupKey)
+	alertCreated, ok := env.outbox.find("alert.created")
+	require.True(t, ok)
+	require.Equal(t, "ecp.target.emergency_stopped", alertCreated.Data["rule_id"])
+	require.Contains(t, alertCreated.EventID, alerts[0].ID, "событие alert.* для фида уведомлений")
+	require.Equal(t, "alice", body.Application.Details["owner_notified"])
+
+	// Повторная остановка идемпотентна по дедупу алерта (без второго алерта).
+	status, _ = executionControlPost(t, env, "alicetoken", "/v1/desktop/targets/target-1/emergency-stop", `{"confirm":true}`)
+	require.Equal(t, http.StatusCreated, status)
+	require.Len(t, env.store.alertList(), 1)
 }
 
 // ---------------------------------------------------------------------------
@@ -1223,4 +1366,223 @@ func TestExecutionControlCloseSession(t *testing.T) {
 	_, body = executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
 		`{"intervention":{"type":"close_session","scope":{"type":"session","session_id":"ses-mandate-1"}}}`)
 	require.Equal(t, "failed", body.Application.Status)
+}
+
+// ---------------------------------------------------------------------------
+// §4.4/§22.8 Жизненный цикл Intervention в потоке событий
+// ---------------------------------------------------------------------------
+
+func TestExecutionControlInterventionLifecycleEvents(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.seedRun1()
+
+	status, created := executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"instruction","scope":{"type":"run","run_id":"run-1"},"content":"Не трогай deployment."}}`)
+	require.Equal(t, http.StatusCreated, status)
+
+	// Создание и доставка — события потока, а не только access-audit.
+	require.Contains(t, env.outbox.types(), "intervention.created")
+	require.Contains(t, env.outbox.types(), "intervention.delivered")
+	createdEv, ok := env.outbox.find("intervention.created")
+	require.True(t, ok)
+	require.Equal(t, created.Intervention.ID, createdEv.Data["intervention_id"])
+	require.Equal(t, "instruction", createdEv.Data["intervention_type"])
+	require.Equal(t, "run-1", createdEv.Context.Run)
+
+	// §6.7: подтверждение применения — acknowledged + applied.
+	status, _ = desktopPost(t, env.server, "alicetoken",
+		"/v1/desktop/interventions/"+created.Intervention.ID+"/acknowledge",
+		`{"understanding":"не трогаю deploy","plan_changes":"исключаю deployment","applied":true}`)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, env.outbox.types(), "intervention.acknowledged")
+	require.Contains(t, env.outbox.types(), "intervention.applied")
+
+	// Отмена инициатором — intervention.cancelled (словарь §4.4).
+	status, other := executionControlPost(t, env, "alicetoken", "/v1/desktop/interventions",
+		`{"intervention":{"type":"instruction","scope":{"type":"run","run_id":"run-1"},"content":"Ещё одна."}}`)
+	require.Equal(t, http.StatusCreated, status)
+	status, _ = desktopPost(t, env.server, "alicetoken",
+		"/v1/desktop/interventions/"+other.Intervention.ID+"/cancel", `{"reason":"передумал"}`)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, env.outbox.types(), "intervention.cancelled")
+	cancelledEv, ok := env.outbox.find("intervention.cancelled")
+	require.True(t, ok)
+	require.Equal(t, "передумал", cancelledEv.Data["reason"])
+}
+
+// ---------------------------------------------------------------------------
+// §7.9 Составное управление: POST /v1/desktop/targets/{id}/pause
+// ---------------------------------------------------------------------------
+
+type executionTargetPauseBody struct {
+	TargetID    string                 `json:"target_id"`
+	Application executionApplication   `json:"application"`
+	Results     []targetRunPauseResult `json:"results"`
+}
+
+func TestExecutionControlPauseAllTargetPerRunResults(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addUser(workspace.User{ID: "alice"})
+	env.store.addTarget(workspace.ExecutionTarget{
+		ID: "target-1", OwnerID: "alice", Name: "staging", Type: workspace.TargetTypeServer,
+		Adapter: "ssh", NodeID: "node-1", Enabled: true,
+	})
+	env.store.addRun("run-1", "alice")
+	env.store.addRun("run-2", "alice")
+	env.store.addRun("run-3", "carol")
+	env.store.addMandate(workspace.Mandate{ID: "mand-1", UserID: "alice", RunID: "run-1", TargetID: "target-1", Status: workspace.MandateStatusActive})
+	env.store.addMandate(workspace.Mandate{ID: "mand-2", UserID: "alice", RunID: "run-2", TargetID: "target-1", Status: workspace.MandateStatusActive})
+	env.store.addMandate(workspace.Mandate{ID: "mand-3", UserID: "carol", RunID: "run-3", TargetID: "target-1", Status: workspace.MandateStatusActive})
+	env.sessions.open("mand-2", "target-1")
+	// Чужой Run на общей среде виден по открытой операции среды (§7.9).
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "req-3", UserID: "carol", RunID: "run-3", MandateID: "mand-3",
+		Status: desktopExecStatusRunning,
+	})
+
+	postPause := func(targetID string) executionTargetPauseBody {
+		t.Helper()
+		status, raw := desktopPost(t, env.server, "alicetoken", "/v1/desktop/targets/"+targetID+"/pause", `{"reason":"пауза на ночь"}`)
+		require.Equal(t, http.StatusOK, status, raw)
+		var decoded executionTargetPauseBody
+		require.NoError(t, json.Unmarshal([]byte(raw), &decoded), raw)
+		return decoded
+	}
+
+	// §7.9: подтверждение не требуется (действие не деструктивно),
+	// результат — по каждому Run (§22.5).
+	first := postPause("target-1")
+	require.Equal(t, "target-1", first.TargetID)
+	require.Len(t, first.Results, 3)
+	byRun := map[string]targetRunPauseResult{}
+	for _, result := range first.Results {
+		byRun[result.RunID] = result
+	}
+	require.Equal(t, "applied", byRun["run-1"].Status)
+	require.NotEmpty(t, byRun["run-1"].InterventionID)
+	require.Equal(t, "applied", byRun["run-2"].Status)
+	// Чужой Run на общей среде — явный отказ, не молчаливый пропуск (§2.3/§16.2).
+	require.Equal(t, "failed", byRun["run-3"].Status)
+	require.Contains(t, strings.Join(byRun["run-3"].Errors, " "), "another user")
+	require.Equal(t, "partial", first.Application.Status)
+
+	// §7.9: per-action результат в details.actions.
+	actions, ok := first.Application.Details["actions"].([]any)
+	require.True(t, ok)
+	require.Len(t, actions, 3)
+	affected, ok := first.Application.Details["affected_runs"].([]any)
+	require.True(t, ok)
+	require.Len(t, affected, 3)
+
+	// Пауза доставлена тем же сигналом kernel.pause (§7.1), что и
+	// POST /v1/desktop/runs/{id}/pause — только своим Run.
+	require.Equal(t, []string{kernelagent.PauseSignal, kernelagent.PauseSignal}, env.signal.names())
+
+	// Повтор идемпотентен (§15.5): pause не применяется второй раз.
+	second := postPause("target-1")
+	byRun = map[string]targetRunPauseResult{}
+	for _, result := range second.Results {
+		byRun[result.RunID] = result
+	}
+	require.Equal(t, executionApplicationIdempotent, byRun["run-1"].Status)
+	require.Equal(t, executionApplicationIdempotent, byRun["run-2"].Status)
+	require.Len(t, env.signal.names(), 2, "повтор не шлёт второй сигнал")
+
+	// Нечего приостанавливать — идемпотентный no-op, а не ложное «применено».
+	env.store.addTarget(workspace.ExecutionTarget{
+		ID: "target-2", OwnerID: "alice", Name: "empty", Type: workspace.TargetTypeServer, Enabled: true,
+	})
+	empty := postPause("target-2")
+	require.Empty(t, empty.Results)
+	require.Equal(t, executionApplicationIdempotent, empty.Application.Status)
+}
+
+// ---------------------------------------------------------------------------
+// §5.3/§14.2 Карточка состояния операции: GET /v1/desktop/operations/{id}
+// ---------------------------------------------------------------------------
+
+// executionControlOperationEvent — строка журнала события operation.*.
+func executionControlOperationEvent(eventType, operationID, runID string, at time.Time, data map[string]any) observation.Event {
+	payload := map[string]any{
+		"operation_id":           operationID,
+		"severity":               "info",
+		"observation_method":     "dispatcher",
+		"observation_confidence": "confirmed",
+		"operation":              "shell.exec",
+		"user_id":                "alice",
+	}
+	for key, value := range data {
+		payload[key] = value
+	}
+	return observation.Event{
+		Schema:     observation.Schema,
+		EventID:    "obs/" + eventType + "/" + operationID + "/" + at.Format(time.RFC3339Nano),
+		OccurredAt: at,
+		ReceivedAt: at,
+		Source:     observation.Source{ID: "execution_dispatcher", Integration: "execution_dispatcher", Version: "1"},
+		Context:    observation.Context{Run: runID, Actor: observation.Actor{ID: "agent-1", Type: "agent"}},
+		Type:       eventType,
+		Data:       payload,
+	}
+}
+
+func TestExecutionControlOperationCard(t *testing.T) {
+	env := newExecutionControlEnv(t)
+	env.store.addMandate(workspace.Mandate{
+		ID: "mand-1", UserID: "alice", RunID: "run-1", TargetID: "target-1", WorkspaceID: "ws-1",
+		Status: workspace.MandateStatusActive,
+	})
+	env.store.addRequest(workspace.DesktopToolRequest{
+		RequestID: "req-1", OperationID: "op-1", UserID: "alice", RunID: "run-1",
+		MandateID: "mand-1", SessionID: "ses-1", ToolID: "shell.exec",
+		Status: desktopExecStatusRunning, CreatedAt: time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC),
+		AuthorizedAt: time.Date(2026, 12, 17, 8, 0, 1, 0, time.UTC),
+	})
+
+	card := func(token string) (int, executionOperationCard) {
+		t.Helper()
+		status, raw := desktopGet(t, env.server, token, "/v1/desktop/operations/op-1")
+		var decoded struct {
+			Operation executionOperationCard `json:"operation"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(raw), &decoded), raw)
+		return status, decoded.Operation
+	}
+
+	// Без событий состояние деривативно из tool request (§14.2).
+	status, operation := card("alicetoken")
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, "op-1", operation.OperationID)
+	require.Equal(t, "shell.exec", operation.Name)
+	require.Equal(t, "running", operation.Status)
+	require.Equal(t, desktopExecStatusRunning, operation.RawStatus)
+	require.Equal(t, "run-1", operation.RunID)
+	require.Equal(t, "ses-1", operation.SessionID)
+	require.Equal(t, "mand-1", operation.MandateID)
+	require.Equal(t, "target-1", operation.TargetID)
+	require.Equal(t, "ws-1", operation.WorkspaceID)
+	require.NotNil(t, operation.CreatedAt)
+	require.NotNil(t, operation.AuthorizedAt)
+
+	// События потока приоритетнее (§4): завершение — completed (§14.2).
+	env.store.addEvent(executionControlOperationEvent("operation.started", "op-1", "run-1",
+		time.Date(2026, 12, 17, 8, 1, 0, 0, time.UTC), nil))
+	env.store.addEvent(executionControlOperationEvent("operation.completed", "op-1", "run-1",
+		time.Date(2026, 12, 17, 8, 2, 0, 0, time.UTC), nil))
+	_, operation = card("alicetoken")
+	require.Equal(t, "completed", operation.Status)
+
+	// Отказ политики — failed с причиной (§4.5: denied ≠ факт действия).
+	env.store.addEvent(executionControlOperationEvent("operation.denied", "op-1", "run-1",
+		time.Date(2026, 12, 17, 8, 3, 0, 0, time.UTC), map[string]any{"reason": "write is not allowed"}))
+	_, operation = card("alicetoken")
+	require.Equal(t, "failed", operation.Status)
+	require.Equal(t, "write is not allowed", operation.Error)
+
+	// §2.3: чужая операция не отдаётся; неизвестная — честный 404 (§2.5).
+	status, raw := desktopGet(t, env.server, "caroltoken", "/v1/desktop/operations/op-1")
+	require.Equal(t, http.StatusForbidden, status)
+	require.Contains(t, raw, "another user")
+	status, _ = desktopGet(t, env.server, "alicetoken", "/v1/desktop/operations/op-none")
+	require.Equal(t, http.StatusNotFound, status)
 }

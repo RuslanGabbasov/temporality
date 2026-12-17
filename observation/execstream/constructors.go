@@ -172,6 +172,11 @@ func withReason(payload map[string]any, reason string) map[string]any {
 type TargetContext struct {
 	TargetID    string
 	WorkspaceID string
+	// RunID/MandateID — связанные объекты корреляции (§4.3): заполняются,
+	// когда среда затрагивает конкретный Run/мандат (emergency_stop);
+	// при нескольких адресатах списки идут в payload события.
+	RunID     string
+	MandateID string
 	// Adapter — адаптер среды (desktop_connector, ssh, native).
 	Adapter string
 	Actor   Actor
@@ -204,8 +209,88 @@ func TargetEvent(eventType string, at time.Time, target TargetContext, payload m
 		Correlation: Correlation{
 			TargetID:    target.TargetID,
 			WorkspaceID: target.WorkspaceID,
+			RunID:       target.RunID,
+			MandateID:   target.MandateID,
 		},
 		Actor:       target.Actor,
+		Payload:     out,
+		Severity:    defaultSeverity(eventType),
+		Observation: Observation{Method: MethodDispatcher, Confidence: ConfidenceConfirmed},
+	}
+}
+
+// TargetEmergencyStopped — критическое событие экстренной остановки среды
+// (§7.8, §4.4 «target.emergency_stopped»): публикуется Execution Control Service
+// после применения Emergency Stop. Severity — critical (defaultSeverity);
+// payload несёт инициатора (stopped_by), причину и затронутые объекты:
+// affected_runs/affected_mandates/operations_cancelled/sessions_closed.
+func TargetEmergencyStopped(at time.Time, target TargetContext, payload map[string]any) ExecutionEvent {
+	return TargetEvent(TypeTargetEmergencyStopped, at, target, payload)
+}
+
+// ---------------------------------------------------------------------------
+// Intervention (§3.8)
+// ---------------------------------------------------------------------------
+
+// InterventionContext — контекст вмешательства для событий intervention.*
+// (§4.4): жизненный цикл Intervention попадает в поток событий тем же
+// кортеж-нормализованным проекцией, что и остальные события.
+type InterventionContext struct {
+	InterventionID string
+	// Type/Scope/Status — тип вмешательства (§6.3), уровень адресации (§6.2)
+	// и состояние жизненного цикла (§6.5).
+	Type        string
+	Scope       string
+	Status      string
+	RunID       string
+	TargetID    string
+	OperationID string
+	SessionID   string
+	MandateID   string
+	WorkspaceID string
+	Actor       Actor
+	User        string
+}
+
+// InterventionEvent — событие жизненного цикла вмешательства (§4.4):
+// created/delivered/acknowledged/applied/failed/expired/cancelled. Источник —
+// Intervention Service (§15.1); инициатор — Actor, владелец — User.
+func InterventionEvent(eventType string, at time.Time, it InterventionContext, payload map[string]any) ExecutionEvent {
+	out := map[string]any{}
+	for key, value := range payload {
+		out[key] = value
+	}
+	if _, exists := out["intervention_id"]; !exists {
+		out["intervention_id"] = it.InterventionID
+	}
+	if _, exists := out["intervention_type"]; !exists && it.Type != "" {
+		out["intervention_type"] = it.Type
+	}
+	if _, exists := out["scope"]; !exists && it.Scope != "" {
+		out["scope"] = it.Scope
+	}
+	if _, exists := out["status"]; !exists && it.Status != "" {
+		out["status"] = it.Status
+	}
+	if it.User != "" {
+		if _, exists := out["user_id"]; !exists {
+			out["user_id"] = it.User
+		}
+	}
+	return ExecutionEvent{
+		EventID:   EventID(eventType, it.InterventionID, at),
+		EventType: eventType,
+		Timestamp: at.UTC(),
+		Source:    Source{Component: ComponentIntervention},
+		Correlation: Correlation{
+			RunID:       it.RunID,
+			TargetID:    it.TargetID,
+			WorkspaceID: it.WorkspaceID,
+			MandateID:   it.MandateID,
+			SessionID:   it.SessionID,
+			OperationID: it.OperationID,
+		},
+		Actor:       it.Actor,
 		Payload:     out,
 		Severity:    defaultSeverity(eventType),
 		Observation: Observation{Method: MethodDispatcher, Confidence: ConfidenceConfirmed},

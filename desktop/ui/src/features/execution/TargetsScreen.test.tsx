@@ -138,7 +138,10 @@ describe("TargetDetailView (§3.4)", () => {
     expect(html).toContain("Temporality");
     expect(html).toContain("/home/user/Projects/temporality");
     expect(html).toContain("Репозиторий");
-    expect(html).toContain("Активные сессии");
+    // §3.5/§9.2: вместо счётчика активных сессий — компактный список сессий
+    // из `GET /v1/desktop/sessions`; без данных — честное «нет данных» (§2.5).
+    expect(html).toContain("Сессии");
+    expect(html).toContain("Сессий нет");
   });
 
   it("активные мандаты (§13.4): таблица, связь с средой, отзыв одним действием", () => {

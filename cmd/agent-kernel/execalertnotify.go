@@ -40,6 +40,16 @@ type execAlertChannelNotifier struct {
 	drivers func() []agent.ChannelDriver
 }
 
+// NewExecAlertChannelNotifier — конструктор доставки для внешних вызывающих
+// (например Emergency Stop → уведомление владельца, §7.8): settings nil →
+// настройки каналов из окружения (agent.ChannelSettingsFromEnv).
+func NewExecAlertChannelNotifier(store execAlertNotifyStore, log *slog.Logger) *execAlertChannelNotifier {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &execAlertChannelNotifier{store: store, log: log}
+}
+
 // Notify — хук AlertEngineDeps.Notify.
 func (n *execAlertChannelNotifier) Notify(ctx context.Context, note ExecAlertNotification) error {
 	switch note.Channel {

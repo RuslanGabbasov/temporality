@@ -1,7 +1,8 @@
 package main
 
 // Тесты доставки Watch-уведомлений алертов (§13.4): выбор канала подписки,
-// deep-link к рану, честные пропуски без настроенного транспорта.
+// deep-link к рану, честные пропуски без настроенного транспорта; доставка
+// владельцу среды через NewExecAlertChannelNotifier (§7.8 «уведомить владельца»).
 
 import (
 	"context"
@@ -141,5 +142,92 @@ func TestExecAlertNoticeTextFallbackWithoutUI(t *testing.T) {
 	}, "")
 	if !strings.Contains(text, "run run-1") || strings.Contains(text, "](") {
 		t.Fatalf("без UI URL текст должен содержать идентификатор без ссылки:\n%s", text)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// §7.8/§13.4 Уведомление владельца среды (NewExecAlertChannelNotifier)
+// ---------------------------------------------------------------------------
+
+// TestExecAlertChannelNotifierDeliversEmergencyStopToOwner — конструктор
+// доставки и прямое уведомление владельца: ссылка на Run/Target/Intervention
+// (§13.4), in_app — без внешней отправки.
+func TestExecAlertChannelNotifierDeliversEmergencyStopToOwner(t *testing.T) {
+	driver := &execAlertTestDriver{channelType: "webhook"}
+	store := &execAlertNotifyTestStore{user: workspace.User{
+		ID: "alice",
+		Channels: []workspace.UserChannel{
+			{Type: "webhook", Address: "https://hooks.test/ecp", Enabled: true},
+			{Type: "in_app", Address: "app", Enabled: true},
+		},
+	}}
+	notifier := NewExecAlertChannelNotifier(store, nil)
+	notifier.settings = func(context.Context) (agent.ChannelSettings, error) { return execAlertTestSettings(), nil }
+	notifier.drivers = func() []agent.ChannelDriver { return []agent.ChannelDriver{driver} }
+
+	err := notifier.Notify(context.Background(), ExecAlertNotification{
+		Key:            "alert:alert-1",
+		OwnerID:        "alice",
+		Channel:        "webhook",
+		AlertID:        "alert-1",
+		RuleID:         "ecp.target.emergency_stopped",
+		Severity:       workspace.AlertSeverityCritical,
+		Title:          "Emergency stop: staging (target-1)",
+		Body:           "Execution target was emergency stopped (§7.8).",
+		TargetID:       "target-1",
+		RunID:          "run-1",
+		MandateID:      "mand-1",
+		InterventionID: "intervention-1",
+		Count:          1,
+	})
+	if err != nil {
+		t.Fatalf("Notify = %v", err)
+	}
+	if len(driver.sent) != 1 {
+		t.Fatalf("отправлено %d, want 1", len(driver.sent))
+	}
+	if driver.addresses[0] != "https://hooks.test/ecp" {
+		t.Fatalf("address = %q, want https://hooks.test/ecp", driver.addresses[0])
+	}
+	body := driver.sent[0].Body
+	for _, want := range []string{
+		"Emergency stop: staging", "/agents?run=run-1", "target target-1", "intervention intervention-1",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("текст уведомления владельца не содержит %q:\n%s", want, body)
+		}
+	}
+
+	// in_app — доставка уже состоялась событием alert.* (§13.4): без отправки.
+	if err := notifier.Notify(context.Background(), ExecAlertNotification{
+		OwnerID: "alice", Channel: "in_app", AlertID: "alert-1", Title: "t",
+	}); err != nil {
+		t.Fatalf("Notify(in_app) = %v", err)
+	}
+	if len(driver.sent) != 1 {
+		t.Fatalf("отправлено %d, want 1 после in_app", len(driver.sent))
+	}
+}
+
+// TestExecAlertChannelNotifierSendFailurePropagates — сбой доставки несётся
+// ошибкой (вызывающий фиксирует отказ явно, §22.2).
+func TestExecAlertChannelNotifierSendFailurePropagates(t *testing.T) {
+	driver := &execAlertTestDriver{channelType: "webhook", sendErr: errors.New("boom")}
+	store := &execAlertNotifyTestStore{user: workspace.User{
+		ID:       "alice",
+		Channels: []workspace.UserChannel{{Type: "webhook", Address: "https://hooks.test", Enabled: true}},
+	}}
+	notifier := NewExecAlertChannelNotifier(store, nil)
+	notifier.settings = func(context.Context) (agent.ChannelSettings, error) { return execAlertTestSettings(), nil }
+	notifier.drivers = func() []agent.ChannelDriver { return []agent.ChannelDriver{driver} }
+
+	err := notifier.Notify(context.Background(), ExecAlertNotification{
+		OwnerID: "alice", Channel: "webhook", AlertID: "alert-1", Title: "t",
+	})
+	if err == nil {
+		t.Fatal("Notify = nil, want ошибка доставки")
+	}
+	if !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("ошибка доставки не несёт причину: %v", err)
 	}
 }

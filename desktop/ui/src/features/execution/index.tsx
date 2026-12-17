@@ -6,11 +6,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import type { EcpExecutionEvent, EcpRunRow } from "../../api/ecpTypes";
+import type { EcpExecutionEvent, EcpRunRow, EcpSession } from "../../api/ecpTypes";
 import {
   emergencyStopTarget,
   fetchControlRoom,
   fetchExecutionEvents,
+  listSessions,
+  pauseTargetRuns,
   runControlAction,
 } from "../../api/ecpApi";
 import type {
@@ -22,6 +24,7 @@ import type {
 } from "../../api/types";
 import { Button, EmptyState, Spinner } from "../../design";
 import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 import { useEcpAction } from "../controlRoom/useEcpAction";
 import { requestLiveView } from "../controlRoom/navigation";
 import { PlusIcon } from "./icons";
@@ -47,6 +50,40 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Активные Run среды в анонсе Pause all (§9.5): UI-строки + Run сессий. */
+function activeRunsCount(sessions: EcpSession[], runs: EcpRunRow[]): number {
+  const ids = new Set<string>();
+  for (const run of runs) {
+    if (run.status === "running" && run.control_state !== "paused") {
+      ids.add(run.run_id);
+    }
+  }
+  for (const session of sessions) {
+    if (session.closed !== true && session.run_id !== undefined && session.run_id !== "") {
+      ids.add(session.run_id);
+    }
+  }
+  return ids.size;
+}
+
+/** Результат паузы Run → ключ словаря (null — сырой статус без перевода). */
+function pauseRunStatusKey(status: string): MessageKey | null {
+  switch (status) {
+    case "applied":
+      return "ecp.target.pauseRunApplied";
+    case "already_applied":
+      return "ecp.target.pauseRunAlready";
+    case "partial":
+      return "ecp.target.pauseRunPartial";
+    case "failed":
+      return "ecp.target.pauseRunFailed";
+    case "skipped":
+      return "ecp.target.pauseRunSkipped";
+    default:
+      return null;
+  }
+}
+
 export function ExecutionEnvsScreen() {
   const { t } = useLocale();
   const [loading, setLoading] = useState(true);
@@ -61,6 +98,7 @@ export function ExecutionEnvsScreen() {
   const [mandates, setMandates] = useState<DesktopMandate[]>([]);
   const [runs, setRuns] = useState<EcpRunRow[]>([]);
   const [events, setEvents] = useState<EcpExecutionEvent[]>([]);
+  const [sessions, setSessions] = useState<EcpSession[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -101,14 +139,17 @@ export function ExecutionEnvsScreen() {
     }
   }, []);
 
-  // Данные Target Monitor (§9.3–9.4): active Run среды и события по target_id.
+  // Данные Target Monitor (§9.3–9.4): active Run среды, события по target_id
+  // и сессии среды (§9.2, GET /v1/desktop/sessions).
   const loadExecution = useCallback(async (targetId: string) => {
-    const [room, page] = await Promise.all([
+    const [room, page, targetSessions] = await Promise.all([
       fetchControlRoom().catch(() => null),
       fetchExecutionEvents({ target_id: targetId, limit: 100 }).catch(() => null),
+      listSessions({ target_id: targetId }).catch(() => [] as EcpSession[]),
     ]);
     setRuns((room?.runs ?? []).filter((run) => run.correlation?.target_id === targetId));
     setEvents(page?.events ?? []);
+    setSessions(targetSessions);
   }, []);
 
   useEffect(() => {
@@ -124,6 +165,7 @@ export function ExecutionEnvsScreen() {
       setMandates([]);
       setRuns([]);
       setEvents([]);
+      setSessions([]);
     }
   }, [selectedId, execVersion, loadDetail, loadExecution]);
 
@@ -211,39 +253,30 @@ export function ExecutionEnvsScreen() {
     [ecpAction, t],
   );
 
-  // «Приостановить все исполнения» (§9.5): результат показывается по каждому Run (§22.5).
+  // «Приостановить все исполнения» (§9.5/§7.9): составная серверная команда
+  // POST /v1/desktop/targets/{id}/pause — тот же pause для каждого Run среды;
+  // результат показывается по каждому Run (§22.5).
   const onPauseAll = useCallback(() => {
-    const active = runs.filter((run) => run.status === "running" && run.control_state !== "paused");
+    if (selectedId === null) return;
     ecpAction.run({
       title: t("ecp.target.pauseAll"),
-      description: t("ecp.target.pauseAllDesc", { count: active.length }),
+      description: t("ecp.target.pauseAllDesc", { count: activeRunsCount(sessions, runs) }),
       execute: async () => {
-        const details: Record<string, unknown> = {};
-        const errors: string[] = [];
-        let applied = 0;
-        for (const run of active) {
-          try {
-            const result = await runControlAction(run.run_id, "pause", { confirm: true });
-            const ok = result.application?.applied === true;
-            if (ok) applied += 1;
-            details[run.run_id] = result.application?.status ?? "unknown";
-            if (!ok) errors.push(`${run.run_id}: ${result.application?.status ?? "failed"}`);
-          } catch (failure) {
-            errors.push(`${run.run_id}: ${errorMessage(failure)}`);
-          }
-        }
-        return {
-          application: {
-            status: errors.length === 0 ? "applied" : applied > 0 ? "partial" : "failed",
-            applied: applied > 0,
-            details,
-            errors,
-          },
-        };
+        const result = await pauseTargetRuns(selectedId);
+        const items = (result.results ?? [])
+          .map((run) => {
+            const key = pauseRunStatusKey(run.status);
+            const label = key === null ? run.status : t(key);
+            const note = run.errors?.length ? run.errors.join("; ") : (run.detail ?? "");
+            return `${run.run_id}: ${label}${note === "" ? "" : ` (${note})`}`;
+          })
+          .join("; ");
+        setStatus(items === "" ? t("ecp.target.pauseAllNoRuns") : t("ecp.target.pauseAllSummary", { items }));
+        return { application: result.application ?? null };
       },
       onDone: () => setExecVersion((value) => value + 1),
     });
-  }, [ecpAction, runs, t]);
+  }, [ecpAction, runs, sessions, selectedId, t]);
 
   // Emergency Stop (§9.5/§7.8): без confirm — только анонс (§16.3), затем повтор.
   const onEmergencyStop = useCallback(() => {
@@ -285,6 +318,7 @@ export function ExecutionEnvsScreen() {
           status={status}
           runs={runs}
           events={events}
+          sessions={sessions}
           scrollToSection={scrollSection}
           onRunAction={onRunAction}
           onOpenLiveView={(runId) => requestLiveView({ runId, targetId: detail.target.id })}

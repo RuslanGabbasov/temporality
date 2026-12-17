@@ -225,3 +225,25 @@
   cursor: pointer;
   text-decoration: underline;
 }
+
+/* Сессии среды (§3.5/§14.3): компактный список в сводке Target Monitor (§9.2). */
+.execenv-field--sessions {
+  grid-column: 1 / -1;
+}
+
+.execenv-sessionlist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.execenv-sessionlist li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}

@@ -116,6 +116,8 @@ pub fn run() {
             commands::ecp::ecp_run_action,
             commands::ecp::ecp_stop_operation,
             commands::ecp::ecp_emergency_stop_target,
+            commands::ecp::ecp_pause_target,
+            commands::ecp::ecp_list_sessions,
             commands::ecp::ecp_mandate_action,
             commands::ecp::ecp_create_intervention,
             commands::ecp::ecp_list_interventions,

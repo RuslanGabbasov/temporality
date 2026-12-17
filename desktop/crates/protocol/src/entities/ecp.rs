@@ -288,7 +288,8 @@ pub struct EcpActionResult {
 }
 
 /// Тело управляющего действия (`{reason?, confirm?}`, §16.3). Для
-/// `restrict_mandate` дополнительно передаются сужаемые `limits` (§7.6).
+/// `restrict_mandate` дополнительно передаются сужаемые `limits` (§7.6);
+/// `client_request_id` — идемпотентность команд (§15.5).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct EcpControlBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,6 +298,79 @@ pub struct EcpControlBody {
     pub confirm: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_request_id: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Составное управление средой (§7.9)
+// ---------------------------------------------------------------------------
+
+/// Результат паузы одного Run в составной команде (§7.9 «результаты каждого
+/// действия», §22.5 «по каждому Run»).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpTargetPauseRun {
+    #[serde(default)]
+    pub run_id: String,
+    #[serde(default)]
+    pub intervention_id: String,
+    /// applied | already_applied | failed | skipped (§22.2).
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub applied: bool,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub errors: Vec<String>,
+}
+
+/// Ответ `POST /v1/desktop/targets/{id}/pause` (§7.9): общий статус применения
+/// и per-run результаты.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpTargetPauseResult {
+    #[serde(default)]
+    pub target_id: String,
+    #[serde(default)]
+    pub application: Option<EcpApplication>,
+    #[serde(default)]
+    pub results: Vec<EcpTargetPauseRun>,
+}
+
+// ---------------------------------------------------------------------------
+// Сессии адаптеров (§3.5, §14.3, §15.3)
+// ---------------------------------------------------------------------------
+
+/// Сессия адаптера (`GET /v1/desktop/sessions`, §3.5): связь со средой,
+/// мандатом и Run, состояние §14.3 и причина закрытия.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EcpSession {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub target_id: String,
+    #[serde(default)]
+    pub workspace_id: String,
+    #[serde(default)]
+    pub mandate_id: String,
+    #[serde(default)]
+    pub run_id: String,
+    #[serde(default)]
+    pub adapter: String,
+    /// created | connecting | connected | degraded | disconnecting |
+    /// disconnected | failed | revoked (§14.3 — производное состояние).
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub opened_at: String,
+    #[serde(default)]
+    pub last_active: String,
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub close_reason: String,
+    #[serde(default)]
+    pub closed_at: Option<String>,
 }
 
 /// Черновик вмешательства (§6.4/§11.2): инструкции и смешанные.
