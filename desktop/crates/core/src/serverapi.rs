@@ -437,8 +437,15 @@ impl ServerApiClient {
     }
 
     /// `GET /v1/desktop/state` — снимок всех сущностей (начальная загрузка / gap).
+    ///
+    /// Секции разбираются независимо (§15.2 «недоступные разделы дают пустой
+    /// список, а не ошибку»): одна испорченная запись не должна обнулять
+    /// остальные списки (списки проектов/агентов пустели целиком из-за
+    /// несовпадения одной строки схемы).
     pub async fn fetch_state(&self) -> Result<protocol::UserStateSnapshot, ServerApiError> {
-        self.entity_retry("/v1/desktop/state", &[]).await
+        let mut value = self.call_retry("GET", "/v1/desktop/state").await?;
+        crate::wire_compat::normalize_wire(&mut value);
+        Ok(decode_state_snapshot(value))
     }
 
     // -- Задачи -------------------------------------------------------------
@@ -2049,6 +2056,70 @@ pub struct ToolRequestView {
 }
 
 /// Сущность из ответа: обёртка `{ "<key>": {...} }` или «голый» JSON сущности.
+/// Разбор снимка состояния с независимыми секциями (§15.2): быстрый путь —
+/// полный разбор; при несовпадении схемы каждая секция и каждая строка
+/// разбираются отдельно — битая запись пропускается с предупреждением,
+/// остальные списки сохраняются (одна строка не обнуляет снимок целиком).
+fn decode_state_snapshot(value: Value) -> protocol::UserStateSnapshot {
+    use serde::de::DeserializeOwned;
+
+    fn rows<T: DeserializeOwned>(map: &serde_json::Map<String, Value>, key: &str) -> Vec<T> {
+        let Some(Value::Array(items)) = map.get(key) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            match serde_json::from_value::<T>(item.clone()) {
+                Ok(parsed) => out.push(parsed),
+                Err(error) => tracing::warn!("state snapshot: {key} row skipped: {error}"),
+            }
+        }
+        out
+    }
+
+    fn field<T: DeserializeOwned>(map: &serde_json::Map<String, Value>, key: &str) -> Option<T> {
+        match map.get(key).cloned().map(serde_json::from_value::<T>) {
+            Some(Ok(parsed)) => Some(parsed),
+            Some(Err(error)) => {
+                tracing::warn!("state snapshot: {key} skipped: {error}");
+                None
+            }
+            None => None,
+        }
+    }
+
+    let map = match &value {
+        Value::Object(map) => map,
+        _ => {
+            tracing::warn!("state snapshot: unexpected payload shape");
+            return protocol::UserStateSnapshot {
+                taken_at: chrono::Utc::now(),
+                ..Default::default()
+            };
+        }
+    };
+    protocol::UserStateSnapshot {
+        taken_at: field(map, "taken_at").unwrap_or_else(chrono::Utc::now),
+        person: field(map, "person"),
+        tasks: rows(map, "tasks"),
+        projects: rows(map, "projects"),
+        workspaces: rows(map, "workspaces"),
+        goals: rows(map, "goals"),
+        calendar_events: rows(map, "calendar_events"),
+        time_blocks: rows(map, "time_blocks"),
+        inbox: rows(map, "inbox"),
+        agent_tasks: rows(map, "agent_tasks"),
+        agents: rows(map, "agents"),
+        artifacts: rows(map, "artifacts"),
+        hitl_requests: rows(map, "hitl_requests"),
+        mandates: rows(map, "mandates"),
+        execution_nodes: rows(map, "execution_nodes"),
+        execution_sessions: rows(map, "execution_sessions"),
+        notifications: rows(map, "notifications"),
+        event_cursor: field(map, "event_cursor").unwrap_or_default(),
+    }
+}
+
 fn decode<T: DeserializeOwned>(value: Value, keys: &[&str]) -> Result<T, ServerApiError> {
     let mut value = value;
     crate::wire_compat::normalize_wire(&mut value);
@@ -2922,5 +2993,55 @@ mod tests {
             query_path("/x?a=1", &[("b", Some("2".into()))]),
             "/x?a=1&b=2"
         );
+    }
+
+    #[test]
+    fn state_snapshot_sections_are_independent() {
+        // Формы секций — реальные json-теги Go-снимка (cmd/agent-kernel/
+        // desktopmodel.go). Две битые строки не должны обнулять остальные
+        // списки: проекты и агенты переживают порчу других секций (§15.2).
+        let payload = serde_json::json!({
+            "taken_at": "2026-12-17T10:00:00Z",
+            "tasks": [
+                {"id":"t1","title":"Задача","status":"in_progress","priority":"normal","workspace_ids":[],"created_at":"2026-12-17T09:00:00Z","updated_at":"2026-12-17T09:00:00Z"},
+                {"id":"t2","title":"Битый статус","status":"no_such_status","priority":"normal","workspace_ids":[],"created_at":"2026-12-17T09:00:00Z","updated_at":"2026-12-17T09:00:00Z"}
+            ],
+            "projects": [
+                {"id":"omni","name":"Omni","members":[],"created_at":"2026-12-17T09:00:00Z","updated_at":"2026-12-17T09:00:00Z"}
+            ],
+            "agents": [
+                {"id":"agent-1","name":"Reviewer","status":"idle"},
+                {"id":"agent-2","name":"Битый статус","status":"no_such_status"}
+            ],
+            "hitl_requests": [
+                {"request":{"id":"h1","requester":"agent-1","reason":"r","effect_summary":"e","risk":"R2","created_at":"2026-12-17T09:00:00Z","critical":false},"state":"pending"},
+                {"request":{"id":"h2","requester":"agent-1","reason":"r","effect_summary":"e","risk":"no_such_risk","created_at":"2026-12-17T09:00:00Z","critical":false},"state":"pending"}
+            ],
+            "event_cursor": "c-1"
+        });
+        let snapshot = decode_state_snapshot(payload);
+        assert_eq!(snapshot.projects.len(), 1, "проекты читаются");
+        assert_eq!(snapshot.agents.len(), 1, "битая строка агента пропущена, список жив");
+        assert_eq!(snapshot.tasks.len(), 1, "битая строка задачи пропущена");
+        assert_eq!(snapshot.hitl_requests.len(), 1, "битая строка HITL пропущена");
+        assert_eq!(snapshot.event_cursor.as_deref(), Some("c-1"));
+    }
+
+    #[test]
+    fn state_snapshot_keeps_lists_when_sections_are_broken() {
+        // Совсем чужая схема одной секции (например, mandat-расширение без
+        // обновления протокола) не должна ронять остальные списки.
+        let payload = serde_json::json!({
+            "taken_at": "2026-12-17T10:00:00Z",
+            "mandates": [{"unexpected": "shape"}],
+            "projects": [
+                {"id":"rd","name":"R&D","members":[],"created_at":"2026-12-17T09:00:00Z","updated_at":"2026-12-17T09:00:00Z"}
+            ],
+            "agents": [{"id":"agent-1","name":"Reviewer"}]
+        });
+        let snapshot = decode_state_snapshot(payload);
+        assert_eq!(snapshot.projects.len(), 1);
+        assert_eq!(snapshot.agents.len(), 1);
+        assert!(snapshot.mandates.is_empty(), "непонятная секция пуста, но не ломает снимок");
     }
 }
