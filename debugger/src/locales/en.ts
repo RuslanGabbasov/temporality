@@ -1131,6 +1131,7 @@ export const en: Record<string, string> = {
     'runs.disputes.count_chain': '{{count}} in this chain',
     'runs.disputes.open_run': 'Open the run where the dispute landed —',
     'runs.view_overview': 'Overview',
+    'runs.view_control': 'Control',
     'runs.overview.in_progress': 'Run in progress',
     'runs.overview.no_result_yet': 'No result yet',
     'runs.overview.elapsed': 'running for {{time}}',

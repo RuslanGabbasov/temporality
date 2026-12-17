@@ -1131,6 +1131,7 @@ export const ru: Record<string, string> = {
     'runs.disputes.count_chain': '{{count}} в этой цепочке',
     'runs.disputes.open_run': 'Открыть прогон, где всплыл спор —',
     'runs.view_overview': 'Обзор',
+    'runs.view_control': 'Управление',
     'runs.overview.in_progress': 'Запуск выполняется',
     'runs.overview.no_result_yet': 'Итога ещё нет',
     'runs.overview.elapsed': 'в работе {{time}}',

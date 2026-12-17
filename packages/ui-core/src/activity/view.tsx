@@ -124,6 +124,10 @@ export interface ActivityViewProps {
   onStop?: () => void;
   /** Сырые данные события — только при праве (§9.5). */
   canViewRaw?: boolean;
+  /** Скрыть ленту событий: история принадлежит Trace (web-desktop-parity-v2
+   *  §2.2 — режимы не дублируют друг друга), панель наблюдения несёт только
+   *  активность/прогресс/здоровье/фокус/граф. */
+  hideFeed?: boolean;
   /** Платформенная строка действий шапки. */
   actions?: ReactNode;
   /** Состояние соединения ленты (§9.8, §16): единый state-бейдж
@@ -152,6 +156,7 @@ export function ActivityView({
   onOpenFull,
   onStop,
   canViewRaw = false,
+  hideFeed = false,
   actions,
   connection,
 }: ActivityViewProps) {
@@ -239,15 +244,17 @@ export function ActivityView({
           )}
           {focus && <FocusMapPanel map={focus} locale={locale} labels={labels.focus} onOpenEvent={onOpenEvent} />}
           {health && <ExecutionHealthPanel health={health} locale={locale} labels={labels.health} onOpenEvent={onOpenEvent} />}
-          <ActivityFeed
-            events={visible}
-            filter={filter}
-            onFilter={setFilter}
-            locale={locale}
-            labels={labels}
-            canViewRaw={canViewRaw}
-            onOpenEvent={onOpenEvent}
-          />
+          {!hideFeed && (
+            <ActivityFeed
+              events={visible}
+              filter={filter}
+              onFilter={setFilter}
+              locale={locale}
+              labels={labels}
+              canViewRaw={canViewRaw}
+              onOpenEvent={onOpenEvent}
+            />
+          )}
         </>
       )}
     </section>

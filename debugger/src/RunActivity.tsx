@@ -45,6 +45,9 @@ export interface RunActivityProps {
   onManage?: () => void;
   onStop?: () => void;
   canViewRaw?: boolean;
+  /** Скрыть ленту истории: в режиме «Управление» история принадлежит Trace
+   *  (web-desktop-parity-v2 §2.2 — режимы не дублируют друг друга). */
+  hideFeed?: boolean;
 }
 
 export default function RunActivity({
@@ -58,6 +61,7 @@ export default function RunActivity({
   onManage,
   onStop,
   canViewRaw = true,
+  hideFeed = false,
 }: RunActivityProps) {
   const { t, locale } = useI18n()
   const [snapshot, setSnapshot] = useState<ActivitySnapshot | null>(null)
@@ -334,6 +338,7 @@ export default function RunActivity({
         onOpenFull={onOpenFull}
         onStop={onStop}
         canViewRaw={canViewRaw}
+        hideFeed={hideFeed}
         focus={focus ?? undefined}
         health={health ?? undefined}
         graph={graph ?? undefined}

@@ -173,7 +173,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function renderPanel(live = false) {
+async function renderPanel(live = false, extra: Partial<Parameters<typeof RunActivity>[0]> = {}) {
   await act(async () => {
     root.render(
       <I18nProvider>
@@ -185,6 +185,7 @@ async function renderPanel(live = false) {
           executor="agent-001"
           duration="2 min 3 s"
           onOpenFull={() => {}}
+          {...extra}
         />
       </I18nProvider>,
     )
@@ -193,16 +194,19 @@ async function renderPanel(live = false) {
 
 describe('RunActivity', () => {
   it('рендерит Activity UI из снапшота и событий журнала с подписями i18n', async () => {
-    await renderPanel()
+    await renderPanel(false, { hideFeed: true })
     expect(container.querySelector('.activity-view__title')!.textContent).toBe('Перезапуск demo-сервера')
     expect(container.querySelector('.activity-view__status')!.textContent).toBe('Выполняется')
     expect(container.querySelector('.activity-current__text')!.textContent).toBe('Проверяю варианты исправления')
     expect(container.querySelector('.activity-progress__percent')!.textContent).toBe('33%')
-    // Шаги и лента: шаг плана виден, фильтры — из словаря §9.5.
+    // Шаги — из плана.
     expect(container.querySelectorAll('.activity-step')).toHaveLength(1)
-    expect(container.querySelectorAll('.activity-feed__event')).toHaveLength(2)
+    expect(container.querySelectorAll('.activity-feed__event')).toHaveLength(0)
     const filters = [...container.querySelectorAll('.activity-feed__filter')].map((el) => el.textContent)
-    expect(filters).toEqual(['Все', 'Активность', 'Инструменты', 'Результаты', 'Ошибки', 'Делегирование', 'Человек'])
+    expect(filters).toEqual([])
+    // Лента истории остаётся в Trace (web-desktop-parity-v2 §2.2): панель
+    // наблюдения не дублирует историю событий.
+    expect(container.querySelector('.activity-feed')).toBeNull()
     // Focus Map и Execution Health (§9.6–§9.7) — зоны на месте.
     expect(container.querySelector('.activity-focus__id')!.textContent).toBe('src/auth.ts')
     expect(container.querySelector('.activity-health__status')!.textContent).toBe('Здоров')
