@@ -169,6 +169,27 @@ export function BanIcon() {
   );
 }
 
+export function TrashIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4.5 6.5h15" />
+      <path d="M9 6.5V4.5h6v2" />
+      <path d="M6.5 6.5l1 12.5h9l1-12.5" />
+      <path d="M10 10v6M14 10v6" />
+    </svg>
+  );
+}
+
 export function PlusIcon() {
   return (
     <svg

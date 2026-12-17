@@ -103,6 +103,7 @@ describe("TargetCard", () => {
         onOpen: () => {},
         onToggleAvailability: () => {},
         onRevoke: () => {},
+        onDelete: () => {},
       }),
     );
     expect(html).toContain("MacBook Pro");
@@ -111,19 +112,24 @@ describe("TargetCard", () => {
     expect(html).toContain("Приостановить");
     expect(html).toContain("Отозвать");
     expect(html).toContain("Открыть");
+    // Удаление — только для отозванных (§3.5): активная среда удаляется
+    // только через предварительный отзыв.
+    expect(html).not.toContain("Удалить");
   });
 
-  it("отозванная среда не даёт действий паузы и отзыва", () => {
+  it("отозванная среда получает кнопку удаления вместо действий паузы и отзыва", () => {
     const html = renderToString(
       createElement(TargetCard, {
         target: target({ revoked_at: "2026-12-10T10:00:00Z", connection_state: "revoked" }),
         onOpen: () => {},
         onToggleAvailability: () => {},
         onRevoke: () => {},
+        onDelete: () => {},
       }),
     );
     expect(html).toContain("Отозвана");
     expect(html).not.toContain("Приостановить");
+    expect(html).toContain("Удалить");
     expect(html).toContain("Открыть");
   });
 });

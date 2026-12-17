@@ -1681,6 +1681,20 @@ impl ServerApiClient {
         .await
     }
 
+    /// `DELETE /v1/desktop/execution-targets/{id}/permanent` — безвозвратное
+    /// удаление отозванной среды из реестра (только для отозванных: активную
+    /// сначала отзывают).
+    pub async fn delete_execution_target(&self, target_id: &str) -> Result<(), ServerApiError> {
+        self.entity::<Value>(
+            "DELETE",
+            &format!("/v1/desktop/execution-targets/{target_id}/permanent"),
+            None,
+            &[],
+        )
+        .await?;
+        Ok(())
+    }
+
     // -- Учётные данные Credential Broker (§9) ------------------------------
 
     /// `GET /v1/workspace/secrets` — метаданные учётных данных. Значения

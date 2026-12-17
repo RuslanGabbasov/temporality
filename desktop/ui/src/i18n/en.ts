@@ -2025,4 +2025,9 @@ export const en = {
   "execenv.credentialsCreateOption": "Create a new credential…",
   "execenv.credentialsProviderBuiltin": "server-stored",
   "execenv.credentialsProviderEnv": "external",
+  // Deleting a revoked target (§3.5).
+  "execenv.delete": "Delete",
+  "execenv.deleteTargetConfirm": "Delete target permanently?",
+  "execenv.deleteTargetWarning": "The record will be removed from the registry together with its workspaces. Operation and mandate history stays in the audit log. This cannot be undone.",
+  "execenv.deletedNotice": "Target removed from the registry",
 } as const;

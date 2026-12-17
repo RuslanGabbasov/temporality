@@ -44,6 +44,11 @@ export async function revokeTarget(targetId: string): Promise<ExecutionTarget> {
   return getDesktopClient().invoke<ExecutionTarget>("revoke_execution_target", withId("target_id", targetId));
 }
 
+/** Безвозвратное удаление отозванной среды (только для отозванных, §3.5). */
+export async function deleteTarget(targetId: string): Promise<void> {
+  await getDesktopClient().invoke<void>("delete_execution_target", withId("target_id", targetId));
+}
+
 export async function createWorkspace(cmd: CreateExecutionWorkspaceCommand): Promise<ExecutionWorkspace> {
   return getDesktopClient().invoke<ExecutionWorkspace>("create_execution_workspace", { cmd });
 }

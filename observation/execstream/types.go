@@ -60,6 +60,10 @@ const (
 	TypeTargetDegraded         = "target.degraded"
 	TypeTargetDisabled         = "target.disabled"
 	TypeTargetRevoked          = "target.revoked"
+	// TypeTargetDeleted — безвозвратное удаление отозванной среды из реестра
+	// (docs/web-desktop-parity.md, §3.5): запись удалена, история событий и
+	// мандатов сохраняется как аудиторский след.
+	TypeTargetDeleted = "target.deleted"
 	TypeTargetEmergencyStopped = "target.emergency_stopped"
 )
 
@@ -183,6 +187,7 @@ var knownTypes = map[string]bool{
 
 	TypeTargetRegistered: true, TypeTargetOnline: true, TypeTargetOffline: true,
 	TypeTargetDegraded: true, TypeTargetDisabled: true, TypeTargetRevoked: true,
+	TypeTargetDeleted: true,
 	TypeTargetEmergencyStopped: true,
 
 	TypeSessionCreated: true, TypeSessionConnecting: true,

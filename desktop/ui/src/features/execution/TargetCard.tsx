@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import type { ExecutionTarget } from "../../api/types";
 import { Badge, Button, Card } from "../../design";
 import { useLocale } from "../../i18n";
-import { BanIcon, BoxIcon, ChipIcon, MonitorIcon, PauseIcon, PlayIcon, ServerIcon } from "./icons";
+import { BanIcon, BoxIcon, ChipIcon, MonitorIcon, PauseIcon, PlayIcon, ServerIcon, TrashIcon } from "./icons";
 import {
   connectionLabelKey,
   connectionTone,
@@ -35,9 +35,11 @@ export interface TargetCardProps {
   onOpen: () => void;
   onToggleAvailability: () => void;
   onRevoke: () => void;
+  /** Безвозвратное удаление — только для отозванных сред (§3.5). */
+  onDelete: () => void;
 }
 
-export function TargetCard({ target, onOpen, onToggleAvailability, onRevoke }: TargetCardProps) {
+export function TargetCard({ target, onOpen, onToggleAvailability, onRevoke, onDelete }: TargetCardProps) {
   const { t } = useLocale();
   const revoked = isRevoked(target);
   return (
@@ -77,6 +79,11 @@ export function TargetCard({ target, onOpen, onToggleAvailability, onRevoke }: T
           {!revoked && (
             <Button size="sm" variant="danger" onClick={onRevoke} icon={<BanIcon />}>
               {t("execenv.revoke")}
+            </Button>
+          )}
+          {revoked && (
+            <Button size="sm" variant="danger" onClick={onDelete} icon={<TrashIcon />}>
+              {t("execenv.delete")}
             </Button>
           )}
         </span>

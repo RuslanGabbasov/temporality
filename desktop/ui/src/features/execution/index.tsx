@@ -22,12 +22,12 @@ import type {
   ExecutionTargetDetail,
   ExecutionWorkspace,
 } from "../../api/types";
-import { Button, EmptyState, Spinner } from "../../design";
+import { Button, EmptyState, Modal, Spinner } from "../../design";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import { useEcpAction } from "../controlRoom/useEcpAction";
 import { requestLiveView } from "../controlRoom/navigation";
-import { PlusIcon } from "./icons";
+import { PlusIcon, TrashIcon } from "./icons";
 import { CredentialsPanel } from "./CredentialsPanel";
 import { consumePendingTargetMonitor, onTargetMonitor, type TargetMonitorRequest } from "./navigation";
 import { TargetCard } from "./TargetCard";
@@ -36,6 +36,7 @@ import { TargetDetailView, type WorkspaceDraft } from "./TargetDetailView";
 import {
   createTarget,
   createWorkspace,
+  deleteTarget,
   deleteWorkspace,
   getTargetDetail,
   listMandates,
@@ -196,12 +197,25 @@ export function ExecutionEnvsScreen() {
       t("execenv.availabilityUpdated"),
     );
 
+  // Удаление отозванной среды (§3.5): только по явному подтверждению —
+  // действие безвозвратное.
+  const [pendingDelete, setPendingDelete] = useState<ExecutionTarget | null>(null);
+
   const onRevoke = (target: ExecutionTarget) =>
     void action(() => revokeTarget(target.id), t("execenv.revokedNotice"), () => {
       if (selectedId === target.id) {
         setSelectedId(null);
       }
     });
+
+  const onDeleteTarget = (target: ExecutionTarget) => {
+    setPendingDelete(null);
+    void action(() => deleteTarget(target.id), t("execenv.deletedNotice"), () => {
+      if (selectedId === target.id) {
+        setSelectedId(null);
+      }
+    });
+  };
 
   const onCreate = (cmd: CreateExecutionTargetCommand) => {
     setCreateError(null);
@@ -362,12 +376,35 @@ export function ExecutionEnvsScreen() {
               onOpen={() => setSelectedId(target.id)}
               onToggleAvailability={() => onToggleAvailability(target)}
               onRevoke={() => onRevoke(target)}
+              onDelete={() => setPendingDelete(target)}
             />
           ))}
         </div>
       )}
 
       {selectedId === null && <CredentialsPanel />}
+
+      <Modal
+        open={pendingDelete !== null}
+        title={t("execenv.deleteTargetConfirm")}
+        onClose={() => setPendingDelete(null)}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setPendingDelete(null)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="danger"
+              icon={<TrashIcon />}
+              onClick={() => pendingDelete !== null && onDeleteTarget(pendingDelete)}
+            >
+              {t("execenv.delete")}
+            </Button>
+          </>
+        }
+      >
+        <p>{t("execenv.deleteTargetWarning")}</p>
+      </Modal>
 
       <TargetCreateForm
         open={createOpen}

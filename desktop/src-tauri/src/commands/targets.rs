@@ -128,6 +128,18 @@ pub async fn revoke_execution_target(
     .await
 }
 
+/// `DELETE /v1/desktop/execution-targets/{id}/permanent` — безвозвратное
+/// удаление отозванной среды. Не ставится в offline-очередь: удаление
+/// обязано дойти до сервера (иначе запись «вернулась» бы после переподключения).
+#[tauri::command]
+pub async fn delete_execution_target(
+    state: State<'_, AppState>,
+    target_id: String,
+) -> Result<(), String> {
+    let api = server::api(&state).ok_or(SERVER_REQUIRED)?;
+    call_api(&state, api.delete_execution_target(&target_id)).await
+}
+
 /// `POST /v1/desktop/execution-targets/{id}/workspaces` — рабочая область (§2.2).
 #[tauri::command]
 pub async fn create_execution_workspace(

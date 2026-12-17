@@ -55,6 +55,7 @@ type desktopTargetStore interface {
 	ListExecutionTargets(ctx context.Context, ownerID string) ([]workspace.ExecutionTarget, error)
 	UpdateExecutionTarget(ctx context.Context, t workspace.ExecutionTarget) error
 	RevokeExecutionTarget(ctx context.Context, id string) error
+	DeleteExecutionTarget(ctx context.Context, id string) error
 
 	CreateExecutionWorkspace(ctx context.Context, w *workspace.ExecutionWorkspace) error
 	GetExecutionWorkspace(ctx context.Context, id string) (workspace.ExecutionWorkspace, error)
@@ -698,6 +699,50 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"target": view})
+	})
+
+	// DELETE /v1/desktop/execution-targets/{id}/permanent — безвозвратное
+	// удаление записи реестра (только для отозванных сред: активную сначала
+	// отзывают). Рабочие области удаляются каскадно; история мандатов и
+	// событий сохраняется как аудиторский след.
+	mux.HandleFunc("DELETE /v1/desktop/execution-targets/{id}/permanent", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		target, ok := d.ownedExecutionTarget(w, req, store, req.PathValue("id"), userID)
+		if !ok {
+			return
+		}
+		if !target.Revoked() {
+			writeError(w, http.StatusConflict, &desktopAPIError{
+				Code: "not_revoked", Message: "only a revoked target can be deleted: revoke the registration first",
+			})
+			return
+		}
+		if err := store.DeleteExecutionTarget(req.Context(), target.ID); err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_target.deleted",
+			"execution_target", target.ID, map[string]any{"name": target.Name, "node_id": target.NodeID}); err != nil {
+			d.log.Warn("desktop: target delete audit failed", "target", target.ID, "err", err)
+		}
+		d.emitTargetEvent(req.Context(), execstream.TypeTargetDeleted, target, map[string]any{"reason": "deleted_by_user"})
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": target.ID})
 	})
 
 	// GET /v1/desktop/execution-targets/{id}/workspaces — рабочие области

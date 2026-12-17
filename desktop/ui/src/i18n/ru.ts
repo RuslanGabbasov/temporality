@@ -2024,4 +2024,9 @@ export const ru = {
   "execenv.credentialsCreateOption": "Создать новую учётную запись…",
   "execenv.credentialsProviderBuiltin": "на сервере",
   "execenv.credentialsProviderEnv": "внешняя",
+  // Удаление отозванной среды (§3.5).
+  "execenv.delete": "Удалить",
+  "execenv.deleteTargetConfirm": "Удалить среду безвозвратно?",
+  "execenv.deleteTargetWarning": "Запись будет удалена из реестра вместе с рабочими областями. История операций и мандатов сохранится в аудите. Действие необратимо.",
+  "execenv.deletedNotice": "Среда удалена из реестра",
 } as const;

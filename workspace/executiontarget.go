@@ -311,6 +311,22 @@ func (s *Store) RevokeExecutionTarget(ctx context.Context, id string) error {
 	return nil
 }
 
+// DeleteExecutionTarget безвозвратно удаляет запись реестра среды (только для
+// отозванных сред — проверка на вызывающей стороне). Рабочие области
+// удаляются каскадно (FK ON DELETE CASCADE); мандаты хранят target_id как
+// аудиторскую историю и не блокируют удаление.
+func (s *Store) DeleteExecutionTarget(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM execution_target WHERE id=$1 AND revoked_at IS NOT NULL`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // CreateExecutionWorkspace регистрирует рабочую область внутри среды.
 func (s *Store) CreateExecutionWorkspace(ctx context.Context, w *ExecutionWorkspace) error {
 	if w.ID == "" || w.TargetID == "" || w.OwnerID == "" || w.Name == "" || w.Kind == "" {

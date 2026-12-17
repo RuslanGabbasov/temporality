@@ -194,6 +194,25 @@ func (s *desktopTestStore) RevokeExecutionTarget(_ context.Context, id string) e
 	return nil
 }
 
+// DeleteExecutionTarget — hard-delete только отозванных (§3.5), рабочие
+// области каскадно — как FK ON DELETE CASCADE в реальном хранилище.
+func (s *desktopTestStore) DeleteExecutionTarget(_ context.Context, id string) error {
+	state := desktopTestTargetsOf(s)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	target, ok := state.targets[id]
+	if !ok || target.RevokedAt == nil {
+		return workspace.ErrNotFound
+	}
+	delete(state.targets, id)
+	for wsID, ws := range state.workspaces {
+		if ws.TargetID == id {
+			delete(state.workspaces, wsID)
+		}
+	}
+	return nil
+}
+
 func (s *desktopTestStore) CreateExecutionWorkspace(_ context.Context, w *workspace.ExecutionWorkspace) error {
 	if w.ID == "" || w.TargetID == "" || w.OwnerID == "" || w.Name == "" || w.Kind == "" {
 		return errors.New("id, target_id, owner_id, name and kind are required")
@@ -471,6 +490,38 @@ func TestDesktopExecutionTargetCreateUpdateRevoke(t *testing.T) {
 	status, _ = desktopPatch(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID,
 		`{"name":"Поздно"}`)
 	require.Equal(t, 409, status)
+}
+
+// TestDesktopExecutionTargetPermanentDelete — §3.5: безвозвратное удаление
+// доступно ТОЛЬКО для отозванных сред (активную сначала отзывают); удалённая
+// запись исчезает из реестра, история остаётся в аудите.
+func TestDesktopExecutionTargetPermanentDelete(t *testing.T) {
+	store := newDesktopTestStore()
+	server := newDesktopRegistryTestServer(t, store)
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets",
+		`{"name":"Временная","type":"server","adapter":"ssh"}`)
+	require.Equal(t, 201, status, body)
+	target := desktopRegistryDecodeTarget(t, body)
+
+	// Активная среда не удаляется — только через отзыв (§3.5).
+	status, body = desktopDelete(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/permanent")
+	require.Equal(t, 409, status, body)
+	require.Contains(t, body, "not_revoked")
+
+	// Отзыв, затем удаление.
+	status, body = desktopDelete(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID)
+	require.Equal(t, 200, status, body)
+	status, body = desktopDelete(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/permanent")
+	require.Equal(t, 200, status, body)
+	require.Contains(t, body, `"deleted":true`)
+
+	// Запись удалена из реестра; повторное удаление — 404.
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID)
+	require.Equal(t, 404, status, body)
+	status, _ = desktopDelete(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/permanent")
+	require.Equal(t, 404, status)
+	require.Contains(t, desktopRegistryAuditActions(store), "execution_target.deleted")
 }
 
 func TestDesktopExecutionTargetForeignOwnerHidden(t *testing.T) {
