@@ -14,7 +14,11 @@ pub struct LocalNode;
 
 impl LocalNode {
     /// Регистрация локального узла: ОС, версия клиента, доступные инструменты (§10.3).
-    pub fn detect() -> ExecutionNode {
+    ///
+    /// Идентичность узла стабильна между запусками: id назначает снаружи
+    /// хранимая installation identity (state.rs) — случайный id на каждый
+    /// запуск создавал бы новую среду в реестре при каждом старте (§3.2).
+    pub fn detect_with_id(id: ExecutionNodeId) -> ExecutionNode {
         let os = match std::env::consts::OS {
             "macos" => "macos",
             "windows" => "windows",
@@ -25,7 +29,7 @@ impl LocalNode {
             .or_else(|_| std::env::var("USERNAME"))
             .unwrap_or_else(|_| "local".to_string());
         ExecutionNode {
-            id: ExecutionNodeId::new(format!("node-{}", protocol::ids::new_id::<ExecutionNodeId>())),
+            id,
             owner,
             os: os.to_string(),
             client_version: CLIENT_VERSION.to_string(),
@@ -33,13 +37,53 @@ impl LocalNode {
             connection_state: NodeConnectionState::Connected,
             security_status: NodeSecurityStatus::Ok,
             last_seen_at: Some(Utc::now()),
+            name: machine_name(),
         }
     }
+
+    /// Регистрация с случайным id: для тестов и случаев без installation
+    /// identity (боевой путь — detect_with_id со стабильным id).
+    pub fn detect() -> ExecutionNode {
+        Self::detect_with_id(ExecutionNodeId::new(format!(
+            "node-{}",
+            protocol::ids::new_id::<ExecutionNodeId>()
+        )))
+    }
+}
+
+/// machine_name — hostname машины для отображения (best-effort, без новых
+/// зависимостей: переменная окружения → команда hostname → None).
+fn machine_name() -> Option<String> {
+    for var in ["HOSTNAME", "COMPUTERNAME"] {
+        if let Ok(name) = std::env::var(var) {
+            let name = name.trim();
+            if !name.is_empty() {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detect_with_id_keeps_stable_identity() {
+        let node = LocalNode::detect_with_id(ExecutionNodeId::new("node-stable-1"));
+        assert_eq!(node.id.as_str(), "node-stable-1");
+        assert!(matches!(node.os.as_str(), "macos" | "windows" | "linux" | _));
+        // Имя машины — best-effort: значение или None, но паники нет.
+        if let Some(name) = node.name {
+            assert!(!name.trim().is_empty());
+        }
+    }
 
     #[test]
     fn detects_node_with_expected_shape() {

@@ -121,6 +121,12 @@ impl LocalRuntimeService {
         Self::with_node(policy, LocalNode::detect(), ResultInspector::default())
     }
 
+    /// Сервис с заранее определённым узлом: боевой путь передаёт узел со
+    /// стабильным id installation identity (см. node.rs, §3.2).
+    pub fn new_with_node(policy: LocalPolicy, node: ExecutionNode) -> Self {
+        Self::with_node(policy, node, ResultInspector::default())
+    }
+
     pub fn with_node(policy: LocalPolicy, node: ExecutionNode, inspector: ResultInspector) -> Self {
         Self {
             node,

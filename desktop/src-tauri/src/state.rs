@@ -14,7 +14,9 @@ use desktop_core::persistence::SyncPersistence;
 use desktop_core::serverapi::ServerApiClient;
 use desktop_core::state::StateSync;
 use desktop_core::transport::WsTransportFactory;
+use localruntime::node::LocalNode;
 use localruntime::{LocalPolicy, LocalRuntimeService};
+use protocol::ids::ExecutionNodeId;
 
 use crate::commands::cockpit::CockpitStore;
 use crate::notifications::NotificationStore;
@@ -95,14 +97,20 @@ impl AppState {
             forwarder_started: AtomicBool::new(false),
         });
 
-        let runtime = Arc::new(LocalRuntimeService::new(LocalPolicy::desktop_default()));
+        let (node_id, client_id) = load_or_create_identity();
+        // Узел Local Runtime со стабильным id: повторные запуски не создают
+        // новые среды в реестре (§3.2, node.rs).
+        let runtime = Arc::new(LocalRuntimeService::new_with_node(
+            LocalPolicy::desktop_default(),
+            LocalNode::detect_with_id(ExecutionNodeId::new(node_id)),
+        ));
         // Незавершённые операции прошлого запуска помечаются корректно (§10.5).
         runtime.recover_interrupted();
 
         Self {
             settings: RwLock::new(AppSettings::default()),
             settings_loaded: AtomicBool::new(false),
-            client_id: format!("desktop-{}", protocol::ids::new_id::<protocol::ids::EventId>()),
+            client_id,
             core,
             notifications: RwLock::new(NotificationStore::new()),
             cockpit: RwLock::new(CockpitStore::new()),
@@ -118,8 +126,96 @@ fn credentials_path() -> PathBuf {
     home.join(".config/temporality-desktop/credentials.json")
 }
 
+/// Путь файла стабильной идентичности установки: id узла Local Runtime и
+/// client_id. Генерируются один раз — повторные запуски не должны плодить
+/// новые среды в реестре (§3.2) и менять идентичность клиента.
+fn identity_path() -> PathBuf {
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    home.join(".config/temporality-desktop/identity.json")
+}
+
+/// Идентичность установки: (node_id, client_id). Формат файла — JSON с
+/// этими же ключами; чтение и запись без дополнительных зависимостей.
+fn load_or_create_identity() -> (String, String) {
+    load_or_create_identity_at(identity_path())
+}
+
+fn load_or_create_identity_at(path: PathBuf) -> (String, String) {
+    let mut identity = serde_json::Map::new();
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        if let Ok(serde_json::Value::Object(parsed)) = serde_json::from_str::<serde_json::Value>(&raw) {
+            identity = parsed;
+        }
+    }
+    let node_id = identity
+        .get("node_id")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("node-{}", protocol::ids::new_id::<protocol::ids::EventId>()));
+    let client_id = identity
+        .get("client_id")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("desktop-{}", protocol::ids::new_id::<protocol::ids::EventId>()));
+    identity.insert(
+        "node_id".to_owned(),
+        serde_json::Value::String(node_id.clone()),
+    );
+    identity.insert(
+        "client_id".to_owned(),
+        serde_json::Value::String(client_id.clone()),
+    );
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(serialized) = serde_json::to_string_pretty(&serde_json::Value::Object(identity)) {
+        let _ = std::fs::write(&path, serialized);
+    }
+    (node_id, client_id)
+}
+
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_is_stable_across_loads() {
+        let path = std::env::temp_dir().join(format!(
+            "temporality-desktop-identity-test-{}.json",
+            protocol::ids::new_id::<protocol::ids::EventId>()
+        ));
+        let (node_first, client_first) = load_or_create_identity_at(path.clone());
+        let (node_second, client_second) = load_or_create_identity_at(path.clone());
+        assert_eq!(node_first, node_second, "node id стабилен между запусками (§3.2)");
+        assert_eq!(client_first, client_second, "client id стабилен между запусками");
+        assert!(node_first.starts_with("node-"));
+        assert!(client_first.starts_with("desktop-"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn identity_keeps_existing_values() {
+        let path = std::env::temp_dir().join(format!(
+            "temporality-desktop-identity-keep-test-{}.json",
+            protocol::ids::new_id::<protocol::ids::EventId>()
+        ));
+        let _ = std::fs::write(
+            &path,
+            r#"{"node_id":"node-existing","client_id":"desktop-existing"}"#,
+        );
+        let (node, client) = load_or_create_identity_at(path.clone());
+        assert_eq!(node, "node-existing");
+        assert_eq!(client, "desktop-existing");
+        let _ = std::fs::remove_file(&path);
     }
 }

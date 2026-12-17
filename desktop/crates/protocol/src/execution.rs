@@ -155,6 +155,9 @@ pub struct ExecutionNode {
     pub security_status: NodeSecurityStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen_at: Option<DateTime<Utc>>,
+    /// Отображаемое имя машины (hostname) для карточки среды (§3.2); опционально.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

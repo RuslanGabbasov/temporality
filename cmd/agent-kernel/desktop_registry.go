@@ -238,6 +238,14 @@ func workstationTargetID(nodeID string) string { return "ws-" + nodeID }
 // workstationTargetName — имя машины в реестре: идентификатор узла (hostname
 // клиента) и ОС (§3.4 «имя машины, тип ОС»).
 func workstationTargetName(node desktopExecutionNode) string {
+	// Отображаемое имя машины (hostname) — понятнее сырого id узла; при
+	// его отсутствии — прежняя форма id/os.
+	if name := strings.TrimSpace(node.Name); name != "" {
+		if os := strings.TrimSpace(node.OS); os != "" {
+			return name + "/" + os
+		}
+		return name
+	}
 	os := strings.TrimSpace(node.OS)
 	if os == "" {
 		return node.ID

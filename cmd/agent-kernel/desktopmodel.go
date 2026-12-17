@@ -441,7 +441,10 @@ type desktopExecutionNode struct {
 	AvailableTools  []string   `json:"available_tools"`
 	ConnectionState string     `json:"connection_state"`
 	SecurityStatus  string     `json:"security_status"`
-	LastSeenAt      *time.Time `json:"last_seen_at,omitempty"`
+	// Name — отображаемое имя машины (hostname клиента) для карточки
+	// среды (§3.2); опционально, в БД узла не хранится.
+	Name       string     `json:"name,omitempty"`
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
 }
 
 type desktopExecutionSession struct {
