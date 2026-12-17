@@ -81,8 +81,8 @@ func TestObservationEventsRetentionMigration(t *testing.T) {
 // the indexes file must already have a twin for, and the baseline must never
 // rebuild on a later boot.
 func TestJournalMigrationsRegistered(t *testing.T) {
-	if len(journalMigrations) != 6 {
-		t.Fatalf("journalMigrations = %d files, want 6", len(journalMigrations))
+	if len(journalMigrations) != 7 {
+		t.Fatalf("journalMigrations = %d files, want 7", len(journalMigrations))
 	}
 	if journalMigrations[0] != observationEventsSchema {
 		t.Fatal("baseline schema must run first")
@@ -100,7 +100,10 @@ func TestJournalMigrationsRegistered(t *testing.T) {
 		t.Fatal("knowledge-id redact repair must run right after its parent pass: same incident, same trigger discipline")
 	}
 	if journalMigrations[5] != observationEventsDeadIndexes {
-		t.Fatal("dead-index migration must run last: the twin it relies on is built by the indexes file")
+		t.Fatal("dead-index migration must run after redact repair: the twin it relies on is built by the indexes file")
+	}
+	if journalMigrations[6] != observationEventBlobsSchema {
+		t.Fatal("blob-store migration (payload offload, §8.1/§8.3) must run last: it is independent of the trigger chain")
 	}
 	if !strings.Contains(observationEventsSchema, "CREATE TRIGGER observation_events_append_only") {
 		t.Fatal("baseline must create the trigger the retention migration replaces")

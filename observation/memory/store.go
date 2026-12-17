@@ -4,7 +4,6 @@ package memory
 
 import (
 	"context"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -14,8 +13,14 @@ import (
 )
 
 type Store struct {
-	mu                sync.RWMutex
+	mu                  sync.RWMutex
 	observationEvents map[string]observation.Event
+	// payloadBlobs — content-addressed тела крупных payload (§8.1/§8.3):
+	// большие stdout/stderr/diff не лежат в записи события, только ссылка.
+	payloadBlobs map[string]*memoryPayloadBlob
+	// payloadRefs: ref → множество событий, ссылающихся на тело (точный
+	// orphan-GC и purge без сканирования data).
+	payloadRefs map[string]map[string]bool
 	// runActors mirrors workspace_run's exec_context actor stamping for tests
 	// and single-binary deployments: run id → initiating actor ids (actor +
 	// authorized_by). The ActorScope filter joins against it exactly like the
@@ -23,8 +28,26 @@ type Store struct {
 	runActors map[string][]string
 }
 
+// memoryPayloadBlob — тело payload: content хранится в кодировке encoding
+// (identity|gzip); evictedAt != nil — тело вытеснено, факт события цел.
+type memoryPayloadBlob struct {
+	content     []byte
+	encoding    string
+	category    string
+	plainBytes  int64
+	storedBytes int64
+	createdAt   time.Time
+	lastUsedAt  time.Time
+	evictedAt   *time.Time
+}
+
 func New() *Store {
-	return &Store{observationEvents: make(map[string]observation.Event), runActors: make(map[string][]string)}
+	return &Store{
+		observationEvents: make(map[string]observation.Event),
+		payloadBlobs:      make(map[string]*memoryPayloadBlob),
+		payloadRefs:       make(map[string]map[string]bool),
+		runActors:         make(map[string][]string),
+	}
 }
 
 // SetRunActors records one run's initiating actors (the memory-store stand-in
@@ -57,16 +80,47 @@ func (s *Store) AppendObservation(_ context.Context, event observation.Event) (b
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	split, blobs := observation.SplitPayloads(event)
 	key := observationKey(event.Source.ID, event.EventID)
 	if previous, exists := s.observationEvents[key]; exists {
-		event.ReceivedAt = previous.ReceivedAt
-		if reflect.DeepEqual(previous, event) {
+		split.ReceivedAt = previous.ReceivedAt
+		if observation.SameEventFacts(previous, split) {
 			return false, nil
 		}
 		return false, observation.ErrConflict
 	}
-	s.observationEvents[key] = event
+	s.persistPayloadBlobs(split, blobs)
+	s.observationEvents[key] = split
 	return true, nil
+}
+
+// persistPayloadBlobs сохраняет тела и ссылки события (вызывается под
+// блокировкой). Тело с уже вытесненным ref воскрешает содержимое: новый
+// event принёс те же байты — тело снова доступно (и его старым событиям).
+func (s *Store) persistPayloadBlobs(event observation.Event, blobs []observation.Blob) {
+	eventKey := observationKey(event.Source.ID, event.EventID)
+	now := time.Now().UTC()
+	for _, blob := range blobs {
+		record, exists := s.payloadBlobs[blob.Ref]
+		if !exists {
+			record = &memoryPayloadBlob{createdAt: now, category: blob.Category}
+			s.payloadBlobs[blob.Ref] = record
+		}
+		record.content = blob.Content
+		record.encoding = payloadEncodingIdentity
+		// Категория — «кто первый записал»: одно контент-адресное тело,
+		// используемое разными ключами, живёт по одному retention-сроку.
+		record.plainBytes = int64(len(blob.Content))
+		record.storedBytes = int64(len(blob.Content))
+		record.lastUsedAt = now
+		record.evictedAt = nil
+		refs := s.payloadRefs[blob.Ref]
+		if refs == nil {
+			refs = make(map[string]bool)
+			s.payloadRefs[blob.Ref] = refs
+		}
+		refs[eventKey] = true
+	}
 }
 
 // AppendObservationBatch appends a group of events in one call. The memory
@@ -83,13 +137,13 @@ func (s *Store) AppendObservationBatch(ctx context.Context, events []observation
 }
 
 func (s *Store) GetObservation(_ context.Context, sourceID, eventID string) (observation.Event, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	event, ok := s.observationEvents[observationKey(sourceID, eventID)]
 	if !ok {
 		return observation.Event{}, observation.ErrNotFound
 	}
-	return event, nil
+	return s.hydrateEventLocked(event), nil
 }
 
 func (s *Store) ListObservations(ctx context.Context, filter observation.Filter) ([]observation.Event, error) {
@@ -216,6 +270,15 @@ func (s *Store) ListObservationPage(ctx context.Context, filter observation.Filt
 	if len(events) > limit {
 		page.Events = events[:limit]
 		page.NextCursor = observation.EncodeCursor(page.Events[len(page.Events)-1])
+	}
+	// Страница гидратируется телами payload: живые ссылки снова становятся
+	// строками (потребители не видят разницы с inline-хранилищем),
+	// вытесненные — честным маркером payload_evicted. Проекции
+	// (ProjectionEvents) гидратации не требуют и работают с фактами как есть.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range page.Events {
+		page.Events[i] = s.hydrateEventLocked(page.Events[i])
 	}
 	return page, nil
 }

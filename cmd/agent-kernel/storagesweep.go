@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1036,4 +1037,343 @@ func sweepProjectArea(ctx context.Context, root, project, area string, cutoff ti
 		slog.Info("storage sweep area cleaned", "project", project, "area", area, "removed", removed, "freed_bytes", freed)
 	}
 	return removed, freed
+}
+
+// ---------------------------------------------------------------------------
+// Event-data retention (docs/uee-execution-control-fixes.md §8.3)
+// ---------------------------------------------------------------------------
+
+// Свип данных журнала событий: сроки хранения по категориям, компрессия
+// крупных тел, дедупликация и вытеснение payload, удаление производных
+// событий. Инвариант (§8.3): факты событий, от которых зависят обязательный
+// аудит или восстановление состояний, НЕ удаляются — удаляются только крупные
+// тела (вывод/diff) с честной пометкой payload_evicted и производные
+// (LLM-аннотации). Audit Log (access_audit_log) лежит в отдельном хранилище и
+// свипом не затрагивается вовсе. Категории и сроки настраиваются
+// env-переменными; у каждой — консервативный дефолт.
+
+type StorageRetentionPolicy struct {
+	// EventsDays — срок хранения незащищённых фактов целиком; 0 = хранить
+	// бессрочно (дефолт: §8.3 требует сохранять факты и восстановимость).
+	EventsDays int `json:"events_days"`
+	// OutputDays — срок хранения тел терминального вывода (stdout/stderr).
+	OutputDays int `json:"output_days"`
+	// DiffDays — срок хранения тел diff (контент-адресные, дедуплицированные).
+	DiffDays int `json:"diff_days"`
+	// ArtifactDays — срок хранения тел содержимого артефактов в событиях;
+	// жизненным циклом самих артефактов управляет artifact lifecycle.
+	ArtifactDays int `json:"artifact_days"`
+	// AnnotationsDays — срок хранения производных событий (LLM-аннотации).
+	AnnotationsDays int `json:"annotations_days"`
+	// CompressDays — возраст тел для gzip-компрессии.
+	CompressDays int `json:"compress_days"`
+	// OutboxDays — срок хранения доставленных строк durable outbox.
+	OutboxDays int `json:"outbox_days"`
+	// PayloadQuotaBytes — квота blob-хранилища; 0 = без квоты.
+	PayloadQuotaBytes int64 `json:"payload_quota_bytes"`
+	// DerivedPrefixes — префиксы производных событий (удаляемых целиком).
+	DerivedPrefixes []string `json:"derived_prefixes"`
+	// BatchSize — порция построчного удаления.
+	BatchSize int `json:"batch_size"`
+}
+
+// Дефолты категорий (часы не нужны — политика в днях).
+const (
+	defaultRetentionEventsDays      = 0   // факты бессрочно, пока оператор не решит иначе
+	defaultRetentionOutputDays      = 30  // тела вывода — месяц
+	defaultRetentionDiffDays        = 180 // diff хранится дольше: он нужен для ревью
+	defaultRetentionArtifactDays    = 90
+	defaultRetentionAnnotationsDays = 90  // производные пересчитываемы
+	defaultRetentionCompressDays    = 7   // текстовые хвосты старше недели — gzip
+	defaultRetentionOutboxDays      = 7
+	defaultRetentionBatchSize       = 5000
+)
+
+// defaultDerivedEventPrefixes — типы производных событий (LLM-аннотации,
+// §7 ТЗ «механизм B»); фактом исполнения не являются и пересчитываемы.
+var defaultDerivedEventPrefixes = []string{"annotation."}
+
+// DefaultStorageRetentionPolicy — дефолты категорий (env не читаются).
+func DefaultStorageRetentionPolicy() StorageRetentionPolicy {
+	return StorageRetentionPolicy{
+		EventsDays:        defaultRetentionEventsDays,
+		OutputDays:        defaultRetentionOutputDays,
+		DiffDays:          defaultRetentionDiffDays,
+		ArtifactDays:      defaultRetentionArtifactDays,
+		AnnotationsDays:   defaultRetentionAnnotationsDays,
+		CompressDays:      defaultRetentionCompressDays,
+		OutboxDays:        defaultRetentionOutboxDays,
+		PayloadQuotaBytes: 0,
+		DerivedPrefixes:   append([]string(nil), defaultDerivedEventPrefixes...),
+		BatchSize:         defaultRetentionBatchSize,
+	}
+}
+
+// LoadStorageRetentionPolicy читает политику из env; неверное значение
+// падает обратно в дефолт (не в ноль: пустая строка — «использовать
+// дефолты», а не «удалить всё»).
+func LoadStorageRetentionPolicy() StorageRetentionPolicy {
+	policy := DefaultStorageRetentionPolicy()
+	policy.EventsDays = retentionEnvDays("TEMPORALITY_RETENTION_EVENTS_DAYS", policy.EventsDays)
+	policy.OutputDays = retentionEnvDays("TEMPORALITY_RETENTION_OUTPUT_DAYS", policy.OutputDays)
+	policy.DiffDays = retentionEnvDays("TEMPORALITY_RETENTION_DIFF_DAYS", policy.DiffDays)
+	policy.ArtifactDays = retentionEnvDays("TEMPORALITY_RETENTION_ARTIFACT_DAYS", policy.ArtifactDays)
+	policy.AnnotationsDays = retentionEnvDays("TEMPORALITY_RETENTION_ANNOTATIONS_DAYS", policy.AnnotationsDays)
+	policy.CompressDays = retentionEnvDays("TEMPORALITY_RETENTION_COMPRESS_DAYS", policy.CompressDays)
+	policy.OutboxDays = retentionEnvDays("TEMPORALITY_RETENTION_OUTBOX_DAYS", policy.OutboxDays)
+	if raw := strings.TrimSpace(os.Getenv("TEMPORALITY_RETENTION_PAYLOAD_QUOTA_BYTES")); raw != "" {
+		if value, err := strconv.ParseInt(raw, 10, 64); err == nil && value >= 0 {
+			policy.PayloadQuotaBytes = value
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("TEMPORALITY_RETENTION_DERIVED_PREFIXES")); raw != "" {
+		prefixes := make([]string, 0, 4)
+		for _, part := range strings.Split(raw, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				prefixes = append(prefixes, part)
+			}
+		}
+		if len(prefixes) > 0 {
+			policy.DerivedPrefixes = prefixes
+		}
+	}
+	policy.BatchSize = retentionEnvInt("TEMPORALITY_RETENTION_BATCH_SIZE", defaultRetentionBatchSize, 1, storageSweepMaxScanned)
+	return policy
+}
+
+// retentionEnvDays читает срок в днях (0 = «выкл/бессрочно» легален;
+// отрицательные и выходящие за век значения падают в дефолт).
+func retentionEnvDays(name string, fallback int) int {
+	return retentionEnvInt(name, fallback, 0, storagePolicyMaxHours/24)
+}
+
+func retentionEnvInt(name string, fallback, min, max int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < min || value > max {
+		return fallback
+	}
+	return value
+}
+
+// retentionDaysCutoff — момент времени, старше которого данные категории
+// подлежат действию; false — категория выключена (срок 0).
+func retentionDaysCutoff(days int) (time.Time, bool) {
+	if days <= 0 {
+		return time.Time{}, false
+	}
+	return time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour), true
+}
+
+// storageRetentionJournal — поверхность хранилища событий для retention
+// (observation.PayloadStore + observation.EventRetentionStore); *postgres.Store
+// и *memory.Store её реализуют.
+type storageRetentionJournal interface {
+	observation.PayloadStore
+	observation.EventRetentionStore
+}
+
+// storageRetentionOutbox — поверхность durable outbox (kernel/outbox.Store).
+type storageRetentionOutbox interface {
+	SweepDelivered(ctx context.Context, olderThan time.Duration, batchSize int) (int64, error)
+}
+
+// StorageRetentionResult — итог одного прохода свипа (для события и лога).
+type StorageRetentionResult struct {
+	CompressedPayloads int64 `json:"compressed_payloads"`
+	EvictedOutput      int64 `json:"evicted_output"`
+	EvictedDiff        int64 `json:"evicted_diff"`
+	EvictedArtifact    int64 `json:"evicted_artifact"`
+	EvictedOrphans     int64 `json:"evicted_orphans"`
+	QuotaEvicted       int64 `json:"quota_evicted"`
+	DeletedDerived     int64 `json:"deleted_derived"`
+	DeletedFacts       int64 `json:"deleted_facts"`
+	OutboxDeleted      int64 `json:"outbox_deleted"`
+	PayloadBytesBefore int64 `json:"payload_bytes_before"`
+	PayloadBytesAfter  int64 `json:"payload_bytes_after"`
+	QuotaExceeded      bool  `json:"quota_exceeded"`
+}
+
+// RunStorageRetentionCycle — один проход политики хранения в документальном
+// порядке: компрессия → вытеснение тел по категориям → квота → orphan-GC →
+// удаление производных → удаление просроченных фактов → outbox → итоговое
+// событие. Факты событий при вытеснении тел не трогаются (§8.3). Пустой
+// events (журнал) — работать нельзя: «ничего не удаляется молча».
+func RunStorageRetentionCycle(ctx context.Context, policy StorageRetentionPolicy, journal storageRetentionJournal, outbox storageRetentionOutbox, events sandboxProfileOutbox) (StorageRetentionResult, error) {
+	var result StorageRetentionResult
+	if journal == nil || events == nil {
+		return result, errors.New("retention sweep requires the event store and the journal outbox")
+	}
+	started := time.Now()
+	result.PayloadBytesBefore, _ = journal.PayloadStoreBytes(ctx)
+	// 1. Компрессия старых тел (gzip текстовых хвостов вывода).
+	if cutoff, ok := retentionDaysCutoff(policy.CompressDays); ok {
+		compressed, err := journal.CompressPayloadBlobs(ctx, cutoff)
+		result.CompressedPayloads = compressed
+		if err != nil {
+			slog.Warn("retention sweep compress", "error", err)
+		}
+	}
+	// 2. Вытеснение тел по категориям: событие остаётся, ссылка становится
+	// payload_evicted (категории §8.3: Terminal Output, Diff, Артефакты).
+	evict := func(category string, days int) int64 {
+		cutoff, ok := retentionDaysCutoff(days)
+		if !ok {
+			return 0
+		}
+		n, err := journal.EvictPayloadBlobs(ctx, category, cutoff)
+		if err != nil {
+			slog.Warn("retention sweep evict", "category", category, "error", err)
+		}
+		return n
+	}
+	result.EvictedOutput = evict(observation.PayloadCategoryTerminalOutput, policy.OutputDays)
+	result.EvictedDiff = evict(observation.PayloadCategoryDiff, policy.DiffDays)
+	result.EvictedArtifact = evict(observation.PayloadCategoryArtifact, policy.ArtifactDays)
+	// 3. Квота blob-хранилища: старейшие тела уходят первыми.
+	if policy.PayloadQuotaBytes > 0 {
+		used, err := journal.PayloadStoreBytes(ctx)
+		if err == nil && used > policy.PayloadQuotaBytes {
+			result.QuotaExceeded = true
+			n, err := journal.EvictOldestPayloadBlobs(ctx, policy.PayloadQuotaBytes)
+			result.QuotaEvicted = n
+			if err != nil {
+				slog.Warn("retention sweep quota", "error", err)
+			}
+			emitStorageQuotaExceededEvent(ctx, events, observation.Context{Actor: retentionSystemActor}, map[string]any{
+				"scope":       "event_payloads",
+				"quota_bytes":  policy.PayloadQuotaBytes,
+				"used_bytes":  used,
+				"evicted":     n,
+				"trigger":     "background",
+			})
+		}
+	}
+	// 4. Orphan-GC: тела, на которые больше не ссылается ни одно событие.
+	if n, err := journal.GCPayloadBlobs(ctx); err != nil {
+		slog.Warn("retention sweep gc", "error", err)
+	} else {
+		result.EvictedOrphans = n
+	}
+	// 5. Производные события (LLM-аннотации) — удаляемы целиком.
+	if cutoff, ok := retentionDaysCutoff(policy.AnnotationsDays); ok {
+		n, err := journal.DeleteDerivedEvents(ctx, policy.DerivedPrefixes, cutoff, policy.BatchSize)
+		result.DeletedDerived = n
+		if err != nil {
+			slog.Warn("retention sweep derived", "error", err)
+		}
+	}
+	// 6. Просроченные незащищённые факты (только при явно заданном сроке;
+	// защищённые типы — никогда).
+	if cutoff, ok := retentionDaysCutoff(policy.EventsDays); ok {
+		n, err := journal.DeleteExpiredFacts(ctx, cutoff, policy.BatchSize)
+		result.DeletedFacts = n
+		if err != nil {
+			slog.Warn("retention sweep facts", "error", err)
+		}
+	}
+	// 7. Durable outbox: доставленные строки старше срока.
+	if outbox != nil {
+		if cutoff, ok := retentionDaysCutoff(policy.OutboxDays); ok {
+			n, err := outbox.SweepDelivered(ctx, time.Since(cutoff), policy.BatchSize)
+			result.OutboxDeleted = n
+			if err != nil {
+				slog.Warn("retention sweep outbox", "error", err)
+			}
+		}
+	}
+	result.PayloadBytesAfter, _ = journal.PayloadStoreBytes(ctx)
+	emitStorageSweptEvent(ctx, events, observation.Context{Actor: retentionSystemActor}, map[string]any{
+		"trigger":               "retention",
+		"compressed_payloads":   result.CompressedPayloads,
+		"evicted_output":        result.EvictedOutput,
+		"evicted_diff":          result.EvictedDiff,
+		"evicted_artifact":      result.EvictedArtifact,
+		"evicted_orphans":       result.EvictedOrphans,
+		"quota_evicted":         result.QuotaEvicted,
+		"deleted_derived":       result.DeletedDerived,
+		"deleted_facts":         result.DeletedFacts,
+		"outbox_deleted":        result.OutboxDeleted,
+		"payload_bytes_before":  result.PayloadBytesBefore,
+		"payload_bytes_after":   result.PayloadBytesAfter,
+		"quota_exceeded":        result.QuotaExceeded,
+		"duration_ms":           time.Since(started).Milliseconds(),
+	})
+	slog.Info("retention sweep cycle done",
+		"compressed", result.CompressedPayloads, "evicted", result.EvictedOutput+result.EvictedDiff+result.EvictedArtifact+result.EvictedOrphans,
+		"quota_evicted", result.QuotaEvicted, "deleted_derived", result.DeletedDerived, "deleted_facts", result.DeletedFacts,
+		"outbox_deleted", result.OutboxDeleted, "payload_bytes", fmt.Sprintf("%d→%d", result.PayloadBytesBefore, result.PayloadBytesAfter))
+	return result, nil
+}
+
+// retentionSystemActor — субъект фонового свипа в событиях журнала.
+var retentionSystemActor = observation.Actor{ID: "workspace", Type: "system"}
+
+// StartStorageRetentionSweep запускает фоновый цикл retention (каждый час,
+// как и sandbox-свип). Старт — явный: вызывается из main.go при подключении
+// (вместе с events и журналом); общий выключатель — KERNEL_STORAGE_SWEEPER=off.
+// Первый проход ждёт полный тик: сразу после загрузки удалять нечего
+// критичного, а торопиться с удалением незачем.
+func StartStorageRetentionSweep(ctx context.Context, log *slog.Logger, journal storageRetentionJournal, outbox storageRetentionOutbox, events sandboxProfileOutbox) {
+	if journal == nil || events == nil || !storageSweeperEnabled() {
+		return
+	}
+	// Схема retention outbox применяется идемпотентно на старте (kernel/outbox:
+	// EnsureRetentionSchema) — существующая цепочка миграций main.go не меняется.
+	if schemaOut, ok := outbox.(interface{ EnsureRetentionSchema(context.Context) error }); ok {
+		if err := schemaOut.EnsureRetentionSchema(ctx); err != nil {
+			log.Warn("retention sweep: outbox schema", "error", err)
+		}
+	}
+	policy := LoadStorageRetentionPolicy()
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if _, err := RunStorageRetentionCycle(ctx, policy, journal, outbox, events); err != nil {
+					log.Warn("retention sweep cycle failed", "error", err)
+				}
+			}
+		}
+	}()
+}
+
+// PurgeProjectRetention — явное удаление данных проекта (удаление проекта
+// или тенанта, §8.3): события проекта и осиротевшие тела; при keepAuditFacts
+// защищённые факты остаются до истечения их compliance-срока (обязательный
+// аудит переживает проект). Действие аудируется и журналируется — в отличие
+// от фонового свипа это разрушительная операция оператора.
+func PurgeProjectRetention(ctx context.Context, journal storageRetentionJournal, ws storageSweepStore, events sandboxProfileOutbox, project, actor string, keepAuditFacts bool) (int64, int64, error) {
+	if journal == nil || events == nil {
+		return 0, 0, errors.New("project purge requires the event store and the journal outbox")
+	}
+	deletedEvents, deletedBlobs, err := journal.PurgeProjectData(ctx, project, keepAuditFacts)
+	if err != nil {
+		return deletedEvents, deletedBlobs, err
+	}
+	emitStorageEvictedEvent(ctx, events, observation.Context{Project: project, Actor: retentionSystemActor}, map[string]any{
+		"project":           project,
+		"area":              "event_data",
+		"policy":            "project_purge",
+		"trigger":           "manual",
+		"keep_audit_facts":  keepAuditFacts,
+		"deleted_events":    deletedEvents,
+		"evicted_blobs":     deletedBlobs,
+	})
+	if ws != nil {
+		_ = ws.RecordAccessAudit(ctx, actor, "storage.project_purged", "project", project, map[string]any{
+			"keep_audit_facts": keepAuditFacts,
+			"deleted_events":   deletedEvents,
+			"evicted_blobs":    deletedBlobs,
+		})
+	}
+	slog.Info("project event data purged", "project", project, "actor", actor, "deleted_events", deletedEvents, "evicted_blobs", deletedBlobs, "keep_audit_facts", keepAuditFacts)
+	return deletedEvents, deletedBlobs, nil
 }

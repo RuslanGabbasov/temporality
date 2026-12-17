@@ -56,7 +56,8 @@ var observationEventsDeadIndexes string
 // knowledge-embedding column conversion runs after them in Go
 // (migrateKnowledgeEmbeddingBytea): its data pass needs the same
 // little-endian float32 codec the runtime uses, so there is one encoding in
-// the codebase rather than a SQL re-implementation.
+// the codebase rather than a SQL re-implementation. The blob-store file
+// (payload offload, §8.1/§8.3) is independent of the trigger and runs last.
 var journalMigrations = []string{
 	observationEventsSchema,
 	observationEventsIndexes,
@@ -64,6 +65,7 @@ var journalMigrations = []string{
 	observationEventsRedactRepair,
 	observationEventsRedactRepairKnowledge,
 	observationEventsDeadIndexes,
+	observationEventBlobsSchema,
 }
 
 type Store struct{ pool *pgxpool.Pool }
@@ -230,28 +232,32 @@ func (s *Store) AppendObservation(ctx context.Context, event observation.Event) 
 	if err := event.Validate(); err != nil {
 		return false, err
 	}
-	data, evidence, receivedAt, err := encodeObservationEvent(event)
+	prepared, blobs := prepareObservationEvent(event)
+	data, evidence, receivedAt, err := encodeObservationEvent(prepared)
 	if err != nil {
 		return false, err
 	}
+	if err := s.persistPayloadBlobs(ctx, prepared, blobs); err != nil {
+		return false, err
+	}
 	result, err := s.pool.Exec(ctx, appendObservationSQL,
-		event.Source.ID, event.EventID, event.Schema, event.OccurredAt, receivedAt,
-		event.Source.Integration, event.Source.Version, event.Context.Project, event.Context.Run,
-		event.Context.Task, event.Context.Actor.ID, event.Context.Actor.Type,
-		event.Context.ParentEventID, event.Type, data, evidence)
+		prepared.Source.ID, prepared.EventID, prepared.Schema, prepared.OccurredAt, receivedAt,
+		prepared.Source.Integration, prepared.Source.Version, prepared.Context.Project, prepared.Context.Run,
+		prepared.Context.Task, prepared.Context.Actor.ID, prepared.Context.Actor.Type,
+		prepared.Context.ParentEventID, prepared.Type, data, evidence)
 	if err != nil {
 		return false, err
 	}
 	if result.RowsAffected() == 1 {
-		s.notifyEventsChanged(ctx, event.Context.Project)
+		s.notifyEventsChanged(ctx, prepared.Context.Project)
 		return true, nil
 	}
-	previous, err := s.GetObservation(ctx, event.Source.ID, event.EventID)
+	previous, err := s.getObservationRaw(ctx, prepared.Source.ID, prepared.EventID)
 	if err != nil {
 		return false, err
 	}
-	event.ReceivedAt = previous.ReceivedAt
-	if sameObservation(previous, event) {
+	prepared.ReceivedAt = previous.ReceivedAt
+	if observation.SameEventFacts(previous, prepared) {
 		return false, nil
 	}
 	return false, observation.ErrConflict
@@ -286,8 +292,12 @@ func (s *Store) AppendObservationBatch(ctx context.Context, events []observation
 		if err := event.Validate(); err != nil {
 			return err
 		}
-		data, evidence, receivedAt, err := encodeObservationEvent(event)
+		prepared, blobs := prepareObservationEvent(event)
+		data, evidence, receivedAt, err := encodeObservationEvent(prepared)
 		if err != nil {
+			return err
+		}
+		if err := s.persistPayloadBlobs(ctx, prepared, blobs); err != nil {
 			return err
 		}
 		batch.Queue(appendObservationSQL,
@@ -320,14 +330,23 @@ func (s *Store) AppendObservationBatch(ctx context.Context, events []observation
 	return firstErr
 }
 
-func sameObservation(a, b observation.Event) bool {
-	a.ReceivedAt = b.ReceivedAt
-	left, errLeft := json.Marshal(a)
-	right, errRight := json.Marshal(b)
-	return errLeft == nil && errRight == nil && bytes.Equal(left, right)
+func (s *Store) GetObservation(ctx context.Context, sourceID, eventID string) (observation.Event, error) {
+	event, err := s.getObservationRaw(ctx, sourceID, eventID)
+	if err != nil {
+		return observation.Event{}, err
+	}
+	// Чтение гидратирует тела payload прозрачно: живая ссылка снова становится
+	// строкой, вытесненная — маркером payload_evicted.
+	hydrated := []observation.Event{event}
+	if err := s.hydrateObservationEvents(ctx, hydrated); err != nil {
+		return observation.Event{}, err
+	}
+	return hydrated[0], nil
 }
 
-func (s *Store) GetObservation(ctx context.Context, sourceID, eventID string) (observation.Event, error) {
+// getObservationRaw читает событие как оно лежит (ссылки payload без
+// гидратации) — для идемпотентной проверки повторной доставки.
+func (s *Store) getObservationRaw(ctx context.Context, sourceID, eventID string) (observation.Event, error) {
 	event, err := scanObservation(s.pool.QueryRow(ctx, `SELECT source_id,event_id,schema,occurred_at,received_at,integration,source_version,project_id,run_id,task_id,actor_id,actor_type,parent_event_id,type,data,evidence
 		FROM observation_events WHERE source_id=$1 AND event_id=$2`, sourceID, eventID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -384,6 +403,10 @@ func (s *Store) ListObservationPage(ctx context.Context, filter observation.Filt
 		events = append(events, event)
 	}
 	if err = rows.Err(); err != nil {
+		return observation.Page{}, err
+	}
+	// Гидратация тел payload страницы: одна выборка blob'ов на страницу.
+	if err := s.hydrateObservationEvents(ctx, events); err != nil {
 		return observation.Page{}, err
 	}
 	page := observation.Page{Events: events}

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/temporality-project/temporality/controlplane"
 	"github.com/temporality-project/temporality/observation"
+	"github.com/temporality-project/temporality/observation/memory"
 	"github.com/temporality-project/temporality/workspace"
 )
 
@@ -735,4 +736,208 @@ func TestStorageSweepNilJournalDeletesNothing(t *testing.T) {
 	journal := &storageEvictionJournal{events: nil, trigger: "manual"}
 	journal.record(context.Background(), storageEviction{project: "alpha"}, "cache/alpha/x", 1)
 	require.Equal(t, 0, journal.logged)
+}
+
+// ---------------------------------------------------------------------------
+// Event-data retention (docs/uee-execution-control-fixes.md §8.3)
+// ---------------------------------------------------------------------------
+
+// retentionEventSink — журнал (sandboxProfileOutbox), собирающий события
+// свипа для проверок: «ничего не удаляется молча».
+type retentionEventSink struct {
+	mu     sync.Mutex
+	events []observation.Event
+}
+
+func (s *retentionEventSink) Enqueue(_ context.Context, event observation.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, event)
+	return nil
+}
+
+func (s *retentionEventSink) find(eventType string) *observation.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.events {
+		if s.events[i].Type == eventType {
+			return &s.events[i]
+		}
+	}
+	return nil
+}
+
+// fakeRetentionOutbox — поверхность durable outbox: фиксирует вызов свипа и
+// его срок.
+type fakeRetentionOutbox struct {
+	calls   []time.Duration
+	deleted int64
+}
+
+func (f *fakeRetentionOutbox) SweepDelivered(_ context.Context, olderThan time.Duration, _ int) (int64, error) {
+	f.calls = append(f.calls, olderThan)
+	return f.deleted, nil
+}
+
+// Дефолты политики: факты бессрочно (0), тела вывода 30 дней, diff 180,
+// артефакты 90, аннотации 90, компрессия 7, outbox 7; квота выключена.
+func TestStorageRetentionPolicyDefaults(t *testing.T) {
+	policy := DefaultStorageRetentionPolicy()
+	require.Equal(t, 0, policy.EventsDays, "факты по умолчанию бессрочны (§8.3: сохранение фактов)")
+	require.Equal(t, 30, policy.OutputDays)
+	require.Equal(t, 180, policy.DiffDays)
+	require.Equal(t, 90, policy.ArtifactDays)
+	require.Equal(t, 90, policy.AnnotationsDays)
+	require.Equal(t, 7, policy.CompressDays)
+	require.Equal(t, 7, policy.OutboxDays)
+	require.Zero(t, policy.PayloadQuotaBytes)
+	require.Equal(t, []string{"annotation."}, policy.DerivedPrefixes)
+
+	_, ok := retentionDaysCutoff(policy.EventsDays)
+	require.False(t, ok, "0 = категория выключена")
+	_, ok = retentionDaysCutoff(1)
+	require.True(t, ok)
+}
+
+// Сроки категорий настраиваются env-переменными; мусор падает в дефолт.
+func TestLoadStorageRetentionPolicyEnv(t *testing.T) {
+	t.Setenv("TEMPORALITY_RETENTION_EVENTS_DAYS", "45")
+	t.Setenv("TEMPORALITY_RETENTION_OUTPUT_DAYS", "5")
+	t.Setenv("TEMPORALITY_RETENTION_DIFF_DAYS", "-3")
+	t.Setenv("TEMPORALITY_RETENTION_PAYLOAD_QUOTA_BYTES", "1048576")
+	t.Setenv("TEMPORALITY_RETENTION_DERIVED_PREFIXES", "annotation., semantic.")
+	policy := LoadStorageRetentionPolicy()
+	require.Equal(t, 45, policy.EventsDays)
+	require.Equal(t, 5, policy.OutputDays)
+	require.Equal(t, DefaultStorageRetentionPolicy().DiffDays, policy.DiffDays, "отрицательный срок падает в дефолт")
+	require.Equal(t, int64(1048576), policy.PayloadQuotaBytes)
+	require.Equal(t, []string{"annotation.", "semantic."}, policy.DerivedPrefixes)
+
+	t.Setenv("TEMPORALITY_RETENTION_OUTPUT_DAYS", "not-a-number")
+	t.Setenv("TEMPORALITY_RETENTION_PAYLOAD_QUOTA_BYTES", "not-a-number")
+	policy = LoadStorageRetentionPolicy()
+	require.Equal(t, DefaultStorageRetentionPolicy().OutputDays, policy.OutputDays)
+	require.Zero(t, policy.PayloadQuotaBytes)
+}
+
+// Проход политики хранения: компрессия/возраст тел, квота, удаление
+// производных и просроченных фактов, outbox — и главный инвариант §8.3:
+// факты событий, от которых зависят аудит и восстановление, остаются,
+// удаляются только крупные тела с пометкой payload_evicted.
+func TestRunStorageRetentionCycle(t *testing.T) {
+	ctx := context.Background()
+	journal := memory.New()
+	events := &retentionEventSink{}
+	outbox := &fakeRetentionOutbox{deleted: 3}
+	old := time.Now().UTC().Add(-100 * 24 * time.Hour)
+	recent := time.Now().UTC().Add(-time.Hour)
+
+	appendEvent := func(event observation.Event) {
+		t.Helper()
+		_, err := journal.AppendObservation(ctx, event)
+		require.NoError(t, err)
+	}
+	// Аудит-критичный факт с крупным телом вывода.
+	appendEvent(observation.Event{Schema: observation.Schema, EventID: "run-old", OccurredAt: old,
+		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Context: observation.Context{Project: "alpha"}, Type: "run.started",
+		Data: map[string]any{"output": strings.Repeat("x", observation.PayloadInlineLimit)}})
+	// Просроченные производная и незащищённый факт.
+	appendEvent(observation.Event{Schema: observation.Schema, EventID: "ann-old", OccurredAt: old,
+		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Context: observation.Context{Project: "alpha"}, Type: "annotation.summary",
+		Data: map[string]any{"text": "derived"}})
+	appendEvent(observation.Event{Schema: observation.Schema, EventID: "custom-old", OccurredAt: old,
+		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Context: observation.Context{Project: "alpha"}, Type: "custom.widget", Data: map[string]any{"k": "v"}})
+	// Свежие производная и факт — в сроке.
+	appendEvent(observation.Event{Schema: observation.Schema, EventID: "ann-new", OccurredAt: recent,
+		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Context: observation.Context{Project: "alpha"}, Type: "annotation.summary",
+		Data: map[string]any{"text": "derived"}})
+	appendEvent(observation.Event{Schema: observation.Schema, EventID: "custom-new", OccurredAt: recent,
+		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Context: observation.Context{Project: "alpha"}, Type: "custom.widget", Data: map[string]any{"k": "v"}})
+
+	policy := DefaultStorageRetentionPolicy()
+	policy.EventsDays = 30
+	policy.AnnotationsDays = 30
+	policy.OutputDays = 0 // возраст тел выключен — квота ниже покажет вытеснение
+	policy.DiffDays = 0
+	policy.ArtifactDays = 0
+	policy.CompressDays = 0
+	policy.PayloadQuotaBytes = 1 // любое тело дороже квоты → вытеснение старейшего
+
+	result, err := RunStorageRetentionCycle(ctx, policy, journal, outbox, events)
+	require.NoError(t, err)
+
+	// Факты аудита/восстановления не удалены даже просроченными.
+	_, err = journal.GetObservation(ctx, "test", "run-old")
+	require.NoError(t, err, "run.started — обязательный факт, не удалён")
+	_, err = journal.GetObservation(ctx, "test", "custom-new")
+	require.NoError(t, err, "свежий факт в сроке")
+	// Просроченные производные и незащищённые факты удалены.
+	_, err = journal.GetObservation(ctx, "test", "ann-old")
+	require.ErrorIs(t, err, observation.ErrNotFound, "просроченная аннотация удалена")
+	_, err = journal.GetObservation(ctx, "test", "custom-old")
+	require.ErrorIs(t, err, observation.ErrNotFound, "просроченный незащищённый факт удалён")
+	_, err = journal.GetObservation(ctx, "test", "ann-new")
+	require.NoError(t, err)
+
+	// Крупное тело вытеснено квотой, событие-факт цел и несёт payload_evicted.
+	got, err := journal.GetObservation(ctx, "test", "run-old")
+	require.NoError(t, err)
+	marker, ok := observation.ParsePayloadRef(got.Data["output"])
+	require.True(t, ok)
+	require.True(t, marker.Evicted, "тело вытеснено — честный маркер payload_evicted")
+	require.Equal(t, "run.started", got.Type, "факт события сохранён")
+	require.True(t, result.QuotaExceeded)
+	require.Equal(t, int64(1), result.QuotaEvicted)
+	require.Equal(t, int64(1), result.DeletedDerived)
+	require.Equal(t, int64(1), result.DeletedFacts)
+	require.Equal(t, int64(3), result.OutboxDeleted)
+	require.Len(t, outbox.calls, 1)
+	require.WithinDuration(t, time.Now().Add(-7*24*time.Hour), time.Now().Add(-outbox.calls[0]), 5*time.Second,
+		"outbox-свип вызван со сроком OutboxDays")
+
+	// Свип ничего не удаляет молча: итоговое событие в журнале.
+	summary := events.find("storage.swept")
+	require.NotNil(t, summary, "итоговое событие обязательно")
+	require.Equal(t, "retention", summary.Data["trigger"])
+	quota := events.find("storage.quota_exceeded")
+	require.NotNil(t, quota, "квота озвучена событием")
+}
+
+// Удаление проекта (§8.3): аудируется и журналируется, аудит-критичные
+// факты остаются до compliance-срока.
+func TestPurgeProjectRetentionKeepsAuditFacts(t *testing.T) {
+	ctx := context.Background()
+	journal := memory.New()
+	events := &retentionEventSink{}
+	ws := newFakeStorageSweepStore()
+	base := observation.Event{Schema: observation.Schema, OccurredAt: time.Now().UTC(),
+		Source: observation.Source{ID: "test", Integration: "test", Version: "1"},
+		Context: observation.Context{Project: "alpha"}}
+	keep := base
+	keep.EventID, keep.Type = "run-1", "run.completed"
+	drop := base
+	drop.EventID, drop.Type = "ann-1", "annotation.summary"
+	for _, event := range []observation.Event{keep, drop} {
+		_, err := journal.AppendObservation(ctx, event)
+		require.NoError(t, err)
+	}
+
+	deletedEvents, _, err := PurgeProjectRetention(ctx, journal, ws, events, "alpha", "operator-1", true)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), deletedEvents)
+
+	_, err = journal.GetObservation(ctx, "test", "run-1")
+	require.NoError(t, err, "аудит-критичный факт переживает удаление проекта")
+	_, err = journal.GetObservation(ctx, "test", "ann-1")
+	require.ErrorIs(t, err, observation.ErrNotFound)
+
+	require.NotNil(t, events.find("storage.evicted"), "purge журналируется событием")
+	require.NotEmpty(t, ws.audits, "purge аудируется")
+	require.Equal(t, "storage.project_purged", ws.audits[0].action)
+	require.Equal(t, "operator-1", ws.audits[0].actor)
 }
