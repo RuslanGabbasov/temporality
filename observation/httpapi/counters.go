@@ -36,6 +36,34 @@ type endpointCounters struct {
 	// clients polling removed endpoints). Capped: a scanner must not grow
 	// this map forever.
 	unmatchedPaths map[string]int64
+	// subsystem: счётчики подсистемы Event Ledger (§16 метрики):
+	// events received/dropped/duplicates, latency обработки/снапшота,
+	// reconnect count (возобновление потока событий с курсора).
+	subsystem subsystemCounters
+	// projections — источник счётчиков инкрементальных проекций (§8.2),
+	// подключается сервером после сборки кэша.
+	projections func() any
+}
+
+// subsystemCounters — метрики подсистемы (§16 предыдущего ТЗ Observability):
+// минимально честный набор без переписывания учёта маршрутов выше.
+type subsystemCounters struct {
+	// EventsAccepted / EventsDropped / EventsDuplicates — получено,
+	// отвергнуто («dropped») и повторно доставлено («duplicates») событий.
+	EventsAccepted   int64 `json:"events_received"`
+	EventsDropped    int64 `json:"events_dropped"`
+	EventsDuplicates int64 `json:"events_duplicates"`
+	// IngestNS/IngestMaxNS — latency обработки (приём пакета событий).
+	IngestCount   int64 `json:"ingest_requests"`
+	IngestTotalNS int64 `json:"ingest_total_ns"`
+	IngestMaxNS   int64 `json:"ingest_max_ns"`
+	// SnapshotNS — latency снапшота (агрегат Activity Snapshot).
+	SnapshotCount   int64 `json:"snapshot_requests"`
+	SnapshotTotalNS int64 `json:"snapshot_total_ns"`
+	SnapshotMaxNS   int64 `json:"snapshot_max_ns"`
+	// StreamResumes — reconnect count: чтения потока событий с курсора
+	// (клиент вернулся после разрыва и продолжает без потерь).
+	StreamResumes int64 `json:"stream_resumes"`
 }
 
 // maxTrackedUnmatched bounds the path map; past it new paths land nowhere
@@ -44,6 +72,57 @@ const maxTrackedUnmatched = 1024
 
 func newEndpointCounters() *endpointCounters {
 	return &endpointCounters{started: time.Now(), byRoute: map[string]*routeCounter{}, unmatchedPaths: map[string]int64{}}
+}
+
+// setProjectionStats подключает источник счётчиков инкрементальных проекций.
+func (c *endpointCounters) setProjectionStats(provider func() any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.projections = provider
+}
+
+// recordEventIngest учитывает судьбу одного события приёма (§16).
+func (c *endpointCounters) recordEventIngest(accepted, duplicate, rejected bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if accepted {
+		c.subsystem.EventsAccepted++
+	}
+	if duplicate {
+		c.subsystem.EventsDuplicates++
+	}
+	if rejected {
+		c.subsystem.EventsDropped++
+	}
+}
+
+// recordIngestLatency — latency обработки пакета событий.
+func (c *endpointCounters) recordIngestLatency(elapsed time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.subsystem.IngestCount++
+	c.subsystem.IngestTotalNS += int64(elapsed)
+	if int64(elapsed) > c.subsystem.IngestMaxNS {
+		c.subsystem.IngestMaxNS = int64(elapsed)
+	}
+}
+
+// recordSnapshot — latency снапшота Activity (§16).
+func (c *endpointCounters) recordSnapshot(elapsed time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.subsystem.SnapshotCount++
+	c.subsystem.SnapshotTotalNS += int64(elapsed)
+	if int64(elapsed) > c.subsystem.SnapshotMaxNS {
+		c.subsystem.SnapshotMaxNS = int64(elapsed)
+	}
+}
+
+// recordStreamResume — reconnect count: продолжение потока событий с курсора.
+func (c *endpointCounters) recordStreamResume() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.subsystem.StreamResumes++
 }
 
 // statusRecorder captures the response code the handler wrote. Header-only
@@ -150,7 +229,31 @@ func (c *endpointCounters) snapshot() map[string]any {
 	if len(top) > 10 {
 		top = top[:10]
 	}
-	return map[string]any{"uptime_s": time.Since(c.started).Seconds(), "routes": rows, "unmatched_top": top}
+	// Метрики подсистемы (§16): события, latency, reconnect + счётчики
+	// инкрементальных проекций (§8.2), если подключены.
+	subsystem := map[string]any{
+		"events_received":   c.subsystem.EventsAccepted,
+		"events_dropped":    c.subsystem.EventsDropped,
+		"events_duplicates": c.subsystem.EventsDuplicates,
+		"ingest_mean_ms":    meanMS(c.subsystem.IngestTotalNS, c.subsystem.IngestCount),
+		"ingest_max_ms":     float64(c.subsystem.IngestMaxNS) / 1e6,
+		"snapshot_mean_ms":  meanMS(c.subsystem.SnapshotTotalNS, c.subsystem.SnapshotCount),
+		"snapshot_max_ms":   float64(c.subsystem.SnapshotMaxNS) / 1e6,
+		"stream_resumes":    c.subsystem.StreamResumes,
+	}
+	result := map[string]any{"uptime_s": time.Since(c.started).Seconds(), "routes": rows, "unmatched_top": top, "subsystem": subsystem}
+	if c.projections != nil {
+		result["projections"] = c.projections()
+	}
+	return result
+}
+
+// meanMS — средняя длительность в миллисекундах (0 без замеров).
+func meanMS(totalNS, count int64) float64 {
+	if count == 0 {
+		return 0
+	}
+	return float64(totalNS) / float64(count) / 1e6
 }
 
 // gateMiddleware sits OUTSIDE the auth gate and accounts only what the gate

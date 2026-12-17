@@ -60,184 +60,240 @@ type Snapshot struct {
 	PendingHumanActions []string   `json:"pending_human_actions"`
 }
 
-// Fold сворачивает упорядоченные события в Activity Snapshot (§4.2 шаг 7,
-// §4.3). Чистая функция: снапшот воспроизводим из журнала, повторная свёртка
-// идемпотентна.
-func Fold(events []Event) Snapshot {
+// FoldState — инкрементальное состояние свёртки (§8.2 «Инкрементальный
+// Snapshot»): тот же конечный автомат, что Fold применяет за один проход,
+// но событие за событием (Apply) с чтением результата в любой момент
+// (Snapshot). Состояние переносится между запросами и между рестартами
+// процесса (checkpoint) — полный replay журнала остаётся контрольным
+// способом восстановления и сверки.
+//
+// Инварианты:
+//   - Apply идемпотентен по отношению к дублям событий — дедупликацией
+//     занимается владелец состояния (ProjectionCache по event_id), но и
+//     повторное применение идентичного события не двигает счётчики, кроме
+//     Version/UpdatedAt (позиционных полей);
+//   - Snapshot не мутирует состояние: повторный вызов после дозаписи
+//     событий даёт тот же результат, что и полный replay тех же событий.
+type FoldState struct {
+	runID     string
+	version   int
+	status    string
+	startedAt *time.Time
+	updatedAt *time.Time
+
+	openTools         map[string]string // operation_id → agent
+	targetState       map[string]Target // type:id → последнее состояние
+	steps             map[string]string // step id → статус
+	pending           map[string]bool   // открытые запросы человеку
+	artifacts         map[string]bool   // известные артефакты
+	openAnomalies     map[string]bool   // issue_key → открытая аномалия
+	openActivity      *Activity         // текущая (незакрытая) активность
+	openActivityAgent string
+	openActivityAt    time.Time
+	failureAt         time.Time
+	failureID         string
+	health            Health
+	warnings          int // переоценённые источником предупреждения (health.changed)
+}
+
+// NewFoldState — пустое состояние свёртки (эквивалент Fold(nil)).
+func NewFoldState() *FoldState {
+	return &FoldState{
+		status:            RunStatusUnknown,
+		health:            Health{Status: HealthHealthy},
+		openTools:         map[string]string{},
+		targetState:       map[string]Target{},
+		steps:             map[string]string{},
+		pending:           map[string]bool{},
+		artifacts:         map[string]bool{},
+		openAnomalies:     map[string]bool{},
+		openActivity:      nil,
+		openActivityAgent: "",
+	}
+}
+
+// Apply применяет одно нормализованное событие к состоянию. Порядок вызовов
+// значим (как порядок событий в журнале).
+func (s *FoldState) Apply(event Event) {
+	if s.openTools == nil {
+		// Восстановленное из checkpoint состояние инициализировано явно, но
+		// защита от нулевых карт дешевле, чем ошибка в каждом месте сборки.
+		*s = *NewFoldState()
+	}
+	s.runID = event.RunID
+	if event.Sequence > s.version {
+		s.version = event.Sequence
+	}
+	at := event.Timestamp
+	s.updatedAt = &at
+
+	switch event.Type {
+	case RunStarted:
+		s.status = RunStatusRunning
+		if s.startedAt == nil {
+			started := at
+			s.startedAt = &started
+		}
+	case RunPaused:
+		s.status = RunStatusPaused
+	case RunResumed:
+		s.status = RunStatusRunning
+	case RunCompleted:
+		s.status = RunStatusCompleted
+	case RunFailed:
+		s.status = RunStatusFailed
+	case RunCancelled:
+		s.status = RunStatusCancelled
+	case ActivityStarted, ActivityUpdated:
+		if event.Activity != nil {
+			activity := *event.Activity
+			if activity.Status == "" {
+				activity.Status = StatusRunning
+			}
+			s.openActivity = &activity
+			s.openActivityAgent = event.AgentID
+			s.openActivityAt = at
+		}
+	case ActivityCompleted, ActivityFailed, ActivityAbandoned:
+		if event.Activity != nil && s.openActivity != nil && event.Activity.ID == s.openActivity.ID {
+			s.openActivity = nil
+		}
+	case PlanStepStarted:
+		s.steps[stepID(event)] = StatusRunning
+	case PlanStepCompleted, PlanStepSkipped:
+		s.steps[stepID(event)] = StatusCompleted
+	case PlanStepFailed:
+		s.steps[stepID(event)] = StatusFailed
+	case ToolStarted:
+		if op := dataString(event.Data, "operation_id"); op != "" {
+			s.openTools[op] = event.AgentID
+		}
+	case ToolCompleted, ToolFailed:
+		delete(s.openTools, dataString(event.Data, "operation_id"))
+	case HealthChanged:
+		if status := dataString(event.Data, "status"); status != "" {
+			s.health.Status = status
+		}
+		// data.issues/data.warnings — переоценка счётчиков источником, а не
+		// прирост: присваиваем (последняя переоценка главнее), иначе повторные
+		// переоценки одного и того же состояния накапливаются и счётчики
+		// дрейфуют. Отсутствующее поле счётчик не трогает.
+		if value, ok := dataNumber(event.Data, "issues"); ok {
+			s.health.Issues = int(value)
+		}
+		if value, ok := dataNumber(event.Data, "warnings"); ok {
+			s.warnings = int(value)
+		}
+		// Маркер затухания аномалии (§8.3): {"issue_key":…, "resolved":true}
+		// закрывает аномалию — открытых предупреждений становится меньше.
+		if key := dataString(event.Data, "issue_key"); key != "" && dataBool(event.Data, "resolved") {
+			delete(s.openAnomalies, key)
+		}
+	case HealthAnomalyDetected:
+		// Одна неразрешённая аномалия — одно предупреждение (§8.3):
+		// повторные обнаружения того же issue_key счётчик не двигают.
+		key := dataString(event.Data, "issue_key")
+		if key == "" {
+			key = event.EventID
+		}
+		s.openAnomalies[key] = true
+		if s.health.Status == HealthHealthy {
+			s.health.Status = HealthDegraded
+		}
+	case HealthRecovered:
+		// Общее восстановление («Аномалия устранена») закрывает открытые
+		// аномалии без разбора ключей.
+		for key := range s.openAnomalies {
+			delete(s.openAnomalies, key)
+		}
+		s.health.Status = HealthHealthy
+	case HumanInputRequired, HumanApprovalRequired:
+		s.pending[humanActionID(event)] = true
+	case HumanInputReceived, HumanApproved, HumanRejected, HumanIntervention:
+		delete(s.pending, humanActionID(event))
+	case ArtifactCreated, ArtifactUpdated, ArtifactValidated:
+		if id := artifactID(event); id != "" {
+			s.artifacts[id] = true
+		}
+	case ArtifactDeleted:
+		delete(s.artifacts, artifactID(event))
+	}
+
+	for _, target := range event.Targets {
+		s.targetState[target.Type+":"+target.ID] = target
+	}
+	// Факты отказов (§5.2): последний по времени факт перечёркивает
+	// более ранние заявления об успехе.
+	switch event.Type {
+	case ToolFailed, ProcessFailed, PlanStepFailed, NodeFailed, RunFailed, ActivityFailed:
+		s.failureAt = at
+		s.failureID = event.EventID
+	}
+}
+
+// Snapshot финализирует состояние в агрегат. Чистая функция от состояния:
+// состояние не мутируется, повторные вызовы идемпотентны.
+func (s *FoldState) Snapshot() Snapshot {
 	snapshot := Snapshot{
-		Status:              RunStatusUnknown,
-		Health:              Health{Status: HealthHealthy},
+		RunID:               s.runID,
+		Version:             s.version,
+		Status:              s.status,
+		StartedAt:           s.startedAt,
+		UpdatedAt:           s.updatedAt,
 		ActiveAgents:        []string{},
 		ActiveTargets:       []Target{},
 		Artifacts:           []string{},
 		PendingHumanActions: []string{},
 	}
-	if len(events) == 0 {
+	if s.openTools == nil {
 		return snapshot
-	}
-	openTools := map[string]string{}   // operation_id → agent
-	targetState := map[string]Target{} // type:id → последнее состояние
-	steps := map[string]string{}       // step id → статус
-	pending := map[string]bool{}       // открытые запросы человеку
-	artifacts := map[string]bool{}     // известные артефакты
-	openAnomalies := map[string]bool{} // issue_key → открытая аномалия
-	openActivity := (*Activity)(nil)
-	openActivityAgent := ""
-	openActivityAt := time.Time{}
-	failureAt := time.Time{}
-	failureID := ""
-	health := snapshot.Health
-	warnings := 0 // предупреждения источника (warnings из health.changed)
-
-	for _, event := range events {
-		snapshot.RunID = event.RunID
-		if event.Sequence > snapshot.Version {
-			snapshot.Version = event.Sequence
-		}
-		at := event.Timestamp
-		snapshot.UpdatedAt = &at
-
-		switch event.Type {
-		case RunStarted:
-			snapshot.Status = RunStatusRunning
-			if snapshot.StartedAt == nil {
-				started := at
-				snapshot.StartedAt = &started
-			}
-		case RunPaused:
-			snapshot.Status = RunStatusPaused
-		case RunResumed:
-			snapshot.Status = RunStatusRunning
-		case RunCompleted:
-			snapshot.Status = RunStatusCompleted
-		case RunFailed:
-			snapshot.Status = RunStatusFailed
-		case RunCancelled:
-			snapshot.Status = RunStatusCancelled
-		case ActivityStarted, ActivityUpdated:
-			if event.Activity != nil {
-				activity := *event.Activity
-				if activity.Status == "" {
-					activity.Status = StatusRunning
-				}
-				openActivity = &activity
-				openActivityAgent = event.AgentID
-				openActivityAt = at
-			}
-		case ActivityCompleted, ActivityFailed, ActivityAbandoned:
-			if event.Activity != nil && openActivity != nil && event.Activity.ID == openActivity.ID {
-				openActivity = nil
-			}
-		case PlanStepStarted:
-			steps[stepID(event)] = StatusRunning
-		case PlanStepCompleted, PlanStepSkipped:
-			steps[stepID(event)] = StatusCompleted
-		case PlanStepFailed:
-			steps[stepID(event)] = StatusFailed
-		case ToolStarted:
-			if op := dataString(event.Data, "operation_id"); op != "" {
-				openTools[op] = event.AgentID
-			}
-		case ToolCompleted, ToolFailed:
-			delete(openTools, dataString(event.Data, "operation_id"))
-		case HealthChanged:
-			if status := dataString(event.Data, "status"); status != "" {
-				health.Status = status
-			}
-			// data.issues/data.warnings — переоценка счётчиков источником, а не
-			// прирост: присваиваем (последняя переоценка главнее), иначе повторные
-			// переоценки одного и того же состояния накапливаются и счётчики
-			// дрейфуют. Отсутствующее поле счётчик не трогает.
-			if value, ok := dataNumber(event.Data, "issues"); ok {
-				health.Issues = int(value)
-			}
-			if value, ok := dataNumber(event.Data, "warnings"); ok {
-				warnings = int(value)
-			}
-			// Маркер затухания аномалии (§8.3): {"issue_key":…, "resolved":true}
-			// закрывает аномалию — открытых предупреждений становится меньше.
-			if key := dataString(event.Data, "issue_key"); key != "" && dataBool(event.Data, "resolved") {
-				delete(openAnomalies, key)
-			}
-		case HealthAnomalyDetected:
-			// Одна неразрешённая аномалия — одно предупреждение (§8.3):
-			// повторные обнаружения того же issue_key счётчик не двигают.
-			key := dataString(event.Data, "issue_key")
-			if key == "" {
-				key = event.EventID
-			}
-			openAnomalies[key] = true
-			if health.Status == HealthHealthy {
-				health.Status = HealthDegraded
-			}
-		case HealthRecovered:
-			// Общее восстановление («Аномалия устранена») закрывает открытые
-			// аномалии без разбора ключей.
-			for key := range openAnomalies {
-				delete(openAnomalies, key)
-			}
-			health.Status = HealthHealthy
-		case HumanInputRequired, HumanApprovalRequired:
-			pending[humanActionID(event)] = true
-		case HumanInputReceived, HumanApproved, HumanRejected, HumanIntervention:
-			delete(pending, humanActionID(event))
-		case ArtifactCreated, ArtifactUpdated, ArtifactValidated:
-			if id := artifactID(event); id != "" {
-				artifacts[id] = true
-			}
-		case ArtifactDeleted:
-			delete(artifacts, artifactID(event))
-		}
-
-		for _, target := range event.Targets {
-			targetState[target.Type+":"+target.ID] = target
-		}
-		// Факты отказов (§5.2): последний по времени факт перечёркивает
-		// более ранние заявления об успехе.
-		switch event.Type {
-		case ToolFailed, ProcessFailed, PlanStepFailed, NodeFailed, RunFailed, ActivityFailed:
-			failureAt = at
-			failureID = event.EventID
-		}
 	}
 
 	// §5.2 «Приоритет источников»: заявление об успехе, опровергнутое более
 	// поздним фактом отказа, показывается как ошибка («модель сообщает
 	// „Тесты пройдены“, runtime сообщает exit code 1 → показываем ошибку»);
-	// подтверждение — сам факт (evidence, §5.1).
-	if openActivity != nil && openActivity.Status == StatusCompleted && failureAt.After(openActivityAt) {
-		openActivity.Status = StatusFailed
-		if failureID != "" {
-			known := false
-			for _, id := range openActivity.Evidence {
-				if id == failureID {
-					known = true
-					break
+	// подтверждение — сам факт (evidence, §5.1). Копия активности: состояние
+	// остаётся нетронутым (инкрементальная свёртка читается многократно).
+	currentActivity := (*Activity)(nil)
+	if s.openActivity != nil {
+		activity := *s.openActivity
+		if activity.Status == StatusCompleted && s.failureAt.After(s.openActivityAt) {
+			activity.Status = StatusFailed
+			if s.failureID != "" {
+				known := false
+				for _, id := range activity.Evidence {
+					if id == s.failureID {
+						known = true
+						break
+					}
+				}
+				if !known {
+					activity.Evidence = append(activity.Evidence, s.failureID)
 				}
 			}
-			if !known {
-				openActivity.Evidence = append(openActivity.Evidence, failureID)
-			}
 		}
+		currentActivity = &activity
 	}
+	snapshot.CurrentActivity = currentActivity
 
-	snapshot.CurrentActivity = openActivity
+	health := s.health
 	// Предупреждения: переоценённые источником (warnings из health.changed)
 	// плюс открытые аномалии — по одному на уникальный issue_key.
-	health.Warnings = warnings + len(openAnomalies)
+	health.Warnings = s.warnings + len(s.openAnomalies)
 	snapshot.Health = health
-	for _, agent := range openTools {
+
+	for _, agent := range s.openTools {
 		if agent != "" {
 			snapshot.ActiveAgents = append(snapshot.ActiveAgents, agent)
 		}
 	}
-	if openActivity != nil && openActivity.Status == StatusRunning {
+	if currentActivity != nil && currentActivity.Status == StatusRunning {
 		// Агент текущей активности активен, даже если его инструмент уже
 		// закрылся (например, активность ожидания).
-		snapshot.ActiveAgents = append(snapshot.ActiveAgents, openActivityAgent)
+		snapshot.ActiveAgents = append(snapshot.ActiveAgents, s.openActivityAgent)
 	}
 	snapshot.ActiveAgents = uniqueNonEmpty(snapshot.ActiveAgents)
-	for _, target := range targetState {
+	for _, target := range s.targetState {
 		if target.Status == StatusRunning {
 			snapshot.ActiveTargets = append(snapshot.ActiveTargets, target)
 		}
@@ -246,27 +302,40 @@ func Fold(events []Event) Snapshot {
 		return snapshot.ActiveTargets[i].Type+snapshot.ActiveTargets[i].ID <
 			snapshot.ActiveTargets[j].Type+snapshot.ActiveTargets[j].ID
 	})
-	for id := range artifacts {
+	for id := range s.artifacts {
 		snapshot.Artifacts = append(snapshot.Artifacts, id)
 	}
 	sort.Strings(snapshot.Artifacts)
-	for id := range pending {
+	for id := range s.pending {
 		snapshot.PendingHumanActions = append(snapshot.PendingHumanActions, id)
 	}
 	sort.Strings(snapshot.PendingHumanActions)
 
 	completed := 0
-	for _, status := range steps {
+	for _, status := range s.steps {
 		if status == StatusCompleted {
 			completed++
 		}
 	}
-	snapshot.Progress = Progress{CompletedSteps: completed, TotalSteps: len(steps)}
-	if len(steps) > 0 {
-		percentage := float64(completed) / float64(len(steps)) * 100
+	snapshot.Progress = Progress{CompletedSteps: completed, TotalSteps: len(s.steps)}
+	if len(s.steps) > 0 {
+		percentage := float64(completed) / float64(len(s.steps)) * 100
 		snapshot.Progress.Percentage = &percentage
 	}
 	return snapshot
+}
+
+// Fold сворачивает упорядоченные события в Activity Snapshot (§4.2 шаг 7,
+// §4.3). Чистая функция: снапшот воспроизводим из журнала, повторная свёртка
+// идемпотентна. Остаётся контрольным способом построения (§8.2): инкременталь
+// — FoldState/ProjectionCache, сверка инкремента с этим проходом ловит
+// расхождения.
+func Fold(events []Event) Snapshot {
+	state := NewFoldState()
+	for _, event := range events {
+		state.Apply(event)
+	}
+	return state.Snapshot()
 }
 
 func uniqueNonEmpty(values []string) []string {

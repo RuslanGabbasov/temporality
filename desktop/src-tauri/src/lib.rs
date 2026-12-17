@@ -138,6 +138,8 @@ pub fn run() {
             commands::ecp::ecp_update_watch,
             commands::ecp::ecp_delete_watch,
             commands::ecp::ecp_console_tail,
+            commands::ecp::ecp_console_stream_start,
+            commands::ecp::ecp_console_stream_stop,
             // notifications (S6)
             commands::notifications::list_notifications,
             commands::notifications::get_notification_settings,

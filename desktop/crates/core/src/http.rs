@@ -180,6 +180,71 @@ impl HttpClient {
         Ok(HttpStream::Tls(tls))
     }
 
+    /// SSE-запрос (`text/event-stream`): ответ читается инкрементально —
+    /// тело не буферизуется целиком (§9: потоковая передача stdout/stderr).
+    pub async fn stream_sse(&self, method: &str, path: &str) -> Result<HttpSseStream, HttpStreamError> {
+        let full_path = format!("{}{}", self.base.prefix, path);
+        let mut request = format!(
+            "{method} {full_path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: temporality-desktop\r\n\
+             Accept: text/event-stream\r\nX-Temporality-Protocol: {}\r\nConnection: close\r\n",
+            self.base.host,
+            protocol::PROTOCOL_VERSION
+        );
+        if let Some(token) = &self.token {
+            request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+        }
+        request.push_str("\r\n");
+
+        let mut stream = self.connect().await.map_err(|error| HttpStreamError::Transport(error.to_string()))?;
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .map_err(|e| HttpStreamError::Transport(e.to_string()))?;
+        stream.flush().await.map_err(|e| HttpStreamError::Transport(e.to_string()))?;
+
+        // Заголовки читаются до пустой строки, тело — инкрементально.
+        let mut raw: Vec<u8> = Vec::new();
+        let head_end = loop {
+            if let Some(split) = find_head_end(&raw) {
+                break split;
+            }
+            if read_more(&mut stream, &mut raw).await? {
+                return Err(HttpStreamError::Transport("malformed http response".into()));
+            }
+        };
+        let head = String::from_utf8_lossy(&raw[..head_end]).to_string();
+        let mut lines = head.lines();
+        let status = lines
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse::<u16>().ok())
+            .ok_or_else(|| HttpStreamError::Transport("malformed http status line".into()))?;
+        let chunked = lines.any(|line| line.to_ascii_lowercase().starts_with("transfer-encoding: chunked"));
+
+        let mut body_rest = raw[head_end + 4..].to_vec();
+        if !(200..300).contains(&status) {
+            // Не-SSE ответ: собираем тело целиком и отдаём ошибкой с ним.
+            let mut rest = std::mem::take(&mut body_rest);
+            while !read_more(&mut stream, &mut rest).await? {}
+            let body = if chunked { dechunk(&rest) } else { rest };
+            let value = if body.is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_slice(&body).unwrap_or(Value::Null)
+            };
+            return Err(HttpStreamError::Http { status, body: value });
+        }
+        Ok(HttpSseStream {
+            stream,
+            chunked,
+            raw: body_rest,
+            pending: Vec::new(),
+            need: 0,
+            phase: if chunked { ChunkPhase::Header } else { ChunkPhase::Data },
+            eof: false,
+        })
+    }
+
     async fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ConnectionError> {
         let (status, value) = self.request_status(method, path, body).await?;
         if (200..300).contains(&status) {
@@ -273,6 +338,164 @@ fn dechunk(body: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// SSE-поток (§9 Terminal Output): инкрементальное чтение text/event-stream
+// ---------------------------------------------------------------------------
+
+/// Ошибка открытия SSE-потока: HTTP-статус с телом либо транспорт.
+#[derive(Debug, Clone)]
+pub enum HttpStreamError {
+    Http { status: u16, body: Value },
+    Transport(String),
+}
+
+impl std::fmt::Display for HttpStreamError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Http { status, .. } => write!(f, "http status {status}"),
+            Self::Transport(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+impl std::error::Error for HttpStreamError {}
+
+/// Один SSE-фрейм: имя события и data-строка (JSON).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SseEvent {
+    pub event: String,
+    pub data: String,
+}
+
+enum ChunkPhase {
+    Header,
+    Data,
+    Tail,
+}
+
+/// Инкрементальный читатель тела HTTP-ответа (chunked или identity до EOF)
+/// с разбором SSE-фреймов. Тело не буферизуется целиком — поток живёт столько,
+/// сколько живёт подписка.
+pub struct HttpSseStream {
+    stream: HttpStream,
+    chunked: bool,
+    raw: Vec<u8>,
+    pending: Vec<u8>,
+    need: usize,
+    phase: ChunkPhase,
+    eof: bool,
+}
+
+fn find_head_end(raw: &[u8]) -> Option<usize> {
+    raw.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+/// Дочитывает порцию из потока в буфер; true — EOF.
+async fn read_more<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, buf: &mut Vec<u8>) -> Result<bool, HttpStreamError> {
+    let mut chunk = [0u8; 8192];
+    let read = stream
+        .read(&mut chunk)
+        .await
+        .map_err(|e| HttpStreamError::Transport(e.to_string()))?;
+    if read == 0 {
+        return Ok(true);
+    }
+    buf.extend_from_slice(&chunk[..read]);
+    Ok(false)
+}
+
+impl HttpSseStream {
+    /// Следующий SSE-фрейм; None — поток завершён (EOF / терминальный chunk).
+    pub async fn next_event(&mut self) -> Result<Option<SseEvent>, HttpStreamError> {
+        loop {
+            if let Some(event) = self.take_frame() {
+                return Ok(Some(event));
+            }
+            if self.eof {
+                return Ok(None);
+            }
+            self.fill().await?;
+        }
+    }
+
+    /// Декодирует очередную порцию тела (dechunk) в pending.
+    async fn fill(&mut self) -> Result<(), HttpStreamError> {
+        if self.chunked {
+            loop {
+                match self.phase {
+                    ChunkPhase::Header => {
+                        let Some(line_end) = self.raw.windows(2).position(|w| w == b"\r\n") else {
+                            break;
+                        };
+                        let size = usize::from_str_radix(String::from_utf8_lossy(&self.raw[..line_end]).trim(), 16).unwrap_or(0);
+                        self.raw.drain(..line_end + 2);
+                        if size == 0 {
+                            self.eof = true;
+                            return Ok(());
+                        }
+                        self.need = size;
+                        self.phase = ChunkPhase::Data;
+                    }
+                    ChunkPhase::Data => {
+                        if self.raw.is_empty() {
+                            break;
+                        }
+                        let take = self.need.min(self.raw.len());
+                        self.pending.extend_from_slice(&self.raw[..take]);
+                        self.raw.drain(..take);
+                        self.need -= take;
+                        if self.need == 0 {
+                            self.phase = ChunkPhase::Tail;
+                        }
+                    }
+                    ChunkPhase::Tail => {
+                        if self.raw.len() < 2 {
+                            break;
+                        }
+                        self.raw.drain(..2); // "\r\n" после данных чанка
+                        self.phase = ChunkPhase::Header;
+                    }
+                }
+            }
+            if !self.pending.is_empty() || self.eof {
+                return Ok(());
+            }
+        }
+        if read_more(&mut self.stream, &mut self.raw).await? {
+            // EOF: identity — всё накопленное уже в pending; chunked без
+            // терминального чанка — обрываем честно (соединение закрыто).
+            if !self.chunked {
+                self.pending.append(&mut self.raw);
+            }
+            self.eof = true;
+        } else if !self.chunked {
+            self.pending.append(&mut self.raw);
+        }
+        Ok(())
+    }
+
+    /// Достаёт готовый SSE-фрейм из pending (разделитель — пустая строка).
+    fn take_frame(&mut self) -> Option<SseEvent> {
+        let Some(split) = self.pending.windows(2).position(|w| w == b"\n\n") else {
+            return None;
+        };
+        let head = self.pending.drain(..split + 2).collect::<Vec<u8>>();
+        let mut event = String::new();
+        let mut data = String::new();
+        for line in String::from_utf8_lossy(&head).lines() {
+            if let Some(rest) = line.strip_prefix("event: ") {
+                event = rest.to_string();
+            } else if let Some(rest) = line.strip_prefix("data: ") {
+                data = rest.to_string();
+            }
+        }
+        if event.is_empty() && data.is_empty() {
+            return self.take_frame();
+        }
+        Some(SseEvent { event, data })
+    }
 }
 
 /// Исполнитель offline-очереди поверх HTTP API сервера.
@@ -407,5 +630,74 @@ mod tests {
         let value = client.request("GET", "/ping", None).await.unwrap();
         assert_eq!(value["ok"], true);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sse_stream_reads_chunked_frames_incrementally() {
+        // §9: сервер шлёт SSE чанками chunked-кодировки, фреймы режутся
+        // границами чанков — ридер обязан собрать их инкрементально.
+        fn chunk(part: &[u8]) -> Vec<u8> {
+            let mut out = format!("{:x}\r\n", part.len()).into_bytes();
+            out.extend_from_slice(part);
+            out.extend_from_slice(b"\r\n");
+            out
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = socket.read(&mut buf).await.unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+                .await
+                .unwrap();
+            // Фрейм stdout разрезан между чанками; затем dropped и done.
+            socket.write_all(&chunk(b"event: stdout\ndata: {\"ch")).await.unwrap();
+            socket.write_all(&chunk(b"unk\":\"hi\",\"seq\":1}\n\n")).await.unwrap();
+            socket.write_all(&chunk(b"event: dropped\ndata: {\"from_seq\":2,\"to_seq\":3}\n\n")).await.unwrap();
+            socket.write_all(&chunk(b"event: done\ndata: {\"exit_code\":0,\"last_seq\":4}\n\n")).await.unwrap();
+            socket.write_all(b"0\r\n\r\n").await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+
+        let client = HttpClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        let mut stream = client.stream_sse("GET", "/stream").await.unwrap();
+        let first = stream.next_event().await.unwrap().unwrap();
+        assert_eq!(first.event, "stdout");
+        assert_eq!(first.data, "{\"chunk\":\"hi\",\"seq\":1}");
+        let second = stream.next_event().await.unwrap().unwrap();
+        assert_eq!(second.event, "dropped");
+        let third = stream.next_event().await.unwrap().unwrap();
+        assert_eq!(third.event, "done");
+        assert_eq!(third.data, "{\"exit_code\":0,\"last_seq\":4}");
+        assert!(stream.next_event().await.unwrap().is_none(), "поток закрывается терминальным чанком");
+    }
+
+    #[tokio::test]
+    async fn sse_stream_reports_http_error_with_body() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = socket.read(&mut buf).await.unwrap();
+            let body = r#"{"error":"no console"}"#;
+            let response = format!(
+                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+
+        let client = HttpClient::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        match client.stream_sse("GET", "/stream").await {
+            Err(HttpStreamError::Http { status, body }) => {
+                assert_eq!(status, 404);
+                assert_eq!(body["error"], "no console");
+            }
+            other => panic!("ожидалась HTTP-ошибка, got {:?}", other.err()),
+        }
     }
 }

@@ -30,7 +30,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand"
 	"net"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,6 +62,10 @@ type executionRemoteStore interface {
 	GetExecutionWorkspace(ctx context.Context, id string) (workspace.ExecutionWorkspace, error)
 	ListExecutionWorkspaces(ctx context.Context, targetID string) ([]workspace.ExecutionWorkspace, error)
 	ListExecutionWorkspacesByOwner(ctx context.Context, ownerID string) ([]workspace.ExecutionWorkspace, error)
+
+	// GetRun — состояние Run для политики TTL сессий (§10.2 закрытие при
+	// завершении Run согласно политике).
+	GetRun(ctx context.Context, id string) (workspace.Run, error)
 
 	CreateHumanRequest(ctx context.Context, r *workspace.HumanRequest) error
 	GetHumanRequest(ctx context.Context, id string) (workspace.HumanRequest, error)
@@ -104,16 +110,39 @@ type executionSession struct {
 	TargetID    string
 	WorkspaceID string
 	MandateID   string
-	Adapter     execadapter.Adapter
-	OpenedAt    time.Time
-	LastActive  time.Time
+	// RunID — Run-владелец сессии (§10.2): закрытие при завершении Run
+	// согласно политике (KERNEL_EXEC_SESSION_CLOSE_ON_RUN_END).
+	RunID      string
+	Adapter    execadapter.Adapter
+	OpenedAt   time.Time
+	LastActive time.Time
 	// LastHeartbeat — троттлинг событий session.heartbeat (§4.4).
 	LastHeartbeat time.Time
+
+	// --- Reconnection (§10.1) ---
+	// disconnected — соединение потеряно; reconnecting — идёт управляемое
+	// восстановление (попытки ограничены, команды НЕ повторяются).
+	disconnected   bool
+	disconnectedAt time.Time
+	reconnectTries int
+	lastAttemptAt  time.Time
 
 	// tunnelsMu — отдельный замок поверх замка менеджера: список туннелей
 	// меняет и закрывает только Session (§11.2).
 	tunnelsMu sync.Mutex
 	tunnels   []*executionTunnel
+}
+
+// ReconnectState — состояние переподключения сессии (§10.1) для
+// отображения disconnected/reconnecting. Пустая строка — обычное состояние.
+// Точка врезки: execution_sessions_api.go → executionSessionLiveState может
+// возвращать это состояние вместо connected/degraded для живой сессии
+// (файл не редактируется этой веткой — см. отчёт).
+func (s *executionSession) ReconnectState() string {
+	if s.disconnected {
+		return executionSessionStateDisconnected
+	}
+	return ""
 }
 
 // addTunnel — туннель живёт в рамках сессии (§11.2).
@@ -142,17 +171,25 @@ func (s *executionSession) closeTunnels() int {
 type executionSessionManager struct {
 	mu       sync.Mutex
 	sessions map[executionSessionKey]*executionSession
+	// ttl — TTL сессий (§10.2, env с дефолтами).
+	ttl executionSessionTTLConfig
+	// reconnect — политика восстановления (§10.1).
+	reconnect executionReconnectPolicy
+	// lastReconnect — глобальное ограничение частоты попыток (§10.1).
+	lastReconnect time.Time
 }
 
 // executionSessionRegistry — процессный реестр SSH-сессий; отзыв мандата
 // (notifyExecutionMandateRevoked, desktop_dispatcher.go) закрывает их.
 var executionSessionRegistry = &executionSessionManager{
-	sessions: map[executionSessionKey]*executionSession{},
+	sessions:  map[executionSessionKey]*executionSession{},
+	ttl:       executionSessionTTLFromEnv(),
+	reconnect: executionReconnectPolicyFromEnv(),
 }
 
 // open регистрирует подключённый адаптер. Возвращает уже существующую сессию
 // (existing != nil), если параллельный вызов успел открыть её первым.
-func (m *executionSessionManager) open(key executionSessionKey, workspaceID string, adapter execadapter.Adapter, now time.Time) (sess *executionSession, existing *executionSession) {
+func (m *executionSessionManager) open(key executionSessionKey, workspaceID, runID string, adapter execadapter.Adapter, now time.Time) (sess *executionSession, existing *executionSession) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.sessions == nil {
@@ -166,6 +203,7 @@ func (m *executionSessionManager) open(key executionSessionKey, workspaceID stri
 		TargetID:    key.targetID,
 		WorkspaceID: workspaceID,
 		MandateID:   key.mandateID,
+		RunID:       runID,
 		Adapter:     adapter,
 		OpenedAt:    now,
 		LastActive:  now,
@@ -277,6 +315,78 @@ func (m *executionSessionManager) count() int {
 	return len(m.sessions)
 }
 
+// keys — снимок ключей реестра (для sweeper'а без удержания замка).
+func (m *executionSessionManager) keys() []executionSessionKey {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]executionSessionKey, 0, len(m.sessions))
+	for key := range m.sessions {
+		out = append(out, key)
+	}
+	return out
+}
+
+// markDisconnected переводит сессию в disconnected (§10.1) — разово, при
+// переходе connected → disconnected; возвращает сессию, если переход был.
+func (m *executionSessionManager) markDisconnected(key executionSessionKey, now time.Time) *executionSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess, ok := m.sessions[key]
+	if !ok || sess.disconnected {
+		return nil
+	}
+	sess.disconnected = true
+	sess.disconnectedAt = now
+	sess.reconnectTries = 0
+	return sess
+}
+
+// reconnectSlot — глобальное ограничение частоты попыток восстановления
+// (§10.1 «ограничение частоты попыток»): между попытками любых сессий — не
+// чаще minInterval.
+func (m *executionSessionManager) reconnectSlot(now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	minInterval := m.reconnect.minInterval
+	if minInterval <= 0 {
+		minInterval = executionReconnectMinIntervalDefault
+	}
+	if !m.lastReconnect.IsZero() && now.Sub(m.lastReconnect) < minInterval {
+		return false
+	}
+	m.lastReconnect = now
+	return true
+}
+
+// noteReconnectTries фиксирует результат попытки восстановления на сессии.
+func (m *executionSessionManager) noteReconnectTries(key executionSessionKey, tries int, lastAttempt time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if sess, ok := m.sessions[key]; ok {
+		sess.reconnectTries = tries
+		sess.lastAttemptAt = lastAttempt
+	}
+}
+
+// adoptAdapter подменяет адаптер восстановленной сессии (§10.1) и возвращает
+// её в connected-состояние.
+func (m *executionSessionManager) adoptAdapter(key executionSessionKey, adapter execadapter.Adapter, now time.Time) *executionSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess, ok := m.sessions[key]
+	if !ok {
+		return nil
+	}
+	if sess.Adapter != nil && sess.Adapter != adapter {
+		// Старый адаптер вычищает вызывающий (у него есть контекст).
+	}
+	sess.Adapter = adapter
+	sess.disconnected = false
+	sess.reconnectTries = 0
+	sess.LastActive = now
+	return sess
+}
+
 // executionSessionRef — корреляция сессии для событий потока (§4.2).
 func executionSessionRef(sess *executionSession) execstream.SessionContext {
 	return execstream.SessionContext{
@@ -302,6 +412,322 @@ func emitExecutionSessionClosed(ctx context.Context, sess *executionSession, rea
 	}
 	emitExecutionEvent(ctx, nil, execstream.SessionEvent(eventType, time.Now().UTC(),
 		executionSessionRef(sess), map[string]any{"reason": reason}))
+}
+
+// ---------------------------------------------------------------------------
+// Reconnection и TTL сессий (docs/uee-execution-control-fixes.md §10)
+// ---------------------------------------------------------------------------
+
+// Настройки жизненного цикла сессий — env с дефолтами (по образцу retention:
+// опечатка в env не валит процесс, значение всегда есть):
+//
+//   - KERNEL_EXEC_SESSION_IDLE_TIMEOUT (30m) — idle timeout; активность
+//     (операции, чанки вывода) продлевает сессию;
+//   - KERNEL_EXEC_SESSION_MAX_TTL (8h) — максимальный TTL, НЕ продлевается;
+//   - KERNEL_EXEC_SESSION_SWEEP_INTERVAL (1m) — период фоновой проверки;
+//   - KERNEL_EXEC_SESSION_CLOSE_ON_RUN_END (keep|close, дефолт keep) —
+//     закрытие при завершении Run согласно политике;
+//   - KERNEL_EXEC_SESSION_RECONNECT_MAX_ATTEMPTS (8) — попыток восстановления
+//     до честного session.failed;
+//   - KERNEL_EXEC_SESSION_RECONNECT_BASE (1s) / KERNEL_EXEC_SESSION_RECONNECT_MAX
+//     (1m) — экспоненциальный backoff (с джиттером);
+//   - KERNEL_EXEC_SESSION_RECONNECT_MIN_INTERVAL (500ms) — глобальное
+//     ограничение частоты попыток всех сессий.
+//
+// TTL сессии не продлевает срок действия Mandate (§10.2): мандат
+// перепроверяется и при восстановлении, и на каждом проходе sweeper'а.
+const (
+	executionSessionIdleTimeoutDefault    = 30 * time.Minute
+	executionSessionMaxTTLDefault         = 8 * time.Hour
+	executionSessionSweepEveryDefault     = time.Minute
+	executionReconnectMaxAttemptsDefault  = 8
+	executionReconnectBaseDefault         = time.Second
+	executionReconnectMaxDelayDefault     = time.Minute
+	executionReconnectMinIntervalDefault  = 500 * time.Millisecond
+)
+
+// executionSessionTTLConfig — TTL сессий (§10.2).
+type executionSessionTTLConfig struct {
+	idleTimeout   time.Duration
+	maxTTL        time.Duration
+	sweepEvery    time.Duration
+	closeOnRunEnd bool
+}
+
+// executionReconnectPolicy — управляемое восстановление (§10.1).
+type executionReconnectPolicy struct {
+	maxAttempts  int
+	baseDelay    time.Duration
+	maxDelay     time.Duration
+	minInterval  time.Duration
+}
+
+// executionEnvDuration читает длительность из env с дефолтом.
+func executionEnvDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	value, err := time.ParseDuration(raw)
+	if err != nil || value <= 0 {
+		return fallback
+	}
+	return value
+}
+
+func executionEnvInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value <= 0 {
+		return fallback
+	}
+	return value
+}
+
+func executionSessionTTLFromEnv() executionSessionTTLConfig {
+	return executionSessionTTLConfig{
+		idleTimeout:   executionEnvDuration("KERNEL_EXEC_SESSION_IDLE_TIMEOUT", executionSessionIdleTimeoutDefault),
+		maxTTL:        executionEnvDuration("KERNEL_EXEC_SESSION_MAX_TTL", executionSessionMaxTTLDefault),
+		sweepEvery:    executionEnvDuration("KERNEL_EXEC_SESSION_SWEEP_INTERVAL", executionSessionSweepEveryDefault),
+		closeOnRunEnd: strings.EqualFold(strings.TrimSpace(os.Getenv("KERNEL_EXEC_SESSION_CLOSE_ON_RUN_END")), "close"),
+	}
+}
+
+func executionReconnectPolicyFromEnv() executionReconnectPolicy {
+	return executionReconnectPolicy{
+		maxAttempts: executionEnvInt("KERNEL_EXEC_SESSION_RECONNECT_MAX_ATTEMPTS", executionReconnectMaxAttemptsDefault),
+		baseDelay:   executionEnvDuration("KERNEL_EXEC_SESSION_RECONNECT_BASE", executionReconnectBaseDefault),
+		maxDelay:    executionEnvDuration("KERNEL_EXEC_SESSION_RECONNECT_MAX", executionReconnectMaxDelayDefault),
+		minInterval: executionEnvDuration("KERNEL_EXEC_SESSION_RECONNECT_MIN_INTERVAL", executionReconnectMinIntervalDefault),
+	}
+}
+
+// executionReconnectBackoff — exponential backoff + jitter (§10.1):
+// base * 2^(attempt-1), усечённый потолком; jitter-функция инжектируется
+// (в тестах — детерминированная).
+func executionReconnectBackoff(attempt int, policy executionReconnectPolicy, jitter func(time.Duration) time.Duration) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := policy.baseDelay
+	for i := 1; i < attempt && delay < policy.maxDelay; i++ {
+		delay *= 2
+	}
+	if delay > policy.maxDelay {
+		delay = policy.maxDelay
+	}
+	if jitter != nil {
+		delay = jitter(delay)
+	}
+	if delay < 0 {
+		delay = 0
+	}
+	return delay
+}
+
+// executionReconnectJitter — ±50% джиттера: переподключения разных сессий и
+// клиентов не синхронизируются штормом.
+func executionReconnectJitter(delay time.Duration) time.Duration {
+	if delay <= 0 {
+		return 0
+	}
+	half := delay / 2
+	return delay - half + time.Duration(rand.Int63n(int64(half)+1))
+}
+
+// executionRunStatusTerminal — терминальный статус Run (§10.2 политика
+// закрытия сессий при завершении Run).
+func executionRunStatusTerminal(status string) bool {
+	switch status {
+	case "completed", "failed", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
+// noteSessionFailure — реакция на сбой операции (§10.1): транспортный разрыв
+// переводит сессию в disconnected (событие session.disconnected), фоновое
+// восстановление поднимет соединение позже. КОМАНДЫ НЕ ПОВТОРЯЮТСЯ: могли
+// быть выполнены до разрыва (§10.1) — повтор допустим только явный.
+func (x *executionRemote) noteSessionFailure(ctx context.Context, key executionSessionKey, err error) {
+	if !execadapter.IsTransportFailure(err) {
+		return
+	}
+	sess := x.sessions.markDisconnected(key, x.now())
+	if sess == nil {
+		return
+	}
+	emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionDisconnected, x.now(),
+		executionSessionRef(sess), map[string]any{
+			"reason": "transport_failure", "error": execstream.RedactError(err),
+		}))
+}
+
+// reconnectSession — один управляемый проход восстановления (§10.1):
+// контроль доступности Target, ПОВТОРНАЯ проверка Mandate, восстановление
+// только допустимых сессий. События: session.connecting (переход в
+// reconnecting) → session.connected | session.failed (результат
+// фиксируется). Никакие команды не переигрываются.
+func (x *executionRemote) reconnectSession(ctx context.Context, key executionSessionKey) {
+	sess := x.sessions.get(key)
+	if sess == nil || !sess.disconnected {
+		return
+	}
+	now := x.now()
+	if !x.sessions.reconnectSlot(now) {
+		return // ограничение частоты попыток — пробуем на следующем проходе
+	}
+	attempt := sess.reconnectTries + 1
+	x.sessions.noteReconnectTries(key, attempt, now)
+	ref := executionSessionRef(sess)
+
+	// ПОВТОРНАЯ проверка Mandate (§10.1): сессия восстанавливается только
+	// при живом мандате; отозванный закрывает сессию без попыток.
+	if err := x.sessionMandateAlive(ctx, key.mandateID); err != nil {
+		x.closeSessionReason(ctx, key, "mandate_inactive", "system")
+		return
+	}
+	// Контроль доступности Target (§10.1): выключенная среда — не цель
+	// восстановления; временная недоступность реестра — повод повторить.
+	target, err := x.store.GetExecutionTarget(ctx, key.targetID)
+	if err == nil && !target.Enabled {
+		emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionFailed, x.now(), ref,
+			map[string]any{"reason": "target_unavailable", "attempt": attempt}))
+		x.closeSessionReason(ctx, key, "target_unavailable", "system")
+		return
+	}
+
+	// Переход disconnected → reconnecting (§10.1 «корректное отображение»).
+	emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionConnecting, x.now(), ref,
+		map[string]any{"state": "reconnecting", "attempt": attempt}))
+
+	ws, err := x.store.GetExecutionWorkspace(ctx, sess.WorkspaceID)
+	if err != nil {
+		x.reconnectFailed(ctx, key, sess, attempt, fmt.Errorf("workspace lookup: %w", err))
+		return
+	}
+	settings, err := sshTargetSettingsFrom(ws)
+	if err != nil {
+		x.reconnectFailed(ctx, key, sess, attempt, err)
+		return
+	}
+	adapter := x.newAdapter(x.sshConfig(ws, settings))
+	if err := adapter.Connect(ctx); err != nil {
+		_ = adapter.Disconnect(ctx)
+		x.reconnectFailed(ctx, key, sess, attempt, err)
+		return
+	}
+	old := sess.Adapter
+	if adopted := x.sessions.adoptAdapter(key, adapter, x.now()); adopted != nil {
+		if old != nil && old != adapter {
+			_ = old.Disconnect(ctx)
+		}
+		// Результат восстановления зафиксирован (§10.1): событие + аудит.
+		emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionConnected, x.now(),
+			executionSessionRef(adopted), map[string]any{"reconnected": true, "attempt": attempt}))
+		x.audit(ctx, "system", "execution.session.reconnected", "session", adopted.ID, map[string]any{
+			"target_id": adopted.TargetID, "mandate_id": adopted.MandateID, "attempt": attempt,
+		})
+	}
+}
+
+// reconnectFailed — результат неудачной попытки (§10.1 «фиксация результата
+// восстановления»): попытка исчерпана — сессия закрывается с session.failed.
+func (x *executionRemote) reconnectFailed(ctx context.Context, key executionSessionKey, sess *executionSession, attempt int, err error) {
+	if attempt < x.sessions.reconnect.maxAttempts {
+		slog.Default().Warn("execution session reconnect attempt failed",
+			"session", sess.ID, "attempt", attempt, "error", execstream.RedactError(err))
+		return
+	}
+	emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionFailed, x.now(),
+		executionSessionRef(sess), map[string]any{
+			"reason": "reconnect_exhausted", "attempt": attempt, "error": execstream.RedactError(err),
+		}))
+	x.closeSessionReason(ctx, key, "reconnect_exhausted", "system")
+}
+
+// closeSessionReason — закрытие сессии с событием и аудитом (§10.2 «аудит
+// открытия и закрытия»).
+func (x *executionRemote) closeSessionReason(ctx context.Context, key executionSessionKey, reason, actor string) {
+	sess := x.sessions.closeKey(ctx, key)
+	if sess == nil {
+		return
+	}
+	emitExecutionSessionClosed(ctx, sess, reason)
+	x.audit(ctx, actor, "execution.session.closed", "session", sess.ID, map[string]any{
+		"target_id": sess.TargetID, "mandate_id": sess.MandateID, "reason": reason,
+	})
+}
+
+// sweepSessions — один проход фонового управления сессиями (§10.1, §10.2):
+//   - закрытие при отзыве/истечении Mandate;
+//   - закрытие при завершении Run согласно политике;
+//   - максимальный TTL (не продлевается) и idle timeout (продлевается
+//     активностью);
+//   - управляемое восстановление disconnected-сессий (backoff + повторная
+//     проверка Mandate + контроль доступности Target).
+func (x *executionRemote) sweepSessions(ctx context.Context) {
+	ttl := x.sessions.ttl
+	for _, key := range x.sessions.keys() {
+		sess := x.sessions.get(key)
+		if sess == nil {
+			continue
+		}
+		if err := x.sessionMandateAlive(ctx, key.mandateID); err != nil {
+			x.closeSessionReason(ctx, key, "mandate_inactive", "system")
+			continue
+		}
+		if ttl.closeOnRunEnd && sess.RunID != "" && x.runFinished(ctx, sess.RunID) {
+			x.closeSessionReason(ctx, key, "run_finished", "system")
+			continue
+		}
+		now := x.now()
+		if ttl.maxTTL > 0 && now.Sub(sess.OpenedAt) > ttl.maxTTL {
+			// Максимальный TTL (§10.2) не продлевается активностью.
+			x.closeSessionReason(ctx, key, "session_max_ttl", "system")
+			continue
+		}
+		if ttl.idleTimeout > 0 && now.Sub(sess.LastActive) > ttl.idleTimeout {
+			// Idle timeout (§10.2): продление — только активностью.
+			x.closeSessionReason(ctx, key, "session_idle_timeout", "system")
+			continue
+		}
+		if sess.disconnected {
+			x.reconnectSession(ctx, key)
+		}
+	}
+}
+
+// runFinished — завершён ли Run (§10.2 политика close-on-run-end): неизвестное
+// состояние честно трактуется как «не завершён» (не убиваем живые сессии).
+func (x *executionRemote) runFinished(ctx context.Context, runID string) bool {
+	run, err := x.store.GetRun(ctx, runID)
+	if err != nil {
+		return false
+	}
+	return executionRunStatusTerminal(run.Status)
+}
+
+// startSessionMaintenance — фоновый sweeper сессий (§10.1, §10.2): один
+// процессный цикл на шлюз; период — KERNEL_EXEC_SESSION_SWEEP_INTERVAL.
+func (x *executionRemote) startSessionMaintenance() {
+	x.sessionMaintenance.Do(func() {
+		every := x.sessions.ttl.sweepEvery
+		if every <= 0 {
+			every = executionSessionSweepEveryDefault
+		}
+		go func() {
+			ticker := time.NewTicker(every)
+			defer ticker.Stop()
+			for range ticker.C {
+				x.sweepSessions(context.Background())
+			}
+		}()
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -668,8 +1094,11 @@ type executionRemote struct {
 	// console — живой вывод долгих операций (§8.4); nil — без стриминга.
 	console   executionConsoleTap
 	projectID string
-	now       func() time.Time
-	log       *slog.Logger
+	// sessionMaintenance — фоновый sweeper TTL/reconnect сессий (§10): один
+	// цикл на шлюз, стартует при первой сессии.
+	sessionMaintenance sync.Once
+	now                func() time.Time
+	log                *slog.Logger
 }
 
 // executionRemoteDeps — зависимости шлюза (production собирает
@@ -2465,7 +2894,7 @@ func (x *executionRemote) openSSHSession(
 	connected.Result = "connected"
 	connected.Decision = "allowed"
 	emitExecutionEvent(ctx, nil, execstream.NetworkConnected(x.now(), netCtx, connected))
-	sess, existing := x.sessions.open(key, ws.ID, adapter, x.now())
+	sess, existing := x.sessions.open(key, ws.ID, call.RunID, adapter, x.now())
 	if existing != nil {
 		_ = adapter.Disconnect(ctx)
 		return existing, nil

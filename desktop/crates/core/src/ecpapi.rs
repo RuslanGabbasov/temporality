@@ -25,7 +25,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::connection::ConnectionError;
-use crate::http::HttpClient;
+use crate::http::{HttpClient, HttpStreamError, HttpSseStream};
 use protocol::{
     EcpAcknowledgeBody, EcpActionResult, EcpAffected, EcpAffectedOperation, EcpAlert,
     EcpAlertReactBody, EcpConfirmation, EcpConsoleTail, EcpControlBody, EcpControlRoom,
@@ -617,6 +617,245 @@ impl EcpApi {
             .await?;
         decode(value, &["console", "state"])
     }
+
+    /// `GET /v1/agent/console/{operationID}/stream?project=&from_seq=` (§9.1):
+    /// потоковая передача stdout/stderr c sequence. `from_seq` — продолжение
+    /// потока с курсора после переподключения; 0 — весь доступный backlog.
+    pub async fn console_stream(
+        &self,
+        operation_id: &str,
+        project: &str,
+        from_seq: u64,
+    ) -> Result<ConsoleStream, EcpApiError> {
+        let path = with_query(
+            &format!("/v1/agent/console/{operation_id}/stream"),
+            &[("project", project), ("from_seq", &from_seq.to_string())],
+        );
+        let inner = self.http.stream_sse("GET", &path).await.map_err(|error| match error {
+            HttpStreamError::Http { status, body } => {
+                let code = body.get("code").and_then(Value::as_str).unwrap_or_default().to_string();
+                let message = body
+                    .get("error")
+                    .or_else(|| body.get("message"))
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("http status {status}"));
+                EcpApiError { status, code, message, body, offline: false }
+            }
+            HttpStreamError::Transport(message) => EcpApiError {
+                status: 0,
+                code: String::new(),
+                message,
+                body: Value::Null,
+                offline: true,
+            },
+        })?;
+        Ok(ConsoleStream { inner })
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Поток консоли (§9 Terminal Output)
+// ---------------------------------------------------------------------------
+
+/// Событие потока консоли для UI (§9.1): терминальный вывод, честные маркеры
+/// потери и события жизненного цикла операции — раздельно, не смешивая.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConsoleStreamEvent {
+    /// stdout/stderr: текст и sequence (продолжение — строго после него).
+    Chunk { stream: String, seq: u64, text: String },
+    /// Потеря части вывода: чанки from_seq..=to_seq не доставлены (§9.1).
+    Dropped { from_seq: u64, to_seq: u64, dropped: u64 },
+    /// Завершение операции (событие жизненного цикла, §9.1).
+    Done { exit_code: Option<i64>, last_seq: u64 },
+    /// Переподключение после потери связи (§9.2).
+    Reconnecting { attempt: u32 },
+    /// Финальная ошибка (например, консоли нет — операция завершилась).
+    Error { message: String },
+}
+
+/// Поток SSE-фреймов консоли: читает до done/ошибки/закрытия соединения.
+pub struct ConsoleStream {
+    inner: HttpSseStream,
+}
+
+impl ConsoleStream {
+    /// Следующее событие потока; None — соединение закрылось (переподключение
+    /// — забота вызывающего, см. [`pump_console_stream`]).
+    pub async fn next_event(&mut self) -> Result<Option<ConsoleStreamEvent>, EcpApiError> {
+        loop {
+            let Some(frame) = self.inner.next_event().await.map_err(|error| EcpApiError {
+                status: 0,
+                code: String::new(),
+                message: error.to_string(),
+                body: Value::Null,
+                offline: true,
+            })?
+            else {
+                return Ok(None);
+            };
+            let Some(event) = parse_console_frame(&frame) else {
+                continue; // неизвестный фрейм пропускаем, но не ломаем поток
+            };
+            return Ok(Some(event));
+        }
+    }
+}
+
+/// Разбор SSE-фрейма ядра (данные stdout/stderr с seq, dropped-маркер,
+/// done-фрейм) в событие потока.
+fn parse_console_frame(frame: &crate::http::SseEvent) -> Option<ConsoleStreamEvent> {
+    let data: Value = serde_json::from_str(&frame.data).ok()?;
+    match frame.event.as_str() {
+        "stdout" | "stderr" => Some(ConsoleStreamEvent::Chunk {
+            stream: frame.event.clone(),
+            seq: data.get("seq").and_then(Value::as_u64).unwrap_or(0),
+            text: data.get("chunk").and_then(Value::as_str).unwrap_or_default().to_string(),
+        }),
+        "dropped" => Some(ConsoleStreamEvent::Dropped {
+            from_seq: data.get("from_seq").and_then(Value::as_u64).unwrap_or(0),
+            to_seq: data.get("to_seq").and_then(Value::as_u64).unwrap_or(0),
+            dropped: data.get("dropped").and_then(Value::as_u64).unwrap_or(0),
+        }),
+        "done" => Some(ConsoleStreamEvent::Done {
+            exit_code: data.get("exit_code").and_then(Value::as_i64),
+            last_seq: data.get("last_seq").and_then(Value::as_u64).unwrap_or(0),
+        }),
+        "error" => Some(ConsoleStreamEvent::Error {
+            message: data.get("error").and_then(Value::as_str).unwrap_or("stream error").to_string(),
+        }),
+        _ => None,
+    }
+}
+
+/// Итог прогона потока (для тестов и учёта reconnect).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ConsoleStreamOutcome {
+    /// Операция завершена (done-фрейм получен).
+    pub done: bool,
+    /// Финальный cursor (последний доставленный sequence).
+    pub last_seq: u64,
+    /// Число переподключений.
+    pub reconnects: u32,
+}
+
+/// Настройки переподключения потока (§9.2 «потеря сети / переподключение»):
+/// экспоненциальный backoff с джиттером и ограничением частоты.
+#[derive(Debug, Clone)]
+pub struct ConsoleStreamConfig {
+    /// Максимум попыток переподключения до честной ошибки.
+    pub max_attempts: u32,
+    /// База backoff (500 мс).
+    pub base_delay: std::time::Duration,
+    /// Потолок backoff (15 с).
+    pub max_delay: std::time::Duration,
+}
+
+impl Default for ConsoleStreamConfig {
+    fn default() -> Self {
+        Self {
+            max_attempts: 8,
+            base_delay: std::time::Duration::from_millis(500),
+            max_delay: std::time::Duration::from_secs(15),
+        }
+    }
+}
+
+/// Полный прогон потока консоли (§9): чтение с автоматическим восстановлением
+/// после потери связи. Команды НЕ повторяются — переподнимается только
+/// соединение, поток продолжается с cursor (§10.1: ничего не переигрывается
+/// молча). `wait` — инъекция задержки (в тестах — без ожидания).
+pub async fn pump_console_stream<F>(
+    api: &EcpApi,
+    operation_id: &str,
+    project: &str,
+    from_seq: u64,
+    config: &ConsoleStreamConfig,
+    mut wait: impl FnMut(std::time::Duration) -> F,
+    mut emit: impl FnMut(ConsoleStreamEvent),
+) -> Result<ConsoleStreamOutcome, EcpApiError>
+where
+    F: std::future::Future<Output = ()>,
+{
+    let mut outcome = ConsoleStreamOutcome::default();
+    let mut cursor = from_seq;
+    let mut attempt: u32 = 0;
+    loop {
+        match api.console_stream(operation_id, project, cursor).await {
+            Ok(mut stream) => {
+                attempt = 0;
+                loop {
+                    match stream.next_event().await {
+                        Ok(Some(ConsoleStreamEvent::Done { exit_code, last_seq })) => {
+                            outcome.done = true;
+                            outcome.last_seq = last_seq.max(cursor);
+                            emit(ConsoleStreamEvent::Done { exit_code, last_seq });
+                            return Ok(outcome);
+                        }
+                        Ok(Some(event)) => {
+                            if let ConsoleStreamEvent::Chunk { seq, .. } = &event {
+                                cursor = *seq;
+                                outcome.last_seq = outcome.last_seq.max(*seq);
+                            }
+                            emit(event);
+                        }
+                        Ok(None) => break, // соединение закрылось — reconnect
+                        Err(error) if error.status != 0 => {
+                            // Ошибка с HTTP-статусом (например, 404): повтор
+                            // бессмыслен — консоли больше нет.
+                            let message = error.to_string();
+                            emit(ConsoleStreamEvent::Error { message });
+                            return Err(error);
+                        }
+                        Err(_) => break, // транспортная ошибка — reconnect
+                    }
+                }
+            }
+            Err(error) if error.status != 0 => {
+                let message = error.to_string();
+                emit(ConsoleStreamEvent::Error { message });
+                return Err(error);
+            }
+            Err(_) => {} // сервер недоступен — backoff и повтор
+        }
+        attempt += 1;
+        if attempt > config.max_attempts {
+            let message = format!("console stream: reconnect attempts exhausted ({})", config.max_attempts);
+            emit(ConsoleStreamEvent::Error { message: message.clone() });
+            return Err(EcpApiError {
+                status: 0,
+                code: String::new(),
+                message,
+                body: Value::Null,
+                offline: true,
+            });
+        }
+        outcome.reconnects += 1;
+        emit(ConsoleStreamEvent::Reconnecting { attempt });
+        wait(console_backoff_delay(config, attempt)).await;
+    }
+}
+
+/// Backoff с джиттером (§9.2): экспоненциальная база, усечённая потолком,
+/// ±50% джиттера против синхронизации переподключений разных подписчиков.
+fn console_backoff_delay(config: &ConsoleStreamConfig, attempt: u32) -> std::time::Duration {
+    let exponent = attempt.saturating_sub(1).min(16);
+    let base = config
+        .base_delay
+        .saturating_mul(1u32 << exponent)
+        .min(config.max_delay);
+    // Джиттер из монотонных наносекунд: без внешних rand-зависимостей, но и
+    // без синхронизации попыток разных подписчиков.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64 ^ d.as_secs())
+        .unwrap_or(0);
+    let half = base.as_millis() as u64 / 2;
+    let jittered = base.as_millis() as u64 + (nanos % (half.max(1) * 2)) - half.max(1);
+    std::time::Duration::from_millis(jittered.max(1))
 }
 
 #[cfg(test)]
@@ -746,5 +985,227 @@ mod tests {
         assert!(error.is_recoverable());
         assert!(!error.is_confirmation_required());
         assert!(error.to_string().contains("недоступен"));
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    // scriptedSSEServer — мок потока (§9.2): по одному скрипту ответа на
+    // соединение; запросы записываются для проверки cursor resume.
+    struct ScriptedServer {
+        port: u16,
+        requests: Arc<Mutex<Vec<String>>>,
+    }
+
+    async fn spawn_scripted(responses: Vec<String>) -> ScriptedServer {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&requests);
+        let responses = Arc::new(Mutex::new(responses));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let response = responses.lock().unwrap().pop();
+                let seen = Arc::clone(&seen);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    seen.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).to_string());
+                    if let Some(response) = response {
+                        let _ = socket.write_all(response.as_bytes()).await;
+                    }
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        ScriptedServer { port, requests }
+    }
+
+    fn sse_response(frames: &[&str], complete: bool) -> String {
+        let mut out = String::from(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
+        );
+        for frame in frames {
+            out.push_str(&format!("{:x}\r\n{}\r\n", frame.len(), frame));
+        }
+        if complete {
+            out.push_str("0\r\n\r\n");
+        }
+        out
+    }
+
+    fn api_for(port: u16) -> EcpApi {
+        EcpApi::new(&format!("http://127.0.0.1:{port}"), None).unwrap()
+    }
+
+    #[tokio::test]
+    async fn pump_resumes_with_cursor_after_connection_drop() {
+        // Потеря сети посреди потока (§9.2): переподключение продолжает поток
+        // с последнего sequence — без дублей и без потерь.
+        let server = spawn_scripted(vec![
+            // второе соединение (скрипт в обратном порядке): хвост + done
+            sse_response(
+                &[
+                    "event: stdout\ndata: {\"chunk\":\"two\\n\",\"seq\":2}\n\n",
+                    "event: done\ndata: {\"exit_code\":0,\"last_seq\":2}\n\n",
+                ],
+                true,
+            ),
+            // первое соединение обрывается после одного чанка
+            sse_response(&["event: stdout\ndata: {\"chunk\":\"one\\n\",\"seq\":1}\n\n"], false),
+        ])
+        .await;
+        let api = api_for(server.port);
+
+        let mut events = Vec::new();
+        let outcome = pump_console_stream(
+            &api,
+            "op-1",
+            "p1",
+            0,
+            &ConsoleStreamConfig { max_attempts: 3, base_delay: std::time::Duration::from_millis(1), max_delay: std::time::Duration::from_millis(2) },
+            |_| std::future::ready(()),
+            |event| events.push(event),
+        )
+        .await
+        .unwrap();
+
+        assert!(outcome.done);
+        assert_eq!(outcome.reconnects, 1);
+        assert_eq!(outcome.last_seq, 2);
+        assert_eq!(events[0], ConsoleStreamEvent::Chunk { stream: "stdout".into(), seq: 1, text: "one\n".into() });
+        assert_eq!(events[1], ConsoleStreamEvent::Reconnecting { attempt: 1 });
+        assert_eq!(events[2], ConsoleStreamEvent::Chunk { stream: "stdout".into(), seq: 2, text: "two\n".into() });
+        assert_eq!(events[3], ConsoleStreamEvent::Done { exit_code: Some(0), last_seq: 2 });
+
+        // Второе соединение продолжает с курсора 1 (без повтора первого чанка).
+        let requests = server.requests.lock().unwrap().clone();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].contains("from_seq=1"), "resume обязан идти с курсора: {}", requests[1]);
+        assert!(!requests[1].contains("from_seq=0"));
+    }
+
+    #[tokio::test]
+    async fn pump_handles_completion_during_reconnect() {
+        // Завершение операции во время переподключения (§9.2): клиент вернулся
+        // после done — получает недостающий хвост и финальный статус.
+        let server = spawn_scripted(vec![
+            sse_response(
+                &[
+                    "event: stdout\ndata: {\"chunk\":\"tail\\n\",\"seq\":3}\n\n",
+                    "event: done\ndata: {\"exit_code\":7,\"last_seq\":3}\n\n",
+                ],
+                true,
+            ),
+            sse_response(&[], false), // первое соединение умерло сразу
+        ])
+        .await;
+        let api = api_for(server.port);
+
+        let mut events = Vec::new();
+        let outcome = pump_console_stream(
+            &api,
+            "op-2",
+            "p1",
+            2,
+            &ConsoleStreamConfig { max_attempts: 3, base_delay: std::time::Duration::from_millis(1), max_delay: std::time::Duration::from_millis(2) },
+            |_| std::future::ready(()),
+            |event| events.push(event),
+        )
+        .await
+        .unwrap();
+        assert!(outcome.done);
+        assert_eq!(outcome.last_seq, 3);
+        assert_eq!(events[events.len() - 1], ConsoleStreamEvent::Done { exit_code: Some(7), last_seq: 3 });
+    }
+
+    #[tokio::test]
+    async fn pump_marks_loss_and_continues() {
+        // Потеря части вывода (§9.1): dropped-маркер проходит в UI как
+        // событие, а поток продолжается со следующего sequence.
+        let server = spawn_scripted(vec![sse_response(
+            &[
+                "event: dropped\ndata: {\"from_seq\":4,\"to_seq\":6,\"dropped\":3}\n\n",
+                "event: stdout\ndata: {\"chunk\":\"after\\n\",\"seq\":7}\n\n",
+                "event: done\ndata: {\"exit_code\":0,\"last_seq\":7}\n\n",
+            ],
+            true,
+        )])
+        .await;
+        let api = api_for(server.port);
+
+        let mut events = Vec::new();
+        let outcome = pump_console_stream(
+            &api,
+            "op-3",
+            "p1",
+            3,
+            &ConsoleStreamConfig::default(),
+            |_| std::future::ready(()),
+            |event| events.push(event),
+        )
+        .await
+        .unwrap();
+        assert!(outcome.done);
+        assert_eq!(
+            events[0],
+            ConsoleStreamEvent::Dropped { from_seq: 4, to_seq: 6, dropped: 3 },
+            "потеря части вывода показывается явно"
+        );
+    }
+
+    #[tokio::test]
+    async fn pump_gives_up_after_max_attempts() {
+        // Ограничение частоты попыток (§9.2): после max_attempts — честная
+        // ошибка, а не бесконечные переподключения.
+        let server = spawn_scripted(vec![]).await; // соединения закрываются сразу
+        let api = api_for(server.port);
+
+        let mut events = Vec::new();
+        let result = pump_console_stream(
+            &api,
+            "op-4",
+            "p1",
+            0,
+            &ConsoleStreamConfig { max_attempts: 2, base_delay: std::time::Duration::from_millis(1), max_delay: std::time::Duration::from_millis(2) },
+            |_| std::future::ready(()),
+            |event| events.push(event),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(events.iter().filter(|e| matches!(e, ConsoleStreamEvent::Reconnecting { .. })).count(), 2);
+        assert!(matches!(events.last(), Some(ConsoleStreamEvent::Error { .. })));
+    }
+
+    #[tokio::test]
+    async fn pump_stops_on_http_error_without_retry() {
+        // 404 — консоли нет (вычищена): повтор бессмыслен, ошибка финальная.
+        let server = spawn_scripted(vec![
+            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 33\r\nConnection: close\r\n\r\n{\"error\":\"no console for op-5\"}".to_string(),
+        ])
+        .await;
+        let api = api_for(server.port);
+
+        let mut events = Vec::new();
+        let result = pump_console_stream(
+            &api,
+            "op-5",
+            "p1",
+            0,
+            &ConsoleStreamConfig { max_attempts: 5, base_delay: std::time::Duration::from_millis(1), max_delay: std::time::Duration::from_millis(2) },
+            |_| std::future::ready(()),
+            |event| events.push(event),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0], ConsoleStreamEvent::Error { .. }));
     }
 }

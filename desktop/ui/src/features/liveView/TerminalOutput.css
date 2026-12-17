@@ -1,0 +1,16 @@
+/* Terminal Output (docs/uee-execution-control-fixes.md §9): служебные пометки
+   потоковой секции — маркеры потери вывода и статусы жизненного цикла
+   операции. Терминальный вывод (ecp-terminal) стилизуется общим слоем;
+   здесь — только новые элементы §9.1, чтобы не трогать общие стили. */
+
+.ecp-terminal__gap {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ecp-warn, #b45309);
+}
+
+.ecp-terminal__lifecycle {
+  margin: 4px 0;
+  font-size: 12px;
+  color: var(--ecp-muted, #6b7280);
+}

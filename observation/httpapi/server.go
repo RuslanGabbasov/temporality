@@ -51,6 +51,10 @@ type Server struct {
 	runVisibility func(ctx context.Context, p controlplane.Principal) ([]string, error)
 	// counters: per-route request accounting, read by the debug listener.
 	counters *endpointCounters
+	// projections: инкрементальные проекции Activity UI (§8.2) — checkpoint,
+	// применение новых событий и периодическая сверка с полным replay. Полный
+	// replay остаётся контрольным способом (Fold/ProjectionEvents).
+	projections *activity.ProjectionCache
 	// handler: the middleware-wrapped mux, built by NewServer.
 	handler http.Handler
 	// knowledge projection cache (project → visible+aliased items), TTL-bound
@@ -113,6 +117,19 @@ func WithHumanFactors(fn func(ctx context.Context) (observation.HumanFactors, er
 // degrades to the empty scope — visibility must fail closed.
 func WithRunVisibility(fn func(ctx context.Context, p controlplane.Principal) ([]string, error)) Option {
 	return func(s *Server) { s.runVisibility = fn }
+}
+
+// WithProjectionCheckpoints подключает персист checkpoint-маркеров
+// инкрементальных проекций (§8.2 «восстановление после рестарта»). Без опции
+// используется activity.CheckpointStoreFromEnv (env
+// TEMPORALITY_PROJECTION_CHECKPOINT_DIR), иначе кэш живёт в памяти.
+func WithProjectionCheckpoints(store activity.CheckpointStore) Option {
+	return func(s *Server) {
+		s.projections = activity.NewProjectionCache(
+			activity.WithProjectionLog(s.log),
+			activity.WithProjectionCheckpoints(store),
+		)
+	}
 }
 
 // humanFactorsFor resolves the coefficients with the documented fallback:
@@ -179,6 +196,17 @@ func NewServer(store observation.Store, log *slog.Logger, gate *controlplane.Gat
 	}
 	counters := newEndpointCounters()
 	s.counters = counters
+	if s.projections == nil {
+		// Инкрементальные проекции (§8.2): персист checkpoint — либо сам store
+		// (например, БД с реализацией activity.CheckpointStore), либо файловый
+		// каталог из env; без них — честный in-memory кэш (рестарт = rebuild).
+		cacheOpts := []activity.ProjectionCacheOption{activity.WithProjectionLog(log)}
+		if persistent, ok := store.(activity.CheckpointStore); ok {
+			cacheOpts = append(cacheOpts, activity.WithProjectionCheckpoints(persistent))
+		}
+		s.projections = activity.NewProjectionCache(cacheOpts...)
+	}
+	counters.setProjectionStats(func() any { return s.projections.Stats() })
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("POST /v1/observations/events", s.appendObservations)
@@ -294,6 +322,7 @@ func (s *Server) appendObservations(w http.ResponseWriter, r *http.Request) {
 	}
 	result := observationIngestResult{Results: make([]observationEventResult, 0, len(input.Events))}
 	partialFailure := false
+	ingestStarted := time.Now()
 	// The two buckets partition the projection-relevant ingest by cache
 	// strategy: machine-written state changes mark the entry dirty (one
 	// debounced recompute per window), the hint telemetry trio is collected per
@@ -321,15 +350,23 @@ func (s *Server) appendObservations(w http.ResponseWriter, r *http.Request) {
 				entry.Error = "storage error"
 			}
 			partialFailure = true
+			s.counters.recordEventIngest(false, false, true)
 		case inserted:
 			entry.Status = "accepted"
 			result.Accepted++
+			s.counters.recordEventIngest(true, false, false)
 		default:
 			entry.Status = "repeated"
 			result.Repeated++
+			s.counters.recordEventIngest(false, true, false)
 		}
 		result.Results = append(result.Results, entry)
 	}
+	s.counters.recordIngestLatency(time.Since(ingestStarted))
+	// Инвалидация инкрементальных проекций по новым событиям (§8.2): поздняя
+	// вставка раньше позиции курсора сбрасывает кэш run немедленно, обычное
+	// продолжение подхватывается следующим инкрементом бесплатно.
+	s.projections.NotifyAppended(input.Events...)
 	status := http.StatusOK
 	if partialFailure {
 		status = http.StatusMultiStatus
@@ -1635,8 +1672,11 @@ func (s *Server) runState(w http.ResponseWriter, r *http.Request) {
 }
 
 // runActivity — Activity Snapshot запуска (docs/agent-observability.md §4.3):
-// агрегат восстанавливается из журнала событий одним проходом (§4.1 —
-// состояние вне журнала не хранится, повторная свёртка идемпотентна).
+// агрегат восстанавливается из журнала событий. Инкрементальный Snapshot
+// (docs/uee-execution-control-fixes.md §8.2): новые события применяются к
+// checkpoint-состоянию один раз, ответ отдаётся за O(1); полный replay
+// (Fold поверх ProjectionEvents) остаётся контрольным способом — периодическая
+// сверка сама перестраивает проекцию при расхождении.
 func (s *Server) runActivity(w http.ResponseWriter, r *http.Request) {
 	project := strings.TrimSpace(r.URL.Query().Get("project"))
 	runID := strings.TrimSpace(r.URL.Query().Get("run"))
@@ -1647,12 +1687,14 @@ func (s *Server) runActivity(w http.ResponseWriter, r *http.Request) {
 	if !s.gate.Allow(w, r, controlplane.RoleReader, project) {
 		return
 	}
-	events, err := s.store.ProjectionEvents(r.Context(), observation.Filter{Project: project, Run: runID})
+	started := time.Now()
+	snapshot, err := s.projections.Snapshot(r.Context(), s.store, project, runID, activityClearance(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("could not load events"))
 		return
 	}
-	writeJSON(w, http.StatusOK, activity.Fold(visibleActivityEvents(r, events)))
+	s.counters.recordSnapshot(time.Since(started))
+	writeJSON(w, http.StatusOK, snapshot)
 }
 
 // activityClearance — допуск читателя к уровням visibility (§14): роль
@@ -1675,8 +1717,8 @@ func activityClearance(r *http.Request) activity.Clearance {
 // visibleActivityEvents — нормализация журнала с серверным фильтром видимости
 // (§14 «Сервер обязан самостоятельно применять ACL»): агрегаты Activity UI
 // считаются над событиями в допуске читателя.
-func visibleActivityEvents(r *http.Request, events []observation.Event) []activity.Event {
-	return activity.FilterVisible(activity.NormalizeAll(events), activityClearance(r))
+func visibleActivityEvents(r *http.Request, events []activity.Event) []activity.Event {
+	return activity.FilterVisible(events, activityClearance(r))
 }
 
 // runActivityEvents — события Unified Activity Protocol с cursor-based
@@ -1703,6 +1745,11 @@ func (s *Server) runActivityEvents(w http.ResponseWriter, r *http.Request) {
 		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
 			afterSequence = n
 		}
+	}
+	if afterSequence > 0 || r.URL.Query().Get("cursor") != "" {
+		// Возврат клиента с курсора после разрыва — reconnect без потери
+		// событий (§16 метрики: reconnect count).
+		s.counters.recordStreamResume()
 	}
 	page, err := s.store.ListObservationPage(
 		r.Context(),
@@ -1749,7 +1796,7 @@ func (s *Server) runHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	project := strings.TrimSpace(r.URL.Query().Get("project"))
 	runID := strings.TrimSpace(r.URL.Query().Get("run"))
-	normalized := activity.NormalizeAll(events)
+	normalized := events
 	now := s.now()
 	// Эмиссия идёт по полному журналу (серверная проекция над фактом, как
 	// knowledge projection); ответ — агрегат над событиями в допуске
@@ -1781,8 +1828,10 @@ func (s *Server) runSupervisor(w http.ResponseWriter, r *http.Request) {
 }
 
 // runActivityEventsFor — события запуска для агрегатов Activity UI с
-// проверкой полномочий (общий контур для snapshot/focus/health).
-func (s *Server) runActivityEventsFor(w http.ResponseWriter, r *http.Request) ([]observation.Event, bool) {
+// проверкой полномочий (общий контур для focus/health/graph/supervisor).
+// События отдаёт инкрементальная проекция (§8.2): применены ровно один раз,
+// порядок и sequence — как в журнале.
+func (s *Server) runActivityEventsFor(w http.ResponseWriter, r *http.Request) ([]activity.Event, bool) {
 	project := strings.TrimSpace(r.URL.Query().Get("project"))
 	runID := strings.TrimSpace(r.URL.Query().Get("run"))
 	if project == "" || runID == "" {
@@ -1792,7 +1841,7 @@ func (s *Server) runActivityEventsFor(w http.ResponseWriter, r *http.Request) ([
 	if !s.gate.Allow(w, r, controlplane.RoleReader, project) {
 		return nil, false
 	}
-	events, err := s.store.ProjectionEvents(r.Context(), observation.Filter{Project: project, Run: runID})
+	events, err := s.projections.Events(r.Context(), s.store, project, runID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("could not load events"))
 		return nil, false

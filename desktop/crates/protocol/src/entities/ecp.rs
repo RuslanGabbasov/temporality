@@ -994,6 +994,15 @@ pub struct EcpConsoleTail {
     pub done: bool,
     #[serde(default)]
     pub exit_code: Option<i64>,
+    /// Cursor потока (§9.1): последний sequence — подписка продолжается с него.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seq: Option<u64>,
+    /// Первый sequence в replay-буфере (нет — replay пуст).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_seq: Option<u64>,
+    /// Чанки, вытесненные из replay (маркер потери для поздних подписчиков).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_chunks: Option<u64>,
 }
 
 #[cfg(test)]

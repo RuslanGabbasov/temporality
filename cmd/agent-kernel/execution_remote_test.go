@@ -40,6 +40,7 @@ type fakeExecutionRemoteStore struct {
 	workspaces  map[string]workspace.ExecutionWorkspace
 	human       map[string]workspace.HumanRequest
 	prefs       map[string]workspace.MandatePref
+	runs        map[string]workspace.Run
 	transitions []string
 	audits      []string
 }
@@ -51,7 +52,19 @@ func newFakeExecutionRemoteStore() *fakeExecutionRemoteStore {
 		workspaces: map[string]workspace.ExecutionWorkspace{},
 		human:      map[string]workspace.HumanRequest{},
 		prefs:      map[string]workspace.MandatePref{},
+		runs:       map[string]workspace.Run{},
 	}
+}
+
+// GetRun — состояние Run для политики TTL сессий (§10.2).
+func (f *fakeExecutionRemoteStore) GetRun(_ context.Context, id string) (workspace.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	run, ok := f.runs[id]
+	if !ok {
+		return workspace.Run{}, workspace.ErrNotFound
+	}
+	return run, nil
 }
 
 func (f *fakeExecutionRemoteStore) CreateMandate(_ context.Context, m *workspace.Mandate) error {

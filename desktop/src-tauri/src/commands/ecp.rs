@@ -580,3 +580,82 @@ pub async fn ecp_console_tail(
         Err(error) => Err(report(&state, &error)),
     }
 }
+
+// -- Terminal Output: потоковое обновление (§9) -------------------------------
+
+/// Событие потока консоли для UI (`desktop://console-stream`, §9.1): терминальный
+/// вывод (chunk), маркеры потери (dropped), жизненный цикл (done) и статусы
+/// переподключения (reconnecting/error) — раздельно, не смешивая.
+#[derive(serde::Serialize, Clone)]
+struct ConsoleStreamEnvelope {
+    subscription_id: String,
+    operation_id: String,
+    #[serde(flatten)]
+    event: desktop_core::ecpapi::ConsoleStreamEvent,
+}
+
+/// Живые подписки на поток: subscription_id → задача перекачки (§9).
+static CONSOLE_STREAMS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, tauri::async_runtime::JoinHandle<()>>>> =
+    std::sync::OnceLock::new();
+
+fn console_streams() -> &'static std::sync::Mutex<std::collections::HashMap<String, tauri::async_runtime::JoinHandle<()>>> {
+    CONSOLE_STREAMS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// `ecp_console_stream_start` — подписка на поток stdout/stderr операции (§9.1):
+/// SSE `/v1/agent/console/{id}/stream` перекачивается в Tauri-события
+/// `desktop://console-stream`. Переподключение после потери связи — фоновое,
+/// с cursor resume (без дублей и потерь); команды операции НЕ повторяются.
+#[tauri::command]
+pub async fn ecp_console_stream_start(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    subscription_id: String,
+    operation_id: String,
+    project: Option<String>,
+    from_seq: Option<u64>,
+) -> Result<(), String> {
+    use tauri::Emitter;
+    let api = api(&state)?;
+    // Повторный старт той же подписки — перезапуск: старая задача гасится.
+    if let Some(old) = console_streams().lock().unwrap().remove(&subscription_id) {
+        old.abort();
+    }
+    let subscription = subscription_id.clone();
+    let operation = operation_id.clone();
+    let handle = tauri::async_runtime::spawn(async move {
+        let _ = desktop_core::ecpapi::pump_console_stream(
+            &api,
+            &operation,
+            project.as_deref().unwrap_or(""),
+            from_seq.unwrap_or(0),
+            &desktop_core::ecpapi::ConsoleStreamConfig::default(),
+            |delay| tokio::time::sleep(delay),
+            |event| {
+                let envelope = ConsoleStreamEnvelope {
+                    subscription_id: subscription.clone(),
+                    operation_id: operation.clone(),
+                    event,
+                };
+                let _ = app.emit("desktop://console-stream", envelope);
+            },
+        )
+        .await;
+        // Задача завершилась (done/ошибка) — вычищаем подписку из реестра.
+        if let Ok(mut streams) = console_streams().lock() {
+            streams.remove(&subscription);
+        }
+    });
+    console_streams().lock().unwrap().insert(subscription_id, handle);
+    Ok(())
+}
+
+/// `ecp_console_stream_stop` — отписка: поток закрывается, курсор сохранять не
+/// нужно (следующая подписка продолжит с переданного from_seq).
+#[tauri::command]
+pub async fn ecp_console_stream_stop(subscription_id: String) -> Result<(), String> {
+    if let Some(handle) = console_streams().lock().unwrap().remove(&subscription_id) {
+        handle.abort();
+    }
+    Ok(())
+}
