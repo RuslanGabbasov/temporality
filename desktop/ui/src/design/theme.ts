@@ -28,6 +28,16 @@ export function loadStoredTheme(): ThemeSetting {
   }
 }
 
+/** Сырое значение ключа темы (null — выбора не было): для resolveUiPreferences
+ *  различает «пользователь выбрал system» и «ключа нет вообще». */
+export function storedThemeRaw(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(THEME_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function storeTheme(setting: ThemeSetting): void {
   try {
     globalThis.localStorage?.setItem(THEME_KEY, setting);

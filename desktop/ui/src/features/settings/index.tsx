@@ -27,7 +27,8 @@ import {
 } from "../../design";
 import type { ThemeSetting } from "../../design/theme";
 import { useConnectionStatus } from "../../app/connection";
-import { getStoredLanguage, resolveLocale, setLocale, storeLanguage, useLocale } from "../../i18n";
+import { resolveLocale, setLocale, storeLanguage, useLocale } from "../../i18n";
+import { applyUiPreferences } from "../../app/uiPreferences";
 import {
   NOTIFICATION_CLASS_ORDER,
   defaultNotificationSettings,
@@ -70,13 +71,9 @@ export function SettingsScreen() {
       .then(([settings, notifications, notificationList, authStatus]) => {
         if (cancelled) return;
         dispatch({ type: "load", settings, notifications });
-        const language = settings.language ?? getStoredLanguage();
-        storeLanguage(language);
-        setLocale(resolveLocale(language));
-        // Меню трея живёт в нативном слое — синхронизируем его язык тоже.
-        void client
-          .invoke("set_ui_locale", { locale: resolveLocale(language) })
-          .catch(() => undefined);
+        // Тема И локаль применяются при загрузке настроек (раньше тема
+        // применялась только по клику в селекторе — «перекликаешь заново»).
+        applyUiPreferences(settings);
         if (settings.last_login) {
           setLoginName(settings.last_login);
         }

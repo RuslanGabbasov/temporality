@@ -4,11 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AgentTask, HITLRequestWithContext, InboxItem, Notification, Project } from "../api/types";
 import { getDesktopClient } from "../api/client";
-import { applyTheme, loadStoredTheme, matchHotkey } from "../design";
+import { matchHotkey } from "../design";
 
 import { Sidebar } from "./Sidebar";
-import { getLocale } from "../i18n";
 import { loadActiveProject } from "./activeProject";
+import { applyUiPreferences } from "./uiPreferences";
 import type { RouteId } from "./routes";
 import { ROUTES } from "./routes";
 import { QuickPanel } from "./QuickPanel";
@@ -69,10 +69,14 @@ export function AppShell() {
   const connectionView: ConnectionView = connection.view;
 
   useEffect(() => {
-    applyTheme(loadStoredTheme());
-    // Локаль нативной оболочки (меню трея) следует за языком интерфейса.
+    // Тема и локаль — сразу из сохранённого выбора, затем из AppSettings
+    // (источник истины, §15.2): без чтения настроек при старте клиент
+    // показывал дефолты, пока пользователь не перекликал селекторы в
+    // настройках (localStorage веб-вью не переживает переустановки).
+    applyUiPreferences();
     void getDesktopClient()
-      .invoke("set_ui_locale", { locale: getLocale() })
+      .invoke<{ theme?: string; language?: string }>("get_settings")
+      .then((settings) => applyUiPreferences(settings))
       .catch(() => undefined);
     // Текущий проект пользователя (§5.5) — контекст задач и запусков работ.
     void loadActiveProject();

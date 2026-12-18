@@ -39,10 +39,20 @@ export function getStoredLanguage(): LanguageSetting {
   return value === "ru" || value === "en" || value === "system" ? value : "system";
 }
 
+/** Сырое значение ключа языка (null — выбора не было): для resolveUiPreferences
+ *  различает «пользователь выбрал system» и «ключа нет вообще». */
+export function storedLanguageRaw(): string | null {
+  try {
+    return (globalThis as { localStorage?: Storage }).localStorage?.getItem(LOCALE_STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function storeLanguage(setting: LanguageSetting): void {
-  const storage = (globalThis as { localStorage?: Storage }).localStorage;
-  if (setting === "system") storage?.removeItem(LOCALE_STORAGE_KEY);
-  else storage?.setItem(LOCALE_STORAGE_KEY, setting);
+  // «system» сохраняется как явный выбор (не снятие ключа): без этого
+  // осознанное «следовать системе» неотличимо от отсутствия выбора.
+  (globalThis as { localStorage?: Storage }).localStorage?.setItem(LOCALE_STORAGE_KEY, setting);
 }
 
 let current: Locale = resolveLocale(getStoredLanguage());
