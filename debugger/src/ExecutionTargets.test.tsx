@@ -267,7 +267,13 @@ describe('ExecutionTargets', () => {
           closed: true, close_reason: 'closed_by_user',
         },
       ],
-      card: { target: stand, workspaces: [{ id: 'exws-1', name: 'Основная', kind: 'directory', root_path: '/srv/app' }] },
+      card: {
+        target: stand,
+        workspaces: [{
+          id: 'exws-1', name: 'Основная', kind: 'directory', root_path: '/srv/app',
+          connection: { host: '10.0.0.9', port: 22, user: 'deploy', credential_ref: 'ssh-srv99', host_key_fingerprint: 'SHA256:abc' },
+        }],
+      },
     })
     await act(async () => {
       root.render(
@@ -286,8 +292,11 @@ describe('ExecutionTargets', () => {
     expect(container.textContent).toContain('sess-1')
     expect(container.textContent).toContain('run-42')
     expect(container.textContent).toContain('closed_by_user')
-    // Рабочие области владельца (§2.2).
+    // Рабочие области владельца (§2.2) с метаданными подключения (§9: без секретов).
     expect(container.textContent).toContain('Основная')
+    expect(container.textContent).toContain('deploy@10.0.0.9:22')
+    expect(container.textContent).toContain('ssh-srv99')
+    expect(container.textContent).toContain('SHA256:abc')
     // Редактирование (§3.5): имя/доверие, сохранение — через сервер.
     expect(container.querySelector('#target-edit-name')).not.toBeNull()
     await act(async () => {

@@ -71,6 +71,16 @@ interface ExecutionWorkspace {
   name: string
   kind: string
   root_path: string
+  /** Метаданные подключения (§2.2): адрес/порт/пользователь/ссылка на
+   *  учётные данные/отпечаток — НЕ секреты, значения живут в Credential
+   *  Broker и через интерфейс не возвращаются (§9). */
+  connection?: {
+    host?: string
+    port?: number
+    user?: string
+    credential_ref?: string
+    host_key_fingerprint?: string
+  }
 }
 
 /** Сессия адаптера (ExecutionSessionInfo, §15.3 GET /v1/desktop/sessions). */
@@ -603,6 +613,27 @@ export default function ExecutionTargets() {
                   <strong>{workspace.name}</strong>
                   <Tag type="gray" size="sm">{workspace.kind}</Tag>
                   <code style={{ fontSize: '0.65rem' }}>{workspace.root_path}</code>
+                  {/* Подключение (§2.2): метаданные, не секреты (§9). */}
+                  {workspace.connection && (
+                    <span style={{ color: 'var(--tm-text-3)', display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <code style={{ fontSize: '0.65rem' }}>
+                        {workspace.connection.user ? `${workspace.connection.user}@` : ''}
+                        {workspace.connection.host}
+                        {workspace.connection.port ? `:${workspace.connection.port}` : ''}
+                      </code>
+                      {workspace.connection.credential_ref && (
+                        <span>
+                          {t('exec_targets.form.credential_ref') ?? 'Credential'}:{' '}
+                          <code style={{ fontSize: '0.65rem' }}>{workspace.connection.credential_ref}</code>
+                        </span>
+                      )}
+                      {workspace.connection.host_key_fingerprint && (
+                        <code style={{ fontSize: '0.65rem' }} title={t('exec_targets.form.host_key_fingerprint') ?? 'Host key fingerprint'}>
+                          {workspace.connection.host_key_fingerprint}
+                        </code>
+                      )}
+                    </span>
+                  )}
                 </div>
               ))}
             </>
