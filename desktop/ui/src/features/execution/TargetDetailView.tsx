@@ -22,6 +22,7 @@ import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import { ConfirmDialog } from "../../shared/ConfirmDialog";
 import { listSecrets, type SecretRow } from "../../api/secretsApi";
+import { probeSshHostKey } from "./targetsApi";
 import { BanIcon, FolderIcon, KeyIcon, PauseIcon, PlayIcon, PlusIcon } from "./icons";
 import { targetIcon } from "./TargetCard";
 import { RunRow } from "../controlRoom/RunRow";
@@ -155,6 +156,28 @@ export function TargetDetailView({
   }, []);
   const [pendingRevoke, setPendingRevoke] = useState(false);
   const [pendingWorkspace, setPendingWorkspace] = useState<ExecutionWorkspace | null>(null);
+  const [probing, setProbing] = useState(false);
+  const [probeError, setProbeError] = useState<string | null>(null);
+
+  // Отпечаток host key (§15.1): проба рукопожатия без аутентификации —
+  // значение заполняет поле пиннинга, пиннинг остаётся обязательным.
+  const fetchFingerprint = async () => {
+    const host = workspaceDraft.ssh.host.trim();
+    if (host === "") {
+      setProbeError(t("execenv.hostRequired"));
+      return;
+    }
+    setProbing(true);
+    setProbeError(null);
+    try {
+      const fingerprint = await probeSshHostKey(host, Number(workspaceDraft.ssh.port.trim()) || 22);
+      setWorkspaceDraft((draft) => ({ ...draft, ssh: { ...draft.ssh, host_key_fingerprint: fingerprint } }));
+    } catch (cause) {
+      setProbeError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setProbing(false);
+    }
+  };
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
 
   // Якорь раздела (§8.5 «Open active Mandates») — прокрутка к блоку карточки.
@@ -464,6 +487,17 @@ export function TargetDetailView({
                     setWorkspaceDraft((draft) => ({ ...draft, ssh: { ...draft.ssh, host_key_fingerprint } }))
                   }
                 />
+                <div className="execenv-probe-row">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={probing || workspaceDraft.ssh.host.trim() === ""}
+                    onClick={() => void fetchFingerprint()}
+                  >
+                    {probing ? t("execenv.fetchingFingerprint") : t("execenv.fetchFingerprint")}
+                  </Button>
+                  {probeError !== null && <span className="execenv-error">{probeError}</span>}
+                </div>
                 <p className="execenv-muted">{t("execenv.settingsNote")}</p>
               </fieldset>
             )}

@@ -156,6 +156,33 @@ function SshConnectionFields({ idPrefix, ssh, secrets, onChange }: {
   onChange: (ssh: CreateDraft['ssh']) => void
 }) {
   const t = useT()
+  const [probing, setProbing] = useState(false)
+  const [probeError, setProbeError] = useState<string | null>(null)
+  // Отпечаток host key (§15.1): проба рукопожатия без аутентификации —
+  // значение заполняет поле пиннинга, пиннинг остаётся обязательным.
+  const fetchFingerprint = async () => {
+    const host = ssh.host.trim()
+    if (host === '') {
+      setProbeError(t('exec_targets.form.host_required') ?? 'Host is required')
+      return
+    }
+    setProbing(true)
+    setProbeError(null)
+    try {
+      const response = await fetch(`${KERNEL_API}/v1/desktop/ssh/host-key`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ host, port: Number(ssh.port.trim()) || 22 }),
+      })
+      if (!response.ok) throw new Error(await response.text())
+      const data = (await response.json()) as { fingerprint: string }
+      onChange({ ...ssh, host_key_fingerprint: data.fingerprint })
+    } catch (error) {
+      setProbeError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setProbing(false)
+    }
+  }
   return (
     <fieldset style={{ border: '1px solid var(--tm-border)', borderRadius: '4px', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
       <legend style={{ fontSize: '0.875rem', fontWeight: 600, padding: '0 0.25rem' }}>
@@ -209,8 +236,21 @@ function SshConnectionFields({ idPrefix, ssh, secrets, onChange }: {
         value={ssh.host_key_fingerprint}
         onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...ssh, host_key_fingerprint: e.target.value })}
         placeholder="SHA256:…"
-        helperText={t('exec_targets.form.fingerprint_hint') ?? 'Pinned server key — the connection is refused without it (§15.1).'}
+        helperText={t('exec_targets.form.fingerprint_hint') ?? 'Pinned server key — the connection is refused without it. The «Fetch fingerprint» button asks the server for its key.'}
       />
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <Button
+          kind="tertiary"
+          size="sm"
+          disabled={probing || ssh.host.trim() === ''}
+          onClick={() => void fetchFingerprint()}
+        >
+          {probing ? (t('exec_targets.form.fetching_fingerprint') ?? 'Fetching…') : (t('exec_targets.form.fetch_fingerprint') ?? 'Fetch fingerprint')}
+        </Button>
+        {probeError !== null && (
+          <span style={{ fontSize: '0.75rem', color: 'var(--tm-danger, #f7768e)' }}>{probeError}</span>
+        )}
+      </div>
       <p style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', margin: 0 }}>
         {t('exec_targets.form.settings_note') ?? 'Connection settings live on the environment\'s base workspace (§2.2); no secrets here.'}
       </p>

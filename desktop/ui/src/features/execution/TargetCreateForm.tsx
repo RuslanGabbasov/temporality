@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react";
 
 import { createSecret, listSecrets, type SecretRow } from "../../api/secretsApi";
+import { probeSshHostKey } from "./targetsApi";
 import type {
   CreateExecutionTargetCommand,
   ExecutionTargetType,
@@ -48,6 +49,28 @@ export interface TargetCreateFieldsProps {
 /** Поля формы (без Modal) — рендерятся и тестируются отдельно. */
 export function TargetCreateFields({ draft, onChange, error, secrets, onRequestCreateSecret }: TargetCreateFieldsProps) {
   const { t } = useLocale();
+  const [probing, setProbing] = useState(false);
+  const [probeError, setProbeError] = useState<string | null>(null);
+
+  // Отпечаток host key (§15.1): проба рукопожатия без аутентификации —
+  // значение заполняет поле пиннинга, пиннинг остаётся обязательным.
+  const fetchFingerprint = async () => {
+    const host = draft.ssh.host.trim();
+    if (host === "") {
+      setProbeError(t("execenv.hostRequired"));
+      return;
+    }
+    setProbing(true);
+    setProbeError(null);
+    try {
+      const fingerprint = await probeSshHostKey(host, Number(draft.ssh.port.trim()) || 22);
+      onChange({ ...draft, ssh: { ...draft.ssh, host_key_fingerprint: fingerprint } });
+    } catch (cause) {
+      setProbeError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setProbing(false);
+    }
+  };
   const sshField = (key: keyof SshConnectionDraft, label: string) => (
     <Input
       label={label}
@@ -116,6 +139,17 @@ export function TargetCreateFields({ draft, onChange, error, secrets, onRequestC
             }}
           />
           {sshField("host_key_fingerprint", t("execenv.sshHostKeyFingerprint"))}
+          <div className="execenv-probe-row">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={probing || draft.ssh.host.trim() === ""}
+              onClick={() => void fetchFingerprint()}
+            >
+              {probing ? t("execenv.fetchingFingerprint") : t("execenv.fetchFingerprint")}
+            </Button>
+            {probeError !== null && <span className="execenv-error">{probeError}</span>}
+          </div>
           <p className="execenv-muted">{t("execenv.settingsNote")}</p>
         </fieldset>
       )}

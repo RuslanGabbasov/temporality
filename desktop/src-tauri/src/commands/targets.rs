@@ -150,6 +150,18 @@ pub async fn reinstate_workstation(state: State<'_, AppState>) -> Result<(), Str
     call_api(&state, api.reinstate_workstation_node(&node_id)).await
 }
 
+/// `POST /v1/desktop/ssh/host-key` — отпечаток host key SSH-сервера (§15.1):
+/// проба без аутентификации, чтобы заполнить поле пиннинга.
+#[tauri::command]
+pub async fn probe_ssh_host_key(
+    state: State<'_, AppState>,
+    host: String,
+    port: Option<u16>,
+) -> Result<String, String> {
+    let api = server::api(&state).ok_or(SERVER_REQUIRED)?;
+    call_api(&state, api.probe_ssh_host_key(host.trim(), port.unwrap_or(22))).await
+}
+
 /// `POST /v1/desktop/execution-targets/{id}/workspaces` — рабочая область (§2.2).
 #[tauri::command]
 pub async fn create_execution_workspace(

@@ -172,6 +172,15 @@
   grid-column: 1 / -1;
 }
 
+/* Кнопка «Получить отпечаток» host key (§15.1) + ошибка пробы. */
+.execenv-probe-row {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
 .execenv-table {
   width: 100%;
   border-collapse: collapse;

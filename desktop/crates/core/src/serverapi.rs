@@ -1739,6 +1739,14 @@ impl ServerApiClient {
         Ok(())
     }
 
+    /// `POST /v1/desktop/ssh/host-key` — отпечаток host key SSH-сервера (§15.1):
+    /// проба рукопожатия без аутентификации (пиннинг остаётся обязательным).
+    pub async fn probe_ssh_host_key(&self, host: &str, port: u16) -> Result<String, ServerApiError> {
+        let body = to_value(&serde_json::json!({ "host": host, "port": port }))?;
+        let value = self.call("POST", "/v1/desktop/ssh/host-key", Some(&body)).await?;
+        decode(value, &["fingerprint"])
+    }
+
     // -- Учётные данные Credential Broker (§9) ------------------------------
 
     /// `GET /v1/workspace/secrets` — метаданные учётных данных. Значения

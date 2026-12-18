@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/temporality-project/temporality/controlplane"
+	"github.com/temporality-project/temporality/kernel/agent/execadapter"
 	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
@@ -987,6 +988,45 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 		}
 		d.emitTargetEvent(req.Context(), execstream.TypeTargetDeleted, target, map[string]any{"reason": "deleted_by_user"})
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": target.ID})
+	})
+
+	// POST /v1/desktop/ssh/host-key — отпечаток host key SSH-сервера (§15.1):
+	// проба рукопожатия без аутентификации. Пиннинг остаётся обязательным —
+	// кнопка лишь помогает получить значение до создания рабочей области.
+	mux.HandleFunc("POST /v1/desktop/ssh/host-key", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleOperator) {
+			return
+		}
+		if _, ok := d.user(req); !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		var body struct {
+			Host string `json:"host"`
+			Port int    `json:"port"`
+		}
+		if !decodeDesktopBody(w, req, &body) {
+			return
+		}
+		host := strings.TrimSpace(body.Host)
+		if host == "" {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: "invalid_host", Message: "host is required",
+			})
+			return
+		}
+		port := body.Port
+		if port <= 0 {
+			port = 22
+		}
+		fingerprint, err := execadapter.ProbeHostKey(req.Context(), host, port)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+				Code: "host_key_probe_failed", Message: err.Error(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"fingerprint": fingerprint})
 	})
 
 	// GET /v1/desktop/execution-targets/{id}/workspaces — рабочие области

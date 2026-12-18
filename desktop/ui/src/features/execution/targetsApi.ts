@@ -54,6 +54,11 @@ export async function reinstateWorkstation(): Promise<void> {
   await getDesktopClient().invoke<void>("reinstate_workstation", {});
 }
 
+/** Отпечаток host key SSH-сервера (§15.1): проба без аутентификации. */
+export async function probeSshHostKey(host: string, port: number): Promise<string> {
+  return getDesktopClient().invoke<string>("probe_ssh_host_key", { host, port });
+}
+
 export async function createWorkspace(cmd: CreateExecutionWorkspaceCommand): Promise<ExecutionWorkspace> {
   return getDesktopClient().invoke<ExecutionWorkspace>("create_execution_workspace", { cmd });
 }
