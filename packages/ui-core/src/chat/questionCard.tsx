@@ -39,6 +39,10 @@ export interface ChatQuestionCardProps {
   /** Мета решённого вопроса (H-10: субъект и время решения) — chrome
    *  платформы; показывается рядом со строкой исхода. */
   resolvedMeta?: ReactNode;
+  /** Форматтер ответа в строке исхода (web: describeDecisionResponse):
+   *  JSON решения полномочий превращается в человекочитаемый текст. Без него
+   *  ответ показывается как есть. */
+  formatResponse?: (response: string) => string;
   /** Полный рендер решённого вопроса (§10: карточка остаётся в истории с
    *  принятым решением). Без него — компактная строка исхода (веб). */
   renderResolved?: (question: ChatQuestionData) => ReactNode;
@@ -53,16 +57,19 @@ export function ChatQuestionCard({
   actions,
   error,
   resolvedMeta,
+  formatResponse,
   renderResolved,
 }: ChatQuestionCardProps): ReactNode {
   if (question.state !== "pending") {
     if (renderResolved !== undefined) return renderResolved(question);
     const outcome = stateLabel(question.state);
+    const format = formatResponse ?? ((response: string) => response);
+    const response = question.response ? format(question.response).slice(0, 120) : "";
     return (
       <div className="chat-question chat-question-resolved">
         <span style={{ fontSize: "0.72rem", color: "var(--tm-muted)" }}>
           {outcome}
-          {question.response ? `: ${question.response.slice(0, 120)}` : ""}
+          {response ? `: ${response}` : ""}
           {resolvedMeta ? <> · {resolvedMeta}</> : null}
         </span>
       </div>

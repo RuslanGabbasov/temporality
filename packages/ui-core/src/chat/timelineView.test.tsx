@@ -10,6 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ChatQuestionCard } from "./questionCard";
+import { describeDecisionResponse } from "./decisionResponse";
 import { ChatToolRow } from "./toolRow";
 import { ChatStreamLines } from "./view";
 import type { TimelineToolItem } from "./timeline";
@@ -94,6 +95,28 @@ describe("ChatQuestionCard", () => {
     const card = container.querySelector(".chat-question-resolved");
     expect(card?.textContent).toContain("Утвердить деплой v2?");
     expect(container.querySelector("[data-decision='true']")?.textContent).toBe("Решение: да");
+  });
+
+  it("formatResponse форматирует исход: JSON решения полномочий → человекочитаемый текст", () => {
+    const ru: Record<string, string> = {
+      "chat.decision.grant_scoped_permission": "Мандат выдан",
+      "chat.decision.mandate_active": "активен",
+    };
+    mount(
+      <ChatQuestionCard
+        question={{
+          question: "Выдать полномочия?",
+          state: "answered",
+          response: '{"decision":"grant_scoped_permission","mandate_status":"active"}',
+        }}
+        title={null}
+        stateLabel={(state) => (state === "answered" ? "Отвечено" : state)}
+        formatResponse={(response) => describeDecisionResponse(response, (key) => ru[key] ?? key)}
+      />,
+    );
+    const resolved = container.querySelector(".chat-question-resolved");
+    expect(resolved?.textContent).toContain("Отвечено: Мандат выдан (активен)");
+    expect(resolved?.textContent).not.toContain("decision");
   });
 });
 

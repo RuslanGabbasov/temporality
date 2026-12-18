@@ -9,7 +9,7 @@
 import { useState } from "react";
 
 import type { TimelineNode, TimelineQuestionItem } from "@temporality/ui-core";
-import { ChatEventFeed, ChatQuestionCard } from "@temporality/ui-core";
+import { ChatEventFeed, ChatQuestionCard, describeDecisionResponse } from "@temporality/ui-core";
 
 import type { HITLDecision, HITLDecisionKind } from "../../api/types";
 import { Button, cx, Markdown, Select } from "../../design";
@@ -206,7 +206,11 @@ export function QuestionBlock({ item }: { item: TimelineQuestionItem }) {
           </div>
           <div className="question-resolved__decision">
             ✓ {t(`hitlState.${question.state}` as MessageKey)}
-            {question.response !== undefined && <span>: {question.response}</span>}
+            {question.response !== undefined && (
+              <span>
+                {": " + describeDecisionResponse(question.response, (key, vars) => t(key as MessageKey, vars))}
+              </span>
+            )}
           </div>
         </div>
       )}

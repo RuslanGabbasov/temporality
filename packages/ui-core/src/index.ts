@@ -92,6 +92,9 @@ export {
   toolArgDetail,
   type ChatStreamLine,
 } from "./chat/streamEvents";
+// Расшифровка ответа HITL-решения: JSON полномочий («сырой JSON» в чате —
+// жалоба H-10) → человекочитаемый текст; plain-text проходит как есть.
+export { describeDecisionResponse } from "./chat/decisionResponse";
 export {
   ChatQuestionCard,
   type ChatQuestionCardProps,

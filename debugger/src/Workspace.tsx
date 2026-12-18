@@ -104,6 +104,7 @@ import {
   chatFragmentLine,
   clientErrorFromException,
   createEventDeduplicator,
+  describeDecisionResponse,
   describeError,
   eventKey,
   formatStreamEvent,
@@ -615,6 +616,7 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, r
         stateLabel={stateLabel}
         renderText={renderText}
         resolvedMeta={resolvedMeta}
+        formatResponse={(response) => describeDecisionResponse(response, t)}
         error={effective.error ? (
           <div style={{ fontSize: '0.7rem', color: 'var(--tm-danger)', marginTop: '0.25rem' }}>{effective.error}</div>
         ) : undefined}

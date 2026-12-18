@@ -7,6 +7,7 @@
  */
 
 import { compactTokens, formatDuration, pluralT, type TranslateFn } from "../format";
+import { describeDecisionResponse } from "./decisionResponse";
 
 export interface ChatStreamLine {
   text: string;
@@ -270,7 +271,11 @@ export function formatStreamEvent(
     case "human.reasked":
       return t("chat.stream.question_reasked", { policy: String(d.policy ?? "") });
     case "human.answered":
-      return t("chat.stream.question_answered", { response: String(d.response ?? "").slice(0, 80) });
+      // JSON решения полномочий (мандат-карточка) показываем по-человечески:
+      // «Мандат выдан (активен) · mandate-req-…» вместо сырого JSON.
+      return t("chat.stream.question_answered", {
+        response: describeDecisionResponse(String(d.response ?? ""), t).slice(0, 80),
+      });
     case "human.cancelled":
       return t("chat.stream.question_cancelled");
     case "human.timed_out":

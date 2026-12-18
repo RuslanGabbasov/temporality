@@ -287,6 +287,15 @@ describe('formatStreamEvent', () => {
       .toBe('↻ Question re-asked (escalate)')
     expect(formatStreamEvent('human.answered', { data: { response: 'yes, deploy' } }, ruT, 'ru'))
       .toBe('✓ Отвечено: yes, deploy')
+    // JSON решения мандат-карточки показывается человекочитаемо, не сырым JSON.
+    expect(
+      formatStreamEvent(
+        'human.answered',
+        { data: { response: '{"decision":"grant_scoped_permission","granted_mandate_id":"mandate-req-1","mandate_status":"active"}' } },
+        ruT,
+        'ru',
+      ),
+    ).toBe('✓ Отвечено: Мандат выдан (активен) · mandate-req-1')
     expect(formatStreamEvent('human.cancelled', { data: {} }, enT, 'en'))
       .toBe('✗ Question cancelled')
     expect(formatStreamEvent('human.timed_out', { data: { timeout_policy: 'fallback' } }, ruT, 'ru'))
