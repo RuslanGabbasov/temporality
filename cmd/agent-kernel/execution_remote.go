@@ -947,8 +947,9 @@ func executionStringList(value any) []string {
 
 // workspaceCredentialSource — источник учётных данных подключения поверх
 // защищённого хранилища секретов (workspace/secrets.go, AES-256-GCM). Ссылка
-// credential_ref — имя секрета (или secret://имя); значение секрета —
-// JSON-документ учётных данных:
+// credential_ref — имя секрета (или secret://имя); значение секрета — либо
+// JSON-документ учётных данных, либо простое значение «ключ или пароль»
+// (как предлагает форма Credential Broker — см. parseExecutionCredential):
 //
 //	{"user":"deploy","private_key":"...","passphrase":"...","password":"...",
 //	 "host_key_fingerprint":"SHA256:..."}
@@ -1022,9 +1023,30 @@ func executionCredentialRef(ref string) (name, subKey string, err error) {
 	return ref, "", nil
 }
 
-// parseExecutionCredential разбирает JSON-документ учётных данных. Сообщения
-// об ошибках не содержат ни значений, ни фрагментов документа (§9.1).
+// parseExecutionCredential разбирает значение секрета учётных данных (§9.2).
+// Две совместимые формы:
+//   - JSON-документ {"user","private_key","passphrase","password",
+//     "host_key_fingerprint"} — полная форма;
+//   - простое значение — «ключ или пароль», как прямо говорит форма
+//     Credential Broker: PEM/OpenSSH-ключ целиком → private_key, иначе →
+//     password; пользователь берётся из настроек подключения области.
+//
+// Значение, похожее на оборванный JSON-документ (начинается с «{», но не
+// разбирается), — ошибка: это почти наверняка опечатка в документе.
+// Сообщения об ошибках не содержат ни значений, ни фрагментов документа (§9.1).
 func parseExecutionCredential(plain []byte) (execadapter.Credential, error) {
+	text := strings.TrimSpace(string(plain))
+	if text == "" {
+		return execadapter.Credential{}, errors.New("credential secret is empty")
+	}
+	// JSON-строка с простым значением — раскрывается и обрабатывается как
+	// простое значение (без кавычек в пароле/ключе).
+	if strings.HasPrefix(text, "\"") {
+		var unquoted string
+		if err := json.Unmarshal([]byte(text), &unquoted); err == nil {
+			text = strings.TrimSpace(unquoted)
+		}
+	}
 	var doc struct {
 		User               string `json:"user"`
 		PrivateKey         string `json:"private_key"`
@@ -1032,26 +1054,33 @@ func parseExecutionCredential(plain []byte) (execadapter.Credential, error) {
 		Password           string `json:"password"`
 		HostKeyFingerprint string `json:"host_key_fingerprint"`
 	}
-	if err := json.Unmarshal(plain, &doc); err != nil {
-		return execadapter.Credential{}, errors.New("credential secret is not a valid credential document")
+	if strings.HasPrefix(text, "{") {
+		if err := json.Unmarshal([]byte(text), &doc); err != nil {
+			return execadapter.Credential{}, errors.New("credential secret is not a valid credential document")
+		}
+		if doc.PrivateKey == "" && doc.Password == "" {
+			return execadapter.Credential{}, errors.New("credential document must contain private_key or password")
+		}
+		cred := execadapter.Credential{
+			User:               doc.User,
+			HostKeyFingerprint: strings.TrimSpace(doc.HostKeyFingerprint),
+		}
+		if doc.PrivateKey != "" {
+			cred.PrivateKey = []byte(doc.PrivateKey)
+		}
+		if doc.Passphrase != "" {
+			cred.Passphrase = []byte(doc.Passphrase)
+		}
+		if doc.Password != "" {
+			cred.Password = []byte(doc.Password)
+		}
+		return cred, nil
 	}
-	if doc.PrivateKey == "" && doc.Password == "" {
-		return execadapter.Credential{}, errors.New("credential document must contain private_key or password")
+	// Простое значение: ключ (PEM/OpenSSH) — private_key, иначе — password.
+	if strings.Contains(text, "-----BEGIN") && strings.Contains(text, "PRIVATE KEY-----") {
+		return execadapter.Credential{PrivateKey: []byte(text)}, nil
 	}
-	cred := execadapter.Credential{
-		User:               doc.User,
-		HostKeyFingerprint: strings.TrimSpace(doc.HostKeyFingerprint),
-	}
-	if doc.PrivateKey != "" {
-		cred.PrivateKey = []byte(doc.PrivateKey)
-	}
-	if doc.Passphrase != "" {
-		cred.Passphrase = []byte(doc.Passphrase)
-	}
-	if doc.Password != "" {
-		cred.Password = []byte(doc.Password)
-	}
-	return cred, nil
+	return execadapter.Credential{Password: []byte(text)}, nil
 }
 
 func zeroSecretBytes(b []byte) {

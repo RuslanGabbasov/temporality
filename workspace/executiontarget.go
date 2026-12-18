@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -410,6 +411,7 @@ func (s *Store) CreateExecutionWorkspace(ctx context.Context, w *ExecutionWorksp
 	if w.ID == "" || w.TargetID == "" || w.OwnerID == "" || w.Name == "" || w.Kind == "" {
 		return errors.New("id, target_id, owner_id, name and kind are required")
 	}
+	w.RootPath = normalizeWorkspaceRootPath(w.RootPath)
 	switch w.Kind {
 	case WorkspaceKindRepository, WorkspaceKindDirectory, WorkspaceKindProject, WorkspaceKindNative:
 	default:
@@ -448,6 +450,24 @@ func (s *Store) GetExecutionWorkspace(ctx context.Context, id string) (Execution
 	return scanExecutionWorkspace(row)
 }
 
+// normalizeWorkspaceRootPath — корневой путь области нормализуется к
+// абсолютному: «home/user» без ведущего слэша никогда не совпадёт с путями
+// операций (/home/user/...) — граница политики молча не работала бы (§8.2).
+// Windows-пути (C:\..., \\share) и home-относительные (~) не трогаем.
+func normalizeWorkspaceRootPath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if (len(path) >= 2 && path[1] == ':') || strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "~") {
+		return path
+	}
+	if !strings.HasPrefix(path, "/") {
+		return "/" + path
+	}
+	return path
+}
+
 // UpdateExecutionWorkspace правит имя, вид, корневой путь и настройки
 // подключения рабочей области (§2.2). Секреты в настройках не хранятся (§9):
 // их отклоняет вызывающая сторона до записи (secretSettingsKey).
@@ -455,6 +475,7 @@ func (s *Store) UpdateExecutionWorkspace(ctx context.Context, w ExecutionWorkspa
 	if w.ID == "" || w.Name == "" || w.Kind == "" {
 		return errors.New("id, name and kind are required")
 	}
+	w.RootPath = normalizeWorkspaceRootPath(w.RootPath)
 	switch w.Kind {
 	case WorkspaceKindRepository, WorkspaceKindDirectory, WorkspaceKindProject, WorkspaceKindNative:
 	default:

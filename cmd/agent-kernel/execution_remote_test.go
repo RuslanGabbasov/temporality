@@ -1234,6 +1234,50 @@ func (f *fakeSecretStore) GetSecretValue(_ context.Context, secretID string) ([]
 	return ciphertext, f.nonces[secretID], nil
 }
 
+// TestParseExecutionCredential — обе совместимые формы значения секрета:
+// JSON-документ и простое «ключ или пароль» (как говорит форма Credential
+// Broker). Оборванный документ — ошибка, а не пароль из мусора.
+func TestParseExecutionCredential(t *testing.T) {
+	// Полная форма — JSON-документ.
+	cred, err := parseExecutionCredential([]byte(`{"user":"deploy","password":"hunter2"}`))
+	require.NoError(t, err)
+	require.Equal(t, "deploy", cred.User)
+	require.Equal(t, []byte("hunter2"), cred.Password)
+
+	// Простое значение-пароль; пользователь берётся из настроек области.
+	cred, err = parseExecutionCredential([]byte("hunter2"))
+	require.NoError(t, err)
+	require.Equal(t, []byte("hunter2"), cred.Password)
+	require.Empty(t, cred.PrivateKey)
+	require.Empty(t, cred.User)
+
+	// JSON-строка с простым значением — без кавычек в пароле.
+	cred, err = parseExecutionCredential([]byte(`"hunter2"`))
+	require.NoError(t, err)
+	require.Equal(t, []byte("hunter2"), cred.Password)
+
+	// Простое значение-ключ: PEM/OpenSSH целиком — private_key.
+	key := "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----"
+	cred, err = parseExecutionCredential([]byte(key))
+	require.NoError(t, err)
+	require.Equal(t, []byte(key), cred.PrivateKey)
+	require.Empty(t, cred.Password)
+
+	// Оборванный документ — ошибка (похоже на опечатку в документе).
+	_, err = parseExecutionCredential([]byte(`{"user":"deploy","password":"hunter2"`))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "credential document")
+
+	// Документ без ключа и пароля — ошибка.
+	_, err = parseExecutionCredential([]byte(`{"user":"deploy"}`))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "must contain")
+
+	// Пустое значение — ошибка.
+	_, err = parseExecutionCredential([]byte("  "))
+	require.Error(t, err)
+}
+
 func TestExecutionRemoteSecretsNeverSurface(t *testing.T) {
 	masterKey := testMasterKey()
 	sealed, nonce, err := workspace.SealSecret(masterKey, []byte(`{"user":"deploy","password":"hunter2"}`))
