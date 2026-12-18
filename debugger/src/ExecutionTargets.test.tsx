@@ -78,6 +78,13 @@ function fill(id: string, value: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+function selectOption(id: string, value: string) {
+  const select = container.querySelector<HTMLSelectElement>(id)!
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+  setter.call(select, value)
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
 beforeEach(() => {
   patchBodies = []
   postBodies = []
@@ -119,7 +126,7 @@ function stubFetch(options: { shared?: unknown[]; mine?: unknown[]; detail?: Rec
     }
     if (url.includes('/v1/agent/whoami')) return respond({ subject: 'alice', role: options.role ?? 'admin', projects: ['*'], auth_enabled: false })
     if (url.includes('/v1/org/units')) return respond({ units: [{ id: 'unit-ops', name: 'Эксплуатация' }] })
-    if (url.includes('/v1/workspace/secrets')) return respond({ secrets: [], count: 0 })
+    if (url.includes('/v1/workspace/secrets')) return respond({ secrets: [{ id: 'sec-1', name: 'ssh-srv99', provider: 'builtin', has_value: true }], count: 1 })
     if (url.includes('/v1/desktop/sessions')) return respond({ sessions: options.sessions ?? [] })
     if (url.startsWith(`${LIST_URL}?scope=shared`)) return respond({ targets: options.shared ?? [] })
     if (url.startsWith(`${LIST_URL}/ws-node-1`)) return respond(options.detail ?? { target: workstation, last_seen_at: '2026-12-17T11:30:00Z' })
@@ -240,7 +247,7 @@ describe('ExecutionTargets', () => {
 
     await act(async () => {
       fill('#target-create-host', '10.0.0.9')
-      fill('#target-create-credential', 'ssh-srv99')
+      selectOption('#target-create-credential', 'ssh-srv99')
       fill('#target-create-fingerprint', 'SHA256:abc')
     })
     await act(async () => {
@@ -362,7 +369,7 @@ describe('ExecutionTargets', () => {
       fill('#target-ws-root', '/srv/app')
       fill('#target-ws-host', '10.0.0.9')
       fill('#target-ws-user', 'deploy')
-      fill('#target-ws-credential', 'ssh-srv99')
+      selectOption('#target-ws-credential', 'ssh-srv99')
       fill('#target-ws-fingerprint', 'SHA256:abc')
     })
     const add = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Добавить рабочую область')!

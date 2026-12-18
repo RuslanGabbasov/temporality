@@ -41,6 +41,9 @@ import AppModal from './Modal'
 
 const KERNEL_API = '/kernel-api'
 
+/** Значение-маркер пункта «Создать новую учётную запись…» в селекте credential_ref. */
+const CREATE_CREDENTIAL = '__create_credential__'
+
 /** Цель реестра сред (desktopExecutionTarget /v1/desktop/execution-targets). */
 interface ExecutionTarget {
   id: string
@@ -158,6 +161,37 @@ function SshConnectionFields({ idPrefix, ssh, secrets, onChange }: {
   const t = useT()
   const [probing, setProbing] = useState(false)
   const [probeError, setProbeError] = useState<string | null>(null)
+  const [createdSecrets, setCreatedSecrets] = useState<Secret[]>([])
+  const [creatingCredential, setCreatingCredential] = useState(false)
+  const [credentialDraft, setCredentialDraft] = useState({ name: '', description: '', value: '' })
+  const [credentialError, setCredentialError] = useState<string | null>(null)
+  const [savingCredential, setSavingCredential] = useState(false)
+  const credentialOptions = [...secrets, ...createdSecrets].filter((secret) => secret.has_value)
+
+  // Создание учётной записи на месте (как в десктопе): значение вводится один
+  // раз и хранится в Credential Broker; в форме остаётся только ссылка.
+  const submitCredential = async () => {
+    const name = credentialDraft.name.trim()
+    if (name === '' || credentialDraft.value === '') return
+    setSavingCredential(true)
+    setCredentialError(null)
+    try {
+      const created = await workspaceApi.createSecret({
+        name,
+        provider: 'builtin',
+        description: credentialDraft.description.trim() || undefined,
+        value: credentialDraft.value,
+      })
+      setCreatedSecrets((rows) => [...rows, created])
+      onChange({ ...ssh, credential_ref: created.name })
+      setCreatingCredential(false)
+      setCredentialDraft({ name: '', description: '', value: '' })
+    } catch (error) {
+      setCredentialError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSavingCredential(false)
+    }
+  }
   // Отпечаток host key (§15.1): проба рукопожатия без аутентификации —
   // значение заполняет поле пиннинга, пиннинг остаётся обязательным.
   const fetchFingerprint = async () => {
@@ -216,20 +250,29 @@ function SshConnectionFields({ idPrefix, ssh, secrets, onChange }: {
           />
         </div>
       </div>
-      <TextInput
+      <Select
         id={`${idPrefix}-credential`}
         labelText={t('exec_targets.form.credential_ref') ?? 'Credential (reference)'}
         value={ssh.credential_ref}
-        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...ssh, credential_ref: e.target.value })}
-        placeholder="ssh-srv99"
-        list={`${idPrefix}-credentials`}
-        helperText={t('exec_targets.form.credential_hint') ?? 'Name of the credential stored in the Credential Broker («Учётные данные»). Secret values are never stored here (§9).'}
-      />
-      <datalist id={`${idPrefix}-credentials`}>
-        {secrets.filter((secret) => secret.has_value).map((secret) => (
-          <option key={secret.id} value={secret.name} />
+        onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+          const value = e.target.value
+          if (value === CREATE_CREDENTIAL) {
+            setCreatingCredential(true)
+            return
+          }
+          onChange({ ...ssh, credential_ref: value })
+        }}
+        helperText={t('exec_targets.form.credential_hint') ?? 'Name of the credential stored in the Credential Broker («Credentials»). Secret values are never stored here.'}
+      >
+        <SelectItem value="" text={t('exec_targets.form.credential_select') ?? '— select a credential —'} />
+        {credentialOptions.map((secret) => (
+          <SelectItem key={secret.id} value={secret.name} text={secret.name} />
         ))}
-      </datalist>
+        {ssh.credential_ref !== '' && !credentialOptions.some((secret) => secret.name === ssh.credential_ref) && (
+          <SelectItem value={ssh.credential_ref} text={ssh.credential_ref} />
+        )}
+        <SelectItem value={CREATE_CREDENTIAL} text={t('exec_targets.form.credential_create') ?? 'Create a new credential…'} />
+      </Select>
       <TextInput
         id={`${idPrefix}-fingerprint`}
         labelText={t('exec_targets.form.host_key_fingerprint') ?? 'Host key fingerprint'}
@@ -252,8 +295,61 @@ function SshConnectionFields({ idPrefix, ssh, secrets, onChange }: {
         )}
       </div>
       <p style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', margin: 0 }}>
-        {t('exec_targets.form.settings_note') ?? 'Connection settings live on the environment\'s base workspace (§2.2); no secrets here.'}
+        {t('exec_targets.form.settings_note') ?? 'Connection settings live on the environment\'s base workspace; no secrets here.'}
       </p>
+      {creatingCredential && (
+        <AppModal onClose={() => { setCreatingCredential(false); setCredentialError(null) }} panelStyle={{ width: '480px' }}>
+          <Heading>{t('exec_targets.form.credential_create') ?? 'Create a new credential'}</Heading>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.75rem' }}>
+            <TextInput
+              id={`${idPrefix}-credential-name`}
+              labelText={t('exec_targets.form.credential_name') ?? 'Name'}
+              value={credentialDraft.name}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setCredentialDraft({ ...credentialDraft, name: e.target.value })}
+              placeholder="ssh-srv99"
+            />
+            <TextInput
+              id={`${idPrefix}-credential-description`}
+              labelText={t('exec_targets.form.credential_description') ?? 'Description'}
+              value={credentialDraft.description}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setCredentialDraft({ ...credentialDraft, description: e.target.value })}
+            />
+            <div>
+              <label htmlFor={`${idPrefix}-credential-value`} style={{ fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
+                {t('exec_targets.form.credential_value') ?? 'Value (key or password)'}
+              </label>
+              <textarea
+                id={`${idPrefix}-credential-value`}
+                value={credentialDraft.value}
+                onChange={(e) => setCredentialDraft({ ...credentialDraft, value: e.target.value })}
+                rows={4}
+                autoComplete="off"
+                spellCheck={false}
+                style={{ width: '100%', fontFamily: 'monospace', fontSize: '0.8rem' }}
+              />
+              <p style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', margin: '0.25rem 0 0' }}>
+                {t('exec_targets.form.credential_value_note') ?? 'The value is stored once and never displayed again. Paste a multi-line SSH private key as a whole.'}
+              </p>
+            </div>
+            {credentialError !== null && (
+              <InlineNotification kind="error" title={t('action.error') ?? 'Error'} subtitle={credentialError} lowContrast hideCloseButton />
+            )}
+            <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+              <Button kind="secondary" size="sm" onClick={() => { setCreatingCredential(false); setCredentialError(null) }}>
+                {t('action.cancel') ?? 'Cancel'}
+              </Button>
+              <Button
+                kind="primary"
+                size="sm"
+                disabled={savingCredential || credentialDraft.name.trim() === '' || credentialDraft.value === ''}
+                onClick={() => void submitCredential()}
+              >
+                {t('exec_targets.form.credential_create') ?? 'Create a new credential'}
+              </Button>
+            </div>
+          </div>
+        </AppModal>
+      )}
     </fieldset>
   )
 }
