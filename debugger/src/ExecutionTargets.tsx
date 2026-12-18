@@ -31,7 +31,7 @@ import {
   Tile,
   Toggle,
 } from '@carbon/react'
-import { Add } from '@carbon/icons-react'
+import { Add, Edit } from '@carbon/icons-react'
 import { useT } from './i18n'
 import { authHeaders } from './api'
 import { whoami, type Whoami } from './kernelApi'
@@ -61,7 +61,41 @@ interface ExecutionTarget {
 
 interface TargetDetail {
   target: ExecutionTarget
+  workspaces?: ExecutionWorkspace[]
   last_seen_at?: string
+}
+
+/** Рабочая область среды (desktopExecutionWorkspace, §2.2). */
+interface ExecutionWorkspace {
+  id: string
+  name: string
+  kind: string
+  root_path: string
+}
+
+/** Сессия адаптера (ExecutionSessionInfo, §15.3 GET /v1/desktop/sessions). */
+interface ExecutionSession {
+  id: string
+  workspace_id?: string
+  mandate_id?: string
+  run_id?: string
+  adapter?: string
+  state: string
+  opened_at: string
+  last_active: string
+  closed: boolean
+  close_reason?: string
+}
+
+const SESSION_TONE: Record<string, 'green' | 'cyan' | 'gray' | 'red' | 'warm-gray'> = {
+  connected: 'green',
+  created: 'cyan',
+  connecting: 'cyan',
+  degraded: 'warm-gray',
+  disconnected: 'gray',
+  failed: 'red',
+  revoked: 'red',
+  unknown: 'gray',
 }
 
 /** Черновик регистрации общей среды (§3.1): для ssh — настройки подключения
@@ -131,6 +165,11 @@ export default function ExecutionTargets() {
   const [showCreate, setShowCreate] = useState(false)
   const [draft, setDraft] = useState<CreateDraft>(emptyDraft())
   const [secrets, setSecrets] = useState<Secret[]>([])
+  const [detail, setDetail] = useState<ExecutionTarget | undefined>(undefined)
+  const [detailSessions, setDetailSessions] = useState<ExecutionSession[] | undefined>(undefined)
+  const [detailWorkspaces, setDetailWorkspaces] = useState<ExecutionWorkspace[]>([])
+  const [editName, setEditName] = useState('')
+  const [editTrust, setEditTrust] = useState('standard')
 
   const canWrite = ['writer', 'operator', 'admin'].includes(me?.role ?? '')
 
@@ -210,6 +249,57 @@ export default function ExecutionTargets() {
 
   const isOwn = (target: ExecutionTarget) =>
     me !== undefined && (target.owner_id === (me.user_id ?? '') || target.owner_id === me.subject)
+
+  // Карточка среды (§3.4): сессии (§15.3), рабочие области (владелец) и
+  // редактирование имени/доверия. Сессии отдаются только владельцу/админу —
+  // чужие просто не видны (§16.2), без обходных путей.
+  const openDetail = useCallback(async (target: ExecutionTarget) => {
+    setDetail(target)
+    setEditName(target.name)
+    setEditTrust(target.trust_level || 'standard')
+    setDetailSessions(undefined)
+    setDetailWorkspaces([])
+    try {
+      const headers = { ...authHeaders() }
+      const [sessionsResponse, detailResponse] = await Promise.all([
+        fetch(`${KERNEL_API}/v1/desktop/sessions?target_id=${encodeURIComponent(target.id)}`, { headers }),
+        fetch(`${KERNEL_API}/v1/desktop/execution-targets/${encodeURIComponent(target.id)}`, { headers }),
+      ])
+      if (sessionsResponse.ok) {
+        const data = (await sessionsResponse.json()) as { sessions?: ExecutionSession[] }
+        setDetailSessions(data.sessions ?? [])
+      } else {
+        setDetailSessions([])
+      }
+      // Карточка с рабочими областями доступна владельцу; чужим — список строк.
+      if (detailResponse.ok) {
+        const data = (await detailResponse.json()) as TargetDetail
+        setDetailWorkspaces(data.workspaces ?? [])
+      }
+    } catch {
+      setDetailSessions([])
+    }
+  }, [])
+
+  // Правка имени/доверия — тот же PATCH реестра, подтверждение сервером (§9.3).
+  const saveDetail = useCallback(async () => {
+    if (detail === undefined) return
+    setBusy(true)
+    try {
+      const response = await fetch(`${KERNEL_API}/v1/desktop/execution-targets/${encodeURIComponent(detail.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ target_id: detail.id, name: editName.trim(), trust_level: editTrust }),
+      })
+      if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
+      setDetail(undefined)
+      await load()
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setBusy(false)
+    }
+  }, [detail, editName, editTrust, load])
 
   const submitCreate = async () => {
     const name = draft.name.trim()
@@ -300,7 +390,10 @@ export default function ExecutionTargets() {
           const own = isOwn(target)
           return (
             <Column key={target.id} sm={4} md={4} lg={4}>
-              <Tile style={{ marginBottom: '0.75rem', opacity: target.enabled && !revoked ? 1 : 0.5, display: 'flex', flexDirection: 'column' }}>
+              <Tile
+                style={{ marginBottom: '0.75rem', opacity: target.enabled && !revoked ? 1 : 0.5, display: 'flex', flexDirection: 'column', cursor: 'pointer' }}
+                onClick={() => void openDetail(target)}
+              >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <strong>{target.name}</strong>
@@ -310,6 +403,14 @@ export default function ExecutionTargets() {
                       {t(`exec_targets.state.${target.connection_state}`) ?? target.connection_state}
                     </Tag>
                   </div>
+                  <Button
+                    size="sm"
+                    kind="ghost"
+                    hasIconOnly
+                    renderIcon={Edit}
+                    iconDescription={t('exec_targets.open_card') ?? 'Open card'}
+                    onClick={(e: React.MouseEvent) => { e.stopPropagation(); void openDetail(target) }}
+                  />
                 </div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', marginTop: '0.35rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
                   <code style={{ fontSize: '0.65rem' }}>{target.id}</code>
@@ -325,7 +426,7 @@ export default function ExecutionTargets() {
                   <OrgBadge orgUnitID={target.org_unit_id} org={org} />
                 </div>
                 {org.isAdmin && (
-                  <div style={{ marginTop: '0.5rem' }}>
+                  <div style={{ marginTop: '0.5rem' }} onClick={(e: React.MouseEvent) => e.stopPropagation()}>
                     <OrgUnitSelect
                       id={`target-org-${target.id}`}
                       size="sm"
@@ -344,7 +445,7 @@ export default function ExecutionTargets() {
                 )}
                 {/* Доступность — правый нижний угол мини-карточки: подальше от
                     остальных кнопок, чтобы не попасть случайно (как у триггеров). */}
-                <div style={{ marginTop: '0.5rem', display: 'flex', justifyContent: 'flex-end' }}>
+                <div style={{ marginTop: '0.5rem', display: 'flex', justifyContent: 'flex-end' }} onClick={(e: React.MouseEvent) => e.stopPropagation()}>
                   {own ? (
                     <Toggle
                       id={`target-availability-${target.id}`}
@@ -441,6 +542,102 @@ export default function ExecutionTargets() {
           )
         })}
       </div>
+
+      {/* Карточка среды (§3.4): сессии (§15.3), рабочие области и правка
+          имени/доверия (§3.5). Сессии — только видимые вызывающему (владелец/
+          админ, §16.2). */}
+      {detail !== undefined && (
+        <AppModal onClose={() => setDetail(undefined)} panelStyle={{ width: '720px' }}>
+          <Heading>{detail.name}</Heading>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+            <Tag type={TYPE_TONE[detail.type] ?? 'gray'} size="sm">{detail.type}</Tag>
+            <Tag type="gray" size="sm">{detail.adapter}</Tag>
+            <Tag type={CONNECTION_TONE[detail.connection_state] ?? 'gray'} size="sm">
+              {t(`exec_targets.state.${detail.connection_state}`) ?? detail.connection_state}
+            </Tag>
+            <OrgBadge orgUnitID={detail.org_unit_id} org={org} />
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', marginTop: '0.5rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <code style={{ fontSize: '0.65rem' }}>{detail.id}</code>
+            <span>{t('exec_targets.owner') ?? 'Owner'}: {detail.owner_id}</span>
+            <span>{t('exec_targets.trust') ?? 'Trust'}: {detail.trust_level}</span>
+            <span>{t('exec_targets.workspaces') ?? 'Workspaces'}: {detail.workspaces_count}</span>
+          </div>
+
+          <Heading style={{ fontSize: '0.95rem', marginTop: '1rem' }}>{t('exec_targets.sessions') ?? 'Sessions'}</Heading>
+          {detailSessions === undefined && (
+            <p style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem' }}>{t('common.loading') ?? 'Loading…'}</p>
+          )}
+          {detailSessions !== undefined && detailSessions.length === 0 && (
+            <p style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem' }}>{t('exec_targets.no_sessions') ?? 'No sessions yet.'}</p>
+          )}
+          {detailSessions?.map((session) => (
+            <div key={session.id} style={{ border: '1px solid var(--tm-border)', borderRadius: '4px', padding: '0.5rem 0.75rem', marginTop: '0.5rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <Tag type={SESSION_TONE[session.state] ?? 'gray'} size="sm">
+                  {t(`exec_targets.state.${session.state}`) ?? session.state}
+                </Tag>
+                {session.adapter && <Tag type="gray" size="sm">{session.adapter}</Tag>}
+                <code style={{ fontSize: '0.65rem' }}>{session.id}</code>
+                {session.run_id && (
+                  <span>
+                    {t('exec_targets.session_run') ?? 'Run'}: <code style={{ fontSize: '0.65rem' }}>{session.run_id}</code>
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.25rem', color: 'var(--tm-text-3)' }}>
+                <span>{t('exec_targets.session_opened') ?? 'Opened'}: {formatLastSeen(session.opened_at)}</span>
+                <span>{t('exec_targets.session_last_active') ?? 'Last activity'}: {formatLastSeen(session.last_active)}</span>
+                {session.close_reason && (
+                  <span>{t('exec_targets.session_close_reason') ?? 'Close reason'}: {session.close_reason}</span>
+                )}
+              </div>
+            </div>
+          ))}
+
+          {detailWorkspaces.length > 0 && (
+            <>
+              <Heading style={{ fontSize: '0.95rem', marginTop: '1rem' }}>{t('exec_targets.workspaces') ?? 'Workspaces'}</Heading>
+              {detailWorkspaces.map((workspace) => (
+                <div key={workspace.id} style={{ fontSize: '0.75rem', color: 'var(--tm-text-2)', marginTop: '0.35rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <strong>{workspace.name}</strong>
+                  <Tag type="gray" size="sm">{workspace.kind}</Tag>
+                  <code style={{ fontSize: '0.65rem' }}>{workspace.root_path}</code>
+                </div>
+              ))}
+            </>
+          )}
+
+          {/* Правка — владелец среды (§3.5): сервер подтверждает изменение. */}
+          {isOwn(detail) && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '1rem' }}>
+              <Heading style={{ fontSize: '0.95rem' }}>{t('exec_targets.edit') ?? 'Edit'}</Heading>
+              <TextInput
+                id="target-edit-name"
+                labelText={t('exec_targets.form.name') ?? 'Name'}
+                value={editName}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditName(e.target.value)}
+              />
+              <Select
+                id="target-edit-trust"
+                labelText={t('exec_targets.form.trust') ?? 'Trust level'}
+                value={editTrust}
+                onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setEditTrust(e.target.value)}
+              >
+                <SelectItem value="standard" text={t('exec_targets.trust_standard') ?? 'standard'} />
+                <SelectItem value="trusted" text={t('exec_targets.trust_trusted') ?? 'trusted'} />
+                <SelectItem value="untrusted" text={t('exec_targets.trust_untrusted') ?? 'untrusted'} />
+              </Select>
+            </div>
+          )}
+          <div className="form-actions">
+            <Button kind="secondary" onClick={() => setDetail(undefined)}>{t('action.close') ?? 'Close'}</Button>
+            {isOwn(detail) && (
+              <Button onClick={() => void saveDetail()} disabled={busy}>{t('action.save') ?? 'Save'}</Button>
+            )}
+          </div>
+        </AppModal>
+      )}
 
       {/* Регистрация общей среды (§3.1): ssh-настройки идут на базовую
           рабочую область (§2.2); секреты вводятся один раз в разделе

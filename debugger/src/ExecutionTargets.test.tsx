@@ -70,6 +70,13 @@ function respond(data: unknown): Response {
   return new Response(JSON.stringify(data), { status: 200 })
 }
 
+function fill(id: string, value: string) {
+  const input = container.querySelector<HTMLInputElement>(id)!
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  setter.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
 beforeEach(() => {
   patchBodies = []
   postBodies = []
@@ -88,7 +95,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-function stubFetch(options: { shared?: unknown[]; mine?: unknown[]; detail?: Record<string, unknown>; role?: string }) {
+function stubFetch(options: { shared?: unknown[]; mine?: unknown[]; detail?: Record<string, unknown>; card?: Record<string, unknown>; sessions?: unknown[]; role?: string }) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
@@ -107,8 +114,10 @@ function stubFetch(options: { shared?: unknown[]; mine?: unknown[]; detail?: Rec
     if (url.includes('/v1/agent/whoami')) return respond({ subject: 'alice', role: options.role ?? 'admin', projects: ['*'], auth_enabled: false })
     if (url.includes('/v1/org/units')) return respond({ units: [{ id: 'unit-ops', name: 'Эксплуатация' }] })
     if (url.includes('/v1/workspace/secrets')) return respond({ secrets: [], count: 0 })
+    if (url.includes('/v1/desktop/sessions')) return respond({ sessions: options.sessions ?? [] })
     if (url.startsWith(`${LIST_URL}?scope=shared`)) return respond({ targets: options.shared ?? [] })
     if (url.startsWith(`${LIST_URL}/ws-node-1`)) return respond(options.detail ?? { target: workstation, last_seen_at: '2026-12-17T11:30:00Z' })
+    if (url.startsWith(`${LIST_URL}/target-`)) return respond(options.card ?? { target: stand, workspaces: [] })
     if (url.startsWith(LIST_URL)) return respond({ targets: options.mine ?? [] })
     throw new Error(`unexpected fetch: ${url}`)
   }))
@@ -212,12 +221,6 @@ describe('ExecutionTargets', () => {
       addButton.click()
     })
     expect(container.textContent).toContain('Подключение SSH')
-    const fill = (id: string, value: string) => {
-      const input = container.querySelector<HTMLInputElement>(id)!
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-      setter.call(input, value)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    }
     // Пустая ssh-форма не отправляется: нужны host/credential_ref/fingerprint.
     await act(async () => {
       fill('#target-create-name', 'Стенд 99')
@@ -247,6 +250,74 @@ describe('ExecutionTargets', () => {
     // Секретов в настройках нет — только ссылка (§9).
     expect(JSON.stringify(postBodies[0].settings)).not.toContain('password')
     expect(JSON.stringify(postBodies[0].settings)).not.toContain('private_key')
+  })
+
+  it('открывает карточку среды: сессии, рабочие области и редактирование (§3.4, §15.3)', async () => {
+    stubFetch({
+      shared: [stand],
+      mine: [],
+      sessions: [
+        {
+          id: 'sess-1', target_id: stand.id, run_id: 'run-42', adapter: 'ssh', state: 'connected',
+          opened_at: '2026-12-17T11:00:00Z', last_active: '2026-12-17T11:05:00Z', closed: false,
+        },
+        {
+          id: 'sess-2', target_id: stand.id, state: 'disconnected',
+          opened_at: '2026-12-17T10:00:00Z', last_active: '2026-12-17T10:30:00Z',
+          closed: true, close_reason: 'closed_by_user',
+        },
+      ],
+      card: { target: stand, workspaces: [{ id: 'exws-1', name: 'Основная', kind: 'directory', root_path: '/srv/app' }] },
+    })
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ExecutionTargets />
+        </I18nProvider>,
+      )
+    })
+    // Клик по карточке открывает её (как у триггеров — с кнопкой Edit).
+    const name = Array.from(container.querySelectorAll('strong')).find((el) => el.textContent === 'Стенд 99')!
+    await act(async () => {
+      name.click()
+    })
+    // Сессии (§15.3): состояния, ран, причина закрытия.
+    expect(container.textContent).toContain('Сессии')
+    expect(container.textContent).toContain('sess-1')
+    expect(container.textContent).toContain('run-42')
+    expect(container.textContent).toContain('closed_by_user')
+    // Рабочие области владельца (§2.2).
+    expect(container.textContent).toContain('Основная')
+    // Редактирование (§3.5): имя/доверие, сохранение — через сервер.
+    expect(container.querySelector('#target-edit-name')).not.toBeNull()
+    await act(async () => {
+      fill('#target-edit-name', 'Стенд 99 (prod)')
+    })
+    const save = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Сохранить')!
+    await act(async () => {
+      save.click()
+    })
+    expect(patchBodies).toHaveLength(1)
+    expect(patchBodies[0].name).toBe('Стенд 99 (prod)')
+    expect(patchBodies[0].trust_level).toBe('standard')
+  })
+
+  it('чужая карточка открывается без редактирования (§16.2)', async () => {
+    stubFetch({ shared: [foreign], mine: [], sessions: [] })
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ExecutionTargets />
+        </I18nProvider>,
+      )
+    })
+    const name = Array.from(container.querySelectorAll('strong')).find((el) => el.textContent === 'Ферма сборки')!
+    await act(async () => {
+      name.click()
+    })
+    expect(container.textContent).toContain('Сессии')
+    expect(container.textContent).toContain('Сессий пока нет')
+    expect(container.querySelector('#target-edit-name')).toBeNull()
   })
 
   it('честно показывает отсутствие машины (§9.3)', async () => {
