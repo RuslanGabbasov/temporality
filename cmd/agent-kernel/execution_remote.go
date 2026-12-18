@@ -1394,6 +1394,9 @@ func (x *executionRemote) hasSSHSettings(ctx context.Context, targetID string) b
 // без workspace_id получают единственную настроенную область автоматически.
 // При нескольких нужен явный выбор, а ненастроенная среда получает внятную
 // инструкцию пользователю вместо тупика «workspace_id is required».
+// Явный workspace_id сохраняется как есть: область операции — это привязка
+// мандата и корневой путь политики, а подключение наследуется отдельно
+// (sshConnectionSettings).
 func (x *executionRemote) resolveSSHWorkspace(ctx context.Context, target workspace.ExecutionTarget, workspaceID string) (string, error) {
 	if strings.TrimSpace(workspaceID) != "" {
 		return workspaceID, nil
@@ -1416,6 +1419,30 @@ func (x *executionRemote) resolveSSHWorkspace(ctx context.Context, target worksp
 	default:
 		return "", fmt.Errorf("workspace_id is required for ssh targets: target %q has %d configured workspaces (pick one via execution.workspaces.list)", target.ID, len(configured))
 	}
+}
+
+// sshConnectionSettings — настройки подключения операции (§2.2): область
+// операции не обязана нести подключение — ненастроенная область наследует его
+// у настроенной области той же среды («базовой»), иначе каждая новая область
+// требовала бы повторного ввода хоста/учётных данных/отпечатка. Возвращает
+// настройки и область-источник подключения.
+func (x *executionRemote) sshConnectionSettings(ctx context.Context, target workspace.ExecutionTarget, ws workspace.ExecutionWorkspace) (sshTargetSettings, workspace.ExecutionWorkspace, error) {
+	if settings, err := sshTargetSettingsFrom(ws); err == nil {
+		return settings, ws, nil
+	}
+	workspaces, err := x.store.ListExecutionWorkspaces(ctx, target.ID)
+	if err != nil {
+		return sshTargetSettings{}, workspace.ExecutionWorkspace{}, err
+	}
+	for _, other := range workspaces {
+		if other.ID == ws.ID {
+			continue
+		}
+		if settings, sErr := sshTargetSettingsFrom(other); sErr == nil {
+			return settings, other, nil
+		}
+	}
+	return sshTargetSettings{}, workspace.ExecutionWorkspace{}, fmt.Errorf("target %q has no ssh connection settings (§2.2): ask the user to configure the connection (host, credential_ref, host_key_fingerprint) in the execution environments settings", target.ID)
 }
 
 // targetCapabilities — возможности среды (§4.6): у ssh-адаптера их сообщает
@@ -2632,7 +2659,7 @@ func (x *executionRemote) runOnSSH(
 		denied("mandate is not available")
 		return "", fmt.Errorf("mandate %q is not available", mandateID)
 	}
-	if _, err := sshTargetSettingsFrom(ws); err != nil {
+	if _, _, err := x.sshConnectionSettings(ctx, target, ws); err != nil {
 		failed("bad workspace settings")
 		return "", err
 	}
@@ -3129,7 +3156,7 @@ func (x *executionRemote) openSSHSession(
 			map[string]any{"reason": "unknown_workspace"}))
 		return nil, fmt.Errorf("unknown execution workspace %q", workspaceID)
 	}
-	settings, err := sshTargetSettingsFrom(ws)
+	settings, _, err := x.sshConnectionSettings(ctx, target, ws)
 	if err != nil {
 		emitExecutionEvent(ctx, nil, execstream.SessionEvent(execstream.TypeSessionFailed, x.now(), sessCtx,
 			map[string]any{"reason": "bad_settings"}))

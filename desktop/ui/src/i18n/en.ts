@@ -870,6 +870,7 @@ export const en = {
   "execenv.scope.tool_request": "Tool request",
   "execenv.scope.workspace": "Workspace",
   "execenv.settingsNote": "The Credential Broker stores keys and passwords: the value is entered once under Credentials; here you only pick a reference.",
+  "execenv.connectionInherited": "Connection settings are inherited from the base workspace — no need to re-enter them.",
   "execenv.sshCredentialRef": "Credential reference",
   "execenv.sshHost": "Host",
   "execenv.sshHostKeyFingerprint": "Host key fingerprint",

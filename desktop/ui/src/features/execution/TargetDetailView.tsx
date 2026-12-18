@@ -178,6 +178,9 @@ export function TargetDetailView({
       setProbing(false);
     }
   };
+  // Подключение наследуется от базовой рабочей области (§2.2): если оно уже
+  // настроено, форма не спрашивает хост/учётные данные/отпечаток повторно.
+  const hasConfiguredConnection = detail.workspaces.some((workspace) => Boolean(workspace.connection?.host));
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
 
   // Якорь раздела (§8.5 «Open active Mandates») — прокрутка к блоку карточки.
@@ -453,7 +456,7 @@ export function TargetDetailView({
             >
               {t("execenv.addWorkspace")}
             </Button>
-            {target.adapter === "ssh" && (
+            {target.adapter === "ssh" && !hasConfiguredConnection && (
               <fieldset className="execenv-fieldset">
                 <legend>{t("execenv.sshSettings")}</legend>
                 <Input
@@ -500,6 +503,9 @@ export function TargetDetailView({
                 </div>
                 <p className="execenv-muted">{t("execenv.settingsNote")}</p>
               </fieldset>
+            )}
+            {target.adapter === "ssh" && hasConfiguredConnection && (
+              <p className="execenv-muted">{t("execenv.connectionInherited")}</p>
             )}
           </div>
         )}

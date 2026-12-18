@@ -402,6 +402,9 @@ export default function ExecutionTargets() {
   const [detail, setDetail] = useState<ExecutionTarget | undefined>(undefined)
   const [detailSessions, setDetailSessions] = useState<ExecutionSession[] | undefined>(undefined)
   const [detailWorkspaces, setDetailWorkspaces] = useState<ExecutionWorkspace[]>([])
+  // Подключение наследуется от базовой рабочей области (§2.2): если оно уже
+  // настроено, форма не спрашивает хост/учётные данные/отпечаток повторно.
+  const hasConfiguredConnection = detailWorkspaces.some((ws) => ws.connection?.host)
   const [editName, setEditName] = useState('')
   const [editTrust, setEditTrust] = useState('standard')
   const [wsDraft, setWsDraft] = useState<WorkspaceDraft>(emptyWorkspaceDraft())
@@ -545,13 +548,13 @@ export default function ExecutionTargets() {
     const name = wsDraft.name.trim()
     if (name === '') return
     const settings: Record<string, unknown> = {}
-    if (detail.adapter === 'ssh') {
+    if (detail.adapter === 'ssh' && !hasConfiguredConnection) {
       const ssh = wsDraft.ssh
       const host = ssh.host.trim()
       const credentialRef = ssh.credential_ref.trim()
       const fingerprint = ssh.host_key_fingerprint.trim()
       if (host === '' || credentialRef === '' || fingerprint === '') {
-        setError(t('exec_targets.form.ssh_required') ?? 'SSH connection requires host, credential_ref and host_key_fingerprint (§15.1).')
+        setError(t('exec_targets.form.ssh_required') ?? 'SSH connection requires host, credential_ref and host_key_fingerprint.')
         return
       }
       settings.host = host
@@ -956,8 +959,13 @@ export default function ExecutionTargets() {
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => setWsDraft({ ...wsDraft, root_path: e.target.value })}
                     placeholder="/srv/app"
                   />
-                  {detail.adapter === 'ssh' && (
+                  {detail.adapter === 'ssh' && !hasConfiguredConnection && (
                     <SshConnectionFields idPrefix="target-ws" ssh={wsDraft.ssh} secrets={secrets} onChange={(ssh) => setWsDraft({ ...wsDraft, ssh })} />
+                  )}
+                  {detail.adapter === 'ssh' && hasConfiguredConnection && (
+                    <p style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', margin: 0 }}>
+                      {t('exec_targets.form.connection_inherited') ?? 'Connection settings are inherited from the base workspace — no need to re-enter them.'}
+                    </p>
                   )}
                   <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <Button size="sm" onClick={() => void submitWorkspace()} disabled={busy || wsDraft.name.trim() === ''}>

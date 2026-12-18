@@ -389,6 +389,48 @@ describe('ExecutionTargets', () => {
     expect(JSON.stringify(settings)).not.toContain('password')
   })
 
+  it('форма рабочей области кратка: подключение наследуется от базовой (§2.2)', async () => {
+    stubFetch({
+      shared: [stand],
+      mine: [],
+      sessions: [],
+      card: {
+        target: stand,
+        workspaces: [{
+          id: 'exws-1', name: 'Основная', kind: 'directory', root_path: '/srv/app',
+          connection: { host: '10.0.0.9', port: 22, user: 'deploy', credential_ref: 'ssh-srv99', host_key_fingerprint: 'SHA256:abc' },
+        }],
+      },
+    })
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ExecutionTargets />
+        </I18nProvider>,
+      )
+    })
+    const name = Array.from(container.querySelectorAll('strong')).find((el) => el.textContent === 'Стенд 99')!
+    await act(async () => {
+      name.click()
+    })
+    // Подключение уже настроено: длинных ssh-полей нет — только подсказка.
+    expect(container.querySelector('#target-ws-host')).toBeNull()
+    expect(container.textContent).toContain('Подключение наследуется')
+    await act(async () => {
+      fill('#target-ws-name', 'Логи')
+      fill('#target-ws-root', '/srv/logs')
+    })
+    const add = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Добавить рабочую область')!
+    await act(async () => {
+      add.click()
+    })
+    // Область создаётся без настроек — подключение наследуется (§2.2).
+    expect(wsPostBodies).toHaveLength(1)
+    expect(wsPostBodies[0].name).toBe('Логи')
+    expect(wsPostBodies[0].root_path).toBe('/srv/logs')
+    expect(wsPostBodies[0].settings).toBeUndefined()
+  })
+
   it('честно показывает отсутствие машины (§9.3)', async () => {
     stubFetch({ shared: [], mine: [] })
     await act(async () => {

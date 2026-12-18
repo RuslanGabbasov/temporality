@@ -870,6 +870,7 @@ export const ru = {
   "execenv.scope.tool_request": "Запрос инструмента",
   "execenv.scope.workspace": "Пространство",
   "execenv.settingsNote": "Ключи и пароли хранит Credential Broker: значение вводится один раз в разделе «Учётные данные», здесь — только ссылка на запись.",
+  "execenv.connectionInherited": "Подключение наследуется от базовой рабочей области — повторно вводить не нужно.",
   "execenv.sshCredentialRef": "Ссылка на учётные данные",
   "execenv.sshHost": "Хост",
   "execenv.sshHostKeyFingerprint": "Отпечаток ключа хоста",

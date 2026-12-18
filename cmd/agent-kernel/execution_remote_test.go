@@ -735,6 +735,70 @@ func TestExecutionRemoteSSHWorkspaceAutoResolution(t *testing.T) {
 	require.Contains(t, err.Error(), "ask the user")
 }
 
+// TestExecutionRemoteSSHConnectionInheritance — §2.2: область операции без
+// настроек наследует подключение настроенной («базовой») области той же
+// среды; привязка мандата и корневой путь политики — по области операции.
+func TestExecutionRemoteSSHConnectionInheritance(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	// Область операции без настроек подключения — только корневой путь.
+	store.workspaces["ws-srv-1-logs"] = workspace.ExecutionWorkspace{
+		ID: "ws-srv-1-logs", TargetID: execTestTarget, OwnerID: execTestUser,
+		Name: "logs", Kind: workspace.WorkspaceKindDirectory, RootPath: "/srv/logs",
+	}
+	store.mandates["mandate-req-logs"] = workspace.Mandate{
+		ID: "mandate-req-logs", UserID: execTestUser, RunID: execTestRun,
+		Subject: "agent-1", TargetID: execTestTarget, WorkspaceID: "ws-srv-1-logs",
+		IssuedBy: execTestUser, Status: workspace.MandateStatusActive,
+		// Без allowed_paths: граница путей выводится из области операции.
+		Limits: map[string]any{"allowed_operations": []any{"shell.exec"}},
+	}
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), "mandate-req-logs")
+
+	openCall := agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolSessionsOpen,
+		Arguments: map[string]any{
+			"target_handle": "mandate-req-logs", "target_id": execTestTarget, "workspace_id": "ws-srv-1-logs",
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	}
+	opened, err := x.RunRemoteTool(context.Background(), openCall)
+	require.NoError(t, err, "область без настроек наследует подключение базовой области")
+	require.Contains(t, opened, "workspace: ws-srv-1-logs", "область операции не подменяется областью подключения")
+	require.Len(t, created, 1)
+	require.Equal(t, "deploy", created[0].user, "учётные данные унаследованы от базовой области")
+
+	// Пути политики — из области операции, а не области подключения.
+	created[0].execResult = execadapter.ExecResult{Stdout: "ok\n", ExitCode: 0}
+	execCall := agent.RemoteToolCall{
+		ToolName: agent.ExecutionToolExec,
+		Arguments: map[string]any{
+			"target_handle": "mandate-req-logs", "target_id": execTestTarget,
+			"workspace_id": "ws-srv-1-logs", "command": "ls",
+		},
+		UserID: execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	}
+	_, err = x.RunRemoteTool(context.Background(), execCall)
+	require.NoError(t, err)
+	require.Len(t, created[0].execRequests, 1)
+	require.Equal(t, []string{"/srv/logs"}, created[0].policy.AllowedPaths)
+
+	// Без настроенной области среды наследовать нечего — внятная инструкция.
+	// Сессия закрывается: переиспользование открыло бы старое подключение.
+	_, err = x.RunRemoteTool(context.Background(), agent.RemoteToolCall{
+		ToolName:  agent.ExecutionToolSessionsClose,
+		Arguments: map[string]any{"target_handle": "mandate-req-logs", "target_id": execTestTarget},
+		UserID:    execTestUser, RunID: execTestRun, AgentID: "agent-1",
+	})
+	require.NoError(t, err)
+	delete(store.workspaces, execTestWS)
+	_, err = x.RunRemoteTool(context.Background(), openCall)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "ask the user")
+}
+
 func TestExecutionRemoteSSHRequiresExplicitMandate(t *testing.T) {
 	store := newFakeExecutionRemoteStore()
 	sshExecutionFixture(store)

@@ -47,13 +47,6 @@ function detail(overrides: Partial<ExecutionTargetDetail> = {}): ExecutionTarget
         name: "Temporality",
         kind: "repository",
         root_path: "/home/user/Projects/temporality",
-        connection: {
-          host: "10.0.0.9",
-          port: 22,
-          user: "deploy",
-          credential_ref: "ssh-srv99",
-          host_key_fingerprint: "SHA256:abc",
-        },
         created_at: "2026-12-01T10:05:00Z",
         updated_at: "2026-12-01T10:05:00Z",
       },
@@ -146,7 +139,29 @@ describe("TargetCard", () => {
 
 describe("TargetDetailView (§3.4)", () => {
   it("карточка среды: имя, подключение, сессии, возможности, рабочие области", () => {
-    const html = detailView();
+    const html = detailView(
+      detail({
+        workspaces: [
+          {
+            id: "exws-1",
+            target_id: "ws-n1",
+            owner_id: "u1",
+            name: "Temporality",
+            kind: "repository",
+            root_path: "/home/user/Projects/temporality",
+            connection: {
+              host: "10.0.0.9",
+              port: 22,
+              user: "deploy",
+              credential_ref: "ssh-srv99",
+              host_key_fingerprint: "SHA256:abc",
+            },
+            created_at: "2026-12-01T10:05:00Z",
+            updated_at: "2026-12-01T10:05:00Z",
+          },
+        ],
+      }),
+    );
     expect(html).toContain("MacBook Pro");
     expect(html).toContain("connector");
     expect(html).toContain("node-1");
@@ -187,11 +202,37 @@ describe("TargetDetailView (§3.4)", () => {
   // без них область создаётся, но остаётся неисполнимой (нет host/ключа).
   it("ssh-среда показывает поля подключения в форме рабочей области", () => {
     const html = detailView(
-      detail({ target: target({ adapter: "ssh", type: "server" }) }),
+      detail({ target: target({ adapter: "ssh", type: "server" }), workspaces: [] }),
       [],
     );
     expect(html).toContain("Параметры подключения SSH");
     expect(html).toContain("Хост");
+  });
+
+  // Наследование подключения (§2.2): настроенное подключение не спрашивают
+  // повторно — форма рабочей области сокращается до имени/вида/пути.
+  it("настроенное подключение: форма рабочей области без ssh-полей (наследование)", () => {
+    const html = detailView(
+      detail({
+        target: target({ adapter: "ssh", type: "server" }),
+        workspaces: [
+          {
+            id: "exws-1",
+            target_id: "ws-n1",
+            owner_id: "u1",
+            name: "Основная",
+            kind: "directory",
+            root_path: "/srv/app",
+            connection: { host: "10.0.0.9", user: "deploy", credential_ref: "ssh-srv99" },
+            created_at: "2026-12-01T10:05:00Z",
+            updated_at: "2026-12-01T10:05:00Z",
+          },
+        ],
+      }),
+      [],
+    );
+    expect(html).not.toContain("Параметры подключения SSH");
+    expect(html).toContain("Подключение наследуется");
   });
 
   it("не-ssh среда не показывает поля подключения в форме рабочей области", () => {

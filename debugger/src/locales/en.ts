@@ -850,6 +850,7 @@ export const en: Record<string, string> = {
     'exec_targets.form.credential_description': 'Description',
     'exec_targets.form.credential_value': 'Value (key or password)',
     'exec_targets.form.credential_value_note': 'The value is stored once and never displayed again. Paste a multi-line SSH private key as a whole.',
+    'exec_targets.form.connection_inherited': 'Connection settings are inherited from the base workspace — no need to re-enter them.',
     'exec_targets.last_seen': 'Last connection',
     'exec_targets.updated': 'State updated',
     'exec_targets.connector_hint': 'The desktop connector is not online — agent tasks cannot reach this machine until the desktop app reconnects.',

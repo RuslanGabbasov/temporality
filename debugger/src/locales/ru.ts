@@ -850,6 +850,7 @@ export const ru: Record<string, string> = {
     'exec_targets.form.credential_description': 'Описание',
     'exec_targets.form.credential_value': 'Значение (ключ или пароль)',
     'exec_targets.form.credential_value_note': 'Значение запоминается один раз и больше не отображается. Многострочный приватный ключ SSH вставляется целиком.',
+    'exec_targets.form.connection_inherited': 'Подключение наследуется от базовой рабочей области — повторно вводить не нужно.',
     'exec_targets.last_seen': 'Последнее подключение',
     'exec_targets.updated': 'Состояние обновлено',
     'exec_targets.connector_hint': 'Desktop Connector не в сети — задачи агентов не смогут обратиться к этой машине, пока десктопное приложение не переподключится.',
