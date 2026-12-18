@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Agent, AgentRun, AgentTask, Artifact, DialogMessage } from "../../api/types";
+import type { Agent, AgentRun, AgentRunDetail, AgentTask, Artifact, DialogMessage } from "../../api/types";
 import { Badge, Button, EmptyState, Markdown, Select, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
 import { bytesToBase64 } from "../../api/base64";
@@ -15,6 +15,7 @@ import {
   cancelOperation,
   cancelTurn,
   deleteDialog,
+  loadAgentRunDetail,
   loadAgentRuns,
   loadDialog,
   sendMessage,
@@ -40,8 +41,8 @@ import {
   resolveSendAction,
   resolveStopActions,
   runIdsForThread,
-  type SendMode,
 } from "./sendSemantics";
+import { RunTabView } from "./RunTabView";
 import { AGENT_ACTIVE_STATUSES, buildTimeline, displayToolName, groupTimeline, type TimelineNode } from "@temporality/ui-core";
 import { countWorkRuns, EventFeed, QuestionBlock } from "./TimelineBlocks";
 import { DialogContextPanel, type PendingQuestionRef } from "./DialogContextPanel";
@@ -65,9 +66,7 @@ import {
   ContinueIcon,
   CopyIcon,
   DialogIcon,
-  InstructionIcon,
   InterruptIcon,
-  MessageIcon,
   PaperclipIcon,
   PlayIcon,
   RetryIcon,
@@ -190,10 +189,12 @@ export function DialogWorkspace({
   // Черновики композера по потокам (§4.6): несохранённый текст и вложения
   // переживают переключение потоков и перезапуск приложения.
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>(() => loadDrafts(getDraftStorage()));
-  // Семантика отправки (§5.2, C-04): три разные операции выбираются явно,
-  // сообщение никогда не продолжает текущий Run молча.
-  const [sendMode, setSendMode] = useState<SendMode>("message");
-  const [targetRunId, setTargetRunId] = useState<string | undefined>();
+  // Вкладки беседы (web-desktop-parity §6.4): «Диалог» и по вкладке на ран
+  // потока — у каждой своя консоль трейса и свой ввод (см. RunTabView).
+  const [activeTab, setActiveTab] = useState<"dialog" | string>("dialog");
+  const [runDetail, setRunDetail] = useState<AgentRunDetail | null>(null);
+  const [runDetailLoading, setRunDetailLoading] = useState(false);
+  const [runNotice, setRunNotice] = useState<string | null>(null);
   // Фоновые раны: адресаты инструкций, статусы для баннера и кнопок R-04/R-06.
   const [runs, setRuns] = useState<AgentRun[]>([]);
   // Инструкции, отправленные в Run (локальная презентация до прихода
@@ -534,26 +535,44 @@ export function DialogWorkspace({
     () => runs.filter((run) => threadRunIds.has(run.run_id)),
     [runs, threadRunIds],
   );
-  const activeRuns = useMemo(() => runs.filter((run) => isActiveRun(run)), [runs]);
   const threadActiveRun = threadRuns.find((run) => isActiveRun(run));
   const interruptedRun = threadRuns.find(
     (run) => run.status === "failed" || run.status === "cancelled",
   );
-  // Адресат инструкции: по умолчанию живой ран потока, иначе первый живой.
-  const runTargets = useMemo(() => {
-    const ordered = [
-      ...activeRuns.filter((run) => threadRunIds.has(run.run_id)),
-      ...activeRuns.filter((run) => !threadRunIds.has(run.run_id)),
-    ];
-    return ordered;
-  }, [activeRuns, threadRunIds]);
+  // Адресат инструкции больше не выбирается в композере: у каждого рана
+  // потока своя вкладка со своей консолью и своим вводом (§6.4).
+  const tabRuns = useMemo(() => {
+    const active = threadRuns.filter((run) => isActiveRun(run));
+    const rest = threadRuns.filter((run) => !isActiveRun(run));
+    return [...active, ...rest];
+  }, [threadRuns]);
+  const activeRunTab =
+    activeTab !== "dialog" ? threadRuns.find((run) => run.run_id === activeTab) : undefined;
+  const reloadRunTab = useCallback(async () => {
+    if (activeTab === "dialog") return;
+    setRunDetailLoading(true);
+    try {
+      const loaded = await loadAgentRunDetail(activeTab);
+      if (loaded !== null) setRunDetail(loaded);
+    } catch {
+      /* карточка остаётся прежней — обновится следующим тиком */
+    } finally {
+      setRunDetailLoading(false);
+    }
+  }, [activeTab]);
   useEffect(() => {
-    setTargetRunId((prev) =>
-      prev !== undefined && runTargets.some((run) => run.run_id === prev)
-        ? prev
-        : runTargets[0]?.run_id,
-    );
-  }, [runTargets]);
+    setRunDetail(null);
+    setRunNotice(null);
+    void reloadRunTab();
+  }, [reloadRunTab]);
+  // Живой Run меняется на глазах — трейс вкладки обновляется по событиям.
+  useReloadOnEvents(
+    () => void reloadRunTab(),
+    (eventType) =>
+      activeTab !== "dialog" &&
+      (eventType.startsWith("run.") || eventType.startsWith("tool.") ||
+        eventType === "agent.completed" || eventType === "model.nudged" || eventType === "model.completed"),
+  );
   const stopActions = resolveStopActions({
     streamOrigin: currentBusy ? currentStream?.origin : undefined,
     threadHasRun: threadRuns.length > 0,
@@ -574,6 +593,12 @@ export function DialogWorkspace({
   function flashNotice(text: string): void {
     setNotice(text);
     setTimeout(() => setNotice(null), 2500);
+  }
+
+  // Обратная связь консоли рана (вкладка беседы) — отдельно от композера.
+  function flashRunNotice(text: string): void {
+    setRunNotice(text);
+    setTimeout(() => setRunNotice(null), 2500);
   }
 
   async function copyMessage(content: string): Promise<void> {
@@ -764,27 +789,102 @@ export function DialogWorkspace({
   }
 
   /**
-   * Отправка из композера (C-04/R-05, §5.2): три РАЗНЫЕ операции выбираются
-   * явно; сообщение никогда не продолжает текущий Run молча.
+   * Докинуть сообщение в ход живого Run (add_run_instruction, §5.2) — ввод
+   * консоли рана на его вкладке. true — сервер принял; иначе текст остаётся
+   * в консоли без ложного «успеха» (§5.4).
+   */
+  async function sendRunInstruction(run: AgentRun, text: string): Promise<boolean> {
+    if (threadId === undefined) return false;
+    const resolution = resolveSendAction({
+      mode: "instruction",
+      threadId,
+      text,
+      targetRunId: run.run_id,
+      runs: [run],
+    });
+    if (!resolution.ok) {
+      flashRunNotice(t("agents.instructionNotActive"));
+      return false;
+    }
+    try {
+      const result = await addRunInstruction(
+        run.run_id,
+        run.project ?? activeProjectId ?? "",
+        text,
+        `desktop-${Date.now().toString(36)}`,
+      );
+      if (result.status === "accepted") {
+        setAddenda((prev) => ({
+          ...prev,
+          [threadId]: [
+            ...(prev[threadId] ?? []),
+            { text, at: new Date().toISOString(), runId: run.run_id },
+          ],
+        }));
+        flashRunNotice(t("agents.instructionSent", { id: run.run_id }));
+        return true;
+      }
+      // Сервер ответил stale/not_found — не «успех» и не автоматический
+      // новый Run: пользователь решает сам (§5.4).
+      flashRunNotice(
+        result.status === "stale" ? t("agents.instructionStale") : t("agents.instructionFailed"),
+      );
+      return false;
+    } catch {
+      flashRunNotice(t("agents.instructionFailed"));
+      return false;
+    }
+  }
+
+  /**
+   * Запуск нового независимого Run из черновика (start_run, C-05) — явная
+   * кнопка «Новый ран», а не режим композера.
+   */
+  async function startRunFromDraft(): Promise<void> {
+    const text = draft.trim();
+    if (!threadId || text === "") return;
+    const draftAtSend = currentDraft();
+    // §4.5: незавершённые загрузки не отправляются молча — файл либо ждёт
+    // подтверждения, либо пользователь убирает его из списка.
+    if (hasPendingAttachments(draftAtSend)) {
+      flashNotice(t("agents.attachmentUploading"));
+      return;
+    }
+    const attachmentNote = composeAttachmentNote(draftAtSend.attachments);
+    const fullText = attachmentNote === "" ? text : `${text}\n\n${attachmentNote}`;
+    setDrafts((prev) => ({ ...prev, [threadId]: emptyDraft() }));
+    try {
+      const started = await startRun({
+        project_id: activeProjectId,
+        agent_id: thread?.agent_id,
+        title: text.split("\n")[0]!.slice(0, 80),
+        prompt: fullText,
+        hint_query: text,
+      });
+      setStreams((prev) => ({ ...prev, [threadId]: waitingStream("run", started.run_id) }));
+      flashNotice(t("agents.runStarted", { id: started.run_id }));
+      refreshRuns();
+    } catch {
+      setDrafts((prev) => ({ ...prev, [threadId]: { ...draftAtSend, text } }));
+      flashNotice(t("agents.runStartFailed"));
+    }
+  }
+
+  /**
+   * Отправка из композера (C-04, §5.2): сообщение в Conversation никогда не
+   * продолжает текущий Run молча — у ранов свои вкладки и свой ввод (§6.4).
    */
   async function send(): Promise<void> {
     const text = draft.trim();
     if (!threadId) return;
     const resolution = resolveSendAction({
-      mode: sendMode,
+      mode: "message",
       threadId,
       text,
-      targetRunId,
-      runs: runTargets,
+      runs: [],
     });
     if (!resolution.ok) {
-      const reasonKeys: Record<string, MessageKey> = {
-        empty: "agents.sendEmpty",
-        no_thread: "agents.sendEmpty",
-        no_target_run: "agents.instructionNoTarget",
-        run_not_active: "agents.instructionNotActive",
-      };
-      flashNotice(t(reasonKeys[resolution.reason]));
+      flashNotice(t("agents.sendEmpty"));
       return;
     }
     const draftAtSend = currentDraft();
@@ -797,74 +897,6 @@ export function DialogWorkspace({
     const attachmentIds = readyArtifactIds(draftAtSend);
     const attachmentNote = composeAttachmentNote(draftAtSend.attachments);
     const fullText = attachmentNote === "" ? text : `${text}\n\n${attachmentNote}`;
-    const { decision } = resolution;
-
-    if (decision.op === "add_run_instruction") {
-      // Инструкция ТОЛЬКО адресату Run (kernel.user_note); терминальный Run
-      // честно отклоняется — текст возвращается в черновик без «успеха».
-      setDrafts((prev) => ({ ...prev, [threadId]: emptyDraft() }));
-      try {
-        const result = await addRunInstruction(
-          decision.runId!,
-          decision.project ?? activeProjectId ?? "",
-          fullText,
-          `desktop-${Date.now().toString(36)}`,
-        );
-        if (result.status === "accepted") {
-          setAddenda((prev) => ({
-            ...prev,
-            [threadId]: [
-              ...(prev[threadId] ?? []),
-              { text, at: new Date().toISOString(), runId: decision.runId! },
-            ],
-          }));
-          flashNotice(t("agents.instructionSent", { id: decision.runId! }));
-        } else {
-          // Сервер ответил stale/not_found — не «успех» и не автоматический
-          // новый Run: пользователь решает сам (§5.4).
-          setDrafts((prev) => ({
-            ...prev,
-            [threadId]: { ...draftAtSend, text },
-          }));
-          setSendMode("start_run");
-          flashNotice(
-            result.status === "stale" ? t("agents.instructionStale") : t("agents.instructionFailed"),
-          );
-        }
-      } catch {
-        setDrafts((prev) => ({
-          ...prev,
-          [threadId]: { ...draftAtSend, text },
-        }));
-        flashNotice(t("agents.instructionFailed"));
-      }
-      return;
-    }
-
-    if (decision.op === "start_run") {
-      // Новый независимый Run (C-05): создаётся задача поручения (как web
-      // launchRun), подтверждение — серверный run_id (§5.4).
-      setDrafts((prev) => ({ ...prev, [threadId]: emptyDraft() }));
-      try {
-        const started = await startRun({
-          project_id: activeProjectId,
-          agent_id: thread?.agent_id,
-          title: text.split("\n")[0]!.slice(0, 80),
-          prompt: fullText,
-          hint_query: text,
-        });
-        setStreams((prev) => ({ ...prev, [threadId]: waitingStream("run", started.run_id) }));
-        flashNotice(t("agents.runStarted", { id: started.run_id }));
-        refreshRuns();
-      } catch {
-        setDrafts((prev) => ({
-          ...prev,
-          [threadId]: { ...draftAtSend, text },
-        }));
-        flashNotice(t("agents.runStartFailed"));
-      }
-      return;
-    }
 
     // send_message: сообщение в Conversation (не инструкция и не запуск).
     const userMessage: DialogMessage = {
@@ -1128,6 +1160,50 @@ export function DialogWorkspace({
               </div>
             )}
 
+            {/* Вкладки беседы (§6.4): «Диалог» и по вкладке на ран потока —
+                у рана своя консоль трейса и свой ввод «докинуть в ход». */}
+            {tabRuns.length > 0 && (
+              <div className="dialog-tabs" role="tablist" aria-label={t("agents.tabsLabel") ?? "Conversation sections"}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "dialog"}
+                  className={cx("dialog-tab", activeTab === "dialog" && "dialog-tab--active")}
+                  onClick={() => setActiveTab("dialog")}
+                >
+                  {t("agents.tabDialog")}
+                </button>
+                {tabRuns.map((run) => (
+                  <button
+                    key={run.run_id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === run.run_id}
+                    className={cx("dialog-tab", activeTab === run.run_id && "dialog-tab--active")}
+                    title={`${run.title} · #${run.run_id.slice(-6)}`}
+                    onClick={() => setActiveTab(run.run_id)}
+                  >
+                    <span className={cx("dialog-tab__dot", `dialog-tab__dot--${run.status}`)} aria-hidden="true" />
+                    <span className="dialog-tab__label">
+                      {run.title !== "" ? run.title : `#${run.run_id.slice(-6)}`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {activeTab !== "dialog" && activeRunTab !== undefined && (
+              <RunTabView
+                run={activeRunTab}
+                detail={runDetail}
+                loading={runDetailLoading}
+                notice={runNotice}
+                onInstruction={(text) => sendRunInstruction(activeRunTab, text)}
+                onStop={() => void stopRunAction()}
+                onContinue={() => void continueRunAction(activeRunTab)}
+              />
+            )}
+            {activeTab === "dialog" && (
+            <>
             <div className="dialog-messages" ref={messagesRef}>
               {(threadMessages ?? []).length === 0 && (
                 <div className="dialog-empty">
@@ -1349,64 +1425,6 @@ export function DialogWorkspace({
             </div>
 
             <footer className="composer">
-              <div className="composer__modes" role="radiogroup" aria-label={t("agents.sendMode")}>
-                <button
-                  type="button"
-                  className={cx("composer-mode", sendMode === "message" && "composer-mode--active")}
-                  role="radio"
-                  aria-checked={sendMode === "message"}
-                  title={t("agents.modeMessage")}
-                  aria-label={t("agents.modeMessage")}
-                  onClick={() => setSendMode("message")}
-                >
-                  <MessageIcon />
-                </button>
-                <button
-                  type="button"
-                  className={cx("composer-mode", sendMode === "instruction" && "composer-mode--active")}
-                  role="radio"
-                  aria-checked={sendMode === "instruction"}
-                  title={t("agents.modeInstruction")}
-                  aria-label={t("agents.modeInstruction")}
-                  disabled={runTargets.length === 0}
-                  onClick={() => setSendMode("instruction")}
-                >
-                  <InstructionIcon />
-                </button>
-                <button
-                  type="button"
-                  className={cx("composer-mode", sendMode === "start_run" && "composer-mode--active")}
-                  role="radio"
-                  aria-checked={sendMode === "start_run"}
-                  title={t("agents.modeNewRun")}
-                  aria-label={t("agents.modeNewRun")}
-                  onClick={() => setSendMode("start_run")}
-                >
-                  <PlayIcon />
-                </button>
-                <span className="composer__mode-hint">
-                  {t(
-                    sendMode === "message"
-                      ? "agents.modeMessageHint"
-                      : sendMode === "instruction"
-                        ? "agents.modeInstructionHint"
-                        : "agents.modeNewRunHint",
-                  )}
-                </span>
-              </div>
-              {sendMode === "instruction" && (
-                <div className="composer__run-target">
-                  <Select
-                    label={t("agents.instructionTarget")}
-                    value={targetRunId ?? ""}
-                    options={runTargets.map((run) => ({
-                      value: run.run_id,
-                      label: `${run.title} · #${run.run_id.slice(-6)}`,
-                    }))}
-                    onValueChange={(value) => setTargetRunId(value || undefined)}
-                  />
-                </div>
-              )}
               <div className="composer__attachments">
                 {draftAttachments.map((item) => (
                   <span
@@ -1551,11 +1569,6 @@ export function DialogWorkspace({
                     onValueChange={(agentId) => threadId && onDraftAgent(threadId, agentId)}
                   />
                 )}
-                <span className="composer__hint">
-                  {activeCount > 0
-                    ? t("agents.generatingHint", { count: activeCount })
-                    : t("agents.composerHint")}
-                </span>
                 {/* R-06: прерывание хода и остановка Run — разные действия с
                     разной серверной семантикой, оба — иконками. */}
                 {stopActions.canCancelTurn && (
@@ -1586,6 +1599,14 @@ export function DialogWorkspace({
                   />
                 )}
                 <Button
+                  variant="secondary"
+                  icon={<PlayIcon />}
+                  title={t("agents.newRun")}
+                  aria-label={t("agents.newRun")}
+                  onClick={() => void startRunFromDraft()}
+                  disabled={!draft.trim()}
+                />
+                <Button
                   variant="primary"
                   icon={<SendIcon />}
                   title={t("agents.send")}
@@ -1595,6 +1616,8 @@ export function DialogWorkspace({
                 />
               </div>
             </footer>
+            </>
+            )}
           </>
         )}
       </section>

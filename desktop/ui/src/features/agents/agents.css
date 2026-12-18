@@ -547,11 +547,6 @@
   gap: var(--space-3);
 }
 
-.composer__hint {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
 /* Выбор агента нового диалога — компактный, в ряд с подсказкой. */
 
 
@@ -2121,53 +2116,6 @@
   min-width: 0;
 }
 
-/* --- Контракт паритета (§5.2): режимы отправки и операции Run ------------- */
-
-.composer__modes {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding-bottom: var(--space-1);
-}
-
-.composer-mode {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 26px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-2);
-  cursor: pointer;
-}
-
-.composer-mode:hover:not(:disabled) {
-  background: var(--color-surface-2);
-}
-
-.composer-mode--active {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
-  background: var(--color-accent-soft);
-}
-
-.composer-mode:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.composer__mode-hint {
-  margin-left: auto;
-  font-size: var(--text-xs);
-  color: var(--color-text-3);
-}
-
-.composer__run-target {
-  padding-bottom: var(--space-1);
-}
-
 .attachment-chip {
   display: inline-flex;
   align-items: center;
@@ -2269,4 +2217,136 @@
 .runs-delegation__id {
   color: var(--color-text-3);
   font-size: var(--text-xs);
+}
+
+/* --- Вкладки беседы и консоль рана (web-desktop-parity §6.4) ------------- */
+
+.dialog-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2, 8px) var(--space-3, 12px) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.dialog-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.dialog-tab--active {
+  color: var(--color-text-1);
+  border-bottom-color: var(--color-accent);
+}
+
+.dialog-tab__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-text-3);
+  flex-shrink: 0;
+}
+
+.dialog-tab__dot--running,
+.dialog-tab__dot--started,
+.dialog-tab__dot--waiting,
+.dialog-tab__dot--blocked {
+  background: var(--color-accent);
+}
+
+.dialog-tab__dot--completed {
+  background: var(--color-success, #5a9e6f);
+}
+
+.dialog-tab__dot--failed,
+.dialog-tab__dot--cancelled {
+  background: var(--color-danger);
+}
+
+.dialog-tab__label {
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Консоль рана: трейс хода + свой ввод «докинуть в догонку». */
+.run-console {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.run-console__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.run-console__title {
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-console__id {
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+}
+
+.run-console__actions {
+  margin-left: auto;
+  display: flex;
+  gap: 0.35rem;
+}
+
+.run-console__trace {
+  flex: 1;
+  overflow: auto;
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  min-height: 0;
+}
+
+.run-console__empty {
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+}
+
+.run-console__input {
+  display: flex;
+  gap: var(--space-2, 8px);
+  align-items: flex-end;
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-top: 1px solid var(--color-border);
+}
+
+.run-console__field {
+  flex: 1;
+  min-height: 2.2rem;
+  max-height: 8rem;
+  resize: vertical;
+  background: var(--color-surface-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-1);
+  font-size: var(--text-sm);
+  padding: 0.35rem 0.5rem;
+}
+
+.run-console__closed {
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+  margin: 0;
 }

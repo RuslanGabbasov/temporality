@@ -7,17 +7,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { AgentRun, AgentRunActivity, AgentRunDetail, AgentRunStatus, AgentRunTraceEntry } from "../../api/types";
+import type { AgentRun, AgentRunActivity, AgentRunDetail, AgentRunStatus } from "../../api/types";
 import { Badge, Button, EmptyState, Markdown, Spinner, cx } from "../../design";
 import { useReloadOnEvents, useReloadOnReconnect } from "../../app/useAsync";
 import { requestDialogJump } from "./navigation";
 import { useLocale, type MessageKey } from "../../i18n";
-import { eventInfo } from "@temporality/ui-core";
 import { requestLiveView } from "../controlRoom/navigation";
 import "@temporality/ui-core/activity/activity.css";
 import { continueRunTurn, loadAgentRunActivity, loadAgentRunDetail, loadAgentRuns, startRun, stopRun } from "./api";
 import { buildPlanView } from "./planView";
 import { foldDelegationNodes } from "./runTree";
+import { RunTraceList } from "./RunTrace";
 import { ContinueIcon, PlayIcon, RetryIcon, StopIcon } from "./icons";
 
 const STATUS_TITLES: Record<AgentRunStatus, MessageKey> = {
@@ -90,79 +90,7 @@ function formatDuration(from: string | undefined, to: string | undefined, t: Tra
   if (minutes === 0) return t("agents.runs.durationSec", { seconds: rest });
   return t("agents.runs.durationMinSec", { minutes, seconds: rest });
 }
-
-function formatMs(ms: number, t: Translate): string {
-  const seconds = Math.max(1, Math.round(ms / 1000));
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  if (minutes === 0) return t("agents.runs.durationSec", { seconds: rest });
-  return t("agents.runs.durationMinSec", { minutes, seconds: rest });
-}
-
 type Translate = ReturnType<typeof useLocale>["t"];
-
-// Человеческий заголовок строки трейса: тулзы — имя инструмента, модельные
-// записи и итог — свои имена, остальное — локализованное имя из общего
-// словаря событий (eventCatalog, тот же язык, что в веб-трейсе); последний
-// фолбэк — сырой тип.
-function traceRowTitle(entry: AgentRunTraceEntry, t: Translate, locale: string): string {
-  if (entry.event === "tool.running" || entry.event === "tool.completed" || entry.event === "tool.failed" || entry.event === "tool.blocked") {
-    return `⚙ ${entry.text ?? ""}`.trim();
-  }
-  if (entry.event === "model.reasoning") return t("agents.thinking");
-  if (entry.event === "model.completed") return t("agents.runs.traceResponse");
-  if (entry.event === "agent.summary") return t("agents.runs.answer");
-  const meta = eventInfo(entry.event);
-  if (meta !== undefined) return meta[locale === "en" ? "en" : "ru"].title;
-  return entry.event;
-}
-
-// События потока знаний/подсказок — в одну сводку, как в веб-трейсе.
-function isKnowledgeEntry(entry: AgentRunTraceEntry): boolean {
-  return entry.event.startsWith("hint.") || entry.event.startsWith("knowledge.");
-}
-
-// Свёртка трейса в секции (как foldTrace веба): записи одного хода —
-// под шапкой «Ход N», поток знаний — одной сводкой в конце, старт/итог —
-// отдельными строками.
-type TraceSection =
-  | { kind: "rows"; rows: AgentRunTraceEntry[] }
-  | { kind: "turn"; turn: number; rows: AgentRunTraceEntry[] }
-  | { kind: "knowledge"; rows: AgentRunTraceEntry[] };
-
-function foldTraceSections(trace: AgentRunTraceEntry[]): TraceSection[] {
-  const sections: TraceSection[] = [];
-  const knowledge: AgentRunTraceEntry[] = [];
-  const pushRows = (row: AgentRunTraceEntry) => {
-    const last = sections[sections.length - 1];
-    if (last !== undefined && last.kind === "rows") last.rows.push(row);
-    else sections.push({ kind: "rows", rows: [row] });
-  };
-  for (const entry of trace) {
-    if (isKnowledgeEntry(entry)) {
-      knowledge.push(entry);
-      continue;
-    }
-    const turn = entry.turn ?? 0;
-    if (turn > 0) {
-      const last = sections[sections.length - 1];
-      if (last !== undefined && last.kind === "turn" && last.turn === turn) last.rows.push(entry);
-      else sections.push({ kind: "turn", turn, rows: [entry] });
-      continue;
-    }
-    pushRows(entry);
-  }
-  if (knowledge.length > 0) sections.push({ kind: "knowledge", rows: knowledge });
-  return sections;
-}
-
-// Модификатор строки: тулза / ошибка / рамка рана (start и статусы — приглушённые).
-function traceRowClass(entry: AgentRunTraceEntry): string {
-  if (entry.event === "tool.failed" || entry.event === "tool.blocked") return "runs-trace__row runs-trace__row--error";
-  if (entry.event.startsWith("tool.")) return "runs-trace__row runs-trace__row--tool";
-  if (entry.event.startsWith("run.")) return "runs-trace__row runs-trace__row--muted";
-  return "runs-trace__row";
-}
 
 export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) {
   const { t, locale } = useLocale();
@@ -176,11 +104,6 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
   // вставляется (web-desktop-parity-v2 §6.2): карточка — место чтения
   // истории, оперативный мониторинг живёт в Live Execution View.
   const [activity, setActivity] = useState<AgentRunActivity | null>(null);
-  // Развернутые тела записей трейса и свёрнутые группы — локальное состояние
-  // карточки, сбрасывается при открытии другого рана.
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
-  const [collapsedTurns, setCollapsedTurns] = useState<ReadonlySet<string>>(new Set());
-  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const selectedRunRef = useRef<string | undefined>(undefined);
   // Навигация по ранам (N-05/N-06, P-04): поиск/фильтры списка, стек
   // родителей для перехода к дочернему рану и возврата.
@@ -191,15 +114,6 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
   const flash = useCallback((text: string) => {
     setNotice(text);
     window.setTimeout(() => setNotice(null), 3000);
-  }, []);
-
-  const toggleRow = useCallback((index: number) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
   }, []);
 
   const refresh = useCallback(async () => {
@@ -217,9 +131,6 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
     if (fromParent !== undefined) setParentStack((prev) => [...prev, fromParent]);
     selectedRunRef.current = runId;
     setDetailLoading(true);
-    setExpanded(new Set());
-    setCollapsedTurns(new Set());
-    setKnowledgeOpen(false);
     const [loaded, runActivity] = await Promise.all([loadAgentRunDetail(runId), loadAgentRunActivity(runId)]);
     // Клик по другой строке успел обогнать ответ: показываем только актуальный.
     if (selectedRunRef.current === runId) {
@@ -450,109 +361,8 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
           <h4>
             {t("agents.runs.trace")} ({detail.trace.length})
           </h4>
-          {(() => {
-            const sections = foldTraceSections(detail.trace);
-            let cursor = 0;
-            const renderRow = (entry: AgentRunTraceEntry) => {
-              const index = cursor++;
-              const body = entry.detail ?? "";
-              const open = body !== "" && expanded.has(index);
-              const expandable = body !== "";
-              const classes = expandable
-                ? `${traceRowClass(entry)} runs-trace__row--expandable`
-                : traceRowClass(entry);
-              return (
-                <li key={`${entry.occurred_at}-${index}`} className={classes}>
-                  <button
-                    type="button"
-                    className="runs-trace__head"
-                    disabled={!expandable}
-                    aria-expanded={expandable ? open : undefined}
-                    onClick={() => toggleRow(index)}
-                  >
-                    <span className="runs-trace__time">{formatTime(entry.occurred_at, locale)}</span>
-                    <span className="runs-trace__event">{traceRowTitle(entry, t, locale)}</span>
-                    {entry.text && !entry.event.startsWith("tool.") && (
-                      <span className="runs-trace__text">{entry.text}</span>
-                    )}
-                    {entry.tokens !== undefined && entry.tokens > 0 && (
-                      <span className="runs-trace__badge">{t("agents.runs.traceTokens", { count: entry.tokens })}</span>
-                    )}
-                    {entry.duration_ms !== undefined && entry.duration_ms > 0 && (
-                      <span className="runs-trace__badge">{formatMs(entry.duration_ms, t)}</span>
-                    )}
-                    {entry.exit_code !== undefined && entry.exit_code !== 0 && (
-                      <span className="runs-trace__badge runs-trace__badge--error">exit {entry.exit_code}</span>
-                    )}
-                    {entry.running && (
-                      <span className="runs-trace__badge runs-trace__badge--live">{t("agents.runs.traceRunning")}</span>
-                    )}
-                    {expandable && (
-                      <span className="runs-trace__chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
-                    )}
-                  </button>
-                  {open &&
-                    (entry.markdown ? (
-                      <Markdown content={body} className="runs-trace__body" />
-                    ) : (
-                      <pre className="runs-trace__body runs-trace__body--raw">{body}</pre>
-                    ))}
-                </li>
-              );
-            };
-            return (
-              <ul className="runs-trace">
-                {sections.map((section) => {
-                  if (section.kind === "rows") return section.rows.map(renderRow);
-                  const key = section.kind === "turn" ? `turn-${section.turn}` : "knowledge";
-                  const open =
-                    section.kind === "turn" ? !collapsedTurns.has(key) : knowledgeOpen;
-                  const toggle = () => {
-                    if (section.kind === "turn") {
-                      setCollapsedTurns((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(key)) next.delete(key);
-                        else next.add(key);
-                        return next;
-                      });
-                    } else {
-                      setKnowledgeOpen((value) => !value);
-                    }
-                  };
-                  const tokens = section.rows.reduce((sum, row) => sum + (row.tokens ?? 0), 0);
-                  return (
-                    <li key={key} className="runs-trace__group">
-                      <button
-                        type="button"
-                        className="runs-trace__group-head"
-                        aria-expanded={open}
-                        onClick={toggle}
-                      >
-                        <span className="runs-trace__group-title">
-                          {section.kind === "turn"
-                            ? t("agents.runs.traceTurn", { turn: section.turn })
-                            : t("agents.runs.traceKnowledge")}
-                        </span>
-                        {section.kind === "knowledge" ? (
-                          <span className="runs-trace__badge">
-                            {t("agents.runs.traceHints", { count: section.rows.length })}
-                          </span>
-                        ) : (
-                          tokens > 0 && (
-                            <span className="runs-trace__badge">
-                              {t("agents.runs.traceTokens", { count: tokens })}
-                            </span>
-                          )
-                        )}
-                        <span className="runs-trace__chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
-                      </button>
-                      {open && <ul className="runs-trace__group-body">{section.rows.map(renderRow)}</ul>}
-                    </li>
-                  );
-                })}
-              </ul>
-            );
-          })()}
+          {/* key — сброс раскрытий строк при открытии другого рана. */}
+          <RunTraceList key={detail.run_id} trace={detail.trace} />
         {detail.answer !== undefined && detail.answer !== "" && (
           <section className="runs-card__section">
             <h4>{t("agents.runs.answer")}</h4>
