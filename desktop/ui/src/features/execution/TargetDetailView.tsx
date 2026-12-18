@@ -413,6 +413,23 @@ export function TargetDetailView({
               onValueChange={(root_path) => setWorkspaceDraft((draft) => ({ ...draft, root_path }))}
               placeholder="/home/user/project"
             />
+            <Button
+              size="sm"
+              variant="primary"
+              icon={<PlusIcon />}
+              disabled={workspaceDraft.name.trim() === ""}
+              onClick={() => {
+                onAddWorkspace({
+                  name: workspaceDraft.name.trim(),
+                  kind: workspaceDraft.kind,
+                  root_path: workspaceDraft.root_path.trim(),
+                  ssh: workspaceDraft.ssh,
+                });
+                setWorkspaceDraft({ name: "", kind: "repository", root_path: "", ssh: emptySshDraft });
+              }}
+            >
+              {t("execenv.addWorkspace")}
+            </Button>
             {target.adapter === "ssh" && (
               <fieldset className="execenv-fieldset">
                 <legend>{t("execenv.sshSettings")}</legend>
@@ -450,23 +467,6 @@ export function TargetDetailView({
                 <p className="execenv-muted">{t("execenv.settingsNote")}</p>
               </fieldset>
             )}
-            <Button
-              size="sm"
-              variant="primary"
-              icon={<PlusIcon />}
-              disabled={workspaceDraft.name.trim() === ""}
-              onClick={() => {
-                onAddWorkspace({
-                  name: workspaceDraft.name.trim(),
-                  kind: workspaceDraft.kind,
-                  root_path: workspaceDraft.root_path.trim(),
-                  ssh: workspaceDraft.ssh,
-                });
-                setWorkspaceDraft({ name: "", kind: "repository", root_path: "", ssh: emptySshDraft });
-              }}
-            >
-              {t("execenv.addWorkspace")}
-            </Button>
           </div>
         )}
       </Card>
