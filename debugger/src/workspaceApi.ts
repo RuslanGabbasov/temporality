@@ -157,7 +157,7 @@ export interface OrgUnitRoleGrant {
   granted_at: string
 }
 
-export type OrgResourceKind = 'agent' | 'skill' | 'mcp-server' | 'provider' | 'trigger' | 'team' | 'secret' | 'artifact'
+export type OrgResourceKind = 'agent' | 'skill' | 'mcp-server' | 'provider' | 'trigger' | 'team' | 'secret' | 'artifact' | 'execution_target'
 
 export interface Project {
   id: string

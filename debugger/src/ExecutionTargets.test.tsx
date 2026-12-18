@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 /**
- * Среды исполнения в Web (web-desktop-parity-v2 §9): карточка «Мой компьютер»
- * поверх backend API Execution Targets — состояния регистрации, связи и
- * доступности не смешиваются, доступность меняется только после
- * подтверждения сервером.
+ * Среды исполнения в Web (web-desktop-parity-v2 §9.3 «Следующий этап»):
+ * общий реестр общих ресурсов (серверы/VM/контейнеры) и секция «Мой
+ * компьютер». Состояния регистрации, связи и доступности не смешиваются,
+ * доступность меняется только после подтверждения сервером, видимость
+ * настраивается по оргструктуре.
  */
 
 import { act } from 'react'
@@ -19,6 +20,7 @@ const LIST_URL = '/kernel-api/v1/desktop/execution-targets'
 
 const workstation = {
   id: 'ws-node-1',
+  owner_id: 'alice',
   name: 'ноутбук/darwin',
   type: 'workstation',
   adapter: 'desktop-connector',
@@ -27,11 +29,42 @@ const workstation = {
   registered_at: '2026-12-17T10:00:00Z',
   updated_at: '2026-12-17T11:00:00Z',
   connection_state: 'online',
+  workspaces_count: 1,
+}
+
+const stand = {
+  id: 'target-4c839a89c40b10f4',
+  owner_id: 'alice',
+  name: 'Стенд 99',
+  type: 'vm',
+  adapter: 'ssh',
+  trust_level: 'standard',
+  enabled: true,
+  registered_at: '2026-12-17T10:23:00Z',
+  updated_at: '2026-12-17T10:23:00Z',
+  connection_state: 'online',
+  workspaces_count: 1,
+}
+
+const foreign = {
+  id: 'target-foreign',
+  owner_id: 'bob',
+  name: 'Ферма сборки',
+  type: 'server',
+  adapter: 'ssh',
+  trust_level: 'standard',
+  enabled: true,
+  registered_at: '2026-12-17T09:00:00Z',
+  updated_at: '2026-12-17T09:00:00Z',
+  connection_state: 'online',
+  workspaces_count: 1,
 }
 
 let root: Root
 let container: HTMLElement
 let patchBodies: Array<Record<string, unknown>>
+let postBodies: Array<Record<string, unknown>>
+let bindingCalls: Array<{ url: string; body: Record<string, unknown> }>
 
 function respond(data: unknown): Response {
   return new Response(JSON.stringify(data), { status: 200 })
@@ -39,6 +72,8 @@ function respond(data: unknown): Response {
 
 beforeEach(() => {
   patchBodies = []
+  postBodies = []
+  bindingCalls = []
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -53,7 +88,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-function stubFetch(targets: unknown[], detail?: Record<string, unknown>) {
+function stubFetch(options: { shared?: unknown[]; mine?: unknown[]; detail?: Record<string, unknown>; role?: string }) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
@@ -61,15 +96,48 @@ function stubFetch(targets: unknown[], detail?: Record<string, unknown>) {
       patchBodies.push(JSON.parse(String(init?.body)))
       return respond({ target: { ...workstation, enabled: (patchBodies[0]?.availability as string) === 'enabled', updated_at: '2026-12-17T12:00:00Z' } })
     }
-    if (url.startsWith(`${LIST_URL}/ws-node-1`)) return respond(detail ?? { target: workstation, last_seen_at: '2026-12-17T11:30:00Z' })
-    if (url.startsWith(LIST_URL)) return respond({ targets })
+    if (method === 'POST' && url === LIST_URL) {
+      postBodies.push(JSON.parse(String(init?.body)))
+      return respond({ target: stand })
+    }
+    if (method === 'PUT' && url.includes('/v1/org/resources/')) {
+      bindingCalls.push({ url, body: JSON.parse(String(init?.body)) })
+      return respond({ ok: true })
+    }
+    if (url.includes('/v1/agent/whoami')) return respond({ subject: 'alice', role: options.role ?? 'admin', projects: ['*'], auth_enabled: false })
+    if (url.includes('/v1/org/units')) return respond({ units: [{ id: 'unit-ops', name: 'Эксплуатация' }] })
+    if (url.includes('/v1/workspace/secrets')) return respond({ secrets: [], count: 0 })
+    if (url.startsWith(`${LIST_URL}?scope=shared`)) return respond({ targets: options.shared ?? [] })
+    if (url.startsWith(`${LIST_URL}/ws-node-1`)) return respond(options.detail ?? { target: workstation, last_seen_at: '2026-12-17T11:30:00Z' })
+    if (url.startsWith(LIST_URL)) return respond({ targets: options.mine ?? [] })
     throw new Error(`unexpected fetch: ${url}`)
   }))
 }
 
 describe('ExecutionTargets', () => {
+  it('показывает общий реестр сред и «Мой компьютер» раздельно (§9.3)', async () => {
+    stubFetch({ shared: [stand, foreign], mine: [workstation] })
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ExecutionTargets />
+        </I18nProvider>,
+      )
+    })
+    // Общие ресурсы — в сетке карточек, включая чужие (видимые по оргструктуре).
+    expect(container.textContent).toContain('Стенд 99')
+    expect(container.textContent).toContain('Ферма сборки')
+    // Персональная машина — отдельная секция, не в общем реестре.
+    expect(container.textContent).toContain('Мой компьютер')
+    expect(container.textContent).toContain('персональная машина')
+    expect(container.textContent).toContain('ноутбук/darwin')
+    // У чужой среды тумблера доступности нет — только у своей.
+    expect(container.querySelector('#target-availability-target-4c839a89c40b10f4')).not.toBeNull()
+    expect(container.querySelector('#target-availability-target-foreign')).toBeNull()
+  })
+
   it('показывает «Мой компьютер» с разделёнными состояниями (§9.3)', async () => {
-    stubFetch([workstation])
+    stubFetch({ shared: [], mine: [workstation] })
     await act(async () => {
       root.render(
         <I18nProvider>
@@ -91,7 +159,7 @@ describe('ExecutionTargets', () => {
   })
 
   it('меняет доступность только после подтверждения сервером (§9.3)', async () => {
-    stubFetch([workstation])
+    stubFetch({ shared: [], mine: [workstation] })
     await act(async () => {
       root.render(
         <I18nProvider>
@@ -109,8 +177,80 @@ describe('ExecutionTargets', () => {
     expect(patchBodies[0].availability).toBe('paused')
   })
 
+  it('меняет видимость общей среды через binding endpoint (§39)', async () => {
+    stubFetch({ shared: [stand], mine: [] })
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ExecutionTargets />
+        </I18nProvider>,
+      )
+    })
+    const select = container.querySelector<HTMLSelectElement>('#target-org-target-4c839a89c40b10f4')!
+    expect(select).not.toBeNull()
+    await act(async () => {
+      select.value = 'unit-ops'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    // Привязка уходит на общий binding endpoint и подтверждается сервером.
+    expect(bindingCalls).toHaveLength(1)
+    expect(bindingCalls[0].url).toContain('/v1/org/resources/execution_target/target-4c839a89c40b10f4/binding')
+    expect(bindingCalls[0].body.org_unit_id).toBe('unit-ops')
+  })
+
+  it('регистрирует общую среду с ssh-настройками и без секретов (§3.1, §9)', async () => {
+    stubFetch({ shared: [], mine: [] })
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ExecutionTargets />
+        </I18nProvider>,
+      )
+    })
+    const addButton = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Добавить среду'))!
+    await act(async () => {
+      addButton.click()
+    })
+    expect(container.textContent).toContain('Подключение SSH')
+    const fill = (id: string, value: string) => {
+      const input = container.querySelector<HTMLInputElement>(id)!
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    // Пустая ssh-форма не отправляется: нужны host/credential_ref/fingerprint.
+    await act(async () => {
+      fill('#target-create-name', 'Стенд 99')
+    })
+    const create = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Создать')!
+    await act(async () => {
+      create.click()
+    })
+    expect(postBodies).toHaveLength(0)
+    expect(container.textContent).toContain('Для SSH нужны хост')
+
+    await act(async () => {
+      fill('#target-create-host', '10.0.0.9')
+      fill('#target-create-credential', 'ssh-srv99')
+      fill('#target-create-fingerprint', 'SHA256:abc')
+    })
+    await act(async () => {
+      create.click()
+    })
+    expect(postBodies).toHaveLength(1)
+    expect(postBodies[0].name).toBe('Стенд 99')
+    expect(postBodies[0].type).toBe('server')
+    expect(postBodies[0].adapter).toBe('ssh')
+    expect((postBodies[0].settings as Record<string, unknown>).host).toBe('10.0.0.9')
+    expect((postBodies[0].settings as Record<string, unknown>).credential_ref).toBe('ssh-srv99')
+    expect((postBodies[0].settings as Record<string, unknown>).host_key_fingerprint).toBe('SHA256:abc')
+    // Секретов в настройках нет — только ссылка (§9).
+    expect(JSON.stringify(postBodies[0].settings)).not.toContain('password')
+    expect(JSON.stringify(postBodies[0].settings)).not.toContain('private_key')
+  })
+
   it('честно показывает отсутствие машины (§9.3)', async () => {
-    stubFetch([])
+    stubFetch({ shared: [], mine: [] })
     await act(async () => {
       root.render(
         <I18nProvider>
