@@ -1200,7 +1200,13 @@ func (x *executionRemote) targetsList(ctx context.Context, call agent.RemoteTool
 				continue
 			}
 			seen[target.ID] = true
-			out = append(out, executionTargetCard(target))
+			card := executionTargetCard(target)
+			// §9.1: настройки подключения агенту не отдаются — только факт их
+			// наличия, чтобы ненастроенная ssh-среда не выглядела готовой.
+			if isSSHTarget(target) {
+				card["connection_configured"] = x.hasSSHSettings(ctx, target.ID)
+			}
+			out = append(out, card)
 		}
 	}
 	return executionJSON(out)
@@ -1381,6 +1387,35 @@ func (x *executionRemote) hasSSHSettings(ctx context.Context, targetID string) b
 		}
 	}
 	return false
+}
+
+// resolveSSHWorkspace — рабочая область ssh-среды для операции (§2.2):
+// настройки подключения живут на рабочей области, поэтому exec/sessions.open
+// без workspace_id получают единственную настроенную область автоматически.
+// При нескольких нужен явный выбор, а ненастроенная среда получает внятную
+// инструкцию пользователю вместо тупика «workspace_id is required».
+func (x *executionRemote) resolveSSHWorkspace(ctx context.Context, target workspace.ExecutionTarget, workspaceID string) (string, error) {
+	if strings.TrimSpace(workspaceID) != "" {
+		return workspaceID, nil
+	}
+	workspaces, err := x.store.ListExecutionWorkspaces(ctx, target.ID)
+	if err != nil {
+		return "", err
+	}
+	configured := make([]workspace.ExecutionWorkspace, 0, len(workspaces))
+	for _, ws := range workspaces {
+		if _, sErr := sshTargetSettingsFrom(ws); sErr == nil {
+			configured = append(configured, ws)
+		}
+	}
+	switch len(configured) {
+	case 0:
+		return "", fmt.Errorf("target %q has no execution workspace with ssh connection settings (§2.2): ask the user to add a workspace for this target in the execution environments settings, then retry with workspace_id", target.ID)
+	case 1:
+		return configured[0].ID, nil
+	default:
+		return "", fmt.Errorf("workspace_id is required for ssh targets: target %q has %d configured workspaces (pick one via execution.workspaces.list)", target.ID, len(configured))
+	}
 }
 
 // targetCapabilities — возможности среды (§4.6): у ssh-адаптера их сообщает
@@ -2159,6 +2194,11 @@ func (x *executionRemote) sessionOpen(ctx context.Context, call agent.RemoteTool
 		// универсальностью — сессия моста живёт на узле пользователя.
 		return "", errors.New("sessions are managed by the workstation connector: no persistent server-side session for this target")
 	}
+	// §2.2: подбор рабочей области до проверки handle — привязки мандата
+	// сверяются с фактической областью сессии.
+	if form.WorkspaceID, err = x.resolveSSHWorkspace(ctx, target, form.WorkspaceID); err != nil {
+		return "", err
+	}
 	mandateID, err := x.sessionMandate(ctx, call, form, target)
 	if err != nil {
 		return "", err
@@ -2341,6 +2381,14 @@ func (x *executionRemote) runOperation(ctx context.Context, call agent.RemoteToo
 	target, err := x.resolveTarget(ctx, call.UserID, form.TargetID)
 	if err != nil {
 		return "", err
+	}
+	if isSSHTarget(target) {
+		// §2.2: настройки подключения ssh-среды живут на рабочей области —
+		// подбор области до авторизации, чтобы привязки мандата сверялись
+		// уже́ с фактической областью операции.
+		if form.WorkspaceID, err = x.resolveSSHWorkspace(ctx, target, form.WorkspaceID); err != nil {
+			return "", err
+		}
 	}
 	if form.PTY && !isSSHTarget(target) {
 		// §4.6 capability negotiation: неподдерживаемая возможность отклоняется

@@ -680,6 +680,61 @@ func TestExecutionRemoteSSHSessionLifecycle(t *testing.T) {
 	require.Nil(t, executionSessionRegistry.get(key), "сессия убрана из реестра")
 }
 
+// TestExecutionRemoteSSHWorkspaceAutoResolution — §2.2: настройки подключения
+// ssh-среды живут на рабочей области, поэтому операции без workspace_id
+// получают единственную настроенную область автоматически; несколько областей
+// требуют явного выбора, а ненастроенная среда — внятной инструкции
+// пользователю вместо тупика «workspace_id is required».
+func TestExecutionRemoteSSHWorkspaceAutoResolution(t *testing.T) {
+	store := newFakeExecutionRemoteStore()
+	sshExecutionFixture(store)
+	sshMandateFixture(store)
+	var created []*fakeSSHAdapter
+	x := newTestExecutionRemote(store, nil, sshAdapterFactory(&created), nil)
+	defer executionSessionRegistry.closeByMandate(context.Background(), execTestMandate)
+
+	// Единственная настроенная область подставляется автоматически.
+	call := sshCallFixture(agent.ExecutionToolSessionsOpen, nil)
+	delete(call.Arguments, "workspace_id")
+	opened, err := x.RunRemoteTool(context.Background(), call)
+	require.NoError(t, err)
+	require.Contains(t, opened, "state: open")
+	require.Contains(t, opened, "workspace: "+execTestWS, "область подставлена и показана прозрачно")
+
+	// exec без workspace_id идёт через ту же область.
+	created[0].execResult = execadapter.ExecResult{Stdout: "ok\n", ExitCode: 0}
+	call = sshCallFixture(agent.ExecutionToolExec, map[string]any{"command": "hostname"})
+	delete(call.Arguments, "workspace_id")
+	out, err := x.RunRemoteTool(context.Background(), call)
+	require.NoError(t, err)
+	require.Contains(t, out, "ok")
+	_, err = x.RunRemoteTool(context.Background(), sshCallFixture(agent.ExecutionToolSessionsClose, nil))
+	require.NoError(t, err)
+
+	// Две настроенные области — нужен явный выбор.
+	store.workspaces["ws-srv-1-b"] = workspace.ExecutionWorkspace{
+		ID: "ws-srv-1-b", TargetID: execTestTarget, OwnerID: execTestUser,
+		Name: "logs", Kind: workspace.WorkspaceKindDirectory, RootPath: "/srv/logs",
+		Settings: map[string]any{"host": "build-01.example", "user": "deploy", "credential_ref": "ssh-deploy", "host_key_fingerprint": "SHA256:fixture-b"},
+	}
+	call = sshCallFixture(agent.ExecutionToolSessionsOpen, nil)
+	delete(call.Arguments, "workspace_id")
+	_, err = x.RunRemoteTool(context.Background(), call)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "workspace_id is required")
+	require.Contains(t, err.Error(), "2 configured workspaces")
+
+	// Ни одной настроенной области — инструкция пользователю, а не тупик.
+	delete(store.workspaces, execTestWS)
+	delete(store.workspaces, "ws-srv-1-b")
+	call = sshCallFixture(agent.ExecutionToolExec, map[string]any{"command": "hostname"})
+	delete(call.Arguments, "workspace_id")
+	_, err = x.RunRemoteTool(context.Background(), call)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no execution workspace with ssh connection settings")
+	require.Contains(t, err.Error(), "ask the user")
+}
+
 func TestExecutionRemoteSSHRequiresExplicitMandate(t *testing.T) {
 	store := newFakeExecutionRemoteStore()
 	sshExecutionFixture(store)
