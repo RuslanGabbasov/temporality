@@ -266,6 +266,27 @@ func (s *Store) ListExecutionTargets(ctx context.Context, ownerID string) ([]Exe
 	return out, rows.Err()
 }
 
+// ListAllExecutionTargets — весь реестр для общего списка сред (§9.3
+// web-desktop-parity): отбор по владельцу и оргструктуре видимости —
+// на вызывающей стороне (sharedExecutionTargets).
+func (s *Store) ListAllExecutionTargets(ctx context.Context) ([]ExecutionTarget, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+executionTargetColumns+` FROM execution_target ORDER BY registered_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ExecutionTarget{}
+	for rows.Next() {
+		item, err := scanExecutionTarget(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 // UpdateExecutionTarget правит отображаемые поля среды (имя, включение,
 // доверие). Состояние регистрации (revoked_at) правкой не меняется.
 func (s *Store) UpdateExecutionTarget(ctx context.Context, t ExecutionTarget) error {

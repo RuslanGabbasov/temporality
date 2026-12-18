@@ -197,25 +197,27 @@ func (s *Store) DeleteOrgUnit(ctx context.Context, id string) error {
 
 // Resource kinds that can be bound to an org unit.
 const (
-	OrgResourceAgent     = "agent"
-	OrgResourceSkill     = "skill"
-	OrgResourceMCPServer = "mcp-server"
-	OrgResourceProvider  = "provider"
-	OrgResourceTrigger   = "trigger"
-	OrgResourceTeam      = "team"
-	OrgResourceSecret    = "secret"
-	OrgResourceArtifact  = "artifact"
+	OrgResourceAgent           = "agent"
+	OrgResourceSkill           = "skill"
+	OrgResourceMCPServer       = "mcp-server"
+	OrgResourceProvider        = "provider"
+	OrgResourceTrigger         = "trigger"
+	OrgResourceTeam            = "team"
+	OrgResourceSecret          = "secret"
+	OrgResourceArtifact        = "artifact"
+	OrgResourceExecutionTarget = "execution_target"
 )
 
 var orgResourceTables = map[string]string{
-	OrgResourceAgent:     "workspace_agent",
-	OrgResourceSkill:     "workspace_skill",
-	OrgResourceMCPServer: "workspace_mcp_server",
-	OrgResourceProvider:  "workspace_provider",
-	OrgResourceTrigger:   "workspace_trigger",
-	OrgResourceTeam:      "workspace_team",
-	OrgResourceSecret:    "workspace_secret",
-	OrgResourceArtifact:  "workspace_artifact",
+	OrgResourceAgent:           "workspace_agent",
+	OrgResourceSkill:           "workspace_skill",
+	OrgResourceMCPServer:       "workspace_mcp_server",
+	OrgResourceProvider:        "workspace_provider",
+	OrgResourceTrigger:         "workspace_trigger",
+	OrgResourceTeam:            "workspace_team",
+	OrgResourceSecret:          "workspace_secret",
+	OrgResourceArtifact:        "workspace_artifact",
+	OrgResourceExecutionTarget: "execution_target",
 }
 
 // SetResourceOrgUnit binds a resource to an org unit; unitID empty clears the
@@ -223,7 +225,7 @@ var orgResourceTables = map[string]string{
 func (s *Store) SetResourceOrgUnit(ctx context.Context, kind, resourceID, unitID string) error {
 	table, ok := orgResourceTables[kind]
 	if !ok {
-		return fmt.Errorf("unknown resource kind %q (supported: agent, skill, mcp-server, provider, trigger, team, secret)", kind)
+		return fmt.Errorf("unknown resource kind %q (supported: agent, skill, mcp-server, provider, trigger, team, secret, artifact, execution_target)", kind)
 	}
 	if unitID != "" {
 		if _, err := s.GetOrgUnit(ctx, unitID); err != nil {

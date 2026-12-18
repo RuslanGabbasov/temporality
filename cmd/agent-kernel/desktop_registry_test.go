@@ -189,6 +189,23 @@ func (s *desktopTestStore) ListExecutionTargets(_ context.Context, ownerID strin
 	return out, nil
 }
 
+func (s *desktopTestStore) ListAllExecutionTargets(_ context.Context) ([]workspace.ExecutionTarget, error) {
+	state := desktopTestTargetsOf(s)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	out := []workspace.ExecutionTarget{}
+	for _, target := range state.targets {
+		out = append(out, *target)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].RegisteredAt.Equal(out[j].RegisteredAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].RegisteredAt.After(out[j].RegisteredAt) // registered_at DESC
+	})
+	return out, nil
+}
+
 func (s *desktopTestStore) UpdateExecutionTarget(_ context.Context, t workspace.ExecutionTarget) error {
 	if t.ID == "" {
 		return errors.New("id is required")
@@ -902,4 +919,67 @@ func TestDesktopNodeRevokeRevokesWorkstationTarget(t *testing.T) {
 	require.NotNil(t, target.RevokedAt)
 	require.False(t, target.Enabled)
 	require.Equal(t, desktopTargetStateRevoked, target.ConnectionState)
+}
+
+// Общий реестр сред (web-desktop-parity-v2 §9.3 «Следующий этап»):
+// scope=shared отдаёт общие ресурсы — серверы/VM/контейнеры, а персональные
+// машины (workstation) и встроенная среда в него не входят.
+func TestDesktopSharedRegistryScope(t *testing.T) {
+	store := newDesktopTestStore()
+	server := newDesktopRegistryTestServer(t, store)
+
+	// «Стенд 99» — vm с ssh-настройками, владелец bob.
+	status, body := desktopPost(t, server, "bobtoken", "/v1/desktop/execution-targets",
+		`{"name":"Стенд 99","type":"vm","adapter":"ssh","trust_level":"standard","settings":{"host":"10.0.0.9","port":22,"user":"deploy","credential_ref":"ssh-srv99","host_key_fingerprint":"SHA256:abc"}}`)
+	require.Equal(t, 201, status, body)
+	stand := desktopRegistryDecodeTarget(t, body)
+
+	// Личная машина alice — workstation, не общий ресурс.
+	require.NoError(t, store.CreateExecutionTarget(context.Background(), &workspace.ExecutionTarget{
+		ID: "ws-node-1", OwnerID: "alice", Name: "ноутбук", Type: workspace.TargetTypeWorkstation,
+		Adapter: "desktop-connector", NodeID: "node-1", Enabled: true,
+	}))
+
+	// Общий реестр: alice видит чужой стенд (без привязки = вся организация),
+	// но не личные машины и не встроенную среду.
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets?scope=shared")
+	require.Equal(t, 200, status, body)
+	rows := desktopRegistryDecodeTargets(t, body)
+	require.Len(t, rows, 1, rows)
+	require.Equal(t, stand.ID, rows[0].ID)
+	require.Equal(t, "bob", rows[0].OwnerID)
+
+	// Обычный список (реестр пользователя) — только своё.
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets")
+	require.Equal(t, 200, status, body)
+	for _, row := range desktopRegistryDecodeTargets(t, body) {
+		require.NotEqual(t, stand.ID, row.ID, "чужая среда не попадает в личный реестр")
+	}
+}
+
+// sharedExecutionTargets — чистый отбор: свои видны всегда (даже привязанные
+// к чужой оргединице), чужие — по оргструктуре, workstation/native исключены.
+func TestSharedExecutionTargetsFilter(t *testing.T) {
+	items := []workspace.ExecutionTarget{
+		{ID: "own", OwnerID: "alice", Type: workspace.TargetTypeVM},
+		{ID: "global", OwnerID: "bob", Type: workspace.TargetTypeServer},
+		{ID: "bound-visible", OwnerID: "bob", Type: workspace.TargetTypeServer, OrgUnitID: "unit-ops"},
+		{ID: "bound-hidden", OwnerID: "bob", Type: workspace.TargetTypeServer, OrgUnitID: "unit-hr"},
+		{ID: "own-bound-foreign", OwnerID: "alice", Type: workspace.TargetTypeVM, OrgUnitID: "unit-hr"},
+		{ID: "laptop", OwnerID: "alice", Type: workspace.TargetTypeWorkstation},
+		{ID: "builtin", OwnerID: "alice", Type: workspace.TargetTypeNative},
+		{ID: "box", OwnerID: "bob", Type: workspace.TargetTypeContainer},
+	}
+	owners := map[string]bool{"alice": true}
+
+	got := sharedExecutionTargets(items, owners, []string{"unit-ops"})
+	ids := make([]string, 0, len(got))
+	for _, item := range got {
+		ids = append(ids, item.ID)
+	}
+	require.Equal(t, []string{"own", "global", "bound-visible", "own-bound-foreign", "box"}, ids)
+
+	// nil — без фильтра (админ/статический токен): всё общее, без личного.
+	got = sharedExecutionTargets(items, owners, nil)
+	require.Len(t, got, 6)
 }

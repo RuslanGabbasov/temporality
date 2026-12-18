@@ -56,6 +56,7 @@ type desktopTargetStore interface {
 	ReinstateExecutionTarget(ctx context.Context, id string) error
 	GetExecutionTarget(ctx context.Context, id string) (workspace.ExecutionTarget, error)
 	ListExecutionTargets(ctx context.Context, ownerID string) ([]workspace.ExecutionTarget, error)
+	ListAllExecutionTargets(ctx context.Context) ([]workspace.ExecutionTarget, error)
 	UpdateExecutionTarget(ctx context.Context, t workspace.ExecutionTarget) error
 	RevokeExecutionTarget(ctx context.Context, id string) error
 	DeleteExecutionTarget(ctx context.Context, id string) error
@@ -121,6 +122,26 @@ func desktopExecutionWorkspacesFrom(items []workspace.ExecutionWorkspace) []desk
 	out := make([]desktopExecutionWorkspace, 0, len(items))
 	for _, item := range items {
 		out = append(out, desktopExecutionWorkspaceFrom(item))
+	}
+	return out
+}
+
+// sharedExecutionTargets — отбор общего реестра сред (web-desktop-parity-v2
+// §9.3 «Следующий этап»): общие ресурсы — серверы/VM/контейнеры; персональные
+// машины (workstation) и встроенная среда — нет. Свои видны всегда, чужие —
+// по оргструктуре видимости: привязка к единице ограничивает видимость ею
+// (пустая единица = вся организация — как у прочих ресурсов OrgVisible).
+// owners — владелец во всех допустимых формах записи (id ↔ login).
+func sharedExecutionTargets(items []workspace.ExecutionTarget, owners map[string]bool, visible []string) []workspace.ExecutionTarget {
+	out := make([]workspace.ExecutionTarget, 0, len(items))
+	for _, item := range items {
+		if item.Type == workspace.TargetTypeWorkstation || item.Type == workspace.TargetTypeNative {
+			continue
+		}
+		if !owners[item.OwnerID] && !workspace.OrgVisible(item.OrgUnitID, visible) {
+			continue
+		}
+		out = append(out, item)
 	}
 	return out
 }
@@ -435,26 +456,43 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
 			return
 		}
-		if err := EnsureDefaultExecutionTargets(req.Context(), store, userID); err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
 		// Владелец в двух формах записи (id ↔ login): машина, зарегистрированная
 		// под статическим subject, видна и пользователю с тем же login.
-		seen := map[string]bool{}
+		aliases := executionOwnerAliases(req.Context(), ownerResolverOf(d.store), userID)
+		owners := map[string]bool{}
+		for _, owner := range aliases {
+			owners[owner] = true
+		}
 		targets := []workspace.ExecutionTarget{}
-		for _, owner := range executionOwnerAliases(req.Context(), ownerResolverOf(d.store), userID) {
-			items, err := store.ListExecutionTargets(req.Context(), owner)
+		if strings.TrimSpace(req.URL.Query().Get("scope")) == "shared" {
+			// Общий реестр сред (web-desktop-parity-v2 §9.3 «Следующий этап»):
+			// общие ресурсы — серверы/VM/контейнеры; персональные машины и
+			// встроенная среда сюда не входят. Ленивый сид реестра не выполняется.
+			items, err := store.ListAllExecutionTargets(req.Context())
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, err)
 				return
 			}
-			for _, item := range items {
-				if seen[item.ID] {
-					continue
+			targets = sharedExecutionTargets(items, owners, candidateVisibleUnits(req))
+		} else {
+			if err := EnsureDefaultExecutionTargets(req.Context(), store, userID); err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			seen := map[string]bool{}
+			for _, owner := range aliases {
+				items, err := store.ListExecutionTargets(req.Context(), owner)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, err)
+					return
 				}
-				seen[item.ID] = true
-				targets = append(targets, item)
+				for _, item := range items {
+					if seen[item.ID] {
+						continue
+					}
+					seen[item.ID] = true
+					targets = append(targets, item)
+				}
 			}
 		}
 		rows := make([]desktopExecutionTarget, 0, len(targets))
