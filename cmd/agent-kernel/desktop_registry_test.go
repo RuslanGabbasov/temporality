@@ -333,6 +333,21 @@ func (s *desktopTestStore) DeleteExecutionWorkspace(_ context.Context, id string
 	return nil
 }
 
+func (s *desktopTestStore) UpdateExecutionWorkspace(_ context.Context, w workspace.ExecutionWorkspace) error {
+	state := desktopTestTargetsOf(s)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	existing, ok := state.workspaces[w.ID]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	updated := w
+	updated.CreatedAt = existing.CreatedAt
+	updated.UpdatedAt = time.Now().UTC()
+	state.workspaces[w.ID] = &updated
+	return nil
+}
+
 // desktopRegistryAuditActions — действия аудита, записанные фейком.
 func desktopRegistryAuditActions(store *desktopTestStore) []string {
 	store.mu.Lock()
@@ -732,6 +747,56 @@ func TestDesktopExecutionTargetSSHSettingsCreateBaseWorkspace(t *testing.T) {
 		`{"name":"Без настроек","type":"server","adapter":"ssh"}`)
 	require.Equal(t, 201, status, body)
 	require.Equal(t, 0, desktopRegistryDecodeTarget(t, body).WorkspacesCount)
+}
+
+// PATCH рабочей области (§2.2): правка имени/пути и настроек подключения
+// («конфигурация доступа»); настройки без ключа settings не трогаются.
+func TestDesktopWorkspaceUpdate(t *testing.T) {
+	store := newDesktopTestStore()
+	server := newDesktopRegistryTestServer(t, store)
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets",
+		`{"name":"srv99","type":"server","adapter":"ssh","settings":{"host":"10.0.0.9","port":22,"user":"deploy","credential_ref":"ssh-srv99","host_key_fingerprint":"SHA256:abc"}}`)
+	require.Equal(t, 201, status, body)
+	target := desktopRegistryDecodeTarget(t, body)
+
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/workspaces")
+	require.Equal(t, 200, status, body)
+	var list struct {
+		Workspaces []desktopExecutionWorkspace `json:"workspaces"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	require.Len(t, list.Workspaces, 1)
+	wsID := list.Workspaces[0].ID
+
+	// Правка имени и пути; настройки без ключа settings сохраняются.
+	status, body = desktopPatch(t, server, "alicetoken", "/v1/desktop/execution-workspaces/"+wsID,
+		`{"name":"Логи","root_path":"/srv/logs"}`)
+	require.Equal(t, 200, status, body)
+	work := desktopRegistryDecodeWorkspace(t, body)
+	require.Equal(t, "Логи", work.Name)
+	require.Equal(t, "/srv/logs", work.RootPath)
+	require.NotNil(t, work.Connection, "настройки без ключа settings не трогаются")
+	require.Equal(t, "10.0.0.9", work.Connection.Host)
+
+	// Правка настроек подключения.
+	status, body = desktopPatch(t, server, "alicetoken", "/v1/desktop/execution-workspaces/"+wsID,
+		`{"settings":{"host":"10.0.0.10","user":"root","credential_ref":"ssh-root","host_key_fingerprint":"SHA256:def"}}`)
+	require.Equal(t, 200, status, body)
+	work = desktopRegistryDecodeWorkspace(t, body)
+	require.Equal(t, "10.0.0.10", work.Connection.Host)
+	require.Equal(t, "ssh-root", work.Connection.CredentialRef)
+
+	// Секрет в настройках отклоняется (§9).
+	status, body = desktopPatch(t, server, "alicetoken", "/v1/desktop/execution-workspaces/"+wsID,
+		`{"settings":{"host":"10.0.0.10","credential_ref":"ssh-root","host_key_fingerprint":"SHA256:def","password":"hunter2"}}`)
+	require.Equal(t, 422, status, body)
+	require.Contains(t, body, "secret_in_settings")
+
+	// Чужая область закрыта.
+	status, body = desktopPatch(t, server, "bobtoken", "/v1/desktop/execution-workspaces/"+wsID,
+		`{"name":"hack"}`)
+	require.Equal(t, 404, status, body)
 }
 
 // Контракт регистрации отвергает невалидные формы до записи: неизвестный

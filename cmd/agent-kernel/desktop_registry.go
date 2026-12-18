@@ -65,6 +65,7 @@ type desktopTargetStore interface {
 	CreateExecutionWorkspace(ctx context.Context, w *workspace.ExecutionWorkspace) error
 	GetExecutionWorkspace(ctx context.Context, id string) (workspace.ExecutionWorkspace, error)
 	ListExecutionWorkspaces(ctx context.Context, targetID string) ([]workspace.ExecutionWorkspace, error)
+	UpdateExecutionWorkspace(ctx context.Context, w workspace.ExecutionWorkspace) error
 	DeleteExecutionWorkspace(ctx context.Context, id string) error
 }
 
@@ -1260,5 +1261,87 @@ func (d *desktopAPI) registerDesktopRegistryRoutes(mux *http.ServeMux, gate *con
 			d.log.Warn("desktop: workspace audit failed", "workspace", work.ID, "err", err)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"workspace": desktopExecutionWorkspaceFrom(work)})
+	})
+
+	// PATCH /v1/desktop/execution-workspaces/{id} — правка рабочей области
+	// (§2.2): имя/вид/корневой путь и настройки подключения («конфигурация
+	// доступа»). Настройки без ключа settings не трогаются; секретов в них
+	// нет (§9) — только ссылки credential_ref и пиннинг ключа.
+	mux.HandleFunc("PATCH /v1/desktop/execution-workspaces/{id}", func(w http.ResponseWriter, req *http.Request) {
+		if !gate.Allow(w, req, controlplane.RoleWriter) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		store, ok := d.targetStore()
+		if !ok {
+			writeError(w, http.StatusInternalServerError, errors.New("execution target registry unavailable"))
+			return
+		}
+		work, err := store.GetExecutionWorkspace(req.Context(), req.PathValue("id"))
+		if errors.Is(err, workspace.ErrNotFound) {
+			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown execution workspace"})
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if work.OwnerID != "" && !executionOwnerMatches(req.Context(), ownerResolverOf(d.store), userID, work.OwnerID) {
+			writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown execution workspace"})
+			return
+		}
+		var body struct {
+			Name     string `json:"name"`
+			Kind     string `json:"kind"`
+			RootPath string `json:"root_path"`
+			// Settings — новые настройки подключения; без ключа — не меняются.
+			Settings *map[string]any `json:"settings"`
+		}
+		if !decodeDesktopBody(w, req, &body) {
+			return
+		}
+		updated := work
+		if name := strings.TrimSpace(body.Name); name != "" {
+			updated.Name = name
+		}
+		if kind := strings.TrimSpace(body.Kind); kind != "" {
+			updated.Kind = kind
+		}
+		updated.RootPath = strings.TrimSpace(body.RootPath)
+		if body.Settings != nil {
+			if key := secretSettingsKey(*body.Settings); key != "" {
+				writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{
+					Code:    "secret_in_settings",
+					Message: "secret values belong to the Credential Broker, not to workspace settings (§9): " + key,
+				})
+				return
+			}
+			adapter := ""
+			if target, tErr := store.GetExecutionTarget(req.Context(), work.TargetID); tErr == nil {
+				adapter = target.Adapter
+			}
+			if code, vErr := validateExecutionWorkspaceSettings(adapter, *body.Settings); vErr != nil {
+				writeError(w, http.StatusUnprocessableEntity, &desktopAPIError{Code: code, Message: vErr.Error()})
+				return
+			}
+			updated.Settings = *body.Settings
+		}
+		if err := store.UpdateExecutionWorkspace(req.Context(), updated); err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusNotFound, &desktopAPIError{Code: "not_found", Message: "unknown execution workspace"})
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_workspace.updated",
+			"execution_workspace", work.ID, map[string]any{"target_id": work.TargetID, "name": updated.Name}); err != nil {
+			d.log.Warn("desktop: workspace audit failed", "workspace", work.ID, "err", err)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"workspace": desktopExecutionWorkspaceFrom(updated)})
 	})
 }

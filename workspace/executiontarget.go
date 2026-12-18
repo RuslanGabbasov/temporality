@@ -448,6 +448,40 @@ func (s *Store) GetExecutionWorkspace(ctx context.Context, id string) (Execution
 	return scanExecutionWorkspace(row)
 }
 
+// UpdateExecutionWorkspace правит имя, вид, корневой путь и настройки
+// подключения рабочей области (§2.2). Секреты в настройках не хранятся (§9):
+// их отклоняет вызывающая сторона до записи (secretSettingsKey).
+func (s *Store) UpdateExecutionWorkspace(ctx context.Context, w ExecutionWorkspace) error {
+	if w.ID == "" || w.Name == "" || w.Kind == "" {
+		return errors.New("id, name and kind are required")
+	}
+	switch w.Kind {
+	case WorkspaceKindRepository, WorkspaceKindDirectory, WorkspaceKindProject, WorkspaceKindNative:
+	default:
+		return fmt.Errorf("unknown execution workspace kind: %s", w.Kind)
+	}
+	settings := w.Settings
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE execution_workspace SET
+		   name = $2, kind = $3, root_path = $4, project_id = $5, settings = $6, updated_at = now()
+		 WHERE id = $1`,
+		w.ID, w.Name, w.Kind, w.RootPath, w.ProjectID, encoded)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // ListExecutionWorkspaces — рабочие области среды.
 func (s *Store) ListExecutionWorkspaces(ctx context.Context, targetID string) ([]ExecutionWorkspace, error) {
 	rows, err := s.pool.Query(ctx,
