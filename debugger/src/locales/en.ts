@@ -1210,6 +1210,7 @@ export const en: Record<string, string> = {
     'runs.cancel_question': 'Cancel question',
     'runs.hitl_stale': 'The decision was not applied: the request is stale ({{detail}}) — state refreshed from the server',
     'runs.approve': 'Approve',
+    'runs.mandate_approve': 'Approve',
     'runs.reject': 'Reject',
     'runs.disputes.title': 'Disputes between agents',
     'runs.disputes.count_chain': '{{count}} in this chain',

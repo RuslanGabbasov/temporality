@@ -1211,6 +1211,7 @@ export const ru: Record<string, string> = {
     'runs.hitl_stale': 'Решение не применено: запрос устарел ({{detail}}) — состояние обновлено с сервера',
     'runs.approve': 'Подтвердить',
     'runs.reject': 'Отклонить',
+    'runs.mandate_approve': 'Утвердить',
     'runs.disputes.title': 'Споры между агентами',
     'runs.disputes.count_chain': '{{count}} в этой цепочке',
     'runs.disputes.open_run': 'Открыть прогон, где всплыл спор —',

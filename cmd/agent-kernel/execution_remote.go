@@ -1839,8 +1839,7 @@ func (x *executionRemote) mandateRequest(ctx context.Context, call agent.RemoteT
 		b.WriteString("suggested_constraints: подставлены по прежним решениям пользователя (§6.5) — только подсказка, не разрешение\n")
 	}
 	b.WriteString("решения пользователя (§7.2): approve | narrow (изменить ограничения) | reject\n")
-	fmt.Fprintf(&b, "Проверить решение: execution.mandate.request {\"action\":\"status\", \"target_handle\":%q}", mandate.ID)
-	return b.String(), nil
+	return strings.TrimRight(b.String(), "\n"), nil
 }
 
 func (x *executionRemote) mandateRequestStatus(ctx context.Context, call agent.RemoteToolCall, form agent.ExecutionCall) (string, error) {

@@ -208,6 +208,10 @@ export interface ChatQuestion {
   context?: string
   options: string[]
   recipient?: string
+  /** Вид вопроса из события human.requested (kind): mandate_request — карточка
+   *  запроса полномочий (§7) с решениями утвердить/отклонить, а не свободным
+   *  ответом. */
+  kind?: string
   /** Optional form definition (docs/interactive-HITL.md §7): when present
    *  the card renders a form instead of the free-text answer. */
   schema?: FormSchema
@@ -574,7 +578,7 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, r
   // HITL approvals are operator-gated server-side; a lower role sees the
   // question read-only instead of pressing buttons that 403.
   locked?: boolean
-  onAnswer: (response: string, approved: boolean, values?: Record<string, unknown>) => void
+  onAnswer: (response: string, approved: boolean, values?: Record<string, unknown>, reason?: string) => void
   project: string
   onFile: (path: string) => void
   // Ран уже завершён (отменён/упал/кончился лимит): ждать ответа некому —
@@ -593,6 +597,9 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, r
   const effective = question.state === 'pending' && runFinished
     ? { ...question, state: 'cancelled' as const }
     : question
+  // Запрос полномочий (§7): карточка решений утвердить/отклонить — не
+  // свободный ответ (как и в Agent Runs/десктопе).
+  const isMandate = question.kind === 'mandate_request'
   if (effective.state !== 'pending') {
     // H-10 «история принятых решений»: решение/субъект/время — в строке
     // исхода решённого вопроса (данные — из серверного human_request или
@@ -617,12 +624,37 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, r
   return (
     <CoreChatQuestionCard
       question={question}
-      title={<>❓ {t('runs.human_question') ?? 'Agent asks'}</>}
+      title={isMandate ? <>🔑 {t('runs.mandate_request') ?? 'Mandate request'}</> : <>❓ {t('runs.human_question') ?? 'Agent asks'}</>}
       stateLabel={stateLabel}
       renderText={renderText}
       actions={
         <>
-          {question.schema && Object.keys(question.schema.properties ?? {}).length > 0 ? (
+          {isMandate ? (
+            <>
+              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.5rem' }}>
+                <input
+                  value={answer}
+                  disabled={busy || locked}
+                  onChange={(e) => setAnswer(e.target.value)}
+                  placeholder={t('runs.decision_note') ?? 'Decision note'}
+                  aria-label={t('runs.decision_note') ?? 'Decision note'}
+                  style={{ flex: 1, minWidth: 0, background: 'var(--tm-raised)', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-text)', fontSize: '0.8rem', padding: '0.3rem 0.5rem' }}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.5rem' }}>
+                <button
+                  disabled={busy || locked}
+                  onClick={() => onAnswer('', true, undefined, answer.trim())}
+                  style={{ background: 'var(--tm-teal)', border: 'none', borderRadius: '4px', color: '#fff', cursor: 'pointer', fontSize: '0.75rem', padding: '0.35rem 0.8rem' }}
+                >{t('runs.mandate_approve') ?? 'Approve'}</button>
+                <button
+                  disabled={busy || locked}
+                  onClick={() => onAnswer('', false, undefined, answer.trim())}
+                  style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-danger, #c00)', cursor: 'pointer', fontSize: '0.75rem', padding: '0.35rem 0.8rem' }}
+                >{t('runs.reject') ?? 'Reject'}</button>
+              </div>
+            </>
+          ) : question.schema && Object.keys(question.schema.properties ?? {}).length > 0 ? (
             <HumanForm
               schema={question.schema}
               disabled={busy || locked}
@@ -670,13 +702,15 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, r
               </div>
             </>
           )}
-          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.4rem' }}>
-            <button
-              disabled={busy || locked}
-              onClick={() => onAnswer('', false)}
-              style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-muted)', cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}
-            >{t('runs.cancel_question') ?? 'Cancel question'}</button>
-          </div>
+          {!isMandate && (
+            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.4rem' }}>
+              <button
+                disabled={busy || locked}
+                onClick={() => onAnswer('', false)}
+                style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-muted)', cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}
+              >{t('runs.cancel_question') ?? 'Cancel question'}</button>
+            </div>
+          )}
         </>
       }
       error={question.error ? (
@@ -2101,6 +2135,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             context: d.context ? String(d.context) : undefined,
             options: Array.isArray(d.options) ? d.options.map((o: unknown) => String(o)) : [],
             recipient: d.recipient ? String(d.recipient) : undefined,
+            kind: d.kind ? String(d.kind) : undefined,
             schema: (d.schema && typeof d.schema === 'object' && !Array.isArray(d.schema)) ? (d.schema as FormSchema) : undefined,
             state: 'pending',
           },
@@ -2457,14 +2492,17 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
   // §5.4 «Сервер как источник истины»: подтверждение не показывается успешным
   // до серверного ответа; устаревший запрос (H-07/H-09: уже отвечён/отменён/
   // завершившийся Run) объясняется и состояние карточки сверяется с сервером.
-  const answerQuestion = async (convId: string, runId: string, q: ChatQuestion, response: string, approved: boolean, values?: Record<string, unknown>) => {
+  const answerQuestion = async (convId: string, runId: string, q: ChatQuestion, response: string, approved: boolean, values?: Record<string, unknown>, reason?: string) => {
     updateMsg(convId, runId, { question: { ...q, busy: true, error: undefined } })
     let failure: ClientErrorModel | null = null
     try {
       const resp = await fetch(`${KERNEL_API}/v1/agent/runs/${encodeURIComponent(runId)}/approval?project=${encodeURIComponent(project)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ operation_id: q.operationId, arguments_hash: q.argumentsHash, approved, actor_id: humanActorID, response, values }),
+        // Комментарий к решению уходит reason'ом (а не response): для карточек
+        // полномочий response остаётся пустым — сервер сам пишет туда
+        // итоговый документ решения (grant/revoke), его ждёт модель.
+        body: JSON.stringify({ operation_id: q.operationId, arguments_hash: q.argumentsHash, approved, actor_id: humanActorID, response, values, ...(reason ? { reason } : {}) }),
       })
       if (!resp.ok) failure = parseErrorResponse(resp.status, await resp.text())
     } catch (f) {
@@ -2480,7 +2518,9 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     }
     // Успех — только после серверного ответа (§5.4); окончательное состояние
     // подтвердит событие журнала human.answered (с субъектом и временем).
-    updateMsg(convId, runId, { question: { ...q, state: approved ? 'answered' : 'cancelled', response: response || undefined, busy: false } })
+    // Отказ по карточке полномочий — решение (answered), а не отмена вопроса.
+    const decided = approved || q.kind === 'mandate_request'
+    updateMsg(convId, runId, { question: { ...q, state: decided ? 'answered' : 'cancelled', response: response || undefined, busy: false } })
   }
 
   // Устаревший HITL-запрос (§4.4 H-07/H-09): сервер отвечает typed-кодом
@@ -3231,7 +3271,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                           runFinished={!!msg.status && msg.status !== 'running'}
                           project={project}
                           onFile={(path) => { void onFileLink(path) }}
-                          onAnswer={(response, approved, values) => { void answerQuestion(activeConv.id, msg.runId!, msg.question!, response, approved, values) }}
+                          onAnswer={(response, approved, values, reason) => { void answerQuestion(activeConv.id, msg.runId!, msg.question!, response, approved, values, reason) }}
                         />
                       </div>
                     )}
