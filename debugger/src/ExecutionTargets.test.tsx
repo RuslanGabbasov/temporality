@@ -72,7 +72,10 @@ function respond(data: unknown): Response {
 }
 
 function fill(id: string, value: string) {
-  const input = container.querySelector<HTMLInputElement>(id)!
+  const input = container.querySelector(id)
+  if (!(input instanceof HTMLInputElement)) {
+    throw new Error(`fill(${id}): элемент не найден, найдено: ${input?.outerHTML?.slice(0, 120) ?? 'null'}`)
+  }
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
   setter.call(input, value)
   input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -342,7 +345,7 @@ describe('ExecutionTargets', () => {
     expect(container.querySelector('#target-edit-name')).toBeNull()
   })
 
-  it('настраивает подключение ssh-среды из карточки: добавление рабочей области (§2.2)', async () => {
+  it('настраивает подключение ssh-среды из карточки: добавление конфигурации (§2.2)', async () => {
     stubFetch({
       shared: [{ ...stand, workspaces_count: 0 }],
       mine: [],
@@ -362,6 +365,12 @@ describe('ExecutionTargets', () => {
     await act(async () => {
       name.click()
     })
+    // Форма открывается по кнопке — без постоянной «мешанины».
+    expect(container.querySelector('#target-ws-name')).toBeNull()
+    const openForm = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Добавить конфигурацию')!
+    await act(async () => {
+      openForm.click()
+    })
     // Карточка честно объясняет тупик агента и даёт форму настройки.
     expect(container.textContent).toContain('агенты не смогут выполнять команды')
     await act(async () => {
@@ -372,7 +381,7 @@ describe('ExecutionTargets', () => {
       selectOption('#target-ws-credential', 'ssh-srv99')
       fill('#target-ws-fingerprint', 'SHA256:abc')
     })
-    const add = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Добавить рабочую область')!
+    const add = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Добавить конфигурацию')!
     await act(async () => {
       add.click()
     })
@@ -389,7 +398,7 @@ describe('ExecutionTargets', () => {
     expect(JSON.stringify(settings)).not.toContain('password')
   })
 
-  it('форма рабочей области кратка: подключение наследуется от базовой (§2.2)', async () => {
+  it('форма конфигурации кратка: подключение наследуется от базовой (§2.2)', async () => {
     stubFetch({
       shared: [stand],
       mine: [],
@@ -413,18 +422,23 @@ describe('ExecutionTargets', () => {
     await act(async () => {
       name.click()
     })
-    // Подключение уже настроено: длинных ssh-полей нет — только подсказка.
+    // Форма открывается по кнопке; при настроенном подключении — без
+    // длинных ssh-полей, только подсказка о наследовании.
+    const openForm = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Добавить конфигурацию')!
+    await act(async () => {
+      openForm.click()
+    })
     expect(container.querySelector('#target-ws-host')).toBeNull()
     expect(container.textContent).toContain('Подключение наследуется')
     await act(async () => {
       fill('#target-ws-name', 'Логи')
       fill('#target-ws-root', '/srv/logs')
     })
-    const add = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Добавить рабочую область')!
+    const add = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Добавить конфигурацию')!
     await act(async () => {
       add.click()
     })
-    // Область создаётся без настроек — подключение наследуется (§2.2).
+    // Конфигурация создаётся без настроек — подключение наследуется (§2.2).
     expect(wsPostBodies).toHaveLength(1)
     expect(wsPostBodies[0].name).toBe('Логи')
     expect(wsPostBodies[0].root_path).toBe('/srv/logs')

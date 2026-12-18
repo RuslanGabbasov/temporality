@@ -37,6 +37,7 @@ import { authHeaders } from './api'
 import { whoami, type Whoami } from './kernelApi'
 import { workspaceApi, type Secret } from './workspaceApi'
 import { useOrgUnits, OrgUnitSelect, OrgBadge } from './orgUnits'
+import { useConfirm } from './ConfirmDialog'
 import AppModal from './Modal'
 
 const KERNEL_API = '/kernel-api'
@@ -407,7 +408,13 @@ export default function ExecutionTargets() {
   const hasConfiguredConnection = detailWorkspaces.some((ws) => ws.connection?.host)
   const [editName, setEditName] = useState('')
   const [editTrust, setEditTrust] = useState('standard')
-  const [wsDraft, setWsDraft] = useState<WorkspaceDraft>(emptyWorkspaceDraft())
+  // Форма конфигурации доступа: закрыта, добавление или редактирование —
+  // постоянной формы нет («мешанина»), всё по кнопкам.
+  const [wsForm, setWsForm] = useState<{ mode: 'closed' | 'add' | 'edit'; workspaceID: string; draft: WorkspaceDraft }>({
+    mode: 'closed',
+    workspaceID: '',
+    draft: emptyWorkspaceDraft(),
+  })
 
   const canWrite = ['writer', 'operator', 'admin'].includes(me?.role ?? '')
 
@@ -539,44 +546,95 @@ export default function ExecutionTargets() {
     }
   }, [detail, editName, editTrust, load])
 
-  // Добавление рабочей области (§2.2): для ssh-среды настройки подключения
-  // живут на области — без них exec невозможен, поэтому форма живёт в карточке
-  // (инцидент «Стенд 99»: цель без области оставалась мёртвой без единого
-  // видимого способа её настроить из веба).
-  const submitWorkspace = useCallback(async () => {
-    if (detail === undefined) return
-    const name = wsDraft.name.trim()
+  // Конфигурация доступа (§2.2): строка несёт путь и подключение; своё
+  // подключение или унаследованное от настроенной области среды.
+  const connectionOf = (workspace: ExecutionWorkspace) =>
+    workspace.connection ?? detailWorkspaces.find((item) => item.connection?.host)?.connection
+
+  const { confirmDialog, dialog: confirmNode } = useConfirm()
+
+  const openAddWorkspace = () => {
+    setWsForm({ mode: 'add', workspaceID: '', draft: emptyWorkspaceDraft() })
+  }
+
+  const openEditWorkspace = (workspace: ExecutionWorkspace) => {
+    const connection = connectionOf(workspace)
+    setWsForm({
+      mode: 'edit',
+      workspaceID: workspace.id,
+      draft: {
+        name: workspace.name,
+        kind: workspace.kind,
+        root_path: workspace.root_path,
+        ssh: {
+          host: connection?.host ?? '',
+          port: connection?.port ? String(connection.port) : '22',
+          user: connection?.user ?? '',
+          credential_ref: connection?.credential_ref ?? '',
+          host_key_fingerprint: connection?.host_key_fingerprint ?? '',
+        },
+      },
+    })
+  }
+
+  // Сохранение конфигурации доступа: добавление (POST областей) или
+  // редактирование (PATCH области, §2.2). Настройки без ключа settings не
+  // трогаются — подключение продолжает наследоваться.
+  const submitWsForm = useCallback(async () => {
+    if (detail === undefined || wsForm.mode === 'closed') return
+    const name = wsForm.draft.name.trim()
     if (name === '') return
+    const editing = wsForm.mode === 'edit'
     const settings: Record<string, unknown> = {}
-    if (detail.adapter === 'ssh' && !hasConfiguredConnection) {
-      const ssh = wsDraft.ssh
+    if (detail.adapter === 'ssh' && (editing || !hasConfiguredConnection)) {
+      const ssh = wsForm.draft.ssh
       const host = ssh.host.trim()
       const credentialRef = ssh.credential_ref.trim()
       const fingerprint = ssh.host_key_fingerprint.trim()
-      if (host === '' || credentialRef === '' || fingerprint === '') {
+      const touched = host !== '' || credentialRef !== '' || fingerprint !== ''
+      if (!editing && !touched) {
+        // Первая конфигурация обязана нести подключение (§2.2): без него
+        // среда остаётся неисполнимой.
         setError(t('exec_targets.form.ssh_required') ?? 'SSH connection requires host, credential_ref and host_key_fingerprint.')
         return
       }
-      settings.host = host
-      settings.credential_ref = credentialRef
-      settings.host_key_fingerprint = fingerprint
-      if (ssh.user.trim() !== '') settings.user = ssh.user.trim()
-      if (ssh.port.trim() !== '') settings.port = Number(ssh.port.trim())
+      if (touched && (host === '' || credentialRef === '' || fingerprint === '')) {
+        setError(t('exec_targets.form.ssh_required') ?? 'SSH connection requires host, credential_ref and host_key_fingerprint.')
+        return
+      }
+      if (touched) {
+        settings.host = host
+        settings.credential_ref = credentialRef
+        settings.host_key_fingerprint = fingerprint
+        if (ssh.user.trim() !== '') settings.user = ssh.user.trim()
+        if (ssh.port.trim() !== '') settings.port = Number(ssh.port.trim())
+      }
     }
     setBusy(true)
     try {
-      const response = await fetch(`${KERNEL_API}/v1/desktop/execution-targets/${encodeURIComponent(detail.id)}/workspaces`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          name,
-          kind: wsDraft.kind,
-          root_path: wsDraft.root_path.trim(),
-          ...(Object.keys(settings).length > 0 ? { settings } : {}),
-        }),
-      })
+      const response = editing
+        ? await fetch(`${KERNEL_API}/v1/desktop/execution-workspaces/${encodeURIComponent(wsForm.workspaceID)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({
+              name,
+              kind: wsForm.draft.kind,
+              root_path: wsForm.draft.root_path.trim(),
+              ...(Object.keys(settings).length > 0 ? { settings } : {}),
+            }),
+          })
+        : await fetch(`${KERNEL_API}/v1/desktop/execution-targets/${encodeURIComponent(detail.id)}/workspaces`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({
+              name,
+              kind: wsForm.draft.kind,
+              root_path: wsForm.draft.root_path.trim(),
+              ...(Object.keys(settings).length > 0 ? { settings } : {}),
+            }),
+          })
       if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
-      setWsDraft(emptyWorkspaceDraft())
+      setWsForm({ mode: 'closed', workspaceID: '', draft: emptyWorkspaceDraft() })
       await load()
       await openDetail(detail)
     } catch (failure) {
@@ -584,7 +642,33 @@ export default function ExecutionTargets() {
     } finally {
       setBusy(false)
     }
-  }, [detail, wsDraft, load, openDetail, t])
+  }, [detail, wsForm, hasConfiguredConnection, load, openDetail, t])
+
+  // Удаление конфигурации доступа — с подтверждением (мандаты с её ссылкой
+  // остаются: их проверка по несуществующей области даёт отказ, §8.2).
+  const deleteWs = useCallback(async (workspace: ExecutionWorkspace) => {
+    const confirmed = await confirmDialog({
+      title: t('exec_targets.ws_delete_confirm', { name: workspace.name }) ?? `Delete "${workspace.name}"?`,
+      body: t('action.delete_warning') ?? 'This cannot be undone.',
+      danger: true,
+      confirmLabel: t('action.delete') ?? 'Delete',
+    })
+    if (!confirmed) return
+    setBusy(true)
+    try {
+      const response = await fetch(`${KERNEL_API}/v1/desktop/execution-workspaces/${encodeURIComponent(workspace.id)}`, {
+        method: 'DELETE',
+        headers: { ...authHeaders() },
+      })
+      if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
+      await load()
+      if (detail !== undefined) await openDetail(detail)
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setBusy(false)
+    }
+  }, [confirmDialog, detail, load, openDetail, t])
 
   const submitCreate = async () => {
     const name = draft.name.trim()
@@ -835,12 +919,13 @@ export default function ExecutionTargets() {
         })}
       </div>
 
-      {/* Карточка среды (§3.4): сессии (§15.3), рабочие области и правка
-          имени/доверия (§3.5). Сессии — только видимые вызывающему (владелец/
-          админ, §16.2). */}
+      {/* Редактирование среды (§3.4): сверху основные параметры, посередине —
+          конфигурация доступа (пути задач и подключение, §2.2) с правкой и
+          добавлением по кнопкам, внизу — сессии (§15.3, только видимые
+          вызывающему, §16.2). */}
       {detail !== undefined && (
         <AppModal onClose={() => setDetail(undefined)} panelStyle={{ width: '720px' }}>
-          <Heading>{detail.name}</Heading>
+          <Heading>{t('exec_targets.edit_target') ?? 'Edit environment'}</Heading>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
             <Tag type={TYPE_TONE[detail.type] ?? 'gray'} size="sm">{detail.type}</Tag>
             <Tag type="gray" size="sm">{detail.adapter}</Tag>
@@ -849,13 +934,169 @@ export default function ExecutionTargets() {
             </Tag>
             <OrgBadge orgUnitID={detail.org_unit_id} org={org} />
           </div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', marginTop: '0.5rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+
+          {/* Основные параметры (§3.5): имя и доверие — сверху. */}
+          <Heading style={{ fontSize: '0.95rem', marginTop: '1rem' }}>{t('exec_targets.section_main') ?? 'Main attributes'}</Heading>
+          {isOwn(detail) ? (
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+              <div style={{ flex: '2 1 200px', minWidth: 0 }}>
+                <TextInput
+                  id="target-edit-name"
+                  labelText={t('exec_targets.form.name') ?? 'Name'}
+                  value={editName}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditName(e.target.value)}
+                />
+              </div>
+              <div style={{ flex: '1 1 140px', minWidth: 0 }}>
+                <Select
+                  id="target-edit-trust"
+                  labelText={t('exec_targets.form.trust') ?? 'Trust level'}
+                  value={editTrust}
+                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setEditTrust(e.target.value)}
+                >
+                  <SelectItem value="standard" text={t('exec_targets.trust_standard') ?? 'standard'} />
+                  <SelectItem value="trusted" text={t('exec_targets.trust_trusted') ?? 'trusted'} />
+                  <SelectItem value="untrusted" text={t('exec_targets.trust_untrusted') ?? 'untrusted'} />
+                </Select>
+              </div>
+            </div>
+          ) : (
+            <div style={{ fontSize: '0.75rem', color: 'var(--tm-text-2)', marginTop: '0.5rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <span>
+                {t('exec_targets.form.name') ?? 'Name'}: <strong>{detail.name}</strong>
+              </span>
+              <span>
+                {t('exec_targets.form.trust') ?? 'Trust'}: {detail.trust_level}
+              </span>
+            </div>
+          )}
+          <div style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', marginTop: '0.35rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
             <code style={{ fontSize: '0.65rem' }}>{detail.id}</code>
             <span>{t('exec_targets.owner') ?? 'Owner'}: {detail.owner_id}</span>
-            <span>{t('exec_targets.trust') ?? 'Trust'}: {detail.trust_level}</span>
-            <span>{t('exec_targets.workspaces') ?? 'Workspaces'}: {detail.workspaces_count}</span>
           </div>
 
+          {/* Конфигурация доступа (§2.2): пути задач и подключение; правка и
+              добавление — по кнопкам, без постоянной формы. */}
+          <Heading style={{ fontSize: '0.95rem', marginTop: '1rem' }}>{t('exec_targets.section_access') ?? 'Access configuration'}</Heading>
+          {detail.adapter === 'ssh' && !hasConfiguredConnection && (
+            <p style={{ color: 'var(--tm-warning, #e09b5a)', fontSize: '0.75rem', marginTop: '0.5rem' }}>
+              {t('exec_targets.ws_unconfigured_hint') ?? 'No workspace with SSH connection settings yet — agents cannot run commands on this environment (§2.2).'}
+            </p>
+          )}
+          {detailWorkspaces.map((workspace) => {
+            const connection = connectionOf(workspace)
+            return (
+              <div key={workspace.id} style={{ border: '1px solid var(--tm-border)', borderRadius: '4px', padding: '0.5rem 0.75rem', marginTop: '0.5rem', fontSize: '0.75rem', color: 'var(--tm-text-2)', display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'flex-start' }}>
+                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <strong>{workspace.name}</strong>
+                  <Tag type="gray" size="sm">{workspace.kind}</Tag>
+                  <code style={{ fontSize: '0.65rem' }}>{workspace.root_path}</code>
+                  {/* Подключение (§2.2): своё или унаследованное; метаданные,
+                      не секреты (§9). */}
+                  {connection && (
+                    <span style={{ color: 'var(--tm-text-3)', display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <code style={{ fontSize: '0.65rem' }}>
+                        {`${connection.user ? `${connection.user}@` : ''}${connection.host}${connection.port ? `:${connection.port}` : ''}`}
+                      </code>
+                      {connection.credential_ref && (
+                        <span>
+                          {t('exec_targets.form.credential_ref') ?? 'Credential'}:{' '}
+                          <code style={{ fontSize: '0.65rem' }}>{connection.credential_ref}</code>
+                        </span>
+                      )}
+                      {connection.host_key_fingerprint && (
+                        <code style={{ fontSize: '0.65rem' }} title={t('exec_targets.form.host_key_fingerprint') ?? 'Host key fingerprint'}>
+                          {connection.host_key_fingerprint}
+                        </code>
+                      )}
+                      {!workspace.connection && (
+                        <em style={{ fontSize: '0.7rem' }}>{t('exec_targets.inherited') ?? 'inherited'}</em>
+                      )}
+                    </span>
+                  )}
+                </div>
+                {isOwn(detail) && (
+                  <div style={{ display: 'flex', gap: '0.25rem', flexShrink: 0 }}>
+                    <Button size="sm" kind="ghost" onClick={() => openEditWorkspace(workspace)}>
+                      {t('exec_targets.access_edit') ?? 'Edit'}
+                    </Button>
+                    <Button size="sm" kind="danger--ghost" onClick={() => void deleteWs(workspace)}>
+                      {t('action.delete') ?? 'Delete'}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          {isOwn(detail) && wsForm.mode === 'closed' && (
+            <div style={{ marginTop: '0.75rem' }}>
+              <Button size="sm" renderIcon={Add} onClick={openAddWorkspace}>
+                {t('exec_targets.access_add') ?? 'Add configuration'}
+              </Button>
+            </div>
+          )}
+          {isOwn(detail) && wsForm.mode !== 'closed' && (
+            <div style={{ border: '1px solid var(--tm-border)', borderRadius: '4px', padding: '0.75rem', marginTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>
+                {wsForm.mode === 'edit'
+                  ? (t('exec_targets.access_edit_title') ?? 'Edit configuration')
+                  : (t('exec_targets.access_add') ?? 'Add configuration')}
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <div style={{ flex: '2 1 180px', minWidth: 0 }}>
+                  <TextInput
+                    id="target-ws-name"
+                    labelText={t('exec_targets.form.name') ?? 'Name'}
+                    value={wsForm.draft.name}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setWsForm({ ...wsForm, draft: { ...wsForm.draft, name: e.target.value } })}
+                    placeholder="Основная"
+                  />
+                </div>
+                <div style={{ flex: '1 1 120px', minWidth: 0 }}>
+                  <Select
+                    id="target-ws-kind"
+                    labelText={t('exec_targets.ws_kind') ?? 'Kind'}
+                    value={wsForm.draft.kind}
+                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setWsForm({ ...wsForm, draft: { ...wsForm.draft, kind: e.target.value } })}
+                  >
+                    <SelectItem value="directory" text="directory" />
+                    <SelectItem value="repository" text="repository" />
+                    <SelectItem value="project" text="project" />
+                  </Select>
+                </div>
+              </div>
+              <TextInput
+                id="target-ws-root"
+                labelText={t('exec_targets.ws_root') ?? 'Root path'}
+                value={wsForm.draft.root_path}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setWsForm({ ...wsForm, draft: { ...wsForm.draft, root_path: e.target.value } })}
+                placeholder="/srv/app"
+              />
+              {detail.adapter === 'ssh' && (wsForm.mode === 'edit' || !hasConfiguredConnection) && (
+                <SshConnectionFields
+                  idPrefix="target-ws"
+                  ssh={wsForm.draft.ssh}
+                  secrets={secrets}
+                  onChange={(ssh) => setWsForm({ ...wsForm, draft: { ...wsForm.draft, ssh } })}
+                />
+              )}
+              {detail.adapter === 'ssh' && wsForm.mode !== 'edit' && hasConfiguredConnection && (
+                <p style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', margin: 0 }}>
+                  {t('exec_targets.form.connection_inherited') ?? 'Connection settings are inherited from the base workspace — no need to re-enter them.'}
+                </p>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <Button size="sm" kind="secondary" onClick={() => setWsForm({ mode: 'closed', workspaceID: '', draft: emptyWorkspaceDraft() })}>
+                  {t('action.cancel') ?? 'Cancel'}
+                </Button>
+                <Button size="sm" onClick={() => void submitWsForm()} disabled={busy || wsForm.draft.name.trim() === ''}>
+                  {wsForm.mode === 'edit' ? (t('action.save') ?? 'Save') : (t('exec_targets.access_add') ?? 'Add configuration')}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Сессии (§15.3) — внизу карточки. */}
           <Heading style={{ fontSize: '0.95rem', marginTop: '1rem' }}>{t('exec_targets.sessions') ?? 'Sessions'}</Heading>
           {detailSessions === undefined && (
             <p style={{ color: 'var(--tm-text-3)', fontSize: '0.8rem' }}>{t('common.loading') ?? 'Loading…'}</p>
@@ -886,119 +1127,6 @@ export default function ExecutionTargets() {
               </div>
             </div>
           ))}
-
-          {(detailWorkspaces.length > 0 || isOwn(detail)) && (
-            <>
-              <Heading style={{ fontSize: '0.95rem', marginTop: '1rem' }}>{t('exec_targets.workspaces') ?? 'Workspaces'}</Heading>
-              {/* ssh-среда без области с подключением неисполнима (§2.2):
-                  честное предупреждение вместо тихого тупика агента. */}
-              {detail.adapter === 'ssh' && !detailWorkspaces.some((workspace) => workspace.connection) && (
-                <p style={{ color: 'var(--tm-warning, #e09b5a)', fontSize: '0.75rem', marginTop: '0.5rem' }}>
-                  {t('exec_targets.ws_unconfigured_hint') ?? 'No workspace with SSH connection settings yet — agents cannot run commands on this environment (§2.2).'}
-                </p>
-              )}
-              {detailWorkspaces.map((workspace) => (
-                <div key={workspace.id} style={{ fontSize: '0.75rem', color: 'var(--tm-text-2)', marginTop: '0.35rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <strong>{workspace.name}</strong>
-                  <Tag type="gray" size="sm">{workspace.kind}</Tag>
-                  <code style={{ fontSize: '0.65rem' }}>{workspace.root_path}</code>
-                  {/* Подключение (§2.2): метаданные, не секреты (§9). */}
-                  {workspace.connection && (
-                    <span style={{ color: 'var(--tm-text-3)', display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                      <code style={{ fontSize: '0.65rem' }}>
-                        {`${workspace.connection.user ? `${workspace.connection.user}@` : ''}${workspace.connection.host}${workspace.connection.port ? `:${workspace.connection.port}` : ''}`}
-                      </code>
-                      {workspace.connection.credential_ref && (
-                        <span>
-                          {t('exec_targets.form.credential_ref') ?? 'Credential'}:{' '}
-                          <code style={{ fontSize: '0.65rem' }}>{workspace.connection.credential_ref}</code>
-                        </span>
-                      )}
-                      {workspace.connection.host_key_fingerprint && (
-                        <code style={{ fontSize: '0.65rem' }} title={t('exec_targets.form.host_key_fingerprint') ?? 'Host key fingerprint'}>
-                          {workspace.connection.host_key_fingerprint}
-                        </code>
-                      )}
-                    </span>
-                  )}
-                </div>
-              ))}
-              {/* Настройка подключения прямо в карточке (§2.2, §4.3): для
-                  ssh-среды без области с host/credential_ref/отпечатком exec
-                  невозможен — раньше это можно было сделать только из десктопа. */}
-              {isOwn(detail) && (
-                <div style={{ border: '1px solid var(--tm-border)', borderRadius: '4px', padding: '0.75rem', marginTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>{t('exec_targets.ws_add') ?? 'Add workspace'}</div>
-                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <div style={{ flex: '2 1 180px', minWidth: 0 }}>
-                      <TextInput
-                        id="target-ws-name"
-                        labelText={t('exec_targets.form.name') ?? 'Name'}
-                        value={wsDraft.name}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setWsDraft({ ...wsDraft, name: e.target.value })}
-                        placeholder="Основная"
-                      />
-                    </div>
-                    <div style={{ flex: '1 1 120px', minWidth: 0 }}>
-                      <Select
-                        id="target-ws-kind"
-                        labelText={t('exec_targets.ws_kind') ?? 'Kind'}
-                        value={wsDraft.kind}
-                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setWsDraft({ ...wsDraft, kind: e.target.value })}
-                      >
-                        <SelectItem value="directory" text="directory" />
-                        <SelectItem value="repository" text="repository" />
-                        <SelectItem value="project" text="project" />
-                      </Select>
-                    </div>
-                  </div>
-                  <TextInput
-                    id="target-ws-root"
-                    labelText={t('exec_targets.ws_root') ?? 'Root path'}
-                    value={wsDraft.root_path}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setWsDraft({ ...wsDraft, root_path: e.target.value })}
-                    placeholder="/srv/app"
-                  />
-                  {detail.adapter === 'ssh' && !hasConfiguredConnection && (
-                    <SshConnectionFields idPrefix="target-ws" ssh={wsDraft.ssh} secrets={secrets} onChange={(ssh) => setWsDraft({ ...wsDraft, ssh })} />
-                  )}
-                  {detail.adapter === 'ssh' && hasConfiguredConnection && (
-                    <p style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', margin: 0 }}>
-                      {t('exec_targets.form.connection_inherited') ?? 'Connection settings are inherited from the base workspace — no need to re-enter them.'}
-                    </p>
-                  )}
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                    <Button size="sm" onClick={() => void submitWorkspace()} disabled={busy || wsDraft.name.trim() === ''}>
-                      {t('exec_targets.ws_add') ?? 'Add workspace'}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* Правка — владелец среды (§3.5): сервер подтверждает изменение. */}
-          {isOwn(detail) && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '1rem' }}>
-              <Heading style={{ fontSize: '0.95rem' }}>{t('exec_targets.edit') ?? 'Edit'}</Heading>
-              <TextInput
-                id="target-edit-name"
-                labelText={t('exec_targets.form.name') ?? 'Name'}
-                value={editName}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditName(e.target.value)}
-              />
-              <Select
-                id="target-edit-trust"
-                labelText={t('exec_targets.form.trust') ?? 'Trust level'}
-                value={editTrust}
-                onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setEditTrust(e.target.value)}
-              >
-                <SelectItem value="standard" text={t('exec_targets.trust_standard') ?? 'standard'} />
-                <SelectItem value="trusted" text={t('exec_targets.trust_trusted') ?? 'trusted'} />
-                <SelectItem value="untrusted" text={t('exec_targets.trust_untrusted') ?? 'untrusted'} />
-              </Select>
-            </div>
-          )}
           <div className="form-actions">
             <Button kind="secondary" onClick={() => setDetail(undefined)}>{t('action.close') ?? 'Close'}</Button>
             {isOwn(detail) && (
@@ -1083,6 +1211,7 @@ export default function ExecutionTargets() {
           </div>
         </AppModal>
       )}
+      {confirmNode}
     </div>
   )
 }
