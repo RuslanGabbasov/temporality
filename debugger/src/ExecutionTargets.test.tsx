@@ -64,6 +64,7 @@ let root: Root
 let container: HTMLElement
 let patchBodies: Array<Record<string, unknown>>
 let postBodies: Array<Record<string, unknown>>
+let wsPostBodies: Array<Record<string, unknown>>
 let bindingCalls: Array<{ url: string; body: Record<string, unknown> }>
 
 function respond(data: unknown): Response {
@@ -80,6 +81,7 @@ function fill(id: string, value: string) {
 beforeEach(() => {
   patchBodies = []
   postBodies = []
+  wsPostBodies = []
   bindingCalls = []
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -102,6 +104,10 @@ function stubFetch(options: { shared?: unknown[]; mine?: unknown[]; detail?: Rec
     if (method === 'PATCH') {
       patchBodies.push(JSON.parse(String(init?.body)))
       return respond({ target: { ...workstation, enabled: (patchBodies[0]?.availability as string) === 'enabled', updated_at: '2026-12-17T12:00:00Z' } })
+    }
+    if (method === 'POST' && url.includes('/workspaces')) {
+      wsPostBodies.push(JSON.parse(String(init?.body)))
+      return respond({ workspace: { id: 'exws-new', target_id: stand.id, name: 'Основная', kind: 'directory', root_path: '/srv/app', connection: { host: '10.0.0.9', user: 'deploy', credential_ref: 'ssh-srv99', host_key_fingerprint: 'SHA256:abc' } } })
     }
     if (method === 'POST' && url === LIST_URL) {
       postBodies.push(JSON.parse(String(init?.body)))
@@ -327,6 +333,53 @@ describe('ExecutionTargets', () => {
     expect(container.textContent).toContain('Сессии')
     expect(container.textContent).toContain('Сессий пока нет')
     expect(container.querySelector('#target-edit-name')).toBeNull()
+  })
+
+  it('настраивает подключение ssh-среды из карточки: добавление рабочей области (§2.2)', async () => {
+    stubFetch({
+      shared: [{ ...stand, workspaces_count: 0 }],
+      mine: [],
+      sessions: [],
+      card: { target: { ...stand, workspaces_count: 0 }, workspaces: [] },
+    })
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ExecutionTargets />
+        </I18nProvider>,
+      )
+    })
+    // Ненастроенная ssh-среда видна сразу (§2.2), без погружения в карточку.
+    expect(container.textContent).toContain('подключение не настроено')
+    const name = Array.from(container.querySelectorAll('strong')).find((el) => el.textContent === 'Стенд 99')!
+    await act(async () => {
+      name.click()
+    })
+    // Карточка честно объясняет тупик агента и даёт форму настройки.
+    expect(container.textContent).toContain('агенты не смогут выполнять команды')
+    await act(async () => {
+      fill('#target-ws-name', 'Основная')
+      fill('#target-ws-root', '/srv/app')
+      fill('#target-ws-host', '10.0.0.9')
+      fill('#target-ws-user', 'deploy')
+      fill('#target-ws-credential', 'ssh-srv99')
+      fill('#target-ws-fingerprint', 'SHA256:abc')
+    })
+    const add = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Добавить рабочую область')!
+    await act(async () => {
+      add.click()
+    })
+    // POST уходит с настройками подключения — без секретов (§9).
+    expect(wsPostBodies).toHaveLength(1)
+    expect(wsPostBodies[0].name).toBe('Основная')
+    expect(wsPostBodies[0].kind).toBe('directory')
+    expect(wsPostBodies[0].root_path).toBe('/srv/app')
+    const settings = wsPostBodies[0].settings as Record<string, unknown>
+    expect(settings.host).toBe('10.0.0.9')
+    expect(settings.user).toBe('deploy')
+    expect(settings.credential_ref).toBe('ssh-srv99')
+    expect(settings.host_key_fingerprint).toBe('SHA256:abc')
+    expect(JSON.stringify(settings)).not.toContain('password')
   })
 
   it('честно показывает отсутствие машины (§9.3)', async () => {

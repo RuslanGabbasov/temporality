@@ -130,6 +130,94 @@ function emptyDraft(): CreateDraft {
   }
 }
 
+/** Черновик рабочей области (§2.2): для ssh — настройки подключения. */
+interface WorkspaceDraft {
+  name: string
+  kind: string
+  root_path: string
+  ssh: CreateDraft['ssh']
+}
+
+function emptyWorkspaceDraft(): WorkspaceDraft {
+  return {
+    name: '',
+    kind: 'directory',
+    root_path: '',
+    ssh: { host: '', port: '22', user: '', credential_ref: '', host_key_fingerprint: '' },
+  }
+}
+
+/** Поля ssh-подключения (§4.3): общие для формы создания среды и формы
+ *  рабочей области. Только метаданные — секреты живут в Credential Broker (§9). */
+function SshConnectionFields({ idPrefix, ssh, secrets, onChange }: {
+  idPrefix: string
+  ssh: CreateDraft['ssh']
+  secrets: Secret[]
+  onChange: (ssh: CreateDraft['ssh']) => void
+}) {
+  const t = useT()
+  return (
+    <fieldset style={{ border: '1px solid var(--tm-border)', borderRadius: '4px', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+      <legend style={{ fontSize: '0.875rem', fontWeight: 600, padding: '0 0.25rem' }}>
+        {t('exec_targets.form.ssh_settings') ?? 'SSH connection'}
+      </legend>
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ flex: '2 1 200px', minWidth: 0 }}>
+          <TextInput
+            id={`${idPrefix}-host`}
+            labelText={t('exec_targets.form.host') ?? 'Host'}
+            value={ssh.host}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...ssh, host: e.target.value })}
+            placeholder="10.0.0.9"
+          />
+        </div>
+        <div style={{ flex: '1 1 80px', minWidth: 0 }}>
+          <TextInput
+            id={`${idPrefix}-port`}
+            labelText={t('exec_targets.form.port') ?? 'Port'}
+            value={ssh.port}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...ssh, port: e.target.value })}
+          />
+        </div>
+        <div style={{ flex: '1 1 120px', minWidth: 0 }}>
+          <TextInput
+            id={`${idPrefix}-user`}
+            labelText={t('exec_targets.form.user') ?? 'User'}
+            value={ssh.user}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...ssh, user: e.target.value })}
+            placeholder="deploy"
+          />
+        </div>
+      </div>
+      <TextInput
+        id={`${idPrefix}-credential`}
+        labelText={t('exec_targets.form.credential_ref') ?? 'Credential (reference)'}
+        value={ssh.credential_ref}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...ssh, credential_ref: e.target.value })}
+        placeholder="ssh-srv99"
+        list={`${idPrefix}-credentials`}
+        helperText={t('exec_targets.form.credential_hint') ?? 'Name of the credential stored in the Credential Broker («Учётные данные»). Secret values are never stored here (§9).'}
+      />
+      <datalist id={`${idPrefix}-credentials`}>
+        {secrets.filter((secret) => secret.has_value).map((secret) => (
+          <option key={secret.id} value={secret.name} />
+        ))}
+      </datalist>
+      <TextInput
+        id={`${idPrefix}-fingerprint`}
+        labelText={t('exec_targets.form.host_key_fingerprint') ?? 'Host key fingerprint'}
+        value={ssh.host_key_fingerprint}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...ssh, host_key_fingerprint: e.target.value })}
+        placeholder="SHA256:…"
+        helperText={t('exec_targets.form.fingerprint_hint') ?? 'Pinned server key — the connection is refused without it (§15.1).'}
+      />
+      <p style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', margin: 0 }}>
+        {t('exec_targets.form.settings_note') ?? 'Connection settings live on the environment\'s base workspace (§2.2); no secrets here.'}
+      </p>
+    </fieldset>
+  )
+}
+
 function message(error: unknown) { return error instanceof Error ? error.message : 'Request failed' }
 
 /** Машины пользователя (та же семантика выбора, что findWorkstationTarget:
@@ -180,6 +268,7 @@ export default function ExecutionTargets() {
   const [detailWorkspaces, setDetailWorkspaces] = useState<ExecutionWorkspace[]>([])
   const [editName, setEditName] = useState('')
   const [editTrust, setEditTrust] = useState('standard')
+  const [wsDraft, setWsDraft] = useState<WorkspaceDraft>(emptyWorkspaceDraft())
 
   const canWrite = ['writer', 'operator', 'admin'].includes(me?.role ?? '')
 
@@ -311,6 +400,53 @@ export default function ExecutionTargets() {
     }
   }, [detail, editName, editTrust, load])
 
+  // Добавление рабочей области (§2.2): для ssh-среды настройки подключения
+  // живут на области — без них exec невозможен, поэтому форма живёт в карточке
+  // (инцидент «Стенд 99»: цель без области оставалась мёртвой без единого
+  // видимого способа её настроить из веба).
+  const submitWorkspace = useCallback(async () => {
+    if (detail === undefined) return
+    const name = wsDraft.name.trim()
+    if (name === '') return
+    const settings: Record<string, unknown> = {}
+    if (detail.adapter === 'ssh') {
+      const ssh = wsDraft.ssh
+      const host = ssh.host.trim()
+      const credentialRef = ssh.credential_ref.trim()
+      const fingerprint = ssh.host_key_fingerprint.trim()
+      if (host === '' || credentialRef === '' || fingerprint === '') {
+        setError(t('exec_targets.form.ssh_required') ?? 'SSH connection requires host, credential_ref and host_key_fingerprint (§15.1).')
+        return
+      }
+      settings.host = host
+      settings.credential_ref = credentialRef
+      settings.host_key_fingerprint = fingerprint
+      if (ssh.user.trim() !== '') settings.user = ssh.user.trim()
+      if (ssh.port.trim() !== '') settings.port = Number(ssh.port.trim())
+    }
+    setBusy(true)
+    try {
+      const response = await fetch(`${KERNEL_API}/v1/desktop/execution-targets/${encodeURIComponent(detail.id)}/workspaces`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          name,
+          kind: wsDraft.kind,
+          root_path: wsDraft.root_path.trim(),
+          ...(Object.keys(settings).length > 0 ? { settings } : {}),
+        }),
+      })
+      if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
+      setWsDraft(emptyWorkspaceDraft())
+      await load()
+      await openDetail(detail)
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setBusy(false)
+    }
+  }, [detail, wsDraft, load, openDetail, t])
+
   const submitCreate = async () => {
     const name = draft.name.trim()
     if (name === '') return
@@ -431,6 +567,13 @@ export default function ExecutionTargets() {
                     {t('exec_targets.trust') ?? 'Trust'}: {target.trust_level}
                   </span>
                   {!own && <span>{t('exec_targets.owner') ?? 'Owner'}: {target.owner_id}</span>}
+                  {/* ssh-среда без области с подключением неисполнима (§2.2) —
+                      видно сразу, без погружения в карточку. */}
+                  {target.adapter === 'ssh' && target.workspaces_count === 0 && (
+                    <span style={{ color: 'var(--tm-warning, #e09b5a)' }}>
+                      {t('exec_targets.ws_unconfigured') ?? 'connection not configured'}
+                    </span>
+                  )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexWrap: 'wrap', marginTop: '0.3rem' }}>
                   <OrgBadge orgUnitID={target.org_unit_id} org={org} />
@@ -605,9 +748,16 @@ export default function ExecutionTargets() {
             </div>
           ))}
 
-          {detailWorkspaces.length > 0 && (
+          {(detailWorkspaces.length > 0 || isOwn(detail)) && (
             <>
               <Heading style={{ fontSize: '0.95rem', marginTop: '1rem' }}>{t('exec_targets.workspaces') ?? 'Workspaces'}</Heading>
+              {/* ssh-среда без области с подключением неисполнима (§2.2):
+                  честное предупреждение вместо тихого тупика агента. */}
+              {detail.adapter === 'ssh' && !detailWorkspaces.some((workspace) => workspace.connection) && (
+                <p style={{ color: 'var(--tm-warning, #e09b5a)', fontSize: '0.75rem', marginTop: '0.5rem' }}>
+                  {t('exec_targets.ws_unconfigured_hint') ?? 'No workspace with SSH connection settings yet — agents cannot run commands on this environment (§2.2).'}
+                </p>
+              )}
               {detailWorkspaces.map((workspace) => (
                 <div key={workspace.id} style={{ fontSize: '0.75rem', color: 'var(--tm-text-2)', marginTop: '0.35rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                   <strong>{workspace.name}</strong>
@@ -634,6 +784,52 @@ export default function ExecutionTargets() {
                   )}
                 </div>
               ))}
+              {/* Настройка подключения прямо в карточке (§2.2, §4.3): для
+                  ssh-среды без области с host/credential_ref/отпечатком exec
+                  невозможен — раньше это можно было сделать только из десктопа. */}
+              {isOwn(detail) && (
+                <div style={{ border: '1px solid var(--tm-border)', borderRadius: '4px', padding: '0.75rem', marginTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>{t('exec_targets.ws_add') ?? 'Add workspace'}</div>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <div style={{ flex: '2 1 180px', minWidth: 0 }}>
+                      <TextInput
+                        id="target-ws-name"
+                        labelText={t('exec_targets.form.name') ?? 'Name'}
+                        value={wsDraft.name}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setWsDraft({ ...wsDraft, name: e.target.value })}
+                        placeholder="Основная"
+                      />
+                    </div>
+                    <div style={{ flex: '1 1 120px', minWidth: 0 }}>
+                      <Select
+                        id="target-ws-kind"
+                        labelText={t('exec_targets.ws_kind') ?? 'Kind'}
+                        value={wsDraft.kind}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setWsDraft({ ...wsDraft, kind: e.target.value })}
+                      >
+                        <SelectItem value="directory" text="directory" />
+                        <SelectItem value="repository" text="repository" />
+                        <SelectItem value="project" text="project" />
+                      </Select>
+                    </div>
+                  </div>
+                  <TextInput
+                    id="target-ws-root"
+                    labelText={t('exec_targets.ws_root') ?? 'Root path'}
+                    value={wsDraft.root_path}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setWsDraft({ ...wsDraft, root_path: e.target.value })}
+                    placeholder="/srv/app"
+                  />
+                  {detail.adapter === 'ssh' && (
+                    <SshConnectionFields idPrefix="target-ws" ssh={wsDraft.ssh} secrets={secrets} onChange={(ssh) => setWsDraft({ ...wsDraft, ssh })} />
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <Button size="sm" onClick={() => void submitWorkspace()} disabled={busy || wsDraft.name.trim() === ''}>
+                      {t('exec_targets.ws_add') ?? 'Add workspace'}
+                    </Button>
+                  </div>
+                </div>
+              )}
             </>
           )}
 
@@ -721,64 +917,7 @@ export default function ExecutionTargets() {
               </div>
             </div>
             {draft.adapter === 'ssh' && (
-              <fieldset style={{ border: '1px solid var(--tm-border)', borderRadius: '4px', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <legend style={{ fontSize: '0.875rem', fontWeight: 600, padding: '0 0.25rem' }}>
-                  {t('exec_targets.form.ssh_settings') ?? 'SSH connection'}
-                </legend>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <div style={{ flex: '2 1 200px', minWidth: 0 }}>
-                    <TextInput
-                      id="target-create-host"
-                      labelText={t('exec_targets.form.host') ?? 'Host'}
-                      value={draft.ssh.host}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, ssh: { ...draft.ssh, host: e.target.value } })}
-                      placeholder="10.0.0.9"
-                    />
-                  </div>
-                  <div style={{ flex: '1 1 80px', minWidth: 0 }}>
-                    <TextInput
-                      id="target-create-port"
-                      labelText={t('exec_targets.form.port') ?? 'Port'}
-                      value={draft.ssh.port}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, ssh: { ...draft.ssh, port: e.target.value } })}
-                    />
-                  </div>
-                  <div style={{ flex: '1 1 120px', minWidth: 0 }}>
-                    <TextInput
-                      id="target-create-user"
-                      labelText={t('exec_targets.form.user') ?? 'User'}
-                      value={draft.ssh.user}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, ssh: { ...draft.ssh, user: e.target.value } })}
-                      placeholder="deploy"
-                    />
-                  </div>
-                </div>
-                <TextInput
-                  id="target-create-credential"
-                  labelText={t('exec_targets.form.credential_ref') ?? 'Credential (reference)'}
-                  value={draft.ssh.credential_ref}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, ssh: { ...draft.ssh, credential_ref: e.target.value } })}
-                  placeholder="ssh-srv99"
-                  list="exec-target-credentials"
-                  helperText={t('exec_targets.form.credential_hint') ?? 'Name of the credential stored in the Credential Broker («Учётные данные»). Secret values are never stored here (§9).'}
-                />
-                <datalist id="exec-target-credentials">
-                  {secrets.filter((secret) => secret.has_value).map((secret) => (
-                    <option key={secret.id} value={secret.name} />
-                  ))}
-                </datalist>
-                <TextInput
-                  id="target-create-fingerprint"
-                  labelText={t('exec_targets.form.host_key_fingerprint') ?? 'Host key fingerprint'}
-                  value={draft.ssh.host_key_fingerprint}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, ssh: { ...draft.ssh, host_key_fingerprint: e.target.value } })}
-                  placeholder="SHA256:…"
-                  helperText={t('exec_targets.form.fingerprint_hint') ?? 'Pinned server key — the connection is refused without it (§15.1).'}
-                />
-                <p style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', margin: 0 }}>
-                  {t('exec_targets.form.settings_note') ?? 'Connection settings live on the environment\'s base workspace (§2.2); no secrets here.'}
-                </p>
-              </fieldset>
+              <SshConnectionFields idPrefix="target-create" ssh={draft.ssh} secrets={secrets} onChange={(ssh) => setDraft({ ...draft, ssh })} />
             )}
             <OrgUnitSelect
               id="target-create-org"
