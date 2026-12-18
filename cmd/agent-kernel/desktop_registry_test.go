@@ -672,6 +672,21 @@ func TestDesktopWorkspaceSettingsWithoutSecrets(t *testing.T) {
 	require.Equal(t, "srv.local", stored.Settings["host"])
 	require.Equal(t, "ssh-prod", stored.Settings["credential_ref"])
 
+	// Метаданные подключения видны владельцу (§2.2): адрес/порт/пользователь/
+	// ссылка/отпечаток — это НЕ секреты (§9).
+	require.NotNil(t, work.Connection)
+	require.Equal(t, "srv.local", work.Connection.Host)
+	require.Equal(t, 22, work.Connection.Port)
+	require.Equal(t, "deploy", work.Connection.User)
+	require.Equal(t, "ssh-prod", work.Connection.CredentialRef)
+	require.Equal(t, "SHA256:abc", work.Connection.HostKeyFingerprint)
+
+	// Область без настроек — без блока подключения.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/workspaces",
+		`{"name":"Без настроек","kind":"directory","root_path":"/srv/other"}`)
+	require.Equal(t, 201, status, body)
+	require.Nil(t, desktopRegistryDecodeWorkspace(t, body).Connection)
+
 	// Секрет в настройках отклоняется: значение не должно храниться открыто.
 	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/execution-targets/"+target.ID+"/workspaces",
 		`{"name":"Плохой","kind":"directory","settings":{"password":"hunter2"}}`)

@@ -99,22 +99,67 @@ type desktopExecutionTarget struct {
 
 // desktopExecutionWorkspace — рабочая область среды для ответов API (§2.2).
 type desktopExecutionWorkspace struct {
-	ID        string    `json:"id"`
-	TargetID  string    `json:"target_id"`
-	OwnerID   string    `json:"owner_id"`
-	Name      string    `json:"name"`
-	Kind      string    `json:"kind"`
-	RootPath  string    `json:"root_path"`
-	ProjectID string    `json:"project_id,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        string `json:"id"`
+	TargetID  string `json:"target_id"`
+	OwnerID   string `json:"owner_id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	RootPath  string `json:"root_path"`
+	ProjectID string `json:"project_id,omitempty"`
+	// Connection — метаданные подключения (§2.2, §4.3): это НЕ секреты (§9) —
+	// значения секретов живут в Credential Broker и через интерфейс не
+	// возвращаются никогда, а секретные ключи в настройках отклоняются при
+	// записи (secretSettingsKey).
+	Connection *desktopWorkspaceConnection `json:"connection,omitempty"`
+	CreatedAt  time.Time                   `json:"created_at"`
+	UpdatedAt  time.Time                   `json:"updated_at"`
+}
+
+// desktopWorkspaceConnection — видимые параметры подключения рабочей области:
+// адрес/порт/пользователь/ссылка на учётные данные/отпечаток ключа сервера.
+// Только известные ключи ssh-подключения — сырые настройки не раскрываются.
+type desktopWorkspaceConnection struct {
+	Host               string `json:"host,omitempty"`
+	Port               int    `json:"port,omitempty"`
+	User               string `json:"user,omitempty"`
+	CredentialRef      string `json:"credential_ref,omitempty"`
+	HostKeyFingerprint string `json:"host_key_fingerprint,omitempty"`
+}
+
+// desktopWorkspaceConnectionFrom — метаданные подключения из настроек области.
+// Легаси-области с неполными настройками показывают то, что есть.
+func desktopWorkspaceConnectionFrom(settings map[string]any) *desktopWorkspaceConnection {
+	if len(settings) == 0 {
+		return nil
+	}
+	str := func(key string) string {
+		value, _ := settings[key].(string)
+		return strings.TrimSpace(value)
+	}
+	conn := &desktopWorkspaceConnection{
+		Host:               str("host"),
+		User:               str("user"),
+		CredentialRef:      str("credential_ref"),
+		HostKeyFingerprint: str("host_key_fingerprint"),
+	}
+	switch port := settings["port"].(type) {
+	case float64:
+		conn.Port = int(port)
+	case int:
+		conn.Port = port
+	}
+	if conn.Host == "" && conn.User == "" && conn.CredentialRef == "" && conn.HostKeyFingerprint == "" && conn.Port == 0 {
+		return nil
+	}
+	return conn
 }
 
 func desktopExecutionWorkspaceFrom(w workspace.ExecutionWorkspace) desktopExecutionWorkspace {
 	return desktopExecutionWorkspace{
 		ID: w.ID, TargetID: w.TargetID, OwnerID: w.OwnerID, Name: w.Name,
 		Kind: w.Kind, RootPath: w.RootPath, ProjectID: w.ProjectID,
-		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		Connection: desktopWorkspaceConnectionFrom(w.Settings),
+		CreatedAt:  w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 
