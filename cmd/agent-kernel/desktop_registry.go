@@ -461,6 +461,85 @@ func (d *desktopAPI) revokeWorkstationTarget(ctx context.Context, nodeID string)
 	d.emitTargetEvent(ctx, execstream.TypeTargetRevoked, target, map[string]any{"reason": "node_revoked"})
 }
 
+// supersedeDuplicateWorkstations — дедупликация машин в реестре (§3.2):
+// workstation-цель с тем же именем машины (имя/ОС), но другим узлом — та же
+// машина под новой идентичностью (переустановка клиента, сброс installation
+// identity). Пока старый узел протух (heartbeat старше desktopNodeStaleAfter),
+// новая регистрация вытесняет его: узел отзывается, его дублирующая среда
+// удаляется из реестра — одна машина занимает одну карточку. Решения
+// пользователя переносятся на новую карточку (§3.5). Живой узел с тем же
+// именем не трогаем: это может быть вторая машина с общим hostname.
+func (d *desktopAPI) supersedeDuplicateWorkstations(ctx context.Context, node desktopExecutionNode, userID string) {
+	store, ok := d.targetStore()
+	if !ok {
+		return
+	}
+	newTargetID := workstationTargetID(node.ID)
+	name := workstationTargetName(node)
+	// Владелец в обеих формах записи (id ↔ login): дубликаты, зарегистрированные
+	// под другой формой идентичности, тоже вытесняются.
+	seen := map[string]bool{}
+	now := time.Now().UTC()
+	for _, owner := range executionOwnerAliases(ctx, ownerResolverOf(d.store), userID) {
+		targets, err := store.ListExecutionTargets(ctx, owner)
+		if err != nil {
+			d.log.Warn("desktop: dedupe listing failed", "owner", owner, "err", err)
+			continue
+		}
+		for _, target := range targets {
+			if seen[target.ID] {
+				continue
+			}
+			seen[target.ID] = true
+			if target.ID == newTargetID || target.Type != workspace.TargetTypeWorkstation ||
+				target.Revoked() || target.NodeID == "" || target.NodeID == node.ID {
+				continue
+			}
+			if target.Name != name {
+				continue
+			}
+			old, err := d.desktopRuntime().GetExecutionNode(ctx, target.NodeID)
+			if err != nil || old.RevokedAt != nil {
+				continue
+			}
+			// Живой узел с тем же именем не вытесняем (вторая машина с общим
+			// hostname) — только протухшие дубликаты старых идентичностей.
+			if old.LastSeenAt != nil && now.Sub(*old.LastSeenAt) <= desktopNodeStaleAfter {
+				continue
+			}
+			if err := d.desktopRuntime().RevokeExecutionNode(ctx, old.ID); err != nil {
+				d.log.Warn("desktop: dedupe node revoke failed", "node", old.ID, "err", err)
+				continue
+			}
+			d.cancelNodeToolRequests(ctx, old.ID)
+			// Решения пользователя переживают вытеснение (§3.5): приостановленная
+			// машина остаётся приостановленной и в новой карточке.
+			carryPaused := !target.Enabled
+			if err := store.RevokeExecutionTarget(ctx, target.ID); err != nil && !errors.Is(err, workspace.ErrNotFound) {
+				d.log.Warn("desktop: dedupe target revoke failed", "target", target.ID, "err", err)
+				continue
+			}
+			d.emitTargetEvent(ctx, execstream.TypeTargetOffline, target, map[string]any{"reason": "superseded", "superseded_by": node.ID})
+			d.emitTargetEvent(ctx, execstream.TypeTargetRevoked, target, map[string]any{"reason": "superseded", "superseded_by": node.ID})
+			if err := store.DeleteExecutionTarget(ctx, target.ID); err != nil && !errors.Is(err, workspace.ErrNotFound) {
+				d.log.Warn("desktop: dedupe target delete failed", "target", target.ID, "err", err)
+			}
+			if carryPaused {
+				if err := store.UpdateExecutionTarget(ctx, workspace.ExecutionTarget{ID: newTargetID, Enabled: false}); err != nil {
+					d.log.Warn("desktop: dedupe pause carry failed", "target", newTargetID, "err", err)
+				}
+			}
+			if err := d.store.RecordAccessAudit(ctx, userID, "execution_node.superseded", "execution_node", old.ID,
+				map[string]any{"superseded_by": node.ID, "target_deleted": target.ID}); err != nil {
+				d.log.Warn("desktop: dedupe audit failed", "err", err)
+			}
+			d.emitDesktopEvent(ctx, userID, "execution.node_superseded", old.ID, map[string]any{
+				"node_id": old.ID, "superseded_by": node.ID,
+			})
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // HTTP-поверхность реестра
 // ---------------------------------------------------------------------------

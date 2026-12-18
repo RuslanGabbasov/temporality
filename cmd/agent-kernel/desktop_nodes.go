@@ -435,6 +435,11 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 		// liveness-обновление без отмены решений пользователя; полномочия при
 		// этом не выдаются. Отозванный узел среды не воссоздаёт (§3.5).
 		d.syncWorkstationTarget(req.Context(), node, nodeRevoked)
+		// Дубликаты машин (§3.2): новая идентичность той же машины вытесняет
+		// протухшие дубликаты — одна машина занимает одну карточку.
+		if !nodeRevoked {
+			d.supersedeDuplicateWorkstations(req.Context(), node, userID)
+		}
 		if err := d.store.RecordAccessAudit(req.Context(), userID, "execution_node.registered",
 			"execution_node", node.ID, map[string]any{"client_version": node.ClientVersion, "os": node.OS}); err != nil {
 			d.log.Warn("desktop: node audit failed", "node", node.ID, "err", err)

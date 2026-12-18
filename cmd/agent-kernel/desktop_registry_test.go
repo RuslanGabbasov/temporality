@@ -998,3 +998,83 @@ func TestSharedExecutionTargetsFilter(t *testing.T) {
 	got = sharedExecutionTargets(items, owners, nil)
 	require.Len(t, got, 6)
 }
+
+// Дубликаты машин (§3.2): новая идентичность той же машины вытесняет протухший
+// дубликат — одна машина занимает одну карточку; решения пользователя
+// переносятся на новую (§3.5).
+func TestDesktopNodeSupersedesStaleDuplicate(t *testing.T) {
+	store := newDesktopTestStore()
+	server := newDesktopRegistryTestServer(t, store)
+
+	// Старая идентичность машины (клиент до переустановки).
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/nodes",
+		`{"node":{"id":"node-old","os":"macos","name":"MacBook-Air.local"},"attestation":"sig"}`)
+	require.Equal(t, 201, status, body)
+
+	// Пользователь приостановил машину — решение переживает вытеснение.
+	status, body = desktopPatch(t, server, "alicetoken", "/v1/desktop/execution-targets/ws-node-old",
+		`{"availability":"paused"}`)
+	require.Equal(t, 200, status, body)
+
+	// Старая идентичность протухла (машина давно не подключалась).
+	ageDesktopNode(server, "node-old", 10*time.Minute)
+
+	// Новая идентичность той же машины: дубликат вытесняется.
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/nodes",
+		`{"node":{"id":"node-new","os":"macos","name":"MacBook-Air.local"},"attestation":"sig"}`)
+	require.Equal(t, 201, status, body)
+
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets")
+	require.Equal(t, 200, status, body)
+	workstations := desktopRegistryWorkstations(t, body)
+	require.Len(t, workstations, 1, body)
+	require.Equal(t, "ws-node-new", workstations[0].ID)
+	require.False(t, workstations[0].Enabled, "пауза машины перенесена на новую карточку (§3.5)")
+
+	// Старая среда удалена из реестра (отзыв → удаление, как в DELETE permanent).
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets/ws-node-old")
+	require.Equal(t, 404, status, body)
+}
+
+// Живой узел с тем же именем не вытесняется: это может быть вторая машина с
+// общим hostname (§3.2).
+func TestDesktopNodeKeepsLiveSameNameMachine(t *testing.T) {
+	server := newDesktopRegistryTestServer(t, newDesktopTestStore())
+
+	status, body := desktopPost(t, server, "alicetoken", "/v1/desktop/nodes",
+		`{"node":{"id":"node-old","os":"macos","name":"MacBook-Air.local"},"attestation":"sig"}`)
+	require.Equal(t, 201, status, body)
+	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/nodes",
+		`{"node":{"id":"node-new","os":"macos","name":"MacBook-Air.local"},"attestation":"sig"}`)
+	require.Equal(t, 201, status, body)
+
+	status, body = desktopGet(t, server, "alicetoken", "/v1/desktop/execution-targets")
+	require.Equal(t, 200, status, body)
+	require.Len(t, desktopRegistryWorkstations(t, body), 2, body)
+}
+
+// desktopRegistryWorkstations — только workstation-карточки ответа реестра.
+func desktopRegistryWorkstations(t *testing.T, body string) []desktopExecutionTarget {
+	t.Helper()
+	out := []desktopExecutionTarget{}
+	for _, row := range desktopRegistryDecodeTargets(t, body) {
+		if row.Type == workspace.TargetTypeWorkstation {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// ageDesktopNode — устаревший heartbeat узла (in-memory реестр регистрации).
+func ageDesktopNode(server *desktopTestServer, nodeID string, age time.Duration) {
+	registry := &server.api.nodes
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	node, ok := registry.nodes[nodeID]
+	if !ok {
+		return
+	}
+	at := time.Now().UTC().Add(-age)
+	node.LastSeenAt = &at
+	registry.nodes[nodeID] = node
+}
