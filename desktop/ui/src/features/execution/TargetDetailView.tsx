@@ -365,6 +365,22 @@ export function TargetDetailView({
                   <strong>{workspace.name}</strong>
                   <Badge tone="neutral">{t(workspaceKindKey(workspace.kind))}</Badge>
                   {workspace.root_path !== "" && <code className="execenv-muted">{workspace.root_path}</code>}
+                  {/* Подключение (§2.2): метаданные, не секреты (§9). */}
+                  {workspace.connection && (
+                    <code className="execenv-muted">
+                      {`${workspace.connection.user ? `${workspace.connection.user}@` : ""}${workspace.connection.host}${workspace.connection.port ? `:${workspace.connection.port}` : ""}`}
+                    </code>
+                  )}
+                  {workspace.connection?.credential_ref && (
+                    <code className="execenv-muted" title={t("execenv.sshCredentialRef")}>
+                      {workspace.connection.credential_ref}
+                    </code>
+                  )}
+                  {workspace.connection?.host_key_fingerprint && (
+                    <code className="execenv-muted" title={t("execenv.sshHostKeyFingerprint")}>
+                      {workspace.connection.host_key_fingerprint}
+                    </code>
+                  )}
                 </span>
                 {!revoked && (
                   <Button size="sm" variant="ghost" onClick={() => setPendingWorkspace(workspace)}>

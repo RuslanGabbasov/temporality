@@ -804,8 +804,21 @@ export interface ExecutionWorkspace {
   kind: ExecutionWorkspaceKind;
   root_path: string;
   project_id?: string;
+  /** Метаданные подключения (§2.2, §4.3): НЕ секреты (§9) — значения живут
+   *  в Credential Broker и через интерфейс не возвращаются. */
+  connection?: ExecutionWorkspaceConnection;
   created_at: string;
   updated_at: string;
+}
+
+/** Видимые параметры подключения рабочей области: только известные ключи
+ *  ssh-подключения, без сырых настроек и без секретов (§9). */
+export interface ExecutionWorkspaceConnection {
+  host?: string;
+  port?: number;
+  user?: string;
+  credential_ref?: string;
+  host_key_fingerprint?: string;
 }
 
 /** Карточка среды (§3.4): рабочие области, активные сессии, последняя активность. */

@@ -47,6 +47,13 @@ function detail(overrides: Partial<ExecutionTargetDetail> = {}): ExecutionTarget
         name: "Temporality",
         kind: "repository",
         root_path: "/home/user/Projects/temporality",
+        connection: {
+          host: "10.0.0.9",
+          port: 22,
+          user: "deploy",
+          credential_ref: "ssh-srv99",
+          host_key_fingerprint: "SHA256:abc",
+        },
         created_at: "2026-12-01T10:05:00Z",
         updated_at: "2026-12-01T10:05:00Z",
       },
@@ -147,6 +154,10 @@ describe("TargetDetailView (§3.4)", () => {
     expect(html).toContain("Temporality");
     expect(html).toContain("/home/user/Projects/temporality");
     expect(html).toContain("Репозиторий");
+    // Подключение рабочей области (§2.2): метаданные без секретов (§9).
+    expect(html).toContain("deploy@10.0.0.9:22");
+    expect(html).toContain("ssh-srv99");
+    expect(html).toContain("SHA256:abc");
     // §3.5/§9.2: вместо счётчика активных сессий — компактный список сессий
     // из `GET /v1/desktop/sessions`; без данных — честное «нет данных» (§2.5).
     expect(html).toContain("Сессии");

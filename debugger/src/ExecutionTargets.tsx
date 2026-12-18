@@ -617,9 +617,7 @@ export default function ExecutionTargets() {
                   {workspace.connection && (
                     <span style={{ color: 'var(--tm-text-3)', display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
                       <code style={{ fontSize: '0.65rem' }}>
-                        {workspace.connection.user ? `${workspace.connection.user}@` : ''}
-                        {workspace.connection.host}
-                        {workspace.connection.port ? `:${workspace.connection.port}` : ''}
+                        {`${workspace.connection.user ? `${workspace.connection.user}@` : ''}${workspace.connection.host}${workspace.connection.port ? `:${workspace.connection.port}` : ''}`}
                       </code>
                       {workspace.connection.credential_ref && (
                         <span>

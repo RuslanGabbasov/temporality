@@ -203,8 +203,28 @@ pub struct ExecutionWorkspaceRow {
     pub root_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// Метаданные подключения (§2.2, §4.3): это НЕ секреты (§9) — значения
+    /// секретов живут в Credential Broker и через интерфейс не возвращаются.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<ExecutionWorkspaceConnection>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// Видимые параметры подключения рабочей области (§4.3): только известные
+/// ключи ssh-подключения, без сырых настроек и без секретов (§9).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExecutionWorkspaceConnection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_key_fingerprint: Option<String>,
 }
 
 /// Карточка среды (§3.4): рабочие области, активные сессии, последняя активность.
