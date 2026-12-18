@@ -127,11 +127,15 @@ func implicitMandateID(runID string) string {
 //  1. контроль Run (ECP §7.1–7.4): приостановленный/остановленный Run не получает
 //     новых операций — проверяется ДО создания запроса, без LLM (§2.2);
 //  2. явный мандат Run (наиболее специфичный: с привязкой к Target) — используется;
-//  3. если явных мандатов Run нет — выдаётся implicit-зонтик над тиром инструментов;
+//  3. если покрывающих явных мандатов Run нет — выдаётся implicit-зонтик над тиром
+//     инструментов встроенного тира (sandbox-инструменты Run);
 //  4. CheckMandate проверяет действительность, привязки, операцию и пути.
 //
-// Fail-closed: при наличии явных мандатов Run, не покрывающих Target/Workspace,
-// операция отклоняется (implicit не подменяет пользовательские ограничения).
+// Fail-closed: операция на Target, который не покрыт явными мандатами Run,
+// отклоняется (implicit не подменяет пользовательские ограничения). Привязки
+// мандата действуют только для его Target/Workspace (§5.4): мандат чужой среды
+// не блокирует встроенный тир Run — одобрение доступа к внешней машине не
+// отрезает агента от его собственной песочницы.
 // store == nil — legacy-режим без поверхности мандатов (узкий фейк).
 func authorizeExecutionOperation(
 	ctx context.Context,
@@ -171,10 +175,20 @@ func authorizeExecutionOperation(
 	}
 	var chosen *workspace.Mandate
 	hadExplicit := false
+	hadUnrelated := false
 	inactiveReason := ""
 	for i := range mandates {
 		m := mandates[i]
 		if m.RunID != op.RunID || execMandateIsImplicit(m) {
+			continue
+		}
+		// Привязки сверяются как в CheckMandate (§5.4): мандат, привязанный к
+		// Target/Workspace, действует только для своей пары. Мандаты других сред
+		// не основание для операции и не ограничение для встроенного тира Run
+		// (sandbox-инструменты: op.TargetID пуст).
+		if (m.TargetID != "" && m.TargetID != op.TargetID) ||
+			(m.WorkspaceID != "" && m.WorkspaceID != op.WorkspaceID) {
+			hadUnrelated = true
 			continue
 		}
 		hadExplicit = true
@@ -184,26 +198,29 @@ func authorizeExecutionOperation(
 			}
 			continue
 		}
-		if m.TargetID != "" && op.TargetID != "" && m.TargetID != op.TargetID {
-			continue
-		}
-		if m.WorkspaceID != "" && op.WorkspaceID != "" && m.WorkspaceID != op.WorkspaceID {
-			continue
-		}
 		chosen = &mandates[i]
 		if m.TargetID != "" {
 			break // более специфичный мандат
 		}
 	}
 	if chosen == nil {
-		if hadExplicit {
-			// §2.1 п.2–3: у Run был явный мандат — implicit не подменяет его;
-			// попытка повторного доступа после отзыва фиксируется в журнале
-			// безопасности (§2.1 п.7).
-			reason := inactiveReason
+		reason := ""
+		switch {
+		case hadExplicit:
+			// §2.1 п.2–3: у Run был покрывающий явный мандат — implicit не
+			// подменяет его; попытка повторного доступа после отзыва фиксируется
+			// в журнале безопасности (§2.1 п.7).
+			reason = inactiveReason
 			if reason == "" {
-				reason = "run mandates do not cover this target"
+				reason = "run mandates do not cover this target or workspace"
 			}
+		case hadUnrelated && strings.TrimSpace(op.TargetID) != "":
+			// Fail-closed (§8.2): у Run есть явные мандаты, но на другие Target —
+			// implicit-зонтик на внешние среды не выдаётся, пользовательские
+			// ограничения не подменяются.
+			reason = "run mandates do not cover this target"
+		}
+		if reason != "" {
 			execDenyAudit(ctx, store, op, reason)
 			return ExecutionAuthorization{
 				Verdict: workspace.MandateVerdict{Outcome: workspace.MandateDeny, Reason: reason},

@@ -155,6 +155,44 @@ func TestDispatcherFailsClosedOnUncoveredTarget(t *testing.T) {
 	require.Empty(t, store.mandates[implicitMandateID("run-1")].ID)
 }
 
+// TestDispatcherExternalMandateDoesNotBlockSandboxTier — мандат внешней среды
+// действует только для своего Target (§5.4): после одобрения доступа к чужой
+// машине sandbox-инструменты Run (run_command/read_file/write_file,
+// op.TargetID пуст) продолжают жить под implicit-зонтиком и не получают
+// «mandate belongs to another target».
+func TestDispatcherExternalMandateDoesNotBlockSandboxTier(t *testing.T) {
+	store := newDispatcherMandateStore()
+	store.mandates["mandate-ext"] = workspace.Mandate{
+		ID: "mandate-ext", UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+		RunID: "run-1", TargetID: "ws-node-9", Status: workspace.MandateStatusActive,
+	}
+	op := dispatcherOp()
+	op.TargetID = "" // sandbox-тир Run: без явной среды
+
+	auth, err := authorizeExecutionOperation(context.Background(), store, op)
+	require.NoError(t, err, "мандат чужой среды не блокирует встроенный тир")
+	require.Equal(t, workspace.MandateAllow, auth.Verdict.Outcome)
+	require.Equal(t, implicitMandateID("run-1"), auth.MandateID)
+
+	// Отзыв мандата чужой среды действует только на неё — sandbox-тир жив.
+	revoked := store.mandates["mandate-ext"]
+	revoked.Status = workspace.MandateStatusRevoked
+	store.mandates["mandate-ext"] = revoked
+	auth, err = authorizeExecutionOperation(context.Background(), store, op)
+	require.NoError(t, err)
+	require.Equal(t, implicitMandateID("run-1"), auth.MandateID)
+
+	// Явный мандат БЕЗ привязки к среде ограничивает и sandbox-тир (§2.1):
+	// отозванный закрывает доступ, implicit не подменяет.
+	store.mandates["mandate-wide"] = workspace.Mandate{
+		ID: "mandate-wide", UserID: "alice", ScopeKind: "run", ScopeID: "run-1",
+		RunID: "run-1", Status: workspace.MandateStatusRevoked,
+	}
+	_, err = authorizeExecutionOperation(context.Background(), store, op)
+	require.Error(t, err)
+	require.Contains(t, store.audits, "execution.denied_after_mandate_end")
+}
+
 func TestDispatcherPathConstraints(t *testing.T) {
 	store := newDispatcherMandateStore()
 	store.mandates["mandate-paths"] = workspace.Mandate{
