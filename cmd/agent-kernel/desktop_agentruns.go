@@ -463,13 +463,32 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 	turnReasoning := map[int]string{}
 	// Текущий ход: маркеры turn.* не попадают в строки, но помечают каждую
 	// запись номером хода — карточка группирует трейс по «Ход N», как веб.
+	// Окно журнала может начинаться в середине хода (turn.started выпал), поэтому
+	// глобальный номер берётся из события, а счётчик — fallback для старых
+	// журналов без data.turn: иначе записи одного хода получают разные метки
+	// (счётчик от окна против честного data.turn у model.completed) и секции
+	// в карточке чередуются.
 	turn := 0
+	// Последний ход с известным номером: в журнале tools идут после
+	// model.completed своего хода, поэтому когда окно началось в середине
+	// хода (turn==0), tool-записи наследуют номер от модели.
+	lastModelTurn := 0
+	entryTurn := func() int {
+		if turn == 0 {
+			return lastModelTurn
+		}
+		return turn
+	}
 	for _, ev := range asc {
 		switch ev.Type {
 		case "run.started":
 			continue
 		case "turn.started":
-			turn++
+			if n := desktopEventInt(ev, "turn"); n > 0 {
+				turn = n
+			} else {
+				turn++
+			}
 			continue
 		case "turn.completed":
 			continue
@@ -495,6 +514,9 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 			if evTurn == 0 {
 				evTurn = turn
 			}
+			if evTurn > 0 {
+				lastModelTurn = evTurn
+			}
 			at := ev.OccurredAt.Format(time.RFC3339Nano)
 			if reasoning := turnReasoning[evTurn]; reasoning != "" {
 				entries = append(entries, desktopAgentRunTraceEntry{
@@ -517,7 +539,7 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
 				Event:      "tool.running",
 				Text:       desktopEventText(ev, "tool"),
-				Turn:       turn,
+				Turn:       entryTurn(),
 				Running:    true,
 			})
 			ops[opID] = openOp{tool: desktopEventText(ev, "tool"), startedAt: ev.OccurredAt, liveAt: len(entries) - 1}
@@ -529,7 +551,7 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
 				Event:      ev.Type,
 				Text:       firstNonEmptyText(desktopEventText(ev, "tool"), op.tool),
-				Turn:       turn,
+				Turn:       entryTurn(),
 			}
 			if open {
 				entry.DurationMs = ev.OccurredAt.Sub(op.startedAt).Milliseconds()
@@ -562,7 +584,7 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 				OccurredAt: ev.OccurredAt.Format(time.RFC3339Nano),
 				Event:      ev.Type,
 				Text:       text,
-				Turn:       turn,
+				Turn:       entryTurn(),
 			})
 		}
 	}

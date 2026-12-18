@@ -246,6 +246,74 @@ func TestDesktopRunTraceTailCap(t *testing.T) {
 	require.Equal(t, strconv.Itoa(len(asc)-2), entries[len(entries)-1].Text)
 }
 
+// TestDesktopRunTraceTurnWindowMidTurn — окно журнала начинается в середине
+// хода (turn.started выпал из desc-страницы): tool-записи без data.turn не
+// должны нумероваться счётчиком от окна, иначе один ход получает разные
+// метки (model.completed — честный глобальный номер, tools — 1,2,…) и
+// секции «Ход N» в карточке чередуются. Tools идут после model.completed
+// своего хода, поэтому наследуют его номер; следующий turn.started с
+// data.turn продолжает глобальную нумерацию.
+func TestDesktopRunTraceTurnWindowMidTurn(t *testing.T) {
+	base := time.Date(2026, 12, 18, 10, 39, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{
+		desktopRunEvent("model.completed", "run-x", "alice", "rd", "task-x", base.Add(time.Second), map[string]any{"turn": float64(20), "total_tokens": float64(100)}),
+		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(2*time.Second), map[string]any{"tool": "run_command", "operation_id": "op-1"}),
+		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(7*time.Second), map[string]any{"tool": "run_command", "operation_id": "op-1", "output": "ok", "exit_code": float64(0)}),
+		desktopRunEvent("turn.started", "run-x", "alice", "rd", "task-x", base.Add(8*time.Second), map[string]any{"turn": float64(21)}),
+		desktopRunEvent("model.completed", "run-x", "alice", "rd", "task-x", base.Add(9*time.Second), map[string]any{"turn": float64(21), "total_tokens": float64(110)}),
+		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(10*time.Second), map[string]any{"tool": "read_file", "operation_id": "op-2"}),
+		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(11*time.Second), map[string]any{"tool": "read_file", "operation_id": "op-2", "output": "data"}),
+	}
+	desc := make([]observation.Event, len(asc))
+	for i, ev := range asc {
+		desc[len(asc)-1-i] = ev
+	}
+
+	entries := desktopRunTrace(desc, started)
+
+	var turns []int
+	for _, entry := range entries {
+		turns = append(turns, entry.Turn)
+	}
+	// Метки монотонны: модель и её tools одного хода — один номер,
+	// чередования «глобальный/счётчик» больше нет.
+	require.Equal(t, []int{0, 20, 20, 21, 21}, turns)
+	require.Equal(t, []string{"run.started", "model.completed", "tool.completed", "model.completed", "tool.completed"},
+		[]string{entries[0].Event, entries[1].Event, entries[2].Event, entries[3].Event, entries[4].Event})
+	require.Equal(t, "run_command", entries[2].Text)
+}
+
+// TestDesktopRunTraceTurnLabelsSync — синхронизация меток: turn.started без
+// data.turn (старые журналы) по-прежнему тикает счётчиком, turn.started с
+// data.turn пересинхронизирует счётчик на глобальный номер.
+func TestDesktopRunTraceTurnLabelsSync(t *testing.T) {
+	base := time.Date(2026, 12, 18, 10, 39, 0, 0, time.UTC)
+	asc := []observation.Event{
+		desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil),
+		desktopRunEvent("turn.started", "run-x", "alice", "rd", "task-x", base.Add(time.Second), nil),
+		desktopRunEvent("model.completed", "run-x", "alice", "rd", "task-x", base.Add(2*time.Second), nil),
+		desktopRunEvent("turn.started", "run-x", "alice", "rd", "task-x", base.Add(3*time.Second), map[string]any{"turn": float64(7)}),
+		desktopRunEvent("model.completed", "run-x", "alice", "rd", "task-x", base.Add(4*time.Second), map[string]any{"turn": float64(7)}),
+		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(5*time.Second), map[string]any{"tool": "run_command", "operation_id": "op-1"}),
+		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(6*time.Second), map[string]any{"tool": "run_command", "operation_id": "op-1", "output": "ok"}),
+	}
+	desc := make([]observation.Event, len(asc))
+	for i, ev := range asc {
+		desc[len(asc)-1-i] = ev
+	}
+
+	entries := desktopRunTrace(desc, asc[0])
+
+	var turns []int
+	for _, entry := range entries {
+		turns = append(turns, entry.Turn)
+	}
+	// Без data.turn счётчик даёт 1; data.turn=7 пересинхронизировал,
+	// tool-запись наследует 7, а не «2» от счётчика.
+	require.Equal(t, []int{0, 1, 7, 7}, turns)
+}
+
 func TestDesktopRunTitleOfFallsBackToTaskAndRun(t *testing.T) {
 	base := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
 	ev := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
