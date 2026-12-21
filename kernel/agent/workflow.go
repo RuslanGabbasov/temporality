@@ -3213,6 +3213,37 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 								childFuture := workflow.ExecuteChildWorkflow(childCtx, "AgentRun", continueInput)
 								var childExec workflow.Execution
 								if startErr := childFuture.GetChildWorkflowExecution().Get(ctx, &childExec); startErr != nil {
+									// Коллизия WorkflowID означает уже идущее продолжение того
+									// же агента (Temporal отвергает только ОТКРЫТЫЙ child с тем
+									// же id): запрос не теряется — он уходит сигналом в это
+									// продолжение, как followup для поздних ответов (инцидент
+									// bgtask-32b3cdef: continue/01 «already started»).
+									if strings.Contains(startErr.Error(), "already started") || strings.Contains(startErr.Error(), "already exists") {
+										if sigErr := workflow.SignalExternalWorkflow(ctx, WorkflowID(input.SourceID, input.Project, continueRunID), "", AgentMessageSignal, message).Get(ctx, nil); sigErr == nil {
+											asked["continue_run"] = continueRunID
+											asked["continue"] = true
+											if err := emit(activityCtx, state, "agent.asked", asked); err != nil {
+												return result, err
+											}
+											if mode == "wait" {
+												reply, timedOut, waitErr := awaitAgentReply(ctx, requestID, time.Duration(timeoutSeconds)*time.Second, &deferredReplies)
+												if waitErr != nil {
+													return result, waitErr
+												}
+												if timedOut {
+													if err := emit(activityCtx, state, "agent.ask_expired", map[string]any{"request_id": requestID, "to_run": target.RunID, "timeout_seconds": timeoutSeconds}); err != nil {
+														return result, err
+													}
+													toolResult.Content = fmt.Sprintf("No reply within %d seconds. The request stays with the running continuation %s — a late answer will arrive as a follow-up message; continue with other work.", timeoutSeconds, continueRunID)
+												} else {
+													toolResult.Content = formatAgentReply(reply, askType)
+												}
+											} else {
+												toolResult.Content = fmt.Sprintf("Request delivered to the running continuation %s of %s (request_id: %s). The reply will arrive as a follow-up message at a turn boundary — do not poll the target.", continueRunID, target.AgentID, requestID)
+											}
+											goto askDone
+										}
+									}
 									if err := emit(activityCtx, state, "agent.ask_undeliverable", map[string]any{"request_id": requestID, "to": to, "to_run": target.RunID, "continue_run": continueRunID, "reason": boundedFailureDetail(startErr)}); err != nil {
 										return result, err
 									}
@@ -3269,10 +3300,10 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 									} else {
 										toolResult.Content = fmt.Sprintf("No result within %d seconds. The continue run %s keeps working — its final answer lands as that run's result (visible in the runs list).", timeoutSeconds, continueRunID)
 									}
-								askDone:
 								} else {
 									toolResult.Content = fmt.Sprintf("A continue run %s of %s is working on the ask (the run had already finished). Its final answer lands as that run's result — check the runs list.", continueRunID, target.AgentID)
 								}
+							askDone:
 							}
 							if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": call.Name, "output": compactJSON(toolResult.Content, 1000)}); err != nil {
 								return result, err
