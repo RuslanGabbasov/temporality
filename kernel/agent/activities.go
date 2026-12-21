@@ -3427,6 +3427,10 @@ func truncate(s string, limit int) string {
 	return s[:limit] + "…"
 }
 
+// stringArgs — аргумент command (массив строк). Модели регулярно присылают
+// его строкой: либо готовую shell-строку, либо JSON-кодированный массив
+// («двойное кодирование» из практики ранов). Обе формы разворачиваются
+// здесь: иначе каждый такой вызов — InvalidToolArguments и потраченный ход.
 func stringArgs(value any) ([]string, error) {
 	switch values := value.(type) {
 	case []string:
@@ -3436,13 +3440,28 @@ func stringArgs(value any) ([]string, error) {
 		for i, value := range values {
 			text, ok := value.(string)
 			if !ok {
-				return nil, fmt.Errorf("command[%d] must be a string", i)
+				return nil, fmt.Errorf("command[%d] must be a string; pass command as a JSON array of strings, e.g. {\"command\": [\"bash\", \"-lc\", \"ls -la\"]}", i)
 			}
 			result[i] = text
 		}
 		return result, nil
+	case string:
+		text := strings.TrimSpace(values)
+		if text == "" {
+			return nil, errors.New("command is empty")
+		}
+		// Двойное кодирование: строка целиком — JSON-массив строк.
+		if strings.HasPrefix(text, "[") {
+			var parsed []string
+			if err := json.Unmarshal([]byte(text), &parsed); err == nil && len(parsed) > 0 {
+				return parsed, nil
+			}
+		}
+		// Shell-строка (с &&, |, кавычками) — исполняется как bash -lc,
+		// как её и задумывал агент: без shell такая строка смысла не имеет.
+		return []string{"bash", "-lc", text}, nil
 	default:
-		return nil, errors.New("command must be an array of strings")
+		return nil, errors.New(`command must be a JSON array of strings, e.g. {"command": ["bash", "-lc", "ls -la"]}; got a different type`)
 	}
 }
 
