@@ -484,22 +484,17 @@ type planHalt struct {
 // planSummary renders the tool-result content the parent model reads: every
 // task with its status and, for completed tasks, a bounded final answer.
 // Rework history makes the quality loop visible: who rejected what and why.
-// attributionNote — строка атрибуции для ответов plan/delegate: инициатор
-// корневой задачи и его git-идентичность из профиля (docs/git-attribution.md).
-// Информация приходит из харнеса, а не из дисциплины агента.
-func attributionNote(input RunInput) string {
-	if input.GitName == "" && input.GitEmail == "" {
+// initiatorNote — напоминание делегируемому о заказчике работы: id
+// инициатора задачи и тул user_info для сведений о нём (имя, email,
+// атрибуты профиля, включая git-идентичность). Механика харнеса, не
+// дисциплина промптов.
+func initiatorNote(input RunInput) string {
+	uid := strings.TrimSpace(input.ActorID)
+	if uid == "" {
 		return ""
 	}
-	identity := strings.TrimSpace(strings.TrimSpace(input.GitName) + " <" + strings.TrimSpace(input.GitEmail) + ">")
-	if strings.TrimSpace(input.GitEmail) == "" {
-		identity = strings.TrimSpace(input.GitName)
-	}
-	if identity == "" || identity == "<>" {
-		return ""
-	}
-	return "\n\nАтрибуция задачи: коммиты и изменения — от имени инициатора задачи " + identity +
-		" (git author/committer); харнес выставляет GIT_AUTHOR_/GIT_COMMITTER_ в run_command автоматически."
+	return "\n\nИнициатор задачи — пользователь " + uid +
+		"; сведения о нём (имя, email, атрибуты профиля) — тул user_info, не угадывай."
 }
 
 func planSummary(spec PlanSpec, outcomes []planTaskOutcome, rejections []planRejection, halt planHalt) string {

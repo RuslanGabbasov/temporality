@@ -729,8 +729,8 @@ type User struct {
 	// fans an ask out to everyone whose title matches.
 	JobTitle string `json:"job_title,omitempty"`
 	// Attributes — универсальные атрибуты пользователя ключ-значение
-	// (docs/git-attribution.md): git-идентичность и произвольные поля,
-	// настраиваемые через справочник пользователей.
+	// (docs/user-attributes.md): произвольные поля профиля, настраиваемые
+	// через справочник пользователей.
 	Attributes map[string]string `json:"attributes,omitempty"`
 	Active     bool              `json:"active"`
 	// Federation identity (docs/auth-federation.md §6): the (issuer, external_id)

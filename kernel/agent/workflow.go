@@ -201,12 +201,6 @@ type RunInput struct {
 	// Ruslan Gabbasov himself.
 	ActorName string `json:"actor_name,omitempty"`
 	ActorRole string `json:"actor_role,omitempty"`
-	// GitName/GitEmail — git-идентичность инициатора корневой задачи из его
-	// профиля (docs/git-attribution.md): харнес выставляет GIT_AUTHOR_/
-	// GIT_COMMITTER_ env в run_command и несёт её в plan/delegate —
-	// атрибуция коммитов не зависит от дисциплины агента.
-	GitName  string `json:"git_name,omitempty"`
-	GitEmail string `json:"git_email,omitempty"`
 	Prompt   string `json:"prompt"`
 	// HintQuery is the user-intent text for prior-knowledge hint selection:
 	// the assembled prompt carries instruction templates («Classify it
@@ -547,10 +541,6 @@ type ToolRequest struct {
 	// ActorID is the run starter; send_file resolves them as the default
 	// recipient of agent-produced files.
 	ActorID string `json:"actor_id,omitempty"`
-	// GitName/GitEmail — git-идентичность инициатора задачи (профиль
-	// пользователя): run_command выставляет GIT_AUTHOR_/GIT_COMMITTER_ env.
-	GitName  string `json:"git_name,omitempty"`
-	GitEmail string `json:"git_email,omitempty"`
 	// AgentID identifies the structured agent definition the run executes;
 	// sandbox containers carry it as a label so observability can show which
 	// agent occupies the host.
@@ -1850,7 +1840,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 		if err := emit(activityCtx, state, "plan.completed", completedData); err != nil {
 			return "", nil, err
 		}
-		content := planSummary(spec, outcomes, rejections, halt) + attributionNote(input)
+		content := planSummary(spec, outcomes, rejections, halt) + initiatorNote(input)
 		if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": "plan", "output": compactJSON(content, 1000)}); err != nil {
 			return "", nil, err
 		}
@@ -2532,7 +2522,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					return err
 				}
 				answer, _ := BoundedNarrative(child.Answer)
-				content = "Delegated agent \"" + p.agentID + "\" (run " + p.childRunID + ") finished with status " + child.Status + " after " + strconv.Itoa(child.Turns) + " turns. Final answer:\n\n" + answer + attributionNote(input)
+				content = "Delegated agent \"" + p.agentID + "\" (run " + p.childRunID + ") finished with status " + child.Status + " after " + strconv.Itoa(child.Turns) + " turns. Final answer:\n\n" + answer + initiatorNote(input)
 				if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": p.operationID, "arguments_hash": p.argumentsHash, "tool": "delegate", "output": compactJSON(content, 1000), "child_run_id": p.childRunID}); err != nil {
 					return err
 				}
@@ -2647,7 +2637,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				// ordinary duplicate path, instead of parking a second tool
 				// message that would never land.
 				backgroundDelegations = append(backgroundDelegations, &pendingDelegation{callID: call.ID, operationID: operationID, argumentsHash: argumentsHash, childRunID: childRunID, agentID: delegateAgentID, future: childFuture})
-				content := "Delegated run " + childRunID + " to \"" + delegateAgentID + "\" started in the background. Do not wait idle: continue with other work, and the child's final answer arrives automatically as a follow-up message; this run still waits for the child before it completes. Check progress with trace_read or run_status." + attributionNote(input)
+				content := "Delegated run " + childRunID + " to \"" + delegateAgentID + "\" started in the background. Do not wait idle: continue with other work, and the child's final answer arrives automatically as a follow-up message; this run still waits for the child before it completes. Check progress with trace_read or run_status." + initiatorNote(input)
 				if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": "delegate", "background": true, "child_run_id": childRunID, "output": compactJSON(content, 1000)}); err != nil {
 					return "", false, err
 				}
@@ -2951,7 +2941,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					return result, err
 				}
 				mandateStartedAt := workflow.Now(ctx)
-				if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
+				if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
 					toolFailed = true
 					activationErrorClass = runtimeActivationErrorClass(err)
 					activationDiagnostic = boundedFailureDetail(err)
@@ -3603,7 +3593,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 							// starts the process, later attempts attach to it.
 							RetryPolicy: backgroundActivityRetryPolicy(),
 						})
-						future := workflow.ExecuteActivity(bgCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe})
+						future := workflow.ExecuteActivity(bgCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe})
 						if err := startTool(); err != nil {
 							return result, err
 						}
@@ -3617,7 +3607,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 						// Wall latency from the workflow clock covers scheduling, retries
 						// and execution — the honest end-to-end cost of the operation.
 						toolStarted := workflow.Now(ctx)
-						if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
+						if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
 							toolBlocked = runtimeActivationBlocked(err)
 							toolFailed = !toolBlocked
 							failure := toolFailureData(operationID, argumentsHash, call.Name, call.Args, err)
@@ -3773,7 +3763,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 						// command is never re-executed.
 						RetryPolicy: backgroundActivityRetryPolicy(),
 					})
-					future := workflow.ExecuteActivity(bgCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe})
+					future := workflow.ExecuteActivity(bgCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe})
 					if err := startTool(); err != nil {
 						return result, err
 					}
@@ -3792,7 +3782,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					// Same wall-clock semantics as the approval path: scheduling,
 					// retries and execution in one number.
 					toolStarted := workflow.Now(ctx)
-					if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
+					if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
 						toolFailed = true
 						activationErrorClass = runtimeActivationErrorClass(err)
 						activationDiagnostic = boundedFailureDetail(err)
@@ -5593,23 +5583,32 @@ func systemPromptForRole(role string) string {
 	return base + " Your assigned team role is " + role + "; stay within that responsibility and ground handoffs in observed evidence."
 }
 
-// interlocutorBlock tells the model WHO it is talking to. Without a visible
-// identity the model invents one: a review dialog asked «comu na rewью: vam
-// ili Ruslanu Gabbasovu?» — of Ruslan Gabbasov himself. The run context
-// carried only a user id, and an id only becomes a name through tools the
-// model has no reason to call mid-conversation.
+// interlocutorBlock tells the model WHO it is talking to and on whose behalf
+// it works. Without a visible identity the model invents one: a review dialog
+// asked «comu na rewью: vam ili Ruslanu Gabbasovu?» — of Ruslan Gabbasov
+// himself. The run context carried only a user id, and an id only becomes a
+// name through tools the model has no reason to call mid-conversation.
+// The name gate stays: a non-user actor (trigger, agent id) resolves to
+// nothing and gets no block — a wrong identity is worse than none. With a
+// resolved name the block also carries the user id and the user_info hint
+// (docs/user-attributes.md): the model reads the profile attributes it needs
+// (git identity, contacts, …) on demand instead of guessing or asking.
 func interlocutorBlock(input RunInput) string {
-	if strings.TrimSpace(input.ActorName) == "" {
+	who := strings.TrimSpace(input.ActorName)
+	if who == "" {
 		return ""
 	}
-	who := strings.TrimSpace(input.ActorName)
 	if role := strings.TrimSpace(input.ActorRole); role != "" {
 		who += " (" + role + ")"
 	}
-	if input.ParentRunID != "" {
-		return "## Work requester\nThis work was requested by " + who + " — the human on whose behalf the parent run delegates. Keep the final answer report-ready for them."
+	if uid := strings.TrimSpace(input.ActorID); uid != "" {
+		who += " (user " + uid + ")"
 	}
-	return "## Interlocutor\nYou are talking to " + who + " — the person who started this run. They ARE the user of this conversation: never offer them as an alternative to themselves, and when a tool needs reviewers, askers or recipients, that is the human in the loop."
+	const profileHint = " Their profile (name, email and key-value attributes such as git identity) is available via the user_info tool — read it when you need facts about them instead of guessing or asking."
+	if input.ParentRunID != "" {
+		return "## Work requester\nThis work was requested by " + who + " — the human on whose behalf the parent run delegates. Keep the final answer report-ready for them." + profileHint
+	}
+	return "## Interlocutor\nYou are talking to " + who + " — the person who started this run. They ARE the user of this conversation: never offer them as an alternative to themselves, and when a tool needs reviewers, askers or recipients, that is the human in the loop." + profileHint
 }
 
 // skillsPromptSection renders the agent's skills as a compact canonical
@@ -6995,6 +6994,7 @@ func KernelTools() []llm.ToolDef {
 		{Name: "notify_human", Description: "Send a one-way notification to a person's preferred channel (Matrix, Telegram) WITHOUT pausing the run: progress updates, «no answer arrived within the TTL — I proceeded with the safest option», completion notices. Nothing is expected back and no reply is routed back; the run continues immediately. Use ask_human when you need an answer. In a Matrix-thread run the notice lands in the task thread and only the thread owner may be addressed", Parameters: map[string]any{"type": "object", "properties": map[string]any{"message": map[string]any{"type": "string", "description": "The notification text, self-contained: what happened and what you will do next"}, "recipient": map[string]any{"type": "string", "description": "Logical recipient like ask_human: user id/name (user:alice) or project_owner. Defaults to the operator who started this run"}}, "required": []string{"message"}}},
 		{Name: "list_triggers", Description: "List all configured triggers (schedules, webhooks, event listeners) for this project", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}},
 		{Name: "agents", Description: "List agents available for delegation in this project: exact agent_id values, display names, purpose and capabilities. Ids are not always derivable from display names, so call this before delegate/plan and use the reported agent_id verbatim", Parameters: map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string", "description": "Optional substring matched against agent id or name"}}}},
+		{Name: "user_info", Description: "Read a workspace user's profile: id, name, email, role, job title and key-value attributes (e.g. git identity git.name/git.email). Defaults to the user this run works for (its initiator). Use it when you need facts about the requester — never guess them and do not ask the human for profile details", Parameters: map[string]any{"type": "object", "properties": map[string]any{"user_id": map[string]any{"type": "string", "description": "User id to read; defaults to the run's initiator (the user you work for)"}}}},
 		{Name: "create_trigger", Description: "Create a new trigger to automatically launch agent runs. Types: schedule (cron-based), webhook (HTTP endpoint), event (reacts to journal events).", Parameters: map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "type": map[string]any{"type": "string", "enum": []string{"schedule", "webhook", "event"}}, "cron": map[string]any{"type": "string", "description": "Cron expression for schedule triggers, e.g. '0 9 * * 1-5'"}, "prompt": map[string]any{"type": "string", "description": "The prompt sent to the agent when the trigger fires"}, "path": map[string]any{"type": "string", "description": "URL path for webhook triggers"}, "event_type": map[string]any{"type": "string", "description": "Event type to react to for event triggers, e.g. 'tool.failed', 'artifact.review.requested', 'secret.issued'. Fires only on events observed after creation"}, "filter": map[string]any{"type": "object", "description": "Event trigger filters, all must match: actor_id, actor_type, project, data.<field> (exact string match on the event payload)", "additionalProperties": map[string]any{"type": "string"}}, "agent_id": map[string]any{"type": "string", "description": "Agent to use (optional, uses default if empty)"}}, "required": []string{"name", "type", "prompt"}}},
 		{Name: "update_trigger", Description: "Update an existing trigger's configuration (enable/disable, change cron, update prompt, etc.)", Parameters: map[string]any{"type": "object", "properties": map[string]any{"trigger_id": map[string]any{"type": "string"}, "enabled": map[string]any{"type": "boolean"}, "cron": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}, "name": map[string]any{"type": "string"}}, "required": []string{"trigger_id"}}},
 		{Name: "delete_trigger", Description: "Delete a trigger by ID", Parameters: map[string]any{"type": "object", "properties": map[string]any{"trigger_id": map[string]any{"type": "string"}}, "required": []string{"trigger_id"}}},

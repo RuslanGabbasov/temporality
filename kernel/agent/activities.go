@@ -424,6 +424,53 @@ func (a *Activities) resolveActorIdentity(actorID string) (string, string, error
 	return strings.TrimSpace(user.Name), strings.TrimSpace(user.Role), nil
 }
 
+// handleUserInfo — сведения о пользователе (docs/user-attributes.md): id, имя,
+// email, должность и атрибуты профиля (git-идентичность и произвольные поля).
+// По умолчанию — инициатор рана. Токены и пароли в ответ не попадают.
+func (a *Activities) handleUserInfo(ctx context.Context, request ToolRequest) (ToolResult, error) {
+	userID, _ := request.Arguments["user_id"].(string)
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		userID = strings.TrimSpace(request.ActorID)
+	}
+	if userID == "" {
+		return ToolResult{Content: "error: user_id is required — this run has no user initiator"}, nil
+	}
+	body, status, err := a.workspaceDo(ctx, http.MethodGet,
+		fmt.Sprintf("%s/v1/workspace/users/%s", a.WorkspaceURL, url.PathEscape(userID)), nil)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if status == http.StatusNotFound {
+		return ToolResult{Content: fmt.Sprintf("error: unknown user %q", userID)}, nil
+	}
+	if status >= 400 {
+		return ToolResult{Content: fmt.Sprintf("error: user %q cannot be read (HTTP %d)", userID, status)}, nil
+	}
+	var user struct {
+		ID         string            `json:"id"`
+		Name       string            `json:"name"`
+		Email      string            `json:"email"`
+		Role       string            `json:"role"`
+		JobTitle   string            `json:"job_title"`
+		OrgUnitID  string            `json:"org_unit_id"`
+		Attributes map[string]string `json:"attributes"`
+	}
+	if err := json.Unmarshal([]byte(body), &user); err != nil {
+		return ToolResult{Content: "error: malformed user profile"}, nil
+	}
+	attributes := user.Attributes
+	if attributes == nil {
+		attributes = map[string]string{}
+	}
+	profile := map[string]any{
+		"id": user.ID, "name": user.Name, "email": user.Email, "role": user.Role,
+		"job_title": user.JobTitle, "org_unit_id": user.OrgUnitID, "attributes": attributes,
+	}
+	encoded, _ := json.Marshal(profile)
+	return ToolResult{Content: string(encoded)}, nil
+}
+
 func (a *Activities) PrepareRun(input *RunInput) error {
 	input.SourceID = a.SourceID
 	// Who is the interlocutor: resolve the run's actor into the name the model
@@ -570,12 +617,6 @@ func (a *Activities) ResolveAgent(ctx context.Context, request ResolveAgentReque
 	child.TaskID = request.TaskID
 	child.Prompt = request.Prompt
 	child.ActorID = request.ActorID
-	// Атрибуция механически доходит до каждого дочернего рана: инициатор
-	// корневой задачи и его git-идентичность — в prompt (plan/delegate и
-	// прочие наследники рана).
-	if child.GitName != "" || child.GitEmail != "" {
-		child.Prompt = withAttribution(child.Prompt, child.GitName, child.GitEmail)
-	}
 	child.DelegationDepth = request.DelegationDepth
 	if request.Filesystem != nil {
 		// Filesystem policy inheritance (docs/filesystem-policy.md §6.2): the
@@ -1479,37 +1520,6 @@ func (a *Activities) emitModelRoute(ctx context.Context, request ModelRequest, a
 // and network posture of the run plus the resolved profile overrides
 // (docs/sandbox-profiles.md §3.3). Network posture comes from the worker-wide
 // field PrepareRun keeps in sync with the current run (pre-existing behavior).
-// gitAttributionEnv — GIT_AUTHOR_/GIT_COMMITTER_ env из git-идентичности
-// инициатора задачи (docs/git-attribution.md): коммиты атрибутируются
-// механически, а не по дисциплине агента.
-func gitAttributionEnv(request ToolRequest) []string {
-	if request.GitName == "" && request.GitEmail == "" {
-		return nil
-	}
-	return []string{
-		"GIT_AUTHOR_NAME=" + request.GitName,
-		"GIT_AUTHOR_EMAIL=" + request.GitEmail,
-		"GIT_COMMITTER_NAME=" + request.GitName,
-		"GIT_COMMITTER_EMAIL=" + request.GitEmail,
-	}
-}
-
-// withAttribution приписывает к prompt дочернего рана блок атрибуции
-// (docs/git-attribution.md): инициатор корневой задачи и его git-идентичность
-// из профиля — механически при каждом делегировании, а не через навыки.
-func withAttribution(prompt, gitName, gitEmail string) string {
-	identity := strings.TrimSpace(strings.TrimSpace(gitName) + " <" + strings.TrimSpace(gitEmail) + ">")
-	if strings.TrimSpace(gitEmail) == "" {
-		identity = strings.TrimSpace(gitName)
-	}
-	if identity == "" || identity == "<>" {
-		return prompt
-	}
-	return prompt + "\n\n--- Атрибуция задачи (харнес) ---\n" +
-		"Инициатор задачи: " + identity + ". Коммиты и атрибуция изменений (git author/committer) — от его имени.\n" +
-		"Харнес автоматически выставляет GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL/GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL в каждом run_command; при ручной настройке git используй эти значения."
-}
-
 func (a *Activities) sandboxRequest(request ToolRequest, command []string, timeout int, secretEnv []string) (sandbox.Request, error) {
 	net := ""
 	if a.NetworkAccess {
@@ -1521,10 +1531,7 @@ func (a *Activities) sandboxRequest(request ToolRequest, command []string, timeo
 		TimeoutSeconds: timeout,
 		ReadOnly:       request.ReadOnly || request.Role == "reviewer" || request.Role == "qa",
 		Network:        net,
-		// Атрибуция задачи (docs/git-attribution.md): git-идентичность
-		// инициатора — в env каждого run_command механически, мимо
-		// дисциплины агента. Порядок: после секретов — атрибуция главнее.
-		Env: append(append([]string{}, secretEnv...), gitAttributionEnv(request)...),
+		Env:            secretEnv,
 		// No profile, no explicit mode: the classic Docker container
 		// (docs/sysbox-sandbox.md §3.1).
 		RuntimeMode: sandbox.RuntimeStandard,
@@ -2013,6 +2020,8 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 		return a.handleUsageReport(ctx, request)
 	case "get_collaborators":
 		return a.handleGetCollaborators(ctx, request)
+	case "user_info":
+		return a.handleUserInfo(ctx, request)
 	case "skill_inspect", "skill_validate", "skill_history", "skill_executions", "skill_memory":
 		return a.handleSkillAction(ctx, request)
 	case "skill_propose":

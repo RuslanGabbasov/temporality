@@ -2789,7 +2789,7 @@ export const ru: Record<string, string> = {
     'users.email_label': 'Эл. почта',
     'users.job_title_label': 'Должность',
     'users.attributes_label': 'Атрибуты',
-    'users.attributes_hint': 'Произвольные поля профиля ключ-значение. Атрибуция коммитов: git.name, git.email.',
+    'users.attributes_hint': 'Произвольные поля профиля ключ-значение: например, git-идентичность (git.name, git.email) или контакты.',
     'users.attribute_key': 'Ключ',
     'users.attribute_value': 'Значение',
     'users.attribute_add': 'Добавить атрибут',

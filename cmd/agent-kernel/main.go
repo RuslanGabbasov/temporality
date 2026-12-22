@@ -3684,10 +3684,6 @@ func main() {
 		if actorID := r.URL.Query().Get("actor_id"); actorID != "" {
 			if user, uErr := ws.GetUser(r.Context(), actorID); uErr == nil {
 				actorUnit = user.OrgUnitID
-				// Git-идентичность инициатора (docs/git-attribution.md):
-				// харнес проносит её через делегирование и выставляет
-				// GIT_AUTHOR_/GIT_COMMITTER_ env в run_command.
-				input.GitName, input.GitEmail = user.GitIdentity()
 			}
 		}
 		if pErr := applyRunPolicy(r.Context(), ws, costPrices, project, actorUnit, "", &input); pErr != nil {

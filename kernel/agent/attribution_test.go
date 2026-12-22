@@ -1,9 +1,8 @@
 package agent
 
-// Атрибуция коммитов на уровне харнеса (docs/git-attribution.md):
-// git-идентичность инициатора задачи механически доходит до дочерних ранов
-// (prompt) и до run_command (GIT_AUTHOR_/GIT_COMMITTER_ env) — мимо
-// дисциплины агента.
+// Проброска инициатора задачи (docs/user-attributes.md): модель видит id
+// пользователя, на которого работает, и получает его сведения тулом
+// user_info — без угадывания и лишних вопросов человеку.
 
 import (
 	"testing"
@@ -11,33 +10,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGitAttributionEnv(t *testing.T) {
-	// Без идентичности env не добавляется.
-	require.Empty(t, gitAttributionEnv(ToolRequest{}))
+func TestInterlocutorBlockCarriesUser(t *testing.T) {
+	// Корневой ран: имя, роль, id инициатора и подсказка про user_info.
+	block := interlocutorBlock(RunInput{
+		ActorID: "user-42", ActorName: "Ruslan Gabbasov", ActorRole: "admin",
+	})
+	require.Contains(t, block, "Ruslan Gabbasov (admin)")
+	require.Contains(t, block, "user user-42")
+	require.Contains(t, block, "user_info")
+	require.Contains(t, block, "attributes")
 
-	// Идентичность инициатора — в обеих ролях git.
-	env := gitAttributionEnv(ToolRequest{GitName: "Ruslan", GitEmail: "ruslan@directum.ru"})
-	require.Contains(t, env, "GIT_AUTHOR_NAME=Ruslan")
-	require.Contains(t, env, "GIT_AUTHOR_EMAIL=ruslan@directum.ru")
-	require.Contains(t, env, "GIT_COMMITTER_NAME=Ruslan")
-	require.Contains(t, env, "GIT_COMMITTER_EMAIL=ruslan@directum.ru")
+	// Дочерний ран (делегирование): заказчик работы — тот же инициатор.
+	child := interlocutorBlock(RunInput{
+		ActorID: "user-42", ActorName: "Ruslan Gabbasov", ParentRunID: "run-1/delegate/01",
+	})
+	require.Contains(t, child, "## Work requester")
+	require.Contains(t, child, "user user-42")
+	require.Contains(t, child, "user_info")
+
+	// Имя не разрешилось (триггер/агент) — блока нет: неверная идентичность
+	// хуже отсутствующей.
+	require.Empty(t, interlocutorBlock(RunInput{ActorID: "trigger-1"}))
+
+	// Без актора (триггер) блока нет.
+	require.Empty(t, interlocutorBlock(RunInput{}))
 }
 
-func TestWithAttributionAppendsBlock(t *testing.T) {
-	// Дочерний ран получает блок атрибуции механически (ResolveAgent).
-	prompt := withAttribution("Сделай задачу", "Ruslan", "ruslan@directum.ru")
-	require.Contains(t, prompt, "Сделай задачу")
-	require.Contains(t, prompt, "Атрибуция задачи")
-	require.Contains(t, prompt, "Ruslan <ruslan@directum.ru>")
-	require.Contains(t, prompt, "GIT_AUTHOR_NAME")
+func TestInitiatorNote(t *testing.T) {
+	// Ответы plan/delegate напоминают о заказчике и туле сведений.
+	note := initiatorNote(RunInput{ActorID: "user-42"})
+	require.Contains(t, note, "user-42")
+	require.Contains(t, note, "user_info")
 
-	// Без идентичности prompt не меняется.
-	require.Equal(t, "p", withAttribution("p", "", ""))
-}
-
-func TestAttributionNote(t *testing.T) {
-	require.Empty(t, attributionNote(RunInput{}))
-	note := attributionNote(RunInput{GitName: "Ruslan", GitEmail: "ruslan@directum.ru"})
-	require.Contains(t, note, "Ruslan <ruslan@directum.ru>")
-	require.Contains(t, note, "git author/committer")
+	// Ран без пользовательского инициатора — без напоминания.
+	require.Empty(t, initiatorNote(RunInput{}))
 }

@@ -2789,7 +2789,7 @@ export const en: Record<string, string> = {
     'users.email_label': 'Email',
     'users.job_title_label': 'Job title',
     'users.attributes_label': 'Attributes',
-    'users.attributes_hint': 'Key-value profile fields. Commit attribution: git.name, git.email.',
+    'users.attributes_hint': 'Key-value profile fields: e.g. git identity (git.name, git.email) or contacts.',
     'users.attribute_key': 'Key',
     'users.attribute_value': 'Value',
     'users.attribute_add': 'Add attribute',

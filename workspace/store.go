@@ -1724,21 +1724,6 @@ func scanAttributes(raw []byte) map[string]string {
 	return attributes
 }
 
-// GitIdentity — git-идентичность пользователя для атрибуции коммитов
-// (docs/git-attribution.md): атрибуты git.name/git.email с фолбэком на имя и
-// email профиля. Пустые строки, если идентичности нет вообще.
-func (u User) GitIdentity() (name, email string) {
-	name = strings.TrimSpace(u.Attributes["git.name"])
-	if name == "" {
-		name = strings.TrimSpace(u.Name)
-	}
-	email = strings.TrimSpace(u.Attributes["git.email"])
-	if email == "" {
-		email = strings.TrimSpace(u.Email)
-	}
-	return name, email
-}
-
 // channelList keeps the channels column an array even when empty.
 func channelList(channels []UserChannel) []UserChannel {
 	if channels == nil {
