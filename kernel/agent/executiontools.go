@@ -217,9 +217,10 @@ var executionToolDefs = []llm.ToolDef{
 	},
 	{
 		Name: ExecutionToolExec,
-		Description: "Execute a command on an Execution Target (§5.3). External targets require target_id, " +
-			"workspace_id (where the adapter needs it) and target_handle — the mandate id from execution.mandate.request. " +
-			"Without target_id the command runs in the run's built-in sandbox environment. Never pass SSH hosts, " +
+		Description: "Execute a command on an Execution Target (§5.3). Always pass target_id — for the run's built-in sandbox use run_command instead. " +
+			"External targets (servers, VMs, containers) require workspace_id (where the adapter needs it) and target_handle — " +
+			"the mandate id from execution.mandate.request. The user's OWN workstation (ws-…) needs no mandate ceremony: " +
+			"it runs through the local bridge under the node's local policy, the same tier as local_shell. Never pass SSH hosts, " +
 			"passwords or keys here — connection details are configured server-side and secrets are never visible to you. " +
 			"Command semantics follow the target's shell (§4.4): sh on POSIX targets, PowerShell on windows targets — " +
 			"they are NOT interchangeable. pty=true runs the command under a PTY (§4.3) and requires the shell.exec.pty " +

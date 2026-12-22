@@ -256,11 +256,12 @@ func TestDispatcherRevokedExplicitMandateNeverFallsBackToImplicit(t *testing.T) 
 	}
 }
 
-// TestDispatcherImplicitDeniedForExternalTarget — §2.1 п.4–5: implicit-мандат
-// не выдаётся на внешние среды (Workstation/Server/VM) — требуется явный
-// пользовательский мандат.
-func TestDispatcherImplicitDeniedForExternalTarget(t *testing.T) {
-	for _, target := range []string{"ws-node-1", "srv-1"} {
+// TestDispatcherImplicitTiers — тиры implicit-зонта (§2.1 п.4–5): внешние
+// среды (Server/VM/Container) требуют явного мандата, а СОБСТВЕННАЯ рабочая
+// станция идёт тиром моста — её политику исполняет сам узел, как у
+// local_shell (единая поверхность не строже собственного моста).
+func TestDispatcherImplicitTiers(t *testing.T) {
+	for _, target := range []string{"srv-1", "vm-1"} {
 		store := newDispatcherMandateStore()
 		op := dispatcherOp()
 		op.TargetID = target
@@ -269,6 +270,16 @@ func TestDispatcherImplicitDeniedForExternalTarget(t *testing.T) {
 		require.Contains(t, err.Error(), "execution.mandate.request", "отказ подсказывает путь получения мандата")
 		require.Empty(t, store.mandates[implicitMandateID("run-1")].ID)
 	}
+
+	// Своя рабочая станция: мост исполняет операцию по политике узла
+	// (разрешённые каталоги, одобрение опасного) — implicit допустим.
+	store := newDispatcherMandateStore()
+	op := dispatcherOp()
+	op.TargetID = "ws-node-1"
+	auth, err := authorizeExecutionOperation(context.Background(), store, op)
+	require.NoError(t, err)
+	require.Equal(t, workspace.MandateAllow, auth.Verdict.Outcome)
+	require.Equal(t, implicitMandateID("run-1"), auth.MandateID)
 }
 
 // TestDispatcherRevokedImplicitMandateIsNotReissued — §2.1 п.6: старый

@@ -364,10 +364,13 @@ type executionTargetLookup interface {
 	GetExecutionTarget(ctx context.Context, id string) (workspace.ExecutionTarget, error)
 }
 
-// execRequireNativeTarget — implicit-мандат допустим только для встроенной
-// (Native) среды или операции без явной среды (sandbox-тир рана). Внешние
-// среды (Workstation/Server/VM/Container) требуют явного пользовательского
-// мандата: системный зонтик не подменяет разрешение (§2.1 п.4–5).
+// execRequireNativeTarget — implicit-мандат допустим для встроенной (Native)
+// среды, операции без явной среды (sandbox-тир рана) и СОБСТВЕННОЙ
+// рабочей станции пользователя: её мост (desktop-connector) исполняет
+// политикой самого узла (разрешённые каталоги, одобрение опасного), и тот же
+// тир уже имеет local_shell — единая поверхность не должна быть строже
+// собственного моста. Внешние среды (Server/VM/Container) требуют явного
+// пользовательского разрешения — зонтик его не подменяет.
 func execRequireNativeTarget(ctx context.Context, store executionMandateStore, targetID string) error {
 	if strings.TrimSpace(targetID) == "" {
 		return nil // встроенная среда (sandbox-инструменты рана)
@@ -380,7 +383,13 @@ func execRequireNativeTarget(ctx context.Context, store executionMandateStore, t
 	if err != nil {
 		return fmt.Errorf("implicit mandate is denied for target %s: target cannot be resolved, explicit user mandate required — request one with execution.mandate.request (%v)", targetID, err)
 	}
-	if target.Type == "native" {
+	switch target.Type {
+	case workspace.TargetTypeNative:
+		return nil
+	case workspace.TargetTypeWorkstation:
+		// Мост рабочей станции: операцию исполняет узел по своей локальной
+		// политике — тот же тир, что у local_shell (единый контур
+		// диспетчера и истории, без мандатного церемониала).
 		return nil
 	}
 	return fmt.Errorf("implicit mandate is denied for %s target %s: explicit user mandate required — request one with execution.mandate.request (system policy covers only the native target)", target.Type, targetID)
