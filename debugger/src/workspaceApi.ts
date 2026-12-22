@@ -1742,7 +1742,12 @@ export const workspaceApi = {
   createConversation: (data: { id: string; agent_id: string; project_id: string; title?: string }) =>
     request<{ id: string; owner_id: string; agent_id: string; status: string }>('/v1/conversations', { method: 'POST', body: JSON.stringify(data) }),
   getConversation: (id: string) =>
-    request<{ id: string; owner_id: string; agent_id: string; status: string; last_message_sequence?: number }>(`/v1/conversations/${encodeURIComponent(id)}`),
+    request<{ id: string; owner_id: string; agent_id: string; status: string; last_message_sequence?: number; metadata?: Record<string, unknown> }>(`/v1/conversations/${encodeURIComponent(id)}`),
+  // Явные настройки разговора (тумблер «Внешнее исполнение»): без него ход
+  // работает только в родной песочнице, тулы стенда/моста агенту не
+  // предлагаются (иначе каждый ход провоцируется на «выпросить стенд»).
+  updateConversation: (id: string, data: { external_execution: boolean }) =>
+    request<{ id: string; metadata?: Record<string, unknown> }>(`/v1/conversations/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
   postConversationMessage: (conversationId: string, data: { id: string; content: { text: string }; attachments?: UploadedFile[] }) =>
     request<{ message: { id: string; sequence: number }; response?: { id: string; content: { text?: string } | string; metadata?: { dispatch_task?: string } }; duplicate: boolean; absorbed?: boolean }>(
       `/v1/conversations/${encodeURIComponent(conversationId)}/messages`, { method: 'POST', body: JSON.stringify(data) }),

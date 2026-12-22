@@ -27,6 +27,7 @@ type conversationStore interface {
 	CreateConversation(context.Context, *workspace.Conversation) error
 	BindConversationSource(context.Context, string, string, string, string) error
 	GetConversation(context.Context, string) (workspace.Conversation, error)
+	SetConversationMetadataKey(ctx context.Context, conversationID, key string, value any) error
 	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
 	ListConversationMessages(context.Context, string, int64, int) ([]workspace.ConversationMessage, error)
 	GetConversationMessage(context.Context, string, string) (workspace.ConversationMessage, error)
@@ -668,6 +669,46 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 		writeJSON(w, http.StatusCreated, conversation)
 	})
 
+	// PATCH /v1/conversations/{id} — явные настройки разговора: сейчас только
+	// external_execution («явная задача на внешнее исполнение»): тумблер чата
+	// включает тулы execution/моста для этого разговора (без него ход работает
+	// только в родной песочнице).
+	mux.HandleFunc("PATCH /v1/conversations/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !gate.Allow(w, r, controlplane.RoleWriter) {
+			return
+		}
+		conversation, err := store.GetConversation(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeConversationError(w, err)
+			return
+		}
+		if conversation.OwnerID != requestUserID(r) {
+			writeError(w, http.StatusNotFound, errors.New("unknown conversation"))
+			return
+		}
+		var req struct {
+			ExternalExecution *bool `json:"external_execution"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		if req.ExternalExecution == nil {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("external_execution is required"))
+			return
+		}
+		if err := store.SetConversationMetadataKey(r.Context(), conversation.ID, "external_execution", *req.ExternalExecution); err != nil {
+			writeConversationError(w, err)
+			return
+		}
+		updated, err := store.GetConversation(r.Context(), conversation.ID)
+		if err != nil {
+			writeConversationError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, updated)
+	})
+
 	mux.HandleFunc("GET /v1/conversations/{id}/messages/{messageID}/stream", func(w http.ResponseWriter, r *http.Request) {
 		if !gate.Allow(w, r, controlplane.RoleReader) {
 			return
@@ -1263,6 +1304,20 @@ func matrixVisibleProjects(ctx context.Context, store *workspace.Store, owner st
 	return visible, nil
 }
 
+// conversationExternalExecution — «явная задача на внешнее исполнение»:
+// флаг в metadata разговора (тумблер чата) или запуск из десктоп-приложения,
+// который включает его автоматически. Без него ход не получает тулы
+// execution/моста локального исполнения — иначе каждый ход провоцируется
+// на «выпросить стенд» и выбегание из родной песочницы.
+func conversationExternalExecution(conversation workspace.Conversation) bool {
+	var metadata map[string]any
+	if err := json.Unmarshal(conversation.Metadata, &metadata); err != nil {
+		return false
+	}
+	enabled, _ := metadata["external_execution"].(bool)
+	return enabled
+}
+
 func runConversationTurn(ctx context.Context, activities *kernelagent.Activities, store *workspace.Store, conversation workspace.Conversation, history []workspace.ConversationMessage, tokenKey string, directives ...string) (string, error) {
 	if store == nil {
 		// The turn cannot resolve a voice, a context or an answer without the
@@ -1354,6 +1409,9 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	// возможностями ход владеет и какому честному контракту должен следовать
 	// ответ (§6.6).
 	var turnTools []directTool
+	// Внешнее исполнение — только по явной задаче/запуску из десктопа:
+	// sandbox и память хода остаются всегда, а тулы стенда/моста — нет.
+	externalExecution := conversationExternalExecution(conversation)
 	if assistantTurn {
 		// The launch tool carries the turn's ORIGIN as server-side context
 		// (docs/conversational-runtime-refactoring.md §5.2) — the model never
@@ -1367,9 +1425,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		}
 		launcher := conversationLaunchRegistry.Load()
 		turnTools = buildConversationAssistantTools(activities, store, conversation, projectID, origin, launcher, launcher.runResolver())
-		// Локальные инструменты (§5 плана UX) — только когда у владельца
-		// есть узел исполнения: агенту незачем звать недоступное.
-		if store != nil {
+		if store != nil && externalExecution {
 			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID)...)
 			// Единая поверхность исполнения (§5.2): реестр сред, запрос
 			// полномочий и операции через явный target_handle.
@@ -1377,7 +1433,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		}
 	} else {
 		turnTools = buildConversationDirectTools(activities, store, conversation, projectID)
-		if store != nil {
+		if store != nil && externalExecution {
 			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID)...)
 			turnTools = append(turnTools, buildExecutionTools(store, conversation.OwnerID, tokenKey, projectID)...)
 		}

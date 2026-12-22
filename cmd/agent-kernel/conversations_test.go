@@ -350,6 +350,22 @@ func (s *memoryConversationStore) AttachConversationLead(context.Context, string
 	return nil
 }
 
+func (s *memoryConversationStore) SetConversationMetadataKey(_ context.Context, conversationID, key string, value any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conv, ok := s.conversations[conversationID]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	meta := map[string]any{}
+	_ = json.Unmarshal(conv.Metadata, &meta)
+	meta[key] = value
+	raw, _ := json.Marshal(meta)
+	conv.Metadata = raw
+	s.conversations[conversationID] = conv
+	return nil
+}
+
 func newConversationServer(t *testing.T, store *memoryConversationStore, runner conversationTurnRunner) *httptest.Server {
 	t.Helper()
 	gate, err := controlplane.NewGate("writer:alice:writer:*;other:bob:writer:*")

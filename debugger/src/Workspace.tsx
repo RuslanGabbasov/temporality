@@ -892,6 +892,32 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
 
   const activeConv = conversations.find((c) => c.id === activeConvId) ?? null
 
+  // Внешнее исполнение (§5.2): явная задача на выполнение на внешнем стенде —
+  // тумблер включает тулы execution/моста для этого разговора; без него ход
+  // работает только в родной песочнице и не провоцируется «выпросить стенд».
+  const [externalExecution, setExternalExecution] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    setExternalExecution(false)
+    if (!activeConvId) return
+    void workspaceApi.getConversation(activeConvId)
+      .then((conv) => {
+        if (!cancelled) setExternalExecution(Boolean((conv.metadata as { external_execution?: boolean } | undefined)?.external_execution))
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [activeConvId])
+  const toggleExternalExecution = async () => {
+    if (!activeConvId) return
+    const next = !externalExecution
+    setExternalExecution(next) // сервер подтвердит; откат при ошибке
+    try {
+      await workspaceApi.updateConversation(activeConvId, { external_execution: next })
+    } catch {
+      setExternalExecution(!next)
+    }
+  }
+
   // Тикер секунд для баббла direct-хода («Модель формулирует ответ · N с»):
   // интервал живёт только пока в активном чате есть такая заглушка.
   const [directNowTick, setDirectNowTick] = useState(() => Date.now())
@@ -3038,6 +3064,14 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             <div style={{ padding: '0.5rem 1rem', borderBottom: '1px solid var(--tm-border)', background: 'var(--tm-surface)', display: 'flex', alignItems: 'center', gap: '0.75rem', flexShrink: 0 }}>
               <strong style={{ fontSize: '0.875rem' }}>{activeConv.title}</strong>
               {activeConv.agentId && <Tag type="blue" size="sm">{agentName(activeConv.agentId)}</Tag>}
+              <Button
+                size="sm"
+                kind={externalExecution ? 'secondary' : 'ghost'}
+                onClick={() => void toggleExternalExecution()}
+                title={t('chat.external_execution_hint') ?? 'An explicit external-execution task: the agent gets the stand/workstation tools in this chat. Off by default — the agent stays in its native sandbox.'}
+              >
+                {externalExecution ? (t('chat.external_execution_on') ?? 'External execution: on') : (t('chat.external_execution') ?? 'External execution: off')}
+              </Button>
               {taskChipRows(convTasks[activeConv.id] ?? []).map((ct) => {
                 const color = STATUS_COLORS[ct.status] || (ct.status === 'active' ? 'blue' : 'gray')
                 const label = ct.task_id.length > 12 ? `${ct.task_id.slice(0, 8)}…` : ct.task_id

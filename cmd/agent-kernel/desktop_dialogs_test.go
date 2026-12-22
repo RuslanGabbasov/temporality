@@ -117,13 +117,28 @@ func (c *desktopTestConv) SetConversationProject(_ context.Context, conversation
 	if !ok {
 		return workspace.ErrNotFound
 	}
-	meta := map[string]string{}
+	meta := map[string]any{}
 	_ = json.Unmarshal(conversation.Metadata, &meta)
 	if projectID == "" {
 		delete(meta, "project_id")
 	} else {
 		meta["project_id"] = projectID
 	}
+	raw, _ := json.Marshal(meta)
+	conversation.Metadata = raw
+	return nil
+}
+
+func (c *desktopTestConv) SetConversationMetadataKey(_ context.Context, conversationID, key string, value any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conversation, ok := c.conversations[conversationID]
+	if !ok {
+		return workspace.ErrNotFound
+	}
+	meta := map[string]any{}
+	_ = json.Unmarshal(conversation.Metadata, &meta)
+	meta[key] = value
 	raw, _ := json.Marshal(meta)
 	conversation.Metadata = raw
 	return nil
@@ -554,9 +569,10 @@ func TestDesktopMessagesBindAndSwitchConversationProject(t *testing.T) {
 	require.True(t, bound, "разговор привязан к ключу потока")
 	conversation, err := conv.GetConversation(context.Background(), id)
 	require.NoError(t, err)
-	meta := map[string]string{}
+	meta := map[string]any{}
 	require.NoError(t, json.Unmarshal(conversation.Metadata, &meta))
 	require.Equal(t, "omni", meta["project_id"], "проект пользователя — контекст разговора для запуска работ (§5.5)")
+	require.Equal(t, true, meta["external_execution"], "разговор из десктоп-приложения — контекст рабочей станции: внешнее исполнение включено")
 
 	// Явная смена текущего проекта перепривязывает разговор.
 	status, body = desktopPost(t, server, "alicetoken", "/v1/desktop/messages",
@@ -564,9 +580,10 @@ func TestDesktopMessagesBindAndSwitchConversationProject(t *testing.T) {
 	require.Equal(t, 201, status, body)
 	conversation, err = conv.GetConversation(context.Background(), id)
 	require.NoError(t, err)
-	meta = map[string]string{}
+	meta = map[string]any{}
 	require.NoError(t, json.Unmarshal(conversation.Metadata, &meta))
 	require.Equal(t, "rd", meta["project_id"], "переключение проекта в течение дня перепривязывает разговор")
+	require.Equal(t, true, meta["external_execution"], "перепривязка проекта не теряет внешнее исполнение")
 }
 
 // desktopAgentTaskIDs — id потоков списка агентских задач.

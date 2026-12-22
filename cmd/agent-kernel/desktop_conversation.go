@@ -96,15 +96,31 @@ func (d *desktopAPI) desktopConversationFor(
 				conversation.Metadata = desktopProjectMetadata(conversation.Metadata, projectID)
 			}
 		}
+		// Сообщение из десктоп-приложения — контекст рабочей станции:
+		// внешнее исполнение включается и для уже созданного разговора.
+		if setter, ok := d.conv.(desktopExternalExecutionSetter); ok {
+			_ = setter.SetConversationMetadataKey(ctx, conversation.ID, "external_execution", true)
+			conversation.Metadata = desktopExternalExecutionMetadata(conversation.Metadata)
+		}
 		return conversation, true
 	}
 	threadKey := desktopThreadKey(cmd)
+	metadata := map[string]any{
+		"desktop_thread": threadKey,
+		// Запуск из десктоп-приложения — контекст рабочей станции: тулы
+		// внешнего исполнения здесь уместны без явной задачи в сообщении.
+		"external_execution": true,
+	}
+	if projectID := strings.TrimSpace(cmd.ProjectID); projectID != "" {
+		metadata["project_id"] = projectID
+	}
+	raw, _ := json.Marshal(metadata)
 	conversation := &workspace.Conversation{
 		ID:       "conv-" + shortID(),
 		OwnerID:  userID,
 		AgentID:  strings.TrimSpace(cmd.AgentID),
 		Title:    workTruncate(title, 120),
-		Metadata: desktopProjectMetadata(desktopThreadMetadata(threadKey), strings.TrimSpace(cmd.ProjectID)),
+		Metadata: raw,
 	}
 	if err := d.conv.CreateConversation(ctx, conversation); err != nil {
 		return workspace.Conversation{}, false
@@ -275,11 +291,30 @@ type desktopProjectBinder interface {
 	SetConversationProject(ctx context.Context, conversationID, projectID string) error
 }
 
+// desktopExternalExecutionSetter — включение внешнего исполнения для
+// разговора из десктоп-приложения (сам десктоп — рабочая станция: здесь
+// провоцировать на выполнение можно, в отличие от веб-чата без явной задачи).
+type desktopExternalExecutionSetter interface {
+	SetConversationMetadataKey(ctx context.Context, conversationID, key string, value any) error
+}
+
+// desktopExternalExecutionMetadata — копия metadata с включённым внешним
+// исполнением (для ответа вызывающему, пока запись догоняет).
+func desktopExternalExecutionMetadata(base json.RawMessage) json.RawMessage {
+	meta := map[string]any{}
+	_ = json.Unmarshal(base, &meta)
+	meta["external_execution"] = true
+	raw, _ := json.Marshal(meta)
+	return raw
+}
+
 // desktopProjectMetadata добавляет привязку проекта к метаданным разговора —
 // это контекст для агента: из него Lead берёт проект для запуска работ
-// («проект, привязанный к разговору» в директивах хода).
+// («проект, привязанный к разговору» в директивах хода). Значения —
+// map[string]any: metadata разговора несёт и нестроковые ключи
+// (external_execution), и их нельзя терять при перепривязке проекта.
 func desktopProjectMetadata(base json.RawMessage, projectID string) json.RawMessage {
-	meta := map[string]string{}
+	meta := map[string]any{}
 	_ = json.Unmarshal(base, &meta)
 	if projectID == "" {
 		return base

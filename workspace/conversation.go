@@ -1022,6 +1022,29 @@ func (s *Store) AttachConversationLead(ctx context.Context, conversationID, agen
 	return nil
 }
 
+// SetConversationMetadataKey кладёт ключ-значение в metadata диалога
+// (jsonb_set с созданием объекта): явные настройки разговора — например,
+// external_execution («явная задача на внешнее исполнение»).
+func (s *Store) SetConversationMetadataKey(ctx context.Context, conversationID, key string, value any) error {
+	if conversationID == "" || key == "" {
+		return errors.New("conversation id and metadata key are required")
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE conversation SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY[$2::text], to_jsonb($3::jsonb), true), updated_at = now() WHERE id=$1`,
+		conversationID, key, string(encoded))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // SetConversationProject перепривязывает проект разговора (metadata
 // project_id). В отличие от AttachConversationLead это явное действие
 // пользователя (смена текущего проекта в клиенте) — оно перезаписывает
