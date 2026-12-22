@@ -390,6 +390,20 @@ func (a *Activities) ToolDefsFor(servers []string) []llm.ToolDef {
 	return append(a.MCP.ToolDefsFor(servers), a.sandboxToolDefs()...)
 }
 
+// withoutExternalExecutionTools убирает из схемы тулы внешнего исполнения
+// (execution.* — стенды, мост локального исполнения): они предлагаются только
+// ранам с явной задачей на внешнее исполнение (RunInput.ExternalExecution).
+func withoutExternalExecutionTools(defs []llm.ToolDef) []llm.ToolDef {
+	out := make([]llm.ToolDef, 0, len(defs))
+	for _, def := range defs {
+		if IsExecutionTool(def.Name) || def.Name == "local_shell" {
+			continue
+		}
+		out = append(out, def)
+	}
+	return out
+}
+
 func (a *Activities) ApprovalTools() []string {
 	return a.ApprovalToolsFor(nil)
 }
@@ -495,6 +509,13 @@ func (a *Activities) PrepareRun(input *RunInput) error {
 		input.MCPUnavailable = missing
 	}
 	input.Tools = a.ToolDefsFor(input.MCPServers)
+	if !input.ExternalExecution {
+		// Внешнее исполнение — только по явной задаче/запуску из десктопа:
+		// без флага агенту незачем видеть тулы стенда и моста — иначе каждый
+		// запуск провоцируется на «выпросить стенд» и выбегание из родной
+		// песочницы.
+		input.Tools = withoutExternalExecutionTools(input.Tools)
+	}
 	input.ApprovalTools = a.ApprovalToolsFor(input.MCPServers)
 	input.AutoApproveTools = nil
 	input.MCPServer = MCPServerName()
@@ -574,6 +595,10 @@ type ResolveAgentRequest struct {
 	ActorID         string `json:"actor_id,omitempty"`
 	MaxTurns        int    `json:"max_turns,omitempty"`
 	DelegationDepth int    `json:"delegation_depth,omitempty"`
+	// ExternalExecution — наследование явной задачи на внешнее исполнение от
+	// родителя: дети делегирования работают с теми же тулами, что и родитель
+	// (docs/user-attributes.md, явное включение разговора/запуска).
+	ExternalExecution bool `json:"external_execution,omitempty"`
 	// Filesystem/PolicyVersion carry the initiator's frozen policy snapshot
 	// (docs/filesystem-policy.md §6.2): the child inherits it verbatim — the
 	// delegation tree shares ONE set of file permissions and a policy change
@@ -617,6 +642,7 @@ func (a *Activities) ResolveAgent(ctx context.Context, request ResolveAgentReque
 	child.TaskID = request.TaskID
 	child.Prompt = request.Prompt
 	child.ActorID = request.ActorID
+	child.ExternalExecution = request.ExternalExecution
 	child.DelegationDepth = request.DelegationDepth
 	if request.Filesystem != nil {
 		// Filesystem policy inheritance (docs/filesystem-policy.md §6.2): the

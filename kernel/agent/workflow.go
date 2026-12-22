@@ -201,7 +201,14 @@ type RunInput struct {
 	// Ruslan Gabbasov himself.
 	ActorName string `json:"actor_name,omitempty"`
 	ActorRole string `json:"actor_role,omitempty"`
-	Prompt   string `json:"prompt"`
+	// ExternalExecution — явная задача на внешнее исполнение: агенту
+	// предлагаются тулы стенда (execution.*) и моста рабочей станции
+	// (local_shell). Без флага ран работает в родной песочнице — иначе
+	// каждый запуск провоцируется на «выпросить стенд». Флаг приходит из
+	// запроса запуска (явно) или из разговора с включённым внешним
+	// исполнением; дети делегирования наследуют его.
+	ExternalExecution bool   `json:"external_execution,omitempty"`
+	Prompt            string `json:"prompt"`
 	// HintQuery is the user-intent text for prior-knowledge hint selection:
 	// the assembled prompt carries instruction templates («Classify it
 	// (intake_decide), search_projects, start_task…») whose words matched
@@ -1089,7 +1096,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 			task := spec.Tasks[index]
 			childRunID := planTaskRunID(index, task.ID, 1)
 			var childInput RunInput
-			resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: task.AgentID, RunID: childRunID, TaskID: input.TaskID, Prompt: task.Prompt, ActorID: input.ActorID, MaxTurns: task.MaxTurns, DelegationDepth: input.DelegationDepth + 1, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion}).Get(ctx, &childInput)
+			resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: task.AgentID, RunID: childRunID, TaskID: input.TaskID, Prompt: task.Prompt, ActorID: input.ActorID, MaxTurns: task.MaxTurns, DelegationDepth: input.DelegationDepth + 1, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, ExternalExecution: input.ExternalExecution}).Get(ctx, &childInput)
 			if resolveErr != nil {
 				if err := emit(activityCtx, state, "tool.failed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": "plan", "error_type": "agent_resolution_failed", "effect": "none", "detail": boundedFailureDetail(resolveErr)}); err != nil {
 					return "", nil, err
@@ -1437,7 +1444,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				// front; a failure here fails only this task — nothing started for
 				// it, so the effect is none — and dependents are skipped honestly.
 				var child RunInput
-				if resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: task.AgentID, RunID: childRunID, TaskID: input.TaskID, Prompt: task.Prompt, ActorID: input.ActorID, MaxTurns: task.MaxTurns, DelegationDepth: input.DelegationDepth + 1, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion}).Get(ctx, &child); resolveErr != nil {
+				if resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: task.AgentID, RunID: childRunID, TaskID: input.TaskID, Prompt: task.Prompt, ActorID: input.ActorID, MaxTurns: task.MaxTurns, DelegationDepth: input.DelegationDepth + 1, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, ExternalExecution: input.ExternalExecution}).Get(ctx, &child); resolveErr != nil {
 					statuses[task.ID] = planStatusFailed
 					outcomesByTask[task.ID] = planTaskOutcome{TaskID: task.ID, AgentID: task.AgentID, ChildRunID: childRunID, Status: planStatusFailed, Error: boundedFailureDetail(resolveErr)}
 					if err := emit(activityCtx, state, "plan.task.failed", map[string]any{"operation_id": operationID, "task_id": task.ID, "child_run_id": childRunID, "agent_id": task.AgentID, "error_type": "agent_resolution_failed", "error": boundedFailureDetail(resolveErr), "effect": "none"}); err != nil {
@@ -2574,7 +2581,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 			childRunID := fmt.Sprintf("%s/delegate/%02d", input.RunID, delegations)
 			resolveCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 40 * time.Second, RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, MaximumInterval: 10 * time.Second, MaximumAttempts: 3}})
 			var childInput RunInput
-			resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: delegateAgentID, RunID: childRunID, TaskID: input.TaskID, Prompt: delegatePrompt, ActorID: input.ActorID, MaxTurns: delegateMaxTurns, DelegationDepth: input.DelegationDepth + 1, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion}).Get(ctx, &childInput)
+			resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: delegateAgentID, RunID: childRunID, TaskID: input.TaskID, Prompt: delegatePrompt, ActorID: input.ActorID, MaxTurns: delegateMaxTurns, DelegationDepth: input.DelegationDepth + 1, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, ExternalExecution: input.ExternalExecution}).Get(ctx, &childInput)
 			if resolveErr != nil {
 				if err := emit(activityCtx, state, "tool.failed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": "delegate", "error_type": "agent_resolution_failed", "effect": "none", "detail": boundedFailureDetail(resolveErr)}); err != nil {
 					return "", false, err
@@ -3180,7 +3187,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 							}
 							resolveCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 40 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1}})
 							var continueInput RunInput
-							resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: target.AgentID, RunID: continueRunID, TaskID: input.TaskID, Prompt: agentContinuePrompt(message, target.RunID, input.TaskID), ActorID: continueActor, DelegationDepth: MaxDelegationDepth, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion}).Get(ctx, &continueInput)
+							resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: target.AgentID, RunID: continueRunID, TaskID: input.TaskID, Prompt: agentContinuePrompt(message, target.RunID, input.TaskID), ActorID: continueActor, DelegationDepth: MaxDelegationDepth, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, ExternalExecution: input.ExternalExecution}).Get(ctx, &continueInput)
 							if resolveErr != nil {
 								if err := emit(activityCtx, state, "agent.ask_undeliverable", map[string]any{"request_id": requestID, "to": to, "to_run": target.RunID, "reason": boundedFailureDetail(resolveErr)}); err != nil {
 									return result, err
@@ -3378,7 +3385,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 							}
 							resolveCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 40 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1}})
 							var followInput RunInput
-							resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: askerAgent, RunID: followupID, TaskID: taskID, Prompt: agentLateReplyPrompt(original, replyPayload), ActorID: input.ActorID, DelegationDepth: MaxDelegationDepth, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion}).Get(ctx, &followInput)
+							resolveErr := workflow.ExecuteActivity(resolveCtx, ActivityResolveAgent, ResolveAgentRequest{Project: input.Project, AgentID: askerAgent, RunID: followupID, TaskID: taskID, Prompt: agentLateReplyPrompt(original, replyPayload), ActorID: input.ActorID, DelegationDepth: MaxDelegationDepth, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, ExternalExecution: input.ExternalExecution}).Get(ctx, &followInput)
 							if resolveErr == nil {
 								followInput.ParentRunID = original.FromRunID
 								followInput.TeamRootRunID = input.TeamRootRunID

@@ -217,6 +217,9 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 	}
 	prompt := buildBackgroundTaskPrompt(request)
 	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
+	// Внешнее исполнение — из разговора: явный тумблер чата/десктопа
+	// наследуется фоновой задачей, дети делегирования наследуют его дальше.
+	input.ExternalExecution = conversationExternalExecution(conversation)
 	// Запрос подбора знаний — слой задачи (постановка + просьба), а не prompt
 	// с историей/критериями: его слова матчатся с записями знаний мимо смысла.
 	input.HintQuery = strings.TrimSpace(title + "\n" + objective)
@@ -463,6 +466,7 @@ func (l *conversationTaskLauncher) AmendBackgroundTask(ctx context.Context, conv
 	}
 	prompt := "Продолжи существующую задачу «" + task.Title + "» по последней просьбе владельца:\n" + strings.TrimSpace(instruction)
 	input := agent.RunInput{RunID: runID, Project: task.ProjectID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: task.Title, Prompt: prompt}
+	input.ExternalExecution = conversationExternalExecution(conversation)
 	input.HintQuery = strings.TrimSpace(task.Title + "\n" + strings.TrimSpace(instruction))
 	applyAgentConfig(ctx, l.ws, cfg, &input)
 	applyProjectModel(ctx, l.ws, task.ProjectID, &input)
