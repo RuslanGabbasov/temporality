@@ -1317,6 +1317,7 @@ export interface User {
   has_password?: boolean // responses: whether password login is configured
   org_unit_id?: string // primary unit; empty = unassigned (sees everything, transition)
   job_title?: string // employee's function — the natural group address (title:<substring>)
+  attributes?: Record<string, string> // универсальные атрибуты (git.name, git.email, …)
   active: boolean
   channels?: UserChannel[]
   preferred_channel?: string // '' / 'web', or an enabled channel type
@@ -2131,7 +2132,7 @@ export const workspaceApi = {
   deleteUserFact: (userId: string, factId: number) =>
     request<{ deleted: boolean }>(`/v1/workspace/users/${encodeURIComponent(userId)}/facts/${factId}`, { method: 'DELETE' }),
   getUser: (id: string) => request<User>(`/v1/workspace/users/${id}`),
-  createUser: (data: { id?: string; name: string; email?: string; role: string; org_unit_id?: string }) =>
+  createUser: (data: { id?: string; name: string; email?: string; role: string; org_unit_id?: string; attributes?: Record<string, string> }) =>
     request<User>('/v1/workspace/users', { method: 'POST', body: JSON.stringify(data) }),
   updateUser: (id: string, data: Partial<User>) =>
     request<User>(`/v1/workspace/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

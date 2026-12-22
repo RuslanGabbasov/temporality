@@ -58,6 +58,9 @@ export default function Users() {
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState<User | null>(null)
   const [form, setForm] = useState<Partial<User>>({})
+  // Универсальные атрибуты пользователя (ключ-значение): git-идентичность и
+  // произвольные поля — строки редактора, на сохранении собираются в map.
+  const [attrRows, setAttrRows] = useState<{ key: string; value: string }[]>([])
   const [generatedToken, setGeneratedToken] = useState<string | null>(null)
   const [tokenUser, setTokenUser] = useState<User | null>(null)
   const [confirmRegen, setConfirmRegen] = useState<User | null>(null)
@@ -112,6 +115,7 @@ export default function Users() {
     // The org tree selection seeds the form: filling a branch means every
     // new user lands in that branch by default.
     setForm({ name: '', email: '', role: 'viewer', active: true, org_unit_id: selectedUnit !== '' && selectedUnit !== '__none__' ? selectedUnit : '', job_title: '', password: '' })
+    setAttrRows([])
     setShowForm(true)
   }
 
@@ -123,6 +127,7 @@ export default function Users() {
     setEditing(u)
     setFormEnabled(u.active)
     setForm({ ...u, password: '' })
+    setAttrRows(Object.entries(u.attributes ?? {}).map(([key, value]) => ({ key, value })))
     setShowForm(true)
   }
 
@@ -134,6 +139,12 @@ export default function Users() {
       // the current hash, so ordinary role/name edits never lock users out.
       const payload: Partial<User> = { ...form }
       if (!payload.password) delete payload.password
+      // Атрибуты собираются из строк редактора; пустые ключи отбрасываются.
+      payload.attributes = Object.fromEntries(
+        attrRows
+          .filter((row) => row.key.trim() !== '')
+          .map((row) => [row.key.trim(), row.value]),
+      )
       let result: User
       if (editing) {
         result = await workspaceApi.updateUser(editing.id, payload)
@@ -349,6 +360,38 @@ export default function Users() {
               <TextInput id="user-name" labelText={t('users.name_label') ?? 'Name'} value={form.name ?? ''} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, name: e.target.value })} placeholder="John Doe" autoFocus />
               <TextInput id="user-email" labelText={t('users.email_label') ?? 'Email'} value={form.email ?? ''} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, email: e.target.value })} placeholder="john@example.com" />
               <TextInput id="user-job-title" labelText={t('users.job_title_label') ?? 'Job title'} value={form.job_title ?? ''} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, job_title: e.target.value })} placeholder={t('users.job_title_placeholder') ?? 'QA engineer, разработчик — the group address for asks'} helperText={t('users.job_title_helper') ?? 'The natural way to address a group: ask the agent to invite every QA engineer or notify all developers.'} />
+              <div>
+                <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>{t('users.attributes_label') ?? 'Attributes'}</div>
+                <p style={{ fontSize: '0.75rem', color: 'var(--tm-text-3)', margin: '0.25rem 0 0.5rem' }}>
+                  {t('users.attributes_hint') ?? 'Key-value profile fields. Commit attribution: git.name, git.email.'}
+                </p>
+                {attrRows.map((row, index) => (
+                  <div key={index} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.35rem', alignItems: 'flex-end' }}>
+                    <div style={{ flex: '1 1 140px', minWidth: 0 }}>
+                      <TextInput
+                        id={`user-attr-key-${index}`}
+                        labelText={t('users.attribute_key') ?? 'Key'}
+                        value={row.key}
+                        placeholder="git.name"
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAttrRows(attrRows.map((r, i) => (i === index ? { ...r, key: e.target.value } : r)))}
+                      />
+                    </div>
+                    <div style={{ flex: '2 1 200px', minWidth: 0 }}>
+                      <TextInput
+                        id={`user-attr-value-${index}`}
+                        labelText={t('users.attribute_value') ?? 'Value'}
+                        value={row.value}
+                        placeholder="Ruslan Gabbasov"
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAttrRows(attrRows.map((r, i) => (i === index ? { ...r, value: e.target.value } : r)))}
+                      />
+                    </div>
+                    <Button kind="danger--ghost" hasIconOnly renderIcon={TrashCan} iconDescription={t('action.delete') ?? 'Delete'} onClick={() => setAttrRows(attrRows.filter((_, i) => i !== index))} />
+                  </div>
+                ))}
+                <Button size="sm" kind="ghost" renderIcon={Add} onClick={() => setAttrRows([...attrRows, { key: '', value: '' }])}>
+                  {t('users.attribute_add') ?? 'Add attribute'}
+                </Button>
+              </div>
               <Select id="user-role" labelText={t('users.role_label') ?? 'Role'} value={form.role ?? 'viewer'} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setForm({ ...form, role: e.target.value })}>
                 <SelectItem value="viewer" text={t('users.role_viewer') ?? 'Viewer (read-only)'} />
                 <SelectItem value="operator" text={t('users.role_operator') ?? 'Operator (run + reconcile)'} />
