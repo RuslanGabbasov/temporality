@@ -805,9 +805,12 @@ impl ServerApiClient {
         task_id: &str,
         cmd: &protocol::api::StartRunCommand,
     ) -> Result<protocol::api::StartedRun, ServerApiError> {
+        // Запуск из десктоп-приложения — контекст рабочей станции: внешнее
+        // исполнение (local_shell/тулы стенда) здесь уместно автоматически.
         let body = serde_json::json!({
             "agent_id": cmd.agent_id.clone().unwrap_or_default(),
             "hint_query": cmd.hint_query.clone().unwrap_or_default(),
+            "external_execution": true,
         });
         self.entity(
             "POST",

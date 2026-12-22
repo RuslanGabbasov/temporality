@@ -3896,6 +3896,8 @@ func main() {
 			TaskID:  task.ID,
 			Prompt:  task.Prompt,
 			Title:   task.Title,
+			// Явная задача на внешнее исполнение (тулы стенда/моста).
+			ExternalExecution: req.ExternalExecution,
 		}
 		// Hints for a chat run match against the whole transcript when the
 		// caller names the message that actually starts this run: the matcher

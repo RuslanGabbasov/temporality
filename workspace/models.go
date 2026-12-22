@@ -911,6 +911,11 @@ type CreateTaskRequest struct {
 type StartRunRequest struct {
 	AgentID string `json:"agent_id,omitempty"`
 	Model   string `json:"model,omitempty"`
+	// ExternalExecution — явная задача на внешнее исполнение: агенту
+	// предлагаются тулы стенда (execution.*) и моста рабочей станции
+	// (local_shell). Десктоп-клиент ставит его автоматически (сам является
+	// рабочей станцией); из веба — только явным запросом.
+	ExternalExecution bool `json:"external_execution,omitempty"`
 	// HintQuery is the user-intent text for prior-knowledge hint selection.
 	// A chat run's task prompt is the whole transcript, and the hint matcher
 	// cannot tell the new request from the history it rides in — the caller
