@@ -3684,6 +3684,10 @@ func main() {
 		if actorID := r.URL.Query().Get("actor_id"); actorID != "" {
 			if user, uErr := ws.GetUser(r.Context(), actorID); uErr == nil {
 				actorUnit = user.OrgUnitID
+				// Git-идентичность инициатора (docs/git-attribution.md):
+				// харнес проносит её через делегирование и выставляет
+				// GIT_AUTHOR_/GIT_COMMITTER_ env в run_command.
+				input.GitName, input.GitEmail = user.GitIdentity()
 			}
 		}
 		if pErr := applyRunPolicy(r.Context(), ws, costPrices, project, actorUnit, "", &input); pErr != nil {
@@ -8494,7 +8498,11 @@ func main() {
 			}
 			passwordHash = hash
 		}
-		user := &workspace.User{ID: req.ID, Name: req.Name, Email: req.Email, Role: req.Role, Token: token, PasswordHash: passwordHash, OrgUnitID: orgUnitID, JobTitle: jobTitle, Active: active, Channels: req.Channels, PreferredChannel: req.PreferredChannel}
+		var attributes map[string]string
+		if req.Attributes != nil {
+			attributes = *req.Attributes
+		}
+		user := &workspace.User{ID: req.ID, Name: req.Name, Email: req.Email, Role: req.Role, Token: token, PasswordHash: passwordHash, OrgUnitID: orgUnitID, JobTitle: jobTitle, Attributes: attributes, Active: active, Channels: req.Channels, PreferredChannel: req.PreferredChannel}
 		if err := ws.CreateUser(r.Context(), user); err != nil {
 			writeError(w, 500, err)
 			return
@@ -8535,7 +8543,13 @@ func main() {
 		if req.JobTitle != nil {
 			jobTitle = strings.TrimSpace(*req.JobTitle)
 		}
-		user := workspace.User{ID: r.PathValue("userID"), Name: req.Name, Email: req.Email, Role: req.Role, OrgUnitID: orgUnitID, JobTitle: jobTitle, Active: active, Channels: existing.Channels, PreferredChannel: existing.PreferredChannel}
+		// nil attributes keep the profile's key-value map: admin edits of role
+		// or name must not wipe the user's git identity and other attributes.
+		attributes := existing.Attributes
+		if req.Attributes != nil {
+			attributes = *req.Attributes
+		}
+		user := workspace.User{ID: r.PathValue("userID"), Name: req.Name, Email: req.Email, Role: req.Role, OrgUnitID: orgUnitID, JobTitle: jobTitle, Attributes: attributes, Active: active, Channels: existing.Channels, PreferredChannel: existing.PreferredChannel}
 		if err := ws.UpdateUser(r.Context(), user); err != nil {
 			if errors.Is(err, workspace.ErrNotFound) {
 				writeError(w, 404, err)

@@ -1696,14 +1696,47 @@ func (s *Store) CreateUser(ctx context.Context, u *User) error {
 		u.Active = true
 	}
 	channels, _ := json.Marshal(channelList(u.Channels))
+	attributes, _ := json.Marshal(attributeList(u.Attributes))
 	if u.Sourced == "" {
 		u.Sourced = "local"
 	}
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO workspace_user (id, name, email, role, token, password_hash, org_unit_id, job_title, active, channels, preferred_channel, external_issuer, external_id, sourced, last_login_at, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
-		u.ID, u.Name, u.Email, u.Role, u.Token, u.PasswordHash, nullString(u.OrgUnitID), u.JobTitle, u.Active, channels, u.PreferredChannel, u.ExternalIssuer, u.ExternalID, u.Sourced, nullTime(u.LastLoginAt), u.CreatedAt, u.UpdatedAt)
+		`INSERT INTO workspace_user (id, name, email, role, token, password_hash, org_unit_id, job_title, attributes, active, channels, preferred_channel, external_issuer, external_id, sourced, last_login_at, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+		u.ID, u.Name, u.Email, u.Role, u.Token, u.PasswordHash, nullString(u.OrgUnitID), u.JobTitle, attributes, u.Active, channels, u.PreferredChannel, u.ExternalIssuer, u.ExternalID, u.Sourced, nullTime(u.LastLoginAt), u.CreatedAt, u.UpdatedAt)
 	return err
+}
+
+// attributeList keeps the attributes column an object even when empty.
+func attributeList(attributes map[string]string) map[string]string {
+	if attributes == nil {
+		return map[string]string{}
+	}
+	return attributes
+}
+
+func scanAttributes(raw []byte) map[string]string {
+	var attributes map[string]string
+	_ = json.Unmarshal(raw, &attributes)
+	if len(attributes) == 0 {
+		return nil
+	}
+	return attributes
+}
+
+// GitIdentity — git-идентичность пользователя для атрибуции коммитов
+// (docs/git-attribution.md): атрибуты git.name/git.email с фолбэком на имя и
+// email профиля. Пустые строки, если идентичности нет вообще.
+func (u User) GitIdentity() (name, email string) {
+	name = strings.TrimSpace(u.Attributes["git.name"])
+	if name == "" {
+		name = strings.TrimSpace(u.Name)
+	}
+	email = strings.TrimSpace(u.Attributes["git.email"])
+	if email == "" {
+		email = strings.TrimSpace(u.Email)
+	}
+	return name, email
 }
 
 // channelList keeps the channels column an array even when empty.
@@ -1723,11 +1756,12 @@ func scanChannels(raw []byte) []UserChannel {
 func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
 	var u User
 	var channels []byte
+	var attributes []byte
 	var orgUnitID *string
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, name, email, role, COALESCE(token, ''), (password_hash <> '') AS has_password, org_unit_id, job_title, active, channels, preferred_channel, created_at, updated_at
+		`SELECT id, name, email, role, COALESCE(token, ''), (password_hash <> '') AS has_password, org_unit_id, job_title, attributes, active, channels, preferred_channel, created_at, updated_at
 		 FROM workspace_user WHERE id = $1`, id).
-		Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.Token, &u.HasPassword, &orgUnitID, &u.JobTitle, &u.Active, &channels, &u.PreferredChannel, &u.CreatedAt, &u.UpdatedAt)
+		Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.Token, &u.HasPassword, &orgUnitID, &u.JobTitle, &attributes, &u.Active, &channels, &u.PreferredChannel, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -1736,13 +1770,14 @@ func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
 	}
 	u.OrgUnitID = derefPtr(orgUnitID)
 	u.Channels = scanChannels(channels)
+	u.Attributes = scanAttributes(attributes)
 	return u, nil
 }
 
 // ListUsers returns users for API responses: the token value is never
 // included, only HasToken reporting whether one exists.
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, email, role, (token <> '') AS has_token, (password_hash <> '') AS has_password, org_unit_id, job_title, active, channels, preferred_channel, created_at, updated_at FROM workspace_user ORDER BY created_at`)
+	rows, err := s.pool.Query(ctx, `SELECT id, name, email, role, (token <> '') AS has_token, (password_hash <> '') AS has_password, org_unit_id, job_title, attributes, active, channels, preferred_channel, created_at, updated_at FROM workspace_user ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -1751,12 +1786,14 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var channels []byte
+		var attributes []byte
 		var orgUnitID *string
-		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.HasToken, &u.HasPassword, &orgUnitID, &u.JobTitle, &u.Active, &channels, &u.PreferredChannel, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.HasToken, &u.HasPassword, &orgUnitID, &u.JobTitle, &attributes, &u.Active, &channels, &u.PreferredChannel, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		u.OrgUnitID = derefPtr(orgUnitID)
 		u.Channels = scanChannels(channels)
+		u.Attributes = scanAttributes(attributes)
 		result = append(result, u)
 	}
 	return result, rows.Err()
@@ -1766,7 +1803,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 // gate: it returns the raw bearer tokens. Its results must never be
 // serialized to API clients.
 func (s *Store) ListUsersWithTokens(ctx context.Context) ([]User, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, email, role, token, org_unit_id, job_title, active, channels, preferred_channel, created_at, updated_at FROM workspace_user ORDER BY created_at`)
+	rows, err := s.pool.Query(ctx, `SELECT id, name, email, role, token, org_unit_id, job_title, attributes, active, channels, preferred_channel, created_at, updated_at FROM workspace_user ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -1775,12 +1812,14 @@ func (s *Store) ListUsersWithTokens(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var channels []byte
+		var attributes []byte
 		var orgUnitID *string
-		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.Token, &orgUnitID, &u.JobTitle, &u.Active, &channels, &u.PreferredChannel, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.Token, &orgUnitID, &u.JobTitle, &attributes, &u.Active, &channels, &u.PreferredChannel, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		u.OrgUnitID = derefPtr(orgUnitID)
 		u.Channels = scanChannels(channels)
+		u.Attributes = scanAttributes(attributes)
 		u.HasToken = u.Token != ""
 		result = append(result, u)
 	}
@@ -1819,12 +1858,13 @@ func (s *Store) SetUserPassword(ctx context.Context, id, passwordHash string) er
 func (s *Store) GetUserByLogin(ctx context.Context, login string) (User, error) {
 	var u User
 	var channels []byte
+	var attributes []byte
 	var orgUnitID *string
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, name, email, role, COALESCE(token, ''), password_hash, org_unit_id, active, channels, preferred_channel, created_at, updated_at
+		`SELECT id, name, email, role, COALESCE(token, ''), password_hash, org_unit_id, attributes, active, channels, preferred_channel, created_at, updated_at
 		 FROM workspace_user
 		 WHERE active = true AND (lower(name) = lower($1) OR (email <> '' AND lower(email) = lower($1)))`, login).
-		Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.Token, &u.PasswordHash, &orgUnitID, &u.Active, &channels, &u.PreferredChannel, &u.CreatedAt, &u.UpdatedAt)
+		Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.Token, &u.PasswordHash, &orgUnitID, &attributes, &u.Active, &channels, &u.PreferredChannel, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -1833,6 +1873,7 @@ func (s *Store) GetUserByLogin(ctx context.Context, login string) (User, error) 
 	}
 	u.OrgUnitID = derefPtr(orgUnitID)
 	u.Channels = scanChannels(channels)
+	u.Attributes = scanAttributes(attributes)
 	u.HasToken = u.Token != ""
 	u.HasPassword = u.PasswordHash != ""
 	return u, nil
@@ -1841,9 +1882,10 @@ func (s *Store) GetUserByLogin(ctx context.Context, login string) (User, error) 
 func (s *Store) UpdateUser(ctx context.Context, u User) error {
 	u.UpdatedAt = time.Now().UTC()
 	channels, _ := json.Marshal(channelList(u.Channels))
+	attributes, _ := json.Marshal(attributeList(u.Attributes))
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE workspace_user SET name=$2, email=$3, role=$4, org_unit_id=$5, job_title=$6, active=$7, channels=$8, preferred_channel=$9, updated_at=$10 WHERE id=$1`,
-		u.ID, u.Name, u.Email, u.Role, nullString(u.OrgUnitID), u.JobTitle, u.Active, channels, u.PreferredChannel, u.UpdatedAt)
+		`UPDATE workspace_user SET name=$2, email=$3, role=$4, org_unit_id=$5, job_title=$6, attributes=$7, active=$8, channels=$9, preferred_channel=$10, updated_at=$11 WHERE id=$1`,
+		u.ID, u.Name, u.Email, u.Role, nullString(u.OrgUnitID), u.JobTitle, attributes, u.Active, channels, u.PreferredChannel, u.UpdatedAt)
 	if err != nil {
 		return err
 	}

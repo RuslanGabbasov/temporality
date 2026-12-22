@@ -570,6 +570,12 @@ func (a *Activities) ResolveAgent(ctx context.Context, request ResolveAgentReque
 	child.TaskID = request.TaskID
 	child.Prompt = request.Prompt
 	child.ActorID = request.ActorID
+	// Атрибуция механически доходит до каждого дочернего рана: инициатор
+	// корневой задачи и его git-идентичность — в prompt (plan/delegate и
+	// прочие наследники рана).
+	if child.GitName != "" || child.GitEmail != "" {
+		child.Prompt = withAttribution(child.Prompt, child.GitName, child.GitEmail)
+	}
 	child.DelegationDepth = request.DelegationDepth
 	if request.Filesystem != nil {
 		// Filesystem policy inheritance (docs/filesystem-policy.md §6.2): the
@@ -1473,6 +1479,37 @@ func (a *Activities) emitModelRoute(ctx context.Context, request ModelRequest, a
 // and network posture of the run plus the resolved profile overrides
 // (docs/sandbox-profiles.md §3.3). Network posture comes from the worker-wide
 // field PrepareRun keeps in sync with the current run (pre-existing behavior).
+// gitAttributionEnv — GIT_AUTHOR_/GIT_COMMITTER_ env из git-идентичности
+// инициатора задачи (docs/git-attribution.md): коммиты атрибутируются
+// механически, а не по дисциплине агента.
+func gitAttributionEnv(request ToolRequest) []string {
+	if request.GitName == "" && request.GitEmail == "" {
+		return nil
+	}
+	return []string{
+		"GIT_AUTHOR_NAME=" + request.GitName,
+		"GIT_AUTHOR_EMAIL=" + request.GitEmail,
+		"GIT_COMMITTER_NAME=" + request.GitName,
+		"GIT_COMMITTER_EMAIL=" + request.GitEmail,
+	}
+}
+
+// withAttribution приписывает к prompt дочернего рана блок атрибуции
+// (docs/git-attribution.md): инициатор корневой задачи и его git-идентичность
+// из профиля — механически при каждом делегировании, а не через навыки.
+func withAttribution(prompt, gitName, gitEmail string) string {
+	identity := strings.TrimSpace(strings.TrimSpace(gitName) + " <" + strings.TrimSpace(gitEmail) + ">")
+	if strings.TrimSpace(gitEmail) == "" {
+		identity = strings.TrimSpace(gitName)
+	}
+	if identity == "" || identity == "<>" {
+		return prompt
+	}
+	return prompt + "\n\n--- Атрибуция задачи (харнес) ---\n" +
+		"Инициатор задачи: " + identity + ". Коммиты и атрибуция изменений (git author/committer) — от его имени.\n" +
+		"Харнес автоматически выставляет GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL/GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL в каждом run_command; при ручной настройке git используй эти значения."
+}
+
 func (a *Activities) sandboxRequest(request ToolRequest, command []string, timeout int, secretEnv []string) (sandbox.Request, error) {
 	net := ""
 	if a.NetworkAccess {
@@ -1484,7 +1521,10 @@ func (a *Activities) sandboxRequest(request ToolRequest, command []string, timeo
 		TimeoutSeconds: timeout,
 		ReadOnly:       request.ReadOnly || request.Role == "reviewer" || request.Role == "qa",
 		Network:        net,
-		Env:            secretEnv,
+		// Атрибуция задачи (docs/git-attribution.md): git-идентичность
+		// инициатора — в env каждого run_command механически, мимо
+		// дисциплины агента. Порядок: после секретов — атрибуция главнее.
+		Env: append(append([]string{}, secretEnv...), gitAttributionEnv(request)...),
 		// No profile, no explicit mode: the classic Docker container
 		// (docs/sysbox-sandbox.md §3.1).
 		RuntimeMode: sandbox.RuntimeStandard,

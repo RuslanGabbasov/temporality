@@ -484,6 +484,24 @@ type planHalt struct {
 // planSummary renders the tool-result content the parent model reads: every
 // task with its status and, for completed tasks, a bounded final answer.
 // Rework history makes the quality loop visible: who rejected what and why.
+// attributionNote — строка атрибуции для ответов plan/delegate: инициатор
+// корневой задачи и его git-идентичность из профиля (docs/git-attribution.md).
+// Информация приходит из харнеса, а не из дисциплины агента.
+func attributionNote(input RunInput) string {
+	if input.GitName == "" && input.GitEmail == "" {
+		return ""
+	}
+	identity := strings.TrimSpace(strings.TrimSpace(input.GitName) + " <" + strings.TrimSpace(input.GitEmail) + ">")
+	if strings.TrimSpace(input.GitEmail) == "" {
+		identity = strings.TrimSpace(input.GitName)
+	}
+	if identity == "" || identity == "<>" {
+		return ""
+	}
+	return "\n\nАтрибуция задачи: коммиты и изменения — от имени инициатора задачи " + identity +
+		" (git author/committer); харнес выставляет GIT_AUTHOR_/GIT_COMMITTER_ в run_command автоматически."
+}
+
 func planSummary(spec PlanSpec, outcomes []planTaskOutcome, rejections []planRejection, halt planHalt) string {
 	counts := map[string]int{}
 	for index := range outcomes {

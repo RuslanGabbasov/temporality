@@ -136,22 +136,22 @@ type HumanRequest struct {
 	// SourceMessageRef is the exact transport message id of this question.
 	// Unlike ThreadRef (which can be a thread root), it disambiguates several
 	// pending interactions posted in the same thread.
-	SourceMessageRef    string     `json:"source_message_ref,omitempty"`
-	Response            string     `json:"response,omitempty"`
-	AnsweredBy          string     `json:"answered_by,omitempty"`
-	TimeoutSeconds      int        `json:"timeout_seconds,omitempty"`
-	TimeoutPolicy       string     `json:"timeout_policy,omitempty"`
-	ExecutionIdentityID string     `json:"execution_identity_id,omitempty"`
+	SourceMessageRef    string `json:"source_message_ref,omitempty"`
+	Response            string `json:"response,omitempty"`
+	AnsweredBy          string `json:"answered_by,omitempty"`
+	TimeoutSeconds      int    `json:"timeout_seconds,omitempty"`
+	TimeoutPolicy       string `json:"timeout_policy,omitempty"`
+	ExecutionIdentityID string `json:"execution_identity_id,omitempty"`
 	// Team OS context (docs/team-os.md §11.2): произвольные ссылки на цель,
 	// задачу и артефакт; project_id остаётся = workspace. Заполняются при
 	// создании или позже через SetHumanRequestContext (только пустые поля).
-	GoalID     string     `json:"goal_id,omitempty"`
-	TaskID     string     `json:"task_id,omitempty"`
-	ArtifactID string     `json:"artifact_id,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	DeliveredAt         *time.Time `json:"delivered_at,omitempty"`
-	AnsweredAt          *time.Time `json:"answered_at,omitempty"`
-	ExpiresAt           *time.Time `json:"expires_at,omitempty"`
+	GoalID      string     `json:"goal_id,omitempty"`
+	TaskID      string     `json:"task_id,omitempty"`
+	ArtifactID  string     `json:"artifact_id,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
+	AnsweredAt  *time.Time `json:"answered_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	// Deliveries is the team fan-out (docs/inbound-messages.md §8): when the
 	// recipient is org:<unit-id>, one entry per active unit member the question
 	// was delivered to. Empty for single-recipient requests (resolved_user).
@@ -728,7 +728,11 @@ type User struct {
 	// who the person is, and it is the natural group address: `title:qa`
 	// fans an ask out to everyone whose title matches.
 	JobTitle string `json:"job_title,omitempty"`
-	Active   bool   `json:"active"`
+	// Attributes — универсальные атрибуты пользователя ключ-значение
+	// (docs/git-attribution.md): git-идентичность и произвольные поля,
+	// настраиваемые через справочник пользователей.
+	Attributes map[string]string `json:"attributes,omitempty"`
+	Active     bool              `json:"active"`
 	// Federation identity (docs/auth-federation.md §6): the (issuer, external_id)
 	// pair links the user to its IdP identity — the JIT key. sourced is "local"
 	// for manually created users and "federated" for JIT-provisioned ones.
@@ -940,15 +944,16 @@ func (p Provider) EffectiveMaxConcurrentRequests() int {
 
 // CreateUserRequest is the payload for creating a user.
 type CreateUserRequest struct {
-	ID               string        `json:"id"`
-	Name             string        `json:"name"`
-	Email            string        `json:"email,omitempty"`
-	Role             string        `json:"role"`
-	Token            string        `json:"token,omitempty"`       // auto-generated if empty
-	Password         *string       `json:"password,omitempty"`    // optional; set/replace the bcrypt password login
-	OrgUnitID        *string       `json:"org_unit_id,omitempty"` // nil on update = keep; "" = unassign
-	JobTitle         *string       `json:"job_title,omitempty"`   // nil on update = keep; the employee's function, the title: group address
-	Active           *bool         `json:"active,omitempty"`
-	Channels         []UserChannel `json:"channels,omitempty"`
-	PreferredChannel string        `json:"preferred_channel,omitempty"`
+	ID               string             `json:"id"`
+	Name             string             `json:"name"`
+	Email            string             `json:"email,omitempty"`
+	Role             string             `json:"role"`
+	Token            string             `json:"token,omitempty"`       // auto-generated if empty
+	Password         *string            `json:"password,omitempty"`    // optional; set/replace the bcrypt password login
+	OrgUnitID        *string            `json:"org_unit_id,omitempty"` // nil on update = keep; "" = unassign
+	JobTitle         *string            `json:"job_title,omitempty"`   // nil on update = keep; the employee's function, the title: group address
+	Attributes       *map[string]string `json:"attributes,omitempty"`  // nil on update = keep; универсальные атрибуты (git.name, git.email, …)
+	Active           *bool              `json:"active,omitempty"`
+	Channels         []UserChannel      `json:"channels,omitempty"`
+	PreferredChannel string             `json:"preferred_channel,omitempty"`
 }

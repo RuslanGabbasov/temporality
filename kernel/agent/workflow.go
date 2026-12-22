@@ -201,7 +201,13 @@ type RunInput struct {
 	// Ruslan Gabbasov himself.
 	ActorName string `json:"actor_name,omitempty"`
 	ActorRole string `json:"actor_role,omitempty"`
-	Prompt    string `json:"prompt"`
+	// GitName/GitEmail — git-идентичность инициатора корневой задачи из его
+	// профиля (docs/git-attribution.md): харнес выставляет GIT_AUTHOR_/
+	// GIT_COMMITTER_ env в run_command и несёт её в plan/delegate —
+	// атрибуция коммитов не зависит от дисциплины агента.
+	GitName  string `json:"git_name,omitempty"`
+	GitEmail string `json:"git_email,omitempty"`
+	Prompt   string `json:"prompt"`
 	// HintQuery is the user-intent text for prior-knowledge hint selection:
 	// the assembled prompt carries instruction templates («Classify it
 	// (intake_decide), search_projects, start_task…») whose words matched
@@ -541,6 +547,10 @@ type ToolRequest struct {
 	// ActorID is the run starter; send_file resolves them as the default
 	// recipient of agent-produced files.
 	ActorID string `json:"actor_id,omitempty"`
+	// GitName/GitEmail — git-идентичность инициатора задачи (профиль
+	// пользователя): run_command выставляет GIT_AUTHOR_/GIT_COMMITTER_ env.
+	GitName  string `json:"git_name,omitempty"`
+	GitEmail string `json:"git_email,omitempty"`
 	// AgentID identifies the structured agent definition the run executes;
 	// sandbox containers carry it as a label so observability can show which
 	// agent occupies the host.
@@ -1840,7 +1850,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 		if err := emit(activityCtx, state, "plan.completed", completedData); err != nil {
 			return "", nil, err
 		}
-		content := planSummary(spec, outcomes, rejections, halt)
+		content := planSummary(spec, outcomes, rejections, halt) + attributionNote(input)
 		if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": "plan", "output": compactJSON(content, 1000)}); err != nil {
 			return "", nil, err
 		}
@@ -2522,7 +2532,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					return err
 				}
 				answer, _ := BoundedNarrative(child.Answer)
-				content = "Delegated agent \"" + p.agentID + "\" (run " + p.childRunID + ") finished with status " + child.Status + " after " + strconv.Itoa(child.Turns) + " turns. Final answer:\n\n" + answer
+				content = "Delegated agent \"" + p.agentID + "\" (run " + p.childRunID + ") finished with status " + child.Status + " after " + strconv.Itoa(child.Turns) + " turns. Final answer:\n\n" + answer + attributionNote(input)
 				if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": p.operationID, "arguments_hash": p.argumentsHash, "tool": "delegate", "output": compactJSON(content, 1000), "child_run_id": p.childRunID}); err != nil {
 					return err
 				}
@@ -2637,7 +2647,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 				// ordinary duplicate path, instead of parking a second tool
 				// message that would never land.
 				backgroundDelegations = append(backgroundDelegations, &pendingDelegation{callID: call.ID, operationID: operationID, argumentsHash: argumentsHash, childRunID: childRunID, agentID: delegateAgentID, future: childFuture})
-				content := "Delegated run " + childRunID + " to \"" + delegateAgentID + "\" started in the background. Do not wait idle: continue with other work, and the child's final answer arrives automatically as a follow-up message; this run still waits for the child before it completes. Check progress with trace_read or run_status."
+				content := "Delegated run " + childRunID + " to \"" + delegateAgentID + "\" started in the background. Do not wait idle: continue with other work, and the child's final answer arrives automatically as a follow-up message; this run still waits for the child before it completes. Check progress with trace_read or run_status." + attributionNote(input)
 				if err := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": "delegate", "background": true, "child_run_id": childRunID, "output": compactJSON(content, 1000)}); err != nil {
 					return "", false, err
 				}
@@ -2941,7 +2951,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					return result, err
 				}
 				mandateStartedAt := workflow.Now(ctx)
-				if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
+				if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
 					toolFailed = true
 					activationErrorClass = runtimeActivationErrorClass(err)
 					activationDiagnostic = boundedFailureDetail(err)
@@ -3593,7 +3603,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 							// starts the process, later attempts attach to it.
 							RetryPolicy: backgroundActivityRetryPolicy(),
 						})
-						future := workflow.ExecuteActivity(bgCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe})
+						future := workflow.ExecuteActivity(bgCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe})
 						if err := startTool(); err != nil {
 							return result, err
 						}
@@ -3607,7 +3617,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 						// Wall latency from the workflow clock covers scheduling, retries
 						// and execution — the honest end-to-end cost of the operation.
 						toolStarted := workflow.Now(ctx)
-						if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
+						if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
 							toolBlocked = runtimeActivationBlocked(err)
 							toolFailed = !toolBlocked
 							failure := toolFailureData(operationID, argumentsHash, call.Name, call.Args, err)
@@ -3763,7 +3773,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 						// command is never re-executed.
 						RetryPolicy: backgroundActivityRetryPolicy(),
 					})
-					future := workflow.ExecuteActivity(bgCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe})
+					future := workflow.ExecuteActivity(bgCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe})
 					if err := startTool(); err != nil {
 						return result, err
 					}
@@ -3782,7 +3792,7 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 					// Same wall-clock semantics as the approval path: scheduling,
 					// retries and execution in one number.
 					toolStarted := workflow.Now(ctx)
-					if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
+					if err := workflow.ExecuteActivity(toolCtx, ActivityRunTool, ToolRequest{MatrixThread: input.MatrixHumanThread, RunID: input.RunID, OperationID: operationID, Name: call.Name, Role: input.Role, WorkspacePath: input.WorkspacePath, Project: input.Project, TaskID: input.TaskID, ActorID: input.ActorID, GitName: input.GitName, GitEmail: input.GitEmail, AgentID: input.AgentID, Arguments: call.Args, AllowedTools: input.ToolAllowlist, DeniedTools: input.DenyTools, ReadOnly: input.ReadOnly, Secrets: input.Secrets, Sandbox: input.Sandbox, Filesystem: input.Filesystem, PolicyVersion: input.PolicyVersion, VisionDescribe: input.VisionDescribe}).Get(ctx, &toolResult); err != nil {
 						toolFailed = true
 						activationErrorClass = runtimeActivationErrorClass(err)
 						activationDiagnostic = boundedFailureDetail(err)
