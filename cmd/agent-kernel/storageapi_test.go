@@ -79,6 +79,42 @@ func TestStorageSnapshotFiltersByVisibility(t *testing.T) {
 	require.False(t, view.GeneratedAt.IsZero())
 }
 
+// The Storage tab showed scratch as «пусто» while the disk held gigabytes of
+// run output, because the inventory walk shared one deadline between the
+// workspace and the scratch trees. The overview must now carry the scratch
+// numbers AND the flags that tell «empty» apart from «not counted» and «could
+// not be read» — without them the UI has no way to be honest about a zero.
+func TestStorageSnapshotReportsScratchAndItsHonestyFlags(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "projects", "alpha", "pkg"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "projects", "alpha", "pkg", "a.bin"), make([]byte, 300), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "scratch", "alpha", "run-1"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "scratch", "alpha", "run-1", "out.bin"), make([]byte, 250), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "scratch", "alpha", "run-2"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "scratch", "alpha", "run-2", "out.bin"), make([]byte, 50), 0o644))
+
+	server := newStorageTestServer(t, root, map[string][]string{"alpha": {}})
+	defer server.Close()
+
+	status, body := storageRequest(t, server, "readertoken", "/v1/workspace/storage?refresh=1")
+	require.Equal(t, 200, status, body)
+	var view storageSnapshotView
+	require.NoError(t, json.Unmarshal([]byte(body), &view))
+	require.Len(t, view.Projects, 1)
+	p := view.Projects[0]
+	require.Equal(t, int64(300), p.WorkspaceBytes)
+	require.Equal(t, int64(300), p.ScratchBytes)
+	require.Equal(t, int64(2), p.ScratchFiles)
+	require.Len(t, p.ScratchRuns, 2)
+	require.Equal(t, "run-1", p.ScratchRuns[0].Run, "run scratch is listed largest first")
+	require.Equal(t, int64(250), p.ScratchRuns[0].Bytes)
+	// Counted, not truncated and readable — the flags are present and false so
+	// a consumer can tell this zero-free answer from an uncounted one.
+	require.False(t, p.ScratchTruncated)
+	require.False(t, p.ScratchUnreadable)
+	require.False(t, p.WorkspaceTruncated)
+}
+
 func TestStorageSnapshotWithoutRootIs503(t *testing.T) {
 	server := newStorageTestServer(t, "", map[string][]string{"alpha": {}})
 	defer server.Close()

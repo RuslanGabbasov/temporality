@@ -107,3 +107,82 @@ func TestPrefixAt(t *testing.T) {
 	require.Equal(t, "", prefixAt("a/b/c.txt", 4))
 	require.Equal(t, "", prefixAt("", 1))
 }
+
+// The reported bug («в интерфейсе во вкладке хранилище scratch всегда
+// пусто»): one deadline was shared by the workspace, the cache and the
+// scratch walk of every project, so a multi-million-file workspace spent the
+// whole budget and walkScratch started with an expired one. The Storage tab
+// then said «0 байт, ранов 0» while the disk held gigabytes of run output.
+//
+// The budget here is a single nanosecond — expired before the first walk
+// starts. A small scratch tree must still be counted (the deadline is sampled
+// periodically, not per entry), while the big workspace is honestly marked
+// truncated rather than silently reported as small or empty.
+func TestSnapshotScratchSurvivesStarvedBudget(t *testing.T) {
+	root := t.TempDir()
+	recent := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	// A workspace far past the 64-entry sampling stride: with an expired
+	// budget the walk is guaranteed to stop part-way and say so.
+	for i := 0; i < 200; i++ {
+		writeFile(t, filepath.Join(root, "projects", "omni", "src", fmt.Sprintf("f%03d.bin", i)), 1, recent)
+	}
+	// Two small run-scratch trees — the thing that used to render as empty.
+	writeFile(t, filepath.Join(root, "scratch", "omni", "run-a", "build.bin"), 300, recent)
+	writeFile(t, filepath.Join(root, "scratch", "omni", "run-b", "test.bin"), 150, recent)
+
+	inv, err := Snapshot(context.Background(), root, WalkOptions{Budget: time.Nanosecond})
+	require.NoError(t, err)
+	require.Len(t, inv.Projects, 1)
+	p := inv.Projects[0]
+
+	require.Equal(t, "omni", p.Project)
+	// Scratch is counted in full despite the expired budget.
+	require.Equal(t, int64(450), p.Scratch.Bytes, "scratch must not be starved by the workspace walk")
+	require.Equal(t, int64(2), p.Scratch.Files)
+	require.False(t, p.Scratch.Truncated, "a two-run scratch tree is counted in full")
+	require.Len(t, p.ScratchRuns, 2)
+	// The workspace, which really did run out of budget, says so instead of
+	// posing as a small workspace.
+	require.True(t, p.Workspace.Truncated)
+	require.True(t, inv.Truncated)
+}
+
+// An unreadable scratch tree must not render as «пусто»: zero bytes with
+// Unreadable set is the honest answer, and it is what lets the UI say
+// «не прочитано» instead of «скрайтча нет».
+func TestSnapshotUnreadableScratchIsNotEmpty(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads through the permission bits")
+	}
+	root := t.TempDir()
+	recent := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	writeFile(t, filepath.Join(root, "scratch", "proj", "run-a", "f.bin"), 100, recent)
+	locked := filepath.Join(root, "scratch", "proj")
+	require.NoError(t, os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	inv, err := Snapshot(context.Background(), root, WalkOptions{})
+	require.NoError(t, err)
+	require.Len(t, inv.Projects, 1)
+	p := inv.Projects[0]
+	require.True(t, p.Scratch.Unreadable, "unreadable scratch must be flagged, not reported as empty")
+	require.Equal(t, int64(0), p.Scratch.Bytes)
+	require.Empty(t, p.ScratchRuns)
+}
+
+// A missing scratch area is legitimately empty — it must NOT be flagged
+// unreadable, or every fresh install would show «не прочитано».
+func TestSnapshotMissingScratchIsEmptyNotUnreadable(t *testing.T) {
+	root := t.TempDir()
+	recent := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	writeFile(t, filepath.Join(root, "projects", "proj", "a.txt"), 10, recent)
+
+	inv, err := Snapshot(context.Background(), root, WalkOptions{})
+	require.NoError(t, err)
+	require.Len(t, inv.Projects, 1)
+	p := inv.Projects[0]
+	require.False(t, p.Scratch.Unreadable)
+	require.False(t, p.Scratch.Truncated)
+	require.Equal(t, int64(0), p.Scratch.Bytes)
+	require.Empty(t, p.ScratchRuns)
+}

@@ -27,6 +27,13 @@ import (
 // rewalks. The hourly loop keeps it warm in practice.
 const storageCacheTTL = time.Hour
 
+// scratchBootSweepDelay is how long after start the team/run scratch sweep
+// makes its first pass. Long enough to stay out of the boot path, short enough
+// that a kernel restarted more often than once an hour still cleans scratch —
+// before this, the first pass waited a full tick and a redeploy-heavy rhythm
+// meant it never happened at all.
+const scratchBootSweepDelay = 2 * time.Minute
+
 // defaultStorageQuotaBytes is the phase-1 soft quota every project is shown
 // against (50 GiB); per-project overrides land with phase 2 workspace
 // settings. KERNEL_STORAGE_DEFAULT_QUOTA_BYTES overrides the default.
@@ -91,10 +98,19 @@ type storageProjectView struct {
 	ScratchBytes   int64                   `json:"scratch_bytes"`
 	ScratchFiles   int64                   `json:"scratch_files"`
 	ScratchRuns    []storageScratchRunView `json:"scratch_runs"`
-	QuotaBytes     int64                   `json:"quota_bytes"`
-	QuotaUsed      float64                 `json:"quota_used"`
-	TopPaths       []storageTopPathView    `json:"top_paths"`
-	LastActivityAt *time.Time              `json:"last_activity_at,omitempty"`
+	// Per-area honesty flags. A zero byte count on its own is ambiguous — it
+	// can mean «empty», «ran out of budget» or «could not be read» — and the
+	// Storage tab used to render all three as «пусто». truncated means the
+	// walk was cut short, unreadable means the directory could not be read at
+	// all; the UI shows «не посчитано» / «не прочитано» instead of a zero.
+	WorkspaceTruncated bool                 `json:"workspace_truncated"`
+	CacheTruncated     bool                 `json:"cache_truncated"`
+	ScratchTruncated   bool                 `json:"scratch_truncated"`
+	ScratchUnreadable  bool                 `json:"scratch_unreadable"`
+	QuotaBytes         int64                `json:"quota_bytes"`
+	QuotaUsed          float64              `json:"quota_used"`
+	TopPaths           []storageTopPathView `json:"top_paths"`
+	LastActivityAt     *time.Time           `json:"last_activity_at,omitempty"`
 }
 
 // storageScratchRunView is one run-scoped scratch tree in the overview.
@@ -115,15 +131,19 @@ type storageSnapshotView struct {
 
 func newStorageProjectView(p storage.ProjectUsage, quota int64) storageProjectView {
 	view := storageProjectView{
-		Project:        p.Project,
-		WorkspaceBytes: p.Workspace.Bytes,
-		WorkspaceFiles: p.Workspace.Files,
-		CacheBytes:     p.Cache.Bytes,
-		ScratchBytes:   p.Scratch.Bytes,
-		ScratchFiles:   p.Scratch.Files,
-		ScratchRuns:    []storageScratchRunView{},
-		QuotaBytes:     quota,
-		TopPaths:       []storageTopPathView{},
+		Project:            p.Project,
+		WorkspaceBytes:     p.Workspace.Bytes,
+		WorkspaceFiles:     p.Workspace.Files,
+		CacheBytes:         p.Cache.Bytes,
+		ScratchBytes:       p.Scratch.Bytes,
+		ScratchFiles:       p.Scratch.Files,
+		ScratchRuns:        []storageScratchRunView{},
+		WorkspaceTruncated: p.Workspace.Truncated,
+		CacheTruncated:     p.Cache.Truncated,
+		ScratchTruncated:   p.Scratch.Truncated,
+		ScratchUnreadable:  p.Scratch.Unreadable,
+		QuotaBytes:         quota,
+		TopPaths:           []storageTopPathView{},
 	}
 	if quota > 0 {
 		view.QuotaUsed = float64(p.Workspace.Bytes+p.Cache.Bytes) / float64(quota)
@@ -296,6 +316,16 @@ func emitStorageSnapshotEvent(ctx context.Context, events sandboxProfileOutbox, 
 			"project":         p.Project,
 			"workspace_bytes": p.Workspace.Bytes,
 			"cache_bytes":     p.Cache.Bytes,
+			// Scratch belongs in the hourly footprint too: it was missing from
+			// the journal entirely, so the one series that could have shown run
+			// scratch growing by the gigabyte never recorded a byte of it. The
+			// honesty flags ride along — a truncated zero is not an empty area.
+			"scratch_bytes":       p.Scratch.Bytes,
+			"scratch_files":       p.Scratch.Files,
+			"scratch_runs":        len(p.ScratchRuns),
+			"scratch_truncated":   p.Scratch.Truncated,
+			"scratch_unreadable":  p.Scratch.Unreadable,
+			"workspace_truncated": p.Workspace.Truncated,
 		})
 	}
 	item := observation.Event{
