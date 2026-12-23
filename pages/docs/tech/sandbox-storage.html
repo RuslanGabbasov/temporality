@@ -245,7 +245,45 @@ Git-контент (отслеживаемые файлы, <code>.git/</code>) �
 <code>busy_grace</code> (по умолчанию 24 ч), и воркспейсы проектов с активными ранами.</li>
 </ul>
 <p>Политики — настройки инсталляции (<code>workspace_setting</code>), не код.</p>
-<h3 id="34-квота-quota"><a class="anchor" href="#34-квота-quota" aria-label="Section link">#</a>3.4. Квота (quota)</h3><p>Мягкий лимит: <strong>фаза 1</strong> — env <code>KERNEL_STORAGE_DEFAULT_QUOTA_BYTES</code>
+<h3 id="34-гигиена-воркспейса-regenerable-build-output"><a class="anchor" href="#34-гигиена-воркспейса-regenerable-build-output" aria-label="Section link">#</a>3.4. Гигиена воркспейса (regenerable build output)</h3><p>Отдельная область уборки <code>artifacts</code> — <strong>пересоздаваемый мусор сборки</strong> внутри
+воркспейса проекта: <code>node_modules</code>, <code>bin</code>, <code>obj</code>, <code>TestResults</code>, <code>target</code>,
+кэши тулчейнов (<code>__pycache__</code>, <code>.pytest_cache</code>, <code>.mypy_cache</code>, <code>.ruff_cache</code>,
+<code>.tox</code>, <code>.gradle</code>, <code>.next</code>, <code>.nuxt</code>, <code>.turbo</code>, <code>.parcel-cache</code>, <code>.svelte-kit</code>,
+<code>.angular</code>, <code>.nyc_output</code>) и брошенные <code>tmp_pack_*</code> в <code>.git/objects/pack</code>.</p>
+<p>Поводом послужила боевая инсталляция: агенты создают worktree на каждый ран
+(<code>bug90520/wt-fix</code>, <code>superapp-88029</code>, <code>superapp-pr2954</code>, …) и ставят
+зависимости в каждую копию — один SuperApp оказывался склонирован десятки раз
+с многогигабайтным <code>node_modules</code> в каждом. Скрипт-уборка по крону через
+триггер в настройках работала плохо по причине, которую сама исправить не
+могла: она оценивала «закрытость» каталога по mtime РАБОЧЕГО ДЕРЕВА, а агенты
+трогают дерево постоянно — в прогоне 2026-12-23 из 1453 записей 1403 получили
+<code>SKIP_ACTIVE</code>, а все 91 worktree были пропущены как «моложе 30 суток»
+(самому старому было 7 суток).</p>
+<p>Правила (kernel/storage/hygiene.go):</p>
+<ul>
+<li><strong>Белый список, а не чёрный.</strong> Удаляется только каталог с именем из
+allowlist — исходники, отчёты, <code>evidence-*</code>, <code>reports/</code>, <code>docs/</code>, <code>uploads/</code>
+и <code>inbox/</code> недостижимы по построению.</li>
+<li><strong>Возраст считается по самому артефакту.</strong> Кандидат — дерево, чей свежий
+mtime ВНУТРИ самого <code>node_modules</code> старше порога, а не mtime каталога и не
+mtime рабочего дерева: установка зависимостей прямо сейчас защищена, а
+<code>node_modules</code>, к которому не прикасались месяц, устарел даже если агент
+сегодня делал <code>git status</code> в этом репозитории.</li>
+<li><strong>Живая песочница неприкосновенна.</strong> Ядро читает bind-маунты запущенных
+sandbox-контейнеров (<code>ActiveSandboxMountPaths</code>) и не планирует ничего на
+пути и ниже него. Это единственная проверка, недоступная скрипту внутри
+воркспейса: изнутри смонтированный путь невидим.</li>
+<li>Симлинки не преследуются и не удаляются; в <code>.git</code> заходим только за
+<code>tmp_pack_*</code> — оборванные <code>git repack</code> (git удаляет их сам при успехе, так
+что выживший <code>tmp_pack_*</code> — мусор по построению).</li>
+<li>Не входят в список осознанно: <code>dist/</code>, <code>build/</code>, <code>out/</code>, <code>coverage/</code>
+(нередко закоммичены как исходник или публикуются как деливерабл),
+<code>venv/</code>, <code>.venv/</code> (пересоздаваемы, но дорого и часто provisioned намеренно).</li>
+</ul>
+<p>Политика <code>workspace_artifact_ttl_hours</code> (<code>0</code> = выкл, по умолчанию) —
+консервативна, как и остальные области, кроме run-скрайтча. Ручная уборка —
+тот же dry-run → план → apply, область «Сборочный мусор» в диалоге очистки.</p>
+<h3 id="35-квота-quota"><a class="anchor" href="#35-квота-quota" aria-label="Section link">#</a>3.5. Квота (quota)</h3><p>Мягкий лимит: <strong>фаза 1</strong> — env <code>KERNEL_STORAGE_DEFAULT_QUOTA_BYTES</code>
 (по умолчанию 50 GiB на проект); per-project настройка
 (<code>workspace_quota_per_project</code>) и событие <code>storage.quota_exceeded</code> —
 фаза 2, не реализованы. Жёсткая грань (фаза 3) — отказ новых
@@ -271,10 +309,15 @@ docs/system-dashboard.md §1).</li>
   &quot;generated_at&quot;: &quot;…&quot;,
   &quot;root&quot;: &quot;/srv/temporality/.sandbox&quot;,
   &quot;disk&quot;: { &quot;total_bytes&quot;: 1e12, &quot;free_bytes&quot;: 2.3e11 },
+  &quot;truncated&quot;: false,
   &quot;projects&quot;: [{
     &quot;project&quot;: &quot;omni&quot;,
     &quot;workspace_bytes&quot;: 41200000000, &quot;workspace_files&quot;: 210000,
     &quot;cache_bytes&quot;: 8100000000,
+    &quot;scratch_bytes&quot;: 9123456789, &quot;scratch_files&quot;: 4321,
+    &quot;scratch_runs&quot;: [{ &quot;run&quot;: &quot;bgtask-…-run&quot;, &quot;bytes&quot;: 2.1e9, &quot;files&quot;: 800, &quot;mod_at&quot;: &quot;…&quot; }],
+    &quot;workspace_truncated&quot;: false, &quot;cache_truncated&quot;: false,
+    &quot;scratch_truncated&quot;: false, &quot;scratch_unreadable&quot;: false,
     &quot;quota_bytes&quot;: 53687091200, &quot;quota_used&quot;: 0.77,
     &quot;top_paths&quot;: [{ &quot;path&quot;: &quot;node_modules&quot;, &quot;bytes&quot;: 2.1e10 }],
     &quot;last_activity_at&quot;: &quot;…&quot;
@@ -282,18 +325,29 @@ docs/system-dashboard.md §1).</li>
 }
 </code></pre>
 <p>Источник — свежий снапшот (кэш в памяти ядра; <code>?refresh=1</code> — пересчёт).</p>
+<p>Обход идёт тремя фазами — скрайтч, кэш, воркспейс — со СВОИМ бюджетом
+каждой: общий дедлайн на все области и проекты означал, что воркспейс на
+2 млн файлов съедал его целиком, обход скрайтча стартовал с истёкшим
+дедлайном, и вкладка «Хранилище» показывала «скрайтча нет» при гигабайтах на
+диске. Поэтому у каждой области есть флаги честности: <code>*_truncated</code> — обход
+не уложился в бюджет (число — нижняя граница, а не «пусто»),
+<code>scratch_unreadable</code> — каталог не удалось прочитать (тоже не «пусто»). UI
+показывает для них «не посчитано» / «не прочитано».</p>
 <h3 id="52-детали-проекта"><a class="anchor" href="#52-детали-проекта" aria-label="Section link">#</a>5.2. Детали проекта</h3><p><code>GET /v1/workspace/storage/projects/{id}?depth=4</code> — дерево с размерами и
 mtimes до глубины N, топ файлов по размеру. Reader.</p>
 <h3 id="53-уборка-и-политики-реализовано"><a class="anchor" href="#53-уборка-и-политики-реализовано" aria-label="Section link">#</a>5.3. Уборка и политики (реализовано)</h3><p><code>POST /v1/workspace/storage/projects/{id}/sweep</code> (operator):
-<code>{ &quot;dry_run&quot;: true, &quot;areas&quot;: [&quot;cache&quot;, &quot;workspace&quot;],    &quot;older_than_hours&quot;: 168, &quot;paths&quot;: [&quot;...&quot;] }</code>.
+<code>{ &quot;dry_run&quot;: true, &quot;areas&quot;: [&quot;cache&quot;, &quot;workspace&quot;, &quot;scratch&quot;, &quot;artifacts&quot;],    &quot;older_than_hours&quot;: 168, &quot;paths&quot;: [&quot;...&quot;] }</code>.
 Возвращает план (<code>dry_run</code>) или факт: что удалено, сколько байт
 освобождено. <code>paths</code> — выборочное удаление (multi-select UI), без
-проверки возраста. Аудит + события <code>storage.evicted</code> (cap 100 на
+проверки возраста; для <code>artifacts</code> выборочные пути запрещены (400) — эта
+область существует именно для того, чтобы уборку можно было запускать не
+перечисляя каталоги сборки вручную. Аудит + события <code>storage.evicted</code> (cap 100 на
 запуск) и <code>storage.swept</code> (сводка).</p>
 <p><code>GET</code>/<code>PUT /v1/workspace/storage/policies</code> — политики retention в
-<code>workspace_setting[&quot;storage.policy&quot;]</code>: <code>{enabled, cache_ttl_hours, workspace_stale_hours, quota_bytes}</code>. Дефолт: автоудаление ВЫКЛ,
-кэш 7 дней. При <code>enabled</code> часовой sweeper чистит кэш и старый
-воркспейс (пропуская <code>uploads/</code>, <code>inbox/</code>), пишет <code>storage.swept</code> и
+<code>workspace_setting[&quot;storage.policy&quot;]</code>: <code>{enabled, cache_ttl_hours, workspace_stale_hours, scratch_ttl_hours, workspace_artifact_ttl_hours, quota_bytes}</code>. Дефолт: автоудаление ВЫКЛ, кэш 7 дней, скрайтч 72 ч,
+сборочный мусор 0 (выкл). При <code>enabled</code> часовой sweeper чистит кэш,
+старый воркспейс (пропуская <code>uploads/</code>, <code>inbox/</code>), сборочный мусор
+(<code>workspace_artifact_ttl_hours</code>) и пишет <code>storage.swept</code> и
 <code>storage.quota_exceeded</code> при превышении квоты.</p>
 <p>Поиск: <code>GET /v1/workspace/storage/projects/{id}/search?q=&amp;area=&amp;sort=&amp;limit=</code>
 (reader) — подстрока по имени/пути, сортировка recent/size/name,
@@ -330,9 +384,18 @@ mtimes до глубины N, топ файлов по размеру. Reader.</
 уборки (квоты → кэш → мусор, удаления) — часовой sweeper за
 <code>storage.policy.enabled</code> (по умолчанию выключен): <code>storage.swept</code> на
 каждый цикл, удаления — через <code>storage.evicted</code>.</li>
-<li>Отдельно от политик: run-scoped <code>/scratch</code> свипится по TTL
-(<code>TEMPORALITY_TEAM_SCRATCH_TTL</code>, дефолт 168h) — см.
-<code>SweepRunScratch</code>, тест-гард <code>kernel/agent/scratchsweep_test.go</code>.</li>
+<li>Отдельно от политик: run-scoped <code>/scratch</code> свипится по TTL —
+<code>storage.policy.scratch_ttl_hours</code> (дефолт 72ч, <code>TEMPORALITY_TEAM_SCRATCH_TTL</code>
+как legacy-override) — см. <code>SweepRunScratch</code>, тест-гард
+<code>kernel/agent/scratchsweep_test.go</code>. Свип: первый проход через 2 минуты
+после старта (не через час — при частых передеплоях он не успевал
+выполниться ни разу), дальше ежечасно; возраст дерева — по свежему mtime
+ВСЕГО дерева, а не только каталога рана (запись в подкаталоги не обновляет
+mtime каталога рана); удаление сначала делает дерево перезаписываемым
+(Go module cache в <code>/scratch</code> создаёт каталоги 0555 и без этого
+<code>os.RemoveAll</code> падал с EACCES на каждом проходе); удаления журналируются
+<code>storage.evicted</code> + сводка <code>storage.swept</code>, неудавшиеся удаления
+логируются и считаются — «ничего не удаляется молча» (§4).</li>
 <li>Порядок (план): снапшот → квоты (<code>storage.quota_exceeded</code>) → политика кэша →
 политика мусора воркспейса → <code>storage.swept</code>.</li>
 <li>Каждый шаг логируется slog-ом и журналом; ошибка обхода одного проекта не
