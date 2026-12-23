@@ -109,6 +109,34 @@ func TestMatrixPollerCoalescingKeepsDistinctMessages(t *testing.T) {
 	}
 }
 
+// TestMatrixPollerSyncTimeoutIsMillis: /sync timeout по спецификации Matrix —
+// миллисекунды. Регрессия: поллер передавал секунды (25 вместо 25000), лонг-полл
+// превращался в 25-миллисекундный спин, и Synapse в тысячу раз чаще собирал
+// и отдавал пакеты синка.
+func TestMatrixPollerSyncTimeoutIsMillis(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/sync") {
+			got = r.URL.Query().Get("timeout")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"next_batch": "batch-1"})
+	}))
+	defer server.Close()
+
+	poller := newMatrixPoller()
+	settings := map[string]string{"homeserver": server.URL, "access_token": "tok"}
+	messages, next, err := poller.Poll(context.Background(), server.Client(), settings, "")
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	if next != "batch-1" || len(messages) != 0 {
+		t.Fatalf("unexpected poll result: messages=%d next=%q", len(messages), next)
+	}
+	if got != "25000" {
+		t.Fatalf("sync timeout = %q, want 25000 ms", got)
+	}
+}
+
 // TestMatrixPollerBuffersAcrossSyncBatches: Element sends one room event per
 // attachment as its upload finishes — each lands in its own sync batch, and
 // every batch alone would start a file-only intake run. The poller holds the

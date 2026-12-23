@@ -73,7 +73,9 @@ func (p *matrixPoller) Poll(ctx context.Context, client *http.Client, settings m
 		// While a group is buffering the long poll is replaced by short polls:
 		// the release must happen within the quiet window, not after the next
 		// 25-second quiet sync.
-		timeout := int(matrixSyncTimeout.Seconds())
+		// /sync timeout — миллисекунды по спецификации Matrix: секунды здесь
+		// превращают лонг-полл в 25 мс и Synapse отдаёт пакеты в 1000 раз чаще.
+		timeout := int(matrixSyncTimeout.Milliseconds())
 		if p.buffer.pending() {
 			timeout = 0
 		}
@@ -212,9 +214,10 @@ func matrixCredentials(settings map[string]string) (homeserver, token string, er
 // matrixSync long-polls /sync. The initial sync (no cursor) bounds the room
 // history it asks for; replayed events are still constrained by the
 // ask-created-at rule, so replies that arrived while the kernel was down are
-// picked up without older chatter matching.
-func matrixSync(ctx context.Context, client *http.Client, homeserver, token, cursor string, timeoutSeconds int) ([]MatrixInboundMessage, string, error) {
-	endpoint := homeserver + "/_matrix/client/v3/sync?timeout=" + strconv.Itoa(timeoutSeconds)
+// picked up without older chatter matching. Spec note: the timeout parameter
+// is MILLISECONDS — seconds here turn the long poll into a 25 ms spin.
+func matrixSync(ctx context.Context, client *http.Client, homeserver, token, cursor string, timeoutMillis int) ([]MatrixInboundMessage, string, error) {
+	endpoint := homeserver + "/_matrix/client/v3/sync?timeout=" + strconv.Itoa(timeoutMillis)
 	if cursor == "" {
 		endpoint += "&filter=" + url.QueryEscape(`{"room":{"timeline":{"limit":50}}}`)
 	} else {
