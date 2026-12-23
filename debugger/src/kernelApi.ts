@@ -1429,6 +1429,15 @@ export interface StorageProjectRow {
   scratch_bytes: number
   scratch_files: number
   scratch_runs: StorageScratchRun[]
+  /** Per-area honesty flags. A zero byte count is ambiguous on its own — it can
+   *  mean «empty», «the walk ran out of budget» or «the directory could not be
+   *  read» — and the page used to render all three as «пусто». Older kernels
+   *  omit these fields; the page then falls back to the snapshot-level
+   *  `truncated` flag to decide whether a zero can be trusted. */
+  workspace_truncated?: boolean
+  cache_truncated?: boolean
+  scratch_truncated?: boolean
+  scratch_unreadable?: boolean
   quota_bytes: number
   quota_used: number
   top_paths: StorageTopPath[]

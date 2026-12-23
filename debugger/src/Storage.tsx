@@ -233,11 +233,18 @@ export default function Storage({ project }: { project: string }) {
   // ── Area header stats: the workspace total + free disk, shown in the
   // workspace row where the header has room. Read-only numbers from the
   // hourly snapshot; a failed fetch hides them instead of failing the page.
-  // The same snapshot carries the project's run-scratch breakdown. ──
+  // The same snapshot carries the project's run-scratch breakdown. The
+  // honesty flags matter as much as the numbers: a zero from a walk that ran
+  // out of budget is NOT «пусто», and rendering it as such is how the scratch
+  // tab looked empty while the disk held gigabytes of it. ──
   const [areaStats, setAreaStats] = useState<{
     wsBytes?: number
+    wsTruncated?: boolean
     free?: number
-    scratch?: { bytes: number; files: number; runs: StorageScratchRun[] }
+    /** The whole-snapshot truncation flag — the fallback signal for kernels
+     *  that do not yet send per-area flags. */
+    snapshotTruncated?: boolean
+    scratch?: { bytes: number; files: number; runs: StorageScratchRun[]; truncated: boolean; unreadable: boolean }
   } | null>(null)
   // Per-run scratch breakdown: collapsed by default — scratch is disposable,
   // its detail stays subordinate to the persistent areas.
@@ -357,8 +364,16 @@ export default function Storage({ project }: { project: string }) {
         const row = snap.projects.find((p) => p.project === pid)
         setAreaStats({
           wsBytes: row?.workspace_bytes,
+          wsTruncated: row?.workspace_truncated ?? false,
           free: snap.disk?.free_bytes,
-          scratch: row ? { bytes: row.scratch_bytes, files: row.scratch_files, runs: row.scratch_runs ?? [] } : undefined,
+          snapshotTruncated: snap.truncated ?? false,
+          scratch: row ? {
+            bytes: row.scratch_bytes,
+            files: row.scratch_files,
+            runs: row.scratch_runs ?? [],
+            truncated: row.scratch_truncated ?? false,
+            unreadable: row.scratch_unreadable ?? false,
+          } : undefined,
         })
       })
       .catch(() => { if (alive) setAreaStats(null) })
@@ -794,11 +809,19 @@ export default function Storage({ project }: { project: string }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.25rem' }}>
           <span style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--tm-text-3)' }}>{label}</span>
           {area === 'workspace' && (areaStats?.wsBytes !== undefined || areaStats?.free !== undefined) && (
-            <span style={{ marginLeft: 'auto', fontSize: '0.66rem', color: 'var(--tm-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {t('storage.area_workspace_stats', {
-                size: areaStats?.wsBytes !== undefined ? fmtBytes(areaStats.wsBytes) : '—',
-                free: areaStats?.free !== undefined ? fmtBytes(areaStats.free) : '—',
-              })}
+            <span
+              title={areaStats?.wsTruncated ? t('storage.area_workspace_partial_hint') : undefined}
+              style={{ marginLeft: 'auto', fontSize: '0.66rem', color: areaStats?.wsTruncated ? 'var(--tm-warning)' : 'var(--tm-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+            >
+              {areaStats?.wsTruncated
+                ? t('storage.area_workspace_stats_partial', {
+                    size: areaStats?.wsBytes !== undefined ? fmtBytes(areaStats.wsBytes) : '—',
+                    free: areaStats?.free !== undefined ? fmtBytes(areaStats.free) : '—',
+                  })
+                : t('storage.area_workspace_stats', {
+                    size: areaStats?.wsBytes !== undefined ? fmtBytes(areaStats.wsBytes) : '—',
+                    free: areaStats?.free !== undefined ? fmtBytes(areaStats.free) : '—',
+                  })}
             </span>
           )}
           <button
@@ -821,8 +844,17 @@ export default function Storage({ project }: { project: string }) {
   // ── Run scratch (from the overview snapshot): the disposable per-run trees
   // under <sandbox-root>/scratch/<project>/<run>/. Visually subordinate to the
   // persistent areas — one muted line with totals and a toggleable per-run
-  // breakdown (run id, size, files, relative age). ──
+  // breakdown (run id, size, files, relative age).
+  //
+  // A zero here used to mean three different things and was always rendered as
+  // «пусто»: the area really is empty, the walk ran out of budget, or the
+  // directory could not be read. The latter two now say so — that is the whole
+  // «в интерфейсе scratch всегда пусто» complaint, because the inventory walk
+  // was starved by the workspace and reported a gigabyte-scale area as 0 B.
   const scratch = areaStats?.scratch
+  const scratchNotCounted = Boolean(
+    scratch && (scratch.truncated || (areaStats?.snapshotTruncated && scratch.bytes === 0 && scratch.runs.length === 0)),
+  )
   const scratchSection = scratch && (
     <div style={{ marginTop: '1rem', opacity: 0.85 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.15rem' }}>
@@ -835,33 +867,48 @@ export default function Storage({ project }: { project: string }) {
           {scratchOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           <span style={{ fontSize: '0.66rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{t('storage.area_scratch')}</span>
         </button>
-        <span style={{ marginLeft: 'auto', fontSize: '0.64rem', color: 'var(--tm-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {t('storage.scratch_stats', {
-            size: fmtBytes(scratch.bytes),
-            files: scratch.files.toLocaleString(),
-            runs: scratch.runs.length.toLocaleString(),
-          })}
+        <span style={{ marginLeft: 'auto', fontSize: '0.64rem', color: scratch.unreadable || scratchNotCounted ? 'var(--tm-warning)' : 'var(--tm-text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {scratch.unreadable
+            ? t('storage.scratch_unreadable')
+            : scratchNotCounted
+              ? t('storage.scratch_not_counted')
+              : t('storage.scratch_stats', {
+                  size: fmtBytes(scratch.bytes),
+                  files: scratch.files.toLocaleString(),
+                  runs: scratch.runs.length.toLocaleString(),
+                })}
         </span>
       </div>
-      {scratchOpen && (scratch.runs.length === 0 ? (
-        <div style={{ fontSize: '0.68rem', color: 'var(--tm-muted)', padding: '0.15rem 0.3rem' }}>{t('storage.scratch_runs_empty')}</div>
-      ) : scratch.runs.map((run) => {
-        const ageMs = Date.parse(run.mod_at ?? '')
-        return (
-          <div
-            key={run.run}
-            title={`${run.run}${run.mod_at ? ` · ${new Date(run.mod_at).toLocaleString()}` : ''}`}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.12rem 0.3rem 0.12rem 1.1rem', fontSize: '0.7rem', color: 'var(--tm-text-3)' }}
-          >
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>{run.run}</span>
-            <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{fmtBytes(run.bytes)}</span>
-            <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{t('storage.scratch_run_files', { n: run.files.toLocaleString() })}</span>
-            <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
-              {Number.isFinite(ageMs) ? t('storage.scratch_run_ago', { age: formatDuration(Date.now() - ageMs, t) }) : ''}
-            </span>
-          </div>
-        )
-      }))}
+      {scratchOpen && (scratch.unreadable ? (
+        <div style={{ fontSize: '0.68rem', color: 'var(--tm-muted)', padding: '0.15rem 0.3rem' }}>{t('storage.scratch_runs_unreadable')}</div>
+      ) : scratch.runs.length === 0 ? (
+        <div style={{ fontSize: '0.68rem', color: 'var(--tm-muted)', padding: '0.15rem 0.3rem' }}>
+          {scratchNotCounted ? t('storage.scratch_runs_not_counted') : t('storage.scratch_runs_empty')}
+        </div>
+      ) : (
+        <>
+          {scratchNotCounted && (
+            <div style={{ fontSize: '0.66rem', color: 'var(--tm-warning)', padding: '0.15rem 0.3rem' }}>{t('storage.scratch_partial_note')}</div>
+          )}
+          {scratch.runs.map((run) => {
+            const ageMs = Date.parse(run.mod_at ?? '')
+            return (
+              <div
+                key={run.run}
+                title={`${run.run}${run.mod_at ? ` · ${new Date(run.mod_at).toLocaleString()}` : ''}`}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.12rem 0.3rem 0.12rem 1.1rem', fontSize: '0.7rem', color: 'var(--tm-text-3)' }}
+              >
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>{run.run}</span>
+                <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{fmtBytes(run.bytes)}</span>
+                <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{t('storage.scratch_run_files', { n: run.files.toLocaleString() })}</span>
+                <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  {Number.isFinite(ageMs) ? t('storage.scratch_run_ago', { age: formatDuration(Date.now() - ageMs, t) }) : ''}
+                </span>
+              </div>
+            )
+          })}
+        </>
+      ))}
     </div>
   )
 
