@@ -7582,9 +7582,7 @@ func main() {
 				slog.Warn("TEMPORALITY_TEAM_SCRATCH_TTL is not a valid duration, using 168h", "value", raw)
 			}
 		}
-		ticker := time.NewTicker(time.Hour)
-		defer ticker.Stop()
-		for range ticker.C {
+		sweepScratch := func() {
 			removed, err := activities.SweepTeamScratch(time.Now(), ttl)
 			if err != nil {
 				slog.Warn("sweep team scratch", "error", err)
@@ -7604,11 +7602,29 @@ func main() {
 				}
 				runTTL = time.Duration(h) * time.Hour
 			}
-			if removed, err := activities.SweepRunScratch(time.Now(), runTTL); err != nil {
+			result, err := activities.SweepRunScratch(time.Now(), runTTL)
+			if err != nil {
 				slog.Warn("sweep run scratch", "error", err)
-			} else if removed > 0 {
-				slog.Info("swept run scratch directories", "removed", removed)
+				return
 			}
+			if result.Removed > 0 || result.Failed > 0 {
+				// Failed is named explicitly: undeletable scratch (a read-only Go
+				// module cache under /scratch was the live case) used to look exactly
+				// like «nothing to remove» in the log.
+				slog.Info("swept run scratch directories", "removed", result.Removed, "failed", result.Failed, "kept", result.Kept, "freed_bytes", result.FreedBytes)
+			}
+		}
+		// The first pass runs shortly after boot instead of after the first full
+		// hour: a kernel that is rebuilt and redeployed more often than hourly —
+		// which is the normal development rhythm here — otherwise never sweeps
+		// scratch at all, and «scratch плохо очищается» is exactly what that
+		// looks like from the outside.
+		time.Sleep(scratchBootSweepDelay)
+		sweepScratch()
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			sweepScratch()
 		}
 	}()
 

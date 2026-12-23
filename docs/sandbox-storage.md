@@ -126,10 +126,15 @@
   "generated_at": "…",
   "root": "/srv/temporality/.sandbox",
   "disk": { "total_bytes": 1e12, "free_bytes": 2.3e11 },
+  "truncated": false,
   "projects": [{
     "project": "omni",
     "workspace_bytes": 41200000000, "workspace_files": 210000,
     "cache_bytes": 8100000000,
+    "scratch_bytes": 9123456789, "scratch_files": 4321,
+    "scratch_runs": [{ "run": "bgtask-…-run", "bytes": 2.1e9, "files": 800, "mod_at": "…" }],
+    "workspace_truncated": false, "cache_truncated": false,
+    "scratch_truncated": false, "scratch_unreadable": false,
     "quota_bytes": 53687091200, "quota_used": 0.77,
     "top_paths": [{ "path": "node_modules", "bytes": 2.1e10 }],
     "last_activity_at": "…"
@@ -138,6 +143,15 @@
 ```
 
 Источник — свежий снапшот (кэш в памяти ядра; `?refresh=1` — пересчёт).
+
+Обход идёт тремя фазами — скрайтч, кэш, воркспейс — со СВОИМ бюджетом
+каждой: общий дедлайн на все области и проекты означал, что воркспейс на
+2 млн файлов съедал его целиком, обход скрайтча стартовал с истёкшим
+дедлайном, и вкладка «Хранилище» показывала «скрайтча нет» при гигабайтах на
+диске. Поэтому у каждой области есть флаги честности: `*_truncated` — обход
+не уложился в бюджет (число — нижняя граница, а не «пусто»),
+`scratch_unreadable` — каталог не удалось прочитать (тоже не «пусто»). UI
+показывает для них «не посчитано» / «не прочитано».
 
 ### 5.2. Детали проекта
 
@@ -208,9 +222,18 @@ workspace_stale_hours, quota_bytes}`. Дефолт: автоудаление В�
   уборки (квоты → кэш → мусор, удаления) — часовой sweeper за
   `storage.policy.enabled` (по умолчанию выключен): `storage.swept` на
   каждый цикл, удаления — через `storage.evicted`.
-* Отдельно от политик: run-scoped `/scratch` свипится по TTL
-  (`TEMPORALITY_TEAM_SCRATCH_TTL`, дефолт 168h) — см.
-  `SweepRunScratch`, тест-гард `kernel/agent/scratchsweep_test.go`.
+* Отдельно от политик: run-scoped `/scratch` свипится по TTL —
+  `storage.policy.scratch_ttl_hours` (дефолт 72ч, `TEMPORALITY_TEAM_SCRATCH_TTL`
+  как legacy-override) — см. `SweepRunScratch`, тест-гард
+  `kernel/agent/scratchsweep_test.go`. Свип: первый проход через 2 минуты
+  после старта (не через час — при частых передеплоях он не успевал
+  выполниться ни разу), дальше ежечасно; возраст дерева — по свежему mtime
+  ВСЕГО дерева, а не только каталога рана (запись в подкаталоги не обновляет
+  mtime каталога рана); удаление сначала делает дерево перезаписываемым
+  (Go module cache в `/scratch` создаёт каталоги 0555 и без этого
+  `os.RemoveAll` падал с EACCES на каждом проходе); удаления журналируются
+  `storage.evicted` + сводка `storage.swept`, неудавшиеся удаления
+  логируются и считаются — «ничего не удаляется молча» (§4).
 * Порядок (план): снапшот → квоты (`storage.quota_exceeded`) → политика кэша →
   политика мусора воркспейса → `storage.swept`.
 * Каждый шаг логируется slog-ом и журналом; ошибка обхода одного проекта не

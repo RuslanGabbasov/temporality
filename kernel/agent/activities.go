@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -26,6 +28,7 @@ import (
 	"github.com/temporality-project/temporality/kernel/llm"
 	"github.com/temporality-project/temporality/kernel/mcpclient"
 	"github.com/temporality-project/temporality/kernel/sandbox"
+	"github.com/temporality-project/temporality/kernel/storage"
 	"github.com/temporality-project/temporality/observation"
 	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/skills"
@@ -3757,23 +3760,52 @@ func (a *Activities) WriteTeamContract(ctx context.Context, request TeamContract
 	return rel, nil
 }
 
+// ScratchSweepResult reports one run-scratch pass. Removed alone was not
+// enough to read a pass by: os.RemoveAll failures were swallowed, so a tree
+// that could not be deleted (a read-only Go module cache in /scratch, a
+// root-owned file from a sysbox run) left the sweep reporting «removed 0»
+// forever while the disk filled up. Failed is the count that makes that
+// visible, and FreedBytes is what the journal reports.
+type ScratchSweepResult struct {
+	Removed    int
+	Kept       int
+	Failed     int
+	FreedBytes int64
+}
+
+// scratchSweepMaxEntries bounds the «is this tree really idle?» walk below.
+const scratchSweepMaxEntries = 200_000
+
 // SweepRunScratch removes run-scoped /scratch trees whose newest change is
 // older than ttl: scratch outlives the run for inspection for a while, then
 // goes (docs/sandbox-storage.md — run-scoped scratch). The paths are
 // deterministic (<root>/scratch/<project>/<run>/), so an age sweep is enough.
-func (a *Activities) SweepRunScratch(now time.Time, ttl time.Duration) (int, error) {
+//
+// Three defects made this sweep the reason scratch «очищается плохо» while
+// the Storage tab said it was empty:
+//   - it aged the RUN DIRECTORY's own mtime, which is only refreshed when a
+//     direct child appears or disappears — a run writing into /scratch/build
+//     for days left the directory looking stale, and its files were deleted
+//     while the run was still using them;
+//   - it swallowed os.RemoveAll errors. Agents routinely export
+//     GOPATH/GOMODCACHE into /scratch, and Go's module cache creates its
+//     directories mode 0555 — removal then fails with EACCES, silently, on
+//     every pass, forever;
+//   - it journaled nothing, so a pass that removed gigabytes and a pass that
+//     removed none were indistinguishable from outside the process.
+func (a *Activities) SweepRunScratch(now time.Time, ttl time.Duration) (ScratchSweepResult, error) {
+	var result ScratchSweepResult
 	if ttl <= 0 || !sandboxConfigured(a.Sandbox) {
-		return 0, nil
+		return result, nil
 	}
 	root := filepath.Join(a.Sandbox.SandboxRoot(), "scratch")
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, nil
+			return result, nil
 		}
-		return 0, err
+		return result, err
 	}
-	removed := 0
 	for _, project := range entries {
 		if !project.IsDir() {
 			continue
@@ -3788,7 +3820,19 @@ func (a *Activities) SweepRunScratch(now time.Time, ttl time.Duration) (int, err
 			}
 			full := filepath.Join(root, project.Name(), run.Name())
 			info, err := run.Info()
-			if err != nil || now.Sub(info.ModTime()) <= ttl {
+			if err != nil {
+				continue
+			}
+			if now.Sub(info.ModTime()) <= ttl {
+				result.Kept++
+				continue
+			}
+			// The cheap signal says «old» — confirm against the tree itself
+			// before deleting anything. An incomplete measurement keeps the
+			// tree: an hour of extra disk is cheaper than deleting live work.
+			newest, complete := newestModTime(full, scratchSweepMaxEntries)
+			if !complete || (!newest.IsZero() && now.Sub(newest) <= ttl) {
+				result.Kept++
 				continue
 			}
 			// The run's reusable sandbox container shares this tree's
@@ -3800,17 +3844,151 @@ func (a *Activities) SweepRunScratch(now time.Time, ttl time.Duration) (int, err
 			if teardown, ok := a.Sandbox.(interface{ TeardownRun(string) }); ok {
 				teardown.TeardownRun(project.Name() + "/" + run.Name())
 			}
-			if err := os.RemoveAll(full); err == nil {
-				removed++
+			bytes := storage.DirSize(full)
+			if err := removeTreeWritable(full); err != nil {
+				result.Failed++
+				// Loud, not silent: this is the case that used to hide gigabytes
+				// of undeletable scratch behind a «removed 0» log line.
+				slog.Warn("run scratch sweep: cannot remove tree", "path", full, "error", err, "age_over_ttl", now.Sub(info.ModTime()).Round(time.Hour).String())
+				continue
 			}
+			result.Removed++
+			result.FreedBytes += bytes
+			a.journalScratchEvicted(project.Name(), run.Name(), bytes)
 		}
 	}
-	return removed, nil
+	if result.Removed > 0 || result.Failed > 0 {
+		a.journalScratchSweep(result, ttl)
+	}
+	return result, nil
+}
+
+// removeTreeWritable deletes a disposable tree, retrying once after making it
+// owner-writable. Only directories block the removal of their contents, and
+// run scratch is disposable by contract — so widening the mode before the
+// retry cannot lose anything that was meant to survive. A tree that still
+// will not go (root-owned files from a sysbox run) returns its real error for
+// the caller to log instead of being counted as removed.
+func removeTreeWritable(path string) error {
+	err := os.RemoveAll(path)
+	if err == nil || os.IsNotExist(err) {
+		return nil
+	}
+	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		switch {
+		case d.IsDir():
+			_ = os.Chmod(p, 0o700)
+		case d.Type().IsRegular():
+			_ = os.Chmod(p, 0o600)
+		}
+		return nil
+	})
+	if retryErr := os.RemoveAll(path); retryErr != nil && !os.IsNotExist(retryErr) {
+		return retryErr
+	}
+	return nil
+}
+
+// newestModTime returns the latest mtime anywhere in a tree and whether the
+// measurement completed within the entry limit. The tree is walked only after
+// the run directory's own mtime already looked stale, so a normal hourly pass
+// still costs one stat per run directory.
+func newestModTime(dir string, limit int) (time.Time, bool) {
+	var newest time.Time
+	visited := 0
+	complete := true
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if visited++; visited > limit {
+			complete = false
+			return fs.SkipAll
+		}
+		info, statErr := d.Info()
+		if statErr != nil {
+			return nil
+		}
+		if info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+		return nil
+	})
+	return newest, complete
+}
+
+// journalScratchEvicted records one deleted run tree — docs/sandbox-storage.md
+// §5.5: storage.evicted is «каждое удаление (путь, байты, политика)». The
+// periodic run-scratch sweep was the one deleter in the system that journaled
+// nothing at all. Best-effort, like every other journal write here: a journal
+// hiccup must never turn a successful sweep into a failed one.
+func (a *Activities) journalScratchEvicted(project, run string, bytes int64) {
+	if a.Events == nil {
+		return
+	}
+	now := time.Now().UTC()
+	event := observation.Event{
+		Schema:     observation.Schema,
+		EventID:    fmt.Sprintf("storage/scratch-evicted/%s/%s/%d", project, run, now.UnixNano()),
+		OccurredAt: now,
+		Source:     observation.Source{ID: a.SourceID, Integration: "temporality-agent-kernel", Version: "0.1"},
+		Context: observation.Context{Project: project,
+			Actor: observation.Actor{ID: "system", Type: "system"}},
+		Type: "storage.evicted",
+		Data: map[string]any{
+			"area":        storage.AreaScratch,
+			"path":        storage.AreaScratch + "/" + run,
+			"bytes":       bytes,
+			"policy":      "scratch_ttl_hours",
+			"trigger":     "background",
+			"scratch_run": run,
+		},
+	}
+	if err := event.Validate(); err != nil {
+		return
+	}
+	_ = a.Events.Enqueue(context.Background(), event)
+}
+
+// journalScratchSweep records the pass as a whole, so an operator can see the
+// run-scratch sweeper is alive and what it did — the same storage.swept
+// vocabulary the retention sweeper already uses (docs/sandbox-storage.md §6).
+func (a *Activities) journalScratchSweep(result ScratchSweepResult, ttl time.Duration) {
+	if a.Events == nil {
+		return
+	}
+	now := time.Now().UTC()
+	event := observation.Event{
+		Schema:     observation.Schema,
+		EventID:    fmt.Sprintf("storage/scratch-swept/%d", now.UnixNano()),
+		OccurredAt: now,
+		Source:     observation.Source{ID: a.SourceID, Integration: "temporality-agent-kernel", Version: "0.1"},
+		Context:    observation.Context{Actor: observation.Actor{ID: "workspace", Type: "system"}},
+		Type:       "storage.swept",
+		Data: map[string]any{
+			"trigger":     "background",
+			"area":        storage.AreaScratch,
+			"removed":     result.Removed,
+			"kept":        result.Kept,
+			"failed":      result.Failed,
+			"freed_bytes": result.FreedBytes,
+			"ttl_hours":   int(ttl / time.Hour),
+		},
+	}
+	if err := event.Validate(); err != nil {
+		return
+	}
+	_ = a.Events.Enqueue(context.Background(), event)
 }
 
 // SweepTeamScratch removes team scratch directories whose newest change is
 // older than ttl (docs/agent-teams.md §8): contracts outlive the run for
-// inspection, not forever.
+// inspection, not forever. Removal failures are logged and counted instead of
+// being swallowed — the same defect that let undeletable run scratch pile up
+// unnoticed (see SweepRunScratch).
 func (a *Activities) SweepTeamScratch(now time.Time, ttl time.Duration) (int, error) {
 	if ttl <= 0 || !sandboxConfigured(a.Sandbox) {
 		return 0, nil
@@ -3834,13 +4012,25 @@ func (a *Activities) SweepTeamScratch(now time.Time, ttl time.Duration) (int, er
 			if !run.IsDir() {
 				continue
 			}
+			full := filepath.Join(teams, run.Name())
 			info, err := run.Info()
-			if err != nil || now.Sub(info.ModTime()) <= ttl {
+			if err != nil {
 				continue
 			}
-			if err := os.RemoveAll(filepath.Join(teams, run.Name())); err == nil {
-				removed++
+			if now.Sub(info.ModTime()) <= ttl {
+				continue
 			}
+			// Same cheap-then-confirmed age rule as SweepRunScratch: the run
+			// directory's own mtime is not refreshed by writes below it.
+			newest, complete := newestModTime(full, scratchSweepMaxEntries)
+			if !complete || (!newest.IsZero() && now.Sub(newest) <= ttl) {
+				continue
+			}
+			if err := removeTreeWritable(full); err != nil {
+				slog.Warn("team scratch sweep: cannot remove tree", "path", full, "error", err)
+				continue
+			}
+			removed++
 		}
 	}
 	return removed, nil
