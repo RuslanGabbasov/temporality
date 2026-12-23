@@ -525,7 +525,10 @@ func planPathTargets(root, project, area, base string, paths []string, state *sw
 // through the capped journal. The Lstat guard keeps overlapping runs honest:
 // a target another sweep already took is skipped, not counted and not
 // journaled, because RemoveAll on a missing path would otherwise report a
-// deletion that freed nothing.
+// deletion that freed nothing. Removal goes through storage.RemoveTreeWritable
+// so a target the sandbox user cannot unlink (a mode-0555 Go module cache
+// under scratch was the live case) is made removable instead of failing on
+// every run while the operator sees «освобождено 0 байт».
 func executeStorageSweep(ctx context.Context, project, area string, run *storageSweepRun, targets []storageSweepTarget) (removed int, freed int64) {
 	storageSweepExecuteMu.Lock()
 	defer storageSweepExecuteMu.Unlock()
@@ -538,7 +541,7 @@ func executeStorageSweep(ctx context.Context, project, area string, run *storage
 			slog.Warn("storage sweep stat failed", "path", target.Path, "error", err)
 			continue
 		}
-		if err := os.RemoveAll(target.Abs); err != nil {
+		if err := storage.RemoveTreeWritable(target.Abs); err != nil {
 			slog.Warn("storage sweep remove failed", "path", target.Path, "error", err)
 			continue
 		}

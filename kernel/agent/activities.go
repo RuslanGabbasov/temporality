@@ -3864,32 +3864,10 @@ func (a *Activities) SweepRunScratch(now time.Time, ttl time.Duration) (ScratchS
 }
 
 // removeTreeWritable deletes a disposable tree, retrying once after making it
-// owner-writable. Only directories block the removal of their contents, and
-// run scratch is disposable by contract — so widening the mode before the
-// retry cannot lose anything that was meant to survive. A tree that still
-// will not go (root-owned files from a sysbox run) returns its real error for
-// the caller to log instead of being counted as removed.
+// owner-writable — storage.RemoveTreeWritable, shared with the operator's
+// manual sweep so both paths fail (and succeed) on exactly the same trees.
 func removeTreeWritable(path string) error {
-	err := os.RemoveAll(path)
-	if err == nil || os.IsNotExist(err) {
-		return nil
-	}
-	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		switch {
-		case d.IsDir():
-			_ = os.Chmod(p, 0o700)
-		case d.Type().IsRegular():
-			_ = os.Chmod(p, 0o600)
-		}
-		return nil
-	})
-	if retryErr := os.RemoveAll(path); retryErr != nil && !os.IsNotExist(retryErr) {
-		return retryErr
-	}
-	return nil
+	return storage.RemoveTreeWritable(path)
 }
 
 // newestModTime returns the latest mtime anywhere in a tree and whether the
