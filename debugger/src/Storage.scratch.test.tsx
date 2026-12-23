@@ -24,6 +24,14 @@ let snapshot: StorageSnapshot
 
 const overview = vi.fn(async () => snapshot)
 const listDir = vi.fn(async () => ({ entries: [] }))
+const getPolicies = vi.fn(async () => ({
+  enabled: false,
+  cache_ttl_hours: 168,
+  workspace_stale_hours: 0,
+  scratch_ttl_hours: 72,
+  workspace_artifact_ttl_hours: 0,
+  quota_bytes: 0,
+}))
 
 vi.mock('./kernelApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./kernelApi')>()
@@ -33,6 +41,8 @@ vi.mock('./kernelApi', async (importOriginal) => {
     storageListDir: () => listDir(),
     storageDirSizes: async () => ({ sizes: [] }),
     storageSearch: async () => ({ results: [], truncated: false, elapsed_ms: 0 }),
+    storageGetPolicies: () => getPolicies(),
+    storageSweep: async () => ({ removed: 0, freed_bytes: 0, dry_run: true, plan: [] }),
   }
 })
 
@@ -159,5 +169,51 @@ describe('storage page run scratch', () => {
     expect(text()).toContain('bgtask-live')
     expect(text()).toContain('bgtask-old')
     expect(text()).toContain('ранов: 2')
+  })
+})
+
+// Regenerable build output as a first-class clean-up target: the sweep dialog
+// offers it next to the browsable areas, explains what it may delete, and the
+// retention policy carries the new field (off by default).
+async function openSweepDialog() {
+  const open = [...container.querySelectorAll('button')].find((b) => /Очистить|Clean up/.test(b.textContent ?? ''))
+  expect(open, 'the clean-up button must be present').toBeTruthy()
+  await act(async () => { open!.click() })
+  await settle()
+}
+
+describe('storage clean-up of build output', () => {
+  it('offers the build-output area with its safety note', async () => {
+    snapshot = snapshotWith({ scratch_truncated: false, scratch_unreadable: false }, false)
+    await mountPage()
+    await openSweepDialog()
+
+    expect(text()).toContain('Сборочный мусор')
+    const checkbox = container.querySelector('#storage-sweep-artifacts') as HTMLInputElement | null
+    expect(checkbox, 'the artifacts checkbox must be present').toBeTruthy()
+    // Selecting it explains exactly what may be deleted and what never is.
+    await act(async () => { checkbox!.click() })
+    await settle()
+    expect(text()).toContain('node_modules')
+    expect(text()).toContain('Исходники, отчёты, артефакты и uploads не затрагиваются')
+  })
+
+  it('shows the workspace artifact retention in the policies dialog, off by default', async () => {
+    snapshot = snapshotWith({}, false)
+    await mountPage()
+    // Carbon renders an icon button's label into a tooltip node referenced by
+    // aria-labelledby, so the accessible name is resolved through that node.
+    const gear = [...container.querySelectorAll('button')].find((b) => {
+      const tooltipId = b.getAttribute('aria-labelledby')
+      const label = tooltipId ? (document.getElementById(tooltipId)?.textContent ?? '') : `${b.getAttribute('title') ?? ''} ${b.textContent ?? ''}`
+      return /политик|policies/i.test(label)
+    })
+    expect(gear, 'the policies button must be present').toBeTruthy()
+    await act(async () => { gear!.click() })
+    await settle()
+
+    expect(text()).toContain('Сборочный мусор в воркспейсе, ч')
+    const input = [...container.querySelectorAll('input[type="number"]')]
+    expect(input.length).toBeGreaterThanOrEqual(4)
   })
 })

@@ -36,9 +36,9 @@ import { highlightCode, languageForFile } from './syntax'
 import { formatDuration } from '@temporality/ui-core'
 
 type AreaName = 'workspace' | 'cache'
-/** Sweep-only area union: the run-scratch trees are clean-up targets but are
- *  not browsable in the file tree. */
-type SweepArea = AreaName | 'scratch'
+/** Sweep-only area union: run scratch and regenerable build output are
+ *  clean-up targets but are not browsable in the file tree. */
+type SweepArea = AreaName | 'scratch' | 'artifacts'
 type TreeSort = 'name' | 'size' | 'date'
 type SweepAge = '7d' | '30d' | 'any'
 
@@ -87,7 +87,7 @@ interface SweepState {
 
 interface PoliciesState {
   loading: boolean
-  form: { enabled: boolean; cache_ttl_hours: string; workspace_stale_hours: string; scratch_ttl_hours: string; quota_bytes: string } | null
+  form: { enabled: boolean; cache_ttl_hours: string; workspace_stale_hours: string; scratch_ttl_hours: string; workspace_artifact_ttl_hours: string; quota_bytes: string } | null
   saved: boolean
   busy: boolean
   err: string
@@ -96,7 +96,7 @@ interface PoliciesState {
 function message(error: unknown) { return error instanceof Error ? error.message : 'Request failed' }
 
 function initialSweep(): SweepState {
-  return { step: 'form', areas: { cache: true, workspace: false, scratch: false }, age: '30d', plan: null, result: null, busy: false, err: '' }
+  return { step: 'form', areas: { cache: true, workspace: false, scratch: false, artifacts: false }, age: '30d', plan: null, result: null, busy: false, err: '' }
 }
 
 /** Client-side ordering for the lazily loaded tree. Dirs always come first:
@@ -722,6 +722,7 @@ export default function Storage({ project }: { project: string }) {
           cache_ttl_hours: String(p.cache_ttl_hours),
           workspace_stale_hours: String(p.workspace_stale_hours),
           scratch_ttl_hours: String(p.scratch_ttl_hours ?? 72),
+          workspace_artifact_ttl_hours: String(p.workspace_artifact_ttl_hours ?? 0),
           quota_bytes: String(p.quota_bytes),
         },
         saved: false, busy: false, err: '',
@@ -737,12 +738,13 @@ export default function Storage({ project }: { project: string }) {
     const cacheTtl = Number(st.form.cache_ttl_hours)
     const stale = Number(st.form.workspace_stale_hours)
     const scratchTtl = Number(st.form.scratch_ttl_hours)
+    const artifactTtl = Number(st.form.workspace_artifact_ttl_hours)
     const quota = Number(st.form.quota_bytes)
-    if (!Number.isInteger(cacheTtl) || cacheTtl < 0 || !Number.isInteger(stale) || stale < 0 || !Number.isInteger(scratchTtl) || scratchTtl < 0 || !Number.isInteger(quota) || quota < 0) {
+    if (!Number.isInteger(cacheTtl) || cacheTtl < 0 || !Number.isInteger(stale) || stale < 0 || !Number.isInteger(scratchTtl) || scratchTtl < 0 || !Number.isInteger(artifactTtl) || artifactTtl < 0 || !Number.isInteger(quota) || quota < 0) {
       setPolicies({ ...st, saved: false, err: t('storage.policies_invalid') })
       return
     }
-    const body: StoragePolicies = { enabled: st.form.enabled, cache_ttl_hours: cacheTtl, workspace_stale_hours: stale, scratch_ttl_hours: scratchTtl, quota_bytes: quota }
+    const body: StoragePolicies = { enabled: st.form.enabled, cache_ttl_hours: cacheTtl, workspace_stale_hours: stale, scratch_ttl_hours: scratchTtl, workspace_artifact_ttl_hours: artifactTtl, quota_bytes: quota }
     setPolicies({ ...st, busy: true, saved: false, err: '' })
     try {
       await storagePutPolicies(body)
@@ -1154,7 +1156,15 @@ export default function Storage({ project }: { project: string }) {
                 checked={sweep.areas.scratch}
                 onChange={(_, { checked }) => setSweep({ ...sweep, areas: { ...sweep.areas, scratch: checked }, err: '' })}
               />
+              <Checkbox
+                id="storage-sweep-artifacts" labelText={t('storage.sweep_area_artifacts')}
+                checked={sweep.areas.artifacts}
+                onChange={(_, { checked }) => setSweep({ ...sweep, areas: { ...sweep.areas, artifacts: checked }, err: '' })}
+              />
             </div>
+            {sweep.areas.artifacts && (
+              <div style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)', marginTop: '0.35rem' }}>{t('storage.sweep_area_artifacts_hint')}</div>
+            )}
           </div>
           <div>
             <div style={fieldLabelStyle}>{t('storage.sweep_older')}</div>
@@ -1275,6 +1285,14 @@ export default function Storage({ project }: { project: string }) {
                 onChange={(e) => setPolicies({ ...policies, form: { ...form, scratch_ttl_hours: e.target.value }, saved: false, err: '' })}
               />
               <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_scratch_ttl_hint')}</span>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
+              {t('storage.policies_artifact_ttl')}
+              <input
+                type="number" min={0} step={1} value={form.workspace_artifact_ttl_hours} style={inputStyle}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, workspace_artifact_ttl_hours: e.target.value }, saved: false, err: '' })}
+              />
+              <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_artifact_ttl_hint')}</span>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
               {t('storage.policies_quota')}

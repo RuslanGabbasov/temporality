@@ -1594,7 +1594,9 @@ export function storageDirSizes(project: string, area: string, path: string): Pr
 
 export interface StorageSweepBody {
   dry_run: boolean
-  areas: ('cache' | 'workspace' | 'scratch')[]
+  /** cache and workspace are the browsable areas; run scratch and
+   *  regenerable build output are sweep-only targets. */
+  areas: ('cache' | 'workspace' | 'scratch' | 'artifacts')[]
   older_than_hours?: number
   paths?: string[]
 }
@@ -1617,6 +1619,11 @@ export interface StoragePolicies {
   cache_ttl_hours: number
   workspace_stale_hours: number
   scratch_ttl_hours: number
+  /** Retention of regenerable build output inside the workspace (node_modules,
+   *  bin, obj, …) — aged by the artifact directory's own newest mtime, not by
+   *  the working tree around it. 0 (the default) disables it. Optional on
+   *  older kernels. */
+  workspace_artifact_ttl_hours?: number
   quota_bytes: number
 }
 
