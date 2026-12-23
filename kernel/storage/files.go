@@ -35,11 +35,12 @@ func ValidArea(area string) error {
 	return nil
 }
 
-// ValidSweepArea reports whether the area is a valid retention-sweep target:
-// the two browsable areas plus the run-scoped scratch (which is not a
-// file-browser area, so ValidArea alone must not accept it).
+// ValidSweepArea reports whether the area selector is a valid retention-sweep
+// target: the two browsable areas plus the run-scoped scratch and the
+// regenerable build output (neither is a file-browser area, so ValidArea alone
+// must not accept them).
 func ValidSweepArea(area string) error {
-	if area == AreaScratch {
+	if area == AreaScratch || area == AreaArtifacts {
 		return nil
 	}
 	return ValidArea(area)

@@ -70,6 +70,54 @@ func ReadSandboxContainers(ctx context.Context, binary string) []SandboxContaine
 	return containers
 }
 
+// ActiveSandboxMountPaths lists the host paths that running Temporality
+// sandbox containers currently have bind-mounted. The storage sweeper uses it
+// to refuse deleting anything inside a workspace an agent is working in right
+// now — a safety check a cleanup script running inside the workspace cannot
+// perform, because from in there the mount is invisible.
+//
+// Only bind mounts are reported (docker inspect .Mounts with Type "bind");
+// anonymous volumes and tmpfs have no host path to protect. Any failure
+// degrades to nil: the caller then simply has no extra protection, never a
+// reason to delete more.
+func ActiveSandboxMountPaths(ctx context.Context, binary string) []string {
+	if binary == "" {
+		binary = "docker"
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(callCtx, binary, "ps", "--filter", "name="+ContainerNamePrefix, "--format", "{{.Names}}").Output()
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, 8)
+	for _, line := range strings.Split(string(out), "\n") {
+		if name := strings.TrimSpace(line); name != "" && strings.HasPrefix(name, ContainerNamePrefix) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	args := append([]string{"inspect", "--format", `{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}{{println}}{{end}}{{end}}`}, names...)
+	out, err = exec.CommandContext(callCtx, binary, args...).Output()
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	paths := make([]string, 0, 8)
+	for _, line := range strings.Split(string(out), "\n") {
+		path := strings.TrimSpace(line)
+		if path == "" || seen[path] {
+			continue
+		}
+		seen[path] = true
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
 type sandboxPsRow struct {
 	image  string
 	labels map[string]string
