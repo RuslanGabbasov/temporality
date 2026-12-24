@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -165,4 +166,103 @@ func TestRegisteredThreadReplyStaysConversational(t *testing.T) {
 	require.Empty(t, sent.all(), "реплика разговора не должна получать отказов")
 	messages := store.messages[origin.conversationID()]
 	require.Len(t, messages, 1, "реплика принята в разговор")
+}
+
+// Инцидент 2026-12-24: channel-direct вопрос живёт только строкой human_request,
+// после закрытия (истёк/ответен/отменён) его тред оставался незарегистрированным
+// навсегда, и каждая поздняя реплика отскакивала «тред не зарегистрирован».
+// Поздняя реплика в треде закрытого вопроса восстанавливает разговор: вопрос
+// засеивается сообщением агента с честным маркером, реплика сохраняется.
+func TestChannelDirectClosedAskThreadRecoversAsConversation(t *testing.T) {
+	var sent testSink
+	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
+		channelDirectThreadEvent("$late-1", "$q1", "2"),
+	}, &sent)
+	ask := channelDirectAsk("op", "$q1", "$q1", time.Hour)
+	ask.Status = "expired"
+	ask.Options = []string{"Переголосовать −5", "Оставить 10"}
+	store := newChannelDirectStore([]workspace.HumanRequest{ask})
+	sig := &recordedSignal{}
+	loop := newInboundLoop(t, server, store.fakeInboundStore, sig)
+	loop.store = store
+	loop.selfID = "@bot:hs"
+
+	_, err := loop.cycle(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 0, sig.count(), "закрытый ask не резолвится как reply")
+	require.Empty(t, store.answered)
+	require.Empty(t, sent.all(), "поздняя реплика не должна получать отказов")
+	origin := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$q1"}
+	messages := store.messages[origin.conversationID()]
+	require.Len(t, messages, 2, "вопрос засеян, реплика сохранена")
+	require.Equal(t, "agent", messages[0].SenderType)
+	var seeded struct {
+		Text string `json:"text"`
+	}
+	require.NoError(t, json.Unmarshal(messages[0].Content, &seeded))
+	require.Contains(t, seeded.Text, "Продолжить?")
+	require.Contains(t, seeded.Text, "Варианты: Переголосовать −5 / Оставить 10")
+	require.Contains(t, seeded.Text, "закрылся без ответа")
+	require.Equal(t, "human", messages[1].SenderType)
+	require.Contains(t, string(messages[1].Content), "2")
+}
+
+// Ответенный ask восстанавливается без маркера: ответ уже прошёл, лиду не нужен
+// сигнал о незавершённом вопросе.
+func TestChannelDirectAnsweredAskRecoverySeedsWithoutMarker(t *testing.T) {
+	var sent testSink
+	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
+		channelDirectThreadEvent("$late-1", "$q1", "уточнение по задаче"),
+	}, &sent)
+	ask := channelDirectAsk("op", "$q1", "$q1", time.Hour)
+	ask.Status = "answered"
+	store := newChannelDirectStore([]workspace.HumanRequest{ask})
+	sig := &recordedSignal{}
+	loop := newInboundLoop(t, server, store.fakeInboundStore, sig)
+	loop.store = store
+	loop.selfID = "@bot:hs"
+
+	_, err := loop.cycle(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, sent.all())
+	origin := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$q1"}
+	messages := store.messages[origin.conversationID()]
+	require.Len(t, messages, 2)
+	var seeded struct {
+		Text string `json:"text"`
+	}
+	require.NoError(t, json.Unmarshal(messages[0].Content, &seeded))
+	require.Contains(t, seeded.Text, "Продолжить?")
+	require.NotContains(t, seeded.Text, "закрылся без ответа")
+}
+
+// Повторные реплики в восстановленном треде не дублируют посев вопроса:
+// вторая реплика идёт в разговор обычным порядком.
+func TestChannelDirectAskRecoverySeedsQuestionOnce(t *testing.T) {
+	var sent testSink
+	server := matrixIntakeHomeServer(t, "!r1:hs", []any{
+		channelDirectThreadEvent("$late-1", "$q1", "первая реплика"),
+		channelDirectThreadEvent("$late-2", "$q1", "вторая реплика"),
+	}, &sent)
+	ask := channelDirectAsk("op", "$q1", "$q1", time.Hour)
+	ask.Status = "expired"
+	store := newChannelDirectStore([]workspace.HumanRequest{ask})
+	sig := &recordedSignal{}
+	loop := newInboundLoop(t, server, store.fakeInboundStore, sig)
+	loop.store = store
+	loop.selfID = "@bot:hs"
+
+	_, err := loop.cycle(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, sent.all())
+	origin := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$q1"}
+	messages := store.messages[origin.conversationID()]
+	require.Len(t, messages, 3, "посев и две реплики")
+	seeds := 0
+	for _, message := range messages {
+		if message.SenderType == "agent" {
+			seeds++
+		}
+	}
+	require.Equal(t, 1, seeds, "посев вопроса идемпотентен")
 }

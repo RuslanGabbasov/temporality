@@ -54,10 +54,23 @@ type inboundUpdateRecord struct {
 	update workspace.InboundMessageUpdate
 }
 
-func (s *fakeInboundStore) ListHumanRequests(context.Context, string, string, string, bool) ([]workspace.HumanRequest, error) {
+func (s *fakeInboundStore) ListHumanRequests(_ context.Context, _, _, _ string, onlyOpen bool) ([]workspace.HumanRequest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.requests, nil
+	// onlyOpen повторяет контракт прод-стора: в reply-matching уходят только
+	// открытые вопросы, иначе закрытый ask перехватывал бы реплику до
+	// восстановления треда. Пустой статус = открытый (старые фикстуры).
+	if !onlyOpen {
+		return s.requests, nil
+	}
+	var open []workspace.HumanRequest
+	for _, ask := range s.requests {
+		switch ask.Status {
+		case "", workspace.HumanStatusPending, workspace.HumanStatusDelivered:
+			open = append(open, ask)
+		}
+	}
+	return open, nil
 }
 
 func (s *fakeInboundStore) ListOpenHumanRequestDeliveries(context.Context) ([]workspace.HumanRequestDelivery, error) {
@@ -105,6 +118,27 @@ func (s *fakeInboundStore) SetHumanRequestThreadRef(_ context.Context, id string
 		return workspace.ErrNotFound
 	}
 	return nil
+}
+
+// FindMatrixHumanRequestByThread mirrors the store contract: latest ask of the
+// owner whose thread root or question event matches, regardless of status.
+func (s *fakeInboundStore) FindMatrixHumanRequestByThread(_ context.Context, ownerID, eventID string) (workspace.HumanRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	best, bestAt := workspace.HumanRequest{}, time.Time{}
+	for _, ask := range s.requests {
+		if ask.Channel != "matrix" || ask.ResolvedUser != ownerID ||
+			(ask.ThreadRef != eventID && ask.SourceMessageRef != eventID) {
+			continue
+		}
+		if best.ID == "" || ask.CreatedAt.After(bestAt) {
+			best, bestAt = ask, ask.CreatedAt
+		}
+	}
+	if best.ID == "" {
+		return workspace.HumanRequest{}, workspace.ErrNotFound
+	}
+	return best, nil
 }
 
 func (s *fakeInboundStore) ListUsers(context.Context) ([]workspace.User, error) {

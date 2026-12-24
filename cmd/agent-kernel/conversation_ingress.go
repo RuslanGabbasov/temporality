@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
@@ -329,6 +330,92 @@ func (l *channelInboundLoop) resolveMatrixReplyRoot(ctx context.Context, message
 	return root, err
 }
 
+// matrixAskThreadStore — поверхность восстановления треда закрытого
+// channel-direct вопроса как разговора: лукап по треду плюс та же
+// регистрирующая поверхность, что у треда уведомления (noticeConversationStore).
+type matrixAskThreadStore interface {
+	FindMatrixHumanRequestByThread(context.Context, string, string) (workspace.HumanRequest, error)
+	CreateConversation(context.Context, *workspace.Conversation) error
+	AppendConversationMessage(context.Context, *workspace.ConversationMessage) (workspace.ConversationMessage, bool, error)
+	AttachConversationLead(context.Context, string, string, string) error
+	FindConversationTaskByRunID(context.Context, string) (workspace.ConversationTask, error)
+	LinkConversationTask(context.Context, string, string, string, string, string, string) error
+}
+
+// recoverMatrixAskThread регистрирует тред закрытого channel-direct вопроса
+// как разговор по образцу deliverMatrixNotice: строка conversation с origin,
+// лид и задача рана, посев вопроса как сообщения агента — иначе лид не знает,
+// на что отвечает пользователь. Вопрос, закрытый без ответа (истёк, отменён,
+// отклонён, упал), засеивается с честным маркером. Возвращает false, если
+// корень треда не указывает на вопрос этого владельца — дальше обычный отказ.
+func (l *channelInboundLoop) recoverMatrixAskThread(ctx context.Context, owner string, origin matrixConversationOrigin) (bool, error) {
+	store, ok := l.store.(matrixAskThreadStore)
+	if !ok {
+		return false, nil
+	}
+	ask, err := store.FindMatrixHumanRequestByThread(ctx, owner, origin.RootEventID)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	metadata, err := json.Marshal(origin)
+	if err != nil {
+		return false, err
+	}
+	conversationID := origin.conversationID()
+	// Тот же корень параллельно зарегистрировал повтор или ответ пользователя.
+	if err := store.CreateConversation(ctx, &workspace.Conversation{ID: conversationID, OwnerID: owner, Metadata: metadata}); err != nil && !errors.Is(err, workspace.ErrConflict) {
+		return false, err
+	}
+	// Lead и проект заполняются безусловно: у восстановленного треда ещё нет
+	// исполнителя. Задача другого разговора продолжается и в треде вопроса.
+	if ask.AgentID != "" {
+		if err := store.AttachConversationLead(ctx, conversationID, ask.AgentID, ask.ProjectID); err != nil && !errors.Is(err, workspace.ErrNotFound) {
+			return false, err
+		}
+	}
+	if task, err := store.FindConversationTaskByRunID(ctx, ask.RunID); err == nil {
+		if task.ConversationID != conversationID {
+			if err := store.LinkConversationTask(ctx, conversationID, "", task.TaskID, task.RunID, task.ProjectID, task.Status); err != nil {
+				l.log.Warn("ask conversation task link", "conversation", conversationID, "run", ask.RunID, "error", err)
+			}
+		}
+	} else if !errors.Is(err, workspace.ErrNotFound) {
+		return false, err
+	}
+	question := ask.Question
+	if len(ask.Options) > 0 {
+		question += "\n\nВарианты: " + strings.Join(ask.Options, " / ")
+	}
+	switch ask.Status {
+	case workspace.HumanStatusPending, workspace.HumanStatusDelivered, workspace.HumanStatusAnswered:
+	default:
+		question += "\n\n(Вопрос уже закрылся без ответа — до запуска он не дошёл. Ответь пользователю с этим учётом.)"
+	}
+	content, err := json.Marshal(map[string]string{"text": question})
+	if err != nil {
+		return false, err
+	}
+	sender := ask.AgentID
+	if sender == "" {
+		sender = origin.BotID
+	}
+	seed := &workspace.ConversationMessage{
+		ID: stableConversationMessageID("matrix-ask", conversationID, ask.ID), ConversationID: conversationID,
+		SenderType: "agent", SenderID: sender, MessageType: "text", Content: content,
+		Status: "completed", Source: matrixThreadSource(origin.BotID, origin.RoomID),
+		SourceMessageID: ask.SourceMessageRef, SourceThreadID: origin.RootEventID, CreatedAt: ask.CreatedAt,
+	}
+	// Повтор события Matrix не дублирует посев: ID и source-ключ идемпотентны.
+	if _, _, err := store.AppendConversationMessage(ctx, seed); err != nil && !errors.Is(err, workspace.ErrConflict) {
+		return false, err
+	}
+	l.log.Info("matrix ask thread recovered", "conversation", conversationID, "ask", ask.ID, "status", ask.Status)
+	return true, nil
+}
+
 func (l *channelInboundLoop) acceptMatrixMessage(ctx context.Context, settings map[string]string, message agent.InboundMessage, owner string) error {
 	return l.acceptMatrixMessageForBot(ctx, settings, message, owner, l.selfID, "")
 }
@@ -370,10 +457,20 @@ func (l *channelInboundLoop) acceptMatrixMessageForBot(ctx context.Context, sett
 		if pending, pendingErr := l.matrixDeliveryPending(ctx, owner, message.ChatID, botID); pendingErr == nil && pending {
 			return errMatrixQuestionReceiptPending
 		}
-		// Один и тот же ID транзакции предотвращает повторный отказ при повторе события Matrix.
-		txnID := stableConversationMessageID("matrix-unknown-thread", conversationID, message.ID)
-		_, err := l.sendMatrixTextWithTransaction(ctx, settings, message.ChatID, matrixUnknownThread, origin.RootEventID, txnID)
-		return err
+		// Тред закрытого channel-direct вопроса восстанавливается как разговор:
+		// ask живёт только строкой human_request, и после его закрытия каждая
+		// поздняя реплика отскакивала «тред не зарегистрирован» навсегда.
+		recovered, recErr := l.recoverMatrixAskThread(ctx, owner, origin)
+		if recErr != nil {
+			return recErr
+		}
+		if !recovered {
+			// Один и тот же ID транзакции предотвращает повторный отказ при повторе события Matrix.
+			txnID := stableConversationMessageID("matrix-unknown-thread", conversationID, message.ID)
+			_, err := l.sendMatrixTextWithTransaction(ctx, settings, message.ChatID, matrixUnknownThread, origin.RootEventID, txnID)
+			return err
+		}
+		conversation, err = store.GetConversation(ctx, conversationID)
 	}
 	if err != nil {
 		return err

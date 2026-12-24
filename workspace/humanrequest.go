@@ -168,6 +168,23 @@ func (s *Store) FindMatrixHumanRequestByEvent(ctx context.Context, ownerID, even
 	return row, err
 }
 
+// FindMatrixHumanRequestByThread ищет вопрос по корню его треда — в том числе
+// закрытый: тред channel-direct вопроса после его закрытия остаётся живым в
+// Matrix, и поздняя реплика в нём восстанавливает разговор. Комнаты в строке
+// нет — event id глобально уникален, поэтому матч по thread_ref или точному
+// событию вопроса без фильтра статуса (failed-строки в БД вне констант тоже
+// должны исцеляться).
+func (s *Store) FindMatrixHumanRequestByThread(ctx context.Context, ownerID, eventID string) (HumanRequest, error) {
+	row, err := scanHumanRequest(s.pool.QueryRow(ctx, `SELECT `+humanRequestColumns+`
+		FROM human_request WHERE channel = 'matrix' AND resolved_user = $1
+		AND (thread_ref = $2 OR source_message_ref = $2)
+		ORDER BY created_at DESC LIMIT 1`, ownerID, eventID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, ErrNotFound
+	}
+	return row, err
+}
+
 // HasQueuedMatrixQuestion проверяет ожидающие подтверждения вопросы владельца в комнате бота.
 func (s *Store) HasQueuedMatrixQuestion(ctx context.Context, ownerID, roomID, botID string) (bool, error) {
 	var pending bool
