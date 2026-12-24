@@ -73,7 +73,11 @@ jobs:
       - name: Build & push debugger UI
         uses: docker/build-push-action@v6
         with:
-          context: debugger
+          # debugger/Dockerfile собирает из КОРНЯ репозитория: общая логика
+          # клиентов живёт в packages/ui-core (см. комментарий в Dockerfile),
+          # поэтому контекст — весь checkout, а не каталог debugger.
+          context: .
+          file: ./debugger/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
