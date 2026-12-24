@@ -398,12 +398,19 @@ func (l *channelInboundLoop) recoverMatrixAskThread(ctx context.Context, owner s
 	if err != nil {
 		return false, err
 	}
+	// Маркер отличает сид в истории turn'а (matrixTurnHistory) от записей
+	// доставки, которые там фильтруются как дубликаты ответов рантайма.
+	seedMetadata, err := json.Marshal(map[string]string{"matrix_ask_seed": ask.ID})
+	if err != nil {
+		return false, err
+	}
 	sender := ask.AgentID
 	if sender == "" {
 		sender = origin.BotID
 	}
 	seed := &workspace.ConversationMessage{
 		ID: stableConversationMessageID("matrix-ask", conversationID, ask.ID), ConversationID: conversationID,
+		Metadata:   seedMetadata,
 		SenderType: "agent", SenderID: sender, MessageType: "text", Content: content,
 		Status: "completed", Source: matrixThreadSource(origin.BotID, origin.RoomID),
 		SourceMessageID: ask.SourceMessageRef, SourceThreadID: origin.RootEventID, CreatedAt: ask.CreatedAt,
@@ -538,6 +545,7 @@ func matrixOriginForTurn(conversation workspace.Conversation, channel string) (m
 
 func matrixTurnHistory(ctx context.Context, store conversationTurnStore, conversation workspace.Conversation, messageID string) ([]workspace.ConversationMessage, string, error) {
 	const pageSize = 500
+	origin, _ := matrixOriginForTurn(conversation, "matrix")
 	var history []workspace.ConversationMessage
 	var after int64
 	for {
@@ -546,8 +554,17 @@ func matrixTurnHistory(ctx context.Context, store conversationTurnStore, convers
 			return nil, "", err
 		}
 		for _, message := range page {
+			// Засеянный вопрос восстановленного треда (recoverMatrixAskThread) —
+			// исходящий контекст без дубликата conversation_turn: без него лид
+			// видит только реплику пользователя («2») без самого вопроса.
+			// Правило «вопрос = корень треда» бэкфиллит сиды, сохранённые до
+			// появления маркера, и попутно показывает лиду текст сообщения,
+			// открывшего тред (вопрос channel-direct или уведомление).
+			seeded := matrixAskSeedID(message) != "" || (origin.RootEventID != "" &&
+				message.SourceMessageID == origin.RootEventID &&
+				message.Source == matrixThreadSource(origin.BotID, origin.RoomID))
 			// Запись о доставке повторяет уже сохранённый ответ рантайма.
-			if message.SenderType == "human" || message.Source == "conversation_turn" || message.Source == "task_result" {
+			if seeded || message.SenderType == "human" || message.Source == "conversation_turn" || message.Source == "task_result" {
 				// Между фоновыми проходами просроченный текст уже исключён из контекста.
 				if matrixBodyExpired(message.CreatedAt) {
 					message.Content, message.Attachments = nil, nil
@@ -563,6 +580,17 @@ func matrixTurnHistory(ctx context.Context, store conversationTurnStore, convers
 			return nil, "", workspace.ErrNotFound
 		}
 	}
+}
+
+// matrixAskSeedID выделяет маркер засеянного вопроса восстановленного треда;
+// пустая строка — обычное сообщение.
+func matrixAskSeedID(message workspace.ConversationMessage) string {
+	var links map[string]any
+	if json.Unmarshal(message.Metadata, &links) != nil {
+		return ""
+	}
+	id, _ := links["matrix_ask_seed"].(string)
+	return id
 }
 
 func matrixBodyExpired(createdAt time.Time) bool {

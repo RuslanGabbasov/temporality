@@ -203,6 +203,7 @@ func TestChannelDirectClosedAskThreadRecoversAsConversation(t *testing.T) {
 	require.Contains(t, seeded.Text, "Продолжить?")
 	require.Contains(t, seeded.Text, "Варианты: Переголосовать −5 / Оставить 10")
 	require.Contains(t, seeded.Text, "закрылся без ответа")
+	require.Equal(t, "op", matrixAskSeedID(messages[0]), "сид помечен для истории turn’а")
 	require.Equal(t, "human", messages[1].SenderType)
 	require.Contains(t, string(messages[1].Content), "2")
 }
@@ -265,4 +266,46 @@ func TestChannelDirectAskRecoverySeedsQuestionOnce(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, seeds, "посев вопроса идемпотентен")
+}
+
+// История turn’а в восстановленном треде видит засеянный вопрос — и по маркеру,
+// и по бэкфилл-правилу «вопрос = корень треда» (сид, сохранённый до маркера),
+// но по-прежнему не видит записей доставки, дублирующих ответы рантайма.
+func TestMatrixTurnHistoryIncludesSeededAskQuestion(t *testing.T) {
+	store := newFakeConversationInboundStore()
+	origin := matrixConversationOrigin{RoomID: "!r1:hs", BotID: "@bot:hs", RootEventID: "$q1"}
+	conversation := workspace.Conversation{ID: origin.conversationID(), OwnerID: "u1", Metadata: mustRawJSON(t, origin)}
+	store.conversations[conversation.ID] = conversation
+	ctx := context.Background()
+	appendMessage := func(message *workspace.ConversationMessage) {
+		message.ConversationID = conversation.ID
+		_, _, err := store.AppendConversationMessage(ctx, message)
+		require.NoError(t, err)
+	}
+	fresh := time.Now()
+	threadSource := matrixThreadSource("@bot:hs", "!r1:hs")
+	// Бэкфилл-сид: агент-сообщение с SourceMessageID = корень треда, без маркера.
+	appendMessage(&workspace.ConversationMessage{ID: "seed-root", SenderType: "agent",
+		Source: threadSource, SourceMessageID: "$q1", CreatedAt: fresh,
+		Content: []byte(`{"text":"Вопрос"}`)})
+	// Сид с маркером: вопрос внутри треда, SourceMessageID ≠ корень.
+	appendMessage(&workspace.ConversationMessage{ID: "seed-marked", SenderType: "agent",
+		Source: threadSource, SourceMessageID: "$q2", CreatedAt: fresh,
+		Metadata: []byte(`{"matrix_ask_seed":"op-2"}`), Content: []byte(`{"text":"Второй вопрос"}`)})
+	// Запись доставки ответа рантайма — дубликат, в историю не попадает.
+	appendMessage(&workspace.ConversationMessage{ID: "receipt", SenderType: "agent",
+		Source: threadSource, SourceMessageID: "$evt-1", CreatedAt: fresh,
+		Content: []byte(`{"text":"ответ рантайма"}`)})
+	appendMessage(&workspace.ConversationMessage{ID: "human-1", SenderType: "human",
+		Source: threadSource, SourceMessageID: "$evt-2", CreatedAt: fresh,
+		Content: []byte(`{"text":"2"}`)})
+
+	history, eventID, err := matrixTurnHistory(ctx, store, conversation, "human-1")
+	require.NoError(t, err)
+	require.Equal(t, "$evt-2", eventID)
+	ids := make([]string, 0, len(history))
+	for _, message := range history {
+		ids = append(ids, message.ID)
+	}
+	require.Equal(t, []string{"seed-root", "seed-marked", "human-1"}, ids)
 }
