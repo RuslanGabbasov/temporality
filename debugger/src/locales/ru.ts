@@ -686,7 +686,6 @@ export const ru: Record<string, string> = {
     'storage.policies_artifact_ttl': 'Сборочный мусор в воркспейсе, ч',
     'storage.policies_artifact_ttl_hint': '0 = выкл (по умолчанию). node_modules, bin, obj и т.п. старше срока удаляются; возраст считается по самому артефакту, а не по рабочему каталогу, поэтому активные репозитории не блокируют уборку.',
     'storage.policies_quota': 'Квота проекта, байт',
-    'storage.policies_saved': 'Политики сохранены.',
     'storage.policies_invalid': 'Проверьте числовые значения.',
 
     // Common actions
@@ -2775,7 +2774,6 @@ export const ru: Record<string, string> = {
     'providers.prices_hint': 'Цена за 1 000 000 токенов в долларах — ровно как в прайс-листе вендора. Пустая строка — стоимость не считается. Сохранённый список заменяет KERNEL_MODEL_PRICES, пока его не очистить.',
     'providers.prices_source_db': 'сохранено в интерфейсе',
     'providers.prices_source_env': 'из KERNEL_MODEL_PRICES',
-    'providers.prices_saved': 'Сохранено',
     'providers.prices_filter': 'Фильтр моделей…',
     'providers.prices_col_model': 'Модель',
     'providers.prices_col_provider': 'Провайдер',

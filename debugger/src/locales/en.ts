@@ -686,7 +686,6 @@ export const en: Record<string, string> = {
     'storage.policies_artifact_ttl': 'Build output in workspace, hours',
     'storage.policies_artifact_ttl_hint': '0 = off (default). node_modules, bin, obj and the like older than this are removed; the age is measured on the artifact itself, not the working tree, so active repositories do not block the clean-up.',
     'storage.policies_quota': 'Project quota, bytes',
-    'storage.policies_saved': 'Policies saved.',
     'storage.policies_invalid': 'Check the numeric fields.',
 
     // Common actions
@@ -2775,7 +2774,6 @@ export const en: Record<string, string> = {
     'providers.prices_hint': 'Dollars per 1,000,000 tokens — exactly as a vendor price page quotes them. An empty row means the cost is not counted. A saved list replaces KERNEL_MODEL_PRICES until it is cleared.',
     'providers.prices_source_db': 'saved in the UI',
     'providers.prices_source_env': 'from KERNEL_MODEL_PRICES',
-    'providers.prices_saved': 'Saved',
     'providers.prices_filter': 'Filter models…',
     'providers.prices_col_model': 'Model',
     'providers.prices_col_provider': 'Provider',
