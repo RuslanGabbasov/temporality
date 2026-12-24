@@ -183,6 +183,12 @@ type releaseHighlights struct {
 
 var learningVersionHighlights = []releaseHighlights{
 	{
+		Version: "v2026.7.2",
+		Changes: []versionChange{
+			{Page: "/workspace", Title: "Фоновая задача — голосом разговора", Detail: "Поручение в чате, привязанном к агенту, запускается этим же агентом: ревьюер в своём треде продолжает работу сам, а не молча передаёт её лиду. Явно адресованное продолжение задачи остаётся у её исполнителя."},
+		},
+	},
+	{
 		Version: "v2026.7.1",
 		Changes: []versionChange{
 			{Page: "/execution-targets", Title: "Среды исполнения", Detail: "Общий реестр рабочих станций и SSH-сред: карточки среды с сессиями и доступом, Credential Broker и мандаты — операции агентов идут через единый контур полномочий."},
