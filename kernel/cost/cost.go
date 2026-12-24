@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	neturl "net/url"
@@ -544,15 +545,47 @@ var budgetEventTypes = []string{
 //     then share its result. The TTL only has to cover human refresh
 //     cadence — it is a latency bound, not a consistency contract.
 const (
-	budgetCacheTTL      = 60 * time.Second
-	budgetFetchWorkers  = 6
+	budgetCacheTTL     = 60 * time.Second
+	budgetFetchWorkers = 6
+	// Incremental refresh: the journal is append-only, so a warm entry feeds
+	// its next refresh with the delta since its checkpoint instead of paging
+	// the whole history again (the full scan is hundreds of round-trips). The
+	// overhang re-reads a tail window — writers' clocks skew and events land
+	// with slightly retro timestamps — and the overlap's duplicates are
+	// dropped by identity; a checkpoint older than the max age falls back to
+	// the full scan so silently missed stragglers self-heal.
+	budgetDeltaOverhang = 5 * time.Minute
+	budgetDeltaMaxAge   = 24 * time.Hour
+	// The raw feed backing the delta refresh lives in RAM. Past this many
+	// events an entry stops caching the feed and reverts to full rescans —
+	// exactly the behaviour the delta path exists to avoid, but bounded.
+	budgetMaxCachedEvents = 150000
+	// Recently requested projects keep their budget warm in the background:
+	// the Sagas tab's first load paints a cache that is seconds old instead
+	// of paying the scan in the request path. Projects idle longer than the
+	// evict window drop out of the map (their raw feed is the memory cost).
+	budgetWarmInterval   = 30 * time.Second
+	budgetWarmWindow     = 15 * time.Minute
+	budgetWarmPace       = time.Second
+	budgetEntryIdleEvict = time.Hour
 )
+
+// budgetWarmIntervalEnv overrides budgetWarmInterval ("0" disables the
+// warmer entirely).
+const budgetWarmIntervalEnv = "TEMPORALITY_BUDGET_WARM_INTERVAL"
 
 type budgetCacheEntry struct {
 	mu        sync.Mutex
 	budget    ProjectBudget
 	fetchedAt time.Time
 	ok        bool
+	// Incremental refresh state: the raw budget feed, kept sorted by
+	// OccurredAt, plus the newest timestamp already fetched. A zero checkpoint
+	// or dropped feed means the next refresh must scan from scratch.
+	events     []observation.Event
+	checkpoint time.Time
+	rawDropped bool
+	lastAccess time.Time
 }
 
 // projectBudget computes (or serves from cache) the rollup of one project.
@@ -561,6 +594,7 @@ type budgetCacheEntry struct {
 // in duplicate.
 func (a *CostAPI) projectBudget(ctx context.Context, project string, forceRefresh bool) (ProjectBudget, error) {
 	entry := a.budgetEntry(project)
+	entry.lastAccess = a.now()
 	// Single-flight: concurrent loads serialize behind the entry mutex.
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
@@ -568,13 +602,180 @@ func (a *CostAPI) projectBudget(ctx context.Context, project string, forceRefres
 	if fresh && !forceRefresh {
 		return entry.budget, nil
 	}
-	events, err := a.queryEventsFilteredParallel(ctx, project, "", "", budgetEventTypes...)
+	events, checkpoint, cacheable, err := a.budgetFeed(ctx, project, entry)
 	if err != nil {
 		return ProjectBudget{}, err
 	}
 	budget := a.aggregateProjectBudget(project, events)
 	entry.budget, entry.fetchedAt, entry.ok = budget, a.now(), true
+	if cacheable {
+		entry.events, entry.checkpoint, entry.rawDropped = events, checkpoint, false
+	} else {
+		entry.events, entry.checkpoint, entry.rawDropped = nil, time.Time{}, true
+	}
 	return budget, nil
+}
+
+// budgetFeed produces the rollup's event feed. A warm entry with a usable
+// checkpoint fetches only the delta — events newer than the checkpoint minus
+// the overlap window, the overlap's duplicates dropped by identity — and
+// re-aggregates over the stored feed: a handful of journal round-trips
+// instead of ~200. Returns the feed, its newest timestamp and whether the
+// feed may be cached as the next delta's base.
+func (a *CostAPI) budgetFeed(ctx context.Context, project string, entry *budgetCacheEntry) ([]observation.Event, time.Time, bool, error) {
+	incremental := entry.ok && !entry.rawDropped && !entry.checkpoint.IsZero() && a.now().Sub(entry.checkpoint) < budgetDeltaMaxAge
+	if !incremental {
+		events, err := a.queryEventsFilteredParallel(ctx, project, "", "", budgetEventTypes...)
+		if err != nil {
+			return nil, time.Time{}, false, err
+		}
+		feed, checkpoint, cacheable := finishBudgetFeed(events)
+		return feed, checkpoint, cacheable, nil
+	}
+	since := entry.checkpoint.Add(-budgetDeltaOverhang)
+	delta, err := a.queryEventsFilteredParallelSince(ctx, project, &since, budgetEventTypes...)
+	if err != nil {
+		return nil, time.Time{}, false, err
+	}
+	// The journal's since filter is inclusive, so the delta re-reads the
+	// feed's tail: drop the overlap's duplicates (the stored copy already
+	// sits in the fold), then append the genuinely new events.
+	cut := sort.Search(len(entry.events), func(i int) bool { return !entry.events[i].OccurredAt.Before(since) })
+	seen := make(map[string]struct{}, len(entry.events)-cut+len(delta))
+	for _, ev := range entry.events[cut:] {
+		seen[budgetEventKey(ev)] = struct{}{}
+	}
+	events := entry.events
+	checkpoint := entry.checkpoint
+	for _, ev := range delta {
+		key := budgetEventKey(ev)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		events = append(events, ev)
+		if ev.OccurredAt.After(checkpoint) {
+			checkpoint = ev.OccurredAt
+		}
+	}
+	sortBudgetFeed(events)
+	if len(events) > budgetMaxCachedEvents {
+		return events, time.Time{}, false, nil
+	}
+	return events, checkpoint, true, nil
+}
+
+// finishBudgetFeed orders a freshly scanned feed (the concurrent fetch merges
+// one type block after another) and reports its newest timestamp and
+// cacheability.
+func finishBudgetFeed(events []observation.Event) ([]observation.Event, time.Time, bool) {
+	sortBudgetFeed(events)
+	if len(events) > budgetMaxCachedEvents {
+		return events, time.Time{}, false
+	}
+	var checkpoint time.Time
+	for _, ev := range events {
+		if ev.OccurredAt.After(checkpoint) {
+			checkpoint = ev.OccurredAt
+		}
+	}
+	return events, checkpoint, true
+}
+
+// sortBudgetFeed orders the feed by occurrence time. The fold tolerates the
+// interleaved per-type feeds it gets today, and a time-ordered feed is the
+// one order that also keeps delta merges equivalent to a from-scratch scan:
+// run.started of a run still precedes its taskless terminal events, and
+// within the saga.* family the latest event still wins.
+func sortBudgetFeed(events []observation.Event) {
+	sort.SliceStable(events, func(i, j int) bool { return events[i].OccurredAt.Before(events[j].OccurredAt) })
+}
+
+// budgetEventKey is an event's identity for delta dedup: the (source, id)
+// pair the journal itself dedups on, or the stable tuple of what the fold
+// reads when a writer sent no id.
+func budgetEventKey(ev observation.Event) string {
+	if ev.EventID != "" {
+		return ev.Source.ID + "\x00" + ev.EventID
+	}
+	return ev.Type + "\x00" + ev.Context.Run + "\x00" + ev.Context.Task + "\x00" + ev.OccurredAt.Format(time.RFC3339Nano)
+}
+
+// StartBudgetWarmer keeps the budgets of recently requested projects fresh in
+// the background: a warm entry's refresh is a small delta fetch, so opening
+// the Sagas tab paints a cache that is seconds old instead of paying even the
+// incremental refresh in the request path. Projects nobody has looked at for
+// a while are left cold (and eventually evicted). interval <= 0 disables.
+func (a *CostAPI) StartBudgetWarmer(ctx context.Context, log *slog.Logger, interval time.Duration) {
+	if interval <= 0 || a.journalURL == "" {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				a.warmBudgets(ctx, log)
+			}
+		}
+	}()
+}
+
+// StartBudgetWarmerFromEnv resolves the interval from
+// TEMPORALITY_BUDGET_WARM_INTERVAL (duration, "0" disables), falling back to
+// the default when unset or unparsable, and starts the warmer.
+func (a *CostAPI) StartBudgetWarmerFromEnv(ctx context.Context, log *slog.Logger) {
+	interval := budgetWarmInterval
+	if raw := os.Getenv(budgetWarmIntervalEnv); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil {
+			interval = parsed
+		} else {
+			log.Warn("budget warmer: bad interval, using the default", "env", budgetWarmIntervalEnv, "value", raw, "default", budgetWarmInterval.String())
+		}
+	}
+	a.StartBudgetWarmer(ctx, log, interval)
+}
+
+func (a *CostAPI) warmBudgets(ctx context.Context, log *slog.Logger) {
+	now := a.now()
+	a.budgetMu.Lock()
+	warmCutoff := now.Add(-budgetWarmWindow)
+	evictCutoff := now.Add(-budgetEntryIdleEvict)
+	candidates := make([]string, 0, len(a.budgets))
+	var evict []string
+	for project, entry := range a.budgets {
+		entry.mu.Lock()
+		access := entry.lastAccess
+		entry.mu.Unlock()
+		if access.IsZero() {
+			continue
+		}
+		if access.After(warmCutoff) {
+			candidates = append(candidates, project)
+		} else if access.Before(evictCutoff) {
+			evict = append(evict, project)
+		}
+	}
+	for _, project := range evict {
+		delete(a.budgets, project)
+	}
+	a.budgetMu.Unlock()
+	for _, project := range candidates {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := a.projectBudget(ctx, project, false); err != nil {
+			log.Warn("budget warmer: refresh failed", "project", project, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(budgetWarmPace):
+		}
+	}
 }
 
 // ProjectBudgetData exposes the cached project rollup (tasks with saga

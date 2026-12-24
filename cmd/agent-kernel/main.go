@@ -3545,6 +3545,11 @@ func main() {
 	// The same curation runs on a schedule: the supervisor keeps the saga
 	// bindings tidy without a human pressing anything.
 	StartSagaCurationLoop(ctx, log, ws, events, costAPI, supervisorUsageClient)
+	// And the budget rollup behind the Sagas tab keeps itself warm for
+	// recently viewed projects: its full-history scan is hundreds of journal
+	// round-trips, and the tab must not pay that on every load
+	// (TEMPORALITY_BUDGET_WARM_INTERVAL="0" disables).
+	costAPI.StartBudgetWarmerFromEnv(ctx, log)
 	// Server-side chat persistence (docs/resilience-and-scale.md §4).
 	RegisterChatRoutes(mux, gate, ws)
 	// Conversation task management (docs/conversational-runtime-refactoring.md
