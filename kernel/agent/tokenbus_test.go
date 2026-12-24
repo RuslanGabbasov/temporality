@@ -93,6 +93,24 @@ func TestTokenBusAnchorAndLabel(t *testing.T) {
 	if snapshot4.Anchor != "" || snapshot4.Label != "" {
 		t.Fatalf("turn change kept anchor/label: %q / %q", snapshot4.Anchor, snapshot4.Label)
 	}
+
+	// Якорь приходит ДО первой дельты (publishTokenAnchor): свежая запись
+	// рождается с turn 0, и ход ≥ 1 должен усыновляться, а не отбрасываться.
+	bus.PublishAnchor("run-2", 1, "перенеси базу")
+	bus.Publish("run-2", 1, "текст", "")
+	_, snapshot5, cancel5 := bus.Subscribe("run-2")
+	defer cancel5()
+	if snapshot5.Turn != 1 || snapshot5.Anchor != "перенеси базу" {
+		t.Fatalf("fresh-entry anchor lost: turn=%d anchor=%q", snapshot5.Turn, snapshot5.Anchor)
+	}
+	// Чужой ход на живом сегменте якорь не пишет.
+	bus.Publish("run-3", 5, "текст", "")
+	bus.PublishAnchor("run-3", 9, "чужой ход")
+	_, snapshot6, cancel6 := bus.Subscribe("run-3")
+	defer cancel6()
+	if snapshot6.Anchor != "" || snapshot6.Turn != 5 {
+		t.Fatalf("stale anchor adopted: turn=%d anchor=%q", snapshot6.Turn, snapshot6.Anchor)
+	}
 }
 
 // TestTokenBusReasoningRuns — перечисление для digest-воркера: только живые
@@ -111,6 +129,12 @@ func TestTokenBusReasoningRuns(t *testing.T) {
 	defer cancelFull()
 	_ = chFull
 	bus.Publish("run-full", 3, "", strings.Repeat("размышляю о деплое ", 60))
+	// Прямой ход диалога: тот же набор, но turn 0 (один сегмент на весь ход)
+	// — тоже попадает: фильтр хода исключал бы чат-дайджест молча.
+	chDirect, _, cancelDirect := bus.Subscribe("run-direct")
+	defer cancelDirect()
+	_ = chDirect
+	bus.Publish("run-direct", 0, "", strings.Repeat("рассуждаю о запросе ", 60))
 	// Закрытая запись — не попадает.
 	chClosed, _, cancelClosed := bus.Subscribe("run-closed")
 	defer cancelClosed()
@@ -119,11 +143,18 @@ func TestTokenBusReasoningRuns(t *testing.T) {
 	bus.Close("run-closed")
 
 	runs := bus.ReasoningRuns(400)
-	if len(runs) != 1 || runs[0].RunID != "run-full" {
-		t.Fatalf("reasoning runs = %+v, want only run-full", runs)
+	found := map[string]ReasoningRun{}
+	for _, run := range runs {
+		found[run.RunID] = run
 	}
-	if runs[0].Turn != 3 || len(runs[0].Reasoning) < 400 {
-		t.Fatalf("run-full = %+v, want turn 3 with long reasoning", runs[0])
+	if len(runs) != 2 || found["run-full"].RunID == "" || found["run-direct"].RunID == "" {
+		t.Fatalf("reasoning runs = %+v, want run-full and run-direct", runs)
+	}
+	if found["run-full"].Turn != 3 || len(found["run-full"].Reasoning) < 400 {
+		t.Fatalf("run-full = %+v, want turn 3 with long reasoning", found["run-full"])
+	}
+	if found["run-direct"].Turn != 0 || len(found["run-direct"].Reasoning) < 400 {
+		t.Fatalf("run-direct = %+v, want turn 0 with long reasoning", found["run-direct"])
 	}
 }
 

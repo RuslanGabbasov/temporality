@@ -172,16 +172,27 @@ func (b *TokenBus) Publish(runID string, turn int, text, reasoning string) {
 // PublishAnchor записывает якорь языка хода (последнее сообщение пользователя,
 // укороченное) — вызывается один раз при старте стрима, до первых дельт.
 // Закрытая запись не возрождается: якорь после терминала рана бессмыслен.
+// Разница ходов на СВЕЖЕЙ записи (дельт ещё не было) усыновляется: без этого
+// якорь ранов (ход ≥ 1 при рождении записи с turn 0) терялся всегда.
 func (b *TokenBus) PublishAnchor(runID string, turn int, anchor string) {
 	r := b.run(runID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || turn != r.turn {
+	if r.closed || r.anchor != "" {
 		return
 	}
-	if r.anchor == "" {
-		r.anchor = anchor
+	if turn != r.turn {
+		// Якорь публикуется ДО первой дельты (publishTokenAnchor перед стримом),
+		// а запись рождается с turn 0: у ранов ход ≥ 1, и без усыновления хода
+		// свежей записью якорь молча терялся на каждом первом вызове модели.
+		// Усыновление безопасно, пока сегмент пуст — реальный ход перезапишет
+		// turn при первой дельте без сброса (resetLocked не вызывается).
+		if r.text.Len() != 0 || r.reasoning.Len() != 0 || r.args.Len() != 0 || r.tool != "" {
+			return
+		}
+		r.turn = turn
 	}
+	r.anchor = anchor
 }
 
 // PublishLabel обновляет эфемерную суть размышлений хода (thinking digest).
@@ -209,7 +220,9 @@ type ReasoningRun struct {
 // ReasoningRuns перечисляет активные (незакрытые, с подписчиками) записи шины
 // с накопленным размышлением не короче minLen. Подписчики обязательны:
 // лейблы генерируются только для тех ходов, на которые кто-то смотрит, —
-// иначе воркер жёг бы бюджет впустую.
+// иначе воркер жёг бы бюджет впустую. Номер хода фильтром не служит: прямые
+// ходы диалога живут на turn 0 (один сегмент на весь ход, см. Publish), и
+// требование turn > 0 исключало бы их из дайджеста молча.
 func (b *TokenBus) ReasoningRuns(minLen int) []ReasoningRun {
 	var out []ReasoningRun
 	for i := range b.shards {
@@ -217,7 +230,7 @@ func (b *TokenBus) ReasoningRuns(minLen int) []ReasoningRun {
 		s.mu.Lock()
 		for id, r := range s.runs {
 			r.mu.Lock()
-			if !r.closed && len(r.subs) > 0 && r.turn > 0 && r.reasoning.Len() >= minLen {
+			if !r.closed && len(r.subs) > 0 && r.reasoning.Len() >= minLen {
 				out = append(out, ReasoningRun{
 					RunID: id, Turn: r.turn,
 					Anchor: r.anchor, Reasoning: r.reasoning.String(),

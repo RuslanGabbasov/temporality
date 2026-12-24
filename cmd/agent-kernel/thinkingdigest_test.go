@@ -164,6 +164,49 @@ func TestThinkingDigestModelError(t *testing.T) {
 	}
 }
 
+// TestThinkingDigestDirectTurn — прямой ход диалога (turn 0: весь ход живёт
+// одним сегментом шины) получает лейбл наравне с ранами; фильтр хода в шине
+// исключал такие ходы молча (инцидент 2026-12-24: в чате дайджест не являлся).
+func TestThinkingDigestDirectTurn(t *testing.T) {
+	key := conversationTokenStreamKey("conv-1", "msg-1")
+	bus := agent.NewTokenBus()
+	ch, _, cancel := bus.Subscribe(key)
+	defer cancel()
+	fake := &fakeDigestCompleter{content: "читает историю переписки"}
+	w := newTestDigestWorker(bus, fake)
+	long := strings.Repeat("размышление о запросе ", 60)
+	// Как в рантайме: рассуждение публикуется с ходом 0 до вызова воркера.
+	bus.Publish(key, 0, "", long)
+
+	runs := bus.ReasoningRuns(thinkingDigestMinReasoning)
+	if len(runs) != 1 || runs[0].Turn != 0 {
+		t.Fatalf("reasoning runs = %+v, want the turn-0 conversation run", runs)
+	}
+	w.compress(context.Background(), runs[0])
+	if fake.calls != 1 {
+		t.Fatalf("calls = %d, want 1", fake.calls)
+	}
+	_, snapshot, _ := bus.Subscribe(key)
+	if snapshot.Label == "" {
+		t.Fatal("direct-turn label missing from bus snapshot")
+	}
+	// PublishLabel с ходом 0 обязан совпасть с сегментом и уйти подписчику.
+	bus.PublishLabel(key, 0, "повторный лейбл")
+	bus.Publish(key, 0, "ещё текст", "") // будит канал подписчика
+	var gotLabel bool
+	for i := 0; i < 8 && !gotLabel; i++ {
+		select {
+		case ev := <-ch:
+			gotLabel = ev.Type == "label" && ev.Label == "повторный лейбл"
+		case <-time.After(time.Second):
+			t.Fatal("label event did not reach the subscriber")
+		}
+	}
+	if !gotLabel {
+		t.Fatal("label event missing from subscriber channel")
+	}
+}
+
 // TestThinkingDigestTurnCap — потолок вызовов на один сегмент хода.
 func TestThinkingDigestTurnCap(t *testing.T) {
 	bus := agent.NewTokenBus()
@@ -192,7 +235,7 @@ func TestThinkingDigestTurnCap(t *testing.T) {
 func TestThinkingDigestCompletePromptShape(t *testing.T) {
 	w := &thinkingDigestWorker{deps: ThinkingDigestDeps{}}
 	fake := &fakeDigestCompleter{content: "  проверяет конфигурацию деплоя.  "}
-	anchor := strings.Repeat("я", thinkingDigestAnchorMax + 50)
+	anchor := strings.Repeat("я", thinkingDigestAnchorMax+50)
 	tail := strings.Repeat("х", thinkingDigestTail+500)
 
 	label, err := w.complete(context.Background(), fake, anchor, tail)
