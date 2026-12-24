@@ -112,7 +112,6 @@ export default function Providers() {
   const [priceDraft, setPriceDraft] = useState<Record<string, PriceDraft>>({})
   const [priceFilter, setPriceFilter] = useState('')
   const [pricesBusy, setPricesBusy] = useState(false)
-  const [pricesSaved, setPricesSaved] = useState(false)
   const [pricesError, setPricesError] = useState('')
   // Provider CRUD, catalog probe/sync/test and the price editor are
   // operator-gated server-side; the enabled switch is writer-level.
@@ -299,7 +298,7 @@ export default function Providers() {
   // and one draft row per model; nothing is written until Save.
   const openPrices = async () => {
     setPricesOpen(true)
-    setPricesError(''); setPricesSaved(false); setPriceFilter('')
+    setPricesError(''); setPriceFilter('')
     try {
       const data = await modelPrices()
       setPrices(data.prices)
@@ -318,13 +317,10 @@ export default function Providers() {
       setPricesError(t('providers.prices_invalid', { models: invalid.join(', ') }) ?? `Not a number: ${invalid.join(', ')}`)
       return
     }
-    setPricesBusy(true); setPricesError(''); setPricesSaved(false)
+    setPricesBusy(true); setPricesError('')
     try {
-      const data = await saveModelPrices(payload)
-      setPrices(data.prices)
-      setPriceSource(data.source)
-      setPricesSaved(true)
-      window.setTimeout(() => setPricesSaved(false), 2000)
+      await saveModelPrices(payload)
+      setPricesOpen(false)
     } catch (f) { setPricesError(message(f)) }
     finally { setPricesBusy(false) }
   }
@@ -461,7 +457,7 @@ export default function Providers() {
             <Tag type={priceSource === 'db' ? 'green' : 'gray'} size="sm">
               {priceSource === 'db' ? (t('providers.prices_source_db') ?? 'saved in the UI') : (t('providers.prices_source_env') ?? 'from KERNEL_MODEL_PRICES')}
             </Tag>
-            {pricesSaved && <Tag type="green" size="sm">✓ {t('providers.prices_saved') ?? 'Saved'}</Tag>}
+
             <span style={{ marginLeft: 'auto', minWidth: '14rem' }}>
               <ListFilter value={priceFilter} onChange={setPriceFilter} placeholder={t('providers.prices_filter') ?? 'Filter models…'} />
             </span>

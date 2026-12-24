@@ -667,7 +667,7 @@ export default function Layout({ children, activePage }: LayoutProps) {
       // A new project becomes the working context immediately: the user
       // created it to work in it, not to hunt for it in the picker.
       if (!editProject && id) selectProject(id)
-      setEditProject(null); setNewProjectName(''); setNewProjectID(''); setNewProjectIDTouched(false); setNewProjectDesc(''); setNewProjectOrgUnits([])
+      setEditProject(null); setShowNewProject(false); setNewProjectName(''); setNewProjectID(''); setNewProjectIDTouched(false); setNewProjectDesc(''); setNewProjectOrgUnits([])
       setProjectMembers([]); setMemberDraft([]); setNewMemberUser(''); setNewMemberRole('viewer')
     } catch (failure) {
       setProjectFormError(failure instanceof Error ? failure.message : 'Request failed')

@@ -88,7 +88,6 @@ interface SweepState {
 interface PoliciesState {
   loading: boolean
   form: { enabled: boolean; cache_ttl_hours: string; workspace_stale_hours: string; scratch_ttl_hours: string; workspace_artifact_ttl_hours: string; quota_bytes: string } | null
-  saved: boolean
   busy: boolean
   err: string
 }
@@ -712,7 +711,7 @@ export default function Storage({ project }: { project: string }) {
 
   // ── Policies dialog (GET on open, PUT on save) ──
   const openPolicies = async () => {
-    setPolicies({ loading: true, form: null, saved: false, busy: false, err: '' })
+    setPolicies({ loading: true, form: null, busy: false, err: '' })
     try {
       const p: StoragePolicies = await storageGetPolicies()
       setPolicies({
@@ -725,10 +724,10 @@ export default function Storage({ project }: { project: string }) {
           workspace_artifact_ttl_hours: String(p.workspace_artifact_ttl_hours ?? 0),
           quota_bytes: String(p.quota_bytes),
         },
-        saved: false, busy: false, err: '',
+        busy: false, err: '',
       })
     } catch (f) {
-      setPolicies({ loading: false, form: null, saved: false, busy: false, err: message(f) })
+      setPolicies({ loading: false, form: null, busy: false, err: message(f) })
     }
   }
 
@@ -741,14 +740,14 @@ export default function Storage({ project }: { project: string }) {
     const artifactTtl = Number(st.form.workspace_artifact_ttl_hours)
     const quota = Number(st.form.quota_bytes)
     if (!Number.isInteger(cacheTtl) || cacheTtl < 0 || !Number.isInteger(stale) || stale < 0 || !Number.isInteger(scratchTtl) || scratchTtl < 0 || !Number.isInteger(artifactTtl) || artifactTtl < 0 || !Number.isInteger(quota) || quota < 0) {
-      setPolicies({ ...st, saved: false, err: t('storage.policies_invalid') })
+      setPolicies({ ...st, err: t('storage.policies_invalid') })
       return
     }
     const body: StoragePolicies = { enabled: st.form.enabled, cache_ttl_hours: cacheTtl, workspace_stale_hours: stale, scratch_ttl_hours: scratchTtl, workspace_artifact_ttl_hours: artifactTtl, quota_bytes: quota }
-    setPolicies({ ...st, busy: true, saved: false, err: '' })
+    setPolicies({ ...st, busy: true, err: '' })
     try {
       await storagePutPolicies(body)
-      setPolicies((prev) => (prev ? { ...prev, busy: false, saved: true } : prev))
+      setPolicies(null)
     } catch (f) {
       setPolicies((prev) => (prev ? { ...prev, busy: false, err: message(f) } : prev))
     }
@@ -1262,27 +1261,27 @@ export default function Storage({ project }: { project: string }) {
             <Checkbox
               id="storage-policies-enabled" labelText={t('storage.policies_enabled')}
               checked={form.enabled}
-              onChange={(_, { checked }) => setPolicies({ ...policies, form: { ...form, enabled: checked }, saved: false, err: '' })}
+              onChange={(_, { checked }) => setPolicies({ ...policies, form: { ...form, enabled: checked }, err: '' })}
             />
             <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
               {t('storage.policies_cache_ttl')}
               <input
                 type="number" min={0} step={1} value={form.cache_ttl_hours} style={inputStyle}
-                onChange={(e) => setPolicies({ ...policies, form: { ...form, cache_ttl_hours: e.target.value }, saved: false, err: '' })}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, cache_ttl_hours: e.target.value }, err: '' })}
               />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
               {t('storage.policies_stale')}
               <input
                 type="number" min={0} step={1} value={form.workspace_stale_hours} style={inputStyle}
-                onChange={(e) => setPolicies({ ...policies, form: { ...form, workspace_stale_hours: e.target.value }, saved: false, err: '' })}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, workspace_stale_hours: e.target.value }, err: '' })}
               />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.75rem', color: 'var(--tm-text-2)' }}>
               {t('storage.policies_scratch_ttl')}
               <input
                 type="number" min={0} step={1} value={form.scratch_ttl_hours} style={inputStyle}
-                onChange={(e) => setPolicies({ ...policies, form: { ...form, scratch_ttl_hours: e.target.value }, saved: false, err: '' })}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, scratch_ttl_hours: e.target.value }, err: '' })}
               />
               <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_scratch_ttl_hint')}</span>
             </label>
@@ -1290,7 +1289,7 @@ export default function Storage({ project }: { project: string }) {
               {t('storage.policies_artifact_ttl')}
               <input
                 type="number" min={0} step={1} value={form.workspace_artifact_ttl_hours} style={inputStyle}
-                onChange={(e) => setPolicies({ ...policies, form: { ...form, workspace_artifact_ttl_hours: e.target.value }, saved: false, err: '' })}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, workspace_artifact_ttl_hours: e.target.value }, err: '' })}
               />
               <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>{t('storage.policies_artifact_ttl_hint')}</span>
             </label>
@@ -1298,14 +1297,13 @@ export default function Storage({ project }: { project: string }) {
               {t('storage.policies_quota')}
               <input
                 type="number" min={0} step={1} value={form.quota_bytes} style={inputStyle}
-                onChange={(e) => setPolicies({ ...policies, form: { ...form, quota_bytes: e.target.value }, saved: false, err: '' })}
+                onChange={(e) => setPolicies({ ...policies, form: { ...form, quota_bytes: e.target.value }, err: '' })}
               />
               <span style={{ fontSize: '0.68rem', color: 'var(--tm-text-3)' }}>
                 {Number.isFinite(quotaPreview) && quotaPreview >= 0 ? fmtBytes(quotaPreview) : '—'}
               </span>
             </label>
             {policies.err && <div style={{ fontSize: '0.75rem', color: 'var(--tm-danger)' }}>{policies.err}</div>}
-            {policies.saved && <div style={{ fontSize: '0.75rem', color: 'var(--tm-success)' }}>{t('storage.policies_saved')}</div>}
             <div className="form-actions" style={{ marginTop: 0 }}>
               <Button size="sm" kind="secondary" onClick={() => setPolicies(null)}>{t('action.cancel')}</Button>
               <Button size="sm" kind="primary" disabled={policies.busy} onClick={() => void savePolicies()}>
