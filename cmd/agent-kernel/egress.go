@@ -80,7 +80,10 @@ func generateEgressConfig(agents []workspace.Agent) (string, EgressPorts) {
 	// Structured observability (docs/uee-execution-control-fixes.md §6.5):
 	// access log с localport — это идентификатор агента (порт = политика),
 	// поэтому прокси может атрибутировать соединения без содержимого трафика.
-	b.WriteString("logformat temporality %9d.%03ts %6tr %>a %lp %Ss/%03>Hs %<st %rm %ru %Sh/%<A\n")
+	// %03ts — эпоха с миллисекундами; токена %d в logformat squid нет —
+	// невалидный токен фейлит reconfigure, и squid молча живёт старым
+	// конфигом (репродукция 2026-12-24: все 403 на allowlisted-хосты).
+	b.WriteString("logformat temporality %03ts %6tr %>a %lp %Ss/%03>Hs %<st %rm %ru %Sh/%<A\n")
 	b.WriteString("access_log /var/log/squid/access.log temporality\n\n")
 
 	for _, agent := range entries {

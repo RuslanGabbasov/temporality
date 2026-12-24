@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -121,6 +122,35 @@ func TestGenerateEgressConfigObservabilityFormat(t *testing.T) {
 	})
 	require.Contains(t, conf, "logformat temporality", "access log должен нести localport (§6.5)")
 	require.Contains(t, conf, "access_log /var/log/squid/access.log temporality")
+	// Регрессия 2026-12-24: токен %9d не существует в logformat squid — конфиг
+	// падал на FATAL при каждом reconfigure, и работающий squid молча держал
+	// старый конфиг без allowlist'ов (все CONNECT на записанные хосты — 403).
+	// Явный белый список токенов: любые "%<токен>", которых squid не знает,
+	// невалидны; ширина/точность (%6tr, %03>Hs) — часть токена.
+	line := strings.SplitN(conf, "logformat temporality ", 2)[1]
+	line = strings.SplitN(line, "\n", 2)[0]
+	// Токены logformat ищем регэкспом: между токенами могут быть литералы
+	// без пробелов (%Ss/%03>Hs — код, слэш, код). Формат токена:
+	// %[<|>][ширина][точность]код; код — буквы (учитываем регистр).
+	re := regexp.MustCompile(`%[<>]?[0-9]*[A-Za-z]+`)
+	for _, token := range re.FindAllString(line, -1) {
+		rest := strings.TrimPrefix(token, "%")
+		if strings.HasPrefix(rest, "<") || strings.HasPrefix(rest, ">") {
+			rest = rest[1:]
+		}
+		rest = strings.TrimLeft(rest, "0123456789")
+		require.Contains(t, validSquidLogTokens, rest,
+			"logformat содержит токен, которого нет в squid: %s — reconfigure фейлится молча", token)
+	}
+}
+
+// validSquidLogTokens — коды logformat, использованные генератором и
+// проверенные на живом squid 6.13 (`squid -k parse`, ubuntu/squid:latest).
+// Направление (<|>) и ширина/точность в код не входят: %>a = направление «>»
+// + код «a» (client IP), %03>Hs = «>» + «Hs» с точностью 3.
+var validSquidLogTokens = map[string]bool{
+	"ts": true, "tr": true, "a": true, "lp": true, "Ss": true,
+	"Hs": true, "st": true, "rm": true, "ru": true, "Sh": true, "A": true,
 }
 
 func TestParseEgressAccessLine(t *testing.T) {
