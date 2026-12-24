@@ -1,0 +1,101 @@
+/* ThinkingBlock — компактный прогресс размышлений модели. */
+
+.thinking-block {
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.25));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-surface-2, rgba(128, 128, 128, 0.08)) 60%, transparent);
+  overflow: hidden;
+  margin: 0.25rem 0;
+}
+
+.thinking-block__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.35rem 0.6rem;
+  border: none;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  color: var(--color-text-muted, inherit);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.thinking-block__head:disabled {
+  cursor: default;
+}
+
+.thinking-block--live .thinking-block__head {
+  color: var(--color-text, inherit);
+}
+
+.thinking-block__dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-text-muted, currentColor);
+  opacity: 0.45;
+  align-self: center;
+}
+
+.thinking-block--live .thinking-block__dot {
+  opacity: 1;
+  background: var(--color-accent, currentColor);
+  animation: thinking-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes thinking-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.thinking-block__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thinking-block--live .thinking-block__label {
+  /* Живой дайджест обновляется на лету — мягкая смена текста без дёргания. */
+  transition: opacity 0.2s ease;
+}
+
+.thinking-block__time {
+  flex-shrink: 0;
+  color: var(--color-text-muted, inherit);
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.thinking-block__chevron {
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+
+.thinking-block__body {
+  padding: 0.45rem 0.7rem 0.55rem;
+  border-top: 1px solid var(--color-border, rgba(128, 128, 128, 0.18));
+  max-height: 14rem;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--color-text-muted, inherit);
+}
+
+/* Уважение к reduced motion (§15.3 ТЗ observability): пульс отключается. */
+@media (prefers-reduced-motion: reduce) {
+  .thinking-block--live .thinking-block__dot {
+    animation: none;
+  }
+}

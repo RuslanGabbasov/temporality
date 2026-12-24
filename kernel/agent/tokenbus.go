@@ -47,10 +47,20 @@ func tokenShardIndex(runID string) int {
 
 // TokenEvent is one SSE frame of the ephemeral token stream.
 type TokenEvent struct {
-	Type      string `json:"type"` // "snapshot" | "delta" | "done"
+	Type      string `json:"type"` // "snapshot" | "delta" | "label" | "done"
 	Turn      int    `json:"turn,omitempty"`
 	Text      string `json:"text,omitempty"`
 	Reasoning string `json:"reasoning,omitempty"`
+	// Label — эфемерная суть размышлений (thinking digest): одна фраза на
+	// языке пользователя, сгенерированная дешёвой моделью поверх хвоста
+	// рассуждений. Как и токены, в журнал не попадает — живёт только в шине
+	// и уходит подписчикам (thinking digest, docs/agent-observability.md §5.1
+	// механизм C).
+	Label string `json:"label,omitempty"`
+	// Anchor — якорь языка: текст последнего сообщения пользователя хода,
+	// публикуется один раз при старте стрима; digest-воркер определяет по
+	// нему язык ответа. В UI не ретранслируется.
+	Anchor string `json:"anchor,omitempty"`
 	// Tool/Args carry live tool-call streaming: most agent turns produce no
 	// answer text at all — the model streams tool-call arguments (JSON) for the
 	// whole call. Without publishing those the UI reports "waiting for the
@@ -74,6 +84,8 @@ type tokenRun struct {
 	turn      int
 	text      strings.Builder
 	reasoning strings.Builder
+	anchor    string
+	label     string
 	tool      string
 	args      strings.Builder
 	subs      map[chan TokenEvent]struct{}
@@ -108,11 +120,14 @@ func (b *TokenBus) run(runID string) *tokenRun {
 }
 
 // resetLocked starts a new live segment: a turn change drops the accumulated
-// text, reasoning and tool args — the UI renders one live segment per model call.
+// text, reasoning, anchor, digest label and tool args — the UI renders one
+// live segment per model call.
 func (r *tokenRun) resetLocked(turn int) {
 	r.turn = turn
 	r.text.Reset()
 	r.reasoning.Reset()
+	r.anchor = ""
+	r.label = ""
 	r.tool = ""
 	r.args.Reset()
 }
@@ -152,6 +167,67 @@ func (b *TokenBus) Publish(runID string, turn int, text, reasoning string) {
 		r.reasoning.WriteString(reasoning)
 	}
 	r.broadcastLocked(TokenEvent{Type: "delta", Turn: turn, Text: text, Reasoning: reasoning})
+}
+
+// PublishAnchor записывает якорь языка хода (последнее сообщение пользователя,
+// укороченное) — вызывается один раз при старте стрима, до первых дельт.
+// Закрытая запись не возрождается: якорь после терминала рана бессмыслен.
+func (b *TokenBus) PublishAnchor(runID string, turn int, anchor string) {
+	r := b.run(runID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || turn != r.turn {
+		return
+	}
+	if r.anchor == "" {
+		r.anchor = anchor
+	}
+}
+
+// PublishLabel обновляет эфемерную суть размышлений хода (thinking digest).
+// Лейбл чужого хода отбрасывается: рассинхрон воркера не должен перезаписать
+// свежий сегмент. Подписчики получают событие "label".
+func (b *TokenBus) PublishLabel(runID string, turn int, label string) {
+	r := b.run(runID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || turn != r.turn {
+		return
+	}
+	r.label = label
+	r.broadcastLocked(TokenEvent{Type: "label", Turn: turn, Label: label})
+}
+
+// ReasoningRun — срез активного размышления для digest-воркера.
+type ReasoningRun struct {
+	RunID     string
+	Turn      int
+	Anchor    string
+	Reasoning string
+}
+
+// ReasoningRuns перечисляет активные (незакрытые, с подписчиками) записи шины
+// с накопленным размышлением не короче minLen. Подписчики обязательны:
+// лейблы генерируются только для тех ходов, на которые кто-то смотрит, —
+// иначе воркер жёг бы бюджет впустую.
+func (b *TokenBus) ReasoningRuns(minLen int) []ReasoningRun {
+	var out []ReasoningRun
+	for i := range b.shards {
+		s := &b.shards[i]
+		s.mu.Lock()
+		for id, r := range s.runs {
+			r.mu.Lock()
+			if !r.closed && len(r.subs) > 0 && r.turn > 0 && r.reasoning.Len() >= minLen {
+				out = append(out, ReasoningRun{
+					RunID: id, Turn: r.turn,
+					Anchor: r.anchor, Reasoning: r.reasoning.String(),
+				})
+			}
+			r.mu.Unlock()
+		}
+		s.mu.Unlock()
+	}
+	return out
 }
 
 // PublishTool appends a live tool-call delta. Name is set on the first chunk
@@ -207,7 +283,7 @@ func (b *TokenBus) Subscribe(runID string) (<-chan TokenEvent, TokenEvent, func(
 	r := b.run(runID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	snapshot := TokenEvent{Type: "snapshot", Turn: r.turn, Text: r.text.String(), Reasoning: r.reasoning.String(), Tool: r.tool, Args: r.args.String()}
+	snapshot := TokenEvent{Type: "snapshot", Turn: r.turn, Text: r.text.String(), Reasoning: r.reasoning.String(), Anchor: r.anchor, Label: r.label, Tool: r.tool, Args: r.args.String()}
 	if r.closed {
 		return nil, TokenEvent{Type: "done"}, func() {}
 	}

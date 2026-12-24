@@ -1168,9 +1168,11 @@ export interface TokenStreamChunk {
   run_id: string;
   task_id: string;
   turn: number;
-  kind: "snapshot" | "delta" | "done";
+  kind: "snapshot" | "delta" | "label" | "done";
   text: string;
   reasoning: string;
+  /** Thinking digest — суть размышлений одной фразой на языке пользователя. */
+  thinking_label?: string;
   tool: string;
   args: string;
 }

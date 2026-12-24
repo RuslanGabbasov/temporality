@@ -18,6 +18,10 @@ export interface StreamState {
   shown: string;
   /** Живые размышления хода — «облачко» прогресса до первого текста. */
   reasoning?: string;
+  /** Когда началось рассуждение сегмента (Date.now()) — для счётчика секунд. */
+  reasoningAt?: number;
+  /** Эфемерная суть размышлений (thinking digest) — заголовок прогресса. */
+  label?: string;
   /** Текущий вызов инструмента и поток его аргументов (live). */
   tool?: string;
   args?: string;
@@ -31,9 +35,11 @@ export interface StreamState {
 /** Дельта живого потока (эфемерная, не durable). */
 export interface TokenChunk {
   turn: number;
-  kind: "snapshot" | "delta" | "done";
+  kind: "snapshot" | "delta" | "label" | "done";
   text: string;
   reasoning?: string;
+  /** Thinking digest — суть размышлений одной фразой на языке пользователя. */
+  thinking_label?: string;
   tool?: string;
   args?: string;
   /** Ключ потока токенов: conversation:* — ход диалога, иначе — Run. */
@@ -62,11 +68,32 @@ export function originOfChunk(runId: string | undefined): StreamOrigin | undefin
 export function applyToken(state: StreamState, chunk: TokenChunk): StreamState {
   if (state.phase === "error" || state.phase === "done") return state;
   if (chunk.turn < state.turn) return state;
+  // Digest-лейбл живёт в рамках хода: новая дельта без лейбла не стирает
+  // предыдущий, смена хода — стирает (у шины смена хода сбрасывает сегмент).
+  const turnChanged = chunk.turn > state.turn;
+  const label =
+    chunk.thinking_label !== undefined && chunk.thinking_label !== ""
+      ? chunk.thinking_label
+      : turnChanged
+        ? undefined
+        : state.label;
+  // Момент начала рассуждения сегмента: фиксируется на первом непустом
+  // reasoning, сбрасывается со сменой хода.
+  const freshReasoning = chunk.reasoning !== undefined && chunk.reasoning !== "";
+  const reasoningAt = freshReasoning
+    ? turnChanged || state.reasoningAt === undefined
+      ? Date.now()
+      : state.reasoningAt
+    : turnChanged
+      ? undefined
+      : state.reasoningAt;
   return {
     phase: chunk.kind === "done" ? "done" : "streaming",
     turn: chunk.turn,
     shown: chunk.text,
     reasoning: chunk.reasoning,
+    reasoningAt,
+    label,
     tool: chunk.tool,
     args: chunk.args,
     origin: originOfChunk(chunk.run_id) ?? state.origin,

@@ -306,6 +306,7 @@ export const ru = {
   "agents.tabsAria": "Разделы Agent Workspace",
   "agents.taskLabel": "задача: {id}",
   "agents.thinking": "Размышления",
+  "agents.thinking_seconds": "{seconds} с",
  "agents.taskSideNote": "Долгая работа живёт в задаче (этап, прогресс, блокировки), а не в диалоге.",
  "agents.technicalHint": "Внутренние события скрыты по умолчанию",
   "agents.technicalToggle": "Технические события",

@@ -54,6 +54,79 @@ func TestTokenBusTurnChangeResetsLiveText(t *testing.T) {
 	}
 }
 
+// TestTokenBusAnchorAndLabel — якорь языка пишется один раз на сегмент,
+// digest-лейбл обновляется и доходит подписчикам событием "label", смена
+// хода сбрасывает и якорь, и лейбл; лейбл чужого хода отбрасывается.
+func TestTokenBusAnchorAndLabel(t *testing.T) {
+	bus := NewTokenBus()
+	bus.Publish("run-1", 1, "", "думаю о миграции")
+	bus.PublishAnchor("run-1", 1, "перенеси базу")
+	bus.PublishAnchor("run-1", 1, "другой текст не перезаписывает")
+
+	ch, snapshot, cancel := bus.Subscribe("run-1")
+	defer cancel()
+	if snapshot.Anchor != "перенеси базу" {
+		t.Fatalf("snapshot anchor = %q, want first anchor", snapshot.Anchor)
+	}
+	bus.PublishLabel("run-1", 1, "сравнивает варианты миграции")
+	events := drainTokenEvents(t, ch)
+	if len(events) != 1 || events[0].Type != "label" || events[0].Label != "сравнивает варианты миграции" {
+		t.Fatalf("label events = %+v, want one label event", events)
+	}
+	// Снапшот несёт свежий лейбл (переподключение не теряет его).
+	_, snapshot2, cancel2 := bus.Subscribe("run-1")
+	defer cancel2()
+	if snapshot2.Label != "сравнивает варианты миграции" {
+		t.Fatalf("snapshot label = %q, want published label", snapshot2.Label)
+	}
+	// Лейбл чужого хода не перезаписывает текущий сегмент.
+	bus.PublishLabel("run-1", 99, "чужой ход")
+	_, snapshot3, cancel3 := bus.Subscribe("run-1")
+	defer cancel3()
+	if snapshot3.Label != "сравнивает варианты миграции" {
+		t.Fatalf("stale turn overwrote label: %q", snapshot3.Label)
+	}
+	// Смена хода сбрасывает якорь и лейбл.
+	bus.Publish("run-1", 2, "ответ", "")
+	_, snapshot4, cancel4 := bus.Subscribe("run-1")
+	defer cancel4()
+	if snapshot4.Anchor != "" || snapshot4.Label != "" {
+		t.Fatalf("turn change kept anchor/label: %q / %q", snapshot4.Anchor, snapshot4.Label)
+	}
+}
+
+// TestTokenBusReasoningRuns — перечисление для digest-воркера: только живые
+// записи с подписчиками и рассуждением не короче порога.
+func TestTokenBusReasoningRuns(t *testing.T) {
+	bus := NewTokenBus()
+	// Без подписчиков — не попадает (лейблы генерируются только для зрителей).
+	bus.Publish("run-solo", 1, "", strings.Repeat("длинное рассуждение ", 60))
+	// С подписчиком, но короткое рассуждение — ниже порога.
+	chShort, _, cancelShort := bus.Subscribe("run-short")
+	defer cancelShort()
+	_ = chShort
+	bus.Publish("run-short", 1, "", "коротко")
+	// Полное совпадение: живая, с подписчиком, длинное рассуждение.
+	chFull, _, cancelFull := bus.Subscribe("run-full")
+	defer cancelFull()
+	_ = chFull
+	bus.Publish("run-full", 3, "", strings.Repeat("размышляю о деплое ", 60))
+	// Закрытая запись — не попадает.
+	chClosed, _, cancelClosed := bus.Subscribe("run-closed")
+	defer cancelClosed()
+	_ = chClosed
+	bus.Publish("run-closed", 1, "", strings.Repeat("рассуждение ", 60))
+	bus.Close("run-closed")
+
+	runs := bus.ReasoningRuns(400)
+	if len(runs) != 1 || runs[0].RunID != "run-full" {
+		t.Fatalf("reasoning runs = %+v, want only run-full", runs)
+	}
+	if runs[0].Turn != 3 || len(runs[0].Reasoning) < 400 {
+		t.Fatalf("run-full = %+v, want turn 3 with long reasoning", runs[0])
+	}
+}
+
 func TestTokenBusPublishToolAccumulatesAndSnapshots(t *testing.T) {
 	bus := NewTokenBus()
 	bus.PublishTool("run-1", 3, "run_command", `{"command":`)

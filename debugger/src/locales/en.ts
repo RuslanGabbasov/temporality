@@ -949,6 +949,7 @@ export const en: Record<string, string> = {
     'chat.task_totals.agents_n_few': '{{count}} agents',
     'chat.task_totals.agents_n_other': '{{count}} agents',
     'chat.thinking': 'Thinking',
+    'chat.thinking_seconds': '{{seconds}}s',
     'chat.external_execution': 'External execution: off',
     'chat.external_execution_on': 'External execution: on',
     'chat.external_execution_hint': 'An explicit external-execution task: the agent gets the stand/workstation tools in this chat. Off by default — the agent stays in its native sandbox.',

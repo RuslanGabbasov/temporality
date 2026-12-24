@@ -126,6 +126,10 @@ export { chatFragmentLine, formatStreamEvent, squashQuestion, toolArgDetail } fr
 // Лента активности пузыря — общий view-слой (packages/ui-core/src/chat/view.tsx):
 // тот же компонент рисует таймлайн чата в десктопе.
 import { ChatStreamLines } from '@temporality/ui-core/chat/view'
+// Thinking digest — компактный прогресс размышлений (§5.1 механизм C):
+// дайджест в заголовке, полный reasoning — по раскрытию.
+import { ThinkingBlock } from '@temporality/ui-core/chat/thinking'
+import '@temporality/ui-core/chat/thinking.css'
 import { TimeHint } from './timeHint'
 import { buildChatPrompt } from './chatPrompt'
 import { copyText } from './clipboard'
@@ -233,6 +237,10 @@ interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   reasoning?: string
+  /** Thinking digest — эфемерная суть размышлений (label-событие SSE). */
+  thinkingLabel?: string
+  /** Когда началось рассуждение хода (Date.now()) — для счётчика секунд. */
+  reasoningAt?: number
   timestamp: Date
   runId?: string
   status?: string
@@ -1019,6 +1027,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             ...m,
             content: snapshot ? (text ?? '') : m.content + (text ?? ''),
             reasoning: snapshot ? (reasoning ?? '') : (m.reasoning ?? '') + (reasoning ?? ''),
+            reasoningAt: (reasoning ?? '') !== '' && m.reasoningAt === undefined ? Date.now() : m.reasoningAt,
             status: 'running',
           }),
         })))
@@ -1030,6 +1039,19 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
             typeof tokenEvent.text === 'string' ? tokenEvent.text : undefined,
             typeof tokenEvent.reasoning === 'string' ? tokenEvent.reasoning : undefined,
             false)
+        } catch { /* durable-ответ остаётся авторитетным */ }
+      })
+      // label — thinking digest (суть размышлений одной фразой, механизм C):
+      // живой заголовок прогресса; пустой не затирает предыдущий.
+      es.addEventListener('label', (event) => {
+        try {
+          const tokenEvent = JSON.parse((event as MessageEvent).data)
+          const label = typeof tokenEvent.label === 'string' ? tokenEvent.label : ''
+          if (label === '') return
+          setConversations((prev) => prev.map((c) => c.id !== opts.convId ? c : ({
+            ...c,
+            messages: c.messages.map((m) => m.id !== opts.placeholderID ? m : { ...m, thinkingLabel: label }),
+          })))
         } catch { /* durable-ответ остаётся авторитетным */ }
       })
       es.addEventListener('snapshot', (event) => {
@@ -3103,17 +3125,25 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
               {activeConv.messages.map((msg, i) => (
                 <div key={i} style={{ marginBottom: '0.75rem', display: 'flex', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
                   <div className={msg.role === 'user' ? 'chat-bubble-user' : 'chat-bubble-assistant'}>
-                    {/* Reasoning/thinking block — collapsible */}
-                    {msg.reasoning && (
-                      <details className="chat-thinking">
-                        <summary>
-                          💭 {t('chat.thinking') ?? 'Thinking'}
-                        </summary>
-                        <div className="chat-thinking-content">
-                          {msg.reasoning}
-                        </div>
-                      </details>
-                    )}
+                    {/* Thinking digest — компактный прогресс размышлений:
+                        живой заголовок (дайджест или нейтральное название) с
+                        секундами, раскрытие — полный reasoning хода. */}
+                    {(msg.reasoning ?? '') !== '' || (msg.thinkingLabel ?? '') !== '' ? (
+                      <ThinkingBlock
+                        live={msg.role === 'assistant' && msg.status === 'running' && !msg.runId}
+                        label={msg.thinkingLabel}
+                        reasoning={msg.reasoning}
+                        seconds={
+                          msg.role === 'assistant' && msg.status === 'running' && !msg.runId && msg.content === '' && msg.reasoningAt !== undefined
+                            ? Math.max(0, Math.floor((directNowTick - msg.reasoningAt) / 1000))
+                            : undefined
+                        }
+                        labels={{
+                          title: t('chat.thinking') ?? 'Thinking',
+                          seconds: (s) => t('chat.thinking_seconds', { seconds: String(s) }),
+                        }}
+                      />
+                    ) : null}
 
                     {msg.role === 'user' && msg.attachments && msg.attachments.length > 0 && (
                       <div className="chat-attachments chat-attachments-sent">

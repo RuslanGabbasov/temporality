@@ -658,6 +658,7 @@ type desktopTokenAccum struct {
 	turn      int
 	text      string
 	reasoning string
+	label     string
 	tool      string
 	args      string
 }
@@ -669,9 +670,14 @@ func (a *desktopTokenAccum) apply(event kernelagent.TokenEvent) desktopTokenStre
 		// последнее сообщение потока осталось содержательным.
 		return a.stream("done")
 	}
+	// Смена хода сбрасывает сегмент и для события "label": метка нового хода
+	// не должна склеиться с текстом предыдущего.
 	if event.Turn != a.turn {
 		a.turn = event.Turn
-		a.text, a.reasoning, a.tool, a.args = "", "", "", ""
+		a.text, a.reasoning, a.label, a.tool, a.args = "", "", "", "", ""
+	}
+	if event.Label != "" {
+		a.label = event.Label
 	}
 	a.text = desktopTokenAppend(a.text, event.Text)
 	a.reasoning = desktopTokenAppend(a.reasoning, event.Reasoning)
@@ -685,7 +691,9 @@ func (a *desktopTokenAccum) apply(event kernelagent.TokenEvent) desktopTokenStre
 func (a *desktopTokenAccum) stream(kind string) desktopTokenStream {
 	return desktopTokenStream{
 		Turn: a.turn, Kind: kind,
-		Text: a.text, Reasoning: a.reasoning, Tool: a.tool, Args: a.args,
+		Text: a.text, Reasoning: a.reasoning,
+		ThinkingLabel: a.label,
+		Tool: a.tool, Args: a.args,
 	}
 }
 
@@ -756,7 +764,7 @@ func (s *desktopEventSession) subscribeToken(ctx context.Context, runID, taskID 
 	acc := &desktopTokenAccum{}
 	stream := acc.apply(snapshot)
 	stream.RunID, stream.TaskID = runID, taskID
-	if stream.Text != "" || stream.Reasoning != "" || stream.Tool != "" || stream.Args != "" || stream.Turn > 0 {
+	if stream.Text != "" || stream.Reasoning != "" || stream.ThinkingLabel != "" || stream.Tool != "" || stream.Args != "" || stream.Turn > 0 {
 		s.sendTokenStream(ctx, stream)
 	}
 	go s.relayTokens(ctx, sub, acc)

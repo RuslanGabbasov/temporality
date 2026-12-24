@@ -130,3 +130,77 @@ describe("streaming: происхождение хода (R-06)", () => {
     expect(completeStream(state).phase).toBe("done");
   });
 });
+
+describe("streaming: thinking digest (метка размышлений)", () => {
+  it("метка приходит отдельным событием kind=label и держится в рамках хода", () => {
+    let state = applyToken(waitingStream(), {
+      turn: 1,
+      kind: "delta",
+      text: "",
+      reasoning: "изучаю конфигурацию",
+    });
+    expect(state.reasoningAt).toBeDefined();
+    state = applyToken(state, {
+      turn: 1,
+      kind: "label",
+      text: "",
+      thinking_label: "Проверяю настройки сборки",
+    });
+    expect(state.label).toBe("Проверяю настройки сборки");
+    // Дельты без лейбла и без reasoning его не стирают.
+    state = applyToken(state, { turn: 1, kind: "delta", text: "Частично готово" });
+    expect(state.label).toBe("Проверяю настройки сборки");
+    expect(state.reasoning).toBeUndefined();
+    expect(state.shown).toBe("Частично готово");
+  });
+
+  it("пустой лейбл в чанке не затирает предыдущий в рамках хода", () => {
+    let state = applyToken(waitingStream(), {
+      turn: 1,
+      kind: "label",
+      text: "",
+      thinking_label: "Ищу причину",
+    });
+    expect(state.label).toBe("Ищу причину");
+    state = applyToken(state, { turn: 1, kind: "delta", text: "x", thinking_label: "" });
+    expect(state.label).toBe("Ищу причину");
+  });
+
+  it("смена хода сбрасывает лейбл и счётчик секунд рассуждения", () => {
+    let state = applyToken(waitingStream(), {
+      turn: 1,
+      kind: "delta",
+      text: "",
+      reasoning: "первый ход думает",
+    });
+    state = applyToken(state, { turn: 1, kind: "label", text: "", thinking_label: "Мысль №1" });
+    expect(state.label).toBe("Мысль №1");
+    expect(state.reasoningAt).toBeDefined();
+    // Смена хода без нового reasoning: и лейбл, и счётчик сброшены.
+    state = applyToken(state, { turn: 2, kind: "snapshot", text: "" });
+    expect(state.label).toBeUndefined();
+    expect(state.reasoningAt).toBeUndefined();
+    // Первый непустой reasoning нового хода запускает счётчик заново.
+    state = applyToken(state, { turn: 2, kind: "delta", text: "", reasoning: "второй ход" });
+    expect(state.reasoningAt).toBeDefined();
+  });
+
+  it("рассуждение куммулятивно: reasoningAt фиксируется на первом непустом", () => {
+    let state = applyToken(waitingStream(), {
+      turn: 1,
+      kind: "delta",
+      text: "",
+      reasoning: "шаг 1",
+    });
+    const at = state.reasoningAt;
+    expect(at).toBeDefined();
+    state = applyToken(state, {
+      turn: 1,
+      kind: "delta",
+      text: "",
+      reasoning: "шаг 1 шаг 2",
+    });
+    expect(state.reasoning).toBe("шаг 1 шаг 2");
+    expect(state.reasoningAt).toBe(at);
+  });
+});

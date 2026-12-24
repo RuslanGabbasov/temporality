@@ -870,6 +870,30 @@ func (a *Activities) visionModelFor(ctx context.Context) string {
 	return vision
 }
 
+// publishTokenAnchor публикует якорь языка хода — последнее сообщение
+// пользователя из промпта (укороченное). Thinking-digest воркер отвечает по
+// нему за язык строки прогресса. Вызов идемпотентен (якорь пишется один раз
+// на сегмент), ретраи стрима якорь не портят.
+func (a *Activities) publishTokenAnchor(request ModelRequest) {
+	if a.Tokens == nil || request.RunID == "" {
+		return
+	}
+	anchor := ""
+	for i := len(request.Messages) - 1; i >= 0; i-- {
+		if request.Messages[i].Role == "user" && strings.TrimSpace(request.Messages[i].Content) != "" {
+			anchor = strings.TrimSpace(request.Messages[i].Content)
+			break
+		}
+	}
+	if anchor == "" {
+		return
+	}
+	if runes := []rune(anchor); len(runes) > 300 {
+		anchor = string(runes[:300])
+	}
+	a.Tokens.PublishAnchor(request.RunID, request.Turn, anchor)
+}
+
 // CallModel runs one model call for the run's turn and carries the
 // provider-risk recovery: a guardrail refusal gets ONE corrective retry —
 // the model is told to rephrase around the filter and the call is re-asked
@@ -1074,6 +1098,7 @@ func (a *Activities) callModelOnce(ctx context.Context, request ModelRequest) (l
 		// blocking regenerate) instead of hiding it inside an inflated latency;
 		// StreamMs/StreamError record how long the dead stream lived and why.
 		streamStarted := time.Now()
+		a.publishTokenAnchor(request)
 		completion, streamErr := client.StreamComplete(ctx, request.Messages, request.Tools, func(delta llm.StreamDelta) bool {
 			if delta.Text != "" || delta.Reasoning != "" {
 				a.Tokens.Publish(request.RunID, request.Turn, delta.Text, delta.Reasoning)

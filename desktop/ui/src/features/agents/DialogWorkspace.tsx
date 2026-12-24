@@ -44,6 +44,8 @@ import {
 } from "./sendSemantics";
 import { RunTabView } from "./RunTabView";
 import { AGENT_ACTIVE_STATUSES, buildTimeline, displayToolName, groupTimeline, type TimelineNode } from "@temporality/ui-core";
+import { ThinkingBlock } from "@temporality/ui-core/chat/thinking";
+import "@temporality/ui-core/chat/thinking.css";
 import { countWorkRuns, EventFeed, QuestionBlock } from "./TimelineBlocks";
 import { DialogContextPanel, type PendingQuestionRef } from "./DialogContextPanel";
 import { buildPlanView } from "./planView";
@@ -520,6 +522,15 @@ export function DialogWorkspace({
   }, [tasks, streams]);
   const currentStream = threadId !== undefined ? streams[threadId] : undefined;
   const currentBusy = currentStream !== undefined && isBusy(currentStream);
+  // Секунды размышления: тик раз в секунду, пока ход генерируется —
+  // заголовок ThinkingBlock дышит, интвалы без изменений не ререндерят ленту.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!currentBusy) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [currentBusy]);
   const currentActive = currentBusy || (thread !== undefined && isServerActive(thread));
   // Раны потока (C-04): связь по correlation_id сообщений и совпадению id;
   // живые раны — адресаты инструкций, прерванные — кандидаты «Продолжить».
@@ -1398,11 +1409,21 @@ export function DialogWorkspace({
                       <div className="message__typing">
                         <span className="cursor" /> {t(TURN_LABEL[phase])}
                       </div>
-                      {liveReasoning !== "" && currentStream.shown === "" && (
-                        <div className="stream-thinking">
-                          <span className="stream-thinking__label">💭 {t("agents.thinking")}</span>
-                          <p>{liveReasoning}</p>
-                        </div>
+                      {currentStream.shown === "" && (liveReasoning !== "" || currentStream.label !== undefined) && (
+                        <ThinkingBlock
+                          live
+                          label={currentStream.label}
+                          reasoning={liveReasoning}
+                          seconds={
+                            currentStream.reasoningAt !== undefined
+                              ? Math.max(0, Math.floor((nowMs - currentStream.reasoningAt) / 1000))
+                              : undefined
+                          }
+                          labels={{
+                            title: t("agents.thinking"),
+                            seconds: (s) => t("agents.thinking_seconds", { seconds: s }),
+                          }}
+                        />
                       )}
                       {liveTool !== "" && (
                         <div className="stream-tool">

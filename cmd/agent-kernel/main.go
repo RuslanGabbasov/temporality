@@ -4351,7 +4351,7 @@ func main() {
 			writeEvent(TokenDoneEvent)
 			return
 		}
-		if snapshot.Text != "" || snapshot.Reasoning != "" || snapshot.Args != "" {
+		if snapshot.Text != "" || snapshot.Reasoning != "" || snapshot.Label != "" || snapshot.Args != "" {
 			writeEvent(snapshot)
 		}
 		ctx := r.Context()
@@ -9026,6 +9026,13 @@ func main() {
 		Model:        qualityModelClient,
 		Log:          log,
 		Locale:       "ru",
+	})
+	// Thinking digest (§5.1 механизм C): эфемерная суть размышлений хода одной
+	// фразой на языке пользователя — уходит в token_stream, в журнал не пишется.
+	StartThinkingDigestWorker(ctx, ThinkingDigestDeps{
+		Tokens: activities.Tokens,
+		Model:  qualityModelClient,
+		Log:    log,
 	})
 	// Agent tool surface for the same personal todos: the run's human starter
 	// is the only scope (kernel-internal identity + explicit actor on every

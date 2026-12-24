@@ -306,6 +306,7 @@ export const en = {
   "agents.tabsAria": "Agent Workspace sections",
   "agents.taskLabel": "task: {id}",
   "agents.thinking": "Thinking",
+  "agents.thinking_seconds": "{seconds}s",
  "agents.taskSideNote": "Long-running work lives in the task (stage, progress, blockers), not in the dialog.",
  "agents.technicalHint": "Internal events are hidden by default",
   "agents.technicalToggle": "Technical events",

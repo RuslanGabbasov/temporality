@@ -771,7 +771,7 @@ func RegisterConversationRoutes(mux *http.ServeMux, gate *controlplane.Gate, sto
 			flusher.Flush()
 			return event.Type == "done"
 		}
-		if snapshot.Text != "" || snapshot.Reasoning != "" || snapshot.Args != "" {
+		if snapshot.Text != "" || snapshot.Reasoning != "" || snapshot.Args != "" || snapshot.Label != "" {
 			writeEvent(snapshot)
 		}
 		if snapshot.Type == "done" {

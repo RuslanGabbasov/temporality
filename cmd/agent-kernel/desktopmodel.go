@@ -558,17 +558,21 @@ type desktopProtocolError struct {
 // desktopTokenStream — живой поток текста модели (сообщение token_stream).
 // text/reasoning/tool/args — НАКОПЛЕННЫЙ текст текущего хода (семантика
 // TokenBus: смена хода сбрасывает сегмент), UI заменяет текст при получении;
-// kind — тип события шины (snapshot | delta | done). Поток эфемерный:
-// дельты могут теряться, durable-журнал и ответ хода — источник истины.
+// kind — тип события шины (snapshot | delta | label | done). thinking_label —
+// эфемерная суть размышлений хода (thinking digest, одной фразой на языке
+// пользователя), обновляется воркером по мере роста рассуждения. Поток
+// эфемерный: дельты могут теряться, durable-журнал и ответ хода — источник
+// истины.
 type desktopTokenStream struct {
-	RunID     string `json:"run_id"`
-	TaskID    string `json:"task_id"`
-	Turn      int    `json:"turn"`
-	Kind      string `json:"kind"`
-	Text      string `json:"text"`
-	Reasoning string `json:"reasoning"`
-	Tool      string `json:"tool"`
-	Args      string `json:"args"`
+	RunID         string `json:"run_id"`
+	TaskID        string `json:"task_id"`
+	Turn          int    `json:"turn"`
+	Kind          string `json:"kind"`
+	Text          string `json:"text"`
+	Reasoning     string `json:"reasoning"`
+	ThinkingLabel string `json:"thinking_label,omitempty"`
+	Tool          string `json:"tool"`
+	Args          string `json:"args"`
 }
 
 type desktopExecutionStreamChunk struct {

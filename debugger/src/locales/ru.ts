@@ -948,6 +948,7 @@ export const ru: Record<string, string> = {
     'chat.task_totals.agents_n_few': '{{count}} агента',
     'chat.task_totals.agents_n_other': '{{count}} агентов',
     'chat.thinking': 'Размышление',
+    'chat.thinking_seconds': '{{seconds}} с',
     'chat.external_execution': 'Внешнее исполнение: выкл',
     'chat.external_execution_on': 'Внешнее исполнение: вкл',
     'chat.external_execution_hint': 'Явная задача на выполнение на внешнем стенде: агенту доступны тулы стенда и моста рабочей станции. По умолчанию выключено — агент остаётся в родной песочнице.',
