@@ -133,6 +133,29 @@ func (l *conversationTaskLauncher) runResolver() func(context.Context, string, s
 	return l.resolveRun
 }
 
+// conversationRunAgentPref picks the launch executor's agent: the explicitly
+// addressed parent task's own agent first (a continuation belongs to the
+// parent task's agent), then the conversation's bound voice — a talk that
+// answers as the reviewer starts its background work as the reviewer too,
+// not as the installation's default lead. Empty when no preference applies:
+// resolveRunAgent then falls back to the project default. The conversation
+// inheritance is soft — a deleted or disabled conversation agent yields ""
+// instead of blocking the launch (the project's own executor gate still
+// applies, with its loud disabled-agent failure).
+func conversationRunAgentPref(ctx context.Context, ws runAgentLookup, conversation workspace.Conversation, parentAgentID string) string {
+	if parentAgentID != "" {
+		return parentAgentID
+	}
+	if conversation.AgentID == "" || ws == nil {
+		return ""
+	}
+	agent, err := ws.GetAgent(ctx, conversation.AgentID)
+	if err != nil || !agent.Enabled {
+		return ""
+	}
+	return conversation.AgentID
+}
+
 // StartBackgroundTask runs the launch sequence of §6.2: validate the
 // initiating message → resolve the project → check policy and quota →
 // reserve Task + Run + ConversationTask ('starting') → ExecuteWorkflow with a
@@ -208,7 +231,7 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 			parentAgentID = parent.AgentID
 		}
 	}
-	agentID, cfg, err := resolveRunAgent(ctx, l.ws, project.ID, parentAgentID)
+	agentID, cfg, err := resolveRunAgent(ctx, l.ws, project.ID, conversationRunAgentPref(ctx, l.ws, conversation, parentAgentID))
 	if errors.Is(err, workspace.ErrNotFound) {
 		return StartBackgroundTaskResult{}, errors.New("no available executor in this project")
 	}

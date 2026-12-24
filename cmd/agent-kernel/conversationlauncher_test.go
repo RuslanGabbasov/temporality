@@ -70,6 +70,38 @@ func TestConversationLaunchIDsAreDeterministic(t *testing.T) {
 	require.NotEqual(t, task1, task4, "a different conversation is a different launch key")
 }
 
+// TestConversationRunAgentPref pins the launch-executor preference chain
+// (incident: a recovered Matrix ask thread answered as the reviewer while its
+// start_background_task run started with the installation's default lead).
+// Priority: explicitly addressed parent task → the conversation's bound agent
+// → the project default (empty preference).
+func TestConversationRunAgentPref(t *testing.T) {
+	store := &fakeRunAgentLookup{
+		agents: map[string]workspace.Agent{
+			"reviewer": {ID: "reviewer", Name: "Reviewer", Enabled: true},
+			"retired":  {ID: "retired", Name: "Retired", Enabled: false},
+		},
+	}
+	ctx := context.Background()
+
+	// A talk bound to an agent launches its background work with THAT agent.
+	pref := conversationRunAgentPref(ctx, store, workspace.Conversation{ID: "c1", OwnerID: "u1", AgentID: "reviewer"}, "")
+	require.Equal(t, "reviewer", pref)
+
+	// An explicitly addressed parent task keeps priority: a continuation
+	// belongs to the parent task's own agent, even in a reviewer-bound talk.
+	pref = conversationRunAgentPref(ctx, store, workspace.Conversation{ID: "c1", OwnerID: "u1", AgentID: "reviewer"}, "lead")
+	require.Equal(t, "lead", pref)
+
+	// A disabled or deleted conversation agent falls back silently — the
+	// launch must not die over a stale talk binding.
+	require.Empty(t, conversationRunAgentPref(ctx, store, workspace.Conversation{ID: "c1", OwnerID: "u1", AgentID: "retired"}, ""))
+	require.Empty(t, conversationRunAgentPref(ctx, store, workspace.Conversation{ID: "c1", OwnerID: "u1", AgentID: "gone"}, ""))
+
+	// No binding, no preference — the project default applies as before.
+	require.Empty(t, conversationRunAgentPref(ctx, store, workspace.Conversation{ID: "c1", OwnerID: "u1"}, ""))
+}
+
 func TestBuildBackgroundTaskPrompt(t *testing.T) {
 	prompt := buildBackgroundTaskPrompt(StartBackgroundTaskRequest{
 		Title:              "Исследовать модуль",
