@@ -23,6 +23,7 @@ import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
 import { onDialogJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
+import { onArtifactJump } from "../features/artifacts/navigation";
 import { WaitingForMeScreen } from "../features/hitl";
 
 import { CockpitScreen } from "../features/cockpit";
@@ -31,6 +32,7 @@ import { onLiveView } from "../features/controlRoom/navigation";
 import { ExecutionEnvsScreen } from "../features/execution";
 import { onTargetMonitor } from "../features/execution/navigation";
 import { SettingsScreen } from "../features/settings";
+import { onTaskJump } from "../features/workspaces/navigation";
 
 interface ShellCounts {
   pendingDecisions: number;
@@ -170,6 +172,10 @@ export function AppShell() {
   // Переход из Waiting for Me к карточке вопроса в диалоге (§10):
   // оболочка открывает раздел, экран агентов выбирает диалог и прокручивает.
   useEffect(() => onDialogJump(() => setRoute("agents")), []);
+  // Переход «к артефакту» (§6.5): раздел «Артефакты», экран выбирает артефакт.
+  useEffect(() => onArtifactJump(() => setRoute("artifacts")), []);
+  // Переход «к задаче» (§6.5): раздел «Рабочие пространства» (канбан).
+  useEffect(() => onTaskJump(() => setRoute("workspaces")), []);
 
   // Навигация ECP (§8–§10): Live View живёт в Control Room, Target Monitor —
   // в «Средах исполнения»; оболочка переключает раздел по запросу экранов.

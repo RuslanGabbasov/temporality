@@ -6,6 +6,7 @@ import type { Task } from "../../api/types";
 import { Badge, Card, EmptyState, formatDayLabel, formatDue } from "../../design";
 import { kanbanColumns, timelineBuckets } from "./selectors";
 import { useLocale } from "../../i18n";
+import { useEffect, useRef } from "react";
 
 const PRIORITY_TONES: Record<Task["priority"], "neutral" | "info" | "warning" | "danger"> = {
   low: "neutral",
@@ -16,23 +17,43 @@ const PRIORITY_TONES: Record<Task["priority"], "neutral" | "info" | "warning" | 
 
 export interface KanbanViewProps {
   tasks: Task[];
+  /** Задача, к которой перешли извне (§6.5): подсветка и прокрутка к ней. */
+  focusTaskId?: string;
 }
 
-export function KanbanView({ tasks }: KanbanViewProps) {
+export function KanbanView({ tasks, focusTaskId }: KanbanViewProps) {
   const { t } = useLocale();
   const columns = kanbanColumns(tasks);
+  const boardRef = useRef<HTMLDivElement | null>(null);
+
+  // Прокрутка к карточке, на которую указывает переход (jsdom не умеет
+  // scrollIntoView — проверяем наличие метода).
+  useEffect(() => {
+    if (!focusTaskId) return;
+    const card = boardRef.current?.querySelector("[data-focused='true']");
+    if (card && typeof card.scrollIntoView === "function") {
+      card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [focusTaskId, tasks]);
+
   if (columns.length === 0) {
     return <EmptyState title={t("workspaces.noTasks")} description={t("workspaces.kanbanEmptyDesc")} />;
   }
   return (
-    <div className="kanban">
+    <div ref={boardRef} className="kanban">
       {columns.map((column) => (
         <section key={column.key} className="kanban__column">
           <header>
             {column.title} <span className="muted">({column.tasks.length})</span>
           </header>
           {column.tasks.map((task) => (
-            <Card key={task.id} className="kanban__card" title={task.title}>
+            <Card
+              key={task.id}
+              className="kanban__card"
+              title={task.title}
+              selected={task.id === focusTaskId}
+              data-focused={task.id === focusTaskId ? "true" : undefined}
+            >
               <div className="chip-row">
                 <Badge tone={PRIORITY_TONES[task.priority]}>{t(`priority.${task.priority}`)}</Badge>
                 {task.due_at && <Badge tone="neutral">{formatDue(task.due_at)}</Badge>}

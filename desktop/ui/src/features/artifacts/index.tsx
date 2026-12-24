@@ -11,6 +11,7 @@ import { Spinner, EmptyState } from "../../design";
 import { useLocale } from "../../i18n";
 import { ArtifactsPanel } from "../agents/ArtifactsPanel";
 import { applyReview, deleteArtifact, loadArtifacts, reviewArtifact, updateArtifact } from "../agents/api";
+import { consumeArtifactJump, onArtifactJump } from "./navigation";
 import "../agents/agents.css";
 
 export function ArtifactsScreen() {
@@ -69,6 +70,21 @@ export function ArtifactsScreen() {
       setSelectedId((prev) => (prev === id ? undefined : prev));
     }
     return ok;
+  }, []);
+
+  // Переход «к артефакту» из Waiting for Me (§6.5): выбираем артефакт в
+  // списке. Пока раздел не открыт, событие откладывается — забираем
+  // отложенное при монтировании, иначе выбор терялся (панель показывала
+  // первый попавшийся артефакт).
+  useEffect(() => onArtifactJump((next) => {
+    consumeArtifactJump(); // доставлено живьём — не оставляем отложенную копию
+    setSelectedId(next.artifactId);
+  }), []);
+
+  useEffect(() => {
+    const pending = consumeArtifactJump();
+    if (!pending) return;
+    setSelectedId(pending.artifactId);
   }, []);
 
   // artifacts-screen — список артефактов тянется во всю высоту окна (как в

@@ -22,8 +22,22 @@ type RunJumpListener = (jump: RunJump) => void;
 const listeners = new Set<JumpListener>();
 const runListeners = new Set<RunJumpListener>();
 
+// Переход обычно происходит до монтирования целевого экрана (оболочка
+// переключает раздел асинхронно), поэтому событие помимо живых слушателей
+// откладывается: экран забирает его через consume* при монтировании.
+let pendingDialogJump: DialogJump | undefined;
+let pendingRunJump: RunJump | undefined;
+
 export function requestDialogJump(jump: DialogJump): void {
+  pendingDialogJump = jump;
   for (const listener of [...listeners]) listener(jump);
+}
+
+/** Забрать отложенный переход к диалогу (undefined — отложенного нет). */
+export function consumeDialogJump(): DialogJump | undefined {
+  const jump = pendingDialogJump;
+  pendingDialogJump = undefined;
+  return jump;
 }
 
 export function onDialogJump(listener: JumpListener): () => void {
@@ -34,7 +48,15 @@ export function onDialogJump(listener: JumpListener): () => void {
 }
 
 export function requestRunJump(jump: RunJump): void {
+  pendingRunJump = jump;
   for (const listener of [...runListeners]) listener(jump);
+}
+
+/** Забрать отложенный переход к Run (undefined — отложенного нет). */
+export function consumeRunJump(): RunJump | undefined {
+  const jump = pendingRunJump;
+  pendingRunJump = undefined;
+  return jump;
 }
 
 export function onRunJump(listener: RunJumpListener): () => void {

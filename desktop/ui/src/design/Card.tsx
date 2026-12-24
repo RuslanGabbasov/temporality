@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
 import { cx } from "./cx";
 
-export interface CardProps {
+// title исключён: глобальный атрибут tooltip — string, а у Card это заголовок-ReactNode.
+export interface CardProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
   title?: ReactNode;
   /** Элементы в правой части заголовка (кнопки действий). */
   actions?: ReactNode;
@@ -25,6 +26,7 @@ export function Card({
   padded = true,
   onClick,
   selected,
+  ...rest
 }: CardProps) {
   const interactive = typeof onClick === "function";
   return (
@@ -37,6 +39,7 @@ export function Card({
         className,
       )}
       onClick={onClick}
+      {...rest}
     >
       {(title !== undefined || actions !== undefined) && (
         <div className="card-header">

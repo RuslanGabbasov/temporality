@@ -951,6 +951,8 @@ export const ru = {
   "hitl.defer.next_morning": "Завтра утром (09:00)",
   "hitl.deferAction": "Отложить…",
   "hitl.openDialog": "Открыть диалог",
+  "hitl.openArtifact": "Открыть артефакт",
+  "hitl.openTask": "Открыть задачу",
   "hitl.deferActionConfirm": "Отложить",
   "hitl.deferModalTitle": "Отложить решение",
  "hitl.deferNote": "Срок ожидания учитывается системой; его истечение НЕ разрешает запрос автоматически.",

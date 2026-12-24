@@ -951,6 +951,8 @@ export const en = {
   "hitl.defer.next_morning": "Tomorrow morning (09:00)",
   "hitl.deferAction": "Defer…",
   "hitl.openDialog": "Open dialog",
+  "hitl.openArtifact": "Open artifact",
+  "hitl.openTask": "Open task",
   "hitl.deferActionConfirm": "Defer",
   "hitl.deferModalTitle": "Defer the decision",
  "hitl.deferNote": "The waiting deadline is tracked by the system; its expiry does NOT approve the request automatically.",

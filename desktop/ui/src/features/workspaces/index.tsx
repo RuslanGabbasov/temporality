@@ -33,6 +33,7 @@ import {
   loadActivityPage,
 } from "./api";
 import { KanbanView, TimelineView } from "./BoardViews";
+import { consumeTaskJump, onTaskJump } from "./navigation";
 import {
   ActivityFeed,
   DependenciesView,
@@ -70,6 +71,9 @@ export function WorkspacesScreen() {
   const [activityLoading, setActivityLoading] = useState(false);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [selectedId, setSelectedId] = useState<string | undefined>();
+  // Задача, на которую указывает переход «к задаче» (Waiting for Me, §6.5):
+  // подсветка карточки на канбане.
+  const [focusTaskId, setFocusTaskId] = useState<string | undefined>();
   const [me, setMe] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
@@ -122,6 +126,22 @@ export function WorkspacesScreen() {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  // Переход «к задаче» из Waiting for Me: открываем канбан и подсвечиваем
+  // карточку. Пока раздел не открыт, событие откладывается — забираем
+  // отложенное при монтировании.
+  useEffect(() => onTaskJump((next) => {
+    consumeTaskJump(); // доставлено живьём — не оставляем отложенную копию
+    setView("kanban");
+    setFocusTaskId(next.taskId);
+  }), []);
+
+  useEffect(() => {
+    const pending = consumeTaskJump();
+    if (!pending) return;
+    setView("kanban");
+    setFocusTaskId(pending.taskId);
+  }, []);
 
   // Активность подгружается при выборе workspace и на мутации ленты.
   useEffect(() => {
@@ -312,7 +332,7 @@ export function WorkspacesScreen() {
             <TeamOverview bundles={bundles} tasks={tasks} goals={goals} agentTasks={agentTasks} />
           </TabPanel>
           <TabPanel id="kanban" active={view}>
-            <KanbanView tasks={tasks} />
+            <KanbanView tasks={tasks} focusTaskId={focusTaskId} />
           </TabPanel>
           <TabPanel id="timeline" active={view}>
             <TimelineView tasks={tasks} />

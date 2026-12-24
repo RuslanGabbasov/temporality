@@ -30,7 +30,7 @@ import {
   reviewArtifact,
   updateArtifact,
 } from "./api";
-import { onDialogJump, onRunJump, type DialogJump } from "./navigation";
+import { consumeDialogJump, consumeRunJump, onDialogJump, onRunJump, type DialogJump } from "./navigation";
 import { useReloadOnEvents, useReloadOnStateSnapshot } from "../../app/useAsync";
 import "./agents.css";
 
@@ -152,19 +152,38 @@ export function AgentsScreen() {
   }, [workspaceArtifactId, artifacts]);
 
   // Переход из Waiting for Me и доски активности (§10): открываем раздел,
-  // вкладку диалога и прокручиваем к нужной карточке.
+  // вкладку диалога и прокручиваем к нужной карточке. Пока экран не
+  // смонтирован, событие откладывается — забираем отложенное при монтировании
+  // (иначе выбор диалога и скролл терялись: раздел переключался «в никуда»).
   useEffect(() => onDialogJump((next) => {
+    consumeDialogJump(); // доставлено живьём — не оставляем отложенную копию
     setTab("dialog");
     selectDialog(next.taskId);
     setJump(next);
   }), [selectDialog]);
 
+  useEffect(() => {
+    const pending = consumeDialogJump();
+    if (!pending) return;
+    setTab("dialog");
+    selectDialog(pending.taskId);
+    setJump(pending);
+  }, [selectDialog]);
+
   // Переход из уведомления к фоновому Run (N-06): вкладка «Раны», карточка
   // Run открывается с контекстом.
   useEffect(() => onRunJump((next) => {
+    consumeRunJump();
     setTab("runs");
     setRunJumpId(next.runId);
   }), []);
+
+  useEffect(() => {
+    const pending = consumeRunJump();
+    if (!pending) return;
+    setTab("runs");
+    setRunJumpId(pending.runId);
+  }, []);
 
   // Новый диалог: черновой поток до первого сообщения; после отправки сервер
   // создаёт разговор с тем же ключом, поток остаётся на месте без скачков.

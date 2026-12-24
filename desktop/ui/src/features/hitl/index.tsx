@@ -6,13 +6,11 @@
 
 import { useState } from "react";
 
-import type { HITLDecisionKind } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Spinner, Toggle, cx, formatDue } from "../../design";
-import { openNotificationTarget, parseNotificationRunTarget, parseNotificationTarget } from "../../app/notificationTarget";
 import { useReloadOnEvents, useReloadOnReconnect } from "../../app/useAsync";
 import { groupWaiting, countNeedsAction, type WaitingItem } from "./aggregate";
 import { HitlRequestCard } from "./HitlRequestCard";
-import type { DecisionDraft } from "./logic";
+import { QuickActions } from "./QuickActions";
 import { usePendingDecisionsCount, useWaitingState, waitingStore, type DecisionNoticeKind } from "./store";
 import { useLocale } from "../../i18n";
 import type { MessageKey } from "../../i18n";
@@ -34,59 +32,6 @@ const KIND_BADGES: Record<WaitingItem["kind"], { label: MessageKey; tone: "accen
   obligation: { label: "hitl.itemKind.obligation", tone: "warning" },
   notice: { label: "hitl.itemKind.notice", tone: "neutral" },
 };
-
-function QuickActions({
-  item,
-  onDecide,
-}: {
-  item: WaitingItem;
-  onDecide: (kind: HITLDecisionKind, draft: DecisionDraft) => void;
-}) {
-  const { t } = useLocale();
-  if (item.kind === "artifact_review") {
-    return (
-      <span className="chip-row">
-        <Button size="sm" variant="primary" onClick={() => onDecide("approve", {})}>
-          {t("hitl.approve")}
-        </Button>
-        <Button size="sm" variant="danger" onClick={() => onDecide("reject", {})}>
-          {t("hitl.reject")}
-        </Button>
-        <Button size="sm" variant="secondary" onClick={() => onDecide("request_changes", {})}>
-          {t("hitl.requestChanges")}
-        </Button>
-      </span>
-    );
-  }
-  if (item.kind === "obligation") {
-    return (
-      <Button size="sm" variant="secondary" onClick={() => onDecide("approve", {})}>
-        {t("hitl.markDone")}
-      </Button>
-    );
-  }
-  if (item.kind === "notice") {
-    // Навигабельное уведомление (§13, N-06): переход к контексту в диалоге
-    // или к карточке Run; решение (если оно нужно) принимается в чате.
-    const navigable =
-      item.action_route !== undefined &&
-      (parseNotificationTarget(item.action_route) !== null ||
-        parseNotificationRunTarget(item.action_route) !== null);
-    return (
-      <span className="chip-row">
-        {navigable && (
-          <Button size="sm" variant="secondary" onClick={() => openNotificationTarget(item.action_route!)}>
-            {t("hitl.openDialog")}
-          </Button>
-        )}
-        <Button size="sm" variant="ghost" onClick={() => onDecide("approve", {})}>
-          {t("hitl.markRead")}
-        </Button>
-      </span>
-    );
-  }
-  return null;
-}
 
 export function WaitingForMeScreen() {
   const { t } = useLocale();
@@ -176,12 +121,10 @@ export function WaitingForMeScreen() {
                       </span>
                     }
                     actions={
-                      !item.resolved ? (
-                        <QuickActions
-                          item={item}
-                          onDecide={(kind, draft) => void waitingStore.decide(item, kind, draft, "user")}
-                        />
-                      ) : undefined
+                      <QuickActions
+                        item={item}
+                        onDecide={(kind, draft) => void waitingStore.decide(item, kind, draft, "user")}
+                      />
                     }
                   >
                     {item.detail && <p className="muted">{item.detail}</p>}
