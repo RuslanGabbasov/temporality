@@ -926,15 +926,17 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     }
   }
 
-  // Тикер секунд для баббла direct-хода («Модель формулирует ответ · N с»):
-  // интервал живёт только пока в активном чате есть такая заглушка.
+  // Тикер секунд («Модель формулирует ответ · N с» и ThinkingBlock ранов и
+  // прямых ходов): интервал живёт, пока в активном чате есть живой
+  // прямой ход или ход с тикающим рассуждением.
   const [directNowTick, setDirectNowTick] = useState(() => Date.now())
   const hasLiveDirectTurn = !!activeConv?.messages.some((m) => m.role === 'assistant' && m.status === 'running' && !m.runId)
+  const hasTickingThinking = !!activeConv?.messages.some((m) => m.role === 'assistant' && m.status === 'running' && m.content === '' && m.reasoningAt !== undefined)
   useEffect(() => {
-    if (!hasLiveDirectTurn) return
+    if (!hasLiveDirectTurn && !hasTickingThinking) return
     const timer = window.setInterval(() => setDirectNowTick(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [hasLiveDirectTurn])
+  }, [hasLiveDirectTurn, hasTickingThinking])
 
   // Ран, запущенный лидом посреди direct-хода (start_background_task), обязан
   // появиться сразу: пузырь рана и чипы задач монтируются из convTasks, а тот
@@ -1794,6 +1796,9 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     let liveText = ''
     let liveReasoning = ''
     let liveTool = ''
+    // Когда началось рассуждение текущего сегмента — для счётчика секунд
+    // ThinkingBlock (сбрасывается со сменой хода, как сам сегмент).
+    let liveReasoningAt: number | undefined
     // Fragment of the last finished turn. It stays on screen while the next
     // turn runs its tools — the bubble never blanks mid-run, so intermediate
     // results remain readable until the next substantive text (or the final
@@ -1827,7 +1832,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
       const reasoning = liveWins
         ? (liveReasoning || settledReasoning)
         : (liveReasoning.length >= settledReasoning.length ? liveReasoning : settledReasoning)
-      return { content, reasoning, liveTool: liveTool || undefined }
+      return { content, reasoning, liveTool: liveTool || undefined, reasoningAt: liveReasoningAt }
     }
     const flushLive = () => {
       liveFlushTimer = undefined
@@ -1887,12 +1892,16 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
         liveText = ''
         liveReasoning = ''
         liveTool = ''
+        liveReasoningAt = undefined
       }
       // Thinking measurement for the compact trace: the gap between the first
       // reasoning delta and the first text delta of the turn. Live-only — a
       // tail replay shows the line without the 💭 part.
       if (data.reasoning && !turnStats[turn]?.reasoningAt) {
         turnStats[turn] = { ...turnStats[turn], reasoningAt: Date.now() }
+      }
+      if (data.reasoning && liveReasoningAt === undefined) {
+        liveReasoningAt = Date.now()
       }
       if (data.text && !turnStats[turn]?.textAt) {
         turnStats[turn] = { ...turnStats[turn], textAt: Date.now() }
@@ -1914,6 +1923,17 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
     })
     tes.addEventListener('delta', (e) => {
       try { applyLive(JSON.parse((e as MessageEvent).data)) } catch { /* ignore */ }
+    })
+    // label — thinking digest (суть размышлений одной фразой, механизм C):
+    // живой заголовок ThinkingBlock рана; пустой не затирает предыдущий,
+    // дайджест нового хода сменяет старый (последний выигрывает).
+    tes.addEventListener('label', (e) => {
+      try {
+        const tokenEvent = JSON.parse((e as MessageEvent).data)
+        const label = typeof tokenEvent.label === 'string' ? tokenEvent.label : ''
+        if (label === '') return
+        updateMsg(convId, runId, { thinkingLabel: label })
+      } catch { /* ignore */ }
     })
     tes.addEventListener('done', closeTokenStream)
     tes.onerror = closeTokenStream
@@ -3130,11 +3150,11 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                         секундами, раскрытие — полный reasoning хода. */}
                     {(msg.reasoning ?? '') !== '' || (msg.thinkingLabel ?? '') !== '' ? (
                       <ThinkingBlock
-                        live={msg.role === 'assistant' && msg.status === 'running' && !msg.runId}
+                        live={msg.role === 'assistant' && msg.status === 'running'}
                         label={msg.thinkingLabel}
                         reasoning={msg.reasoning}
                         seconds={
-                          msg.role === 'assistant' && msg.status === 'running' && !msg.runId && msg.content === '' && msg.reasoningAt !== undefined
+                          msg.role === 'assistant' && msg.status === 'running' && msg.content === '' && msg.reasoningAt !== undefined
                             ? Math.max(0, Math.floor((directNowTick - msg.reasoningAt) / 1000))
                             : undefined
                         }
