@@ -631,7 +631,11 @@ func main() {
 		if image := swappable.Image(); image != "" {
 			log.Info("sandbox runner ready", "root", root, "image", image)
 		} else {
-			log.Warn("sandbox runner not configured: run_command stays inert until onboarding builds an image (KERNEL_SANDBOX_IMAGE)", "root", root)
+			// A root without an image is a fully functional runner now: file
+			// tools, workspaces and scratch work, and run_command executes for
+			// every agent whose assigned sandbox profile is built — the default
+			// image is only needed by runs without a profile.
+			log.Warn("sandbox root ready, no installation-default image: run_command serves agents with a built sandbox profile; runs without a profile need the onboarding build (KERNEL_SANDBOX_IMAGE)", "root", root)
 		}
 	}
 	// Ephemeral live-token streaming: the activity worker and the HTTP server
@@ -2521,6 +2525,11 @@ func main() {
 		} else {
 			defaultModelEntry["fix"] = "Set TEMPORALITY_MODEL_BASE_URL and TEMPORALITY_MODEL_ID in .env, or pick a judge model in Agents → Quality settings"
 		}
+		// Every check carries a machine-readable action so the readiness banner
+		// can offer a repair button instead of sending the operator to hunt
+		// through settings (docs/onboarding-readiness). The field is optional —
+		// a client without the button keeps showing the fix text.
+		defaultModelEntry["action"] = map[string]any{"type": "navigate", "path": "/supervisor-model"}
 		matrixOK := false
 		anyChannelConfigured := false
 		for _, channelType := range []string{"matrix", "telegram", "slack"} {
@@ -2536,11 +2545,27 @@ func main() {
 			}
 		}
 		embedStatus := activities.EmbeddingsStatus()
-		// Sandbox readiness mirrors the onboarding wizard's setup/status probe.
-		sandboxOK := false
+		// Sandbox readiness answers the question the operator actually asks:
+		// "can my agents run commands?" — and the answer is not the ephemeral
+		// onboarding default. An agent starts in ITS OWN assigned sandbox, so
+		// run_command is available when EITHER the installation-default image
+		// exists OR at least one enabled sandbox profile is built (its agents
+		// can execute; a skipped onboarding build must not paint the whole
+		// installation red — the trap this check used to fall into). The
+		// verdict itself is a pure function — unit-tested in readiness_test.go.
+		defaultImageOK := false
 		if swappable := activities.SandboxSwappable(); swappable != nil && swappable.Image() != "" {
-			sandboxOK = sandbox.ImageAvailable(r.Context(), env("KERNEL_DOCKER_BINARY", "docker"), swappable.Image())
+			defaultImageOK = sandbox.ImageAvailable(r.Context(), env("KERNEL_DOCKER_BINARY", "docker"), swappable.Image())
 		}
+		builtProfiles := 0
+		if profiles, pErr := ws.ListSandboxProfiles(r.Context()); pErr == nil {
+			for _, profile := range profiles {
+				if profile.Enabled && profile.Image != "" {
+					builtProfiles++
+				}
+			}
+		}
+		sandboxOK, sandboxFix, sandboxDetail := sandboxReadinessVerdict(defaultImageOK, builtProfiles)
 		// Channels: optional by nature. Always 'configured'; the detail line
 		// appears only when nothing is set, phrased as availability, not error.
 		channelsConfigured := matrixOK || anyChannelConfigured
@@ -2556,13 +2581,18 @@ func main() {
 		checks := []map[string]any{
 			defaultModelEntry,
 			{"key": "judge_model", "configured": judgeOK, "used_by": []string{"skill_propose (fallback)", "knowledge contradiction triage (B1)", "knowledge hygiene (B4)", "area normalization"},
-				"fix": "Agents → Quality settings → pick a judge model"},
+				"fix":    "Agents → Quality settings → pick a judge model",
+				"action": map[string]any{"type": "navigate", "path": "/supervisor-model"}},
 			{"key": "embeddings", "configured": embedStatus.Ready, "used_by": []string{"semantic hints", "knowledge conflict prediction (C5)", "semantic knowledge search"},
-				"fix": "A failed load retries automatically with a growing backoff; check detail for the real cause; verify KERNEL_EMBEDDINGS_MODEL, network access to huggingface.co and writability of the cache dir (REMBED_CACHE, default /var/cache/rembed in the container, the OS user cache elsewhere)", "detail": embedStatus.Error},
+				"fix": "Press «Retry load» in this banner — a failed load also retries automatically with a growing backoff; check detail for the real cause; verify KERNEL_EMBEDDINGS_MODEL, network access to huggingface.co and writability of the cache dir (REMBED_CACHE, default /var/cache/rembed in the container, the OS user cache elsewhere)", "detail": embedStatus.Error,
+				"action": map[string]any{"type": "retry_embeddings"}},
 			{"key": "sandbox_image", "configured": sandboxOK, "used_by": []string{"run_command", "write_file", "read_file", "web_fetch (page rendering)"},
-				"fix": "Run the sandbox build in onboarding, or set KERNEL_SANDBOX_IMAGE"},
+				"fix":    sandboxFix,
+				"detail": sandboxDetail,
+				"action": map[string]any{"type": "build_sandbox"}},
 			{"key": "journal_auth", "configured": strings.TrimSpace(os.Getenv("TEMPORALITY_API_TOKEN")) != "" || !gate.Enabled(), "used_by": []string{"operations panel", "knowledge extraction", "saga tools"},
-				"fix": "Fresh installs auto-provision the service principal; set TEMPORALITY_API_TOKEN only for a custom journal", "detail": "the kernel re-resolves the token every minute"},
+				"fix": "Fresh installs auto-provision the service principal; set TEMPORALITY_API_TOKEN only for a custom journal", "detail": "the kernel re-resolves the token every minute",
+				"action": map[string]any{"type": "recheck"}},
 			channelsEntry,
 		}
 		writeJSON(w, 200, map[string]any{"checks": checks})
@@ -2632,6 +2662,20 @@ func main() {
 			return
 		}
 		writeJSON(w, 200, sandbox.BuildProgressSnapshot())
+	})
+
+	// Manual embeddings retry (docs/onboarding-readiness): the readiness
+	// banner's «Retry load» button. The automatic backoff keeps running
+	// regardless — this only skips the wait, so an operator who just fixed
+	// the network or the cache dir sees the result immediately. Harmless and
+	// idempotent: a ready model or an in-flight attempt answers 202 with the
+	// current status and starts nothing new.
+	mux.HandleFunc("POST /v1/setup/embeddings/retry", func(w http.ResponseWriter, r *http.Request) {
+		if !gate.Allow(w, r, controlplane.RoleOperator) {
+			return
+		}
+		activities.StartEmbeddingPreload()
+		writeJSON(w, 202, map[string]any{"started": true, "status": activities.EmbeddingsStatus()})
 	})
 
 	// Workspace CRUD endpoints
@@ -10808,6 +10852,31 @@ func sandboxProfileName(input *agent.RunInput) string {
 		return ""
 	}
 	return input.Sandbox.Profile
+}
+
+// sandboxReadinessVerdict decides the readiness check sandbox_image from the
+// two REAL capability sources (docs/onboarding-readiness): the installation-
+// default image (the onboarding build / KERNEL_SANDBOX_IMAGE) and the built,
+// enabled sandbox profiles (each serves the agents assigned to it). Pure
+// function — the trap it closes used to leave the check red forever on an
+// installation where the onboarding build was skipped but profiles were built
+// one after another on the Sandbox page: their agents ran commands fine while
+// the banner insisted there was no sandbox and tools were unavailable.
+func sandboxReadinessVerdict(defaultImageOK bool, builtProfiles int) (ok bool, fix, detail string) {
+	const defaultFix = "Press «Build image» in this banner (same build as onboarding), or set KERNEL_SANDBOX_IMAGE"
+	switch {
+	case defaultImageOK:
+		return true, defaultFix, ""
+	case builtProfiles > 0:
+		// Honest split: profile agents run fine, profile-less runs do not —
+		// the status is green because the installation serves real work, but
+		// the fix and detail name what is still missing.
+		return true,
+			fmt.Sprintf("%d built sandbox profile(s) serve their agents; build the default image for runs without a profile, or assign profiles to every agent", builtProfiles),
+			"default image is not built — agents without an assigned sandbox profile cannot run commands"
+	default:
+		return false, defaultFix, ""
+	}
 }
 
 func dedupeStrings(values []string) []string {

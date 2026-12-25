@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Heading, InlineNotification, Tag, Tile } from '@carbon/react'
 import { observationApi, type HealthStats, type HealthModelStats, type ObservationEvent } from './observationApi'
+import ReadinessBanner from './ReadinessBanner'
 import {
   projectsOverview,
   operations,
@@ -571,20 +572,17 @@ export default function Dashboard({ project, setProject }: Props) {
 
           {/* Tool readiness (docs/onboarding-readiness): unset configuration
               that silently degrades tools, surfaced before anyone wonders why
-              a tool 'does not work'. Only not-configured entries render. */}
+              a tool 'does not work'. Only not-configured entries render — and
+              each carries a repair action where the kernel offers one, so a
+              fresh-install admin fixes it right here (see ReadinessBanner). */}
           {toolReadiness && toolReadiness.some((check) => !check.configured) && (
-            <div style={{ border: '1px solid var(--tm-amber)', borderRadius: '6px', padding: '0.6rem 0.75rem', marginBottom: '1rem', fontSize: '0.78rem' }}>
-              <div style={{ fontWeight: 600, marginBottom: '0.35rem' }}>⚠ {t('dashboard.readiness_title') ?? 'Not everything is configured'}</div>
-              <div style={{ display: 'grid', gap: '0.3rem' }}>
-                {toolReadiness.filter((check) => !check.configured).map((check) => (
-                  <div key={check.key}>
-                    <strong>{check.key}</strong>
-                    <span style={{ color: 'var(--tm-text-3)' }}> — {t('dashboard.readiness_used_by') ?? 'affects'}: {(check.used_by ?? []).join(', ')}</span>
-                    {check.fix && <div style={{ color: 'var(--tm-text-3)', fontSize: '0.72rem' }}>→ {check.fix}</div>}
-                  </div>
-                ))}
-              </div>
-            </div>
+            <ReadinessBanner
+              checks={toolReadiness}
+              onRepaired={async () => {
+                const r = await readiness()
+                setToolReadiness(r?.checks ?? null)
+              }}
+            />
           )}
 
           {/* Supervisor problems live in the dashboard's Supervisor t

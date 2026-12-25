@@ -784,13 +784,21 @@ export function SupervisorPanels({ onPendingChange, setProject }: { onPendingCha
           so the tab says so instead of showing an empty queue as «nothing
           useful found». */}
       {judge && !judge.configured && (
-        <InlineNotification
-          kind="warning"
-          lowContrast
-          title={t('supervisor.judge_off_title') ?? 'Модель-судья не настроена — большинство проверок молчит'}
-          subtitle={t('supervisor.judge_off_subtitle') ?? 'Диагностика упавших ранов, навыки, противоречия знаний и прочие кейсы генерируются судьёй — без него очередь пустует. Аномалии здоровья считаются без модели и потому видны. Настройте судью: Агенты → Настройки качества.'}
-          style={{ marginBottom: '1rem' }}
-        />
+        <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'flex-start', marginBottom: '1rem', flexWrap: 'wrap' }}>
+          <InlineNotification
+            kind="warning"
+            lowContrast
+            title={t('supervisor.judge_off_title') ?? 'Модель-судья не настроена — большинство проверок молчит'}
+            subtitle={t('supervisor.judge_off_subtitle') ?? 'Диагностика упавших ранов, навыки, противоречия знаний и прочие кейсы генерируются судьёй — без него очередь пустует. Аномалии здоровья считаются без модели и потому видны. Настройте судью: Агенты → Настройки качества.'}
+            style={{ marginBottom: 0, flex: '1 1 24rem' }}
+          />
+          {/* The warning names the repair path in prose; the button IS the
+              repair path — same destination the readiness banner's
+              judge_model action opens. */}
+          <Button kind="tertiary" size="sm" style={{ marginTop: '0.55rem' }} onClick={() => navigate('/supervisor-model')}>
+            {t('supervisor.judge_off_action')}
+          </Button>
+        </div>
       )}
 
       {/* Model spend (docs/supervisor-model.md §7): the judge's background

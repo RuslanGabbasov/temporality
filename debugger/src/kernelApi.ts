@@ -1097,6 +1097,13 @@ export function buildSandboxStatus(): Promise<SandboxBuildStatus> {
   return request('/v1/setup/sandbox/build/status')
 }
 
+/** Manual embeddings retry (docs/onboarding-readiness): the readiness banner's
+ *  «Retry load» button. Skips the automatic backoff wait — safe to press when
+ *  the model is already ready or loading (202 with the current status). */
+export function retryEmbeddings(): Promise<{ started: boolean; status: { model: string; ready: boolean; error?: string } }> {
+  return request('/v1/setup/embeddings/retry', { method: 'POST' })
+}
+
 // Password login: exchanges name-or-email + password for the user's bearer
 // token, which then lives in localStorage exactly like a pasted token.
 export function login(login: string, password: string): Promise<LoginResponse> {
@@ -1698,7 +1705,17 @@ export interface ReadinessCheck {
   used_by?: string[]
   fix?: string
   detail?: string
+  /** Machine-readable repair hint (docs/onboarding-readiness): what the UI
+   *  can DO about this check instead of only printing the fix text. Absent
+   *  on older kernels — the banner then renders the fix text alone. */
+  action?: ReadinessAction
 }
+
+export type ReadinessAction =
+  | { type: 'build_sandbox' }
+  | { type: 'retry_embeddings' }
+  | { type: 'navigate'; path: string }
+  | { type: 'recheck' }
 
 export function readiness(): Promise<{ checks: ReadinessCheck[] }> {
   return request('/v1/setup/readiness')
