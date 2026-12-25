@@ -17,7 +17,8 @@ import (
 // mirrors the real containment contract against a temp root.
 type fileToolSandbox struct{ root string }
 
-func (f *fileToolSandbox) SandboxRoot() string { return f.root }
+func (f *fileToolSandbox) SandboxRoot() string  { return f.root }
+func (f *fileToolSandbox) DefaultImage() string { return "" } // file tools need only the root
 func (f *fileToolSandbox) OperationState(scratchKey, operationID string) (sandbox.OperationState, error) {
 	return sandbox.OperationState{}, nil
 }

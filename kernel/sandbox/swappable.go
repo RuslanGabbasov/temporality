@@ -92,6 +92,13 @@ func (s *Swappable) SandboxRoot() string {
 	return ""
 }
 
+func (s *Swappable) DefaultImage() string {
+	if current := s.Current(); current != nil {
+		return current.DefaultImage()
+	}
+	return ""
+}
+
 func (s *Swappable) OperationState(scratchKey, operationID string) (OperationState, error) {
 	if d, ok := s.Current().(*Docker); ok && d != nil {
 		return d.OperationState(scratchKey, operationID)

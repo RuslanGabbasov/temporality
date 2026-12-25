@@ -339,6 +339,7 @@ func TestConsoleNilReceiverIsSafe(t *testing.T) {
 type streamingSandbox struct{ root string }
 
 func (s *streamingSandbox) SandboxRoot() string                          { return s.root }
+func (s *streamingSandbox) DefaultImage() string                          { return "sandbox@sha256:streaming" }
 func (s *streamingSandbox) ResolveWorkspace(path string) (string, error) { return path, nil }
 
 func (s *streamingSandbox) OperationState(scratchKey, operationID string) (sandbox.OperationState, error) {

@@ -46,6 +46,12 @@ type EventOutbox interface {
 // It exists so failure-injection drills can fake the runner in tests.
 type SandboxRunner interface {
 	SandboxRoot() string
+	// DefaultImage is the runner's installation-default image (digest-pinned) —
+	// empty when only a root is configured. The per-run profile image wins
+	// inside Execute; this is the capability probe for "can this installation
+	// run commands at all" (sandboxRunCapable). Named DefaultImage, not Image:
+	// the docker runner's own field is called Image.
+	DefaultImage() string
 	ResolveWorkspace(path string) (string, error)
 	Execute(context.Context, sandbox.Request) (sandbox.Result, error)
 	// RunScratchDir maps a "<project>/<run>" scratch key onto the host
@@ -60,12 +66,40 @@ type SandboxRunner interface {
 	KillOperation(scratchKey, operationID string) (bool, error)
 }
 
-// sandboxConfigured reports whether a sandbox runner actually backs command
-// execution: activities.Sandbox may be a swappable wrapper installed before
-// any image exists (first-run onboarding adds one later), so a plain nil
-// check is not enough — an empty root means the same as no runner.
+// sandboxConfigured reports whether a sandbox runner actually backs the
+// host-side sandbox surface: activities.Sandbox may be a swappable wrapper
+// installed before any image exists (first-run onboarding adds one later), so
+// a plain nil check is not enough — an empty root means the same as no runner.
+// The ROOT is what file tools, workspaces and scratch live under; whether
+// there is something to EXECUTE in is the separate, run-aware question below.
 func sandboxConfigured(r SandboxRunner) bool {
 	return r != nil && r.SandboxRoot() != ""
+}
+
+// sandboxRunCapable reports whether run_command can actually execute for this
+// run (docs/sandbox-profiles.md §3.3). The question is answered from the
+// run's OWN sandbox, never from an ephemeral installation default:
+//
+//   - a run with an assigned profile (spec != nil) is always capable — a
+//     built image executes in it, a disabled or unbuilt one fails the call
+//     with the explicit error that names the fix (§4.3: never silently hide
+//     the tool, never silently substitute another toolchain);
+//   - a run without a profile needs the installation-default image.
+//
+// The root must exist in both cases — workspaces, scratch and the container
+// mounts live under it. This fixes the skip-onboarding trap: the gates used
+// to look only at the installation default image, so run_command vanished for
+// everyone who passed on the onboarding step, however many profiles they
+// built later on the Sandbox page — although the agent always starts in its
+// own, concrete sandbox.
+func sandboxRunCapable(r SandboxRunner, spec *SandboxSpec) bool {
+	if !sandboxConfigured(r) {
+		return false // no root — workspaces have nowhere to live
+	}
+	if spec != nil {
+		return true // assigned profile: advertise the tool, fail explicitly
+	}
+	return r.DefaultImage() != ""
 }
 
 type Activities struct {
@@ -333,8 +367,11 @@ func (a *Activities) SandboxSwappable() *sandbox.Swappable {
 	return nil
 }
 
+// ToolDefs is the run-less listing (installation-default capability for
+// run_command, root for the file tools) — global listings have no agent and
+// therefore no assigned profile.
 func (a *Activities) ToolDefs() []llm.ToolDef {
-	return a.ToolDefsFor(nil)
+	return a.ToolDefsFor(nil, nil)
 }
 
 // runCommandTool is the sandbox execution surface. /workspace is the
@@ -358,10 +395,18 @@ var killOperationTool = llm.ToolDef{
 // BuiltinToolDefs and ToolDefsFor, so a tool can never drift out of the
 // model-visible set the way kill_operation once did: callable in every run
 // but advertised in none, because ToolDefsFor simply forgot it.
-func (a *Activities) sandboxToolDefs() []llm.ToolDef {
+//
+// spec is the run's resolved sandbox profile (nil outside a run context).
+// run_command/kill_operation follow the run's own capability
+// (sandboxRunCapable — profile first, installation default second); the
+// native file tools need only the root: they edit the workspace on the host
+// and never start a container.
+func (a *Activities) sandboxToolDefs(spec *SandboxSpec) []llm.ToolDef {
 	var defs []llm.ToolDef
-	if sandboxConfigured(a.Sandbox) {
+	if sandboxRunCapable(a.Sandbox, spec) {
 		defs = append(defs, runCommandTool, killOperationTool)
+	}
+	if sandboxConfigured(a.Sandbox) {
 		defs = append(defs, fileToolDefs...)
 	}
 	// Локальные инструменты (§5.2) входят в тот же общий набор: инструмент не
@@ -380,17 +425,20 @@ func (a *Activities) sandboxToolDefs() []llm.ToolDef {
 }
 
 // BuiltinToolDefs returns kernel tools plus the sandbox surface (run_command
-// and the native file tools, when the sandbox is configured) — the tool set
-// independent of any MCP server.
+// and the native file tools, when a sandbox backs them) — the tool set
+// independent of any MCP server. No run context: run_command advertises on
+// the installation-default image, file tools on the root.
 func (a *Activities) BuiltinToolDefs() []llm.ToolDef {
-	return append(KernelTools(), a.sandboxToolDefs()...)
+	return append(KernelTools(), a.sandboxToolDefs(nil)...)
 }
 
 // ToolDefsFor returns configured MCP tools for the given servers plus the
 // sandbox surface (run_command, kill_operation, file tools). An empty server
-// list keeps the legacy env server only.
-func (a *Activities) ToolDefsFor(servers []string) []llm.ToolDef {
-	return append(a.MCP.ToolDefsFor(servers), a.sandboxToolDefs()...)
+// list keeps the legacy env server only. spec is the run's resolved sandbox
+// profile — the per-run capability source for run_command (PrepareRun); nil
+// keeps the installation-default behavior of the global listings.
+func (a *Activities) ToolDefsFor(servers []string, spec *SandboxSpec) []llm.ToolDef {
+	return append(a.MCP.ToolDefsFor(servers), a.sandboxToolDefs(spec)...)
 }
 
 // withoutExternalExecutionTools убирает из схемы тулы внешнего исполнения
@@ -511,7 +559,7 @@ func (a *Activities) PrepareRun(input *RunInput) error {
 		}
 		input.MCPUnavailable = missing
 	}
-	input.Tools = a.ToolDefsFor(input.MCPServers)
+	input.Tools = a.ToolDefsFor(input.MCPServers, input.Sandbox)
 	if !input.ExternalExecution {
 		// Внешнее исполнение — только по явной задаче/запуску из десктопа:
 		// без флага агенту незачем видеть тулы стенда и моста — иначе каждый
@@ -527,7 +575,14 @@ func (a *Activities) PrepareRun(input *RunInput) error {
 		// Consequential workspace tools covered by the kernel's sandbox policy
 		// (sandbox.workspace.v1): the project workspace is an isolated sandbox
 		// root, so commands and file writes there need no human round-trip.
-		autoApproveTools := []string{"run_command", "write_file", "edit_file"}
+		// run_command rides this policy only when the run can actually execute
+		// (its profile or the installation image) — auto-approving a tool the
+		// model never sees would only widen the approval surface.
+		var autoApproveTools []string
+		if sandboxRunCapable(a.Sandbox, input.Sandbox) {
+			autoApproveTools = append(autoApproveTools, "run_command")
+		}
+		autoApproveTools = append(autoApproveTools, "write_file", "edit_file")
 		input.AutoApproveTools = autoApproveTools
 		if input.WorkspacePath == "" {
 			// Persistent workspace per project: shared across agents and runs,
@@ -1782,7 +1837,11 @@ func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result T
 		}
 		return ToolResult{Content: out}, nil
 	case "run_command":
-		if !sandboxConfigured(a.Sandbox) {
+		if !sandboxRunCapable(a.Sandbox, request.Sandbox) {
+			// The capability is the run's OWN sandbox: its assigned profile, or
+			// the installation-default image for profile-less runs. An assigned
+			// profile passes this gate even when disabled or unbuilt — the call
+			// then fails below with the explicit error that names the fix (§4.3).
 			return ToolResult{}, errors.New("sandbox is not configured")
 		}
 		command, err := stringArgs(request.Arguments["command"])

@@ -141,12 +141,12 @@ func TestRunToolExecutionWithoutBridge(t *testing.T) {
 
 func TestExecutionToolsInRunTier(t *testing.T) {
 	a := &Activities{}
-	for _, def := range a.sandboxToolDefs() {
+	for _, def := range a.sandboxToolDefs(nil) {
 		require.NotContains(t, def.Name, "execution.", "без моста execution.* не предлагаются")
 	}
 	a.RemoteExec = &fakeRemoteExecutor{}
 	names := map[string]bool{}
-	for _, def := range a.sandboxToolDefs() {
+	for _, def := range a.sandboxToolDefs(nil) {
 		names[def.Name] = true
 	}
 	// §5.2: модель-видимый набор — вся единая поверхность, включая туннели.

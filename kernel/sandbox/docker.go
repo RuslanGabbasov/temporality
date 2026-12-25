@@ -184,6 +184,9 @@ type Result struct {
 
 type Runner interface {
 	SandboxRoot() string
+	// DefaultImage is the runner's installation-default image (digest-pinned);
+	// empty on a root-only runner whose runs bring their own profile image.
+	DefaultImage() string
 	ResolveWorkspace(path string) (string, error)
 	Execute(context.Context, Request) (Result, error)
 	// RunScratchDir maps a "<project>/<run>" scratch key onto the host
@@ -264,11 +267,18 @@ func NewFromEnv() (*Docker, error) {
 	image := strings.TrimSpace(os.Getenv("KERNEL_SANDBOX_IMAGE"))
 	root := strings.TrimSpace(os.Getenv("KERNEL_SANDBOX_ROOT"))
 	if image == "" {
-		// A configured root without an image is legitimate: file uploads,
-		// inbound channels and workspace files read KERNEL_SANDBOX_ROOT directly
-		// and stay functional; only the run_command runner stays inert until an
-		// image is configured (env or first-run onboarding).
-		return nil, nil
+		// A configured root without an image is legitimate and must still yield
+		// a RUNNER: workspaces, the native file tools, uploads and scratch all
+		// live under the root and never start a container. The old behavior
+		// (nil runner) hid the whole sandbox surface from every agent the
+		// moment the onboarding default image was skipped — including agents
+		// whose own profile was built. run_command capability is now decided
+		// per run (sandboxRunCapable): the assigned profile's image first, the
+		// installation default second — the runner's own image may stay empty.
+		if root == "" {
+			return nil, nil
+		}
+		return newDockerWithoutImage(root)
 	}
 	if root == "" {
 		return nil, errors.New("KERNEL_SANDBOX_IMAGE requires KERNEL_SANDBOX_ROOT")
@@ -294,8 +304,13 @@ func New(image, root string) (*Docker, error) {
 }
 
 func newDocker(image, root string, createRoot bool) (*Docker, error) {
-	if err := validateImage(image); err != nil {
-		return nil, err
+	// An empty image is legitimate: a root-only runner serves workspaces, the
+	// file tools and scratch without any installation default — per-run
+	// capability comes from the agent's own profile image.
+	if image != "" {
+		if err := validateImage(image); err != nil {
+			return nil, err
+		}
 	}
 	rootAbs, err := filepath.Abs(root)
 	if err != nil {
@@ -319,6 +334,15 @@ func newDocker(image, root string, createRoot bool) (*Docker, error) {
 	// kernel restart previously left whole deploy windows without a reaper.
 	runner.StartReaper()
 	return runner, nil
+}
+
+// newDockerWithoutImage builds a root-only runner: workspace resolution, the
+// native file tools, scratch dirs and the reaper all work, but there is no
+// installation-default image — run_command executes only runs that carry their
+// own built profile image (Execute fails closed for everything else with an
+// explicit error naming both fixes).
+func newDockerWithoutImage(root string) (*Docker, error) {
+	return newDocker("", root, true)
 }
 
 // commandTimeout resolves the effective per-command budget: the request's
@@ -447,6 +471,16 @@ func (d *Docker) SandboxRoot() string {
 	return d.Root
 }
 
+// DefaultImage is the runner's installation-default image (digest-pinned).
+// Empty on a root-only runner (onboarding skipped, no KERNEL_SANDBOX_IMAGE):
+// runs execute only with their own built profile image.
+func (d *Docker) DefaultImage() string {
+	if d == nil {
+		return ""
+	}
+	return d.Image
+}
+
 func (d *Docker) ResolveWorkspace(path string) (string, error) {
 	if d == nil {
 		return "", errors.New("sandbox is not configured")
@@ -479,6 +513,13 @@ func (d *Docker) ResolveWorkspace(path string) (string, error) {
 func (d *Docker) Execute(parent context.Context, request Request) (result Result, runErr error) {
 	if d == nil {
 		return Result{}, errors.New("sandbox is not configured")
+	}
+	// Fail closed on the image before any container work: the runner may be
+	// root-only (no installation default — onboarding was skipped), in which
+	// case only a run carrying its own built profile image may execute. The
+	// old code path reached docker run with an EMPTY image argument.
+	if firstNonEmpty(request.Image, d.Image) == "" {
+		return Result{}, errors.New("no sandbox image for this run: build the agent's sandbox profile in Settings → Sandbox profiles, or build the default sandbox image (onboarding / Settings → Sandbox), or set KERNEL_SANDBOX_IMAGE")
 	}
 	// Fail-closed runtime contour checks (docs/sysbox-sandbox.md §4): an
 	// unknown mode is a refusal, never a silent downgrade; the host docker

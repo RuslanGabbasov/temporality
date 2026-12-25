@@ -139,6 +139,7 @@ type recordingSandbox struct {
 }
 
 func (r *recordingSandbox) SandboxRoot() string                          { return os.TempDir() }
+func (r *recordingSandbox) DefaultImage() string                          { return "sandbox@sha256:recording" }
 func (r *recordingSandbox) ResolveWorkspace(path string) (string, error) { return path, nil }
 
 func (r *recordingSandbox) OperationState(scratchKey, operationID string) (sandbox.OperationState, error) {
@@ -390,6 +391,138 @@ func TestPrepareRunAdvertisesKillOperation(t *testing.T) {
 	}
 	if !builtin["kill_operation"] || !builtin["run_command"] {
 		t.Fatalf("BuiltinToolDefs lost a sandbox tool: %v", builtin)
+	}
+}
+
+// rootOnlySandbox is the runner an installation gets when the onboarding
+// default image was skipped: the root is configured (workspaces, file tools,
+// scratch work) but there is no installation-default image.
+type rootOnlySandbox struct {
+	root string
+	mu   sync.Mutex
+	seen []sandbox.Request
+}
+
+func (s *rootOnlySandbox) SandboxRoot() string                          { return s.root }
+func (s *rootOnlySandbox) DefaultImage() string                          { return "" } // the skip-onboarding trap
+func (s *rootOnlySandbox) ResolveWorkspace(path string) (string, error) { return path, nil }
+func (s *rootOnlySandbox) RunScratchDir(string) string                  { return "" }
+func (s *rootOnlySandbox) OperationState(string, string) (sandbox.OperationState, error) {
+	return sandbox.OperationState{}, nil
+}
+func (s *rootOnlySandbox) KillOperation(string, string) (bool, error) { return false, nil }
+func (s *rootOnlySandbox) Execute(_ context.Context, request sandbox.Request) (sandbox.Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seen = append(s.seen, request)
+	return sandbox.Result{Output: "ok", ExitCode: 0}, nil
+}
+
+// The skip-onboarding regression: an installation without the default image
+// used to hide run_command from EVERY agent — including agents whose own
+// assigned sandbox profile was built. The agent starts in its own concrete
+// sandbox, so capability must be decided from THAT, not from the ephemeral
+// onboarding default (docs/sandbox-profiles.md §3.3).
+func TestPrepareRunServesProfileAgentWithoutDefaultImage(t *testing.T) {
+	runner := &rootOnlySandbox{root: t.TempDir()}
+	activities := &Activities{MCP: mcpclient.NewRegistry(), Sandbox: runner}
+	input := &RunInput{
+		RunID: "run-profile", Project: "proj",
+		Sandbox: &SandboxSpec{Profile: "qa", Image: "temporality-sandbox-node@sha256:" + strings.Repeat("b", 64)},
+	}
+	if err := activities.PrepareRun(input); err != nil {
+		t.Fatalf("PrepareRun: %v", err)
+	}
+	names := map[string]bool{}
+	for _, def := range input.Tools {
+		names[def.Name] = true
+	}
+	for _, want := range []string{"run_command", "kill_operation", "write_file"} {
+		if !names[want] {
+			t.Fatalf("tool %q missing for a run with a built profile (skip-onboarding regression): %v", want, names)
+		}
+	}
+	// And the command actually executes — in the PROFILE image, with no
+	// installation default anywhere in sight.
+	result, err := activities.RunTool(context.Background(), ToolRequest{
+		RunID: "run-profile", OperationID: "frame-1/call-1", Name: "run_command",
+		Arguments: map[string]any{"command": []string{"node", "-v"}},
+		Sandbox:   input.Sandbox,
+	})
+	if err != nil {
+		t.Fatalf("run_command with a built profile must execute without the default image: %v", err)
+	}
+	if result.ExitCode == nil || *result.ExitCode != 0 {
+		t.Fatalf("unexpected exit code %v", result.ExitCode)
+	}
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	if len(runner.seen) != 1 {
+		t.Fatalf("runner saw %d commands, want 1", len(runner.seen))
+	}
+	if runner.seen[0].Image != input.Sandbox.Image {
+		t.Fatalf("command ran in image %q, want the profile image %q", runner.seen[0].Image, input.Sandbox.Image)
+	}
+}
+
+// A profile-less run on the same root-only installation keeps the old,
+// honest behavior: run_command is not advertised and a forced call fails
+// with the explicit not-configured error.
+func TestPrepareRunHidesRunCommandWithoutProfileAndDefaultImage(t *testing.T) {
+	runner := &rootOnlySandbox{root: t.TempDir()}
+	activities := &Activities{MCP: mcpclient.NewRegistry(), Sandbox: runner}
+	input := &RunInput{RunID: "run-plain", Project: "proj"}
+	if err := activities.PrepareRun(input); err != nil {
+		t.Fatalf("PrepareRun: %v", err)
+	}
+	for _, def := range input.Tools {
+		if def.Name == "run_command" {
+			t.Fatal("run_command must not be advertised without a profile and without a default image")
+		}
+	}
+	if _, err := activities.RunTool(context.Background(), ToolRequest{
+		RunID: "run-plain", OperationID: "frame-1/call-1", Name: "run_command",
+		Arguments: map[string]any{"command": []string{"ls"}},
+	}); err == nil || !strings.Contains(err.Error(), "sandbox is not configured") {
+		t.Fatalf("forced run_command must fail with the explicit error, got %v", err)
+	}
+	// The file tools stay available — they need the root, not an image.
+	names := map[string]bool{}
+	for _, def := range input.Tools {
+		names[def.Name] = true
+	}
+	if !names["write_file"] || !names["read_file"] {
+		t.Fatalf("file tools must stay available on a root-only installation: %v", names)
+	}
+}
+
+// An assigned but UNBUILT profile still advertises run_command (§4.3): the
+// call fails with the explicit profile-not-built error that names the fix —
+// on a root-only installation too, not just when the default image exists.
+func TestRunCommandUnbuiltProfileFailsExplicitlyWithoutDefaultImage(t *testing.T) {
+	runner := &rootOnlySandbox{root: t.TempDir()}
+	activities := &Activities{MCP: mcpclient.NewRegistry(), Sandbox: runner}
+	input := &RunInput{
+		RunID: "run-unbuilt", Project: "proj",
+		Sandbox: &SandboxSpec{Profile: "qa"}, // assigned, never built: Image empty
+	}
+	if err := activities.PrepareRun(input); err != nil {
+		t.Fatalf("PrepareRun: %v", err)
+	}
+	names := map[string]bool{}
+	for _, def := range input.Tools {
+		names[def.Name] = true
+	}
+	if !names["run_command"] {
+		t.Fatal("run_command must be advertised for an assigned profile — the failure names the fix")
+	}
+	_, err := activities.RunTool(context.Background(), ToolRequest{
+		RunID: "run-unbuilt", OperationID: "frame-1/call-1", Name: "run_command",
+		Arguments: map[string]any{"command": []string{"ls"}},
+		Sandbox:   input.Sandbox,
+	})
+	if err == nil || !strings.Contains(err.Error(), "not built") {
+		t.Fatalf("unbuilt profile must fail with the explicit profile-not-built error, got %v", err)
 	}
 }
 

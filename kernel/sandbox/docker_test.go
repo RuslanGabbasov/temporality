@@ -10,19 +10,28 @@ import (
 	"time"
 )
 
-func TestNewFromEnvRootWithoutImageIsNotARunner(t *testing.T) {
+func TestNewFromEnvRootWithoutImageYieldsRootOnlyRunner(t *testing.T) {
 	// The compose default points KERNEL_SANDBOX_ROOT at /tmp while the image
-	// stays unconfigured until onboarding: uploads, inbound channels and
-	// workspace files read the root directly, so this must not be an error —
-	// only the run_command runner stays inert.
+	// stays unconfigured until onboarding. The root alone must still yield a
+	// RUNNER: workspaces, the native file tools and scratch live under the
+	// root and never start a container. The old contract (nil runner) hid the
+	// whole sandbox surface from every agent — including ones whose assigned
+	// profile was built — the moment the onboarding default was skipped. The
+	// runner has no default image: run_command capability is decided per run.
 	t.Setenv("KERNEL_SANDBOX_IMAGE", "")
 	t.Setenv("KERNEL_SANDBOX_ROOT", t.TempDir())
 	runner, err := NewFromEnv()
 	if err != nil {
 		t.Fatalf("root without image must not error: %v", err)
 	}
-	if runner != nil {
-		t.Fatalf("expected no runner without an image, got %+v", runner)
+	if runner == nil {
+		t.Fatal("root without image must yield a root-only runner, got nil")
+	}
+	if runner.SandboxRoot() == "" {
+		t.Fatal("root-only runner must expose its root")
+	}
+	if runner.DefaultImage() != "" {
+		t.Fatalf("root-only runner must have no default image, got %q", runner.DefaultImage())
 	}
 }
 
@@ -437,6 +446,30 @@ func TestExecuteRejectsTaggedProfileImage(t *testing.T) {
 	_, err := runner.Execute(context.Background(), Request{Workspace: workspace, Command: []string{"ls"}, Image: "node:22-alpine"})
 	if err == nil || !strings.Contains(err.Error(), "sha256") {
 		t.Fatalf("tagged profile image must be rejected before any docker call, got %v", err)
+	}
+}
+
+// A root-only runner (no installation default — the onboarding build was
+// skipped) must refuse to execute a command that brings no image of its own,
+// BEFORE touching docker: the old code path reached docker run with an EMPTY
+// image argument.
+func TestExecuteWithoutAnyImageFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "repo")
+	if err := os.Mkdir(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner := &Docker{Root: root, Image: "", Binary: "/nonexistent/docker", Memory: "1g", CPUs: "2", PIDs: 128}
+	_, err := runner.Execute(context.Background(), Request{Workspace: workspace, Command: []string{"ls"}})
+	if err == nil || !strings.Contains(err.Error(), "no sandbox image") {
+		t.Fatalf("image-less execution must fail closed with a clear error, got %v", err)
+	}
+	// A command WITH its own profile image passes the guard (it fails later
+	// on the missing docker binary — the point is the guard let it through).
+	profileImage := "temporality-sandbox-node@sha256:" + strings.Repeat("b", 64)
+	_, err = runner.Execute(context.Background(), Request{Workspace: workspace, Command: []string{"ls"}, Image: profileImage})
+	if err != nil && strings.Contains(err.Error(), "no sandbox image") {
+		t.Fatalf("profile-image execution must pass the image guard, got %v", err)
 	}
 }
 

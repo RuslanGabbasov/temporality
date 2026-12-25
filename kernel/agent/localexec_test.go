@@ -22,12 +22,12 @@ func (f *fakeLocalExecutor) RunLocalTool(_ context.Context, call LocalToolCall) 
 
 func TestLocalExecToolsInRunTier(t *testing.T) {
 	a := &Activities{}
-	if len(a.sandboxToolDefs()) != 0 {
+	if len(a.sandboxToolDefs(nil)) != 0 {
 		t.Fatal("без моста локальные инструменты не предлагаются")
 	}
 	a.LocalExec = &fakeLocalExecutor{}
 	names := map[string]bool{}
-	for _, def := range a.sandboxToolDefs() {
+	for _, def := range a.sandboxToolDefs(nil) {
 		names[def.Name] = true
 	}
 	// §12.2: модели предлагается только local_shell — возможности docker/
