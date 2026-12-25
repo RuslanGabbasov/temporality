@@ -682,18 +682,79 @@ func prepareConversationMessage(m *ConversationMessage) error {
 // a repeated transport event returns the original row without touching the
 // sequence counter.
 func (s *Store) findConversationMessageBySource(ctx context.Context, m *ConversationMessage) (ConversationMessage, bool, error) {
-	if m.Source == "" || m.SourceMessageID == "" {
-		return ConversationMessage{}, false, nil
-	}
-	if existing, err := s.getConversationMessageBySource(ctx, m.OrganizationID, m.Source, m.SourceMessageID); err == nil {
-		if existing.ConversationID != m.ConversationID {
-			return ConversationMessage{}, false, ErrConflict
+	if m.Source != "" && m.SourceMessageID != "" {
+		if existing, err := s.getConversationMessageBySource(ctx, m.OrganizationID, m.Source, m.SourceMessageID); err == nil {
+			if existing.ConversationID != m.ConversationID {
+				return ConversationMessage{}, false, ErrConflict
+			}
+			return existing, true, nil
+		} else if !errors.Is(err, ErrNotFound) {
+			return ConversationMessage{}, false, err
 		}
-		return existing, true, nil
-	} else if !errors.Is(err, ErrNotFound) {
-		return ConversationMessage{}, false, err
+	}
+	// One run delivers its answer once per conversation: the task-result outbox
+	// and the legacy workspace_chat sync each append the same answer under their
+	// OWN source keys (run id vs client message id), so the source-key dedup
+	// above cannot see them as one — the web chat showed every background task's
+	// answer twice. Dedupe on the run linkage both sources share, and require
+	// the same text: a run may legitimately post more than one message into a
+	// chat, and only an identical answer is a duplicate delivery.
+	if runID := conversationMessageRunID(m); runID != "" {
+		if existing, err := s.getConversationMessageByRunText(ctx, m.ConversationID, runID, conversationMessageTextOf(m.Content)); err == nil {
+			return existing, true, nil
+		} else if !errors.Is(err, ErrNotFound) {
+			return ConversationMessage{}, false, err
+		}
 	}
 	return ConversationMessage{}, false, nil
+}
+
+// conversationMessageRunID extracts the run a conversation message belongs to.
+// The task-result delivery keys on the run id in source_message_id; the legacy
+// workspace_chat sync records the same id in metadata.run_id.
+func conversationMessageRunID(m *ConversationMessage) string {
+	switch m.Source {
+	case "task_result":
+		return strings.TrimSpace(m.SourceMessageID)
+	case "workspace_chat":
+		if len(m.Metadata) > 0 {
+			var meta map[string]string
+			if json.Unmarshal(m.Metadata, &meta) == nil {
+				return strings.TrimSpace(meta["run_id"])
+			}
+		}
+	}
+	return ""
+}
+
+// conversationMessageTextOf extracts the text body of a message's JSON content
+// ({ "text": … }).
+func conversationMessageTextOf(content json.RawMessage) string {
+	if len(content) == 0 {
+		return ""
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(content, &body) != nil {
+		return ""
+	}
+	return body.Text
+}
+
+// getConversationMessageByRunText resolves the cross-source duplicate: the same
+// run's answer already present in the conversation under either delivery path.
+func (s *Store) getConversationMessageByRunText(ctx context.Context, conversationID, runID, text string) (ConversationMessage, error) {
+	m, err := scanConversationMessage(s.pool.QueryRow(ctx,
+		`SELECT `+conversationMessageColumns+` FROM conversation_message
+		 WHERE conversation_id=$1
+		   AND ((source='task_result' AND source_message_id=$2) OR metadata->>'run_id'=$2)
+		   AND content->>'text'=$3
+		 LIMIT 1`, conversationID, runID, text))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return m, ErrNotFound
+	}
+	return m, err
 }
 
 // appendConversationMessageTx runs the sequence allocation and the insert on
