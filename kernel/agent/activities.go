@@ -1770,10 +1770,17 @@ func sandboxLabels(request ToolRequest) map[string]string {
 }
 
 func (a *Activities) RunTool(ctx context.Context, request ToolRequest) (result ToolResult, err error) {
-	// Describe-only image mode (docs/harness-settings.md): whatever the tool
-	// attached, the vision blocks are converted to text here — one choke point
-	// so no tool can smuggle base64 into the conversation.
+	// Trace originals FIRST, describe-only drop SECOND (docs/harness-settings.md):
+	// whatever the tool attached as vision blocks, the original pixels are
+	// persisted for the human run trace — in pixels mode the blocks go to the
+	// model AND to disk, in describe-only mode the blocks are converted to text
+	// and dropped from the result but the original survives for the trace. One
+	// choke point for every image tool (browser screenshot, fetch_image,
+	// view_image).
 	defer func() {
+		if len(result.Images) > 0 {
+			result.TraceImages = a.persistTraceImages(request, result.Images)
+		}
 		if request.VisionDescribe && len(result.Images) > 0 {
 			result = a.describeToolImages(ctx, result)
 		}

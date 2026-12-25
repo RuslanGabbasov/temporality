@@ -618,6 +618,12 @@ type ToolResult struct {
 	// messages, so the workflow re-injects them as one follow-up user message
 	// after the turn's tool replies; the tool content stays metadata-only.
 	Images []llm.ImageBlock `json:"images,omitempty"`
+	// TraceImages points at persisted originals of this result's vision blocks
+	// (the human trace — see traceimages.go). Metadata only: the blob lives
+	// under the sandbox root, never in the journal. Survives the describe-only
+	// drop of Images, so the trace shows the original even when the agent
+	// received a text inspection instead of pixels.
+	TraceImages []TraceImageRef `json:"trace_images,omitempty"`
 }
 
 type Approval struct {
@@ -3624,8 +3630,14 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 								return result, eventErr
 							}
 							toolResult.Content = toolFailureMessage(call.Name, err)
-						} else if eventErr := emit(activityCtx, state, "tool.completed", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": call.Name, "output": compactJSON(toolResult.Content, 1000), "latency_ms": workflow.Now(ctx).Sub(toolStarted).Milliseconds()}); eventErr != nil {
-							return result, eventErr
+						} else {
+							completed := map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "tool": call.Name, "output": compactJSON(toolResult.Content, 1000), "latency_ms": workflow.Now(ctx).Sub(toolStarted).Milliseconds()}
+							if refs := traceImagesData(toolResult); refs != nil {
+								completed["images"] = refs
+							}
+							if eventErr := emit(activityCtx, state, "tool.completed", completed); eventErr != nil {
+								return result, eventErr
+							}
 						}
 					}
 				} else {
@@ -3819,6 +3831,12 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 						// Truncated output for trace visibility.
 						if toolResult.Content != "" {
 							completed["output"] = compactJSON(toolResult.Content, 1000)
+						}
+						// Persisted originals of vision blocks (traceimages.go): the
+						// human trace renders them as thumbnails — in describe-only
+						// mode this is the only place the original survives.
+						if len(toolResult.TraceImages) > 0 {
+							completed["images"] = toolResult.TraceImages
 						}
 						if eventErr := emit(activityCtx, state, "tool.completed", completed); eventErr != nil {
 							return result, eventErr

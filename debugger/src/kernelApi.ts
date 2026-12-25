@@ -1524,6 +1524,29 @@ export function storageDeleteFile(project: string, area: 'workspace' | 'cache', 
   return request(storageFileQuery(project, area, path), { method: 'DELETE' })
 }
 
+/** A persisted original of one vision block produced by a run's tools — the
+ *  `images` array on tool.completed events. The agent may have received only
+ *  a text inspection (describe-only mode); this is the original the human
+ *  trace renders. Name is run-relative metadata, never a path. */
+export interface TraceImageRef {
+  name: string
+  mime_type?: string
+  width?: number
+  height?: number
+  bytes?: number
+}
+
+/** Fetch one persisted trace image (header auth → object URL, same pattern as
+ *  storageFileContent: a bare URL cannot carry the bearer token). */
+export async function runTraceImage(project: string, runID: string, name: string): Promise<Response> {
+  const response = await fetch(
+    `${KERNEL_API}/v1/agent/runs/${encodeURIComponent(runID)}/trace-images/${encodeURIComponent(name)}?project=${encodeURIComponent(project)}`,
+    { headers: authHeaders() },
+  )
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response
+}
+
 export async function storageUploadFile(project: string, area: 'workspace' | 'cache', path: string, data: Blob | ArrayBuffer, overwrite = false): Promise<{ path: string }> {
   const response = await fetch(`${KERNEL_API}/v1/workspace/storage/projects/${encodeURIComponent(project)}/files?area=${encodeURIComponent(area)}&path=${encodeURIComponent(path)}${overwrite ? '&overwrite=1' : ''}`, {
     method: 'POST',

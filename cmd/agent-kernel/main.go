@@ -3639,6 +3639,11 @@ func main() {
 	RegisterStorageRoutes(mux, gate, func(r *http.Request) (map[string][]string, error) {
 		return overviewVisibleProjects(r, ws)
 	}, storageRoot, sandboxDockerBinary(), storageSnapshots, ws, events)
+	// Trace image originals (docs/harness-settings.md): the persisted pixels
+	// behind the human run trace — reader-scoped like the trace itself.
+	registerTraceImageRoutes(mux, gate, func(r *http.Request) (map[string][]string, error) {
+		return overviewVisibleProjects(r, ws)
+	}, storageRoot)
 	// Manual sweep + retention policies (docs/sandbox-storage.md §5.3, phase 2):
 	// dry-run/real cleanup of a project's areas, retention settings in
 	// workspace_setting, hourly sweeper behind the policy flag.
@@ -7661,6 +7666,13 @@ func main() {
 				// module cache under /scratch was the live case) used to look exactly
 				// like «nothing to remove» in the log.
 				slog.Info("swept run scratch directories", "removed", result.Removed, "failed", result.Failed, "kept", result.Kept, "freed_bytes", result.FreedBytes)
+			}
+			// Trace image originals age out by the same policy as run scratch:
+			// the trace keeps its metadata forever, the pixels are a bounded cache.
+			if removed, terr := activities.SweepTraceImages(time.Now(), runTTL); terr != nil {
+				slog.Warn("sweep trace images", "error", terr)
+			} else if removed > 0 {
+				slog.Info("swept trace image directories", "removed", removed)
 			}
 		}
 		// The first pass runs shortly after boot instead of after the first full

@@ -139,7 +139,7 @@ type recordingSandbox struct {
 }
 
 func (r *recordingSandbox) SandboxRoot() string                          { return os.TempDir() }
-func (r *recordingSandbox) DefaultImage() string                          { return "sandbox@sha256:recording" }
+func (r *recordingSandbox) DefaultImage() string                         { return "sandbox@sha256:recording" }
 func (r *recordingSandbox) ResolveWorkspace(path string) (string, error) { return path, nil }
 
 func (r *recordingSandbox) OperationState(scratchKey, operationID string) (sandbox.OperationState, error) {
@@ -404,7 +404,7 @@ type rootOnlySandbox struct {
 }
 
 func (s *rootOnlySandbox) SandboxRoot() string                          { return s.root }
-func (s *rootOnlySandbox) DefaultImage() string                          { return "" } // the skip-onboarding trap
+func (s *rootOnlySandbox) DefaultImage() string                         { return "" } // the skip-onboarding trap
 func (s *rootOnlySandbox) ResolveWorkspace(path string) (string, error) { return path, nil }
 func (s *rootOnlySandbox) RunScratchDir(string) string                  { return "" }
 func (s *rootOnlySandbox) OperationState(string, string) (sandbox.OperationState, error) {
