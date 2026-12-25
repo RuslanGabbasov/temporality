@@ -697,6 +697,51 @@ func normalizeSystemMessages(messages []Message) []Message {
 	return normalized
 }
 
+// parseToolArguments decodes a provider's tool-call arguments string into the
+// arguments object plus the wire representation to keep in conversation
+// history. Strict OpenAI-compatible gateways (Xiaomi) reject an ENTIRE request
+// with 400 «Invalid request parameters» when history replays an assistant tool
+// call whose function.arguments is not a JSON object — the documented «Xiaomi
+// 400 run death» (see the guard in kernel/agent/workflow.go). Therefore:
+//   - a JSON object decodes as-is (wire = raw, byte-identical so prompt-cache
+//     prefixes never change);
+//   - an empty string or JSON null decodes as an empty object with wire "{}":
+//     models emit these for no-argument calls, and the tool itself reports
+//     missing arguments when it needs them;
+//   - anything else (malformed JSON, arrays, scalars) sets argsError: the call
+//     must not execute and must not replay its raw string into history.
+func parseToolArguments(raw string) (args map[string]any, wire string, argsError string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "null" {
+		return map[string]any{}, "{}", ""
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+		return nil, raw, fmt.Sprintf("arguments are not a JSON object: %v", err)
+	}
+	if decoded == nil { // defensive: JSON null is handled above
+		return map[string]any{}, "{}", ""
+	}
+	return decoded, raw, ""
+}
+
+// argumentsForWire normalizes a tool call's arguments for replay into a chat
+// request. Valid object strings pass through byte-identical (prompt-cache
+// prefixes must not change); anything else ("", "null", arrays, scalars)
+// degrades to an empty object — strict gateways reject the whole request
+// otherwise, no matter how the bad call got into the history.
+func argumentsForWire(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "null" {
+		return "{}"
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil || decoded == nil {
+		return "{}"
+	}
+	return raw
+}
+
 func toRequestMessages(messages []Message) []requestMessage {
 	messages = normalizeSystemMessages(messages)
 	out := make([]requestMessage, 0, len(messages))
@@ -707,7 +752,7 @@ func toRequestMessages(messages []Message) []requestMessage {
 			tc.ID = call.ID
 			tc.Type = "function"
 			tc.Function.Name = call.Name
-			tc.Function.Arguments = call.ArgsRaw
+			tc.Function.Arguments = argumentsForWire(call.ArgsRaw)
 			rm.ToolCalls = append(rm.ToolCalls, tc)
 		}
 		out = append(out, rm)
@@ -1054,19 +1099,12 @@ func (c *Client) StreamComplete(ctx context.Context, messages []Message, tools [
 	sort.Ints(indexes)
 	for _, index := range indexes {
 		tc := toolCallAccum[index]
-		args := map[string]any{}
-		argsError := ""
-		if strings.TrimSpace(tc.ArgsRaw) != "" {
-			if err := json.Unmarshal([]byte(tc.ArgsRaw), &args); err != nil {
-				args = nil
-				argsError = err.Error()
-			}
-		}
+		args, wire, argsError := parseToolArguments(tc.ArgsRaw)
 		completion.ToolCalls = append(completion.ToolCalls, ToolCall{
 			ID:        tc.ID,
 			Name:      tc.Name,
 			Args:      args,
-			ArgsRaw:   tc.ArgsRaw,
+			ArgsRaw:   wire,
 			ArgsError: argsError,
 		})
 	}
@@ -1348,22 +1386,17 @@ func (c *Client) once(ctx context.Context, payload []byte) (Completion, error) {
 		return Completion{}, &transportError{err: fmt.Errorf("provider returned an empty completion (no content, tool calls or reasoning); body: %s", truncate(string(body), 400))}
 	}
 	for _, call := range choice.Message.ToolCalls {
-		args := map[string]any{}
-		argsError := ""
-		if strings.TrimSpace(call.Function.Arguments) != "" {
-			if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
-				// Salvage the call instead of failing the whole completion: one
-				// malformed arguments string must not lose the neighboring
-				// well-formed calls of the same response.
-				args = nil
-				argsError = err.Error()
-			}
-		}
+		// Salvage the call instead of failing the whole completion: one
+		// malformed arguments string must not lose the neighboring
+		// well-formed calls of the same response. Anything that is not a JSON
+		// object is malformed here — replaying it in history makes strict
+		// gateways reject the whole NEXT request (Xiaomi 400).
+		args, wire, argsError := parseToolArguments(call.Function.Arguments)
 		completion.ToolCalls = append(completion.ToolCalls, ToolCall{
 			ID:        call.ID,
 			Name:      call.Function.Name,
 			Args:      args,
-			ArgsRaw:   call.Function.Arguments,
+			ArgsRaw:   wire,
 			ArgsError: argsError,
 		})
 	}
