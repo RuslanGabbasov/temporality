@@ -243,6 +243,38 @@ func desktopHitlWriteStale(w http.ResponseWriter, row workspace.HumanRequest, re
 	})
 }
 
+// humanRequestStaleReason решает, можно ли применить ответ по строке
+// human_request (чистая функция — юнит-тестирована). Пустая строка = ответ
+// принимается; иначе — причина отказа для typed stale_request.
+//
+// «failed» — особый случай (инцидент 2026-12-25): статус означает провал
+// ДОСТАВКИ уведомления по каналу, а не закрытие вопроса. Карточка вопроса
+// показана в вебе из события human.requested, и workflow всё ещё ждёт
+// сигнала — ответ принимается, пока не истёк срок.
+func humanRequestStaleReason(row workspace.HumanRequest, now time.Time) (reason string, stale bool) {
+	switch row.Status {
+	case workspace.HumanStatusPending, workspace.HumanStatusDelivered:
+		return "", false
+	case "failed":
+		if row.ExpiresAt != nil && !row.ExpiresAt.IsZero() && now.After(*row.ExpiresAt) {
+			return "expired", true
+		}
+		return "", false
+	default:
+		switch row.Status {
+		case workspace.HumanStatusAnswered:
+			return "already_decided", true
+		case workspace.HumanStatusCancelled:
+			return "cancelled", true
+		case workspace.HumanStatusExpired:
+			return "expired", true
+		case workspace.HumanStatusRejected:
+			return "rejected", true
+		}
+		return "already_closed", true
+	}
+}
+
 func (d *desktopAPI) serveHitlDecision(w http.ResponseWriter, req *http.Request, userID string, decision desktopHitlDecision) {
 	requestID := req.PathValue("id")
 	// Решения одного запроса сериализуются (H-08): конкурентный двойной

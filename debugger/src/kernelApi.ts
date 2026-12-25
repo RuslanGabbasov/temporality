@@ -1569,14 +1569,17 @@ export function browserLiveView(project: string, runID: string): Promise<Browser
 
 /** One human input event forwarded into the agent's tab over CDP. Typed
  *  text may be a password — it goes straight into the page and is never
- *  journaled or echoed anywhere. */
+ *  journaled or echoed anywhere. fill_field/click_element address the nth
+ *  visible form control of the page (the fields mode — works even when the
+ *  page renders unstyled). */
 export interface BrowserLiveInput {
-  type: 'click' | 'text' | 'key' | 'scroll'
+  type: 'click' | 'text' | 'key' | 'scroll' | 'fill_field' | 'click_element'
   x?: number
   y?: number
   text?: string
   key?: string
   delta_y?: number
+  index?: number
 }
 
 export function browserLiveInput(project: string, runID: string, input: BrowserLiveInput): Promise<{ ok: boolean }> {
@@ -1584,6 +1587,33 @@ export function browserLiveInput(project: string, runID: string, input: BrowserL
     method: 'POST',
     body: JSON.stringify(input),
   })
+}
+
+/** One visible form control of the agent's tab (fields mode): a field to
+ *  fill or a button to press, addressed by its index in the listing. */
+export interface BrowserFormField {
+  index: number
+  kind: 'input' | 'textarea' | 'select' | 'button'
+  input_type?: string
+  name?: string
+  label?: string
+  placeholder?: string
+  value?: string
+}
+
+export interface BrowserFormListing {
+  project: string
+  run_id: string
+  url: string
+  title: string
+  fields: BrowserFormField[]
+  buttons: BrowserFormField[]
+}
+
+/** Enumerate the tab's visible form controls — the escape hatch for pages
+ *  that render unstyled: fill fields and press buttons from a labeled list. */
+export function browserLiveFields(project: string, runID: string): Promise<BrowserFormListing> {
+  return request(`/v1/agent/runs/${encodeURIComponent(runID)}/browser/fields?project=${encodeURIComponent(project)}`)
 }
 
 export async function storageUploadFile(project: string, area: 'workspace' | 'cache', path: string, data: Blob | ArrayBuffer, overwrite = false): Promise<{ path: string }> {

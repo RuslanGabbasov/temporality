@@ -78,9 +78,10 @@ func registerBrowserLiveRoutes(mux *http.ServeMux, deps browserLiveDeps) {
 		})
 	})
 
-	// Human input into the run's tab: click / text / key / scroll, validated
-	// and translated to CDP by the activity. The body's text field may carry
-	// a password — it is forwarded to the page and NEVER logged or journaled.
+	// Human input into the run's tab: click / text / key / scroll / fill_field /
+	// click_element, validated and translated to CDP by the activity. The
+	// body's text field may carry a password — it is forwarded to the page and
+	// NEVER logged or journaled.
 	mux.HandleFunc("POST /v1/agent/runs/{runID}/browser/input", func(w http.ResponseWriter, r *http.Request) {
 		runID, _, ok := authorize(w, r)
 		if !ok {
@@ -97,6 +98,30 @@ func registerBrowserLiveRoutes(mux *http.ServeMux, deps browserLiveDeps) {
 		}
 		// The response is deliberately empty of what was typed: type only.
 		writeJSON(w, 200, map[string]any{"ok": true, "type": input.Type})
+	})
+
+	// Form-fields mode: the visible form controls of the tab (inputs with
+	// labels, buttons with text). The handoff panel's escape hatch for pages
+	// that render unstyled (Lightpanda's CSS limitation): fill fields from a
+	// labeled list and press buttons by name instead of pixel hunting.
+	mux.HandleFunc("GET /v1/agent/runs/{runID}/browser/fields", func(w http.ResponseWriter, r *http.Request) {
+		runID, project, ok := authorize(w, r)
+		if !ok {
+			return
+		}
+		listing, err := deps.activities.BrowserLiveFormListing(r.Context(), runID)
+		if err != nil {
+			writeError(w, httpStatusForBrowser(err), err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{
+			"project": project,
+			"run_id":  runID,
+			"url":     listing.URL,
+			"title":   listing.Title,
+			"fields":  listing.Fields,
+			"buttons": listing.Buttons,
+		})
 	})
 }
 

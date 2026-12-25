@@ -349,6 +349,66 @@ func TestNotifyChannelDeliversViaMatrix(t *testing.T) {
 	require.Equal(t, "matrix", row["channel"])
 }
 
+// TestNotifyChannelChannelFailureFallsBackToWebInbox pins the 2026-12-25
+// incident: the matrix send failed, the human_request row was born «failed»,
+// and the human — looking at the web card while the workflow still waited —
+// could not answer («request is failed — the answer is not applied again»).
+// A channel delivery failure must land an ANSWERABLE question in the web
+// inbox as delivered, never kill it.
+func TestNotifyChannelChannelFailureFallsBackToWebInbox(t *testing.T) {
+	homeserver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The homeserver is down/rejecting: every send fails.
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer homeserver.Close()
+	t.Setenv("KERNEL_MATRIX_HOMESERVER", homeserver.URL)
+	t.Setenv("KERNEL_MATRIX_ACCESS_TOKEN", "bot-token")
+
+	var upsert string
+	workspace := workspaceStub(t, `{"users":[{"id":"ruslan","name":"Ruslan","active":true,"channels":[{"type":"matrix","address":"!room:matrix.org","enabled":true}],"preferred_channel":"matrix"}]}`, &upsert)
+
+	activities := &Activities{HTTP: homeserver.Client(), WorkspaceURL: workspace.URL, WorkspaceToken: "internal"}
+	delivery, err := activities.NotifyChannel(context.Background(), NotifyChannelRequest{
+		Recipient: "user:ruslan", Question: "Which database?", OperationID: "run-1/turn/01/ask-1",
+		Options: []string{"postgres", "sqlite"}, Project: "repo-a", RunID: "run-1", TimeoutSeconds: 300,
+	})
+	require.NoError(t, err)
+	// The question stays alive: delivered to the web inbox, failure named.
+	require.Equal(t, "web", delivery.Channel)
+	require.Equal(t, "delivered", delivery.Status)
+	require.Equal(t, "ruslan", delivery.Recipient)
+	require.Contains(t, delivery.Detail, "matrix failed")
+	require.Contains(t, delivery.Detail, "web inbox")
+
+	var row map[string]any
+	require.NoError(t, json.Unmarshal([]byte(upsert), &row))
+	// The ROW is answerable too — the approval endpoint accepts delivered.
+	require.Equal(t, "delivered", row["status"])
+	require.Equal(t, "web", row["channel"])
+}
+
+// A one-way notice with a failing channel stays failed: there is nothing to
+// answer anywhere and no web surface for it — the honest outcome the model
+// must report instead of a fake delivered.
+func TestNotifyChannelOneWayChannelFailureStaysFailed(t *testing.T) {
+	homeserver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer homeserver.Close()
+	t.Setenv("KERNEL_MATRIX_HOMESERVER", homeserver.URL)
+	t.Setenv("KERNEL_MATRIX_ACCESS_TOKEN", "bot-token")
+
+	workspace := workspaceStub(t, `{"users":[{"id":"ruslan","name":"Ruslan","active":true,"channels":[{"type":"matrix","address":"!room:matrix.org","enabled":true}],"preferred_channel":"matrix"}]}`, nil)
+
+	activities := &Activities{HTTP: homeserver.Client(), WorkspaceURL: workspace.URL, WorkspaceToken: "internal"}
+	delivery, err := activities.NotifyChannel(context.Background(), NotifyChannelRequest{
+		Recipient: "user:ruslan", Question: "progress", OperationID: "run-1/turn/01/notice-1",
+		Project: "repo-a", RunID: "run-1", OneWay: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "failed", delivery.Status)
+}
+
 // TestNotifyChannelOneWaySkipsHumanRequestRow: notify_human is a notice, not
 // an ask — the message goes to the recipient's channel, no human_request row
 // is recorded and the body renders without answer hints (buttons would lie).

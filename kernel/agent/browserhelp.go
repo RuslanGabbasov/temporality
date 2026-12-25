@@ -133,8 +133,9 @@ func (a *Activities) BrowserLiveView(ctx context.Context, runID string) (Browser
 }
 
 // BrowserInput is one human input event destined for the run's tab. Type is
-// one of click | text | key | scroll; the fields are per-type. Coordinates
-// are CSS viewport pixels (the panel does the display scaling).
+// one of click | text | key | scroll | fill_field | click_element; the
+// fields are per-type. Coordinates are CSS viewport pixels (the panel does
+// the display scaling).
 type BrowserInput struct {
 	Type   string  `json:"type"`
 	X      float64 `json:"x,omitempty"`
@@ -142,6 +143,7 @@ type BrowserInput struct {
 	Text   string  `json:"text,omitempty"`
 	Key    string  `json:"key,omitempty"`
 	DeltaY float64 `json:"delta_y,omitempty"`
+	Index  int     `json:"index,omitempty"`
 }
 
 // BrowserLiveInput dispatches one human input event into the run's tab. The
@@ -176,6 +178,17 @@ func (a *Activities) BrowserLiveInput(ctx context.Context, runID string, input B
 		return nil
 	case "key":
 		return a.browserDispatchKey(ctx, tab, input.Key)
+	case "fill_field":
+		// Fill the nth VISIBLE form field (React-safe native setter + input
+		// event — hh.ru-style controlled inputs ignore a plain .value write).
+		// The form-fields mode of the handoff panel works even when the page
+		// renders unstyled (the Lightpanda CSS limitation): a labeled list of
+		// fields beats hunting for tiny unstyled inputs with the mouse.
+		return a.browserFillFieldByIndex(ctx, tab, input.Index, input.Text)
+	case "click_element":
+		// Click the nth VISIBLE button/link from the same enumeration the
+		// panel listed — no pixel hunting on unstyled pages.
+		return a.browserClickElementByIndex(ctx, tab, input.Index)
 	case "scroll":
 		if _, err := a.browserEngine().call(ctx, "Input.dispatchMouseEvent", map[string]any{
 			"type": "mouseWheel", "x": input.X, "y": input.Y, "deltaX": 0, "deltaY": input.DeltaY,
@@ -185,7 +198,7 @@ func (a *Activities) BrowserLiveInput(ctx context.Context, runID string, input B
 		return nil
 	default:
 		return temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("unknown browser input type %q (click, text, key, scroll)", input.Type), "InvalidBrowserInput", nil)
+			fmt.Sprintf("unknown browser input type %q (click, text, key, scroll, fill_field, click_element)", input.Type), "InvalidBrowserInput", nil)
 	}
 }
 
@@ -255,6 +268,194 @@ func (a *Activities) browserExistingTab(runID string) (*browserTab, error) {
 	}
 	tab.lastUsed = time.Now()
 	return tab, nil
+}
+
+// ── Form-fields mode (the unstyled-page escape hatch) ───────────────────────
+//
+// The Lightpanda backend renders some modern sites without their CSS (proven
+// on hh.ru: the login page arrives as plain black text on white, inputs as
+// tiny dots — a human cannot operate that with pixel clicks). The handoff
+// panel therefore offers a second mode: the kernel enumerates the page's
+// VISIBLE form fields and buttons with their labels, the human fills them
+// from a plain list and presses buttons by name — no CSS, no pixel hunting.
+
+// BrowserFormField is one visible form control of the page, as the panel
+// lists it. Index is the position in the kernel's own enumeration — stable
+// within one listing, and the fill/click by index re-runs the SAME
+// enumeration, so index 3 always means the same element kind (the page may
+// have re-rendered between listing and acting; the enumeration is
+// deterministic on the live DOM, which is the best contract available).
+type BrowserFormField struct {
+	Index       int    `json:"index"`
+	Kind        string `json:"kind"` // input | textarea | select | button
+	InputType   string `json:"input_type,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Label       string `json:"label,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Value       string `json:"value,omitempty"`
+}
+
+// BrowserFormListing is the fields-mode payload: what can be filled and what
+// can be pressed on the page right now.
+type BrowserFormListing struct {
+	URL     string             `json:"url"`
+	Title   string             `json:"title"`
+	Fields  []BrowserFormField `json:"fields"`
+	Buttons []BrowserFormField `json:"buttons"`
+}
+
+// browserFormEnumJS is THE enumeration every fields-mode call shares (list,
+// fill by index, click by index): visible controls only, in DOM order. Labels
+// come from the real <label for>, aria-label or placeholder — whatever the
+// page actually offers to a human.
+const browserFormEnumJS = `(() => {
+  const visible = (el) => {
+    if (el.disabled || el.type === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const label = (el) => {
+    if (el.id) {
+      const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (l && l.innerText.trim()) return l.innerText.trim().slice(0, 120);
+    }
+    const aria = el.getAttribute('aria-label');
+    if (aria) return aria.slice(0, 120);
+    const wrap = el.closest('label');
+    if (wrap && wrap.innerText.trim()) return wrap.innerText.trim().slice(0, 120);
+    return '';
+  };
+  const fieldOf = (el, index, kind) => ({
+    index,
+    kind,
+    input_type: (el.getAttribute('type') || '').toLowerCase() || undefined,
+    name: el.getAttribute('name') || undefined,
+    label: label(el) || undefined,
+    placeholder: el.getAttribute('placeholder') || undefined,
+    value: (kind === 'button' ? (el.innerText || el.value || '').trim().slice(0, 120) : (el.value || '').slice(0, 200)) || undefined,
+  });
+  const fields = [];
+  for (const el of document.querySelectorAll('input, textarea, select')) {
+    if (!visible(el)) continue;
+    const kind = el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ? 'select' : 'input';
+    if (kind === 'input' && ['submit', 'button', 'reset', 'image'].includes((el.getAttribute('type') || '').toLowerCase())) continue;
+    fields.push(fieldOf(el, fields.length, kind));
+    if (fields.length >= 50) break;
+  }
+  const buttons = [];
+  for (const el of document.querySelectorAll('button, input[type="submit"], input[type="button"], input[type="image"], [role="button"]')) {
+    if (!visible(el)) continue;
+    buttons.push(fieldOf(el, buttons.length, 'button'));
+    if (buttons.length >= 30) break;
+  }
+  return JSON.stringify({fields, buttons});
+})()`
+
+// BrowserLiveFormListing enumerates the run's tab's visible form controls
+// for the handoff panel's fields mode.
+func (a *Activities) BrowserLiveFormListing(ctx context.Context, runID string) (BrowserFormListing, error) {
+	if a.BrowserCDPURL == "" {
+		return BrowserFormListing{}, temporal.NewNonRetryableApplicationError("browser backend is not configured", "BrowserUnavailable", nil)
+	}
+	tab, err := a.browserExistingTab(runID)
+	if err != nil {
+		return BrowserFormListing{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, browserActionTimeout)
+	defer cancel()
+	raw := a.browserEvalString(ctx, tab, browserFormEnumJS)
+	var parsed struct {
+		Fields  []BrowserFormField `json:"fields"`
+		Buttons []BrowserFormField `json:"buttons"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return BrowserFormListing{}, fmt.Errorf("form enumeration: %w", err)
+	}
+	if parsed.Fields == nil {
+		parsed.Fields = []BrowserFormField{}
+	}
+	if parsed.Buttons == nil {
+		parsed.Buttons = []BrowserFormField{}
+	}
+	return BrowserFormListing{
+		URL:     currentTabURL(ctx, a, tab),
+		Title:   a.browserEvalString(ctx, tab, "document.title"),
+		Fields:  parsed.Fields,
+		Buttons: parsed.Buttons,
+	}, nil
+}
+
+// browserFillFieldByIndex fills the nth visible field. The native value setter
+// + input/change events make React-controlled inputs actually see the text —
+// a plain .value write leaves the component state stale and the submit button
+// disabled (hh.ru is exactly such a page).
+func (a *Activities) browserFillFieldByIndex(ctx context.Context, tab *browserTab, index int, text string) error {
+	if index < 0 {
+		return temporal.NewNonRetryableApplicationError("field index must be non-negative", "InvalidBrowserInput", nil)
+	}
+	fillJS := fmt.Sprintf(`((index, text) => {
+  const visible = (el) => {
+    if (el.disabled || el.type === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const controls = [];
+  for (const el of document.querySelectorAll('input, textarea, select')) {
+    if (!visible(el)) continue;
+    const kind = el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ? 'select' : 'input';
+    if (kind === 'input' && ['submit', 'button', 'reset', 'image'].includes((el.getAttribute('type') || '').toLowerCase())) continue;
+    controls.push(el);
+    if (controls.length >= 50) break;
+  }
+  const el = controls[index];
+  if (!el) return 'missing';
+  el.scrollIntoView({block: 'center'});
+  el.focus();
+  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value');
+  if (setter && setter.set) { setter.set.call(el, text); } else { el.value = text; }
+  el.dispatchEvent(new Event('input', {bubbles: true}));
+  el.dispatchEvent(new Event('change', {bubbles: true}));
+  return 'ok';
+})(%d, %q)`, index, text)
+	if result := a.browserEvalString(ctx, tab, fillJS); result != "ok" {
+		return temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("form field %d not found — the page may have changed; refresh the fields list", index), "BrowserFieldNotFound", nil)
+	}
+	return nil
+}
+
+// browserClickElementByIndex presses the nth visible button/link from the
+// shared enumeration — by name in the list, not by pixels.
+func (a *Activities) browserClickElementByIndex(ctx context.Context, tab *browserTab, index int) error {
+	if index < 0 {
+		return temporal.NewNonRetryableApplicationError("element index must be non-negative", "InvalidBrowserInput", nil)
+	}
+	clickJS := fmt.Sprintf(`((index) => {
+  const visible = (el) => {
+    if (el.disabled || el.type === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const buttons = [];
+  for (const el of document.querySelectorAll('button, input[type="submit"], input[type="button"], input[type="image"], [role="button"]')) {
+    if (!visible(el)) continue;
+    buttons.push(el);
+    if (buttons.length >= 30) break;
+  }
+  const el = buttons[index];
+  if (!el) return 'missing';
+  el.scrollIntoView({block: 'center'});
+  const r = el.getBoundingClientRect();
+  return JSON.stringify({x: r.x + r.width / 2, y: r.y + r.height / 2});
+})(%d)`, index)
+	raw := a.browserEvalString(ctx, tab, clickJS)
+	var rect struct{ X, Y float64 }
+	if json.Unmarshal([]byte(raw), &rect) != nil || (rect.X == 0 && rect.Y == 0) {
+		return temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("element %d not found — the page may have changed; refresh the fields list", index), "BrowserFieldNotFound", nil)
+	}
+	return a.browserDispatchClick(ctx, tab, rect.X, rect.Y)
 }
 
 // browserHelpEventData shapes the human.requested payload of a browser-help

@@ -336,6 +336,26 @@ func (a *Activities) resolveAndDeliver(ctx context.Context, request NotifyChanne
 			return NotificationDelivery{Recipient: target.ID, Channel: "web", Status: "delivered", Detail: fmt.Sprintf("no deliverable channel (%s); fell back to web inbox", detail)}
 		}
 	}
+	// A channel delivery failure must never turn an ANSWERABLE question into a
+	// closed one (the 2026-12-25 incident: the matrix send failed, the row was
+	// born «failed», and the human — looking at the web card, with the
+	// workflow still waiting — could not answer: «request is failed — the
+	// answer is not applied again»). The web inbox renders the card from the
+	// human.requested event and is a first-class delivery surface: on any
+	// channel failure the ask lands THERE, delivered, with the failure named
+	// in the detail. One-way notices stay failed — there is nothing to answer
+	// anywhere and no card to show.
+	channelFailedFallback := func(channelType string, sendErr error) NotificationDelivery {
+		if request.OneWay {
+			return NotificationDelivery{Recipient: target.ID, Channel: channelType, Status: "failed", Detail: truncate(sendErr.Error(), 300)}
+		}
+		slog.Warn("notify: channel delivery failed, falling back to web inbox",
+			"recipient", target.ID, "channel", channelType, "error", truncate(sendErr.Error(), 300))
+		return NotificationDelivery{
+			Recipient: target.ID, Channel: "web", Status: "delivered",
+			Detail: truncate(fmt.Sprintf("channel %s failed (%s); answer in the web inbox", channelType, sendErr.Error()), 300),
+		}
+	}
 	// Hosted form link (docs/interactive-HITL.md §6.2): a schema ask mints a
 	// scoped-secret page URL — one per ask, before the channel pick, so every
 	// delivery (channel retries included) carries the same link. The base is
@@ -356,7 +376,7 @@ func (a *Activities) resolveAndDeliver(ctx context.Context, request NotifyChanne
 		if strings.TrimSpace(deliveryAddress) == "" {
 			resolved, rErr := a.resolveChannelAddress(ctx, channel.Type, "", channel.SenderID)
 			if rErr != nil {
-				return NotificationDelivery{Recipient: target.ID, Channel: channel.Type, Status: "failed", Detail: truncate(rErr.Error(), 300)}
+				return channelFailedFallback(channel.Type, rErr)
 			}
 			deliveryAddress = resolved
 		}
@@ -365,7 +385,7 @@ func (a *Activities) resolveAndDeliver(ctx context.Context, request NotifyChanne
 		thread := a.channelThread(ctx, channel.Type, request, target.ID)
 		postedID, err := a.sendToChannel(ctx, channel.Type, deliveryAddress, request, settings, thread)
 		if err != nil {
-			return NotificationDelivery{Recipient: target.ID, Channel: channel.Type, Status: "failed", Detail: truncate(err.Error(), 300)}
+			return channelFailedFallback(channel.Type, err)
 		}
 		return NotificationDelivery{Recipient: target.ID, Channel: channel.Type, Status: "delivered", ThreadRef: conversationThreadRef(channel.Type, thread, postedID), SourceMessageRef: postedID}
 	}

@@ -1551,21 +1551,7 @@ func main() {
 		// сигнал workflow повторно — типизированный отказ stale_request с текущим
 		// состоянием. Сервер — источник истины (§5.4).
 		if row.ID != "" {
-			switch row.Status {
-			case workspace.HumanStatusPending, workspace.HumanStatusDelivered:
-				// Открытый запрос — решение применяется ниже.
-			default:
-				reason := "already_closed"
-				switch row.Status {
-				case workspace.HumanStatusAnswered:
-					reason = "already_decided"
-				case workspace.HumanStatusCancelled:
-					reason = "cancelled"
-				case workspace.HumanStatusExpired:
-					reason = "expired"
-				case workspace.HumanStatusRejected:
-					reason = "rejected"
-				}
+			if reason, stale := humanRequestStaleReason(row, time.Now()); stale {
 				desktopHitlWriteStale(w, row, reason,
 					"request is "+row.Status+" — the answer is not applied again")
 				return
