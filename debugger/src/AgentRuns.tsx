@@ -48,6 +48,7 @@ import TraceLayers from './TraceLayers'
 import ConsoleOutput from './ConsoleOutput'
 import { ActorSuggestFilter } from './ActorSuggestFilter'
 import HumanForm, { type FormSchema } from './HumanForm'
+import BrowserHandoffPanel from './BrowserHandoffPanel'
 import { runStatusLabel, runningBackgroundOps } from './eventPresentation'
 import { parseTraceState, stripTraceParams, traceStateQuery, type TraceUrlState } from './traceFilters'
 import { useDebouncedValue } from './useDebouncedValue'
@@ -2070,11 +2071,15 @@ export default function AgentRuns({ project }: { project: string }) {
                   // кнопки опций ask_human (они шлют approved=true для любой
                   // опции) сюда не подходят — только да/нет.
                   const isMandate = isHuman && event.data?.kind === 'mandate_request'
+                  // Помощь в браузере (§9): человек работает в живой вкладке
+                  // агента — вместо свободного ответа панель с пробросом ввода.
+                  const isBrowserHelp = isHuman && event.data?.kind === 'browser_help'
+                  const browserHelpRun = typeof event.context?.run === 'string' ? event.context.run : ''
                   const options = Array.isArray(event.data?.options) ? (event.data?.options as unknown[]).map((o) => String(o)) : []
                   const schema = (event.data?.schema && typeof event.data.schema === 'object' && !Array.isArray(event.data.schema)) ? event.data.schema as FormSchema : undefined
                   return (
                     <Tile key={event.event_id} style={{ borderLeft: `3px solid ${isHuman ? 'var(--tm-amber)' : '#e6b85c'}` }}>
-                      <Heading style={{ fontSize: '0.875rem' }}>{isMandate ? `🔑 ${t('runs.mandate_request') ?? 'Mandate request'}` : isHuman ? `❓ ${t('runs.human_question') ?? 'Agent asks'}` : `⚠ ${t('runs.approval_required') ?? 'Approval Required'}`}</Heading>
+                      <Heading style={{ fontSize: '0.875rem' }}>{isMandate ? `🔑 ${t('runs.mandate_request') ?? 'Mandate request'}` : isBrowserHelp ? `🌐 ${t('browser.handoff_heading') ?? 'Agent asks for help in the browser'}` : isHuman ? `❓ ${t('runs.human_question') ?? 'Agent asks'}` : `⚠ ${t('runs.approval_required') ?? 'Approval Required'}`}</Heading>
                       {isMandate ? (
                         <>
                           <div className="runs-question-body" style={{ fontSize: '0.9rem', margin: '0.5rem 0' }}>
@@ -2097,6 +2102,31 @@ export default function AgentRuns({ project }: { project: string }) {
                                 <Button kind="secondary" onClick={() => void decide(event, false)} disabled={busy}>{t('runs.reject') ?? 'Reject'}</Button>
                               </Stack>
                             </>
+                          )}
+                        </>
+                      ) : isBrowserHelp ? (
+                        <>
+                          <div className="runs-question-body" style={{ fontSize: '0.9rem', margin: '0.5rem 0' }}>
+                            <Markdown content={String(event.data?.question ?? '')} />
+                          </div>
+                          {Boolean(event.data?.url) && (
+                            <div style={{ fontSize: '0.8rem', color: 'var(--tm-text-2)', margin: '0 0 0.5rem' }}>
+                              <Markdown content={String(event.data?.url)} />
+                            </div>
+                          )}
+                          {pendingRunClosed ? (
+                            <Tag type="warm-gray" size="sm" style={{ marginTop: '0.5rem' }}>{t('runs.question_run_finished') ?? 'Run finished — the question is closed'}</Tag>
+                          ) : (
+                            <BrowserHandoffPanel
+                              project={project}
+                              runId={browserHelpRun}
+                              onDone={(note) => { void decide(event, true, note || t('browser.handoff_done_default')) }}
+                            />
+                          )}
+                          {!pendingRunClosed && (
+                            <Stack orientation="horizontal" gap={2} style={{ marginTop: '0.5rem' }}>
+                              <Button kind="secondary" onClick={() => void decide(event, false)} disabled={busy}>{t('runs.cancel_question') ?? 'Cancel question'}</Button>
+                            </Stack>
                           )}
                         </>
                       ) : isHuman ? (

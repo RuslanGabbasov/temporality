@@ -2751,7 +2751,125 @@ func AgentRun(ctx workflow.Context, input RunInput) (RunResult, error) {
 			activationErrorClass := ""
 			activationDiagnostic := ""
 			toolBlocked := false
-			if call.Name == "ask_human" {
+			if call.Name == "browser" && browserHelpRequested(call.Args) {
+				// Browser handoff (docs/interactive-HITL.md §9): the agent is stuck
+				// on a captcha or login wall and asks the human to work in ITS tab.
+				// The run pauses on the same approval channel as ask_human, but the
+				// human answers by actually operating the page — the Temporality UI
+				// shows a live view and forwards clicks/typing into this very tab.
+				// On resume the agent continues in the same tab: cookies and session
+				// the human established are still there.
+				question, _ := call.Args["question"].(string)
+				if strings.TrimSpace(question) == "" {
+					return result, temporal.NewNonRetryableApplicationError("request_help requires a question: what the human should do in the browser", "InvalidToolArguments", nil)
+				}
+				timeoutSeconds := 1800
+				if requested, ok := numericArg(call.Args["timeout_sec"]); ok && requested > 0 {
+					timeoutSeconds = int(requested)
+				}
+				if timeoutSeconds > 86400 {
+					timeoutSeconds = 86400
+				}
+				description, _ := approvalOperation(operationID, call.Name, call.Args, false)
+				operation := description["operation"].(map[string]any)
+				argumentsHash = operation["arguments_hash"].(string)
+				if err := startTool(); err != nil {
+					return result, err
+				}
+				// Capture the current page BEFORE pausing: the human card shows what
+				// the agent is stuck on (screenshot original + URL) instead of asking
+				// them to imagine it. Best-effort — a failed capture degrades the
+				// card to URL-only, never blocks the ask.
+				var pageURL string
+				var imageRefs []TraceImageRef
+				{
+					captureCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 60 * time.Second, ScheduleToCloseTimeout: 90 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 2}})
+					var stateResult ToolResult
+					if err := workflow.ExecuteActivity(captureCtx, ActivityRunTool, ToolRequest{RunID: input.RunID, OperationID: operationID, Name: "browser", Project: input.Project, WorkspacePath: input.WorkspacePath, Arguments: map[string]any{"action": "screenshot"}, Sandbox: input.Sandbox, VisionDescribe: false}).Get(ctx, &stateResult); err == nil {
+						pageURL = firstLineAfter(stateResult.Content, "url:")
+						imageRefs = stateResult.TraceImages
+					}
+				}
+				// Open the handoff window in the kernel process that owns the tab:
+				// input forwarding is refused until this lands, and the window is
+				// what keeps the tab alive past its idle TTL while the human works.
+				ttl := time.Duration(timeoutSeconds) * time.Second
+				{
+					helpCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 45 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 3}})
+					var beginResult ToolResult
+					if err := workflow.ExecuteActivity(helpCtx, ActivityRunTool, ToolRequest{RunID: input.RunID, OperationID: operationID, Name: "browser", Project: input.Project, Arguments: map[string]any{"action": "help_begin", "ttl_seconds": float64(timeoutSeconds)}}).Get(ctx, &beginResult); err != nil {
+						// The tab may be gone (kernel restart, idle sweep): the handoff
+						// cannot work, but the question still reaches the human — they
+						// can answer in text, and the failure is named to the model.
+						_ = emit(activityCtx, state, "browser.help.unavailable", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "reason": boundedFailureDetail(err)})
+					}
+				}
+				// The pause itself: same rails as ask_human — event, delivery,
+				// wait on the approval signal, answer closes the row.
+				if err := emit(activityCtx, state, "human.requested", browserHelpEventData(operationID, argumentsHash, input.ActorID, question, pageURL, imageRefs, timeoutSeconds)); err != nil {
+					return result, err
+				}
+				notifyCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 45 * time.Second, RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, MaximumInterval: 10 * time.Second, MaximumAttempts: 2}})
+				notifyReq := NotifyChannelRequest{Project: input.Project, RunID: input.RunID, OperationID: operationID, Recipient: input.ActorID, ActorID: input.ActorID, AgentID: input.AgentID, Question: question, Context: pageURL, TimeoutSeconds: timeoutSeconds, TimeoutPolicy: "fallback"}
+				var delivery NotificationDelivery
+				if err := workflow.ExecuteActivity(notifyCtx, ActivityNotifyChannel, notifyReq).Get(ctx, &delivery); err != nil {
+					_ = emit(activityCtx, state, "notification.failed", map[string]any{"operation_id": operationID, "recipient": input.ActorID, "error": boundedFailureDetail(err)})
+				}
+				approved, answer, timedOut, waitErr := awaitApproval(ctx, operationID, ttl)
+				// Whatever happened, the handoff window closes with the wait: the
+				// human is done (or never came) — forwarding input into a live tab
+				// must not outlive the question that authorized it.
+				{
+					helpCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, ScheduleToCloseTimeout: 45 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 3}})
+					var endResult ToolResult
+					_ = workflow.ExecuteActivity(helpCtx, ActivityRunTool, ToolRequest{RunID: input.RunID, OperationID: operationID, Name: "browser", Project: input.Project, Arguments: map[string]any{"action": "help_end"}}).Get(ctx, &endResult)
+				}
+				if waitErr != nil {
+					if temporal.IsCanceledError(waitErr) {
+						cancelCtx, cancelCtxCancel := workflow.NewDisconnectedContext(ctx)
+						defer cancelCtxCancel()
+						cancelCtx = workflow.WithActivityOptions(cancelCtx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 5}})
+						_ = workflow.ExecuteActivity(cancelCtx, ActivityCloseHumanRequest, CloseHumanRequestInput{OperationID: operationID, Status: "cancelled", ActorID: "system:run-cancelled"}).Get(cancelCtx, nil)
+						_ = emit(cancelCtx, state, "human.cancelled", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "actor": "system:run-cancelled", "reason": "run cancelled while waiting for browser help"})
+					}
+					return result, waitErr
+				}
+				closeCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 15 * time.Second, ScheduleToCloseTimeout: 20 * time.Second, RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, MaximumAttempts: 2}})
+				switch {
+				case timedOut:
+					_ = workflow.ExecuteActivity(closeCtx, ActivityCloseHumanRequest, CloseHumanRequestInput{OperationID: operationID, Status: "expired"}).Get(ctx, nil)
+					if err := emit(activityCtx, state, "human.timed_out", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "timeout_seconds": timeoutSeconds, "timeout_policy": "fallback"}); err != nil {
+						return result, err
+					}
+					toolResult.Content = "No human help arrived within the timeout. Try a different approach on the page, or report what blocked you."
+				case approved:
+					answerText := formAnswerText(answer)
+					_ = workflow.ExecuteActivity(closeCtx, ActivityCloseHumanRequest, CloseHumanRequestInput{OperationID: operationID, Status: "answered", Response: answerText, ActorID: answer.ActorID}).Get(ctx, nil)
+					if err := emit(activityCtx, state, "human.answered", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "actor": answer.ActorID, "response": answerText}); err != nil {
+						return result, err
+					}
+					// Re-read the page after the human worked in it: the agent gets
+					// the CURRENT URL and title, not the pre-handoff snapshot —
+					// they may have navigated through a whole login flow.
+					var afterURL string
+					{
+						captureCtx := workflow.WithActivityOptions(activityCtx, workflow.ActivityOptions{StartToCloseTimeout: 60 * time.Second, ScheduleToCloseTimeout: 90 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 2}})
+						var stateResult ToolResult
+						if err := workflow.ExecuteActivity(captureCtx, ActivityRunTool, ToolRequest{RunID: input.RunID, OperationID: operationID, Name: "browser", Project: input.Project, WorkspacePath: input.WorkspacePath, Arguments: map[string]any{"action": "screenshot"}, Sandbox: input.Sandbox, VisionDescribe: false}).Get(ctx, &stateResult); err == nil {
+							afterURL = firstLineAfter(stateResult.Content, "url:")
+						}
+					}
+					toolResult.Content = fmt.Sprintf("The human finished working in the browser (their note: %s). The tab is still open and their session (cookies) is preserved. Current page: %s. Continue from here — check the page state (content/screenshot) before acting.", answerText, afterURL)
+				default:
+					_ = workflow.ExecuteActivity(closeCtx, ActivityCloseHumanRequest, CloseHumanRequestInput{OperationID: operationID, Status: "cancelled", ActorID: answer.ActorID}).Get(ctx, nil)
+					if err := emit(activityCtx, state, "human.cancelled", map[string]any{"operation_id": operationID, "arguments_hash": argumentsHash, "actor": answer.ActorID, "reason": approvalText(answer.Reason)}); err != nil {
+						return result, err
+					}
+					toolResult.Content = "The human cancelled the browser help request" + approvalSuffix(answer.Reason)
+					toolBlocked = true
+				}
+				executed[callKey] = executedCall{operationID: operationID, result: toolResult}
+			} else if call.Name == "ask_human" {
 				// Escalation to a human (docs/triggers-and-escalations.md §5-13,
 				// docs/org-structure.md §25-33): a self-contained question with
 				// optional structured options or a form schema (docs/interactive-HITL.md

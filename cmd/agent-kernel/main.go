@@ -1902,6 +1902,12 @@ func main() {
 	// the same process memory. ?project= drives auth like /v1/agent/runs.
 	registerConsoleRoutes(mux, consoleDeps{console: activities.Console, gate: gate, audit: ws.RecordAccessAudit})
 
+	// Browser handoff live surface (docs/interactive-HITL.md §9): the human's
+	// window into the agent's tab while a browser_help question is open —
+	// live screenshot polling plus CDP input forwarding, gated on an active
+	// help window + operator role + project scope.
+	registerBrowserLiveRoutes(mux, browserLiveDeps{activities: activities, gate: gate})
+
 	mux.HandleFunc("POST /v1/agent/runs/{runID}/note", func(w http.ResponseWriter, r *http.Request) {
 		var note agent.UserNote
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&note); err != nil && !errors.Is(err, io.EOF) {

@@ -136,6 +136,7 @@ import { copyText } from './clipboard'
 import MediaViewer, { type MediaViewerPayload } from './MediaViewer'
 import { loadWorkspaceFilePreview, isWorkspaceDirectoryPath, storageBrowseUrl } from './filePreview'
 import { useMentionMenu, MentionMenu } from './MentionMenu'
+import BrowserHandoffPanel from './BrowserHandoffPanel'
 import { randomUUID } from './uuid'
 
 function message(error: unknown) { return error instanceof Error ? error.message : 'Request failed' }
@@ -581,7 +582,7 @@ function hintQueryForFollowUp(messages: ChatMessage[]): string {
  * re-rendering the whole conversation. Рендер карточки (текст вопроса,
  * контекст, исход) — общий @temporality/ui-core; здесь — web-кожа действий:
  * варианты ответа, свободный ввод, отмена и HumanForm для схем. */
-function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, runFinished }: {
+function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, runFinished, runId }: {
   question: ChatQuestion
   busy: boolean
   // HITL approvals are operator-gated server-side; a lower role sees the
@@ -594,6 +595,9 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, r
   // карточка сворачивается в исход «отменён» без кнопок. Страхует и старые
   // раны без события human.cancelled в журнале: решение всё равно отвечает 409.
   runFinished?: boolean
+  /** Run of the asking message — browser_help открывает живую вкладку этого
+   *  рана (§9); без него кнопка помощи не показывается. */
+  runId?: string
 }) {
   const { t, locale } = useI18n()
   const [answer, setAnswer] = useState('')
@@ -609,6 +613,10 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, r
   // Запрос полномочий (§7): карточка решений утвердить/отклонить — не
   // свободный ответ (как и в Agent Runs/десктопе).
   const isMandate = question.kind === 'mandate_request'
+  // Помощь в браузере (§9): вместо свободного ответа человек работает в
+  // живой вкладке агента — панель с пробросом кликов и ввода прямо в карточке.
+  const isBrowserHelp = question.kind === 'browser_help'
+  const [browserOpen, setBrowserOpen] = useState(false)
   if (effective.state !== 'pending') {
     // H-10 «история принятых решений»: решение/субъект/время — в строке
     // исхода решённого вопроса (данные — из серверного human_request или
@@ -639,7 +647,32 @@ function ChatQuestionCard({ question, busy, locked, onAnswer, project, onFile, r
       renderText={renderText}
       actions={
         <>
-          {isMandate ? (
+          {isBrowserHelp ? (
+            <>
+              {!browserOpen ? (
+                <div style={{ marginTop: '0.5rem' }}>
+                  <button
+                    disabled={busy || locked || !runId}
+                    onClick={() => setBrowserOpen(true)}
+                    style={{ background: 'var(--tm-teal)', border: 'none', borderRadius: '4px', color: '#fff', cursor: 'pointer', fontSize: '0.78rem', padding: '0.4rem 0.9rem' }}
+                  >🌐 {t('browser.handoff_open')}</button>
+                </div>
+              ) : (
+                <BrowserHandoffPanel
+                  project={project}
+                  runId={runId ?? ''}
+                  onDone={(note) => onAnswer(note || t('browser.handoff_done_default'), true)}
+                />
+              )}
+              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.4rem' }}>
+                <button
+                  disabled={busy || locked}
+                  onClick={() => onAnswer('', false)}
+                  style={{ background: 'none', border: '1px solid var(--tm-border)', borderRadius: '4px', color: 'var(--tm-muted)', cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}
+                >{t('runs.cancel_question') ?? 'Cancel question'}</button>
+              </div>
+            </>
+          ) : isMandate ? (
             <>
               <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.5rem' }}>
                 <input
@@ -3356,6 +3389,7 @@ export default function Workspace({ project, defaultAgentId, defaultModel }: { p
                           locked={!canOperatorChat}
                           runFinished={!!msg.status && msg.status !== 'running'}
                           project={project}
+                          runId={msg.runId}
                           onFile={(path) => { void onFileLink(path) }}
                           onAnswer={(response, approved, values, reason) => { void answerQuestion(activeConv.id, msg.runId!, msg.question!, response, approved, values, reason) }}
                         />

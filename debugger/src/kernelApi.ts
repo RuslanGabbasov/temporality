@@ -1547,6 +1547,45 @@ export async function runTraceImage(project: string, runID: string, name: string
   return response
 }
 
+// ── Browser handoff (docs/interactive-HITL.md §9): the human's window into
+// the agent's tab while a browser_help question is open ─────────────────────
+
+/** One live snapshot of the run's browser tab: where the page is and its
+ *  current pixels (data URL — the panel polls this ~1s while open). */
+export interface BrowserLiveSnapshot {
+  project: string
+  run_id: string
+  url: string
+  title: string
+  /** CSS viewport size — displayed clicks are scaled by it onto page coords. */
+  css_width: number
+  css_height: number
+  image: string
+}
+
+export function browserLiveView(project: string, runID: string): Promise<BrowserLiveSnapshot> {
+  return request(`/v1/agent/runs/${encodeURIComponent(runID)}/browser/live?project=${encodeURIComponent(project)}`)
+}
+
+/** One human input event forwarded into the agent's tab over CDP. Typed
+ *  text may be a password — it goes straight into the page and is never
+ *  journaled or echoed anywhere. */
+export interface BrowserLiveInput {
+  type: 'click' | 'text' | 'key' | 'scroll'
+  x?: number
+  y?: number
+  text?: string
+  key?: string
+  delta_y?: number
+}
+
+export function browserLiveInput(project: string, runID: string, input: BrowserLiveInput): Promise<{ ok: boolean }> {
+  return request(`/v1/agent/runs/${encodeURIComponent(runID)}/browser/input?project=${encodeURIComponent(project)}`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
 export async function storageUploadFile(project: string, area: 'workspace' | 'cache', path: string, data: Blob | ArrayBuffer, overwrite = false): Promise<{ path: string }> {
   const response = await fetch(`${KERNEL_API}/v1/workspace/storage/projects/${encodeURIComponent(project)}/files?area=${encodeURIComponent(area)}&path=${encodeURIComponent(path)}${overwrite ? '&overwrite=1' : ''}`, {
     method: 'POST',

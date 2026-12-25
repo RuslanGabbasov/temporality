@@ -214,6 +214,9 @@ type Activities struct {
 	// browserTabs tracks one tab per run; idle tabs are swept on every call.
 	browserTabsMu sync.Mutex
 	browserTabs   map[string]*browserTab
+	// browserHelp tracks runs with an open browser-help handoff window — the
+	// agent asked the human to work in its tab (captcha, login wall).
+	browserHelp browserHelpRegistry
 	// Tokens is the ephemeral live-token bus feeding the /runs/{id}/tokens SSE
 	// endpoint; nil disables streaming (tests run the blocking path).
 	Tokens *TokenBus

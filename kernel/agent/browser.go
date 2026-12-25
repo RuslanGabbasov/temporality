@@ -44,15 +44,17 @@ const (
 
 var browserTool = llm.ToolDef{
 	Name:        "browser",
-	Description: "Drive a headless browser for JS-rendered pages and interaction: open a URL (waits for load), click a CSS selector, fill an input, evaluate JavaScript (JSON result), extract the rendered page as markdown, take a screenshot (attached as a vision block), or close the tab. One tab per run persists across calls — state (cookies of the session, JS globals) survives until close. Prefer web_fetch for static pages: this tool is for content that needs real rendering.",
+	Description: "Drive a headless browser for JS-rendered pages and interaction: open a URL (waits for load), click a CSS selector, fill an input, evaluate JavaScript (JSON result), extract the rendered page as markdown, take a screenshot (attached as a vision block), or close the tab. One tab per run persists across calls — state (cookies of the session, JS globals) survives until close. Prefer web_fetch for static pages: this tool is for content that needs real rendering. STUCK ON A CAPTCHA OR LOGIN WALL: call request_help with a clear question — the run pauses, the human gets a live view of THIS tab in the Temporality UI and logs in or solves the captcha themselves, and you continue in the same tab with their session (cookies) preserved. Never give up on a login/captcha page without trying request_help first.",
 	Parameters: map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"action":     map[string]any{"type": "string", "enum": []string{"open", "click", "fill", "evaluate", "content", "screenshot", "close"}, "description": "What to do"},
-			"url":        map[string]any{"type": "string", "description": "open: absolute http(s) URL to navigate to"},
-			"selector":   map[string]any{"type": "string", "description": "click/fill: CSS selector of the element"},
-			"text":       map[string]any{"type": "string", "description": "fill: text to type into the focused element"},
-			"expression": map[string]any{"type": "string", "description": "evaluate: JavaScript expression, must be JSON-serializable (returnByValue)"},
+			"action":      map[string]any{"type": "string", "enum": []string{"open", "click", "fill", "evaluate", "content", "screenshot", "close", "request_help"}, "description": "What to do. request_help: hand the tab to the human for a captcha/login wall (requires question)"},
+			"url":         map[string]any{"type": "string", "description": "open: absolute http(s) URL to navigate to"},
+			"selector":    map[string]any{"type": "string", "description": "click/fill: CSS selector of the element"},
+			"text":        map[string]any{"type": "string", "description": "fill: text to type into the focused element"},
+			"expression":  map[string]any{"type": "string", "description": "evaluate: JavaScript expression, must be JSON-serializable (returnByValue)"},
+			"question":    map[string]any{"type": "string", "description": "request_help: what the human should do in the browser, e.g. «Пройди капчу и нажми Войти» — self-contained"},
+			"timeout_sec": map[string]any{"type": "integer", "description": "request_help: how long to wait for the human, seconds (default 1800)"},
 		},
 		"required": []string{"action"},
 	},
@@ -370,9 +372,23 @@ func (a *Activities) handleBrowser(ctx context.Context, request ToolRequest) (To
 		return a.browserScreenshot(ctx, request)
 	case "close":
 		return a.browserClose(ctx, request)
+	case "help_begin":
+		// Internal: the workflow's browser-help interception opens the
+		// handoff window through this action — the model never calls it.
+		ttl := browserHelpTTL
+		if requested, ok := numericArg(request.Arguments["ttl_seconds"]); ok && requested > 0 {
+			ttl = time.Duration(requested) * time.Second
+		}
+		a.BeginBrowserHelp(request.RunID, ttl)
+		return ToolResult{Content: "browser help window opened"}, nil
+	case "help_end":
+		// Internal: the wait ended (answered, cancelled, timed out) — close
+		// the window so input forwarding stops with the question.
+		a.EndBrowserHelp(request.RunID)
+		return ToolResult{Content: "browser help window closed"}, nil
 	default:
 		return ToolResult{}, temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("unknown action %q (open, click, fill, evaluate, content, screenshot, close)", action), "InvalidToolArguments", nil)
+			fmt.Sprintf("unknown action %q (open, click, fill, evaluate, content, screenshot, close, request_help)", action), "InvalidToolArguments", nil)
 	}
 }
 
@@ -384,6 +400,18 @@ func browserArgument(request ToolRequest, name string) (string, error) {
 			fmt.Sprintf("%s is required for this action", name), "InvalidToolArguments", nil)
 	}
 	return value, nil
+}
+
+// firstLineAfter extracts the first line carrying the given prefix from a
+// tool result content — the browser screenshot result reports "opened: …\nurl: …"
+// shapes and the browser-help interception needs the URL line.
+func firstLineAfter(content, prefix string) string {
+	for _, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		}
+	}
+	return ""
 }
 
 func (a *Activities) browserOpen(ctx context.Context, request ToolRequest) (ToolResult, error) {
@@ -634,7 +662,15 @@ func (a *Activities) browserScreenshot(ctx context.Context, request ToolRequest)
 	if err != nil {
 		return ToolResult{}, temporal.NewNonRetryableApplicationError("screenshot: "+err.Error(), "UnsupportedContent", nil)
 	}
-	return ToolResult{Content: meta.summary(), Images: []llm.ImageBlock{block}}, nil
+	// The URL rides the content, not just the image: the agent (and the
+	// browser-help card) must know WHERE the screenshot was taken, and the
+	// browser-help interception parses it from here.
+	pageURL := currentTabURL(ctx, a, tab)
+	content := meta.summary()
+	if pageURL != "" {
+		content += "\nurl: " + pageURL
+	}
+	return ToolResult{Content: content, Images: []llm.ImageBlock{block}}, nil
 }
 
 func (a *Activities) browserClose(ctx context.Context, request ToolRequest) (ToolResult, error) {
