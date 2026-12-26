@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Типы Execution Target (§2.1). Тип определяет особенности среды, но не
@@ -244,7 +246,13 @@ func (s *Store) UpsertExecutionTarget(ctx context.Context, t *ExecutionTarget) e
 func (s *Store) GetExecutionTarget(ctx context.Context, id string) (ExecutionTarget, error) {
 	row := s.pool.QueryRow(ctx,
 		`SELECT `+executionTargetColumns+` FROM execution_target WHERE id=$1`, id)
-	return scanExecutionTarget(row)
+	target, err := scanExecutionTarget(row)
+	// Отсутствие записи — управляемый отказ (resolveTarget отвечает
+	// «unknown execution target»), а не голая ошибка скана в агенте.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ExecutionTarget{}, ErrNotFound
+	}
+	return target, err
 }
 
 // ListExecutionTargets — среды пользователя (реестр §3.1: доступность ≠ доступ).
@@ -447,7 +455,11 @@ func (s *Store) CreateExecutionWorkspace(ctx context.Context, w *ExecutionWorksp
 func (s *Store) GetExecutionWorkspace(ctx context.Context, id string) (ExecutionWorkspace, error) {
 	row := s.pool.QueryRow(ctx,
 		`SELECT `+executionWorkspaceColumns+` FROM execution_workspace WHERE id=$1`, id)
-	return scanExecutionWorkspace(row)
+	w, err := scanExecutionWorkspace(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ExecutionWorkspace{}, ErrNotFound
+	}
+	return w, err
 }
 
 // normalizeWorkspaceRootPath — корневой путь области нормализуется к
