@@ -22,6 +22,7 @@ import { InboxScreen } from "../features/inbox";
 import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
 import { ReposScreen, useHomeDir } from "../features/repos";
+import { SessionsScreen } from "../features/sessions";
 import { onDialogJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
 import { onArtifactJump } from "../features/artifacts/navigation";
@@ -64,7 +65,8 @@ function deriveCounts(
 }
 
 export function AppShell() {
-  // Разработчик начинает с репозиториев, а не с «Моего дня» (§20).
+  // Человек возвращается к своим рабочим сессиям (§3.1), а не к каталогу
+  // репозиториев и не к «Моему дню».
   const [route, setRoute] = useState<RouteId>(DEFAULT_ROUTE);
   const home = useHomeDir();
   const [quickOpen, setQuickOpen] = useState(false);
@@ -210,6 +212,13 @@ export function AppShell() {
 
   const screen = () => {
     switch (route) {
+      case "sessions":
+        return (
+          <SessionsScreen
+            projects={projects}
+            onOpenSession={() => setRoute("agents")}
+          />
+        );
       case "repos":
         return (
           <ReposScreen

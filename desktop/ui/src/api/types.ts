@@ -331,6 +331,44 @@ export interface SagaBrief {
   completed?: number;
 }
 
+// --- Work sessions (§12 этап 1) --------------------------------------------
+
+/** Виды связей сессии (§2.3): понятия не смешиваются. */
+export type SessionLinkKind = "task" | "dialog" | "run" | "repository" | "checkout" | "environment";
+
+/** Связь сессии с сущностью другого вида. */
+export interface SessionLink {
+  session_id: string;
+  kind: SessionLinkKind;
+  ref_id: string;
+  added_by?: string;
+  added_at: string;
+}
+
+/**
+ * Рабочая сессия — долговременный рабочий контекст (§2.1): «исследование и
+ * переработка архитектуры синхронизации», «устранение сложного дефекта».
+ * Живёт дни и недели. Состояние ОБЩЕЕ для команды; персональное рабочее
+ * место (выбранный диалог, позиция просмотра, локальные пути) хранится
+ * отдельно, на машине человека (§2.2).
+ */
+export interface WorkSession {
+  id: string;
+  title: string;
+  description?: string;
+  /** Проект и сага необязательны: сессия может быть самостоятельной работой. */
+  project_id?: ProjectId;
+  saga_id?: string;
+  /** Резюме последнего существенного изменения — человеческим языком. */
+  last_change_summary?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at?: string;
+  last_activity_at?: string;
+  archived_at?: string;
+  links?: SessionLink[];
+}
+
 // --- Agents -----------------------------------------------------------------
 
 export type AgentStatus = "idle" | "running" | "waiting" | "blocked" | "failed" | "completed";

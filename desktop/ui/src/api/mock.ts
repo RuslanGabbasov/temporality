@@ -30,12 +30,15 @@ import type {
   RepositoryProbe,
   SagaBrief,
   ServerMessage,
+  SessionLink,
+  SessionLinkKind,
   StartRunCommand,
   Task,
   TimeBlock,
   UserStateSnapshot,
   WidgetSpec,
   WidgetSuggestion,
+  WorkSession,
 } from "./types";
 import { EVENT_ENVELOPE_VERSION } from "./types";
 import type { DesktopClient, EventHandler } from "./client";
@@ -72,6 +75,7 @@ export class MockDesktopClient implements DesktopClient {
   private projects: Project[] = [];
   private repositories: ProjectRepository[] = [];
   private checkouts: RepositoryCheckout[] = [];
+  private workSessions: WorkSession[] = [];
   private sagas: SagaBrief[] = [];
   /** Состояние offline-очереди в моке: его видно в индикаторе подключения. */
   private queuedMutations = 0;
@@ -195,6 +199,37 @@ export class MockDesktopClient implements DesktopClient {
     this.sagas = [
       { saga_id: "saga-migration", title: "Миграция отчётности", goal: "Уйти от ручных сводок", running: 1 },
       { saga_id: "saga-digest", title: "Дайджесты по расписанию" },
+    ];
+
+    // Рабочие сессии (§12 этап 1): долговременные рабочие контексты.
+    this.workSessions = [
+      {
+        id: "wsess-sync",
+        title: "Переработка архитектуры синхронизации",
+        description: "очередь изменений, повтор отправки, конфликты версий",
+        project_id: "proj-reporting",
+        saga_id: "saga-migration",
+        last_change_summary: "Агент подготовил реализацию, ожидает проверки.",
+        created_by: "dev",
+        created_at: t,
+        updated_at: t,
+        last_activity_at: t,
+        links: [
+          { session_id: "wsess-sync", kind: "dialog", ref_id: "at-1", added_at: t },
+          { session_id: "wsess-sync", kind: "dialog", ref_id: "at-2", added_at: t },
+          { session_id: "wsess-sync", kind: "task", ref_id: "task-1", added_at: t },
+        ],
+      },
+      {
+        id: "wsess-defect",
+        title: "Сложный дефект: падает сборка на стенде",
+        description: "воспроизвести, найти причину, починить",
+        created_by: "dev",
+        created_at: t,
+        updated_at: t,
+        last_activity_at: t,
+        links: [{ session_id: "wsess-defect", kind: "dialog", ref_id: "at-3", added_at: t }],
+      },
     ];
 
     this.tasks = [
@@ -1052,6 +1087,106 @@ export class MockDesktopClient implements DesktopClient {
       }
       case "list_sagas":
         return this.sagas as T;
+      // -- work sessions (§12 этап 1) ---------------------------------------
+      case "list_work_sessions": {
+        const query = String(args.query ?? "").trim().toLowerCase();
+        const archived = args.archived === true;
+        const projectId = String(args.project_id ?? "").trim();
+        const sessions = this.workSessions
+          .filter((session) => (session.archived_at !== undefined) === archived)
+          .filter((session) => projectId === "" || session.project_id === projectId)
+          .filter(
+            (session) =>
+              query === "" ||
+              `${session.title} ${session.description ?? ""}`.toLowerCase().includes(query),
+          );
+        return sessions as T;
+      }
+      case "create_work_session": {
+        const title = String(args.title ?? "").trim();
+        if (title === "") throw new Error("title is required");
+        const session: WorkSession = {
+          id: `wsess-${Math.random().toString(36).slice(2, 8)}`,
+          title,
+          description: String(args.description ?? "").trim() || undefined,
+          project_id: String(args.project_id ?? "").trim() || undefined,
+          saga_id: String(args.saga_id ?? "").trim() || undefined,
+          created_by: "dev",
+          created_at: now(),
+          updated_at: now(),
+          last_activity_at: now(),
+          links: [],
+        };
+        this.workSessions = [session, ...this.workSessions];
+        return session as T;
+      }
+      case "get_work_session": {
+        const id = String(args.id ?? "");
+        const session = this.workSessions.find((item) => item.id === id);
+        if (session === undefined) throw new Error(`сессия не найдена: ${id}`);
+        return session as T;
+      }
+      case "update_work_session": {
+        const id = String(args.id ?? "");
+        let updated: WorkSession | undefined;
+        this.workSessions = this.workSessions.map((session) => {
+          if (session.id !== id) return session;
+          updated = {
+            ...session,
+            title: String(args.title ?? "").trim() || session.title,
+            description: String(args.description ?? "").trim() || session.description,
+            project_id: String(args.project_id ?? "").trim() || session.project_id,
+            saga_id: String(args.saga_id ?? "").trim() || session.saga_id,
+            last_change_summary: String(args.last_change_summary ?? "").trim() || session.last_change_summary,
+            updated_at: now(),
+            last_activity_at: now(),
+          };
+          return updated;
+        });
+        if (updated === undefined) throw new Error(`сессия не найдена: ${id}`);
+        return updated as T;
+      }
+      case "archive_work_session": {
+        const id = String(args.id ?? "");
+        const archived = args.archived === true;
+        let updated: WorkSession | undefined;
+        this.workSessions = this.workSessions.map((session) => {
+          if (session.id !== id) return session;
+          updated = { ...session, archived_at: archived ? now() : undefined, updated_at: now() };
+          return updated;
+        });
+        if (updated === undefined) throw new Error(`сессия не найдена: ${id}`);
+        return updated as T;
+      }
+      case "delete_work_session": {
+        const id = String(args.id ?? "");
+        this.workSessions = this.workSessions.filter((session) => session.id !== id);
+        return undefined as T;
+      }
+      case "add_work_session_link": {
+        const id = String(args.id ?? "");
+        const kind = String(args.kind ?? "") as SessionLinkKind;
+        const refId = String(args.ref_id ?? "");
+        this.workSessions = this.workSessions.map((session) => {
+          if (session.id !== id) return session;
+          const links = session.links ?? [];
+          if (links.some((link) => link.kind === kind && link.ref_id === refId)) return session;
+          const link: SessionLink = { session_id: id, kind, ref_id: refId, added_at: now() };
+          return { ...session, links: [...links, link], last_activity_at: now() };
+        });
+        return undefined as T;
+      }
+      case "remove_work_session_link": {
+        const id = String(args.id ?? "");
+        const kind = String(args.kind ?? "") as SessionLinkKind;
+        const refId = String(args.ref_id ?? "");
+        this.workSessions = this.workSessions.map((session) =>
+          session.id === id
+            ? { ...session, links: (session.links ?? []).filter((link) => !(link.kind === kind && link.ref_id === refId)) }
+            : session,
+        );
+        return undefined as T;
+      }
       case "complete_folder": {
         // Мок повторяет поведение Rust: домашний каталог сразу, дальше — по
         // набранному. Фикстура домашнего каталога одинакова в тестах.

@@ -74,6 +74,15 @@ pub fn run() {
             commands::repos::complete_folder,
             commands::repos::get_home_dir,
             commands::repos::list_sagas,
+            // work sessions (§12 этап 1: долговременный рабочий контекст)
+            commands::worksessions::list_work_sessions,
+            commands::worksessions::create_work_session,
+            commands::worksessions::get_work_session,
+            commands::worksessions::update_work_session,
+            commands::worksessions::archive_work_session,
+            commands::worksessions::delete_work_session,
+            commands::worksessions::add_work_session_link,
+            commands::worksessions::remove_work_session_link,
             // inbox (S2)
             commands::inbox::list_inbox,
             commands::inbox::create_inbox_item,

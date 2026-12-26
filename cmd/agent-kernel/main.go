@@ -3574,6 +3574,9 @@ func main() {
 	// несколько репозиториев, и они общие для команды — каноническая запись
 	// живёт в базе, локальные копии остаются на машинах разработчиков.
 	RegisterProjectRepositoryRoutes(mux, gate, ws)
+	// Рабочие сессии (docs/worksession-improvments.md §12 этап 1): долговременный
+	// рабочий контекст и общее пространство команды.
+	RegisterWorkSessionRoutes(mux, gate, ws)
 	// Supervisor saga curation (docs/sagas.md §8.1): the judge walks the
 	// recent tasks and re-points them at the right sagas — dry-run plan by
 	// default, apply emits the same saga.* events the UI does.

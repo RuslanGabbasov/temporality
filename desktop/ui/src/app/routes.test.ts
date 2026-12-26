@@ -11,6 +11,7 @@ import { ru } from "../i18n/ru";
 import { translate } from "../i18n";
 
 const RU_TITLES: Record<string, string> = {
+  sessions: "Сессии",
   repos: "Репозитории",
   workspaces: "Эпики и тикеты",
   agents: "Агенты",
@@ -26,6 +27,7 @@ const RU_TITLES: Record<string, string> = {
 };
 
 const EN_TITLES: Record<string, string> = {
+  sessions: "Work sessions",
   repos: "Repositories",
   workspaces: "Epics & Tickets",
   agents: "Agents",
@@ -55,22 +57,34 @@ describe("ROUTES titles", () => {
     }
   });
 
-  // §20: главная навигация начинается с репозиториев и эпиков с тикетами —
-  // разработчик мыслит ими, а «Мой день»/«Календарь» (тайм-трекер менеджера)
-  // ушли во вторичные поверхности, оставшись доступными.
-  it("главная навигация построена вокруг репозиториев, эпиков и тикетов", () => {
+  // Переработка Desktop (docs/worksession-improvments.md §3.1, §11.1): главная
+  // страница — рабочие сессии, а не каталог репозиториев и не «Мой день».
+  it("главная страница — рабочие сессии", () => {
     const main = ROUTES.filter((route) => route.kind === "main").map((route) => route.id);
-    expect(main.slice(0, 2)).toEqual(["repos", "workspaces"]);
-    expect(main).not.toContain("myday");
-    expect(main).not.toContain("calendar");
+    expect(main[0]).toBe("sessions");
+    expect(DEFAULT_ROUTE).toBe("sessions");
+  });
 
+  // §11.2: репозитории — часть контекста работы, а не основная единица
+  // навигации; каталог переехал во вторичные поверхности, оставшись доступным.
+  it("репозитории ушли во вторичные поверхности", () => {
+    const main = ROUTES.filter((route) => route.kind === "main").map((route) => route.id);
+    const secondary = ROUTES.filter((route) => route.kind === "secondary").map((route) => route.id);
+    expect(main).not.toContain("repos");
+    expect(secondary).toContain("repos");
+  });
+
+  // Личный тайм-трекер менеджера по-прежнему доступен, но не задаёт тон.
+  it("«Мой день» и «Календарь» остаются вторичными", () => {
     const secondary = ROUTES.filter((route) => route.kind === "secondary").map((route) => route.id);
     expect(secondary).toContain("myday");
     expect(secondary).toContain("calendar");
   });
 
-  it("приложение открывается на репозиториях", () => {
-    expect(DEFAULT_ROUTE).toBe("repos");
-    expect(ROUTES.some((route) => route.id === DEFAULT_ROUTE)).toBe(true);
+  // §9.3: глобальная навигация компактна — сессии, очередь запросов, работа с
+  // агентами и результатами; всё остальное открывается по запросу.
+  it("главная навигация компактна", () => {
+    const main = ROUTES.filter((route) => route.kind === "main").map((route) => route.id);
+    expect(main).toEqual(["sessions", "waiting", "agents", "artifacts", "inbox"]);
   });
 });

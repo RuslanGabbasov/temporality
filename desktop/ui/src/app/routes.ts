@@ -1,17 +1,18 @@
 /**
- * Реестр маршрутов приложения (§19 ТЗ: основная навигация и дополнительные
- * поверхности; §20 — переупорядочивание под разработчика).
+ * Реестр маршрутов приложения (§19 ТЗ; §20 — репозитории, эпики и тикеты;
+ * §21 — рабочие сессии как основная единица работы, docs/worksession-improvments.md).
  *
  * Разработчик за своей машиной мыслит репозиториями, эпиками (сагами) и
- * тикетами, а не «проектами и задачами менеджера». Поэтому главная навигация
- * начинается с репозиториев и эпиков с тикетами, а «Мой день» и «Календарь»
- * (личный тайм-трекер менеджера) уходят во вторичные поверхности — они никуда
- * не делись, но больше не задают тон приложению.
+ * тикетами, а основная единица его работы — долговременная сессия. Поэтому
+ * главная навигация начинается с сессий, а репозитории (§11.2 ТЗ переработки)
+ * и личный тайм-трекер менеджера («Мой день», «Календарь») — вторичные
+ * поверхности: они доступны, но не задают тон приложению.
  */
 
 import type { MessageKey } from "../i18n";
 
 export type RouteId =
+  | "sessions"
   | "repos"
   | "workspaces"
   | "agents"
@@ -36,30 +37,32 @@ export interface RouteDef {
 }
 
 export const ROUTES: RouteDef[] = [
-  // Репозитории — разводящая страница (§20): папки на машине разработчика,
-  // связанные с проектами, и их эпики с тикетами.
-  { id: "repos", titleKey: "nav.repos", kind: "main", shortcut: "⌘1" },
-  // Эпики и тикеты (Team OS): цели проекта ↔ саги и канбан тикетов.
-  { id: "workspaces", titleKey: "nav.workspaces", kind: "main", shortcut: "⌘2" },
+  // Рабочие сессии — главная страница после запуска (§3.1): рабочие контексты,
+  // к которым человек быстро возвращается, а не каталог репозиториев.
+  { id: "sessions", titleKey: "nav.sessions", kind: "main", shortcut: "⌘1" },
+  // Центр активности появится на этапе 2; пока его роль играет очередь
+  // «Ждут меня» — единственное место, где ждут решения человека.
+  { id: "waiting", titleKey: "nav.waiting", kind: "main", shortcut: "⌘2" },
   { id: "agents", titleKey: "nav.agents", kind: "main", shortcut: "⌘3" },
   // Артефакты — собственный раздел (§6): изучение и согласование результатов
   // агентов, а не подраздел Agent Workspace.
   { id: "artifacts", titleKey: "nav.artifacts", kind: "main", shortcut: "⌘4" },
-  // Waiting for Me — решения пользователя часть ежедневного рабочего контекста.
-  { id: "waiting", titleKey: "nav.waiting", kind: "main", shortcut: "⌘5" },
-  { id: "inbox", titleKey: "nav.inbox", kind: "main", shortcut: "⌘6" },
-  // Control Room (§8 Execution Control Plane): оперативный обзор исполнений
-  // и вмешательство (Live View — внутри раздела, §10).
-  { id: "controlRoom", titleKey: "nav.controlRoom", kind: "main", shortcut: "⌘7" },
-  // Вторичные поверхности: личный тайм-трекер («Мой день», «Календарь») и
-  // диагностика исполнения. Нужны под рукой, но не задают тон приложению.
+  { id: "inbox", titleKey: "nav.inbox", kind: "main", shortcut: "⌘5" },
+  // Вторичные поверхности: каталоги и личный тайм-трекер. Репозитории с §11.2
+  // переработки — часть контекста работы, а не основная единица навигации.
+  { id: "repos", titleKey: "nav.repos", kind: "secondary" },
+  // Эпики и тикеты (Team OS): цели проекта ↔ саги и канбан тикетов.
+  { id: "workspaces", titleKey: "nav.workspaces", kind: "secondary" },
   { id: "myday", titleKey: "nav.myday", kind: "secondary" },
   { id: "calendar", titleKey: "nav.calendar", kind: "secondary" },
+  // Control Room (§8 Execution Control Plane): оперативный обзор исполнений
+  // и вмешательство (Live View — внутри раздела, §10).
+  { id: "controlRoom", titleKey: "nav.controlRoom", kind: "secondary" },
   { id: "cockpit", titleKey: "nav.cockpit", kind: "secondary" },
   // Среды исполнения (§13.2): реестр сред и управление доступностью (§3.5).
   { id: "execution", titleKey: "nav.executionEnvs", kind: "secondary" },
   { id: "settings", titleKey: "nav.settings", kind: "secondary" },
 ];
 
-/** Раздел, который открывается при запуске: разработчик начинает с репозиториев. */
-export const DEFAULT_ROUTE: RouteId = "repos";
+/** Раздел, который открывается при запуске: человек возвращается к сессиям. */
+export const DEFAULT_ROUTE: RouteId = "sessions";

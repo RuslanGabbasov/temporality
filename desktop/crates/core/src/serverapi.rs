@@ -895,6 +895,84 @@ impl ServerApiClient {
         .await
     }
 
+    /// `GET /v1/workspace/sessions` — рабочие сессии (§12 этап 1): список
+    /// недавних, поиск, архив. Сессия — общее пространство команды, поэтому
+    /// источник истины — сервер, а не локальный список.
+    pub async fn list_work_sessions(&self, query: &str) -> Result<Value, ServerApiError> {
+        let path = if query.trim().is_empty() {
+            "/v1/workspace/sessions".to_string()
+        } else {
+            format!("/v1/workspace/sessions?{}", query.trim_start_matches('?'))
+        };
+        self.call("GET", &path, None).await
+    }
+
+    /// `POST /v1/workspace/sessions` — создать рабочую сессию.
+    pub async fn create_work_session(&self, body: &Value) -> Result<Value, ServerApiError> {
+        self.call("POST", "/v1/workspace/sessions", Some(body)).await
+    }
+
+    /// `GET /v1/workspace/sessions/{id}` — сессия со связями.
+    pub async fn get_work_session(&self, id: &str) -> Result<Value, ServerApiError> {
+        self.call(
+            "GET",
+            &format!("/v1/workspace/sessions/{}", encode_query(id)),
+            None,
+        )
+        .await
+    }
+
+    /// `PATCH /v1/workspace/sessions/{id}` — правка сессии, в том числе архив.
+    pub async fn update_work_session(&self, id: &str, body: &Value) -> Result<Value, ServerApiError> {
+        self.call(
+            "PATCH",
+            &format!("/v1/workspace/sessions/{}", encode_query(id)),
+            Some(body),
+        )
+        .await
+    }
+
+    /// `DELETE /v1/workspace/sessions/{id}` — удалить сессию.
+    pub async fn delete_work_session(&self, id: &str) -> Result<Value, ServerApiError> {
+        self.call(
+            "DELETE",
+            &format!("/v1/workspace/sessions/{}", encode_query(id)),
+            None,
+        )
+        .await
+    }
+
+    /// `POST /v1/workspace/sessions/{id}/links` — связать сессию с диалогом,
+    /// work item, запуском или репозиторием.
+    pub async fn add_work_session_link(&self, id: &str, body: &Value) -> Result<Value, ServerApiError> {
+        self.call(
+            "POST",
+            &format!("/v1/workspace/sessions/{}/links", encode_query(id)),
+            Some(body),
+        )
+        .await
+    }
+
+    /// `DELETE /v1/workspace/sessions/{id}/links?kind=&ref_id=` — убрать связь.
+    pub async fn remove_work_session_link(
+        &self,
+        id: &str,
+        kind: &str,
+        ref_id: &str,
+    ) -> Result<Value, ServerApiError> {
+        self.call(
+            "DELETE",
+            &format!(
+                "/v1/workspace/sessions/{}/links?kind={}&ref_id={}",
+                encode_query(id),
+                encode_query(kind),
+                encode_query(ref_id)
+            ),
+            None,
+        )
+        .await
+    }
+
     /// `GET /v1/workspace/artifacts/{id}/annotations?version=` — замечания
     /// к фрагментам версии документа (§6.4 плана UX).
     pub async fn artifact_annotations(
