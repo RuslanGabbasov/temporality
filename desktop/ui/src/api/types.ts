@@ -346,6 +346,30 @@ export interface CheckoutGitState {
   checked_at?: string;
 }
 
+/** Одна рабочая копия репозитория: основной checkout или worktree (§6.2). */
+export interface RepoWorktree {
+  path: string;
+  branch?: string;
+  commit?: string;
+  detached: boolean;
+  /** Основной worktree репозитория. */
+  main: boolean;
+  /** Повреждённый worktree (`prunable`). */
+  prunable: boolean;
+}
+
+/** Diff рабочей копии — для просмотра по запросу (§6.3, §6.4). */
+export interface CheckoutDiff {
+  path: string;
+  staged: boolean;
+  file?: string;
+  diff: string;
+  /** Diff обрезан по размеру — показан не полностью. */
+  truncated: boolean;
+  files: string[];
+  error?: string;
+}
+
 /** Эпик (сага) проекта — событийный реестр на сервере. */
 export interface SagaBrief {
   saga_id: string;

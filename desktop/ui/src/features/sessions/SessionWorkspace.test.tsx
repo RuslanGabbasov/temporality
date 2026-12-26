@@ -111,6 +111,25 @@ describe("SessionWorkspace (§3.3)", () => {
     expect(text()).toContain("Рабочие копии");
   });
 
+  it("worktree репозитория и diff открываются по запросу (§6.2, §6.3)", async () => {
+    await render();
+    // Постоянно ничего этого не видно — подробности открываются действием.
+    expect(text()).not.toContain("feature/x");
+
+    await act(async () => {
+      buttons("Показать worktree")[0]!.click();
+    });
+    await settle();
+    expect(text()).toContain("feature/x");
+    expect(text()).toContain("основной");
+
+    await act(async () => {
+      buttons("Показать diff")[0]!.click();
+    });
+    await settle();
+    expect(text()).toContain("Изменено файлов: 1");
+  });
+
   it("в одной сессии видно несколько диалогов, основной открыт", async () => {
     await render();
     // Диалоги сессии — только связанные с ней, оба видны.

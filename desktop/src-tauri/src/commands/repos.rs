@@ -227,9 +227,12 @@ pub fn get_home_dir() -> Option<String> {
     home_dir().map(|path| path.to_string_lossy().to_string())
 }
 
-/// Привязывает к общему репозиторию локальную копию на этой машине. Повторная
-/// привязка того же репозитория заменяет путь, а не плодит вторые копии:
-/// у разработчика одна копия репозитория на машину.
+/// Привязывает к общему репозиторию локальную копию на этой машине.
+///
+/// У репозитория может быть НЕСКОЛЬКО рабочих копий (worktree, §6.2
+/// переработки Desktop), поэтому копия опознаётся ПУТЁМ, а не репозиторием:
+/// повторная привязка того же пути обновляет её, а не плодит дубликат, и
+/// разные worktree одного репозитория уживаются рядом.
 #[tauri::command(rename_all = "snake_case")]
 pub fn set_checkout(
     app: AppHandle,
@@ -247,9 +250,9 @@ pub fn set_checkout(
     if !probe.is_dir {
         return Err(format!("это не папка: {}", probe.path));
     }
-    let checkout = checkout_from_probe(repository_id.clone(), probe);
+    let checkout = checkout_from_probe(repository_id, probe);
     let mut checkouts = load_checkouts(&app);
-    match checkouts.iter().position(|item| item.repository_id == repository_id) {
+    match checkouts.iter().position(|item| item.path == checkout.path) {
         Some(index) => checkouts[index] = checkout.clone(),
         None => checkouts.push(checkout.clone()),
     }
@@ -257,11 +260,16 @@ pub fn set_checkout(
     Ok(checkout)
 }
 
-/// Забывает локальную копию (сам репозиторий и его копия на диске остаются).
+/// Забывает локальную копию по пути (сам репозиторий и папка на диске
+/// остаются). Раньше удаление шло по repository_id и стирало ВСЕ копии
+/// репозитория разом — при нескольких worktree это было бы потерей.
 #[tauri::command(rename_all = "snake_case")]
-pub fn remove_checkout(app: AppHandle, repository_id: String) -> Result<(), String> {
+pub fn remove_checkout(app: AppHandle, path: String) -> Result<(), String> {
+    let path = normalize_folder(&path, home_dir().as_deref())
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.trim().to_string());
     let mut checkouts = load_checkouts(&app);
-    checkouts.retain(|item| item.repository_id != repository_id);
+    checkouts.retain(|item| item.path != path);
     save_checkouts(&app, &checkouts)
 }
 

@@ -7,8 +7,10 @@
 
 import { getDesktopClient } from "../../api/client";
 import type {
+  CheckoutDiff,
   CheckoutGitState,
   ProjectRepository,
+  RepoWorktree,
   RepositoryCheckout,
   RepositoryProbe,
   SagaBrief,
@@ -83,8 +85,22 @@ export async function setCheckout(repositoryId: string, path: string): Promise<R
 }
 
 /** Забыть локальную копию (папка на диске остаётся). */
-export async function removeCheckout(repositoryId: string): Promise<void> {
-  await getDesktopClient().invoke<void>("remove_checkout", { repository_id: repositoryId });
+export async function removeCheckout(path: string): Promise<void> {
+  await getDesktopClient().invoke<void>("remove_checkout", { path });
+}
+
+/** Все рабочие копии репозитория, которому принадлежит папка (§6.2). */
+export async function listRepoWorktrees(path: string): Promise<RepoWorktree[]> {
+  return getDesktopClient().invoke<RepoWorktree[]>("list_repo_worktrees", { path });
+}
+
+/** Diff рабочей копии (§6.3, §6.4): только чтение, ничего не меняется. */
+export async function checkoutDiff(path: string, options: { staged?: boolean; file?: string } = {}): Promise<CheckoutDiff> {
+  return getDesktopClient().invoke<CheckoutDiff>("checkout_diff", {
+    path,
+    staged: options.staged ?? false,
+    file: options.file ?? null,
+  });
 }
 
 /**

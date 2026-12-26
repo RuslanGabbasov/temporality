@@ -221,3 +221,43 @@
   line-height: 1;
   padding: 0 0.15rem;
 }
+
+/* Рабочие копии (§4.2, §6.3): состояние Git и подробности по запросу. */
+.session-workspace__item--checkout {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+
+.session-workspace__checkout-head,
+.session-workspace__checkout-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.session-workspace__item-path {
+  font-family: var(--tm-mono, ui-monospace, monospace);
+  font-size: 0.8rem;
+  word-break: break-all;
+}
+
+/* Diff показывается по запросу (§9.2, уровень 3), не постоянно. */
+.session-workspace__diff {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.session-workspace__diff-text {
+  margin: 0;
+  padding: 0.5rem;
+  max-height: 22rem;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-family: var(--tm-mono, ui-monospace, monospace);
+  font-size: 0.76rem;
+  white-space: pre;
+}

@@ -36,9 +36,16 @@ import {
   taskIdsOf,
 } from "./sessionsModel";
 import { getDesktopClient } from "../../api/client";
-import { inspectCheckout, listCheckouts } from "../repos/api";
-import type { CheckoutGitState } from "../../api/types";
+import { inspectCheckout, listCheckouts, checkoutDiff, listRepoWorktrees } from "../repos/api";
+import type { CheckoutDiff, CheckoutGitState, RepoWorktree } from "../../api/types";
 import { checkoutStateView } from "./checkoutState";
+import {
+  detectCheckoutChanges,
+  loadCheckoutSnapshot,
+  saveCheckoutSnapshot,
+  snapshotOf,
+  type CheckoutChange,
+} from "./checkoutChanges";
 import {
   collectSessionChanges,
   groupSessionChanges,
@@ -103,6 +110,13 @@ export function SessionWorkspace({
   const [checkoutStates, setCheckoutStates] = useState<CheckoutGitState[]>([]);
   const [checkoutsChecking, setCheckoutsChecking] = useState(false);
   const [restoreReady, setRestoreReady] = useState(false);
+  // Изменения копий с прошлого осмотра (§6.3) и подробности по запросу:
+  // worktree репозитория и diff открываются контекстным действием (§9.2).
+  const [checkoutChanges, setCheckoutChanges] = useState<Record<string, CheckoutChange[]>>({});
+  const [worktrees, setWorktrees] = useState<Record<string, RepoWorktree[]>>({});
+  const [openDiff, setOpenDiff] = useState<string | undefined>();
+  const [diff, setDiff] = useState<CheckoutDiff | undefined>();
+  const [diffLoading, setDiffLoading] = useState(false);
 
   // Персональное состояние рабочего места (§2.2, §9.4): выбранный диалог
   // переживает уход из сессии и возврат в неё. Переход из центра активности
@@ -178,7 +192,16 @@ export function SessionWorkspace({
           sessionCheckouts.map((checkout) => inspectCheckout(checkout.path).catch(() => undefined)),
         );
         if (cancelled) return;
-        setCheckoutStates(states.filter((state): state is CheckoutGitState => state !== undefined));
+        const found = states.filter((state): state is CheckoutGitState => state !== undefined);
+        setCheckoutStates(found);
+        // Что изменилось с прошлого осмотра (§6.3): ветка, коммит. Снимок
+        // сохраняется после показа — в следующий раз сравним с этим.
+        const changes: Record<string, CheckoutChange[]> = {};
+        for (const state of found) {
+          changes[state.path] = detectCheckoutChanges(state, loadCheckoutSnapshot(state.path));
+          saveCheckoutSnapshot(state.path, snapshotOf(state));
+        }
+        setCheckoutChanges(changes);
       } finally {
         if (!cancelled) setCheckoutsChecking(false);
       }
@@ -187,6 +210,38 @@ export function SessionWorkspace({
       cancelled = true;
     };
   }, [current, sessionId]);
+
+  // Подробности копии по запросу (§9.2, уровень 3): worktree репозитория и
+  // diff. Ни то, ни другое не показывается постоянно.
+  const showWorktrees = useCallback(async (path: string) => {
+    if (worktrees[path] !== undefined) {
+      setWorktrees((prev) => {
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
+      return;
+    }
+    const list = await listRepoWorktrees(path).catch(() => [] as RepoWorktree[]);
+    setWorktrees((prev) => ({ ...prev, [path]: list }));
+  }, [worktrees]);
+
+  const showDiff = useCallback(async (path: string) => {
+    if (openDiff === path) {
+      setOpenDiff(undefined);
+      setDiff(undefined);
+      return;
+    }
+    setOpenDiff(path);
+    setDiffLoading(true);
+    try {
+      setDiff(await checkoutDiff(path));
+    } catch (err) {
+      setDiff({ path, staged: false, diff: "", truncated: false, files: [], error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setDiffLoading(false);
+    }
+  }, [openDiff]);
 
   // Диалоги сессии — те, что связаны с ней (§2.1): одна сессия ведёт несколько
   // линий общения с агентами, и все они видны здесь.
@@ -410,11 +465,67 @@ export function SessionWorkspace({
           <ul className="session-workspace__items">
             {checkoutStates.map((state) => {
               const view = checkoutStateView(state);
+              const changes = checkoutChanges[state.path] ?? [];
+              const repoWorktrees = worktrees[state.path];
+              const diffOpen = openDiff === state.path;
               return (
-                <li key={state.path} className="session-workspace__item">
-                  <span className="session-workspace__item-path">{state.path}</span>
-                  <Badge tone={view.needsAttention ? "warning" : "neutral"}>{view.summary}</Badge>
-                  <span className="muted">{t(view.adviceKey as MessageKey, view.adviceVars)}</span>
+                <li key={state.path} className="session-workspace__item session-workspace__item--checkout">
+                  <div className="session-workspace__checkout-head">
+                    <span className="session-workspace__item-path">{state.path}</span>
+                    <Badge tone={view.needsAttention ? "warning" : "neutral"}>{view.summary}</Badge>
+                    <span className="muted">{t(view.adviceKey as MessageKey, view.adviceVars)}</span>
+                  </div>
+                  {/* Что изменилось с прошлого осмотра (§6.3): ветка, коммит. */}
+                  {changes.map((change) => (
+                    <span key={change.kind} className="session-workspace__item">
+                      <Badge tone="info">
+                        {t(`sessions.checkout.${change.kind}` as MessageKey, { detail: change.detail ?? "" })}
+                      </Badge>
+                    </span>
+                  ))}
+                  {/* Подробности по контекстному действию (§9.2, уровень 3): */}
+                  <div className="session-workspace__checkout-actions">
+                    <Button variant="ghost" size="sm" onClick={() => void showDiff(state.path)}>
+                      {diffOpen ? t("sessions.checkout.hideDiff") : t("sessions.checkout.showDiff")}
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => void showWorktrees(state.path)}>
+                      {repoWorktrees === undefined ? t("sessions.checkout.showWorktrees") : t("sessions.checkout.hideWorktrees")}
+                    </Button>
+                  </div>
+                  {repoWorktrees !== undefined && (
+                    <ul className="session-workspace__items">
+                      {repoWorktrees.map((worktree) => (
+                        <li key={worktree.path} className="session-workspace__item">
+                          <span className="session-workspace__item-path">{worktree.path}</span>
+                          {worktree.branch !== undefined && <Badge tone="neutral">{worktree.branch}</Badge>}
+                          {worktree.main && <Badge tone="info">{t("sessions.checkout.mainWorktree")}</Badge>}
+                          {worktree.detached && <Badge tone="warning">{t("sessions.checkout.detached")}</Badge>}
+                          {worktree.prunable && <Badge tone="warning">{t("sessions.checkout.prunable")}</Badge>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {diffOpen && (
+                    <div className="session-workspace__diff">
+                      {diffLoading && <p className="muted">{t("sessions.checkout.diffLoading")}</p>}
+                      {!diffLoading && diff?.error !== undefined && (
+                        <p className="muted">{t("sessions.checkout.diffError", { error: diff.error })}</p>
+                      )}
+                      {!diffLoading && diff !== undefined && diff.error === undefined && (
+                        <>
+                          {diff.files.length === 0 ? (
+                            <p className="muted">{t("sessions.checkout.diffEmpty")}</p>
+                          ) : (
+                            <>
+                              <span className="muted">{t("sessions.checkout.diffFiles", { count: diff.files.length })}</span>
+                              {diff.truncated && <span className="muted">{t("sessions.checkout.diffTruncated")}</span>}
+                              <pre className="session-workspace__diff-text">{diff.diff}</pre>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                 </li>
               );
             })}

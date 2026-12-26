@@ -1099,6 +1099,37 @@ export class MockDesktopClient implements DesktopClient {
       }
       case "list_sagas":
         return this.sagas as T;
+      case "list_repo_worktrees": {
+        const path = String(args.path ?? "").trim();
+        if (path === "" || path.includes("missing")) return [] as T;
+        return [
+          { path, branch: "main", commit: "9f1c2ab", detached: false, main: true, prunable: false },
+          {
+            path: `${path}-wt-feature`,
+            branch: "feature/x",
+            commit: "1234567",
+            detached: false,
+            main: false,
+            prunable: false,
+          },
+        ] as T;
+      }
+      case "checkout_diff": {
+        const path = String(args.path ?? "").trim();
+        const staged = args.staged === true;
+        const file = args.file === null || args.file === undefined ? undefined : String(args.file);
+        if (path === "" || path.includes("missing")) {
+          return { path, staged, file, diff: "", truncated: false, files: [], error: "не git-репозиторий" } as T;
+        }
+        return {
+          path,
+          staged,
+          file,
+          diff: "diff --git a/src/sync.rs b/src/sync.rs\n@@ -1,3 +1,4 @@\n+pub fn drain_queue() {}\n",
+          truncated: false,
+          files: ["src/sync.rs"],
+        } as T;
+      }
       case "inspect_checkout": {
         // Мок повторяет Rust: git-состояние читается, ничего не меняется.
         const path = String(args.path ?? "").trim().replace(/\/+$/, "");

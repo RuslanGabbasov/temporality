@@ -75,12 +75,22 @@ export function folderMention(checkout: RepositoryCheckout): string {
   return `@folder:${checkout.path} `;
 }
 
-/** Локальная копия конкретного репозитория на этой машине. */
+/** Локальные копии КОНКРЕТНОГО репозитория на этой машине (§6.2): у одного
+ *  репозитория их может быть несколько — основной checkout и worktree. */
+export function checkoutsOf(
+  repository: ProjectRepository,
+  checkouts: RepositoryCheckout[],
+): RepositoryCheckout[] {
+  return checkouts.filter((checkout) => checkout.repository_id === repository.id);
+}
+
+/** Локальная копия конкретного репозитория на этой машине. Оставлена для
+ *  мест, где важна одна (первая) копия; для worktree — `checkoutsOf`. */
 export function checkoutOf(
   repository: ProjectRepository,
   checkouts: RepositoryCheckout[],
 ): RepositoryCheckout | undefined {
-  return checkouts.find((checkout) => checkout.repository_id === repository.id);
+  return checkoutsOf(repository, checkouts)[0];
 }
 
 /** Найти СВОЙ репозиторий по адресу папки: разработчик указывает локальный

@@ -350,6 +350,203 @@ pub fn inspect_checkout(path: String) -> Result<CheckoutGitState, String> {
     Ok(inspect_checkout_at(Path::new(path.trim())))
 }
 
+// -- Worktree репозитория (§6.2) --------------------------------------------
+
+/// Одна рабочая копия репозитория: основной checkout или дополнительный
+/// worktree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RepoWorktree {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(default)]
+    pub detached: bool,
+    /// Основной worktree репозитория (первый в списке).
+    #[serde(default)]
+    pub main: bool,
+    /// Запертый или повреждённый worktree (`prunable`).
+    #[serde(default)]
+    pub prunable: bool,
+}
+
+/// Разбирает вывод `git worktree list --porcelain`.
+///
+/// Формат: блоки, разделённые пустой строкой; внутри блока строки `worktree
+/// <путь>`, `HEAD <хеш>`, `branch refs/heads/<имя>`, `detached`, `prunable …`.
+pub fn parse_worktree_list(output: &str) -> Vec<RepoWorktree> {
+    let mut result: Vec<RepoWorktree> = Vec::new();
+    let mut current: Option<RepoWorktree> = None;
+    for line in output.lines() {
+        let line = line.trim_end();
+        if line.is_empty() {
+            if let Some(worktree) = current.take() {
+                result.push(worktree);
+            }
+            continue;
+        }
+        if let Some(path) = line.strip_prefix("worktree ") {
+            if let Some(worktree) = current.take() {
+                result.push(worktree);
+            }
+            current = Some(RepoWorktree { path: path.trim().to_string(), ..Default::default() });
+            continue;
+        }
+        let Some(worktree) = current.as_mut() else { continue };
+        if let Some(hash) = line.strip_prefix("HEAD ") {
+            worktree.commit = Some(short_hash(hash.trim()));
+        } else if let Some(reference) = line.strip_prefix("branch ") {
+            let reference = reference.trim();
+            worktree.branch = Some(
+                reference
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(reference)
+                    .to_string(),
+            );
+        } else if line == "detached" {
+            worktree.detached = true;
+        } else if line.starts_with("prunable") {
+            worktree.prunable = true;
+        }
+    }
+    if let Some(worktree) = current.take() {
+        result.push(worktree);
+    }
+    if let Some(first) = result.first_mut() {
+        first.main = true;
+    }
+    result
+}
+
+/// Все рабочие копии репозитория, которому принадлежит папка (§6.2).
+/// Читается, ничего не создаёт и не удаляет.
+pub fn list_worktrees_at(path: &Path) -> Result<Vec<RepoWorktree>, String> {
+    if git_dir(path).is_none() {
+        return Err("не git-репозиторий".to_string());
+    }
+    let output = run_git(path, &["worktree", "list", "--porcelain"])?;
+    Ok(parse_worktree_list(&output))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_repo_worktrees(path: String) -> Result<Vec<RepoWorktree>, String> {
+    list_worktrees_at(Path::new(path.trim()))
+}
+
+// -- Diff рабочей копии (§6.3, §6.4) ----------------------------------------
+
+/// Предел размера diff: просмотр, а не выгрузка всего репозитория в память
+/// интерфейса. Больший diff честно помечается обрезанным.
+const DIFF_LIMIT_BYTES: usize = 200 * 1024;
+
+/// Diff рабочей копии — для просмотра по запросу (§9.2, уровень 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CheckoutDiff {
+    pub path: String,
+    /// Показан diff индекса (`staged = true`) или рабочей директории.
+    #[serde(default)]
+    pub staged: bool,
+    /// Diff по одному файлу, если он запрошен.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Текст unified diff.
+    #[serde(default)]
+    pub diff: String,
+    /// Diff обрезан по размеру — показан не полностью.
+    #[serde(default)]
+    pub truncated: bool,
+    /// Файлы, которых касается diff.
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Читает diff рабочей копии. Ничего не меняет: только `git diff`.
+pub fn checkout_diff_at(path: &Path, staged: bool, file: Option<String>) -> CheckoutDiff {
+    let path_text = path.to_string_lossy().to_string();
+    if git_dir(path).is_none() {
+        return CheckoutDiff {
+            path: path_text,
+            staged,
+            file,
+            error: Some("не git-репозиторий".to_string()),
+            ..Default::default()
+        };
+    }
+    let mut args: Vec<String> = vec!["diff".to_string()];
+    if staged {
+        args.push("--cached".to_string());
+    }
+    // Только имена файлов — для списка; затем сам текст diff.
+    let mut names_args = args.clone();
+    names_args.push("--name-only".to_string());
+    if let Some(name) = file.as_ref() {
+        names_args.push("--".to_string());
+        names_args.push(name.clone());
+    }
+    let arg_refs: Vec<&str> = names_args.iter().map(String::as_str).collect();
+    let files = run_git(path, &arg_refs)
+        .map(|output| output.lines().map(|line| line.trim().to_string()).filter(|line| !line.is_empty()).collect())
+        .unwrap_or_default();
+
+    if let Some(name) = file.as_ref() {
+        args.push("--".to_string());
+        args.push(name.clone());
+    }
+    args.push("--no-color".to_string());
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    match run_git(path, &arg_refs) {
+        Ok(output) => {
+            let (diff, truncated) = truncate_diff(&output);
+            CheckoutDiff { path: path_text, staged, file, diff, truncated, files, error: None }
+        }
+        Err(error) => CheckoutDiff { path: path_text, staged, file, files, error: Some(error), ..Default::default() },
+    }
+}
+
+/// Обрезает diff по размеру, не разрезая посередине строки, и сообщает об
+/// обрезке — человек должен знать, что видит не всё.
+fn truncate_diff(output: &str) -> (String, bool) {
+    if output.len() <= DIFF_LIMIT_BYTES {
+        return (output.to_string(), false);
+    }
+    let mut end = DIFF_LIMIT_BYTES;
+    while end > 0 && !output.is_char_boundary(end) {
+        end -= 1;
+    }
+    let slice = &output[..end];
+    let cut = slice.rfind('\n').map(|index| &slice[..index]).unwrap_or(slice);
+    (cut.to_string(), true)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn checkout_diff(path: String, staged: Option<bool>, file: Option<String>) -> Result<CheckoutDiff, String> {
+    Ok(checkout_diff_at(Path::new(path.trim()), staged.unwrap_or(false), file.filter(|value| !value.trim().is_empty())))
+}
+
+/// Выполняет git в каталоге и возвращает stdout.
+fn run_git(path: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| format!("git недоступен: {error}"))?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if message.is_empty() {
+            "git завершился с ошибкой".to_string()
+        } else {
+            message
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,5 +655,52 @@ R  old name.rs -> new name.rs
         assert_eq!(read_commit(&dir).as_deref(), Some("1234567"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -- worktree (§6.2) ----------------------------------------------------
+
+    #[test]
+    fn parses_worktree_list_with_main_and_extra_copies() {
+        let output = "worktree /Users/dev/Projects/temporality\nHEAD 9f1c2ab5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9\nbranch refs/heads/main\n\nworktree /Users/dev/Projects/temporality-wt-feature\nHEAD 1234567890abcdef1234567890abcdef12345678\nbranch refs/heads/feature/x\n\nworktree /Users/dev/Projects/temporality-detached\nHEAD abcdef1234567890abcdef1234567890abcdef12\ndetached\n\nworktree /Users/dev/Projects/old-worktree\nHEAD deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\nbranch refs/heads/old\nprunable gitdir file points to non-existent location\n";
+        let worktrees = parse_worktree_list(output);
+        assert_eq!(worktrees.len(), 4);
+        assert!(worktrees[0].main, "первый worktree — основной");
+        assert_eq!(worktrees[0].branch.as_deref(), Some("main"));
+        assert_eq!(worktrees[0].commit.as_deref(), Some("9f1c2ab"));
+        assert_eq!(worktrees[1].branch.as_deref(), Some("feature/x"));
+        assert!(!worktrees[1].main);
+        assert!(worktrees[2].detached);
+        assert!(worktrees[3].prunable, "повреждённый worktree виден как prunable");
+    }
+
+    #[test]
+    fn parses_single_worktree_without_trailing_blank_line() {
+        let worktrees = parse_worktree_list("worktree /repo\nHEAD 1234567890abcdef1234567890abcdef12345678\nbranch refs/heads/main\n");
+        assert_eq!(worktrees.len(), 1);
+        assert!(worktrees[0].main);
+    }
+
+    // -- diff (§6.3, §6.4) --------------------------------------------------
+
+    #[test]
+    fn diff_reports_error_for_a_plain_folder() {
+        let diff = checkout_diff_at(&std::env::temp_dir(), false, None);
+        assert_eq!(diff.error.as_deref(), Some("не git-репозиторий"));
+        assert!(diff.diff.is_empty(), "состояние не выдумывается");
+    }
+
+    #[test]
+    fn truncates_large_diff_on_a_line_boundary() {
+        let line = "+ строка изменения\n";
+        let big = line.repeat(20_000);
+        let (diff, truncated) = truncate_diff(&big);
+        assert!(truncated, "большой diff помечается обрезанным");
+        assert!(diff.len() < big.len());
+        assert!(big.starts_with(&diff), "обрезка идёт по границе строки");
+        assert!(!diff.ends_with("стро"), "строка не разорвана посередине");
+
+        let (small, truncated_small) = truncate_diff("+ маленький diff\n");
+        assert!(!truncated_small);
+        assert_eq!(small, "+ маленький diff\n");
     }
 }
