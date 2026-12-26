@@ -53,6 +53,13 @@ pub struct HITLRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_decision_id: Option<PolicyDecisionId>,
     pub created_at: DateTime<Utc>,
+    /// Рабочая сессия, в контексте которой возник запрос
+    /// (docs/worksession-improvments.md §5.2): человеку важно, к КАКОЙ работе
+    /// относится вопрос, и откуда его открывать в полном контексте (§5.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_title: Option<String>,
     /// Срок ожидания решения (§8.5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline: Option<DateTime<Utc>>,

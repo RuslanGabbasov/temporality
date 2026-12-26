@@ -363,9 +363,14 @@ type desktopHitlRequest struct {
 	GoalID      string     `json:"goal_id,omitempty"`
 	TaskID      string     `json:"task_id,omitempty"`
 	ArtifactID  string     `json:"artifact_id,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	Deadline    *time.Time `json:"deadline,omitempty"`
-	Critical    bool       `json:"critical"`
+	// Рабочая сессия, в контексте которой возник запрос (§5.2 переработки
+	// Desktop): человеку важно, К КАКОЙ работе относится вопрос, и откуда его
+	// открывать в полном контексте (§5.4).
+	SessionID    string     `json:"session_id,omitempty"`
+	SessionTitle string     `json:"session_title,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	Deadline     *time.Time `json:"deadline,omitempty"`
+	Critical     bool       `json:"critical"`
 }
 
 type desktopHitlRequestCtx struct {

@@ -1,0 +1,225 @@
+/**
+ * Центр активности (§3.2 переработки Desktop) — глобальная точка управления
+ * работой всех агентов и сессий. Он не вложен в конкретную сессию и доступен
+ * из любого места приложения.
+ *
+ * Главный экран по умолчанию сфокусирован на незавершённых обязательствах
+ * человека: «Требует решения», «Требует внимания», «Готово к проверке».
+ * «Последняя активность» — второстепенные события, раскрываются по запросу.
+ *
+ * Карточка запроса и быстрый ответ (§5.3) — те же, что в очереди «Ждут меня»:
+ * отдельной реализации согласований здесь нет. Из запроса можно провалиться в
+ * место его возникновения (§5.4) — в сессию и конкретный диалог — и вернуться
+ * в очередь после разбора.
+ */
+
+import { useState } from "react";
+
+import { Badge, Button, Card, EmptyState, Spinner, Toggle, cx, formatDue } from "../../design";
+import { useReloadOnEvents, useReloadOnReconnect } from "../../app/useAsync";
+import {
+  activityGroupOf,
+  groupByActivity,
+  isPrimaryActivityGroup,
+  sessionOfItem,
+  type ActivityGroupKey,
+  type WaitingItem,
+} from "../hitl/aggregate";
+import { HitlRequestCard } from "../hitl/HitlRequestCard";
+import { QuickActions } from "../hitl/QuickActions";
+import { useWaitingState, waitingStore, type DecisionNoticeKind } from "../hitl/store";
+import type { DecisionDraft } from "../hitl/logic";
+import type { HITLDecisionKind } from "../../api/types";
+import { useLocale } from "../../i18n";
+import type { MessageKey } from "../../i18n";
+import "../hitl/hitl.css";
+import "./activity.css";
+
+const NOTICE_TEXT: Record<DecisionNoticeKind, MessageKey> = {
+  applied: "hitl.notice.applied",
+  stale: "hitl.notice.stale",
+  missing: "hitl.notice.missing",
+  queued: "hitl.notice.queued",
+  unavailable: "hitl.notice.failed",
+  deferred: "hitl.notice.deferred",
+  failed: "hitl.notice.failed",
+};
+
+const GROUP_TONES: Record<ActivityGroupKey, "danger" | "warning" | "info" | "neutral"> = {
+  decision: "danger",
+  attention: "warning",
+  review: "info",
+  recent: "neutral",
+};
+
+export interface ActivityCenterProps {
+  /** Переход в сессию к месту возникновения запроса (§5.4). */
+  onOpenSession?: (sessionId: string, dialogId?: string) => void;
+  /** Открыть артефакт, ожидающий проверки. */
+  onOpenArtifact?: (artifactId: string) => void;
+}
+
+export function ActivityCenter({ onOpenSession, onOpenArtifact }: ActivityCenterProps) {
+  const { t } = useLocale();
+  const { loading, items, error, notice } = useWaitingState();
+  const [showRecent, setShowRecent] = useState(false);
+  const [showResolved, setShowResolved] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | undefined>();
+
+  // H-09: после переподключения карточки сверяются с сервером до показа и
+  // решения. События решений (H-07/H-10) сразу перечитывают очередь: если
+  // запрос уже разрешили из другого клиента, список обновляется без
+  // повторного действия (§5.5).
+  useReloadOnReconnect(() => void waitingStore.refresh());
+  useReloadOnEvents(
+    () => void waitingStore.refresh(),
+    (type) => type.startsWith("human.") || type === "tool.denied" || type.startsWith("run."),
+  );
+
+  const visible = items.filter((item) => showResolved || !item.resolved);
+  const groups = groupByActivity(visible);
+  const primary = groups.filter((group) => isPrimaryActivityGroup(group.key));
+  const recent = groups.filter((group) => !isPrimaryActivityGroup(group.key));
+  const unresolvedCount = visible.filter((item) => !item.resolved).length;
+
+  const openOrigin = (item: WaitingItem): void => {
+    const session = sessionOfItem(item);
+    if (session === undefined) return;
+    // Полное погружение (§5.4): сессия и конкретный диалог, где возник
+    // вопрос. Возврат в очередь — обычной навигацией.
+    const dialogId = item.request?.run_id ?? item.request?.task_id;
+    onOpenSession?.(session.id, dialogId);
+  };
+
+  if (loading) {
+    return (
+      <div className="screen activity-screen">
+        <Spinner label={t("activity.loading")} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="screen activity-screen">
+      <h1>{t("nav.activity")}</h1>
+      <p className="muted">{t("activity.subtitle")}</p>
+
+      <div className="activity-summary">
+        <Badge tone="accent">{t("activity.openBadge", { count: unresolvedCount })}</Badge>
+        <Toggle checked={showResolved} onChange={setShowResolved} label={t("activity.showResolved")} />
+        <Toggle checked={showRecent} onChange={setShowRecent} label={t("activity.showRecent")} />
+      </div>
+
+      {notice !== null && <p className="info-banner" role="status">{t(NOTICE_TEXT[notice])}</p>}
+      {error && <div className="error-banner">{t("activity.loadError", { error })}</div>}
+
+      {visible.length === 0 ? (
+        <EmptyState title={t("activity.emptyTitle")} description={t("activity.emptyHint")} />
+      ) : (
+        <div className="activity-groups">
+          {primary.map((group) => (
+            <section key={group.key} className="activity-group">
+              <header className="activity-group__head">
+                <Badge tone={GROUP_TONES[group.key]}>{group.title}</Badge>
+                <span className="muted">{t("activity.groupCount", { count: group.items.length })}</span>
+              </header>
+              {group.items.map((item) => (
+                <ActivityRow
+                  key={item.id}
+                  item={item}
+                  expanded={expandedId === item.id}
+                  onToggle={() => setExpandedId((prev) => (prev === item.id ? undefined : item.id))}
+                  onOpenOrigin={openOrigin}
+                  onOpenArtifact={onOpenArtifact}
+                />
+              ))}
+            </section>
+          ))}
+
+          {showRecent && recent.length > 0 && (
+            <section className="activity-group activity-group--recent">
+              <header className="activity-group__head">
+                <Badge tone="neutral">{t("activity.group.recent")}</Badge>
+                <span className="muted">
+                  {t("activity.groupCount", { count: recent.reduce((sum, group) => sum + group.items.length, 0) })}
+                </span>
+              </header>
+              {recent.flatMap((group) =>
+                group.items.map((item) => (
+                  <ActivityRow
+                    key={item.id}
+                    item={item}
+                    expanded={expandedId === item.id}
+                    onToggle={() => setExpandedId((prev) => (prev === item.id ? undefined : item.id))}
+                    onOpenOrigin={openOrigin}
+                    onOpenArtifact={onOpenArtifact}
+                  />
+                )),
+              )}
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ActivityRowProps {
+  item: WaitingItem;
+  expanded: boolean;
+  onToggle: () => void;
+  onOpenOrigin: (item: WaitingItem) => void;
+  onOpenArtifact?: (artifactId: string) => void;
+}
+
+/** Одна строка центра активности: суть, контекст и действие. */
+function ActivityRow({ item, expanded, onToggle, onOpenOrigin, onOpenArtifact }: ActivityRowProps) {
+  const { t } = useLocale();
+  const session = sessionOfItem(item);
+  const group = activityGroupOf(item);
+  const decide = (kind: HITLDecisionKind, draft: DecisionDraft): void => {
+    void waitingStore.decide(item, kind, draft, "user");
+  };
+  return (
+    <Card className={cx("activity-row", `activity-row--${group}`)} title={item.title}>
+      <div className="activity-row__meta">
+        {session !== undefined && <Badge tone="info">{session.title ?? session.id}</Badge>}
+        {item.deadline !== undefined && (
+          <span className="muted">{t("activity.deadline", { time: formatDue(item.deadline) })}</span>
+        )}
+        {item.critical && <Badge tone="warning">{t("activity.critical")}</Badge>}
+      </div>
+      {item.detail !== undefined && <p className="activity-row__detail">{item.detail}</p>}
+
+      <div className="activity-row__actions">
+        {/* Быстрый ответ без открытия сессии (§5.3): тот же механизм, что в очереди. */}
+        {item.kind === "hitl" && item.request !== undefined && !item.resolved && (
+          <QuickActions item={item} onDecide={decide} />
+        )}
+        {item.kind === "artifact_review" && item.link?.artifact_id !== undefined && (
+          <Button variant="secondary" size="sm" onClick={() => onOpenArtifact?.(item.link!.artifact_id!)}>
+            {t("activity.openArtifact")}
+          </Button>
+        )}
+        {session !== undefined && (
+          <Button variant="ghost" size="sm" onClick={() => onOpenOrigin(item)}>
+            {t("activity.openInSession")}
+          </Button>
+        )}
+        {item.kind === "hitl" && (
+          <Button variant="ghost" size="sm" onClick={onToggle} aria-expanded={expanded}>
+            {expanded ? t("activity.hideContext") : t("activity.showContext")}
+          </Button>
+        )}
+      </div>
+
+      {expanded && item.request !== undefined && (
+        <HitlRequestCard
+          item={item}
+          onDecide={decide}
+          onDefer={(until: Date) => void waitingStore.defer(item, until)}
+        />
+      )}
+    </Card>
+  );
+}

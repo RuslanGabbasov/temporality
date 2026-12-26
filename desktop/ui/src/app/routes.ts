@@ -13,6 +13,7 @@ import type { MessageKey } from "../i18n";
 
 export type RouteId =
   | "sessions"
+  | "activity"
   | "repos"
   | "workspaces"
   | "agents"
@@ -40,14 +41,17 @@ export const ROUTES: RouteDef[] = [
   // Рабочие сессии — главная страница после запуска (§3.1): рабочие контексты,
   // к которым человек быстро возвращается, а не каталог репозиториев.
   { id: "sessions", titleKey: "nav.sessions", kind: "main", shortcut: "⌘1" },
-  // Центр активности появится на этапе 2; пока его роль играет очередь
-  // «Ждут меня» — единственное место, где ждут решения человека.
-  { id: "waiting", titleKey: "nav.waiting", kind: "main", shortcut: "⌘2" },
+  // Центр активности (§3.2): глобальная точка управления работой всех
+  // агентов и сессий — не вложен в конкретную сессию и доступен отовсюду.
+  { id: "activity", titleKey: "nav.activity", kind: "main", shortcut: "⌘2" },
   { id: "agents", titleKey: "nav.agents", kind: "main", shortcut: "⌘3" },
   // Артефакты — собственный раздел (§6): изучение и согласование результатов
   // агентов, а не подраздел Agent Workspace.
   { id: "artifacts", titleKey: "nav.artifacts", kind: "main", shortcut: "⌘4" },
   { id: "inbox", titleKey: "nav.inbox", kind: "main", shortcut: "⌘5" },
+  // Очередь «Ждут меня» (§6.5): та же агрегация, что лежит в основе центра
+  // активности, — оставлена доступной, пока центр её полностью не заменил.
+  { id: "waiting", titleKey: "nav.waiting", kind: "secondary" },
   // Вторичные поверхности: каталоги и личный тайм-трекер. Репозитории с §11.2
   // переработки — часть контекста работы, а не основная единица навигации.
   { id: "repos", titleKey: "nav.repos", kind: "secondary" },

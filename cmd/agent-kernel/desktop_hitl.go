@@ -497,7 +497,39 @@ func (d *desktopAPI) collectHitlRequests(ctx context.Context, userID string) ([]
 			State:   desktopHitlState(row.Status),
 		})
 	}
+	attachHitlSessions(ctx, d.store, out)
 	return out, nil
+}
+
+// attachHitlSessions подмешивает к запросам их рабочую сессию (§5.2
+// переработки Desktop): одна сессия на пачку запросов, без N+1. Поверхность
+// опциональна — фейковые store тестов её не реализуют, и запрос просто
+// остаётся без сессии, а не ломает список.
+func attachHitlSessions(ctx context.Context, store any, rows []desktopHitlRequestCtx) {
+	lister, ok := store.(interface {
+		ListHumanRequestSessions(context.Context, []string) (map[string]workspace.HumanRequestSession, error)
+	})
+	if !ok || len(rows) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.Request.ID)
+	}
+	sessions, err := lister.ListHumanRequestSessions(ctx, ids)
+	if err != nil {
+		// Сессия — контекст, а не условие показа запроса: сбой её вывода не
+		// должен прятать вопросы, ждущие человека.
+		return
+	}
+	for i := range rows {
+		session, found := sessions[rows[i].Request.ID]
+		if !found {
+			continue
+		}
+		rows[i].Request.SessionID = session.SessionID
+		rows[i].Request.SessionTitle = session.Title
+	}
 }
 
 // desktopHitlRequestFrom проецирует human_request в запрос протокола.

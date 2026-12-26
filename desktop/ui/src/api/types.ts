@@ -1087,6 +1087,10 @@ export interface HITLRequest {
   operation_id?: string;
   task_id?: string;
   artifact_id?: string;
+  /** Рабочая сессия, в контексте которой возник запрос (§5.2 переработки
+   *  Desktop): к какой работе относится вопрос и откуда его открыть. */
+  session_id?: string;
+  session_title?: string;
   created_at: string;
   deadline?: string;
   critical: boolean;

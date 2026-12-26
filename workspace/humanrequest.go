@@ -357,6 +357,53 @@ func (s *Store) SetHumanRequestSourceMessageRef(ctx context.Context, id, message
 	return nil
 }
 
+// HumanRequestSession — сессия, в контексте которой возник запрос к человеку
+// (docs/worksession-improvments.md §5.2: каждый запрос несёт свою сессию).
+type HumanRequestSession struct {
+	RequestID string `json:"request_id"`
+	SessionID string `json:"session_id"`
+	Title     string `json:"title"`
+}
+
+// ListHumanRequestSessions находит сессии для пачки запросов одним запросом,
+// без N+1: запрос принадлежит сессии, если связан её диалог, запуск или work
+// item. Берётся самая недавно активная сессия из подходящих — запрос мог
+// попасть в несколько сессий, и человеку нужна та, в которой он работает.
+//
+// Выводится по связям, а не хранится в самом запросе: связи сессии меняются
+// (диалог добавили в сессию позже, чем возник вопрос), и хранимая копия
+// устаревала бы, показывая запрос в сессии, из которой его уже убрали.
+func (s *Store) ListHumanRequestSessions(ctx context.Context, requestIDs []string) (map[string]HumanRequestSession, error) {
+	result := map[string]HumanRequestSession{}
+	if len(requestIDs) == 0 {
+		return result, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT h.id, l.session_id, ws.title
+		 FROM human_request h
+		 JOIN workspace_work_session_link l ON (
+		      (l.kind IN ('run','dialog') AND h.run_id <> '' AND l.ref_id = h.run_id)
+		   OR (l.kind IN ('task','dialog') AND h.task_id <> '' AND l.ref_id = h.task_id))
+		 JOIN workspace_work_session ws ON ws.id = l.session_id
+		 WHERE h.id = ANY($1)
+		 ORDER BY h.id, ws.last_activity_at DESC`, requestIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item HumanRequestSession
+		if err := rows.Scan(&item.RequestID, &item.SessionID, &item.Title); err != nil {
+			return nil, err
+		}
+		// Первая строка по каждому запросу — самая активная сессия.
+		if _, seen := result[item.RequestID]; !seen {
+			result[item.RequestID] = item
+		}
+	}
+	return result, rows.Err()
+}
+
 // AnswerHumanRequest closes a request with the human's response. Only
 // pending/delivered rows can be answered — a late answer after expiry is
 // recorded but does not resurrect the wait. For team requests the first

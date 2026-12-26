@@ -12,6 +12,8 @@ import { applyUiPreferences } from "./uiPreferences";
 import type { RouteId } from "./routes";
 import { DEFAULT_ROUTE, ROUTES } from "./routes";
 import { QuickPanel } from "./QuickPanel";
+import { ActivityCenter } from "../features/activity";
+import { consumeSessionJump, onSessionJump } from "../features/sessions/navigation";
 import type { ConnectionView } from "./connection";
 import { useConnectionStatus } from "./connection";
 import { useAsync, useReloadOnEvents, useReloadOnStateSnapshot } from "./useAsync";
@@ -23,7 +25,6 @@ import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
 import { ReposScreen, useHomeDir } from "../features/repos";
 import { SessionsScreen, SessionWorkspace } from "../features/sessions/barrel";
-import type { WorkSession } from "../api/types";
 import { onDialogJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
 import { onArtifactJump } from "../features/artifacts/navigation";
@@ -69,8 +70,12 @@ export function AppShell() {
   // Человек возвращается к своим рабочим сессиям (§3.1), а не к каталогу
   // репозиториев и не к «Моему дню».
   const [route, setRoute] = useState<RouteId>(DEFAULT_ROUTE);
-  // Открытая сессия (§3.3): рабочее пространство вместо списка.
-  const [activeSession, setActiveSession] = useState<WorkSession | undefined>();
+  // Открытая сессия (§3.3): рабочее пространство вместо списка. Держим id, а не
+  // объект: сессия могла измениться, пока человек был в другом разделе.
+  const [activeSessionId, setActiveSessionId] = useState<string | undefined>();
+  // Диалог, к которому перейти при открытии сессии (переход из центра
+  // активности, §5.4).
+  const [jumpDialogId, setJumpDialogId] = useState<string | undefined>();
   const home = useHomeDir();
   const [quickOpen, setQuickOpen] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
@@ -213,16 +218,44 @@ export function AppShell() {
   useEffect(() => onLiveView(() => setRoute("controlRoom")), []);
   useEffect(() => onTargetMonitor(() => setRoute("execution")), []);
 
+  // Переход из центра активности в сессию к месту возникновения запроса
+  // (§5.4): оболочка переключает раздел, экран сессий открывает сессию.
+  useEffect(() => {
+    const apply = (jump: { sessionId: string; dialogId?: string }): void => {
+      setRoute("sessions");
+      setActiveSessionId(jump.sessionId);
+      setJumpDialogId(jump.dialogId);
+    };
+    const pending = consumeSessionJump();
+    if (pending !== undefined) apply(pending);
+    return onSessionJump(apply);
+  }, []);
+
   const screen = () => {
     switch (route) {
       case "sessions":
-        return activeSession === undefined ? (
-          <SessionsScreen projects={projects} onOpenSession={setActiveSession} />
+        return activeSessionId === undefined ? (
+          <SessionsScreen projects={projects} onOpenSession={(session) => setActiveSessionId(session.id)} />
         ) : (
           <SessionWorkspace
-            session={activeSession}
+            sessionId={activeSessionId}
             projects={projects}
-            onBack={() => setActiveSession(undefined)}
+            initialDialogId={jumpDialogId}
+            onBack={() => {
+              setActiveSessionId(undefined);
+              setJumpDialogId(undefined);
+            }}
+            onOpenArtifact={() => setRoute("artifacts")}
+          />
+        );
+      case "activity":
+        return (
+          <ActivityCenter
+            onOpenSession={(sessionId, dialogId) => {
+              setRoute("sessions");
+              setActiveSessionId(sessionId);
+              setJumpDialogId(dialogId);
+            }}
             onOpenArtifact={() => setRoute("artifacts")}
           />
         );

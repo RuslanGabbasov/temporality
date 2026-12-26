@@ -9,7 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { Project, WorkSession } from "../../api/types";
+import type { Project } from "../../api/types";
 import { MockDesktopClient } from "../../api/mock";
 import { setDesktopClient } from "../../api/client";
 import { setLocale } from "../../i18n";
@@ -34,22 +34,6 @@ const projects: Project[] = [
     updated_at: "2026-12-01T00:00:00Z",
   } as unknown as Project,
 ];
-
-const session: WorkSession = {
-  id: "wsess-sync",
-  title: "Переработка архитектуры синхронизации",
-  description: "очередь изменений, повтор отправки, конфликты версий",
-  project_id: "proj-reporting",
-  last_change_summary: "Агент подготовил реализацию, ожидает проверки.",
-  created_at: "2026-12-20T10:00:00Z",
-  updated_at: "2026-12-21T10:00:00Z",
-  last_activity_at: "2026-12-22T10:00:00Z",
-  links: [
-    { session_id: "wsess-sync", kind: "dialog", ref_id: "at-1", added_at: "2026-12-20T10:00:00Z" },
-    { session_id: "wsess-sync", kind: "dialog", ref_id: "at-2", added_at: "2026-12-20T10:01:00Z" },
-    { session_id: "wsess-sync", kind: "task", ref_id: "task-1", added_at: "2026-12-20T10:02:00Z" },
-  ],
-};
 
 let root: Root;
 let container: HTMLElement;
@@ -82,7 +66,7 @@ async function render(props: Partial<Parameters<typeof SessionWorkspace>[0]> = {
   await act(async () => {
     root.render(
       <SessionWorkspace
-        session={session}
+        sessionId="wsess-sync"
         projects={projects}
         onBack={() => {
           back += 1;
@@ -156,14 +140,24 @@ describe("SessionWorkspace (§3.3)", () => {
   });
 
   it("сессия без диалогов предлагает начать диалог", async () => {
-    const empty: WorkSession = { ...session, id: "wsess-empty", title: "Пустая сессия", links: [] };
+    // Мок отдаёт сессию без диалогов — рабочее пространство предлагает начать.
     await act(async () => {
       root.render(
-        <SessionWorkspace session={empty} projects={projects} onBack={() => {}} />,
+        <SessionWorkspace sessionId="wsess-notes" projects={projects} onBack={() => {}} />,
       );
     });
     await settle();
     expect(text()).toContain("В сессии пока нет диалогов");
     expect(buttons("Начать диалог").length).toBeGreaterThan(0);
+  });
+
+  it("несуществующая сессия — честный отказ, а не пустое рабочее место", async () => {
+    await act(async () => {
+      root.render(
+        <SessionWorkspace sessionId="wsess-unknown" projects={projects} onBack={() => {}} />,
+      );
+    });
+    await settle();
+    expect(text()).toContain("Сессия не найдена");
   });
 });

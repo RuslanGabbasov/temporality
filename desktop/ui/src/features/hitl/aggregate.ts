@@ -249,3 +249,94 @@ export function groupWaiting(items: WaitingItem[], now: Date): WaitingGroup[] {
 export function countNeedsAction(items: WaitingItem[]): number {
   return items.filter((item) => !item.resolved && !item.deferred_until).length;
 }
+
+// --- Центр активности (§3.2 переработки Desktop) ---------------------------
+
+/**
+ * Центр активности делит поток не по критичности и срокам, а по тому, чего
+ * ситуация ждёт от человека (docs/worksession-improvments.md §3.2):
+ *
+ * * **Требует решения** — вопросы, подтверждения, запросы человека;
+ * * **Требует внимания** — ошибки, блокировки, существенные отклонения;
+ * * **Готово к проверке** — результаты и завершённые работы;
+ * * **Последняя активность** — второстепенные события, по запросу.
+ *
+ * Прежняя группировка (`groupWaiting`) остаётся: она показывает сроки и
+ * критичность внутри очереди. Центр активности — про обязательства человека,
+ * а не про поток технических событий.
+ */
+export type ActivityGroupKey = "decision" | "attention" | "review" | "recent";
+
+export const ACTIVITY_GROUP_TITLES: Record<ActivityGroupKey, MessageKey> = {
+  decision: "activity.group.decision",
+  attention: "activity.group.attention",
+  review: "activity.group.review",
+  recent: "activity.group.recent",
+};
+
+const ACTIVITY_GROUP_ORDER: ActivityGroupKey[] = ["decision", "attention", "review", "recent"];
+
+export interface ActivityGroup {
+  key: ActivityGroupKey;
+  title: string;
+  items: WaitingItem[];
+}
+
+/** В какую группу центра активности попадает элемент. */
+export function activityGroupOf(item: WaitingItem): ActivityGroupKey {
+  // Решённое и отменённое — история: показывается по запросу.
+  if (item.resolved) return "recent";
+  // Провалившееся действие — проблема, и она всплывает ПЕРВОЙ: если отправка
+  // решения не удалась или канал недоступен, человек должен увидеть поломку, а
+  // не искать свой вопрос среди обычных обязательств (§3.2 «требует внимания»).
+  if (item.status_notice === "failed" || item.status_notice === "unavailable") return "attention";
+  // Запрос к человеку (вопрос, подтверждение, разрешение) — прямое
+  // обязательство; отложенный остаётся здесь же, но со своим сроком.
+  if (item.kind === "hitl") return "decision";
+  // Ошибки, блокировки и просроченные обязательства — «требует внимания».
+  if (item.critical) return "attention";
+  // Результаты, ожидающие проверки человеком.
+  if (item.kind === "artifact_review") return "review";
+  // Прочее (обычные обязательства и уведомления) — последняя активность.
+  return "recent";
+}
+
+/** Группировка центра активности: пустые группы не показываются. */
+export function groupByActivity(items: WaitingItem[]): ActivityGroup[] {
+  const groups = new Map<ActivityGroupKey, WaitingItem[]>();
+  for (const item of items) {
+    const key = activityGroupOf(item);
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(item);
+    else groups.set(key, [item]);
+  }
+  return ACTIVITY_GROUP_ORDER.filter((key) => (groups.get(key)?.length ?? 0) > 0).map((key) => ({
+    key,
+    title: t(ACTIVITY_GROUP_TITLES[key]),
+    items: groups.get(key)!,
+  }));
+}
+
+/**
+ * Главный экран центра активности по умолчанию сфокусирован на незавершённых
+ * обязательствах человека (§3.2): «Требует решения» и «Требует внимания»
+ * видны сразу, «Готово к проверке» — тоже работа человека, а «Последняя
+ * активность» раскрывается по запросу.
+ */
+export function isPrimaryActivityGroup(key: ActivityGroupKey): boolean {
+  return key !== "recent";
+}
+
+/** Сессия, в контексте которой возник элемент (§5.2): для перехода в неё. */
+export interface ActivitySessionRef {
+  id: string;
+  title?: string;
+}
+
+export function sessionOfItem(item: WaitingItem): ActivitySessionRef | undefined {
+  const request = item.request;
+  if (request === undefined) return undefined;
+  const id = request.session_id;
+  if (id === undefined || id === "") return undefined;
+  return { id, title: request.session_title };
+}

@@ -39,17 +39,27 @@ import { getDesktopClient } from "../../api/client";
 import "./sessions.css";
 
 export interface SessionWorkspaceProps {
-  session: WorkSession;
+  /** Сессия, которую открыли. */
+  sessionId: string;
   projects: Project[];
   sagas?: SagaBrief[];
   onBack: () => void;
+  /** Диалог, к которому перейти при открытии (переход из центра активности, §5.4). */
+  initialDialogId?: string;
   /** Открыть артефакт (результат работы агента) в общем просмотрщике. */
   onOpenArtifact?: (id: string) => void;
 }
 
-export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpenArtifact }: SessionWorkspaceProps) {
+export function SessionWorkspace({
+  sessionId,
+  projects,
+  sagas = [],
+  onBack,
+  initialDialogId,
+  onOpenArtifact,
+}: SessionWorkspaceProps) {
   const { t } = useLocale();
-  const [current, setCurrent] = useState<WorkSession>(session);
+  const [current, setCurrent] = useState<WorkSession | undefined>(undefined);
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -62,17 +72,18 @@ export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpen
   const [loading, setLoading] = useState(true);
 
   // Персональное состояние рабочего места (§2.2, §9.4): выбранный диалог
-  // переживает уход из сессии и возврат в неё.
+  // переживает уход из сессии и возврат в неё. Переход из центра активности
+  // (§5.4) ведёт сразу к своему диалогу — он важнее сохранённого.
   useEffect(() => {
-    const personal = loadPersonalState(session.id);
-    setSelectedDialogId(personal.dialogId);
+    const personal = loadPersonalState(sessionId);
+    setSelectedDialogId(initialDialogId ?? personal.dialogId);
     setRelatedOpen(personal.detailsOpen ?? false);
-  }, [session.id]);
+  }, [sessionId, initialDialogId]);
 
   const reload = useCallback(async () => {
     try {
       const [loadedSession, loadedTasks, loadedAgents, loadedArtifacts, loadedWorkItems] = await Promise.all([
-        getWorkSession(session.id).catch(() => session),
+        getWorkSession(sessionId),
         loadAgentTasks().catch(() => [] as AgentTask[]),
         loadAgents().catch(() => [] as Agent[]),
         loadArtifacts().catch(() => [] as Artifact[]),
@@ -91,7 +102,7 @@ export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpen
     } finally {
       setLoading(false);
     }
-  }, [session]);
+  }, [sessionId]);
 
   useEffect(() => {
     void reload();
@@ -99,7 +110,7 @@ export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpen
 
   // Диалоги сессии — те, что связаны с ней (§2.1): одна сессия ведёт несколько
   // линий общения с агентами, и все они видны здесь.
-  const sessionDialogIds = useMemo(() => dialogIdsOf(current), [current]);
+  const sessionDialogIds = useMemo(() => (current === undefined ? [] : dialogIdsOf(current)), [current]);
   const sessionDialogs = useMemo(
     () => agentTasks.filter((task) => sessionDialogIds.includes(task.id)),
     [agentTasks, sessionDialogIds],
@@ -113,8 +124,8 @@ export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpen
 
   useEffect(() => {
     if (activeDialogId === undefined) return;
-    savePersonalState(session.id, { dialogId: activeDialogId });
-  }, [activeDialogId, session.id]);
+    savePersonalState(sessionId, { dialogId: activeDialogId });
+  }, [activeDialogId, sessionId]);
 
   // Ненавязчивая индикация того, что происходит без участия человека (§3.3):
   // одна тихая строка вместо панели счётчиков.
@@ -126,21 +137,26 @@ export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpen
     return null;
   }, [sessionDialogs]);
 
-  const projectName = current.project_id === undefined || current.project_id === ""
-    ? undefined
-    : projects.find((project) => project.id === current.project_id)?.name ?? current.project_id;
-  const sagaTitle = current.saga_id === undefined || current.saga_id === ""
-    ? undefined
-    : sagas.find((saga) => saga.saga_id === current.saga_id)?.title ?? current.saga_id;
-  const view = sessionCardView(current, {
-    projectName,
-    sagaTitle,
-    needsHuman: sessionNeedsHuman(current),
-  });
+  const projectName =
+    current === undefined || current.project_id === undefined || current.project_id === ""
+      ? undefined
+      : projects.find((project) => project.id === current.project_id)?.name ?? current.project_id;
+  const sagaTitle =
+    current === undefined || current.saga_id === undefined || current.saga_id === ""
+      ? undefined
+      : sagas.find((saga) => saga.saga_id === current.saga_id)?.title ?? current.saga_id;
+  const view =
+    current === undefined
+      ? undefined
+      : sessionCardView(current, {
+          projectName,
+          sagaTitle,
+          needsHuman: sessionNeedsHuman(current),
+        });
 
   // Связанные work items и результаты (§3.3): доступны, но не занимают
   // основное место — раскрываются по запросу.
-  const linkedTaskIds = useMemo(() => taskIdsOf(current), [current]);
+  const linkedTaskIds = useMemo(() => (current === undefined ? [] : taskIdsOf(current)), [current]);
   const linkedTasks = useMemo(
     () => tasks.filter((task) => linkedTaskIds.includes(task.id)),
     [tasks, linkedTaskIds],
@@ -159,7 +175,7 @@ export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpen
   const onAddDialog = useCallback(
     async (dialogId: string) => {
       try {
-        await addWorkSessionLink(current.id, "dialog", dialogId);
+        await addWorkSessionLink(sessionId, "dialog", dialogId);
         setLinkDialogOpen(false);
         setSelectedDialogId(dialogId);
         await reload();
@@ -167,20 +183,20 @@ export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpen
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [current.id, reload],
+    [sessionId, reload],
   );
 
   const onRemoveDialog = useCallback(
     async (dialogId: string) => {
       try {
-        await removeWorkSessionLink(current.id, "dialog", dialogId);
+        await removeWorkSessionLink(sessionId, "dialog", dialogId);
         if (selectedDialogId === dialogId) setSelectedDialogId(undefined);
         await reload();
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [current.id, reload, selectedDialogId],
+    [sessionId, reload, selectedDialogId],
   );
 
   // Новый диалог в сессии: черновик живёт до первого сообщения, связь с
@@ -202,10 +218,10 @@ export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpen
       ...prev,
     ]);
     setSelectedDialogId(id);
-    void addWorkSessionLink(current.id, "dialog", id)
+    void addWorkSessionLink(sessionId, "dialog", id)
       .then(() => reload())
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
-  }, [agents, current.id, reload, t]);
+  }, [agents, sessionId, reload, t]);
 
   const onSelectDialog = useCallback((id: string) => {
     setSelectedDialogId(id);
@@ -214,15 +230,33 @@ export function SessionWorkspace({ session, projects, sagas = [], onBack, onOpen
   const onToggleRelated = useCallback(() => {
     setRelatedOpen((open) => {
       const next = !open;
-      savePersonalState(session.id, { detailsOpen: next });
+      savePersonalState(sessionId, { detailsOpen: next });
       return next;
     });
-  }, [session.id]);
+  }, [sessionId]);
 
   if (loading) {
     return (
       <div className="screen session-workspace">
         <Spinner label={t("sessions.workspace.loading")} />
+      </div>
+    );
+  }
+
+  // Сессия не найдена (удалили или недоступна): честный отказ вместо пустого
+  // рабочего пространства, в котором нечего делать.
+  if (current === undefined || view === undefined) {
+    return (
+      <div className="screen session-workspace">
+        <EmptyState
+          title={t("sessions.workspace.missingTitle")}
+          description={error ?? t("sessions.workspace.missingHint")}
+          action={
+            <Button variant="secondary" onClick={onBack}>
+              {t("sessions.workspace.back")}
+            </Button>
+          }
+        />
       </div>
     );
   }

@@ -230,6 +230,16 @@ export class MockDesktopClient implements DesktopClient {
         last_activity_at: t,
         links: [{ session_id: "wsess-defect", kind: "dialog", ref_id: "at-3", added_at: t }],
       },
+      {
+        // Сессия без диалогов: рабочее пространство предлагает начать (§3.3).
+        id: "wsess-notes",
+        title: "Разбор заметок по архитектуре",
+        created_by: "dev",
+        created_at: t,
+        updated_at: t,
+        last_activity_at: t,
+        links: [],
+      },
     ];
 
     this.tasks = [

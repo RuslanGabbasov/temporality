@@ -12,6 +12,7 @@ import { translate } from "../i18n";
 
 const RU_TITLES: Record<string, string> = {
   sessions: "Сессии",
+  activity: "Центр активности",
   repos: "Репозитории",
   workspaces: "Эпики и тикеты",
   agents: "Агенты",
@@ -28,6 +29,7 @@ const RU_TITLES: Record<string, string> = {
 
 const EN_TITLES: Record<string, string> = {
   sessions: "Work sessions",
+  activity: "Activity center",
   repos: "Repositories",
   workspaces: "Epics & Tickets",
   agents: "Agents",
@@ -81,10 +83,17 @@ describe("ROUTES titles", () => {
     expect(secondary).toContain("calendar");
   });
 
-  // §9.3: глобальная навигация компактна — сессии, очередь запросов, работа с
+  // §9.3: глобальная навигация компактна — сессии, центр активности, работа с
   // агентами и результатами; всё остальное открывается по запросу.
   it("главная навигация компактна", () => {
     const main = ROUTES.filter((route) => route.kind === "main").map((route) => route.id);
-    expect(main).toEqual(["sessions", "waiting", "agents", "artifacts", "inbox"]);
+    expect(main).toEqual(["sessions", "activity", "agents", "artifacts", "inbox"]);
+  });
+
+  // Центр активности не вложен в сессию и доступен из любого места (§3.2).
+  it("центр активности — глобальный раздел главной навигации", () => {
+    const main = ROUTES.filter((route) => route.kind === "main").map((route) => route.id);
+    expect(main).toContain("activity");
+    expect(main.indexOf("activity")).toBeLessThan(main.indexOf("agents"));
   });
 });
