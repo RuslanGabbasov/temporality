@@ -30,6 +30,12 @@ type desktopNotifyTestStore struct {
 }
 
 var _ desktopStore = (*desktopNotifyTestStore)(nil)
+
+// GetWorkSession — рабочая сессия (§12 этап 1): фейк отвечает «не найдено»,
+// git-активность сессии в этих тестах не проверяется.
+func (*desktopNotifyTestStore) GetWorkSession(context.Context, string) (*workspace.WorkSession, error) {
+	return nil, workspace.ErrNotFound
+}
 var _ workOSStore = (*desktopNotifyTestStore)(nil)
 var _ desktopNotifyStateStore = (*desktopNotifyTestStore)(nil)
 

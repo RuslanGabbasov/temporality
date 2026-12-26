@@ -77,6 +77,45 @@ var desktopHitlPermissionKinds = map[string]bool{
 }
 
 func (d *desktopAPI) registerDesktopHitlRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
+	// Git-активность агентов на уровне сессии (§6.4): что агент изменил, в
+	// какой рабочей копии, в какой ветке, какие коммиты создал и где упёрся в
+	// конфликт. Источник — фактические git.* события журнала.
+	mux.HandleFunc("GET /v1/desktop/work-sessions/{id}/git-activity", func(w http.ResponseWriter, req *http.Request) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		ctx := req.Context()
+		sessionID := strings.TrimSpace(req.PathValue("id"))
+		// Сессия видна своему проекту: та же проверка, что у остальных ручек
+		// сессий, иначе состав работы команды утёк бы через git-активность.
+		session, err := d.store.GetWorkSession(ctx, sessionID)
+		if err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusNotFound, err)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if session.ProjectID != "" {
+			if _, ok := d.visibleWorkspace(ctx, session.ProjectID, userID); !ok {
+				writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+				return
+			}
+		}
+		activity, status, err := d.collectSessionGitActivity(ctx, sessionID)
+		if err != nil {
+			writeError(w, status, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"activity": activity})
+	})
+
 	// Waiting for Me (§6.5): запросы, адресованные пользователю.
 	mux.HandleFunc("GET /v1/desktop/hitl", func(w http.ResponseWriter, req *http.Request) {
 		if !allowPermission(w, req, gate, PermViewOperations) {

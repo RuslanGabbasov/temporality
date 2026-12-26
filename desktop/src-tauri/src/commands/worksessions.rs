@@ -165,6 +165,16 @@ pub async fn remove_work_session_link(
     Ok(())
 }
 
+/// Git-активность агентов на уровне сессии (§6.4): что агент изменил, в
+/// какой рабочей копии, в какой ветке, какие коммиты создал и где упёрся в
+/// конфликт. Источник — фактические git.* события журнала наблюдений.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn session_git_activity(state: State<'_, AppState>, id: String) -> Result<Value, String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    let value = api_call!(&state, api, api.session_git_activity(id.trim()))?;
+    Ok(value.get("activity").cloned().unwrap_or(value))
+}
+
 /// Экранирование значения query-параметра: название сессии — произвольный
 /// текст, и пробел с амперсандом в поиске не должны ломать запрос.
 fn encode(value: &str) -> String {

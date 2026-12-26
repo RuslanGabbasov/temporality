@@ -48,6 +48,12 @@ type parityRaceStore struct {
 
 var _ desktopStore = (*parityRaceStore)(nil)
 
+// GetWorkSession — рабочая сессия (§12 этап 1): фейк отвечает «не найдено»,
+// git-активность сессии в этих тестах не проверяется.
+func (*parityRaceStore) GetWorkSession(context.Context, string) (*workspace.WorkSession, error) {
+	return nil, workspace.ErrNotFound
+}
+
 func (s *parityRaceStore) AnswerHumanRequest(_ context.Context, id, response, answeredBy string) (workspace.HumanRequest, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

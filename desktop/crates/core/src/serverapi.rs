@@ -973,6 +973,18 @@ impl ServerApiClient {
         .await
     }
 
+    /// `GET /v1/desktop/work-sessions/{id}/git-activity` — git-активность
+    /// агентов в сессии (§6.4): что изменили, в какой копии и ветке, какие
+    /// коммиты создали, где упёрлись в конфликт.
+    pub async fn session_git_activity(&self, id: &str) -> Result<Value, ServerApiError> {
+        self.call(
+            "GET",
+            &format!("/v1/desktop/work-sessions/{}/git-activity", encode_query(id)),
+            None,
+        )
+        .await
+    }
+
     /// `GET /v1/workspace/artifacts/{id}/annotations?version=` — замечания
     /// к фрагментам версии документа (§6.4 плана UX).
     pub async fn artifact_annotations(

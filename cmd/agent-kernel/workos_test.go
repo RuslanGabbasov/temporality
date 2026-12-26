@@ -41,6 +41,7 @@ type fakeWorkOSStore struct {
 	execTasks    map[string]*workspace.Task
 	execProjects map[string]workspace.Project
 	runs         map[string][]workspace.Run
+	sessions     map[string]*workspace.WorkSession
 	events       []workspace.WorkTaskEvent
 	users        []workspace.User
 	audits       []storedAudit
@@ -60,6 +61,7 @@ func newFakeWorkOSStore() *fakeWorkOSStore {
 		execTasks:    map[string]*workspace.Task{},
 		execProjects: map[string]workspace.Project{},
 		runs:         map[string][]workspace.Run{},
+		sessions:     map[string]*workspace.WorkSession{},
 		users: []workspace.User{
 			{ID: "reader", Name: "Иван"},
 			{ID: "writer", Name: "Мария"},
@@ -506,6 +508,18 @@ func (f *fakeWorkOSStore) GetWorkProject(_ context.Context, id string) (*workspa
 		return nil, workspace.ErrNotFound
 	}
 	copy := *p
+	return &copy, nil
+}
+
+// GetWorkSession — рабочая сессия (§12 этап 1): нужна git-активности сессии.
+func (f *fakeWorkOSStore) GetWorkSession(_ context.Context, id string) (*workspace.WorkSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	session, ok := f.sessions[id]
+	if !ok {
+		return nil, workspace.ErrNotFound
+	}
+	copy := *session
 	return &copy, nil
 }
 

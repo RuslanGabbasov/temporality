@@ -69,6 +69,10 @@ type desktopStore interface {
 	ListRunsByActor(ctx context.Context, actorID string, limit int) ([]workspace.Run, error)
 	ListRunsByAgent(ctx context.Context, agentID string, limit int) ([]workspace.Run, error)
 
+	// Рабочие сессии (§12 этап 1, §6.4): сессия — общее пространство команды, и
+	// git-активность её запусков собирается на уровне сессии.
+	GetWorkSession(ctx context.Context, id string) (*workspace.WorkSession, error)
+
 	RecordAccessAudit(ctx context.Context, actor, action, entityKind, entityID string, details map[string]any) error
 }
 

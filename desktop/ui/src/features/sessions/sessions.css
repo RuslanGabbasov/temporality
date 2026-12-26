@@ -261,3 +261,16 @@
   font-size: 0.76rem;
   white-space: pre;
 }
+
+/* Изменения агентов (§6.4) — по запросу, не постоянно (§9.2). */
+.session-workspace__git {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.session-workspace__git-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}

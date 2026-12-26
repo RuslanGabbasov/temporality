@@ -219,6 +219,12 @@ func (f *fakeDesktopEventStore) RecordAccessAudit(context.Context, string, strin
 }
 
 var _ desktopStore = (*fakeDesktopEventStore)(nil)
+
+// GetWorkSession — рабочая сессия (§12 этап 1): фейк отвечает «не найдено»,
+// git-активность сессии в этих тестах не проверяется.
+func (*fakeDesktopEventStore) GetWorkSession(context.Context, string) (*workspace.WorkSession, error) {
+	return nil, workspace.ErrNotFound
+}
 var _ desktopJournalReader = (*fakeDesktopEventStore)(nil)
 var _ desktopTaskParticipantLister = (*fakeDesktopEventStore)(nil)
 

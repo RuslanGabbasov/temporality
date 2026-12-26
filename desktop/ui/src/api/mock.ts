@@ -1097,6 +1097,44 @@ export class MockDesktopClient implements DesktopClient {
         };
         return probe as T;
       }
+      case "session_git_activity": {
+        const id = String(args.id ?? "");
+        // Мок повторяет сервер: фактические git-операции агентов этой сессии.
+        if (!this.workSessions.some((session) => session.id === id)) {
+          throw new Error(`сессия не найдена: ${id}`);
+        }
+        return {
+          session_id: id,
+          events: [
+            {
+              event_id: "git-1",
+              occurred_at: now(),
+              run_id: "run-1",
+              operation: "commit",
+              result: "success",
+              repository: "/Users/dev/Projects/backend",
+              branch: "feature/sync",
+              commit_sha: "9f1c2ab",
+              author: "agent-1",
+              files: ["src/sync.rs"],
+            },
+          ],
+          commits: [
+            {
+              sha: "9f1c2ab",
+              branch: "feature/sync",
+              author: "agent-1",
+              run_id: "run-1",
+              repository: "/Users/dev/Projects/backend",
+              at: now(),
+            },
+          ],
+          branches: ["feature/sync"],
+          repositories: ["/Users/dev/Projects/backend"],
+          files: ["src/sync.rs"],
+          conflicts: [],
+        } as T;
+      }
       case "list_sagas":
         return this.sagas as T;
       case "list_repo_worktrees": {

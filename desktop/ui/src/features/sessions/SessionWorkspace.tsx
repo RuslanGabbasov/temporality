@@ -25,6 +25,7 @@ import {
   addWorkSessionLink,
   getWorkSession,
   removeWorkSessionLink,
+  sessionGitActivity,
 } from "./api";
 import {
   dialogIdsOf,
@@ -37,7 +38,12 @@ import {
 } from "./sessionsModel";
 import { getDesktopClient } from "../../api/client";
 import { inspectCheckout, listCheckouts, checkoutDiff, listRepoWorktrees } from "../repos/api";
-import type { CheckoutDiff, CheckoutGitState, RepoWorktree } from "../../api/types";
+import type {
+  CheckoutDiff,
+  CheckoutGitState,
+  RepoWorktree,
+  SessionGitActivity,
+} from "../../api/types";
 import { checkoutStateView } from "./checkoutState";
 import {
   detectCheckoutChanges,
@@ -117,6 +123,9 @@ export function SessionWorkspace({
   const [openDiff, setOpenDiff] = useState<string | undefined>();
   const [diff, setDiff] = useState<CheckoutDiff | undefined>();
   const [diffLoading, setDiffLoading] = useState(false);
+  // Git-активность агентов (§6.4): что агент изменил, где и с каким итогом.
+  const [gitActivity, setGitActivity] = useState<SessionGitActivity | undefined>();
+  const [gitActivityOpen, setGitActivityOpen] = useState(false);
 
   // Персональное состояние рабочего места (§2.2, §9.4): выбранный диалог
   // переживает уход из сессии и возврат в неё. Переход из центра активности
@@ -225,6 +234,24 @@ export function SessionWorkspace({
     const list = await listRepoWorktrees(path).catch(() => [] as RepoWorktree[]);
     setWorktrees((prev) => ({ ...prev, [path]: list }));
   }, [worktrees]);
+
+  // Git-активность агентов (§6.4) — по запросу: человек спрашивает, что
+  // агент изменил, и получает фактические операции, а не общее «работа
+  // идёт». Источник — git.* события журнала, ничего не додумывается.
+  const showGitActivity = useCallback(async () => {
+    if (gitActivityOpen) {
+      setGitActivityOpen(false);
+      return;
+    }
+    setGitActivityOpen(true);
+    if (gitActivity !== undefined) return;
+    try {
+      setGitActivity(await sessionGitActivity(sessionId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setGitActivity(undefined);
+    }
+  }, [gitActivityOpen, gitActivity, sessionId]);
 
   const showDiff = useCallback(async (path: string) => {
     if (openDiff === path) {
@@ -532,6 +559,61 @@ export function SessionWorkspace({
           </ul>
         </section>
       )}
+
+      {/* Что изменили агенты (§6.4): по запросу, не постоянно (§9.2). */}
+      <section className="session-workspace__git">
+        <Button variant="ghost" size="sm" onClick={() => void showGitActivity()} aria-expanded={gitActivityOpen}>
+          {gitActivityOpen ? t("sessions.gitActivity.hide") : t("sessions.gitActivity.show")}
+        </Button>
+        {gitActivityOpen && gitActivity !== undefined && (
+          <div className="session-workspace__git-body">
+            {gitActivity.events.length === 0 ? (
+              <p className="muted">{t("sessions.gitActivity.empty")}</p>
+            ) : (
+              <>
+                {gitActivity.commits.length > 0 && (
+                  <div className="session-workspace__related-group">
+                    <h3>{t("sessions.gitActivity.commits")}</h3>
+                    <ul className="session-workspace__items">
+                      {gitActivity.commits.map((commit) => (
+                        <li key={commit.sha} className="session-workspace__item">
+                          <Badge tone="info">{commit.sha}</Badge>
+                          {commit.branch !== undefined && <span className="muted">{commit.branch}</span>}
+                          {commit.author !== undefined && <span className="muted">{commit.author}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {gitActivity.branches.length > 0 && (
+                  <p className="muted">
+                    {t("sessions.gitActivity.branches", { list: gitActivity.branches.join(", ") })}
+                  </p>
+                )}
+                {gitActivity.files.length > 0 && (
+                  <p className="muted">{t("sessions.gitActivity.files", { list: gitActivity.files.join(", ") })}</p>
+                )}
+                {gitActivity.conflicts.length > 0 && (
+                  <p className="repo-warning">
+                    {t("sessions.gitActivity.conflicts", { count: gitActivity.conflicts.length })}
+                  </p>
+                )}
+                <ul className="session-workspace__items">
+                  {gitActivity.events.slice(-10).map((event) => (
+                    <li key={event.event_id} className="session-workspace__item">
+                      <span>{t("sessions.gitActivity.event", { operation: event.operation, result: event.result })}</span>
+                      {event.repository !== undefined && (
+                        <span className="session-workspace__item-path">{event.repository}</span>
+                      )}
+                      {event.branch !== undefined && <Badge tone="neutral">{event.branch}</Badge>}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Связанные задачи и результаты (§3.3): доступны по запросу, а не
           занимают основное место рабочего пространства. */}

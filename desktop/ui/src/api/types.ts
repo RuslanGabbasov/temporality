@@ -370,6 +370,47 @@ export interface CheckoutDiff {
   error?: string;
 }
 
+/** Одна git-операция агента в контексте сессии (§6.4). */
+export interface SessionGitEvent {
+  event_id: string;
+  occurred_at: string;
+  /** Какой агентский цикл это сделал. */
+  run_id?: string;
+  operation: string;
+  /** success | failed | conflict. */
+  result: string;
+  repository?: string;
+  branch?: string;
+  commit_sha?: string;
+  author?: string;
+  /** Затронутые файлы, если видны в выводе команды. */
+  files?: string[];
+  command?: string;
+  /** Поля, выведенные из аргументов и не подтверждённые выводом. */
+  inferred?: string[];
+}
+
+export interface SessionGitCommit {
+  sha: string;
+  branch?: string;
+  author?: string;
+  run_id?: string;
+  repository?: string;
+  at: string;
+}
+
+/** Git-активность агентов на уровне сессии (§6.4). */
+export interface SessionGitActivity {
+  session_id: string;
+  events: SessionGitEvent[];
+  commits: SessionGitCommit[];
+  branches: string[];
+  repositories: string[];
+  files: string[];
+  /** Операции, закончившиеся конфликтом: их разрешает человек. */
+  conflicts: SessionGitEvent[];
+}
+
 /** Эпик (сага) проекта — событийный реестр на сервере. */
 export interface SagaBrief {
   saga_id: string;

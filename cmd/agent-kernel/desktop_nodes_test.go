@@ -195,6 +195,12 @@ type desktopExecAudit struct {
 }
 
 var _ desktopStore = (*desktopExecFakeStore)(nil)
+
+// GetWorkSession — рабочая сессия (§12 этап 1): фейк отвечает «не найдено»,
+// git-активность сессии в этих тестах не проверяется.
+func (*desktopExecFakeStore) GetWorkSession(context.Context, string) (*workspace.WorkSession, error) {
+	return nil, workspace.ErrNotFound
+}
 var _ desktopRuntimeStore = (*desktopExecFakeStore)(nil)
 
 func (f *desktopExecFakeStore) RecordAccessAudit(_ context.Context, actor, action, entityKind, entityID string, _ map[string]any) error {

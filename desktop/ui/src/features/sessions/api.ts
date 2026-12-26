@@ -4,7 +4,7 @@
  */
 
 import { getDesktopClient } from "../../api/client";
-import type { SessionLinkKind, WorkSession } from "../../api/types";
+import type { SessionGitActivity, SessionLinkKind, WorkSession } from "../../api/types";
 
 export async function listWorkSessions(options: {
   projectId?: string;
@@ -69,4 +69,13 @@ export async function addWorkSessionLink(id: string, kind: SessionLinkKind, refI
 
 export async function removeWorkSessionLink(id: string, kind: SessionLinkKind, refId: string): Promise<void> {
   await getDesktopClient().invoke<void>("remove_work_session_link", { id, kind, ref_id: refId });
+}
+
+/**
+ * Git-активность агентов на уровне сессии (§6.4): что агент изменил, в какой
+ * рабочей копии, в какой ветке, какие коммиты создал и где упёрся в
+ * конфликт. Источник — фактические git.* события журнала наблюдений.
+ */
+export async function sessionGitActivity(id: string): Promise<SessionGitActivity> {
+  return getDesktopClient().invoke<SessionGitActivity>("session_git_activity", { id });
 }

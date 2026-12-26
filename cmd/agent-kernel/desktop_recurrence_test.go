@@ -31,6 +31,12 @@ type recurrenceTestStore struct {
 }
 
 var _ desktopStore = (*recurrenceTestStore)(nil)
+
+// GetWorkSession — рабочая сессия (§12 этап 1): фейк отвечает «не найдено»,
+// git-активность сессии в этих тестах не проверяется.
+func (*recurrenceTestStore) GetWorkSession(context.Context, string) (*workspace.WorkSession, error) {
+	return nil, workspace.ErrNotFound
+}
 var _ workRecurrenceStore = (*recurrenceTestStore)(nil)
 
 func newRecurrenceTestStore() *recurrenceTestStore {

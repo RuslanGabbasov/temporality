@@ -130,6 +130,21 @@ describe("SessionWorkspace (§3.3)", () => {
     expect(text()).toContain("Изменено файлов: 1");
   });
 
+  it("видно, что изменили агенты: коммиты, ветки, файлы (§6.4)", async () => {
+    await render();
+    // Постоянно это не показано — человек спрашивает об этом сам.
+    expect(text()).not.toContain("Коммиты, созданные агентами");
+
+    await act(async () => {
+      buttons("Что изменили агенты")[0]!.click();
+    });
+    await settle();
+    expect(text()).toContain("Коммиты, созданные агентами");
+    expect(text()).toContain("9f1c2ab");
+    expect(text()).toContain("feature/sync");
+    expect(text()).toContain("src/sync.rs");
+  });
+
   it("в одной сессии видно несколько диалогов, основной открыт", async () => {
     await render();
     // Диалоги сессии — только связанные с ней, оба видны.
