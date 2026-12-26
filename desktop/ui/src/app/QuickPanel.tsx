@@ -13,6 +13,7 @@ import { useActiveProject } from "./activeProject";
 import type { BadgeTone } from "../design";
 import { Badge, Button, Input, Tooltip, cx, moveSelection } from "../design";
 import { formatDue, formatMinutes } from "../design/format";
+import { FolderSuggest, folderTokenAtEnd } from "../shared";
 import { useLocale } from "../i18n";
 import { buildCreateTaskCmd, parseQuickTask } from "../features/myday/quickInput";
 import type { RouteId } from "./routes";
@@ -247,6 +248,17 @@ export function QuickPanel({
             }}
             placeholder={t("quick.placeholder")}
             aria-label={t("quick.inputLabel")}
+          />
+          {/* Подсказка пути `@folder:` (§20): каталоги домашней папки сразу,
+              как в редакторе. */}
+          <FolderSuggest
+            text={query}
+            onPick={(suggestion) => {
+              const token = folderTokenAtEnd(query);
+              if (token === null) return;
+              setQuery(query.slice(0, token.start) + suggestion.insert);
+              setActiveIndex(0);
+            }}
           />
         </div>
 

@@ -10,6 +10,7 @@ import type { Project, Task } from "../../api/types";
 import { getDesktopClient } from "../../api/client";
 import { useActiveProject } from "../../app/activeProject";
 import { Input } from "../../design";
+import { FolderSuggest, folderTokenAtEnd } from "../../shared";
 import { buildCreateTaskCmd, parseQuickTask } from "./quickInput";
 import { ParsedChips } from "./ParsedChips";
 import { useLocale } from "../../i18n";
@@ -99,22 +100,33 @@ export function QuickAdd({
     }
   };
 
+  // Подсказка пути `@folder:` (§20): без неё рабочую папку в быстром вводе
+  // никто не задаст — путь пришлось бы набирать целиком руками.
+  const applyFolderSuggestion = (insert: string) => {
+    const token = folderTokenAtEnd(value);
+    if (token === null) return;
+    setValue(value.slice(0, token.start) + insert);
+  };
+
   return (
     <div className="quick-add">
-      <Input
-        autoFocus={autoFocus}
-        value={value}
-        onValueChange={setValue}
-        placeholder={t("quick.placeholder")}
-        aria-label={t("quick.inputLabel")}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            void submit();
-          }
-        }}
-        hint={status ?? t("quick.hint")}
-      />
+      <div className="quick-add__field">
+        <Input
+          autoFocus={autoFocus}
+          value={value}
+          onValueChange={setValue}
+          placeholder={t("quick.placeholder")}
+          aria-label={t("quick.inputLabel")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+          hint={status ?? t("quick.hint")}
+        />
+        <FolderSuggest text={value} onPick={(suggestion) => applyFolderSuggestion(suggestion.insert)} />
+      </div>
       {parsed.tokens.length > 0 && <ParsedChips parsed={parsed} projects={projects} />}
     </div>
   );

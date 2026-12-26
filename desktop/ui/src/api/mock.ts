@@ -1052,6 +1052,55 @@ export class MockDesktopClient implements DesktopClient {
       }
       case "list_sagas":
         return this.sagas as T;
+      case "complete_folder": {
+        // Мок повторяет поведение Rust: домашний каталог сразу, дальше — по
+        // набранному. Фикстура домашнего каталога одинакова в тестах.
+        const prefix = String(args.prefix ?? "").trim();
+        const home = "/Users/dev";
+        const known = ["Projects", "Projects/temporality", "Projects/infra", "Projects/notes", "Documents"];
+        const normalized =
+          prefix === "" || prefix === "~"
+            ? ""
+            : prefix.startsWith("~/")
+              ? prefix.slice(2)
+              : prefix.startsWith("/")
+                ? prefix.slice(home.length + 1)
+                : prefix;
+        const listingSelf = prefix === "" || prefix.endsWith("/") || prefix === "~";
+        const normalizedClean = normalized.replace(/\/+$/, "");
+        const base = listingSelf ? normalizedClean : normalizedClean.split("/").slice(0, -1).join("/");
+        const partial = listingSelf ? "" : normalizedClean.split("/").pop() ?? "";
+        const basePath = base === "" ? home : `${home}/${base}`;
+        void basePath;
+        const displayBase = base === "" ? "~" : `~/${base}`;
+        const candidates = known
+          .filter((dir) => {
+            const parent = dir.split("/").slice(0, -1).join("/");
+            if (parent !== base) return false;
+            const name = dir.split("/").pop() ?? dir;
+            return partial === "" || name.toLowerCase().includes(partial.toLowerCase());
+          })
+          .map((dir) => ({
+            path: `${home}/${dir}`,
+            display: `~/${dir}`,
+            name: dir.split("/").pop() ?? dir,
+            is_git: dir === "Projects/temporality",
+          }));
+        const typedPath = normalized === "" ? home : `${home}/${normalized}`;
+        const typedExists = normalized === "" || known.includes(normalized);
+        return {
+          base: displayBase,
+          current: typedExists
+            ? {
+                path: typedPath,
+                display: normalized === "" ? "~" : `~/${normalized}`,
+                name: normalized === "" ? "dev" : normalized.split("/").pop() ?? normalized,
+                is_git: normalized === "Projects/temporality",
+              }
+            : null,
+          candidates,
+        } as T;
+      }
       case "list_calendar_events": {
         const from = args.from as string | undefined;
         const to = args.to as string | undefined;

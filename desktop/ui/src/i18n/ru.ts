@@ -17,6 +17,7 @@ export const ru = {
   "agents.artifacts": "Артефакты",
   "agents.attachArtifact": "Прикрепить артефакт",
   "agents.mentionFolder": "Рабочая папка",
+  "agents.mentionFolderChoose": "Выбрать {path}",
   "agents.mentionFolderHint": "@folder:<путь> — где агенту можно работать",
   "agents.attentionBlocked": "{title}: {reason}",
   "agents.attentionFailed": "{title}: задача завершилась ошибкой",

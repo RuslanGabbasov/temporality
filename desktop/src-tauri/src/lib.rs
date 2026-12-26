@@ -71,6 +71,7 @@ pub fn run() {
             commands::repos::set_checkout,
             commands::repos::remove_checkout,
             commands::repos::probe_folder,
+            commands::repos::complete_folder,
             commands::repos::get_home_dir,
             commands::repos::list_sagas,
             // inbox (S2)

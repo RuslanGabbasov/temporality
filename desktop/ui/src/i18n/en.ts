@@ -17,6 +17,7 @@ export const en = {
   "agents.artifacts": "Artifacts",
   "agents.attachArtifact": "Attach artifact",
   "agents.mentionFolder": "Working folder",
+  "agents.mentionFolderChoose": "Use {path}",
   "agents.mentionFolderHint": "@folder:<path> — where the agent may work",
   "agents.attentionBlocked": "{title}: {reason}",
   "agents.attentionFailed": "{title}: the task failed",

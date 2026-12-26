@@ -18,6 +18,8 @@ export {
 } from "./tones";
 export { TaskRow } from "./TaskRow";
 export type { TaskRowProps } from "./TaskRow";
+export { FolderSuggest, folderTokenAtEnd } from "./FolderSuggest";
+export type { FolderSuggestion, FolderSuggestProps } from "./FolderSuggest";
 export { AgentTaskRow } from "./AgentTaskRow";
 export type { AgentTaskRowProps } from "./AgentTaskRow";
 export { ConfirmDialog } from "./ConfirmDialog";

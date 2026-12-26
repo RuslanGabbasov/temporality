@@ -302,6 +302,25 @@ export interface RepositoryProbe {
   under_home: boolean;
 }
 
+/** Кандидат дополнения пути `@folder:` — каталог на машине пользователя. */
+export interface FolderCandidate {
+  /** Абсолютный путь. */
+  path: string;
+  /** Путь для показа и вставки: домашний каталог как `~`. */
+  display: string;
+  name: string;
+  is_git: boolean;
+}
+
+/** Ответ дополнения: что показать в меню `@folder:` (§20). */
+export interface FolderCompletion {
+  /** Каталог, содержимое которого перечислено. */
+  base: string;
+  /** Сам набранный путь, если это существующий каталог. */
+  current?: FolderCandidate | null;
+  candidates: FolderCandidate[];
+}
+
 /** Эпик (сага) проекта — событийный реестр на сервере. */
 export interface SagaBrief {
   saga_id: string;

@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Agent, AgentRun, AgentRunDetail, AgentTask, Artifact, DialogMessage } from "../../api/types";
+import type { Agent, AgentRun, AgentRunDetail, AgentTask, Artifact, DialogMessage, FolderCompletion } from "../../api/types";
 import { Badge, Button, EmptyState, Markdown, Select, cx, formatTime } from "../../design";
 import { getDesktopClient } from "../../api/client";
 import { bytesToBase64 } from "../../api/base64";
@@ -35,7 +35,9 @@ import {
   type ComposerDraft,
   type DraftAttachment,
 } from "./drafts";
-import { filterMentionOptions, insertMention, mentionTokenAt, type MentionOption } from "./mentions";
+import { filterMentionOptions, insertMention, mentionInsertText, mentionTokenAt, type MentionOption } from "./mentions";
+import { completeFolder } from "./folderComplete";
+import { folderOptionsFromCompletion, folderQueryOf, insertionCompletes } from "./folderSuggest";
 import {
   isActiveRun,
   resolveSendAction,
@@ -338,15 +340,59 @@ export function DialogWorkspace({
     [tasks, artifacts, t],
   );
   const mentionToken = mentionSuppressed ? null : mentionTokenAt(draft);
+  // `@folder:…` — это не поиск по реестру, а ДОПОЛНЕНИЕ ПУТИ: каталоги
+  // приходят с машины пользователя, начиная с домашнего каталога, как в
+  // редакторе. Без подсказок механизмом рабочей папки никто не пользуется.
+  const folderQuery = mentionToken === null ? null : folderQueryOf(mentionToken.query);
+  const [folderCompletion, setFolderCompletion] = useState<FolderCompletion | null>(null);
+  useEffect(() => {
+    if (folderQuery === null) {
+      setFolderCompletion(null);
+      return;
+    }
+    let cancelled = false;
+    // Запрос на каждое нажатие не нужен: меню обновляется, когда человек
+    // притормаживает набор.
+    const timer = globalThis.setTimeout(() => {
+      void completeFolder(folderQuery)
+        .then((completion) => {
+          if (!cancelled) setFolderCompletion(completion);
+        })
+        .catch(() => {
+          // Дополнение — подсказка: без неё путь по-прежнему можно набрать.
+          if (!cancelled) setFolderCompletion(null);
+        });
+    }, 100);
+    return () => {
+      cancelled = true;
+      globalThis.clearTimeout?.(timer);
+    };
+  }, [folderQuery]);
+
+  const folderOptions = useMemo<MentionOption[]>(() => {
+    if (folderQuery === null || folderCompletion === null) return [];
+    return folderOptionsFromCompletion(folderCompletion, {
+      choose: (display: string) => t("agents.mentionFolderChoose", { path: display }),
+      hint: t("agents.mentionFolderHint"),
+    });
+  }, [folderQuery, folderCompletion, t]);
+
   const mentionMatches =
-    mentionToken !== null ? filterMentionOptions(mentionOptions, mentionToken.query).slice(0, 8) : [];
+    mentionToken === null
+      ? []
+      : folderQuery !== null
+        ? folderOptions.slice(0, 8)
+        : filterMentionOptions(mentionOptions, mentionToken.query).slice(0, 8);
   const mentionOpen = mentionMatches.length > 0;
 
   function applyMention(option: MentionOption): void {
     if (mentionToken === null) return;
+    const inserted = mentionInsertText(option);
     const result = insertMention(draft, mentionToken, option);
     setDraft(result.text);
-    setMentionSuppressed(true);
+    // Пробел на конце — выбор закончен, меню закрываем. Каталог вставляется
+    // со слэшем: дополнение продолжается внутрь, как в оболочке.
+    setMentionSuppressed(insertionCompletes(inserted));
   }
 
   /** Название артефакта по id: из пропсов. */

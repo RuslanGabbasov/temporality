@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use protocol::{RepositoryCheckout, RepositoryProbe};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
@@ -370,6 +371,194 @@ pub async fn list_sagas(state: State<'_, AppState>, project_id: String) -> Resul
     }
 }
 
+// -- Дополнение путей (@folder:) --------------------------------------------
+
+/// Кандидат дополнения: каталог, который можно подставить в `@folder:`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderCandidate {
+    /// Абсолютный путь.
+    pub path: String,
+    /// Путь для показа и вставки: домашний каталог — как `~`.
+    pub display: String,
+    /// Имя каталога.
+    pub name: String,
+    /// Каталог — git-репозиторий (на нём удобно заканчивать выбор).
+    pub is_git: bool,
+}
+
+/// Ответ дополнения: что показать в меню.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderCompletion {
+    /// Каталог, содержимое которого перечислено (для заголовка меню).
+    pub base: String,
+    /// Сам набранный путь, если это существующий каталог: его можно выбрать,
+    /// не углубляясь дальше.
+    pub current: Option<FolderCandidate>,
+    /// Подходящие подкаталоги.
+    pub candidates: Vec<FolderCandidate>,
+}
+
+/// Предел числа подсказок: меню — это подсказка, а не браузер файловой
+/// системы; уточнение ввода сужает список.
+const FOLDER_CANDIDATE_LIMIT: usize = 40;
+
+/// Дополнение пути для `@folder:` — как в редакторе: пользователь начинает с
+/// домашнего каталога, и варианты подсказываются сразу, а не после того, как
+/// он наберёт путь целиком.
+///
+/// Набранное трактуется так: `~` и абсолютный путь — как есть, всё
+/// остальное — относительно домашнего каталога (`Pro` → `~/Projects`,
+/// `Projects/tem` → `~/Projects/tem`). Пустой ввод означает домашний каталог.
+pub fn complete_folder_prefix(prefix: &str, home: Option<&Path>) -> FolderCompletion {
+    let home_path = home.map(Path::to_path_buf);
+    let trimmed = prefix.trim();
+
+    // Набранное разворачивается в абсолютный путь: `~` — дом, `/…` — как
+    // есть, остальное — относительно дома (`Projects/tem` → `~/Projects/tem`).
+    // Пустой ввод означает сам домашний каталог.
+    let typed = expand_completion_input(trimmed, home_path.as_deref());
+    let (base, partial) = split_typed_path(&typed, trimmed.is_empty() || trimmed.ends_with('/'));
+    let display_base = display_with_home(&base, home_path.as_deref());
+
+    // Сам набранный путь, если он уже существует как каталог: его можно
+    // выбрать одной строкой меню, не углубляясь дальше.
+    let current = fs::metadata(&typed)
+        .ok()
+        .filter(|meta| meta.is_dir())
+        .map(|_| candidate(&typed, home_path.as_deref()));
+
+    let mut candidates = Vec::new();
+    if let Ok(entries) = fs::read_dir(&base) {
+        let needle = partial.to_lowercase();
+        let show_hidden = partial.starts_with('.');
+        let mut matched: Vec<(u8, String, PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') && !show_hidden {
+                continue;
+            }
+            if let Some(rank) = match_rank(&name, &needle) {
+                matched.push((rank, name, path));
+            }
+        }
+        // Совпадение по началу имени выше просто содержащего и выше нечёткого,
+        // дальше — по имени: список должен быть предсказуемым.
+        matched.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+        for (_, _, path) in matched.into_iter().take(FOLDER_CANDIDATE_LIMIT) {
+            candidates.push(candidate(&path, home_path.as_deref()));
+        }
+    }
+
+    FolderCompletion { base: display_base, current, candidates }
+}
+
+/// Разворачивает набранное в абсолютный путь (каталог, о котором речь).
+fn expand_completion_input(prefix: &str, home: Option<&Path>) -> PathBuf {
+    if prefix.is_empty() {
+        return home.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"));
+    }
+    if prefix == "~" {
+        return home.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("~"));
+    }
+    if let Some(rest) = prefix.strip_prefix("~/") {
+        return match home {
+            Some(home) => home.join(rest),
+            None => PathBuf::from(format!("~/{rest}")),
+        };
+    }
+    if prefix.starts_with('/') {
+        return PathBuf::from(prefix);
+    }
+    // Относительный ввод считаем от домашнего каталога: разработчик пишет
+    // `Projects/tem`, а не `/Users/me/Projects/tem`.
+    match home {
+        Some(home) => home.join(prefix),
+        None => PathBuf::from(prefix),
+    }
+}
+
+/// Делит абсолютный путь на каталог, который перечисляем, и незаконченный
+/// последний сегмент. `listing_self` — ввод пустой либо кончается слэшем:
+/// тогда перечисляем сам этот каталог, а не его родителя.
+fn split_typed_path(typed: &Path, listing_self: bool) -> (PathBuf, String) {
+    if listing_self {
+        return (typed.to_path_buf(), String::new());
+    }
+    let partial = typed
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let base = typed.parent().map(Path::to_path_buf).unwrap_or_else(|| typed.to_path_buf());
+    (base, partial)
+}
+
+/// Ранг совпадения имени с набранным: 0 — начинается с набранного, 1 —
+/// содержит, 2 — нечёткая подпоследовательность (как дополнение в редакторе),
+/// `None` — не подходит. Нечёткое совпадение включается от трёх символов:
+/// на одной-двух буквах оно превращает список каталогов в шум (`te` ловило
+/// `notes`).
+fn match_rank(name: &str, needle: &str) -> Option<u8> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    let lowered = name.to_lowercase();
+    if lowered.starts_with(needle) {
+        return Some(0);
+    }
+    if lowered.contains(needle) {
+        return Some(1);
+    }
+    if needle.chars().count() >= 3 && is_subsequence(&lowered, needle) {
+        return Some(2);
+    }
+    None
+}
+
+/// Все символы `needle` встречаются в `name` по порядку (`tlp` → `temporality`).
+fn is_subsequence(name: &str, needle: &str) -> bool {
+    let mut chars = name.chars();
+    needle.chars().all(|wanted| chars.any(|candidate| candidate == wanted))
+}
+
+/// Кандидат по пути: имя, путь для показа и признак git-репозитория.
+fn candidate(path: &Path, home: Option<&Path>) -> FolderCandidate {
+    FolderCandidate {
+        path: path.to_string_lossy().to_string(),
+        display: display_with_home(path, home),
+        name: path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string_lossy().to_string()),
+        is_git: git_dir(path).is_some(),
+    }
+}
+
+/// Путь для показа: домашний каталог схлопывается в `~`.
+fn display_with_home(path: &Path, home: Option<&Path>) -> String {
+    let text = strip_trailing_separator(path).to_string_lossy().to_string();
+    let Some(home) = home else {
+        return text;
+    };
+    let home_text = strip_trailing_separator(home).to_string_lossy().to_string();
+    if text == home_text {
+        return "~".to_string();
+    }
+    match text.strip_prefix(&format!("{home_text}/")) {
+        Some(rest) => format!("~/{rest}"),
+        None => text,
+    }
+}
+
+/// Дополнение пути `@folder:`: подсказки каталогов на машине пользователя.
+#[tauri::command(rename_all = "snake_case")]
+pub fn complete_folder(prefix: String) -> Result<FolderCompletion, String> {
+    Ok(complete_folder_prefix(&prefix, home_dir().as_deref()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,5 +671,107 @@ mod tests {
         assert_eq!(checkout.branch.as_deref(), Some("dev"));
         assert!(checkout.under_home);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // -- дополнение пути (@folder:) ----------------------------------------
+
+    /// Домашний каталог с несколькими проектами и git-репозиторием внутри.
+    fn home_fixture(name: &str) -> PathBuf {
+        let home = temp_repo(name);
+        for dir in ["Projects", "Projects/temporality", "Projects/infra", "Projects/notes", "Documents", ".config"] {
+            fs::create_dir_all(home.join(dir)).expect("fixture dir");
+        }
+        fs::create_dir_all(home.join("Projects/temporality/.git")).expect("git dir");
+        fs::write(home.join("Projects/temporality/.git/HEAD"), "ref: refs/heads/main\n").expect("head");
+        home
+    }
+
+    fn names(completion: &FolderCompletion) -> Vec<String> {
+        completion.candidates.iter().map(|item| item.name.clone()).collect()
+    }
+
+    // На пустом вводе подсказки идут СРАЗУ от домашнего каталога: человек
+    // набирает `@folder:` и уже видит, куда можно пойти.
+    #[test]
+    fn completes_home_right_away() {
+        let home = home_fixture("complete-home");
+        let completion = complete_folder_prefix("", Some(&home));
+        assert_eq!(completion.base, "~");
+        assert!(names(&completion).contains(&"Projects".to_string()));
+        assert!(names(&completion).contains(&"Documents".to_string()));
+        assert!(!names(&completion).contains(&".config".to_string()), "скрытые каталоги не мешают");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn completes_from_home_and_expands_tilde() {
+        let home = home_fixture("complete-tilde");
+        let expected: Vec<String> = ["infra", "notes", "temporality"].iter().map(|s| s.to_string()).collect();
+
+        // Относительный ввод считается от дома — `Projects/` без `~/`.
+        let relative = complete_folder_prefix("Projects/", Some(&home));
+        assert_eq!(relative.base, "~/Projects");
+        assert_eq!(names(&relative), expected);
+
+        // И явный `~/Projects/` — то же самое.
+        let absolute = complete_folder_prefix("~/Projects/", Some(&home));
+        assert_eq!(names(&absolute), expected);
+
+        // Абсолютный путь тоже работает.
+        let full = complete_folder_prefix(&format!("{}/Projects/", home.to_string_lossy()), Some(&home));
+        assert_eq!(names(&full), expected);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    // Набранное сужает список, и совпадение по началу имени важнее просто
+    // содержащего и нечёткого.
+    #[test]
+    fn narrows_by_prefix_and_ranks_it_above_fuzzy() {
+        let home = home_fixture("complete-narrow");
+        fs::create_dir_all(home.join("Projects/alpha-beta")).expect("dir");
+        fs::create_dir_all(home.join("Projects/zulu")).expect("dir");
+
+        // `al`: alpha-beta НАЧИНАЕТСЯ с него (ранг 0), temporality лишь
+        // СОДЕРЖИТ его (ранг 1) — поэтому alpha-beta обязан идти первым, а
+        // zulu, где такого сочетания нет, не показывается вовсе.
+        let ranked = complete_folder_prefix("Projects/al", Some(&home));
+        assert_eq!(names(&ranked), vec!["alpha-beta".to_string(), "temporality".to_string()]);
+
+        // Нечёткое совпадение как дополнение в редакторе: `tmp` → temporality.
+        let fuzzy = complete_folder_prefix("Projects/tmp", Some(&home));
+        assert_eq!(names(&fuzzy), vec!["temporality".to_string()]);
+
+        // На коротком вводе нечёткость не включается — иначе список тонет в
+        // шуме: `zu` находит zulu по началу, но ничего не «додумывает».
+        let short = complete_folder_prefix("Projects/zu", Some(&home));
+        assert_eq!(names(&short), vec!["zulu".to_string()]);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    // Набранный путь, который уже существует как каталог, можно выбрать, не
+    // углубляясь: меню отдаёт его отдельной строкой `current`.
+    #[test]
+    fn reports_the_typed_folder_itself_when_it_exists() {
+        let home = home_fixture("complete-current");
+        let chosen = complete_folder_prefix("~/Projects/temporality", Some(&home));
+        let current = chosen.current.expect("существующий каталог должен быть доступен для выбора");
+        assert_eq!(current.display, "~/Projects/temporality");
+        assert!(current.is_git, "git-репозиторий виден в подсказке");
+
+        // Несуществующий путь выбрать нельзя — углубляться некуда.
+        let missing = complete_folder_prefix("~/Projects/nope", Some(&home));
+        assert!(missing.current.is_none());
+        assert!(missing.candidates.is_empty());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn shows_hidden_folders_only_when_asked() {
+        let home = home_fixture("complete-hidden");
+        let completion = complete_folder_prefix("~", Some(&home));
+        assert!(!names(&completion).contains(&".config".to_string()));
+        let hidden = complete_folder_prefix("~/.c", Some(&home));
+        assert_eq!(names(&hidden), vec![".config".to_string()]);
+        let _ = fs::remove_dir_all(&home);
     }
 }
