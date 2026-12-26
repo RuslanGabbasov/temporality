@@ -15,28 +15,57 @@ import (
 )
 
 func TestParseSessionSummary(t *testing.T) {
-	summary, assumptions, next, err := parseSessionSummary(`{"summary":"Агент довёл синхронизацию до конца.","assumptions":["тесты прошли локально"],"next_step":"проверить результат"}`)
+	parsed, err := parseSessionSummary(`{"summary":"Агент довёл синхронизацию до конца.","assumptions":["тесты прошли локально"],"next_step":"проверить результат"}`)
 	require.NoError(t, err)
-	require.Equal(t, "Агент довёл синхронизацию до конца.", summary)
-	require.Equal(t, []string{"тесты прошли локально"}, assumptions)
-	require.Equal(t, "проверить результат", next)
+	require.Equal(t, "Агент довёл синхронизацию до конца.", parsed.Summary)
+	require.Equal(t, []string{"тесты прошли локально"}, parsed.Assumptions)
+	require.Equal(t, "проверить результат", parsed.NextStep)
+}
+
+// Классификация событий, существенные изменения, причины проблем и
+// следующие действия (§8.1) разбираются и чистятся от мусора.
+func TestParseSessionSummaryClassificationAndSuggestions(t *testing.T) {
+	parsed, err := parseSessionSummary(`{
+		"summary":"Синхронизация готова",
+		"significant":[{"text":"агент завершил работу","ref":"run-1"}],
+		"problems":[{"text":"тесты падали из-за таймаута","ref":"run-2"}],
+		"classification":[
+			{"ref":"run-1","text":"запуск завершён","class":"significant"},
+			{"ref":"run-3","text":"агент переключил ветку","class":"background"},
+			{"ref":"run-2","text":"конфликт слияния","class":"problem"},
+			{"ref":"run-4","text":"чужой класс","class":"выдуманный"},
+			{"ref":"run-5","text":"   ","class":"significant"}
+		],
+		"next_steps":[{"text":"применить результат в рабочую копию","ref":"run-1"}]
+	}`)
+	require.NoError(t, err)
+	require.Len(t, parsed.Significant, 1)
+	require.Equal(t, "run-1", parsed.Significant[0].Ref)
+	require.Len(t, parsed.Problems, 1)
+	require.Contains(t, parsed.Problems[0].Text, "таймаута")
+	// Чужой класс и пустой текст отброшены, значимые сохранены.
+	require.Len(t, parsed.Classification, 3)
+	require.Equal(t, "significant", parsed.Classification[0].Class)
+	require.Equal(t, "problem", parsed.Classification[2].Class)
+	require.Len(t, parsed.NextSteps, 1)
+	require.Equal(t, "run-1", parsed.NextSteps[0].Ref)
 }
 
 // Ответ в ```json``` обёртке — обычное поведение моделей, его надо снять.
 func TestParseSessionSummaryStripsCodeFence(t *testing.T) {
-	summary, assumptions, next, err := parseSessionSummary("```json\n{\"summary\":\"Готово\",\"assumptions\":[],\"next_step\":\"\"}\n```")
+	parsed, err := parseSessionSummary("```json\n{\"summary\":\"Готово\",\"assumptions\":[],\"next_step\":\"\"}\n```")
 	require.NoError(t, err)
-	require.Equal(t, "Готово", summary)
-	require.Empty(t, assumptions)
-	require.Empty(t, next)
+	require.Equal(t, "Готово", parsed.Summary)
+	require.Empty(t, parsed.Assumptions)
+	require.Empty(t, parsed.NextStep)
 }
 
 // Мусор вместо JSON — не повод выдумывать структуру.
 func TestParseSessionSummaryRejectsGarbage(t *testing.T) {
-	_, _, _, err := parseSessionSummary("не могу ответить")
+	_, err := parseSessionSummary("не могу ответить")
 	require.Error(t, err)
 
-	_, _, _, err = parseSessionSummary(`{"summary":"   "}`)
+	_, err = parseSessionSummary(`{"summary":"   "}`)
 	require.Error(t, err, "пустое резюме не принимается за ответ")
 }
 

@@ -333,6 +333,20 @@
   color: var(--color-text-muted);
 }
 
+/* Участники сессии (§2.2) и изменения коллег (§4.1). */
+.session-workspace__members,
+.session-workspace__members-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.session-workspace__member-changes h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.84rem;
+  color: var(--color-text-muted);
+}
+
 /* Восстановление сессии (§4.1) и рабочие копии (§4.2): блоки контекста работы. */
 .session-workspace__restore,
 .session-workspace__checkouts,

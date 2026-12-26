@@ -45,6 +45,9 @@ type workSessionStore interface {
 	AddWorkSessionLink(ctx context.Context, link workspace.SessionLink) error
 	RemoveWorkSessionLink(ctx context.Context, sessionID, kind, refID string) error
 	ListSessionsByLink(ctx context.Context, kind, refID string) ([]workspace.WorkSession, error)
+	AddWorkSessionMember(ctx context.Context, member workspace.SessionMember) error
+	RemoveWorkSessionMember(ctx context.Context, sessionID, userID string) error
+	ListWorkSessionMembers(ctx context.Context, sessionID string) ([]workspace.SessionMember, error)
 }
 
 type workSessionRequest struct {
@@ -59,6 +62,11 @@ type workSessionRequest struct {
 type workSessionLinkRequest struct {
 	Kind  string `json:"kind"`
 	RefID string `json:"ref_id"`
+}
+
+type workSessionMemberRequest struct {
+	UserID string `json:"user_id"`
+	Role   string `json:"role"`
 }
 
 // RegisterWorkSessionRoutes mounts the work session surface.
@@ -152,6 +160,13 @@ func RegisterWorkSessionRoutes(mux *http.ServeMux, gate *controlplane.Gate, stor
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+		// Создатель сессии — её участник и владелец (§2.2): состав сессии
+		// общий, и автор должен быть в нём с первой секунды.
+		if actor := sessionActor(r); actor != "" {
+			_ = store.AddWorkSessionMember(r.Context(), workspace.SessionMember{
+				SessionID: session.ID, UserID: actor, Role: workspace.SessionMemberOwner, AddedBy: actor,
+			})
+		}
 		writeJSON(w, http.StatusCreated, map[string]any{"session": session})
 	})
 
@@ -189,6 +204,66 @@ func RegisterWorkSessionRoutes(mux *http.ServeMux, gate *controlplane.Gate, stor
 		// недавних, к ней человек возвращается не впервые (§3.1).
 		_ = store.TouchWorkSession(r.Context(), session.ID)
 		writeJSON(w, http.StatusOK, map[string]any{"session": session})
+	})
+
+	// Участники сессии (§2.2): состав общий для команды.
+	mux.HandleFunc("GET /v1/workspace/sessions/{id}/members", func(w http.ResponseWriter, r *http.Request) {
+		session, ok := resolve(w, r, controlplane.RoleReader)
+		if !ok {
+			return
+		}
+		members, err := store.ListWorkSessionMembers(r.Context(), session.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"members": members})
+	})
+
+	mux.HandleFunc("POST /v1/workspace/sessions/{id}/members", func(w http.ResponseWriter, r *http.Request) {
+		session, ok := resolve(w, r, controlplane.RoleWriter)
+		if !ok {
+			return
+		}
+		var req workSessionMemberRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<13)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		userID := strings.TrimSpace(req.UserID)
+		if userID == "" {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("user_id is required"))
+			return
+		}
+		role := strings.TrimSpace(req.Role)
+		if role != workspace.SessionMemberOwner {
+			role = workspace.SessionMemberMember
+		}
+		member := workspace.SessionMember{
+			SessionID: session.ID, UserID: userID, Role: role, AddedBy: sessionActor(r),
+		}
+		if err := store.AddWorkSessionMember(r.Context(), member); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"member": member})
+	})
+
+	mux.HandleFunc("DELETE /v1/workspace/sessions/{id}/members", func(w http.ResponseWriter, r *http.Request) {
+		session, ok := resolve(w, r, controlplane.RoleWriter)
+		if !ok {
+			return
+		}
+		userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+		if userID == "" {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("user_id is required"))
+			return
+		}
+		if err := store.RemoveWorkSessionMember(r.Context(), session.ID, userID); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"removed": true})
 	})
 
 	mux.HandleFunc("PATCH /v1/workspace/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -308,10 +383,15 @@ func RegisterWorkSessionRoutes(mux *http.ServeMux, gate *controlplane.Gate, stor
 }
 
 // sessionActor — автор записи для истории: пользователь за токеном, иначе
-// пусто (сессия остаётся валидной, просто без автора).
+// субъект токена. У статических токенов окружения UserID пустой, а Subject
+// есть — без него создатель сессии не попадал бы в её участники.
 func sessionActor(r *http.Request) string {
-	if principal, ok := controlplane.FromContext(r.Context()); ok {
+	principal, ok := controlplane.FromContext(r.Context())
+	if !ok {
+		return ""
+	}
+	if principal.UserID != "" {
 		return principal.UserID
 	}
-	return ""
+	return principal.Subject
 }

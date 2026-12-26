@@ -23,10 +23,49 @@ type fakeWorkSessionStore struct {
 	mu       sync.Mutex
 	sessions map[string]workspace.WorkSession
 	order    []string
+	members  map[string][]workspace.SessionMember
 }
 
 func newFakeWorkSessionStore() *fakeWorkSessionStore {
-	return &fakeWorkSessionStore{sessions: map[string]workspace.WorkSession{}}
+	return &fakeWorkSessionStore{sessions: map[string]workspace.WorkSession{}, members: map[string][]workspace.SessionMember{}}
+}
+
+func (f *fakeWorkSessionStore) AddWorkSessionMember(_ context.Context, member workspace.SessionMember) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	member.AddedAt = time.Now().UTC()
+	if member.Role != workspace.SessionMemberOwner {
+		member.Role = workspace.SessionMemberMember
+	}
+	existing := f.members[member.SessionID]
+	for i := range existing {
+		if existing[i].UserID == member.UserID {
+			existing[i] = member
+			f.members[member.SessionID] = existing
+			return nil
+		}
+	}
+	f.members[member.SessionID] = append(existing, member)
+	return nil
+}
+
+func (f *fakeWorkSessionStore) RemoveWorkSessionMember(_ context.Context, sessionID, userID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kept := []workspace.SessionMember{}
+	for _, member := range f.members[sessionID] {
+		if member.UserID != userID {
+			kept = append(kept, member)
+		}
+	}
+	f.members[sessionID] = kept
+	return nil
+}
+
+func (f *fakeWorkSessionStore) ListWorkSessionMembers(_ context.Context, sessionID string) ([]workspace.SessionMember, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]workspace.SessionMember{}, f.members[sessionID]...), nil
 }
 
 func (f *fakeWorkSessionStore) CreateWorkSession(_ context.Context, session *workspace.WorkSession) error {
@@ -396,4 +435,56 @@ func TestWorkSessionDeleteAndMissing(t *testing.T) {
 	require.Equal(t, 200, status)
 	status, _ = sessionCall(t, "GET", base+"/"+id, "readertoken", "")
 	require.Equal(t, 404, status, "удалённой сессии больше нет")
+}
+
+// Несколько участников работают в одной сессии (§2.2, §13 «Сессии»).
+func TestWorkSessionHasSeveralMembers(t *testing.T) {
+	store := newFakeWorkSessionStore()
+	server := newWorkSessionServer(t, store)
+	defer server.Close()
+	base := server.URL + "/v1/workspace/sessions"
+
+	_, body := sessionCall(t, "POST", base, "writertoken", `{"title":"Общая работа","project_id":"omni"}`)
+	var created struct {
+		Session workspace.WorkSession `json:"session"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	id := created.Session.ID
+
+	// Создатель сессии сразу её участник и владелец.
+	status, body := sessionCall(t, "GET", base+"/"+id+"/members", "readertoken", "")
+	require.Equal(t, 200, status, body)
+	var listed struct {
+		Members []workspace.SessionMember `json:"members"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &listed))
+	require.Len(t, listed.Members, 1, "автор сессии участвует в ней с первой секунды")
+	require.Equal(t, workspace.SessionMemberOwner, listed.Members[0].Role)
+
+	// В сессию добавляют коллег — их может быть несколько.
+	status, _ = sessionCall(t, "POST", base+"/"+id+"/members", "writertoken", `{"user_id":"maria"}`)
+	require.Equal(t, 200, status)
+	status, _ = sessionCall(t, "POST", base+"/"+id+"/members", "writertoken", `{"user_id":"petr"}`)
+	require.Equal(t, 200, status)
+	// Повторное добавление не ошибка и не понижает владельца.
+	status, _ = sessionCall(t, "POST", base+"/"+id+"/members", "writertoken", `{"user_id":"writer"}`)
+	require.Equal(t, 200, status)
+
+	_, body = sessionCall(t, "GET", base+"/"+id+"/members", "readertoken", "")
+	require.NoError(t, json.Unmarshal([]byte(body), &listed))
+	require.Len(t, listed.Members, 3)
+
+	// Читатель не распоряжается составом сессии.
+	status, _ = sessionCall(t, "POST", base+"/"+id+"/members", "readertoken", `{"user_id":"anna"}`)
+	require.Equal(t, 403, status)
+
+	// Участника можно убрать.
+	status, _ = sessionCall(t, "DELETE", base+"/"+id+"/members?user_id=petr", "writertoken", "")
+	require.Equal(t, 200, status)
+	_, body = sessionCall(t, "GET", base+"/"+id+"/members", "readertoken", "")
+	require.NoError(t, json.Unmarshal([]byte(body), &listed))
+	require.Len(t, listed.Members, 2)
+
+	status, _ = sessionCall(t, "POST", base+"/"+id+"/members", "writertoken", `{"user_id":"  "}`)
+	require.Equal(t, 422, status, "пустой участник не принимается")
 }

@@ -1113,9 +1113,43 @@ export class MockDesktopClient implements DesktopClient {
           is_git: true,
         } as T;
       }
+      case "env_run_command": {
+        const command = String(args.command ?? "");
+        return { output: `выполнено: ${command}\n`, exit_code: 0 } as T;
+      }
+      case "env_compose_action": {
+        const action = String(args.action ?? "");
+        return { output: `docker compose ${action}\n`, exit_code: 0 } as T;
+      }
       case "open_terminal":
       case "open_in_ide":
         return undefined as T;
+      case "list_work_session_members": {
+        const id = String(args.id ?? "");
+        if (!this.workSessions.some((session) => session.id === id)) {
+          throw new Error(`сессия не найдена: ${id}`);
+        }
+        return [
+          { session_id: id, user_id: "dev", role: "owner", added_by: "dev", added_at: now(), name: "Вы" },
+          { session_id: id, user_id: "maria", role: "member", added_by: "dev", added_at: now(), name: "Мария" },
+        ] as T;
+      }
+      case "add_work_session_member":
+      case "remove_work_session_member":
+        return undefined as T;
+      case "session_member_changes": {
+        return [
+          {
+            event_id: "ev-1",
+            occurred_at: now(),
+            actor: "Мария",
+            actor_id: "maria",
+            type: "task.updated",
+            text: "изменил задачу",
+            ref: "task-1",
+          },
+        ] as T;
+      }
       case "summarize_work_session": {
         const id = String(args.id ?? "");
         // Мок повторяет правила §8.1: вывод модели отделён от фактов,
@@ -1125,6 +1159,13 @@ export class MockDesktopClient implements DesktopClient {
           summary: "Агент довёл работу над очередью синхронизации до конца, результат ждёт проверки [run-1].",
           assumptions: ["Тесты проходили локально на машине агента"],
           next_step: "проверить результат и применить его в рабочую копию",
+          significant: [{ text: "агент завершил работу над очередью", ref: "run-1" }],
+          problems: [{ text: "в ветке остались конфликты слияния", ref: "run-2" }],
+          next_steps: [{ text: "применить результат в рабочую копию", ref: "run-1" }],
+          classification: [
+            { ref: "run-1", text: "запуск завершён", class: "significant" },
+            { ref: "run-2", text: "конфликт слияния", class: "problem" },
+          ],
           facts: [
             { kind: "session", text: "Работа над сессией: Переработка архитектуры синхронизации", ref: id },
             { kind: "run", text: "Запуск завершён: Починить очередь синхронизации", ref: "run-1" },

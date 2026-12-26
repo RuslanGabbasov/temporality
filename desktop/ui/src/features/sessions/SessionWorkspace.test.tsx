@@ -184,6 +184,38 @@ describe("SessionWorkspace (§3.3)", () => {
     expect(text()).toContain("[run-1]");
   });
 
+  it("обобщение показывает классификацию событий и следующие шаги (§8.1)", async () => {
+    await render();
+    await act(async () => {
+      buttons("Обобщить")[0]!.click();
+    });
+    await settle();
+    expect(text()).toContain("Существенные изменения");
+    expect(text()).toContain("Проблемы и их причины");
+    expect(text()).toContain("Предлагаемые следующие шаги");
+    expect(text()).toContain("Как классифицированы события");
+    expect(text()).toContain("существенное");
+    expect(text()).toContain("проблема");
+  });
+
+  it("в сессии видны участники и изменения коллег (§2.2, §4.1)", async () => {
+    await render();
+    await act(async () => {
+      buttons("Участники")[0]!.click();
+    });
+    await settle();
+    expect(text()).toContain("Мария");
+    expect(text()).toContain("владелец");
+    expect(text()).toContain("Что изменили другие");
+    expect(text()).toContain("Мария изменил задачу");
+  });
+
+  it("репозиторий и среду можно добавить в сессию из интерфейса (§13)", async () => {
+    await render();
+    expect(buttons("Добавить репозиторий").length).toBe(1);
+    expect(buttons("Добавить среду").length).toBe(1);
+  });
+
   it("в одной сессии видно несколько диалогов, основной открыт", async () => {
     await render();
     // Диалоги сессии — только связанные с ней, оба видны.

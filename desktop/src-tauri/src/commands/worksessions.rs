@@ -190,6 +190,70 @@ pub async fn summarize_work_session(
     Ok(value.get("summary").cloned().unwrap_or(value))
 }
 
+// -- Участники сессии (§2.2) ------------------------------------------------
+
+/// Участники рабочей сессии: состав общий для команды (§2.2).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_work_session_members(state: State<'_, AppState>, id: String) -> Result<Vec<Value>, String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    let value = api_call!(&state, api, api.list_work_session_members(id.trim()))?;
+    Ok(value
+        .get("members")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
+/// Добавить участника в сессию (§2.2).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn add_work_session_member(
+    state: State<'_, AppState>,
+    id: String,
+    user_id: String,
+    role: Option<String>,
+) -> Result<Value, String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    let body = serde_json::json!({
+        "user_id": user_id,
+        "role": role.unwrap_or_default(),
+    });
+    let value = api_call!(&state, api, api.add_work_session_member(id.trim(), &body))?;
+    Ok(value.get("member").cloned().unwrap_or(value))
+}
+
+/// Убрать участника из сессии (§2.2).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn remove_work_session_member(
+    state: State<'_, AppState>,
+    id: String,
+    user_id: String,
+) -> Result<(), String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    api_call!(&state, api, api.remove_work_session_member(id.trim(), &user_id))?;
+    Ok(())
+}
+
+/// Что изменили другие участники команды в сессии (§4.1): с момента
+/// последнего посещения, по фактическим событиям журнала.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn session_member_changes(
+    state: State<'_, AppState>,
+    id: String,
+    since: Option<String>,
+) -> Result<Vec<Value>, String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    let value = api_call!(
+        &state,
+        api,
+        api.session_member_changes(id.trim(), since.as_deref().unwrap_or(""))
+    )?;
+    Ok(value
+        .get("changes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
 /// Экранирование значения query-параметра: название сессии — произвольный
 /// текст, и пробел с амперсандом в поиске не должны ломать запрос.
 fn encode(value: &str) -> String {

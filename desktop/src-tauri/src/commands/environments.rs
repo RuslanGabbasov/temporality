@@ -21,8 +21,10 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use tauri::State;
 
 use crate::commands::repos::git_dir;
+use crate::state::AppState;
 
 /// Сколько ждать ответ `docker compose ps`: диагностика не должна подвешивать
 /// рабочее пространство.
@@ -237,6 +239,142 @@ fn parse_ports(publishers: Option<&serde_json::Value>) -> Vec<String> {
 #[tauri::command(rename_all = "snake_case")]
 pub fn inspect_environment(path: String) -> Result<EnvironmentState, String> {
     Ok(inspect_environment_at(Path::new(path.trim())))
+}
+
+/// Выполняет команду в каталоге среды (§7.3 «терминалы»).
+///
+/// Это САНКЦИОНИРОВАННЫЙ путь локального исполнения, а не его обход: запрос
+/// идёт через LocalPolicy, и решение принимает человек, нажавший «Выполнить»
+/// (§10.5). Возвращается вывод и код выхода — как в терминале.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn env_run_command(
+    state: State<'_, AppState>,
+    path: String,
+    command: String,
+) -> Result<EnvCommandResult, String> {
+    let dir = std::path::PathBuf::from(path.trim());
+    if !dir.is_dir() {
+        return Err(format!("папка не найдена: {}", dir.to_string_lossy()));
+    }
+    let command = command.trim().to_string();
+    if command.is_empty() {
+        return Err("пустая команда".into());
+    }
+    run_local_tool(
+        &state,
+        "shell",
+        serde_json::json!({ "command": command, "cwd": dir.to_string_lossy() }),
+        &dir,
+    )
+    .await
+}
+
+/// Управление сервисами среды: `docker compose up|down|restart|logs` (§7.3).
+///
+/// Тот же санкционированный путь через LocalPolicy: compose-операции входят в
+/// allowlist локального узла, а человек, нажавший кнопку, и есть тот, кто
+/// принимает решение об опасном действии.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn env_compose_action(
+    state: State<'_, AppState>,
+    path: String,
+    action: String,
+) -> Result<EnvCommandResult, String> {
+    let dir = std::path::PathBuf::from(path.trim());
+    if !dir.is_dir() {
+        return Err(format!("папка не найдена: {}", dir.to_string_lossy()));
+    }
+    let action = action.trim().to_string();
+    if !["up", "down", "restart", "logs", "ps", "config"].contains(&action.as_str()) {
+        return Err(format!("неизвестное действие compose: {action}"));
+    }
+    run_local_tool(
+        &state,
+        "docker_compose",
+        serde_json::json!({ "action": action, "project_dir": dir.to_string_lossy() }),
+        &dir,
+    )
+    .await
+}
+
+/// Итог выполнения команды в среде.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+pub struct EnvCommandResult {
+    pub output: String,
+    pub exit_code: Option<i32>,
+    /// Отказ политики или среды: команда не выполнилась, и причина названа.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Выполняет локальный инструмент через LocalPolicy и решения человека.
+async fn run_local_tool(
+    state: &State<'_, AppState>,
+    tool_id: &str,
+    arguments: serde_json::Value,
+    dir: &std::path::Path,
+) -> Result<EnvCommandResult, String> {
+    use localruntime::tool_request::HumanDecision;
+    use protocol::events::ExecutionStreamChunk;
+    use protocol::execution::ToolRequest;
+
+    let runtime = std::sync::Arc::clone(&state.runtime);
+    let executor = std::sync::Arc::clone(&runtime);
+    let request_id = format!("env-{}-{}", tool_id, chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default());
+    let request = ToolRequest {
+        request_id: protocol::ids::ToolRequestId::new(request_id.clone()),
+        task_id: None,
+        saga_id: None,
+        agent_id: protocol::ids::AgentId::new("desktop-user"),
+        supervisor_context_id: None,
+        node_id: runtime.node().id.clone(),
+        tool_id: tool_id.to_string(),
+        tool_version: "1".to_string(),
+        arguments,
+        working_directory: Some(dir.to_string_lossy().to_string()),
+        requested_resources: Vec::new(),
+        expected_effects: Vec::new(),
+        expected_result_schema: None,
+        risk_context: None,
+        requested_capabilities: Vec::new(),
+        timeout_seconds: Some(60),
+        expiration: None,
+        payload_hash: String::new(),
+        created_at: chrono::Utc::now(),
+    };
+    // Человек нажал кнопку — это и есть его решение об опасном действии.
+    let human = Some(HumanDecision::approve("desktop-user"));
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<ExecutionStreamChunk>(256);
+    executor
+        .begin_execution(request, human, tx)
+        .map_err(|error| error.to_string())?;
+
+    let mut output = String::new();
+    while let Some(chunk) = rx.recv().await {
+        // В потоке идёт и служебное (status/progress) — в вывод терминала
+        // попадает только то, что человек и ожидает увидеть.
+        if chunk.stream == "stdout" || chunk.stream == "stderr" {
+            output.push_str(&chunk.chunk);
+        }
+    }
+    let record = runtime.record(&request_id);
+    match record {
+        Some(record) => {
+            let result = record.result;
+            // Отказ виден по статусу запроса: отдельного поля ошибки в
+            // результате нет, и выдумывать текст отказа мы не будем.
+            let failed = matches!(
+                result.as_ref().map(|result| &result.status),
+                Some(protocol::execution::ToolRequestStatus::Failed)
+            );
+            Ok(EnvCommandResult {
+                output: result.as_ref().and_then(|result| result.output.clone()).unwrap_or(output),
+                exit_code: result.as_ref().and_then(|result| result.exit_code),
+                error: failed.then(|| "команда завершилась с ошибкой".to_string()),
+            })
+        }
+        None => Ok(EnvCommandResult { output, exit_code: None, error: None }),
+    }
 }
 
 /// Открывает каталог в терминале человека (§7.3, §10.4: «интеграция с IDE и

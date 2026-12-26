@@ -304,6 +304,96 @@ func (s *Store) ListWorkSessionLinks(ctx context.Context, sessionID string) ([]S
 	return result, rows.Err()
 }
 
+// Участники сессии (§2.2): состав сессии общий для команды.
+
+// Роли участников сессии.
+const (
+	SessionMemberOwner  = "owner"
+	SessionMemberMember = "member"
+)
+
+// SessionMember — участник рабочей сессии.
+type SessionMember struct {
+	SessionID string    `json:"session_id"`
+	UserID    string    `json:"user_id"`
+	Role      string    `json:"role"`
+	AddedBy   string    `json:"added_by,omitempty"`
+	AddedAt   time.Time `json:"added_at"`
+	// Name заполняется ручками: показывать в списке id вместо имени человека
+	// неудобно.
+	Name string `json:"name,omitempty"`
+}
+
+// AddWorkSessionMember добавляет участника. Повторное добавление — не ошибка
+// и не понижает роль: сессию могли создать и позвать в неё одновременно.
+func (s *Store) AddWorkSessionMember(ctx context.Context, member SessionMember) error {
+	now := time.Now().UTC()
+	member.AddedAt = now
+	if member.Role != SessionMemberOwner && member.Role != SessionMemberMember {
+		member.Role = SessionMemberMember
+	}
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO workspace_work_session_member (session_id, user_id, role, added_by, added_at)
+		 VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (session_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+		member.SessionID, member.UserID, member.Role, member.AddedBy, member.AddedAt)
+	if err != nil {
+		return err
+	}
+	return s.TouchWorkSession(ctx, member.SessionID)
+}
+
+// RemoveWorkSessionMember убирает участника. Несуществующее участие — не ошибка.
+func (s *Store) RemoveWorkSessionMember(ctx context.Context, sessionID, userID string) error {
+	_, err := s.pool.Exec(ctx,
+		`DELETE FROM workspace_work_session_member WHERE session_id = $1 AND user_id = $2`,
+		sessionID, userID)
+	return err
+}
+
+// ListWorkSessionMembers возвращает участников сессии в порядке добавления.
+func (s *Store) ListWorkSessionMembers(ctx context.Context, sessionID string) ([]SessionMember, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT session_id, user_id, role, added_by, added_at FROM workspace_work_session_member
+		 WHERE session_id = $1 ORDER BY added_at, user_id`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []SessionMember{}
+	for rows.Next() {
+		var member SessionMember
+		if err := rows.Scan(&member.SessionID, &member.UserID, &member.Role, &member.AddedBy, &member.AddedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, member)
+	}
+	return result, rows.Err()
+}
+
+// ListWorkSessionsOfUser возвращает сессии, в которых человек участвует (§2.2).
+func (s *Store) ListWorkSessionsOfUser(ctx context.Context, userID string) ([]WorkSession, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT s.id, s.title, s.description, s.project_id, s.saga_id, s.last_change_summary,
+			s.created_by, s.created_at, s.updated_at, s.last_activity_at, s.archived_at
+		 FROM workspace_work_session s
+		 JOIN workspace_work_session_member m ON m.session_id = s.id
+		 WHERE m.user_id = $1 ORDER BY s.last_activity_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []WorkSession{}
+	for rows.Next() {
+		session, err := scanWorkSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, *session)
+	}
+	return result, rows.Err()
+}
+
 // ListSessionsByLink находит сессии, в которых лежит эта сущность: один
 // репозиторий используется в нескольких сессиях (§2.3), и по work item надо
 // уметь попасть в его контекст.

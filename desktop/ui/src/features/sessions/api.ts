@@ -4,7 +4,14 @@
  */
 
 import { getDesktopClient } from "../../api/client";
-import type { SessionGitActivity, SessionLinkKind, SessionSummary, WorkSession } from "../../api/types";
+import type {
+  MemberChange,
+  SessionGitActivity,
+  SessionLinkKind,
+  SessionMember,
+  SessionSummary,
+  WorkSession,
+} from "../../api/types";
 
 export async function listWorkSessions(options: {
   projectId?: string;
@@ -90,4 +97,27 @@ export async function summarizeWorkSession(id: string, model?: string): Promise<
     id,
     model: model ?? null,
   });
+}
+
+/** Участники рабочей сессии (§2.2): состав общий для команды. */
+export async function listSessionMembers(id: string): Promise<SessionMember[]> {
+  const rows = await getDesktopClient().invoke<SessionMember[] | null>("list_work_session_members", { id });
+  return rows ?? [];
+}
+
+export async function addSessionMember(id: string, userId: string, role?: string): Promise<void> {
+  await getDesktopClient().invoke("add_work_session_member", { id, user_id: userId, role: role ?? null });
+}
+
+export async function removeSessionMember(id: string, userId: string): Promise<void> {
+  await getDesktopClient().invoke("remove_work_session_member", { id, user_id: userId });
+}
+
+/** Что изменили другие участники команды в сессии (§4.1). */
+export async function listMemberChanges(id: string, since?: string): Promise<MemberChange[]> {
+  const rows = await getDesktopClient().invoke<MemberChange[] | null>("session_member_changes", {
+    id,
+    since: since ?? null,
+  });
+  return rows ?? [];
 }

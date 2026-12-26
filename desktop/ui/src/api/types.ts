@@ -426,6 +426,14 @@ export interface EnvService {
   health: string;
 }
 
+/** Итог выполнения команды в среде (§7.3 «терминалы»). */
+export interface EnvCommandResult {
+  output: string;
+  exit_code?: number;
+  /** Отказ политики или среды: команда не выполнилась, и причина названа. */
+  error?: string;
+}
+
 /** Состояние локальной среды в каталоге (§7.3). Только чтение. */
 export interface EnvironmentState {
   path: string;
@@ -439,6 +447,33 @@ export interface EnvironmentState {
   error?: string;
 }
 
+/** Участник рабочей сессии (§2.2): состав общий для команды. */
+export interface SessionMember {
+  session_id: string;
+  user_id: string;
+  /** owner | member. */
+  role: string;
+  added_by?: string;
+  added_at: string;
+  /** Имя человека, если сервер его отдал. */
+  name?: string;
+}
+
+/** Действие другого участника команды в сессии (§4.1). */
+export interface MemberChange {
+  event_id: string;
+  occurred_at: string;
+  /** Кто изменил: имя или его id. */
+  actor: string;
+  actor_id: string;
+  /** Тип события журнала. */
+  type: string;
+  /** Что произошло, человеческим языком. */
+  text: string;
+  ref?: string;
+  run_id?: string;
+}
+
 /** Факт о сессии, на который ссылается вывод модели (§8.1). */
 export interface SessionFact {
   /** run | artifact | request | task | git | session. */
@@ -447,6 +482,26 @@ export interface SessionFact {
   /** Ссылка на источник: id сущности. */
   ref: string;
   at?: string;
+}
+
+/** Предложение или вывод модели со ссылкой на источник (§8.1). */
+export interface SessionSuggestion {
+  text: string;
+  ref?: string;
+}
+
+/** Объяснение причины проблемы от модели (§8.1). */
+export interface SessionProblem {
+  text: string;
+  ref?: string;
+}
+
+/** Факт, отнесённый моделью к смысловому классу (§8.1). */
+export interface SessionClassifiedFact {
+  ref: string;
+  text: string;
+  /** significant | background | problem. */
+  class: string;
 }
 
 /** Смысловое обобщение состояния сессии (§8.1): вывод модели отделён от
@@ -458,6 +513,14 @@ export interface SessionSummary {
   /** Предположения модели — отдельно от фактов. */
   assumptions: string[];
   next_step?: string;
+  /** Предложения следующих действий со ссылками на источники (§8.1). */
+  next_steps?: SessionSuggestion[];
+  /** Существенные изменения, выделенные моделью (§8.1). */
+  significant?: SessionSuggestion[];
+  /** Объяснения причин проблем (§8.1). */
+  problems?: SessionProblem[];
+  /** Классификация событий по смыслу (§8.1). */
+  classification?: SessionClassifiedFact[];
   /** Формальные факты, на которых построен вывод. */
   facts: SessionFact[];
   model?: string;

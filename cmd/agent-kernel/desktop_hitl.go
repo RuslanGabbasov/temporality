@@ -116,6 +116,45 @@ func (d *desktopAPI) registerDesktopHitlRoutes(mux *http.ServeMux, gate *control
 		writeJSON(w, http.StatusOK, map[string]any{"activity": activity})
 	})
 
+	// Изменения других участников команды в сессии (§4.1): что коллеги
+	// изменили с момента последнего посещения.
+	mux.HandleFunc("GET /v1/desktop/work-sessions/{id}/member-changes", func(w http.ResponseWriter, req *http.Request) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		ctx := req.Context()
+		sessionID := strings.TrimSpace(req.PathValue("id"))
+		session, err := d.store.GetWorkSession(ctx, sessionID)
+		if err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusNotFound, err)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if session.ProjectID != "" {
+			if _, ok := d.visibleWorkspace(ctx, session.ProjectID, userID); !ok {
+				writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+				return
+			}
+		}
+		changes, status, err := d.collectSessionMemberChanges(ctx, session, memberChangesQuery{
+			Since:    req.URL.Query().Get("since"),
+			ViewerID: userID,
+		})
+		if err != nil {
+			writeError(w, status, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"changes": changes})
+	})
+
 	// Смысловое обобщение состояния сессии моделью (§8.1): по запросу человека,
 	// только поверх формальных фактов, с разделением фактов и предположений.
 	mux.HandleFunc("POST /v1/desktop/work-sessions/{id}/summary", func(w http.ResponseWriter, req *http.Request) {

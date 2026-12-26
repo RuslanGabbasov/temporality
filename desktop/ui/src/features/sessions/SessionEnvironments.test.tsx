@@ -98,6 +98,24 @@ describe("SessionEnvironments (§7.3)", () => {
     expect(buttons("Открыть в IDE").length).toBeGreaterThan(0);
   });
 
+  it("в среде можно выполнить команду и управлять сервисами (§7.3)", async () => {
+    await render();
+    await act(async () => {
+      buttons("Среды разработки")[0]!.click();
+    });
+    await settle();
+    expect(text()).toContain("cargo test");
+    expect(buttons("Выполнить").length).toBeGreaterThan(0);
+    expect(buttons("compose up").length).toBe(1);
+    expect(buttons("compose down").length).toBe(1);
+    // Изменяющее действие спрашивает подтверждение, а не выполняется сразу.
+    await act(async () => {
+      buttons("compose up")[0]!.click();
+    });
+    await settle();
+    expect(text()).toContain("Это изменит состояние вашей машины");
+  });
+
   it("сессия без привязанных сред не показывает чужих сред", async () => {
     const empty: WorkSession = { ...session, id: "wsess-empty", links: [] };
     const views = await loadSessionEnvironments(empty);

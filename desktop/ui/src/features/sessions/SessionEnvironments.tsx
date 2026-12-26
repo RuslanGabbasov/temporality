@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Badge, Button, Spinner } from "../../design";
-import type { EnvironmentState, ExecutionTarget, WorkSession } from "../../api/types";
+import type { EnvCommandResult, EnvironmentState, ExecutionTarget, WorkSession } from "../../api/types";
 import type { EcpConsoleTail, EcpOperationSummary, EcpSession } from "../../api/ecpTypes";
 import { listTargets } from "../execution/targetsApi";
 import { listSessions } from "../../api/ecpApi";
@@ -59,6 +59,23 @@ export async function openTerminal(path: string): Promise<void> {
 /** Открыть каталог в IDE (§7.3, §10.4). */
 export async function openInIde(path: string): Promise<void> {
   await getDesktopClient().invoke<void>("open_in_ide", { path });
+}
+
+/**
+ * Выполнить команду в каталоге среды (§7.3 «терминалы»). Идёт через
+ * LocalPolicy с решением человека (§10.5) — это санкционированный путь
+ * локального исполнения, а не его обход.
+ */
+export async function runEnvCommand(path: string, command: string): Promise<EnvCommandResult> {
+  return getDesktopClient().invoke<EnvCommandResult>("env_run_command", { path, command });
+}
+
+/**
+ * Управление сервисами среды: `docker compose up|down|restart|logs` (§7.3).
+ * Тот же санкционированный путь через политику и решение человека.
+ */
+export async function runComposeAction(path: string, action: string): Promise<EnvCommandResult> {
+  return getDesktopClient().invoke<EnvCommandResult>("env_compose_action", { path, action });
 }
 
 /** Привязанные к сессии среды разработки с их состоянием. */
@@ -109,6 +126,12 @@ export function SessionEnvironments({ session, project }: SessionEnvironmentsPro
   const [liveLog, setLiveLog] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [loadFailed, setLoadFailed] = useState(false);
+  // Терминал и управление сервисами (§7.3): команда и её вывод, подтверждение
+  // для опасных действий.
+  const [command, setCommand] = useState("");
+  const [commandResult, setCommandResult] = useState<EnvCommandResult | undefined>();
+  const [running, setRunning] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{ path: string; action: string } | undefined>();
   const { t } = useLocale();
 
   const toggle = useCallback(async () => {
@@ -192,6 +215,39 @@ export function SessionEnvironments({ session, project }: SessionEnvironmentsPro
     }
   }, []);
 
+  // Выполнить команду в каталоге среды (§7.3 «терминалы»): человек нажал
+  // «Выполнить» — это и есть его решение о запуске команды (§10.5).
+  const runCommand = useCallback(async (path: string) => {
+    if (command.trim() === "") return;
+    setRunning(true);
+    try {
+      setCommandResult(await runEnvCommand(path, command));
+      setError(undefined);
+    } catch (err) {
+      setCommandResult({ output: "", error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setRunning(false);
+    }
+  }, [command]);
+
+  // Управление сервисами (§7.3): up/down/restart меняют состояние машины,
+  // поэтому требуют подтверждения, а не одного клика.
+  const confirmCompose = useCallback(async () => {
+    if (confirmAction === undefined) return;
+    setRunning(true);
+    try {
+      setCommandResult(await runComposeAction(confirmAction.path, confirmAction.action));
+      setConfirmAction(undefined);
+      setError(undefined);
+      // Состояние среды после действия перечитывается, а не предполагается.
+      if (session !== undefined) setViews(await loadSessionEnvironments(session));
+    } catch (err) {
+      setCommandResult({ output: "", error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setRunning(false);
+    }
+  }, [confirmAction, session]);
+
   return (
     <section className="session-workspace__environments">
       <Button variant="ghost" size="sm" onClick={() => void toggle()} aria-expanded={open}>
@@ -254,6 +310,61 @@ export function SessionEnvironments({ session, project }: SessionEnvironmentsPro
                       <span className="muted">
                         {t("sessions.environments.envVars", { list: view.state.env_vars.join(", ") })}
                       </span>
+                    )}
+                    {/* Терминал среды (§7.3): команда в каталоге, вывод ниже. */}
+                    <div className="session-workspace__checkout-actions">
+                      <input
+                        className="session-create__project"
+                        value={command}
+                        onChange={(event) => setCommand(event.target.value)}
+                        placeholder={t("sessions.environments.commandPlaceholder")}
+                        aria-label={t("sessions.environments.commandLabel")}
+                      />
+                      <Button size="sm" disabled={running} onClick={() => void runCommand(view.state!.path)}>
+                        {running ? t("sessions.environments.running") : t("sessions.environments.runCommand")}
+                      </Button>
+                    </div>
+                    {/* Управление сервисами (§7.3): меняют состояние машины,
+                        поэтому спрашивают подтверждение. */}
+                    {view.state.compose_file !== undefined && (
+                      <div className="session-workspace__checkout-actions">
+                        {(["up", "down", "restart", "logs"] as const).map((action) => (
+                          <Button
+                            key={action}
+                            variant="ghost"
+                            size="sm"
+                            disabled={running}
+                            onClick={() =>
+                              action === "logs"
+                                ? void runComposeAction(view.state!.path, "logs").then(setCommandResult)
+                                : setConfirmAction({ path: view.state!.path, action })
+                            }
+                          >
+                            {t(`sessions.environments.compose_${action}` as never)}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                    {confirmAction !== undefined && (
+                      <div className="session-workspace__apply">
+                        <span className="repo-warning">
+                          {t("sessions.environments.confirmCompose", { action: confirmAction.action })}
+                        </span>
+                        <Button size="sm" disabled={running} onClick={() => void confirmCompose()}>
+                          {t("sessions.environments.confirmYes")}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setConfirmAction(undefined)}>
+                          {t("sessions.environments.confirmNo")}
+                        </Button>
+                      </div>
+                    )}
+                    {commandResult !== undefined && (
+                      <div className="session-workspace__diff">
+                        {commandResult.error !== undefined && commandResult.error !== "" && (
+                          <span className="repo-warning">{commandResult.error}</span>
+                        )}
+                        <pre className="session-workspace__diff-text">{commandResult.output}</pre>
+                      </div>
                     )}
                     {view.state.error !== undefined && view.state.error !== "" && (
                       <span className="repo-warning">{view.state.error}</span>

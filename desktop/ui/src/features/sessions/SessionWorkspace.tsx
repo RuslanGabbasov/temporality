@@ -15,17 +15,37 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { Agent, AgentRun, AgentTask, Artifact, HITLRequestWithContext, Project, SagaBrief, Task, WorkSession } from "../../api/types";
+import type {
+  Agent,
+  AgentRun,
+  AgentTask,
+  Artifact,
+  ExecutionTarget,
+  HITLRequestWithContext,
+  MemberChange,
+  Project,
+  ProjectRepository,
+  SagaBrief,
+  SessionMember,
+  Task,
+  WorkSession,
+} from "../../api/types";
 import { Badge, Button, Card, EmptyState, Spinner, cx } from "../../design";
 import type { MessageKey } from "../../i18n";
 import { useLocale } from "../../i18n";
 import { loadAgentTasks, loadAgentRuns, loadAgents, loadArtifacts, loadArtifact } from "../agents/api";
 import { DialogWorkspace } from "../agents/DialogWorkspace";
+import { listTargets } from "../execution/targetsApi";
+import { listProjectRepositories } from "../repos/api";
 import { SessionEnvironments } from "./SessionEnvironments";
 import { buildSessionWorkState, hasWorkStateDetails, type SessionStateItem } from "./workState";
 import {
+  addSessionMember,
   addWorkSessionLink,
   getWorkSession,
+  listMemberChanges,
+  listSessionMembers,
+  removeSessionMember,
   removeWorkSessionLink,
   sessionGitActivity,
   summarizeWorkSession,
@@ -100,6 +120,33 @@ function WorkStateGroup({ title, items }: { title: string; items: SessionStateIt
   );
 }
 
+/** Форма добавления участника сессии (§2.2): состав задаётся явно. */
+function AddMemberForm({ onAdd }: { onAdd: (userId: string) => void }) {
+  const { t } = useLocale();
+  const [value, setValue] = useState("");
+  return (
+    <div className="session-workspace__checkout-actions">
+      <input
+        className="session-create__project"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        placeholder={t("sessions.members.addPlaceholder")}
+        aria-label={t("sessions.members.addLabel")}
+      />
+      <Button
+        size="sm"
+        variant="secondary"
+        onClick={() => {
+          onAdd(value);
+          setValue("");
+        }}
+      >
+        {t("sessions.members.add")}
+      </Button>
+    </div>
+  );
+}
+
 export interface SessionWorkspaceProps {
   /** Сессия, которую открыли. */
   sessionId: string;
@@ -155,6 +202,15 @@ export function SessionWorkspace({
   // Смысловое обобщение моделью (§8.1) — только по запросу человека.
   const [summary, setSummary] = useState<SessionSummary | undefined>();
   const [summaryBusy, setSummaryBusy] = useState(false);
+  // Участники сессии (§2.2) и изменения коллег (§4.1): состав общий для
+  // команды, и человеку видно, кто ещё работает над этой же сессией.
+  const [members, setMembers] = useState<SessionMember[]>([]);
+  const [memberChanges, setMemberChanges] = useState<MemberChange[]>([]);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [repositories, setRepositories] = useState<ProjectRepository[]>([]);
+  const [linkingRepository, setLinkingRepository] = useState(false);
+  const [linkingEnvironment, setLinkingEnvironment] = useState(false);
+  const [availableTargets, setAvailableTargets] = useState<ExecutionTarget[]>([]);
   // Запуски и запросы к человеку для картины работы (§8) и сводки (§4.1).
   // совместимости, потом применение. Конфликт показывается причиной —
   // локальная работа человека не перезаписывается никогда.
@@ -253,6 +309,12 @@ export function SessionWorkspace({
         .catch(() => [] as HITLRequestWithContext[]);
       setAgentRuns(loadedRuns);
       setHitlRequests(loadedHitl);
+      // Участники сессии и изменения коллег (§2.2, §4.1): сбой чтения не
+      // выглядит как «участников нет» — просто раздел остаётся пустым.
+      setMembers(await listSessionMembers(sessionId).catch(() => [] as SessionMember[]));
+      setMemberChanges(
+        await listMemberChanges(sessionId, loadPersonalState(sessionId).lastSeenAt).catch(() => [] as MemberChange[]),
+      );
       setChanges(
         collectSessionChanges({
           session: loadedSession,
@@ -351,6 +413,86 @@ export function SessionWorkspace({
       setSummaryBusy(false);
     }
   }, [current]);
+
+  // Привязка репозитория и среды к сессии из интерфейса (§2.1, §13 «Сессии»):
+  // связь создаётся здесь, а не только через API.
+  const linkRepository = useCallback(
+    async (repositoryId: string) => {
+      try {
+        await addWorkSessionLink(sessionId, "repository", repositoryId);
+        setLinkingRepository(false);
+        await reload();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [sessionId, reload],
+  );
+
+  const linkEnvironment = useCallback(
+    async (targetId: string) => {
+      try {
+        await addWorkSessionLink(sessionId, "environment", targetId);
+        setLinkingEnvironment(false);
+        await reload();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [sessionId, reload],
+  );
+
+  const showRepositoryPicker = useCallback(async () => {
+    if (linkingRepository) {
+      setLinkingRepository(false);
+      return;
+    }
+    setLinkingRepository(true);
+    const projectId = current?.project_id;
+    if (projectId === undefined || projectId === "") {
+      setRepositories([]);
+      return;
+    }
+    const list = await listProjectRepositories(projectId).catch(() => [] as ProjectRepository[]);
+    const linked = new Set((current?.links ?? []).filter((link) => link.kind === "repository").map((link) => link.ref_id));
+    setRepositories(list.filter((repository) => !linked.has(repository.id)));
+  }, [linkingRepository, current]);
+
+  const showEnvironmentPicker = useCallback(async () => {
+    if (linkingEnvironment) {
+      setLinkingEnvironment(false);
+      return;
+    }
+    setLinkingEnvironment(true);
+    const list = await listTargets().catch(() => [] as ExecutionTarget[]);
+    const linked = new Set((current?.links ?? []).filter((link) => link.kind === "environment").map((link) => link.ref_id));
+    setAvailableTargets(list.filter((target) => !linked.has(target.id)));
+  }, [linkingEnvironment, current]);
+
+  const addMember = useCallback(
+    async (userId: string) => {
+      if (userId.trim() === "") return;
+      try {
+        await addSessionMember(sessionId, userId.trim());
+        setMembers(await listSessionMembers(sessionId).catch(() => [] as SessionMember[]));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [sessionId],
+  );
+
+  const removeMember = useCallback(
+    async (userId: string) => {
+      try {
+        await removeSessionMember(sessionId, userId);
+        setMembers(await listSessionMembers(sessionId).catch(() => [] as SessionMember[]));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [sessionId],
+  );
 
   const showGitActivity = useCallback(async () => {
     if (gitActivityOpen) {
@@ -589,6 +731,46 @@ export function SessionWorkspace({
       )}
       {error && <div className="error-banner">{error}</div>}
 
+      {/* Участники сессии (§2.2) и изменения коллег (§4.1): над одной
+          сессией работают несколько человек, и это видно. */}
+      <section className="session-workspace__members">
+        <Button variant="ghost" size="sm" onClick={() => setMembersOpen((open) => !open)} aria-expanded={membersOpen}>
+          {membersOpen ? t("sessions.members.hide") : t("sessions.members.show", { count: members.length })}
+        </Button>
+        {membersOpen && (
+          <div className="session-workspace__members-body">
+            {members.length === 0 ? (
+              <p className="muted">{t("sessions.members.empty")}</p>
+            ) : (
+              <ul className="session-workspace__items">
+                {members.map((member) => (
+                  <li key={member.user_id} className="session-workspace__item">
+                    <span>{member.name ?? member.user_id}</span>
+                    {member.role === "owner" && <Badge tone="info">{t("sessions.members.owner")}</Badge>}
+                    <Button variant="ghost" size="sm" onClick={() => void removeMember(member.user_id)}>
+                      {t("sessions.members.remove")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <AddMemberForm onAdd={(userId) => void addMember(userId)} />
+            {memberChanges.length > 0 && (
+              <div className="session-workspace__member-changes">
+                <h3>{t("sessions.members.changes")}</h3>
+                <ul className="session-workspace__items">
+                  {memberChanges.map((change) => (
+                    <li key={change.event_id} className="session-workspace__item">
+                      <span>{t("sessions.members.change", { actor: change.actor, text: change.text })}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* Восстановление сессии (§4.1, §4.3): что изменилось с момента
           последнего посещения. Сводка строится из фактического состояния —
           формальными механизмами, без выдумок модели. */}
@@ -721,6 +903,66 @@ export function SessionWorkspace({
                   <Badge tone="info">{t("sessions.summary.model", { model: summary.model ?? "—" })}</Badge>
                   <p>{summary.summary}</p>
                 </div>
+                {summary.significant !== undefined && summary.significant.length > 0 && (
+                  <div className="session-workspace__summary-assumptions">
+                    <h3>{t("sessions.summary.significant")}</h3>
+                    <ul className="session-workspace__items">
+                      {summary.significant.map((item) => (
+                        <li key={`${item.ref ?? ""}-${item.text}`} className="session-workspace__item">
+                          <span>{item.text}</span>
+                          {item.ref !== undefined && item.ref !== "" && (
+                            <span className="session-workspace__item-path">[{item.ref}]</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {summary.problems !== undefined && summary.problems.length > 0 && (
+                  <div className="session-workspace__summary-assumptions">
+                    <h3>{t("sessions.summary.problems")}</h3>
+                    <ul className="session-workspace__items">
+                      {summary.problems.map((item) => (
+                        <li key={`${item.ref ?? ""}-${item.text}`} className="session-workspace__item">
+                          <span>{item.text}</span>
+                          {item.ref !== undefined && item.ref !== "" && (
+                            <span className="session-workspace__item-path">[{item.ref}]</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {summary.next_steps !== undefined && summary.next_steps.length > 0 && (
+                  <div className="session-workspace__summary-assumptions">
+                    <h3>{t("sessions.summary.nextSteps")}</h3>
+                    <ul className="session-workspace__items">
+                      {summary.next_steps.map((item) => (
+                        <li key={`${item.ref ?? ""}-${item.text}`} className="session-workspace__item">
+                          <span>{item.text}</span>
+                          {item.ref !== undefined && item.ref !== "" && (
+                            <span className="session-workspace__item-path">[{item.ref}]</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {summary.classification !== undefined && summary.classification.length > 0 && (
+                  <div className="session-workspace__summary-facts">
+                    <h3>{t("sessions.summary.classification")}</h3>
+                    <ul className="session-workspace__items">
+                      {summary.classification.map((item) => (
+                        <li key={`${item.ref}-${item.text}`} className="session-workspace__item">
+                          <Badge tone={item.class === "problem" ? "warning" : "neutral"}>
+                            {t(`sessions.summary.class_${item.class}` as MessageKey)}
+                          </Badge>
+                          <span>{item.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {summary.assumptions.length > 0 && (
                   <div className="session-workspace__summary-assumptions">
                     <h3>{t("sessions.summary.assumptions")}</h3>
@@ -752,6 +994,46 @@ export function SessionWorkspace({
               </div>
             )}
           </div>
+        )}
+      </section>
+
+      {/* Репозитории и среды сессии (§2.1, §13): связь создаётся из интерфейса. */}
+      <section className="session-workspace__related">
+        <Button variant="ghost" size="sm" onClick={() => void showRepositoryPicker()}>
+          {linkingRepository ? t("sessions.workspace.linkRepositoryHide") : t("sessions.workspace.linkRepository")}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => void showEnvironmentPicker()}>
+          {linkingEnvironment ? t("sessions.workspace.linkEnvironmentHide") : t("sessions.workspace.linkEnvironment")}
+        </Button>
+        {linkingRepository && (
+          repositories.length === 0 ? (
+            <p className="muted">{t("sessions.workspace.linkRepositoryEmpty")}</p>
+          ) : (
+            <ul className="session-workspace__items">
+              {repositories.map((repository) => (
+                <li key={repository.id} className="session-workspace__item">
+                  <button type="button" className="chip chip--link" onClick={() => void linkRepository(repository.id)}>
+                    {repository.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        )}
+        {linkingEnvironment && (
+          availableTargets.length === 0 ? (
+            <p className="muted">{t("sessions.workspace.linkEnvironmentEmpty")}</p>
+          ) : (
+            <ul className="session-workspace__items">
+              {availableTargets.map((target) => (
+                <li key={target.id} className="session-workspace__item">
+                  <button type="button" className="chip chip--link" onClick={() => void linkEnvironment(target.id)}>
+                    {target.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
         )}
       </section>
 

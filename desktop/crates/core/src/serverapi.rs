@@ -973,6 +973,40 @@ impl ServerApiClient {
         .await
     }
 
+    /// `GET /v1/workspace/sessions/{id}/members` — участники сессии (§2.2).
+    pub async fn list_work_session_members(&self, id: &str) -> Result<Value, ServerApiError> {
+        self.call(
+            "GET",
+            &format!("/v1/workspace/sessions/{}/members", encode_query(id)),
+            None,
+        )
+        .await
+    }
+
+    /// `POST /v1/workspace/sessions/{id}/members` — добавить участника.
+    pub async fn add_work_session_member(&self, id: &str, body: &Value) -> Result<Value, ServerApiError> {
+        self.call(
+            "POST",
+            &format!("/v1/workspace/sessions/{}/members", encode_query(id)),
+            Some(body),
+        )
+        .await
+    }
+
+    /// `DELETE /v1/workspace/sessions/{id}/members?user_id=` — убрать участника.
+    pub async fn remove_work_session_member(&self, id: &str, user_id: &str) -> Result<Value, ServerApiError> {
+        self.call(
+            "DELETE",
+            &format!(
+                "/v1/workspace/sessions/{}/members?user_id={}",
+                encode_query(id),
+                encode_query(user_id)
+            ),
+            None,
+        )
+        .await
+    }
+
     /// `GET /v1/desktop/work-sessions/{id}/git-activity` — git-активность
     /// агентов в сессии (§6.4): что изменили, в какой копии и ветке, какие
     /// коммиты создали, где упёрлись в конфликт.
@@ -995,6 +1029,21 @@ impl ServerApiClient {
             Some(body),
         )
         .await
+    }
+
+    /// `GET /v1/desktop/work-sessions/{id}/member-changes?since=` — что
+    /// изменили другие участники команды (§4.1).
+    pub async fn session_member_changes(&self, id: &str, since: &str) -> Result<Value, ServerApiError> {
+        let path = if since.trim().is_empty() {
+            format!("/v1/desktop/work-sessions/{}/member-changes", encode_query(id))
+        } else {
+            format!(
+                "/v1/desktop/work-sessions/{}/member-changes?since={}",
+                encode_query(id),
+                encode_query(since)
+            )
+        };
+        self.call("GET", &path, None).await
     }
 
     /// `GET /v1/workspace/artifacts/{id}/annotations?version=` — замечания

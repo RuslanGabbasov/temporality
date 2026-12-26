@@ -56,6 +56,17 @@ type sessionSummary struct {
 	Assumptions []string `json:"assumptions"`
 	// NextStep — предлагаемое следующее действие, если модель его увидела.
 	NextStep string `json:"next_step,omitempty"`
+	// NextSteps — предложения следующих действий со ссылками на источники
+	// (§8.1: «предложения следующего действия»).
+	NextSteps []sessionSuggestion `json:"next_steps"`
+	// Significant — существенные изменения, которые модель выделила среди
+	// фактов (§8.1: «выявления существенных изменений»).
+	Significant []sessionSuggestion `json:"significant"`
+	// Problems — объяснения причин проблем, если модель их увидела (§8.1).
+	Problems []sessionProblem `json:"problems"`
+	// Classification — классификация событий по смыслу (§8.1): что из
+	// перечисленного существенно, что фоновое, а что проблема.
+	Classification []sessionClassifiedFact `json:"classification"`
 	// Facts — формальные факты, на которых построен вывод. Показываются рядом,
 	// чтобы человек мог сверить вывод с источником.
 	Facts []sessionFact `json:"facts"`
@@ -66,6 +77,26 @@ type sessionSummary struct {
 	// Error — почему обобщение не удалось. Пустой вывод не выдаётся за
 	// «модель не нашла ничего».
 	Error string `json:"error,omitempty"`
+}
+
+// sessionSuggestion — вывод модели со ссылкой на источник (§8.1).
+type sessionSuggestion struct {
+	Text string `json:"text"`
+	Ref  string `json:"ref,omitempty"`
+}
+
+// sessionProblem — объяснение причины проблемы (§8.1).
+type sessionProblem struct {
+	Text string `json:"text"`
+	Ref  string `json:"ref,omitempty"`
+}
+
+// sessionClassifiedFact — факт, отнесённый моделью к классу. Классы: significant
+// (существенное изменение), background (фоновая работа), problem (проблема).
+type sessionClassifiedFact struct {
+	Ref   string `json:"ref"`
+	Text  string `json:"text"`
+	Class string `json:"class"`
 }
 
 // collectSessionFacts собирает формальные факты сессии (§8.1): то, что уже
@@ -153,20 +184,29 @@ func (d *desktopAPI) collectSessionFacts(ctx context.Context, session *workspace
 
 // sessionSummarySystemPrompt — задание модели (§8.1). Правила в нём и есть
 // исполнение ТЗ: не определять техническое состояние, ссылаться на источники,
-// отделять предположения от фактов.
+// отделять предположения от фактов, классифицировать события по смыслу и
+// предлагать следующие действия только по фактам.
 const sessionSummarySystemPrompt = `Ты обобщаешь состояние рабочей сессии разработчика.
 Тебе дадут ТОЛЬКО формальные факты, собранные системой. Правила:
 1. Не придумывай факты и не додумывай состояние системы: состояние Git, наличие процессов и завершение циклов определены системой, а не тобой.
 2. Каждое утверждение сопровождай ссылкой на источник в квадратных скобках — [run-1], [task-2], [hreq-3], [wsess-1].
 3. Отдельно перечисли предположения — то, что ты предполагаешь, но чего нет в фактах. Если предположений нет, оставь список пустым.
-4. Не выдумывай следующее действие, если факты его не подсказывают.
-5. Отвечай строго в формате JSON:
-{"summary": "краткое резюме по-русски", "assumptions": ["..."], "next_step": "..."}`
+4. Классифицируй каждый факт: significant (существенное изменение для работы), background (фоновая работа) или problem (проблема).
+5. Выдели существенные изменения среди фактов и объясни причины тех проблем, которые видны в фактах. Не выдумывай причин, которых в фактах нет.
+6. Предложи следующие действия ТОЛЬКО по этим фактам. Если факты не подсказывают действия, оставь список пустым.
+7. Отвечай строго в формате JSON:
+{"summary": "краткое резюме по-русски",
+ "assumptions": ["..."],
+ "significant": [{"text": "...", "ref": "run-1"}],
+ "problems": [{"text": "почему, по фактам", "ref": "run-2"}],
+ "classification": [{"ref": "run-1", "text": "...", "class": "significant"}],
+ "next_steps": [{"text": "...", "ref": "run-1"}]}`
 
 // summarizeSessionFacts вызывает модель и разбирает её ответ.
-func summarizeSessionFacts(ctx context.Context, activities *kernelagent.Activities, model string, facts []sessionFact) (string, []string, string, error) {
+func summarizeSessionFacts(ctx context.Context, activities *kernelagent.Activities, model string, facts []sessionFact) (sessionSummaryParsed, error) {
+	var parsed sessionSummaryParsed
 	if activities == nil {
-		return "", nil, "", errors.New("model is not configured")
+		return parsed, errors.New("model is not configured")
 	}
 	var payload strings.Builder
 	payload.WriteString("Факты о сессии:\n")
@@ -181,20 +221,32 @@ func summarizeSessionFacts(ctx context.Context, activities *kernelagent.Activiti
 		},
 	})
 	if err != nil {
-		return "", nil, "", err
+		return parsed, err
 	}
-	summary, assumptions, nextStep, parseErr := parseSessionSummary(completion.Content)
+	parsed, parseErr := parseSessionSummary(completion.Content)
 	if parseErr != nil {
 		// Модель ответила не в формате: показываем её текст как есть, но честно
 		// помечаем, что структура не разобрана и предположения не отделены.
-		return strings.TrimSpace(completion.Content), nil, "", nil
+		return sessionSummaryParsed{Summary: strings.TrimSpace(completion.Content)}, nil
 	}
-	return summary, assumptions, nextStep, nil
+	return parsed, nil
+}
+
+// sessionSummaryParsed — разобранный ответ модели (§8.1).
+type sessionSummaryParsed struct {
+	Summary        string
+	Assumptions    []string
+	NextStep       string
+	NextSteps      []sessionSuggestion
+	Significant    []sessionSuggestion
+	Problems       []sessionProblem
+	Classification []sessionClassifiedFact
 }
 
 // parseSessionSummary разбирает ответ модели. Ответ может прийти в ```json```
 // обёртке — она снимается.
-func parseSessionSummary(content string) (string, []string, string, error) {
+func parseSessionSummary(content string) (sessionSummaryParsed, error) {
+	var parsed sessionSummaryParsed
 	text := strings.TrimSpace(content)
 	text = strings.TrimPrefix(text, "```json")
 	text = strings.TrimPrefix(text, "```")
@@ -203,26 +255,72 @@ func parseSessionSummary(content string) (string, []string, string, error) {
 	start := strings.Index(text, "{")
 	end := strings.LastIndex(text, "}")
 	if start < 0 || end <= start {
-		return "", nil, "", errors.New("model answer is not JSON")
+		return parsed, errors.New("model answer is not JSON")
 	}
-	var parsed struct {
-		Summary     string   `json:"summary"`
-		Assumptions []string `json:"assumptions"`
-		NextStep    string   `json:"next_step"`
+	var raw struct {
+		Summary        string                `json:"summary"`
+		Assumptions    []string              `json:"assumptions"`
+		NextStep       string                `json:"next_step"`
+		NextSteps      []sessionSuggestion   `json:"next_steps"`
+		Significant    []sessionSuggestion   `json:"significant"`
+		Problems       []sessionProblem      `json:"problems"`
+		Classification []sessionClassifiedFact `json:"classification"`
 	}
-	if err := json.Unmarshal([]byte(text[start:end+1]), &parsed); err != nil {
-		return "", nil, "", err
+	if err := json.Unmarshal([]byte(text[start:end+1]), &raw); err != nil {
+		return parsed, err
 	}
-	if strings.TrimSpace(parsed.Summary) == "" {
-		return "", nil, "", errors.New("model returned an empty summary")
+	if strings.TrimSpace(raw.Summary) == "" {
+		return parsed, errors.New("model returned an empty summary")
 	}
-	assumptions := make([]string, 0, len(parsed.Assumptions))
-	for _, item := range parsed.Assumptions {
+	parsed.Summary = strings.TrimSpace(raw.Summary)
+	for _, item := range raw.Assumptions {
 		if trimmed := strings.TrimSpace(item); trimmed != "" {
-			assumptions = append(assumptions, trimmed)
+			parsed.Assumptions = append(parsed.Assumptions, trimmed)
 		}
 	}
-	return strings.TrimSpace(parsed.Summary), assumptions, strings.TrimSpace(parsed.NextStep), nil
+	parsed.NextStep = strings.TrimSpace(raw.NextStep)
+	parsed.NextSteps = cleanSuggestions(raw.NextSteps)
+	parsed.Significant = cleanSuggestions(raw.Significant)
+	parsed.Problems = cleanProblems(raw.Problems)
+	parsed.Classification = cleanClassification(raw.Classification)
+	return parsed, nil
+}
+
+// cleanSuggestions убирает пустые выводы модели.
+func cleanSuggestions(items []sessionSuggestion) []sessionSuggestion {
+	out := []sessionSuggestion{}
+	for _, item := range items {
+		if text := strings.TrimSpace(item.Text); text != "" {
+			out = append(out, sessionSuggestion{Text: text, Ref: strings.TrimSpace(item.Ref)})
+		}
+	}
+	return out
+}
+
+func cleanProblems(items []sessionProblem) []sessionProblem {
+	out := []sessionProblem{}
+	for _, item := range items {
+		if text := strings.TrimSpace(item.Text); text != "" {
+			out = append(out, sessionProblem{Text: text, Ref: strings.TrimSpace(item.Ref)})
+		}
+	}
+	return out
+}
+
+// Классы событий по смыслу (§8.1): значимый набор, чужие значения отбрасываются.
+var sessionFactClasses = map[string]bool{"significant": true, "background": true, "problem": true}
+
+func cleanClassification(items []sessionClassifiedFact) []sessionClassifiedFact {
+	out := []sessionClassifiedFact{}
+	for _, item := range items {
+		class := strings.TrimSpace(item.Class)
+		text := strings.TrimSpace(item.Text)
+		if text == "" || !sessionFactClasses[class] {
+			continue
+		}
+		out = append(out, sessionClassifiedFact{Ref: strings.TrimSpace(item.Ref), Text: text, Class: class})
+	}
+	return out
 }
 
 // summarizeSession — обобщение состояния сессии (§8.1). Ничего не выдумывает:
@@ -241,16 +339,20 @@ func (d *desktopAPI) summarizeSession(ctx context.Context, session *workspace.Wo
 		return result
 	}
 	result.Model = model
-	summary, assumptions, nextStep, err := summarizeSessionFacts(ctx, d.activities, model, result.Facts)
+	parsed, err := summarizeSessionFacts(ctx, d.activities, model, result.Facts)
 	if err != nil {
 		result.Error = fmt.Sprintf("не удалось обобщить: %v", err)
 		return result
 	}
-	result.Summary = summary
-	if assumptions != nil {
-		result.Assumptions = assumptions
+	result.Summary = parsed.Summary
+	if parsed.Assumptions != nil {
+		result.Assumptions = parsed.Assumptions
 	}
-	result.NextStep = nextStep
+	result.NextStep = parsed.NextStep
+	result.NextSteps = parsed.NextSteps
+	result.Significant = parsed.Significant
+	result.Problems = parsed.Problems
+	result.Classification = parsed.Classification
 	return result
 }
 
