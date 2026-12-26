@@ -1,30 +1,32 @@
-//! Репозитории разработчика (§20): папки на его машине, связанные с проектами.
+//! Репозитории и их локальные копии (§20).
 //!
-//! Разработчик мыслит репозиториями, эпиками (сагами) и тикетами, а не
-//! «проектами и задачами менеджера». Здесь живёт локальная часть этой модели:
-//! список папок-репозиториев в конфиге приложения (сервер диска разработчика
-//! не видит) и осмотр папки перед добавлением — существует ли она, git ли
-//! это, какая ветка и remote, и разрешит ли её политика локального исполнения.
+//! У проекта НЕСКОЛЬКО репозиториев, и они ОБЩИЕ для команды: каноническая
+//! запись (имя, адрес, ветка по умолчанию) живёт на сервере
+//! (`/v1/workspace/projects/{id}/repositories`). Здесь — только ЛОКАЛЬНАЯ
+//! часть модели: копия (checkout) репозитория на этой машине. Путь на диске,
+//! текущая ветка копии и то, разрешит ли папку политика локального
+//! исполнения, — свойства машины, а не репозитория: у коллеги те же
+//! репозитории проекта лежат по своим путям.
 //!
 //! Git читается без сторонних библиотек: `.git/HEAD` и `.git/config` — это
-//! простые текстовые файлы, и всё, что нужно карточке репозитория, лежит в них.
+//! простые текстовые файлы, и всё, что нужно карточке копии, лежит в них.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use protocol::{ProjectId, Repository, RepositoryProbe};
+use protocol::{RepositoryCheckout, RepositoryProbe};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::server;
 use crate::state::AppState;
 
-/// Файл со списком репозиториев рядом с настройками приложения.
-pub fn repositories_path(app: &AppHandle) -> Result<PathBuf, String> {
+/// Файл с локальными копиями репозиториев рядом с настройками приложения.
+pub fn checkouts_path(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
-        .map(|dir| dir.join("repositories.json"))
+        .map(|dir| dir.join("checkouts.json"))
         .map_err(|e| e.to_string())
 }
 
@@ -167,38 +169,35 @@ pub fn probe(raw: &str, home: Option<&Path>) -> RepositoryProbe {
     }
 }
 
-/// Собирает запись репозитория из осмотренной папки.
-pub fn repository_from_probe(id: String, probe: RepositoryProbe, project_id: Option<String>) -> Repository {
-    Repository {
-        id,
-        name: probe.name,
+/// Собирает запись локальной копии из осмотренной папки.
+pub fn checkout_from_probe(repository_id: String, probe: RepositoryProbe) -> RepositoryCheckout {
+    RepositoryCheckout {
+        repository_id,
         path: probe.path,
-        project_id: project_id.map(ProjectId::new),
-        remote: probe.remote,
         branch: probe.branch,
         under_home: probe.under_home,
         added_at: Utc::now(),
     }
 }
 
-// -- Хранение ---------------------------------------------------------------
+// -- Хранение локальных копий ------------------------------------------------
 
-pub fn load_repositories(app: &AppHandle) -> Vec<Repository> {
-    let Ok(path) = repositories_path(app) else {
+pub fn load_checkouts(app: &AppHandle) -> Vec<RepositoryCheckout> {
+    let Ok(path) = checkouts_path(app) else {
         return Vec::new();
     };
     let Ok(bytes) = fs::read(path) else {
         return Vec::new();
     };
-    serde_json::from_slice::<Vec<Repository>>(&bytes).unwrap_or_default()
+    serde_json::from_slice::<Vec<RepositoryCheckout>>(&bytes).unwrap_or_default()
 }
 
-pub fn save_repositories(app: &AppHandle, repositories: &[Repository]) -> Result<(), String> {
-    let path = repositories_path(app)?;
+pub fn save_checkouts(app: &AppHandle, checkouts: &[RepositoryCheckout]) -> Result<(), String> {
+    let path = checkouts_path(app)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let bytes = serde_json::to_vec_pretty(repositories).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(checkouts).map_err(|e| e.to_string())?;
     fs::write(&path, bytes).map_err(|e| e.to_string())
 }
 
@@ -206,19 +205,15 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-fn new_id() -> String {
-    format!("repo-{}", Utc::now().timestamp_nanos_opt().unwrap_or_default())
-}
-
-// -- Команды ----------------------------------------------------------------
+// -- Команды: локальные копии ------------------------------------------------
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_repositories(app: AppHandle) -> Result<Vec<Repository>, String> {
-    Ok(load_repositories(&app))
+pub fn list_checkouts(app: AppHandle) -> Result<Vec<RepositoryCheckout>, String> {
+    Ok(load_checkouts(&app))
 }
 
-/// Осмотр папки перед добавлением: UI показывает, что именно нашли, ДО того
-/// как запись появится в списке.
+/// Осмотр папки перед привязкой копии: UI показывает, что нашли, ДО того
+/// как копия появится в списке.
 #[tauri::command(rename_all = "snake_case")]
 pub fn probe_folder(path: String) -> Result<RepositoryProbe, String> {
     Ok(probe(&path, home_dir().as_deref()))
@@ -231,14 +226,19 @@ pub fn get_home_dir() -> Option<String> {
     home_dir().map(|path| path.to_string_lossy().to_string())
 }
 
-/// Добавляет папку-репозиторий, связав её с проектом. Повторное добавление
-/// того же пути обновляет существующую запись, а не плодит дубликаты.
+/// Привязывает к общему репозиторию локальную копию на этой машине. Повторная
+/// привязка того же репозитория заменяет путь, а не плодит вторые копии:
+/// у разработчика одна копия репозитория на машину.
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_repository(
+pub fn set_checkout(
     app: AppHandle,
+    repository_id: String,
     path: String,
-    project_id: Option<String>,
-) -> Result<Repository, String> {
+) -> Result<RepositoryCheckout, String> {
+    let repository_id = repository_id.trim().to_string();
+    if repository_id.is_empty() {
+        return Err("не указан репозиторий".into());
+    }
     let probe = probe(&path, home_dir().as_deref());
     if !probe.exists {
         return Err(format!("папка не найдена: {}", probe.path));
@@ -246,47 +246,110 @@ pub fn add_repository(
     if !probe.is_dir {
         return Err(format!("это не папка: {}", probe.path));
     }
-    let project_id = project_id.map(|id| id.trim().to_string()).filter(|id| !id.is_empty());
-    let mut repositories = load_repositories(&app);
-    let existing = repositories.iter().position(|repo| repo.path == probe.path);
-    let repository = repository_from_probe(
-        existing.map(|index| repositories[index].id.clone()).unwrap_or_else(new_id),
-        probe,
-        project_id,
-    );
-    match existing {
-        Some(index) => repositories[index] = repository.clone(),
-        None => repositories.push(repository.clone()),
+    let checkout = checkout_from_probe(repository_id.clone(), probe);
+    let mut checkouts = load_checkouts(&app);
+    match checkouts.iter().position(|item| item.repository_id == repository_id) {
+        Some(index) => checkouts[index] = checkout.clone(),
+        None => checkouts.push(checkout.clone()),
     }
-    save_repositories(&app, &repositories)?;
-    Ok(repository)
+    save_checkouts(&app, &checkouts)?;
+    Ok(checkout)
 }
 
-/// Перепривязывает репозиторий к проекту (`project_id` пустой — снять связь).
+/// Забывает локальную копию (сам репозиторий и его копия на диске остаются).
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_repository(
-    app: AppHandle,
+pub fn remove_checkout(app: AppHandle, repository_id: String) -> Result<(), String> {
+    let mut checkouts = load_checkouts(&app);
+    checkouts.retain(|item| item.repository_id != repository_id);
+    save_checkouts(&app, &checkouts)
+}
+
+// -- Команды: общие репозитории проекта (сервер) ----------------------------
+
+/// Общие репозитории проекта: `GET /v1/workspace/projects/{id}/repositories`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_project_repositories(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Vec<Value>, String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    match api.list_project_repositories(project_id.trim()).await {
+        Ok(value) => Ok(value
+            .get("repositories")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()),
+        Err(error) => {
+            server::mark_unavailable(&state, &error);
+            Err(error.to_string())
+        }
+    }
+}
+
+/// Заводит общий репозиторий проекта (`POST …/repositories`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_project_repository(
+    state: State<'_, AppState>,
+    project_id: String,
+    name: String,
+    remote_url: Option<String>,
+    default_branch: Option<String>,
+    description: Option<String>,
+) -> Result<Value, String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    let body = serde_json::json!({
+        "name": name,
+        "remote_url": remote_url.unwrap_or_default(),
+        "default_branch": default_branch.unwrap_or_default(),
+        "description": description.unwrap_or_default(),
+    });
+    match api.create_project_repository(project_id.trim(), &body).await {
+        Ok(value) => Ok(value.get("repository").cloned().unwrap_or(value)),
+        Err(error) => {
+            server::mark_unavailable(&state, &error);
+            Err(error.to_string())
+        }
+    }
+}
+
+/// Правит общий репозиторий проекта (`PATCH /v1/workspace/repositories/{id}`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_project_repository(
+    state: State<'_, AppState>,
     id: String,
-    project_id: Option<String>,
-) -> Result<Repository, String> {
-    let mut repositories = load_repositories(&app);
-    let Some(repository) = repositories.iter_mut().find(|repo| repo.id == id) else {
-        return Err(format!("репозиторий не найден: {id}"));
-    };
-    repository.project_id = project_id
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .map(ProjectId::new);
-    let updated = repository.clone();
-    save_repositories(&app, &repositories)?;
-    Ok(updated)
+    name: Option<String>,
+    remote_url: Option<String>,
+    default_branch: Option<String>,
+    description: Option<String>,
+) -> Result<Value, String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    let body = serde_json::json!({
+        "name": name.unwrap_or_default(),
+        "remote_url": remote_url.unwrap_or_default(),
+        "default_branch": default_branch.unwrap_or_default(),
+        "description": description.unwrap_or_default(),
+    });
+    match api.update_project_repository(id.trim(), &body).await {
+        Ok(value) => Ok(value.get("repository").cloned().unwrap_or(value)),
+        Err(error) => {
+            server::mark_unavailable(&state, &error);
+            Err(error.to_string())
+        }
+    }
 }
 
+/// Удаляет общий репозиторий проекта (`DELETE /v1/workspace/repositories/{id}`).
+/// Локальные копии у коллег при этом остаются — они про их машины.
 #[tauri::command(rename_all = "snake_case")]
-pub fn remove_repository(app: AppHandle, id: String) -> Result<(), String> {
-    let mut repositories = load_repositories(&app);
-    repositories.retain(|repo| repo.id != id);
-    save_repositories(&app, &repositories)
+pub async fn delete_project_repository(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    match api.delete_project_repository(id.trim()).await {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            server::mark_unavailable(&state, &error);
+            Err(error.to_string())
+        }
+    }
 }
 
 /// Саги (эпики) проекта: `GET /v1/workspace/sagas?project=…`. Живут на
@@ -401,16 +464,23 @@ mod tests {
         let _ = fs::remove_dir_all(&outside);
     }
 
+    // Копия — свойство машины: путь, ветка и разрешение локального
+    // исполнения. Канонический адрес и имя приходят с сервера и здесь не
+    // хранятся.
     #[test]
-    fn builds_a_repository_record_from_a_probe() {
+    fn builds_a_checkout_record_from_a_probe() {
         let dir = temp_repo("record");
+        let git = dir.join(".git");
+        fs::create_dir_all(&git).expect("git dir");
+        fs::write(git.join("HEAD"), "ref: refs/heads/dev\n").expect("head");
         let home = dir.parent().map(Path::to_path_buf);
+
         let found = probe(dir.to_string_lossy().as_ref(), home.as_deref());
-        let repository = repository_from_probe("repo-1".into(), found, Some("omni".into()));
-        assert_eq!(repository.id, "repo-1");
-        assert_eq!(repository.project_id.as_ref().map(|id| id.as_str()), Some("omni"));
-        assert_eq!(repository.path, dir.to_string_lossy());
-        assert!(repository.under_home);
+        let checkout = checkout_from_probe("repo-shared-1".into(), found);
+        assert_eq!(checkout.repository_id, "repo-shared-1");
+        assert_eq!(checkout.path, dir.to_string_lossy());
+        assert_eq!(checkout.branch.as_deref(), Some("dev"));
+        assert!(checkout.under_home);
         let _ = fs::remove_dir_all(&dir);
     }
 }

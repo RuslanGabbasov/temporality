@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * Разводящая страница «Репозитории» (§20): разработчик видит свои папки,
- * связанный с ними проект, его эпики (саги) и открытые тикеты — и может
- * начать работу в папке, не заходя в «Мой день».
+ * Разводящая страница «Репозитории» (§20): проект → его ОБЩИЕ репозитории
+ * (у проекта их несколько) → локальная копия на этой машине, плюс эпики и
+ * открытые тикеты проекта — один раз на проект, а не на каждый репозиторий.
  */
 
 import { act } from "react";
@@ -14,18 +14,27 @@ import { MockDesktopClient } from "../../api/mock";
 import { setLocale } from "../../i18n";
 import { ReposScreen } from "./index";
 import { consumeComposerDraft } from "../agents/navigation";
+import { setDesktopClient } from "../../api/client";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// Экран ходит в клиент через getDesktopClient() — подставляем мок.
 const client = new MockDesktopClient();
-(globalThis as unknown as { __TEMPORALITY_MOCK__?: unknown }).__TEMPORALITY_MOCK__ = client;
-import { setDesktopClient } from "../../api/client";
 
 const projects: Project[] = [
   {
     id: "proj-reporting",
     name: "Reporting",
+    task_ids: [],
+    members: [],
+    workspace_ids: [],
+    agent_ids: [],
+    artifact_ids: [],
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  } as unknown as Project,
+  {
+    id: "proj-onboarding",
+    name: "Onboarding",
     task_ids: [],
     members: [],
     workspace_ids: [],
@@ -77,7 +86,7 @@ afterEach(() => {
 });
 
 async function settle(): Promise<void> {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
@@ -103,40 +112,43 @@ function text(): string {
   return container.textContent ?? "";
 }
 
+function buttons(label: string): HTMLElement[] {
+  return [...container.querySelectorAll("button")].filter((el) => el.textContent?.includes(label)) as HTMLElement[];
+}
+
 describe("ReposScreen (§20)", () => {
-  it("показывает репозитории, их проект, эпики и открытые тикеты", async () => {
+  it("проект показывает свои репозитории, копии, эпики и тикеты", async () => {
     await render();
-    expect(text()).toContain("temporality");
-    expect(text()).toContain("~/Projects/temporality");
+    // У проекта Reporting два общих репозитория.
     expect(text()).toContain("Reporting");
-    expect(text()).toContain("Эпики (саги)");
+    expect(text()).toContain("backend");
+    expect(text()).toContain("frontend");
+    expect(text()).toContain("репозиториев: 2");
+    // Локальная копия есть только у backend.
+    expect(text()).toContain("~/Projects/backend");
+    expect(text()).toContain("копии на этой машине нет");
+    // Эпики и тикеты — один раз на проект.
     expect(text()).toContain("Миграция отчётности");
-    expect(text()).toContain("Открытые тикеты");
     expect(text()).toContain("Свести квартальный отчёт");
-    // Завершённый тикет в работу не попадает.
     expect(text()).not.toContain("Закрытый тикет");
   });
 
-  it("папка без проекта честно говорит, что эпиков и тикетов нет", async () => {
-    await render();
-    const infra = [...container.querySelectorAll(".repo-card")].find((card) => card.textContent?.includes("infra"));
-    expect(infra).toBeDefined();
-    await act(async () => {
-      (infra as HTMLElement).click();
-    });
-    await settle();
-    expect(text()).toContain("Проект не выбран");
-  });
-
-  it("«Работать в этой папке» готовит черновик с @folder: и открывает диалог", async () => {
+  it("«Работать в этой папке» готовит черновик с @folder: по пути копии", async () => {
     let opened = 0;
     await render({ onOpenAgents: () => { opened += 1; } });
-    const button = [...container.querySelectorAll("button")].find((el) => el.textContent?.includes("Работать в этой папке"));
-    expect(button).toBeDefined();
+    const workButtons = buttons("Работать в этой папке");
+    expect(buttons("Работать в этой папке").length, "работа доступна только там, где есть локальная копия").toBe(1);
     await act(async () => {
-      (button as HTMLElement).click();
+      workButtons[0]!.click();
     });
     expect(opened).toBe(1);
-    expect(consumeComposerDraft()).toBe("@folder:/Users/dev/Projects/temporality ");
+    expect(consumeComposerDraft()).toBe("@folder:/Users/dev/Projects/backend ");
+  });
+
+  it("репозиторий без копии предлагает указать папку, а не работать в ней", async () => {
+    await render();
+    expect(buttons("Указать папку").length).toBeGreaterThan(0);
+    // Кнопок «работать» меньше, чем репозиториев: только у копий.
+    expect(buttons("Работать в этой папке").length).toBe(1);
   });
 });

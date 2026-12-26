@@ -261,18 +261,28 @@ export interface PlanningSuggestion {
 
 // --- Repositories (§20) -----------------------------------------------------
 
-/** Папка-репозиторий на машине разработчика, связанная с проектом.
- *  Живёт в конфиге приложения: сервер диска разработчика не видит. */
-export interface Repository {
+/** ОБЩИЙ репозиторий проекта: каноническая запись на сервере. У проекта их
+ *  несколько, и они одни и те же у всей команды. */
+export interface ProjectRepository {
   id: string;
+  project_id: ProjectId;
   name: string;
-  /** Абсолютный путь папки. */
+  /** Канонический адрес (git remote) — по нему разработчик узнаёт свою копию. */
+  remote_url?: string;
+  default_branch?: string;
+  description?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+/** ЛОКАЛЬНАЯ копия общего репозитория на этой машине. Путь, текущая ветка и
+ *  разрешение локального исполнения — свойства машины, а не репозитория:
+ *  у коллеги те же репозитории лежат по своим путям. */
+export interface RepositoryCheckout {
+  repository_id: string;
+  /** Абсолютный путь копии на этой машине. */
   path: string;
-  /** Проект Temporality: его саги (эпики) и тикеты видны в карточке репозитория. */
-  project_id?: ProjectId;
-  /** git remote `origin`, если папка — git-репозиторий. */
-  remote?: string;
-  /** Ветка, зафиксированная при добавлении. */
   branch?: string;
   /** Папка внутри домашнего каталога — только такие разрешает политика
    *  локального исполнения по умолчанию. false: агенту сюда хода не дадут. */
@@ -280,7 +290,7 @@ export interface Repository {
   added_at: string;
 }
 
-/** Результат осмотра папки перед добавлением в репозитории. */
+/** Результат осмотра папки перед привязкой копии. */
 export interface RepositoryProbe {
   path: string;
   exists: boolean;
@@ -1456,6 +1466,10 @@ export interface DiagnosticsSnapshot {
   protocol_version: string;
   /** Состояние авторизации: unconfigured | authenticated | unauthenticated. */
   auth_state?: string;
+  /** Изменения, которые сервер отверг: сняты с очереди и повторены не будут. */
+  rejected_mutations?: number;
+  /** Причина последнего отказа — показывается пользователю. */
+  sync_error?: string;
 }
 
 export interface AppSettings {

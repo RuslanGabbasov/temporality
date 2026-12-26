@@ -852,6 +852,49 @@ impl ServerApiClient {
         .await
     }
 
+    /// `GET /v1/workspace/projects/{id}/repositories` — ОБЩИЕ репозитории
+    /// проекта (§20.2): канонические записи команды. Локальные копии в ответ
+    /// не входят — они живут на машинах разработчиков.
+    pub async fn list_project_repositories(&self, project_id: &str) -> Result<Value, ServerApiError> {
+        self.call(
+            "GET",
+            &format!("/v1/workspace/projects/{}/repositories", encode_query(project_id)),
+            None,
+        )
+        .await
+    }
+
+    /// `POST /v1/workspace/projects/{id}/repositories` — завести общий
+    /// репозиторий проекта.
+    pub async fn create_project_repository(&self, project_id: &str, body: &Value) -> Result<Value, ServerApiError> {
+        self.call(
+            "POST",
+            &format!("/v1/workspace/projects/{}/repositories", encode_query(project_id)),
+            Some(body),
+        )
+        .await
+    }
+
+    /// `PATCH /v1/workspace/repositories/{id}` — правка канонических полей.
+    pub async fn update_project_repository(&self, id: &str, body: &Value) -> Result<Value, ServerApiError> {
+        self.call(
+            "PATCH",
+            &format!("/v1/workspace/repositories/{}", encode_query(id)),
+            Some(body),
+        )
+        .await
+    }
+
+    /// `DELETE /v1/workspace/repositories/{id}` — убрать репозиторий проекта.
+    pub async fn delete_project_repository(&self, id: &str) -> Result<Value, ServerApiError> {
+        self.call(
+            "DELETE",
+            &format!("/v1/workspace/repositories/{}", encode_query(id)),
+            None,
+        )
+        .await
+    }
+
     /// `GET /v1/workspace/artifacts/{id}/annotations?version=` — замечания
     /// к фрагментам версии документа (§6.4 плана UX).
     pub async fn artifact_annotations(
@@ -1941,6 +1984,15 @@ impl MutationExecutor for ServerApiClient {
                         ServerApiError::Conflict { server_version, .. } => server_version,
                         _ => None,
                     },
+                    // Повторяем только то, что имеет смысл повторять: сервер
+                    // недоступен или ответил 5xx. Отказ по существу (4xx,
+                    // неподдерживаемая операция) от повтора не изменится —
+                    // такое изменение снимается с очереди и показывается
+                    // пользователю как непринятое.
+                    retryable: matches!(
+                        error,
+                        ServerApiError::Unavailable(_) | ServerApiError::Server { .. }
+                    ),
                 })
         })
     }

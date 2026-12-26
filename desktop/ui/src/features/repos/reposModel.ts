@@ -1,42 +1,61 @@
 /**
  * Модель раздела «Репозитории» (§20): разработчик за своей машиной мыслит
  * репозиториями, эпиками (сагами) и тикетами, а не «проектами и задачами
- * менеджера». Здесь — чистая логика: как папка становится репозиторием, что
- * показывает его карточка и какие действия из неё следуют. Без React и без
- * транспорта, поэтому проверяется тестами напрямую.
+ * менеджера».
+ *
+ * У проекта НЕСКОЛЬКО репозиториев, и они ОБЩИЕ для команды: каноническая
+ * запись (имя, адрес, ветка по умолчанию) приходит с сервера. Локально у
+ * каждого разработчика лежит только его КОПИЯ: путь на его диске, его текущая
+ * ветка и то, разрешит ли папку политика локального исполнения. Здесь — чистая
+ * логика этой модели, без React и без транспорта.
  */
 
-import type { Project, Repository, RepositoryProbe, SagaBrief, Task } from "../../api/types";
+import type {
+  Project,
+  ProjectRepository,
+  RepositoryCheckout,
+  RepositoryProbe,
+  SagaBrief,
+  Task,
+} from "../../api/types";
 
-/** Состояние папки-репозитория: то, о чём честно говорит карточка. */
-export type RepoHealth = "ok" | "not-git" | "outside-home" | "missing";
+/** Состояние локальной копии: то, о чём честно говорит карточка. */
+export type CheckoutHealth = "ok" | "not-git" | "outside-home" | "missing" | "no-copy";
 
-export interface RepoHealthView {
-  health: RepoHealth;
+export interface CheckoutHealthView {
+  health: CheckoutHealth;
   /** Ключ локализации пояснения (repo.health.*). */
   messageKey: string;
 }
 
-/** Что не так с репозиторием и как об этом сказать. Порядок важен: отсутствие
- *  папки перекрывает всё остальное — работать в ней нельзя вовсе. */
-export function repoHealth(repository: Repository, probe?: RepositoryProbe): RepoHealthView {
+/** Что не так с локальной копией. Порядок важен: отсутствие копии перекрывает
+ *  всё остальное — работать в ней негде. */
+export function checkoutHealth(
+  checkout: RepositoryCheckout | undefined,
+  probe?: RepositoryProbe,
+): CheckoutHealthView {
+  if (checkout === undefined) {
+    return { health: "no-copy", messageKey: "repo.health.noCopy" };
+  }
   if (probe !== undefined && !probe.exists) {
     return { health: "missing", messageKey: "repo.health.missing" };
   }
-  if (!repository.under_home) {
+  if (!checkout.under_home) {
     return { health: "outside-home", messageKey: "repo.health.outsideHome" };
   }
-  if (repository.branch === undefined && repository.remote === undefined) {
+  if (checkout.branch === undefined) {
     return { health: "not-git", messageKey: "repo.health.notGit" };
   }
   return { health: "ok", messageKey: "repo.health.ok" };
 }
 
-/** Короткое имя папки для строки списка (хвост пути). */
-export function repoTitle(repository: Repository): string {
-  if (repository.name.trim() !== "") return repository.name;
-  const parts = repository.path.split("/").filter(Boolean);
-  return parts[parts.length - 1] ?? repository.path;
+/** Короткое имя репозитория: имя, иначе хвост адреса. */
+export function repositoryTitle(repository: ProjectRepository): string {
+  const name = repository.name.trim();
+  if (name !== "") return name;
+  const remote = (repository.remote_url ?? "").trim();
+  const tail = remote.replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/).filter(Boolean).pop();
+  return tail ?? repository.id;
 }
 
 /** Путь для показа: домашний каталог схлопывается в `~` — так его пишет и сам
@@ -51,28 +70,53 @@ export function displayPath(path: string, home?: string): string {
   return normalized;
 }
 
-/** Упоминание рабочей папки для черновика диалога и быстрой задачи. */
-export function folderMention(repository: Repository): string {
-  return `@folder:${repository.path} `;
+/** Упоминание рабочей папки для черновика диалога: путь ЛОКАЛЬНОЙ копии. */
+export function folderMention(checkout: RepositoryCheckout): string {
+  return `@folder:${checkout.path} `;
 }
 
-/** Тикеты проекта, связанного с репозиторием. Без проекта — пусто: тикеты
- *  принадлежат проекту, а не папке на диске. */
-export function ticketsOfRepository(repository: Repository, tasks: Task[]): Task[] {
-  const projectId = repository.project_id;
-  if (projectId === undefined || projectId === "") return [];
+/** Локальная копия конкретного репозитория на этой машине. */
+export function checkoutOf(
+  repository: ProjectRepository,
+  checkouts: RepositoryCheckout[],
+): RepositoryCheckout | undefined {
+  return checkouts.find((checkout) => checkout.repository_id === repository.id);
+}
+
+/** Найти СВОЙ репозиторий по адресу папки: разработчик указывает локальный
+ *  каталог, а запись о репозитории общая — совпадение по remote связывает их. */
+export function matchRepositoryByRemote(
+  remote: string | undefined,
+  repositories: ProjectRepository[],
+): ProjectRepository | undefined {
+  const normalized = normalizeRemote(remote);
+  if (normalized === undefined) return undefined;
+  return repositories.find((repository) => normalizeRemote(repository.remote_url) === normalized);
+}
+
+/** Адрес в сравнимом виде: без завершающего `.git` и слэша. */
+export function normalizeRemote(remote: string | undefined): string | undefined {
+  const trimmed = (remote ?? "").trim().replace(/\/+$/, "").replace(/\.git$/, "");
+  return trimmed === "" ? undefined : trimmed;
+}
+
+/** Репозитории одного проекта — то, чем он владеет. */
+export function repositoriesOfProject(
+  projectId: string,
+  repositories: ProjectRepository[],
+): ProjectRepository[] {
+  return repositories.filter((repository) => repository.project_id === projectId);
+}
+
+/** Тикеты проекта, которому принадлежат репозитории. */
+export function ticketsOfProject(projectId: string, tasks: Task[]): Task[] {
+  if (projectId === "") return [];
   return tasks.filter((task) => task.project_id === projectId);
 }
 
 /** Открытые тикеты: то, что разработчик считает своей работой. */
 export function openTickets(tasks: Task[]): Task[] {
   return tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
-}
-
-/** Эпики (саги) связанного проекта. Саги приходят по проекту, поэтому здесь
- *  только правило «есть ли связь» — фильтровать больше нечего. */
-export function sagasOfRepository(repository: Repository, sagas: SagaBrief[]): SagaBrief[] {
-  return repository.project_id === undefined || repository.project_id === "" ? [] : sagas;
 }
 
 /** Название эпика: заголовок, иначе его идентификатор — пустых строк в списке
@@ -82,14 +126,44 @@ export function sagaTitle(saga: SagaBrief): string {
   return title !== "" ? title : saga.saga_id;
 }
 
-/** Проект репозитория из списка проектов. */
-export function projectOfRepository(repository: Repository, projects: Project[]): Project | undefined {
-  const projectId = repository.project_id;
-  if (projectId === undefined || projectId === "") return undefined;
+/** Проект по идентификатору. */
+export function projectById(projectId: string, projects: Project[]): Project | undefined {
+  if (projectId === "") return undefined;
   return projects.find((project) => project.id === projectId);
 }
 
-/** Проверка пути перед добавлением: абсолютный путь обязателен, а `~`
+/** Группа «проект → его репозитории»: единица навигации раздела. Эпики и
+ *  тикеты принадлежат ПРОЕКТУ, а не отдельному репозиторию, поэтому в группе
+ *  они одни на все его репозитории — и не дублируются на каждом. */
+export interface ProjectGroup {
+  project?: Project;
+  projectId: string;
+  repositories: ProjectRepository[];
+}
+
+/** Собирает группы: проекты, у которых есть репозитории. Порядок — по имени
+ *  проекта: разработчик ищет глазами, а не по дате. */
+export function groupByProject(
+  repositories: ProjectRepository[],
+  projects: Project[],
+): ProjectGroup[] {
+  const groups = new Map<string, ProjectRepository[]>();
+  for (const repository of repositories) {
+    const key = repository.project_id;
+    groups.set(key, [...(groups.get(key) ?? []), repository]);
+  }
+  return [...groups.entries()]
+    .map(([projectId, items]) => ({
+      projectId,
+      project: projectById(projectId, projects),
+      repositories: [...items].sort((a, b) => repositoryTitle(a).localeCompare(repositoryTitle(b))),
+    }))
+    .sort((a, b) =>
+      (a.project?.name ?? a.projectId).localeCompare(b.project?.name ?? b.projectId),
+    );
+}
+
+/** Проверка пути перед привязкой копии: абсолютный путь обязателен, а `~`
  *  разворачивается на стороне Rust — здесь только явная обратная связь. */
 export function validateFolderPath(raw: string): { ok: boolean; messageKey?: string } {
   const path = raw.trim();
@@ -98,7 +172,7 @@ export function validateFolderPath(raw: string): { ok: boolean; messageKey?: str
   return { ok: false, messageKey: "repo.add.pathMustBeAbsolute" };
 }
 
-/** Что показать в предпросмотре осмотра: путь, имя, git-признаки. */
+/** Что показать в предпросмотре осмотра папки копии. */
 export interface ProbeSummary {
   name: string;
   isGit: boolean;
@@ -126,11 +200,26 @@ export function summarizeProbe(probe: RepositoryProbe): ProbeSummary {
   };
 }
 
-/** Сортировка списка: сначала связанные с проектом (у них есть эпики и
- *  тикеты), затем по имени — разработчик ищет глазами, а не по дате добавления. */
-export function sortRepositories(repositories: Repository[]): Repository[] {
-  return [...repositories].sort((a, b) => {
-    const linked = Number(b.project_id !== undefined && b.project_id !== "") - Number(a.project_id !== undefined && a.project_id !== "");
-    return linked !== 0 ? linked : repoTitle(a).localeCompare(repoTitle(b));
-  });
+/** Годится ли осмотренная папка в копии этого репозитория: если у папки есть
+ *  remote и он не совпал с каноническим адресом репозитория — это, скорее
+ *  всего, не тот репозиторий, и об этом стоит предупредить. */
+export function remoteMismatch(
+  repository: ProjectRepository,
+  probe: RepositoryProbe | undefined,
+): boolean {
+  const canonical = normalizeRemote(repository.remote_url);
+  const actual = normalizeRemote(probe?.remote);
+  if (canonical === undefined || actual === undefined) return false;
+  return canonical !== actual;
+}
+
+/** Локальные копии, оставшиеся без своего репозитория (его удалили из
+ *  проекта, а копия на диске осталась): UI показывает их отдельно и даёт
+ *  забыть — молча терять пути разработчика нельзя. */
+export function orphanedCheckouts(
+  checkouts: RepositoryCheckout[],
+  repositories: ProjectRepository[],
+): RepositoryCheckout[] {
+  const known = new Set(repositories.map((repository) => repository.id));
+  return checkouts.filter((checkout) => !known.has(checkout.repository_id));
 }
