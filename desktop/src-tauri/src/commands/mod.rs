@@ -8,6 +8,7 @@ pub mod calendar;
 pub mod cockpit;
 pub mod connection;
 pub mod ecp;
+pub mod environments;
 pub mod execution;
 pub mod gitinspect;
 pub mod hitl;

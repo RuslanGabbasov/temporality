@@ -1097,6 +1097,25 @@ export class MockDesktopClient implements DesktopClient {
         };
         return probe as T;
       }
+      case "inspect_environment": {
+        const path = String(args.path ?? "").trim();
+        if (path.includes("missing")) {
+          return { path, services: [], env_vars: [], is_git: false, error: "папка не найдена" } as T;
+        }
+        return {
+          path,
+          compose_file: `${path}/docker-compose.yml`,
+          services: [
+            { name: "api", state: "running", ports: ["8080->80"], health: "healthy" },
+            { name: "db", state: "running", ports: ["5432->5432"], health: "" },
+          ],
+          env_vars: ["DATABASE_URL", "API_KEY"],
+          is_git: true,
+        } as T;
+      }
+      case "open_terminal":
+      case "open_in_ide":
+        return undefined as T;
       case "summarize_work_session": {
         const id = String(args.id ?? "");
         // Мок повторяет правила §8.1: вывод модели отделён от фактов,
@@ -1517,6 +1536,66 @@ export class MockDesktopClient implements DesktopClient {
       case "list_calendar_conflicts":
       case "list_agent_activity":
         return [] as T;
+      // Среды исполнения (§7.3 переработки Desktop): в моке есть одна
+      // workstation-среда, чтобы dev-режим и тесты шли по реальному пути
+      // показа среды в сессии, а не по пустому списку.
+      case "list_execution_targets":
+        return [
+          {
+            id: "ws-node-1",
+            owner_id: "dev",
+            name: "MacBook Pro",
+            type: "workstation",
+            adapter: "connector",
+            trust_level: "standard",
+            enabled: true,
+            capabilities: ["shell.exec"],
+            node_id: "node-1",
+            registered_at: now(),
+            updated_at: now(),
+            connection_state: "online",
+            workspaces_count: 1,
+          },
+        ] as T;
+      case "ecp_list_sessions":
+        return [
+          {
+            id: "sess-1",
+            target_id: "ws-node-1",
+            run_id: "run-1",
+            state: "connected",
+            opened_at: now(),
+            last_active: now(),
+            closed: false,
+            working_directory: "/Users/dev/Projects/backend",
+          },
+        ] as T;
+      case "ecp_run_operations":
+        return {
+          run_id: String(args.run_id ?? "run-1"),
+          generated_at: now(),
+          summary: { total: 1, completed: 1, failed: 0, running: 0, cancelled: 0, timed_out: 0, unknown: 0 },
+          operations: [
+            {
+              kind: "process",
+              operation_id: "op-1",
+              name: "shell.exec",
+              title: "cargo test",
+              status: "completed",
+              actor: { id: "agent-1", type: "agent" },
+              target_id: "ws-node-1",
+            },
+          ],
+        } as T;
+      case "ecp_console_tail":
+        return {
+          operation_id: String(args.operation_id ?? "op-1"),
+          stdout_tail: "running 3 tests\ntest result: ok",
+          stderr_tail: "",
+        } as T;
+      case "ecp_console_stream_start":
+      case "ecp_console_stream_stop":
+        return undefined as T;
       // Execution Control Plane (§8–§11): без сервера — честные пустые данные
       // («нет данных»), управляющие действия без ядра не исполняются.
       case "ecp_control_room":

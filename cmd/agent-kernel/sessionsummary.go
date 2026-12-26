@@ -68,12 +68,6 @@ type sessionSummary struct {
 	Error string `json:"error,omitempty"`
 }
 
-// sessionFactSource — откуда берутся формальные факты сессии. Интерфейс, а не
-// прямые вызовы: так сбор фактов тестируется без Postgres и без журнала.
-type sessionFactSource interface {
-	GetWorkSession(ctx context.Context, id string) (*workspace.WorkSession, error)
-}
-
 // collectSessionFacts собирает формальные факты сессии (§8.1): то, что уже
 // известно из состояния системы, а не догадки.
 func (d *desktopAPI) collectSessionFacts(ctx context.Context, session *workspace.WorkSession) []sessionFact {

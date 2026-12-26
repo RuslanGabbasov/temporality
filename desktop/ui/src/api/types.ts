@@ -416,6 +416,29 @@ export interface SessionGitCommit {
   at: string;
 }
 
+/** Сервис локальной среды (§7.3): то, что показывает `docker compose ps`. */
+export interface EnvService {
+  name: string;
+  /** running | exited | … */
+  state: string;
+  /** Опубликованные порты — адреса запущенных приложений (§7.3). */
+  ports: string[];
+  health: string;
+}
+
+/** Состояние локальной среды в каталоге (§7.3). Только чтение. */
+export interface EnvironmentState {
+  path: string;
+  /** Найденный compose-файл проекта. */
+  compose_file?: string;
+  services: EnvService[];
+  /** ИМЕНА переменных окружения — значения не читаются и не возвращаются. */
+  env_vars: string[];
+  is_git: boolean;
+  /** Что помешало прочитать состояние: docker недоступен, каталога нет. */
+  error?: string;
+}
+
 /** Факт о сессии, на который ссылается вывод модели (§8.1). */
 export interface SessionFact {
   /** run | artifact | request | task | git | session. */

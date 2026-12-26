@@ -40,7 +40,7 @@ import {
 } from "./api";
 import {
   checkoutHealth,
-  checkoutOf,
+  checkoutsOf,
   displayPath,
   folderMention,
   groupByProject,
@@ -242,10 +242,12 @@ export function ReposScreen({ onOpenAgents, onOpenBoards, projects, tasks, home 
   }, [linkingId, linkPath, reload]);
 
   const onForgetCopy = useCallback(
-    async (repository: ProjectRepository) => {
+    async (checkout: RepositoryCheckout) => {
       setBusy(true);
       try {
-        await removeCheckout(repository.id);
+        // Копия опознаётся ПУТЁМ (§6.2: у репозитория может быть несколько
+        // worktree) — удаляется именно она, а не все копии репозитория.
+        await removeCheckout(checkout.path);
         setError(undefined);
         await reload();
       } catch (err) {
@@ -347,7 +349,8 @@ export function ReposScreen({ onOpenAgents, onOpenBoards, projects, tasks, home 
                   <div className="repo-column">
                     <h3>{t("repo.repositories")}</h3>
                     {group.repositories.map((repository) => {
-                      const checkout = checkoutOf(repository, checkouts);
+                      const repositoryCheckouts = checkoutsOf(repository, checkouts);
+                      const checkout = repositoryCheckouts[0];
                       const health = checkoutHealth(checkout);
                       const linking = linkingId === repository.id;
                       return (
@@ -363,16 +366,26 @@ export function ReposScreen({ onOpenAgents, onOpenBoards, projects, tasks, home 
 
                           <div className="repo-card__copy">
                             <span className="muted">{t("repo.localCopy")}</span>
-                            {checkout === undefined ? (
+                            {/* У репозитория может быть несколько рабочих копий
+                                (worktree, §6.2) — показываем каждую, а не первую. */}
+                            {repositoryCheckouts.length === 0 ? (
                               <Badge tone="warning">{t("repo.health.noCopy")}</Badge>
                             ) : (
-                              <>
-                                <span className="repo-card__path">{displayPath(checkout.path, home)}</span>
-                                {checkout.branch !== undefined && <Badge tone="neutral">{checkout.branch}</Badge>}
-                                <Badge tone={health.health === "ok" ? "success" : "warning"}>
-                                  {t(health.messageKey as MessageKey)}
-                                </Badge>
-                              </>
+                              repositoryCheckouts.map((copy) => {
+                                const copyHealth = checkoutHealth(copy);
+                                return (
+                                  <span key={copy.path} className="repo-card__copy-item">
+                                    <span className="repo-card__path">{displayPath(copy.path, home)}</span>
+                                    {copy.branch !== undefined && <Badge tone="neutral">{copy.branch}</Badge>}
+                                    <Badge tone={copyHealth.health === "ok" ? "success" : "warning"}>
+                                      {t(copyHealth.messageKey as MessageKey)}
+                                    </Badge>
+                                    <Button variant="ghost" size="sm" onClick={() => void onForgetCopy(copy)} disabled={busy}>
+                                      {t("repo.forgetCopy")}
+                                    </Button>
+                                  </span>
+                                );
+                              })
                             )}
                           </div>
 
@@ -383,11 +396,6 @@ export function ReposScreen({ onOpenAgents, onOpenBoards, projects, tasks, home 
                             <Button variant="secondary" onClick={() => startLinking(repository, checkout)}>
                               {checkout === undefined ? t("repo.linkCopy") : t("repo.changeCopy")}
                             </Button>
-                            {checkout !== undefined && (
-                              <Button variant="ghost" onClick={() => void onForgetCopy(repository)} disabled={busy}>
-                                {t("repo.forgetCopy")}
-                              </Button>
-                            )}
                             <Button variant="ghost" onClick={() => void onDelete(repository)} disabled={busy}>
                               {t("repo.remove")}
                             </Button>
@@ -491,9 +499,9 @@ export function ReposScreen({ onOpenAgents, onOpenBoards, projects, tasks, home 
               <p className="muted">{t("repo.orphanedHint")}</p>
               <ul className="repo-items">
                 {orphaned.map((checkout) => (
-                  <li key={checkout.repository_id} className="repo-item">
+                  <li key={checkout.path} className="repo-item">
                     <span className="repo-card__path">{displayPath(checkout.path, home)}</span>
-                    <Button variant="ghost" onClick={() => void removeCheckout(checkout.repository_id).then(reload)}>
+                    <Button variant="ghost" onClick={() => void removeCheckout(checkout.path).then(reload)}>
                       {t("repo.forgetCopy")}
                     </Button>
                   </li>

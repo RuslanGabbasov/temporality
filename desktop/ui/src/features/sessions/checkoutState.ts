@@ -68,7 +68,3 @@ export function checkoutStateView(state: CheckoutGitState): CheckoutStateView {
   };
 }
 
-/** Слияние состояний нескольких копий: что требует внимания прямо сейчас. */
-export function checkoutsNeedingAttention(states: CheckoutGitState[]): CheckoutGitState[] {
-  return states.filter((state) => state.conflicted.length > 0 || state.behind > 0 || (state.error !== undefined && state.error !== ""));
-}

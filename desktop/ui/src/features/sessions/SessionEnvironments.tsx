@@ -1,29 +1,32 @@
 /**
  * Локальная среда разработки в сессии (§7.3 переработки Desktop).
  *
- * «В сессии можно связать одну или несколько сред разработки. Среда может
- * включать: сервисы; Docker Compose; переменные и конфигурацию запуска;
- * терминалы; логи; точки отладки; локальные базы данных; адреса запущенных
- * приложений. Но это не означает, что все эти сущности должны постоянно
- * отображаться в основном интерфейсе. Открывать среду по явному запросу или
- * при переходе к соответствующей задаче.»
+ * «Среда может включать: сервисы; Docker Compose; переменные и конфигурацию
+ * запуска; терминалы; логи; точки отладки; локальные базы данных; адреса
+ * запущенных приложений. Но это не означает, что все эти сущности должны
+ * постоянно отображаться в основном интерфейсе. Открывать среду по явному
+ * запросу или при переходе к соответствующей задаче.»
  *
- * Здесь — то, что уже есть в платформе и честно читается: реестр сред
- * (Execution Target), сессии исполнения на них, операции и хвосты вывода
- * (терминалы и логи). Своей реализации исполнения тут нет — только показ
- * существующего, по запросу человека.
+ * Показывается по запросу и читается честно:
+ * - сервисы и адреса запущенных приложений — `docker compose ps` (только
+ *   чтение); управлять ими из интерфейса мы не лезем — локальное исполнение
+ *   идёт через политику и решения человека (§10.5);
+ * - переменные и конфигурация запуска — ИМЕНА переменных и путь конфига;
+ *   значения не читаются, потому что в `.env` секреты (§17);
+ * - терминалы — открыть каталог в терминале человека;
+ * - интеграция с IDE (§10.4) — открыть каталог в IDE;
+ * - логи — подписка на поток консоли операции (`ecp_console_stream_start`).
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Badge, Button, Spinner } from "../../design";
-import type { ExecutionTarget } from "../../api/types";
+import type { EnvironmentState, ExecutionTarget, WorkSession } from "../../api/types";
 import type { EcpConsoleTail, EcpOperationSummary, EcpSession } from "../../api/ecpTypes";
 import { listTargets } from "../execution/targetsApi";
 import { listSessions } from "../../api/ecpApi";
 import { getDesktopClient } from "../../api/client";
 import { linksOfKind } from "./sessionsModel";
-import type { WorkSession } from "../../api/types";
 import { useLocale } from "../../i18n";
 
 /** Состояние одной привязанной среды (§7.3). */
@@ -32,14 +35,30 @@ export interface EnvironmentView {
   sessions: EcpSession[];
   /** Операции последней активной сессии: команды и их статус. */
   operations: EcpOperationSummary[];
+  /** Состояние каталога среды: compose, сервисы, имена переменных. */
+  state?: EnvironmentState;
 }
 
-/** Хвост вывода операции: терминал и логи (§7.3). */
 export async function loadConsoleTail(operationId: string, project?: string): Promise<EcpConsoleTail | null> {
   return getDesktopClient().invoke<EcpConsoleTail | null>("ecp_console_tail", {
     operation_id: operationId,
     project: project ?? null,
   });
+}
+
+/** Состояние среды в каталоге: compose, сервисы, имена переменных (§7.3). */
+export async function inspectEnvironment(path: string): Promise<EnvironmentState> {
+  return getDesktopClient().invoke<EnvironmentState>("inspect_environment", { path });
+}
+
+/** Открыть каталог в терминале человека (§7.3, §10.4). */
+export async function openTerminal(path: string): Promise<void> {
+  await getDesktopClient().invoke<void>("open_terminal", { path });
+}
+
+/** Открыть каталог в IDE (§7.3, §10.4). */
+export async function openInIde(path: string): Promise<void> {
+  await getDesktopClient().invoke<void>("open_in_ide", { path });
 }
 
 /** Привязанные к сессии среды разработки с их состоянием. */
@@ -59,10 +78,14 @@ export async function loadSessionEnvironments(session: WorkSession): Promise<Env
           : await getDesktopClient()
               .invoke<{ operations: EcpOperationSummary[] } | null>("ecp_run_operations", { run_id: runId })
               .catch(() => null);
+      // Каталог среды берём из её рабочей области, если она известна.
+      const directory = (active[0] as { working_directory?: string } | undefined)?.working_directory;
+      const state = directory === undefined ? undefined : await inspectEnvironment(directory).catch(() => undefined);
       return {
         target,
         sessions,
         operations: report?.operations ?? [],
+        state,
       };
     }),
   );
@@ -74,8 +97,8 @@ export interface SessionEnvironmentsProps {
 }
 
 /**
- * Среды разработки сессии: показываются по явному запросу (§7.3, §9.2) —
- * в основном интерфейсе их постоянно нет.
+ * Среды разработки сессии: показываются по явному запросу (§7.3, §9.2) — в
+ * основном интерфейсе их постоянно нет.
  */
 export function SessionEnvironments({ session, project }: SessionEnvironmentsProps) {
   const [open, setOpen] = useState(false);
@@ -83,6 +106,9 @@ export function SessionEnvironments({ session, project }: SessionEnvironmentsPro
   const [views, setViews] = useState<EnvironmentView[]>([]);
   const [consoleOp, setConsoleOp] = useState<string | undefined>();
   const [tail, setTail] = useState<EcpConsoleTail | null>(null);
+  const [liveLog, setLiveLog] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const [loadFailed, setLoadFailed] = useState(false);
   const { t } = useLocale();
 
   const toggle = useCallback(async () => {
@@ -93,8 +119,14 @@ export function SessionEnvironments({ session, project }: SessionEnvironmentsPro
     setOpen(true);
     if (session === undefined) return;
     setLoading(true);
+    setLoadFailed(false);
     try {
       setViews(await loadSessionEnvironments(session));
+    } catch (err) {
+      // Сбой чтения сред — не «сред нет»: говорим об этом прямо.
+      setViews([]);
+      setLoadFailed(true);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -105,22 +137,72 @@ export function SessionEnvironments({ session, project }: SessionEnvironmentsPro
       if (consoleOp === operationId) {
         setConsoleOp(undefined);
         setTail(null);
+        setLiveLog(undefined);
         return;
       }
       setConsoleOp(operationId);
+      setLiveLog(undefined);
       setTail(await loadConsoleTail(operationId, project));
     },
     [consoleOp, project],
   );
+
+  // Подписка на поток консоли операции (§7.3 «логи»): живой вывод, пока
+  // человек смотрит. Отписка обязательна — иначе поток живёт без зрителя.
+  const followLog = useCallback(
+    async (operationId: string) => {
+      const subscriptionId = `session-${operationId}`;
+      try {
+        await getDesktopClient().invoke("ecp_console_stream_start", {
+          subscription_id: subscriptionId,
+          operation_id: operationId,
+          project: project ?? null,
+          from_seq: null,
+        });
+        setLiveLog(subscriptionId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [project],
+  );
+
+  const stopLog = useCallback(async (subscriptionId: string) => {
+    await getDesktopClient().invoke("ecp_console_stream_stop", { subscription_id: subscriptionId }).catch(() => undefined);
+    setLiveLog(undefined);
+  }, []);
+
+  // Отписка при уходе из раздела: поток не должен жить без зрителя.
+  useEffect(() => {
+    if (liveLog === undefined) return;
+    return () => {
+      void getDesktopClient()
+        .invoke("ecp_console_stream_stop", { subscription_id: liveLog })
+        .catch(() => undefined);
+    };
+  }, [liveLog]);
+
+  const openExternal = useCallback(async (path: string, kind: "terminal" | "ide") => {
+    try {
+      if (kind === "terminal") await openTerminal(path);
+      else await openInIde(path);
+      setError(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
 
   return (
     <section className="session-workspace__environments">
       <Button variant="ghost" size="sm" onClick={() => void toggle()} aria-expanded={open}>
         {open ? t("sessions.environments.hide") : t("sessions.environments.show")}
       </Button>
+      {error && <div className="error-banner">{error}</div>}
       {open && (
         loading ? (
           <Spinner label={t("sessions.environments.loading")} />
+        ) : loadFailed ? (
+          <p className="repo-warning">{t("sessions.environments.loadError")}</p>
         ) : views.length === 0 ? (
           <p className="muted">{t("sessions.environments.empty")}</p>
         ) : (
@@ -133,18 +215,72 @@ export function SessionEnvironments({ session, project }: SessionEnvironmentsPro
                   <span className="muted">{view.target.connection_state}</span>
                 </div>
                 {view.sessions.length > 0 && (
-                  <span className="muted">
-                    {t("sessions.environments.sessions", { count: view.sessions.length })}
-                  </span>
+                  <span className="muted">{t("sessions.environments.sessions", { count: view.sessions.length })}</span>
                 )}
-                {/* Операции среды: команды, которые в ней выполнялись. */}
+
+                {/* Состояние каталога среды: сервисы, адреса, переменные. */}
+                {view.state !== undefined && (
+                  <div className="session-workspace__env-state">
+                    <div className="session-workspace__checkout-head">
+                      <span className="session-workspace__item-path">{view.state.path}</span>
+                      <Button variant="ghost" size="sm" onClick={() => void openExternal(view.state!.path, "terminal")}>
+                        {t("sessions.environments.openTerminal")}
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => void openExternal(view.state!.path, "ide")}>
+                        {t("sessions.environments.openIde")}
+                      </Button>
+                    </div>
+                    {view.state.compose_file !== undefined && (
+                      <span className="muted">
+                        {t("sessions.environments.compose", { file: view.state.compose_file })}
+                      </span>
+                    )}
+                    {view.state.services.length > 0 && (
+                      <ul className="session-workspace__items">
+                        {view.state.services.map((service) => (
+                          <li key={service.name} className="session-workspace__item">
+                            <span>{service.name}</span>
+                            <Badge tone={service.state === "running" ? "success" : "neutral"}>{service.state}</Badge>
+                            {/* Адреса запущенных приложений (§7.3). */}
+                            {service.ports.length > 0 && (
+                              <span className="session-workspace__item-path">{service.ports.join(", ")}</span>
+                            )}
+                            {service.health !== "" && <span className="muted">{service.health}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {view.state.env_vars.length > 0 && (
+                      <span className="muted">
+                        {t("sessions.environments.envVars", { list: view.state.env_vars.join(", ") })}
+                      </span>
+                    )}
+                    {view.state.error !== undefined && view.state.error !== "" && (
+                      <span className="repo-warning">{view.state.error}</span>
+                    )}
+                  </div>
+                )}
+
+                {/* Операции среды: команды, которые в ней выполнялись, и их логи. */}
                 {view.operations.slice(-5).map((operation) => (
                   <div key={operation.operation_id} className="session-workspace__checkout-head">
-                    <span className="session-workspace__item-path">{operation.title ?? operation.name ?? operation.command ?? operation.operation_id}</span>
+                    <span className="session-workspace__item-path">
+                      {operation.title ?? operation.name ?? operation.command ?? operation.operation_id}
+                    </span>
                     <Badge tone={operation.status === "failed" ? "warning" : "neutral"}>{operation.status}</Badge>
                     <Button variant="ghost" size="sm" onClick={() => void showConsole(operation.operation_id)}>
                       {consoleOp === operation.operation_id ? t("sessions.environments.hideLog") : t("sessions.environments.showLog")}
                     </Button>
+                    {consoleOp === operation.operation_id && liveLog === undefined && (
+                      <Button variant="ghost" size="sm" onClick={() => void followLog(operation.operation_id)}>
+                        {t("sessions.environments.followLog")}
+                      </Button>
+                    )}
+                    {liveLog !== undefined && consoleOp === operation.operation_id && (
+                      <Button variant="ghost" size="sm" onClick={() => void stopLog(liveLog)}>
+                        {t("sessions.environments.stopLog")}
+                      </Button>
+                    )}
                   </div>
                 ))}
                 {consoleOp !== undefined && tail !== null && (

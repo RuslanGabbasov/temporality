@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { CheckoutGitState } from "../../api/types";
-import { checkoutAdvice, checkoutStateView, checkoutsNeedingAttention } from "./checkoutState";
+import { checkoutAdvice, checkoutStateView } from "./checkoutState";
 
 function state(patch: Partial<CheckoutGitState> = {}): CheckoutGitState {
   return {
@@ -71,10 +71,5 @@ describe("представление состояния копии", () => {
     expect(checkoutStateView(state()).needsAttention).toBe(false);
     expect(checkoutStateView(state({ behind: 1 })).needsAttention).toBe(true);
     expect(checkoutStateView(state({ conflicted: ["a.rs"], clean: false, changed_count: 1 })).needsAttention).toBe(true);
-  });
-
-  it("считает копии, которые требуют внимания", () => {
-    const states = [state(), state({ behind: 2 }), state({ error: "не git-репозиторий" })];
-    expect(checkoutsNeedingAttention(states)).toHaveLength(2);
   });
 });

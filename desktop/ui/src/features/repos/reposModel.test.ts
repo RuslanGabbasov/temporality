@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Project, ProjectRepository, RepositoryCheckout, SagaBrief, Task } from "../../api/types";
 import {
   checkoutHealth,
-  checkoutOf,
+  checkoutsOf,
   displayPath,
   folderMention,
   groupByProject,
@@ -76,10 +76,17 @@ describe("репозиторий и его копия", () => {
     expect(repositoryTitle(repository({ name: "", remote_url: "https://github.com/me/infra.git" }))).toBe("infra");
   });
 
-  it("копия находится по идентификатору общего репозитория", () => {
-    const copies = [checkout(), checkout({ repository_id: "repo-other", path: "/Users/dev/other" })];
-    expect(checkoutOf(repository(), copies)?.path).toBe("/Users/dev/Projects/backend");
-    expect(checkoutOf(repository({ id: "repo-missing" }), copies)).toBeUndefined();
+  it("у репозитория может быть несколько копий (worktree, §6.2)", () => {
+    const copies = [
+      checkout(),
+      checkout({ path: "/Users/dev/Projects/backend-wt", branch: "feature/x" }),
+      checkout({ repository_id: "repo-other", path: "/Users/dev/other" }),
+    ];
+    expect(checkoutsOf(repository(), copies).map((c) => c.path)).toEqual([
+      "/Users/dev/Projects/backend",
+      "/Users/dev/Projects/backend-wt",
+    ]);
+    expect(checkoutsOf(repository({ id: "repo-missing" }), copies)).toEqual([]);
   });
 
   it("адрес сравнивается без .git и завершающего слэша", () => {

@@ -210,22 +210,39 @@ export function SessionWorkspace({
   }, [sessionId, initialDialogId]);
 
   const reload = useCallback(async () => {
+    // Частичный сбой загрузки — не «данных нет»: каждый источник, который не
+    // прочитался, называется вслух, иначе сбой сервера выглядит как пустая
+    // работа (§4.4). Основная сессия при этом обязана загрузиться — её сбой
+    // обрабатывается отдельно и целиком.
+    const failures: MessageKey[] = [];
+    const failed = (key: MessageKey) => {
+      if (!failures.includes(key)) failures.push(key);
+    };
     try {
       const [loadedSession, loadedTasks, loadedAgents, loadedArtifacts, loadedWorkItems] = await Promise.all([
         getWorkSession(sessionId),
-        loadAgentTasks().catch(() => [] as AgentTask[]),
+        loadAgentTasks().catch(() => {
+          failed("sessions.workspace.partialDialogs");
+          return [] as AgentTask[];
+        }),
         loadAgents().catch(() => [] as Agent[]),
-        loadArtifacts().catch(() => [] as Artifact[]),
+        loadArtifacts().catch(() => {
+          failed("sessions.workspace.partialResults");
+          return [] as Artifact[];
+        }),
         getDesktopClient()
           .invoke<Task[]>("list_tasks")
-          .catch(() => [] as Task[]),
+          .catch(() => {
+            failed("sessions.workspace.partialWorkItems");
+            return [] as Task[];
+          }),
       ]);
       setCurrent(loadedSession);
       setAgentTasks(loadedTasks);
       setAgents(loadedAgents);
       setArtifacts(loadedArtifacts);
       setTasks(loadedWorkItems);
-      setError(undefined);
+      setError(failures.length > 0 ? failures.map((key) => t(key)).join(" ") : undefined);
       // Сводка «пока вас не было» (§4.1, §4.3) — из уже загруженных
       // формальных данных: статусы запусков, work items, запросы к человеку.
       // Ничего не выдумываем: модели здесь нет, только фактическое состояние.

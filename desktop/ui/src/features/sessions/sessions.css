@@ -332,3 +332,25 @@
   font-size: 0.84rem;
   color: var(--color-text-muted);
 }
+
+/* Восстановление сессии (§4.1) и рабочие копии (§4.2): блоки контекста работы. */
+.session-workspace__restore,
+.session-workspace__checkouts,
+.session-workspace__environments {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.session-workspace__restore h2,
+.session-workspace__checkouts h2 {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+/* Состояние локальной среды (§7.3): сервисы, адреса, переменные. */
+.session-workspace__env-state {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}

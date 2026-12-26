@@ -84,15 +84,6 @@ export function checkoutsOf(
   return checkouts.filter((checkout) => checkout.repository_id === repository.id);
 }
 
-/** Локальная копия конкретного репозитория на этой машине. Оставлена для
- *  мест, где важна одна (первая) копия; для worktree — `checkoutsOf`. */
-export function checkoutOf(
-  repository: ProjectRepository,
-  checkouts: RepositoryCheckout[],
-): RepositoryCheckout | undefined {
-  return checkoutsOf(repository, checkouts)[0];
-}
-
 /** Найти СВОЙ репозиторий по адресу папки: разработчик указывает локальный
  *  каталог, а запись о репозитории общая — совпадение по remote связывает их. */
 export function matchRepositoryByRemote(
