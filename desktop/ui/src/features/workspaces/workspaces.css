@@ -1,10 +1,5 @@
-/* Team OS (§5): workspace, Kanban, Timeline, Goals, Dependencies, Activity. Только токены design/. */
-
-.workspaces-screen {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
+/* Team OS (§5): workspace, Kanban, Timeline, Goals, Dependencies, Activity. Только токены design/.
+   Корень раздела наследует раскладку от .screen (design/layout.css). */
 
 .workspace-split {
   display: grid;
@@ -153,23 +148,21 @@
 .team-overview,
 .goals-view,
 .deps-view,
-.activity-feed,
-.team-waiting {
+/* Лента активности workspace. Класс называется workspace-activity-feed, а не
+   activity-feed: последним пользуется общая база клиентов
+   (ui-core/activity/activity.css), и одноимённые правила сталкивались по
+   каскаду — ровно как когда-то .activity-row в agents.css. */
+.workspace-activity-feed {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   max-width: 920px;
 }
 
-.activity-feed h3,
-.team-waiting h3 {
+.workspace-activity-feed h3 {
   margin: var(--space-2) 0 0;
   font-size: var(--text-md);
   color: var(--color-text-muted);
-}
-
-.team-waiting__item--critical {
-  border-color: var(--color-danger);
 }
 
 @media (max-width: 1100px) {

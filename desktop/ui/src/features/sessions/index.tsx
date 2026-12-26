@@ -25,6 +25,7 @@ import {
 } from "./api";
 import {
   loadPinnedSessionIds,
+  pendingRefsFromItems,
   searchSessions,
   sessionCardView,
   sessionNeedsHuman,
@@ -32,13 +33,18 @@ import {
   togglePinnedSession,
   validateSessionDraft,
 } from "./sessionsModel";
+import { useWaitingState } from "../hitl/store";
 import "./sessions.css";
 
 export interface SessionsScreenProps {
   projects: Project[];
   sagas?: SagaBrief[];
-  /** Запросы, ожидающие человека (центр активности, §3.2 этап 2). */
-  pendingRefs?: { dialogIds?: string[]; runIds?: string[] };
+  /**
+   * Явные ссылки ожидающих участие — для тестов и внешних источников. В
+   * приложении не передаются: экран берёт их из очереди центра активности
+   * (`useWaitingState`), которая и есть единственный источник этого состояния.
+   */
+  pendingRefs?: { dialogIds?: string[]; runIds?: string[]; sessionIds?: string[] };
   /** Открыть сессию в её рабочем пространстве (§3.3). */
   onOpenSession: (session: WorkSession) => void;
 }
@@ -46,6 +52,14 @@ export interface SessionsScreenProps {
 export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSession }: SessionsScreenProps) {
   const { t } = useLocale();
   const [sessions, setSessions] = useState<WorkSession[]>([]);
+  // Очередь центра активности — единственный источник «требуется участие»
+  // (§3.1, §3.2). Раньше экран ждал проп pendingRefs, который в приложении не
+  // передавал никто, и индикатор не показывался никогда.
+  const waiting = useWaitingState();
+  const livePendingRefs = useMemo(
+    () => pendingRefs ?? pendingRefsFromItems(waiting.items),
+    [pendingRefs, waiting.items],
+  );
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => loadPinnedSessionIds());
   const [query, setQuery] = useState("");
   const [showArchive, setShowArchive] = useState(false);
@@ -147,7 +161,7 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
     const view = sessionCardView(session, {
       projectName: projectName(session.project_id),
       sagaTitle: sagaTitle(session.saga_id),
-      needsHuman: sessionNeedsHuman(session, pendingRefs ?? {}),
+      needsHuman: sessionNeedsHuman(session, livePendingRefs),
     });
     const pinned = pinnedIds.includes(session.id);
     return (

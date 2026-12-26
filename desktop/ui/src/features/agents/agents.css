@@ -2,8 +2,8 @@
 
 /* Экран занимает всю доступную высоту окна: бар раздела + рабочая область (§3.1). */
 .agents-screen {
-  display: flex;
-  flex-direction: column;
+  /* display/flex-direction наследуются от .screen; здесь — рабочая область на
+     всю доступную высоту окна: бар раздела + панель (§3.1). */
   gap: var(--space-3);
   height: 100%;
   min-height: 0;

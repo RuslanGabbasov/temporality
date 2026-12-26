@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { AgentTask, HITLRequestWithContext, InboxItem, Notification, Project, Task } from "../api/types";
+import type { AgentTask, InboxItem, Notification, Project, Task } from "../api/types";
 import { getDesktopClient } from "../api/client";
 import { matchHotkey } from "../design";
 
@@ -28,9 +28,8 @@ import { SessionsScreen, SessionWorkspace } from "../features/sessions/barrel";
 import { onDialogJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
 import { onArtifactJump } from "../features/artifacts/navigation";
-import { WaitingForMeScreen } from "../features/hitl";
+import { usePendingDecisionsCount } from "../features/hitl/store";
 
-import { CockpitScreen } from "../features/cockpit";
 import { ControlRoomScreen } from "../features/controlRoom";
 import { onLiveView } from "../features/controlRoom/navigation";
 import { ExecutionEnvsScreen } from "../features/execution";
@@ -53,13 +52,15 @@ const emptyCounts: ShellCounts = {
 };
 
 function deriveCounts(
-  hitl: HITLRequestWithContext[] | undefined,
   agentTasks: AgentTask[] | undefined,
   inbox: InboxItem[] | undefined,
   notifications: Notification[] | undefined,
 ): ShellCounts {
   return {
-    pendingDecisions: (hitl ?? []).filter((r) => r.state === "pending" || r.state === "deferred").length,
+    // pendingDecisions приходит из стора центра активности — единственного
+    // источника очереди (§13 ТЗ). Здесь он не считается, чтобы сайдбар и
+    // экран не показывали два разных числа одного и того же.
+    pendingDecisions: 0,
     activeAgents: (agentTasks ?? []).filter((t) => t.status === "running" || t.status === "waiting").length,
     newInboxItems: (inbox ?? []).filter((i) => i.state === "new" || i.state === "triaging").length,
     unreadNotifications: (notifications ?? []).filter((n) => !n.read).length,
@@ -79,6 +80,10 @@ export function AppShell() {
   const home = useHomeDir();
   const [quickOpen, setQuickOpen] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
+  // Единый счётчик очереди «требует решения»: та же агрегация, что показывает
+  // центр активности. Раньше сайдбар считал по list_hitl_requests, а центр
+  // активности — по waitingStore, и числа расходились.
+  const pendingDecisions = usePendingDecisionsCount();
 
   const connection = useConnectionStatus();
   const connectionView: ConnectionView = connection.view;
@@ -123,8 +128,8 @@ export function AppShell() {
         if (cancelled) return;
         unlistenNavigate = await listen<string>("shell://navigate", (event) => {
           const target =
-            event.payload === "waiting-for-me"
-              ? "waiting"
+            event.payload === "waiting-for-me" || event.payload === "waiting"
+              ? "activity"
               : event.payload === "supervisor"
                 ? "myday"
                 : event.payload;
@@ -147,12 +152,11 @@ export function AppShell() {
   const countsState = useAsync(
     () =>
       Promise.all([
-        getDesktopClient().invoke<HITLRequestWithContext[]>("list_hitl_requests"),
         getDesktopClient().invoke<AgentTask[]>("list_agent_tasks"),
         getDesktopClient().invoke<InboxItem[]>("list_inbox"),
         getDesktopClient().invoke<Notification[]>("list_notifications"),
-      ]).then(([hitl, agentTasks, inbox, notifications]) =>
-        deriveCounts(hitl, agentTasks, inbox, notifications),
+      ]).then(([agentTasks, inbox, notifications]) =>
+        deriveCounts(agentTasks, inbox, notifications),
       ),
     [dataVersion],
   );
@@ -270,7 +274,7 @@ export function AppShell() {
           />
         );
       case "myday":
-        return <MyDayScreen onOpenWaiting={() => setRoute("waiting")} refreshKey={dataVersion} />;
+        return <MyDayScreen onOpenActivity={() => setRoute("activity")} refreshKey={dataVersion} />;
       case "calendar":
         return <CalendarScreen />;
       case "inbox":
@@ -283,10 +287,6 @@ export function AppShell() {
         return <ArtifactsScreen />;
       case "controlRoom":
         return <ControlRoomScreen />;
-      case "waiting":
-        return <WaitingForMeScreen />;
-      case "cockpit":
-        return <CockpitScreen />;
       case "execution":
         return <ExecutionEnvsScreen />;
       case "settings":
@@ -300,7 +300,7 @@ export function AppShell() {
         active={route}
         onNavigate={setRoute}
         projects={projects}
-        pendingDecisions={counts.pendingDecisions}
+        pendingDecisions={pendingDecisions}
         activeAgents={counts.activeAgents}
         newInboxItems={counts.newInboxItems}
         connection={connectionView}
@@ -315,7 +315,7 @@ export function AppShell() {
         onNavigate={setRoute}
         counters={{
           activeAgents: counts.activeAgents,
-          pendingDecisions: counts.pendingDecisions,
+          pendingDecisions,
           unreadNotifications: counts.unreadNotifications,
         }}
         projects={projects}

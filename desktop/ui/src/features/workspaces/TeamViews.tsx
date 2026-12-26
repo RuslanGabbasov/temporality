@@ -1,22 +1,22 @@
 /**
- * Командные представления (§5.3): Team Overview, Goals, Dependencies,
- * Activity Feed и Waiting for Me командного уровня.
+ * Командные представления (§5.3): Team Overview, Goals, Dependencies и
+ * Activity Feed. Командный «Waiting for Me» убран: он повторял личный центр
+ * активности и соседние вкладки, а его сигналы (цели под угрозой, застой
+ * задач, риск бюджета) уже показаны в обзоре, целях и канбане (§13 ТЗ).
  */
 
-import type { ActivityEntry, AgentTask, Artifact, Goal, GoalStatus, Task } from "../../api/types";
+import type { ActivityEntry, AgentTask, Goal, GoalStatus, Task } from "../../api/types";
 import {
   Badge,
   Button,
   Card,
   EmptyState,
-  cx,
   dayKey,
   formatDayLabel,
   formatDue,
   formatPercentValue,
 } from "../../design";
 import { GOAL_TRANSITIONS, GOAL_TONES, summarizeWorkspace } from "./selectors";
-import { buildTeamWaiting, groupTeamWaiting, type TeamWaitingItem } from "./teamWaiting";
 import type { WorkspaceBundle } from "./types";
 import { DEPENDENCY_KIND_TITLES } from "./types";
 import { useLocale } from "../../i18n";
@@ -230,7 +230,7 @@ export function ActivityFeed({ activity, bundles, hasMore, loadingMore, onLoadMo
     days.set(key, [...(days.get(key) ?? []), entry]);
   }
   return (
-    <div className="activity-feed">
+    <div className="workspace-activity-feed">
       {[...days.entries()].map(([key, entries]) => (
         <section key={key}>
           <h3>{formatDayLabel(new Date(entries[0].occurred_at))}</h3>
@@ -255,65 +255,6 @@ export function ActivityFeed({ activity, bundles, hasMore, loadingMore, onLoadMo
           {loadingMore ? t("workspaces.loading") : t("workspaces.loadMore")}
         </Button>
       )}
-    </div>
-  );
-}
-
-const URGENCY_TONES: Record<TeamWaitingItem["urgency"], "danger" | "warning" | "info" | "neutral"> = {
-  critical: "danger",
-  overdue: "warning",
-  due_soon: "info",
-  normal: "neutral",
-};
-
-export interface TeamWaitingViewProps {
-  bundles: WorkspaceBundle[];
-  tasks: Task[];
-  goals: Goal[];
-  agentTasks: AgentTask[];
-  artifacts: Artifact[];
-}
-
-export function TeamWaitingView({ bundles, tasks, goals, agentTasks, artifacts }: TeamWaitingViewProps) {
-  const { t } = useLocale();
-  const items = buildTeamWaiting(
-    { bundles, goals, tasks, agentTasks, artifacts },
-    new Date(),
-  );
-  const groups = groupTeamWaiting(items);
-  if (items.length === 0) {
-    return (
-      <EmptyState
-        title={t("workspaces.waitingEmpty")}
-        description={t("workspaces.waitingEmptyDesc")}
-      />
-    );
-  }
-  return (
-    <div className="team-waiting">
-      {groups.map((group) => (
-        <section key={group.urgency}>
-          <h3>
-            {group.title} <span className="muted">({group.items.length})</span>
-          </h3>
-          {group.items.map((item) => (
-            <Card
-              key={item.id}
-              className={cx("team-waiting__item", item.urgency === "critical" && "team-waiting__item--critical")}
-              title={item.title}
-              subtitle={
-                <span className="chip-row">
-                  <Badge tone={URGENCY_TONES[item.urgency]}>{group.title}</Badge>
-                  <Badge tone="neutral">{item.workspace_name}</Badge>
-                  {item.due_at && <Badge tone="neutral">срок: {formatDue(item.due_at)}</Badge>}
-                </span>
-              }
-            >
-              {item.detail && <p className="muted">{item.detail}</p>}
-            </Card>
-          ))}
-        </section>
-      ))}
     </div>
   );
 }

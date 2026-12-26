@@ -18,12 +18,10 @@ export type RouteId =
   | "workspaces"
   | "agents"
   | "artifacts"
-  | "waiting"
   | "inbox"
   | "myday"
   | "calendar"
   | "controlRoom"
-  | "cockpit"
   | "execution"
   | "settings";
 
@@ -49,9 +47,9 @@ export const ROUTES: RouteDef[] = [
   // агентов, а не подраздел Agent Workspace.
   { id: "artifacts", titleKey: "nav.artifacts", kind: "main", shortcut: "⌘4" },
   { id: "inbox", titleKey: "nav.inbox", kind: "main", shortcut: "⌘5" },
-  // Очередь «Ждут меня» (§6.5): та же агрегация, что лежит в основе центра
-  // активности, — оставлена доступной, пока центр её полностью не заменил.
-  { id: "waiting", titleKey: "nav.waiting", kind: "secondary" },
+  // «Ждут меня» как отдельный раздел убран: это была та же агрегация, что и в
+  // центре активности, только с другой группировкой (§13 ТЗ — не дублировать
+  // одно состояние в разных местах). Единственный экран очереди — activity.
   // Вторичные поверхности: каталоги и личный тайм-трекер. Репозитории с §11.2
   // переработки — часть контекста работы, а не основная единица навигации.
   { id: "repos", titleKey: "nav.repos", kind: "secondary" },
@@ -62,7 +60,12 @@ export const ROUTES: RouteDef[] = [
   // Control Room (§8 Execution Control Plane): оперативный обзор исполнений
   // и вмешательство (Live View — внутри раздела, §10).
   { id: "controlRoom", titleKey: "nav.controlRoom", kind: "secondary" },
-  { id: "cockpit", titleKey: "nav.cockpit", kind: "secondary" },
+  // «Дашборд» (Personal Cockpit, §12 старого ТЗ) убран: это была панель
+  // мониторинга из всех остальных экранов сразу — 26 виджетов, среди которых
+  // «Ожидают тебя» и «Ожидают согласования» показывали один и тот же список
+  // запросов. ТЗ переработки §9.1 прямо запрещает строить интерфейс из панелей
+  // мониторинга, а §13 — дублировать одно состояние в разных местах.
+  // Вторичные поверхности: каталоги и личный тайм-трекер. Репозитории с §11.2
   // Среды исполнения (§13.2): реестр сред и управление доступностью (§3.5).
   { id: "execution", titleKey: "nav.executionEnvs", kind: "secondary" },
   { id: "settings", titleKey: "nav.settings", kind: "secondary" },

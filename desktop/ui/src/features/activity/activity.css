@@ -1,37 +1,36 @@
 /* Центр активности (§3.2): обязательства человека по всем сессиям.
    Имена классов заняты лентой активности в agents.css, поэтому здесь свой
-   префикс — глобальная коллизия каскада ломала вёрстку. */
+   префикс — глобальная коллизия каскада ломала вёрстку.
+   Внешние отступы задаёт .app-content, а не экран: раньше здесь был ещё один
+   padding, и поля удваивались относительно других разделов. */
 
 .activity-screen {
-  display: flex;
-  flex-direction: column;
-  gap: 0.8rem;
-  padding: 1.25rem 1.5rem;
-  overflow: auto;
+  /* display/gap наследуются от .screen; здесь только ограничение ширины. */
+  max-width: 920px;
 }
 
 .activity-screen h1 {
   margin: 0;
-  font-size: 1.15rem;
+  font-size: var(--text-xl);
 }
 
 .activity-summary {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
 .activity-groups {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: var(--space-4);
 }
 
 .activity-group {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .activity-group--recent {
@@ -41,30 +40,30 @@
 .activity-group__head {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: var(--space-2);
 }
 
 .activity-card {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: var(--space-2);
 }
 
 .activity-card__meta {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .activity-card__detail {
   margin: 0;
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
 }
 
 .activity-card__actions {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }

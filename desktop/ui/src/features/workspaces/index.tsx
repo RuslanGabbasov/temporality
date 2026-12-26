@@ -7,11 +7,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { ActivityEntry, AgentTask, Artifact, Goal, GoalStatus, Task } from "../../api/types";
+import type { ActivityEntry, AgentTask, Goal, GoalStatus, Task } from "../../api/types";
 import { getDesktopClient } from "../../api/client";
 import { EmptyState, Spinner, Tabs, TabPanel } from "../../design";
 import { useLocale } from "../../i18n";
-import { loadArtifacts } from "../agents/api";
 import {
   archiveBudget,
   archiveGoal,
@@ -39,7 +38,6 @@ import {
   DependenciesView,
   GoalsView,
   TeamOverview,
-  TeamWaitingView,
 } from "./TeamViews";
 import { MyWorkspaces } from "./WorkspaceOverview";
 import type { DiscussionMessage, WorkspaceBundle } from "./types";
@@ -52,8 +50,7 @@ type WorkspacesView =
   | "timeline"
   | "goals"
   | "deps"
-  | "activity"
-  | "waiting";
+  | "activity";
 
 const ACTIVITY_PAGE_SIZE = 20;
 void ACTIVITY_PAGE_SIZE;
@@ -69,9 +66,8 @@ export function WorkspacesScreen() {
   const [activityCursor, setActivityCursor] = useState<string | undefined>();
   const [activityHasMore, setActivityHasMore] = useState(false);
   const [activityLoading, setActivityLoading] = useState(false);
-  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [selectedId, setSelectedId] = useState<string | undefined>();
-  // Задача, на которую указывает переход «к задаче» (Waiting for Me, §6.5):
+  // Задача, на которую указывает переход «к задаче» (центр активности, §6.5):
   // подсветка карточки на канбане.
   const [focusTaskId, setFocusTaskId] = useState<string | undefined>();
   const [me, setMe] = useState("");
@@ -82,14 +78,13 @@ export function WorkspacesScreen() {
 
   /** Полная перезагрузка Team OS (после мутаций и по WS-событиям). */
   const reload = useCallback(() => {
-    Promise.all([loadTeamData(), loadArtifacts()])
-      .then(([data, loadedArtifacts]) => {
+    loadTeamData()
+      .then((data) => {
         setBundles(data.bundles);
         setGoals(data.goals);
         setTasks(data.tasks);
         setAgentTasks(data.agentTasks);
         setMe(data.currentUser);
-        setArtifacts(loadedArtifacts);
         setSelectedId((prev) => prev ?? data.bundles[0]?.workspace.id);
         setLoading(false);
       })
@@ -304,7 +299,6 @@ export function WorkspacesScreen() {
           { id: "goals", label: t("workspaces.tabGoals", { count: goals.length }) },
           { id: "deps", label: t("workspaces.tabDeps") },
           { id: "activity", label: t("workspaces.tabActivity") },
-          { id: "waiting", label: "Waiting for Me" },
         ]}
         active={view}
         onChange={(id) => setView(id as WorkspacesView)}
@@ -355,15 +349,6 @@ export function WorkspacesScreen() {
               hasMore={activityHasMore}
               loadingMore={activityLoading}
               onLoadMore={loadMoreActivity}
-            />
-          </TabPanel>
-          <TabPanel id="waiting" active={view}>
-            <TeamWaitingView
-              bundles={bundles}
-              tasks={tasks}
-              goals={goals}
-              agentTasks={agentTasks}
-              artifacts={artifacts}
             />
           </TabPanel>
         </>

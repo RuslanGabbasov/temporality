@@ -3,10 +3,8 @@
    назначается детерминированно (features/calendar/sources.ts). */
 
 .cal-screen {
-  /* Палитра источников — из design/tokens.css (--cal-1..8, брендовая гамма). */
-
-  display: flex;
-  flex-direction: column;
+  /* Палитра источников — из design/tokens.css (--cal-1..8, брендовая гамма).
+     display/flex-direction наследуются от .screen. */
   height: 100%;
   min-height: 520px;
   gap: var(--space-3);

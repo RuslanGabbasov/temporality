@@ -160,8 +160,26 @@
 
 .app-content {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: var(--space-5) var(--space-6);
+  /* flex-контейнер по вертикали: экраны с height: 100% (агенты, календарь)
+     раньше не растягивались — их процентная высота считалась от не-flex блока. */
+  display: flex;
+  flex-direction: column;
+}
+
+/* Общий корень каждого раздела. Раньше правила не было вовсе, и каждый
+   экран задавал себе display/gap/отступы сам — отсюда рваная вёрстка: одни
+   экраны добавляли свой padding поверх .app-content (двойные поля), другие
+   обходились без flex-раскладки. Здесь один паттерн для всех разделов. */
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
 }
 
 .screen h1 {

@@ -1,9 +1,7 @@
 /* «Среды исполнения» (§13.2): реестр, карточка среды, мандаты. Только токены design/. */
 
 .execenv-screen {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  /* display/gap наследуются от .screen; здесь только ограничение ширины. */
   max-width: 960px;
 }
 

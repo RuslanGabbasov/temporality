@@ -2,9 +2,7 @@
    вмешательства. Только токены design/. */
 
 .ecp-live {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  /* display/gap наследуются от .screen; здесь только ограничение ширины. */
   max-width: 1100px;
 }
 

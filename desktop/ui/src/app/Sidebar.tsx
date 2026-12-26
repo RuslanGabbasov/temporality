@@ -55,7 +55,7 @@ export function Sidebar({
   const secondary = ROUTES.filter((r) => r.kind === "secondary");
 
   const badge = (id: RouteId): string | null => {
-    if (id === "waiting" && pendingDecisions > 0) return String(pendingDecisions);
+    if (id === "activity" && pendingDecisions > 0) return String(pendingDecisions);
     if (id === "inbox" && newInboxItems > 0) return String(newInboxItems);
     if (id === "agents" && activeAgents !== undefined && activeAgents > 0) return String(activeAgents);
     return null;

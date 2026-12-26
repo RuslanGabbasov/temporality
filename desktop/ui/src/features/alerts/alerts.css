@@ -1,12 +1,6 @@
 /* Alerts (docs/execution-control-plane.md §12): карточки, бейджи достоверности
    §12.4, раскрываемые подтверждающие события и меню реакций §12.6.
-   Только токены design/. */
-
-.ecp-alerts-screen {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
+   Только токены design/. Корень раздела наследует раскладку от .screen. */
 
 .ecp-alert {
   border-left: 3px solid var(--color-border);

@@ -104,18 +104,48 @@ export function taskIdsOf(session: WorkSession): string[] {
 }
 
 /**
- * Что требует участия человека (§3.1, §3.2 этап 2 — центр активности). Пока
- * этап 1: признак приходит снаружи (очередь запросов к человеку), и сессия
- * помечается, если такой запрос связан с её диалогами или запусками.
+ * Что требует участия человека (§3.1, §3.2 этап 2 — центр активности).
+ *
+ * Признак приходит из очереди центра активности, и сессия помечается, если
+ * ожидающий запрос относится к ней: напрямую через `session_id` запроса
+ * (§5.2) либо через её диалог или запуск. Раньше учитывались только диалоги и
+ * запуски, а в приложении `pendingRefs` вообще не передавался — индикатор
+ * «Требуется участие» не мог появиться никогда.
  */
 export function sessionNeedsHuman(
   session: WorkSession,
-  pendingRefs: { dialogIds?: string[]; runIds?: string[] } = {},
+  pendingRefs: { dialogIds?: string[]; runIds?: string[]; sessionIds?: string[] } = {},
 ): boolean {
+  if ((pendingRefs.sessionIds ?? []).includes(session.id)) return true;
   const dialogs = new Set(dialogIdsOf(session));
   const runs = new Set(linksOfKind(session, "run").map((link) => link.ref_id));
   if ((pendingRefs.dialogIds ?? []).some((id) => dialogs.has(id))) return true;
   return (pendingRefs.runIds ?? []).some((id) => runs.has(id));
+}
+
+/**
+ * Ссылки ожидающих участие человека запросов (§3.1): из очереди центра
+ * активности — по ней помечаются карточки сессий. Один источник на всё
+ * приложение, а не отдельный опрос в каждом экране.
+ */
+export function pendingRefsFromItems(
+  items: readonly {
+    resolved: boolean;
+    request?: { session_id?: string; run_id?: string; task_id?: string };
+  }[],
+): { sessionIds: string[]; dialogIds: string[]; runIds: string[] } {
+  const sessionIds = new Set<string>();
+  const dialogIds = new Set<string>();
+  const runIds = new Set<string>();
+  for (const item of items) {
+    if (item.resolved) continue;
+    const request = item.request;
+    if (request === undefined) continue;
+    if (request.session_id !== undefined && request.session_id !== "") sessionIds.add(request.session_id);
+    if (request.task_id !== undefined && request.task_id !== "") dialogIds.add(request.task_id);
+    if (request.run_id !== undefined && request.run_id !== "") runIds.add(request.run_id);
+  }
+  return { sessionIds: [...sessionIds], dialogIds: [...dialogIds], runIds: [...runIds] };
 }
 
 /** Поиск и быстрый переход (§3.1): по названию и предмету работы. */

@@ -288,7 +288,7 @@ export function QuickPanel({
             type="button"
             className="counter"
             onClick={() => {
-              onNavigate("waiting");
+              onNavigate("activity");
               onClose();
             }}
           >

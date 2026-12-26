@@ -58,8 +58,8 @@ import { CONFLICT_KIND_LABELS, detectConflicts, planOverlapRestack } from "../ca
 import "./myday.css";
 
 export interface MyDayScreenProps {
-  /** Открыть Waiting for Me (счётчик согласований). */
-  onOpenWaiting?: () => void;
+  /** Открыть центр активности (очередь решений и проверок). */
+  onOpenActivity?: () => void;
   /** Инкремент — форсирует перезагрузку данных (например, после быстрого ввода). */
   refreshKey?: number;
 }
@@ -67,7 +67,7 @@ export interface MyDayScreenProps {
 const TASK_ROW_HEIGHT = 64;
 const TASK_LIST_HEIGHT = 420;
 
-export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
+export function MyDayScreen({ onOpenActivity, refreshKey }: MyDayScreenProps) {
   const { locale, t } = useLocale();
   const [dayState, dayDispatch] = useReducer(dayReducer, initialDayState);
   const [suggestionsState, suggestionsDispatch] = useReducer(
@@ -369,10 +369,6 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
     },
     [dataState.data, moveBlocks],
   );
-  const pendingDecisions = (dataState.data?.hitl ?? []).filter(
-    (r) => r.state === "pending" || r.state === "deferred",
-  ).length;
-
   const renderTask = (task: Task) => (
     <TaskRow
       task={task}
@@ -541,23 +537,21 @@ export function MyDayScreen({ onOpenWaiting, refreshKey }: MyDayScreenProps) {
             )}
           </section>
 
-          <section aria-label={t("myday.waitingApprovals")}>
-            <Card
-              title={t("myday.waitingApprovals")}
-              subtitle={
-                pendingDecisions > 0
-                  ? tPlural("myday.decisionsNeedInput", pendingDecisions)
-                  : t("myday.nothingWaiting")
-              }
-              actions={
-                <Button size="sm" onClick={onOpenWaiting} disabled={onOpenWaiting === undefined}>
-                  {t("myday.review")}
-                </Button>
-              }
-            >
-              {pendingDecisions > 0 && <Badge tone="warning">{t("myday.pendingBadge", { count: pendingDecisions })}</Badge>}
-            </Card>
-          </section>
+          {/* Согласования и проверки живут в центре активности — «Мой день» не
+              повторяет их вторым счётчиком (§13 ТЗ). Ниже — только переход. */}
+          {onOpenActivity !== undefined && (
+            <section aria-label={t("myday.waitingApprovals")}>
+              <Card
+                title={t("myday.waitingApprovals")}
+                subtitle={t("myday.activityHint")}
+                actions={
+                  <Button size="sm" onClick={onOpenActivity}>
+                    {t("myday.review")}
+                  </Button>
+                }
+              />
+            </section>
+          )}
 
           <section aria-label={t("myday.supervisorRecs")}>
             <h2>{t("myday.supervisorRecs")}</h2>

@@ -17,12 +17,10 @@ const RU_TITLES: Record<string, string> = {
   workspaces: "Эпики и тикеты",
   agents: "Агенты",
   artifacts: "Артефакты",
-  waiting: "Ждут меня",
   inbox: "Входящие",
   controlRoom: "Контроль исполнения",
   myday: "Мой день",
   calendar: "Календарь",
-  cockpit: "Дашборд",
   execution: "Среды исполнения",
   settings: "Настройки",
 };
@@ -34,12 +32,10 @@ const EN_TITLES: Record<string, string> = {
   workspaces: "Epics & Tickets",
   agents: "Agents",
   artifacts: "Artifacts",
-  waiting: "Waiting for Me",
   inbox: "Inbox",
   controlRoom: "Control Room",
   myday: "My Day",
   calendar: "Calendar",
-  cockpit: "Dashboard",
   execution: "Execution Envs",
   settings: "Settings",
 };
@@ -95,5 +91,19 @@ describe("ROUTES titles", () => {
     const main = ROUTES.filter((route) => route.kind === "main").map((route) => route.id);
     expect(main).toContain("activity");
     expect(main.indexOf("activity")).toBeLessThan(main.indexOf("agents"));
+  });
+
+  // §13 ТЗ: нет дублирующих индикаторов одного состояния. «Ждут меня» был
+  // вторым экраном той же очереди, что и центр активности, «Дашборд» —
+  // панелью мониторинга из всех экранов сразу; оба убраны.
+  it("очередь «Ждут меня» не дублирует центр активности", () => {
+    const ids = ROUTES.map((route) => route.id);
+    expect(ids).not.toContain("waiting");
+    expect(ids).toContain("activity");
+  });
+
+  it("«Дашборд» убран: панель мониторинга из всех экранов запрещена §9.1", () => {
+    const ids = ROUTES.map((route) => route.id);
+    expect(ids).not.toContain("cockpit");
   });
 });

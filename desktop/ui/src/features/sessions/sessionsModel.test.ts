@@ -8,6 +8,7 @@ import {
   linksOfKind,
   loadPersonalState,
   loadPinnedSessionIds,
+  pendingRefsFromItems,
   savePersonalState,
   searchSessions,
   sessionCardView,
@@ -120,6 +121,40 @@ describe("содержимое сессии (§2.1)", () => {
     expect(sessionNeedsHuman(rich, { runIds: ["run-7"] })).toBe(true);
     expect(sessionNeedsHuman(rich, { dialogIds: ["at-999"] })).toBe(false);
     expect(sessionNeedsHuman(rich)).toBe(false);
+  });
+
+  it("участие требуется и по прямому session_id запроса (§5.2)", () => {
+    // Раньше учитывались только диалоги и запуски, поэтому запрос, который
+    // ядро уже привязало к сессии, карточку не помечал.
+    expect(sessionNeedsHuman(session(), { sessionIds: ["wsess-1"] })).toBe(true);
+    expect(sessionNeedsHuman(session(), { sessionIds: ["wsess-2"] })).toBe(false);
+  });
+});
+
+describe("ссылки из очереди центра активности (§3.1, §3.2)", () => {
+  it("собирает сессии, диалоги и запуски из нерешённых запросов", () => {
+    const refs = pendingRefsFromItems([
+      {
+        resolved: false,
+        request: { session_id: "wsess-1", run_id: "run-7", task_id: "at-1" },
+      },
+      { resolved: false, request: { session_id: "wsess-2" } },
+    ]);
+    expect(refs.sessionIds).toEqual(["wsess-1", "wsess-2"]);
+    expect(refs.runIds).toEqual(["run-7"]);
+    expect(refs.dialogIds).toEqual(["at-1"]);
+  });
+
+  it("решённые запросы и запросы без сессии не помечают карточки", () => {
+    const refs = pendingRefsFromItems([
+      { resolved: true, request: { session_id: "wsess-done" } },
+      { resolved: false, request: {} },
+      { resolved: false },
+    ]);
+    expect(refs.sessionIds).toEqual([]);
+    expect(refs.dialogIds).toEqual([]);
+    expect(refs.runIds).toEqual([]);
+    expect(sessionNeedsHuman(session(), refs)).toBe(false);
   });
 });
 

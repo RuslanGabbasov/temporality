@@ -125,7 +125,7 @@ export function WatchesScreen() {
   };
 
   return (
-    <div className="ecp-watches-screen">
+    <div className="screen ecp-watches-screen">
       <div className="screen-subtitle">{t("ecp.watch.subtitle")}</div>
 
       <div className="ecp-toolbar">

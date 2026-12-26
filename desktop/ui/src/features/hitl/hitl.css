@@ -1,41 +1,6 @@
-/* Waiting for Me / HITL (§6.5, §8): карточки запросов и решения. Только токены design/. */
-
-.waiting-screen {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-width: 920px;
-}
-
-.waiting-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: var(--space-3);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.waiting-filters {
-  display: flex;
-  gap: var(--space-4);
-  margin-left: auto;
-}
-
-.waiting-group h2 {
-  font-size: var(--text-lg);
-  margin: var(--space-3) 0 var(--space-2);
-}
-
-.waiting-item {
-  margin-bottom: var(--space-3);
-}
-
-.waiting-item--resolved {
-  opacity: 0.65;
-}
+/* Карточка запроса к человеку и решения HITL (§6.5, §8). Используется центром
+   активности — единственным экраном очереди; правила старого экрана «Ждут
+   меня» убраны вместе с ним. Только токены design/. */
 
 .hitl-card--critical {
   border-color: var(--color-danger);

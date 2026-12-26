@@ -190,61 +190,10 @@ export function buildWaitingItems(
   return items;
 }
 
-export type WaitingGroupKey = "critical" | "overdue" | "due_soon" | "deferred" | "rest";
-
-export const WAITING_GROUP_TITLES: Record<WaitingGroupKey, MessageKey> = {
-  critical: "hitl.waitingGroup.critical",
-  overdue: "hitl.waitingGroup.overdue",
-  due_soon: "hitl.waitingGroup.due_soon",
-  deferred: "hitl.waitingGroup.deferred",
-  rest: "hitl.waitingGroup.rest",
-};
-
-const WAITING_GROUP_ORDER: WaitingGroupKey[] = [
-  "critical",
-  "overdue",
-  "due_soon",
-  "deferred",
-  "rest",
-];
-
-export interface WaitingGroup {
-  key: WaitingGroupKey;
-  title: string;
-  items: WaitingItem[];
-}
-
-export function waitingUrgency(item: WaitingItem, now: Date): WaitingGroupKey {
-  if (item.resolved) return "rest";
-  if (item.deferred_until) return "deferred";
-  if (item.critical) return "critical";
-  if (item.deadline) {
-    const diff = new Date(item.deadline).getTime() - now.getTime();
-    if (diff <= 0) return "overdue";
-    if (diff <= 24 * 60 * 60 * 1000) return "due_soon";
-  }
-  return "rest";
-}
-
-/** Группировка по критичности и срокам. */
-export function groupWaiting(items: WaitingItem[], now: Date): WaitingGroup[] {
-  const groups = new Map<WaitingGroupKey, WaitingItem[]>();
-  for (const item of items) {
-    const key = waitingUrgency(item, now);
-    const bucket = groups.get(key);
-    if (bucket) bucket.push(item);
-    else groups.set(key, [item]);
-  }
-  return WAITING_GROUP_ORDER.filter((key) => (groups.get(key)?.length ?? 0) > 0).map((key) => ({
-    key,
-    title: t(WAITING_GROUP_TITLES[key]),
-    items: groups.get(key)!,
-  }));
-}
-
 /**
- * Счётчик для sidebar: элементы, требующие участия прямо сейчас.
- * Отложенные (§8.5) и решённые в счёт не входят.
+ * Счётчик для sidebar и Quick Panel: элементы, требующие участия прямо сейчас.
+ * Отложенные (§8.5) и решённые в счёт не входят. Единственный источник
+ * числа «требует решения» в приложении.
  */
 export function countNeedsAction(items: WaitingItem[]): number {
   return items.filter((item) => !item.resolved && !item.deferred_until).length;
@@ -261,9 +210,8 @@ export function countNeedsAction(items: WaitingItem[]): number {
  * * **Готово к проверке** — результаты и завершённые работы;
  * * **Последняя активность** — второстепенные события, по запросу.
  *
- * Прежняя группировка (`groupWaiting`) остаётся: она показывает сроки и
- * критичность внутри очереди. Центр активности — про обязательства человека,
- * а не про поток технических событий.
+ * Группировка по критичности и срокам (`groupWaiting`) убрана вместе с
+ * экраном «Ждут меня»: это была вторая группировка той же очереди.
  */
 export type ActivityGroupKey = "decision" | "attention" | "review" | "recent";
 

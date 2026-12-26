@@ -98,7 +98,7 @@ export function AlertsScreen() {
   };
 
   return (
-    <div className="ecp-alerts-screen">
+    <div className="screen ecp-alerts-screen">
       <div className="screen-subtitle">{t("ecp.alerts.subtitle")}</div>
 
       <div className="ecp-toolbar">

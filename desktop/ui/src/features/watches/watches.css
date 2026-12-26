@@ -1,11 +1,6 @@
 /* Watch и уведомления (docs/execution-control-plane.md §13): строки подписок и
-   компактная форма §13.2. Только токены design/. */
-
-.ecp-watches-screen {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
+   компактная форма §13.2. Только токены design/. Корень раздела наследует
+   раскладку от .screen. */
 
 .ecp-watch__title {
   display: flex;

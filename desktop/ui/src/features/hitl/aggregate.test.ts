@@ -4,9 +4,7 @@ import type { Artifact, Notification, Task } from "../../api/types";
 import {
   buildWaitingItems,
   countNeedsAction,
-  groupWaiting,
   needsAttention,
-  waitingUrgency,
 } from "./aggregate";
 import type { HitlItem } from "./logic";
 
@@ -168,10 +166,9 @@ describe("buildWaitingItems", () => {
     );
     expect(items).toHaveLength(2);
     expect(countNeedsAction(items)).toBe(1);
-    expect(waitingUrgency(items[1], NOW)).toBe("deferred");
   });
 
-  it("marks overdue obligations and groups them first among non-critical", () => {
+  it("marks overdue obligations as critical and counts them", () => {
     const items = buildWaitingItems(
       {
         hitl: [],
@@ -182,8 +179,6 @@ describe("buildWaitingItems", () => {
       NOW,
     );
     expect(items[0].critical).toBe(true);
-    const groups = groupWaiting(items, NOW);
-    expect(groups[0].key).toBe("critical");
     expect(countNeedsAction(items)).toBe(1);
   });
 
@@ -249,26 +244,5 @@ describe("buildWaitingItems", () => {
     );
     expect(items).toHaveLength(1);
     expect(items[0].kind).toBe("artifact_review");
-  });
-});
-
-describe("groupWaiting", () => {
-  it("orders by criticality then deadlines", () => {
-    const items = buildWaitingItems(
-      {
-        hitl: [
-          hitl("a", { request: { ...hitl("a").request, deadline: "2026-12-07T00:00:00Z" } }),
-          hitl("b", { request: { ...hitl("b").request, critical: true } }),
-          hitl("c", { request: { ...hitl("c").request, deadline: "2026-12-01T00:00:00Z" } }),
-        ],
-        artifacts: [],
-        tasks: [],
-        notifications: [],
-      },
-      NOW,
-    );
-    const groups = groupWaiting(items, NOW);
-    expect(groups.map((g) => g.key)).toEqual(["critical", "overdue", "due_soon"]);
-    expect(groups.map((g) => g.items[0].id)).toEqual(["hitl:b", "hitl:c", "hitl:a"]);
   });
 });

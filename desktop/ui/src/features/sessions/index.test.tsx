@@ -101,6 +101,14 @@ describe("SessionsScreen (§3.1)", () => {
     expect(text()).toContain("Требуется участие");
   });
 
+  // §3.1, §3.2: в приложении pendingRefs не передаёт никто — индикатор берётся
+  // из очереди центра активности. Раньше он не мог появиться никогда.
+  it("берёт «требуется участие» из очереди, а не из пропа", async () => {
+    await render();
+    // В моке запрос approval-4 привязан к сессии wsess-sync.
+    expect(text()).toContain("Требуется участие");
+  });
+
   it("открытие сессии передаёт выбранный контекст", async () => {
     await render();
     const card = [...container.querySelectorAll(".session-card")].find((el) =>

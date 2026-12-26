@@ -494,18 +494,23 @@ export class MockDesktopClient implements DesktopClient {
       },
       {
         request: {
-          id: "approval-3",
-          requester: "agent-3",
-          reason: "Decline conflicting meeting",
-          effect_summary: "Declines the 'Design review' invite",
-          affected_resources: ["calendar/work"],
-          risks: [],
-          reviewer_summaries: ["risk: low"],
-          risk: "R1",
-          created_at: today(8, 0),
+          id: "approval-4",
+          requester: "agent-1",
+          reason: "Какую ветку использовать для реализации синхронизации?",
+          effect_summary: "Агент создаст ветку и запустит сборку в сессии",
+          affected_resources: ["repo/backend"],
+          risks: ["сборка займёт рабочую копию"],
+          reviewer_summaries: ["intent: aligned with session", "risk: low"],
+          risk: "R2",
+          created_at: today(11, 0),
           critical: false,
+          // Запрос привязан к рабочей сессии (§5.2): карточка сессии помечается
+          // «Требуется участие» по этому полю, без отдельного опроса в UI.
+          session_id: "wsess-sync",
+          session_title: "Переработка архитектуры синхронизации",
+          task_id: "at-1",
         },
-        state: "decided",
+        state: "pending",
       },
     ];
 
@@ -517,7 +522,9 @@ export class MockDesktopClient implements DesktopClient {
         title: "Decision required: staging deploy",
         body: "approval-1 is waiting for your response.",
         created_at: today(9, 1),
-        action_route: "waiting",
+        // Единственный экран очереди — центр активности; маршрута «waiting»
+        // больше нет.
+        action_route: "activity",
         read: false,
         origin: "agent-1",
       },

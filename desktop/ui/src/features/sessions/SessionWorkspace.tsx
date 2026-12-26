@@ -56,7 +56,6 @@ import {
   loadPersonalState,
   savePersonalState,
   sessionCardView,
-  sessionNeedsHuman,
   taskIdsOf,
 } from "./sessionsModel";
 import { getDesktopClient } from "../../api/client";
@@ -569,7 +568,6 @@ export function SessionWorkspace({
       : sessionCardView(current, {
           projectName,
           sagaTitle,
-          needsHuman: sessionNeedsHuman(current),
         });
 
   // Связанные work items и результаты (§3.3): доступны, но не занимают
@@ -714,7 +712,9 @@ export function SessionWorkspace({
           {view.context !== undefined && <span className="muted">{view.context}</span>}
         </div>
         <div className="session-workspace__status">
-          {view.needsHuman && <Badge tone="warning">{t("sessions.needsHuman")}</Badge>}
+          {/* «Требуется участие» не дублируем здесь: то же состояние показано
+              в «Открытых вопросах» (§8) ниже, а раньше этот бейдж и вовсе был
+              мёртвым — sessionNeedsHuman вызывался без ожидающих ссылок. */}
           {backgroundNote !== null && (
             <span className={cx("session-workspace__note", `session-workspace__note--${backgroundNote.tone}`)}>
               {t(backgroundNote.key, { count: backgroundNote.count })}
