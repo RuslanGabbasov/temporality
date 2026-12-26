@@ -217,6 +217,9 @@
   height: 7px;
   border-radius: 50%;
   display: inline-block;
+  /* Не сжиматься: родитель .cal-month-day — flex, без этого точка
+     превращается в овал при нехватке места в ячейке месяца. */
+  flex-shrink: 0;
   background: var(--color-text-muted);
 }
 

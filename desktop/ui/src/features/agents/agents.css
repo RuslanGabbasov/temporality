@@ -353,6 +353,9 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  /* Не сжиматься: родители (.activity-row, .runs-row) — flex, без этого
+     точка сжимается по ширине и становится вытянутым овалом. */
+  flex-shrink: 0;
   background: var(--color-accent);
   animation: pulse 1s ease-in-out infinite;
 }

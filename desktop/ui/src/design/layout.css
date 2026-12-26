@@ -235,16 +235,29 @@
 
 .connection-indicator {
   display: flex;
-  align-items: center;
+  /* Точка выравнивается по ПЕРВОЙ строке подписи, а не по центру блока.
+     Подпись в узком сайдбаре переносится на две строки, и при align-items:
+     center точка повисала между строками — «не на одной оси вертикально». */
+  align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
+  /* Явная высота строки: от неё считается центровка точки по первой строке. */
+  line-height: 1.4;
 }
 
 .connection-dot {
   width: 8px;
   height: 8px;
+  /* Точка не сжимается. Подпись «Ожидает синхронизации (6)» в сайдбаре
+     208px не помещается в одну строку, flex-строка переполняется и при
+     flex-shrink: 1 (умолчание) точка сжималась ПО ШИРИНЕ — 8×8
+     превращалось в вытянутый вертикальный овал. Тот же приём уже применён
+     у .project-switcher__dot. */
+  flex-shrink: 0;
+  /* Центр первой строки: (высота строки − высота точки) / 2. */
+  margin-top: calc((1.4em - 8px) / 2);
   border-radius: var(--radius-full);
   background: currentColor;
 }
@@ -320,6 +333,9 @@
 .sidebar-status {
   display: flex;
   flex-wrap: wrap;
+  /* По умолчанию align-items: stretch — бейджи в строке растягивались по
+     высоте самого высокого соседа. Выравниваем по центру строки. */
+  align-items: center;
   gap: var(--space-1);
 }
 

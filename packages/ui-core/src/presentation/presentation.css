@@ -218,6 +218,9 @@
 .presentation-timeline-item:last-child::before { bottom: auto; height: 0.9rem; }
 .presentation-timeline-dot {
   width: 9px; height: 9px; border-radius: 50%;
+  /* Не сжиматься: точка — flex-элемент строки ленты времени, без этого
+     при нехватке места она превращается в вытянутый овал. */
+  flex-shrink: 0;
   background: var(--tm-neutral);
   margin-top: 0.22rem;
   position: relative;

@@ -1,33 +1,78 @@
 /**
- * Регрессия вёрстки «Центра активности»: его карточка использовала классы
- * .activity-row и .activity-row__detail, уже определённые в agents.css
- * (лента активности диалогов). При равной специфичности исход определяет
- * порядок сборки CSS — карточка собиралась горизонтальной строкой по центру.
+ * Регрессии вёрстки, которые ловятся на уровне исходного CSS.
  *
- * Правило: класс верхнего уровня определяется только в одном CSS-файле;
- * исключения — заданный список умышленных дублей.
+ * 1. Коллизии имён классов. «Центр активности» использовал классы .activity-row
+ *    и .activity-row__detail, уже определённые в agents.css (лента активности
+ *    диалогов). При равной специфичности исход определяет порядок сборки CSS —
+ *    карточка собиралась горизонтальной строкой по центру. Правило: класс
+ *    верхнего уровня определяется только в одном CSS-файле; исключения —
+ *    заданный список умышленных дублей.
+ *
+ * 2. Точки-индикаторы. Точка — flex-элемент рядом с подписью. Подпись в узком
+ *    сайдбаре не помещается в строку, flex-строка переполняется, и при
+ *    flex-shrink: 1 (умолчание) точка сжимается ПО ШИРИНЕ: 8×8 превращается
+ *    в ~5×8 — «вытянутый кружок». Ошибка чинилась точечно в трёх местах и
+ *    осталась в .connection-dot и .badge-dot, поэтому правило закреплено для
+ *    всех точек разом.
+ *
+ * Файлы читаются с диска (node:fs), а не через import.meta.glob("?raw"):
+ * vitest по умолчанию css: false и возвращает для CSS-файлов пустые строки,
+ * из-за чего прежняя версия этого теста проходила вхолостую — не проверяла
+ * ни одного файла.
  */
 
-/// <reference types="vite/client" />
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 /** Умышленные дубли (определены одинаково в нескольких файлах). */
 const ALLOWED = new Set([".chip", ".plain-list", ".vlist"]);
 
-// Сырое содержимое всех стилевых файлов: ключ — путь, значение — текст CSS.
-const cssFiles = import.meta.glob<string>("../**/*.css", {
-  query: "?raw",
-  eager: true,
-  import: "default",
-});
+const srcDir = fileURLToPath(new URL("..", import.meta.url));
+const uiCoreDir = fileURLToPath(new URL("../../../../packages/ui-core/src", import.meta.url));
+
+/** Все стилевые файлы приложения и общей базы клиентов. */
+function collectCss(dir: string, out: string[] = []): string[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) collectCss(full, out);
+    else if (entry.endsWith(".css")) out.push(full);
+  }
+  return out;
+}
+
+// Ключ — путь от корня пакета, значение — текст CSS.
+const cssFiles = new Map<string, string>();
+for (const dir of [srcDir, uiCoreDir]) {
+  for (const file of collectCss(dir)) {
+    const label = dir === srcDir ? relative(srcDir, file) : `ui-core/${relative(uiCoreDir, file)}`;
+    cssFiles.set(label, readFileSync(file, "utf8"));
+  }
+}
 
 describe("css class collisions", () => {
+  it("исходный css действительно прочитан (тест не проходит вхолостую)", () => {
+    // Страховка от повтора истории с import.meta.glob("?raw"): если файлы
+    // перестанут читаться, тест обязан упасть, а не «позеленеть».
+    expect(cssFiles.size, "css-файлы не найдены").toBeGreaterThan(15);
+    const layout = cssFiles.get("design/layout.css") ?? "";
+    expect(layout.length, "design/layout.css пуст").toBeGreaterThan(1000);
+    expect(layout, ".connection-indicator должен быть в layout.css").toContain(".connection-indicator");
+  });
+
   it("класс верхнего уровня определяется не более чем в одном css-файле", () => {
     const owners = new Map<string, string>();
     const duplicates = new Map<string, string[]>();
 
-    for (const [file, content] of Object.entries(cssFiles)) {
+    for (const [file, content] of cssFiles) {
       // Селекторы в начале строки: .foo, .foo__bar, .foo--mod (без отступа).
       const classes = [...content.matchAll(/^[.]([a-z][a-z0-9_-]*)/gm)].map((m) => `.${m[1]}`);
       for (const cls of new Set(classes)) {
@@ -45,5 +90,44 @@ describe("css class collisions", () => {
       .map(([cls, files]) => `${cls} -> ${files.join(", ")}`)
       .join("; ");
     expect(unexpected, `дубли классов: ${detail}`).toEqual([]);
+  });
+});
+
+describe("точки-индикаторы не сжимаются", () => {
+  /** Правила вида `.<что-то>dot { … }`, объявленные в начале строки. */
+  function dotRules(): Array<{ selector: string; body: string; file: string }> {
+    const rules: Array<{ selector: string; body: string; file: string }> = [];
+    for (const [file, content] of cssFiles) {
+      for (const match of content.matchAll(/^([.][a-z0-9_-]*dot[a-z0-9_-]*)\s*\{([^}]*)\}/gim)) {
+        rules.push({ selector: match[1], body: match[2], file });
+      }
+    }
+    return rules;
+  }
+
+  it("у каждой точки задан flex-shrink: 0 (или flex: none)", () => {
+    const dots = dotRules().filter((rule) => {
+      // Интересуют сами точки — квадратные элементы с заданными размерами;
+      // обёртки вроде .badge--dot сюда не попадают.
+      return /(^|[;\s])(width|height)\s*:/.test(rule.body) && !rule.selector.includes("--");
+    });
+    expect(dots.length, "точки-индикаторы должны находиться в css").toBeGreaterThan(4);
+
+    const unprotected = dots
+      .filter((rule) => !/flex-shrink\s*:\s*0/.test(rule.body) && !/flex\s*:\s*none/.test(rule.body))
+      .map((rule) => `${rule.selector} (${rule.file})`);
+    expect(unprotected, "точка без flex-shrink: 0 сожмётся в вытянутый овал").toEqual([]);
+  });
+
+  it("точка в индикаторе синхронизации стоит по первой строке подписи", () => {
+    // Подпись в сайдбаре переносится на две строки: при align-items: center
+    // точка повисала между строками («не на одной оси вертикально»).
+    const layout = cssFiles.get("design/layout.css") ?? "";
+    const indicator = layout.match(/^\.connection-indicator\s*\{([^}]*)\}/m)?.[1] ?? "";
+    expect(indicator, ".connection-indicator должен быть объявлен").not.toBe("");
+    expect(indicator, "выравнивание по первой строке").toMatch(/align-items\s*:\s*flex-start/);
+
+    const dot = layout.match(/^\.connection-dot\s*\{([^}]*)\}/m)?.[1] ?? "";
+    expect(dot, "центровка точки по первой строке").toMatch(/margin-top\s*:/);
   });
 });

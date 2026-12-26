@@ -157,6 +157,10 @@
 .badge-dot {
   width: 7px;
   height: 7px;
+  /* Не сжиматься: иначе в узком сайдбаре точка становится овалом, а не кружком.
+     У .badge выставлено white-space: nowrap, поэтому по вертикали точку
+     центрирует align-items: center у самого бейджа. */
+  flex-shrink: 0;
   border-radius: var(--radius-full);
   background: currentColor;
 }
