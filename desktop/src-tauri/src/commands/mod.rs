@@ -9,6 +9,7 @@ pub mod cockpit;
 pub mod connection;
 pub mod ecp;
 pub mod execution;
+pub mod gitinspect;
 pub mod hitl;
 pub mod inbox;
 pub mod notifications;

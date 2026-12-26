@@ -7,6 +7,7 @@
 
 import { getDesktopClient } from "../../api/client";
 import type {
+  CheckoutGitState,
   ProjectRepository,
   RepositoryCheckout,
   RepositoryProbe,
@@ -84,4 +85,13 @@ export async function setCheckout(repositoryId: string, path: string): Promise<R
 /** Забыть локальную копию (папка на диске остаётся). */
 export async function removeCheckout(repositoryId: string): Promise<void> {
   await getDesktopClient().invoke<void>("remove_checkout", { repository_id: repositoryId });
+}
+
+/**
+ * Состояние Git рабочей копии (§4.2, §6.3): ветка, коммит, незакоммиченные
+ * изменения, отставание от удалённой ветки, конфликты. Только чтение — ни
+ * `pull`, ни `fetch` здесь нет (§4.2 прямо запрещает безусловное обновление).
+ */
+export async function inspectCheckout(path: string): Promise<CheckoutGitState> {
+  return getDesktopClient().invoke<CheckoutGitState>("inspect_checkout", { path });
 }

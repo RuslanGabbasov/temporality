@@ -218,6 +218,8 @@ export class MockDesktopClient implements DesktopClient {
           { session_id: "wsess-sync", kind: "dialog", ref_id: "at-1", added_at: t },
           { session_id: "wsess-sync", kind: "dialog", ref_id: "at-2", added_at: t },
           { session_id: "wsess-sync", kind: "task", ref_id: "task-1", added_at: t },
+          // Рабочая копия в сессии: её состояние Git проверяется при открытии (§4.2).
+          { session_id: "wsess-sync", kind: "checkout", ref_id: "repo-backend", added_at: t },
         ],
       },
       {
@@ -1097,6 +1099,47 @@ export class MockDesktopClient implements DesktopClient {
       }
       case "list_sagas":
         return this.sagas as T;
+      case "inspect_checkout": {
+        // Мок повторяет Rust: git-состояние читается, ничего не меняется.
+        const path = String(args.path ?? "").trim().replace(/\/+$/, "");
+        const missing = path === "" || path.includes("missing");
+        if (missing) {
+          return {
+            path,
+            detached: false,
+            ahead: 0,
+            behind: 0,
+            upstream_gone: false,
+            no_commits: false,
+            staged: [],
+            unstaged: [],
+            untracked: [],
+            conflicted: [],
+            changed_count: 0,
+            clean: false,
+            error: "папка не найдена",
+            checked_at: now(),
+          } as T;
+        }
+        return {
+          path,
+          branch: "main",
+          commit: "9f1c2ab",
+          detached: false,
+          upstream: "origin/main",
+          ahead: 0,
+          behind: 0,
+          upstream_gone: false,
+          no_commits: false,
+          staged: [],
+          unstaged: [],
+          untracked: [],
+          conflicted: [],
+          changed_count: 0,
+          clean: true,
+          checked_at: now(),
+        } as T;
+      }
       // -- work sessions (§12 этап 1) ---------------------------------------
       case "list_work_sessions": {
         const query = String(args.query ?? "").trim().toLowerCase();

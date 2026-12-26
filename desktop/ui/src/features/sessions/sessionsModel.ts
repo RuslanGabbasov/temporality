@@ -143,6 +143,10 @@ export interface SessionPersonalState {
   view?: string;
   /** Состояние раскрытых деталей: не сбрасывать при возврате. */
   detailsOpen?: boolean;
+  /** Когда человек последний раз смотрел эту сессию (ISO) — от этой точки
+   *  считается сводка «пока вас не было» (§4.1). Личное, поэтому хранится
+   *  на машине: у коллеги своя точка отсчёта. */
+  lastSeenAt?: string;
 }
 
 const PERSONAL_STATE_KEY = "temporality.desktop.sessions.personal";

@@ -321,6 +321,31 @@ export interface FolderCompletion {
   candidates: FolderCandidate[];
 }
 
+/** Состояние Git рабочей копии (§4.2, §6.3 переработки Desktop). */
+export interface CheckoutGitState {
+  path: string;
+  branch?: string;
+  /** Короткий хеш текущего коммита. */
+  commit?: string;
+  detached: boolean;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  /** Удалённая ветка исчезла — обновляться не откуда. */
+  upstream_gone: boolean;
+  no_commits: boolean;
+  staged: string[];
+  unstaged: string[];
+  untracked: string[];
+  /** Файлы с конфликтами слияния — их нельзя трогать автоматически. */
+  conflicted: string[];
+  changed_count: number;
+  clean: boolean;
+  /** Что помешало прочитать состояние: нет git, путь не найден. */
+  error?: string;
+  checked_at?: string;
+}
+
 /** Эпик (сага) проекта — событийный реестр на сервере. */
 export interface SagaBrief {
   saga_id: string;

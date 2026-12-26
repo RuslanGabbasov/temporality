@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { Agent, AgentTask, Artifact, Project, SagaBrief, Task, WorkSession } from "../../api/types";
+import type { Agent, AgentTask, Artifact, HITLRequestWithContext, Project, SagaBrief, Task, WorkSession } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Spinner, cx } from "../../design";
 import type { MessageKey } from "../../i18n";
 import { useLocale } from "../../i18n";
@@ -36,7 +36,33 @@ import {
   taskIdsOf,
 } from "./sessionsModel";
 import { getDesktopClient } from "../../api/client";
+import { inspectCheckout, listCheckouts } from "../repos/api";
+import type { CheckoutGitState } from "../../api/types";
+import { checkoutStateView } from "./checkoutState";
+import {
+  collectSessionChanges,
+  groupSessionChanges,
+  hasSessionChanges,
+  type SessionChange,
+} from "./sessionRestore";
+import { loadAgentRuns } from "../agents/api";
 import "./sessions.css";
+
+/** Человеческая формулировка изменения (§4.3): не код события, а что случилось. */
+function changeLabel(change: SessionChange, translate: (key: MessageKey, vars?: Record<string, string | number>) => string): string {
+  const keys: Record<SessionChange["kind"], MessageKey> = {
+    run_completed: "sessions.change.runCompleted",
+    run_failed: "sessions.change.runFailed",
+    run_stopped: "sessions.change.runStopped",
+    run_running: "sessions.change.runRunning",
+    run_blocked: "sessions.change.runBlocked",
+    result_appeared: "sessions.change.resultAppeared",
+    human_request: "sessions.change.humanRequest",
+    work_item_changed: "sessions.change.workItemChanged",
+    decision_made: "sessions.change.decisionMade",
+  };
+  return translate(keys[change.kind], { title: change.title });
+}
 
 export interface SessionWorkspaceProps {
   /** Сессия, которую открыли. */
@@ -70,6 +96,13 @@ export function SessionWorkspace({
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
+  // Восстановление сессии (§4): что изменилось с последнего посещения и как
+  // там рабочие копии. Обновляется постепенно (§4.4) — сводка показывается
+  // сразу из уже известных данных, а проверка копий догоняет её.
+  const [changes, setChanges] = useState<SessionChange[]>([]);
+  const [checkoutStates, setCheckoutStates] = useState<CheckoutGitState[]>([]);
+  const [checkoutsChecking, setCheckoutsChecking] = useState(false);
+  const [restoreReady, setRestoreReady] = useState(false);
 
   // Персональное состояние рабочего места (§2.2, §9.4): выбранный диалог
   // переживает уход из сессии и возврат в неё. Переход из центра активности
@@ -97,6 +130,25 @@ export function SessionWorkspace({
       setArtifacts(loadedArtifacts);
       setTasks(loadedWorkItems);
       setError(undefined);
+      // Сводка «пока вас не было» (§4.1, §4.3) — из уже загруженных
+      // формальных данных: статусы запусков, work items, запросы к человеку.
+      // Ничего не выдумываем: модели здесь нет, только фактическое состояние.
+      const lastSeenAt = loadPersonalState(sessionId).lastSeenAt;
+      const loadedRuns = await loadAgentRuns().catch(() => []);
+      const loadedHitl = await getDesktopClient()
+        .invoke<HITLRequestWithContext[]>("list_hitl_requests")
+        .catch(() => [] as HITLRequestWithContext[]);
+      setChanges(
+        collectSessionChanges({
+          session: loadedSession,
+          lastSeenAt,
+          runs: loadedRuns,
+          tasks: loadedWorkItems,
+          hitl: loadedHitl,
+          artifacts: loadedArtifacts,
+        }),
+      );
+      setRestoreReady(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -107,6 +159,34 @@ export function SessionWorkspace({
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // Рабочие копии сессии (§4.2): проверка идёт ОТДЕЛЬНО от восстановления
+  // состояния сессии и не задерживает открытие (§4.4). Git читается, ничего
+  // не меняется — ни pull, ни fetch.
+  useEffect(() => {
+    let cancelled = false;
+    setCheckoutsChecking(true);
+    void (async () => {
+      try {
+        const checkouts = await listCheckouts().catch(() => []);
+        const sessionCheckouts = checkouts.filter((checkout) =>
+          (current?.links ?? []).some(
+            (link) => link.kind === "checkout" && link.ref_id === checkout.repository_id,
+          ),
+        );
+        const states = await Promise.all(
+          sessionCheckouts.map((checkout) => inspectCheckout(checkout.path).catch(() => undefined)),
+        );
+        if (cancelled) return;
+        setCheckoutStates(states.filter((state): state is CheckoutGitState => state !== undefined));
+      } finally {
+        if (!cancelled) setCheckoutsChecking(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [current, sessionId]);
 
   // Диалоги сессии — те, что связаны с ней (§2.1): одна сессия ведёт несколько
   // линий общения с агентами, и все они видны здесь.
@@ -235,6 +315,15 @@ export function SessionWorkspace({
     });
   }, [sessionId]);
 
+  // Отметка о посещении (§4.1): в следующий раз сводка покажет, что
+  // изменилось после этого момента. Сохраняем ПОСЛЕ показа, а не до.
+  useEffect(() => {
+    if (!restoreReady) return;
+    savePersonalState(sessionId, { lastSeenAt: new Date().toISOString() });
+  }, [restoreReady, sessionId]);
+
+  const changeGroups = useMemo(() => groupSessionChanges(changes), [changes]);
+
   if (loading) {
     return (
       <div className="screen session-workspace">
@@ -288,6 +377,50 @@ export function SessionWorkspace({
         </p>
       )}
       {error && <div className="error-banner">{error}</div>}
+
+      {/* Восстановление сессии (§4.1, §4.3): что изменилось с момента
+          последнего посещения. Сводка строится из фактического состояния —
+          формальными механизмами, без выдумок модели. */}
+      {restoreReady && hasSessionChanges(changes) && (
+        <section className="session-workspace__restore">
+          <h2>{t("sessions.workspace.sinceLastVisit")}</h2>
+          <ul className="session-workspace__items">
+            {changeGroups.attention.map((change) => (
+              <li key={`${change.kind}-${change.ref_id ?? change.title}`} className="session-workspace__item session-workspace__item--attention">
+                <span>{changeLabel(change, t)}</span>
+                {change.detail !== undefined && <span className="muted">{change.detail}</span>}
+              </li>
+            ))}
+            {changeGroups.happened.map((change) => (
+              <li key={`${change.kind}-${change.ref_id ?? change.title}`} className="session-workspace__item">
+                <span>{changeLabel(change, t)}</span>
+                {change.detail !== undefined && <span className="muted">{change.detail}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Рабочие копии (§4.2, §4.4): состояние Git читается постепенно и не
+          задерживает работу. Ничего не обновляется автоматически. */}
+      {(checkoutsChecking || checkoutStates.length > 0) && (
+        <section className="session-workspace__checkouts">
+          <h2>{t("sessions.workspace.checkouts")}</h2>
+          {checkoutsChecking && <p className="muted">{t("sessions.workspace.checkoutsChecking")}</p>}
+          <ul className="session-workspace__items">
+            {checkoutStates.map((state) => {
+              const view = checkoutStateView(state);
+              return (
+                <li key={state.path} className="session-workspace__item">
+                  <span className="session-workspace__item-path">{state.path}</span>
+                  <Badge tone={view.needsAttention ? "warning" : "neutral"}>{view.summary}</Badge>
+                  <span className="muted">{t(view.adviceKey as MessageKey, view.adviceVars)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {/* Связанные задачи и результаты (§3.3): доступны по запросу, а не
           занимают основное место рабочего пространства. */}

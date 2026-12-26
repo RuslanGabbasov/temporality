@@ -124,7 +124,7 @@ pub fn git_remote(repo: &Path) -> Option<String> {
 
 /// Каталог `.git`: обычный каталог либо файл-указатель worktree/submodule
 /// (`gitdir: /путь/к/настоящему/git`).
-fn git_dir(repo: &Path) -> Option<PathBuf> {
+pub(crate) fn git_dir(repo: &Path) -> Option<PathBuf> {
     let dot_git = repo.join(".git");
     if dot_git.is_dir() {
         return Some(dot_git);

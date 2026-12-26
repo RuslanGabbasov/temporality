@@ -14,7 +14,7 @@ import { MockDesktopClient } from "../../api/mock";
 import { setDesktopClient } from "../../api/client";
 import { setLocale } from "../../i18n";
 import { SessionWorkspace } from "./SessionWorkspace";
-import { loadPersonalState } from "./sessionsModel";
+import { loadPersonalState, savePersonalState } from "./sessionsModel";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 Element.prototype.scrollIntoView = Element.prototype.scrollIntoView ?? (() => undefined);
@@ -97,6 +97,18 @@ describe("SessionWorkspace (§3.3)", () => {
     expect(text()).toContain("очередь изменений, повтор отправки, конфликты версий");
     expect(text()).toContain("Reporting");
     expect(text()).toContain("Агент подготовил реализацию, ожидает проверки.");
+  });
+
+  it("показывает, что изменилось с последнего посещения (§4.1)", async () => {
+    // Мок отдаёт запуски агентов: один завершён после «последнего посещения».
+    savePersonalState("wsess-sync", { lastSeenAt: "2026-12-01T00:00:00Z" });
+    await render();
+    expect(text()).toContain("Пока вас не было");
+  });
+
+  it("рабочие копии проверяются постепенно и не блокируют работу (§4.4)", async () => {
+    await render();
+    expect(text()).toContain("Рабочие копии");
   });
 
   it("в одной сессии видно несколько диалогов, основной открыт", async () => {

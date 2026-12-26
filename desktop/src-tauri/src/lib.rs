@@ -74,6 +74,7 @@ pub fn run() {
             commands::repos::complete_folder,
             commands::repos::get_home_dir,
             commands::repos::list_sagas,
+            commands::gitinspect::inspect_checkout,
             // work sessions (§12 этап 1: долговременный рабочий контекст)
             commands::worksessions::list_work_sessions,
             commands::worksessions::create_work_session,
