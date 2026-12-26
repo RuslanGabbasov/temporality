@@ -9,6 +9,8 @@ import { getDesktopClient } from "../../api/client";
 import type {
   CheckoutDiff,
   CheckoutGitState,
+  PatchApplyResult,
+  PatchCheck,
   ProjectRepository,
   RepoWorktree,
   RepositoryCheckout,
@@ -101,6 +103,24 @@ export async function checkoutDiff(path: string, options: { staged?: boolean; fi
     staged: options.staged ?? false,
     file: options.file ?? null,
   });
+}
+
+/**
+ * Проверка, ляжет ли патч на рабочую копию (§7.2). Ничего не меняет:
+ * «До применения изменений система должна проверить совместимость с текущим
+ * состоянием рабочей копии».
+ */
+export async function checkApplyPatch(path: string, patch: string): Promise<PatchCheck> {
+  return getDesktopClient().invoke<PatchCheck>("check_apply_patch", { path, patch });
+}
+
+/**
+ * Применить результат агента в рабочую копию (§7.2). Сначала та же проверка,
+ * потом применение в рабочую директорию — без коммита и без `--force`.
+ * Конфликт возвращается причиной, а не перезаписью чужой работы.
+ */
+export async function applyPatch(path: string, patch: string): Promise<PatchApplyResult> {
+  return getDesktopClient().invoke<PatchApplyResult>("apply_patch", { path, patch });
 }
 
 /**

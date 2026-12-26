@@ -526,7 +526,136 @@ pub fn checkout_diff(path: String, staged: Option<bool>, file: Option<String>) -
     Ok(checkout_diff_at(Path::new(path.trim()), staged.unwrap_or(false), file.filter(|value| !value.trim().is_empty())))
 }
 
-/// Выполняет git в каталоге и возвращает stdout.
+// -- Применение результата агента (§7.2) -----------------------------------
+
+/// Результат проверки патча: можно ли применить его к этой рабочей копии.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PatchCheck {
+    pub path: String,
+    /// Патч ложится чисто — применять можно.
+    #[serde(default)]
+    pub clean: bool,
+    /// Почему не ложится: конфликт с текущим состоянием, не патч, не
+    /// репозиторий. Причина показывается человеку, а не прячется.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Файлы, которых касается патч.
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+/// Результат применения патча.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PatchApplyResult {
+    pub path: String,
+    #[serde(default)]
+    pub applied: bool,
+    /// Файлы, изменённые применением.
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Проверяет, ляжет ли патч на рабочую копию, НИЧЕГО не меняя.
+///
+/// §7.2: «До применения изменений система должна проверить совместимость с
+/// текущим состоянием рабочей копии». Проверка — `git apply --check`, тот же
+/// разбор, что и при применении.
+pub fn check_patch_at(path: &Path, patch: &str) -> PatchCheck {
+    let path_text = path.to_string_lossy().to_string();
+    if patch.trim().is_empty() {
+        return PatchCheck { path: path_text, reason: Some("пустой патч".to_string()), ..Default::default() };
+    }
+    if git_dir(path).is_none() {
+        return PatchCheck { path: path_text, reason: Some("не git-репозиторий".to_string()), ..Default::default() };
+    }
+    let files = patch_files(patch);
+    match run_git_with_stdin(path, &["apply", "--check", "--whitespace=nowarn", "-"], patch) {
+        Ok(_) => PatchCheck { path: path_text, clean: true, files, reason: None },
+        Err(reason) => PatchCheck { path: path_text, clean: false, files, reason: Some(reason) },
+    }
+}
+
+/// Применяет патч к рабочей копии.
+///
+/// §7.2 прямо требует: не перезаписывать локальные изменения автоматически и
+/// при конфликте показать причину. Поэтому здесь НЕТ `--force` и нет обхода
+/// проверки: сначала та же проверка, что и у человека, и только потом
+/// применение. Применяется в рабочую директорию (без `--index`) и ничего не
+/// коммитит — решение о коммите остаётся за человеком.
+pub fn apply_patch_at(path: &Path, patch: &str) -> PatchApplyResult {
+    let path_text = path.to_string_lossy().to_string();
+    let check = check_patch_at(path, patch);
+    if !check.clean {
+        return PatchApplyResult {
+            path: path_text,
+            applied: false,
+            files: check.files,
+            reason: check.reason.or_else(|| Some("патч не ложится на текущее состояние".to_string())),
+        };
+    }
+    match run_git_with_stdin(path, &["apply", "--whitespace=nowarn", "-"], patch) {
+        Ok(_) => PatchApplyResult { path: path_text, applied: true, files: check.files, reason: None },
+        Err(reason) => PatchApplyResult { path: path_text, applied: false, files: check.files, reason: Some(reason) },
+    }
+}
+
+/// Имена файлов, которых касается патч: строки `+++ b/<путь>` unified diff.
+pub fn patch_files(patch: &str) -> Vec<String> {
+    let mut files: Vec<String> = Vec::new();
+    for line in patch.lines() {
+        let Some(rest) = line.strip_prefix("+++ ") else { continue };
+        let name = rest.trim().trim_start_matches("b/").trim_matches('"');
+        if name.is_empty() || name == "/dev/null" {
+            continue;
+        }
+        if !files.iter().any(|existing| existing == name) {
+            files.push(name.to_string());
+        }
+    }
+    files
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn check_apply_patch(path: String, patch: String) -> Result<PatchCheck, String> {
+    Ok(check_patch_at(Path::new(path.trim()), &patch))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn apply_patch(path: String, patch: String) -> Result<PatchApplyResult, String> {
+    Ok(apply_patch_at(Path::new(path.trim()), &patch))
+}
+
+/// Выполняет git в каталоге, подавая вход в stdin, и возвращает stdout.
+fn run_git_with_stdin(path: &Path, args: &[&str], stdin: &str) -> Result<String, String> {
+    use std::io::Write;
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("git недоступен: {error}"))?;
+    if let Some(mut pipe) = child.stdin.take() {
+        pipe.write_all(stdin.as_bytes())
+            .map_err(|error| format!("не удалось передать патч git: {error}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("git не выполнился: {error}"))?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if message.is_empty() {
+            "git завершился с ошибкой".to_string()
+        } else {
+            message
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
 fn run_git(path: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .arg("-C")
@@ -549,6 +678,8 @@ fn run_git(path: &Path, args: &[&str]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
@@ -702,5 +833,82 @@ R  old name.rs -> new name.rs
         let (small, truncated_small) = truncate_diff("+ маленький diff\n");
         assert!(!truncated_small);
         assert_eq!(small, "+ маленький diff\n");
+    }
+
+    // -- применение результата агента (§7.2) --------------------------------
+
+    /// Настоящий git-репозиторий с одним файлом: проверяем на живом git, а не
+    /// на его имитации — тут ошибаться нельзя.
+    fn real_repo(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("temporality-patch-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("repo dir");
+        let run = |args: &[&str]| {
+            let status = Command::new("git").arg("-C").arg(&dir).args(args).output().expect("git");
+            assert!(status.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&status.stderr));
+        };
+        run(&["init", "-q"]);
+        run(&["config", "user.email", "dev@example.com"]);
+        run(&["config", "user.name", "Dev"]);
+        std::fs::write(dir.join("note.txt"), "первая строка\n").expect("file");
+        run(&["add", "."]);
+        run(&["commit", "-qm", "начало"]);
+        dir
+    }
+
+    const ADD_LINE_PATCH: &str = "--- a/note.txt\n+++ b/note.txt\n@@ -1 +1,2 @@\n первая строка\n+вторая строка от агента\n";
+
+    #[test]
+    fn checks_and_applies_a_clean_patch() {
+        let repo = real_repo("clean");
+
+        let check = check_patch_at(&repo, ADD_LINE_PATCH);
+        assert!(check.clean, "патч должен ложиться: {:?}", check.reason);
+        assert_eq!(check.files, vec!["note.txt"]);
+
+        let applied = apply_patch_at(&repo, ADD_LINE_PATCH);
+        assert!(applied.applied, "применение должно пройти: {:?}", applied.reason);
+        let content = std::fs::read_to_string(repo.join("note.txt")).expect("file");
+        assert!(content.contains("вторая строка от агента"), "изменение агента должно быть в файле");
+
+        // Применение НЕ коммитит: решение о коммите остаётся за человеком.
+        let state = inspect_checkout_at(&repo);
+        assert!(!state.clean, "изменение лежит в рабочей директории, а не в коммите");
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn refuses_a_conflicting_patch_and_changes_nothing() {
+        let repo = real_repo("conflict");
+        // Локальная правка человека, с которой патч агента несовместим.
+        std::fs::write(repo.join("note.txt"), "совсем другая строка\n").expect("file");
+
+        let check = check_patch_at(&repo, ADD_LINE_PATCH);
+        assert!(!check.clean, "несовместимый патч не должен считаться чистым");
+        assert!(check.reason.is_some(), "причина отказа обязана быть названа");
+
+        let applied = apply_patch_at(&repo, ADD_LINE_PATCH);
+        assert!(!applied.applied);
+        assert!(applied.reason.is_some());
+        let content = std::fs::read_to_string(repo.join("note.txt")).expect("file");
+        assert_eq!(content, "совсем другая строка\n", "локальная работа человека не перезаписана");
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn refuses_empty_patch_and_plain_folder() {
+        let repo = real_repo("empty");
+        assert!(!check_patch_at(&repo, "   ").clean);
+        let plain = std::env::temp_dir();
+        let check = check_patch_at(&plain, ADD_LINE_PATCH);
+        assert_eq!(check.reason.as_deref(), Some("не git-репозиторий"));
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn lists_files_touched_by_a_patch() {
+        let patch = "--- a/one.rs\n+++ b/one.rs\n@@ -1 +1 @@\n-a\n+b\n--- a/two.rs\n+++ b/two.rs\n@@ -1 +1 @@\n-a\n+b\n--- a/one.rs\n+++ b/one.rs\n";
+        assert_eq!(patch_files(patch), vec!["one.rs", "two.rs"], "без повторов");
+        assert!(patch_files("просто текст без diff").is_empty());
     }
 }

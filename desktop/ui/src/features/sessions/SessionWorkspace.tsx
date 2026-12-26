@@ -15,12 +15,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { Agent, AgentTask, Artifact, HITLRequestWithContext, Project, SagaBrief, Task, WorkSession } from "../../api/types";
+import type { Agent, AgentRun, AgentTask, Artifact, ExecutionTarget, HITLRequestWithContext, Project, SagaBrief, Task, WorkSession } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Spinner, cx } from "../../design";
 import type { MessageKey } from "../../i18n";
 import { useLocale } from "../../i18n";
-import { loadAgentTasks, loadAgents, loadArtifacts } from "../agents/api";
+import { loadAgentTasks, loadAgentRuns, loadAgents, loadArtifacts, loadArtifact } from "../agents/api";
 import { DialogWorkspace } from "../agents/DialogWorkspace";
+import { listTargets } from "../execution/targetsApi";
+import { buildSessionWorkState, hasWorkStateDetails, type SessionStateItem } from "./workState";
 import {
   addWorkSessionLink,
   getWorkSession,
@@ -37,10 +39,12 @@ import {
   taskIdsOf,
 } from "./sessionsModel";
 import { getDesktopClient } from "../../api/client";
-import { inspectCheckout, listCheckouts, checkoutDiff, listRepoWorktrees } from "../repos/api";
+import { inspectCheckout, listCheckouts, checkoutDiff, listRepoWorktrees, checkApplyPatch, applyPatch } from "../repos/api";
 import type {
   CheckoutDiff,
   CheckoutGitState,
+  PatchCheck,
+  PatchApplyResult,
   RepoWorktree,
   SessionGitActivity,
 } from "../../api/types";
@@ -58,7 +62,6 @@ import {
   hasSessionChanges,
   type SessionChange,
 } from "./sessionRestore";
-import { loadAgentRuns } from "../agents/api";
 import "./sessions.css";
 
 /** Человеческая формулировка изменения (§4.3): не код события, а что случилось. */
@@ -75,6 +78,24 @@ function changeLabel(change: SessionChange, translate: (key: MessageKey, vars?: 
     decision_made: "sessions.change.decisionMade",
   };
   return translate(keys[change.kind], { title: change.title });
+}
+
+/** Группа картины работы (§8): пустая группа не рисуется. */
+function WorkStateGroup({ title, items }: { title: string; items: SessionStateItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="session-workspace__workstate-group">
+      <h3>{title}</h3>
+      <ul className="session-workspace__items">
+        {items.map((item) => (
+          <li key={`${item.ref.kind}-${item.ref.id}`} className="session-workspace__item">
+            <span>{item.title}</span>
+            {item.detail !== undefined && <span className="muted">{item.detail}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 export interface SessionWorkspaceProps {
@@ -126,6 +147,56 @@ export function SessionWorkspace({
   // Git-активность агентов (§6.4): что агент изменил, где и с каким итогом.
   const [gitActivity, setGitActivity] = useState<SessionGitActivity | undefined>();
   const [gitActivityOpen, setGitActivityOpen] = useState(false);
+  // Запуски и запросы к человеку для картины работы (§8) и сводки (§4.1).
+  const [agentRuns, setAgentRuns] = useState<AgentRun[]>([]);
+  const [hitlRequests, setHitlRequests] = useState<HITLRequestWithContext[]>([]);
+  // Среды разработки сессии (§7.3): привязка сред к сессии — связь
+  // kind=environment. Открывается по запросу, а не постоянно (§9.2).
+  const [environments, setEnvironments] = useState<ExecutionTarget[]>([]);
+  const [environmentsOpen, setEnvironmentsOpen] = useState(false);
+  // совместимости, потом применение. Конфликт показывается причиной —
+  // локальная работа человека не перезаписывается никогда.
+  const [applyTarget, setApplyTarget] = useState<string | undefined>();
+  const [applyResult, setApplyResult] = useState<PatchApplyResult | undefined>();
+  const [patchCheck, setPatchCheck] = useState<PatchCheck | undefined>();
+  const [applyBusy, setApplyBusy] = useState(false);
+
+  /** Готовит применение: читает результат агента и проверяет совместимость. */
+  const prepareApply = useCallback(async (artifactId: string, checkoutPath: string) => {
+    setApplyBusy(true);
+    setApplyResult(undefined);
+    setPatchCheck(undefined);
+    setApplyTarget(checkoutPath);
+    try {
+      const artifact = await loadArtifact(artifactId);
+      const patch = artifact?.content ?? "";
+      if (patch.trim() === "") {
+        setPatchCheck({ path: checkoutPath, clean: false, reason: t("sessions.apply.noContent"), files: [] });
+        return;
+      }
+      setPatchCheck(await checkApplyPatch(checkoutPath, patch));
+    } catch (err) {
+      setPatchCheck({ path: checkoutPath, clean: false, reason: err instanceof Error ? err.message : String(err), files: [] });
+    } finally {
+      setApplyBusy(false);
+    }
+  }, [t]);
+
+  /** Применяет уже проверенный результат в рабочую копию. */
+  const confirmApply = useCallback(async (artifactId: string) => {
+    if (applyTarget === undefined) return;
+    setApplyBusy(true);
+    try {
+      const artifact = await loadArtifact(artifactId);
+      const result = await applyPatch(applyTarget, artifact?.content ?? "");
+      setApplyResult(result);
+      if (result.applied) setPatchCheck(undefined);
+    } catch (err) {
+      setApplyResult({ path: applyTarget, applied: false, files: [], reason: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setApplyBusy(false);
+    }
+  }, [applyTarget]);
 
   // Персональное состояние рабочего места (§2.2, §9.4): выбранный диалог
   // переживает уход из сессии и возврат в неё. Переход из центра активности
@@ -161,6 +232,8 @@ export function SessionWorkspace({
       const loadedHitl = await getDesktopClient()
         .invoke<HITLRequestWithContext[]>("list_hitl_requests")
         .catch(() => [] as HITLRequestWithContext[]);
+      setAgentRuns(loadedRuns);
+      setHitlRequests(loadedHitl);
       setChanges(
         collectSessionChanges({
           session: loadedSession,
@@ -238,6 +311,24 @@ export function SessionWorkspace({
   // Git-активность агентов (§6.4) — по запросу: человек спрашивает, что
   // агент изменил, и получает фактические операции, а не общее «работа
   // идёт». Источник — git.* события журнала, ничего не додумывается.
+  // Среды разработки, привязанные к сессии (§7.3). Состояние среды читается
+  // из реестра сред; запуск и терминалы остаются за человеком — здесь только
+  // «что с этим местом работы».
+  const showEnvironments = useCallback(async () => {
+    if (environmentsOpen) {
+      setEnvironmentsOpen(false);
+      return;
+    }
+    setEnvironmentsOpen(true);
+    try {
+      const targets = await listTargets();
+      const linked = new Set(linksOfKind(current ?? ({ links: [] } as unknown as WorkSession), "environment").map((link) => link.ref_id));
+      setEnvironments(targets.filter((target) => linked.has(target.id)));
+    } catch {
+      setEnvironments([]);
+    }
+  }, [environmentsOpen, current]);
+
   const showGitActivity = useCallback(async () => {
     if (gitActivityOpen) {
       setGitActivityOpen(false);
@@ -406,6 +497,21 @@ export function SessionWorkspace({
 
   const changeGroups = useMemo(() => groupSessionChanges(changes), [changes]);
 
+  // Актуальная картина работы (§8): собирается формально из уже загруженных
+  // данных — без модели и без дорисовывания пустых разделов.
+  const workState = useMemo(() => {
+    if (current === undefined) return undefined;
+    return buildSessionWorkState({
+      session: current,
+      runs: agentRuns,
+      tasks,
+      hitl: hitlRequests,
+      artifacts,
+      projectName,
+      sagaTitle,
+    });
+  }, [current, agentRuns, tasks, hitlRequests, artifacts, projectName, sagaTitle]);
+
   if (loading) {
     return (
       <div className="screen session-workspace">
@@ -560,6 +666,44 @@ export function SessionWorkspace({
         </section>
       )}
 
+      {/* Актуальная картина работы (§8): формальное состояние, а не история
+          сообщений. Каждый пункт несёт ссылку на свой источник (§8.1). */}
+      {workState !== undefined && hasWorkStateDetails(workState) && (
+        <section className="session-workspace__workstate">
+          <h2>{t("sessions.workState.title")}</h2>
+          <div className="session-workspace__workstate-body">
+            <WorkStateGroup title={t("sessions.workState.results")} items={workState.results} />
+            <WorkStateGroup title={t("sessions.workState.openQuestions")} items={workState.openQuestions} />
+            <WorkStateGroup title={t("sessions.workState.decisions")} items={workState.decisions} />
+            <WorkStateGroup title={t("sessions.workState.unfinishedWork")} items={workState.unfinishedWork} />
+            <WorkStateGroup title={t("sessions.workState.activeRuns")} items={workState.activeRuns} />
+            <WorkStateGroup title={t("sessions.workState.awaitingReview")} items={workState.awaitingReview} />
+          </div>
+        </section>
+      )}
+
+      {/* Среды разработки сессии (§7.3) — по запросу (§9.2). */}
+      <section className="session-workspace__environments">
+        <Button variant="ghost" size="sm" onClick={() => void showEnvironments()} aria-expanded={environmentsOpen}>
+          {environmentsOpen ? t("sessions.environments.hide") : t("sessions.environments.show")}
+        </Button>
+        {environmentsOpen && (
+          environments.length === 0 ? (
+            <p className="muted">{t("sessions.environments.empty")}</p>
+          ) : (
+            <ul className="session-workspace__items">
+              {environments.map((target) => (
+                <li key={target.id} className="session-workspace__item">
+                  <span>{target.name}</span>
+                  <Badge tone={target.enabled ? "success" : "neutral"}>{target.type}</Badge>
+                  <span className="muted">{target.connection_state}</span>
+                </li>
+              ))}
+            </ul>
+          )
+        )}
+      </section>
+
       {/* Что изменили агенты (§6.4): по запросу, не постоянно (§9.2). */}
       <section className="session-workspace__git">
         <Button variant="ghost" size="sm" onClick={() => void showGitActivity()} aria-expanded={gitActivityOpen}>
@@ -645,14 +789,61 @@ export function SessionWorkspace({
               ) : (
                 <ul className="session-workspace__items">
                   {sessionArtifacts.map((artifact) => (
-                    <li key={artifact.id} className="session-workspace__item">
-                      <button
-                        type="button"
-                        className="chip chip--link"
-                        onClick={() => onOpenArtifact?.(artifact.id)}
-                      >
-                        {artifact.title}
-                      </button>
+                    <li key={artifact.id} className="session-workspace__item session-workspace__item--result">
+                      <div className="session-workspace__checkout-head">
+                        <button
+                          type="button"
+                          className="chip chip--link"
+                          onClick={() => onOpenArtifact?.(artifact.id)}
+                        >
+                          {artifact.title}
+                        </button>
+                        {artifact.review_state === "pending" && (
+                          <Badge tone="info">{t("sessions.apply.awaitingReview")}</Badge>
+                        )}
+                      </div>
+                      {/* Применение результата в рабочую копию (§7.2): явное
+                          действие человека, с проверкой совместимости до него. */}
+                      {checkoutStates.length > 0 && (
+                        <div className="session-workspace__checkout-actions">
+                          {checkoutStates.map((state) => (
+                            <Button
+                              key={state.path}
+                              variant="ghost"
+                              size="sm"
+                              disabled={applyBusy}
+                              onClick={() => void prepareApply(artifact.id, state.path)}
+                            >
+                              {t("sessions.apply.into", { path: state.path })}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                      {applyTarget !== undefined && patchCheck !== undefined && (
+                        <div className="session-workspace__apply">
+                          {patchCheck.clean ? (
+                            <>
+                              <span className="muted">
+                                {t("sessions.apply.clean", { files: patchCheck.files.join(", ") })}
+                              </span>
+                              <Button size="sm" disabled={applyBusy} onClick={() => void confirmApply(artifact.id)}>
+                                {t("sessions.apply.confirm")}
+                              </Button>
+                            </>
+                          ) : (
+                            <span className="repo-warning">
+                              {t("sessions.apply.conflict", { reason: patchCheck.reason ?? "—" })}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {applyResult !== undefined && (
+                        <span className={applyResult.applied ? "muted" : "repo-warning"}>
+                          {applyResult.applied
+                            ? t("sessions.apply.done", { files: applyResult.files.join(", ") })
+                            : t("sessions.apply.failed", { reason: applyResult.reason ?? "—" })}
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>

@@ -77,6 +77,8 @@ pub fn run() {
             commands::gitinspect::inspect_checkout,
             commands::gitinspect::list_repo_worktrees,
             commands::gitinspect::checkout_diff,
+            commands::gitinspect::check_apply_patch,
+            commands::gitinspect::apply_patch,
             // work sessions (§12 этап 1: долговременный рабочий контекст)
             commands::worksessions::list_work_sessions,
             commands::worksessions::create_work_session,

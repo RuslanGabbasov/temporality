@@ -370,6 +370,23 @@ export interface CheckoutDiff {
   error?: string;
 }
 
+/** Проверка патча: ложится ли он на рабочую копию (§7.2). */
+export interface PatchCheck {
+  path: string;
+  clean: boolean;
+  /** Почему не ложится: конфликт, не патч, не репозиторий. */
+  reason?: string;
+  files: string[];
+}
+
+/** Итог применения результата агента (§7.2). */
+export interface PatchApplyResult {
+  path: string;
+  applied: boolean;
+  files: string[];
+  reason?: string;
+}
+
 /** Одна git-операция агента в контексте сессии (§6.4). */
 export interface SessionGitEvent {
   event_id: string;

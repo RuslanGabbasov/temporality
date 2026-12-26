@@ -145,6 +145,33 @@ describe("SessionWorkspace (§3.3)", () => {
     expect(text()).toContain("src/sync.rs");
   });
 
+  it("применение результата агента начинается с проверки совместимости (§7.2)", async () => {
+    await render();
+    // Связанная работа и результаты раскрываются по запросу.
+    await act(async () => {
+      buttons("Связанная работа и результаты")[0]!.click();
+    });
+    await settle();
+    expect(buttons("Применить в").length).toBeGreaterThan(0);
+  });
+
+  it("показывает актуальную картину работы, а не историю сообщений (§8)", async () => {
+    await render();
+    expect(text()).toContain("Актуальная картина работы");
+    expect(text()).toContain("Незавершённые work items");
+  });
+
+  it("среды разработки сессии открываются по запросу (§7.3)", async () => {
+    await render();
+    expect(text()).not.toContain("MacBook Pro");
+    await act(async () => {
+      buttons("Среды разработки")[0]!.click();
+    });
+    await settle();
+    // Мок не привязывает среду к этой сессии — честный пустой ответ.
+    expect(text()).toContain("не привязана ни одна среда разработки");
+  });
+
   it("в одной сессии видно несколько диалогов, основной открыт", async () => {
     await render();
     // Диалоги сессии — только связанные с ней, оба видны.

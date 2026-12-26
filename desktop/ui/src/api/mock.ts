@@ -1137,6 +1137,27 @@ export class MockDesktopClient implements DesktopClient {
       }
       case "list_sagas":
         return this.sagas as T;
+      case "check_apply_patch": {
+        const path = String(args.path ?? "").trim();
+        const patch = String(args.patch ?? "");
+        const files = [...patch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => match[1]!);
+        if (path.includes("missing")) {
+          return { path, clean: false, reason: "не git-репозиторий", files } as T;
+        }
+        if (patch.includes("КОНФЛИКТ")) {
+          return { path, clean: false, reason: "patch does not apply", files } as T;
+        }
+        return { path, clean: true, files } as T;
+      }
+      case "apply_patch": {
+        const path = String(args.path ?? "").trim();
+        const patch = String(args.patch ?? "");
+        const files = [...patch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => match[1]!);
+        if (patch.includes("КОНФЛИКТ") || path.includes("missing")) {
+          return { path, applied: false, files, reason: "patch does not apply" } as T;
+        }
+        return { path, applied: true, files } as T;
+      }
       case "list_repo_worktrees": {
         const path = String(args.path ?? "").trim();
         if (path === "" || path.includes("missing")) return [] as T;
