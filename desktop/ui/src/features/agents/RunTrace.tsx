@@ -87,6 +87,44 @@ export function foldTraceSections(trace: AgentRunTraceEntry[]): TraceSection[] {
   return sections;
 }
 
+// Сводка секции для шапки «Ход N» (как в вебе): число инструментов, токены,
+// плоский текст промежуточного ответа (две строки в шапке — ходы скипаются
+// глазами без раскрытия) и статус хода для точки: ошибка / идёт / готов.
+export interface TraceSectionSummary {
+  tools: number;
+  tokens: number;
+  preview: string;
+  status: "running" | "error" | "done";
+}
+
+export function traceSectionSummary(rows: AgentRunTraceEntry[]): TraceSectionSummary {
+  let tools = 0;
+  let tokens = 0;
+  let running = false;
+
+  let failed = false;
+
+  let preview = "";
+
+  for (const row of rows) {
+
+    if (row.event.startsWith("tool.")) tools += 1;
+
+    tokens += row.tokens ?? 0;
+
+    if (row.running) running = true;
+
+    if (row.event === "tool.failed" || row.event === "tool.blocked") failed = true;
+    // Превью — последний осмысленный текст хода: ответ модели или итог;
+    // reasoning не годится — это не то, что агент говорит миру.
+    if ((row.event === "model.completed" || row.event === "agent.summary") && row.detail) {
+      preview = row.detail;
+    }
+  }
+  const status: TraceSectionSummary["status"] = failed ? "error" : running ? "running" : "done";
+  return { tools, tokens, preview: preview.replace(/\s+/g, " ").trim().slice(0, 320), status };
+}
+
 // Модификатор строки: тулза / ошибка / рамка рана (start и статусы — приглушённые).
 export function traceRowClass(entry: AgentRunTraceEntry): string {
   if (entry.event === "tool.failed" || entry.event === "tool.blocked") return "runs-trace__row runs-trace__row--error";
@@ -95,8 +133,10 @@ export function traceRowClass(entry: AgentRunTraceEntry): string {
   return "runs-trace__row";
 }
 
-/** Список строк трейса со свёрткой по ходам; состояние раскрытия — внутри. */
-export function RunTraceList({ trace }: { trace: AgentRunTraceEntry[] }) {
+/** Список строк трейса со свёрткой по ходам; состояние раскрытия — внутри.
+ *  truncated — журнал длиннее потолка: старые ходы выпали, показывает
+ *  пометку вместо молчаливой потери начала. */
+export function RunTraceList({ trace, truncated = false }: { trace: AgentRunTraceEntry[]; truncated?: boolean }) {
   const { t, locale } = useLocale();
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [collapsedTurns, setCollapsedTurns] = useState<Set<string>>(new Set());
@@ -112,6 +152,7 @@ export function RunTraceList({ trace }: { trace: AgentRunTraceEntry[] }) {
   };
 
   const sections = foldTraceSections(trace);
+  const turnCount = sections.reduce((sum, section) => (section.kind === "turn" ? sum + 1 : sum), 0);
   let cursor = 0;
   const renderRow = (entry: AgentRunTraceEntry) => {
     const index = cursor++;
@@ -162,6 +203,9 @@ export function RunTraceList({ trace }: { trace: AgentRunTraceEntry[] }) {
   };
   return (
     <ul className="runs-trace">
+      {truncated && (
+        <li className="runs-trace__note">{t("agents.runs.traceTruncated", { count: turnCount })}</li>
+      )}
       {sections.map((section) => {
         if (section.kind === "rows") return section.rows.map(renderRow);
         const key = section.kind === "turn" ? `turn-${section.turn}` : "knowledge";
@@ -178,7 +222,7 @@ export function RunTraceList({ trace }: { trace: AgentRunTraceEntry[] }) {
             setKnowledgeOpen((value) => !value);
           }
         };
-        const tokens = section.rows.reduce((sum, row) => sum + (row.tokens ?? 0), 0);
+        const summary = section.kind === "turn" ? traceSectionSummary(section.rows) : null;
         return (
           <li key={key} className="runs-trace__group">
             <button
@@ -192,16 +236,31 @@ export function RunTraceList({ trace }: { trace: AgentRunTraceEntry[] }) {
                   ? t("agents.runs.traceTurn", { turn: section.turn })
                   : t("agents.runs.traceKnowledge")}
               </span>
+              {summary !== null && summary.tools > 0 && (
+                <span className="runs-trace__group-tools">⚙ {summary.tools}</span>
+              )}
+              {summary !== null && summary.tokens > 0 && (
+                <span className="runs-trace__group-tokens">
+                  {t("agents.runs.traceTokens", { count: summary.tokens })}
+                </span>
+              )}
+              {summary !== null && summary.preview !== "" && (
+                <span className="runs-trace__group-preview">{summary.preview}</span>
+              )}
               {section.kind === "knowledge" ? (
                 <span className="runs-trace__badge">
                   {t("agents.runs.traceHints", { count: section.rows.length })}
                 </span>
               ) : (
-                tokens > 0 && (
-                  <span className="runs-trace__badge">
-                    {t("agents.runs.traceTokens", { count: tokens })}
-                  </span>
-                )
+                <span className="runs-trace__group-time">
+                  {formatTraceTime(section.rows[0]?.occurred_at, locale)}
+                </span>
+              )}
+              {summary !== null && (
+                <span
+                  className={`runs-trace__group-dot runs-trace__group-dot--${summary.status}`}
+                  aria-hidden="true"
+                />
               )}
               <span className="runs-trace__chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
             </button>

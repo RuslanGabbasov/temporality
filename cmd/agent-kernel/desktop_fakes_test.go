@@ -768,8 +768,29 @@ func (j *desktopTestJournal) server(t *testing.T) *httptest.Server {
 		} else {
 			sort.SliceStable(out, func(i, k int) bool { return out[i].OccurredAt.Before(out[k].OccurredAt) })
 		}
+		// Курсорная пагинация как в проде (cursor здесь — смещение в
+		// отсортированном списке, внутреннее соглашение фейка), limit
+		// ограничивает страницу; next_cursor означает продолжение.
+		offset := 0
+		if cursor := query.Get("cursor"); cursor != "" {
+			if parsed, err := strconv.Atoi(cursor); err == nil && parsed > 0 {
+				offset = parsed
+			}
+		}
+		if offset > 0 {
+			if offset >= len(out) {
+				out = out[:0]
+			} else {
+				out = out[offset:]
+			}
+		}
+		nextCursor := ""
+		if limit, err := strconv.Atoi(query.Get("limit")); err == nil && limit > 0 && limit < len(out) {
+			out = out[:limit]
+			nextCursor = strconv.Itoa(offset + limit)
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"events": out, "count": len(out), "next_cursor": ""})
+		_ = json.NewEncoder(w).Encode(map[string]any{"events": out, "count": len(out), "next_cursor": nextCursor})
 	}))
 }
 

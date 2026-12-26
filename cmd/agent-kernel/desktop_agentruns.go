@@ -34,8 +34,16 @@ const (
 	desktopAgentRunsRunningLimit = 200
 	// Терминальные события (одна desc-страница на все три типа): статусы строк.
 	desktopAgentRunsTerminalLimit = 400
-	// Хвост трейса в карточке рана (после слияния tool-пар).
-	desktopAgentRunTraceLimit = 120
+	// Трейс карточки рана: журнал читается целиком, asc-пагинацией (как в
+	// collectAgentRunActivity) — на длинных ранах ходы больше не выпадают и
+	// нумерация «Ход N» идёт с первого, а окно не открывается в середине
+	// хода. Потолок сырых событий ограничивает бесконечный ран;
+	// desktopAgentRunTraceLimit — потолок записей трейса (после слияния
+	// tool-пар): при переполнении срез по границе хода и честная пометка
+	// trace_truncated в карточке.
+	desktopAgentRunTracePageSize = 500
+	desktopAgentRunTraceEventsLimit = 5000
+	desktopAgentRunTraceLimit = 1200
 	// Пагинация событий для Activity UI: страница журнала за один проход.
 	desktopAgentRunActivityPageSize = 500
 	// Потолок событий рана в ответе Activity UI: свёртка видит весь журнал,
@@ -103,6 +111,10 @@ type desktopAgentRunDetail struct {
 	Answer      string                      `json:"answer,omitempty"`
 	Error       string                      `json:"error,omitempty"`
 	Trace       []desktopAgentRunTraceEntry `json:"trace"`
+	// Журнал длиннее потолка (событий или записей): трейс урезан по границе
+	// хода, старые ходы выпали — UI показывает пометку «показаны последние
+	// ходы» вместо молчаливой потери начала.
+	TraceTruncated bool `json:"trace_truncated,omitempty"`
 }
 
 func (d *desktopAPI) registerDesktopAgentRunRoutes(mux *http.ServeMux, gate *controlplane.Gate) {
@@ -358,17 +370,39 @@ func (d *desktopAPI) collectAgentRuns(ctx context.Context, owners []string) []de
 
 // collectAgentRunDetail — карточка рана: запуск (владелец обязателен — чужой
 // ран отвечает 404, не раскрывая существование), терминальное событие,
-// ответ агента из agent.summary и компактный хвост трейса.
+// ответ агента из agent.summary и трейс по всему журналу рана.
 func (d *desktopAPI) collectAgentRunDetail(ctx context.Context, owners []string, runID string) (desktopAgentRunDetail, bool) {
 	detail := desktopAgentRunDetail{RunID: runID, Trace: []desktopAgentRunTraceEntry{}}
 	if runID == "" {
 		return detail, false
 	}
-	events := d.desktopJournalEvents(ctx, desktopJournalParam(map[string]string{
-		"run": runID, "order": "desc", "limit": strconv.Itoa(desktopAgentRunTraceLimit * 2),
-	}))
-	// run.started мог выйти из хвостового окна длинного рана — дегражаем
-	// отдельным запросом: он несёт владельца, заголовок и момент старта.
+	// Журнал рана читается целиком, asc-пагинацией (как в
+	// collectAgentRunActivity). Хвостовое окно на длинном ране открывалось в
+	// середине хода: старые ходы выпадали, нумерация «Ход N» начиналась с
+	// середины, верхняя строка трейса была обрезанной.
+	events := []observation.Event{}
+	cursor := ""
+	rawTruncated := false
+	for {
+		query := desktopJournalParam(map[string]string{
+			"run": runID, "order": "asc", "limit": strconv.Itoa(desktopAgentRunTracePageSize),
+		})
+		if cursor != "" {
+			query.Set("cursor", cursor)
+		}
+		page, next := d.desktopJournalEventsPage(ctx, query)
+		events = append(events, page...)
+		if next == "" || len(page) == 0 {
+			break
+		}
+		cursor = next
+		if len(events) >= desktopAgentRunTraceEventsLimit {
+			rawTruncated = true
+			break
+		}
+	}
+	// В полном журнале run.started есть всегда; отдельный запрос — защита от
+	// журнала, потерявшего старт (он несёт владельца, заголовок и момент).
 	var startedEvent observation.Event
 	haveStarted := false
 	for _, ev := range events {
@@ -405,49 +439,41 @@ func (d *desktopAPI) collectAgentRunDetail(ctx context.Context, owners []string,
 	detail.Title = desktopRunTitleOf(startedEvent)
 	detail.StartedAt = startedEvent.OccurredAt.Format(time.RFC3339Nano)
 	detail.Status = "running"
-	// desc-страница: первая встреча терминального типа и agent.summary —
-	// последние по времени.
+	// asc-журнал: последние по времени терминальное событие и agent.summary
+	// перетирают более ранние — тот же итог, что «первая встреча в desc».
 	for _, ev := range events {
 		switch ev.Type {
 		case "run.completed":
-			if detail.Status == "running" {
-				detail.Status = "completed"
-				detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
-			}
+			detail.Status = "completed"
+			detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
 		case "run.failed":
-			if detail.Status == "running" {
-				detail.Status = "failed"
-				detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
-				detail.Error = desktopEventText(ev, "error_type", "error")
-			}
+			detail.Status = "failed"
+			detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
+			detail.Error = desktopEventText(ev, "error_type", "error")
 		case "run.cancelled":
-			if detail.Status == "running" {
-				detail.Status = "cancelled"
-				detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
-			}
+			detail.Status = "cancelled"
+			detail.CompletedAt = desktopRFC3339(ev.OccurredAt)
 		case "agent.summary":
-			if detail.Answer == "" {
-				detail.Answer = desktopEventText(ev, "answer")
-			}
+			detail.Answer = desktopEventText(ev, "answer")
 		}
 	}
-	// Хвост трейса, старые сверху: журнал отвечает desc, разворачиваем и
-	// сливаем сырые события в записи карточки (tool-парные операции — в одну
-	// строку с длительностью, тексты модели — кумулятивный дельта хода).
-	detail.Trace = desktopRunTrace(events, startedEvent)
+	// Трейс, старые сверху: сырые события (уже asc) сливаются в записи
+	// карточки (tool-парные операции — в одну строку с длительностью, тексты
+	// модели — кумулятивный дельта хода); при переполнении — срез по границе
+	// хода и пометка trace_truncated.
+	var traceTruncated bool
+	detail.Trace, traceTruncated = desktopRunTrace(events, startedEvent, desktopAgentRunTraceLimit)
+	detail.TraceTruncated = rawTruncated || traceTruncated
 	return detail, true
 }
 
-// desktopRunTrace — записи карточки из desc-страницы журнала. run.started
-// добавляется явно (на длинных ранах он выпадает из хвостового окна и уже
-// дегражден отдельным запросом в collectAgentRunDetail), turn.started/
-// turn.completed и события без человеческого текста в карточку не попадают —
-// они шум, ход читается по модельным записям и времени.
-func desktopRunTrace(events []observation.Event, startedEvent observation.Event) []desktopAgentRunTraceEntry {
-	asc := make([]observation.Event, len(events))
-	for i, ev := range events {
-		asc[len(events)-1-i] = ev
-	}
+// desktopRunTrace — записи карточки из asc-журнала рана. run.started
+// добавляется явно, turn.started/turn.completed и события без человеческого
+// текста в карточку не попадают — они шум, ход читается по модельным записям
+// и времени. При переполнении лимита записей срез идёт по границе хода (как
+// turnAlignedWindow веба): окно, открывающееся в середине хода, рвёт секцию
+// «Ход N». Второй результат — признак урезанного трейса.
+func desktopRunTrace(events []observation.Event, startedEvent observation.Event, limit int) ([]desktopAgentRunTraceEntry, bool) {
 	entries := []desktopAgentRunTraceEntry{{
 		OccurredAt: startedEvent.OccurredAt.Format(time.RFC3339Nano),
 		Event:      startedEvent.Type,
@@ -479,7 +505,7 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 		}
 		return turn
 	}
-	for _, ev := range asc {
+	for _, ev := range events {
 		switch ev.Type {
 		case "run.started":
 			continue
@@ -588,19 +614,27 @@ func desktopRunTrace(events []observation.Event, startedEvent observation.Event)
 			})
 		}
 	}
-	// Убрать перезаписанные живые записи и обрезать до хвоста; run.started
-	// закреплён первым — на длинных ранах ради него окно тела уже на единицу.
+	// Убрать перезаписанные живые записи; run.started закреплён первым.
 	merged := entries[:0]
 	for _, entry := range entries {
 		if entry.Event != "" {
 			merged = append(merged, entry)
 		}
 	}
-	if len(merged) > desktopAgentRunTraceLimit {
-		tail := merged[len(merged)-(desktopAgentRunTraceLimit-1):]
-		merged = append([]desktopAgentRunTraceEntry{merged[0]}, tail...)
+	truncated := false
+	if len(merged) > limit {
+		truncated = true
+		// Срез по границе хода: раздвигаем окно назад до начала хода, который
+		// иначе открылся бы в середине (записи одного хода держатся вместе,
+		// run.started остаётся первым). Нулевой Turn (строки вне ходов) и
+		// первая запись после run.started срез не двигают.
+		cut := len(merged) - limit + 1
+		for cut > 1 && merged[cut-1].Turn != 0 && merged[cut-1].Turn == merged[cut].Turn {
+			cut--
+		}
+		merged = append([]desktopAgentRunTraceEntry{merged[0]}, merged[cut:]...)
 	}
-	return merged
+	return merged, truncated
 }
 
 // desktopEventOpID — ключ связки started+terminal; без operation_id каждая

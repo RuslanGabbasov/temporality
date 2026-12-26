@@ -172,13 +172,8 @@ func TestDesktopAgentRunDetailTraceMerge(t *testing.T) {
 		desktopRunEvent("agent.summary", "run-x", "agent-1", "rd", "task-x", base.Add(8*time.Minute), map[string]any{"answer": "# Готово\n\nВсё зелёное"}),
 		desktopRunEvent("hint.progress", "run-x", "alice", "rd", "task-x", base.Add(9*time.Minute), map[string]any{"text": "прогресс"}),
 	}
-	// Журнал отдаёт страницу в desc-порядке — как в проде.
-	desc := make([]observation.Event, len(asc))
-	for i, ev := range asc {
-		desc[len(asc)-1-i] = ev
-	}
-
-	entries := desktopRunTrace(desc, asc[0])
+	// Журнал отдаёт страницы в asc-порядке — как в проде (пагинация карточки).
+	entries, _ := desktopRunTrace(asc, asc[0], desktopAgentRunTraceLimit)
 
 	var texts []string
 	for _, entry := range entries {
@@ -223,8 +218,9 @@ func TestDesktopAgentRunDetailTraceMerge(t *testing.T) {
 	require.Equal(t, "прогресс", entries[6].Text)
 }
 
-// TestDesktopRunTraceTailCap — трейс обрезается до хвоста (новые сверху
-// списка, старые выпадают).
+// TestDesktopRunTraceTailCap — записи вне ходов не спасает и потолок:
+// трейс обрезается до лимита (новые сверху списка, старые выпадают), пометка
+// урезанности выставлена.
 func TestDesktopRunTraceTailCap(t *testing.T) {
 	base := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
 	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
@@ -233,12 +229,9 @@ func TestDesktopRunTraceTailCap(t *testing.T) {
 		asc = append(asc, desktopRunEvent("hint.progress", "run-x", "alice", "rd", "task-x",
 			base.Add(time.Duration(i+1)*time.Second), map[string]any{"text": strconv.Itoa(i)}))
 	}
-	desc := make([]observation.Event, len(asc))
-	for i, ev := range asc {
-		desc[len(asc)-1-i] = ev
-	}
 
-	entries := desktopRunTrace(desc, started)
+	entries, truncated := desktopRunTrace(asc, started, desktopAgentRunTraceLimit)
+	require.True(t, truncated)
 	require.Len(t, entries, desktopAgentRunTraceLimit)
 	// run.started добавлен явно и выживает, самая старая hint-строка выпала:
 	// новая (последняя по времени) — последняя в трейсе.
@@ -246,9 +239,63 @@ func TestDesktopRunTraceTailCap(t *testing.T) {
 	require.Equal(t, strconv.Itoa(len(asc)-2), entries[len(entries)-1].Text)
 }
 
-// TestDesktopRunTraceTurnWindowMidTurn — окно журнала начинается в середине
-// хода (turn.started выпал из desc-страницы): tool-записи без data.turn не
-// должны нумероваться счётчиком от окна, иначе один ход получает разные
+// TestDesktopRunTraceTurnAlignedCut — срез по границе хода: потолок записей
+// рвёт ход посередине, окно раздвигается назад до его начала — записи одного
+// хода не разрываются между «выпало» и «показано».
+func TestDesktopRunTraceTurnAlignedCut(t *testing.T) {
+	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
+	asc := []observation.Event{started}
+	turns := 0
+	for turn := 1; len(asc) <= 1220; turn++ {
+		// Ход = ответ модели + две tool-пары (3 записи после слияния): срез
+		// почти всегда придётся на середину хода.
+		at := func(ms int) time.Time {
+			return base.Add(time.Duration(turn)*time.Second + time.Duration(ms)*time.Millisecond)
+		}
+		asc = append(asc,
+			desktopRunEvent("model.completed", "run-x", "alice", "rd", "task-x",
+				at(0), map[string]any{"turn": float64(turn), "total_tokens": float64(100)}),
+			desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x",
+				at(1), map[string]any{"tool": "run_command", "operation_id": "op-" + strconv.Itoa(turn) + "a"}),
+			desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x",
+				at(2), map[string]any{"tool": "run_command", "operation_id": "op-" + strconv.Itoa(turn) + "a", "output": "ok"}),
+			desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x",
+				at(3), map[string]any{"tool": "read_file", "operation_id": "op-" + strconv.Itoa(turn) + "b"}),
+			desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x",
+				at(4), map[string]any{"tool": "read_file", "operation_id": "op-" + strconv.Itoa(turn) + "b", "output": "data"}),
+		)
+		turns = turn
+	}
+
+	const limit = 100
+	entries, truncated := desktopRunTrace(asc, started, limit)
+	require.True(t, truncated)
+	// run.started закреплён первым, окно шире лимита не более чем на ход.
+	require.Equal(t, "run.started", entries[0].Event)
+	require.LessOrEqual(t, len(entries), limit+3)
+	// Первая запись после запуска открывает ход с начала: её Turn совпадает
+	// со следующей записью (тот же ход) и отличается от выпавшего предыдущего.
+	first := entries[1]
+	require.NotZero(t, first.Turn)
+	require.Equal(t, first.Turn, entries[2].Turn)
+	// Все записи первого показанного хода дошли (нет обрывка в начале окна):
+	// model.completed + обе tool-записи хода.
+	turnRows := 0
+	for _, entry := range entries[1:] {
+		if entry.Turn != first.Turn {
+			break
+		}
+		turnRows++
+	}
+	require.Equal(t, 3, turnRows, "ход %d должен быть показан целиком", first.Turn)
+	// Последний ход — самый свежий.
+	require.Equal(t, turns, entries[len(entries)-1].Turn)
+}
+
+// TestDesktopRunTraceTurnWindowMidTurn — ход без turn.started (старый журнал
+// или ход, у которого маркер потерялся): tool-записи без data.turn не должны
+// нумероваться счётчиком от начала окна, иначе один ход получает разные
 // метки (model.completed — честный глобальный номер, tools — 1,2,…) и
 // секции «Ход N» в карточке чередуются. Tools идут после model.completed
 // своего хода, поэтому наследуют его номер; следующий turn.started с
@@ -257,6 +304,7 @@ func TestDesktopRunTraceTurnWindowMidTurn(t *testing.T) {
 	base := time.Date(2026, 12, 18, 10, 39, 0, 0, time.UTC)
 	started := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)
 	asc := []observation.Event{
+		started,
 		desktopRunEvent("model.completed", "run-x", "alice", "rd", "task-x", base.Add(time.Second), map[string]any{"turn": float64(20), "total_tokens": float64(100)}),
 		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(2*time.Second), map[string]any{"tool": "run_command", "operation_id": "op-1"}),
 		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(7*time.Second), map[string]any{"tool": "run_command", "operation_id": "op-1", "output": "ok", "exit_code": float64(0)}),
@@ -265,12 +313,8 @@ func TestDesktopRunTraceTurnWindowMidTurn(t *testing.T) {
 		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(10*time.Second), map[string]any{"tool": "read_file", "operation_id": "op-2"}),
 		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(11*time.Second), map[string]any{"tool": "read_file", "operation_id": "op-2", "output": "data"}),
 	}
-	desc := make([]observation.Event, len(asc))
-	for i, ev := range asc {
-		desc[len(asc)-1-i] = ev
-	}
 
-	entries := desktopRunTrace(desc, started)
+	entries, _ := desktopRunTrace(asc, started, desktopAgentRunTraceLimit)
 
 	var turns []int
 	for _, entry := range entries {
@@ -298,12 +342,8 @@ func TestDesktopRunTraceTurnLabelsSync(t *testing.T) {
 		desktopRunEvent("tool.started", "run-x", "alice", "rd", "task-x", base.Add(5*time.Second), map[string]any{"tool": "run_command", "operation_id": "op-1"}),
 		desktopRunEvent("tool.completed", "run-x", "alice", "rd", "task-x", base.Add(6*time.Second), map[string]any{"tool": "run_command", "operation_id": "op-1", "output": "ok"}),
 	}
-	desc := make([]observation.Event, len(asc))
-	for i, ev := range asc {
-		desc[len(asc)-1-i] = ev
-	}
 
-	entries := desktopRunTrace(desc, asc[0])
+	entries, _ := desktopRunTrace(asc, asc[0], desktopAgentRunTraceLimit)
 
 	var turns []int
 	for _, entry := range entries {
@@ -314,6 +354,75 @@ func TestDesktopRunTraceTurnLabelsSync(t *testing.T) {
 	require.Equal(t, []int{0, 1, 7, 7}, turns)
 }
 
+// desktopTurnJournal — журнал рана с turn.started+model.completed на каждый
+// ход (turnsTotal ходов) и терминальным завершением.
+func desktopTurnJournal(base time.Time, runID string, turnsTotal int) *desktopTestJournal {
+	events := []observation.Event{
+		desktopRunEvent("run.started", runID, "alice", "rd", "task-x", base, map[string]any{"title": "Длинный ран"}),
+	}
+	for turn := 1; turn <= turnsTotal; turn++ {
+		at := base.Add(time.Duration(turn) * time.Second)
+		events = append(events,
+			desktopRunEvent("turn.started", runID, "alice", "rd", "task-x", at, map[string]any{"turn": float64(turn)}),
+			desktopRunEvent("model.completed", runID, "alice", "rd", "task-x", at.Add(time.Millisecond),
+				map[string]any{"turn": float64(turn), "total_tokens": float64(100 + turn), "text": "ответ хода " + strconv.Itoa(turn)}),
+		)
+	}
+	events = append(events, desktopRunEvent("run.completed", runID, "alice", "rd", "task-x",
+		base.Add(time.Duration(turnsTotal+1)*time.Second), nil))
+	return &desktopTestJournal{events: events}
+}
+
+// TestDesktopAgentRunDetailFullJournal — журнал читается целиком (несколько
+// asc-страниц): на ране длиннее прежнего хвостового окна карточка всё равно
+// показывает ходы с первого, и пометка урезанности не выставляется.
+func TestDesktopAgentRunDetailFullJournal(t *testing.T) {
+	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	const turnsTotal = 600 // 1201 событие: три asc-страницы по 500
+	journal := desktopTurnJournal(base, "run-long", turnsTotal)
+	server := newDesktopTestServer(t, newDesktopTestStore(), journal.server(t).URL)
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/run-long")
+	require.Equal(t, 200, status, body)
+
+	var detail desktopAgentRunDetail
+	require.NoError(t, json.Unmarshal([]byte(body), &detail))
+	require.Equal(t, "completed", detail.Status)
+	require.False(t, detail.TraceTruncated)
+	// run.started + по одной записи на ход: полный трейс, ходы с первого.
+	require.Len(t, detail.Trace, turnsTotal+1)
+	require.Equal(t, "run.started", detail.Trace[0].Event)
+	require.Equal(t, 1, detail.Trace[1].Turn)
+	require.Equal(t, turnsTotal, detail.Trace[len(detail.Trace)-1].Turn)
+}
+
+// TestDesktopAgentRunDetailTraceCeilingTruncated — потолок сырых событий
+// длинного рана: трейс урезан по границе хода, пометка trace_truncated
+// доходит до карточки, последние ходы на месте.
+func TestDesktopAgentRunDetailTraceCeilingTruncated(t *testing.T) {
+	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	const turnsTotal = 3000 // 6001 событие > desktopAgentRunTraceEventsLimit
+	journal := desktopTurnJournal(base, "run-huge", turnsTotal)
+	server := newDesktopTestServer(t, newDesktopTestStore(), journal.server(t).URL)
+
+	status, body := desktopGet(t, server, "alicetoken", "/v1/desktop/agent-runs/run-huge")
+	require.Equal(t, 200, status, body)
+
+	var detail desktopAgentRunDetail
+	require.NoError(t, json.Unmarshal([]byte(body), &detail))
+	require.True(t, detail.TraceTruncated)
+	// Окно начинается с целого хода (не с середины) и несёт свежий конец.
+	require.Len(t, detail.Trace, desktopAgentRunTraceLimit)
+	require.Equal(t, "run.started", detail.Trace[0].Event)
+	first := detail.Trace[1]
+	require.NotZero(t, first.Turn)
+	require.Greater(t, first.Turn, 1, "старые ходы выпали")
+	require.Equal(t, first.Turn+1, detail.Trace[2].Turn, "нумерация ходов подряд, без разрывов")
+	require.Less(t, detail.Trace[len(detail.Trace)-1].Turn, turnsTotal, "хвост журнала тоже не доехал")
+}
+
+// TestDesktopRunTitleOfFallsBackToTaskAndRun — заголовок карточки без
+// data.title: задача, затем run_id.
 func TestDesktopRunTitleOfFallsBackToTaskAndRun(t *testing.T) {
 	base := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
 	ev := desktopRunEvent("run.started", "run-x", "alice", "rd", "task-x", base, nil)

@@ -106,4 +106,31 @@ describe("RunTabView (§6.4)", () => {
     expect(container.querySelector(".run-console__field")).toBeNull();
     expect(container.textContent).toContain("Ран завершён");
   });
+
+  it("урезанный трейс: пометка о последних ходах в консоли", async () => {
+    const long: AgentRunDetail = {
+      ...detail,
+      trace_truncated: true,
+      trace: [
+        { occurred_at: "2026-12-18T10:00:00Z", event: "model.completed", turn: 18, detail: "a", markdown: true },
+        { occurred_at: "2026-12-18T10:01:00Z", event: "model.completed", turn: 19, detail: "b", markdown: true },
+      ],
+    } as AgentRunDetail;
+    await act(async () => {
+      root.render(
+        <RunTabView
+          run={runOf("running")}
+          detail={long}
+          loading={false}
+          notice={null}
+          onInstruction={() => true}
+          onStop={() => {}}
+          onContinue={() => {}}
+        />,
+      );
+    });
+    const note = container.querySelector(".runs-trace__note");
+    expect(note).not.toBeNull();
+    expect(note!.textContent).toContain("последние 2 ходов");
+  });
 });

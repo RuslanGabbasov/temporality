@@ -686,6 +686,8 @@ export interface AgentRunTraceEntry {
 export interface AgentRunDetail extends Omit<AgentRun, "actor"> {
   answer?: string;
   trace: AgentRunTraceEntry[];
+  /** Журнал длиннее потолка: трейс урезан по границе хода (старые ходы выпали). */
+  trace_truncated?: boolean;
 }
 
 // --- Unified Activity Protocol (docs/agent-observability.md §3–§4) ---------

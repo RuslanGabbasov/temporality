@@ -303,6 +303,7 @@ export const en = {
   "agents.runs.traceEmpty": "No trace yet.",
   "agents.runs.traceTokens": "{count} tokens",
   "agents.runs.traceTurn": "Turn {turn}",
+  "agents.runs.traceTruncated": "Showing the latest {count} turns — the start of the run did not fit",
   "agents.tabActivity": "Activity ({count})",
   "agents.tabDialogs": "Dialogs",
   "agents.tabRuns": "Background runs",

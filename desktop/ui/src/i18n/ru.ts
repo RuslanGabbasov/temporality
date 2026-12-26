@@ -303,6 +303,7 @@ export const ru = {
   "agents.runs.traceEmpty": "Трейс пуст.",
   "agents.runs.traceTokens": "{count} токенов",
   "agents.runs.traceTurn": "Ход {turn}",
+  "agents.runs.traceTruncated": "Показаны последние {count} ходов — начало рана не уместилось",
   "agents.tabActivity": "Активность ({count})",
   "agents.tabDialogs": "Диалоги",
   "agents.tabRuns": "Фоновые раны",

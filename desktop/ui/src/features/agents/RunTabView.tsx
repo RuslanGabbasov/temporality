@@ -97,7 +97,7 @@ export function RunTabView({
         ) : detail === null || detail.trace.length === 0 ? (
           <p className="run-console__empty">{t("agents.runs.traceEmpty")}</p>
         ) : (
-          <RunTraceList key={run.run_id} trace={detail.trace} />
+          <RunTraceList key={run.run_id} trace={detail.trace} truncated={detail.trace_truncated === true} />
         )}
       </div>
       <div className="run-console__input">
