@@ -125,6 +125,7 @@
 <a class="docs-nav-row" href="web-desktop-parity-v2.html">ТЗ: Восстановление Web Overview и унификация Run Trace в Web/Desktop</a>
 <a class="docs-nav-row" href="web-desktop-parity.html">Web/Desktop Parity Audit & Acceptance Matrix</a>
 <a class="docs-nav-row" href="web-research.html">Веб-исследования агентов (Web Research)</a>
+<a class="docs-nav-row" href="worksession-improvments.html">ТЗ: Переработка Desktop-клиента Temporality в рабочее место разработчика</a>
 <div class="docs-nav-section">&nbsp;</div><a class="docs-nav-row" href="../../">← На сайт</a></nav></aside>
 <article class="docs-content">
 <div class="docs-eyebrow">Инженерные документы</div>
@@ -249,11 +250,17 @@ workspace, а блок честно говорит, что папка не ис�
 workspace (<code>loadFolderOptions</code>), вложенные пути дописываются руками —
 меню не браузер путей;</li>
 <li><strong>Десктоп-диалог с агентом</strong>: то же меню, <code>@folder:&lt;путь&gt;</code> вставляется
-канонической формой;</li>
+канонической формой, а путь <strong>дополняется</strong> каталогами машины — от домашней
+папки и сразу, без единого набранного символа (как в редакторе); выбор
+каталога продолжает дополнение внутрь, строка «Выбрать &lt;путь&gt;» заканчивает
+его (docs/temporality-desktop.md §20.6);</li>
+<li><strong>Раздел «Репозитории»</strong> (docs/temporality-desktop.md §20): кнопка
+«Работать в этой папке» подставляет в черновик диалога <code>@folder:&lt;путь локальной копии&gt;</code>;</li>
 <li><strong>Быстрая задача десктопа</strong> (Cmd/Ctrl+K, «Мой день»): <code>@folder:&lt;путь&gt;</code>
 распознаётся парсером наравне с <code>#проектом</code> и <code>!!</code>, показывается чипом и
-сохраняется в описании задачи — откуда его забирает делегирование агенту
-(<code>workDelegationPrompt</code> кладёт заголовок И описание в промпт рана).</li>
+сохраняется в описании задачи — с тем же дополнением пути, что и в диалоге —
+откуда его забирает делегирование агенту (<code>workDelegationPrompt</code> кладёт
+заголовок И описание в промпт рана).</li>
 </ul>
 <p>Упоминание доходит до рана и тогда, когда формулировку переписывает модель:
 при запуске фоновой задачи из разговора <code>@folder:</code> из исходного сообщения
