@@ -1426,7 +1426,9 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 		launcher := conversationLaunchRegistry.Load()
 		turnTools = buildConversationAssistantTools(activities, store, conversation, projectID, origin, launcher, launcher.runResolver())
 		if store != nil && externalExecution {
-			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID)...)
+			// Локальное исполнение хода идёт под Run-идентичностью разговора:
+			// без неё диспетчер полномочий отказывал каждой операции local_shell.
+			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID, conversationLocalExecRunID(conversation.ID))...)
 			// Единая поверхность исполнения (§5.2): реестр сред, запрос
 			// полномочий и операции через явный target_handle.
 			turnTools = append(turnTools, buildExecutionTools(store, conversation.OwnerID, tokenKey, projectID)...)
@@ -1434,7 +1436,7 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 	} else {
 		turnTools = buildConversationDirectTools(activities, store, conversation, projectID)
 		if store != nil && externalExecution {
-			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID)...)
+			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID, conversationLocalExecRunID(conversation.ID))...)
 			turnTools = append(turnTools, buildExecutionTools(store, conversation.OwnerID, tokenKey, projectID)...)
 		}
 	}

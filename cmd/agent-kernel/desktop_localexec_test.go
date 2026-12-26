@@ -147,7 +147,7 @@ func TestLocalExecRequiresANode(t *testing.T) {
 	require.Error(t, err)
 
 	// Без узла инструменты не предлагаются модели вовсе.
-	require.Nil(t, buildLocalExecTools(&fakeLocalExecStore{}, "alice", ""))
+	require.Nil(t, buildLocalExecTools(&fakeLocalExecStore{}, "alice", "", "convrun-1"))
 }
 
 func TestLocalExecApprovalFlipsTheRequest(t *testing.T) {
@@ -274,7 +274,7 @@ func TestLocalExecPicksTheFreshestNode(t *testing.T) {
 }
 
 func TestLocalExecToolsMapToRuntimeContracts(t *testing.T) {
-	tools := buildLocalExecTools(localExecFixture(), "alice", "proj-1")
+	tools := buildLocalExecTools(localExecFixture(), "alice", "proj-1", "convrun-1")
 	// §12.2: модель-видимый набор — только local_shell (docker/compose/http/
 	// files доступны через shell-команды).
 	require.Len(t, tools, 1)
@@ -285,6 +285,108 @@ func TestLocalExecToolsMapToRuntimeContracts(t *testing.T) {
 	// Агентское имя и канонический tool_id — существующий контракт
 	// Local Runtime (параллельный протокол не создаётся, §5.2).
 	require.Equal(t, "shell", agent.LocalExecToolID(tools[0].def.Name))
+}
+
+// fakeLocalExecMandateStore — фейк, реализующий контур мандатов (§8.2).
+// Именно его отсутствие в fakeLocalExecStore скрывало баг: без поверхности
+// мандатов authorizeExecutionOperation уходил в legacy-режим и разрешал всё.
+type fakeLocalExecMandateStore struct {
+	*fakeLocalExecStore
+	mandates map[string]workspace.Mandate
+	targets  map[string]workspace.ExecutionTarget
+}
+
+func (f *fakeLocalExecMandateStore) CreateMandate(_ context.Context, m *workspace.Mandate) error {
+	if f.mandates == nil {
+		f.mandates = map[string]workspace.Mandate{}
+	}
+	f.mandates[m.ID] = *m
+	return nil
+}
+
+func (f *fakeLocalExecMandateStore) GetMandate(_ context.Context, id string) (workspace.Mandate, error) {
+	if m, ok := f.mandates[id]; ok {
+		return m, nil
+	}
+	return workspace.Mandate{}, workspace.ErrNotFound
+}
+
+func (f *fakeLocalExecMandateStore) ListMandates(_ context.Context, userID string, _ bool) ([]workspace.Mandate, error) {
+	out := []workspace.Mandate{}
+	for _, m := range f.mandates {
+		if m.UserID == userID {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeLocalExecMandateStore) GetExecutionTarget(_ context.Context, id string) (workspace.ExecutionTarget, error) {
+	if t, ok := f.targets[id]; ok {
+		return t, nil
+	}
+	return workspace.ExecutionTarget{}, workspace.ErrNotFound
+}
+
+func localExecMandateFixture() *fakeLocalExecMandateStore {
+	base := localExecFixture()
+	// Своя рабочая станция пользователя: ровно тот случай, что у local_shell.
+	return &fakeLocalExecMandateStore{
+		fakeLocalExecStore: base,
+		mandates:           map[string]workspace.Mandate{},
+		targets: map[string]workspace.ExecutionTarget{
+			workstationTargetID("node-1"): {
+				ID:      workstationTargetID("node-1"),
+				OwnerID: "alice",
+				Name:    "MacBook",
+				Type:    workspace.TargetTypeWorkstation,
+				Enabled: true,
+				NodeID:  "node-1",
+			},
+		},
+	}
+}
+
+// TestLocalExecConversationToolAuthorizesWithRunID — регрессия «доступ к файловой
+// системе из десктопа не работает»: тир хода звал runLocal с пустым runID, и
+// диспетчер полномочий отказывал КАЖДОЙ операции local_shell как
+// «mandate requires user, run and operation».
+//
+// Прежние тесты это не ловили: их фейк не реализовывал поверхность мандатов,
+// поэтому authorizeExecutionOperation уходил в legacy-режим и разрешал всё.
+func TestLocalExecConversationToolAuthorizesWithRunID(t *testing.T) {
+	store := localExecMandateFixture()
+	x := newDesktopLocalExec(store)
+	x.poll = time.Millisecond
+	runID := conversationLocalExecRunID("conv-42")
+	require.Equal(t, "convrun-conv-42", runID)
+
+	// Инструмент чата обязан нести Run-идентичность — иначе отказ.
+	tools := buildLocalExecTools(store, "alice", "proj-1", runID)
+	require.Len(t, tools, 1)
+	out, err := tools[0].run(context.Background(), map[string]any{"command": "echo hi"})
+	require.NoError(t, err, "local_shell в чате должен работать, а не падать на мандате")
+	require.Contains(t, out, "hello")
+
+	// Операция прошла через контур и несёт мандат-зонтик разговора.
+	require.NotEmpty(t, store.request.MandateID)
+	require.Equal(t, runID, store.request.RunID)
+	mandate, ok := store.mandates[store.request.MandateID]
+	require.True(t, ok, "мандат-зонтик должен быть выдан и записан")
+	require.Equal(t, "system:implicit", mandate.IssuedBy)
+	require.Equal(t, runID, mandate.RunID)
+	require.Equal(t, workstationTargetID("node-1"), mandate.TargetID)
+}
+
+// TestLocalExecConversationToolDeniedWithoutRunID — закрепляет причину отказа:
+// без Run диспетчер обязан отказывать, а не молча разрешать.
+func TestLocalExecConversationToolDeniedWithoutRunID(t *testing.T) {
+	store := localExecMandateFixture()
+	x := newDesktopLocalExec(store)
+	x.poll = time.Millisecond
+	_, err := x.runLocal(context.Background(), "alice", "proj-1", "shell", map[string]any{"command": "ls"}, "", "")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "mandate requires user, run and operation")
 }
 
 func TestLocalExecToolRequestCarriesCwd(t *testing.T) {

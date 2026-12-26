@@ -57,10 +57,28 @@ func (a desktopLocalExecutor) RunLocalTool(ctx context.Context, call agent.Local
 		agent.LocalExecToolID(call.ToolName), call.Arguments, call.OperationID, call.RunID)
 }
 
+// conversationLocalExecRunID — Run-идентичность локальных операций хода чата
+// (§8.2). Прямой ход пользователя Run не имеет, но диспетчер полномочий
+// работает с мандатом, привязанным к Run. Синтетический id на разговор даёт ту
+// же границу, что и настоящий Run: зонтик-мандат один на разговор
+// (детерминированный id → идемпотентная выдача), не переиспользуется в другом
+// разговоре и отзывается обычной командой вмешательства по этому run_id.
+//
+// Пустой runID здесь был фатален: authorizeExecutionOperation отклонял любую
+// операцию как «mandate requires user, run and operation», поэтому local_shell в
+// десктоп-чате не работал вообще.
+func conversationLocalExecRunID(conversationID string) string {
+	return "convrun-" + desktopExecSafeID(conversationID)
+}
+
 // buildLocalExecTools — инструменты локального исполнения для тира хода.
 // Без узла исполнения инструменты не предлагаются модели: агенту незачем
 // звать то, что заведомо не выполнится.
-func buildLocalExecTools(runtime desktopRuntimeStore, ownerID, projectID string) []directTool {
+//
+// runID обязателен: без него диспетчер полномочий отказывает каждой операции
+// (§8.2 «mandate requires user, run and operation»), поэтому вызывающая сторона
+// передаёт Run хода — для чата это conversationLocalExecRunID.
+func buildLocalExecTools(runtime desktopRuntimeStore, ownerID, projectID, runID string) []directTool {
 	if runtime == nil || ownerID == "" {
 		return nil
 	}
@@ -77,7 +95,7 @@ func buildLocalExecTools(runtime desktopRuntimeStore, ownerID, projectID string)
 			def:     def,
 			timeout: localExecToolTimeout,
 			run: func(ctx context.Context, args map[string]any) (string, error) {
-				return x.runLocal(ctx, ownerID, projectID, agent.LocalExecToolID(def.Name), args, "", "")
+				return x.runLocal(ctx, ownerID, projectID, agent.LocalExecToolID(def.Name), args, "", runID)
 			},
 		})
 	}
