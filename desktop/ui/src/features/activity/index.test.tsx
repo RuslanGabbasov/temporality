@@ -143,7 +143,7 @@ describe("ActivityCenter (§3.2)", () => {
     await render();
     await seed([decisionItem]);
     // Карточка быстрых действий присутствует — человек отвечает не открывая сессию.
-    expect(container.querySelectorAll(".activity-row__actions").length).toBe(1);
+    expect(container.querySelectorAll(".activity-card__actions").length).toBe(1);
     expect(buttons("Показать подробности").length).toBe(1);
   });
 

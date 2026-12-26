@@ -181,17 +181,17 @@ function ActivityRow({ item, expanded, onToggle, onOpenOrigin, onOpenArtifact }:
     void waitingStore.decide(item, kind, draft, "user");
   };
   return (
-    <Card className={cx("activity-row", `activity-row--${group}`)} title={item.title}>
-      <div className="activity-row__meta">
+    <Card className={cx("activity-card", `activity-card--${group}`)} title={item.title}>
+      <div className="activity-card__meta">
         {session !== undefined && <Badge tone="info">{session.title ?? session.id}</Badge>}
         {item.deadline !== undefined && (
           <span className="muted">{t("activity.deadline", { time: formatDue(item.deadline) })}</span>
         )}
         {item.critical && <Badge tone="warning">{t("activity.critical")}</Badge>}
       </div>
-      {item.detail !== undefined && <p className="activity-row__detail">{item.detail}</p>}
+      {item.detail !== undefined && <p className="activity-card__detail">{item.detail}</p>}
 
-      <div className="activity-row__actions">
+      <div className="activity-card__actions">
         {/* Быстрый ответ без открытия сессии (§5.3): тот же механизм, что в очереди. */}
         {item.kind === "hitl" && item.request !== undefined && !item.resolved && (
           <QuickActions item={item} onDecide={decide} />
