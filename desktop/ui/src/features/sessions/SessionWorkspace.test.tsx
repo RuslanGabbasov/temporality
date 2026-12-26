@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+/**
+ * Рабочее пространство сессии (§3.3): контекст работы, а не панели мониторинга.
+ * В одной сессии несколько диалогов (§12 этап 1), основное место — работа, а
+ * связанная работа и результаты открываются по запросу.
+ */
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { Project, WorkSession } from "../../api/types";
+import { MockDesktopClient } from "../../api/mock";
+import { setDesktopClient } from "../../api/client";
+import { setLocale } from "../../i18n";
+import { SessionWorkspace } from "./SessionWorkspace";
+import { loadPersonalState } from "./sessionsModel";
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+Element.prototype.scrollIntoView = Element.prototype.scrollIntoView ?? (() => undefined);
+
+const client = new MockDesktopClient();
+
+const projects: Project[] = [
+  {
+    id: "proj-reporting",
+    name: "Reporting",
+    task_ids: [],
+    members: [],
+    workspace_ids: [],
+    agent_ids: [],
+    artifact_ids: [],
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  } as unknown as Project,
+];
+
+const session: WorkSession = {
+  id: "wsess-sync",
+  title: "Переработка архитектуры синхронизации",
+  description: "очередь изменений, повтор отправки, конфликты версий",
+  project_id: "proj-reporting",
+  last_change_summary: "Агент подготовил реализацию, ожидает проверки.",
+  created_at: "2026-12-20T10:00:00Z",
+  updated_at: "2026-12-21T10:00:00Z",
+  last_activity_at: "2026-12-22T10:00:00Z",
+  links: [
+    { session_id: "wsess-sync", kind: "dialog", ref_id: "at-1", added_at: "2026-12-20T10:00:00Z" },
+    { session_id: "wsess-sync", kind: "dialog", ref_id: "at-2", added_at: "2026-12-20T10:01:00Z" },
+    { session_id: "wsess-sync", kind: "task", ref_id: "task-1", added_at: "2026-12-20T10:02:00Z" },
+  ],
+};
+
+let root: Root;
+let container: HTMLElement;
+
+beforeEach(() => {
+  setLocale("ru");
+  setDesktopClient(client);
+  globalThis.localStorage?.clear();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 8; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+}
+
+let back = 0;
+
+async function render(props: Partial<Parameters<typeof SessionWorkspace>[0]> = {}): Promise<void> {
+  await act(async () => {
+    root.render(
+      <SessionWorkspace
+        session={session}
+        projects={projects}
+        onBack={() => {
+          back += 1;
+        }}
+        onOpenArtifact={props.onOpenArtifact}
+      />,
+    );
+  });
+  await settle();
+}
+
+function text(): string {
+  return container.textContent ?? "";
+}
+
+function buttons(label: string): HTMLElement[] {
+  return [...container.querySelectorAll("button")].filter((el) => el.textContent?.includes(label)) as HTMLElement[];
+}
+
+beforeEach(() => {
+  back = 0;
+});
+
+describe("SessionWorkspace (§3.3)", () => {
+  it("показывает актуальное состояние сессии, а не панели объектов", async () => {
+    await render();
+    expect(text()).toContain("Переработка архитектуры синхронизации");
+    expect(text()).toContain("очередь изменений, повтор отправки, конфликты версий");
+    expect(text()).toContain("Reporting");
+    expect(text()).toContain("Агент подготовил реализацию, ожидает проверки.");
+  });
+
+  it("в одной сессии видно несколько диалогов, основной открыт", async () => {
+    await render();
+    // Диалоги сессии — только связанные с ней, оба видны.
+    expect(text()).toContain("Диалоги в этой сессии");
+    expect(text()).toContain("Диалог");
+    const chips = [...container.querySelectorAll(".session-workspace__dialog-chip")];
+    expect(chips.length).toBe(2);
+  });
+
+  it("связанная работа и результаты открываются по запросу", async () => {
+    await render();
+    // До раскрытия подробностей в основном пространстве нет.
+    expect(text()).not.toContain("Work items");
+    await act(async () => {
+      buttons("Связанная работа и результаты")[0]!.click();
+    });
+    await settle();
+    expect(text()).toContain("Work items");
+    expect(text()).toContain("Review Q4 planning draft");
+    expect(loadPersonalState("wsess-sync").detailsOpen).toBe(true);
+  });
+
+  it("выбранный диалог запоминается за человеком", async () => {
+    await render();
+    const chips = [...container.querySelectorAll(".session-workspace__dialog-chip button")];
+    await act(async () => {
+      (chips[1] as HTMLElement).click();
+    });
+    await settle();
+    expect(loadPersonalState("wsess-sync").dialogId).toBeDefined();
+  });
+
+  it("возврат к списку сессий доступен", async () => {
+    await render();
+    await act(async () => {
+      buttons("Все сессии")[0]!.click();
+    });
+    expect(back).toBe(1);
+  });
+
+  it("сессия без диалогов предлагает начать диалог", async () => {
+    const empty: WorkSession = { ...session, id: "wsess-empty", title: "Пустая сессия", links: [] };
+    await act(async () => {
+      root.render(
+        <SessionWorkspace session={empty} projects={projects} onBack={() => {}} />,
+      );
+    });
+    await settle();
+    expect(text()).toContain("В сессии пока нет диалогов");
+    expect(buttons("Начать диалог").length).toBeGreaterThan(0);
+  });
+});

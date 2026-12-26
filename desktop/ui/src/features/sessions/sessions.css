@@ -90,3 +90,134 @@
   color: inherit;
   font: inherit;
 }
+
+/* Рабочее пространство сессии (§3.3): контекст работы, не панели мониторинга. */
+.session-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1.1rem 1.5rem;
+  overflow: auto;
+  min-height: 0;
+}
+
+.session-workspace__head {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+}
+
+.session-workspace__title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.session-workspace__title h1 {
+  margin: 0;
+  font-size: 1.12rem;
+}
+
+.session-workspace__status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Ненавязчивая индикация фоновой работы (§3.3): одна тихая строка. */
+.session-workspace__note {
+  font-size: 0.82rem;
+  color: var(--color-text-muted);
+}
+
+.session-workspace__note--warning {
+  color: var(--color-warning);
+}
+
+.session-workspace__subject,
+.session-workspace__change {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.session-workspace__related-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.8rem;
+  margin-top: 0.4rem;
+}
+
+.session-workspace__related-group h3 {
+  margin: 0 0 0.3rem;
+  font-size: 0.86rem;
+  color: var(--color-text-muted);
+}
+
+.session-workspace__items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.session-workspace__item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+}
+
+.session-workspace__dialogs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1;
+  min-height: 0;
+}
+
+.session-workspace__dialogs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.session-workspace__link {
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.session-workspace__dialog-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1;
+  min-height: 0;
+}
+
+.session-workspace__dialog-pane .dialog-workspace {
+  flex: 1;
+  min-height: 0;
+}
+
+.session-workspace__dialog-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  margin-right: 0.35rem;
+}
+
+.session-workspace__dialog-remove {
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 0.75rem;
+  line-height: 1;
+  padding: 0 0.15rem;
+}

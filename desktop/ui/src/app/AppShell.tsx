@@ -22,7 +22,8 @@ import { InboxScreen } from "../features/inbox";
 import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
 import { ReposScreen, useHomeDir } from "../features/repos";
-import { SessionsScreen } from "../features/sessions";
+import { SessionsScreen, SessionWorkspace } from "../features/sessions/barrel";
+import type { WorkSession } from "../api/types";
 import { onDialogJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
 import { onArtifactJump } from "../features/artifacts/navigation";
@@ -68,6 +69,8 @@ export function AppShell() {
   // Человек возвращается к своим рабочим сессиям (§3.1), а не к каталогу
   // репозиториев и не к «Моему дню».
   const [route, setRoute] = useState<RouteId>(DEFAULT_ROUTE);
+  // Открытая сессия (§3.3): рабочее пространство вместо списка.
+  const [activeSession, setActiveSession] = useState<WorkSession | undefined>();
   const home = useHomeDir();
   const [quickOpen, setQuickOpen] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
@@ -213,10 +216,14 @@ export function AppShell() {
   const screen = () => {
     switch (route) {
       case "sessions":
-        return (
-          <SessionsScreen
+        return activeSession === undefined ? (
+          <SessionsScreen projects={projects} onOpenSession={setActiveSession} />
+        ) : (
+          <SessionWorkspace
+            session={activeSession}
             projects={projects}
-            onOpenSession={() => setRoute("agents")}
+            onBack={() => setActiveSession(undefined)}
+            onOpenArtifact={() => setRoute("artifacts")}
           />
         );
       case "repos":

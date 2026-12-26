@@ -65,7 +65,7 @@ async function render(props: Partial<Parameters<typeof SessionsScreen>[0]> = {})
     root.render(
       <SessionsScreen
         projects={projects}
-        onOpenSession={(session) => opened.push(session)}
+        onOpenSession={(session: WorkSession) => opened.push(session)}
         pendingRefs={props.pendingRefs}
       />,
     );
