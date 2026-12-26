@@ -409,7 +409,11 @@ func (d *desktopAPI) registerDesktopNodeRoutes(mux *http.ServeMux, gate *control
 			return
 		}
 		// Владелец и состояние подключения назначаются сервером: владелец —
-		// идентичность запроса, подключение факт регистрации.
+		// идентичность запроса, подключение факт регистрации. Сырой владелец
+		// машины ($USER коннектора) сохраняется отдельно для карточки среды,
+		// как и сообщённый домашний каталог ($HOME).
+		node.HostUser = strings.TrimSpace(body.Node.Owner)
+		node.Home = strings.TrimSpace(node.Home)
 		node.Owner = userID
 		node.OS = strings.TrimSpace(node.OS)
 		if node.OS == "" {

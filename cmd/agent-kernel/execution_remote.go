@@ -1370,7 +1370,7 @@ func (x *executionRemote) workspaceInspect(ctx context.Context, call agent.Remot
 }
 
 func executionTargetCard(target workspace.ExecutionTarget) map[string]any {
-	return map[string]any{
+	card := map[string]any{
 		"id":            target.ID,
 		"name":          target.Name,
 		"type":          target.Type,
@@ -1382,6 +1382,15 @@ func executionTargetCard(target workspace.ExecutionTarget) map[string]any {
 		"capabilities":  target.Capabilities,
 		"registered_at": target.RegisteredAt,
 	}
+	// Домашние пути машины (§3.2): агент раскрывает ~ по ним, а не выдумывает
+	// $HOME. Пустые не отдаются — «машина ещё не сообщала».
+	if target.HostUser != "" {
+		card["host_user"] = target.HostUser
+	}
+	if target.HostHome != "" {
+		card["host_home"] = target.HostHome
+	}
+	return card
 }
 
 func executionWorkspaceCard(w workspace.ExecutionWorkspace) map[string]any {
@@ -2308,6 +2317,11 @@ func (x *executionRemote) authorizeTargetOperation(
 		// расширяются.
 		checkPath = execWindowsPathFold(checkPath)
 		mandateLookup = execWindowsMandateViewOf(mandateLookup)
+	} else if isWorkstationHomeTarget(target) {
+		// §6.2: пути ограничений мандата с ведущей ~~/~/ раскрываются в home
+		// цели той же функцией, что и путь операции (§4.2) — сверка не зависит
+		// от формы записи пути, полномочия не расширяются.
+		mandateLookup = execWorkstationMandateViewOf(mandateLookup, target.HostHome)
 	}
 	if _, err := agent.CheckExecutionHandle(ctx, mandateLookup, form.TargetHandle, agent.ExecutionHandleCheck{
 		UserID:      call.UserID,
@@ -2442,6 +2456,14 @@ func (x *executionRemote) runOperation(ctx context.Context, call agent.RemoteToo
 		// подбор области до авторизации, чтобы привязки мандата сверялись
 		// уже́ с фактической областью операции.
 		if form.WorkspaceID, err = x.resolveSSHWorkspace(ctx, target, form.WorkspaceID); err != nil {
+			return "", err
+		}
+	}
+	if isWorkstationHomeTarget(target) {
+		// §4.2: ~ в путях workstation раскрывается в home цели ДО авторизации —
+		// мандатная сверка и исполнитель получают фактический абсолютный путь
+		// (гейт по типу цели внутри раскрытия: Windows/SSH не трогаются).
+		if form, err = expandWorkstationFormPaths(form, target); err != nil {
 			return "", err
 		}
 	}

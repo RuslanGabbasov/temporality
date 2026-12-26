@@ -448,7 +448,12 @@ type desktopExecutionNode struct {
 	SecurityStatus  string     `json:"security_status"`
 	// Name — отображаемое имя машины (hostname клиента) для карточки
 	// среды (§3.2); опционально, в БД узла не хранится.
-	Name       string     `json:"name,omitempty"`
+	// HostUser/Home — сырые $USER/$HOME машины от коннектора: цели
+	// (execution_target.host_user/host_home) раскрывают ~ в путях операций.
+	// В БД узла не хранятся — персистятся в цели при регистрации.
+	Name       string `json:"name,omitempty"`
+	HostUser   string `json:"host_user,omitempty"`
+	Home       string `json:"home,omitempty"`
 	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
 }
 

@@ -175,7 +175,7 @@ var executionToolDefs = []llm.ToolDef{
 				"target_id":          map[string]any{"type": "string", "description": "Target to request access to"},
 				"workspace_id":       map[string]any{"type": "string", "description": "Optional workspace to limit the mandate to"},
 				"operations":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Needed operations: shell.exec, shell.exec.pty (PTY execution, separate permission §4.3), files.read, files.write, files.list, process.terminate, artifact.transfer, ports.forward"},
-				"allowed_paths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Path prefixes the mandate is limited to"},
+				"allowed_paths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Path prefixes the mandate is limited to. Absolute paths are the norm; a leading ~ is accepted and resolved against the target's registered home directory (see host_home in execution.targets.inspect)"},
 				"denied_paths":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Path prefixes that stay forbidden"},
 				"network_access":     map[string]any{"type": "string", "description": "Network is a separate capability (§11.1): none (default) | restricted | full. Without it port forwarding (ports.forward) is denied"},
 				"allowed_hosts":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Egress allowlist (§11.3) for restricted/full: hosts, IP addresses, CIDR networks or wildcard domains like *.example.com. Empty with network_access=restricted denies everything at execution time"},
@@ -232,7 +232,7 @@ var executionToolDefs = []llm.ToolDef{
 				"target_id":       map[string]any{"type": "string", "description": "External target id; omit for the run's built-in environment"},
 				"workspace_id":    map[string]any{"type": "string", "description": "Workspace id on the target"},
 				"command":         map[string]any{"type": "string", "description": "Command line to execute (syntax of the target's shell)"},
-				"cwd":             map[string]any{"type": "string", "description": "Working directory on the target; must be inside the mandate's allowed paths"},
+				"cwd":             map[string]any{"type": "string", "description": "Working directory on the target; must be inside the mandate's allowed paths. On workstation targets a leading ~ resolves to the target's registered home (host_home)"},
 				"timeout_seconds": map[string]any{"type": "integer", "description": "Wall-clock cap for this command (default 300, max 600)"},
 				"pty":             map[string]any{"type": "boolean", "description": "Run under a PTY (§4.3); requires the shell.exec.pty operation in the mandate and adapter support (ssh yes, windows/desktop-connector no)"},
 				"terminal_cols":   map[string]any{"type": "integer", "description": "PTY terminal width in columns (0 → 80); requires pty=true"},
@@ -242,8 +242,10 @@ var executionToolDefs = []llm.ToolDef{
 		},
 	},
 	{
-		Name:        ExecutionToolFilesRead,
-		Description: "Read a file from an Execution Target (§10.2). The path must be inside the mandate's allowed paths.",
+		Name: ExecutionToolFilesRead,
+		Description: "Read a file from an Execution Target (§10.2). The path must be inside the mandate's allowed paths. " +
+			"On workstation targets a leading ~ in the path resolves to the target's registered home directory " +
+			"(host_home in execution.targets.inspect).",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -258,7 +260,8 @@ var executionToolDefs = []llm.ToolDef{
 	{
 		Name: ExecutionToolFilesWrite,
 		Description: "Write a text file on an Execution Target (§10.2). The path must be inside the mandate's allowed " +
-			"paths; the write replaces the file content.",
+			"paths; the write replaces the file content. On workstation targets a leading ~ in the path resolves to " +
+			"the target's registered home directory (host_home in execution.targets.inspect).",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -273,7 +276,9 @@ var executionToolDefs = []llm.ToolDef{
 	},
 	{
 		Name:        ExecutionToolFilesList,
-		Description: "List a directory on an Execution Target (§10.2). The path must be inside the mandate's allowed paths.",
+		Description: "List a directory on an Execution Target (§10.2). The path must be inside the mandate's allowed paths. " +
+			"On workstation targets a leading ~ in the path resolves to the target's registered home directory " +
+			"(host_home in execution.targets.inspect) — never guess a home path from a username.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -303,7 +308,8 @@ var executionToolDefs = []llm.ToolDef{
 	{
 		Name: ExecutionToolArtifactsTransfer,
 		Description: "Transfer an artifact to an Execution Target (§10.2): write content (text or base64) to a path on " +
-			"the target through the adapter's artifact channel. The destination must be inside the mandate's allowed paths.",
+			"the target through the adapter's artifact channel. The destination must be inside the mandate's allowed paths. " +
+			"On workstation targets a leading ~ in the path resolves to the target's registered home directory (host_home).",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

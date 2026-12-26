@@ -380,6 +380,8 @@ func workstationExecutionTarget(node desktopExecutionNode) workspace.ExecutionTa
 		Enabled:      true,
 		Capabilities: tools,
 		NodeID:       node.ID,
+		HostUser:     node.HostUser,
+		HostHome:     node.Home,
 	}
 }
 

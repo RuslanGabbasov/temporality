@@ -28,6 +28,13 @@ impl LocalNode {
         let owner = std::env::var("USER")
             .or_else(|_| std::env::var("USERNAME"))
             .unwrap_or_else(|_| "local".to_string());
+        // Домашний каталог для карточки среды (§3.2): ядро по нему раскрывает
+        // ведущую ~ в путях операций workstation, агент не выдумывает $HOME.
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
         ExecutionNode {
             id,
             owner,
@@ -38,6 +45,7 @@ impl LocalNode {
             security_status: NodeSecurityStatus::Ok,
             last_seen_at: Some(Utc::now()),
             name: machine_name(),
+            home,
         }
     }
 
@@ -97,5 +105,10 @@ mod tests {
         assert!(!node.available_tools.contains(&"browser".to_string()));
         assert_eq!(node.connection_state, NodeConnectionState::Connected);
         assert!(node.last_seen_at.is_some());
+        // Домашний каталог — best-effort: HOME/USERPROFILE или None, но не
+        // пустая строка (пустой home у ядра означает «неизвестно»).
+        if let Some(home) = node.home {
+            assert!(!home.trim().is_empty());
+        }
     }
 }

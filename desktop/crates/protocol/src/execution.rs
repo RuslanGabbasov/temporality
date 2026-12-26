@@ -158,6 +158,11 @@ pub struct ExecutionNode {
     /// Отображаемое имя машины (hostname) для карточки среды (§3.2); опционально.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Домашний каталог машины ($HOME/$USERPROFILE) для карточки среды (§3.2):
+    /// ядро раскрывает ведущую ~ в путях операций workstation по нему.
+    /// Опционально — старые ядра поле игнорируют.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

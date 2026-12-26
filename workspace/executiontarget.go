@@ -76,7 +76,13 @@ type ExecutionTarget struct {
 	Enabled      bool
 	Capabilities []string
 	// NodeID — привязка к desktop-узлу (машина пользователя); для Native пусто.
-	NodeID       string
+	NodeID string
+	// HostUser/HostHome — сырые $USER и $HOME машины от коннектора (§3.2):
+	// карточка среды показывает агенту фактические пути, ведущая ~ в путях
+	// операций workstation раскрывается детерминированно. Пусто — машина ещё
+	// не сообщала; SSH-цели home не сообщают (его раскрывает удалённый shell).
+	HostUser string
+	HostHome string
 	RegisteredAt time.Time
 	UpdatedAt    time.Time
 	RevokedAt    *time.Time
@@ -114,7 +120,7 @@ type ExecutionWorkspace struct {
 	UpdatedAt time.Time
 }
 
-const executionTargetColumns = `id, owner_id, name, type, adapter, trust_level, org_unit_id, enabled, capabilities, node_id, registered_at, updated_at, revoked_at`
+const executionTargetColumns = `id, owner_id, name, type, adapter, trust_level, org_unit_id, enabled, capabilities, node_id, registered_at, updated_at, revoked_at, host_user, host_home`
 
 const executionWorkspaceColumns = `id, target_id, owner_id, name, kind, root_path, project_id, settings, access, created_at, updated_at`
 
@@ -123,7 +129,8 @@ func scanExecutionTarget(scanner interface{ Scan(dest ...any) error }) (Executio
 	var capabilities []byte
 	var revokedAt *time.Time
 	err := scanner.Scan(&t.ID, &t.OwnerID, &t.Name, &t.Type, &t.Adapter, &t.TrustLevel,
-		&t.OrgUnitID, &t.Enabled, &capabilities, &t.NodeID, &t.RegisteredAt, &t.UpdatedAt, &revokedAt)
+		&t.OrgUnitID, &t.Enabled, &capabilities, &t.NodeID, &t.RegisteredAt, &t.UpdatedAt, &revokedAt,
+		&t.HostUser, &t.HostHome)
 	if err != nil {
 		return t, err
 	}
@@ -183,11 +190,11 @@ func (s *Store) CreateExecutionTarget(ctx context.Context, t *ExecutionTarget) e
 	_, err = s.pool.Exec(ctx,
 		`INSERT INTO execution_target
 		   (id, owner_id, name, type, adapter, trust_level, org_unit_id, enabled, capabilities, node_id,
-		    registered_at, updated_at, revoked_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL)
+		    registered_at, updated_at, revoked_at, host_user, host_home)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL,$13,$14)
 		 ON CONFLICT (id) DO NOTHING`,
 		t.ID, t.OwnerID, t.Name, t.Type, t.Adapter, t.TrustLevel, t.OrgUnitID, t.Enabled,
-		capabilities, t.NodeID, t.RegisteredAt, t.UpdatedAt)
+		capabilities, t.NodeID, t.RegisteredAt, t.UpdatedAt, t.HostUser, t.HostHome)
 	return err
 }
 
@@ -226,8 +233,8 @@ func (s *Store) UpsertExecutionTarget(ctx context.Context, t *ExecutionTarget) e
 	_, err = s.pool.Exec(ctx,
 		`INSERT INTO execution_target
 		   (id, owner_id, name, type, adapter, trust_level, org_unit_id, enabled, capabilities, node_id,
-		    registered_at, updated_at, revoked_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL)
+		    registered_at, updated_at, revoked_at, host_user, host_home)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL,$13,$14)
 		 ON CONFLICT (id) DO UPDATE SET
 		   name = EXCLUDED.name,
 		   adapter = EXCLUDED.adapter,
@@ -238,7 +245,7 @@ func (s *Store) UpsertExecutionTarget(ctx context.Context, t *ExecutionTarget) e
 		   updated_at = EXCLUDED.updated_at,
 		   revoked_at = NULL`,
 		t.ID, t.OwnerID, t.Name, t.Type, t.Adapter, t.TrustLevel, t.OrgUnitID, t.Enabled,
-		capabilities, t.NodeID, t.RegisteredAt, t.UpdatedAt)
+		capabilities, t.NodeID, t.RegisteredAt, t.UpdatedAt, t.HostUser, t.HostHome)
 	return err
 }
 
@@ -373,9 +380,14 @@ func (s *Store) SyncExecutionTargetLiveness(ctx context.Context, t *ExecutionTar
 		return false, err
 	}
 	now := time.Now().UTC()
+	// Host-пути обновляются только непустыми значениями: перерегистрация узла
+	// несёт свежие $USER/$HOME, а возврат в строй (узел из БД, без payload
+	// коннектора) не должен затирать ранее сообщённые данные машины пустотой.
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE execution_target SET name=$2, capabilities=$3, node_id=$4, updated_at=$5
-		 WHERE id=$1`, t.ID, t.Name, capabilities, t.NodeID, now)
+		`UPDATE execution_target SET name=$2, capabilities=$3, node_id=$4, updated_at=$5,
+		   host_user = COALESCE(NULLIF($6, ''), host_user),
+		   host_home = COALESCE(NULLIF($7, ''), host_home)
+		 WHERE id=$1`, t.ID, t.Name, capabilities, t.NodeID, now, t.HostUser, t.HostHome)
 	if err != nil {
 		return false, err
 	}
@@ -389,11 +401,11 @@ func (s *Store) SyncExecutionTargetLiveness(ctx context.Context, t *ExecutionTar
 	if _, err := s.pool.Exec(ctx,
 		`INSERT INTO execution_target
 		   (id, owner_id, name, type, adapter, trust_level, org_unit_id, enabled, capabilities, node_id,
-		    registered_at, updated_at, revoked_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL)
+		    registered_at, updated_at, revoked_at, host_user, host_home)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL,$13,$14)
 		 ON CONFLICT (id) DO NOTHING`,
 		t.ID, t.OwnerID, t.Name, t.Type, t.Adapter, t.TrustLevel, t.OrgUnitID, t.Enabled,
-		capabilities, t.NodeID, t.RegisteredAt, t.UpdatedAt); err != nil {
+		capabilities, t.NodeID, t.RegisteredAt, t.UpdatedAt, t.HostUser, t.HostHome); err != nil {
 		return false, err
 	}
 	return true, nil
