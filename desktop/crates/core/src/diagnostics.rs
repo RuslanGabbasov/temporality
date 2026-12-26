@@ -12,11 +12,20 @@ pub struct DiagnosticsSnapshot {
     pub connection_state: String,
     pub last_event_at: Option<String>,
     pub queued_mutations: u32,
-    pub reconnect_attempts: u32,
+    reconnect_attempts: u32,
     pub protocol_version: String,
     /// Состояние авторизации: `unconfigured` | `authenticated` | `unauthenticated`.
     #[serde(default)]
     pub auth_state: String,
+    /// Изменения, которые сервер отверг по существу (§16.3): они сняты с
+    /// очереди и повторены не будут. Пользователь обязан о них знать — иначе
+    /// его правка исчезает молча, а единственным следом остаётся растущее
+    /// число «Ожидает синхронизации».
+    #[serde(default)]
+    pub rejected_mutations: u32,
+    /// Причина последнего отказа — та, что показывается пользователю.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_error: Option<String>,
 }
 
 /// Счётчики соединения и синхронизации; обновляются Connection Manager'ом и State Sync.
@@ -61,6 +70,10 @@ impl DiagnosticsCollector {
             reconnect_attempts: self.reconnect_attempts.load(Ordering::Relaxed),
             protocol_version: protocol::PROTOCOL_VERSION.to_string(),
             auth_state: "unknown".to_string(),
+            // Заполняется вызывающим (get_connection_status) из State Sync:
+            // коллектор про очередь не знает.
+            rejected_mutations: 0,
+            sync_error: None,
         }
     }
 }

@@ -30,6 +30,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // connection (S1)
             commands::connection::get_connection_status,
+            commands::connection::sync_now,
             commands::connection::get_server_profile,
             commands::connection::connect_server,
             commands::connection::disconnect_server,

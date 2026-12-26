@@ -241,6 +241,14 @@
   color: var(--color-text-muted);
 }
 
+/* Блок синхронизации в подвале сайдбара: что означает число рядом с
+   индикатором и кнопка «Синхронизировать» (§16.3). */
+.connection-sync {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
 .sidebar-status {
   display: flex;
   flex-wrap: wrap;

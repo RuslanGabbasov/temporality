@@ -21,6 +21,7 @@ pub mod http;
 pub mod persistence;
 pub mod serverapi;
 pub mod state;
+pub mod sync;
 #[cfg(test)]
 mod testutil;
 pub mod tls;

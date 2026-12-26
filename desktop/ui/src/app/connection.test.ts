@@ -46,4 +46,24 @@ describe("deriveConnectionView", () => {
     expect(view.cachedEntities).toBe(57);
     expect(view.protocolVersion).toBe("temporality.desktop/1");
   });
+
+  // Отказ сервера важнее очереди: повтор не поможет, и молчать об этом
+  // нельзя — иначе правка пользователя исчезает, а он видит только
+  // растущее «Ожидает синхронизации».
+  it("reports server-rejected changes and their reason", () => {
+    const rejected = deriveConnectionView(
+      { ...status, queued_mutations: 2, rejected_mutations: 1, sync_error: "project is required" },
+      false,
+    );
+    expect(rejected).toMatchObject({ phase: "degraded", tone: "danger", rejectedMutations: 1 });
+    expect(rejected.label).toContain("1");
+    expect(rejected.label).not.toBe(deriveConnectionView({ ...status, queued_mutations: 2 }, false).label);
+    expect(rejected.syncError).toBe("project is required");
+  });
+
+  it("treats missing rejected counter as none", () => {
+    const view = deriveConnectionView({ ...status, queued_mutations: 1 }, false);
+    expect(view.rejectedMutations).toBe(0);
+    expect(view.syncError).toBeUndefined();
+  });
 });

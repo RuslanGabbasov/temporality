@@ -54,13 +54,26 @@ impl QueuedMutation {
 pub struct ReconcileOutcome {
     pub applied: Vec<String>,
     pub conflicts: Vec<SyncConflict>,
+    /// Изменения, которые сервер отверг по существу (4xx, неподдерживаемая
+    /// операция): они сняты с очереди и НЕ будут повторены — но пользователь
+    /// обязан о них узнать, иначе его правка просто исчезнет молча.
+    #[serde(default)]
+    pub rejected: Vec<SyncConflict>,
+    /// Изменения, оставшиеся в очереди из-за недоступности сервера: попытка
+    /// повторится, ничего не потеряно.
+    #[serde(default)]
+    pub deferred: usize,
 }
 
-/// Ошибка применения мутации на сервере (например, конфликт версий).
+/// Ошибка применения мутации на сервере.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutationError {
     pub message: String,
     pub server_version: Option<u64>,
+    /// Сервер сейчас недоступен (сеть, 5xx): изменение ОСТАЁТСЯ в очереди и
+    /// будет отправлено позже. `false` — сервер отверг изменение по существу,
+    /// повтор ничего не изменит.
+    pub retryable: bool,
 }
 
 /// Исполнитель мутаций offline-очереди: боевой — через HTTP API сервера,
@@ -132,8 +145,21 @@ impl OfflineQueue {
     /// Прогоняет очередь: изменения с совпадающей базовой версией применяются,
     /// конфликтующие возвращаются в [`ReconcileOutcome::conflicts`] для решения пользователя.
     /// Уже применённые мутации не повторяются (идемпотентность).
+    ///
+    /// Судьба изменения зависит от причины отказа — раньше любое применение
+    /// снималось с очереди и при ошибке просто пропадало в `conflicts`:
+    ///
+    /// * сервер НЕДОСТУПЕН (`retryable`) — изменение ВОЗВРАЩАЕТСЯ в очередь,
+    ///   попытка повторится; ничего не потеряно, и счётчик честно показывает,
+    ///   сколько ждёт отправки;
+    /// * сервер ОТВЕРГ по существу — повтор бессмысленен, изменение снимается,
+    ///   но попадает в [`ReconcileOutcome::rejected`]: это то, о чём
+    ///   пользователь обязан узнать.
     pub async fn reconcile(&mut self, executor: &dyn MutationExecutor) -> ReconcileOutcome {
         let mut outcome = ReconcileOutcome::default();
+        // Отложенные копятся отдельно и возвращаются в очередь после прохода:
+        // порядок пользовательских изменений сохраняется.
+        let mut deferred: Vec<QueuedMutation> = Vec::new();
         while let Some(mutation) = self.pending.pop_front() {
             if self.applied_ids.contains(&mutation.id) {
                 outcome.applied.push(mutation.id);
@@ -159,7 +185,12 @@ impl OfflineQueue {
                     self.applied_ids.insert(mutation.id.clone());
                     outcome.applied.push(mutation.id);
                 }
-                Err(error) => outcome.conflicts.push(SyncConflict {
+                // Сервер недоступен: изменение остаётся в очереди и уедет,
+                // когда связь вернётся.
+                Err(error) if error.retryable => {
+                    deferred.push(mutation);
+                }
+                Err(error) => outcome.rejected.push(SyncConflict {
                     entity_type: mutation.entity_type.clone(),
                     entity_id: mutation.entity_id.clone(),
                     base_version: mutation.base_version,
@@ -167,6 +198,10 @@ impl OfflineQueue {
                     message: error.message,
                 }),
             }
+        }
+        outcome.deferred = deferred.len();
+        for mutation in deferred {
+            self.pending.push_back(mutation);
         }
         outcome
     }
@@ -410,6 +445,10 @@ pub struct StateSync {
     event_cursor: Mutex<Option<String>>,
     persistence: Mutex<Option<Arc<crate::persistence::SyncPersistence>>>,
     restored: AtomicBool,
+    /// Исход последнего прохода по очереди: что сервер отверг и с какой
+    /// причиной. UI показывает это числом и списком — молча потерянная
+    /// правка пользователя и была причиной «что-то не синхронится».
+    last_outcome: Mutex<ReconcileOutcome>,
 }
 
 impl StateSync {
@@ -421,6 +460,7 @@ impl StateSync {
             event_cursor: Mutex::new(None),
             persistence: Mutex::new(None),
             restored: AtomicBool::new(false),
+            last_outcome: Mutex::new(ReconcileOutcome::default()),
         }
     }
 
@@ -547,14 +587,42 @@ impl StateSync {
         {
             let mut guard = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
             let live = std::mem::take(&mut *guard);
-            let pending: Vec<QueuedMutation> = live.pending().cloned().collect();
+            // В `detached` остались изменения, отложенные из-за недоступности
+            // сервера: они обязаны вернуться в очередь ПЕРЕД теми, что успели
+            // поставиться параллельно, — иначе порядок правок ломается, а при
+            // прежней сборке из `live` отложенные просто терялись.
+            let mut pending: Vec<QueuedMutation> = detached.pending().cloned().collect();
+            pending.extend(live.pending().cloned());
             let mut applied: Vec<String> = detached.applied_ids().map(str::to_string).collect();
             applied.extend(live.applied_ids().map(str::to_string));
             guard.restore(pending, applied);
         }
         self.record_queue_depth();
+        // Запоминаем исход: непринятые сервером изменения должны быть видны
+        // пользователю, а не оседать в логе. Отложенные (сервер недоступен)
+        // в счётчик непринятых не попадают — они просто ждут.
+        {
+            let mut last = self.last_outcome.lock().unwrap_or_else(PoisonError::into_inner);
+            last.rejected = outcome.rejected.clone();
+            last.conflicts = outcome.conflicts.clone();
+            last.deferred = outcome.deferred;
+            last.applied.extend(outcome.applied.iter().cloned());
+        }
         self.persist();
         outcome
+    }
+
+    /// Исход последнего прохода по очереди (что сервер отверг).
+    pub fn last_reconcile_outcome(&self) -> ReconcileOutcome {
+        self.last_outcome
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Пользователь увидел непринятые изменения и закрыл уведомление.
+    pub fn clear_reconcile_outcome(&self) {
+        *self.last_outcome.lock().unwrap_or_else(PoisonError::into_inner) = ReconcileOutcome::default();
     }
 
     pub fn queued_mutations(&self) -> u32 {
@@ -839,6 +907,8 @@ mod tests {
                     return Err(MutationError {
                         message,
                         server_version: None,
+                        // Отказ по существу: повтор ничего не изменит.
+                        retryable: false,
                     });
                 }
                 self.applied.lock().unwrap().push(id);
@@ -910,8 +980,11 @@ mod tests {
         assert!(executor.applied.lock().unwrap().as_slice() == ["m1".to_string()]);
     }
 
+    // Отказ по существу (4xx, неподдерживаемая операция): повтор бессмыслен,
+    // изменение снимается с очереди — но видно пользователю как непринятое,
+    // а не теряется в логе.
     #[tokio::test]
-    async fn failed_apply_is_reported_as_conflict() {
+    async fn rejected_apply_is_reported_and_leaves_the_queue() {
         let mut executor = FakeExecutor::new();
         executor.fail = true;
         let mut queue = OfflineQueue::new();
@@ -919,8 +992,37 @@ mod tests {
 
         let outcome = queue.reconcile(&executor).await;
         assert!(outcome.applied.is_empty());
-        assert_eq!(outcome.conflicts.len(), 1);
-        assert_eq!(outcome.conflicts[0].message, "server rejected");
+        assert!(outcome.conflicts.is_empty(), "отказ по существу — не конфликт версий");
+        assert_eq!(outcome.rejected.len(), 1);
+        assert_eq!(outcome.rejected[0].message, "server rejected");
+        assert_eq!(queue.len(), 0);
+    }
+
+    // Сервер недоступен: изменение остаётся в очереди и уедет позже.
+    #[tokio::test]
+    async fn unreachable_server_keeps_the_mutation_for_the_next_attempt() {
+        struct Unreachable;
+        impl MutationExecutor for Unreachable {
+            fn current_version(&self, _t: &str, _i: &str) -> BoxFuture<'_, Option<u64>> {
+                Box::pin(async { None })
+            }
+            fn apply(&self, _m: &QueuedMutation) -> BoxFuture<'_, Result<(), MutationError>> {
+                Box::pin(async {
+                    Err(MutationError {
+                        message: "сервер недоступен: connection refused".into(),
+                        server_version: None,
+                        retryable: true,
+                    })
+                })
+            }
+        }
+        let mut queue = OfflineQueue::new();
+        queue.enqueue(mutation("m1", None));
+
+        let outcome = queue.reconcile(&Unreachable).await;
+        assert_eq!(outcome.deferred, 1);
+        assert!(outcome.rejected.is_empty());
+        assert_eq!(queue.len(), 1, "сетевой сбой не должен стоить пользователю правки");
     }
 
     #[test]

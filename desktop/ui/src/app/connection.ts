@@ -25,6 +25,10 @@ export interface ConnectionView {
   lastEventAt?: string;
   protocolVersion: string;
   cachedEntities?: number;
+  /** Изменения, которые сервер отверг: повтор не поможет, их надо показать. */
+  rejectedMutations: number;
+  /** Причина последнего отказа от сервера. */
+  syncError?: string;
 }
 
 export function deriveConnectionView(
@@ -38,6 +42,7 @@ export function deriveConnectionView(
     queuedMutations: 0,
     reconnectAttempts: 0,
     protocolVersion: "temporality.desktop/1",
+    rejectedMutations: 0,
   };
 
   if (unreachable) {
@@ -51,7 +56,13 @@ export function deriveConnectionView(
   let tone: ConnectionView["tone"];
 
   if (state === "connected") {
-    if (status.queued_mutations > 0) {
+    // Отвергнутые сервером изменения важнее очереди: их повтор не исправит,
+    // и молчать о них нельзя — правка пользователя иначе просто исчезла.
+    if ((status.rejected_mutations ?? 0) > 0) {
+      phase = "degraded";
+      label = t("connection.syncRejected", { count: status.rejected_mutations ?? 0 });
+      tone = "danger";
+    } else if (status.queued_mutations > 0) {
       phase = "degraded";
       label = t("connection.syncPending", { count: status.queued_mutations });
       tone = "warning";
@@ -79,6 +90,8 @@ export function deriveConnectionView(
     lastEventAt: status.last_event_at,
     protocolVersion: status.protocol_version,
     cachedEntities: status.cached_entities,
+    rejectedMutations: status.rejected_mutations ?? 0,
+    syncError: status.sync_error,
   };
 }
 

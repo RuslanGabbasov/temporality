@@ -72,6 +72,20 @@ export function AppShell() {
 
   const connection = useConnectionStatus();
   const connectionView: ConnectionView = connection.view;
+  const [syncing, setSyncing] = useState(false);
+
+  // «Синхронизировать сейчас» (§16.3): очередь разбирается по требованию, а
+  // не только при переподключении.
+  const syncNow = useCallback(() => {
+    setSyncing(true);
+    void getDesktopClient()
+      .invoke("sync_now")
+      .catch(() => undefined)
+      .finally(() => {
+        setSyncing(false);
+        void connection.refresh();
+      });
+  }, [connection]);
 
   useEffect(() => {
     // Тема и локаль — сразу из сохранённого выбора, затем из AppSettings
@@ -242,6 +256,8 @@ export function AppShell() {
         newInboxItems={counts.newInboxItems}
         connection={connectionView}
         onOpenQuickPanel={() => setQuickOpen(true)}
+        onSyncNow={syncNow}
+        syncing={syncing}
       />
       <main className="app-content">{screen()}</main>
       <QuickPanel

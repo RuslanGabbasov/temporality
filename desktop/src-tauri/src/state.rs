@@ -13,6 +13,7 @@ use desktop_core::events::EventRouter;
 use desktop_core::persistence::SyncPersistence;
 use desktop_core::serverapi::ServerApiClient;
 use desktop_core::state::StateSync;
+use desktop_core::sync::SyncRunner;
 use desktop_core::transport::WsTransportFactory;
 use localruntime::node::LocalNode;
 use localruntime::{LocalPolicy, LocalRuntimeService};
@@ -34,8 +35,13 @@ pub struct CoreServices {
     /// Пользователь (subject) последнего успешного входа.
     pub auth_user: RwLock<Option<String>>,
     pub state_sync: Arc<StateSync>,
+    /// Разбор offline-очереди (§16.3): общий для всех поводов — событие
+    /// соединения, успешный запрос, постановка изменения, тик.
+    pub sync_runner: Arc<SyncRunner>,
     pub diagnostics: Arc<DiagnosticsCollector>,
     pub forwarder_started: AtomicBool,
+    /// Фоновый тик разбора очереди уже запущен.
+    pub sync_tick_started: AtomicBool,
 }
 
 pub struct AppState {
@@ -92,9 +98,11 @@ impl AppState {
             server_api: RwLock::new(None),
             auth_state: RwLock::new("unconfigured".to_string()),
             auth_user: RwLock::new(None),
+            sync_runner: Arc::new(SyncRunner::new(Arc::clone(&state_sync))),
             state_sync,
             diagnostics,
             forwarder_started: AtomicBool::new(false),
+            sync_tick_started: AtomicBool::new(false),
         });
 
         let (node_id, client_id) = load_or_create_identity();

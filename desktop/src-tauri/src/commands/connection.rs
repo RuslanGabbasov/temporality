@@ -11,6 +11,7 @@ use chrono::Utc;
 use desktop_core::auth::ServerProfile;
 use desktop_core::connection::{ConnectionConfig, ConnectionStatus, CoreEvent};
 use desktop_core::diagnostics::DiagnosticsSnapshot;
+use desktop_core::state::MutationExecutor;
 use protocol::api::RegisterNodeCommand;
 use protocol::{ClientMessage, ExecutionNode, ServerMessage};
 use serde::Serialize;
@@ -48,6 +49,16 @@ pub fn get_connection_status(
 ) -> Result<DiagnosticsSnapshot, String> {
     let mut snapshot = state.core.diagnostics.snapshot();
     snapshot.queued_mutations = state.core.state_sync.queued_mutations();
+    // Непринятые сервером изменения видны пользователю: числом и причиной
+    // последнего отказа. Раньше они молча оседали в логе, и единственным
+    // следом была растущая цифра «Ожидает синхронизации».
+    let outcome = state.core.state_sync.last_reconcile_outcome();
+    snapshot.rejected_mutations = (outcome.rejected.len() + outcome.conflicts.len()) as u32;
+    snapshot.sync_error = outcome
+        .rejected
+        .first()
+        .or_else(|| outcome.conflicts.first())
+        .map(|conflict| conflict.message.clone());
     snapshot.auth_state = state
         .core
         .auth_state
@@ -60,6 +71,45 @@ pub fn get_connection_status(
     if snapshot.connection_state != "connected" && snapshot.connection_state != "unauthenticated" {
         server::probe_health(&state);
     }
+    // Очередь не должна ждать переподключения: пока она непуста, пробуем
+    // разобрать её на каждом опросе состояния (§16.3).
+    if snapshot.queued_mutations > 0 {
+        drain_offline_queue(&state.core);
+    }
+    Ok(snapshot)
+}
+
+/// Клиент API как исполнитель offline-очереди: очередь применяет изменения
+/// через тот же клиент, что и обычные команды.
+fn mutation_executor(api: Option<&Arc<desktop_core::serverapi::ServerApiClient>>) -> Option<&dyn MutationExecutor> {
+    api.map(|client| client.as_ref() as &dyn MutationExecutor)
+}
+
+/// «Синхронизировать сейчас» (§16.3): ручной разбор очереди и сброс списка
+/// непринятых изменений, которые пользователь уже увидел.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sync_now(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
+    let core = Arc::clone(&state.core);
+    let api = core.server_api.read().ok().and_then(|guard| guard.clone());
+    let outcome = core.sync_runner.drain(mutation_executor(api.as_ref())).await;
+    core.state_sync.clear_reconcile_outcome();
+    if let Some(outcome) = outcome {
+        tracing::info!(
+            "manual sync: applied={} rejected={} deferred={}",
+            outcome.applied.len(),
+            outcome.rejected.len(),
+            outcome.deferred
+        );
+    }
+    let mut snapshot = state.core.diagnostics.snapshot();
+    snapshot.queued_mutations = state.core.state_sync.queued_mutations();
+    snapshot.rejected_mutations = 0;
+    snapshot.auth_state = state
+        .core
+        .auth_state
+        .read()
+        .map(|auth| auth.clone())
+        .unwrap_or_else(|_| "unconfigured".to_string());
     Ok(snapshot)
 }
 
@@ -78,6 +128,8 @@ pub async fn post_auth_connect(
     token: Option<String>,
 ) -> Result<(), String> {
     ensure_forwarder(app, &state.core);
+    // Тик разбора offline-очереди: заводится один раз на приложение.
+    ensure_sync_tick(&state.core);
     let mut config = ConnectionConfig::new(base_url.to_string(), state.client_id.clone());
     config.access_token = token.clone();
     // Server-first команды используют тот же адрес и токен, что и WS-сессия.
@@ -197,7 +249,10 @@ fn ensure_forwarder(app: &AppHandle, core: &Arc<CoreServices>) {
                     core.state_sync.set_event_cursor(Some(to_cursor));
                 }
                 Ok(CoreEvent::Status(ConnectionStatus::Connected)) => {
-                    recover_offline_queue(&core);
+                    // Соединение восстановлено — повод разобрать очередь.
+                    // Это лишь ОДИН из поводов: раньше он был единственным, и
+                    // без переподключения очередь не пустела никогда.
+                    drain_offline_queue(&core);
                     // Снимок состояния при каждом соединении: экраны (календарь,
                     // задачи) читают его и без снимка остаются пустыми.
                     let resync_core = Arc::clone(&core);
@@ -223,18 +278,51 @@ fn mirror_event_cursor(core: &Arc<CoreServices>) {
 
 /// Восстановление соединения (§18.3): offline-очередь сверяется с сервером,
 /// конфликтующие изменения остаются в [`desktop_core::state::ReconcileOutcome::conflicts`].
-fn recover_offline_queue(core: &Arc<CoreServices>) {
-    if !core.state_sync.pending_recovery() && core.state_sync.queued_mutations() == 0 {
+///
+/// Разбор больше не привязан к моменту перехода в `Connected`: именно из-за
+/// этой привязки счётчик «Ожидает синхронизации» только рос. Очередь
+/// разбирается на каждом из поводов — соединение, успешный запрос к серверу,
+/// постановка изменения, опрос состояния и периодический тик.
+pub fn drain_offline_queue(core: &Arc<CoreServices>) {
+    let api = core.server_api.read().ok().and_then(|guard| guard.clone());
+    let runner = Arc::clone(&core.sync_runner);
+    let state_sync = Arc::clone(&core.state_sync);
+    let diagnostics = Arc::clone(&core.diagnostics);
+    // Хук успешного запроса вызывается изнутри HTTP-вызова: уводить разбор в
+    // отдельную задачу обязательно, иначе reconcile мог бы встать поперёк
+    // собственного запроса.
+    tauri::async_runtime::spawn(async move {
+        let Some(outcome) = runner.drain(mutation_executor(api.as_ref())).await else {
+            return;
+        };
+        // Исход уже записан в StateSync (его читает индикатор) — здесь только
+        // диагностика в лог и актуальная глубина очереди.
+        diagnostics.record_queued_mutations(state_sync.queued_mutations());
+        if !outcome.rejected.is_empty() || !outcome.conflicts.is_empty() {
+            tracing::warn!(
+                "offline queue: rejected={} conflicts={} applied={} deferred={}",
+                outcome.rejected.len(),
+                outcome.conflicts.len(),
+                outcome.applied.len(),
+                outcome.deferred
+            );
+        }
+    });
+}
+
+/// Фоновый тик: пока очередь непуста, пробуем разобрать её, даже если ни один
+/// из явных поводов не случился. Один тик на приложение.
+pub fn ensure_sync_tick(core: &Arc<CoreServices>) {
+    if core.sync_tick_started.swap(true, Ordering::SeqCst) {
         return;
     }
-    let Some(api) = core.server_api.read().ok().and_then(|guard| guard.clone()) else {
-        return;
-    };
-    let state_sync = Arc::clone(&core.state_sync);
+    let core = Arc::clone(core);
     tauri::async_runtime::spawn(async move {
-        let outcome = state_sync.connection_restored(api.as_ref()).await;
-        if !outcome.conflicts.is_empty() {
-            tracing::warn!("offline queue conflicts after reconnect: {}", outcome.conflicts.len());
+        loop {
+            tokio::time::sleep(core.sync_runner.retry_interval()).await;
+            if core.sync_runner.has_work() {
+                drain_offline_queue(&core);
+            }
         }
     });
 }

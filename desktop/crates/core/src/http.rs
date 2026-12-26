@@ -528,6 +528,8 @@ impl MutationExecutor for HttpMutationExecutor {
                 .map_err(|e| MutationError {
                     message: e.to_string(),
                     server_version: None,
+                    // Транспорт не дошёл — сервер недоступен, изменение ждёт.
+                    retryable: true,
                 })?;
             let ok = (200..300).contains(&status) && value.get("ok").and_then(Value::as_bool) != Some(false);
             if ok {
@@ -540,6 +542,9 @@ impl MutationExecutor for HttpMutationExecutor {
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("http status {status}")),
                 server_version: value.get("server_version").and_then(Value::as_u64),
+                // 5xx — сервер временно не может принять, повторяем; 4xx и
+                // `ok: false` — отказ по существу, повтор ничего не изменит.
+                retryable: (500..600).contains(&status),
             })
         })
     }

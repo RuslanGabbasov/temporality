@@ -5,8 +5,20 @@ import type { ConnectionView } from "./connection";
 import type { RouteId } from "./routes";
 import { ROUTES } from "./routes";
 import { Badge, Button, Tooltip, cx } from "../design";
+import type { MessageKey, MessageVars } from "../i18n";
 import { tPlural, useLocale } from "../i18n";
 import { ProjectSwitcher } from "./ProjectSwitcher";
+
+/** Что означает число рядом с индикатором: очередь или отказ сервера. */
+function connectionHint(view: ConnectionView, translate: (key: MessageKey, vars?: MessageVars) => string): string {
+  if (view.rejectedMutations > 0) {
+    return translate("connection.syncRejectedHint", { error: view.syncError ?? "—" });
+  }
+  if (view.queuedMutations > 0) {
+    return translate("connection.syncPendingHint");
+  }
+  return translate("sidebar.protocol", { version: view.protocolVersion });
+}
 
 export interface SidebarProps {
   active: RouteId;
@@ -21,6 +33,9 @@ export interface SidebarProps {
   /** Состояние подключения — индикатор offline (§16.3). */
   connection?: ConnectionView;
   onOpenQuickPanel?: () => void;
+  /** Ручной разбор offline-очереди (§16.3): «Синхронизировать». */
+  onSyncNow?: () => void;
+  syncing?: boolean;
 }
 
 export function Sidebar({
@@ -32,6 +47,8 @@ export function Sidebar({
   newInboxItems = 0,
   connection,
   onOpenQuickPanel,
+  onSyncNow,
+  syncing,
 }: SidebarProps) {
   const { t } = useLocale();
   const main = ROUTES.filter((r) => r.kind === "main");
@@ -77,12 +94,22 @@ export function Sidebar({
           </Button>
         )}
         {connection !== undefined && (
-          <Tooltip label={t("sidebar.protocol", { version: connection.protocolVersion })} placement="top">
+          <Tooltip label={connectionHint(connection, t)} placement="top">
             <div className={cx("connection-indicator", `connection-indicator--${connection.tone}`)}>
               <span className="connection-dot" aria-hidden="true" />
               <span className="connection-label">{connection.label}</span>
             </div>
           </Tooltip>
+        )}
+        {/* Число «ожидает синхронизации» обязано быть понятным и
+            управляемым: что это за изменения и как отправить их сейчас. */}
+        {connection !== undefined && (connection.queuedMutations > 0 || connection.rejectedMutations > 0) && (
+          <div className="connection-sync">
+            <span className="connection-note">{connectionHint(connection, t)}</span>
+            <Button block size="sm" variant="secondary" onClick={() => void onSyncNow?.()} disabled={syncing === true}>
+              {syncing === true ? t("connection.syncRunning") : t("connection.syncNow")}
+            </Button>
+          </div>
         )}
         {connection !== undefined && connection.phase === "offline" && (
           <div className="connection-note">

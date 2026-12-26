@@ -227,8 +227,15 @@ pub fn mark_unavailable(app: &AppState, error: &ServerApiError) {
 /// Хук успешного запроса: соединение подтверждено — индикатор в «connected».
 fn success_hook(app: &AppState) -> std::sync::Arc<dyn Fn() + Send + Sync> {
     let diagnostics = std::sync::Arc::clone(&app.core.diagnostics);
+    let core = std::sync::Arc::clone(&app.core);
     std::sync::Arc::new(move || {
         diagnostics.set_connection_state("connected");
+        // Успешный запрос — прямое доказательство, что сервер доступен
+        // прямо сейчас. Это лучший повод разобрать offline-очередь: она
+        // пустеет, как только связь есть, а не ждёт переподключения (§16.3).
+        if core.sync_runner.has_work() {
+            crate::commands::connection::drain_offline_queue(&core);
+        }
     })
 }
 
@@ -283,6 +290,10 @@ pub fn enqueue(
         .core
         .state_sync
         .enqueue_mutation(QueuedMutation::new(entity_type, entity_id, operation, body));
+    // Изменение могло попасть в очередь из-за секундного сбоя связи, который
+    // уже прошёл: пробуем отправить сразу, не дожидаясь переподключения
+    // (§16.3). Если связи действительно нет — разбор ничего не сделает.
+    crate::commands::connection::drain_offline_queue(&app.core);
 }
 
 /// `GET /v1/desktop/ping` — версия протокола и серверное время для Settings.
