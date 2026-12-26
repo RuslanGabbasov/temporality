@@ -61,12 +61,13 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
       if (key === 'tags') d.tags = []
       if (key === 'priority') d.priority = null
       if (key === 'project') d.project = null
+      if (key === 'folder') d.folder = null
       if (key === 'minutes') d.minutes = null
       if (key === 'deadline') { d.deadline = null; d.deadlineType = null }
     }
     return d
   }, [draft, drops])
-  const enriched = !!applied.tags.length || !!applied.priority || !!applied.project || applied.minutes != null || !!applied.deadline
+  const enriched = !!applied.tags.length || !!applied.priority || !!applied.project || !!applied.folder || applied.minutes != null || !!applied.deadline
   const similar = useMemo(() => similarTasks(applied.title, openTasks).filter((x) => x.title.toLowerCase() !== applied.title.toLowerCase()), [applied.title, openTasks])
 
   const refreshSuggest = useCallback((value: string, caret: number) => {
@@ -102,6 +103,10 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
     setForm({
       initial: {
         title,
+        // The agent's working folder rides the description: delegation builds
+        // the run prompt from the title AND the description, so `@folder:`
+        // reaches the executing agent verbatim (docs/chat-mentions.md).
+        description: applied.folder ? `@folder:${applied.folder}` : '',
         deadline: applied.deadline ? applied.deadline.slice(0, 10) : '',
         deadline_type: (applied.deadline ? (applied.deadlineType ?? 'target') : 'none') as DeadlineType,
         estimated_minutes: applied.minutes ?? 0,
@@ -214,6 +219,12 @@ export default function QuickAdd({ onInboxAdded, onTaskCreated, onOpenTask, trai
             <span data-testid="chip-project" style={{ ...chipStyle('neutral'), display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.1rem 0.3rem 0.1rem 0.5rem' }}>
               @{projects.find((p) => p.name === applied.project)?.name ?? applied.project}
               <button type="button" onClick={() => drop('project')} aria-label={t('action.cancel')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--tm-text-3)', cursor: 'pointer', lineHeight: 1 }}>✕</button>
+            </span>
+          )}
+          {applied.folder && !drops.has('folder') && (
+            <span data-testid="chip-folder" style={{ ...chipStyle('neutral'), display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.1rem 0.3rem 0.1rem 0.5rem' }}>
+              {t('workday.chip_folder')}: {applied.folder}
+              <button type="button" onClick={() => drop('folder')} aria-label={t('action.cancel')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--tm-text-3)', cursor: 'pointer', lineHeight: 1 }}>✕</button>
             </span>
           )}
           {applied.warnings.includes('past') && !drops.has('deadline') && (

@@ -30,6 +30,27 @@ describe('parseSmartInput', () => {
     expect(d.minutes).toBe(45)
   })
 
+  it('working folder via @folder:path is a folder, never a project', () => {
+    const d = parseSmartInput('Поправить тесты @folder:src/backend', TODAY)
+    expect(d.title).toBe('Поправить тесты')
+    expect(d.folder).toBe('src/backend')
+    expect(d.project).toBeNull()
+  })
+
+  it('folder paths may be absolute or home-relative', () => {
+    expect(parseSmartInput('Отчёт @folder:~/Projects/foo', TODAY).folder).toBe('~/Projects/foo')
+    expect(parseSmartInput('Отчёт @folder:/Users/me/proj.', TODAY).folder).toBe('/Users/me/proj')
+    expect(parseSmartInput('Отчёт @folder:', TODAY).folder).toBeNull()
+  })
+
+  it('a project and a folder can ride the same line', () => {
+    const d = parseSmartInput('Отчёт @sales @folder:src/backend завтра', TODAY)
+    expect(d.project).toBe('sales')
+    expect(d.folder).toBe('src/backend')
+    expect(d.deadline?.slice(0, 10)).toBe('2026-12-03')
+    expect(d.title).toBe('Отчёт')
+  })
+
   it('«!!» means high and unknown «!word» keeps the word', () => {
     expect(parseSmartInput('Сделать !!', TODAY).priority).toBe('high')
     const d = parseSmartInput('Сделать !срочно', TODAY)

@@ -65,3 +65,31 @@ export function onRunJump(listener: RunJumpListener): () => void {
     runListeners.delete(listener);
   };
 }
+
+// Черновик композера, подготовленный снаружи (§20 «работать в этой папке»):
+// раздел репозиториев кладёт в него `@folder:<путь>` и открывает диалог.
+// Как и переходы, запрос может прийти ДО монтирования экрана — поэтому он
+// откладывается и забирается через consume.
+let pendingComposerDraft: string | undefined;
+
+export function requestComposerDraft(text: string): void {
+  pendingComposerDraft = text;
+  for (const listener of [...draftListeners]) listener(text);
+}
+
+/** Забрать отложенный черновик (undefined — подготовленного нет). */
+export function consumeComposerDraft(): string | undefined {
+  const text = pendingComposerDraft;
+  pendingComposerDraft = undefined;
+  return text;
+}
+
+type DraftListener = (text: string) => void;
+const draftListeners = new Set<DraftListener>();
+
+export function onComposerDraft(listener: DraftListener): () => void {
+  draftListeners.add(listener);
+  return () => {
+    draftListeners.delete(listener);
+  };
+}

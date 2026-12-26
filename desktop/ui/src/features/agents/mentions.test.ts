@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { filterMentionOptions, insertMention, mentionTokenAt } from "./mentions";
+import { filterMentionOptions, insertMention, mentionInsertText, mentionTokenAt } from "./mentions";
 
 describe("mentionTokenAt", () => {
   it("finds the trailing mention token", () => {
@@ -31,6 +31,26 @@ describe("filterMentionOptions", () => {
   it("sorts by rank then label", () => {
     expect(filterMentionOptions(options, "").map((o) => o.value)).toEqual(["agent-1", "art-1", "task-1"]);
   });
+
+  it("matches the mention kind as well as label, value and sub", () => {
+    const folder = [{ value: "folder", label: "Рабочая папка", sub: "@folder:<путь>", kind: "folder", insert: "@folder:", rank: 0 }];
+    expect(filterMentionOptions(folder, "folder").map((o) => o.value)).toEqual(["folder"]);
+    expect(filterMentionOptions(folder, "раб").map((o) => o.value)).toEqual(["folder"]);
+  });
+});
+
+describe("mentionInsertText", () => {
+  it("inserts the canonical @kind:id form the kernel resolves", () => {
+    expect(mentionInsertText({ value: "art-1", label: "Отчёт", kind: "artifact" })).toBe("@artifact:art-1 ");
+  });
+
+  it("falls back to the plain label when no kind is known", () => {
+    expect(mentionInsertText({ value: "art-1", label: "Отчёт" })).toBe("@Отчёт ");
+  });
+
+  it("inserts a scaffold verbatim so the path is typed by hand", () => {
+    expect(mentionInsertText({ value: "folder", label: "Рабочая папка", kind: "folder", insert: "@folder:" })).toBe("@folder:");
+  });
 });
 
 describe("insertMention", () => {
@@ -47,5 +67,28 @@ describe("insertMention", () => {
     const token = mentionTokenAt(text)!;
     const result = insertMention(text, token, { value: "a", label: "Alpha" });
     expect(result.text).toBe("x @Alpha ");
+  });
+
+  it("inserts a canonical reference and a folder scaffold", () => {
+    const canonical = insertMention("посмотри @отч", mentionTokenAt("посмотри @отч")!, {
+      value: "art-1",
+      label: "Отчёт по продажам",
+      kind: "artifact",
+    });
+    expect(canonical.text).toBe("посмотри @artifact:art-1 ");
+
+    const scaffold = insertMention("работай @folder", mentionTokenAt("работай @folder")!, {
+      value: "folder",
+      label: "Рабочая папка",
+      kind: "folder",
+      insert: "@folder:",
+    });
+    expect(scaffold.text).toBe("работай @folder:");
+    expect(scaffold.caret).toBe("работай @folder:".length);
+  });
+
+  it("treats a typed path as one token", () => {
+    expect(mentionTokenAt("работай @folder:src/backend")).toEqual({ start: 8, query: "folder:src/backend" });
+    expect(mentionTokenAt("@folder:~/Projects/foo")).toEqual({ start: 0, query: "folder:~/Projects/foo" });
   });
 });

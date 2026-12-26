@@ -840,6 +840,18 @@ impl ServerApiClient {
         .await
     }
 
+    /// `GET /v1/workspace/sagas?project=` — живые саги (эпики) проекта.
+    /// Событийный реестр на сервере: карточка репозитория показывает эпики
+    /// связанного проекта (§20), поэтому список запрашивается по проекту.
+    pub async fn list_sagas(&self, project_id: &str) -> Result<Value, ServerApiError> {
+        self.call(
+            "GET",
+            &format!("/v1/workspace/sagas?project={}", encode_query(project_id)),
+            None,
+        )
+        .await
+    }
+
     /// `GET /v1/workspace/artifacts/{id}/annotations?version=` — замечания
     /// к фрагментам версии документа (§6.4 плана UX).
     pub async fn artifact_annotations(

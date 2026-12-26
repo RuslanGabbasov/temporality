@@ -259,6 +259,49 @@ export interface PlanningSuggestion {
   requires_authority: boolean;
 }
 
+// --- Repositories (§20) -----------------------------------------------------
+
+/** Папка-репозиторий на машине разработчика, связанная с проектом.
+ *  Живёт в конфиге приложения: сервер диска разработчика не видит. */
+export interface Repository {
+  id: string;
+  name: string;
+  /** Абсолютный путь папки. */
+  path: string;
+  /** Проект Temporality: его саги (эпики) и тикеты видны в карточке репозитория. */
+  project_id?: ProjectId;
+  /** git remote `origin`, если папка — git-репозиторий. */
+  remote?: string;
+  /** Ветка, зафиксированная при добавлении. */
+  branch?: string;
+  /** Папка внутри домашнего каталога — только такие разрешает политика
+   *  локального исполнения по умолчанию. false: агенту сюда хода не дадут. */
+  under_home: boolean;
+  added_at: string;
+}
+
+/** Результат осмотра папки перед добавлением в репозитории. */
+export interface RepositoryProbe {
+  path: string;
+  exists: boolean;
+  is_dir: boolean;
+  is_git: boolean;
+  name: string;
+  branch?: string;
+  remote?: string;
+  under_home: boolean;
+}
+
+/** Эпик (сага) проекта — событийный реестр на сервере. */
+export interface SagaBrief {
+  saga_id: string;
+  title?: string;
+  goal?: string;
+  /** Незавершённые и завершённые запуски, связанные с сагой (cost rollup). */
+  running?: number;
+  completed?: number;
+}
+
 // --- Agents -----------------------------------------------------------------
 
 export type AgentStatus = "idle" | "running" | "waiting" | "blocked" | "failed" | "completed";

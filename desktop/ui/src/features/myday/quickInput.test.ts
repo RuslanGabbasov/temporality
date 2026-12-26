@@ -77,6 +77,28 @@ describe("parseQuickTask", () => {
     expect(parsed.title).toBe("Sync with and");
   });
 
+  it("recognises the agent working folder", () => {
+    const parsed = parseQuickTask("Поправить тесты @folder:src/backend", NOW);
+    expect(parsed.folder).toBe("src/backend");
+    expect(parsed.title).toBe("Поправить тесты");
+    expect(parsed.mentions).toEqual([]);
+    expect(parsed.tokens.map((t) => t.kind)).toEqual(["folder"]);
+    expect(parsed.tokens[0]!.label).toBe("@folder:src/backend");
+  });
+
+  it("accepts absolute and home folder paths", () => {
+    expect(parseQuickTask("Отчёт @folder:~/Projects/foo", NOW).folder).toBe("~/Projects/foo");
+    expect(parseQuickTask("Отчёт @folder:/Users/me/proj.", NOW).folder).toBe("/Users/me/proj");
+    expect(parseQuickTask("Отчёт @folder:", NOW).folder).toBeUndefined();
+  });
+
+  it("keeps a folder mention out of the bare @-mentions", () => {
+    const parsed = parseQuickTask("@folder:src/backend и @anna", NOW);
+    expect(parsed.folder).toBe("src/backend");
+    expect(parsed.mentions).toEqual(["anna"]);
+    expect(parsed.title).toBe("и");
+  });
+
   it("returns an empty title for token-only input", () => {
     const parsed = parseQuickTask("#proj !! ~30m", NOW);
     expect(parsed.title).toBe("");
@@ -112,5 +134,21 @@ describe("buildCreateTaskCmd", () => {
   it("carries parsed priority in the create command", () => {
     const cmd = buildCreateTaskCmd(parseQuickTask("!! fix server", NOW));
     expect(cmd.priority).toBe("high");
+  });
+
+  // The folder travels in the description: a delegated agent run builds its
+  // prompt from the title AND the description, so `@folder:` reaches the
+  // executing agent verbatim instead of polluting the task title.
+  it("carries the working folder in the description", () => {
+    const cmd = buildCreateTaskCmd(parseQuickTask("Собрать отчёт @folder:src/backend", NOW));
+    expect(cmd.text).toBe("Собрать отчёт");
+    expect(cmd.description).toBe("@folder:src/backend");
+  });
+
+  it("keeps an existing description when a folder is present", () => {
+    const cmd = buildCreateTaskCmd(parseQuickTask("Отчёт @folder:~/Projects/foo", NOW), undefined, {
+      description: "черновик",
+    });
+    expect(cmd.description).toBe("черновик\n@folder:~/Projects/foo");
   });
 });

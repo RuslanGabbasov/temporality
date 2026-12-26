@@ -464,6 +464,9 @@ export default function TaskForm({
     if (key === 'project') set('project_id', '')
     if (key === 'deadline') { set('deadline', ''); set('deadline_type', 'none') }
     if (key === 'minutes') set('estimated_minutes', 0)
+    // The working folder lives in the description: dropping the chip removes
+    // exactly the mention the parse put there, keeping the rest of the text.
+    if (key === 'folder') set('description', draft.description.replace(/^@folder:\S*\s*/, '').trim())
     if (key === 'tags') setTags([])
     if (key === 'priority') set('priority', 'medium')
   }
@@ -963,12 +966,13 @@ export default function TaskForm({
       {mode === 'create' && suggestions && (() => {
         const shown = {
           project: suggestions.project && !drops.has('project') ? suggestions.project : null,
+          folder: suggestions.folder && !drops.has('folder') ? suggestions.folder : null,
           deadline: suggestions.deadline && !drops.has('deadline') ? suggestions.deadline : null,
           minutes: suggestions.minutes != null && !drops.has('minutes') ? suggestions.minutes : null,
           tags: suggestions.tags.filter(() => !drops.has('tags')),
           priority: suggestions.priority && !drops.has('priority') ? suggestions.priority : null,
         }
-        const total = (shown.project ? 1 : 0) + (shown.deadline ? 1 : 0) + (shown.minutes != null ? 1 : 0) + shown.tags.length + (shown.priority ? 1 : 0)
+        const total = (shown.project ? 1 : 0) + (shown.folder ? 1 : 0) + (shown.deadline ? 1 : 0) + (shown.minutes != null ? 1 : 0) + shown.tags.length + (shown.priority ? 1 : 0)
         if (total === 0) return null
         return (
           <div data-testid="task-form-suggestions" style={{ border: '1px solid var(--tm-border)', borderRadius: 10, background: 'var(--tm-raised)', padding: '0.55rem 0.75rem' }}>
@@ -986,6 +990,12 @@ export default function TaskForm({
                   <span data-testid="chip-project" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', border: '1px solid var(--tm-border)', borderRadius: 999, padding: '0.14rem 0.55rem', fontSize: '0.76rem' }}>
                     <Folder size={11} /> {shown.project}
                     <button type="button" onClick={() => dropSuggestion('project')} aria-label={t('action.cancel')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--tm-text-3)', cursor: 'pointer', lineHeight: 1 }}>✕</button>
+                  </span>
+                )}
+                {shown.folder && (
+                  <span data-testid="chip-folder" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', border: '1px solid var(--tm-border)', borderRadius: 999, padding: '0.14rem 0.55rem', fontSize: '0.76rem' }}>
+                    <Folder size={11} /> {t('workday.chip_folder')}: {shown.folder}
+                    <button type="button" onClick={() => dropSuggestion('folder')} aria-label={t('action.cancel')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--tm-text-3)', cursor: 'pointer', lineHeight: 1 }}>✕</button>
                   </span>
                 )}
                 {shown.deadline && (

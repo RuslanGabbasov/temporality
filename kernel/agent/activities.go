@@ -607,6 +607,33 @@ func (a *Activities) PrepareRun(input *RunInput) error {
 			return err
 		}
 		input.WorkspacePath = workspace
+		// The `@folder:` mention (docs/chat-mentions.md): the user named the
+		// folder the agent may work in. Extracted from the prompt when the
+		// caller did not pass it explicitly — the mention rides the message,
+		// so it applies to follow-up turns of the same chat too. Only
+		// workspace-relative paths are applied here: absolute paths address
+		// the user's own machine (local execution) and stay a prompt
+		// directive — see renderWorkingFolderBlock.
+		if input.WorkingFolder == "" {
+			input.WorkingFolder = WorkingFolderFromPrompt(input.Prompt)
+		}
+		if folder := workspaceWorkingFolder(input.WorkingFolder); folder != "" {
+			abs := filepath.Join(workspace, filepath.FromSlash(folder))
+			// Containment: the folder must stay inside the project workspace
+			// (no `..`, no absolute escape) — a mention must not widen the
+			// agent's reach beyond its project.
+			if abs != workspace && !strings.HasPrefix(abs, workspace+string(filepath.Separator)) {
+				return fmt.Errorf("working folder %q escapes the workspace", input.WorkingFolder)
+			}
+			// The folder is created when missing: «работай в папке X» names
+			// a place to work, not a precondition the user must prepare.
+			if err := os.MkdirAll(abs, 0o777); err != nil {
+				return fmt.Errorf("create working folder: %w", err)
+			}
+			input.WorkingFolder = folder
+		} else {
+			input.WorkingFolder = ""
+		}
 	}
 	// Web research tools (docs/web-research.md): registered only for agents
 	// with the network capability. With network on, the sandbox can already
@@ -1639,6 +1666,7 @@ func (a *Activities) sandboxRequest(request ToolRequest, command []string, timeo
 	}
 	req := sandbox.Request{
 		Workspace:      request.WorkspacePath,
+		WorkingDir:     request.WorkingFolder,
 		Command:        command,
 		TimeoutSeconds: timeout,
 		ReadOnly:       request.ReadOnly || request.Role == "reviewer" || request.Role == "qa",

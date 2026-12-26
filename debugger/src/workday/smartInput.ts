@@ -1,7 +1,8 @@
 // Smart input (ТЗ §9.1, «несколько полей — один текст»): the composer parses
 // ONE free-text line into a task draft. Everything we can infer is inferred —
-// tags, priority, project, duration, deadline (date + clock), the rest is the
-// title. Pure functions, no React, unit-tested (smartInput.test.ts).
+// tags, priority, project, agent working folder, duration, deadline (date +
+// clock), the rest is the title. Pure functions, no React, unit-tested
+// (smartInput.test.ts).
 
 import type { DeadlineType, WorkTaskPriority } from '../kernelApi'
 
@@ -11,6 +12,9 @@ export interface ParsedDraft {
   tags: string[]
   priority: WorkTaskPriority | null
   project: string | null
+  /** Agent working folder from `@folder:<path>` (docs/chat-mentions.md) — the
+   *  path as the user wrote it; null when the line names none. */
+  folder: string | null
   /** Estimated minutes (2ч / 45мин / 90м / 1.5h). */
   minutes: number | null
   deadline: string | null
@@ -20,7 +24,7 @@ export interface ParsedDraft {
 }
 
 export const EMPTY_DRAFT: ParsedDraft = {
-  title: '', tags: [], priority: null, project: null, minutes: null, deadline: null, deadlineType: null, warnings: [],
+  title: '', tags: [], priority: null, project: null, folder: null, minutes: null, deadline: null, deadlineType: null, warnings: [],
 }
 
 const PRIORITY_ALIAS: Record<string, WorkTaskPriority> = {
@@ -41,6 +45,10 @@ export const TOKEN_PREFIX = { tag: '#', project: '@', priority: '!' } as const
 const CLOCK_RE = /^(?:в\s+)?(\d{1,2})[:.](\d{2})$/i
 const DURATION_RE = /^(\d+(?:[.,]\d+)?)\s*(ч|час(?:а|ов)?|мин(?:ут)?|м|h|hr|hrs|min|m)$/i
 const DATE_ONLY_RE = /^(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?$/
+// `@folder:<путь>` — путь workspace-относимый (`src/backend`) или на машине
+// пользователя (`~/Projects/foo`, `/Users/me/foo`): слэш, точка, тире и `~`
+// принадлежат токену.
+const FOLDER_RE = /^@folder:([A-Za-z0-9~./_-]+)$/i
 
 // ---- Natural dates (ru + en) ----
 
@@ -185,6 +193,15 @@ export function parseSmartInput(text: string, today: string): ParsedDraft {
     // #тег
     if (w.startsWith('#') && w.length > 1) {
       draft.tags.push(w.slice(1))
+      i++
+      continue
+    }
+    // @folder:<путь> — рабочая папка агента, а НЕ проект: разбирается до
+    // `@`-проекта, иначе `@folder:src/backend` становился бы проектом с
+    // именем «folder:src/backend» (docs/chat-mentions.md).
+    const folderMatch = FOLDER_RE.exec(w)
+    if (folderMatch) {
+      draft.folder = folderMatch[1].replace(/\.+$/, '') || draft.folder
       i++
       continue
     }

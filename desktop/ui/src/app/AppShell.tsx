@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { AgentTask, HITLRequestWithContext, InboxItem, Notification, Project } from "../api/types";
+import type { AgentTask, HITLRequestWithContext, InboxItem, Notification, Project, Task } from "../api/types";
 import { getDesktopClient } from "../api/client";
 import { matchHotkey } from "../design";
 
@@ -10,7 +10,7 @@ import { Sidebar } from "./Sidebar";
 import { loadActiveProject } from "./activeProject";
 import { applyUiPreferences } from "./uiPreferences";
 import type { RouteId } from "./routes";
-import { ROUTES } from "./routes";
+import { DEFAULT_ROUTE, ROUTES } from "./routes";
 import { QuickPanel } from "./QuickPanel";
 import type { ConnectionView } from "./connection";
 import { useConnectionStatus } from "./connection";
@@ -21,6 +21,7 @@ import { CalendarScreen } from "../features/calendar";
 import { InboxScreen } from "../features/inbox";
 import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
+import { ReposScreen, useHomeDir } from "../features/repos";
 import { onDialogJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
 import { onArtifactJump } from "../features/artifacts/navigation";
@@ -63,7 +64,9 @@ function deriveCounts(
 }
 
 export function AppShell() {
-  const [route, setRoute] = useState<RouteId>("myday");
+  // Разработчик начинает с репозиториев, а не с «Моего дня» (§20).
+  const [route, setRoute] = useState<RouteId>(DEFAULT_ROUTE);
+  const home = useHomeDir();
   const [quickOpen, setQuickOpen] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
 
@@ -144,6 +147,15 @@ export function AppShell() {
   useReloadOnStateSnapshot(projectsState.reload);
   const projects = useMemo(() => projectsState.data ?? [], [projectsState.data]);
 
+  // Тикеты нужны карточкам репозиториев (§20): открытые задачи связанного
+  // проекта — то, что разработчик считает своей работой в этой папке.
+  const tasksState = useAsync(
+    () => getDesktopClient().invoke<Task[]>("list_tasks").catch(() => [] as Task[]),
+    [dataVersion, connection.view.phase],
+  );
+  useReloadOnStateSnapshot(tasksState.reload);
+  const tasks = useMemo(() => tasksState.data ?? [], [tasksState.data]);
+
   // Глобальные хоткеи (§18.4): Cmd/Ctrl+K — Quick Panel, Cmd/Ctrl+1..5 — разделы.
   useEffect(() => {
     const mainRoutes = ROUTES.filter((r) => r.kind === "main");
@@ -184,6 +196,16 @@ export function AppShell() {
 
   const screen = () => {
     switch (route) {
+      case "repos":
+        return (
+          <ReposScreen
+            projects={projects}
+            tasks={tasks}
+            home={home}
+            onOpenAgents={() => setRoute("agents")}
+            onOpenBoards={() => setRoute("workspaces")}
+          />
+        );
       case "myday":
         return <MyDayScreen onOpenWaiting={() => setRoute("waiting")} refreshKey={dataVersion} />;
       case "calendar":

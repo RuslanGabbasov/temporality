@@ -43,6 +43,7 @@ const SUGGESTIONS: ParsedDraft = {
   tags: ['архитектура'],
   priority: null,
   project: 'Directum Workspace',
+  folder: null,
   minutes: 120,
   deadline: '2026-12-05T18:00:00Z',
   deadlineType: 'target',

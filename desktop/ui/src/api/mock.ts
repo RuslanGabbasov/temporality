@@ -25,6 +25,9 @@ import type {
   NotificationSettings,
   PlanningSuggestion,
   Project,
+  Repository,
+  RepositoryProbe,
+  SagaBrief,
   ServerMessage,
   StartRunCommand,
   Task,
@@ -66,6 +69,8 @@ export class MockDesktopClient implements DesktopClient {
   private snapshotHandlers = new Set<() => void>();
   private tasks: Task[] = [];
   private projects: Project[] = [];
+  private repositories: Repository[] = [];
+  private sagas: SagaBrief[] = [];
   private agents: Agent[] = [];
   private inbox: InboxItem[] = [];
   private hitl: HITLRequestWithContext[] = [];
@@ -140,6 +145,32 @@ export class MockDesktopClient implements DesktopClient {
       { id: "agent-1", name: "Summarizer", description: "Meeting notes and digests", status: "idle" },
       { id: "agent-2", name: "Researcher", description: "Web research and comparisons", status: "running" },
       { id: "agent-3", name: "Scheduler", description: "Calendar hygiene", status: "idle" },
+    ];
+
+    // Репозитории разработчика (§20): папки на его машине, связанные с
+    // проектами. Мок повторяет логику Rust: `under_home` и git-признаки.
+    this.repositories = [
+      {
+        id: "repo-temporality",
+        name: "temporality",
+        path: "/Users/dev/Projects/temporality",
+        project_id: "proj-reporting",
+        remote: "git@github.com:me/temporality.git",
+        branch: "main",
+        under_home: true,
+        added_at: t,
+      },
+      {
+        id: "repo-infra",
+        name: "infra",
+        path: "/Users/dev/Projects/infra",
+        under_home: true,
+        added_at: t,
+      },
+    ];
+    this.sagas = [
+      { saga_id: "saga-migration", title: "Миграция отчётности", goal: "Уйти от ручных сводок", running: 1 },
+      { saga_id: "saga-digest", title: "Дайджесты по расписанию" },
     ];
 
     this.tasks = [
@@ -600,6 +631,7 @@ export class MockDesktopClient implements DesktopClient {
         const cmdArgs = args.cmd as {
           text: string;
           title?: string;
+          description?: string;
           project_id?: string;
           due_at?: string;
           scheduled_at?: string;
@@ -610,6 +642,7 @@ export class MockDesktopClient implements DesktopClient {
         const task: Task = {
           id: `task-${Math.random().toString(36).slice(2, 8)}`,
           title: cmdArgs.title ?? cmdArgs.text,
+          description: cmdArgs.description,
           status: "inbox",
           priority: (cmdArgs.priority as Task["priority"]) ?? "normal",
           project_id: cmdArgs.project_id,
@@ -895,6 +928,67 @@ export class MockDesktopClient implements DesktopClient {
         return this.widgetSuggestions as T;
       case "list_projects":
         return this.projects as T;
+      // -- repositories (§20) -------------------------------------------------
+      case "list_repositories":
+        return this.repositories as T;
+      case "get_home_dir":
+        return "/Users/dev" as T;
+      case "probe_folder": {
+        const path = String(args.path ?? "").trim().replace(/\/+$/, "");
+        const isGit = path.includes("git");
+        const probe: RepositoryProbe = {
+          path,
+          exists: path !== "" && !path.includes("missing"),
+          is_dir: !path.includes("file"),
+          is_git: isGit,
+          name: path.split("/").filter(Boolean).pop() ?? "",
+          branch: isGit ? "main" : undefined,
+          remote: isGit ? "git@github.com:me/mock.git" : undefined,
+          under_home: path.startsWith("/Users/dev") || path.startsWith("~"),
+        };
+        return probe as T;
+      }
+      case "add_repository": {
+        const path = String(args.path ?? "").trim().replace(/\/+$/, "");
+        const projectId = args.project_id as string | null | undefined;
+        const existing = this.repositories.find((repo) => repo.path === path);
+        const repository: Repository = {
+          id: existing?.id ?? `repo-${Math.random().toString(36).slice(2, 8)}`,
+          name: path.split("/").filter(Boolean).pop() ?? path,
+          path,
+          project_id: projectId === null || projectId === undefined || projectId === "" ? undefined : projectId,
+          remote: path.includes("git") ? "git@github.com:me/mock.git" : undefined,
+          branch: path.includes("git") ? "main" : undefined,
+          under_home: path.startsWith("/Users/dev") || path.startsWith("~"),
+          added_at: now(),
+        };
+        this.repositories = existing
+          ? this.repositories.map((repo) => (repo.path === path ? repository : repo))
+          : [...this.repositories, repository];
+        return repository as T;
+      }
+      case "update_repository": {
+        const id = String(args.id ?? "");
+        const projectId = args.project_id as string | null | undefined;
+        let updated: Repository | undefined;
+        this.repositories = this.repositories.map((repo) => {
+          if (repo.id !== id) return repo;
+          updated = {
+            ...repo,
+            project_id: projectId === null || projectId === undefined || projectId === "" ? undefined : projectId,
+          };
+          return updated;
+        });
+        if (updated === undefined) throw new Error(`репозиторий не найден: ${id}`);
+        return updated as T;
+      }
+      case "remove_repository": {
+        const id = String(args.id ?? "");
+        this.repositories = this.repositories.filter((repo) => repo.id !== id);
+        return undefined as T;
+      }
+      case "list_sagas":
+        return this.sagas as T;
       case "list_calendar_events": {
         const from = args.from as string | undefined;
         const to = args.to as string | undefined;

@@ -78,8 +78,27 @@ describe('filterMentionOptions', () => {
 describe('buildMentionRows', () => {
   it('shows kind scaffolds for an empty query', () => {
     const rows = buildMentionRows('', OPTIONS)
-    expect(rows).toHaveLength(7)
+    expect(rows).toHaveLength(8)
     expect(rows.every((r) => r.type === 'kind')).toBe(true)
+  })
+
+  it('offers the folder kind and narrows to workspace folders', () => {
+    const folderOptions: MentionOption[] = [
+      { kind: 'folder', id: 'src', title: 'src' },
+      { kind: 'folder', id: 'docs', title: 'docs' },
+    ]
+    // The bare `@` menu lists the folder kind scaffold alongside the rest.
+    expect(buildMentionRows('', OPTIONS).some((r) => r.type === 'kind' && r.kind === 'folder')).toBe(true)
+    // `@folder:` narrows to folder entities; a typed path filters by substring.
+    expect(buildMentionRows('folder:', folderOptions).map((r) => r.type === 'entity' && r.option.id)).toEqual(['src', 'docs'])
+    expect(buildMentionRows('folder:sr', folderOptions)).toEqual([{ type: 'entity', option: folderOptions[0] }])
+  })
+
+  it('keeps a hand-typed path token intact even without matching options', () => {
+    // The menu is a recall aid — an unlisted nested path must not break the
+    // token, or the user could not type @folder:src/backend by hand.
+    expect(mentionTokenAt('работай в @folder:src/backend', 32)?.query).toBe('folder:src/backend')
+    expect(splitMentionQuery('folder:src/backend')).toEqual({ kind: 'folder', filter: 'src/backend', kindText: 'folder' })
   })
 
   it('narrows to one kind after the scaffold is picked', () => {
@@ -122,6 +141,13 @@ describe('parseMentionRefs', () => {
       { kind: 'artifact', id: 'otchet-2026' },
       { kind: null, id: 'otchet-2026' },
       { kind: 'skill', id: 'razbor-incidentov' },
+    ])
+  })
+
+  it('parses folder mentions with path ids, slashes included', () => {
+    expect(parseMentionRefs('работай в @folder:src/backend и посмотри @folder:~/Projects/foo')).toEqual([
+      { kind: 'folder', id: 'src/backend' },
+      { kind: 'folder', id: '~/Projects/foo' },
     ])
   })
 

@@ -194,6 +194,35 @@ func TestDesktopTaskCreateParsedFields(t *testing.T) {
 	require.NotNil(t, stored.ScheduledStart)
 }
 
+// The description must survive creation: a delegated agent run builds its
+// prompt from the title AND the description (workDelegationPrompt), so a
+// dropped description silently dropped the task's `@folder:` too.
+func TestDesktopTaskCreateKeepsDescription(t *testing.T) {
+	store := newFakeDesktopStore()
+	server := newDesktopServer(t, store, &fakeDesktopEvents{}, nil)
+	defer server.Close()
+
+	status, body := workPost(t, server, "readertoken", "/v1/desktop/tasks",
+		`{"text":"Собрать отчёт","title":"Собрать отчёт","description":"@folder:src/backend"}`)
+	require.Equal(t, 201, status, body)
+	var created struct {
+		Task desktopTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+
+	stored, err := store.GetWorkTask(context.Background(), created.Task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "@folder:src/backend", stored.Description)
+
+	// And the delegation prompt carries the mention to the executing agent.
+	require.NoError(t, store.CreateWorkProject(context.Background(), &workspace.WorkProject{ID: "proj-1", Name: "Запуск", OwnerID: "reader"}))
+	stored.ProjectID = "proj-1"
+	require.NoError(t, store.UpdateWorkTask(context.Background(), stored))
+	prompt := workDelegationPrompt("execute", stored, "по шаблону")
+	require.Contains(t, prompt, "@folder:src/backend")
+	require.Contains(t, prompt, "Собрать отчёт")
+}
+
 func TestDesktopTaskCreateValidation(t *testing.T) {
 	store := newFakeDesktopStore()
 	server := newDesktopServer(t, store, &fakeDesktopEvents{}, nil)

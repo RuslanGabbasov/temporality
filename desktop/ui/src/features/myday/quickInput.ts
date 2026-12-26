@@ -2,6 +2,8 @@
  * Парсер быстрого ввода задачи обычным текстом (§3.2).
  *
  * Распознаётся без LLM, на клиенте:
+ * - рабочая папка агента: `@folder:<путь>` (workspace-относимый или на машине
+ *   пользователя) — где агенту можно работать, docs/chat-mentions.md;
  * - сроки: today/сегодня, tomorrow/завтра, weekday (Fri/пт), `in 3 days`/`через 3 дня`,
  *   `next week`; время `at 15:30` / `к 15:30` / `в 15:30` / `15:30`;
  * - проект: `#метка` (сопоставляется с проектом по имени в UI);
@@ -14,7 +16,7 @@
 
 import type { CreateTaskCommand, Priority } from "../../api/types";
 
-export type QuickTokenKind = "due" | "time" | "project" | "priority" | "estimate" | "mention";
+export type QuickTokenKind = "due" | "time" | "project" | "priority" | "estimate" | "mention" | "folder";
 
 export interface QuickToken {
   kind: QuickTokenKind;
@@ -32,9 +34,16 @@ export interface ParsedQuickTask {
   priority?: Priority;
   estimateMinutes?: number;
   mentions: string[];
+  /** Рабочая папка агента из `@folder:<путь>` — путь как его написал пользователь. */
+  folder?: string;
   tokens: QuickToken[];
 }
 
+// `@folder:` — путь может быть вложенным (`src/backend`), домашним
+// (`~/Projects`) и абсолютным (`/Users/me/foo`), поэтому слэш, тире, точка
+// и `~` входят в токен. Разбирается ДО `@`-упоминаний: иначе `@folder:x`
+// распадался бы на голое `@folder` и остаток пути.
+const RE_FOLDER = /(?:^|\s)@folder:([A-Za-z0-9~./_-]+)/iu;
 const RE_TAG = /(?:^|\s)([#@])([\w][\wа-яё.\-]*)/giu;
 const RE_PRIORITY = /(?:^|\s)(!!!|!!|!(?:critical|urgent|high|normal|low))(?=\s|$)/iu;
 const RE_ESTIMATE =
@@ -116,6 +125,24 @@ export function parseQuickTask(input: string, now: Date = new Date()): ParsedQui
   const tokens: QuickToken[] = [];
   const removed: Match[] = [];
 
+  // --- рабочая папка агента (`@folder:<путь>`) ---
+  let folder: string | undefined;
+  let folderSpan: { start: number; end: number } | null = null;
+  {
+    const m = firstMatch(text, RE_FOLDER);
+    if (m) {
+      const raw = m[1].replace(/\.+$/, "");
+      if (raw !== "") {
+        folder = raw;
+        const index = m.index + (m[0].length - m[0].trimStart().length);
+        const trimmed = m[0].trim();
+        folderSpan = { start: index, end: index + trimmed.length };
+        tokens.push({ kind: "folder", raw: trimmed, label: `@folder:${raw}` });
+        removed.push({ raw: trimmed, index, length: trimmed.length });
+      }
+    }
+  }
+
   // --- метки проекта и упоминания ---
   let projectTag: string | undefined;
   const mentions: string[] = [];
@@ -125,6 +152,11 @@ export function parseQuickTask(input: string, now: Date = new Date()): ParsedQui
     const name = m[2];
     const index = (m.index ?? 0) + (raw.length - raw.trimStart().length);
     const trimmed = raw.trim();
+    // `@folder:` уже разобран выше — его голое `@folder` внутри того же
+    // токена не должно стать отдельным упоминанием.
+    if (folderSpan !== null && index < folderSpan.end && index + trimmed.length > folderSpan.start) {
+      continue;
+    }
     if (prefix === "#") {
       if (projectTag === undefined) {
         projectTag = name.toLowerCase();
@@ -237,6 +269,7 @@ export function parseQuickTask(input: string, now: Date = new Date()): ParsedQui
     priority,
     estimateMinutes,
     mentions,
+    folder,
     tokens,
   };
 }
@@ -245,6 +278,8 @@ export function parseQuickTask(input: string, now: Date = new Date()): ParsedQui
 export interface CreateTaskExtras {
   estimate_minutes?: number;
   source_inbox_item_id?: string;
+  /** Описание задачи: его несёт делегирование агенту (промпт рана). */
+  description?: string;
 }
 
 /**
@@ -261,6 +296,13 @@ export function buildCreateTaskCmd(
   if (parsed.dueAt !== undefined) cmd.due_at = parsed.dueAt;
   if (parsed.priority !== undefined && parsed.priority !== "normal") cmd.priority = parsed.priority;
   if (parsed.estimateMinutes !== undefined) cmd.estimate_minutes = parsed.estimateMinutes;
+  // Рабочая папка агента уезжает описанием задачи: делегирование агенту
+  // строит промпт рана из заголовка И описания (workDelegationPrompt), так
+  // что `@folder:` доходит до исполнителя дословно — в заголовке ему не место.
+  const description = [extras.description, parsed.folder !== undefined ? `@folder:${parsed.folder}` : undefined]
+    .filter((part): part is string => part !== undefined && part !== "")
+    .join("\n");
+  if (description !== "") cmd.description = description;
   if (extras.source_inbox_item_id !== undefined) cmd.source_inbox_item_id = extras.source_inbox_item_id;
   return cmd;
 }

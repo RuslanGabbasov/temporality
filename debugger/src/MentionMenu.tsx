@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { workspaceApi } from './workspaceApi'
 import { observationApi, type ObservationEvent } from './observationApi'
+import { storageListDir } from './kernelApi'
 import { cacheGet, cacheSet } from './tabCache'
 import { useT } from './i18n'
 import {
@@ -84,6 +85,28 @@ export async function loadSagaOptions(project: string): Promise<MentionOption[]>
   return options
 }
 
+/** Workspace folders for the `@folder:` kind (docs/chat-mentions.md): the
+ *  directories of the project workspace root — the recall aid for «работай в
+ *  папке X». The menu is not a path browser: nested paths are typed by hand,
+ *  and the kernel resolves any path regardless of whether the menu knew it. */
+export async function loadFolderOptions(project: string): Promise<MentionOption[]> {
+  try {
+    const page = await storageListDir(project, 'workspace', '')
+    return (page.entries ?? [])
+      .filter((entry) => entry.dir)
+      .map((entry) => ({
+        kind: 'folder' as const,
+        id: entry.path.replace(/^\/workspace\//, '').replace(/^\//, '') || entry.name,
+        title: entry.name,
+        detail: entry.entries !== undefined ? `${entry.entries}` : undefined,
+      }))
+  } catch {
+    // Storage needs KERNEL_SANDBOX_ROOT and reader access — a failure simply
+    // leaves the menu without folder suggestions; typed paths still resolve.
+    return []
+  }
+}
+
 /** Lazy, streaming registry load: every source emits its batch the moment it
  *  lands, so the menu never waits for the slowest one — a slow source simply
  *  shows up later. All sources are metadata-only and bounded (docs/chat-
@@ -114,6 +137,7 @@ async function loadMentionOptions(project: string, onBatch: (options: MentionOpt
       kind: 'task' as const, id: task.id, title: task.title || task.id,
     })))),
     loadSagaOptions(project).then(emit),
+    loadFolderOptions(project).then(emit),
     observationApi.knowledge(project, undefined, undefined, { limit: OPTIONS_PER_SOURCE }).then((page) => emit((page.knowledge ?? []).map((k) => ({
       kind: 'knowledge' as const, id: k.id, title: clip(k.proposition || k.id), detail: k.state,
     })))),

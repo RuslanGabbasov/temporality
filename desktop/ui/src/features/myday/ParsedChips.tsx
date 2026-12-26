@@ -43,6 +43,14 @@ export function ParsedChips({ parsed, projects }: ParsedChipsProps) {
       tone: "neutral",
     });
   }
+  if (parsed.folder !== undefined) {
+    chips.push({
+      key: "folder",
+      label: `@folder:${parsed.folder}`,
+      tooltip: t("quick.chipFolder"),
+      tone: "info",
+    });
+  }
   for (const mention of parsed.mentions) {
     chips.push({ key: `mention-${mention}`, label: `@${mention}`, tooltip: t("chips.mention"), tone: "neutral" });
   }

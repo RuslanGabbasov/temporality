@@ -30,7 +30,15 @@ import {
   reviewArtifact,
   updateArtifact,
 } from "./api";
-import { consumeDialogJump, consumeRunJump, onDialogJump, onRunJump, type DialogJump } from "./navigation";
+import {
+  consumeComposerDraft,
+  consumeDialogJump,
+  consumeRunJump,
+  onComposerDraft,
+  onDialogJump,
+  onRunJump,
+  type DialogJump,
+} from "./navigation";
 import { useReloadOnEvents, useReloadOnStateSnapshot } from "../../app/useAsync";
 import "./agents.css";
 
@@ -56,6 +64,8 @@ export function AgentsScreen() {
   // вопроса из внешнего раздела (§10).
   const [workspaceArtifactId, setWorkspaceArtifactId] = useState<string | undefined>();
   const [jump, setJump] = useState<DialogJump | undefined>();
+  // Черновик, подготовленный разделом репозиториев (§20 «работать в этой папке»).
+  const [prefillDraft, setPrefillDraft] = useState<string | undefined>();
   // Переход к карточке Run из уведомления (N-06): вкладка «Раны» + карточка.
   const [runJumpId, setRunJumpId] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
@@ -185,6 +195,22 @@ export function AgentsScreen() {
     setRunJumpId(pending.runId);
   }, []);
 
+  // Черновик из раздела репозиториев (§20): «работать в этой папке» кладёт в
+  // композер `@folder:<путь>`. Как и переходы, событие может прийти до
+  // монтирования экрана — забираем отложенную копию при монтировании.
+  useEffect(() => onComposerDraft((text) => {
+    consumeComposerDraft();
+    setTab("dialog");
+    setPrefillDraft(text);
+  }), []);
+
+  useEffect(() => {
+    const pending = consumeComposerDraft();
+    if (!pending) return;
+    setTab("dialog");
+    setPrefillDraft(pending);
+  }, []);
+
   // Новый диалог: черновой поток до первого сообщения; после отправки сервер
   // создаёт разговор с тем же ключом, поток остаётся на месте без скачков.
   const handleNewDialog = useCallback(() => {
@@ -288,6 +314,8 @@ export function AgentsScreen() {
               onDraftAgent={handleDraftAgent}
               onDialogDeleted={handleDialogDeleted}
               scrollToQuestionId={jump?.questionId}
+              prefillDraft={prefillDraft}
+              onPrefillConsumed={() => setPrefillDraft(undefined)}
             />
           </TabPanel>
           <TabPanel className="agents-screen__panel" id="activity" active={tab}>

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -31,6 +32,11 @@ var (
 	// ("update", "отчёт") out of the candidate set. Non-matching tokens simply
 	// fail to resolve against the registry index and cost nothing.
 	mentionPlainIDRe = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9._-]*-[A-Za-z0-9._-]+`)
+	// The working-folder mention: `@folder:src/backend` or `@folder:~/Projects/foo`.
+	// The path may be workspace-relative or absolute (a local folder on the
+	// user's machine for local execution) — the two forms are told apart at
+	// resolution time, not by the token shape.
+	mentionFolderRe = regexp.MustCompile(`(?i)@folder:([A-Za-z0-9~./_-]+)`)
 )
 
 // MentionRef is one candidate reference found in a prompt.
@@ -45,7 +51,9 @@ type MentionRef struct {
 
 // ParseMentions extracts candidate references in reading order, deduplicated
 // per (kind, id). Explicit spans mask the weaker patterns, so `@artifact:x`
-// is one reference, not three.
+// is one reference, not three. The working-folder mention is parsed first and
+// masked: `@folder:src/backend` is a folder, never a bare `@folder` plus a
+// plain `src/backend`.
 func ParseMentions(text string) []MentionRef {
 	type span struct{ start, end int }
 	var refs []MentionRef
@@ -67,6 +75,17 @@ func ParseMentions(text string) []MentionRef {
 			}
 		}
 		return false
+	}
+	// The folder pass leads: it owns `@folder:<path>` outright.
+	for _, m := range mentionFolderRe.FindAllStringSubmatchIndex(text, -1) {
+		path := text[m[2]:m[3]]
+		// A trailing sentence mark is prose, not path (`@folder:src/backend.`).
+		path = strings.TrimRight(path, ".")
+		if path == "" {
+			masked = append(masked, span{m[0], m[1]})
+			continue
+		}
+		add(MentionRef{Kind: "folder", ID: path, Explicit: true}, m[0], m[1])
 	}
 	for _, m := range mentionExplicitRe.FindAllStringSubmatchIndex(text, -1) {
 		add(MentionRef{Kind: strings.ToLower(text[m[2]:m[3]]), ID: text[m[4]:m[5]], Explicit: true}, m[0], m[1])
@@ -104,6 +123,11 @@ func isMentionWordByte(b byte) bool {
 }
 
 func isMentionKindName(id string) bool {
+	// "folder" is a mention kind too, but it resolves to a path, never to a
+	// registry entity — a bare `@folder` scaffold is masked like any other.
+	if id == "folder" {
+		return true
+	}
 	for _, kind := range mentionKinds {
 		if id == kind {
 			return true
@@ -112,10 +136,76 @@ func isMentionKindName(id string) bool {
 	return false
 }
 
+// WorkingFolderFromPrompt returns the first `@folder:<path>` of a run prompt,
+// or "" when the prompt names none. The path is returned as written — the
+// caller decides whether it is workspace-relative (applied as the run's
+// working folder) or an absolute local path (a directive for local execution).
+func WorkingFolderFromPrompt(prompt string) string {
+	match := mentionFolderRe.FindStringSubmatch(prompt)
+	if match == nil {
+		return ""
+	}
+	return strings.TrimRight(match[1], ".")
+}
+
+// FolderMentionsFromText returns every `@folder:<path>` of a text in reading
+// order, deduplicated, as the user wrote them. The paths stay unresolved
+// here — the caller decides what each one means (workspace folder vs a
+// folder on the user's own machine).
+func FolderMentionsFromText(text string) []string {
+	var paths []string
+	seen := map[string]bool{}
+	for _, ref := range ParseMentions(text) {
+		if ref.Kind != "folder" || ref.ID == "" || seen[ref.ID] {
+			continue
+		}
+		seen[ref.ID] = true
+		paths = append(paths, ref.ID)
+	}
+	return paths
+}
+
+// RenderWorkingFolderBlock is the exported working-folder block for callers
+// that compose a prompt outside a run (the conversation turn's system
+// prompt). Empty when the text names no folder.
+func RenderWorkingFolderBlock(text string, localExecution bool) string {
+	return renderWorkingFolderBlock(FolderMentionsFromText(text), localExecution)
+}
+
+// AppendFolderMentions carries the `@folder:` mentions of a user message into
+// a run prompt the model composed (the Lead's objective, a delegation brief):
+// the folder the user named must reach the executing agent verbatim even when
+// the wording around it is paraphrased (docs/chat-mentions.md §6). Mentions
+// the prompt already carries are not repeated, and a prompt that needs
+// nothing is returned unchanged.
+func AppendFolderMentions(prompt, userText string) string {
+	paths := FolderMentionsFromText(userText)
+	if len(paths) == 0 {
+		return prompt
+	}
+	var missing []string
+	for _, path := range paths {
+		if !strings.Contains(prompt, "@folder:"+path) {
+			missing = append(missing, "@folder:"+path)
+		}
+	}
+	if len(missing) == 0 {
+		return prompt
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return strings.Join(missing, " ")
+	}
+	return strings.TrimRight(prompt, " \n") + "\n\n" + strings.Join(missing, " ")
+}
+
 // MentionRequest resolves the references of one run prompt.
 type MentionRequest struct {
 	Project string
 	Prompt  string
+	// ExternalExecution marks a run that may execute on the user's own
+	// machine (the desktop chat): the working-folder block then steers
+	// local_shell too, not just the server sandbox.
+	ExternalExecution bool
 }
 
 // mentionEntity is one resolved reference: enough identity for the model to
@@ -136,8 +226,21 @@ func (a *Activities) ResolveMentions(ctx context.Context, request MentionRequest
 	if len(refs) == 0 {
 		return "", nil
 	}
-	need := map[string]bool{}
+	// Folder mentions resolve to a PATH, never to a registry entity: they are
+	// split off before the lookup and rendered as their own working-folder
+	// block. The block rides along even when the entity registries fail — the
+	// working folder is the user's explicit instruction, not a lookup result.
+	var folderPaths []string
+	entityRefs := make([]MentionRef, 0, len(refs))
 	for _, ref := range refs {
+		if ref.Kind == "folder" {
+			folderPaths = append(folderPaths, ref.ID)
+			continue
+		}
+		entityRefs = append(entityRefs, ref)
+	}
+	need := map[string]bool{}
+	for _, ref := range entityRefs {
 		if ref.Kind != "" {
 			need[ref.Kind] = true
 			continue
@@ -169,7 +272,7 @@ func (a *Activities) ResolveMentions(ctx context.Context, request MentionRequest
 	var resolved []mentionEntity
 	var unresolved []string
 	seen := map[string]bool{}
-	for _, ref := range refs {
+	for _, ref := range entityRefs {
 		hits := 0
 		for _, kind := range mentionKinds {
 			if ref.Kind != "" && ref.Kind != kind {
@@ -194,13 +297,13 @@ func (a *Activities) ResolveMentions(ctx context.Context, request MentionRequest
 			unresolved = append(unresolved, "@"+name)
 		}
 	}
-	if len(resolved) == 0 && len(unresolved) == 0 {
+	if len(resolved) == 0 && len(unresolved) == 0 && len(folderPaths) == 0 {
 		return "", nil
 	}
 	if len(unresolved) > mentionMaxEntries {
 		unresolved = append(unresolved[:mentionMaxEntries], "…")
 	}
-	return renderMentionBlock(resolved, unresolved), nil
+	return renderMentionBlock(resolved, unresolved, folderPaths, request.ExternalExecution), nil
 }
 
 // mentionIndex fetches the metadata registry of one kind. Every source is
@@ -345,23 +448,120 @@ func (a *Activities) journalDo(ctx context.Context, method, endpoint string) (st
 	return string(body), response.StatusCode, nil
 }
 
-func renderMentionBlock(entities []mentionEntity, unresolved []string) string {
+func renderMentionBlock(entities []mentionEntity, unresolved []string, folderPaths []string, localExecution bool) string {
 	var b strings.Builder
-	b.WriteString("[Referenced workspace entities]\n")
-	b.WriteString("The user message references these workspace entities by id (an @mention or a pasted id). The ids are exact — use them as given. Bodies never ride this block: fetch content with the matching tools when the task needs it (artifact_read for artifacts).\n")
-	for _, entity := range entities {
-		title := truncateRunes(entity.Title, 120)
-		if title == "" {
-			title = entity.ID
+	if len(entities) > 0 || len(unresolved) > 0 {
+		b.WriteString("[Referenced workspace entities]\n")
+		b.WriteString("The user message references these workspace entities by id (an @mention or a pasted id). The ids are exact — use them as given. Bodies never ride this block: fetch content with the matching tools when the task needs it (artifact_read for artifacts).\n")
+		for _, entity := range entities {
+			title := truncateRunes(entity.Title, 120)
+			if title == "" {
+				title = entity.ID
+			}
+			line := fmt.Sprintf("- %s %q (id: %s)", entity.Kind, title, entity.ID)
+			if entity.Detail != "" {
+				line += " — " + entity.Detail
+			}
+			b.WriteString(line + "\n")
 		}
-		line := fmt.Sprintf("- %s %q (id: %s)", entity.Kind, title, entity.ID)
-		if entity.Detail != "" {
-			line += " — " + entity.Detail
+		if len(unresolved) > 0 {
+			b.WriteString("No workspace entity matches " + strings.Join(unresolved, ", ") + " — do not invent one; ask the user for the right id if the task needs it.\n")
 		}
-		b.WriteString(line + "\n")
 	}
-	if len(unresolved) > 0 {
-		b.WriteString("No workspace entity matches " + strings.Join(unresolved, ", ") + " — do not invent one; ask the user for the right id if the task needs it.\n")
+	b.WriteString(renderWorkingFolderBlock(folderPaths, localExecution))
+	return b.String()
+}
+
+// renderWorkingFolderBlock is the `@folder:` part of the run prompt
+// (docs/chat-mentions.md). The user named the folder the agent may work in —
+// the block turns it into an unambiguous instruction, and the wording
+// depends on the path form:
+//
+//   - workspace-relative (`src/backend`, `/workspace/src/backend`): the run's
+//     working folder IS that directory — run_command starts there and
+//     relative file paths resolve against it (the kernel applies it, not
+//     just this text);
+//   - absolute (`~/Projects/foo`, `/Users/me/foo`): a folder on the user's
+//     own machine — local execution (local_shell) takes it as cwd.
+//
+// Both forms are directives the user wrote; the agent follows the path, never
+// invents a substitute. `localExecution` marks a run that may execute on the
+// user's own machine (the desktop chat's external execution): there a
+// workspace-relative folder is the cwd of local_shell too, resolved against
+// the project the agent is actually in.
+func renderWorkingFolderBlock(folderPaths []string, localExecution bool) string {
+	if len(folderPaths) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("[Working folder]\n")
+	for _, raw := range folderPaths {
+		path := strings.TrimSpace(raw)
+		if path == "" {
+			continue
+		}
+		if !isWorkspaceFolderPath(path) {
+			b.WriteString(fmt.Sprintf("The user asked you to work in %s on their machine. Use it as the cwd of local_shell commands (the local execution policy decides what is allowed there). Do not work outside it.\n", path))
+			continue
+		}
+		clean := workspaceWorkingFolder(path)
+		if clean == "" {
+			// `/workspace`, a traversal (`../x`) or a bare `@folder:` — the
+			// kernel rejected it and the run works in the workspace root. Say
+			// so instead of naming a folder that was never applied.
+			b.WriteString(fmt.Sprintf("The user asked to work in %q, which is not a usable folder inside the workspace — work in the project workspace root (/workspace) instead, and say so if it matters.\n", path))
+			continue
+		}
+		b.WriteString(fmt.Sprintf("The user asked you to work in /workspace/%s. The run's working folder is set to it: run_command starts there, and relative file paths in the file tools resolve against it. You may still read other files of the workspace when the task needs them, but create and change files inside this folder.", clean))
+		if localExecution {
+			b.WriteString(" When you work on the user's own machine with local_shell, use the same folder as cwd (resolve it against the project directory you are in there).")
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// isWorkspaceFolderPath reports whether a `@folder:` path addresses the
+// project workspace: every relative path, plus the explicit `/workspace`
+// form. Everything else (absolute or home-relative) is a folder on the
+// user's own machine — the same rule workspaceWorkingFolder applies when it
+// decides what the run's working folder becomes.
+func isWorkspaceFolderPath(path string) bool {
+	path = strings.TrimSpace(path)
+	return strings.HasPrefix(path, "/workspace") || !isAbsoluteFolderPath(path)
+}
+
+// workspaceWorkingFolder normalizes a `@folder:` path to a workspace-relative
+// one, or "" when the path addresses the user's own machine (absolute or
+// home-relative) — those are prompt directives for local execution, not a
+// workspace folder. Traversal (`..`) and empty paths normalize to "" too:
+// the run keeps the workspace root rather than failing on a typo'd mention.
+func workspaceWorkingFolder(path string) string {
+	path = strings.TrimSpace(path)
+	// The /workspace prefix is stripped FIRST: `/workspace/src/backend` is a
+	// workspace path, not an absolute one — checking absoluteness before
+	// stripping would send every explicit workspace path to local execution.
+	if strings.HasPrefix(path, "/workspace") {
+		path = strings.TrimPrefix(path, "/workspace")
+	} else if isAbsoluteFolderPath(path) {
+		// Absolute or home-relative: the user's own machine — a prompt
+		// directive for local execution, not a workspace folder.
+		return ""
+	}
+	path = strings.TrimPrefix(path, "/")
+	if path == "" {
+		return ""
+	}
+	clean := filepath.Clean(path)
+	if clean == "." || clean == ".." || strings.Contains(clean, "..") {
+		return ""
+	}
+	return clean
+}
+
+// isAbsoluteFolderPath reports whether a `@folder:` path addresses the user's
+// own machine (absolute or home-relative) rather than the workspace.
+func isAbsoluteFolderPath(path string) bool {
+	path = strings.TrimSpace(path)
+	return strings.HasPrefix(path, "/") || strings.HasPrefix(path, "~")
 }

@@ -61,6 +61,14 @@ pub fn run() {
             commands::tasks::undelegate_task,
             commands::tasks::list_users,
             commands::tasks::list_artifacts,
+            // repositories (§20: папки ↔ репозитории ↔ проекты)
+            commands::repos::list_repositories,
+            commands::repos::probe_folder,
+            commands::repos::get_home_dir,
+            commands::repos::add_repository,
+            commands::repos::update_repository,
+            commands::repos::remove_repository,
+            commands::repos::list_sagas,
             // inbox (S2)
             commands::inbox::list_inbox,
             commands::inbox::create_inbox_item,

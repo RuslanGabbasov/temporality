@@ -107,6 +107,12 @@ type Request struct {
 	Workspace      string
 	Command        []string
 	TimeoutSeconds int
+	// WorkingDir is the workspace-relative folder the command starts in
+	// (the run's `@folder:` mention, docs/chat-mentions.md). Empty = the
+	// workspace root, the pre-mention behavior. Validated to stay inside the
+	// workspace — the working folder narrows where a run STARTS, never what
+	// it can reach.
+	WorkingDir string
 	// Background marks a detached command (docs/agent-async-operations.md):
 	// it gets the background default (900s) and the background ceiling (1h)
 	// instead of the foreground 300s/15-minute budgets, and the wrapper runs
@@ -343,6 +349,24 @@ func newDocker(image, root string, createRoot bool) (*Docker, error) {
 // explicit error naming both fixes).
 func newDockerWithoutImage(root string) (*Docker, error) {
 	return newDocker("", root, true)
+}
+
+// cleanWorkingDir normalizes a requested working folder to a workspace-
+// relative path, or "" when the request names none (or names something that
+// would escape the workspace — the folder narrows where a command STARTS, it
+// must never widen what a run can reach).
+func cleanWorkingDir(dir string) string {
+	dir = strings.TrimSpace(dir)
+	dir = strings.TrimPrefix(dir, "/workspace")
+	dir = strings.TrimPrefix(dir, "/")
+	if dir == "" {
+		return ""
+	}
+	clean := filepath.Clean(dir)
+	if clean == "." || clean == ".." || strings.Contains(clean, "..") || strings.HasPrefix(clean, "~") {
+		return ""
+	}
+	return filepath.ToSlash(clean)
 }
 
 // commandTimeout resolves the effective per-command budget: the request's
@@ -1800,7 +1824,15 @@ func (d *Docker) runFlags(workspace string, request Request, name string, socket
 	if request.RuntimeMode != RuntimeSysbox {
 		args = append(args, "--user", fmt.Sprintf("%d:%d", d.UID, d.GID))
 	}
-	args = append(args, "--workdir", "/workspace", "--tmpfs", "/tmp:rw,noexec,nosuid,size="+tmpSize)
+	// The working directory: /workspace by default, or the run's `@folder:`
+	// mention (validated to stay inside the workspace — it narrows where a
+	// command STARTS, never what it can reach). Docker would refuse a missing
+	// workdir, so the folder must exist; PrepareRun creates it.
+	workdir := "/workspace"
+	if folder := cleanWorkingDir(request.WorkingDir); folder != "" {
+		workdir = "/workspace/" + folder
+	}
+	args = append(args, "--workdir", workdir, "--tmpfs", "/tmp:rw,noexec,nosuid,size="+tmpSize)
 	args = append(args, scratchArgs...)
 	if request.RuntimeMode == RuntimeSysbox {
 		// The inner engine's writable state (§5.2): /run carries its socket and

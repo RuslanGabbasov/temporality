@@ -379,6 +379,37 @@ func TestProjectCacheMountsPerProjectUnderRoot(t *testing.T) {
 // A sandbox profile overrides the image and resources, and its cache env
 // replaces the legacy Go pointers with the profile's toolchain caches
 // (docs/sandbox-profiles.md §3.3).
+// The run's `@folder:` mention reaches docker as --workdir: the command
+// starts in /workspace/<folder>, not at the workspace root. A traversal in the
+// folder is refused (the workdir falls back to the root) — the folder narrows
+// where a command STARTS, it must never widen what a run can reach.
+func TestDockerArgumentsApplyWorkingFolder(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "projects", "demo")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner := &Docker{Root: root, Image: "sandbox@sha256:" + strings.Repeat("a", 64), Memory: "1g", CPUs: "2", PIDs: 128, ScratchSize: "512m", TmpSize: "256m"}
+
+	args := runner.arguments(workspace, Request{Command: []string{"ls"}, WorkingDir: "src/backend"}, "n", nil)
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--workdir /workspace/src/backend") {
+		t.Fatalf("working folder must set the workdir: %s", joined)
+	}
+
+	// No folder → the workspace root, the pre-mention behavior.
+	args = runner.arguments(workspace, Request{Command: []string{"ls"}}, "n", nil)
+	if joined := strings.Join(args, " "); !strings.Contains(joined, "--workdir /workspace ") && !strings.Contains(joined, "--workdir /workspace") {
+		t.Fatalf("without a folder the workdir must be /workspace: %s", joined)
+	}
+
+	// Traversal never reaches docker: the workdir falls back to the root.
+	args = runner.arguments(workspace, Request{Command: []string{"ls"}, WorkingDir: "../etc"}, "n", nil)
+	if joined := strings.Join(args, " "); strings.Contains(joined, "../etc") {
+		t.Fatalf("traversal must be refused, got: %s", joined)
+	}
+}
+
 func TestDockerArgumentsApplySandboxProfile(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join(root, "projects", "demo")

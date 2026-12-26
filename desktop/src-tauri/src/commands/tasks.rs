@@ -113,6 +113,10 @@ pub async fn create_task_via(app: &AppState, cmd: CreateTaskCommand) -> Result<T
 }
 
 async fn create_task_local(cmd: CreateTaskCommand) -> Result<Task, String> {
+    let description = cmd
+        .description
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
     let title = cmd.title.unwrap_or(cmd.text).trim().to_string();
     if title.is_empty() {
         return Err("задача: заголовок не может быть пустым".into());
@@ -122,7 +126,9 @@ async fn create_task_local(cmd: CreateTaskCommand) -> Result<Task, String> {
     let task = Task {
         id: TaskId::new(format!("task-{}", tasks.len() + 1)),
         title,
-        description: None,
+        // Описание переживает оффлайн-создание наравне с серверным: в нём
+        // едет рабочая папка агента `@folder:` (промпт делегирования).
+        description,
         status: TaskStatus::Inbox,
         priority: cmd.priority.as_deref().and_then(parse_priority).unwrap_or_default(),
         due_at: cmd.due_at,
@@ -572,6 +578,16 @@ mod tests {
         assert_eq!(task.title, "Прочитать ТЗ");
         assert_eq!(task.status, TaskStatus::Inbox);
         assert_eq!(task.priority, Priority::Normal);
+    }
+
+    // Описание переживает и оффлайн-создание: в нём едет рабочая папка
+    // агента `@folder:`, которую делегирование кладёт в промпт рана.
+    #[tokio::test]
+    async fn create_task_keeps_the_description() {
+        let mut command = cmd("Собрать отчёт");
+        command.description = Some("@folder:src/backend".into());
+        let task = create_task_via(&app_state(), command).await.unwrap();
+        assert_eq!(task.description.as_deref(), Some("@folder:src/backend"));
     }
 
     #[tokio::test]

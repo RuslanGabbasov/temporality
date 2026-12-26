@@ -63,6 +63,11 @@ func (a *Activities) handleSendFile(ctx context.Context, request ToolRequest) (T
 	pathArg, _ := request.Arguments["path"].(string)
 	note, _ := request.Arguments["note"].(string)
 	recipientArg, _ := request.Arguments["recipient"].(string)
+	// The run's `@folder:` mention applies to send_file too: a relative path
+	// resolves against the working folder (same rule as the file tools).
+	if folder := request.WorkingFolder; folder != "" && !strings.HasPrefix(strings.TrimSpace(pathArg), "/") {
+		pathArg = folder + "/" + strings.TrimSpace(pathArg)
+	}
 	abs, name, err := resolveWorkspaceFile(request.WorkspacePath, pathArg)
 	if err != nil {
 		// Bad paths are deterministic caller errors, not transport faults:

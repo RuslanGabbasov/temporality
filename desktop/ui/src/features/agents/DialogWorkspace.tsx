@@ -155,6 +155,11 @@ export interface DialogWorkspaceProps {
   onDialogDeleted: (id: string) => void;
   /** id карточки вопроса, к которой прокрутить (переход из Waiting for Me). */
   scrollToQuestionId?: string;
+  /** Черновик, подготовленный снаружи (§20 «работать в этой папке»):
+   *  подставляется в композер выбранного потока один раз на значение. */
+  prefillDraft?: string;
+  /** Черновик подставлен — экран сбрасывает запрос, чтобы он не повторился. */
+  onPrefillConsumed?: () => void;
 }
 
 type ThreadKind = "dialog" | "task";
@@ -183,6 +188,8 @@ export function DialogWorkspace({
   onDraftAgent,
   onDialogDeleted,
   scrollToQuestionId,
+  prefillDraft,
+  onPrefillConsumed,
 }: DialogWorkspaceProps) {
   const { t, locale } = useLocale();
   const { projectId: activeProjectId } = useActiveProject();
@@ -246,6 +253,20 @@ export function DialogWorkspace({
     });
   };
 
+  // Черновик «работать в этой папке» (§20): приходит из раздела репозиториев
+  // вместе с переходом в диалог. Подставляем в выбранный поток, не затирая
+  // уже набранное: пользователь мог печатать, пока экран переключался.
+  useEffect(() => {
+    if (prefillDraft === undefined || prefillDraft === "" || threadId === undefined) return;
+    setDrafts((prev) => {
+      const current = prev[threadId] ?? emptyDraft();
+      const text = current.text.trim() === "" ? prefillDraft : `${prefillDraft}${current.text}`;
+      return { ...prev, [threadId]: { ...current, text } };
+    });
+    setActiveTab("dialog");
+    onPrefillConsumed?.();
+  }, [prefillDraft, threadId, onPrefillConsumed]);
+
   // Черновики сохраняются отложенно: не пишем в хранилище на каждый символ.
   useEffect(() => {
     const timer = setTimeout(() => saveDrafts(getDraftStorage(), drafts), 300);
@@ -286,19 +307,31 @@ export function DialogWorkspace({
     }
     return map;
   }, [timeline]);
-  // Упоминания «@»: автосаггест по задачам и артефактам (аналог MentionMenu веба).
+  // Упоминания «@»: автосаггест по задачам и артефактам (аналог MentionMenu веба)
+  // плюс рабочая папка `@folder:<путь>` — её путь дописывается руками, меню
+  // вставляет каркас. Виды проставляются явно: в текст уходит каноническая
+  // форма `@<kind>:<id>`, которую ядро резолвит при старте рана.
   const mentionOptions = useMemo<MentionOption[]>(
     () => [
+      {
+        value: "folder",
+        label: t("agents.mentionFolder"),
+        sub: t("agents.mentionFolderHint"),
+        insert: "@folder:",
+        rank: 0,
+      },
       ...tasks.map((task) => ({
         value: task.id,
         label: task.title,
         sub: t("agents.agentRole"),
+        kind: "task",
         rank: 1,
       })),
       ...artifacts.map((artifact) => ({
         value: artifact.id,
         label: artifact.title,
         sub: t("agents.artifacts"),
+        kind: "artifact",
         rank: 2,
       })),
     ],

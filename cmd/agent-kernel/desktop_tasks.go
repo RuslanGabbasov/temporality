@@ -261,6 +261,12 @@ func (d *desktopAPI) createDesktopTask(ctx context.Context, userID string, cmd *
 		ContextRefs:      []workspace.WorkContextRef{},
 		SourceRefs:       []workspace.WorkContextRef{},
 	}
+	// Описание сохраняется: его несёт и делегирование агенту (промпт рана
+	// строится из заголовка И описания — workDelegationPrompt), поэтому
+	// потерянное описание молча теряло и рабочую папку `@folder:` задачи.
+	if description := workTruncate(strings.TrimSpace(cmd.Description), workCapValue); description != "" {
+		task.Description = description
+	}
 	if task.Deadline != nil {
 		task.DeadlineType = "target"
 	}

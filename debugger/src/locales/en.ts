@@ -1066,6 +1066,7 @@ export const en: Record<string, string> = {
     'mentions.kind.task': 'Task',
     'mentions.kind.agent': 'Agent',
     'mentions.kind.team': 'Team',
+    'mentions.kind.folder': 'Working folder',
     'chat.download_failed': 'Failed to download file',
     'chat.delete_failed': 'The chat was removed locally, but the server copy could not be deleted — it may reappear after reload',
 
@@ -4216,7 +4217,8 @@ export const en: Record<string, string> = {
     'workday.quickadd_hint': 'Enter — supervisor proposal',
     'workday.quickadd_past': 'Date is in the past',
     'workday.quickadd_similar': 'Looks like:',
-    'workday.quickadd_help': '#tag · @project · !priority · tomorrow / friday / dec 25 · 2h · at 15:00',
+    'workday.quickadd_help': '#tag · @project · @folder:path · !priority · tomorrow / friday / dec 25 · 2h · at 15:00',
+    'workday.chip_folder': 'Agent working folder',
     // FocusDay
     'workday.focus_empty': 'No focus yet — add tasks or hit “Daily review”.',
     'workday.focus_title': 'Focus of the day',

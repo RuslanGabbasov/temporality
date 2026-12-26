@@ -1483,6 +1483,17 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 			break
 		}
 	}
+	// The `@folder:` mention of the message being answered (docs/chat-mentions.md):
+	// «работай в папке X» must steer THIS turn's tools, not only a run the
+	// assistant may launch afterwards — and in a turn with external execution
+	// (the desktop chat) it names the cwd of local_shell. The folder is the
+	// user's own instruction, so it rides the turn even when no mention block
+	// would otherwise be rendered.
+	if trigger >= 0 {
+		if block := kernelagent.RenderWorkingFolderBlock(conversationMessageText(history[trigger].Content), externalExecution); block != "" {
+			messages = append(messages, llm.Message{Role: "system", Content: block})
+		}
+	}
 	charsLeft := 30000
 	selected := make([]llm.Message, 0, len(history))
 	for i := len(history) - 1; i >= 0; i-- {

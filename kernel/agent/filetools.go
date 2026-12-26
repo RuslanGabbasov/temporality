@@ -197,6 +197,15 @@ func (a *Activities) resolveToolTarget(request ToolRequest, pathArg string, op f
 	if err != nil {
 		return "", fileToolFailure(err)
 	}
+	// The run's `@folder:` mention: a RELATIVE path resolves against the
+	// working folder (`main.go` -> `src/backend/main.go`), while an explicit
+	// `/workspace/...` path stays rooted at the workspace — and containment
+	// is checked against the workspace root either way, so the agent can
+	// still read sibling files when the task needs them (the working folder
+	// names where work HAPPENS, it is not a wall).
+	if folder := request.WorkingFolder; folder != "" && !strings.HasPrefix(trimmed, "/") {
+		pathArg = folder + "/" + trimmed
+	}
 	abs, err := resolveWorkspacePath(workspaceDir, pathArg)
 	if err != nil {
 		return "", invalidToolArguments(err)

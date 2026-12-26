@@ -10,9 +10,9 @@
  * insertion); MentionMenu.tsx owns the data loading and the dropdown UI.
  */
 
-export type MentionKind = 'artifact' | 'skill' | 'knowledge' | 'saga' | 'task' | 'agent' | 'team'
+export type MentionKind = 'artifact' | 'skill' | 'knowledge' | 'saga' | 'task' | 'agent' | 'team' | 'folder'
 
-export const MENTION_KINDS: readonly MentionKind[] = ['artifact', 'skill', 'knowledge', 'saga', 'task', 'agent', 'team']
+export const MENTION_KINDS: readonly MentionKind[] = ['artifact', 'skill', 'knowledge', 'saga', 'task', 'agent', 'team', 'folder']
 
 export function isMentionKind(value: string): value is MentionKind {
   return (MENTION_KINDS as readonly string[]).includes(value)
@@ -40,7 +40,10 @@ export interface MentionToken {
   query: string
 }
 
-const TOKEN_CHARS = /[A-Za-z0-9_.:-]/
+// `@…` spans may carry a path (`@folder:src/backend`, `@folder:~/Projects`):
+// slashes and the home marker belong to the token. E-mail addresses stay out
+// — the `@` is preceded by a word char, which the caller checks separately.
+const TOKEN_CHARS = /[A-Za-z0-9_.:\/~-]/
 const WORD_CHAR = /[A-Za-z0-9_]/
 
 /** Locate the mention token touching the caret, or null when the caret is not
@@ -149,7 +152,9 @@ export function insertMentionText(text: string, token: MentionToken, insert: str
 export function parseMentionRefs(text: string): { kind: MentionKind | null; id: string }[] {
   const refs: { kind: MentionKind | null; id: string }[] = []
   const seen = new Set<string>()
-  for (const match of text.matchAll(/@([A-Za-z0-9][A-Za-z0-9._-]*)(?::([A-Za-z0-9][A-Za-z0-9._-]*))?/g)) {
+  // The id may be a path (`@folder:src/backend`): slashes are allowed inside
+  // the id, not just in the kind.
+  for (const match of text.matchAll(/@([A-Za-z0-9][A-Za-z0-9._-]*)(?::([A-Za-z0-9~][A-Za-z0-9._\/~-]*))?/g)) {
     const [, first, second] = match
     const index = match.index ?? 0
     const before = index > 0 ? text[index - 1] : ''

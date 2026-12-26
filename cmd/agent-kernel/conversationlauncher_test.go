@@ -14,8 +14,29 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	kernelagent "github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/workspace"
 )
+
+// The `@folder:` mention of the user's own message must survive the Lead's
+// paraphrase: the brief carries the objective in the model's words, the
+// folder is appended verbatim (docs/chat-mentions.md §6).
+func TestBackgroundBriefKeepsTheUsersWorkingFolder(t *testing.T) {
+	origin := workspace.ConversationMessage{
+		SenderType: "human",
+		Content:    json.RawMessage(`{"text":"собери отчёт в @folder:src/backend"}`),
+	}
+	brief := kernelagent.AppendFolderMentions(
+		buildBackgroundTaskPrompt(StartBackgroundTaskRequest{Objective: "Собрать отчёт по продажам"}),
+		conversationOriginFolderText(origin),
+	)
+	require.Contains(t, brief, "Собрать отчёт по продажам")
+	require.Contains(t, brief, "@folder:src/backend")
+
+	// An agent message is not the user's instruction: nothing is carried.
+	agent := workspace.ConversationMessage{SenderType: "agent", Content: json.RawMessage(`{"text":"в @folder:src/backend"}`)}
+	require.Empty(t, conversationOriginFolderText(agent))
+}
 
 func TestPickBackgroundProjectRules(t *testing.T) {
 	visible := []workspace.Project{

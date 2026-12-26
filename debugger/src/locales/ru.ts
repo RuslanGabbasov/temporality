@@ -1066,6 +1066,7 @@ export const ru: Record<string, string> = {
     'mentions.kind.task': 'Задача',
     'mentions.kind.agent': 'Агент',
     'mentions.kind.team': 'Команда',
+    'mentions.kind.folder': 'Рабочая папка',
     'chat.download_failed': 'Не удалось скачать файл',
     'chat.delete_failed': 'Чат удалён локально, но копию на сервере удалить не удалось — после перезагрузки он может вернуться',
 
@@ -4216,7 +4217,8 @@ export const ru: Record<string, string> = {
     'workday.quickadd_hint': 'Enter — предложение супервайзера',
     'workday.quickadd_past': 'Дата в прошлом',
     'workday.quickadd_similar': 'Похоже на:',
-    'workday.quickadd_help': '#тег · @проект · !приоритет · завтра / в пятницу / 25 дек · 2ч · в 15:00',
+    'workday.quickadd_help': '#тег · @проект · @folder:путь · !приоритет · завтра / в пятницу / 25 дек · 2ч · в 15:00',
+    'workday.chip_folder': 'Рабочая папка агента',
     // FocusDay
     'workday.focus_empty': 'Фокус не сформирован — добавьте задачи или нажмите „Обзор дня“.',
     'workday.focus_title': 'Фокус дня',

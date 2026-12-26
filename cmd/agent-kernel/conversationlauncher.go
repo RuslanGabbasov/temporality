@@ -239,6 +239,9 @@ func (l *conversationTaskLauncher) StartBackgroundTask(ctx context.Context, conv
 		return StartBackgroundTaskResult{}, err
 	}
 	prompt := buildBackgroundTaskPrompt(request)
+	// The `@folder:` mention rides the user's message, not the Lead's brief: a
+	// paraphrased objective must not drop the folder the user actually named.
+	prompt = agent.AppendFolderMentions(prompt, conversationOriginFolderText(origin))
 	input := agent.RunInput{RunID: runID, Project: project.ID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: title, Prompt: prompt}
 	// Внешнее исполнение — из разговора: явный тумблер чата/десктопа
 	// наследуется фоновой задачей, дети делегирования наследуют его дальше.
@@ -381,6 +384,17 @@ func pickBackgroundProject(visible []workspace.Project, conversationMetadata jso
 	return workspace.Project{}, fmt.Errorf("проект не определён — уточните у пользователя, в какой проект запускать работу (доступно: %s)", strings.Join(names, ", "))
 }
 
+// conversationOriginFolderText is the user's own message text behind a launch:
+// the `@folder:` mentions it carries are instructions the Lead's paraphrase
+// may drop, and they must reach the executing agent verbatim
+// (docs/chat-mentions.md §6).
+func conversationOriginFolderText(origin workspace.ConversationMessage) string {
+	if origin.SenderType != "human" {
+		return ""
+	}
+	return conversationMessageText(origin.Content)
+}
+
 // buildBackgroundTaskPrompt composes the executing agent's brief (§5.2):
 // objective, acceptance criteria, constraints and context references — the
 // executing agent sees only what the Lead wrote.
@@ -488,6 +502,9 @@ func (l *conversationTaskLauncher) AmendBackgroundTask(ctx context.Context, conv
 		return StartBackgroundTaskResult{}, err
 	}
 	prompt := "Продолжи существующую задачу «" + task.Title + "» по последней просьбе владельца:\n" + strings.TrimSpace(instruction)
+	// Same rule as a fresh launch: the folder the user named in this message
+	// reaches the continuation run even when the instruction paraphrases it.
+	prompt = agent.AppendFolderMentions(prompt, conversationOriginFolderText(origin))
 	input := agent.RunInput{RunID: runID, Project: task.ProjectID, TaskID: taskID, AgentID: agentID, ActorID: sender.ID, Title: task.Title, Prompt: prompt}
 	input.ExternalExecution = conversationExternalExecution(conversation)
 	input.HintQuery = strings.TrimSpace(task.Title + "\n" + strings.TrimSpace(instruction))
