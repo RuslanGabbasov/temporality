@@ -4,7 +4,7 @@
  */
 
 import { getDesktopClient } from "../../api/client";
-import type { SessionGitActivity, SessionLinkKind, WorkSession } from "../../api/types";
+import type { SessionGitActivity, SessionLinkKind, SessionSummary, WorkSession } from "../../api/types";
 
 export async function listWorkSessions(options: {
   projectId?: string;
@@ -78,4 +78,16 @@ export async function removeWorkSessionLink(id: string, kind: SessionLinkKind, r
  */
 export async function sessionGitActivity(id: string): Promise<SessionGitActivity> {
   return getDesktopClient().invoke<SessionGitActivity>("session_git_activity", { id });
+}
+
+/**
+ * Смысловое обобщение состояния сессии моделью (§8.1). Вывод модели отделён
+ * от формальных фактов, предположения — от подтверждённого; при недоступной
+ * модели возвращается честная причина, а не выдуманный текст.
+ */
+export async function summarizeWorkSession(id: string, model?: string): Promise<SessionSummary> {
+  return getDesktopClient().invoke<SessionSummary>("summarize_work_session", {
+    id,
+    model: model ?? null,
+  });
 }

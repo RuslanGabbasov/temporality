@@ -116,6 +116,39 @@ func (d *desktopAPI) registerDesktopHitlRoutes(mux *http.ServeMux, gate *control
 		writeJSON(w, http.StatusOK, map[string]any{"activity": activity})
 	})
 
+	// Смысловое обобщение состояния сессии моделью (§8.1): по запросу человека,
+	// только поверх формальных фактов, с разделением фактов и предположений.
+	mux.HandleFunc("POST /v1/desktop/work-sessions/{id}/summary", func(w http.ResponseWriter, req *http.Request) {
+		if !allowPermission(w, req, gate, PermViewOperations) {
+			return
+		}
+		userID, ok := d.user(req)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, errUnauthorized)
+			return
+		}
+		ctx := req.Context()
+		sessionID := strings.TrimSpace(req.PathValue("id"))
+		session, err := d.store.GetWorkSession(ctx, sessionID)
+		if err != nil {
+			if errors.Is(err, workspace.ErrNotFound) {
+				writeError(w, http.StatusNotFound, err)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if session.ProjectID != "" {
+			if _, ok := d.visibleWorkspace(ctx, session.ProjectID, userID); !ok {
+				writeError(w, http.StatusNotFound, workspace.ErrNotFound)
+				return
+			}
+		}
+		var body sessionSummaryRequest
+		_ = json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<13)).Decode(&body)
+		writeJSON(w, http.StatusOK, map[string]any{"summary": d.summarizeSession(ctx, session, body.Model)})
+	})
+
 	// Waiting for Me (§6.5): запросы, адресованные пользователю.
 	mux.HandleFunc("GET /v1/desktop/hitl", func(w http.ResponseWriter, req *http.Request) {
 		if !allowPermission(w, req, gate, PermViewOperations) {

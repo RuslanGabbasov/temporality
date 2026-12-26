@@ -172,6 +172,18 @@ describe("SessionWorkspace (§3.3)", () => {
     expect(text()).toContain("не привязана ни одна среда разработки");
   });
 
+  it("смысловое обобщение отделяет вывод модели от фактов (§8.1)", async () => {
+    await render();
+    await act(async () => {
+      buttons("Обобщить")[0]!.click();
+    });
+    await settle();
+    expect(text()).toContain("Вывод модели");
+    expect(text()).toContain("Предположения (не подтверждены фактами)");
+    expect(text()).toContain("Факты, на которых построен вывод");
+    expect(text()).toContain("[run-1]");
+  });
+
   it("в одной сессии видно несколько диалогов, основной открыт", async () => {
     await render();
     // Диалоги сессии — только связанные с ней, оба видны.

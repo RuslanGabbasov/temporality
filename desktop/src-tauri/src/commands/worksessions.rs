@@ -175,6 +175,21 @@ pub async fn session_git_activity(state: State<'_, AppState>, id: String) -> Res
     Ok(value.get("activity").cloned().unwrap_or(value))
 }
 
+/// Смысловое обобщение состояния сессии моделью (§8.1). Вывод модели отделён
+/// от формальных фактов, предположения — от подтверждённого; при недоступной
+/// модели возвращается честная причина, а не выдуманный текст.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn summarize_work_session(
+    state: State<'_, AppState>,
+    id: String,
+    model: Option<String>,
+) -> Result<Value, String> {
+    let api = server::api(&state).ok_or("сервер не подключён")?;
+    let body = serde_json::json!({ "model": model.unwrap_or_default() });
+    let value = api_call!(&state, api, api.summarize_work_session(id.trim(), &body))?;
+    Ok(value.get("summary").cloned().unwrap_or(value))
+}
+
 /// Экранирование значения query-параметра: название сессии — произвольный
 /// текст, и пробел с амперсандом в поиске не должны ломать запрос.
 fn encode(value: &str) -> String {

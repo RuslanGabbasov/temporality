@@ -15,19 +15,20 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { Agent, AgentRun, AgentTask, Artifact, ExecutionTarget, HITLRequestWithContext, Project, SagaBrief, Task, WorkSession } from "../../api/types";
+import type { Agent, AgentRun, AgentTask, Artifact, HITLRequestWithContext, Project, SagaBrief, Task, WorkSession } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Spinner, cx } from "../../design";
 import type { MessageKey } from "../../i18n";
 import { useLocale } from "../../i18n";
 import { loadAgentTasks, loadAgentRuns, loadAgents, loadArtifacts, loadArtifact } from "../agents/api";
 import { DialogWorkspace } from "../agents/DialogWorkspace";
-import { listTargets } from "../execution/targetsApi";
+import { SessionEnvironments } from "./SessionEnvironments";
 import { buildSessionWorkState, hasWorkStateDetails, type SessionStateItem } from "./workState";
 import {
   addWorkSessionLink,
   getWorkSession,
   removeWorkSessionLink,
   sessionGitActivity,
+  summarizeWorkSession,
 } from "./api";
 import {
   dialogIdsOf,
@@ -47,6 +48,7 @@ import type {
   PatchApplyResult,
   RepoWorktree,
   SessionGitActivity,
+  SessionSummary,
 } from "../../api/types";
 import { checkoutStateView } from "./checkoutState";
 import {
@@ -150,10 +152,10 @@ export function SessionWorkspace({
   // Запуски и запросы к человеку для картины работы (§8) и сводки (§4.1).
   const [agentRuns, setAgentRuns] = useState<AgentRun[]>([]);
   const [hitlRequests, setHitlRequests] = useState<HITLRequestWithContext[]>([]);
-  // Среды разработки сессии (§7.3): привязка сред к сессии — связь
-  // kind=environment. Открывается по запросу, а не постоянно (§9.2).
-  const [environments, setEnvironments] = useState<ExecutionTarget[]>([]);
-  const [environmentsOpen, setEnvironmentsOpen] = useState(false);
+  // Смысловое обобщение моделью (§8.1) — только по запросу человека.
+  const [summary, setSummary] = useState<SessionSummary | undefined>();
+  const [summaryBusy, setSummaryBusy] = useState(false);
+  // Запуски и запросы к человеку для картины работы (§8) и сводки (§4.1).
   // совместимости, потом применение. Конфликт показывается причиной —
   // локальная работа человека не перезаписывается никогда.
   const [applyTarget, setApplyTarget] = useState<string | undefined>();
@@ -311,23 +313,27 @@ export function SessionWorkspace({
   // Git-активность агентов (§6.4) — по запросу: человек спрашивает, что
   // агент изменил, и получает фактические операции, а не общее «работа
   // идёт». Источник — git.* события журнала, ничего не додумывается.
-  // Среды разработки, привязанные к сессии (§7.3). Состояние среды читается
-  // из реестра сред; запуск и терминалы остаются за человеком — здесь только
-  // «что с этим местом работы».
-  const showEnvironments = useCallback(async () => {
-    if (environmentsOpen) {
-      setEnvironmentsOpen(false);
-      return;
-    }
-    setEnvironmentsOpen(true);
+  // Смысловое обобщение (§8.1): вызывается человеком, не на каждое событие.
+  // Модель получает только формальные факты, а её вывод показан отдельно от
+  // них и помечен как вывод модели.
+  const runSummary = useCallback(async () => {
+    if (current === undefined) return;
+    setSummaryBusy(true);
     try {
-      const targets = await listTargets();
-      const linked = new Set(linksOfKind(current ?? ({ links: [] } as unknown as WorkSession), "environment").map((link) => link.ref_id));
-      setEnvironments(targets.filter((target) => linked.has(target.id)));
-    } catch {
-      setEnvironments([]);
+      setSummary(await summarizeWorkSession(current.id));
+    } catch (err) {
+      setSummary({
+        session_id: current.id,
+        summary: "",
+        assumptions: [],
+        facts: [],
+        generated_at: new Date().toISOString(),
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSummaryBusy(false);
     }
-  }, [environmentsOpen, current]);
+  }, [current]);
 
   const showGitActivity = useCallback(async () => {
     if (gitActivityOpen) {
@@ -682,27 +688,58 @@ export function SessionWorkspace({
         </section>
       )}
 
-      {/* Среды разработки сессии (§7.3) — по запросу (§9.2). */}
-      <section className="session-workspace__environments">
-        <Button variant="ghost" size="sm" onClick={() => void showEnvironments()} aria-expanded={environmentsOpen}>
-          {environmentsOpen ? t("sessions.environments.hide") : t("sessions.environments.show")}
+      {/* Смысловое обобщение (§8.1): по запросу, вывод модели отдельно от
+          фактов, предположения отдельным списком, ссылки на источники. */}
+      <section className="session-workspace__summary">
+        <Button variant="ghost" size="sm" disabled={summaryBusy} onClick={() => void runSummary()}>
+          {summaryBusy ? t("sessions.summary.busy") : t("sessions.summary.run")}
         </Button>
-        {environmentsOpen && (
-          environments.length === 0 ? (
-            <p className="muted">{t("sessions.environments.empty")}</p>
-          ) : (
-            <ul className="session-workspace__items">
-              {environments.map((target) => (
-                <li key={target.id} className="session-workspace__item">
-                  <span>{target.name}</span>
-                  <Badge tone={target.enabled ? "success" : "neutral"}>{target.type}</Badge>
-                  <span className="muted">{target.connection_state}</span>
-                </li>
-              ))}
-            </ul>
-          )
+        {summary !== undefined && (
+          <div className="session-workspace__summary-body">
+            {summary.error !== undefined && summary.error !== "" ? (
+              <p className="muted">{t("sessions.summary.error", { error: summary.error })}</p>
+            ) : (
+              <>
+                <div className="session-workspace__summary-text">
+                  <Badge tone="info">{t("sessions.summary.model", { model: summary.model ?? "—" })}</Badge>
+                  <p>{summary.summary}</p>
+                </div>
+                {summary.assumptions.length > 0 && (
+                  <div className="session-workspace__summary-assumptions">
+                    <h3>{t("sessions.summary.assumptions")}</h3>
+                    <ul className="session-workspace__items">
+                      {summary.assumptions.map((assumption) => (
+                        <li key={assumption} className="session-workspace__item">
+                          <span>{assumption}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {summary.next_step !== undefined && summary.next_step !== "" && (
+                  <p className="muted">{t("sessions.summary.nextStep", { step: summary.next_step })}</p>
+                )}
+              </>
+            )}
+            {summary.facts.length > 0 && (
+              <div className="session-workspace__summary-facts">
+                <h3>{t("sessions.summary.facts")}</h3>
+                <ul className="session-workspace__items">
+                  {summary.facts.map((fact) => (
+                    <li key={`${fact.ref}-${fact.text}`} className="session-workspace__item">
+                      <span className="session-workspace__item-path">[{fact.ref}]</span>
+                      <span>{fact.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         )}
       </section>
+
+      {/* Среды разработки сессии (§7.3): состояние, операции, логи — по запросу. */}
+      <SessionEnvironments session={current} project={current?.project_id} />
 
       {/* Что изменили агенты (§6.4): по запросу, не постоянно (§9.2). */}
       <section className="session-workspace__git">

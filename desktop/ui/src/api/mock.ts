@@ -1097,6 +1097,23 @@ export class MockDesktopClient implements DesktopClient {
         };
         return probe as T;
       }
+      case "summarize_work_session": {
+        const id = String(args.id ?? "");
+        // Мок повторяет правила §8.1: вывод модели отделён от фактов,
+        // предположения отдельным списком, ссылки на источники сохранены.
+        return {
+          session_id: id,
+          summary: "Агент довёл работу над очередью синхронизации до конца, результат ждёт проверки [run-1].",
+          assumptions: ["Тесты проходили локально на машине агента"],
+          next_step: "проверить результат и применить его в рабочую копию",
+          facts: [
+            { kind: "session", text: "Работа над сессией: Переработка архитектуры синхронизации", ref: id },
+            { kind: "run", text: "Запуск завершён: Починить очередь синхронизации", ref: "run-1" },
+          ],
+          model: "mock-model",
+          generated_at: now(),
+        } as T;
+      }
       case "session_git_activity": {
         const id = String(args.id ?? "");
         // Мок повторяет сервер: фактические git-операции агентов этой сессии.

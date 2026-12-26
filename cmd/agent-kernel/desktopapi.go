@@ -127,6 +127,10 @@ type desktopAPI struct {
 	// ретранслируют дельты ранов, на которые встали по событиям журнала
 	// (optional: nil → token_stream не шлётся).
 	tokens *kernelagent.TokenBus
+
+	// activities — исполнение ядра: модель для смыслового обобщения сессии
+	// (§8.1). Optional: nil → обобщение честно недоступно, факты остаются.
+	activities *kernelagent.Activities
 }
 
 type desktopRoutesDeps struct {
@@ -147,8 +151,24 @@ type desktopRoutesDeps struct {
 	signal nudgeSignaler
 	cost   desktopCostSource
 	tokens *kernelagent.TokenBus
-	log    *slog.Logger
+	// activities — исполнение ядра для смыслового обобщения сессии (§8.1);
+	// optional: nil → обобщение недоступно, формальные факты остаются.
+	activities *kernelagent.Activities
+	log        *slog.Logger
 }
+
+// SetDesktopActivities подключает исполнение ядра к уже смонтированным
+// desktop-ручкам: так обобщение сессии (§8.1) получает модель, не раздувая
+// общую сигнатуру registerDesktopRoutes, от которой зависят все вызовы.
+func SetDesktopActivities(activities *kernelagent.Activities) {
+	if currentDesktopAPI != nil {
+		currentDesktopAPI.activities = activities
+	}
+}
+
+// currentDesktopAPI — смонтированный gateway: нужен точкам, которым модель
+// доступна позже сборки маршрутов (смысловое обобщение сессии, §8.1).
+var currentDesktopAPI *desktopAPI
 
 // registerDesktopRoutes монтирует Desktop-протокол рядом с workOS-роутером.
 func registerDesktopRoutes(mux *http.ServeMux, gate *controlplane.Gate, ws desktopStore,
@@ -179,8 +199,10 @@ func registerDesktopRoutesWith(deps desktopRoutesDeps) {
 		cancelRun:    deps.cancelRun,
 		cost:         deps.cost,
 		tokens:       deps.tokens,
+		activities:   deps.activities,
 		log:          deps.log,
 	}
+	currentDesktopAPI = d
 	if conv, ok := deps.store.(conversationStore); ok {
 		d.conv = conv
 	}

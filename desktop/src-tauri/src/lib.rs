@@ -89,6 +89,7 @@ pub fn run() {
             commands::worksessions::add_work_session_link,
             commands::worksessions::remove_work_session_link,
             commands::worksessions::session_git_activity,
+            commands::worksessions::summarize_work_session,
             // inbox (S2)
             commands::inbox::list_inbox,
             commands::inbox::create_inbox_item,

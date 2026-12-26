@@ -985,6 +985,18 @@ impl ServerApiClient {
         .await
     }
 
+    /// `POST /v1/desktop/work-sessions/{id}/summary` — смысловое обобщение
+    /// состояния сессии моделью (§8.1). Поверхность — формальные факты; вывод
+    /// модели помечен как вывод модели, предположения отделены от фактов.
+    pub async fn summarize_work_session(&self, id: &str, body: &Value) -> Result<Value, ServerApiError> {
+        self.call(
+            "POST",
+            &format!("/v1/desktop/work-sessions/{}/summary", encode_query(id)),
+            Some(body),
+        )
+        .await
+    }
+
     /// `GET /v1/workspace/artifacts/{id}/annotations?version=` — замечания
     /// к фрагментам версии документа (§6.4 плана UX).
     pub async fn artifact_annotations(

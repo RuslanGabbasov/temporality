@@ -9053,6 +9053,9 @@ func main() {
 		return temporalClient.CancelWorkflow(ctx, workflowIDFor(activities.SourceID, project, runID), "")
 	}
 	registerDesktopRoutes(mux, gate, ws, events, wake, observationURL, activities.Console, desktopApprovalHook, desktopCancelRun, temporalClient, webTurns, costAPI, activities.Tokens, log)
+	// Смысловое обобщение сессии (§8.1) получает исполнение ядра здесь: модель
+	// доступна уже после сборки desktop-маршрутов.
+	SetDesktopActivities(activities)
 	// Alert Engine и Watch Service (docs/execution-control-plane.md §12–13):
 	// детерминированные правила и корреляция событий поверх потока Execution
 	// Events; уведомления — существующими каналами (§13.4).

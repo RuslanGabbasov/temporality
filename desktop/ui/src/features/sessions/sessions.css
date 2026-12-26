@@ -301,3 +301,34 @@
   font-size: 0.84rem;
   color: var(--color-text-muted);
 }
+
+/* Смысловое обобщение (§8.1): вывод модели отдельно от фактов. */
+.session-workspace__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.session-workspace__summary-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.session-workspace__summary-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.session-workspace__summary-text p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.session-workspace__summary-assumptions h3,
+.session-workspace__summary-facts h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.84rem;
+  color: var(--color-text-muted);
+}

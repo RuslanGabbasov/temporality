@@ -416,6 +416,33 @@ export interface SessionGitCommit {
   at: string;
 }
 
+/** Факт о сессии, на который ссылается вывод модели (§8.1). */
+export interface SessionFact {
+  /** run | artifact | request | task | git | session. */
+  kind: string;
+  text: string;
+  /** Ссылка на источник: id сущности. */
+  ref: string;
+  at?: string;
+}
+
+/** Смысловое обобщение состояния сессии (§8.1): вывод модели отделён от
+ *  формальных фактов, предположения — от подтверждённого. */
+export interface SessionSummary {
+  session_id: string;
+  /** Вывод модели, помеченный как вывод модели. */
+  summary: string;
+  /** Предположения модели — отдельно от фактов. */
+  assumptions: string[];
+  next_step?: string;
+  /** Формальные факты, на которых построен вывод. */
+  facts: SessionFact[];
+  model?: string;
+  generated_at: string;
+  /** Почему обобщение не удалось: честный отказ вместо выдуманного текста. */
+  error?: string;
+}
+
 /** Git-активность агентов на уровне сессии (§6.4). */
 export interface SessionGitActivity {
   session_id: string;
