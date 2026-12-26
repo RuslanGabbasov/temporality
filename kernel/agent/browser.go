@@ -296,7 +296,28 @@ func (a *Activities) browserTabFor(ctx context.Context, runID, startURL string) 
 		a.browserTabs = map[string]*browserTab{}
 	}
 	a.browserTabs[runID] = tab
+	a.configurePageResources(ctx, session.SessionID)
 	return tab, nil
+}
+
+// configurePageResources asks the backend to load the page's real
+// sub-resources (Lightpanda's LP.configureLoading, docs/reference/cdp-lp-
+// domain): external stylesheets, images and iframes. `lightpanda serve`
+// defaults to loading NONE of them — pages render as bare unstyled text
+// (the hh.ru login incident), captcha images never appear, and computed-
+// style visibility checks run blind, so the agent can click elements a
+// styled page would hide. The compose flag `--load-resources` sets the
+// same default server-side; this per-connection call covers installations
+// whose compose was never updated (only the kernel image was rebuilt).
+// Best-effort by contract: a Chromium/Playwright backend has no LP domain —
+// the unknown-method error is swallowed, and such backends load everything
+// anyway.
+func (a *Activities) configurePageResources(ctx context.Context, sessionID string) {
+	_, _ = a.browserEngine().call(ctx, "LP.configureLoading", map[string]any{
+		"externalStylesheets": true,
+		"images":              true,
+		"subFrame":            true,
+	}, sessionID)
 }
 
 // browserSweepLocked closes idle tabs; call under browserTabsMu.

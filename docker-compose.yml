@@ -185,7 +185,15 @@ services:
     image: lightpanda/browser:latest
     # advertise-host whitelists the docker-dns name for the CDP websocket
     # Host check (DNS-rebinding protection): the kernel dials lightpanda:9222.
-    command: ["/bin/lightpanda", "serve", "--host", "0.0.0.0", "--port", "9222", "--advertise-host", "lightpanda", "--log_level", "info"]
+    # --load-resources: `lightpanda serve` defaults to loading NO
+    # sub-resources at all — no external stylesheets, no images, no iframes
+    # (docs/reference/cli/common-options). Pages rendered as bare unstyled
+    # text (the hh.ru login incident), captcha images never appeared, and
+    # computed-style visibility checks (display/visibility/opacity) ran blind
+    # — the agent could click elements a styled page would hide. The kernel
+    # also sends LP.configureLoading per connection (browser.go); this flag
+    # is the server-side default that covers every connection from boot.
+    command: ["/bin/lightpanda", "serve", "--host", "0.0.0.0", "--port", "9222", "--advertise-host", "lightpanda", "--log_level", "info", "--load-resources", "stylesheet", "--load-resources", "image", "--load-resources", "iframe"]
     cap_drop:
       - ALL
     security_opt:

@@ -33,6 +33,9 @@ type fakeCDP struct {
 	inserts    []string
 	navigated  []string
 	lastScript string
+	// loadConfigs records every LP.configureLoading payload — the
+	// sub-resource request the kernel sends after creating a tab.
+	loadConfigs []map[string]any
 }
 
 func newFakeCDP(t *testing.T) *fakeCDP {
@@ -110,6 +113,11 @@ func (f *fakeCDP) dispatch(envelope cdpEnvelope) cdpReply {
 		}
 		_ = json.Unmarshal(envelope.Params, &params)
 		f.inserts = append(f.inserts, params.Text)
+		return cdpReply{ID: envelope.ID}
+	case "LP.configureLoading":
+		var params map[string]any
+		_ = json.Unmarshal(envelope.Params, &params)
+		f.loadConfigs = append(f.loadConfigs, params)
 		return cdpReply{ID: envelope.ID}
 	case "Page.captureScreenshot":
 		return cdpReply{ID: envelope.ID, Result: json.RawMessage(fmt.Sprintf(`{"data":%q}`, base64.StdEncoding.EncodeToString(testScreenshotPNG())))}
@@ -424,5 +432,32 @@ func TestBrowserGates(t *testing.T) {
 	kind, _ = nonRetryableType(t, err)
 	if kind != "InvalidToolArguments" {
 		t.Fatalf("missing selector must be rejected, got %s", kind)
+	}
+}
+
+// The sub-resource request (the hh.ru unstyled-login incident): every new
+// tab asks the backend to load external stylesheets, images and iframes.
+// `lightpanda serve` defaults to loading NONE of them — pages render as
+// bare unstyled text, captcha images never appear, and computed-style
+// visibility checks run blind. The compose flag `--load-resources` sets the
+// same default server-side; this per-connection call covers installations
+// whose compose was never updated (only the kernel image was rebuilt).
+func TestBrowserOpenRequestsPageResources(t *testing.T) {
+	fake := newFakeCDP(t)
+	a := browserTestActivities(t, fake)
+	if _, err := browserCall(a, "run-res", map[string]any{"action": "open", "url": "https://example.com/"}); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	fake.mu.Lock()
+	configs := fake.loadConfigs
+	fake.mu.Unlock()
+	if len(configs) == 0 {
+		t.Fatal("creating a tab must send LP.configureLoading (the unstyled-page fix)")
+	}
+	last := configs[len(configs)-1]
+	for _, key := range []string{"externalStylesheets", "images", "subFrame"} {
+		if last[key] != true {
+			t.Fatalf("LP.configureLoading must set %s: true, got %v", key, last)
+		}
 	}
 }
