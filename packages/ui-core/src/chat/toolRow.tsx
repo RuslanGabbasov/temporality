@@ -61,9 +61,14 @@ export function ChatToolRow({ item, labels, onCancel }: ChatToolRowProps): React
     item.arguments !== undefined ||
     item.error !== undefined ||
     failedExit;
-  return (
-    <div className={`chat-stream-line chat-tool-line chat-tool-line--${item.state}${local ? " chat-tool-line--local" : ""}`}>
-      <span className="chat-stream-prefix">›</span>
+  // Содержимое свёрнутой строки. Оно целиком живёт внутри одной кнопки: раньше
+  // кликабельным был только глиф ▾ размером с букву — попасть в него было
+  // трудно, и при этом он почти не виден. Кликается вся строка.
+  const head = (
+    <>
+      <span className="chat-stream-prefix" aria-hidden="true">
+        ›
+      </span>
       <span className="chat-tool-line__text">
         {local && (
           <span
@@ -83,19 +88,29 @@ export function ChatToolRow({ item, labels, onCancel }: ChatToolRowProps): React
         {item.state === "blocked" ? ` ${labels?.blockedLabel ?? "blocked"}` : ""}
         {durationMs !== undefined && Number.isFinite(durationMs) ? ` · ${formatDuration(durationMs)}` : ""}
       </span>
-      {item.state === "running" && item.requestId !== undefined && onCancel !== undefined && (
-        <button type="button" className="chat-tool-stop" onClick={() => onCancel(item.requestId!)}>
-          {labels?.stopLabel ?? "Stop"}
-        </button>
-      )}
-      {expandable && (
+    </>
+  );
+  return (
+    <div className={`chat-stream-line chat-tool-line chat-tool-line--${item.state}${local ? " chat-tool-line--local" : ""}`}>
+      {expandable ? (
         <button
           type="button"
-          className="chat-tool-toggle"
+          className="chat-tool-line__head"
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
         >
-          {open ? "▴" : "▾"}
+          {head}
+          <span className="chat-tool-chevron" aria-hidden="true">
+            {open ? "▴" : "▾"}
+          </span>
+        </button>
+      ) : (
+        <span className="chat-tool-line__head chat-tool-line__head--static">{head}</span>
+      )}
+      {/* Стоп — вне кнопки строки: вложенные button в HTML недопустимы. */}
+      {item.state === "running" && item.requestId !== undefined && onCancel !== undefined && (
+        <button type="button" className="chat-tool-stop" onClick={() => onCancel(item.requestId!)}>
+          {labels?.stopLabel ?? "Stop"}
         </button>
       )}
       {open && (

@@ -654,14 +654,56 @@
   color: var(--color-danger);
 }
 
-.chat-tool-stop,
-.chat-tool-toggle {
+.chat-tool-stop {
   background: none;
   border: none;
   padding: 0 var(--space-1);
   cursor: pointer;
   color: var(--color-accent);
   font-size: var(--text-sm);
+}
+
+/* Свёрнутая строка целиком — одна кнопка раскрытия. Раньше кликабельным был
+   только глиф ▾: зона клика 4px по горизонтали и 0 по вертикали, да ещё и
+   сам знак почти не виден. Теперь попасть можно в любую точку строки. */
+.chat-tool-line__head {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0 var(--space-1);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-tool-line__head--static {
+  cursor: default;
+}
+
+.chat-tool-line__head:hover {
+  background: var(--color-surface-2);
+}
+
+.chat-tool-line__head:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* Шеврон раскрытия: прежний — приглушённый глиф 11px, который «толком не
+   видно». Крупнее и контрастнее, и он же часть строки-кнопки. */
+.chat-tool-chevron {
+  flex: none;
+  padding: 0 2px;
+  color: var(--color-text);
+  font-size: var(--text-md);
+  line-height: 1;
 }
 
 .chat-tool-details {

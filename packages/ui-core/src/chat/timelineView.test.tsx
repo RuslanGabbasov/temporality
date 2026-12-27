@@ -148,18 +148,54 @@ describe("ChatToolRow", () => {
     expect(row?.querySelector(".chat-tool-details")).toBeNull();
   });
 
-  it("раскрывает сырой результат и аргументы по кнопке", () => {
+  it("раскрывает сырой результат и аргументы по клику в строку", () => {
     mount(<ChatToolRow item={item} labels={{ argumentsLabel: "Аргументы" }} />);
-    const toggle = container.querySelector(".chat-tool-toggle") as HTMLButtonElement;
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const head = container.querySelector(".chat-tool-line__head") as HTMLButtonElement;
+    expect(head.getAttribute("aria-expanded")).toBe("false");
     act(() => {
-      toggle.click();
+      head.click();
     });
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(head.getAttribute("aria-expanded")).toBe("true");
     const details = container.querySelector(".chat-tool-details");
     expect(details?.textContent).toContain("file.txt");
     expect(details?.textContent).toContain("Аргументы");
     expect(details?.textContent).toContain('{"command":["ls","-la"]}');
+  });
+
+  // Претензия к прежнему рендеру: попасть надо было в маленький шеврон ▾ —
+  // отдельный button с зоной клика 4px по горизонтали и 0 по вертикали.
+  // Кликается вся строка, а не глиф.
+  it("кликабельна вся строка, а не только шеврон", () => {
+    mount(<ChatToolRow item={item} labels={{ argumentsLabel: "Аргументы" }} />);
+    const row = container.querySelector(".chat-tool-line");
+    const head = container.querySelector(".chat-tool-line__head") as HTMLButtonElement;
+    expect(head.tagName).toBe("BUTTON");
+    // Текст строки, состояние и шеврон — внутри одной кнопки.
+    expect(head.querySelector(".chat-tool-line__text")).not.toBeNull();
+    expect(head.querySelector(".chat-tool-state")).not.toBeNull();
+    expect(head.querySelector(".chat-tool-chevron")).not.toBeNull();
+    // Шеврон больше не самостоятельная кнопка.
+    expect(container.querySelector(".chat-tool-toggle")).toBeNull();
+    // Клик по тексту строки (а не по шеврону) тоже раскрывает.
+    const text = head.querySelector(".chat-tool-line__text") as HTMLElement;
+    act(() => {
+      text.click();
+    });
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(row?.querySelector(".chat-tool-details")).not.toBeNull();
+  });
+
+  it("строка без раскрытия остаётся статичной, без кнопки и шеврона", () => {
+    mount(
+      <ChatToolRow
+        item={{ kind: "tool", id: "op-3", tool: "read_file", at: "2026-12-07T12:00:00.000Z", state: "done" }}
+        labels={{}}
+      />,
+    );
+    const head = container.querySelector(".chat-tool-line__head");
+    expect(head?.tagName).toBe("SPAN");
+    expect(head?.classList.contains("chat-tool-line__head--static")).toBe(true);
+    expect(container.querySelector(".chat-tool-chevron")).toBeNull();
   });
 
   it("состояние ошибки видно сразу; ошибка и exit — в раскрытии", () => {
@@ -171,9 +207,9 @@ describe("ChatToolRow", () => {
     );
     expect(container.querySelector(".chat-tool-line--failed")).toBeTruthy();
     expect(container.querySelector(".chat-tool-state--failed")?.textContent).toContain("✕");
-    const toggle = container.querySelector(".chat-tool-toggle") as HTMLButtonElement;
+    const head = container.querySelector(".chat-tool-line__head") as HTMLButtonElement;
     act(() => {
-      toggle.click();
+      head.click();
     });
     const details = container.querySelector(".chat-tool-details");
     expect(details?.textContent).toContain("Ошибка");
