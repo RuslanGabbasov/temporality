@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AgentRunTraceEntry } from "../../api/types";
 import { setLocale } from "../../i18n";
-import { foldTraceSections, RunTraceList, traceSectionSummary } from "./RunTrace";
+import { foldTraceSections, RunTraceList, traceSectionSummary, traceStepKey } from "./RunTrace";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -103,6 +103,32 @@ describe("RunTraceList", () => {
     expect(head.textContent).toContain("77 токенов");
     expect(container.querySelector(".runs-trace__group-preview")!.textContent).toBe("Промежуточный ответ");
     expect(container.querySelector(".runs-trace__group-dot--done")).not.toBeNull();
+  });
+
+  // §10.2: «Необходимо сохранять точку перехода: пользователь должен попадать
+  // на конкретный шаг, а не в начало большого журнала».
+  it("переход с ключом шага открывает и подсвечивает именно его (§10.2)", async () => {
+    const target = entry({ event: "tool.failed", turn: 2, text: "read_file", detail: "permission denied" });
+    const trace = [
+      entry({ event: "run.started" }),
+      entry({ event: "model.completed", turn: 1, detail: "x", markdown: true }),
+      target,
+      entry({ event: "model.completed", turn: 3, detail: "y", markdown: true }),
+    ];
+    await act(async () => {
+      root.render(<RunTraceList trace={trace} focusStepKey={traceStepKey(target)} />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+
+    const focused = container.querySelector(".runs-trace__row--focused");
+    expect(focused, "целевой шаг должен быть подсвечен").not.toBeNull();
+    expect(focused?.getAttribute("data-step-key")).toBe(traceStepKey(target));
+    // Тело целевого шага раскрыто — человек сразу видит подробности.
+    expect(focused?.querySelector(".runs-trace__body")?.textContent).toContain("permission denied");
+    // Остальные шаги не подсвечены.
+    expect(container.querySelectorAll(".runs-trace__row--focused").length).toBe(1);
   });
 
   it("truncated: пометка «показаны последние ходы» вместо молчаливой потери", async () => {

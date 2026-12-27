@@ -14,6 +14,12 @@ export interface DialogJump {
 /** Переход к карточке фонового Run (N-06): уведомление → Run + контекст. */
 export interface RunJump {
   runId: string;
+  /**
+   * Конкретный шаг трассы (§10.2 ТЗ next-ux-refactoring): «пользователь должен
+   * попадать на конкретный шаг, а не в начало большого журнала». Стабильный
+   * ключ шага — occurred_at + event, которые есть в каждой записи трассы.
+   */
+  stepKey?: string;
 }
 
 type JumpListener = (jump: DialogJump) => void;

@@ -71,6 +71,9 @@ export function AgentsScreen() {
   const [prefillDraft, setPrefillDraft] = useState<string | undefined>();
   // Переход к карточке Run из уведомления (N-06): вкладка «Раны» + карточка.
   const [runJumpId, setRunJumpId] = useState<string | undefined>();
+  // Шаг трассы, к которому ведёт переход (§10.2): чтобы попадать на конкретный
+  // шаг, а не в начало большого журнала.
+  const [runJumpStep, setRunJumpStep] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
   const [tasksVersion, setTasksVersion] = useState(0);
@@ -184,11 +187,13 @@ export function AgentsScreen() {
   }, [selectDialog]);
 
   // Переход из уведомления к фоновому Run (N-06): вкладка «Раны», карточка
-  // Run открывается с контекстом.
+  // Run открывается с контекстом. Если известен конкретный шаг трассы —
+  // попадаем на него (§10.2), а не в начало журнала.
   useEffect(() => onRunJump((next) => {
     consumeRunJump();
     setTab("runs");
     setRunJumpId(next.runId);
+    setRunJumpStep(next.stepKey);
   }), []);
 
   useEffect(() => {
@@ -196,6 +201,7 @@ export function AgentsScreen() {
     if (!pending) return;
     setTab("runs");
     setRunJumpId(pending.runId);
+    setRunJumpStep(pending.stepKey);
   }, []);
 
   // Черновик из раздела репозиториев (§20): «работать в этой папке» кладёт в
@@ -345,7 +351,7 @@ export function AgentsScreen() {
             <AgentActivityPanel tasks={tasks} activity={activity} />
           </TabPanel>
           <TabPanel className="agents-screen__panel" id="runs" active={tab}>
-            <BackgroundRunsPanel openRunId={runJumpId} />
+            <BackgroundRunsPanel openRunId={runJumpId} openStepKey={runJumpStep} />
           </TabPanel>
         </>
       )}

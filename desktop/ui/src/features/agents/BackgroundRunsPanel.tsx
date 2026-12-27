@@ -92,7 +92,7 @@ function formatDuration(from: string | undefined, to: string | undefined, t: Tra
 }
 type Translate = ReturnType<typeof useLocale>["t"];
 
-export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) {
+export function BackgroundRunsPanel({ openRunId, openStepKey }: { openRunId?: string; openStepKey?: string } = {}) {
   const { t, locale } = useLocale();
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [loading, setLoading] = useState(true);
@@ -362,7 +362,12 @@ export function BackgroundRunsPanel({ openRunId }: { openRunId?: string } = {}) 
             {t("agents.runs.trace")} ({detail.trace.length})
           </h4>
           {/* key — сброс раскрытий строк при открытии другого рана. */}
-          <RunTraceList key={detail.run_id} trace={detail.trace} truncated={detail.trace_truncated === true} />
+          <RunTraceList
+            key={detail.run_id}
+            trace={detail.trace}
+            truncated={detail.trace_truncated === true}
+            focusStepKey={openStepKey}
+          />
         {detail.answer !== undefined && detail.answer !== "" && (
           <section className="runs-card__section">
             <h4>{t("agents.runs.answer")}</h4>

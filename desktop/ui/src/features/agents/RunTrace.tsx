@@ -5,7 +5,7 @@
  * Чистые помощники вынесены сюда из BackgroundRunsPanel — один язык трейса.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { AgentRunTraceEntry } from "../../api/types";
 import { Markdown } from "../../design";
@@ -13,6 +13,15 @@ import { useLocale } from "../../i18n";
 import { eventInfo } from "@temporality/ui-core";
 
 type Translate = ReturnType<typeof useLocale>["t"];
+
+/**
+ * Стабильный ключ шага трассы (§10.2): по нему переход из сообщения или ошибки
+ * агента попадает на конкретный шаг, а не в начало большого журнала. Строится
+ * из полей, которые есть в каждой записи — occurred_at и event.
+ */
+export function traceStepKey(entry: AgentRunTraceEntry): string {
+  return `${entry.occurred_at}|${entry.event}`;
+}
 
 export function formatTraceTime(value: string | undefined, locale: string): string {
   if (!value) return "";
@@ -136,11 +145,43 @@ export function traceRowClass(entry: AgentRunTraceEntry): string {
 /** Список строк трейса со свёрткой по ходам; состояние раскрытия — внутри.
  *  truncated — журнал длиннее потолка: старые ходы выпали, показывает
  *  пометку вместо молчаливой потери начала. */
-export function RunTraceList({ trace, truncated = false }: { trace: AgentRunTraceEntry[]; truncated?: boolean }) {
+export function RunTraceList({
+  trace,
+  truncated = false,
+  focusStepKey,
+}: {
+  trace: AgentRunTraceEntry[];
+  truncated?: boolean;
+  /**
+   * Шаг, на который нужно попасть (§10.2): переход из сообщения или ошибки
+   * агента должен открывать конкретный шаг, а не начало большого журнала.
+   * Ключ шага строится из occurred_at + event — они есть в каждой записи.
+   */
+  focusStepKey?: string;
+}) {
   const { t, locale } = useLocale();
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [collapsedTurns, setCollapsedTurns] = useState<Set<string>>(new Set());
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const focusRef = useRef<HTMLLIElement | null>(null);
+
+  // Переход к шагу (§10.2): раскрываем его и прокручиваем в поле зрения. Иначе
+  // пользователь попадал в начало большого журнала и искал нужный шаг глазами.
+  useEffect(() => {
+    if (focusStepKey === undefined) return;
+    const index = trace.findIndex((entry) => traceStepKey(entry) === focusStepKey);
+    if (index < 0) return;
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      next.add(index);
+      return next;
+    });
+    // Прокрутка после кадра: строка должна успеть раскрыться.
+    const timer = setTimeout(() => {
+      focusRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [focusStepKey, trace]);
 
   const toggleRow = (index: number) => {
     setExpanded((prev) => {
@@ -159,11 +200,17 @@ export function RunTraceList({ trace, truncated = false }: { trace: AgentRunTrac
     const body = entry.detail ?? "";
     const open = body !== "" && expanded.has(index);
     const expandable = body !== "";
+    const isFocus = focusStepKey !== undefined && traceStepKey(entry) === focusStepKey;
     const classes = expandable
-      ? `${traceRowClass(entry)} runs-trace__row--expandable`
-      : traceRowClass(entry);
+      ? `${traceRowClass(entry)} runs-trace__row--expandable${isFocus ? " runs-trace__row--focused" : ""}`
+      : `${traceRowClass(entry)}${isFocus ? " runs-trace__row--focused" : ""}`;
     return (
-      <li key={`${entry.occurred_at}-${index}`} className={classes}>
+      <li
+        key={`${entry.occurred_at}-${index}`}
+        className={classes}
+        ref={isFocus ? focusRef : undefined}
+        data-step-key={traceStepKey(entry)}
+      >
         <button
           type="button"
           className="runs-trace__head"
