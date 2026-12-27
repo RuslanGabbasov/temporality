@@ -39,7 +39,16 @@ import { DialogSwitcher } from "./DialogSwitcher";
 import { listTargets } from "../execution/targetsApi";
 import { listProjectRepositories } from "../repos/api";
 import { SessionEnvironments } from "./SessionEnvironments";
-import { buildSessionWorkState, hasWorkStateDetails, type SessionStateItem } from "./workState";
+import {
+  buildSessionDigest,
+  buildSessionWorkState,
+  hasDigestContent,
+  hasWorkStateDetails,
+  type DigestPart,
+  type DigestPartKind,
+  type SessionDigest,
+  type SessionStateItem,
+} from "./workState";
 import {
   addSessionMember,
   addWorkSessionLink,
@@ -104,10 +113,26 @@ function changeLabel(change: SessionChange, translate: (key: MessageKey, vars?: 
 }
 
 /** Группа картины работы (§8): пустая группа не рисуется. */
-function WorkStateGroup({ title, items }: { title: string; items: SessionStateItem[] }) {
+function WorkStateGroup({
+  title,
+  items,
+  groupId,
+  focused,
+}: {
+  title: string;
+  items: SessionStateItem[];
+  groupId?: string;
+  focused?: boolean;
+}) {
   if (items.length === 0) return null;
   return (
-    <div className="session-workspace__workstate-group">
+    <div
+      className={cx(
+        "session-workspace__workstate-group",
+        focused === true && "session-workspace__workstate-group--focused",
+      )}
+      data-workstate-group={groupId}
+    >
       <h3>{title}</h3>
       <ul className="session-workspace__items">
         {items.map((item) => (
@@ -118,6 +143,78 @@ function WorkStateGroup({ title, items }: { title: string; items: SessionStateIt
         ))}
       </ul>
     </div>
+  );
+}
+
+/**
+ * Куда ведёт часть сводки (§7.3 «Подробная картина доступна по запросу»):
+ * каждая часть открывает подробность именно о себе, а не общий обзор.
+ */
+type WorkStateGroupId = "results" | "openQuestions" | "activeRuns" | "awaitingReview";
+
+const DIGEST_KEYS: Record<DigestPartKind, MessageKey> = {
+  running: "sessions.digest.running",
+  done: "sessions.digest.done",
+  blocked: "sessions.digest.blocked",
+  questions: "sessions.digest.questions",
+  review: "sessions.digest.review",
+};
+
+const DIGEST_TITLES: Record<DigestPartKind, MessageKey> = {
+  running: "sessions.digest.runningHint",
+  done: "sessions.digest.doneHint",
+  blocked: "sessions.digest.blockedHint",
+  questions: "sessions.digest.questionsHint",
+  review: "sessions.digest.reviewHint",
+};
+
+/** Какая группа подробностей отвечает за часть сводки. */
+const DIGEST_GROUP: Partial<Record<DigestPartKind, WorkStateGroupId>> = {
+  running: "activeRuns",
+  done: "results",
+  questions: "openQuestions",
+  review: "awaitingReview",
+};
+
+/**
+ * Компактная смысловая сводка сессии (§7.3): что идёт само и что требует
+ * участия человека, человеческими формулировками. Подробности — по нажатию.
+ */
+function SessionDigestBar({
+  digest,
+  onPart,
+}: {
+  digest: SessionDigest;
+  onPart: (kind: DigestPartKind) => void;
+}) {
+  const { t } = useLocale();
+  const render = (parts: DigestPart[]) =>
+    parts.map((part) => (
+      <button
+        key={part.kind}
+        type="button"
+        className={cx("session-digest__part", `session-digest__part--${part.kind}`)}
+        title={t(DIGEST_TITLES[part.kind])}
+        onClick={() => onPart(part.kind)}
+      >
+        {t(DIGEST_KEYS[part.kind], { count: part.count })}
+      </button>
+    ));
+  return (
+    <section className="session-digest" aria-label={t("sessions.digest.label")}>
+      {digest.progress.length > 0 && (
+        <div className="session-digest__group">
+          <span className="session-digest__caption">{t("sessions.digest.now")}</span>
+          {render(digest.progress)}
+        </div>
+      )}
+      {digest.attention.length > 0 && (
+        <div className="session-digest__group session-digest__group--attention">
+          <span className="session-digest__caption">{t("sessions.digest.needsYou")}</span>
+          {render(digest.attention)}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -158,6 +255,8 @@ export interface SessionWorkspaceProps {
   initialDialogId?: string;
   /** Открыть артефакт (результат работы агента) в общем просмотрщике. */
   onOpenArtifact?: (id: string) => void;
+  /** Открыть центр активности: из сводки туда ведут открытые вопросы (§7.3). */
+  onOpenActivity?: () => void;
 }
 
 export function SessionWorkspace({
@@ -167,6 +266,7 @@ export function SessionWorkspace({
   onBack,
   initialDialogId,
   onOpenArtifact,
+  onOpenActivity,
 }: SessionWorkspaceProps) {
   const { t } = useLocale();
   const [current, setCurrent] = useState<WorkSession | undefined>(undefined);
@@ -188,6 +288,9 @@ export function SessionWorkspace({
   // все. Теперь сессия открывается сразу в диалог, а всё остальное раскрывается
   // одним переключателем «Контекст».
   const [contextOpen, setContextOpen] = useState(false);
+  // Группа подробностей, к которой привела сводка (§7.3): она подсвечивается
+  // и прокручивается, чтобы человек попадал в нужное место, а не в обзор.
+  const [workStateFocus, setWorkStateFocus] = useState<WorkStateGroupId | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   // Переименование сессии на месте: опечатка в названии не повод заводить
@@ -577,15 +680,47 @@ export function SessionWorkspace({
     savePersonalState(sessionId, { dialogId: activeDialogId });
   }, [activeDialogId, sessionId]);
 
-  // Ненавязчивая индикация того, что происходит без участия человека (§3.3):
-  // одна тихая строка вместо панели счётчиков.
-  const backgroundNote = useMemo(() => {
-    const running = sessionDialogs.filter((task) => task.status === "running" || task.status === "waiting");
-    const blocked = sessionDialogs.filter((task) => task.status === "blocked" || task.status === "failed");
-    if (blocked.length > 0) return { key: "sessions.workspace.blocked" as MessageKey, count: blocked.length, tone: "warning" as const };
-    if (running.length > 0) return { key: "sessions.workspace.running" as MessageKey, count: running.length, tone: "info" as const };
-    return null;
-  }, [sessionDialogs]);
+  // Сводка сессии (§7.3): компактная смысловая картина того, что происходит без
+  // участия человека и что требует участия. Заменила собой прежнюю тихую
+  // строку «агент работает в диалогах» — одно состояние не показывается в двух
+  // местах (§12.3). Сама сводка собирается ниже, после картины работы.
+
+  // Нажатие на часть сводки открывает подробность именно о ней (§7.3).
+  const onDigestPart = useCallback(
+    (kind: DigestPartKind) => {
+      // То, что идёт в диалоге, и проблема в диалоге ведут прямо в этот диалог:
+      // сводка не отправляет человека в общий обзор, когда известно точное
+      // место. Если работа идёт фоновым запуском без своего диалога —
+      // раскрываем подробности сессии на нужной группе.
+      if (kind === "blocked" || kind === "running") {
+        const wanted = kind === "blocked" ? ["blocked", "failed"] : ["running", "waiting"];
+        const dialog = sessionDialogs.find((item) => wanted.includes((item.status ?? "").toLowerCase()));
+        if (dialog !== undefined) {
+          setSelectedDialogId(dialog.id);
+          return;
+        }
+      }
+      // Открытые вопросы разбираются в единой очереди (§9.2), но если очереди
+      // под рукой нет — показываем их в подробностях сессии.
+      if (kind === "questions" && onOpenActivity !== undefined) {
+        onOpenActivity();
+        return;
+      }
+      const group = DIGEST_GROUP[kind];
+      setContextOpen(true);
+      setWorkStateFocus(group);
+    },
+    [sessionDialogs, onOpenActivity],
+  );
+
+  // Прокрутка к нужной группе подробностей (§7.3): контекст мог быть свёрнут.
+  useEffect(() => {
+    if (!contextOpen || workStateFocus === undefined) return;
+    const node = globalThis.document?.querySelector(`[data-workstate-group="${workStateFocus}"]`);
+    if (node !== null && node !== undefined) {
+      (node as HTMLElement).scrollIntoView?.({ block: "nearest" });
+    }
+  }, [contextOpen, workStateFocus]);
 
   const projectName =
     current === undefined || current.project_id === undefined || current.project_id === ""
@@ -751,6 +886,17 @@ export function SessionWorkspace({
     });
   }, [current, agentRuns, tasks, hitlRequests, artifacts, projectName, sagaTitle]);
 
+  // Компактная сводка (§7.3): что идёт само и что требует участия человека.
+  const digest = useMemo(
+    () =>
+      buildSessionDigest({
+        state: workState,
+        dialogs: sessionDialogs.map((dialog) => ({ id: dialog.id, status: dialog.status })),
+        runs: agentRuns.map((run) => ({ run_id: run.run_id, task_id: run.task_id, status: run.status })),
+      }),
+    [workState, sessionDialogs, agentRuns],
+  );
+
   if (loading) {
     return (
       <div className="screen session-workspace">
@@ -826,14 +972,9 @@ export function SessionWorkspace({
           {view.context !== undefined && <span className="muted">{view.context}</span>}
         </div>
         <div className="session-workspace__status">
-          {/* «Требуется участие» не дублируем здесь: то же состояние показано
-              в «Открытых вопросах» (§8) ниже, а раньше этот бейдж и вовсе был
-              мёртвым — sessionNeedsHuman вызывался без ожидающих ссылок. */}
-          {backgroundNote !== null && (
-            <span className={cx("session-workspace__note", `session-workspace__note--${backgroundNote.tone}`)}>
-              {t(backgroundNote.key, { count: backgroundNote.count })}
-            </span>
-          )}
+          {/* Состояние работы показано один раз — в сводке ниже (§12.3):
+              раньше здесь стояла отдельная строка «агент работает в диалогах»,
+              и то же самое дублировалось в подробностях сессии. */}
           <Button
             variant="ghost"
             size="sm"
@@ -852,6 +993,13 @@ export function SessionWorkspace({
         </p>
       )}
       {error && <div className="error-banner">{error}</div>}
+
+      {/* §7.3: актуальная картина сессии — компактная смысловая сводка, а не
+          набор технических панелей. Отвечает на вопросы «что идёт», «что
+          сделано», «что требует меня»; подробности открываются нажатием.
+          Стоит сразу под заголовком: человек видит состояние работы, не
+          прокручивая ничего. */}
+      {hasDigestContent(digest) && <SessionDigestBar digest={digest} onPart={onDigestPart} />}
 
       {/* §7.2: диалоги — компактный переключатель, а не длинный ряд чипов над
           рабочим пространством. Внутри: быстрый переход, создание нового,
@@ -1072,12 +1220,32 @@ export function SessionWorkspace({
         <section className="session-workspace__workstate">
           <h2>{t("sessions.workState.title")}</h2>
           <div className="session-workspace__workstate-body">
-            <WorkStateGroup title={t("sessions.workState.results")} items={workState.results} />
-            <WorkStateGroup title={t("sessions.workState.openQuestions")} items={workState.openQuestions} />
+            <WorkStateGroup
+              title={t("sessions.workState.results")}
+              items={workState.results}
+              groupId="results"
+              focused={workStateFocus === "results"}
+            />
+            <WorkStateGroup
+              title={t("sessions.workState.openQuestions")}
+              items={workState.openQuestions}
+              groupId="openQuestions"
+              focused={workStateFocus === "openQuestions"}
+            />
             <WorkStateGroup title={t("sessions.workState.decisions")} items={workState.decisions} />
             <WorkStateGroup title={t("sessions.workState.unfinishedWork")} items={workState.unfinishedWork} />
-            <WorkStateGroup title={t("sessions.workState.activeRuns")} items={workState.activeRuns} />
-            <WorkStateGroup title={t("sessions.workState.awaitingReview")} items={workState.awaitingReview} />
+            <WorkStateGroup
+              title={t("sessions.workState.activeRuns")}
+              items={workState.activeRuns}
+              groupId="activeRuns"
+              focused={workStateFocus === "activeRuns"}
+            />
+            <WorkStateGroup
+              title={t("sessions.workState.awaitingReview")}
+              items={workState.awaitingReview}
+              groupId="awaitingReview"
+              focused={workStateFocus === "awaitingReview"}
+            />
           </div>
         </section>
       )}

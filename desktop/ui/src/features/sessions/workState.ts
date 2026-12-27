@@ -180,3 +180,88 @@ export function hasWorkStateDetails(state: SessionWorkState): boolean {
     state.awaitingReview.length > 0
   );
 }
+
+// --- Компактная сводка сессии (§7.3) ---------------------------------------
+
+/**
+ * Часть сводки сессии (§7.3 ТЗ next-ux-refactoring).
+ *
+ * ТЗ требует, чтобы человек быстро понимал: над чем идёт работа, что уже
+ * сделано, что выполняется сейчас, какие вопросы открыты, какие результаты
+ * появились и где требуется участие — и чтобы это была компактная смысловая
+ * сводка, а не набор технических панелей (§2.3). Отсюда две группы: что
+ * происходит само и что требует человека. Счётчики не пересекаются: одно и
+ * то же состояние не считается дважды и не показывается в двух местах
+ * (§12.3).
+ */
+export type DigestPartKind = "running" | "done" | "blocked" | "questions" | "review";
+
+export interface DigestPart {
+  kind: DigestPartKind;
+  count: number;
+}
+
+export interface SessionDigest {
+  /** Что происходит без участия человека: выполняется, готово. */
+  progress: DigestPart[];
+  /** Что требует участия человека: проблема, вопрос, результат на проверке. */
+  attention: DigestPart[];
+}
+
+const RUNNING_DIALOG = new Set(["running", "waiting"]);
+const BLOCKED_DIALOG = new Set(["blocked", "failed"]);
+const ACTIVE_RUN_STATUS = new Set(["running", "started"]);
+const BLOCKED_RUN_STATUS = new Set(["blocked", "failed"]);
+
+/**
+ * Собирает компактную сводку сессии (§7.3) из уже загруженных данных.
+ *
+ * Диалог и его фоновый запуск — одна и та же работа, поэтому запуск,
+ * привязанный к считанному диалогу, повторно не учитывается: иначе сводка
+ * показывала бы «выполняется 2» там, где работа одна. Порядок в группе
+ * внимания повторяет приоритет §9.4: сначала проблема, затем вопрос к
+ * человеку, затем результат, ждущий проверки.
+ */
+export function buildSessionDigest(input: {
+  state?: SessionWorkState;
+  /** Диалоги сессии: их состояния — часть актуальной картины. */
+  dialogs?: { id: string; status: string }[];
+  /** Запуски сессии — чтобы не считать дважды работу, идущую в диалоге. */
+  runs?: { run_id: string; task_id?: string; status?: string }[];
+}): SessionDigest {
+  const dialogs = input.dialogs ?? [];
+  const runs = input.runs ?? [];
+
+  const runningDialogs = dialogs.filter((dialog) => RUNNING_DIALOG.has((dialog.status ?? "").toLowerCase()));
+  const blockedDialogs = dialogs.filter((dialog) => BLOCKED_DIALOG.has((dialog.status ?? "").toLowerCase()));
+  const runningDialogIds = new Set(runningDialogs.map((dialog) => dialog.id));
+  const blockedDialogIds = new Set(blockedDialogs.map((dialog) => dialog.id));
+
+  const looseRuns = (statuses: Set<string>, dialogIds: Set<string>): number =>
+    runs.filter((run) => {
+      if (!statuses.has((run.status ?? "").toLowerCase())) return false;
+      return run.task_id === undefined || !dialogIds.has(run.task_id);
+    }).length;
+
+  const running = runningDialogs.length + looseRuns(ACTIVE_RUN_STATUS, runningDialogIds);
+  const blocked = blockedDialogs.length + looseRuns(BLOCKED_RUN_STATUS, blockedDialogIds);
+  const done = input.state?.results.length ?? 0;
+  const questions = input.state?.openQuestions.length ?? 0;
+  const review = input.state?.awaitingReview.length ?? 0;
+
+  const progress: DigestPart[] = [];
+  if (running > 0) progress.push({ kind: "running", count: running });
+  if (done > 0) progress.push({ kind: "done", count: done });
+
+  const attention: DigestPart[] = [];
+  if (blocked > 0) attention.push({ kind: "blocked", count: blocked });
+  if (questions > 0) attention.push({ kind: "questions", count: questions });
+  if (review > 0) attention.push({ kind: "review", count: review });
+
+  return { progress, attention };
+}
+
+/** Есть ли что показать в сводке: пустая сводка не рисуется (§12.2). */
+export function hasDigestContent(digest: SessionDigest | undefined): boolean {
+  return digest !== undefined && (digest.progress.length > 0 || digest.attention.length > 0);
+}

@@ -66,12 +66,13 @@ async function render(props: Partial<Parameters<typeof SessionWorkspace>[0]> = {
   await act(async () => {
     root.render(
       <SessionWorkspace
-        sessionId="wsess-sync"
+        sessionId={props.sessionId ?? "wsess-sync"}
         projects={projects}
         onBack={() => {
           back += 1;
         }}
         onOpenArtifact={props.onOpenArtifact}
+        onOpenActivity={props.onOpenActivity}
       />,
     );
   });
@@ -145,6 +146,82 @@ describe("SessionWorkspace (§3.3)", () => {
     expect(text()).toContain("очередь изменений, повтор отправки, конфликты версий");
     expect(text()).toContain("Reporting");
     expect(text()).toContain("Агент подготовил реализацию, ожидает проверки.");
+  });
+
+  // §7.3: «Пользователь должен иметь возможность быстро понять: над чем
+  // работает команда; что уже сделано; что сейчас выполняется; какие вопросы
+  // остаются открытыми; какие результаты появились; где требуется участие».
+  // И это должна быть компактная смысловая сводка, а не набор технических
+  // панелей, а подробная картина — по запросу.
+  describe("компактная сводка сессии (§7.3)", () => {
+    it("видна сразу, без раскрытия контекста", async () => {
+      await render();
+      const digest = container.querySelector(".session-digest");
+      expect(digest, "сводка должна быть в основном экране").not.toBeNull();
+      // Состояние работы читается человеческими формулировками.
+      expect(text()).toContain("Сейчас");
+      expect(text()).toContain("1 в работе");
+      expect(text()).toContain("Требуется участие");
+      expect(text()).toContain("1 с проблемой");
+      expect(text()).toContain("1 ждут ответа");
+      expect(text()).toContain("2 на проверке");
+      // Работа на первом месте: контекст по-прежнему свёрнут.
+      expect(container.querySelector(".session-workspace__context")).toBeNull();
+    });
+
+    it("не дублирует состояние в двух местах (§12.3)", async () => {
+      await render();
+      // Прежняя отдельная строка «агент работает в диалогах» убрана: то же
+      // состояние показывает сводка.
+      expect(container.querySelector(".session-workspace__note")).toBeNull();
+      expect(text()).not.toContain("Агент работает в диалогах");
+      expect(text()).not.toContain("Агент упёрся в проблему");
+    });
+
+    it("проблема ведёт прямо в диалог, где она возникла", async () => {
+      await render();
+      // По умолчанию открыт первый диалог сессии — «Summarize meeting notes».
+      expect(text()).toContain("Summarize meeting notes");
+      await act(async () => {
+        buttons("1 с проблемой")[0]!.click();
+      });
+      await settle();
+      // Сводка привела в диалог с проблемой, а не в общий обзор.
+      const current = container.querySelector(".dialog-switcher__title");
+      expect(current?.textContent).toContain("Research competitor pricing");
+      expect(container.querySelector(".session-workspace__context")).toBeNull();
+    });
+
+    it("результаты на проверке открывают подробности именно о себе", async () => {
+      await render();
+      await act(async () => {
+        buttons("2 на проверке")[0]!.click();
+      });
+      await settle();
+      expect(container.querySelector(".session-workspace__context")).not.toBeNull();
+      const focused = container.querySelector('[data-workstate-group="awaitingReview"]');
+      expect(focused, "группа подробностей должна быть подсвечена").not.toBeNull();
+      expect(focused?.className).toContain("focused");
+    });
+
+    it("открытые вопросы ведут в центр активности, если он доступен", async () => {
+      let opened = 0;
+      await render({
+        onOpenActivity: () => {
+          opened += 1;
+        },
+      });
+      await act(async () => {
+        buttons("1 ждут ответа")[0]!.click();
+      });
+      await settle();
+      expect(opened).toBe(1);
+    });
+
+    it("сессия без работы не показывает пустую сводку", async () => {
+      await render({ sessionId: "wsess-notes" });
+      expect(container.querySelector(".session-digest")).toBeNull();
+    });
   });
 
   it("показывает, что изменилось с последнего посещения (§4.1)", async () => {

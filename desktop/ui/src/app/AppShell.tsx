@@ -335,6 +335,7 @@ export function AppShell() {
               setJumpDialogId(undefined);
             }}
             onOpenArtifact={() => setRoute("artifacts")}
+            onOpenActivity={() => setRoute("activity")}
           />
         );
       case "activity":

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentRun, Artifact, HITLRequestWithContext, Task, WorkSession } from "../../api/types";
-import { buildSessionWorkState, hasWorkStateDetails } from "./workState";
+import { buildSessionDigest, buildSessionWorkState, hasDigestContent, hasWorkStateDetails } from "./workState";
 
 const session: WorkSession = {
   id: "wsess-sync",
@@ -100,5 +100,51 @@ describe("актуальная картина работы (§8)", () => {
     expect(state.results).toEqual([]);
     expect(state.openQuestions).toEqual([]);
     expect(hasWorkStateDetails(state)).toBe(false);
+  });
+});
+
+describe("компактная сводка сессии (§7.3)", () => {
+  const state = buildSessionWorkState({ session, runs, artifacts, hitl, tasks });
+
+  it("отделяет то, что идёт само, от того, что требует участия", () => {
+    const digest = buildSessionDigest({
+      state,
+      dialogs: [
+        { id: "at-1", status: "running" },
+        { id: "at-2", status: "blocked" },
+      ],
+    });
+    // Выполняется (диалог at-1), готово (run-1 и принятый артефакт).
+    expect(digest.progress).toEqual([
+      { kind: "running", count: 1 },
+      { kind: "done", count: 2 },
+    ]);
+    // Проблема важнее вопроса и результата на проверке (§9.4).
+    expect(digest.attention).toEqual([
+      { kind: "blocked", count: 1 },
+      { kind: "questions", count: 1 },
+      { kind: "review", count: 1 },
+    ]);
+    expect(hasDigestContent(digest)).toBe(true);
+  });
+
+  it("не считает дважды работу, которая идёт и в диалоге, и в его запуске", () => {
+    const digest = buildSessionDigest({
+      state,
+      dialogs: [{ id: "at-1", status: "running" }],
+      runs: [
+        // Тот же диалог at-1 — это одна работа, а не две.
+        { run_id: "run-1", task_id: "at-1", status: "running" },
+        // Запуск без своего диалога считается отдельно.
+        { run_id: "run-2", status: "running" },
+      ],
+    });
+    expect(digest.progress.find((part) => part.kind === "running")?.count).toBe(2);
+  });
+
+  it("пустая сессия не показывает сводку вовсе", () => {
+    const digest = buildSessionDigest({ dialogs: [] });
+    expect(digest).toEqual({ progress: [], attention: [] });
+    expect(hasDigestContent(digest)).toBe(false);
   });
 });
