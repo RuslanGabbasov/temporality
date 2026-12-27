@@ -804,6 +804,21 @@
   color: var(--color-danger);
 }
 
+/* Баннер с действием: текст слева, кнопка прижата вправо. Раньше баннер был
+   обычным блоком, и кнопка шла вплотную к тексту — при переносе строки она
+   оказывалась посреди фразы. */
+.info-banner--action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.info-banner__text {
+  min-width: 0;
+}
+
 .error-banner {
   background: var(--color-danger);
   color: #fff;

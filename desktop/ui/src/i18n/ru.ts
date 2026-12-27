@@ -65,7 +65,7 @@ export const ru = {
   "agents.runContinueStarted": "Продолжение запущено: новый Run #{id}",
   "agents.runContinueNoTask": "Не удалось возобновить: у рана нет задачи для продолжения",
   "agents.runContinueFailed": "Не удалось продолжить Run",
-  "agents.runInterruptedBanner": "Run «{title}» (#{id}) was interrupted",
+  "agents.runInterruptedBanner": "Run «{title}» (#{id}) прерван",
   "agents.contextAwaiting": "Ожидают решения",
   "agents.contextPanel": "Контекст",
   "agents.contextPlan": "План",

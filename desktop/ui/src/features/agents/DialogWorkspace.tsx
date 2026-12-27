@@ -1228,12 +1228,20 @@ export function DialogWorkspace({
             {thread.status === "completed" && (
               <div className="info-banner">{t("agents.workCompleted")}</div>
             )}
-            {blockerText !== "" && <div className="info-banner info-banner--danger">{blockerText}</div>}
+            {/* Общий баннер остановки и баннер конкретного прерванного Run
+                говорили об одном и том же двумя плашками подряд. Когда известен
+                прерванный Run, показываем один баннер — он точнее (называет ран)
+                и несёт действие «Продолжить». Общий текст остаётся для случаев,
+                когда Run неизвестен или причина остановки другая. */}
+            {blockerText !== "" && (interruptedRun === undefined || blockedReason !== "cancelled") && (
+              <div className="info-banner info-banner--danger">{blockerText}</div>
+            )}
             {/* R-04: прерванный Run можно продолжить — новый заход той же
-                задачи с серверным подтверждением (web-сценарий «Продолжить»). */}
+                задачи с серверным подтверждением (web-сценарий «Продолжить»).
+                Кнопка прижата вправо, а не приклеена к тексту. */}
             {interruptedRun !== undefined && (
-              <div className="info-banner info-banner--danger" role="status">
-                <span>
+              <div className="info-banner info-banner--danger info-banner--action" role="status">
+                <span className="info-banner__text">
                   {t("agents.runInterruptedBanner", {
                     title: interruptedRun.title,
                     id: interruptedRun.run_id,
