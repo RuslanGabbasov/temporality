@@ -389,6 +389,33 @@ func TestLocalExecConversationToolDeniedWithoutRunID(t *testing.T) {
 	require.Contains(t, err.Error(), "mandate requires user, run and operation")
 }
 
+// TestLocalExecFailsFastWhenNotPickedUp — запрос, который приложение не забрало
+// в работу, не должен подвешивать ход диалога.
+//
+// Автоисполнитель десктопа опрашивает очередь каждые 5 с. Если статус остался
+// authorized, клиент операцию не исполняет (закрыт, не на связи, среда
+// отключена) — ждать до таймаута инструмента бессмысленно: курсор моргал,
+// ответа не было. Отказ должен быть быстрым и с внятной причиной.
+func TestLocalExecFailsFastWhenNotPickedUp(t *testing.T) {
+	store := localExecMandateFixture()
+	store.status = desktopExecStatusAuthorized // приложение так и не подхватило
+	x := newDesktopLocalExec(store)
+	x.poll = 2 * time.Millisecond
+
+	started := time.Now()
+	_, err := x.runLocal(context.Background(), "alice", "proj-1", "shell",
+		map[string]any{"command": "ls"}, "op-stuck", "convrun-1")
+	elapsed := time.Since(started)
+
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not picked up")
+	require.Contains(t, err.Error(), "desktop app", "отказ объясняет, что делать — открыть приложение")
+	// Быстрее бюджета инструмента: по истечении ожидания подхвата, не 5 минут тишины.
+	require.Less(t, elapsed, localExecToolTimeout)
+	require.Less(t, elapsed, localExecPickupTimeout+2*time.Second,
+		"и не дольше самого ожидания подхвата")
+}
+
 func TestLocalExecToolRequestCarriesCwd(t *testing.T) {
 	store := localExecFixture()
 	x := newDesktopLocalExec(store)

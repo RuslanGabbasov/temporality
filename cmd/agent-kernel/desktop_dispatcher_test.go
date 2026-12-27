@@ -19,20 +19,26 @@ import (
 type dispatcherMandateStore struct {
 	mandates map[string]workspace.Mandate
 	audits   []string
+	// targets — явные цели для проверок пригодности (отключённая, отозванная);
+	// пусто — выводятся по префиксу id, как раньше.
+	targets map[string]workspace.ExecutionTarget
 }
 
 // GetExecutionTarget — реестр сред для правила implicit-мандатов (§2.1):
 // native-* — встроенная среда, ws-* — рабочая станция, прочее — сервер.
 func (s *dispatcherMandateStore) GetExecutionTarget(_ context.Context, id string) (workspace.ExecutionTarget, error) {
+	if target, ok := s.targets[id]; ok {
+		return target, nil
+	}
 	switch {
 	case strings.HasPrefix(id, "native-"):
-		return workspace.ExecutionTarget{ID: id, Type: "native"}, nil
+		return workspace.ExecutionTarget{ID: id, Type: "native", Enabled: true}, nil
 	case strings.HasPrefix(id, "ws-"):
-		return workspace.ExecutionTarget{ID: id, Type: "workstation"}, nil
+		return workspace.ExecutionTarget{ID: id, Type: "workstation", Enabled: true}, nil
 	case id == "":
 		return workspace.ExecutionTarget{}, workspace.ErrNotFound
 	default:
-		return workspace.ExecutionTarget{ID: id, Type: "server"}, nil
+		return workspace.ExecutionTarget{ID: id, Type: "server", Enabled: true}, nil
 	}
 }
 
@@ -254,6 +260,44 @@ func TestDispatcherRevokedExplicitMandateNeverFallsBackToImplicit(t *testing.T) 
 		require.Contains(t, store.audits, "execution.denied_after_mandate_end",
 			"статус %s: попытка доступа зафиксирована в журнале безопасности", status)
 	}
+}
+
+// TestDispatcherRefusesUnusableTarget — непригодная среда отклоняется ДО выдачи
+// implicit-мандата, а не после создания запроса.
+//
+// Раньше проверялся только тип цели, и отключённая рабочая станция всё равно
+// получала мандат: local_shell создавал tool request, который некому исполнять,
+// и ход диалога висел до таймаута — «курсор поморгал и ничего не запустил».
+func TestDispatcherRefusesUnusableTarget(t *testing.T) {
+	store := newDispatcherMandateStore()
+	store.targets = map[string]workspace.ExecutionTarget{
+		"ws-disabled":   {ID: "ws-disabled", Type: "workstation", Enabled: false},
+		"ws-revoked":    {ID: "ws-revoked", Type: "workstation", Enabled: true, RevokedAt: timePtr(time.Now())},
+		"native-off":    {ID: "native-off", Type: "native", Enabled: false},
+	}
+
+	for _, target := range []string{"ws-disabled", "ws-revoked", "native-off"} {
+		op := dispatcherOp()
+		op.TargetID = target
+		_, err := authorizeExecutionOperation(context.Background(), store, op)
+		require.Error(t, err, "target %s: непригодная среда должна отклоняться", target)
+		// Отказ должен наступать ДО выдачи мандата — иначе операция уходит в
+		// очередь и ждёт несуществующего результата.
+		require.Empty(t, store.mandates[implicitMandateID(op.RunID)].ID,
+			"target %s: implicit-мандат не выдаётся непригодной среде", target)
+	}
+
+	// Отключённая цель — с внятной подсказкой, как включить.
+	op := dispatcherOp()
+	op.TargetID = "ws-disabled"
+	_, err := authorizeExecutionOperation(context.Background(), store, op)
+	require.Contains(t, err.Error(), "execution target is disabled")
+	require.Contains(t, err.Error(), "Среды исполнения", "отказ подсказывает, где включить машину")
+
+	// Отозванная цель — отдельная причина, а не «disabled».
+	op.TargetID = "ws-revoked"
+	_, err = authorizeExecutionOperation(context.Background(), store, op)
+	require.Contains(t, err.Error(), "registration is revoked")
 }
 
 // TestDispatcherImplicitTiers — тиры implicit-зонта (§2.1 п.4–5): внешние

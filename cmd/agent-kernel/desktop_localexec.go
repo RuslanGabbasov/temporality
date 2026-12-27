@@ -35,6 +35,13 @@ const localExecToolVersion = "1.1"
 // это операция, а не lookup (2 с); её предел — таймаут хода (webTurnTimeout).
 const localExecToolTimeout = 5 * time.Minute
 
+// localExecPickupTimeout — сколько ждём, что приложение заберёт authorized-запрос
+// в работу. Автоисполнитель десктопа опрашивает очередь каждые 5 с, поэтому
+// живой клиент подхватывает операцию за секунды. Если за это время статус не
+// сдвинулся — приложение не исполняет (закрыто, не на связи, среда отключена),
+// и честный быстрый отказ лучше многоминутного молчания в диалоге.
+const localExecPickupTimeout = 30 * time.Second
+
 // desktopLocalExec — мост «вызов инструмента → Tool Request → результат».
 type desktopLocalExec struct {
 	runtime desktopRuntimeStore
@@ -169,16 +176,16 @@ func (x *desktopLocalExec) runLocal(
 	if err != nil {
 		return "", err
 	}
+	now := time.Now().UTC()
 	hash, err := desktopExecComputeHash(toolID, localExecToolVersion, args, workingDirectory)
 	if err != nil {
 		return "", fmt.Errorf("arguments are not canonicalizable: %w", err)
 	}
-	now := time.Now().UTC()
 	requestID := desktopExecID("req-")
 	if operationID != "" {
 		requestID = "req-" + desktopExecSafeID(operationID)
 	}
-	timeout := int64(600)
+	timeout := int64(localExecToolTimeout / time.Second)
 	workingDir := ""
 	if workingDirectory != nil {
 		workingDir = *workingDirectory
@@ -287,6 +294,18 @@ func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.Operation
 	ticker := time.NewTicker(x.poll)
 	defer ticker.Stop()
 	startedObserved := false
+	// Приложение забирает authorized-запрос в работу за секунды (автоисполнитель
+	// опрашивает очередь каждые 5 с). Если за отведённое время статус так и
+	// остался authorized — десктоп-клиент не исполняет операцию (закрыт, не на
+	// связи, среда отключена). Ждать до таймаута инструмента бессмысленно:
+	// ход диалога висел минутами, курсор моргал, ответа не было.
+	//
+	// Признаком служит именно подхват запроса, а не свежесть heartbeat: клиент
+	// endpoint /heartbeat не вызывает вовсе, и last_seen_at обновляется только
+	// при регистрации узла — проверка «heartbeat не старше 2 минут» отказывала
+	// бы в каждой локальной операции спустя две минуты после старта приложения.
+	now := time.Now().UTC()
+	pickupDeadline := now.Add(localExecPickupTimeout)
 	for {
 		row, err := x.runtime.GetToolRequest(ctx, requestID)
 		if err == nil {
@@ -322,6 +341,23 @@ func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.Operation
 			}, "cancelled")
 			return "", fmt.Errorf("local tool cancelled: %w", ctx.Err())
 		case <-ticker.C:
+			// Запрос не подхвачен приложением за отведённое время — отказ
+			// с внятной причиной вместо многоминутного ожидания.
+			if !startedObserved && time.Now().After(pickupDeadline) {
+				if current, getErr := x.runtime.GetToolRequest(ctx, requestID); getErr == nil &&
+					current.Status == desktopExecStatusAuthorized {
+					finished := time.Now().UTC()
+					_, _ = x.runtime.UpdateToolRequestStatus(context.Background(), requestID,
+						desktopExecStatusFailed, &finished, nil)
+					reason := "the desktop app did not pick up the local operation — open the Temporality desktop app so it can execute local operations"
+					emitExecutionEvent(context.Background(), nil, execstream.OperationTimeout(finished, opCtx,
+						"not_picked_up", map[string]any{"request_id": requestID}))
+					emitLocalToolFacts(finished, opCtx, payload, workspace.DesktopToolRequest{
+						RequestID: requestID, Status: desktopExecStatusFailed, FinishedAt: &finished,
+					}, "not_picked_up")
+					return "", fmt.Errorf("local operation was not picked up: %s", reason)
+				}
+			}
 			if time.Now().After(deadline) {
 				finished := time.Now().UTC()
 				_, _ = x.runtime.UpdateToolRequestStatus(context.Background(), requestID,

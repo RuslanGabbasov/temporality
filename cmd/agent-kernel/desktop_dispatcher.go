@@ -371,6 +371,11 @@ type executionTargetLookup interface {
 // тир уже имеет local_shell — единая поверхность не должна быть строже
 // собственного моста. Внешние среды (Server/VM/Container) требуют явного
 // пользовательского разрешения — зонтик его не подменяет.
+//
+// Непригодная среда — быстрый отказ, а не ожидание. Раньше проверялся только
+// тип цели, и отключённая/отозванная рабочая станция всё равно получала
+// implicit-мандат: операция создавала tool request, который некому исполнять,
+// и ход диалога висел до таймаута — курсор моргал, ответа не было.
 func execRequireNativeTarget(ctx context.Context, store executionMandateStore, targetID string) error {
 	if strings.TrimSpace(targetID) == "" {
 		return nil // встроенная среда (sandbox-инструменты рана)
@@ -382,6 +387,15 @@ func execRequireNativeTarget(ctx context.Context, store executionMandateStore, t
 	target, err := lookup.GetExecutionTarget(ctx, targetID)
 	if err != nil {
 		return fmt.Errorf("implicit mandate is denied for target %s: target cannot be resolved, explicit user mandate required — request one with execution.mandate.request (%v)", targetID, err)
+	}
+	// Непригодность среды — до выдачи мандата: отключённая или отозванная
+	// цель не исполняет операции, и молчаливое разрешение обрекало ход на
+	// ожидание несуществующего результата.
+	if target.Revoked() {
+		return fmt.Errorf("implicit mandate is denied for target %s: registration is revoked — reinstate it in the desktop or request an explicit mandate with execution.mandate.request", targetID)
+	}
+	if !target.Enabled {
+		return fmt.Errorf("implicit mandate is denied for target %s: execution target is disabled — enable it in the desktop (Среды исполнения) or request an explicit mandate with execution.mandate.request", targetID)
 	}
 	switch target.Type {
 	case workspace.TargetTypeNative:
