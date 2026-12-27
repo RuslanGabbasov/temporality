@@ -217,11 +217,11 @@ var executionToolDefs = []llm.ToolDef{
 	},
 	{
 		Name: ExecutionToolExec,
-		Description: "Execute a command on an Execution Target (§5.3). Always pass target_id — for the run's built-in sandbox use run_command instead. " +
-			"External targets (servers, VMs, containers) require workspace_id (where the adapter needs it) and target_handle — " +
-			"the mandate id from execution.mandate.request. The user's OWN workstation (ws-…) needs no mandate ceremony: " +
-			"it runs through the local bridge under the node's local policy, the same tier as local_shell. Never pass SSH hosts, " +
-			"passwords or keys here — connection details are configured server-side and secrets are never visible to you. " +
+		Description: "Execute a command on an Execution Target (§5.3) — an EXTERNAL machine: a server, VM or container. Always pass target_id and target_handle — the mandate id from execution.mandate.request. " +
+			"FOR THE USER'S OWN WORKSTATION (ws-…) DO NOT USE THIS TOOL: call local_shell instead — it is the single shell tool for the user's machine and needs no mandate or target_id. " +
+			"Never call both local_shell and execution.exec for the same command — they reach the same machine and the command would run twice. " +
+			"If you already have a command running on a target, poll it with execution.status instead of issuing it again. " +
+			"Never pass SSH hosts, passwords or keys here — connection details are configured server-side and secrets are never visible to you. " +
 			"Command semantics follow the target's shell (§4.4): sh on POSIX targets, PowerShell on windows targets — " +
 			"they are NOT interchangeable. pty=true runs the command under a PTY (§4.3) and requires the shell.exec.pty " +
 			"operation in your mandate; PTY output is a single merged stream.",

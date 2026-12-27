@@ -71,11 +71,12 @@ var localExecToolDefs = []llm.ToolDef{
 	{
 		Name: "local_shell",
 		Description: "Run a shell command on the USER'S LOCAL MACHINE through the local execution node " +
-			"(not the server sandbox). This is the native-tier variant of the unified execution surface (execution.*): " +
-			"the same dispatcher and operation history govern it, and the node's local policy (allowed roots, " +
-			"per-command approvals) is the gate — no mandate ceremony for the user's own machine. For external " +
-			"machines use execution.* (targets + mandate). This is the single tool for local work: local files, " +
+			"(not the server sandbox). This is the ONLY shell tool for the user's own machine: local files, " +
 			"installed tools, git, docker, docker compose, local services and the user's projects — all via commands. " +
+			"Use it instead of execution.exec for ws-… targets — never call both for the same command, the command " +
+			"would run twice. execution.* is only for EXTERNAL machines (servers, VMs, containers), where you need " +
+			"target_id and a mandate from execution.mandate.request. If a command is already running, poll it with " +
+			"execution.status rather than repeating it. " +
 			"Set `cwd` to the project directory you work in; it must be inside the allowed roots. " +
 			"The result returns to this conversation; important or dangerous commands may require the " +
 			"user's approval first.",

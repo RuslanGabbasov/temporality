@@ -85,6 +85,15 @@ func turnNoteMessage(message workspace.ConversationMessage) llm.Message {
 // а не карточка с кнопкой, собранная из строки ответа.
 const dispatchTaskDirective = "This turn is a direct chat answer. Never claim that you started or are performing work, an investigation, or a run, and never promise to do it later. If the answer needs data you cannot see, say so plainly — never fabricate facts or claim actions you did not take. If the request needs real work (tools, code, repository access or long-running execution), say plainly what is needed — the conversation's assistant turns can start that work with start_background_task. Never use any special marker lines; answer in plain prose only."
 
+// executionSurfaceDirective — граница между двумя оболочками, когда внешнее
+// исполнение включено и в ход попадают ОБА набора инструментов: local_shell
+// (свой компьютер пользователя) и execution.* (внешние среды). Без прямого
+// указания модель звала оба для одной команды, и она исполнялась дважды —
+// в трейсе одного хода подряд шли execution.exec с target ws-… и local_shell
+// на ту же команду. Описания тулов это допускали: оба называли свой компьютер
+// «тем же тиром». Граница названа явно.
+const executionSurfaceDirective = "You have two shell surfaces and they do different jobs. local_shell runs commands on the USER'S OWN machine — use it there and nowhere else. execution.exec runs on EXTERNAL targets (servers, VMs, containers) — never use it for ws-… workstation targets, local_shell covers those. For any single command pick exactly ONE of them: calling both runs the command twice. If a command is already running, check it with execution.status instead of issuing it again."
+
 // webTurnResponseMetadata — метаданные ответа прямого веб-хода (для старых
 // сообщений с dispatch_task; новые ответы его не создают — §12.5).
 type webTurnResponseMetadata struct {
@@ -1432,12 +1441,18 @@ func runConversationTurn(ctx context.Context, activities *kernelagent.Activities
 			// Единая поверхность исполнения (§5.2): реестр сред, запрос
 			// полномочий и операции через явный target_handle.
 			turnTools = append(turnTools, buildExecutionTools(store, conversation.OwnerID, tokenKey, projectID)...)
+			// Обе поверхности включаются в ход, и без прямого указания модель
+			// звала ОБЕ для одной команды — приём на своём компьютере исполнялся
+			// дважды (в трейсе: execution.exec с target ws-… и local_shell подряд в
+			// одном ходе). Граница названа в промпте, а не только в описаниях.
+			systemPrompt += "\n" + executionSurfaceDirective
 		}
 	} else {
 		turnTools = buildConversationDirectTools(activities, store, conversation, projectID)
 		if store != nil && externalExecution {
 			turnTools = append(turnTools, buildLocalExecTools(store, conversation.OwnerID, projectID, conversationLocalExecRunID(conversation.ID))...)
 			turnTools = append(turnTools, buildExecutionTools(store, conversation.OwnerID, tokenKey, projectID)...)
+			systemPrompt += "\n" + executionSurfaceDirective
 		}
 	}
 	if matrixThread {

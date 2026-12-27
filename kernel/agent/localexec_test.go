@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -76,6 +77,48 @@ func TestLocalExecToolDefsExposeShellWithCwd(t *testing.T) {
 			t.Fatalf("аргумент %s должен быть в схеме local_shell", arg)
 		}
 	}
+}
+
+// TestShellToolDefsSeparateLocalFromExternal — граница между local_shell и
+// execution.exec названа явно в обоих описаниях.
+//
+// Регрессия из трейса реального хода: модель звала ОБА инструмента для одной
+// команды — подряд шли execution.exec с target ws-… и local_shell, и приём на
+// своём компьютере исполнялся дважды. Причина была в описаниях: оба называли
+// компьютер пользователя «тем же тиром», а execution.exec прямо приглашал
+// работать со своей рабочей станцией через него. Описание должно не просто не
+// противоречить, а прямо запрещать дублирующий вызов.
+func TestShellToolDefsSeparateLocalFromExternal(t *testing.T) {
+	local := LocalExecToolDefs()[0].Description
+	exec := executionExecDescription(t)
+
+	for _, want := range []string{"ONLY shell tool", "never call both", "twice"} {
+		if !strings.Contains(strings.ToLower(local), strings.ToLower(want)) {
+			t.Fatalf("описание local_shell должно прямо запрещать дубль вызова, нет %q", want)
+		}
+	}
+	for _, want := range []string{"DO NOT USE THIS TOOL", "local_shell", "twice"} {
+		if !strings.Contains(strings.ToLower(exec), strings.ToLower(want)) {
+			t.Fatalf("описание execution.exec должно отсылать свою рабочую станцию к local_shell, нет %q", want)
+		}
+	}
+	// Ни одно описание больше не называет компьютер пользователя «тем же
+	// тиром» — именно эта формулировка и приглашала пробовать оба.
+	if strings.Contains(strings.ToLower(exec), "the same tier as local_shell") {
+		t.Fatal("execution.exec снова описывает свой компьютер как тот же тир, что local_shell")
+	}
+}
+
+// executionExecDescription — описание execution.exec из общего набора.
+func executionExecDescription(t *testing.T) string {
+	t.Helper()
+	for _, def := range ExecutionToolDefs() {
+		if def.Name == ExecutionToolExec {
+			return def.Description
+		}
+	}
+	t.Fatal("execution.exec не найден в ExecutionToolDefs")
+	return ""
 }
 
 func TestRunToolDispatchesLocalExec(t *testing.T) {
