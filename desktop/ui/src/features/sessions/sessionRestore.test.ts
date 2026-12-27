@@ -147,6 +147,87 @@ describe("изменения с момента последнего посеще
   });
 });
 
+describe("сводка после отсутствия (§11.2)", () => {
+  it("показывает действия других участников команды", () => {
+    const changes = collectSessionChanges({
+      session,
+      lastSeenAt: LAST_SEEN,
+      memberChanges: [
+        {
+          event_id: "ev-1",
+          occurred_at: "2026-12-26T09:30:00Z",
+          actor: "Борис",
+          actor_id: "boris",
+          type: "decision.recorded",
+          text: "принял решение по ветке релиза",
+        },
+        // До последнего посещения — не показывается.
+        {
+          event_id: "ev-old",
+          occurred_at: "2026-12-20T09:30:00Z",
+          actor: "Борис",
+          actor_id: "boris",
+          type: "decision.recorded",
+          text: "старое действие",
+        },
+      ],
+    });
+    expect(changes.map((change) => change.kind)).toEqual(["member_action"]);
+    expect(changes[0]!.title).toBe("принял решение по ветке релиза");
+    expect(changes[0]!.detail).toBe("Борис");
+    // Действие коллеги — не требование внимания, а то, что произошло.
+    expect(changeNeedsAttention(changes[0]!)).toBe(false);
+  });
+
+  it("показывает изменения рабочих копий, не трогая их (§11.1)", () => {
+    const changes = collectSessionChanges({
+      session,
+      lastSeenAt: LAST_SEEN,
+      repositoryChanges: [
+        {
+          path: "/Users/dev/Projects/backend",
+          changes: [{ kind: "branch_changed", detail: "main → release" }],
+        },
+      ],
+    });
+    expect(changes.map((change) => change.kind)).toEqual(["repository_changed"]);
+    expect(changes[0]!.title).toBe("/Users/dev/Projects/backend");
+    expect(changes[0]!.detail).toBe("main → release");
+  });
+
+  it("собирает всё, что требует §11.2: агенты, коллеги, результаты, внимание", () => {
+    const changes = collectSessionChanges({
+      session,
+      lastSeenAt: LAST_SEEN,
+      runs: [run()],
+      artifacts: [artifact()],
+      hitl: [hitl()],
+      tasks: [task()],
+      memberChanges: [
+        {
+          event_id: "ev-1",
+          occurred_at: "2026-12-26T09:30:00Z",
+          actor: "Борис",
+          actor_id: "boris",
+          type: "decision.recorded",
+          text: "принял решение",
+        },
+      ],
+      repositoryChanges: [
+        { path: "/repo/backend", changes: [{ kind: "new_commits", detail: "abc1234 → def5678" }] },
+      ],
+    });
+    const kinds = changes.map((change) => change.kind);
+    expect(kinds).toContain("run_completed");
+    expect(kinds).toContain("result_appeared");
+    expect(kinds).toContain("member_action");
+    expect(kinds).toContain("repository_changed");
+    // Что требует внимания — отдельной группой.
+    const groups = groupSessionChanges(changes);
+    expect(groups.attention.map((change) => change.kind)).toContain("human_request");
+  });
+});
+
 describe("группы сводки (§4.3)", () => {
   it("отделяет то, что требует внимания, от того, что просто произошло", () => {
     const changes = collectSessionChanges({

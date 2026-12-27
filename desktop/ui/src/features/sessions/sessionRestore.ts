@@ -15,9 +15,11 @@ import type {
   AgentRun,
   Artifact,
   HITLRequestWithContext,
+  MemberChange,
   Task,
   WorkSession,
 } from "../../api/types";
+import type { CheckoutChange } from "./checkoutChanges";
 import { dialogIdsOf, linksOfKind, taskIdsOf } from "./sessionsModel";
 
 /** Что случилось с момента последнего посещения (§4.1). */
@@ -32,7 +34,11 @@ export interface SessionChange {
     | "result_appeared"
     | "human_request"
     | "work_item_changed"
-    | "decision_made";
+    | "decision_made"
+    /** Действие другого участника команды (§11.2 «что изменили другие участники»). */
+    | "member_action"
+    /** Изменение рабочей копии: ветка, новые коммиты (§11 «изменения репозиториев»). */
+    | "repository_changed";
   /** О чём изменение: название запуска, результат, вопрос, задача. */
   title: string;
   /** Дополнение человеческим языком (статус, причина, срок). */
@@ -55,6 +61,14 @@ export interface SessionRestoreInput {
   hitl?: HITLRequestWithContext[];
   /** Артефакты (результаты работы агентов). */
   artifacts?: Artifact[];
+  /** Что изменили другие участники команды (§11.2). */
+  memberChanges?: MemberChange[];
+  /**
+   * Изменения рабочих копий с прошлого осмотра (§11 «изменения репозиториев»):
+   * путь копии и что в ней изменилось. Проверяется чтением — ничего не
+   * обновляется автоматически (§11.1).
+   */
+  repositoryChanges?: { path: string; changes: CheckoutChange[] }[];
 }
 
 /** Статусы запуска, означающие завершение. */
@@ -158,6 +172,34 @@ export function collectSessionChanges(input: SessionRestoreInput): SessionChange
       at: task.updated_at ?? task.created_at,
       ref_id: task.id,
     });
+  }
+
+  // Действия других участников команды (§11.2): сессия общая, и человек
+  // должен видеть, что в ней делали без него.
+  for (const change of input.memberChanges ?? []) {
+    const at = change.occurred_at;
+    if (!after(at, since)) continue;
+    changes.push({
+      kind: "member_action",
+      title: change.text,
+      detail: change.actor,
+      at,
+      ref_id: change.event_id,
+    });
+  }
+
+  // Изменения рабочих копий (§11 «изменения репозиториев»): только то, что
+  // видно чтением состояния, — ветка и новые коммиты. Локальная работа
+  // человека при этом не трогается (§11.1).
+  for (const entry of input.repositoryChanges ?? []) {
+    for (const change of entry.changes) {
+      changes.push({
+        kind: "repository_changed",
+        title: entry.path,
+        detail: change.detail ?? change.kind,
+        ref_id: entry.path,
+      });
+    }
   }
 
   // Свежее сверху: человек сначала видит то, что произошло последним.

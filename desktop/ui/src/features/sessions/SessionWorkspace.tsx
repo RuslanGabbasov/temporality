@@ -108,6 +108,8 @@ function changeLabel(change: SessionChange, translate: (key: MessageKey, vars?: 
     human_request: "sessions.change.humanRequest",
     work_item_changed: "sessions.change.workItemChanged",
     decision_made: "sessions.change.decisionMade",
+    member_action: "sessions.change.memberAction",
+    repository_changed: "sessions.change.repositoryChanged",
   };
   return translate(keys[change.kind], { title: change.title });
 }
@@ -298,13 +300,20 @@ export function SessionWorkspace({
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
-  // Восстановление сессии (§4): что изменилось с последнего посещения и как
-  // там рабочие копии. Обновляется постепенно (§4.4) — сводка показывается
-  // сразу из уже известных данных, а проверка копий догоняет её.
-  const [changes, setChanges] = useState<SessionChange[]>([]);
+  // Восстановление сессии (§11): что изменилось с последнего посещения и как
+  // там рабочие копии. Обновляется постепенно (§11.3) — сводка собирается из
+  // того, что уже пришло, и дописывается по мере актуализации.
   const [checkoutStates, setCheckoutStates] = useState<CheckoutGitState[]>([]);
   const [checkoutsChecking, setCheckoutsChecking] = useState(false);
+  // Копии, состояние которых прочитать не удалось (§11.3): сбой одной копии не
+  // блокирует сессию, но и не прячется — человек должен знать, что её не
+  // проверили, иначе «всё в порядке» будет неправдой.
+  const [checkoutFailures, setCheckoutFailures] = useState<string[]>([]);
   const [restoreReady, setRestoreReady] = useState(false);
+  // Момент прошлого посещения (§11): фиксируется ОДИН раз при открытии, иначе
+  // сохранение нового момента обнулило бы сводку «пока вас не было» прямо на
+  // глазах у человека.
+  const [seenBefore, setSeenBefore] = useState<string | undefined>();
   // Изменения копий с прошлого осмотра (§6.3) и подробности по запросу:
   // worktree репозитория и diff открываются контекстным действием (§9.2).
   const [checkoutChanges, setCheckoutChanges] = useState<Record<string, CheckoutChange[]>>({});
@@ -382,82 +391,83 @@ export function SessionWorkspace({
     const personal = loadPersonalState(sessionId);
     setSelectedDialogId(initialDialogId ?? personal.dialogId);
     setRelatedOpen(personal.detailsOpen ?? false);
+    setSeenBefore(personal.lastSeenAt);
   }, [sessionId, initialDialogId]);
 
   const reload = useCallback(async () => {
-    // Частичный сбой загрузки — не «данных нет»: каждый источник, который не
-    // прочитался, называется вслух, иначе сбой сервера выглядит как пустая
-    // работа (§4.4). Основная сессия при этом обязана загрузиться — её сбой
-    // обрабатывается отдельно и целиком.
+    // §11.3 «Постепенная актуализация»: сессия открывается сразу, как только
+    // прочитана она сама, а остальное догоняет по мере получения данных.
+    // Раньше экран ждал все источники разом — открытие сессии задерживалось
+    // до завершения всех проверок. Частичный сбой — не «данных нет»: каждый
+    // непрочитанный источник называется вслух (§4.4), но не блокирует работу.
     const failures: MessageKey[] = [];
     const failed = (key: MessageKey) => {
       if (!failures.includes(key)) failures.push(key);
     };
-    try {
-      const [loadedSession, loadedTasks, loadedAgents, loadedArtifacts, loadedWorkItems] = await Promise.all([
-        getWorkSession(sessionId),
-        loadAgentTasks().catch(() => {
-          failed("sessions.workspace.partialDialogs");
-          return [] as AgentTask[];
-        }),
-        loadAgents().catch(() => [] as Agent[]),
-        loadArtifacts().catch(() => {
-          failed("sessions.workspace.partialResults");
-          return [] as Artifact[];
-        }),
-        getDesktopClient()
-          .invoke<Task[]>("list_tasks")
-          .catch(() => {
-            failed("sessions.workspace.partialWorkItems");
-            return [] as Task[];
-          }),
-      ]);
-      setCurrent(loadedSession);
-      // Локальные черновики диалогов переживают перезагрузку. Раньше серверный
-      // список затирал их целиком — и диалог, только что созданный кнопкой
-      // «Начать диалог», исчезал сразу после попытки связать его с сессией.
-      setAgentTasks((prev) => {
-        const drafts = new Set(draftIdsRef.current);
-        const serverIds = new Set(loadedTasks.map((task) => task.id));
-        const localDrafts = prev.filter((task) => drafts.has(task.id) && !serverIds.has(task.id));
-        return [...localDrafts, ...loadedTasks];
-      });
-      setAgents(loadedAgents);
-      setArtifacts(loadedArtifacts);
-      setTasks(loadedWorkItems);
+    const reportFailures = () =>
       setError(failures.length > 0 ? failures.map((key) => t(key)).join(" ") : undefined);
-      // Сводка «пока вас не было» (§4.1, §4.3) — из уже загруженных
-      // формальных данных: статусы запусков, work items, запросы к человеку.
-      // Ничего не выдумываем: модели здесь нет, только фактическое состояние.
-      const lastSeenAt = loadPersonalState(sessionId).lastSeenAt;
-      const loadedRuns = await loadAgentRuns().catch(() => []);
-      const loadedHitl = await getDesktopClient()
-        .invoke<HITLRequestWithContext[]>("list_hitl_requests")
-        .catch(() => [] as HITLRequestWithContext[]);
-      setAgentRuns(loadedRuns);
-      setHitlRequests(loadedHitl);
-      // Участники сессии и изменения коллег (§2.2, §4.1): сбой чтения не
-      // выглядит как «участников нет» — просто раздел остаётся пустым.
-      setMembers(await listSessionMembers(sessionId).catch(() => [] as SessionMember[]));
-      setMemberChanges(
-        await listMemberChanges(sessionId, loadPersonalState(sessionId).lastSeenAt).catch(() => [] as MemberChange[]),
-      );
-      setChanges(
-        collectSessionChanges({
-          session: loadedSession,
-          lastSeenAt,
-          runs: loadedRuns,
-          tasks: loadedWorkItems,
-          hitl: loadedHitl,
-          artifacts: loadedArtifacts,
-        }),
-      );
-      setRestoreReady(true);
+
+    // 1. Сама сессия — без неё показывать нечего, это единственное ожидание.
+    let loadedSession: WorkSession;
+    try {
+      loadedSession = await getWorkSession(sessionId);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
       setLoading(false);
+      return;
     }
+    setCurrent(loadedSession);
+    setLoading(false);
+
+    // 2. Работа: диалоги, агенты, результаты, work items — параллельно, каждый
+    // источник независим и при сбое называется вслух.
+    const [loadedTasks, loadedAgents, loadedArtifacts, loadedWorkItems] = await Promise.all([
+      loadAgentTasks().catch(() => {
+        failed("sessions.workspace.partialDialogs");
+        return [] as AgentTask[];
+      }),
+      loadAgents().catch(() => [] as Agent[]),
+      loadArtifacts().catch(() => {
+        failed("sessions.workspace.partialResults");
+        return [] as Artifact[];
+      }),
+      getDesktopClient()
+        .invoke<Task[]>("list_tasks")
+        .catch(() => {
+          failed("sessions.workspace.partialWorkItems");
+          return [] as Task[];
+        }),
+    ]);
+    // Локальные черновики диалогов переживают перезагрузку. Раньше серверный
+    // список затирал их целиком — и диалог, только что созданный кнопкой
+    // «Начать диалог», исчезал сразу после попытки связать его с сессией.
+    setAgentTasks((prev) => {
+      const drafts = new Set(draftIdsRef.current);
+      const serverIds = new Set(loadedTasks.map((task) => task.id));
+      const localDrafts = prev.filter((task) => drafts.has(task.id) && !serverIds.has(task.id));
+      return [...localDrafts, ...loadedTasks];
+    });
+    setAgents(loadedAgents);
+    setArtifacts(loadedArtifacts);
+    setTasks(loadedWorkItems);
+    reportFailures();
+
+    // 3. Актуализация (§11): запуски, запросы к человеку, участники и их
+    // изменения. Приходит после показа и обновляет сводку «пока вас не было»
+    // по мере получения данных, а не задерживает открытие.
+    const [loadedRuns, loadedHitl, loadedMembers, loadedMemberChanges] = await Promise.all([
+      loadAgentRuns().catch(() => [] as AgentRun[]),
+      getDesktopClient()
+        .invoke<HITLRequestWithContext[]>("list_hitl_requests")
+        .catch(() => [] as HITLRequestWithContext[]),
+      listSessionMembers(sessionId).catch(() => [] as SessionMember[]),
+      listMemberChanges(sessionId, loadPersonalState(sessionId).lastSeenAt).catch(() => [] as MemberChange[]),
+    ]);
+    setAgentRuns(loadedRuns);
+    setHitlRequests(loadedHitl);
+    setMembers(loadedMembers);
+    setMemberChanges(loadedMemberChanges);
+    setRestoreReady(true);
   }, [sessionId]);
 
   useEffect(() => {
@@ -483,6 +493,12 @@ export function SessionWorkspace({
         );
         if (cancelled) return;
         const found = states.filter((state): state is CheckoutGitState => state !== undefined);
+        // §11.3: сбой одной копии не блокирует ни сессию, ни остальные копии,
+        // но называется вслух — иначе человек решит, что копия в порядке.
+        const failed = sessionCheckouts
+          .filter((_, index) => states[index] === undefined)
+          .map((checkout) => checkout.path);
+        setCheckoutFailures(failed);
         setCheckoutStates(found);
         // Что изменилось с прошлого осмотра (§6.3): ветка, коммит. Снимок
         // сохраняется после показа — в следующий раз сравним с этим.
@@ -869,6 +885,23 @@ export function SessionWorkspace({
     savePersonalState(sessionId, { lastSeenAt: new Date().toISOString() });
   }, [restoreReady, sessionId]);
 
+  // Изменения с последнего посещения (§11.2) — производная от того, что уже
+  // пришло: сводка дописывается по мере актуализации (§11.3), а не считается
+  // один раз в момент открытия и не задерживает показ сессии.
+  const changes = useMemo(() => {
+    if (current === undefined) return [];
+    return collectSessionChanges({
+      session: current,
+      lastSeenAt: seenBefore,
+      runs: agentRuns,
+      tasks,
+      hitl: hitlRequests,
+      artifacts,
+      memberChanges,
+      repositoryChanges: Object.entries(checkoutChanges).map(([path, list]) => ({ path, changes: list })),
+    });
+  }, [current, seenBefore, agentRuns, tasks, hitlRequests, artifacts, memberChanges, checkoutChanges]);
+
   const changeGroups = useMemo(() => groupSessionChanges(changes), [changes]);
 
   // Актуальная картина работы (§8): собирается формально из уже загруженных
@@ -1001,6 +1034,33 @@ export function SessionWorkspace({
           прокручивая ничего. */}
       {hasDigestContent(digest) && <SessionDigestBar digest={digest} onPart={onDigestPart} />}
 
+      {/* Восстановление сессии (§11.2): что изменилось с момента последнего
+          посещения. Стоит в основном экране, а не в свёрнутом контексте, —
+          иначе человек, вернувшийся после отсутствия, резюме не увидит.
+          Показывается ТОЛЬКО когда есть изменения: в обычный рабочий день
+          строка не появляется и не мешает диалогу (§7.1). Строится из
+          фактического состояния — формальными механизмами, без выдумок модели,
+          и дописывается по мере поступления данных (§11.3). */}
+      {restoreReady && hasSessionChanges(changes) && (
+        <section className="session-workspace__restore">
+          <h2>{t("sessions.workspace.sinceLastVisit")}</h2>
+          <ul className="session-workspace__items">
+            {changeGroups.attention.map((change) => (
+              <li key={`${change.kind}-${change.ref_id ?? change.title}`} className="session-workspace__item session-workspace__item--attention">
+                <span>{changeLabel(change, t)}</span>
+                {change.detail !== undefined && <span className="muted">{change.detail}</span>}
+              </li>
+            ))}
+            {changeGroups.happened.map((change) => (
+              <li key={`${change.kind}-${change.ref_id ?? change.title}`} className="session-workspace__item">
+                <span>{changeLabel(change, t)}</span>
+                {change.detail !== undefined && <span className="muted">{change.detail}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* §7.2: диалоги — компактный переключатель, а не длинный ряд чипов над
           рабочим пространством. Внутри: быстрый переход, создание нового,
           переименование и закрытие. Выбранный диалог сохраняется персонально
@@ -1114,35 +1174,19 @@ export function SessionWorkspace({
         )}
       </section>
 
-      {/* Восстановление сессии (§4.1, §4.3): что изменилось с момента
-          последнего посещения. Сводка строится из фактического состояния —
-          формальными механизмами, без выдумок модели. */}
-      {restoreReady && hasSessionChanges(changes) && (
-        <section className="session-workspace__restore">
-          <h2>{t("sessions.workspace.sinceLastVisit")}</h2>
-          <ul className="session-workspace__items">
-            {changeGroups.attention.map((change) => (
-              <li key={`${change.kind}-${change.ref_id ?? change.title}`} className="session-workspace__item session-workspace__item--attention">
-                <span>{changeLabel(change, t)}</span>
-                {change.detail !== undefined && <span className="muted">{change.detail}</span>}
-              </li>
-            ))}
-            {changeGroups.happened.map((change) => (
-              <li key={`${change.kind}-${change.ref_id ?? change.title}`} className="session-workspace__item">
-                <span>{changeLabel(change, t)}</span>
-                {change.detail !== undefined && <span className="muted">{change.detail}</span>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
       {/* Рабочие копии (§4.2, §4.4): состояние Git читается постепенно и не
           задерживает работу. Ничего не обновляется автоматически. */}
-      {(checkoutsChecking || checkoutStates.length > 0) && (
+      {(checkoutsChecking || checkoutStates.length > 0 || checkoutFailures.length > 0) && (
         <section className="session-workspace__checkouts">
           <h2>{t("sessions.workspace.checkouts")}</h2>
           {checkoutsChecking && <p className="muted">{t("sessions.workspace.checkoutsChecking")}</p>}
+          {/* §11.3: копия, которую не удалось проверить, называется отдельно —
+              её сбой не останавливает ни сессию, ни остальные копии. */}
+          {checkoutFailures.map((path) => (
+            <p key={path} className="muted session-workspace__checkout-failed">
+              {t("sessions.workspace.checkoutFailed", { path })}
+            </p>
+          ))}
           <ul className="session-workspace__items">
             {checkoutStates.map((state) => {
               const view = checkoutStateView(state);

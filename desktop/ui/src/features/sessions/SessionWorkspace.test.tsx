@@ -224,11 +224,49 @@ describe("SessionWorkspace (§3.3)", () => {
     });
   });
 
+  // §11 «Восстановление сессии».
+  describe("восстановление сессии (§11)", () => {
+    it("сводка «пока вас не было» видна в основном экране, а не в контексте (§11.2)", async () => {
+      savePersonalState("wsess-sync", { lastSeenAt: "2026-12-01T00:00:00Z" });
+      await render();
+      expect(text()).toContain("Пока вас не было");
+      // Работа на первом месте: контекст по-прежнему свёрнут.
+      expect(container.querySelector(".session-workspace__context")).toBeNull();
+      // И то же состояние не повторяется внутри контекста (§12.3).
+      await openContext();
+      expect(container.querySelectorAll(".session-workspace__restore").length).toBe(1);
+    });
+
+    it("в сводке есть действия других участников (§11.2)", async () => {
+      savePersonalState("wsess-sync", { lastSeenAt: "2026-12-01T00:00:00Z" });
+      await render();
+      const restore = container.querySelector(".session-workspace__restore");
+      expect(restore).not.toBeNull();
+      expect(restore?.textContent).toContain("Пока вас не было");
+    });
+
+    it("не мешает работе, когда менять нечего (§11.2)", async () => {
+      // Заглянули в сессию без открытых вопросов только что — сводки нет, и
+      // диалог не оттеснён вниз.
+      savePersonalState("wsess-notes", { lastSeenAt: new Date(Date.now() + 3600_000).toISOString() });
+      await render({ sessionId: "wsess-notes" });
+      expect(text()).not.toContain("Пока вас не было");
+      expect(container.querySelector(".session-workspace__restore")).toBeNull();
+    });
+
+    it("открывается, не дожидаясь всех проверок (§11.3)", async () => {
+      // Экран показывается по первой же порции данных: спиннера «открываем
+      // сессию» к этому моменту уже нет, а работа видна.
+      await render();
+      expect(text()).not.toContain("Открываем сессию");
+      expect(text()).toContain("Диалоги в этой сессии");
+    });
+  });
+
   it("показывает, что изменилось с последнего посещения (§4.1)", async () => {
     // Мок отдаёт запуски агентов: один завершён после «последнего посещения».
     savePersonalState("wsess-sync", { lastSeenAt: "2026-12-01T00:00:00Z" });
     await render();
-    await openContext();
     expect(text()).toContain("Пока вас не было");
   });
 
