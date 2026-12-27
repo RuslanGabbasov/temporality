@@ -58,6 +58,12 @@ export interface WaitingItem {
    */
   notification_class?: NotificationClass;
   notification_kind?: string;
+  /**
+   * Кто разобрал запрос (§9.5 «совместная обработка»): имя участника с
+   * сервера — для уже закрытых запросов и для отказа «запрос уже разобрали».
+   */
+  resolved_by?: string;
+  resolved_at?: string;
 }
 
 export interface WaitingInput {
@@ -118,6 +124,8 @@ function fromHitl(item: HitlItem, now: Date): WaitingItem | null {
     hitl_state: state,
     policy_decision: item.policy_decision,
     link: { request_id: request.id },
+    resolved_by: request.answered_by,
+    resolved_at: request.answered_at,
   };
 }
 

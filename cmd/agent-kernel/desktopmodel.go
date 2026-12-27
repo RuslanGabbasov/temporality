@@ -366,11 +366,17 @@ type desktopHitlRequest struct {
 	// Рабочая сессия, в контексте которой возник запрос (§5.2 переработки
 	// Desktop): человеку важно, К КАКОЙ работе относится вопрос, и откуда его
 	// открывать в полном контексте (§5.4).
-	SessionID    string     `json:"session_id,omitempty"`
-	SessionTitle string     `json:"session_title,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	Deadline     *time.Time `json:"deadline,omitempty"`
-	Critical     bool       `json:"critical"`
+	SessionID    string `json:"session_id,omitempty"`
+	SessionTitle string `json:"session_title,omitempty"`
+	// Совместная обработка (§9.5 переработки Desktop): запрос команды может
+	// закрыть любой участник, и остальные должны видеть, кто именно это
+	// сделал — иначе человек отвечает на уже разобранный вопрос и не
+	// понимает, почему его ответ не принят.
+	AnsweredBy string     `json:"answered_by,omitempty"`
+	AnsweredAt *time.Time `json:"answered_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	Deadline   *time.Time `json:"deadline,omitempty"`
+	Critical   bool       `json:"critical"`
 }
 
 type desktopHitlRequestCtx struct {

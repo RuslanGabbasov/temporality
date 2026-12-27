@@ -75,3 +75,11 @@
   border-color: var(--color-danger);
   box-shadow: 0 0 0 1px var(--color-danger) inset;
 }
+
+/* Отказ «запрос уже разобрал другой участник» (§9.5): объяснение, а не
+   молчаливый отказ. Текст вторичный, но заметный. */
+.activity-card__stale {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-warning);
+}

@@ -47,6 +47,10 @@ pub enum ServerApiError {
     Conflict {
         message: String,
         server_version: Option<u64>,
+        /// Тело ответа сервера (§9.5): отказ HITL называет причину и того,
+        /// кто уже разобрал запрос. Раньше тело терялось, и клиент мог
+        /// показать только общий текст ошибки.
+        body: Option<Value>,
     },
     #[error("некорректный запрос: {0}")]
     Validation(String),
@@ -1201,8 +1205,6 @@ impl ServerApiClient {
             other => other,
         }
     }
-
-    // -- Team OS: workspaces (§4) --------------------------------------------
 
     /// `GET /v1/desktop/workspaces` — workspace владельца/участника.
     pub async fn list_workspaces(&self) -> Result<Vec<protocol::Workspace>, ServerApiError> {
@@ -2426,6 +2428,7 @@ fn status_error(status: u16, value: &Value) -> ServerApiError {
                 .get("server_version")
                 .or_else(|| value.get("version"))
                 .and_then(Value::as_u64),
+            body: Some(value.clone()),
         },
         400 | 422 => ServerApiError::Validation(if code.is_empty() { message } else { format!("{code}: {message}") }),
         _ => ServerApiError::Server { status, message },
@@ -2434,6 +2437,48 @@ fn status_error(status: u16, value: &Value) -> ServerApiError {
 
 fn is_retryable(error: &ServerApiError) -> bool {
     matches!(error, ServerApiError::Unavailable(_) | ServerApiError::Server { .. })
+}
+
+/// Отказ сервера на решение HITL (§9.5 «совместная обработка»): почему
+/// решение не принято и кто уже разобрал запрос.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HitlStale {
+    /// Машиночитаемая причина: already_decided, cancelled, expired, run_finished.
+    pub reason: Option<String>,
+    /// Состояние запроса на сервере: decided, cancelled, expired, pending.
+    pub state: Option<String>,
+    /// Участник, который уже разобрал запрос.
+    pub answered_by: Option<String>,
+    pub answered_at: Option<String>,
+}
+
+/// Разбирает тело 409 `stale_request` (§9.5). Тело может отсутствовать или
+/// быть другой формы — тогда поля пустые, и клиент показывает общий текст
+/// отказа, а не выдумывает имя участника.
+pub fn hitl_stale_from(error: &ServerApiError) -> HitlStale {
+    let ServerApiError::Conflict { body, .. } = error else {
+        return HitlStale::default();
+    };
+    let Some(body) = body else {
+        return HitlStale::default();
+    };
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    // Имя разобравшего лежит и в корне отказа, и внутри конверта запроса —
+    // берём то, что сервер прислал.
+    let request = body.get("request").and_then(|ctx| ctx.get("request"));
+    HitlStale {
+        reason: text(body.get("reason")),
+        state: text(body.get("state")),
+        answered_by: text(body.get("answered_by"))
+            .or_else(|| text(request.and_then(|request| request.get("answered_by")))),
+        answered_at: text(body.get("answered_at"))
+            .or_else(|| text(request.and_then(|request| request.get("answered_at")))),
+    }
 }
 
 /// Сервер календаря принимает день в YYYY-MM-DD; полные ISO-даты клиентов
@@ -3242,6 +3287,48 @@ mod tests {
         assert_eq!(
             query_path("/x?a=1", &[("b", Some("2".into()))]),
             "/x?a=1&b=2"
+        );
+    }
+
+    #[test]
+    fn hitl_stale_names_the_participant_who_answered() {
+        // §9.5 «совместная обработка»: отказ 409 stale_request называет причину
+        // и того, кто уже разобрал запрос, — иначе человек не понимает, почему
+        // его ответ не принят.
+        let error = status_error(
+            409,
+            &json!({
+                "code": "stale_request",
+                "error": "stale_request: the request is already decided",
+                "reason": "already_decided",
+                "state": "decided",
+                "answered_by": "carol",
+                "answered_at": "2026-12-07T10:05:00Z",
+            }),
+        );
+        let stale = hitl_stale_from(&error);
+        assert_eq!(stale.reason.as_deref(), Some("already_decided"));
+        assert_eq!(stale.state.as_deref(), Some("decided"));
+        assert_eq!(stale.answered_by.as_deref(), Some("carol"));
+        assert_eq!(stale.answered_at.as_deref(), Some("2026-12-07T10:05:00Z"));
+
+        // Имя может прийти только внутри конверта запроса — тоже читаем его.
+        let nested = status_error(
+            409,
+            &json!({
+                "code": "stale_request",
+                "request": {"request": {"id": "ask-1", "answered_by": "bob"}},
+            }),
+        );
+        assert_eq!(hitl_stale_from(&nested).answered_by.as_deref(), Some("bob"));
+
+        // Неизвестное тело — пустой разбор: клиент не выдумывает имя.
+        let plain = status_error(409, &json!({"error": "already decided"}));
+        assert_eq!(hitl_stale_from(&plain), HitlStale::default());
+        // Не конфликт — тоже пусто.
+        assert_eq!(
+            hitl_stale_from(&ServerApiError::NotFound("нет".into())),
+            HitlStale::default()
         );
     }
 

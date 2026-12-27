@@ -350,7 +350,12 @@ func desktopHitlWriteStale(w http.ResponseWriter, row workspace.HumanRequest, re
 		"state":      state,
 		"reason":     reason,
 		"request_id": row.ID,
-		"request":    desktopHitlRequestCtx{Request: desktopHitlRequestFrom(row), State: state},
+		// Совместная обработка (§9.5): отказ называет того, кто уже разобрал
+		// запрос. Пустая строка — не «никто», а «сервер не знает»: клиент в этом
+		// случае говорит о закрытом запросе без имени.
+		"answered_by": desktopStringOrNil(row.AnsweredBy),
+		"answered_at": desktopTimeOrNil(row.AnsweredAt),
+		"request":     desktopHitlRequestCtx{Request: desktopHitlRequestFrom(row), State: state},
 	})
 }
 
@@ -675,6 +680,8 @@ func desktopHitlRequestFrom(row workspace.HumanRequest) desktopHitlRequest {
 		CreatedAt:   row.CreatedAt,
 		Deadline:    row.ExpiresAt,
 		Critical:    critical,
+		AnsweredBy:  row.AnsweredBy,
+		AnsweredAt:  row.AnsweredAt,
 	}
 }
 

@@ -51,6 +51,11 @@ interface Overlay {
   awaiting_sync?: boolean;
   /** Последняя причина устаревшего/недоступного действия — для карточки. */
   notice?: DecisionNoticeKind;
+  /**
+   * Кто уже разобрал запрос (§9.5 «совместная обработка»): приходит в отказе
+   * сервера, когда ответ отправлен на запрос, закрытый другим участником.
+   */
+  resolved_by?: string;
 }
 
 export interface WaitingState {
@@ -101,6 +106,7 @@ class WaitingStore {
             submitting: overlay.submitting ?? item.submitting,
             awaiting_sync: overlay.awaiting_sync ?? item.awaiting_sync,
             status_notice: overlay.notice ?? item.status_notice,
+            resolved_by: overlay.resolved_by ?? item.resolved_by,
           };
         })
         .filter((item) => !this.overlays.get(item.id)?.hidden);
@@ -179,7 +185,10 @@ class WaitingStore {
       case "stale":
       case "missing":
         // Состояние запроса читается с сервера заново — без локального «успеха».
+        // §9.5: отказ называет участника, который разобрал запрос раньше,
+        // поэтому карточка объясняет не только «устарело», но и кем закрыто.
         overlay.notice = outcome.status;
+        overlay.resolved_by = outcome.answered_by;
         break;
       default:
         overlay.notice = "unavailable";

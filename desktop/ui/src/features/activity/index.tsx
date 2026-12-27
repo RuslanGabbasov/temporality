@@ -245,7 +245,23 @@ function ActivityRow({ item, expanded, onToggle, onOpenOrigin, onOpenArtifact }:
           <span className="muted">{t("activity.deadline", { time: formatDue(item.deadline) })}</span>
         )}
         {item.critical && <Badge tone="warning">{t("activity.critical")}</Badge>}
+        {/* §9.5 «совместная обработка»: запрос команды разбирают несколько
+            участников, и человек должен видеть, что вопрос уже закрыл
+            коллега, а не гадать, почему его собственный ответ не принят. */}
+        {item.resolved && item.resolved_by !== undefined && item.resolved_by !== "" && (
+          <Badge tone="neutral">{t("activity.resolvedBy", { name: item.resolved_by })}</Badge>
+        )}
+        {item.submitting === true && <span className="muted">{t("activity.submitting")}</span>}
       </div>
+      {/* Ответ не принят, потому что запрос уже разобрал другой участник
+          (§9.5): говорим это прямо, а не показываем общее «устарело». */}
+      {item.status_notice === "stale" && (
+        <p className="activity-card__stale" role="status">
+          {item.resolved_by !== undefined && item.resolved_by !== ""
+            ? t("activity.staleByOther", { name: item.resolved_by })
+            : t("activity.staleGeneric")}
+        </p>
+      )}
       {item.detail !== undefined && <p className="activity-card__detail">{item.detail}</p>}
 
       <div className="activity-card__actions">

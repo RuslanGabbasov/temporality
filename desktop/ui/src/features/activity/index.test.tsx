@@ -254,4 +254,38 @@ describe("ActivityCenter (§3.2)", () => {
       expect(text()).toContain("Инструмент завершился ошибкой");
     });
   });
+
+  // §9.5 «Совместная обработка»: «пользователь должен видеть, если другой
+  // участник уже разбирает его; повторный ответ на уже разрешённый запрос
+  // должен быть невозможен».
+  describe("совместная обработка (§9.5)", () => {
+    it("называет участника, который уже разобрал запрос", async () => {
+      await render();
+      await seed([{ ...decisionItem, resolved: true, resolved_by: "carol" }]);
+      // Решённое живёт в истории — включаем и «решённые», и «последнюю
+      // активность»: обе по умолчанию выключены, история не отвлекает (§9.4).
+      await act(async () => {
+        (container.querySelector('button[aria-label="Показать решённые"]') as HTMLElement).click();
+      });
+      await settle();
+      await act(async () => {
+        (container.querySelector('button[aria-label="Последняя активность"]') as HTMLElement).click();
+      });
+      await settle();
+      expect(text()).toContain("Разобрал: carol");
+    });
+
+    it("отвечает человеку, почему его ответ не принят", async () => {
+      await render();
+      await seed([{ ...decisionItem, status_notice: "stale", resolved_by: "carol" }]);
+      expect(text()).toContain("Запрос уже разобрал carol");
+    });
+
+    it("не даёт ответить второй раз, пока ответ отправляется", async () => {
+      await render();
+      await seed([{ ...decisionItem, submitting: true }]);
+      expect(text()).toContain("Отправляем ответ");
+      expect(buttons("Одобрить").length).toBe(0);
+    });
+  });
 });

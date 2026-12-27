@@ -16,6 +16,7 @@ use chrono::Duration;
 use tauri::State;
 
 use protocol::api::{HITLDecisionCommand, HitlOutcome};
+use desktop_core::serverapi::{hitl_stale_from, ServerApiError};
 use protocol::hitl::{HITLDecision, HITLDecisionKind, HITLRequestState, HITLRequestWithContext};
 #[cfg(test)]
 use protocol::hitl::HITLRequest;
@@ -25,7 +26,6 @@ use protocol::supervision::RiskLevel;
 
 use crate::commands::server;
 use crate::state::AppState;
-use desktop_core::serverapi::ServerApiError;
 
 struct HitlStore {
     requests: Vec<HITLRequestWithContext>,
@@ -235,6 +235,9 @@ pub async fn respond_to_hitl_via(app: &AppState, cmd: HITLDecisionCommand) -> Re
         request_id: request_id.clone(),
         state,
         detail,
+        reason: None,
+        answered_by: None,
+        answered_at: None,
     };
     let Some(api) = server::api(app) else {
         return Ok(outcome(
@@ -252,8 +255,20 @@ pub async fn respond_to_hitl_via(app: &AppState, cmd: HITLDecisionCommand) -> Re
             match &error {
                 ServerApiError::Conflict { message, .. } => {
                     // Сервер уже закрыл запрос (решён/отменён) — сообщаем
-                    // причину, состояние обновит вызывающий (H-07).
-                    Ok(outcome("stale", Some("closed".to_string()), Some(message.clone())))
+                    // причину, состояние обновит вызывающий (H-07). Отказ
+                    // называет и того, кто разобрал запрос (§9.5 «совместная
+                    // обработка»): без имени человек не понимает, почему его
+                    // ответ не принят.
+                    let stale = hitl_stale_from(&error);
+                    Ok(HitlOutcome {
+                        status: "stale".to_string(),
+                        request_id: request_id.clone(),
+                        state: stale.state.or_else(|| Some("closed".to_string())),
+                        detail: Some(message.clone()),
+                        reason: stale.reason,
+                        answered_by: stale.answered_by,
+                        answered_at: stale.answered_at,
+                    })
                 }
                 ServerApiError::NotFound(message) => {
                     Ok(outcome("missing", None, Some(message.clone())))

@@ -298,6 +298,54 @@ func TestDesktopHitlDecisionStaleAfterDifferentAnswer(t *testing.T) {
 	require.Len(t, hook.all(), 1)
 }
 
+func TestDesktopHitlDecisionNamesWhoAlreadyAnswered(t *testing.T) {
+	// Совместная обработка (§9.5 переработки Desktop): командный запрос может
+	// закрыть любой участник, и остальные должны видеть, КТО уже разобрал
+	// вопрос. Ответ на уже разрешённый запрос невозможен (409), а отказ несёт
+	// имя разобравшего и время — иначе человек не понимает, почему его ответ
+	// не принят.
+	store := newDesktopTestStore()
+	desktopSeedHitl(t, store)
+	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	// Командный запрос: адресат не задан, закрыть может любой участник доставки.
+	store.human["ask-team"] = workspace.HumanRequest{
+		ID: "ask-team", RunID: "run-9", ProjectID: "proj-1", AgentID: "agent-1",
+		Question: "Какую ветку использовать для релиза?", Status: workspace.HumanStatusPending,
+		ResolvedUser: "", CreatedAt: base,
+	}
+	server := newDesktopTestServer(t, store, "")
+	hook := server.installApprovalHook()
+
+	status, body := desktopPost(t, server, "caroltoken", "/v1/desktop/hitl/ask-team/decision", `{"decision":"approve"}`)
+	require.Equal(t, 200, status, body)
+
+	status, second := desktopPost(t, server, "alicetoken", "/v1/desktop/hitl/ask-team/decision", `{"decision":"reject"}`)
+	require.Equal(t, 409, status, second)
+	var payload struct {
+		Code       string                `json:"code"`
+		State      string                `json:"state"`
+		Reason     string                `json:"reason"`
+		AnsweredBy *string               `json:"answered_by"`
+		AnsweredAt *string               `json:"answered_at"`
+		Request    desktopHitlRequestCtx `json:"request"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(second), &payload), second)
+	require.Equal(t, "stale_request", payload.Code, second)
+	require.Equal(t, "already_decided", payload.Reason, second)
+	require.NotNil(t, payload.AnsweredBy, second)
+	require.Equal(t, "carol", *payload.AnsweredBy, second)
+	require.NotNil(t, payload.AnsweredAt, second)
+	// Тот же факт внутри конверта запроса: карточка может показать его без
+	// отдельного разбора тела отказа.
+	require.Equal(t, "carol", payload.Request.Request.AnsweredBy)
+	require.NotNil(t, payload.Request.Request.AnsweredAt)
+	// Чужое решение не перетёрто, эффект применён один раз.
+	row, err := store.GetHumanRequest(nil, "ask-team")
+	require.NoError(t, err)
+	require.Equal(t, "carol", row.AnsweredBy)
+	require.Len(t, hook.all(), 1)
+}
+
 func TestDesktopHitlDecisionOnCancelledAndExpiredRequests(t *testing.T) {
 	// Ответ на отменённый/истёкший запрос (H-07): typed stale_request,
 	// состояние запроса в ответе, никакого применения.

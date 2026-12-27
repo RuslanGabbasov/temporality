@@ -139,6 +139,46 @@ describe("H-08: параллельные HITL-запросы не смешива
   });
 });
 
+describe("совместная обработка запросов (§9.5)", () => {
+  it("отказ называет участника, который разобрал запрос раньше", async () => {
+    const client = fakeClient({
+      requests: () => [{ request: hitlRequest("req-team"), state: "pending" }],
+      respond: (id) => ({
+        status: "stale",
+        request_id: id,
+        state: "decided",
+        reason: "already_decided",
+        answered_by: "carol",
+        answered_at: "2026-12-26T11:55:00Z",
+      }),
+    });
+    setDesktopClient(client);
+
+    const result = await decideByRequestId("req-team");
+    expect(result.notice).toBe("stale");
+    const item = waitingStore.getSnapshot().items.find((candidate) => candidate.link?.request_id === "req-team");
+    // Карточка знает, кто закрыл вопрос, и может сказать это человеку.
+    expect(item?.resolved_by).toBe("carol");
+    expect(item?.status_notice).toBe("stale");
+  });
+
+  it("разобранный коллегой запрос приходит из сервера с его именем", async () => {
+    const answered = { ...hitlRequest("req-answered"), answered_by: "bob", answered_at: "2026-12-26T11:00:00Z" };
+    const client = fakeClient({
+      requests: () => [{ request: answered, state: "decided" }],
+      respond: () => new Error("respond must not be called"),
+    });
+    setDesktopClient(client);
+
+    await waitingStore.refresh();
+    const item = waitingStore
+      .getSnapshot()
+      .items.find((candidate) => candidate.link?.request_id === "req-answered");
+    expect(item?.resolved).toBe(true);
+    expect(item?.resolved_by).toBe("bob");
+  });
+});
+
 describe("H-09: сверка с сервером до подтверждения", () => {
   it("перед отправкой состояние перечитывается с сервера", async () => {
     const client = fakeClient({

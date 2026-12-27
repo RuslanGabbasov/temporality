@@ -36,7 +36,7 @@ export function QuickActions({
             {t("hitl.openArtifact")}
           </Button>
         )}
-        {!item.resolved && (
+        {!item.resolved && !item.submitting && (
           <>
             <Button size="sm" variant="primary" onClick={() => onDecide("approve", {})}>
               {t("hitl.approve")}
@@ -61,7 +61,7 @@ export function QuickActions({
             {t("hitl.openTask")}
           </Button>
         )}
-        {!item.resolved && (
+        {!item.resolved && !item.submitting && (
           <Button size="sm" variant="secondary" onClick={() => onDecide("approve", {})}>
             {t("hitl.markDone")}
           </Button>
@@ -83,7 +83,7 @@ export function QuickActions({
             {t("hitl.openDialog")}
           </Button>
         )}
-        {!item.resolved && (
+        {!item.resolved && !item.submitting && (
           <Button size="sm" variant="ghost" onClick={() => onDecide("approve", {})}>
             {t("hitl.markRead")}
           </Button>

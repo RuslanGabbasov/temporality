@@ -952,12 +952,22 @@ export class MockDesktopClient implements DesktopClient {
             request_id: requestId,
             state: found.state,
             detail: `the request is already ${found.state}`,
+            reason: found.state === "decided" ? "already_decided" : "cancelled",
+            // §9.5: отказ называет участника, который уже разобрал запрос.
+            answered_by: found.request.answered_by ?? "carol",
+            answered_at: found.request.answered_at ?? now(),
           } as T;
         }
         this.hitl = this.hitl.map((item) =>
-          item.request.id === requestId ? { ...item, state: "decided" as const } : item,
+          item.request.id === requestId
+            ? {
+                ...item,
+                state: "decided" as const,
+                request: { ...item.request, answered_by: "dev", answered_at: now() },
+              }
+            : item,
         );
-        return { status: "applied", request_id: requestId } as T;
+        return { status: "applied", request_id: requestId, answered_by: "dev" } as T;
       }
       case "list_artifact_annotations":
         return [] as T;

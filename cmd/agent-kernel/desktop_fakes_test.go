@@ -811,7 +811,9 @@ func newDesktopTestServer(t *testing.T, store *desktopTestStore, journalURL stri
 // (d.conv): тесты диалогов и разговоров.
 func newDesktopTestServerWith(t *testing.T, store *desktopTestStore, journalURL string, conv conversationStore) *desktopTestServer {
 	t.Helper()
-	gate, err := controlplane.NewGate("readertoken:reader:reader:*\nalicetoken:alice:operator:*\nbobtoken:bob:writer:*")
+	// Второй operator нужен тестам совместной обработки (§9.5): командный
+	// запрос разбирают два участника, и отказ называет того, кто успел первым.
+	gate, err := controlplane.NewGate("readertoken:reader:reader:*\nalicetoken:alice:operator:*\nbobtoken:bob:writer:*\ncaroltoken:carol:operator:*")
 	require.NoError(t, err)
 	outbox := &desktopTestOutbox{}
 	d := &desktopAPI{

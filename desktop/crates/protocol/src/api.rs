@@ -337,6 +337,17 @@ pub struct HitlOutcome {
     pub state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Машиночитаемая причина отказа сервера (§9.5): already_decided, cancelled,
+    /// expired, run_finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Кто уже разобрал запрос (§9.5 «совместная обработка»): отказ называет
+    /// участника, чтобы человек понимал, почему его ответ не принят.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
+    /// Когда запрос был разобран другим участником (RFC3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<String>,
 }
 
 /// Результат удаления потока диалога (§3.2 редизайна UX): разговор удалён

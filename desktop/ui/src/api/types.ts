@@ -1316,6 +1316,12 @@ export interface HITLRequest {
   created_at: string;
   deadline?: string;
   critical: boolean;
+  /**
+   * Совместная обработка (§9.5): запрос команды может закрыть любой участник,
+   * и остальные видят, кто именно это сделал и когда.
+   */
+  answered_by?: string;
+  answered_at?: string;
 }
 
 export interface HITLDecision {
@@ -1689,6 +1695,12 @@ export interface HitlOutcome {
   request_id: string;
   state?: string;
   detail?: string;
+  /** Машиночитаемая причина отказа сервера (§9.5): already_decided, cancelled… */
+  reason?: string;
+  /** Кто уже разобрал запрос (§9.5 «совместная обработка»). */
+  answered_by?: string;
+  /** Когда запрос разобрал другой участник. */
+  answered_at?: string;
 }
 
 // --- Personal Supervisor -----------------------------------------------------
