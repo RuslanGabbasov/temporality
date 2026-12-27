@@ -9,6 +9,7 @@ import type {
   HITLRequest,
   HITLRequestState,
   Notification,
+  NotificationClass,
   PolicyDecision,
   RiskLevel,
   Task,
@@ -49,6 +50,14 @@ export interface WaitingItem {
   link?: { request_id?: string; artifact_id?: string; task_id?: string; notification_id?: string };
   /** Маршрут уведомления (§13); для kind === "notice" с навигабельной целью. */
   action_route?: string;
+  /**
+   * Класс и вид уведомления, из которого собран элемент (§9.4): по ним
+   * событие классифицируется — обычный прогресс, результат, ошибка, запрос.
+   * Раньше элемент очереди терял класс источника, и отличить «требуется
+   * решение» от «результат готов» было нечем, кроме догадок по тексту.
+   */
+  notification_class?: NotificationClass;
+  notification_kind?: string;
 }
 
 export interface WaitingInput {
@@ -159,6 +168,8 @@ function fromNotification(notification: Notification): WaitingItem | null {
     resolved: false,
     link: { notification_id: notification.id },
     action_route: notification.action_route,
+    notification_class: notification.class,
+    notification_kind: notification.group_key,
   };
 }
 

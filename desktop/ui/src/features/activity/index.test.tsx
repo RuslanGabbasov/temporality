@@ -106,6 +106,31 @@ const reviewItem: WaitingItem = {
   link: { artifact_id: "art-1" },
 };
 
+const dangerousItem: WaitingItem = {
+  id: "hitl:hreq-danger",
+  kind: "hitl",
+  title: "Перезаписать рабочую копию",
+  detail: "локальные изменения будут заменены",
+  created_at: "2026-12-26T12:00:00Z",
+  critical: true,
+  resolved: false,
+  request: {
+    id: "hreq-danger",
+    requester: "agent-1",
+    reason: "Перезаписать рабочую копию",
+    effect_summary: "локальные изменения будут заменены",
+    affected_resources: ["repo/backend"],
+    risks: ["потеря локальной работы"],
+    reviewer_summaries: [],
+    risk: "R4",
+    run_id: "run-9",
+    created_at: "2026-12-26T12:00:00Z",
+    critical: true,
+    session_id: "wsess-sync",
+    session_title: "Переработка архитектуры синхронизации",
+  },
+};
+
 beforeEach(() => {
   opened = [];
 });
@@ -165,5 +190,68 @@ describe("ActivityCenter (§3.2)", () => {
     await render();
     await seed([]);
     expect(text()).toContain("Сейчас от вас ничего не требуется");
+  });
+
+  // §9.4: «Разделять: обычный прогресс; существенный промежуточный результат;
+  // завершение; ошибку; блокировку; запрос к человеку; подтверждение
+  // потенциально опасного действия… Обычный прогресс не должен отвлекать».
+  describe("приоритеты событий (§9.4)", () => {
+    it("называет причину обращения человеческим языком", async () => {
+      await render();
+      await seed([decisionItem, reviewItem, dangerousItem]);
+      expect(text()).toContain("Вопрос агента");
+      expect(text()).toContain("Результат готов к проверке");
+      expect(text()).toContain("Опасное действие — нужно подтверждение");
+    });
+
+    it("подтверждение опасного действия идёт впереди обычного вопроса", async () => {
+      await render();
+      // Опасный запрос пришёл позже, но важнее — он должен быть первым.
+      await seed([decisionItem, dangerousItem]);
+      const titles = [...container.querySelectorAll(".activity-card .card-title")].map(
+        (el) => el.textContent ?? "",
+      );
+      expect(titles[0]).toBe("Перезаписать рабочую копию");
+      expect(titles[1]).toBe("Какую ветку использовать?");
+      expect(container.querySelector(".activity-card--dangerous_action")).not.toBeNull();
+    });
+
+    it("обычный прогресс не занимает очередь внимания", async () => {
+      await render();
+      await seed([
+        {
+          id: "notice:progress",
+          kind: "notice",
+          title: "Агент продвинулся в задаче",
+          created_at: "2026-12-26T11:30:00Z",
+          critical: false,
+          resolved: false,
+          notification_class: "progress",
+          notification_kind: "delegation_result",
+        },
+      ]);
+      // Событие обычного хода работы не превращается в обязательство человека:
+      // его нет ни в одной группе внимания, и по умолчанию оно не показано.
+      expect(text()).not.toContain("Агент продвинулся в задаче");
+      expect(container.querySelectorAll(".activity-group:not(.activity-group--recent)").length).toBe(0);
+    });
+
+    it("ошибка и блокировка попадают в «требует внимания», а не в историю", async () => {
+      await render();
+      await seed([
+        {
+          id: "notice:error",
+          kind: "notice",
+          title: "Инструмент завершился ошибкой",
+          created_at: "2026-12-26T11:30:00Z",
+          critical: true,
+          resolved: false,
+          notification_class: "critical",
+          notification_kind: "overdue",
+        },
+      ]);
+      expect(text()).toContain("Требует внимания");
+      expect(text()).toContain("Инструмент завершился ошибкой");
+    });
   });
 });

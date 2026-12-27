@@ -27,6 +27,11 @@ import {
 } from "../hitl/aggregate";
 import { HitlRequestCard } from "../hitl/HitlRequestCard";
 import { QuickActions } from "../hitl/QuickActions";
+import {
+  classifyWaitingItem,
+  sortByEventClass,
+  type AgentEventClass,
+} from "../hitl/eventClass";
 import { useWaitingState, waitingStore, type DecisionNoticeKind } from "../hitl/store";
 import type { DecisionDraft } from "../hitl/logic";
 import type { HITLDecisionKind } from "../../api/types";
@@ -50,6 +55,31 @@ const GROUP_TONES: Record<ActivityGroupKey, "danger" | "warning" | "info" | "neu
   attention: "warning",
   review: "info",
   recent: "neutral",
+};
+
+/**
+ * Класс события §9.4 человеческими словами: почему этот элемент вообще в
+ * очереди (§9.1 «причина обращения»). Подтверждение опасного действия
+ * выделяется отдельно — оно важнее обычного вопроса.
+ */
+const EVENT_CLASS_TITLES: Record<AgentEventClass, MessageKey> = {
+  dangerous_action: "activity.event.dangerousAction",
+  human_request: "activity.event.humanRequest",
+  blocked: "activity.event.blocked",
+  error: "activity.event.error",
+  result: "activity.event.result",
+  completion: "activity.event.completion",
+  progress: "activity.event.progress",
+};
+
+const EVENT_CLASS_TONES: Record<AgentEventClass, "danger" | "warning" | "info" | "neutral"> = {
+  dangerous_action: "danger",
+  human_request: "warning",
+  blocked: "warning",
+  error: "danger",
+  result: "info",
+  completion: "neutral",
+  progress: "neutral",
 };
 
 export interface ActivityCenterProps {
@@ -123,7 +153,10 @@ export function ActivityCenter({ onOpenSession, onOpenArtifact }: ActivityCenter
                 <Badge tone={GROUP_TONES[group.key]}>{group.title}</Badge>
                 <span className="muted">{t("activity.groupCount", { count: group.items.length })}</span>
               </header>
-              {group.items.map((item) => (
+              {/* §9.4: внутри группы впереди то, что действительно требует
+                  внимания, — подтверждение опасного действия важнее обычного
+                  вопроса, ошибка важнее результата на проверке. */}
+              {sortByEventClass(group.items).map((item) => (
                 <ActivityRow
                   key={item.id}
                   item={item}
@@ -177,6 +210,9 @@ function ActivityRow({ item, expanded, onToggle, onOpenOrigin, onOpenArtifact }:
   const { t } = useLocale();
   const session = sessionOfItem(item);
   const group = activityGroupOf(item);
+  // §9.4: событие классифицируется системой, а не человеком — «подтверждение
+  // опасного действия» отличается от обычного вопроса, ошибка от результата.
+  const eventClass = classifyWaitingItem(item);
   // §9.1: контекст запроса — диалог и agent run, из которых он пришёл.
   const runId = item.request?.run_id;
   const dialogId = item.request?.task_id;
@@ -184,8 +220,14 @@ function ActivityRow({ item, expanded, onToggle, onOpenOrigin, onOpenArtifact }:
     void waitingStore.decide(item, kind, draft, "user");
   };
   return (
-    <Card className={cx("activity-card", `activity-card--${group}`)} title={item.title}>
+    <Card
+      className={cx("activity-card", `activity-card--${group}`, `activity-card--${eventClass}`)}
+      title={item.title}
+    >
       <div className="activity-card__meta">
+        {/* §9.1 «причина обращения» и §9.4 «класс события»: человек сразу
+            видит, почему система его беспокоит. */}
+        <Badge tone={EVENT_CLASS_TONES[eventClass]}>{t(EVENT_CLASS_TITLES[eventClass])}</Badge>
         {session !== undefined && <Badge tone="info">{session.title ?? session.id}</Badge>}
         {/* §9.1: запрос должен содержать сессию, диалог и agent run — иначе
             человек не понимает, откуда пришёл вопрос и к чему он относится. */}
