@@ -185,4 +185,28 @@ describe("главная вкладка — поток фокуса", () => {
     expect(placeholder).not.toBe("");
     expect(text()).toContain("получит имя");
   });
+
+  // §12.5 и §19: «при увеличении количества параллельной работы интерфейс не
+  // должен становиться пропорционально сложнее». Найдено прогоном перегруженного
+  // сценария (§14 «десятки диалогов», реалистичные объёмы): тринадцать сессий
+  // подряд превращали главную в бесконечную простыню.
+  it("при большом числе сессий показывает не все сразу (§12.5, §19)", async () => {
+    // Набираем работу до реалистичного объёма (§14): десятки сессий.
+    const { createWorkSession } = await import("./api");
+    for (let i = 0; i < 8; i += 1) {
+      await createWorkSession({ title: `Сессия номер ${i}` });
+    }
+    await render();
+
+    const rows = container.querySelectorAll(".focus-item-row");
+    expect(rows.length, "список ограничен, а не бесконечный").toBeLessThanOrEqual(5);
+    expect(text()).toContain("Показать ещё");
+
+    await act(async () => {
+      buttons("Показать ещё")[0]!.click();
+    });
+    await settle();
+    expect(container.querySelectorAll(".focus-item-row").length).toBeGreaterThan(5);
+    expect(text()).not.toContain("Показать ещё");
+  });
 });

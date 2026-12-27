@@ -27,6 +27,16 @@ import {
 import { useWaitingState } from "../hitl/store";
 import "./sessions.css";
 
+/**
+ * Сколько сессий показывать в «Других сессиях» сразу (§12.5, §19 ТЗ
+ * next-ux-refactoring): «не допускать чрезмерно разреженного интерфейса, в котором
+ * для просмотра небольшого объёма информации требуется постоянная прокрутка» и
+ * «при увеличении количества параллельной работы интерфейс не должен
+ * становиться пропорционально сложнее». Остальные раскрываются по требованию,
+ * поиск по названию доступен всегда.
+ */
+const OTHER_SESSIONS_LIMIT = 5;
+
 export interface SessionsScreenProps {
   projects: Project[];
   sagas?: SagaBrief[];
@@ -49,6 +59,9 @@ export function SessionsScreen({
   const waiting = useWaitingState();
   const [query, setQuery] = useState("");
   const [showArchive, setShowArchive] = useState(false);
+  // Сколько сессий показывать до «показать ещё» (§12.5, §19): при десятках
+  // рабочих сессий главная не должна превращаться в бесконечный список.
+  const [showAllSessions, setShowAllSessions] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
   const [creating, setCreating] = useState(false);
@@ -315,7 +328,11 @@ export function SessionsScreen({
           {otherSessions.length > 0 && (
             <section className="focus-stream__block">
               <h2 className="focus-stream__title">{t("sessions.focus.otherSessions")}</h2>
-              {otherSessions.map((session) => (
+              {/* §12.5 и §19: при десятках рабочих сессий список не должен
+                  превращаться в бесконечную простыню и заставлять скроллить
+                  страницу. Показываются последние, остальные раскрываются по
+                  требованию; поиск по названию доступен в шапке всегда. */}
+              {(showAllSessions ? otherSessions : otherSessions.slice(0, OTHER_SESSIONS_LIMIT)).map((session) => (
                 <div key={session.id} className="focus-item-row">
                   <button
                     type="button"
@@ -353,6 +370,21 @@ export function SessionsScreen({
                   </div>
                 </div>
               ))}
+              {!showAllSessions && otherSessions.length > OTHER_SESSIONS_LIMIT && (
+                <button
+                  type="button"
+                  className="focus-item focus-item--more"
+                  onClick={() => setShowAllSessions(true)}
+                >
+                  <span className="focus-item__main">
+                    <span className="focus-item__name muted">
+                      {t("sessions.focus.showMoreSessions", {
+                        count: otherSessions.length - OTHER_SESSIONS_LIMIT,
+                      })}
+                    </span>
+                  </span>
+                </button>
+              )}
             </section>
           )}
 

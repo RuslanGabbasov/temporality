@@ -606,6 +606,28 @@
   font-weight: var(--weight-semibold);
 }
 
+/* Название и признак одноимённого диалога (§7.2, §14): название — главная
+   строка, состояние и время — вторичная, мельче и тише (§12.2). */
+.dialog-switcher__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.dialog-switcher__item-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog-switcher__item-hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-weight: var(--weight-normal, 400);
+}
+
 .dialog-switcher__action {
   flex-shrink: 0;
   width: 22px;

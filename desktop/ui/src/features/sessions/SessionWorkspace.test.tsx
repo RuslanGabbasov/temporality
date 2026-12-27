@@ -14,6 +14,7 @@ import { MockDesktopClient } from "../../api/mock";
 import { setDesktopClient } from "../../api/client";
 import { setLocale } from "../../i18n";
 import { SessionWorkspace } from "./SessionWorkspace";
+import { dialogHint } from "./DialogSwitcher";
 import { loadPersonalState, savePersonalState } from "./sessionsModel";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -476,6 +477,50 @@ describe("SessionWorkspace (§3.3)", () => {
     expect(container.querySelector(".thread-list"), "внутренний список диалогов скрыт").toBeNull();
     // Разговор занимает освободившееся место, а не делит экран со списком.
     expect(container.querySelector(".dialog-workspace--no-list")).not.toBeNull();
+  });
+
+  // §14 требует проверять перегруженные реальные сценарии, «десятки диалогов»;
+  // §19 — «сложность должна обрабатываться системой, а не перекладываться на
+  // человека». Найдено живым прогоном: шесть свежих диалогов называются одинаково
+  // («Новый диалог»), и список из них нечитаем.
+  it("различает одноимённые диалоги состоянием и временем (§7.2, §14)", () => {
+    const t = (key: string, vars?: Record<string, string | number>): string => {
+      const table: Record<string, string> = {
+        "agentStatus.idle": "Ожидает",
+        "agentStatus.running": "В работе",
+        "agentStatus.blocked": "Заблокирован",
+        "sessions.dialogTwin": `№${vars?.index ?? ""}`,
+      };
+      return table[key] ?? key;
+    };
+    const base = {
+      agent_id: "agent-1",
+      title: "Новый диалог",
+      artifact_ids: [],
+      created_at: "2026-12-26T10:00:00Z",
+      updated_at: "2026-12-26T10:00:00Z",
+    };
+    const idle = dialogHint({ ...base, id: "d-1", status: "idle" } as never, t as never);
+    const running = dialogHint({ ...base, id: "d-2", status: "running" } as never, t as never);
+    const blocked = dialogHint(
+      { ...base, id: "d-3", status: "blocked", updated_at: "2026-12-27T18:30:00Z" } as never,
+      t as never,
+    );
+    expect(idle).toContain("Ожидает");
+    expect(running).toContain("В работе");
+    expect(blocked).toContain("Заблокирован");
+    // Разные диалоги дают разные подписи — их можно различить глазами.
+    expect(new Set([idle, running, blocked]).size).toBe(3);
+
+    // Полностью одинаковые тёзки различаются порядковым номером (§19: сложность
+    // обрабатывает система, а не человек).
+    const twinA = dialogHint({ ...base, id: "d-4", status: "idle" } as never, t as never, 1, 3);
+    const twinB = dialogHint({ ...base, id: "d-5", status: "idle" } as never, t as never, 2, 3);
+    expect(twinA).toContain("№1");
+    expect(twinB).toContain("№2");
+    expect(twinA).not.toBe(twinB);
+    // Единственный диалог с таким именем номера не получает.
+    expect(idle).not.toContain("№");
   });
 
   it("несуществующая сессия — честный отказ, а не пустое рабочее место", async () => {
