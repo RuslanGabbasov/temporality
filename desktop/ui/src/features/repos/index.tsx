@@ -28,6 +28,7 @@ import type { MessageKey } from "../../i18n";
 import { useLocale } from "../../i18n";
 import { useActiveProject } from "../../app/activeProject";
 import { requestComposerDraft } from "../agents/navigation";
+import { consumeRepositoryJump, onRepositoryJump } from "./navigation";
 import {
   createProjectRepository,
   deleteProjectRepository,
@@ -96,6 +97,15 @@ export function ReposScreen({ onOpenAgents, onOpenBoards, projects, tasks, home 
   const [linkPath, setLinkPath] = useState("");
   const [linkProbe, setLinkProbe] = useState<RepositoryProbe | null>(null);
   const [busy, setBusy] = useState(false);
+  // Репозиторий, к которому привела командная палитра (§13): карточка
+  // подсвечивается и прокручивается, а не теряется в общем списке.
+  const [focusedRepoId, setFocusedRepoId] = useState<string | undefined>();
+
+  useEffect(() => {
+    const pending = consumeRepositoryJump();
+    if (pending !== undefined) setFocusedRepoId(pending.repositoryId);
+    return onRepositoryJump((jump) => setFocusedRepoId(jump.repositoryId));
+  }, []);
 
   // Общие репозитории грузятся по проектам: сервер отдаёт их по одному
   // проекту, и это же даёт честную картину «у проекта N репозиториев».
@@ -120,6 +130,16 @@ export function ReposScreen({ onOpenAgents, onOpenBoards, projects, tasks, home 
   }, [reload]);
 
   const groups = useMemo(() => groupByProject(repositories, projects), [repositories, projects]);
+
+  // Прокрутка к найденному репозиторию (§13): экран мог быть смонтирован
+  // позже перехода, поэтому ждём, пока карточка появится в разметке.
+  useEffect(() => {
+    if (focusedRepoId === undefined || loading) return;
+    const node = globalThis.document?.querySelector(`[data-repository-id="${focusedRepoId}"]`);
+    if (node !== null && node !== undefined) {
+      (node as HTMLElement).scrollIntoView?.({ block: "center" });
+    }
+  }, [focusedRepoId, loading, repositories]);
 
   // Эпики — свойство проекта, поэтому грузим один раз на группу.
   useEffect(() => {
@@ -354,7 +374,14 @@ export function ReposScreen({ onOpenAgents, onOpenBoards, projects, tasks, home 
                       const health = checkoutHealth(checkout);
                       const linking = linkingId === repository.id;
                       return (
-                        <Card key={repository.id} className="repo-card" title={repositoryTitle(repository)}>
+                        <Card
+                          key={repository.id}
+                          className={
+                            focusedRepoId === repository.id ? "repo-card repo-card--focused" : "repo-card"
+                          }
+                          data-repository-id={repository.id}
+                          title={repositoryTitle(repository)}
+                        >
                           <div className="repo-card__meta">
                             {repository.remote_url !== undefined && repository.remote_url !== "" && (
                               <span className="muted repo-card__path">{repository.remote_url}</span>

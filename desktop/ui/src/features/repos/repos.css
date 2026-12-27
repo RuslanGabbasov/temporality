@@ -64,6 +64,13 @@
   margin-bottom: 0.6rem;
 }
 
+/* Репозиторий, найденный командной палитрой (§13): карточка выделена
+   акцентом, чтобы человек видел, куда его привели, а не искал глазами. */
+.repo-card--focused {
+  border-color: var(--color-accent, #2a6b63);
+  box-shadow: 0 0 0 1px var(--color-accent, #2a6b63) inset;
+}
+
 .repo-card__meta,
 .repo-card__copy,
 .repo-card__actions {

@@ -14,6 +14,7 @@ import { MockDesktopClient } from "../../api/mock";
 import { setLocale } from "../../i18n";
 import { ReposScreen } from "./index";
 import { consumeComposerDraft } from "../agents/navigation";
+import { consumeRepositoryJump, requestRepositoryJump } from "./navigation";
 import { setDesktopClient } from "../../api/client";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -78,6 +79,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   consumeComposerDraft();
+  consumeRepositoryJump();
 });
 
 afterEach(() => {
@@ -150,5 +152,25 @@ describe("ReposScreen (§20)", () => {
     expect(buttons("Указать папку").length).toBeGreaterThan(0);
     // Кнопок «работать» меньше, чем репозиториев: только у копий.
     expect(buttons("Работать в этой папке").length).toBe(1);
+  });
+
+  it("подсвечивает репозиторий, к которому привела командная палитра (§13)", async () => {
+    requestRepositoryJump({ repositoryId: "repo-frontend" });
+    await render();
+    const focused = container.querySelector('[data-repository-id="repo-frontend"]');
+    expect(focused, "карточка найденного репозитория должна быть в разметке").not.toBeNull();
+    expect(focused?.className).toContain("repo-card--focused");
+    const other = container.querySelector('[data-repository-id="repo-backend"]');
+    expect(other?.className).not.toContain("repo-card--focused");
+  });
+
+  it("переход к репозиторию при уже открытом экране тоже подсвечивает карточку", async () => {
+    await render();
+    await act(async () => {
+      requestRepositoryJump({ repositoryId: "repo-backend" });
+    });
+    await settle();
+    const focused = container.querySelector('[data-repository-id="repo-backend"]');
+    expect(focused?.className).toContain("repo-card--focused");
   });
 });

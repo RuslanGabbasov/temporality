@@ -16,6 +16,7 @@ import { QuickPanel } from "./QuickPanel";
 import { ActivityCenter } from "../features/activity";
 import { consumeSessionJump, onSessionJump } from "../features/sessions/navigation";
 import { loadActiveSession } from "../features/sessions/activeSession";
+import { dialogIdsOf } from "../features/sessions/sessionsModel";
 import type { ConnectionView } from "./connection";
 import { useConnectionStatus } from "./connection";
 import { useAsync, useReloadOnEvents, useReloadOnStateSnapshot } from "./useAsync";
@@ -27,9 +28,11 @@ import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
 import { ReposScreen, useHomeDir } from "../features/repos";
 import { SessionsScreen, SessionWorkspace } from "../features/sessions/barrel";
-import { onDialogJump, onRunJump, requestNewDialogJump } from "../features/agents/navigation";
+import { onDialogJump, onRunJump, requestDialogJump, requestNewDialogJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
-import { onArtifactJump } from "../features/artifacts/navigation";
+import { onArtifactJump, requestArtifactJump } from "../features/artifacts/navigation";
+import { requestRepositoryJump } from "../features/repos/navigation";
+import { requestTaskJump } from "../features/workspaces/navigation";
 import { usePendingDecisionsCount } from "../features/hitl/store";
 
 import { ControlRoomScreen } from "../features/controlRoom";
@@ -211,6 +214,24 @@ export function AppShell() {
   const requestNewDialog = useCallback((): void => {
     setRoute("agents");
     requestNewDialogJump();
+  }, []);
+
+  // Переход к диалогу из палитры (§13): диалог живёт внутри сессии (§7), поэтому
+  // сначала ищем его сессию и открываем рабочее пространство; диалог без сессии
+  // (созданный напрямую в разделе агентов) открывается там же, где и раньше.
+  const openDialog = useCallback((dialogId: string): void => {
+    void (async () => {
+      const sessions = await listWorkSessions({ archived: false }).catch(() => [] as WorkSession[]);
+      const owner = sessions.find((session) => dialogIdsOf(session).includes(dialogId));
+      if (owner !== undefined) {
+        setRoute("sessions");
+        setActiveSessionId(owner.id);
+        setJumpDialogId(dialogId);
+        return;
+      }
+      setRoute("agents");
+      requestDialogJump({ taskId: dialogId });
+    })();
   }, []);
 
   // Глобальные хоткеи (§13): поиск/палитра, центр активности, переключение
@@ -396,6 +417,16 @@ export function AppShell() {
         }}
         onNewDialog={requestNewDialog}
         onOpenActivity={() => setRoute("activity")}
+        onOpenArtifact={(artifactId) => requestArtifactJump({ artifactId })}
+        onOpenRepos={() => setRoute("repos")}
+        onOpenDialog={openDialog}
+        onOpenTask={(taskId) => requestTaskJump({ taskId })}
+        onOpenRepository={(repositoryId) => {
+          setRoute("repos");
+          requestRepositoryJump({ repositoryId });
+        }}
+        activeSessionId={activeSessionId}
+        onSessionChanged={onTaskCreated}
       />
     </div>
   );
