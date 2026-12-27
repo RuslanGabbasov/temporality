@@ -389,6 +389,13 @@ export function AppShell() {
         }}
         projects={projects}
         onTaskCreated={onTaskCreated}
+        onOpenSession={(sessionId) => {
+          setRoute("sessions");
+          setActiveSessionId(sessionId);
+          setJumpDialogId(undefined);
+        }}
+        onNewDialog={requestNewDialog}
+        onOpenActivity={() => setRoute("activity")}
       />
     </div>
   );

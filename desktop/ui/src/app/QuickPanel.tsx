@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
-import type { Goal, Project, Task } from "../api/types";
+import type { Goal, Project, Task, WorkSession } from "../api/types";
 import { getDesktopClient } from "../api/client";
 import { useActiveProject } from "./activeProject";
 import type { BadgeTone } from "../design";
@@ -16,6 +16,8 @@ import { formatDue, formatMinutes } from "../design/format";
 import { FolderSuggest, folderTokenAtEnd } from "../shared";
 import { useLocale } from "../i18n";
 import { buildCreateTaskCmd, parseQuickTask } from "../features/myday/quickInput";
+import { listWorkSessions } from "../features/sessions/api";
+import { useWaitingState } from "../features/hitl/store";
 import type { RouteId } from "./routes";
 import { ROUTES } from "./routes";
 
@@ -32,6 +34,12 @@ export interface QuickPanelProps {
   counters: QuickPanelCounters;
   projects: Project[];
   onTaskCreated: (task: Task) => void;
+  /** Открыть рабочую сессию (§13 «открыть сессию»). */
+  onOpenSession?: (sessionId: string) => void;
+  /** Начать новый диалог (§13). */
+  onNewDialog?: () => void;
+  /** Открыть запрос из очереди (§13 «открыть запрос из очереди»). */
+  onOpenActivity?: () => void;
 }
 
 interface Command {
@@ -55,11 +63,18 @@ export function QuickPanel({
   counters,
   projects,
   onTaskCreated,
+  onOpenSession,
+  onNewDialog,
+  onOpenActivity,
 }: QuickPanelProps) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Сессии и очередь для команд палитры (§13): загружаются при открытии, а не
+  // висят в памяти всё время работы приложения.
+  const [sessions, setSessions] = useState<WorkSession[]>([]);
+  const waiting = useWaitingState();
   const lastCreate = useRef<{ title: string; at: number } | null>(null);
   const { locale, t } = useLocale();
   const { projectId: activeProjectId } = useActiveProject();
@@ -76,6 +91,10 @@ export function QuickPanel({
     setQuery("");
     setActiveIndex(0);
     setStatus(null);
+    // Список сессий для команд «открыть сессию» (§13): читаем при открытии.
+    void listWorkSessions({ archived: false })
+      .then((loaded) => setSessions(loaded))
+      .catch(() => setSessions([]));
   }, [open]);
 
   const createTask = async () => {
@@ -198,9 +217,57 @@ export function QuickPanel({
         },
       });
     }
+    // Команды §13: новый диалог, открытие запроса из очереди и открытие сессии
+    // по названию — палитра должна уметь довести до работы, а не только до
+    // раздела.
+    if (onNewDialog !== undefined) {
+      list.push({
+        id: "new-dialog",
+        title: t("quick.newDialog"),
+        run: () => {
+          onNewDialog();
+          onClose();
+        },
+      });
+    }
+    if (onOpenActivity !== undefined) {
+      list.push({
+        id: "open-activity",
+        title: t("quick.openActivity"),
+        hint: counters.pendingDecisions > 0 ? String(counters.pendingDecisions) : undefined,
+        run: () => {
+          onOpenActivity();
+          onClose();
+        },
+      });
+    }
+    if (onOpenSession !== undefined) {
+      for (const session of sessions) {
+        list.push({
+          id: `session-${session.id}`,
+          title: t("quick.openSession", { name: session.title }),
+          run: () => {
+            onOpenSession(session.id);
+            onClose();
+          },
+        });
+      }
+    }
+    if (onOpenActivity !== undefined) {
+      for (const item of waiting.items.filter((entry) => !entry.resolved).slice(0, 5)) {
+        list.push({
+          id: `request-${item.id}`,
+          title: t("quick.openRequest", { title: item.title }),
+          run: () => {
+            onOpenActivity();
+            onClose();
+          },
+        });
+      }
+    }
     const q = query.trim().toLowerCase();
     return list.filter((c) => c.id === "create-task" || q.length === 0 || c.title.toLowerCase().includes(q));
-  }, [parsed, project, query, onNavigate, onClose, locale]);
+  }, [parsed, project, query, onNavigate, onClose, locale, sessions, waiting.items, counters.pendingDecisions, onNewDialog, onOpenActivity, onOpenSession]);
 
   if (!open) return null;
 
