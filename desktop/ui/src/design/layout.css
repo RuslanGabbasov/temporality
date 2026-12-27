@@ -14,6 +14,9 @@
   padding: var(--space-4) var(--space-3);
   background: var(--color-surface);
   border-right: 1px solid var(--color-border);
+  /* Узкое окно (§12.4): рейка прокручивается сама, а не выдавливает содержимое. */
+  overflow-y: auto;
+  overflow-x: clip;
 }
 
 .sidebar-brand {
@@ -234,6 +237,53 @@
   margin: var(--space-3) var(--space-3);
 }
 
+/* Дополнительное меню вторичных поверхностей (§6.1, §6.2): постоянная
+   навигация сведена к сессиям, центру активности и поиску, а каталоги и
+   диагностика открываются по требованию. */
+.sidebar-more {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-more__menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 var(--space-2);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+
+.sidebar-more__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-more__item:hover {
+  background: var(--color-surface);
+}
+
+.sidebar-more__item--active {
+  color: var(--color-accent);
+  font-weight: var(--weight-semibold);
+}
+
 .nav-item {
   display: flex;
   align-items: center;
@@ -273,6 +323,11 @@
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  /* §12.4: «Не допускать горизонтальной прокрутки основного рабочего
+     пространства». Горизонталь обрезается, а не прокручивается: содержимое,
+     которое не влезло, должно переноситься или скрываться (см. брейкпоинты
+     ниже), а не уезжать вбок. */
+  overflow-x: clip;
   padding: var(--space-5) var(--space-6);
   /* flex-контейнер по вертикали: экраны с height: 100% (агенты, календарь)
      раньше не растягивались — их процентная высота считалась от не-flex блока. */
@@ -289,6 +344,7 @@
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
+  max-width: 100%;
   min-height: 0;
   flex: 1;
 }
@@ -614,4 +670,90 @@
   display: flex;
   gap: var(--space-3);
   margin-top: var(--space-4);
+}
+
+/* --- Размеры окна (§12.4) и плотность (§12.5) -----------------------------
+ *
+ * ТЗ: «Проверить: узкое окно; стандартный рабочий размер; широкий монитор;
+ * изменение размеров окна во время работы. При уменьшении ширины скрывать
+ * второстепенные области, а не сжимать все панели до нечитаемого состояния.
+ * Не допускать горизонтальной прокрутки основного рабочего пространства».
+ *
+ * Правила живут в CSS, поэтому срабатывают и при перетаскивании границы окна
+ * во время работы — без пересчёта в React и без потери состояния (§8.1).
+ * Приём один и тот же: при нехватке ширины убираем ВТОРОСТЕПЕННОЕ, а не жмём
+ * всё подряд. Ничего не теряется безвозвратно: вторичные разделы остаются в
+ * командной палитре (⌘K) и поиске — §6.2 прямо определяет их такими.
+ */
+
+/* Узкое окно: рабочее место важнее справочника разделов. */
+@media (max-width: 1180px) {
+  .app-content {
+    padding: var(--space-4) var(--space-4);
+  }
+
+  .sidebar {
+    width: 176px;
+  }
+
+  /* Вторичные разделы уходят из постоянной навигации (§6.2, §12.4): они
+     доступны палитрой и поиском, а место в узком окне нужно работе. */
+  .sidebar .sidebar-separator,
+  .sidebar .sidebar-group--secondary {
+    display: none;
+  }
+
+  /* Подсказки горячих клавиш — вспомогательная информация (§12.2). */
+  .nav-shortcut,
+  .nav-kbd {
+    display: none;
+  }
+
+  .session-workspace__status,
+  .screen-header {
+    flex-wrap: wrap;
+  }
+}
+
+/* Очень узкое окно: остаётся сама работа и способ её сменить. */
+@media (max-width: 860px) {
+  .sidebar {
+    width: 148px;
+    padding: var(--space-3) var(--space-2);
+  }
+
+  .sidebar-brand {
+    font-size: var(--text-sm);
+  }
+
+  .app-content {
+    padding: var(--space-3);
+  }
+
+  /* Проект — контекст, а не работа: в узком окне уступает место сессии. */
+  .project-switcher {
+    display: none;
+  }
+
+  /* Подпись состояния подключения — второстепенна, точка остаётся. */
+  .connection-label,
+  .connection-note {
+    display: none;
+  }
+
+  /* Счётчики палитры — справка; список команд важнее (§12.5). */
+  .quick-panel-counters {
+    display: none;
+  }
+}
+
+/* Широкий монитор (§12.4, §12.5): содержимое не растягивается на всю ширину
+   строки — длинные строки читать тяжело, а пустота справа работает как
+   визуальное разделение смысловых групп, а не как место для новых карточек. */
+@media (min-width: 1700px) {
+  .app-content > .screen {
+    max-width: 1360px;
+    width: 100%;
+    margin-inline: auto;
+  }
 }

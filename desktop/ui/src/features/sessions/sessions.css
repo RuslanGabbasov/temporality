@@ -399,6 +399,69 @@
   border-radius: var(--radius-sm, 6px);
 }
 
+/* Восстановление сессии (§11.2): компактный список изменений над диалогом.
+   Появляется только когда есть что рассказать. */
+.session-workspace__restore {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.session-workspace__restore h2 {
+  margin: 0;
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+}
+
+.session-workspace__checkout-failed {
+  color: var(--color-warning);
+  font-size: var(--text-sm);
+}
+
+/* Размеры окна (§12.4): при нехватке ширины убирается второстепенное, а не
+   сжимается всё подряд. Работа — диалог — остаётся читаемой на любой ширине. */
+@media (max-width: 1180px) {
+  /* Подробности сессии идут в одну колонку: читать их важнее, чем
+     уместить рядом (§12.5 — не заполнять место блоками). */
+  .session-workspace__workstate-body,
+  .session-workspace__related-body {
+    grid-template-columns: 1fr;
+  }
+
+  /* Заголовок не спорит за место с действиями. */
+  .session-workspace__head {
+    align-items: flex-start;
+  }
+
+  /* Меню диалогов не шире экрана: оно не должно создавать горизонтальную
+     прокрутку (§12.4). */
+  .dialog-switcher__menu {
+    min-width: 0;
+    max-width: calc(100vw - 2 * var(--space-4));
+  }
+}
+
+@media (max-width: 860px) {
+  /* В очень узком окне сводка и шапка переносятся, а не сжимаются. */
+  .session-digest {
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .session-workspace__title h1 {
+    font-size: var(--text-lg);
+  }
+
+  /* Технические подробности (пути, diff) переносятся, а не уезжают вбок. */
+  .session-workspace__item-path,
+  .session-workspace__diff-text {
+    word-break: break-all;
+  }
+}
+
 .session-workspace__subject,
 .session-workspace__change {
   margin: 0;

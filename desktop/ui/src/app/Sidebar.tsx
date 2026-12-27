@@ -1,5 +1,7 @@
 /** Боковая навигация: основные разделы и дополнительные поверхности (§19). */
 
+import { useEffect, useRef, useState } from "react";
+
 import type { Project, WorkSession } from "../api/types";
 import type { ConnectionView } from "./connection";
 import type { RouteId } from "./routes";
@@ -28,6 +30,13 @@ export interface SidebarProps {
   projects?: Project[];
   /** Открыть сессию из переключателя (§2.1 — сессия как контекст работы). */
   onOpenSession?: (session: WorkSession) => void;
+  /**
+   * Открыт ли список сессий (§6.3): «Не использовать отдельный переключатель
+   * сессий поверх уже существующего списка сессий, если это создаёт
+   * дублирование». На главной странице список и так перед глазами, поэтому
+   * переключатель там не показывается.
+   */
+  sessionsListVisible?: boolean;
   /** Счётчик ожидающих решений (§13.3). */
   pendingDecisions?: number;
   activeAgents?: number;
@@ -46,6 +55,7 @@ export function Sidebar({
   onNavigate,
   projects = [],
   onOpenSession,
+  sessionsListVisible = false,
   pendingDecisions = 0,
   activeAgents,
   newInboxItems = 0,
@@ -55,8 +65,31 @@ export function Sidebar({
   syncing,
 }: SidebarProps) {
   const { t } = useLocale();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement | null>(null);
   const main = ROUTES.filter((r) => r.kind === "main");
-  const secondary = ROUTES.filter((r) => r.kind === "secondary");
+  // Вторичные поверхности (§6.2) больше не занимают постоянную навигацию:
+  // ТЗ §6.1 прямо запрещает «размещать в основном Sidebar все существующие
+  // функциональные разделы». Они открываются дополнительным меню (оно
+  // перечислено в §6.2), командной палитрой и поиском — ничего не удалено.
+  // Настройки §6.1 разрешает держать в нижней области — они там и живут.
+  const secondary = ROUTES.filter((r) => r.kind === "secondary" && r.id !== "settings");
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (moreRef.current !== null && !moreRef.current.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen]);
 
   const badge = (id: RouteId): string | null => {
     if (id === "activity" && pendingDecisions > 0) return String(pendingDecisions);
@@ -64,6 +97,11 @@ export function Sidebar({
     if (id === "agents" && activeAgents !== undefined && activeAgents > 0) return String(activeAgents);
     return null;
   };
+
+  // Счётчик на кнопке дополнительного меню (§2.4, §12.3): то, что раньше
+  // висело бейджами на постоянно видимых пунктах, теперь собрано в одном
+  // месте — спрятав разделы, мы не потеряли сигналы о новой работе.
+  const moreBadge = newInboxItems > 0 ? String(newInboxItems) : null;
 
   const renderItem = (id: RouteId, title: string, shortcut?: string) => {
     const b = badge(id);
@@ -87,14 +125,57 @@ export function Sidebar({
       <div className="sidebar-brand">Temporality</div>
       {/* Сессия — ключевой элемент рабочего места: она над проектом, потому что
           человек мыслит работой, а не структурой. Переключение сессий —
-          главный способ сменить контекст (§2.1). */}
-      <SessionSwitcher onOpenSession={onOpenSession} />
+          главный способ сменить контекст (§2.1). На главной странице список
+          сессий и так перед глазами, поэтому там переключатель не показывается
+          (§6.3: не дублировать список сессий отдельным переключателем). */}
+      {!sessionsListVisible && <SessionSwitcher onOpenSession={onOpenSession} />}
       <ProjectSwitcher projects={projects} />
       <div className="sidebar-group">{main.map((r) => renderItem(r.id, t(r.titleKey), r.shortcut))}</div>
-      <div className="sidebar-separator" />
-      <div className="sidebar-group">{secondary.map((r) => renderItem(r.id, t(r.titleKey)))}</div>
+
+      {/* Дополнительное меню (§6.2): каталоги, контроль исполнения, среды,
+          календарь и прочее открываются отсюда, из командной палитры (⌘K) и из
+          контекста работы. Постоянная навигация сведена к сессиям, центру
+          активности и поиску (§6.1). */}
+      <div className="sidebar-more" ref={moreRef}>
+        <button
+          type="button"
+          className={cx("nav-item", moreOpen && "nav-item--active")}
+          aria-expanded={moreOpen}
+          aria-haspopup="menu"
+          onClick={() => setMoreOpen((open) => !open)}
+        >
+          <span className="nav-item-title">{t("nav.more")}</span>
+          {moreBadge !== null && <span className="nav-badge">{moreBadge}</span>}
+          <span className="nav-shortcut" aria-hidden="true">
+            {moreOpen ? "▴" : "▾"}
+          </span>
+        </button>
+        {moreOpen && (
+          <div className="sidebar-more__menu" role="menu" aria-label={t("nav.more")}>
+            {secondary.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                role="menuitem"
+                className={cx("sidebar-more__item", active === r.id && "sidebar-more__item--active")}
+                aria-current={active === r.id ? "page" : undefined}
+                onClick={() => {
+                  setMoreOpen(false);
+                  onNavigate(r.id);
+                }}
+              >
+                <span className="nav-item-title">{t(r.titleKey)}</span>
+                {badge(r.id) !== null && <span className="nav-badge">{badge(r.id)}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="sidebar-footer">
+        {/* Настройки — нижняя область (§6.1 прямо это разрешает): они нужны
+           редко, но должны быть предсказуемо на одном месте. */}
+        {renderItem("settings", t("nav.settings"))}
         {onOpenQuickPanel !== undefined && (
           <Button block size="sm" variant="secondary" onClick={onOpenQuickPanel}>
             {t("quick.panelName")}

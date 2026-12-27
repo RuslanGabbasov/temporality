@@ -176,6 +176,16 @@ export interface DialogWorkspaceProps {
   prefillDraft?: string;
   /** Черновик подставлен — экран сбрасывает запрос, чтобы он не повторился. */
   onPrefillConsumed?: () => void;
+  /**
+   * Не показывать собственный список диалогов (§7.2, §17 ТЗ next-ux-refactoring).
+   *
+   * В рабочей сессии диалоги уже показаны компактным переключателем, и
+   * второй список рядом с ним — прямое дублирование навигации, которое ТЗ
+   * запрещает. Экран агентов, где список — единственная навигация, оставляет
+   * его включённым. Возможности не теряются: выбор, создание и закрытие
+   * диалога доступны из переключателя сессии.
+   */
+  hideThreadList?: boolean;
 }
 
 type ThreadKind = "dialog" | "task";
@@ -206,6 +216,7 @@ export function DialogWorkspace({
   scrollToQuestionId,
   prefillDraft,
   onPrefillConsumed,
+  hideThreadList = false,
 }: DialogWorkspaceProps) {
   const { t, locale } = useLocale();
   const { projectId: activeProjectId } = useActiveProject();
@@ -1122,8 +1133,10 @@ export function DialogWorkspace({
       className={cx(
         "dialog-workspace",
         contextOpen && thread !== undefined && "dialog-workspace--with-context",
+        hideThreadList && "dialog-workspace--no-list",
       )}
     >
+      {!hideThreadList && (
       <aside className="thread-list">
         <div className="thread-list__header">
           <div className="thread-list__title">{t("agents.dialogsAndTasks")}</div>
@@ -1215,6 +1228,7 @@ export function DialogWorkspace({
           </button>
         )}
       </aside>
+      )}
 
       <section className="dialog-pane">
         {loadError && <div className="error-banner">{t("agents.dialogLoadError", { error: loadError })}</div>}

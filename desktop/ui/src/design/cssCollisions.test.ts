@@ -225,3 +225,64 @@ describe("контролы сайдбара не слипаются", () => {
     expect(sessionBottom + projectTop, "контролы обязаны разделяться, а не слипаться").toBeGreaterThan(0);
   });
 });
+
+/**
+ * Адаптация к размерам окна (§12.4 ТЗ next-ux-refactoring): «При уменьшении
+ * ширины скрывать второстепенные области, а не сжимать все панели до
+ * нечитаемого состояния. Не допускать горизонтальной прокрутки основного
+ * рабочего пространства».
+ *
+ * Правила живут в CSS, поэтому проверка здесь — на исходнике: она ловит
+ * потерю брейкпоинтов и снятие запрета горизонтальной прокрутки. Живую
+ * проверку в окне это не заменяет (см. §18 ТЗ), но регрессию фиксирует.
+ */
+describe("размеры окна (§12.4)", () => {
+  const layout = cssFiles.get("design/layout.css") ?? "";
+
+  it("основное рабочее пространство не прокручивается горизонтально", () => {
+    const content = layout.match(/^\.app-content\s*\{([^}]*)\}/m)?.[1] ?? "";
+    expect(content, ".app-content должен быть объявлен").not.toBe("");
+    expect(content, "горизонтальная прокрутка рабочего пространства запрещена").toMatch(
+      /overflow-x\s*:\s*(clip|hidden)/,
+    );
+    const screen = layout.match(/^\.screen\s*\{([^}]*)\}/m)?.[1] ?? "";
+    expect(screen, ".screen должен быть объявлен").not.toBe("");
+    expect(screen, "экран не шире своей колонки").toMatch(/max-width\s*:\s*100%/);
+  });
+
+  it("узкое окно скрывает второстепенные области, а не сжимает всё", () => {
+    expect(layout, "брейкпоинт узкого окна").toContain("@media (max-width: 1180px)");
+    const narrow = layout.slice(layout.indexOf("@media (max-width: 1180px)"));
+    expect(narrow, "вторичные разделы уходят из навигации в узком окне").toMatch(
+      /\.sidebar-group--secondary[\s\S]{0,80}display\s*:\s*none/,
+    );
+  });
+
+  it("очень узкое окно оставляет работу и способ её сменить", () => {
+    expect(layout, "брейкпоинт очень узкого окна").toContain("@media (max-width: 860px)");
+    const veryNarrow = layout.slice(layout.indexOf("@media (max-width: 860px)"));
+    expect(veryNarrow, "переключатель проекта уступает место сессии").toMatch(
+      /\.project-switcher[\s\S]{0,80}display\s*:\s*none/,
+    );
+    // Сессия — главный способ сменить работу, она не прячется никогда.
+    expect(veryNarrow, "переключатель сессии не скрывается").not.toMatch(
+      /\.session-switcher[\s\S]{0,80}display\s*:\s*none/,
+    );
+  });
+
+  it("широкий монитор не растягивает строки на всю ширину (§12.5)", () => {
+    expect(layout, "брейкпоинт широкого монитора").toContain("@media (min-width: 1700px)");
+    const wide = layout.slice(layout.indexOf("@media (min-width: 1700px)"));
+    expect(wide, "ширина рабочего содержимого ограничена").toMatch(/max-width\s*:\s*\d+px/);
+  });
+
+  it("рабочее пространство сессии перестраивается, а не сжимается", () => {
+    const sessions = cssFiles.get("features/sessions/sessions.css") ?? "";
+    expect(sessions, "брейкпоинт сессии").toContain("@media (max-width: 1180px)");
+    const narrow = sessions.slice(sessions.indexOf("@media (max-width: 1180px)"));
+    expect(narrow, "подробности сессии идут в одну колонку").toMatch(
+      /grid-template-columns\s*:\s*1fr/,
+    );
+    expect(narrow, "меню диалогов не шире экрана").toMatch(/max-width\s*:\s*calc\(100vw/);
+  });
+});

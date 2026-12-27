@@ -16,7 +16,7 @@ import {
 import { requestArtifactJump } from "../artifacts/navigation";
 import { requestTaskJump } from "../workspaces/navigation";
 import type { WaitingItem } from "./aggregate";
-import type { DecisionDraft } from "./logic";
+import { canDecide, type DecisionDraft } from "./logic";
 import { useLocale } from "../../i18n";
 
 export function QuickActions({
@@ -27,6 +27,28 @@ export function QuickActions({
   onDecide: (kind: HITLDecisionKind, draft: DecisionDraft) => void;
 }) {
   const { t } = useLocale();
+  // §9.2 «Быстрое рассмотрение»: «Если контекста достаточно, пользователь может
+  // ответить прямо из очереди. Не нужно открывать сессию ради простого
+  // подтверждения или уточнения». Раньше для запроса к человеку компонент
+  // возвращал null, и чтобы ответить, приходилось раскрывать подробности.
+  if (item.kind === "hitl" && item.request !== undefined) {
+    const state = item.hitl_state ?? "pending";
+    const decidable = canDecide(state) && !item.resolved && !item.submitting;
+    if (!decidable) return null;
+    return (
+      <span className="chip-row quick-actions">
+        <Button size="sm" variant="primary" onClick={() => onDecide("approve", {})}>
+          {t("hitl.approve")}
+        </Button>
+        <Button size="sm" variant="danger" onClick={() => onDecide("reject", {})}>
+          {t("hitl.reject")}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => onDecide("ask_agent", {})}>
+          {t("hitl.askAgent")}
+        </Button>
+      </span>
+    );
+  }
   if (item.kind === "artifact_review") {
     const artifactId = item.link?.artifact_id;
     return (

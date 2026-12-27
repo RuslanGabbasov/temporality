@@ -244,7 +244,9 @@ function ActivityRow({ item, expanded, onToggle, onOpenOrigin, onOpenArtifact }:
         {item.deadline !== undefined && (
           <span className="muted">{t("activity.deadline", { time: formatDue(item.deadline) })}</span>
         )}
-        {item.critical && <Badge tone="warning">{t("activity.critical")}</Badge>}
+        {item.critical && eventClass !== "dangerous_action" && (
+          <Badge tone="warning">{t("activity.critical")}</Badge>
+        )}
         {/* §9.5 «совместная обработка»: запрос команды разбирают несколько
             участников, и человек должен видеть, что вопрос уже закрыл
             коллега, а не гадать, почему его собственный ответ не принят. */}

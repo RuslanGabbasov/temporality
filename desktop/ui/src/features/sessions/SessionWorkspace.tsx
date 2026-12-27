@@ -1123,6 +1123,10 @@ export function SessionWorkspace({
                 setAgentTasks((prev) => prev.filter((task) => task.id !== id));
                 setSelectedDialogId((prev) => (prev === id ? undefined : prev));
               }}
+              // §7.2 и §17: диалоги сессии уже показаны компактным
+              // переключателем выше — второй список рядом с ними дублировал бы
+              // навигацию и отнимал место у самого разговора.
+              hideThreadList
             />
           </div>
         )}

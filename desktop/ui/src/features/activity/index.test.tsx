@@ -287,5 +287,28 @@ describe("ActivityCenter (§3.2)", () => {
       expect(text()).toContain("Отправляем ответ");
       expect(buttons("Одобрить").length).toBe(0);
     });
+
+    // §9.2 «Быстрое рассмотрение»: «Если контекста достаточно, пользователь
+    // может ответить прямо из очереди. Не нужно открывать сессию ради
+    // простого подтверждения или уточнения». Найдено живой проверкой: кнопки
+    // быстрого ответа в строке отсутствовали, и приходилось раскрывать
+    // подробности.
+    it("быстрый ответ доступен прямо в строке очереди (§9.2)", async () => {
+      await render();
+      await seed([decisionItem]);
+      const actions = container.querySelector(".activity-card__actions") as HTMLElement;
+      const labels = [...actions.querySelectorAll("button")].map((el) => el.textContent ?? "");
+      expect(labels, "ответ можно дать, не раскрывая подробности").toContain("Согласовать");
+      expect(labels).toContain("Отклонить");
+      expect(labels).toContain("Спросить агента");
+      // Подробности при этом свёрнуты — контекст достаточен.
+      expect(container.querySelector(".hitl-card")).toBeNull();
+    });
+
+    it("по уже разобранному запросу быстрых кнопок нет (§9.5)", async () => {
+      await render();
+      await seed([{ ...decisionItem, resolved: true, resolved_by: "carol" }]);
+      expect(buttons("Согласовать").length).toBe(0);
+    });
   });
 });

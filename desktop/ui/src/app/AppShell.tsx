@@ -386,6 +386,7 @@ export function AppShell() {
         active={route}
         onNavigate={setRoute}
         projects={projects}
+        sessionsListVisible={route === "sessions" && activeSessionId === undefined}
         onOpenSession={(session) => {
           setRoute("sessions");
           setActiveSessionId(session.id);
