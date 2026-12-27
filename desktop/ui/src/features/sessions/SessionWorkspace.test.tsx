@@ -275,13 +275,31 @@ describe("SessionWorkspace (§3.3)", () => {
     expect(buttons("Добавить среду").length).toBe(1);
   });
 
-  it("в одной сессии видно несколько диалогов, основной открыт", async () => {
+  it("несколько диалогов свёрнуты в компактный переключатель (§7.2)", async () => {
     await render();
-    // Диалоги сессии — только связанные с ней, оба видны.
-    expect(text()).toContain("Диалоги в этой сессии");
+    // Активный диалог виден, остальные — за одним переключателем, а не рядом
+    // чипов над рабочим пространством, который ТЗ прямо запрещает.
+    const current = container.querySelector(".dialog-switcher__current") as HTMLElement;
+    expect(current, "переключатель диалогов должен быть").not.toBeNull();
     expect(text()).toContain("Диалог");
-    const chips = [...container.querySelectorAll(".session-workspace__dialog-chip")];
-    expect(chips.length).toBe(2);
+    expect(container.querySelectorAll(".session-workspace__dialog-chip").length).toBe(0);
+
+    await act(async () => {
+      current.click();
+    });
+    await settle();
+    // В списке видны все диалоги сессии.
+    expect(container.querySelectorAll(".dialog-switcher__item").length).toBe(2);
+  });
+
+  it("диалог можно переименовать и закрыть (§7.2)", async () => {
+    await render();
+    const current = container.querySelector(".dialog-switcher__current") as HTMLElement;
+    await act(async () => {
+      current.click();
+    });
+    await settle();
+    expect(container.querySelectorAll(".dialog-switcher__action").length).toBeGreaterThan(0);
   });
 
   it("связанная работа и результаты открываются по запросу", async () => {
@@ -300,9 +318,14 @@ describe("SessionWorkspace (§3.3)", () => {
 
   it("выбранный диалог запоминается за человеком", async () => {
     await render();
-    const chips = [...container.querySelectorAll(".session-workspace__dialog-chip button")];
+    const current = container.querySelector(".dialog-switcher__current") as HTMLElement;
     await act(async () => {
-      (chips[1] as HTMLElement).click();
+      current.click();
+    });
+    await settle();
+    const items = [...container.querySelectorAll(".dialog-switcher__item")] as HTMLElement[];
+    await act(async () => {
+      items[1]!.click();
     });
     await settle();
     expect(loadPersonalState("wsess-sync").dialogId).toBeDefined();

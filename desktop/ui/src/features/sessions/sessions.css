@@ -342,6 +342,125 @@
   min-height: 0;
 }
 
+/* Компактный переключатель диалогов (§7.2): активный диалог и их число, по
+   клику — список с переходом, переименованием и закрытием. Пришёл на смену
+   длинному ряду чипов над рабочим пространством, который ТЗ запрещает. */
+.dialog-switcher {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dialog-switcher__current {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 22rem;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.dialog-switcher__current:hover {
+  background: var(--color-surface-2);
+}
+
+.dialog-switcher__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog-switcher__count {
+  font-size: var(--text-xs);
+}
+
+.dialog-switcher__chevron {
+  color: var(--color-text-muted);
+}
+
+.dialog-switcher__menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 30;
+  margin: 4px 0 0;
+  min-width: 18rem;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.dialog-switcher__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.dialog-switcher__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.dialog-switcher__item {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog-switcher__item:hover {
+  background: var(--color-surface-2);
+}
+
+.dialog-switcher__item--active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: var(--weight-semibold);
+}
+
+.dialog-switcher__action {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.dialog-switcher__action:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
 .session-workspace__dialogs-bar {
   display: flex;
   align-items: center;

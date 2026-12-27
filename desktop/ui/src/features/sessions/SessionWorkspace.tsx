@@ -35,6 +35,7 @@ import type { MessageKey } from "../../i18n";
 import { useLocale } from "../../i18n";
 import { loadAgentTasks, loadAgentRuns, loadAgents, loadArtifacts, loadArtifact } from "../agents/api";
 import { DialogWorkspace } from "../agents/DialogWorkspace";
+import { DialogSwitcher } from "./DialogSwitcher";
 import { listTargets } from "../execution/targetsApi";
 import { listProjectRepositories } from "../repos/api";
 import { SessionEnvironments } from "./SessionEnvironments";
@@ -647,6 +648,12 @@ export function SessionWorkspace({
     [sessionId, reload, selectedDialogId],
   );
 
+  // Переименование диалога (§7.2): название меняется на месте, без отдельной
+  // формы. Локально — сразу, чтобы список не мигал старым именем.
+  const onRenameDialog = useCallback((dialogId: string, title: string) => {
+    setAgentTasks((prev) => prev.map((task) => (task.id === dialogId ? { ...task, title } : task)));
+  }, []);
+
   // Новый диалог в сессии: черновик живёт до первого сообщения, связь с
   // сессией появляется сразу — диалог принадлежит контексту работы (§2.1).
   const onNewDialog = useCallback(() => {
@@ -846,9 +853,10 @@ export function SessionWorkspace({
       )}
       {error && <div className="error-banner">{error}</div>}
 
-      {/* Диалоги сессии — сразу под заголовком: открытие сессии это вход в
-          работу, а не в свалку контекста. Один или несколько диалогов,
-          основной открыт (§3.3, §12 этап 1). */}
+      {/* §7.2: диалоги — компактный переключатель, а не длинный ряд чипов над
+          рабочим пространством. Внутри: быстрый переход, создание нового,
+          переименование и закрытие. Выбранный диалог сохраняется персонально
+          (§7.4). */}
       <section className="session-workspace__dialogs">
         <div className="session-workspace__dialogs-bar">
           <span className="muted">{t("sessions.workspace.dialogs")}</span>
@@ -883,26 +891,14 @@ export function SessionWorkspace({
           />
         ) : (
           <div className="session-workspace__dialog-pane">
-            {sessionDialogs.map((dialog) => (
-              <span key={dialog.id} className="session-workspace__dialog-chip">
-                <button
-                  type="button"
-                  className={cx("chip", "chip--link", dialog.id === activeDialogId && "chip--active")}
-                  onClick={() => onSelectDialog(dialog.id)}
-                >
-                  {dialog.title}
-                </button>
-                <button
-                  type="button"
-                  className="session-workspace__dialog-remove"
-                  title={t("sessions.workspace.unlinkDialog")}
-                  aria-label={t("sessions.workspace.unlinkDialog")}
-                  onClick={() => void onRemoveDialog(dialog.id)}
-                >
-                  ✕
-                </button>
-              </span>
-            ))}
+            <DialogSwitcher
+              dialogs={sessionDialogs}
+              activeDialogId={activeDialogId}
+              onSelect={onSelectDialog}
+              onCreate={onNewDialog}
+              onRename={onRenameDialog}
+              onClose={onRemoveDialog}
+            />
             <DialogWorkspace
               tasks={sessionDialogs}
               artifacts={artifacts}
