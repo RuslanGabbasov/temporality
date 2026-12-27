@@ -289,7 +289,7 @@ func RegisterWorkSessionRoutes(mux *http.ServeMux, gate *controlplane.Gate, stor
 		if req.SagaID != "" {
 			session.SagaID = strings.TrimSpace(req.SagaID)
 		}
-		if req.Description != "" || req.Title != "" {
+		if req.Description != "" {
 			session.Description = strings.TrimSpace(req.Description)
 		}
 		if req.LastChangeSummary != "" {

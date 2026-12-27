@@ -1205,6 +1205,8 @@ export const en = {
   "sessions.workspace.newDialog": "Start dialog",
   "sessions.workspace.newDialogTitle": "New dialog",
   "sessions.workspace.related": "Related work and results",
+  "sessions.workspace.renameHint": "Click to rename the session",
+  "sessions.workspace.renameLabel": "Session name",
   "sessions.workspace.repository": "repository",
   "sessions.workspace.results": "Results",
   "sessions.workspace.resultsEmpty": "No results yet.",

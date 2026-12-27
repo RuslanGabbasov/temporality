@@ -1205,6 +1205,8 @@ export const ru = {
   "sessions.workspace.newDialog": "Начать диалог",
   "sessions.workspace.newDialogTitle": "Новый диалог",
   "sessions.workspace.related": "Связанная работа и результаты",
+  "sessions.workspace.renameHint": "Нажмите, чтобы переименовать сессию",
+  "sessions.workspace.renameLabel": "Название сессии",
   "sessions.workspace.repository": "репозиторий",
   "sessions.workspace.results": "Результаты",
   "sessions.workspace.resultsEmpty": "Результатов пока нет.",

@@ -13,7 +13,7 @@
  * этой сессии, — отдельной реализации переписки здесь нет.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   Agent,
@@ -49,6 +49,7 @@ import {
   removeWorkSessionLink,
   sessionGitActivity,
   summarizeWorkSession,
+  updateWorkSession,
 } from "./api";
 import {
   dialogIdsOf,
@@ -173,11 +174,20 @@ export function SessionWorkspace({
   const [agents, setAgents] = useState<Agent[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [draftIds, setDraftIds] = useState<string[]>([]);
+  // Черновики читаются в reload() — он не должен зависеть от draftIds в
+  // замыкании, поэтому держим актуальный список в ref.
+  const draftIdsRef = useRef<string[]>([]);
+  draftIdsRef.current = draftIds;
   const [selectedDialogId, setSelectedDialogId] = useState<string | undefined>();
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
+  // Переименование сессии на месте: опечатка в названии не повод заводить
+  // новую сессию — название правится кликом по нему.
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
   // Восстановление сессии (§4): что изменилось с последнего посещения и как
   // там рабочие копии. Обновляется постепенно (§4.4) — сводка показывается
   // сразу из уже известных данных, а проверка копий догоняет её.
@@ -293,7 +303,15 @@ export function SessionWorkspace({
           }),
       ]);
       setCurrent(loadedSession);
-      setAgentTasks(loadedTasks);
+      // Локальные черновики диалогов переживают перезагрузку. Раньше серверный
+      // список затирал их целиком — и диалог, только что созданный кнопкой
+      // «Начать диалог», исчезал сразу после попытки связать его с сессией.
+      setAgentTasks((prev) => {
+        const drafts = new Set(draftIdsRef.current);
+        const serverIds = new Set(loadedTasks.map((task) => task.id));
+        const localDrafts = prev.filter((task) => drafts.has(task.id) && !serverIds.has(task.id));
+        return [...localDrafts, ...loadedTasks];
+      });
       setAgents(loadedAgents);
       setArtifacts(loadedArtifacts);
       setTasks(loadedWorkItems);
@@ -527,17 +545,25 @@ export function SessionWorkspace({
 
   // Диалоги сессии — те, что связаны с ней (§2.1): одна сессия ведёт несколько
   // линий общения с агентами, и все они видны здесь.
+  // Диалоги сессии: серверные связи ПЛЮС локальные черновики, созданные
+  // только что. Раньше фильтр шёл строго по связям с сервера, а новый диалог
+  // — локальный черновик, которого на сервере ещё нет: он добавлялся в
+  // agentTasks, но отфильтровывался обратно, и кнопка «Начать диалог»
+  // выглядела нерабочей — список оставался пустым.
   const sessionDialogIds = useMemo(() => (current === undefined ? [] : dialogIdsOf(current)), [current]);
-  const sessionDialogs = useMemo(
-    () => agentTasks.filter((task) => sessionDialogIds.includes(task.id)),
-    [agentTasks, sessionDialogIds],
-  );
+  const sessionDialogs = useMemo(() => {
+    const drafts = new Set(draftIds);
+    return agentTasks.filter((task) => sessionDialogIds.includes(task.id) || drafts.has(task.id));
+  }, [agentTasks, sessionDialogIds, draftIds]);
 
-  // Основной диалог: сохранённый за человеком, иначе первый в сессии.
+  // Основной диалог: выбранный человеком (в том числе свежий черновик),
+  // иначе первый в сессии.
   const activeDialogId = useMemo(() => {
-    if (selectedDialogId !== undefined && sessionDialogIds.includes(selectedDialogId)) return selectedDialogId;
-    return sessionDialogIds[0];
-  }, [selectedDialogId, sessionDialogIds]);
+    if (selectedDialogId !== undefined && sessionDialogs.some((task) => task.id === selectedDialogId)) {
+      return selectedDialogId;
+    }
+    return sessionDialogs[0]?.id;
+  }, [selectedDialogId, sessionDialogs]);
 
   useEffect(() => {
     if (activeDialogId === undefined) return;
@@ -634,14 +660,51 @@ export function SessionWorkspace({
       ...prev,
     ]);
     setSelectedDialogId(id);
+    // Связь с сессией ставится оптимистично: диалог принадлежит контексту
+    // работы (§2.1). Локальный черновик сервер пока не знает, поэтому сбой
+    // здесь не ошибка пользователя — связь будет создана, когда диалог
+    // материализуется после первого сообщения. Раньше эта ошибка всплывала
+    // красным баннером сразу после нажатия «Начать диалог».
     void addWorkSessionLink(sessionId, "dialog", id)
       .then(() => reload())
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+      .catch(() => undefined);
   }, [agents, sessionId, reload, t]);
 
   const onSelectDialog = useCallback((id: string) => {
     setSelectedDialogId(id);
   }, []);
+
+  // Переименование: применяем к серверу и обновляем сессию локально, чтобы
+  // заголовок не мигал старым именем до перезагрузки.
+  const startRename = useCallback(() => {
+    setRenameValue(current?.title ?? "");
+    setRenaming(true);
+  }, [current]);
+
+  const cancelRename = useCallback(() => {
+    setRenaming(false);
+    setRenameValue("");
+  }, []);
+
+  const submitRename = useCallback(async () => {
+    const title = renameValue.trim();
+    if (title === "" || title === current?.title) {
+      cancelRename();
+      return;
+    }
+    setRenameBusy(true);
+    try {
+      const updated = await updateWorkSession({ id: sessionId, title });
+      setCurrent(updated);
+      setRenaming(false);
+      setRenameValue("");
+      setError(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRenameBusy(false);
+    }
+  }, [renameValue, current, sessionId, cancelRename]);
 
   const onToggleRelated = useCallback(() => {
     setRelatedOpen((open) => {
@@ -708,7 +771,36 @@ export function SessionWorkspace({
           {t("sessions.workspace.back")}
         </Button>
         <div className="session-workspace__title">
-          <h1>{view.title}</h1>
+          {renaming ? (
+            <input
+              className="session-workspace__rename-input"
+              value={renameValue}
+              autoFocus
+              disabled={renameBusy}
+              aria-label={t("sessions.workspace.renameLabel")}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void submitRename();
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  cancelRename();
+                }
+              }}
+              onBlur={() => void submitRename()}
+            />
+          ) : (
+            <button
+              type="button"
+              className="session-workspace__rename"
+              title={t("sessions.workspace.renameHint")}
+              onClick={startRename}
+            >
+              <h1>{view.title}</h1>
+            </button>
+          )}
           {view.context !== undefined && <span className="muted">{view.context}</span>}
         </div>
         <div className="session-workspace__status">
