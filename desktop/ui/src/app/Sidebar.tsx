@@ -1,6 +1,6 @@
 /** Боковая навигация: основные разделы и дополнительные поверхности (§19). */
 
-import type { Project } from "../api/types";
+import type { Project, WorkSession } from "../api/types";
 import type { ConnectionView } from "./connection";
 import type { RouteId } from "./routes";
 import { ROUTES } from "./routes";
@@ -8,6 +8,7 @@ import { Badge, Button, Tooltip, cx } from "../design";
 import type { MessageKey, MessageVars } from "../i18n";
 import { tPlural, useLocale } from "../i18n";
 import { ProjectSwitcher } from "./ProjectSwitcher";
+import { SessionSwitcher } from "./SessionSwitcher";
 
 /** Что означает число рядом с индикатором: очередь или отказ сервера. */
 function connectionHint(view: ConnectionView, translate: (key: MessageKey, vars?: MessageVars) => string): string {
@@ -25,6 +26,8 @@ export interface SidebarProps {
   onNavigate: (id: RouteId) => void;
   /** Проекты для переключателя текущего проекта (§5.5). */
   projects?: Project[];
+  /** Открыть сессию из переключателя (§2.1 — сессия как контекст работы). */
+  onOpenSession?: (session: WorkSession) => void;
   /** Счётчик ожидающих решений (§13.3). */
   pendingDecisions?: number;
   activeAgents?: number;
@@ -42,6 +45,7 @@ export function Sidebar({
   active,
   onNavigate,
   projects = [],
+  onOpenSession,
   pendingDecisions = 0,
   activeAgents,
   newInboxItems = 0,
@@ -81,6 +85,10 @@ export function Sidebar({
   return (
     <nav className="sidebar">
       <div className="sidebar-brand">Temporality</div>
+      {/* Сессия — ключевой элемент рабочего места: она над проектом, потому что
+          человек мыслит работой, а не структурой. Переключение сессий —
+          главный способ сменить контекст (§2.1). */}
+      <SessionSwitcher onOpenSession={onOpenSession} />
       <ProjectSwitcher projects={projects} />
       <div className="sidebar-group">{main.map((r) => renderItem(r.id, t(r.titleKey), r.shortcut))}</div>
       <div className="sidebar-separator" />

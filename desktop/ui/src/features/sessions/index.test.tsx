@@ -132,7 +132,9 @@ describe("SessionsScreen (§3.1)", () => {
     expect(text()).toContain("Закреплённые");
   });
 
-  it("создание сессии требует название", async () => {
+  // Название больше не требуется: человек может начать работу, не придумывая
+  // имя — сессия получит подобранное. Раньше пустое поле было ошибкой.
+  it("сессия создаётся без названия — имя подбирается само", async () => {
     await render();
     await act(async () => {
       buttons("Новая сессия")[0]!.click();
@@ -143,7 +145,23 @@ describe("SessionsScreen (§3.1)", () => {
       submit.click();
     });
     await settle();
-    expect(text()).toContain("Назовите сессию");
-    expect(opened).toEqual([]);
+
+    expect(text()).not.toContain("Назовите сессию");
+    // Сессия создана и открыта, имя подобрано (дата — последний фолбэк).
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.title).not.toBe("");
+  });
+
+  it("подсказывает подобранное имя прямо в форме", async () => {
+    await render();
+    await act(async () => {
+      buttons("Новая сессия")[0]!.click();
+    });
+    await settle();
+    const input = container.querySelector(".session-create input, .session-create__title input");
+    const placeholder =
+      input instanceof HTMLInputElement ? input.placeholder : container.querySelector("input")?.getAttribute("placeholder");
+    expect(placeholder ?? "").not.toBe("");
+    expect(text()).toContain("получит имя");
   });
 });

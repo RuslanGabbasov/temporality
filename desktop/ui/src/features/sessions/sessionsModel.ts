@@ -163,6 +163,91 @@ export function validateSessionDraft(draft: { title: string }): { ok: boolean; m
   return { ok: true };
 }
 
+/**
+ * Подбор названия сессии по тому, чем человек занят.
+ *
+ * Требование продукта: «ему должно быть без разницы что там с чем связано,
+ * он просто начинает работу и это сразу создает сессию предлагая подбирая к
+ * ней какое-то подходящее название». Поэтому название не спрашивают, а
+ * выводят из контекста работы. Порядок — от самого характерного к общему:
+ * явное название → начало работы (первая мысль/запрос) → рабочая папка →
+ * проект → агентная роль → дата. Возвращается всегда непустая строка, чтобы
+ * сессия никогда не создавалась безымянной.
+ */
+export function suggestSessionTitle(context: {
+  /** Явно введённое человеком название — используется как есть. */
+  explicit?: string;
+  /** Первое сообщение/запрос, с которого началась работа. */
+  firstText?: string;
+  /** Рабочая папка (в том числе с инициализированным git). */
+  folder?: string;
+  /** Имя проекта. */
+  projectName?: string;
+  /** Имя агента, с которым идёт работа. */
+  agentName?: string;
+  /** Дата — последний фолбэк. */
+  now?: Date;
+}): string {
+  const explicit = trimmed(context.explicit);
+  if (explicit !== undefined) return explicit;
+
+  const fromText = titleFromText(context.firstText);
+  if (fromText !== undefined) return fromText;
+
+  const folder = folderLeaf(context.folder);
+  if (folder !== undefined) return folder;
+
+  const project = trimmed(context.projectName);
+  if (project !== undefined) return project;
+
+  const agent = trimmed(context.agentName);
+  if (agent !== undefined) return agent;
+
+  const now = context.now ?? new Date();
+  const day = String(now.getDate()).padStart(2, "0");
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  return `Сессия ${day}.${month}`;
+}
+
+/** Обрезка до границы слова, чтобы название не обрывалось посреди слова. */
+function titleFromText(raw: string | undefined): string | undefined {
+  const text = trimmed(raw);
+  if (text === undefined) return undefined;
+  // Берём первую осмысленную строку и схлопываем пробелы — название должно
+  // читаться как заголовок, а не как абзац из переписки.
+  const line = text.split("\n").map((part) => part.trim()).find((part) => part !== "");
+  if (line === undefined) return undefined;
+  const collapsed = line.replace(/\s+/g, " ");
+  const limit = 60;
+  if (collapsed.length <= limit) return collapsed;
+  const cut = collapsed.slice(0, limit);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 20 ? cut.slice(0, lastSpace) : cut).trimEnd() + "…";
+}
+
+/** Последний осмысленный сегмент пути: «~/Projects/hh» → «hh». */
+function folderLeaf(raw: string | undefined): string | undefined {
+  const path = trimmed(raw);
+  if (path === undefined) return undefined;
+  // Сегменты-мусор отбрасываются целиком, а не обрезаются: путь, оканчивающийся
+  // на .git, — это путь репозитория, и имя сессии даёт папка НАД ним, а не пустая
+  // строка после снятия расширения.
+  const parts = path
+    .split(/[\\/]+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "" && part !== "." && part !== "~")
+    .filter((part) => !/^\.(git|bzr|hg)$/i.test(part));
+  const leaf = parts[parts.length - 1];
+  if (leaf === undefined) return undefined;
+  const cleaned = leaf.replace(/\.(git|bzr|hg)$/i, "").trim();
+  return cleaned === "" ? undefined : cleaned;
+}
+
+function trimmed(value: string | undefined): string | undefined {
+  const result = (value ?? "").trim();
+  return result === "" ? undefined : result;
+}
+
 // --- Персональное состояние рабочего места (§2.2, §9.4) ---------------------
 
 /** Что запоминаем за человеком для конкретной сессии. */

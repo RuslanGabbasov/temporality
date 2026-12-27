@@ -16,7 +16,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Project, SagaBrief, WorkSession } from "../../api/types";
 import { Badge, Button, Card, EmptyState, Input, Spinner, Tooltip } from "../../design";
 import { formatDue } from "../../design/format";
-import type { MessageKey } from "../../i18n";
 import { useLocale } from "../../i18n";
 import {
   archiveWorkSession,
@@ -30,8 +29,8 @@ import {
   sessionCardView,
   sessionNeedsHuman,
   splitSessions,
+  suggestSessionTitle,
   togglePinnedSession,
-  validateSessionDraft,
 } from "./sessionsModel";
 import { useWaitingState } from "../hitl/store";
 import "./sessions.css";
@@ -69,6 +68,17 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
   const [draftTitle, setDraftTitle] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [draftProject, setDraftProject] = useState("");
+  // Имя, которое получит сессия, если человек не станет его вводить: показываем
+  // его прямо в поле и под ним — название подбирается, а не требуется.
+  const suggestedTitle = useMemo(
+    () =>
+      suggestSessionTitle({
+        explicit: draftTitle,
+        projectName: projects.find((project) => project.id === draftProject)?.name,
+        now: new Date(),
+      }),
+    [draftTitle, draftProject, projects],
+  );
   const [busy, setBusy] = useState(false);
 
   const reload = useCallback(async () => {
@@ -106,15 +116,18 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
   );
 
   const onCreate = useCallback(async () => {
-    const validation = validateSessionDraft({ title: draftTitle });
-    if (!validation.ok) {
-      setError(t((validation.messageKey ?? "sessions.create.titleRequired") as MessageKey));
-      return;
-    }
+    // Название не обязательно: если человек его не ввёл, сессия получает
+    // подобранное имя. Раньше пустое поле было ошибкой — когнитивная
+    // сложность вываливалась на человека до начала работы.
+    const title = suggestSessionTitle({
+      explicit: draftTitle,
+      projectName: projects.find((project) => project.id === draftProject)?.name,
+      now: new Date(),
+    });
     setBusy(true);
     try {
       const created = await createWorkSession({
-        title: draftTitle.trim(),
+        title,
         description: draftDescription.trim(),
         projectId: draftProject,
       });
@@ -130,7 +143,7 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
     } finally {
       setBusy(false);
     }
-  }, [draftTitle, draftDescription, draftProject, onOpenSession, reload, t]);
+  }, [draftTitle, draftDescription, draftProject, projects, onOpenSession, reload]);
 
   const onArchive = useCallback(
     async (session: WorkSession, archived: boolean) => {
@@ -233,9 +246,10 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
           <Input
             value={draftTitle}
             onValueChange={setDraftTitle}
-            placeholder={t("sessions.create.titlePlaceholder")}
+            placeholder={suggestedTitle}
             aria-label={t("sessions.create.titleLabel")}
           />
+          <p className="muted session-create__suggest">{t("sessions.create.suggested", { title: suggestedTitle })}</p>
           <Input
             value={draftDescription}
             onValueChange={setDraftDescription}

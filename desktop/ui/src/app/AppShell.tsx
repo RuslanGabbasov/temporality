@@ -14,6 +14,7 @@ import { DEFAULT_ROUTE, ROUTES } from "./routes";
 import { QuickPanel } from "./QuickPanel";
 import { ActivityCenter } from "../features/activity";
 import { consumeSessionJump, onSessionJump } from "../features/sessions/navigation";
+import { loadActiveSession } from "../features/sessions/activeSession";
 import type { ConnectionView } from "./connection";
 import { useConnectionStatus } from "./connection";
 import { useAsync, useReloadOnEvents, useReloadOnStateSnapshot } from "./useAsync";
@@ -114,6 +115,9 @@ export function AppShell() {
       .catch(() => undefined);
     // Текущий проект пользователя (§5.5) — контекст задач и запусков работ.
     void loadActiveProject();
+    // Активная рабочая сессия (§2.1) — контекст того, чем человек занят;
+    // восстанавливается, чтобы работа продолжалась в той же сессии.
+    void loadActiveSession();
   }, []);
 
   // Действия контекстного меню трея (§19.6): переходы в разделы и быстрый ввод
@@ -305,6 +309,11 @@ export function AppShell() {
         active={route}
         onNavigate={setRoute}
         projects={projects}
+        onOpenSession={(session) => {
+          setRoute("sessions");
+          setActiveSessionId(session.id);
+          setJumpDialogId(undefined);
+        }}
         pendingDecisions={pendingDecisions}
         activeAgents={counts.activeAgents}
         newInboxItems={counts.newInboxItems}

@@ -23,6 +23,112 @@
   margin-bottom: var(--space-4);
 }
 
+/* Активная рабочая сессия (§2.1): ключевой элемент рабочего места — выше
+   проекта, потому что человек мыслит работой, а не структурой. Переключение
+   сессий — главный способ сменить контекст, поэтому кнопка заметнее проектной. */
+.session-switcher {
+  position: relative;
+  margin: calc(-1 * var(--space-2)) var(--space-3) var(--space-2);
+}
+
+.session-switcher__button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  padding: var(--space-2);
+  cursor: pointer;
+}
+
+.session-switcher__button:hover {
+  background: var(--color-surface-2);
+}
+
+.session-switcher__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  flex-shrink: 0;
+}
+
+.session-switcher__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.session-switcher__menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin: 4px 0 0;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.session-switcher__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.session-switcher__item {
+  display: block;
+  width: 100%;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  padding: var(--space-1) var(--space-2);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-switcher__item:hover {
+  background: var(--color-surface-2);
+}
+
+.session-switcher__item--active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: var(--weight-semibold);
+}
+
+.session-switcher__empty {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  padding: var(--space-1) var(--space-2);
+}
+
 /* Переключатель текущего проекта (§5.5): всегда на виду под брендом —
    проект меняется в течение дня и задаёт контекст задач и запусков работ. */
 .project-switcher {

@@ -14,6 +14,7 @@ import {
   sessionCardView,
   sessionNeedsHuman,
   splitSessions,
+  suggestSessionTitle,
   taskIdsOf,
   togglePinnedSession,
   validateSessionDraft,
@@ -179,5 +180,48 @@ describe("персональное рабочее место (§2.2, §9.4)", ()
     expect(togglePinnedSession("wsess-1")).toEqual(["wsess-1"]);
     expect(togglePinnedSession("wsess-2")).toEqual(["wsess-1", "wsess-2"]);
     expect(togglePinnedSession("wsess-1")).toEqual(["wsess-2"]);
+  });
+});
+
+// Название сессии не спрашивают у человека — его подбирают из того, чем он
+// занят. Требование продукта: «он просто начинает работу и это сразу создает
+// сессию предлагая подбирая к ней какое-то подходящее название».
+describe("подбор названия сессии", () => {
+  const now = new Date("2026-12-27T10:00:00Z");
+
+  it("явное название человека важнее любого контекста", () => {
+    expect(
+      suggestSessionTitle({ explicit: "Починить очередь синхронизации", firstText: "что угодно", folder: "/tmp/x", now }),
+    ).toBe("Починить очередь синхронизации");
+  });
+
+  it("название выводится из первого запроса — человек просто начал работу", () => {
+    expect(suggestSessionTitle({ firstText: "Подбери кандидата на владельца продукта", now })).toBe(
+      "Подбери кандидата на владельца продукта",
+    );
+  });
+
+  it("длинный запрос обрезается по границе слова, а не посреди него", () => {
+    const long = "Нужно разобраться с очередью синхронизации и повторами отправки, а ещё с конфликтами версий";
+    const title = suggestSessionTitle({ firstText: long, now });
+    expect(title.length).toBeLessThanOrEqual(61);
+    expect(title.endsWith("…")).toBe(true);
+    expect(title).not.toMatch(/\s…$/);
+  });
+
+  it("рабочая папка с инициализированным git даёт имя по последнему сегменту", () => {
+    expect(suggestSessionTitle({ folder: "~/Projects/hh/.git", now })).toBe("hh");
+    expect(suggestSessionTitle({ folder: "/Users/ruslan/Projects/temporality", now })).toBe("temporality");
+  });
+
+  it("проект, затем агент, затем дата — каждый следующий фолбэк", () => {
+    expect(suggestSessionTitle({ projectName: "Reporting", now })).toBe("Reporting");
+    expect(suggestSessionTitle({ agentName: "Delivery Operations", now })).toBe("Delivery Operations");
+    expect(suggestSessionTitle({ now })).toBe("Сессия 27.12");
+  });
+
+  it("никогда не возвращает пустое имя — сессия не создаётся безымянной", () => {
+    expect(suggestSessionTitle({})).not.toBe("");
+    expect(suggestSessionTitle({ explicit: "   ", firstText: "\n\n", folder: "/", now })).toBe("Сессия 27.12");
   });
 });

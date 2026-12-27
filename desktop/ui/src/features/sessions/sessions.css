@@ -75,6 +75,12 @@
   gap: var(--space-2);
 }
 
+/* Подсказка подобранного имени: название подбирается, а не требуется. */
+.session-create__suggest {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
 .session-create__project {
   flex: 1;
   min-width: 10rem;

@@ -15,6 +15,7 @@ import type {
 } from "../../api/types";
 import { Spinner, Tabs, TabPanel } from "../../design";
 import { useLocale } from "../../i18n";
+import { ensureActiveWorkSession } from "../sessions/activeSession";
 import { AgentActivityPanel } from "./AgentActivityPanel";
 import { ArtifactWorkspace } from "./ArtifactWorkspace";
 import { BackgroundRunsPanel } from "./BackgroundRunsPanel";
@@ -213,9 +214,14 @@ export function AgentsScreen() {
 
   // Новый диалог: черновой поток до первого сообщения; после отправки сервер
   // создаёт разговор с тем же ключом, поток остаётся на месте без скачков.
+  //
+  // Начало работы само создаёт рабочую сессию: человек не должен сначала
+  // придумывать имя и разбираться, что с чем связано. Сессия получает имя из
+  // того, с кем он начинает (агент), и дальше в ней живёт вся эта работа.
   const handleNewDialog = useCallback(() => {
     const id = `dialog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const at = new Date().toISOString();
+    const agentName = agents[0]?.name;
     setDrafts((prev) => [
       {
         id,
@@ -230,6 +236,7 @@ export function AgentsScreen() {
     ]);
     setSelectedTaskId(id);
     globalThis.localStorage?.setItem(SELECTED_DIALOG_KEY, id);
+    void ensureActiveWorkSession({ agentName });
   }, [agents, t]);
 
   const handleDraftAgent = useCallback((id: string, agentId: string) => {
