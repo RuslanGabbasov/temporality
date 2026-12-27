@@ -138,32 +138,44 @@ async function type(text: string): Promise<void> {
   await settle();
 }
 
-describe("композер: вёрстка строки действий", () => {
-  it("кнопки действия собраны в одну группу, а не разнесены по строке", async () => {
+describe("композер: поле ввода во всю высоту, кнопки столбцом", () => {
+  it("кнопки — отдельный столбец справа от поля, а не строка под ним", async () => {
     await renderDialog();
-    const actions = container.querySelector(".composer__actions");
-    expect(actions, "строка действий должна быть").not.toBeNull();
+    const main = container.querySelector(".composer__main");
+    expect(main, "основная строка композера должна быть").not.toBeNull();
 
-    const group = actions?.querySelector(".composer__buttons");
-    expect(group, "кнопки должны быть в общей группе .composer__buttons").not.toBeNull();
+    const inputWrap = main?.querySelector(".composer__input-wrap");
+    const column = main?.querySelector(".composer__buttons");
+    expect(inputWrap, "поле ввода — внутри .composer__main").not.toBeNull();
+    expect(column, "кнопки — внутри .composer__main").not.toBeNull();
 
-    // Отправка и прикрепление файла — внутри группы, а не вразброс по строке.
-    expect(group?.contains(buttons("Отправить")[0] ?? null)).toBe(true);
-    expect(group?.contains(buttons("Файл")[0] ?? null)).toBe(true);
+    // Поле и кнопки — соседи в одной строке, а не друг под другом.
+    expect(inputWrap?.parentElement).toBe(column?.parentElement);
+    // Отправка — в столбце кнопок.
+    expect(column?.contains(buttons("Отправить")[0] ?? null)).toBe(true);
   });
 
-  it("скрепка прикрепления живёт в строке действий, а не отдельной строкой", async () => {
+  it("скрепка — плавающая кнопка внутри поля ввода, а не в столбце кнопок", async () => {
     await renderDialog();
     const attach = buttons("Файл")[0];
     expect(attach, "кнопка прикрепления должна быть").toBeDefined();
-    expect(attach.closest(".composer__actions")).not.toBeNull();
+    expect(attach.classList.contains("composer__attach")).toBe(true);
+    expect(attach.closest(".composer__input-wrap")).not.toBeNull();
+    expect(attach.closest(".composer__buttons")).toBeNull();
   });
 
-  it("пока вложений нет, строка вложений не рендерится вовсе", async () => {
+  it("ручка ресайза убрана — в углу поля живёт плавающая скрепка", async () => {
     await renderDialog();
-    // Раньше над полем ввода всегда была пустая строка с одной скрепкой.
+    const input = composer();
+    expect(input.style.resize).not.toBe("vertical");
+  });
+
+  it("строка под полем не рендерится, когда показывать нечего", async () => {
+    await renderDialog();
+    // Раньше под полем всегда была полоса с кнопками — место пропадало впустую.
+    expect(container.querySelector(".composer__meta")).toBeNull();
+    expect(container.querySelector(".composer__actions")).toBeNull();
     expect(container.querySelector(".composer__attachments")).toBeNull();
-    expect(container.querySelector(".composer__input-wrap")).not.toBeNull();
   });
 });
 

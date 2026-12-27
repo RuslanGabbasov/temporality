@@ -531,16 +531,61 @@
   gap: var(--space-2);
 }
 
+/* Поле ввода во всю высоту композера, кнопки — столбцом справа. */
+.composer__main {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.composer__input-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
 .composer__input {
+  flex: 1;
   width: 100%;
-  min-height: 48px;
-  resize: vertical;
+  /* Поле занимает всю высоту строки; ручка ресайза убрана — в правом нижнем
+     углу теперь живёт плавающая кнопка прикрепления, и они бы столкнулись. */
+  min-height: 96px;
+  resize: none;
   font: inherit;
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-3);
+  /* Нижний отступ — под плавающую кнопку прикрепления, чтобы последняя строка
+     текста не наезжала на неё. */
+  padding-bottom: 44px;
+}
+
+/* Скрепка — плавающая кнопка внутри поля ввода, в правом нижнем углу. */
+.composer__attach {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+}
+
+/* Кнопки действия — столбцом справа от поля, а не строкой под ним. */
+.composer__buttons {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+/* Строка под полем: выбор агента в новом диалоге, уведомление, ошибка.
+   Появляется только когда есть что показать. */
+.composer__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
 
 /* Приложенные файлы: строка появляется только когда есть что показать. */
@@ -549,24 +594,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-}
-
-.composer__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-/* Кнопки действия собраны в одну группу справа. Раньше строка была
-   justify-content: space-between, и пять детей (селект агента и четыре
-   кнопки) разносило по углам через равные промежутки — «кнопки разбросаны». */
-.composer__buttons {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-left: auto;
-  flex-shrink: 0;
 }
 
 /* Выбор агента нового диалога — компактный, в ряд с подсказкой. */
@@ -1193,11 +1220,8 @@
   display: none;
 }
 
-/* Автосаггест упоминаний над полем ввода (аналог MentionMenu веба). */
-.composer__input-wrap {
-  position: relative;
-}
-
+/* Автосаггест упоминаний над полем ввода (аналог MentionMenu веба).
+   position: relative задан в основном правиле .composer__input-wrap выше. */
 .mention-menu {
   position: absolute;
   left: 0;

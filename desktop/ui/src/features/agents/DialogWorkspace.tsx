@@ -1589,91 +1589,78 @@ export function DialogWorkspace({
                   for (const file of files) uploadFile(file);
                 }}
               />
-              <div className="composer__input-wrap">
-                {mentionOpen && (
-                  <ul className="mention-menu" role="listbox">
-                    {mentionMatches.map((option, index) => (
-                      <li key={option.value}>
-                        <button
-                          type="button"
-                          className={cx(
-                            "mention-option",
-                            index === mentionIndex && "mention-option--active",
-                          )}
-                          onMouseDown={(event) => {
-                            event.preventDefault();
-                            applyMention(option);
-                          }}
-                        >
-                          <span className="mention-option__label">{option.label}</span>
-                          {option.sub !== undefined && (
-                            <span className="mention-option__sub">{option.sub}</span>
-                          )}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <textarea
-                  className="composer__input"
-                  value={draft}
-                  placeholder={t("agents.composerPlaceholder")}
-                  onChange={(e) => {
-                    setDraft(e.target.value);
-                    setMentionSuppressed(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (mentionOpen) {
-                      if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        setMentionIndex((index) => (index + 1) % mentionMatches.length);
-                        return;
+              {/* Поле ввода занимает всю высоту композера, кнопки — столбцом
+                  справа. Прежняя отдельная строка под кнопки и была тем
+                  местом, которое пропадало впустую: под полем оставалась
+                  полоса высотой в кнопку, занятая тремя значками. */}
+              <div className="composer__main">
+                <div className="composer__input-wrap">
+                  {mentionOpen && (
+                    <ul className="mention-menu" role="listbox">
+                      {mentionMatches.map((option, index) => (
+                        <li key={option.value}>
+                          <button
+                            type="button"
+                            className={cx(
+                              "mention-option",
+                              index === mentionIndex && "mention-option--active",
+                            )}
+                            onMouseDown={(event) => {
+                              event.preventDefault();
+                              applyMention(option);
+                            }}
+                          >
+                            <span className="mention-option__label">{option.label}</span>
+                            {option.sub !== undefined && (
+                              <span className="mention-option__sub">{option.sub}</span>
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <textarea
+                    className="composer__input"
+                    value={draft}
+                    placeholder={t("agents.composerPlaceholder")}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      setMentionSuppressed(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (mentionOpen) {
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          setMentionIndex((index) => (index + 1) % mentionMatches.length);
+                          return;
+                        }
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          setMentionIndex((index) => (index - 1 + mentionMatches.length) % mentionMatches.length);
+                          return;
+                        }
+                        if (e.key === "Enter" || e.key === "Tab") {
+                          e.preventDefault();
+                          applyMention(mentionMatches[mentionIndex] ?? mentionMatches[0]);
+                          return;
+                        }
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setMentionSuppressed(true);
+                          return;
+                        }
                       }
-                      if (e.key === "ArrowUp") {
+                      if (e.key === "Enter" && !e.shiftKey) {
                         e.preventDefault();
-                        setMentionIndex((index) => (index - 1 + mentionMatches.length) % mentionMatches.length);
-                        return;
+                        void send();
                       }
-                      if (e.key === "Enter" || e.key === "Tab") {
-                        e.preventDefault();
-                        applyMention(mentionMatches[mentionIndex] ?? mentionMatches[0]);
-                        return;
-                      }
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        setMentionSuppressed(true);
-                        return;
-                      }
-                    }
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                />
-              </div>
-              <div className="composer__actions">
-                {notice !== null && <span className="composer__notice">{notice}</span>}
-                {currentStream?.phase === "error" && (
-                  <span className="composer__error">{currentStream.error}</span>
-                )}
-                {/* Агент выбирается один раз — в начале беседы. После первого
-                    сообщения селект исчезает: имя агента уже показано в шапке
-                    диалога, а менять адресата у идущего разговора незачем. */}
-                {canChangeAgent && (
-                  <Select
-                    className="composer__agent"
-                    label={t("agents.dialogAgent")}
-                    value={thread?.agent_id ?? ""}
-                    options={agents.map((agent) => ({ value: agent.id, label: agent.name }))}
-                    onValueChange={(agentId) => threadId && onDraftAgent(threadId, agentId)}
+                    }}
                   />
-                )}
-                {/* Кнопки действия — одна группа справа, а не вразброс по всей
-                    ширине строки (justify-content: space-between разносил их
-                    по углам). */}
-                <div className="composer__buttons">
+                  {/* Скрепка — плавающая кнопка внутри поля, в правом нижнем
+                      углу: место под отдельную кнопку в строке действий больше
+                      не нужно. */}
                   <Button
+                    className="composer__attach"
                     size="sm"
                     variant="ghost"
                     icon={<PaperclipIcon />}
@@ -1681,6 +1668,9 @@ export function DialogWorkspace({
                     aria-label={t("agents.sendFile")}
                     onClick={() => fileInputRef.current?.click()}
                   />
+                </div>
+                {/* Кнопки действия — столбцом справа от поля ввода. */}
+                <div className="composer__buttons">
                   {/* R-06: прерывание хода и остановка Run — разные действия с
                       разной серверной семантикой, оба — иконками. */}
                   {stopActions.canCancelTurn && (
@@ -1728,6 +1718,29 @@ export function DialogWorkspace({
                   />
                 </div>
               </div>
+              {/* Строка под полем появляется только когда есть что показать:
+                  выбор агента в новом диалоге, уведомление об отправке или
+                  ошибка генерации. В обычной беседе её нет вовсе. */}
+              {(canChangeAgent || notice !== null || currentStream?.phase === "error") && (
+                <div className="composer__meta">
+                  {/* Агент выбирается один раз — в начале беседы. После первого
+                      сообщения селект исчезает: имя агента уже показано в шапке
+                      диалога, а менять адресата у идущего разговора незачем. */}
+                  {canChangeAgent && (
+                    <Select
+                      className="composer__agent"
+                      label={t("agents.dialogAgent")}
+                      value={thread?.agent_id ?? ""}
+                      options={agents.map((agent) => ({ value: agent.id, label: agent.name }))}
+                      onValueChange={(agentId) => threadId && onDraftAgent(threadId, agentId)}
+                    />
+                  )}
+                  {notice !== null && <span className="composer__notice">{notice}</span>}
+                  {currentStream?.phase === "error" && (
+                    <span className="composer__error">{currentStream.error}</span>
+                  )}
+                </div>
+              )}
             </footer>
             </>
             )}
