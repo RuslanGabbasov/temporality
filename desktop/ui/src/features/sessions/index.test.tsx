@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 /**
- * Главная страница Desktop — рабочие сессии (§3.1): карточка показывает то, что
- * нужно для выбора контекста работы, а не десятки технических счётчиков.
+ * Главная вкладка Desktop — поток элементов для управления фокусом (§3.1, §3.2).
+ *
+ * Претензия: «схема модели пользователю фиолетова, ему важно быстро
+ * переключать контекст работы, а главная вкладка должен быть потоком элементов
+ * для управления фокусом пользователя». Раньше это был каталог карточек с
+ * закреплением и архивированием на каждой; теперь — ответ на вопрос «куда
+ * вернуться и что требует внимания прямо сейчас».
  */
 
 import { act } from "react";
@@ -13,7 +18,6 @@ import { MockDesktopClient } from "../../api/mock";
 import { setDesktopClient } from "../../api/client";
 import { setLocale } from "../../i18n";
 import { SessionsScreen } from "./index";
-import { loadPinnedSessionIds } from "./sessionsModel";
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,14 +63,17 @@ async function settle(): Promise<void> {
 }
 
 let opened: WorkSession[] = [];
+let activityOpened = 0;
 
-async function render(props: Partial<Parameters<typeof SessionsScreen>[0]> = {}): Promise<void> {
+async function render(): Promise<void> {
   await act(async () => {
     root.render(
       <SessionsScreen
         projects={projects}
         onOpenSession={(session: WorkSession) => opened.push(session)}
-        pendingRefs={props.pendingRefs}
+        onOpenActivity={() => {
+          activityOpened += 1;
+        }}
       />,
     );
   });
@@ -83,53 +90,48 @@ function buttons(label: string): HTMLElement[] {
 
 beforeEach(() => {
   opened = [];
+  activityOpened = 0;
 });
 
-describe("SessionsScreen (§3.1)", () => {
-  it("показывает рабочие контексты, а не каталог объектов", async () => {
+describe("главная вкладка — поток фокуса", () => {
+  it("показывает, куда вернуться, а не каталог объектов", async () => {
     await render();
+    expect(text()).toContain("Продолжить работу");
     expect(text()).toContain("Переработка архитектуры синхронизации");
-    expect(text()).toContain("очередь изменений, повтор отправки, конфликты версий");
-    expect(text()).toContain("Reporting");
-    expect(text()).toContain("Агент подготовил реализацию, ожидает проверки.");
-    // Вторая сессия — самостоятельная работа, без проекта.
+    // Остальные сессии — компактным потоком, а не карточками.
+    expect(text()).toContain("Другие сессии");
     expect(text()).toContain("Сложный дефект: падает сборка на стенде");
   });
 
-  it("отмечает сессии, где требуется участие человека", async () => {
-    await render({ pendingRefs: { dialogIds: ["at-1"] } });
-    expect(text()).toContain("Требуется участие");
+  it("не несёт на каждой карточке закрепление и архивирование", async () => {
+    await render();
+    // Прежний каталог был помойкой из действий на каждой карточке.
+    expect(buttons("Закрепить")).toHaveLength(0);
+    expect(buttons("В архив")).toHaveLength(0);
   });
 
-  // §3.1, §3.2: в приложении pendingRefs не передаёт никто — индикатор берётся
-  // из очереди центра активности. Раньше он не мог появиться никогда.
-  it("берёт «требуется участие» из очереди, а не из пропа", async () => {
+  it("элементы, требующие решения, ведут в центр активности", async () => {
     await render();
-    // В моке запрос approval-4 привязан к сессии wsess-sync.
-    expect(text()).toContain("Требуется участие");
+    expect(text()).toContain("Требует вашего решения");
+    const item = [...container.querySelectorAll(".focus-item")].find((el) =>
+      el.textContent?.includes("Какую ветку использовать"),
+    );
+    expect(item, "элемент очереди должен быть в потоке").not.toBeUndefined();
+    await act(async () => {
+      (item as HTMLElement).click();
+    });
+    expect(activityOpened).toBe(1);
   });
 
   it("открытие сессии передаёт выбранный контекст", async () => {
     await render();
-    const card = [...container.querySelectorAll(".session-card")].find((el) =>
+    const item = [...container.querySelectorAll(".focus-item")].find((el) =>
       el.textContent?.includes("Переработка архитектуры синхронизации"),
     );
     await act(async () => {
-      (card as HTMLElement).click();
+      (item as HTMLElement).click();
     });
     expect(opened.map((session) => session.id)).toEqual(["wsess-sync"]);
-  });
-
-  it("закрепление — личный выбор и поднимает сессию выше", async () => {
-    await render();
-    const pinButtons = buttons("Закрепить");
-    expect(pinButtons.length).toBeGreaterThan(0);
-    await act(async () => {
-      pinButtons[pinButtons.length - 1]!.click();
-    });
-    await settle();
-    expect(loadPinnedSessionIds()).toHaveLength(1);
-    expect(text()).toContain("Закреплённые");
   });
 
   // Название больше не требуется: человек может начать работу, не придумывая
@@ -147,7 +149,6 @@ describe("SessionsScreen (§3.1)", () => {
     await settle();
 
     expect(text()).not.toContain("Назовите сессию");
-    // Сессия создана и открыта, имя подобрано (дата — последний фолбэк).
     expect(opened).toHaveLength(1);
     expect(opened[0]?.title).not.toBe("");
   });
@@ -158,10 +159,9 @@ describe("SessionsScreen (§3.1)", () => {
       buttons("Новая сессия")[0]!.click();
     });
     await settle();
-    const input = container.querySelector(".session-create input, .session-create__title input");
-    const placeholder =
-      input instanceof HTMLInputElement ? input.placeholder : container.querySelector("input")?.getAttribute("placeholder");
-    expect(placeholder ?? "").not.toBe("");
+    const input = container.querySelector("input");
+    const placeholder = input instanceof HTMLInputElement ? input.placeholder : "";
+    expect(placeholder).not.toBe("");
     expect(text()).toContain("получит имя");
   });
 });

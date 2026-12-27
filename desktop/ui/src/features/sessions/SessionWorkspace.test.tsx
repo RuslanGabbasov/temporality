@@ -86,11 +86,59 @@ function buttons(label: string): HTMLElement[] {
   return [...container.querySelectorAll("button")].filter((el) => el.textContent?.includes(label)) as HTMLElement[];
 }
 
+/**
+ * Раскрыть контекст сессии. По умолчанию экран открыт сразу в диалог, а
+ * участники, сводка, рабочие копии, среды, картина работы, обобщение и git
+ * спрятаны за переключателем «Контекст» — раньше они стояли над диалогом и до
+ * работы приходилось скроллить через них все.
+ */
+async function openContext(): Promise<void> {
+  const toggle = buttons("Контекст")[0];
+  if (toggle === undefined) throw new Error("переключатель «Контекст» не найден");
+  if (toggle.getAttribute("aria-expanded") === "true") return;
+  await act(async () => {
+    toggle.click();
+  });
+  await settle();
+}
+
 beforeEach(() => {
   back = 0;
 });
 
 describe("SessionWorkspace (§3.3)", () => {
+  // Претензия: «в таком напиханном интерфейсе можно с диалогом что-то сделать?
+  // не нужна в таком виде вкладка сессии вообще, она просто агрегирует
+  // состояния всех остальных вкладок, получилось просто помойка». Над диалогом
+  // выстраивались десять блоков контекста, и до самой работы надо было
+  // скроллить через них все.
+  it("сессия открывается сразу в диалог, контекст свёрнут", async () => {
+    await render();
+    // Работа на первом месте — без единого скролла через чужие блоки.
+    expect(text()).toContain("Диалоги в этой сессии");
+    expect(container.querySelector(".session-workspace__dialogs")).not.toBeNull();
+    // Контекст по умолчанию не показан.
+    expect(container.querySelector(".session-workspace__context")).toBeNull();
+    expect(text()).not.toContain("Участники");
+    expect(text()).not.toContain("Обобщить");
+    expect(text()).not.toContain("Что изменили агенты");
+    expect(text()).not.toContain("Связанная работа и результаты");
+  });
+
+  it("контекст раскрывается по требованию и уходит обратно", async () => {
+    await render();
+    await openContext();
+    expect(container.querySelector(".session-workspace__context")).not.toBeNull();
+    expect(text()).toContain("Участники");
+
+    const toggle = buttons("Скрыть контекст")[0]!;
+    await act(async () => {
+      toggle.click();
+    });
+    await settle();
+    expect(container.querySelector(".session-workspace__context")).toBeNull();
+  });
+
   it("показывает актуальное состояние сессии, а не панели объектов", async () => {
     await render();
     expect(text()).toContain("Переработка архитектуры синхронизации");
@@ -103,16 +151,19 @@ describe("SessionWorkspace (§3.3)", () => {
     // Мок отдаёт запуски агентов: один завершён после «последнего посещения».
     savePersonalState("wsess-sync", { lastSeenAt: "2026-12-01T00:00:00Z" });
     await render();
+    await openContext();
     expect(text()).toContain("Пока вас не было");
   });
 
   it("рабочие копии проверяются постепенно и не блокируют работу (§4.4)", async () => {
     await render();
+    await openContext();
     expect(text()).toContain("Рабочие копии");
   });
 
   it("worktree репозитория и diff открываются по запросу (§6.2, §6.3)", async () => {
     await render();
+    await openContext();
     // Постоянно ничего этого не видно — подробности открываются действием.
     expect(text()).not.toContain("feature/x");
 
@@ -132,6 +183,7 @@ describe("SessionWorkspace (§3.3)", () => {
 
   it("видно, что изменили агенты: коммиты, ветки, файлы (§6.4)", async () => {
     await render();
+    await openContext();
     // Постоянно это не показано — человек спрашивает об этом сам.
     expect(text()).not.toContain("Коммиты, созданные агентами");
 
@@ -147,6 +199,7 @@ describe("SessionWorkspace (§3.3)", () => {
 
   it("применение результата агента начинается с проверки совместимости (§7.2)", async () => {
     await render();
+    await openContext();
     // Связанная работа и результаты раскрываются по запросу.
     await act(async () => {
       buttons("Связанная работа и результаты")[0]!.click();
@@ -157,12 +210,14 @@ describe("SessionWorkspace (§3.3)", () => {
 
   it("показывает актуальную картину работы, а не историю сообщений (§8)", async () => {
     await render();
+    await openContext();
     expect(text()).toContain("Актуальная картина работы");
     expect(text()).toContain("Незавершённые work items");
   });
 
   it("среды разработки сессии открываются по запросу (§7.3)", async () => {
     await render();
+    await openContext();
     expect(text()).not.toContain("MacBook Pro");
     await act(async () => {
       buttons("Среды разработки")[0]!.click();
@@ -174,6 +229,7 @@ describe("SessionWorkspace (§3.3)", () => {
 
   it("смысловое обобщение отделяет вывод модели от фактов (§8.1)", async () => {
     await render();
+    await openContext();
     await act(async () => {
       buttons("Обобщить")[0]!.click();
     });
@@ -186,6 +242,7 @@ describe("SessionWorkspace (§3.3)", () => {
 
   it("обобщение показывает классификацию событий и следующие шаги (§8.1)", async () => {
     await render();
+    await openContext();
     await act(async () => {
       buttons("Обобщить")[0]!.click();
     });
@@ -200,6 +257,7 @@ describe("SessionWorkspace (§3.3)", () => {
 
   it("в сессии видны участники и изменения коллег (§2.2, §4.1)", async () => {
     await render();
+    await openContext();
     await act(async () => {
       buttons("Участники")[0]!.click();
     });
@@ -212,6 +270,7 @@ describe("SessionWorkspace (§3.3)", () => {
 
   it("репозиторий и среду можно добавить в сессию из интерфейса (§13)", async () => {
     await render();
+    await openContext();
     expect(buttons("Добавить репозиторий").length).toBe(1);
     expect(buttons("Добавить среду").length).toBe(1);
   });
@@ -227,6 +286,7 @@ describe("SessionWorkspace (§3.3)", () => {
 
   it("связанная работа и результаты открываются по запросу", async () => {
     await render();
+    await openContext();
     // До раскрытия подробностей в основном пространстве нет.
     expect(text()).not.toContain("Work items");
     await act(async () => {

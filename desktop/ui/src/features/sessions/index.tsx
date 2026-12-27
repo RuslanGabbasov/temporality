@@ -14,52 +14,34 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { Project, SagaBrief, WorkSession } from "../../api/types";
-import { Badge, Button, Card, EmptyState, Input, Spinner, Tooltip } from "../../design";
+import { Button, Card, EmptyState, Input, Spinner } from "../../design";
 import { formatDue } from "../../design/format";
 import { useLocale } from "../../i18n";
-import {
-  archiveWorkSession,
-  createWorkSession,
-  listWorkSessions,
-} from "./api";
-import {
-  loadPinnedSessionIds,
-  pendingRefsFromItems,
-  searchSessions,
-  sessionCardView,
-  sessionNeedsHuman,
-  splitSessions,
-  suggestSessionTitle,
-  togglePinnedSession,
-} from "./sessionsModel";
+import { createWorkSession, listWorkSessions } from "./api";
+import { searchSessions, suggestSessionTitle } from "./sessionsModel";
 import { useWaitingState } from "../hitl/store";
 import "./sessions.css";
 
 export interface SessionsScreenProps {
   projects: Project[];
   sagas?: SagaBrief[];
-  /**
-   * Явные ссылки ожидающих участие — для тестов и внешних источников. В
-   * приложении не передаются: экран берёт их из очереди центра активности
-   * (`useWaitingState`), которая и есть единственный источник этого состояния.
-   */
-  pendingRefs?: { dialogIds?: string[]; runIds?: string[]; sessionIds?: string[] };
   /** Открыть сессию в её рабочем пространстве (§3.3). */
   onOpenSession: (session: WorkSession) => void;
+  /** Открыть центр активности — для элементов, требующих решения (§3.2). */
+  onOpenActivity?: () => void;
 }
 
-export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSession }: SessionsScreenProps) {
+export function SessionsScreen({
+  projects,
+  onOpenSession,
+  onOpenActivity,
+}: SessionsScreenProps) {
   const { t } = useLocale();
   const [sessions, setSessions] = useState<WorkSession[]>([]);
   // Очередь центра активности — единственный источник «требуется участие»
   // (§3.1, §3.2). Раньше экран ждал проп pendingRefs, который в приложении не
   // передавал никто, и индикатор не показывался никогда.
   const waiting = useWaitingState();
-  const livePendingRefs = useMemo(
-    () => pendingRefs ?? pendingRefsFromItems(waiting.items),
-    [pendingRefs, waiting.items],
-  );
-  const [pinnedIds, setPinnedIds] = useState<string[]>(() => loadPinnedSessionIds());
   const [query, setQuery] = useState("");
   const [showArchive, setShowArchive] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -97,22 +79,26 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
     void reload();
   }, [reload]);
 
-  const projectName = useCallback(
-    (projectId: string | undefined): string | undefined =>
-      projectId === undefined || projectId === "" ? undefined : projects.find((p) => p.id === projectId)?.name ?? projectId,
-    [projects],
-  );
-
-  const sagaTitle = useCallback(
-    (sagaId: string | undefined): string | undefined =>
-      sagaId === undefined || sagaId === "" ? undefined : sagas.find((s) => s.saga_id === sagaId)?.title ?? sagaId,
-    [sagas],
-  );
-
   const visible = useMemo(() => searchSessions(sessions, query), [sessions, query]);
-  const split = useMemo(
-    () => splitSessions(visible, pinnedIds, showArchive),
-    [visible, pinnedIds, showArchive],
+  // Поток управления фокусом (§3.2): не каталог сессий с закреплением и архивом
+  // на каждой карточке, а ответ на вопрос «куда вернуться и что требует
+  // внимания прямо сейчас».
+  const continueSession = useMemo(() => {
+    const candidates = visible.filter((session) => session.archived_at === undefined);
+    const byActivity = [...candidates].sort(
+      (a, b) => Date.parse(b.last_activity_at ?? b.updated_at ?? "") - Date.parse(a.last_activity_at ?? a.updated_at ?? ""),
+    );
+    return byActivity[0];
+  }, [visible]);
+  const otherSessions = useMemo(
+    () => visible.filter((session) => session.id !== continueSession?.id && session.archived_at === undefined),
+    [visible, continueSession],
+  );
+  // Требует решения — из очереди центра активности, единственного источника
+  // этого состояния; решённые и отложенные в поток не попадают.
+  const needsYou = useMemo(
+    () => waiting.items.filter((item) => !item.resolved && item.deferred_until === undefined),
+    [waiting.items],
   );
 
   const onCreate = useCallback(async () => {
@@ -145,23 +131,6 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
     }
   }, [draftTitle, draftDescription, draftProject, projects, onOpenSession, reload]);
 
-  const onArchive = useCallback(
-    async (session: WorkSession, archived: boolean) => {
-      try {
-        await archiveWorkSession(session.id, archived);
-        setError(undefined);
-        await reload();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [reload],
-  );
-
-  const onPin = useCallback((session: WorkSession) => {
-    setPinnedIds(togglePinnedSession(session.id));
-  }, []);
-
   if (loading) {
     return (
       <div className="screen sessions-screen">
@@ -169,57 +138,6 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
       </div>
     );
   }
-
-  const renderSession = (session: WorkSession) => {
-    const view = sessionCardView(session, {
-      projectName: projectName(session.project_id),
-      sagaTitle: sagaTitle(session.saga_id),
-      needsHuman: sessionNeedsHuman(session, livePendingRefs),
-    });
-    const pinned = pinnedIds.includes(session.id);
-    return (
-      <Card
-        key={session.id}
-        className="session-card"
-        title={view.title}
-        subtitle={view.description}
-        onClick={() => onOpenSession(session)}
-      >
-        <div className="session-card__meta">
-          {view.context !== undefined && <Badge tone="info">{view.context}</Badge>}
-          {view.needsHuman && <Badge tone="warning">{t("sessions.needsHuman")}</Badge>}
-          {view.lastActivity !== undefined && (
-            <span className="muted">{t("sessions.lastActivity", { time: formatDue(view.lastActivity) })}</span>
-          )}
-        </div>
-        {view.lastChange !== undefined && <p className="session-card__change">{view.lastChange}</p>}
-        <div className="session-card__actions">
-          <Tooltip label={pinned ? t("sessions.unpin") : t("sessions.pin")} placement="bottom">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={(event) => {
-                event.stopPropagation();
-                onPin(session);
-              }}
-            >
-              {pinned ? t("sessions.pinned") : t("sessions.pin")}
-            </Button>
-          </Tooltip>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={(event) => {
-              event.stopPropagation();
-              void onArchive(session, !showArchive);
-            }}
-          >
-            {showArchive ? t("sessions.unarchive") : t("sessions.archive")}
-          </Button>
-        </div>
-      </Card>
-    );
-  };
 
   return (
     <div className="screen sessions-screen">
@@ -232,10 +150,12 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
             placeholder={t("sessions.searchPlaceholder")}
             aria-label={t("sessions.searchPlaceholder")}
           />
-          <Button variant="secondary" onClick={() => setShowArchive((open) => !open)}>
+          <Button variant="ghost" size="sm" onClick={() => setShowArchive((open) => !open)}>
             {showArchive ? t("sessions.showActive") : t("sessions.showArchive")}
           </Button>
-          <Button onClick={() => setCreating((open) => !open)}>{t("sessions.create.open")}</Button>
+          <Button variant="primary" onClick={() => setCreating((open) => !open)}>
+            {t("sessions.create.open")}
+          </Button>
         </div>
       </div>
       {error && <div className="error-banner">{error}</div>}
@@ -277,27 +197,127 @@ export function SessionsScreen({ projects, sagas = [], pendingRefs, onOpenSessio
         </Card>
       )}
 
-      {split.pinned.length === 0 && split.recent.length === 0 ? (
-        <EmptyState
-          title={showArchive ? t("sessions.emptyArchiveTitle") : t("sessions.emptyTitle")}
-          description={showArchive ? t("sessions.emptyArchiveHint") : t("sessions.emptyHint")}
-        />
+      {showArchive ? (
+        <ArchivedSessions sessions={visible} onOpenSession={onOpenSession} />
       ) : (
-        <div className="sessions-list">
-          {split.pinned.length > 0 && (
-            <>
-              <h2 className="sessions-group">{t("sessions.pinnedGroup")}</h2>
-              {split.pinned.map(renderSession)}
-            </>
+        <div className="focus-stream">
+          {/* Продолжить работу: активная сессия — то, к чему человек
+              возвращается. Это и есть управление фокусом, а не каталог. */}
+          {continueSession !== undefined && (
+            <section className="focus-stream__block">
+              <h2 className="focus-stream__title">{t("sessions.focus.continue")}</h2>
+              <button
+                type="button"
+                className="focus-item focus-item--primary"
+                onClick={() => onOpenSession(continueSession)}
+              >
+                <span className="focus-item__main">
+                  <span className="focus-item__name">{continueSession.title}</span>
+                  <span className="focus-item__meta muted">
+                    {t("sessions.lastActivity", {
+                      time: formatDue(continueSession.last_activity_at ?? continueSession.updated_at ?? continueSession.created_at),
+                    })}
+                  </span>
+                </span>
+                <span className="focus-item__go" aria-hidden="true">
+                  →
+                </span>
+              </button>
+            </section>
           )}
-          {split.recent.length > 0 && (
-            <>
-              {split.pinned.length > 0 && <h2 className="sessions-group">{t("sessions.recentGroup")}</h2>}
-              {split.recent.map(renderSession)}
-            </>
+
+          {/* Требует решения: то, что ждёт человека прямо сейчас — из очереди
+              центра активности, единственного источника этого состояния. */}
+          {needsYou.length > 0 && (
+            <section className="focus-stream__block">
+              <h2 className="focus-stream__title">{t("sessions.focus.needsYou")}</h2>
+              {needsYou.slice(0, 5).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="focus-item"
+                  onClick={() => onOpenActivity?.()}
+                  disabled={onOpenActivity === undefined}
+                >
+                  <span className="focus-item__main">
+                    <span className="focus-item__name">{item.title}</span>
+                    {item.detail !== undefined && <span className="focus-item__meta muted">{item.detail}</span>}
+                  </span>
+                  <span className="focus-item__go" aria-hidden="true">
+                    →
+                  </span>
+                </button>
+              ))}
+              {needsYou.length > 5 && (
+                <button type="button" className="focus-item focus-item--more" onClick={() => onOpenActivity?.()}>
+                  <span className="focus-item__main">
+                    <span className="focus-item__name muted">{t("sessions.focus.moreInActivity")}</span>
+                  </span>
+                </button>
+              )}
+            </section>
+          )}
+
+          {/* Остальные сессии — компактным потоком, а не карточками с
+              закреплением и архивированием на каждой. */}
+          {otherSessions.length > 0 && (
+            <section className="focus-stream__block">
+              <h2 className="focus-stream__title">{t("sessions.focus.otherSessions")}</h2>
+              {otherSessions.map((session) => (
+                <button
+                  key={session.id}
+                  type="button"
+                  className="focus-item"
+                  onClick={() => onOpenSession(session)}
+                >
+                  <span className="focus-item__main">
+                    <span className="focus-item__name">{session.title}</span>
+                    {session.last_change_summary !== undefined && session.last_change_summary !== "" && (
+                      <span className="focus-item__meta muted">{session.last_change_summary}</span>
+                    )}
+                  </span>
+                  <span className="focus-item__go" aria-hidden="true">
+                    →
+                  </span>
+                </button>
+              ))}
+            </section>
+          )}
+
+          {continueSession === undefined && needsYou.length === 0 && otherSessions.length === 0 && (
+            <EmptyState title={t("sessions.emptyTitle")} description={t("sessions.emptyHint")} />
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Архив остаётся доступным, но вторичным — это не рабочий поток. */
+function ArchivedSessions({
+  sessions,
+  onOpenSession,
+}: {
+  sessions: WorkSession[];
+  onOpenSession: (session: WorkSession) => void;
+}) {
+  const { t } = useLocale();
+  if (sessions.length === 0) {
+    return <EmptyState title={t("sessions.emptyArchiveTitle")} description={t("sessions.emptyArchiveHint")} />;
+  }
+  return (
+    <div className="sessions-list">
+      <h2 className="sessions-group">{t("sessions.recentGroup")}</h2>
+      {sessions.map((session) => (
+        <button key={session.id} type="button" className="focus-item" onClick={() => onOpenSession(session)}>
+          <span className="focus-item__main">
+            <span className="focus-item__name">{session.title}</span>
+          </span>
+          <span className="focus-item__go" aria-hidden="true">
+            →
+          </span>
+        </button>
+      ))}
     </div>
   );
 }

@@ -248,7 +248,11 @@ export function AppShell() {
     switch (route) {
       case "sessions":
         return activeSessionId === undefined ? (
-          <SessionsScreen projects={projects} onOpenSession={(session) => setActiveSessionId(session.id)} />
+          <SessionsScreen
+            projects={projects}
+            onOpenSession={(session) => setActiveSessionId(session.id)}
+            onOpenActivity={() => setRoute("activity")}
+          />
         ) : (
           <SessionWorkspace
             sessionId={activeSessionId}

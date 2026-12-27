@@ -181,6 +181,12 @@ export function SessionWorkspace({
   const [selectedDialogId, setSelectedDialogId] = useState<string | undefined>();
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const [relatedOpen, setRelatedOpen] = useState(false);
+  // Контекст сессии — по требованию. Раньше над диалогом выстраивались десять
+  // блоков (участники, сводка, рабочие копии, среды, картина работы, обобщение,
+  // связанная работа, git…), и до самой работы приходилось скроллить через них
+  // все. Теперь сессия открывается сразу в диалог, а всё остальное раскрывается
+  // одним переключателем «Контекст».
+  const [contextOpen, setContextOpen] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   // Переименование сессии на месте: опечатка в названии не повод заводить
@@ -821,6 +827,14 @@ export function SessionWorkspace({
               {t(backgroundNote.key, { count: backgroundNote.count })}
             </span>
           )}
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={contextOpen}
+            onClick={() => setContextOpen((open) => !open)}
+          >
+            {contextOpen ? t("sessions.workspace.hideContext") : t("sessions.workspace.showContext")}
+          </Button>
         </div>
       </header>
 
@@ -832,6 +846,90 @@ export function SessionWorkspace({
       )}
       {error && <div className="error-banner">{error}</div>}
 
+      {/* Диалоги сессии — сразу под заголовком: открытие сессии это вход в
+          работу, а не в свалку контекста. Один или несколько диалогов,
+          основной открыт (§3.3, §12 этап 1). */}
+      <section className="session-workspace__dialogs">
+        <div className="session-workspace__dialogs-bar">
+          <span className="muted">{t("sessions.workspace.dialogs")}</span>
+          <Button variant="ghost" size="sm" onClick={() => setLinkDialogOpen((open) => !open)}>
+            {t("sessions.workspace.linkDialog")}
+          </Button>
+        </div>
+        {linkDialogOpen && (
+          <Card className="session-workspace__link">
+            {linkableDialogs.length === 0 ? (
+              <p className="muted">{t("sessions.workspace.linkDialogEmpty")}</p>
+            ) : (
+              <ul className="session-workspace__items">
+                {linkableDialogs.slice(0, 20).map((dialog) => (
+                  <li key={dialog.id} className="session-workspace__item">
+                    <button type="button" className="chip chip--link" onClick={() => void onAddDialog(dialog.id)}>
+                      {dialog.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        )}
+        {sessionDialogs.length === 0 ? (
+          <EmptyState
+            title={t("sessions.workspace.emptyDialogsTitle")}
+            description={t("sessions.workspace.emptyDialogsHint")}
+            action={
+              <Button onClick={onNewDialog}>{t("sessions.workspace.newDialog")}</Button>
+            }
+          />
+        ) : (
+          <div className="session-workspace__dialog-pane">
+            {sessionDialogs.map((dialog) => (
+              <span key={dialog.id} className="session-workspace__dialog-chip">
+                <button
+                  type="button"
+                  className={cx("chip", "chip--link", dialog.id === activeDialogId && "chip--active")}
+                  onClick={() => onSelectDialog(dialog.id)}
+                >
+                  {dialog.title}
+                </button>
+                <button
+                  type="button"
+                  className="session-workspace__dialog-remove"
+                  title={t("sessions.workspace.unlinkDialog")}
+                  aria-label={t("sessions.workspace.unlinkDialog")}
+                  onClick={() => void onRemoveDialog(dialog.id)}
+                >
+                  ✕
+                </button>
+              </span>
+            ))}
+            <DialogWorkspace
+              tasks={sessionDialogs}
+              artifacts={artifacts}
+              agents={agents}
+              draftIds={draftIds}
+              selectedTaskId={activeDialogId}
+              onSelectTask={onSelectDialog}
+              onOpenArtifact={(id) => onOpenArtifact?.(id)}
+              onNewDialog={onNewDialog}
+              onDraftAgent={(id, agentId) =>
+                setAgentTasks((prev) => prev.map((task) => (task.id === id ? { ...task, agent_id: agentId } : task)))
+              }
+              onDialogDeleted={(id) => {
+                setAgentTasks((prev) => prev.filter((task) => task.id !== id));
+                setSelectedDialogId((prev) => (prev === id ? undefined : prev));
+              }}
+            />
+          </div>
+        )}
+      </section>
+
+      {/* Контекст сессии — по требованию: участники, сводка с последнего
+          посещения, рабочие копии и среды, картина работы, обобщение, связанная
+          работа и git-активность. Всё это нужно время от времени, но не должно
+          стоять между человеком и диалогом. */}
+      {contextOpen && (
+        <div className="session-workspace__context">
       {/* Участники сессии (§2.2) и изменения коллег (§4.1): над одной
           сессией работают несколько человек, и это видно. */}
       <section className="session-workspace__members">
@@ -1304,82 +1402,8 @@ export function SessionWorkspace({
           </div>
         )}
       </section>
-
-      {/* Диалоги сессии: один или несколько, основной открыт (§3.3, §12 этап 1). */}
-      <section className="session-workspace__dialogs">
-        <div className="session-workspace__dialogs-bar">
-          <span className="muted">{t("sessions.workspace.dialogs")}</span>
-          <Button variant="ghost" size="sm" onClick={() => setLinkDialogOpen((open) => !open)}>
-            {t("sessions.workspace.linkDialog")}
-          </Button>
         </div>
-        {linkDialogOpen && (
-          <Card className="session-workspace__link">
-            {linkableDialogs.length === 0 ? (
-              <p className="muted">{t("sessions.workspace.linkDialogEmpty")}</p>
-            ) : (
-              <ul className="session-workspace__items">
-                {linkableDialogs.slice(0, 20).map((dialog) => (
-                  <li key={dialog.id} className="session-workspace__item">
-                    <button type="button" className="chip chip--link" onClick={() => void onAddDialog(dialog.id)}>
-                      {dialog.title}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        )}
-        {sessionDialogs.length === 0 ? (
-          <EmptyState
-            title={t("sessions.workspace.emptyDialogsTitle")}
-            description={t("sessions.workspace.emptyDialogsHint")}
-            action={
-              <Button onClick={onNewDialog}>{t("sessions.workspace.newDialog")}</Button>
-            }
-          />
-        ) : (
-          <div className="session-workspace__dialog-pane">
-            {sessionDialogs.map((dialog) => (
-              <span key={dialog.id} className="session-workspace__dialog-chip">
-                <button
-                  type="button"
-                  className={cx("chip", "chip--link", dialog.id === activeDialogId && "chip--active")}
-                  onClick={() => onSelectDialog(dialog.id)}
-                >
-                  {dialog.title}
-                </button>
-                <button
-                  type="button"
-                  className="session-workspace__dialog-remove"
-                  title={t("sessions.workspace.unlinkDialog")}
-                  aria-label={t("sessions.workspace.unlinkDialog")}
-                  onClick={() => void onRemoveDialog(dialog.id)}
-                >
-                  ✕
-                </button>
-              </span>
-            ))}
-            <DialogWorkspace
-              tasks={sessionDialogs}
-              artifacts={artifacts}
-              agents={agents}
-              draftIds={draftIds}
-              selectedTaskId={activeDialogId}
-              onSelectTask={onSelectDialog}
-              onOpenArtifact={(id) => onOpenArtifact?.(id)}
-              onNewDialog={onNewDialog}
-              onDraftAgent={(id, agentId) =>
-                setAgentTasks((prev) => prev.map((task) => (task.id === id ? { ...task, agent_id: agentId } : task)))
-              }
-              onDialogDeleted={(id) => {
-                setAgentTasks((prev) => prev.filter((task) => task.id !== id));
-                setSelectedDialogId((prev) => (prev === id ? undefined : prev));
-              }}
-            />
-          </div>
-        )}
-      </section>
+      )}
     </div>
   );
 }
