@@ -177,6 +177,9 @@ function ActivityRow({ item, expanded, onToggle, onOpenOrigin, onOpenArtifact }:
   const { t } = useLocale();
   const session = sessionOfItem(item);
   const group = activityGroupOf(item);
+  // §9.1: контекст запроса — диалог и agent run, из которых он пришёл.
+  const runId = item.request?.run_id;
+  const dialogId = item.request?.task_id;
   const decide = (kind: HITLDecisionKind, draft: DecisionDraft): void => {
     void waitingStore.decide(item, kind, draft, "user");
   };
@@ -184,6 +187,18 @@ function ActivityRow({ item, expanded, onToggle, onOpenOrigin, onOpenArtifact }:
     <Card className={cx("activity-card", `activity-card--${group}`)} title={item.title}>
       <div className="activity-card__meta">
         {session !== undefined && <Badge tone="info">{session.title ?? session.id}</Badge>}
+        {/* §9.1: запрос должен содержать сессию, диалог и agent run — иначе
+            человек не понимает, откуда пришёл вопрос и к чему он относится. */}
+        {runId !== undefined && (
+          <span className="muted activity-card__run" title={t("activity.runHint")}>
+            {t("activity.run", { id: runId.slice(-6) })}
+          </span>
+        )}
+        {dialogId !== undefined && (
+          <span className="muted activity-card__dialog" title={t("activity.dialogHint")}>
+            {t("activity.dialog", { id: dialogId.slice(-6) })}
+          </span>
+        )}
         {item.deadline !== undefined && (
           <span className="muted">{t("activity.deadline", { time: formatDue(item.deadline) })}</span>
         )}

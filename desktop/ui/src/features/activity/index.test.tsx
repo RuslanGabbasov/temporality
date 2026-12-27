@@ -139,6 +139,20 @@ describe("ActivityCenter (§3.2)", () => {
     expect(opened).toEqual([{ sessionId: "wsess-sync", dialogId: "run-7" }]);
   });
 
+  // §9.1: запрос должен содержать сессию, диалог и agent run — иначе человек не
+  // понимает, откуда пришёл вопрос и к чему он относится.
+  it("несёт agent run и диалог, из которых пришёл запрос (§9.1)", async () => {
+    await render();
+    await seed([
+      {
+        ...decisionItem,
+        request: { ...decisionItem.request!, task_id: "at-42" },
+      },
+    ]);
+    expect(text()).toContain("запуск run-7");
+    expect(text()).toContain("диалог at-42");
+  });
+
   it("быстрый ответ доступен прямо в очереди (§5.3)", async () => {
     await render();
     await seed([decisionItem]);
