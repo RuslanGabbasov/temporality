@@ -7,7 +7,7 @@
  * reasoning хода из журнала.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 export interface ThinkingBlockLabels {
   /** Нейтральное название («Размышление») — когда дайджеста нет. */
@@ -23,6 +23,14 @@ export interface ThinkingBlockProps {
   reasoning?: string;
   /** Сколько секунд модель думает (live) или думала (завершённый ход). */
   seconds?: number;
+  /**
+   * Момент начала размышления (epoch ms) для живого счётчика. Если задан и
+   * `live`, блок тикает сам — раз в секунду обновляется только он, а не весь
+   * чат. Раньше счётчик жил в состоянии родителя, и каждую секунду заново
+   * рендерилась вся переписка: в длинном диалоге это и делало интерфейс
+   * «чертовски медленным».
+   */
+  since?: number;
   /** Идёт генерация: заголовок помечается живой точкой. */
   live?: boolean;
   /** Управляемое раскрытие (неуправляемое — useState внутри). */
@@ -31,8 +39,18 @@ export interface ThinkingBlockProps {
   labels: ThinkingBlockLabels;
 }
 
-export function ThinkingBlock({ label, reasoning, seconds, live, open, onToggle, labels }: ThinkingBlockProps): ReactNode | null {
+export function ThinkingBlock({ label, reasoning, seconds, since, live, open, onToggle, labels }: ThinkingBlockProps): ReactNode | null {
   const [ownOpen, setOwnOpen] = useState(false);
+  // Собственный секундный тик: только пока идёт генерация и только если
+  // родитель не прислал готовое число секунд.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const ticksItself = live === true && seconds === undefined && since !== undefined;
+  useEffect(() => {
+    if (!ticksItself) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [ticksItself]);
   const expanded = open ?? ownOpen;
   const toggle = () => {
     if (onToggle !== undefined) {
@@ -44,6 +62,12 @@ export function ThinkingBlock({ label, reasoning, seconds, live, open, onToggle,
   const text = (reasoning ?? "").trim();
   if (text === "" && (label ?? "") === "") return null;
   const head = label !== undefined && label !== "" ? label : labels.title;
+  const elapsed =
+    seconds !== undefined
+      ? seconds
+      : since !== undefined && ticksItself
+        ? Math.max(0, Math.floor((nowMs - since) / 1000))
+        : undefined;
   return (
     <div className={`thinking-block${live ? " thinking-block--live" : ""}${expanded ? " thinking-block--open" : ""}`}>
       <button
@@ -55,8 +79,8 @@ export function ThinkingBlock({ label, reasoning, seconds, live, open, onToggle,
       >
         <span className="thinking-block__dot" aria-hidden="true" />
         <span className="thinking-block__label">{head}</span>
-        {seconds !== undefined && seconds > 0 && (
-          <span className="thinking-block__time">{labels.seconds(seconds)}</span>
+        {elapsed !== undefined && elapsed > 0 && (
+          <span className="thinking-block__time">{labels.seconds(elapsed)}</span>
         )}
         <span className="thinking-block__chevron" aria-hidden="true">
           {expanded ? "▾" : "▸"}

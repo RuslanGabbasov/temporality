@@ -483,7 +483,7 @@ export function DialogWorkspace({
         setTimeout(() => {
           refreshTimers.current.delete(id);
           refreshThread(id);
-        }, 400),
+        }, 80),
       );
     },
     [refreshThread],
@@ -611,15 +611,6 @@ export function DialogWorkspace({
   }, [tasks, streams]);
   const currentStream = threadId !== undefined ? streams[threadId] : undefined;
   const currentBusy = currentStream !== undefined && isBusy(currentStream);
-  // Секунды размышления: тик раз в секунду, пока ход генерируется —
-  // заголовок ThinkingBlock дышит, интвалы без изменений не ререндерят ленту.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!currentBusy) return;
-    setNowMs(Date.now());
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [currentBusy]);
   const currentActive = currentBusy || (thread !== undefined && isServerActive(thread));
   // Раны потока (C-04): связь по correlation_id сообщений и совпадению id;
   // живые раны — адресаты инструкций, прерванные — кандидаты «Продолжить».
@@ -1503,11 +1494,10 @@ export function DialogWorkspace({
                           live
                           label={currentStream.label}
                           reasoning={liveReasoning}
-                          seconds={
-                            currentStream.reasoningAt !== undefined
-                              ? Math.max(0, Math.floor((nowMs - currentStream.reasoningAt) / 1000))
-                              : undefined
-                          }
+                          // Счётчик секунд тикает внутри блока: раньше он жил в
+                          // состоянии этого компонента и заставлял весь чат
+                          // перерисовываться каждую секунду генерации.
+                          since={currentStream.reasoningAt}
                           labels={{
                             title: t("agents.thinking"),
                             seconds: (s) => t("agents.thinking_seconds", { seconds: s }),

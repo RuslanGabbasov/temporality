@@ -104,4 +104,30 @@ describe("ThinkingBlock", () => {
     mount(<ThinkingBlock label="Думаю" live seconds={2} labels={labels} />);
     expect(container.querySelector(".thinking-block--live")).not.toBeNull();
   });
+
+  // since=… — живой счётчик тикает внутри блока. Раньше секунды считал
+  // родитель, и каждую секунду генерации заново рендерилась вся переписка —
+  // в длинном диалоге это и делало чат «чертовски медленным».
+  it("с since живой счётчик тикает сам, без участия родителя", async () => {
+    const since = Date.now() - 3000;
+    mount(<ThinkingBlock label="Думаю" live since={since} labels={labels} />);
+    // Сразу видно накопленные секунды — ждать первого тика не нужно.
+    expect(container.querySelector(".thinking-block__time")?.textContent).toBe("3 с");
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    expect(container.querySelector(".thinking-block__time")?.textContent).toBe("4 с");
+  });
+
+  it("без live счётчик по since не тикает — завершённый ход статичен", async () => {
+    const since = Date.now() - 3000;
+    mount(<ThinkingBlock label="Думал" since={since} labels={labels} />);
+    expect(container.querySelector(".thinking-block__time")).toBeNull();
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    expect(container.querySelector(".thinking-block__time")).toBeNull();
+  });
 });
