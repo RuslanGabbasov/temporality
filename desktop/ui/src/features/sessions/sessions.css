@@ -151,6 +151,39 @@
   color: var(--color-accent);
 }
 
+/* Строка элемента потока: сам элемент и компактные действия §5.3 —
+   закрепление и архивирование, спрятанные за иконками. */
+.focus-item-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+.focus-item__actions {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.focus-item__action {
+  width: 26px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.focus-item__action:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
 .session-create__row {
   display: flex;
   align-items: center;

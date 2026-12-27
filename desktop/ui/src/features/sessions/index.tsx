@@ -17,8 +17,13 @@ import type { Project, SagaBrief, WorkSession } from "../../api/types";
 import { Button, Card, EmptyState, Input, Spinner } from "../../design";
 import { formatDue } from "../../design/format";
 import { useLocale } from "../../i18n";
-import { createWorkSession, listWorkSessions } from "./api";
-import { searchSessions, suggestSessionTitle } from "./sessionsModel";
+import { archiveWorkSession, createWorkSession, listWorkSessions } from "./api";
+import {
+  loadPinnedSessionIds,
+  searchSessions,
+  suggestSessionTitle,
+  togglePinnedSession,
+} from "./sessionsModel";
 import { useWaitingState } from "../hitl/store";
 import "./sessions.css";
 
@@ -62,6 +67,39 @@ export function SessionsScreen({
     [draftTitle, draftProject, projects],
   );
   const [busy, setBusy] = useState(false);
+  // Закрепление и архивирование (§5.3) — компактными действиями, а не кнопками
+  // на пол-карточки. Закреплённые поднимаются в списке остальных сессий.
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => loadPinnedSessionIds());
+
+  const onPin = useCallback((session: WorkSession) => {
+    setPinnedIds(togglePinnedSession(session.id));
+  }, []);
+
+  // Подзаголовок элемента потока (§5.2): описание, проект или сага, сводка
+  // последнего существенного события и дата активности — без технических
+  // счётчиков. Порядок — от самого характерного к общему.
+  const sessionSubtitle = useCallback(
+    (session: WorkSession): string => {
+      const parts: string[] = [];
+      if (session.last_change_summary !== undefined && session.last_change_summary !== "") {
+        parts.push(session.last_change_summary);
+      }
+      if (session.description !== undefined && session.description !== "") {
+        parts.push(session.description);
+      }
+      const project = projects.find((candidate) => candidate.id === session.project_id);
+      if (project !== undefined) parts.push(project.name);
+      if (session.last_activity_at !== undefined || session.updated_at !== undefined) {
+        parts.push(
+          t("sessions.lastActivity", {
+            time: formatDue(session.last_activity_at ?? session.updated_at ?? ""),
+          }),
+        );
+      }
+      return parts.join(" · ");
+    },
+    [projects, t],
+  );
 
   const reload = useCallback(async () => {
     try {
@@ -79,6 +117,20 @@ export function SessionsScreen({
     void reload();
   }, [reload]);
 
+  const onArchive = useCallback(
+    async (session: WorkSession) => {
+      try {
+        await archiveWorkSession(session.id, true);
+        setError(undefined);
+        await reload();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [reload],
+  );
+
+
   const visible = useMemo(() => searchSessions(sessions, query), [sessions, query]);
   // Поток управления фокусом (§3.2): не каталог сессий с закреплением и архивом
   // на каждой карточке, а ответ на вопрос «куда вернуться и что требует
@@ -90,10 +142,11 @@ export function SessionsScreen({
     );
     return byActivity[0];
   }, [visible]);
-  const otherSessions = useMemo(
-    () => visible.filter((session) => session.id !== continueSession?.id && session.archived_at === undefined),
-    [visible, continueSession],
-  );
+  const otherSessions = useMemo(() => {
+    const rest = visible.filter((session) => session.id !== continueSession?.id && session.archived_at === undefined);
+    // Закреплённые поднимаются наверх (§5.3 «закрепление важных сессий»).
+    return [...rest].sort((a, b) => Number(pinnedIds.includes(b.id)) - Number(pinnedIds.includes(a.id)));
+  }, [visible, continueSession, pinnedIds]);
   // Требует решения — из очереди центра активности, единственного источника
   // этого состояния; решённые и отложенные в поток не попадают.
   const needsYou = useMemo(
@@ -213,11 +266,7 @@ export function SessionsScreen({
               >
                 <span className="focus-item__main">
                   <span className="focus-item__name">{continueSession.title}</span>
-                  <span className="focus-item__meta muted">
-                    {t("sessions.lastActivity", {
-                      time: formatDue(continueSession.last_activity_at ?? continueSession.updated_at ?? continueSession.created_at),
-                    })}
-                  </span>
+                  <span className="focus-item__meta muted">{sessionSubtitle(continueSession)}</span>
                 </span>
                 <span className="focus-item__go" aria-hidden="true">
                   →
@@ -258,28 +307,51 @@ export function SessionsScreen({
             </section>
           )}
 
-          {/* Остальные сессии — компактным потоком, а не карточками с
-              закреплением и архивированием на каждой. */}
+          {/* Остальные сессии — компактным потоком. §5.2 требует показывать
+              название, описание, проект или сагу, сводку последнего
+              существенного события, необходимость участия и дату активности;
+              §5.3 — закрепление и архивирование. Действия спрятаны за иконками и
+              не занимают место, пока не нужны. */}
           {otherSessions.length > 0 && (
             <section className="focus-stream__block">
               <h2 className="focus-stream__title">{t("sessions.focus.otherSessions")}</h2>
               {otherSessions.map((session) => (
-                <button
-                  key={session.id}
-                  type="button"
-                  className="focus-item"
-                  onClick={() => onOpenSession(session)}
-                >
-                  <span className="focus-item__main">
-                    <span className="focus-item__name">{session.title}</span>
-                    {session.last_change_summary !== undefined && session.last_change_summary !== "" && (
-                      <span className="focus-item__meta muted">{session.last_change_summary}</span>
-                    )}
-                  </span>
-                  <span className="focus-item__go" aria-hidden="true">
-                    →
-                  </span>
-                </button>
+                <div key={session.id} className="focus-item-row">
+                  <button
+                    type="button"
+                    className="focus-item"
+                    onClick={() => onOpenSession(session)}
+                  >
+                    <span className="focus-item__main">
+                      <span className="focus-item__name">{session.title}</span>
+                      <span className="focus-item__meta muted">{sessionSubtitle(session)}</span>
+                    </span>
+                    <span className="focus-item__go" aria-hidden="true">
+                      →
+                    </span>
+                  </button>
+                  <div className="focus-item__actions">
+                    <button
+                      type="button"
+                      className="focus-item__action"
+                      title={pinnedIds.includes(session.id) ? t("sessions.unpin") : t("sessions.pin")}
+                      aria-label={pinnedIds.includes(session.id) ? t("sessions.unpin") : t("sessions.pin")}
+                      aria-pressed={pinnedIds.includes(session.id)}
+                      onClick={() => onPin(session)}
+                    >
+                      ★
+                    </button>
+                    <button
+                      type="button"
+                      className="focus-item__action"
+                      title={t("sessions.archive")}
+                      aria-label={t("sessions.archive")}
+                      onClick={() => void onArchive(session)}
+                    >
+                      ⤓
+                    </button>
+                  </div>
+                </div>
               ))}
             </section>
           )}

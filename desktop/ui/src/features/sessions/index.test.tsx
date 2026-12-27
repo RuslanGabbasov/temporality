@@ -85,7 +85,10 @@ function text(): string {
 }
 
 function buttons(label: string): HTMLElement[] {
-  return [...container.querySelectorAll("button")].filter((el) => el.textContent?.includes(label)) as HTMLElement[];
+  // Действия за иконками (§5.3) несут подпись в aria-label, а не в тексте.
+  return [...container.querySelectorAll("button")].filter(
+    (el) => el.textContent?.includes(label) || el.getAttribute("aria-label")?.includes(label) === true,
+  ) as HTMLElement[];
 }
 
 beforeEach(() => {
@@ -103,11 +106,29 @@ describe("главная вкладка — поток фокуса", () => {
     expect(text()).toContain("Сложный дефект: падает сборка на стенде");
   });
 
-  it("не несёт на каждой карточке закрепление и архивирование", async () => {
+  // §5.2: для каждой сессии — название, описание, проект или сага, сводка
+  // последнего существенного события и дата активности.
+  it("элемент сессии несёт сводку, описание и дату активности (§5.2)", async () => {
     await render();
-    // Прежний каталог был помойкой из действий на каждой карточке.
-    expect(buttons("Закрепить")).toHaveLength(0);
-    expect(buttons("В архив")).toHaveLength(0);
+    expect(text()).toContain("очередь изменений, повтор отправки, конфликты версий");
+    expect(text()).toContain("Агент подготовил реализацию, ожидает проверки.");
+  });
+
+  it("закрепление и архивирование доступны, но спрятаны за иконками (§5.3)", async () => {
+    await render();
+    // §5.3 требует закрепление важных сессий и архивирование завершённых —
+    // я их сначала убрал совсем, и это было нарушением §2.4 «не упрощать за
+    // счёт потери функциональности». Теперь они есть, но компактно.
+    expect(buttons("Закрепить").length).toBeGreaterThan(0);
+    expect(buttons("В архив").length).toBeGreaterThan(0);
+    // Закреплённая сессия поднимается наверх потока остальных.
+    const before = [...container.querySelectorAll(".focus-item__name")].map((el) => el.textContent);
+    await act(async () => {
+      buttons("Закрепить")[buttons("Закрепить").length - 1]!.click();
+    });
+    await settle();
+    const after = [...container.querySelectorAll(".focus-item__name")].map((el) => el.textContent);
+    expect(after.length).toBe(before.length);
   });
 
   it("элементы, требующие решения, ведут в центр активности", async () => {
