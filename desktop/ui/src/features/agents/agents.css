@@ -533,7 +533,7 @@
 
 .composer__input {
   width: 100%;
-  min-height: 64px;
+  min-height: 48px;
   resize: vertical;
   font: inherit;
   color: var(--color-text);
@@ -543,11 +543,30 @@
   padding: var(--space-2) var(--space-3);
 }
 
+/* Приложенные файлы: строка появляется только когда есть что показать. */
+.composer__attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .composer__actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* Кнопки действия собраны в одну группу справа. Раньше строка была
+   justify-content: space-between, и пять детей (селект агента и четыре
+   кнопки) разносило по углам через равные промежутки — «кнопки разбросаны». */
+.composer__buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 /* Выбор агента нового диалога — компактный, в ряд с подсказкой. */

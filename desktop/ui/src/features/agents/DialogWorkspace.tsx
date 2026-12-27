@@ -239,6 +239,12 @@ export function DialogWorkspace({
     thread !== undefined ? agents.find((agent) => agent.id === thread.agent_id)?.name : undefined;
   const threadMessages = threadId ? messages[threadId] : undefined;
   const isDraft = threadId !== undefined && draftIds.includes(threadId);
+  // Агент выбирается один раз — при создании беседы. Как только появилось
+  // первое сообщение, беседа начата: смена агента посреди разговора меняла
+  // адресата у уже идущего диалога. Имя агента при этом видно в шапке
+  // (dialog-pane__agent), поэтому вместо селекта ничего не показываем.
+  const conversationStarted = (threadMessages?.length ?? 0) > 0;
+  const canChangeAgent = isDraft && !conversationStarted;
   // Текущий черновик композера — из карты черновиков активного потока.
   const draftEntry = (threadId !== undefined ? drafts[threadId] : undefined) ?? emptyDraft();
   const draft = draftEntry.text;
@@ -468,6 +474,10 @@ export function DialogWorkspace({
   const scheduleRefresh = useCallback(
     (id: string): void => {
       if (refreshTimers.current.has(id)) return;
+      // Дебаунс нужен, чтобы схлопнуть пачку событий в одно перечитывание, но
+      // 400 мс на КАЖДЫЙ ответ агента — это заметная пауза после каждой реплики:
+      // ответ уже пришёл, а лента обновляется ещё через треть секунды. 80 мс
+      // схлопывают ту же пачку, но ответ появляется сразу.
       refreshTimers.current.set(
         id,
         setTimeout(() => {
@@ -1525,6 +1535,10 @@ export function DialogWorkspace({
             </div>
 
             <footer className="composer">
+              {/* Вложения показываются только когда они есть: пустая строка с
+                  одной скрепкой над полем ввода занимала место впустую, пока
+                  ничего не приложено. Кнопка прикрепления — в строке действий. */}
+              {draftAttachments.length > 0 && (
               <div className="composer__attachments">
                 {draftAttachments.map((item) => (
                   <span
@@ -1572,26 +1586,19 @@ export function DialogWorkspace({
                     </button>
                   </span>
                 ))}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<PaperclipIcon />}
-                  title={t("agents.sendFile")}
-                  aria-label={t("agents.sendFile")}
-                  onClick={() => fileInputRef.current?.click()}
-                />
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  className="composer__file-input"
-                  onChange={(event) => {
-                    const files = Array.from(event.target.files ?? []);
-                    event.target.value = "";
-                    for (const file of files) uploadFile(file);
-                  }}
-                />
               </div>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="composer__file-input"
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  event.target.value = "";
+                  for (const file of files) uploadFile(file);
+                }}
+              />
               <div className="composer__input-wrap">
                 {mentionOpen && (
                   <ul className="mention-menu" role="listbox">
@@ -1660,7 +1667,10 @@ export function DialogWorkspace({
                 {currentStream?.phase === "error" && (
                   <span className="composer__error">{currentStream.error}</span>
                 )}
-                {isDraft && (
+                {/* Агент выбирается один раз — в начале беседы. После первого
+                    сообщения селект исчезает: имя агента уже показано в шапке
+                    диалога, а менять адресата у идущего разговора незачем. */}
+                {canChangeAgent && (
                   <Select
                     className="composer__agent"
                     label={t("agents.dialogAgent")}
@@ -1669,51 +1679,64 @@ export function DialogWorkspace({
                     onValueChange={(agentId) => threadId && onDraftAgent(threadId, agentId)}
                   />
                 )}
-                {/* R-06: прерывание хода и остановка Run — разные действия с
-                    разной серверной семантикой, оба — иконками. */}
-                {stopActions.canCancelTurn && (
+                {/* Кнопки действия — одна группа справа, а не вразброс по всей
+                    ширине строки (justify-content: space-between разносил их
+                    по углам). */}
+                <div className="composer__buttons">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<PaperclipIcon />}
+                    title={t("agents.sendFile")}
+                    aria-label={t("agents.sendFile")}
+                    onClick={() => fileInputRef.current?.click()}
+                  />
+                  {/* R-06: прерывание хода и остановка Run — разные действия с
+                      разной серверной семантикой, оба — иконками. */}
+                  {stopActions.canCancelTurn && (
+                    <Button
+                      variant="secondary"
+                      icon={<InterruptIcon />}
+                      title={t("agents.interruptTurn")}
+                      aria-label={t("agents.interruptTurn")}
+                      onClick={() => void interruptTurn()}
+                    />
+                  )}
+                  {stopActions.canStopRun && (
+                    <Button
+                      variant="danger"
+                      icon={<StopIcon />}
+                      title={t("agents.stopRun")}
+                      aria-label={t("agents.stopRun")}
+                      onClick={() => void stopRunAction()}
+                    />
+                  )}
+                  {currentActive && !stopActions.canCancelTurn && !stopActions.canStopRun && threadRuns.length === 0 && (
+                    <Button
+                      variant="danger"
+                      icon={<StopIcon />}
+                      title={t("agents.stopGeneration")}
+                      aria-label={t("agents.stopGeneration")}
+                      onClick={() => void stopGeneration()}
+                    />
+                  )}
                   <Button
                     variant="secondary"
-                    icon={<InterruptIcon />}
-                    title={t("agents.interruptTurn")}
-                    aria-label={t("agents.interruptTurn")}
-                    onClick={() => void interruptTurn()}
+                    icon={<PlayIcon />}
+                    title={t("agents.newRun")}
+                    aria-label={t("agents.newRun")}
+                    onClick={() => void startRunFromDraft()}
+                    disabled={!draft.trim()}
                   />
-                )}
-                {stopActions.canStopRun && (
                   <Button
-                    variant="danger"
-                    icon={<StopIcon />}
-                    title={t("agents.stopRun")}
-                    aria-label={t("agents.stopRun")}
-                    onClick={() => void stopRunAction()}
+                    variant="primary"
+                    icon={<SendIcon />}
+                    title={t("agents.send")}
+                    aria-label={t("agents.send")}
+                    onClick={() => void send()}
+                    disabled={!draft.trim()}
                   />
-                )}
-                {currentActive && !stopActions.canCancelTurn && !stopActions.canStopRun && threadRuns.length === 0 && (
-                  <Button
-                    variant="danger"
-                    icon={<StopIcon />}
-                    title={t("agents.stopGeneration")}
-                    aria-label={t("agents.stopGeneration")}
-                    onClick={() => void stopGeneration()}
-                  />
-                )}
-                <Button
-                  variant="secondary"
-                  icon={<PlayIcon />}
-                  title={t("agents.newRun")}
-                  aria-label={t("agents.newRun")}
-                  onClick={() => void startRunFromDraft()}
-                  disabled={!draft.trim()}
-                />
-                <Button
-                  variant="primary"
-                  icon={<SendIcon />}
-                  title={t("agents.send")}
-                  aria-label={t("agents.send")}
-                  onClick={() => void send()}
-                  disabled={!draft.trim()}
-                />
+                </div>
               </div>
             </footer>
             </>
