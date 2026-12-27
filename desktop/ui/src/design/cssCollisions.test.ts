@@ -175,3 +175,53 @@ describe("индикаторы с заданными размерами — бл
     );
   });
 });
+
+/**
+ * Регрессия вёрстки «слиплись контролы пространств и проектов».
+ *
+ * Переключатель сессии встал выше переключателя проекта, а у проекта
+ * оставался верхний отрицательный отступ −8px, которым он раньше поджимался
+ * под бренд. Он полностью съедал нижний отступ сессии в 8px, и между
+ * контролами не оставалось зазора.
+ */
+describe("контролы сайдбара не слипаются", () => {
+  function ruleBody(selector: string): string {
+    for (const [, content] of cssFiles) {
+      const match = content.match(new RegExp(`^\\${selector}\\s*\\{([^}]*)\\}`, "m"));
+      if (match !== null) return match[1];
+    }
+    return "";
+  }
+
+  /** Вертикальные составляющие shorthand margin в пикселях (приближённо). */
+  function verticalMargins(body: string): { top: number; bottom: number } {
+    const shorthand = body.match(/margin\s*:\s*([^;]+);/)?.[1] ?? "";
+    if (shorthand === "") return { top: 0, bottom: 0 };
+    const parts = shorthand.split(/\s+/).filter((part) => part !== "");
+    const px = (value: string): number => {
+      if (value.includes("calc(-1")) return -8;
+      const space = value.match(/var\(--space-(\d)\)/);
+      if (space !== null) return Number(space[1]) * 4;
+      return 0;
+    };
+    // 1 значение — все стороны; 2 — верх/низ и лево/право; 3 — верх, бока, низ.
+    if (parts.length === 1) return { top: px(parts[0]), bottom: px(parts[0]) };
+    if (parts.length === 2) return { top: px(parts[0]), bottom: px(parts[0]) };
+    return { top: px(parts[0]), bottom: px(parts[2]) };
+  }
+
+  it("у переключателя проекта нет отрицательного верхнего отступа", () => {
+    const project = ruleBody(".project-switcher");
+    expect(project, ".project-switcher должен быть объявлен").not.toBe("");
+    expect(verticalMargins(project).top, "отрицательный верх схлопнет зазор с сессией").toBeGreaterThanOrEqual(0);
+  });
+
+  it("между сессией и проектом остаётся заметный зазор", () => {
+    const session = ruleBody(".session-switcher");
+    const project = ruleBody(".project-switcher");
+    expect(session, ".session-switcher должен быть объявлен").not.toBe("");
+    const sessionBottom = verticalMargins(session).bottom;
+    const projectTop = verticalMargins(project).top;
+    expect(sessionBottom + projectTop, "контролы обязаны разделяться, а не слипаться").toBeGreaterThan(0);
+  });
+});
