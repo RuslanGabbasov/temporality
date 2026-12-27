@@ -34,9 +34,11 @@ import {
 import {
   consumeComposerDraft,
   consumeDialogJump,
+  consumeNewDialogJump,
   consumeRunJump,
   onComposerDraft,
   onDialogJump,
+  onNewDialogJump,
   onRunJump,
   type DialogJump,
 } from "./navigation";
@@ -238,6 +240,20 @@ export function AgentsScreen() {
     globalThis.localStorage?.setItem(SELECTED_DIALOG_KEY, id);
     void ensureActiveWorkSession({ agentName });
   }, [agents, t]);
+
+  // Новый диалог извне (§13 «Командная палитра и быстрые действия»): горячая
+  // клавиша и палитра просят создать диалог тем же путём, что и кнопка.
+  // Эффект стоит ниже объявления handleNewDialog — иначе тот ещё не создан.
+  useEffect(() => {
+    const open = () => {
+      consumeNewDialogJump();
+      setTab("dialog");
+      handleNewDialog();
+    };
+    const unsubscribe = onNewDialogJump(open);
+    if (consumeNewDialogJump()) open();
+    return unsubscribe;
+  }, [handleNewDialog]);
 
   const handleDraftAgent = useCallback((id: string, agentId: string) => {
     setDrafts((prev) => prev.map((draft) => (draft.id === id ? { ...draft, agent_id: agentId } : draft)));

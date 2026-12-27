@@ -66,6 +66,32 @@ export function onRunJump(listener: RunJumpListener): () => void {
   };
 }
 
+// Запрос нового диалога извне (§13 «Командная палитра и быстрые действия»):
+// горячая клавиша и командная палитра должны уметь начать новый диалог тем же
+// путём, что и кнопка в интерфейсе. Событие может прийти до монтирования
+// экрана агентов, поэтому откладывается и забирается через consume.
+type NewDialogListener = () => void;
+const newDialogListeners = new Set<NewDialogListener>();
+let pendingNewDialog = false;
+
+export function requestNewDialogJump(): void {
+  pendingNewDialog = true;
+  for (const listener of [...newDialogListeners]) listener();
+}
+
+export function consumeNewDialogJump(): boolean {
+  const pending = pendingNewDialog;
+  pendingNewDialog = false;
+  return pending;
+}
+
+export function onNewDialogJump(listener: NewDialogListener): () => void {
+  newDialogListeners.add(listener);
+  return () => {
+    newDialogListeners.delete(listener);
+  };
+}
+
 // Черновик композера, подготовленный снаружи (§20 «работать в этой папке»):
 // раздел репозиториев кладёт в него `@folder:<путь>` и открывает диалог.
 // Как и переходы, запрос может прийти ДО монтирования экрана — поэтому он

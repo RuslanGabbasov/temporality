@@ -79,18 +79,30 @@ describe("ROUTES titles", () => {
     expect(secondary).toContain("calendar");
   });
 
-  // §9.3: глобальная навигация компактна — сессии, центр активности, работа с
-  // агентами и результатами; всё остальное открывается по запросу.
-  it("главная навигация компактна", () => {
+  // §6.1 нового ТЗ (docs/next-ux-refactoring.md): постоянная навигация сведена к
+  // минимуму — рабочие сессии, центр активности и поиск/палитра. Остальные
+  // разделы открываются из контекста, палитры и поиска (§6.2), а не висят в
+  // постоянном Sidebar.
+  it("главная навигация сведена к минимуму (§6.1)", () => {
     const main = ROUTES.filter((route) => route.kind === "main").map((route) => route.id);
-    expect(main).toEqual(["sessions", "activity", "agents", "artifacts", "inbox"]);
+    expect(main).toEqual(["sessions", "activity"]);
   });
 
-  // Центр активности не вложен в сессию и доступен из любого места (§3.2).
+  it("агенты, артефакты и входящие ушли во вторичные поверхности (§6.2)", () => {
+    const main = ROUTES.filter((route) => route.kind === "main").map((route) => route.id);
+    const secondary = ROUTES.filter((route) => route.kind === "secondary").map((route) => route.id);
+    for (const id of ["agents", "artifacts", "inbox"]) {
+      expect(main, `${id} не должен быть в основной навигации`).not.toContain(id);
+      expect(secondary, `${id} остаётся доступным во вторичных поверхностях`).toContain(id);
+    }
+  });
+
+  // Центр активности не вложен в сессию и доступен из любого места (§4.2).
   it("центр активности — глобальный раздел главной навигации", () => {
     const main = ROUTES.filter((route) => route.kind === "main").map((route) => route.id);
     expect(main).toContain("activity");
-    expect(main.indexOf("activity")).toBeLessThan(main.indexOf("agents"));
+    // Он на втором месте после сессий, а не внутри них — доступен отовсюду.
+    expect(main[1]).toBe("activity");
   });
 
   // §13 ТЗ: нет дублирующих индикаторов одного состояния. «Ждут меня» был

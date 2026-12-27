@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { AgentTask, InboxItem, Notification, Project, Task } from "../api/types";
+import type { AgentTask, InboxItem, Notification, Project, Task, WorkSession } from "../api/types";
+import { listWorkSessions } from "../features/sessions/api";
 import { getDesktopClient } from "../api/client";
 import { matchHotkey } from "../design";
 
@@ -26,7 +27,7 @@ import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
 import { ReposScreen, useHomeDir } from "../features/repos";
 import { SessionsScreen, SessionWorkspace } from "../features/sessions/barrel";
-import { onDialogJump, onRunJump } from "../features/agents/navigation";
+import { onDialogJump, onRunJump, requestNewDialogJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
 import { onArtifactJump } from "../features/artifacts/navigation";
 import { usePendingDecisionsCount } from "../features/hitl/store";
@@ -188,13 +189,63 @@ export function AppShell() {
   useReloadOnStateSnapshot(tasksState.reload);
   const tasks = useMemo(() => tasksState.data ?? [], [tasksState.data]);
 
-  // Глобальные хоткеи (§18.4): Cmd/Ctrl+K — Quick Panel, Cmd/Ctrl+1..5 — разделы.
+  // Переключение между сессиями горячей клавишей (§6.3, §13): список сессий
+  // берётся с сервера, выбор мгновенный и не влияет на агентские циклы.
+  const switchSessionBy = useCallback((direction: number): void => {
+    void (async () => {
+      const sessions = await listWorkSessions({ archived: false }).catch(() => [] as WorkSession[]);
+      if (sessions.length === 0) return;
+      const currentIndex = sessions.findIndex((session) => session.id === activeSessionId);
+      const nextIndex =
+        currentIndex < 0 ? 0 : (currentIndex + direction + sessions.length) % sessions.length;
+      const next = sessions[nextIndex];
+      if (next === undefined) return;
+      setRoute("sessions");
+      setActiveSessionId(next.id);
+      setJumpDialogId(undefined);
+    })();
+  }, [activeSessionId]);
+
+  // Новый диалог из горячей клавиши (§13): открываем раздел агентов и просим
+  // экран создать диалог — тем же путём, что и кнопка в интерфейсе.
+  const requestNewDialog = useCallback((): void => {
+    setRoute("agents");
+    requestNewDialogJump();
+  }, []);
+
+  // Глобальные хоткеи (§13): поиск/палитра, центр активности, переключение
+  // между сессиями, новый диалог и возврат к предыдущему контексту.
   useEffect(() => {
     const mainRoutes = ROUTES.filter((r) => r.kind === "main");
     const onKeyDown = (e: KeyboardEvent) => {
       if (matchHotkey(e, "mod+k")) {
         e.preventDefault();
         setQuickOpen((open) => !open);
+        return;
+      }
+      // Возврат к предыдущему контексту (§13): из открытой сессии — к списку,
+      // из другого раздела — к сессиям.
+      if (matchHotkey(e, "mod+shift+[") || matchHotkey(e, "mod+arrowleft")) {
+        e.preventDefault();
+        if (activeSessionId !== undefined) {
+          setActiveSessionId(undefined);
+          setJumpDialogId(undefined);
+        } else {
+          setRoute(DEFAULT_ROUTE);
+        }
+        return;
+      }
+      // Переключение между сессиями (§6.3): ⌘⇧↑/↓ — предыдущая/следующая.
+      if (matchHotkey(e, "mod+shift+arrowup") || matchHotkey(e, "mod+shift+arrowdown")) {
+        e.preventDefault();
+        const direction = e.key === "ArrowUp" ? -1 : 1;
+        switchSessionBy(direction);
+        return;
+      }
+      // Новый диалог (§13) — открывает экран агентов и создаёт диалог.
+      if (matchHotkey(e, "mod+shift+o")) {
+        e.preventDefault();
+        requestNewDialog();
         return;
       }
       if (e.metaKey || e.ctrlKey) {
@@ -207,7 +258,7 @@ export function AppShell() {
     };
     globalThis.document?.addEventListener("keydown", onKeyDown);
     return () => globalThis.document?.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [activeSessionId, switchSessionBy, requestNewDialog]);
 
   const onTaskCreated = useCallback(() => {
     setDataVersion((v) => v + 1);
