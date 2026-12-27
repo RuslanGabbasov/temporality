@@ -17,12 +17,61 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/temporality-project/temporality/kernel/agent"
 	"github.com/temporality-project/temporality/observation/execstream"
 	"github.com/temporality-project/temporality/workspace"
 )
+
+// execResultWakes — пробуждение ожидающих результата локальной операции.
+//
+// Раньше ход узнавал о результате только очередным опросом хранилища раз в
+// секунду: каждая операция агента теряла на этом до секунды сверх самого
+// исполнения, и на длинном ходе набегали десятки секунд. Результат приходит
+// HTTP-запросом от узла (handleToolRequestResult) — там же мы и будим
+// ожидающего. Опрос остаётся страховкой: корректность от пробуждения не
+// зависит, канал лишь позволяет проснуться раньше.
+var execResultWakes = &execWakeRegistry{waiters: map[string][]chan struct{}{}}
+
+type execWakeRegistry struct {
+	mu      sync.Mutex
+	waiters map[string][]chan struct{}
+}
+
+// wait возвращает канал, который закроется при приходе результата requestID.
+func (r *execWakeRegistry) wait(requestID string) (chan struct{}, func()) {
+	ch := make(chan struct{})
+	r.mu.Lock()
+	r.waiters[requestID] = append(r.waiters[requestID], ch)
+	r.mu.Unlock()
+	return ch, func() {
+		r.mu.Lock()
+		list := r.waiters[requestID]
+		for i, candidate := range list {
+			if candidate == ch {
+				r.waiters[requestID] = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		if len(r.waiters[requestID]) == 0 {
+			delete(r.waiters, requestID)
+		}
+		r.mu.Unlock()
+	}
+}
+
+// notify будит всех ожидающих результата requestID (идемпотентно).
+func (r *execWakeRegistry) notify(requestID string) {
+	r.mu.Lock()
+	list := r.waiters[requestID]
+	delete(r.waiters, requestID)
+	r.mu.Unlock()
+	for _, ch := range list {
+		close(ch)
+	}
+}
 
 // localExecToolVersion — версия контракта аргументов (каноническая часть
 // payload_hash; схемы соответствуют исполнителям desktop/crates/localruntime).
@@ -291,6 +340,14 @@ func (x *desktopLocalExec) runLocal(
 // сеть по результатам tool-запросов localruntime.
 func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.OperationContext, payload desktopToolRequestPayload, deadline time.Time) (string, error) {
 	requestID := payload.RequestID
+	// Пробуждение по приходу результата: узел присылает результат HTTP-запросом,
+	// и мы просыпаемся сразу, не дожидаясь очередного тика опроса. Тикер
+	// остаётся страховкой (событие могло прийти до подписки).
+	resultCh, unsubscribe := execResultWakes.wait(requestID)
+	// Отписка всегда снимает ТЕКУЩУЮ подписку: при каждом пробуждении она
+	// переоформляется, поэтому defer обязан звать актуальную функцию, а не ту,
+	// что была на входе в await.
+	defer func() { unsubscribe() }()
 	ticker := time.NewTicker(x.poll)
 	defer ticker.Stop()
 	startedObserved := false
@@ -340,6 +397,12 @@ func (x *desktopLocalExec) await(ctx context.Context, opCtx execstream.Operation
 				RequestID: requestID, Status: desktopExecStatusCancelled, FinishedAt: &finished,
 			}, "cancelled")
 			return "", fmt.Errorf("local tool cancelled: %w", ctx.Err())
+		case <-resultCh:
+			// Результат пришёл — следующий виток цикла прочитает его немедленно.
+			// Канал закрывается, поэтому подписку восстанавливаем на каждый виток,
+			// если терминальный статус ещё не виден.
+			resultCh, unsubscribe = execResultWakes.wait(requestID)
+			continue
 		case <-ticker.C:
 			// Запрос не подхвачен приложением за отведённое время — отказ
 			// с внятной причиной вместо многоминутного ожидания.

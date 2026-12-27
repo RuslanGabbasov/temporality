@@ -56,6 +56,12 @@ pub struct AppState {
     pub cockpit: RwLock<CockpitStore>,
     /// Local Runtime: узел, политика, сессии исполнения (S5, §10).
     pub runtime: Arc<LocalRuntimeService>,
+    /// Пробуждение автоисполнителя при появлении tool request. Ядро эмитит
+    /// события `tool.requested`/`tool.authorized` в поток, и форвардер
+    /// сигналит сюда — без этого узел узнавал о запросе только очередным
+    /// опросом раз в 5 секунд, и каждая локальная операция агента стоила
+    /// этих секунд ожидания.
+    pub tool_request_wake: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -123,6 +129,7 @@ impl AppState {
             notifications: RwLock::new(NotificationStore::new()),
             cockpit: RwLock::new(CockpitStore::new()),
             runtime,
+            tool_request_wake: Arc::new(tokio::sync::Notify::new()),
         }
     }
 }

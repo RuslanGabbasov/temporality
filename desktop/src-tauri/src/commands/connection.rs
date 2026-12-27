@@ -233,6 +233,15 @@ fn ensure_forwarder(app: &AppHandle, core: &Arc<CoreServices>) {
         loop {
             match events.recv().await {
                 Ok(CoreEvent::Message(message)) => {
+                    // Запрос локального инструмента — повод разбудить
+                    // автоисполнитель немедленно. Иначе узел узнавал о нём
+                    // только очередным опросом (раз в 5 секунд), и каждая
+                    // локальная операция агента добавляла эти секунды.
+                    if server_message_requests_local_tool(&message) {
+                        if let Some(state) = app.try_state::<AppState>() {
+                            state.tool_request_wake.notify_one();
+                        }
+                    }
                     let _ = app.emit("desktop://server-message", Payload { message });
                     mirror_event_cursor(&core);
                 }
@@ -274,6 +283,22 @@ fn mirror_event_cursor(core: &Arc<CoreServices>) {
     if let Some(cursor) = core.connection.router().cursor() {
         core.state_sync.set_event_cursor(Some(cursor));
     }
+}
+
+/// Просит ли это сообщение сервера локальный инструмент (§5.2). Ядро эмитит
+/// `tool.requested` при создании Tool Request и `tool.authorized` после
+/// авторизации — оба означают, что узел может начинать исполнение прямо
+/// сейчас, без ожидания очередного опроса.
+fn server_message_requests_local_tool(message: &ServerMessage) -> bool {
+    let ServerMessage::Events(batch) = message else {
+        return false;
+    };
+    batch.events.iter().any(|event| {
+        matches!(
+            event.event_type.as_str(),
+            "tool.requested" | "tool.authorized" | "tool.request.created"
+        )
+    })
 }
 
 /// Восстановление соединения (§18.3): offline-очередь сверяется с сервером,

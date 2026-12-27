@@ -166,7 +166,23 @@ pub fn spawn_auto_executor(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut attempted: std::collections::HashSet<String> = std::collections::HashSet::new();
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            // Ждём либо сигнала о новом tool request (событие ядра), либо
+            // очередного опроса как страховки. Раньше здесь был слепой сон в
+            // 5 секунд: каждая локальная операция агента ждала в среднем 2,5
+            // секунды, прежде чем узел вообще о ней узнавал, и ход из двадцати
+            // вызовов терял на этом около минуты.
+            let wake = app
+                .try_state::<AppState>()
+                .map(|state| Arc::clone(&state.tool_request_wake));
+            match wake {
+                Some(notify) => {
+                    tokio::select! {
+                        _ = notify.notified() => {}
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+                    }
+                }
+                None => tokio::time::sleep(std::time::Duration::from_secs(5)).await,
+            }
             let state = app.state::<AppState>();
             let Some(api) = server::api(&state) else { continue };
             let node_id = state.runtime.node().id.as_str().to_string();
