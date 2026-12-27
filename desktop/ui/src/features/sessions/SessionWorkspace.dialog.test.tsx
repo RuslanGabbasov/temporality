@@ -126,6 +126,28 @@ describe("переименование сессии", () => {
     expect(input.value).not.toBe("");
   });
 
+  // Претензия: «название заменяется на короткий инпут» — длинное имя
+  // обрезалось, короткое растягивалось. Ширина поля обязана повторять текст.
+  it("поле ввода не короче названия — его ширину задаёт скрытая копия текста", async () => {
+    await render("wsess-sync");
+    const titleBefore = container.querySelector("h1")?.textContent ?? "";
+
+    await act(async () => {
+      (container.querySelector(".session-workspace__rename") as HTMLElement).click();
+    });
+    await settle();
+
+    const measure = container.querySelector(".session-workspace__rename-measure");
+    const input = container.querySelector(".session-workspace__rename-input") as HTMLInputElement;
+    expect(measure, "должна быть скрытая копия текста, задающая ширину").not.toBeNull();
+    expect(measure?.textContent).toBe(input.value);
+    // Всё название на месте, ничего не потеряно при входе в редактирование.
+    expect(input.value).toBe(titleBefore);
+    // Поле лежит внутри обёртки, чей размер задан текстом, — а не фиксированной
+    // шириной min-width, из-за которой оно и было коротким.
+    expect(input.closest(".session-workspace__rename-wrap")).not.toBeNull();
+  });
+
   it("переименование применяет новое название к заголовку", async () => {
     await render("wsess-sync");
     await act(async () => {

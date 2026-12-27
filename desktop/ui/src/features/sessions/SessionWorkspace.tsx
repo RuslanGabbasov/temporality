@@ -772,25 +772,34 @@ export function SessionWorkspace({
         </Button>
         <div className="session-workspace__title">
           {renaming ? (
-            <input
-              className="session-workspace__rename-input"
-              value={renameValue}
-              autoFocus
-              disabled={renameBusy}
-              aria-label={t("sessions.workspace.renameLabel")}
-              onChange={(event) => setRenameValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  void submitRename();
-                }
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  cancelRename();
-                }
-              }}
-              onBlur={() => void submitRename()}
-            />
+            // Ширина инпута повторяет ширину текста: скрытая копия названия
+            // задаёт размер, а поле ложится точно по ней. Иначе длинное имя
+            // обрезалось бы коротким инпутом, а короткое — растягивалось на
+            // всю строку, и заголовок прыгал бы при входе в редактирование.
+            <span className="session-workspace__rename-wrap">
+              <span className="session-workspace__rename-measure" aria-hidden="true">
+                {renameValue}
+              </span>
+              <input
+                className="session-workspace__rename-input"
+                value={renameValue}
+                autoFocus
+                disabled={renameBusy}
+                aria-label={t("sessions.workspace.renameLabel")}
+                onChange={(event) => setRenameValue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void submitRename();
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    cancelRename();
+                  }
+                }}
+                onBlur={() => void submitRename()}
+              />
+            </span>
           ) : (
             <button
               type="button"
