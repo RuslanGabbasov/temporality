@@ -1469,8 +1469,15 @@
 }
 
 .chat-tool-spin {
+  /* display: block обязателен — width/height НЕ действуют на inline-элемент.
+     Спиннер живёт внутри .work-group__mark, а тот не flex-контейнер, поэтому
+     оставался inline: вместо кружка рисовалась полоска высотой в строку — тот
+     самый «изуродованный зелёный кружок слева». В .chat-tool-state он был
+     корректен только потому, что тот inline-flex. */
+  display: block;
   width: 8px;
   height: 8px;
+  flex-shrink: 0;
   border: 1.5px solid var(--color-accent);
   border-top-color: transparent;
   border-radius: 50%;
@@ -1511,21 +1518,38 @@
   border: none;
   background: none;
   padding: 3px 0;
+  border-radius: var(--radius-sm);
   font: inherit;
   font-size: var(--text-sm);
   color: var(--color-text-muted);
+  text-align: left;
   cursor: pointer;
 }
 
 .work-group__head:hover {
   color: var(--color-text);
+  background: var(--color-surface-2);
 }
 
+.work-group__head:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* Знак состояния — центрированная рамка фиксированного размера. Раньше это
+   был span с width: 14px и без высоты: глиф ✓ в нём жил как придётся, а
+   спиннер — без width/height (см. .chat-tool-spin) — и вместо кружка слева
+   торчала вытянутая зелёная полоса. */
 .work-group__mark {
-  width: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
-  text-align: center;
   color: var(--color-success);
+  font-size: var(--text-sm);
+  line-height: 1;
 }
 
 .work-group__mark--failed {
@@ -1547,7 +1571,11 @@
 
 .work-group__chevron {
   margin-left: auto;
-  font-size: var(--text-xs);
+  padding-left: var(--space-2);
+  /* Прежний — 11px наследованного muted, «микроскопический шеврон». */
+  color: var(--color-text);
+  font-size: var(--text-md);
+  line-height: 1;
 }
 
 .work-group .event-feed {

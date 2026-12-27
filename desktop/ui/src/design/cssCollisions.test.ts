@@ -131,3 +131,47 @@ describe("точки-индикаторы не сжимаются", () => {
     expect(dot, "центровка точки по первой строке").toMatch(/margin-top\s*:/);
   });
 });
+
+/**
+ * Регрессия вёрстки «изуродованный зелёный кружок слева от «Выполнение (5)»».
+ *
+ * Спиннер .chat-tool-spin жил внутри .work-group__mark, а тот не был
+ * flex-контейнером. Спиннер оставался inline-элементом, а width/height на
+ * inline НЕ действуют — вместо кружка 8×8 рисовалась полоска высотой в
+ * строку. В .chat-tool-state тот же спиннер выглядел правильно только потому,
+ * что там родитель inline-flex. Правило: элемент с заданными размерами и
+ * скруглением обязан быть блочным, если он не flex-элемент.
+ */
+describe("индикаторы с заданными размерами — блочные", () => {
+  /** Тело правила по селектору в начале строки. */
+  function ruleBody(selector: string): string {
+    for (const [, content] of cssFiles) {
+      const match = content.match(new RegExp(`^\\${selector}\\s*\\{([^}]*)\\}`, "m"));
+      if (match !== null) return match[1];
+    }
+    return "";
+  }
+
+  it("у спиннера задан display: block — иначе width/height игнорируются", () => {
+    const spin = ruleBody(".chat-tool-spin");
+    expect(spin, ".chat-tool-spin должен быть объявлен").not.toBe("");
+    expect(spin, "без display: block спиннер рисуется полоской, а не кружком").toMatch(
+      /display\s*:\s*(block|inline-block|flex)/,
+    );
+  });
+
+  it("знак состояния группы — центрированная рамка фиксированного размера", () => {
+    const mark = ruleBody(".work-group__mark");
+    expect(mark, ".work-group__mark должен быть объявлен").not.toBe("");
+    expect(mark, "гибкая рамка центрирует и глиф ✓, и спиннер").toMatch(/display\s*:\s*flex/);
+    expect(mark, "без явной высоты знак снова растянется").toMatch(/height\s*:/);
+  });
+
+  it("шеврон заголовка группы не микроскопический", () => {
+    const chevron = ruleBody(".work-group__chevron");
+    expect(chevron, ".work-group__chevron должен быть объявлен").not.toBe("");
+    expect(chevron, "11px muted — тот самый микроскопический шеврон").not.toMatch(
+      /font-size\s*:\s*var\(--text-xs\)/,
+    );
+  });
+});
