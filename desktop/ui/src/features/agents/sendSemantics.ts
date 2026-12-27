@@ -135,3 +135,22 @@ export function runIdsForThread(
   }
   return [...ids];
 }
+
+/**
+ * Раны, запущенные из сообщений потока: ядро кладёт id запущенного рана в
+ * linked_task_ids исходного сообщения (desktopConversationLinks предпочитает
+ * RunID, а не TaskID). Это и есть настоящая связь «сообщение → рана»: в
+ * correlation_id обычных сообщений разговора стоит id РАЗГОВОРА, поэтому по
+ * нему ран к треду не привязать.
+ */
+export function linkedRunIds(
+  messages: readonly { linked_task_ids?: readonly string[] }[],
+): string[] {
+  const ids = new Set<string>();
+  for (const message of messages) {
+    for (const id of message.linked_task_ids ?? []) {
+      if (id !== "") ids.add(id);
+    }
+  }
+  return [...ids];
+}

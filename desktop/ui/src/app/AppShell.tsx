@@ -25,7 +25,7 @@ import { WorkspacesScreen } from "../features/workspaces";
 import { AgentsScreen } from "../features/agents";
 import { ReposScreen, useHomeDir } from "../features/repos";
 import { SessionsScreen, SessionWorkspace } from "../features/sessions/barrel";
-import { onDialogJump } from "../features/agents/navigation";
+import { onDialogJump, onRunJump } from "../features/agents/navigation";
 import { ArtifactsScreen } from "../features/artifacts";
 import { onArtifactJump } from "../features/artifacts/navigation";
 import { usePendingDecisionsCount } from "../features/hitl/store";
@@ -212,6 +212,11 @@ export function AppShell() {
   // Переход из Waiting for Me к карточке вопроса в диалоге (§10):
   // оболочка открывает раздел, экран агентов выбирает диалог и прокручивает.
   useEffect(() => onDialogJump(() => setRoute("agents")), []);
+  // Переход «к фоновому рану» (§5): сообщение диалога ведёт прямо в карточку
+  // рана — раздел переключается здесь, вкладку и карточку открывает экран
+  // агентов (onRunJump там же). Без этого переход срабатывал только когда
+  // пользователь уже был на экране агентов.
+  useEffect(() => onRunJump(() => setRoute("agents")), []);
   // Переход «к артефакту» (§6.5): раздел «Артефакты», экран выбирает артефакт.
   useEffect(() => onArtifactJump(() => setRoute("artifacts")), []);
   // Переход «к задаче» (§6.5): раздел «Рабочие пространства» (канбан).

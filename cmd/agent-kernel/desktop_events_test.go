@@ -36,13 +36,40 @@ type fakeDesktopEventStore struct {
 	tasks        map[string]*workspace.WorkTask
 	participants map[string][]workspace.WorkTaskParticipant
 	journal      []observation.Event
+	// conversationSources — обратная привязка разговора к транспорту
+	// (ConversationTransportSource): разговор → источник и его ключ.
+	conversationSources map[string]fakeConversationSource
+}
+
+type fakeConversationSource struct {
+	source               string
+	sourceConversationID string
 }
 
 func newFakeDesktopEventStore() *fakeDesktopEventStore {
 	return &fakeDesktopEventStore{
-		tasks:        map[string]*workspace.WorkTask{},
-		participants: map[string][]workspace.WorkTaskParticipant{},
+		tasks:               map[string]*workspace.WorkTask{},
+		participants:        map[string][]workspace.WorkTaskParticipant{},
+		conversationSources: map[string]fakeConversationSource{},
 	}
+}
+
+// bindConversationSource — привязка разговора к треду транспорта.
+func (f *fakeDesktopEventStore) bindConversationSource(conversationID, source, sourceConversationID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.conversationSources[conversationID] = fakeConversationSource{source, sourceConversationID}
+}
+
+// ConversationTransportSource — обратная привязка (как в workspace.Store).
+func (f *fakeDesktopEventStore) ConversationTransportSource(_ context.Context, conversationID string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	binding, ok := f.conversationSources[conversationID]
+	if !ok {
+		return "", "", workspace.ErrNotFound
+	}
+	return binding.source, binding.sourceConversationID, nil
 }
 
 func (f *fakeDesktopEventStore) addEvent(ev observation.Event) {

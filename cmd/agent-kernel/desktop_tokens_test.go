@@ -183,6 +183,10 @@ func TestDesktopEventsTokenStreamConversationTurn(t *testing.T) {
 	readDesktopMessage(t, conn) // subscribed
 	time.Sleep(10 * desktopEventPollWait)
 
+	// Разговор привязан к треду десктопа — поток обязан нести его id в task_id,
+	// иначе клиент не может связать токены со своим диалогом и отбрасывает их.
+	store.bindConversationSource("conv-1", "desktop", "task:at-1")
+
 	// Ход шлёт turn.* с context.run = ключ потока токенов (webTurnDispatcher).
 	tokenKey := conversationTokenStreamKey("conv-1", "dm-1")
 	now := time.Now().UTC()
@@ -195,6 +199,7 @@ func TestDesktopEventsTokenStreamConversationTurn(t *testing.T) {
 	bus.Publish(tokenKey, 1, "Ответ модели", "размышление")
 	payload := readDesktopTokenStream(t, conn)
 	require.Equal(t, tokenKey, payload["run_id"])
+	require.Equal(t, "at-1", payload["task_id"], "поток несёт id треда десктопа, а не пустую строку")
 	require.Equal(t, "delta", payload["kind"])
 	require.Equal(t, "Ответ модели", payload["text"])
 	require.Equal(t, "размышление", payload["reasoning"])

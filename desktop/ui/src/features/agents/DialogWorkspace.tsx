@@ -40,10 +40,12 @@ import { completeFolder } from "./folderComplete";
 import { folderOptionsFromCompletion, folderQueryOf, insertionCompletes } from "./folderSuggest";
 import {
   isActiveRun,
+  linkedRunIds,
   resolveSendAction,
   resolveStopActions,
   runIdsForThread,
 } from "./sendSemantics";
+import { requestRunJump } from "./navigation";
 import { RunTabView } from "./RunTabView";
 import { AGENT_ACTIVE_STATUSES, buildTimeline, displayToolName, groupTimeline, type TimelineNode } from "@temporality/ui-core";
 import { ThinkingBlock } from "@temporality/ui-core/chat/thinking";
@@ -612,12 +614,16 @@ export function DialogWorkspace({
   const currentStream = threadId !== undefined ? streams[threadId] : undefined;
   const currentBusy = currentStream !== undefined && isBusy(currentStream);
   const currentActive = currentBusy || (thread !== undefined && isServerActive(thread));
-  // Раны потока (C-04): связь по correlation_id сообщений и совпадению id;
-  // живые раны — адресаты инструкций, прерванные — кандидаты «Продолжить».
+  // Раны потока (C-04): связь по correlation_id сообщений, по linked_task_ids
+  // (ядро кладёт туда id запущенного рана) и по совпадению id треда. Раньше
+  // брался только correlation_id, а desktopDialogFromConversation ставит туда
+  // id РАЗГОВОРА — поэтому ран, запущенный из диалога, к треду не
+  // привязывался, и вкладка с ним не появлялась никогда.
   const threadRunIds = useMemo(
     () =>
       new Set([
         ...(threadId !== undefined ? runIdsForThread(threadId, threadMessages ?? []) : []),
+        ...(threadId !== undefined ? linkedRunIds(threadMessages ?? []) : []),
         ...(threadId !== undefined ? [threadId] : []),
       ]),
     [threadId, threadMessages],
@@ -1433,6 +1439,30 @@ export function DialogWorkspace({
                             );
                           })}
                           {linkedTaskIds.map((id) => {
+                            // Ядро кладёт в linked_task_ids id запущенного РАНА
+                            // (desktopConversationLinks предпочитает RunID), а ищем мы
+                            // среди задач агентов — там только TaskID. Поэтому раньше
+                            // поиск не срабатывал и вместо ссылки рисовался простой
+                            // текст: «ссылки на фоновый ран нет, перейти к нему я не
+                            // могу». Сначала проверяем раны.
+                            const backgroundRun = runs.find((candidate) => candidate.run_id === id);
+                            if (backgroundRun !== undefined) {
+                              return (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  className="run-chip"
+                                  title={t("agents.openRun")}
+                                  onClick={() => requestRunJump({ runId: backgroundRun.run_id })}
+                                >
+                                  <span className={cx("run-chip__dot", `run-chip__dot--${backgroundRun.status}`)} />
+                                  <span className="run-chip__title">{backgroundRun.title}</span>
+                                  <span className="run-chip__arrow" aria-hidden="true">
+                                    →
+                                  </span>
+                                </button>
+                              );
+                            }
                             const run = tasks.find((candidate) => candidate.id === id);
                             if (run === undefined) {
                               return (

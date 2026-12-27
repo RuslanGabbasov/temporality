@@ -183,6 +183,14 @@ type desktopEventSession struct {
 	tokenSubs map[string]*desktopTokenSub
 	tokenIn   chan desktopTokenRelay
 
+	// convThreads — ключ потока токенов разговорного хода → id треда десктопа.
+	// Разговорные ходы публикуют токены под хешированным ключом
+	// `conversation:<sha256(conversationID, messageID)>`, из которого клиент не
+	// может достать ни разговор, ни тред. Без этого сопоставления UI отбрасывал
+	// КАЖДЫЙ токен разговорного хода: стрима текста и прогресса размышления не
+	// было видно, а ответ появлялся целиком и сразу.
+	convThreads map[string]string
+
 	// writeMu сериализует все записи в сокет (основной цикл + ответы
 	// readLoop на JSON-мусор): у Conn допустим только один писатель.
 	writeMu   sync.Mutex
@@ -737,13 +745,70 @@ func (s *desktopEventSession) trackTokenStream(ctx context.Context, env desktopE
 	if runID == "" {
 		return
 	}
+	// Разговорный ход: запоминаем, к какому треду десктопа относится этот
+	// поток токенов — клиент по хешированному ключу его не выведет.
+	if conversationTurn {
+		conversationID, _ := env.Data["conversation_id"].(string)
+		if threadID := s.desktopConversationThreadID(ctx, conversationID); threadID != "" {
+			if s.convThreads == nil {
+				s.convThreads = map[string]string{}
+			}
+			s.convThreads[runID] = threadID
+		}
+	}
 	terminal := desktopTokenRunTerminal[env.EventType] ||
 		(desktopTokenTurnTerminal[env.EventType] && (conversationTurn || strings.HasPrefix(runID, "conversation:")))
 	if terminal {
 		s.unsubscribeToken(runID)
 		return
 	}
-	s.subscribeToken(ctx, runID, env.Context.Task)
+	s.subscribeToken(ctx, runID, s.tokenTaskID(runID, env.Context.Task))
+}
+
+// desktopConversationThreadID — id треда десктопа, к которому привязан разговор
+// (обратная привязка conversation_transport). Нужен, чтобы поток токенов
+// разговорного хода нёс task_id, по которому клиент находит свой диалог.
+func (s *desktopEventSession) desktopConversationThreadID(ctx context.Context, conversationID string) string {
+	if conversationID == "" || s.d.store == nil {
+		return ""
+	}
+	lookup, ok := s.d.store.(desktopConversationSourceLookup)
+	if !ok {
+		return ""
+	}
+	source, sourceConversationID, err := lookup.ConversationTransportSource(ctx, conversationID)
+	if err != nil || source != "desktop" {
+		return ""
+	}
+	return desktopThreadIDFromKey(sourceConversationID)
+}
+
+// desktopConversationSourceLookup — обратная привязка разговора к транспорту.
+type desktopConversationSourceLookup interface {
+	ConversationTransportSource(ctx context.Context, conversationID string) (string, string, error)
+}
+
+// desktopThreadIDFromKey — ключ треда десктопа в id потока диалога.
+// desktopThreadKey пишет «task:<id>» или «agent:<id>»; клиент оперирует самим id
+// (AgentTask.id), поэтому префикс снимаем. Ключ без префикса — как есть.
+func desktopThreadIDFromKey(threadKey string) string {
+	key := strings.TrimSpace(threadKey)
+	for _, prefix := range []string{"task:", "agent:"} {
+		if strings.HasPrefix(key, prefix) {
+			return strings.TrimPrefix(key, prefix)
+		}
+	}
+	return key
+}
+
+// tokenTaskID — task_id для сообщения token_stream: для разговорного хода это
+// тред десктопа, иначе — контекст задачи события. Пустой task_id у разговорного
+// потока означал, что клиент отбрасывал каждый токен (см. convThreads).
+func (s *desktopEventSession) tokenTaskID(runID, contextTaskID string) string {
+	if contextTaskID != "" {
+		return contextTaskID
+	}
+	return s.convThreads[runID]
 }
 
 // subscribeToken встаёт на поток токенов рана (идемпотентно: одна подписка на
@@ -823,6 +888,7 @@ func (s *desktopEventSession) sendTokenStream(ctx context.Context, stream deskto
 
 // unsubscribeToken снимает подписку на поток токенов рана (идемпотентно).
 func (s *desktopEventSession) unsubscribeToken(runID string) {
+	delete(s.convThreads, runID)
 	sub, ok := s.tokenSubs[runID]
 	if !ok {
 		return
