@@ -51,6 +51,18 @@ import { AGENT_ACTIVE_STATUSES, buildTimeline, displayToolName, groupTimeline, t
 import { ThinkingBlock } from "@temporality/ui-core/chat/thinking";
 import "@temporality/ui-core/chat/thinking.css";
 import { countWorkRuns, EventFeed, QuestionBlock } from "./TimelineBlocks";
+import {
+  ACTIVITY_DETAIL_LEVELS,
+  filterTimelineByLevel,
+  type ActivityDetailLevel,
+} from "./activityDetailLevel";
+
+/** Подписи режимов детализации (§8.3). */
+const DETAIL_LEVEL_KEYS: Record<ActivityDetailLevel, MessageKey> = {
+  brief: "agents.detailLevel.brief",
+  normal: "agents.detailLevel.normal",
+  detailed: "agents.detailLevel.detailed",
+};
 import { DialogContextPanel, type PendingQuestionRef } from "./DialogContextPanel";
 import { buildPlanView } from "./planView";
 import { useActiveProject } from "../../app/activeProject";
@@ -290,6 +302,10 @@ export function DialogWorkspace({
     return buildTimeline(threadMessages ?? [], (key, vars) => t(key as MessageKey, vars), locale);
   }, [threadMessages, t, locale]);
   const nodes = useMemo(() => groupTimeline(timeline), [timeline]);
+  // Режим детализации отображения агентской работы (§8.3): краткий, обычный,
+  // подробный. Режим определяет отображение, а не полноту хранения данных.
+  const [detailLevel, setDetailLevel] = useState<ActivityDetailLevel>("normal");
+  const visibleNodes = useMemo(() => filterTimelineByLevel(nodes, detailLevel), [nodes, detailLevel]);
   // План и ожидающие решения (§9.2/§9.4) — контекстная панель, без дубля
   // переписки: источник — события той же ленты.
   const plan = useMemo(() => buildPlanView(threadMessages ?? []), [threadMessages]);
@@ -1220,6 +1236,17 @@ export function DialogWorkspace({
               <div className="dialog-pane__meta">
                 {agentName !== undefined && <span className="dialog-pane__agent">{agentName}</span>}
                 <StatusBadge status={thread.status} />
+                {/* §8.3: три режима детализации агентской работы. */}
+                <Select
+                  className="dialog-pane__detail-level"
+                  label={t("agents.detailLevel")}
+                  value={detailLevel}
+                  options={ACTIVITY_DETAIL_LEVELS.map((level) => ({
+                    value: level,
+                    label: t(DETAIL_LEVEL_KEYS[level]),
+                  }))}
+                  onValueChange={(value) => setDetailLevel(value as ActivityDetailLevel)}
+                />
                 <Button
                   size="sm"
                   variant={contextOpen ? "secondary" : "ghost"}
@@ -1355,7 +1382,7 @@ export function DialogWorkspace({
                   feedIndex += 1;
                   feed = [];
                 };
-                for (const node of nodes) {
+                for (const node of visibleNodes) {
                   if (node.type === "activity" || node.type === "tool" || node.type === "delegation") {
                     feed.push(node);
                     continue;
